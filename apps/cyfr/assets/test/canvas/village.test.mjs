@@ -501,16 +501,28 @@ describe("a card's links", () => {
     const {cyfr, calls, answers} = sdk()
     assert.equal(await openLink(cyfr, note, "https://ferry.example/book?day=fri"), null)
     answers.push({outcome: "refused", reason: "not_found"}, {outcome: "cancelled"})
-    assert.equal(await openLink(cyfr, note, "https://cyfr.example/visit/shr_trip"), LINK_GONE)
+    assert.equal(await openLink(cyfr, note, "https://cyfr.example/visit/shr_trip"), model.LINK_REFUSED)
     assert.equal(await openLink(cyfr, note, "https://ferry.example/book?day=fri"), LINK_NOT_OPENED)
     assert.deepEqual(calls.openLink, [
       ["vb_links", 7, "https://ferry.example/book?day=fri"],
       ["vb_links", 7, "https://cyfr.example/visit/shr_trip"],
       ["vb_links", 7, "https://ferry.example/book?day=fri"]
     ])
-    assert.match(page(), /function Prose\([\s\S]*prose\(card\.text, cyfr\.links\(card\.text\)\)[\s\S]*<button key=\{index\} type="button" className="link" onClick=\{\(\) => openLink\(cyfr, card, piece\.link\)\.then\(say\)\}>/)
+    assert.match(page(), /function Prose\([\s\S]*prose\(card\.text, cyfr\.links\(card\.text\)\)[\s\S]*<button key=\{index\} type="button" className="link" onClick=\{\(\) => openLink\(cyfr, card, piece\.link, \(\) => latest\.current\.revision\)\.then\(say\)\}>/)
     assert.match(page(), /\{card\.text && <Prose card=\{card\} say=\{say\} \/>\}/)
     assert.doesNotMatch(page(), /<p>\{card\.text\}<\/p>/)
+  })
+  test("a link CYFR did not open says what is true: the card changed since it was drawn, or the link, still on it, is not one a card opens", async () => {
+    const note = village(pictured([...workspace.picture, card("vb_links", 7, {title: "Ferry", text: TEXT})]), NOW).things.find((t) => t.card.id === "vb_links").card
+    const {cyfr, answers} = sdk()
+    answers.push({outcome: "refused", reason: "not_found"}, {outcome: "refused", reason: "not_found"})
+    // A visit address still on the card at the revision the page holds.
+    assert.equal(await openLink(cyfr, note, "https://cyfr.example/visit/shr_trip", () => note.revision), model.LINK_REFUSED)
+    // A card the page holds newer by the time the answer came.
+    assert.equal(await openLink(cyfr, note, "https://cyfr.example/visit/shr_trip", () => note.revision + 1), LINK_GONE)
+    assert.equal(model.LINK_REFUSED, "This link can't be opened from a card")
+    assert.equal(LINK_GONE, "This card just changed: press the link again if it is still there")
+    assert.match(page(), /openLink\(cyfr, card, piece\.link, \(\) => latest\.current\.revision\)/)
   })
 })
 
@@ -601,3 +613,11 @@ function reactTemplatePackages() {
   }
   return {dependencies: group("dependencies"), devDependencies: group("devDependencies")}
 }
+
+describe("a press no answer came to", () => {
+  test("says it is not known whether it took, and to check the card before trying again", async () => {
+    const {cyfr, answers} = sdk()
+    answers.push({outcome: "refused", reason: "uncertain"})
+    assert.equal(await dismissCard(cyfr, thingOf(village(pictured(), NOW), "C2").card), "No answer came, so it is not known whether this took: check the card before trying again")
+  })
+})

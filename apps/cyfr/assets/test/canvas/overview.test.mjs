@@ -487,3 +487,11 @@ function reactTemplatePackages() {
   }
   return {dependencies: group("dependencies"), devDependencies: group("devDependencies")}
 }
+
+describe("a press no answer came to", () => {
+  test("says it is not known whether it took, and to check the card before trying again", async () => {
+    const {cyfr, answers} = sdk()
+    answers.push({outcome: "refused", reason: "uncertain"})
+    assert.equal(await clearNote(cyfr, overview(pictured(), NOW).open.find((c) => c.clears)), "No answer came, so it is not known whether this took: check the card before trying again")
+  })
+})

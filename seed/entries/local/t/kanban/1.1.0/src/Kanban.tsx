@@ -422,11 +422,16 @@ function CardItem({
 // nothing is said after the text.
 function Prose({ card }: { card: CardView }) {
   const [said, setSaid] = useState<string | null>(null);
+  // The card as the page holds it when a press's answer comes.
+  const latest = useRef(card);
+  useEffect(() => {
+    latest.current = card;
+  });
   return (
     <p className="text">
       {prose(card.text, cyfr.links(card.text)).map((piece, index) =>
         "link" in piece ? (
-          <button key={index} type="button" className="link" onClick={() => openLink(cyfr, card, piece.link).then(setSaid)}>
+          <button key={index} type="button" className="link" onClick={() => openLink(cyfr, card, piece.link, () => latest.current.revision).then(setSaid)}>
             {piece.link}
           </button>
         ) : (

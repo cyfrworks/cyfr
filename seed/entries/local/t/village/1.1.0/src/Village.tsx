@@ -483,11 +483,16 @@ function Pop({
 // open it at the card's revision drawn; a press that opened nothing says
 // why where the card's acts are said.
 function Prose({ card, say }: { card: CardView; say: (words: string | null) => void }) {
+  // The card as the page holds it when a press's answer comes.
+  const latest = useRef(card);
+  useEffect(() => {
+    latest.current = card;
+  });
   return (
     <p>
       {prose(card.text, cyfr.links(card.text)).map((piece, index) =>
         "link" in piece ? (
-          <button key={index} type="button" className="link" onClick={() => openLink(cyfr, card, piece.link).then(say)}>
+          <button key={index} type="button" className="link" onClick={() => openLink(cyfr, card, piece.link, () => latest.current.revision).then(say)}>
             {piece.link}
           </button>
         ) : (

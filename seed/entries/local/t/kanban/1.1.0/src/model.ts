@@ -568,7 +568,7 @@ const CARD_REFUSED = new Map([
   ["conflict", "This card has changed"],
   ["not_found", "This card is gone"],
   ["rate_limited", "Too many at once: try again in a minute"],
-  ["uncertain", "No answer came: the card shows what stands"],
+  ["uncertain", "No answer came, so it is not known whether this took: check the card before trying again"],
 ]);
 
 // `heard` hears the send's answer itself.
@@ -773,18 +773,27 @@ export function prose(words: string, links: string[]): Piece[] {
   return pieces;
 }
 
-// What a link's press says when CYFR opened nothing: the card no longer
-// holds it at the revision drawn, or another refusal.
-export const LINK_GONE = "This link is no longer on the card";
+// What a link's press says when CYFR opened nothing: the card changed
+// after the revision drawn, so the link may be gone; the card holds it
+// still, but it is no link a card opens (an address of this CYFR, a
+// visit's among them); or another refusal.
+export const LINK_GONE = "This card just changed: press the link again if it is still there";
+export const LINK_REFUSED = "This link can't be opened from a card";
 export const LINK_NOT_OPENED = "Not opened";
 
 // Asks CYFR to open a link of a card's text, at the revision drawn, for the
-// person's press on it. Answers null once it opened, or the words said.
-export async function openLink(sdk: Sdk, card: CardView, url: string): Promise<string | null> {
+// person's press on it. Answers null once it opened, or the words said:
+// `now` answers the card's revision the page holds when the answer comes.
+export async function openLink(
+  sdk: Sdk,
+  card: CardView,
+  url: string,
+  now: () => number = () => card.revision,
+): Promise<string | null> {
   const answer = await sdk.openLink(card.id, card.revision, url);
   if (answer.outcome === "opened") return null;
-  if (answer.outcome === "refused" && answer.reason === "not_found") return LINK_GONE;
-  return LINK_NOT_OPENED;
+  if (answer.outcome !== "refused" || answer.reason !== "not_found") return LINK_NOT_OPENED;
+  return now() > card.revision ? LINK_GONE : LINK_REFUSED;
 }
 
 // Every value is drawn as text: a string as itself, a finite number as its
