@@ -47,6 +47,10 @@ defmodule Aqua.RoomExcerpt do
           optional(:title) => String.t() | nil
         }
 
+  @doc "The most bytes an excerpt's lines take, its heading aside."
+  @spec max_bytes() :: pos_integer()
+  def max_bytes, do: @max_bytes
+
   @doc """
   The thread's newest lines as one bounded text. `{:error, reason}` when the
   person holds no seat in the thread, or nobody has said anything there yet.

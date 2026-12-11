@@ -131,10 +131,6 @@ defmodule Aqua.Providers.Thread do
   # shared thread, so a call moves a slice, never a thread.
   @aloud_max 50
 
-  # The most bytes a `threads.state` answer's items take, as
-  # `Aqua.RoomExcerpt` cuts a shared thread's lines.
-  @state_bytes 16 * 1024
-
   alias Aqua.{Runner, Tape}
   alias Sanctum.Context
 
@@ -1903,7 +1899,8 @@ defmodule Aqua.Providers.Thread do
 
   defp state_refusal(reason, _thread), do: reason
 
-  # Newest first, as many as fit `@state_bytes`, always the newest one; each
+  # Newest first, as many as fit the bytes `Aqua.RoomExcerpt` cuts a shared
+  # thread's lines at (`max_bytes/0`), always the newest one; each
   # names its member and whether a page or an Aqua set it.
   defp fit_state(items) do
     items
@@ -1919,7 +1916,7 @@ defmodule Aqua.Providers.Thread do
     |> Enum.reduce_while({[], 0}, fn item, {taken, bytes} ->
       size = byte_size(Jason.encode!(item)) + 1
 
-      if taken == [] or bytes + size <= @state_bytes,
+      if taken == [] or bytes + size <= Aqua.RoomExcerpt.max_bytes(),
         do: {:cont, {[item | taken], bytes + size}},
         else: {:halt, {taken, bytes}}
     end)
