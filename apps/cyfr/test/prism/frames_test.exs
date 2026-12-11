@@ -22,6 +22,8 @@ defmodule Prism.FramesTest do
 
   use ExUnit.Case, async: false
 
+  import Ecto.Query, only: [from: 2]
+
   alias Prism.Frames
   alias Sanctum.TinctureAuth
 
@@ -83,7 +85,8 @@ defmodule Prism.FramesTest do
         chrome: nil,
         asset: nil,
         subject: nil,
-        thread: nil
+        thread: nil,
+        share: nil
       },
       Map.new(fields)
     )
@@ -860,6 +863,121 @@ defmodule Prism.FramesTest do
       for id <- ids, do: assert({:ok, %{state: "revoked"}} = Arca.FrameCredentials.get(actor, id))
     end
   end
+
+  describe "a visit's frame" do
+    # The store's cases: the owner's session with an app installed and
+    # shared with everyone, and a visitor, in an athanor of their own,
+    # who installed nothing.
+    setup tags do
+      Cyfr.Test.Sandbox.setup!(tags)
+
+      owner = person!(Sanctum.TestContext.local())
+      notes = installed!(owner, "notes", %{"entry" => "index.html"})
+
+      {:ok, share} =
+        Sanctum.TestContext.confirming(
+          owner,
+          &Sanctum.Shares.create(&1, %{tincture: "t:local.notes", audience: "everyone"})
+        )
+
+      visitor =
+        person!(%{
+          Sanctum.TestContext.local()
+          | user_id: "frames-visitor-#{System.unique_integer([:positive])}"
+        })
+
+      {:ok, visit} = Sanctum.TinctureAccess.get_shared(visitor, share.id, :active)
+      {:ok, owner: owner, visitor: visitor, notes: notes, share: share, visit: visit}
+    end
+
+    test "is the visitor's, in the visitor's athanor, naming the share, at the owner's release, " <>
+           "its files under the share",
+         %{owner: owner, visitor: visitor, notes: notes, share: share, visit: visit} do
+      share_id = share.id
+      t = Frames.visit(visitor, Frames.new(), share_id, visit)
+
+      assert %{state: :live, share: ^share_id, credential_id: id, src: src, visible: true} =
+               Frames.get(t, {:full, share_id})
+
+      {:ok, digest} = Frames.version_digest(owner, notes)
+      assert {:error, :unregistered} = Frames.version_digest(visitor, notes)
+
+      assert %{athanor_id: athanor, user_id: user, share_id: ^share_id, thread: nil} =
+               Arca.Repo.get!(Arca.Schemas.FrameCredential, id)
+
+      assert {athanor, user} == {visitor.athanor_id, visitor.user_id}
+
+      assert {:ok, %{share: ^share_id, thread: nil, version_digest: ^digest}} =
+               TinctureAuth.frame_binding(visitor, id)
+
+      # Its page is asked under an asset credential naming the share.
+      {:ok, %{credential: asset, path: ["local", "notes", "1.0.0", "index.html"]}} =
+        Prima.TinctureUrl.parse_asset_path(String.split(src, "/", trim: true))
+
+      assert {:ok, %{share: ^share_id, thread: nil, version_digest: ^digest}} =
+               TinctureAuth.verify_asset_credential(Arca.Test.SuiteBoot.instance(), asset,
+                 entry: :loopback
+               )
+
+      # Nothing of it is the owner's: no row in the owner's athanor, and
+      # the owner's context reads no binding of it.
+      assert Arca.Repo.aggregate(
+               from(f in Arca.Schemas.FrameCredential, where: f.athanor_id == ^owner.athanor_id),
+               :count
+             ) == 0
+
+      assert {:error, :not_found} = TinctureAuth.frame_binding(owner, id)
+    end
+
+    test "renews, suspends, resumes and closes under the visitor's own context",
+         %{owner: owner, visitor: visitor, notes: notes, share: share, visit: visit} do
+      own = installed!(visitor, "clock", %{"entry" => "index.html"})
+      key = {:full, share.id}
+      t = Frames.visit(visitor, Frames.new(), share.id, visit)
+      %{id: frame_id, deadline: deadline, credential_id: id} = Frames.get(t, key)
+
+      assert {:renewed, t} = Frames.renew(visitor, t, frame_id, deadline)
+
+      # Another launch hides the visit, which is suspended; the visit
+      # shown again is resumed.
+      t = Frames.launch(visitor, t, own)
+      assert %{state: :frozen} = Frames.get(t, key)
+      assert {:ok, %{state: "suspended"}} = state(visitor, id)
+
+      t = Frames.visit(visitor, t, share.id, visit)
+      assert %{state: :live} = Frames.get(t, key)
+      assert {:ok, %{state: "active"}} = state(visitor, id)
+
+      # The owner's context reaches none of it.
+      assert {:error, :not_found} = TinctureAuth.suspend_frame(owner, id)
+      assert {:error, :not_found} = TinctureAuth.revoke_frame(owner, id)
+
+      t = Frames.discard(visitor, t, key)
+      assert Frames.get(t, key) == nil
+      assert {:ok, %{state: "revoked"}} = state(visitor, id)
+      assert notes.id == "t:local.notes"
+    end
+
+    test "a share that no longer admits the visitor opens no frame", %{
+      owner: owner,
+      visitor: visitor,
+      share: share,
+      visit: visit
+    } do
+      {:ok, _} = Arca.Shares.revoke(Sanctum.Context.actor(owner), share.id)
+      t = Frames.visit(visitor, Frames.new(), share.id, visit)
+
+      assert %{state: :refused, credential_id: nil, bearer: nil} =
+               Frames.get(t, {:full, share.id})
+
+      assert Arca.Repo.aggregate(
+               from(f in Arca.Schemas.FrameCredential, where: f.share_id == ^share.id),
+               :count
+             ) == 0
+    end
+  end
+
+  defp state(ctx, id), do: Arca.FrameCredentials.get(Sanctum.Context.actor(ctx), id)
 
   # ---- the store's fixtures -----------------------------------------------------
 

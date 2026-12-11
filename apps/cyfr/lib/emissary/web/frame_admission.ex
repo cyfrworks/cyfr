@@ -15,7 +15,9 @@ defmodule Emissary.Web.FrameAdmission do
   request (`frame/3`). The context it builds is the frame's person in the
   frame's athanor, bound to the tincture version the frame opened, which
   must still stand: the thread's copy of its page for a frame bound to a
-  shared thread, the installed release for any other
+  shared thread, the owner's release through the share for a visit's
+  frame (one whose row names a tincture share), while the share admits
+  the person, the installed release for any other
   (`Compendium.frame_version/2`, given the frame's binding, the one
   comparison the shell's dispatcher of a canvas's acts makes too): a
   credential presented for another release is refused. A bearer copied out of its frame carries
@@ -116,15 +118,22 @@ defmodule Emissary.Web.FrameAdmission do
 
   # The frame's release, read by the one function that decides it from
   # the frame's binding: a shared thread's copy for a frame bound to a
-  # shared thread, the registry for any other.
+  # shared thread, the owner's release through the share for a visit's,
+  # the registry for any other.
   defp frame_version(
          %Context{frame: %{reference: reference, version_digest: digest}, frame_thread: thread} =
            ctx
        ) do
     # The binding as `Sanctum.TinctureAuth.frame_binding/2` answers it: no
-    # thread for a frame bound to none.
+    # thread for a frame bound to none, and a visit's share.
     thread = if thread == :unbound, do: nil, else: thread
-    binding = %{thread: thread, reference: reference, version_digest: digest}
+
+    binding = %{
+      thread: thread,
+      share: Map.get(ctx.frame, :share_id),
+      reference: reference,
+      version_digest: digest
+    }
 
     with {:ok, manifest} <- Compendium.frame_version(ctx, binding),
          {:ok, declaration} <- declaration(manifest) do

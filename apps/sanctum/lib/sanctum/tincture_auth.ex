@@ -55,7 +55,10 @@ defmodule Sanctum.TinctureAuth do
   which its row keeps through every renewal and resume: the thread is read
   from the row at every use and never taken from the frame, so a frame
   reaches only the thread its row names (`Sanctum.Context`'s
-  `frame_thread`).
+  `frame_thread`). A visit's frame names instead the tincture share it
+  was opened from (`shr_…`, the same argument, by its prefix), which its
+  row keeps as `share_id`: the row, never an argument, is what makes a
+  call a visit (`Sanctum.Context`'s `frame.share_id`).
 
   A candidate version's hidden trial holds a **validation credential**: a
   frame credential of the same form whose row's purpose is `validation`
@@ -83,15 +86,16 @@ defmodule Sanctum.TinctureAuth do
 
   @typedoc """
   What a verified asset credential opens: the person, the athanor, the
-  version digest, the shared thread whose page it serves (nil for a
-  version of the person's own), the source binding, its expiry and the
-  seconds it has left.
+  version digest, the shared thread whose page it serves or the share
+  whose owner's release it serves (each nil but for those), the source
+  binding, its expiry and the seconds it has left.
   """
   @type asset_authority :: %{
           user_id: String.t(),
           athanor_id: String.t(),
           version_digest: String.t(),
           thread: String.t() | nil,
+          share: String.t() | nil,
           credential_binding: Context.credential_binding(),
           expires_at: DateTime.t(),
           remaining_s: pos_integer()
@@ -117,8 +121,8 @@ defmodule Sanctum.TinctureAuth do
   @typedoc """
   What a verified frame credential opens: its row's id, the frame id, the
   person, the athanor, the tincture version the frame opened and its
-  digest, the frame's mode (its row's purpose), the deadline and the
-  source binding.
+  digest, the frame's mode (its row's purpose), the thread and the share
+  its row names, the deadline and the source binding.
   """
   @type frame_authority :: %{
           id: String.t(),
@@ -129,6 +133,7 @@ defmodule Sanctum.TinctureAuth do
           version_digest: String.t(),
           mode: frame_mode(),
           thread: String.t() | nil,
+          share: String.t() | nil,
           deadline: DateTime.t(),
           credential_binding: Context.credential_binding()
         }
@@ -284,8 +289,10 @@ defmodule Sanctum.TinctureAuth do
   beside the digest, and the routes that serve under it read that
   thread's copy, while the person holds a seat there and the digest is
   its page's (`Emissary.Web.CanvasController`,
-  `Emissary.Web.TinctureController`). `:invalid_thread` for anything
-  else.
+  `Emissary.Web.TinctureController`). A visit's version names its share
+  (`shr_…`) there instead, and the routes read the owner's release at
+  the digest through the share (`shared_page/3`). `:invalid_thread` for
+  anything else.
   """
   @spec mint_asset_credential(Context.t(), String.t(), String.t() | nil) ::
           {:ok, %{credential: String.t(), expires_at: DateTime.t()}}
@@ -299,7 +306,9 @@ defmodule Sanctum.TinctureAuth do
   defp shared_thread(nil), do: :ok
 
   defp shared_thread(thread) do
-    if Prima.UUID7.id?(thread, "sth"), do: :ok, else: {:error, :invalid_thread}
+    if Prima.UUID7.id?(thread, "sth") or Prima.UUID7.id?(thread, "shr"),
+      do: :ok,
+      else: {:error, :invalid_thread}
   end
 
   @doc """
@@ -380,10 +389,11 @@ defmodule Sanctum.TinctureAuth do
   def verify_asset_credential(%Prima.Instance{} = instance, credential, opts \\ [])
       when is_binary(credential) and is_list(opts) do
     case verify_windowed(instance, @asset_credential_salt, credential, opts) do
-      {:ok, opened, [digest, thread]}
+      {:ok, opened, [digest, bound]}
       when is_binary(digest) and digest != "" and
-             (is_nil(thread) or (is_binary(thread) and thread != "")) ->
-        {:ok, Map.merge(opened, %{version_digest: digest, thread: thread})}
+             (is_nil(bound) or (is_binary(bound) and bound != "")) ->
+        {thread, share} = thread_or_share(bound)
+        {:ok, Map.merge(opened, %{version_digest: digest, thread: thread, share: share})}
 
       {:ok, _opened, _another_subject} ->
         {:error, :invalid_credential}
@@ -553,7 +563,9 @@ defmodule Sanctum.TinctureAuth do
   that version's release digest and the frame id, and `thread`, the
   thread the frame draws (a thread's id or `daily`), or nil
   for a frame of no thread. The row keeps the thread, and every renewal
-  and resume of it reads the thread back from the row.
+  and resume of it reads the thread back from the row. A share's id
+  (`shr_…`) there names the tincture share a visit's frame was opened
+  from instead, which the row keeps as its `share_id`, its thread none.
 
   Its deadline is the platform setting `frame_credential_deadline_s` from
   now, capped by the source's own expiry. A frame id that is not one is
@@ -563,7 +575,8 @@ defmodule Sanctum.TinctureAuth do
   that does not name a tincture version, `:invalid_version` for a digest
   that is not one, `:conflict` for a frame id the athanor already
   holds, and `:not_found` for a shared thread's frame whose seat, open
-  thread or page no longer stands when it is minted.
+  thread or page no longer stands when it is minted, and for a visit's
+  frame whose share no longer admits the person.
 
   Answers the bearer, the row's id — which `suspend_frame/2`,
   `resume_frame/2` and `revoke_frame/2` name — and the deadline.
@@ -612,7 +625,9 @@ defmodule Sanctum.TinctureAuth do
   def mint_validation_credential(%Context{} = ctx, reference, version_digest, frame_id),
     do: mint_frame(ctx, reference, version_digest, frame_id, :validation, nil)
 
-  defp mint_frame(ctx, reference, version_digest, frame_id, mode, thread) do
+  defp mint_frame(ctx, reference, version_digest, frame_id, mode, bound) do
+    {thread, share} = thread_or_share(bound)
+
     with :ok <- owner(ctx.instance),
          :ok <- primary(ctx),
          :ok <- frame_id(frame_id),
@@ -639,6 +654,7 @@ defmodule Sanctum.TinctureAuth do
                source_id: claims.source_id,
                purpose: Atom.to_string(mode),
                thread: thread,
+               share_id: share,
                deadline: deadline
              })
            ) do
@@ -692,7 +708,8 @@ defmodule Sanctum.TinctureAuth do
   Answers the frame's authority — the person, the athanor, the tincture
   version (`reference`) and its digest, the frame id,
   the row's id, its mode (`:live` or `:validation`), the thread its row
-  is bound to (nil for none), its deadline (the
+  is bound to (nil for none), the share a visit's row names (nil for
+  none), its deadline (the
   row's, or the bearer's own when that is earlier: a bearer a renewal
   replaced keeps the deadline it was signed with) and the source binding
   — or `:invalid_credential` for a bearer this server did not sign as one
@@ -742,6 +759,7 @@ defmodule Sanctum.TinctureAuth do
            version_digest: row.version_digest,
            mode: frame_mode(row.purpose),
            thread: row.thread,
+           share: row.share_id,
            deadline: deadline,
            credential_binding: claims_binding(claims)
          }}
@@ -885,7 +903,8 @@ defmodule Sanctum.TinctureAuth do
 
   @doc """
   The binding of the context's person's live frame credential `id`: the
-  thread its row names (nil for none), the pinned reference of its
+  thread its row names (nil for none), the share a visit's row names (nil
+  for none), the pinned reference of its
   tincture, and the release digest it was minted under, read from the
   row in the context's athanor at every call, so
   a call made for the frame never takes either from the frame. The row is
@@ -900,6 +919,7 @@ defmodule Sanctum.TinctureAuth do
           {:ok,
            %{
              thread: String.t() | nil,
+             share: String.t() | nil,
              reference: Context.frame_ref(),
              version_digest: String.t()
            }}
@@ -921,6 +941,7 @@ defmodule Sanctum.TinctureAuth do
           {:ok,
            %{
              thread: row.thread,
+             share: row.share_id,
              reference: %{publisher: row.publisher, name: row.name, version: row.version},
              version_digest: row.version_digest
            }},
@@ -1052,6 +1073,15 @@ defmodule Sanctum.TinctureAuth do
   alone opens, so it is read under the server's own context
   (`Sanctum.Context.internal/1`), at the segments the thread's row names
   and nothing else of the path.
+
+  A credential that names a share instead reads the share's tincture in
+  its owner's athanor at the version `wanted` names, only while the share
+  admits the person now and that version's release digest is the
+  credential's (`Sanctum.TinctureAccess.get_shared/3`, at that pin):
+  never the person's own registry nor the owner's newest. It answers the
+  owner's context, which the files are read under, and the release's
+  segments, manifest and reference; a share not offered now, a tincture
+  of another name and a moved release are each `:not_found`.
   """
   @spec shared_page(Prima.Instance.t(), asset_authority(), [String.t()] | nil) ::
           {:ok, Context.t(),
@@ -1079,6 +1109,47 @@ defmodule Sanctum.TinctureAuth do
     end
   end
 
+  def shared_page(
+        %Prima.Instance{} = instance,
+        %{user_id: user_id, athanor_id: athanor_id, share: share, version_digest: digest},
+        [publisher, name, version]
+      )
+      when is_binary(share) and is_binary(user_id) and user_id != "" and is_binary(digest) do
+    # The person the credential names, as the share's offer reads them
+    # (`Sanctum.Shares.visit/2`), whose standing was read with the
+    # credential: the server's own read for them, which holds no
+    # permission and runs nothing.
+    visitor =
+      Context.internal(instance,
+        user_id: user_id,
+        athanor_id: athanor_id,
+        scope: :athanor,
+        permissions: []
+      )
+
+    case Sanctum.TinctureAccess.get_shared(visitor, share, %{
+           version: version,
+           version_digest: digest
+         }) do
+      {:ok, %{tincture: %{publisher: ^publisher, name: ^name} = tincture, owner: owner}} ->
+        {:ok, owner,
+         %{
+           segments: tincture.segments,
+           manifest: tincture.manifest,
+           reference: %{publisher: publisher, name: name, version: tincture.version}
+         }}
+
+      {:error, :unavailable} ->
+        {:error, :unavailable}
+
+      _not_offered_another_tincture_or_moved ->
+        {:error, :not_found}
+    end
+  end
+
+  def shared_page(%Prima.Instance{}, %{share: share}, _wanted) when is_binary(share),
+    do: {:error, :not_found}
+
   def shared_page(_instance, _authority, _wanted), do: {:error, :not_found}
 
   # A shared thread's page is served for a frame bound to that thread
@@ -1087,8 +1158,20 @@ defmodule Sanctum.TinctureAuth do
   # shared thread, and serves no frame of one.
   defp page_thread?(%{thread: thread}, %{thread: thread}) when is_binary(thread), do: true
   defp page_thread?(_row, %{thread: shared}) when is_binary(shared), do: false
+  defp page_thread?(%{share_id: share}, %{share: share}) when is_binary(share), do: true
+  defp page_thread?(_row, %{share: share}) when is_binary(share), do: false
+  defp page_thread?(%{share_id: share}, _own) when is_binary(share), do: false
   defp page_thread?(%{thread: "sth_" <> _}, _own), do: false
   defp page_thread?(_row, _authority), do: true
+
+  # The thread or the share a credential's one argument names, by its
+  # prefix: a share's id (`shr_…`) names the share, anything else the
+  # thread.
+  defp thread_or_share(bound) when is_binary(bound) do
+    if Prima.UUID7.id?(bound, "shr"), do: {nil, bound}, else: {bound, nil}
+  end
+
+  defp thread_or_share(nil), do: {nil, nil}
 
   # The database's clock, which judges every frame credential's deadline.
   defp store_clock do

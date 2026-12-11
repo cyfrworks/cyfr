@@ -839,6 +839,168 @@ defmodule Emissary.Web.TinctureDataControllerTest do
   # A frame's invoke and its stream connection hold a frame alike: each
   # reads which standing news is about it by the one definition, and keeps
   # no rule of its own.
+  describe "a visit's frame" do
+    # The source owns a tincture declaring the scripted reagent and one
+    # action, and shares it; a visitor in an athanor of their own visits it
+    # from a frame whose credential's row names the share.
+    setup %{source: source} do
+      reference = chat_dep!(source)
+      dep = "r:local.qualified-dep"
+
+      tincture!(source, "visit-dash", %{"actions" => ["system.status"]}, [
+        %{"ref" => dep, "reason" => "chat"}
+      ])
+
+      {person, user} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
+      own = Sanctum.Test.People.athanor!(user)
+      issuer = Sanctum.TestContext.issuer!(%{person | athanor_id: own.id})
+      {:ok, session} = Sanctum.TestContext.create_session(issuer)
+
+      {:ok, visitor} =
+        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+
+      {:ok, reference: reference, visitor: visitor, visitor_user: user}
+    end
+
+    defp visit_share!(owner, audience) do
+      {:ok, share} =
+        Sanctum.TestContext.confirming(
+          owner,
+          &Sanctum.Shares.create(&1, Map.put(audience, :tincture, "t:local.visit-dash"))
+        )
+
+      share
+    end
+
+    # The frame the shell opens for a visit of `share`: the owner's active
+    # release, its credential naming the share.
+    defp visit!(visitor, share) do
+      {:ok, %{tincture: tincture}} = Sanctum.TinctureAccess.get_shared(visitor, share.id, :active)
+      reference = %{publisher: tincture.publisher, name: tincture.name, version: tincture.version}
+      frame = frame_id()
+
+      {:ok, %{credential: bearer, id: id}} =
+        TinctureAuth.mint_frame_credential(
+          visitor,
+          reference,
+          tincture.release_digest,
+          frame,
+          share.id
+        )
+
+      %{bearer: bearer, id: id, frame_id: frame}
+    end
+
+    defp executions, do: Arca.Repo.all(Arca.Schemas.Execution)
+
+    test "invokes its tincture's declared reagent as its owner, each invoke one request of the " <>
+           "visitor's frame rate, and is refused a system action",
+         %{source: source, visitor: visitor, reference: reference} do
+      Cyfr.Test.Settings.put("frame_invocation_max", 2)
+      Cyfr.Test.Settings.put("frame_invocation_window_ms", 60_000)
+      frame = visit!(visitor, visit_share!(source, %{audience: "everyone"}))
+      :ok = Cyfr.Test.ScriptedWorker.script([{:output, %{"done" => true}}])
+
+      assert {events, {:ok, %{"done" => true}}} = streamed(invoke!(frame, reference))
+
+      assert [%{id: id, athanor_id: athanor, user_id: owner, visitor_id: visited}] = executions()
+      assert {athanor, owner, visited} == {source.athanor_id, source.user_id, visitor.user_id}
+
+      # Its run's events, heard on the owner's athanor's topic, to the end.
+      assert [%{"type" => "execution.started", "execution_id" => ^id} | _] = events
+      assert %{"type" => "execution.completed"} = List.last(events)
+
+      # The action it declares runs under its person's own permissions: a
+      # visit reaches none, and nothing is dispatched.
+      refused = action(frame.bearer, "system.status")
+      assert refused.status == 403
+      assert %{class: "forbidden"} = refused(refused, :action)
+      assert decisions("system") == []
+
+      # The invoke and the refused action were each one request of the
+      # frame's rate.
+      over = invoke!(frame, reference)
+      assert over.status == 429
+      assert %{class: "rate_limited"} = refused(over, :invoke)
+      assert length(executions()) == 1
+    end
+
+    test "gets its run's first event, and a revoke mid-run ends its delivery while the run finishes",
+         %{source: source, visitor: visitor, reference: reference} do
+      share = visit_share!(source, %{audience: "everyone"})
+      frame = visit!(visitor, share)
+
+      :ok =
+        Cyfr.Test.ScriptedWorker.script([
+          {:emit, [delta("before")]},
+          {:hold, self()},
+          {:output, %{"done" => true}}
+        ])
+
+      endpoint = Task.async(fn -> invoke!(frame, reference) end)
+      assert_receive {:scripted_probe, player, execution_id}, @answer_ms
+
+      :ok = Sanctum.Shares.revoke(source, share.id)
+      conn = Task.await(endpoint, @answer_ms)
+      send(player, :continue)
+
+      assert {events, {:refused, %{class: "forbidden"}}} = streamed(conn)
+      assert [%{"type" => "execution.started", "execution_id" => ^execution_id} | _] = events
+      refute Enum.any?(events, &(&1["type"] == "execution.completed"))
+
+      # The admitted run finishes, in the owner's athanor.
+      Prima.Test.Wait.wait_until(
+        fn ->
+          match?(
+            %{status: "completed"},
+            Arca.Execution.get_tenant(Sanctum.Context.actor(source), execution_id)
+          )
+        end,
+        @answer_ms,
+        "the run completed"
+      )
+    end
+
+    test "with a share to everyone and one to a thread of one tincture, ending one refuses its " <>
+           "window's next invoke while the other's runs: a revoke, a narrowing and a seat's end",
+         %{source: source, visitor: visitor, visitor_user: user, reference: reference} do
+      source_user = %{id: source.user_id}
+      thread = Cyfr.Test.ShareFixtures.thread!([source_user.id, user.id], "Visits")
+      apart = Cyfr.Test.ShareFixtures.thread!([source_user.id], "Apart")
+      everyone = visit_share!(source, %{audience: "everyone"})
+      to_thread = visit_share!(source, %{audience: "thread", thread_id: thread.id})
+      [wide, narrow] = [visit!(visitor, everyone), visit!(visitor, to_thread)]
+
+      ended? = fn frame ->
+        conn = invoke!(frame, reference)
+        conn.status in 400..499 and match?({:refused, _}, answer(conn, :invoke))
+      end
+
+      :ok = Sanctum.Shares.revoke(source, to_thread.id)
+      assert ended?.(narrow)
+      :ok = Cyfr.Test.ScriptedWorker.script([{:output, %{"done" => true}}])
+      assert {_events, {:ok, %{"done" => true}}} = streamed(invoke!(wide, reference))
+
+      seated = visit_share!(source, %{audience: "thread", thread_id: thread.id})
+      on_seat = visit!(visitor, seated)
+
+      {:ok, :changed} =
+        Sanctum.Shares.set_audience(source, %{
+          share_id: everyone.id,
+          audience: "thread",
+          thread_id: apart.id,
+          expected: %{audience: "everyone", thread_id: nil}
+        })
+
+      assert ended?.(wide)
+      :ok = Cyfr.Test.ShareFixtures.leave!(thread, %{user: user})
+      assert ended?.(on_seat)
+
+      # One run in all, the one the standing window started.
+      assert length(executions()) == 1
+    end
+  end
+
   test "a frame's invoke and its stream connection read a frame's standing news by one rule" do
     for holder <- [Emissary.Web.FrameSocket, Emissary.Web.TinctureDataController] do
       {:ok, {^holder, [imports: imports, locals: locals]}} =

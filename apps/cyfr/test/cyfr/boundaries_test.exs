@@ -907,6 +907,20 @@ defmodule Cyfr.BoundariesTest do
 
       assert compendium == [consume_validation: 3]
 
+      # A visit's frame reads its release through its share, and the
+      # Compendium domain reaches nothing else of the tincture access.
+      access =
+        for path <- beams(:cyfr),
+            Beams.production?(path),
+            name = Path.basename(path, ".beam"),
+            name == "Elixir.Compendium" or String.starts_with?(name, "Elixir.Compendium."),
+            {"Sanctum.TinctureAccess", function, arity} <-
+              sanctum_reaches(String.to_charlist(path)),
+            uniq: true,
+            do: {function, arity}
+
+      assert access == [get_shared: 3]
+
       assert [row] =
                for(
                  %{into: "Sanctum", from: from} = row <- Boundaries.surfaces(),

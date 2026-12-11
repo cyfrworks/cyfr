@@ -6,7 +6,8 @@ defmodule Compendium.FrameVersionTest do
   The one reading of a frame's release (`Compendium.frame_version/2`): an
   own thread's frame stands on the registry's release, a shared thread's
   on the thread's copy of its page, read through the viewer's own seat and
-  never through what the viewer installed.
+  never through what the viewer installed, and a visit's on the share's
+  owner's release at its pin, read while the share admits the visitor.
   """
 
   use ExUnit.Case, async: false
@@ -173,6 +174,81 @@ defmodule Compendium.FrameVersionTest do
 
       assert moved?(Compendium.frame_version(bob.ctx, binding(thread.id, release)))
       assert {:ok, ^manifest} = Compendium.frame_version(bob.ctx, binding("daily", release))
+    end
+  end
+
+  describe "a visit's frame" do
+    # Ada shares her tincture; Bob visits it from a frame whose binding
+    # names the share.
+    defp share!(owner, audience \\ %{audience: "everyone"}) do
+      {:ok, share} =
+        Sanctum.TestContext.confirming(
+          owner.ctx,
+          &Sanctum.Shares.create(&1, Map.put(audience, :tincture, "t:local.board"))
+        )
+
+      share
+    end
+
+    defp visit_binding(share, digest),
+      do: Map.put(binding(nil, digest), :share, share.id)
+
+    test "reads the owner's release at its pin through the share, whatever the visitor installed",
+         %{ada: ada, bob: bob} do
+      {manifest, release} = install!(ada, "board", "first")
+      share = share!(ada)
+
+      # Bob installed nothing.
+      assert {:ok, ^manifest} = Compendium.frame_version(bob.ctx, visit_binding(share, release))
+
+      # Bob installs another release of that name: his is not read, and a
+      # binding of no share reads his and not Ada's.
+      {bobs, bobs_release} = install!(bob, "board", "bobs")
+      assert {:ok, ^manifest} = Compendium.frame_version(bob.ctx, visit_binding(share, release))
+      assert {:ok, ^bobs} = Compendium.frame_version(bob.ctx, binding(nil, bobs_release))
+      assert moved?(Compendium.frame_version(bob.ctx, binding(nil, release)))
+
+      # A binding naming Bob's release through Ada's share is no release of hers.
+      assert moved?(Compendium.frame_version(bob.ctx, visit_binding(share, bobs_release)))
+
+      # The owner's release moved since the frame opened.
+      :ok = rerelease!(ada)
+      assert moved?(Compendium.frame_version(bob.ctx, visit_binding(share, release)))
+    end
+
+    test "a share revoked, an audience narrowed past the visitor and a seat ended are refused frame_moved",
+         %{ada: ada, bob: bob} do
+      {_manifest, release} = install!(ada, "board", "first")
+      owner = Sanctum.Context.actor(ada.ctx)
+
+      revoked = share!(ada)
+      assert {:ok, _} = Compendium.frame_version(bob.ctx, visit_binding(revoked, release))
+      {:ok, _} = Arca.Shares.revoke(owner, revoked.id)
+      assert moved?(Compendium.frame_version(bob.ctx, visit_binding(revoked, release)))
+
+      apart = ShareFixtures.thread!([ada.user.id], "Apart")
+      narrowed = share!(ada)
+      assert {:ok, _} = Compendium.frame_version(bob.ctx, visit_binding(narrowed, release))
+
+      {:ok, _} =
+        Arca.Shares.set_audience(
+          owner,
+          narrowed.id,
+          %{audience: "everyone", thread_id: nil},
+          %{audience: "thread", thread_id: apart.id},
+          line: "board is shared with this chat"
+        )
+
+      assert moved?(Compendium.frame_version(bob.ctx, visit_binding(narrowed, release)))
+
+      thread = ShareFixtures.thread!([ada.user.id, bob.user.id], "Board")
+      seated = share!(ada, %{audience: "thread", thread_id: thread.id})
+      assert {:ok, _} = Compendium.frame_version(bob.ctx, visit_binding(seated, release))
+      :ok = ShareFixtures.leave!(thread, bob)
+      assert moved?(Compendium.frame_version(bob.ctx, visit_binding(seated, release)))
+
+      # The owner's own frame of the share is no visit.
+      assert moved?(Compendium.frame_version(ada.ctx, visit_binding(seated, release)))
     end
   end
 

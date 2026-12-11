@@ -203,6 +203,102 @@ defmodule Arca.FrameCredentialsTest do
              ) ==
                1
     end
+
+    # A shell reads the share (`Sanctum.TinctureAccess.get_shared/3`),
+    # then mints: a revocation, an audience narrowed past the visitor or
+    # the visitor's seat ended between the two revokes the share's visits
+    # that exist, so the mint itself must find the share admitting its
+    # person, or its frame outlives the change it spanned.
+    test "a visit's frame is minted only while its share admits its person: a mint after a " <>
+           "revocation, a narrowing past the visitor or the visitor's seat ended mints nothing, " <>
+           "and one minted before is revoked with the share's visits" do
+      owner = Arca.Test.Shares.owner!()
+      visitor = Arca.Test.Shares.owner!()
+      server = Arca.Test.Actor.platform()
+      thread = Arca.Test.Shares.thread!([owner.user.id, visitor.user.id])
+      apart = Arca.Test.Shares.thread!([owner.user.id])
+      for_share = fn share -> attrs(%{user_id: visitor.user.id, share_id: share.id}) end
+
+      # Revoked: the visit minted before is revoked with the share, and a
+      # mint after it, the share read before the revocation, mints nothing.
+      revoked = tincture_share!(owner, %{audience: "everyone"})
+
+      assert {:ok, %{share_id: share_id, thread: nil} = before} =
+               FrameCredentials.mint(visitor.actor, for_share.(revoked))
+
+      assert share_id == revoked.id
+      {:ok, %{frames: [{_, revoked_id}]}} = Arca.Shares.revoke(owner.actor, revoked.id)
+      assert revoked_id == before.id
+      assert state!(visitor.actor, before.id) == "revoked"
+      assert {:error, :not_found} = FrameCredentials.mint(visitor.actor, for_share.(revoked))
+
+      # Narrowed onto a thread the visitor has no seat in.
+      narrowed = tincture_share!(owner, %{audience: "everyone"})
+      {:ok, before} = FrameCredentials.mint(visitor.actor, for_share.(narrowed))
+
+      {:ok, _} =
+        Arca.Shares.set_audience(
+          owner.actor,
+          narrowed.id,
+          %{audience: "everyone", thread_id: nil},
+          %{audience: "thread", thread_id: apart.id},
+          line: "dash is shared with this chat"
+        )
+
+      assert state!(visitor.actor, before.id) == "revoked"
+      assert {:error, :not_found} = FrameCredentials.mint(visitor.actor, for_share.(narrowed))
+
+      # The visitor's seat in the share's thread ended.
+      seated = tincture_share!(owner, %{audience: "thread", thread_id: thread.id})
+      {:ok, before} = FrameCredentials.mint(visitor.actor, for_share.(seated))
+
+      {:ok, _} =
+        Arca.SharedThreadMembers.remove(server, thread.id, visitor.user.id, owner.user.id)
+
+      assert state!(visitor.actor, before.id) == "revoked"
+      assert {:error, :not_found} = FrameCredentials.mint(visitor.actor, for_share.(seated))
+
+      # No live row names any of the three shares.
+      assert Arca.Repo.aggregate(
+               from(f in FrameCredential,
+                 where:
+                   f.share_id in ^[revoked.id, narrowed.id, seated.id] and f.state != "revoked"
+               ),
+               :count
+             ) == 0
+    end
+
+    test "a share's id is the only thing a row names as its share" do
+      visitor = Arca.Test.Shares.owner!()
+
+      for other <- [Prima.UUID7.generate_id("sth"), "shr_", "share"] do
+        assert {:error, {:invalid, %{share_id: _}}} =
+                 FrameCredentials.mint(
+                   visitor.actor,
+                   attrs(%{user_id: visitor.user.id, share_id: other})
+                 )
+      end
+    end
+  end
+
+  # A share of the tincture `acme/dash` of `owner`'s own athanor, to the
+  # audience `audience` names, as the store holds one.
+  defp tincture_share!(owner, audience) do
+    %{
+      id: Prima.UUID7.generate_id("shr"),
+      athanor_id: owner.athanor.id,
+      publisher: "acme",
+      name: "dash",
+      created_by: owner.user.id
+    }
+    |> Map.merge(audience)
+    |> Arca.Schemas.Share.changeset()
+    |> Arca.Repo.insert!()
+  end
+
+  defp state!(actor, id) do
+    {:ok, %{state: state}} = FrameCredentials.get(actor, id)
+    state
   end
 
   defp paged!(thread, digest) do
