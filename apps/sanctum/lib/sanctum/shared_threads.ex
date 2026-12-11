@@ -160,13 +160,15 @@ defmodule Sanctum.SharedThreads do
   @doc """
   The thread's people and invitations, oldest first, for a person seated
   in it: `%{user_id, name, handle, status: "active", since}` for a person
-  and `%{identifier, status: "invited", since}` for an invitation.
+  and `%{identifier, status: "invited", since}` for an invitation. The
+  reader's own entry carries their two toggles too (`send_mine`,
+  `send_others`, `toggles/5`), which no one else reads.
   """
   @spec people(Prima.Instance.t(), String.t(), String.t()) :: {:ok, [map()]} | {:error, term()}
   def people(instance, user_id, thread_id) when is_binary(user_id) and is_binary(thread_id) do
     with {:ok, _thread} <- seated(instance, user_id, thread_id) do
       case Arca.SharedThreadMembers.people(server(instance), thread_id, user_id) do
-        {:ok, rows} -> {:ok, Enum.map(rows, &person(instance, &1))}
+        {:ok, rows} -> {:ok, Enum.map(rows, &own_toggles(person(instance, &1), &1, user_id))}
         {:error, reason} -> unavailable(reason)
       end
     end
@@ -1247,6 +1249,12 @@ defmodule Sanctum.SharedThreads do
 
   defp person(_instance, %{status: "invited", person_identifier: identifier} = row),
     do: %{identifier: identifier, status: "invited", since: row.created_at}
+
+  # The reader's own seat answers its toggles; another's are its person's.
+  defp own_toggles(person, %{status: "active", user_id: reader} = row, reader),
+    do: Map.merge(person, %{send_mine: row.send_mine, send_others: row.send_others})
+
+  defp own_toggles(person, _row, _reader), do: person
 
   defp message(row) do
     %{
