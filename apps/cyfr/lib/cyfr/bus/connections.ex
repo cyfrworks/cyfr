@@ -4,8 +4,8 @@
 defmodule Cyfr.Bus.Connections do
   @moduledoc """
   The athanor's connections changed, on `Cyfr.Bus.connections/1`: a row
-  written, or a live connection's tool list moved. Readers re-read them;
-  an MCP listener tells its client `tools/list_changed`.
+  written. Readers re-read them; an MCP listener tells its client
+  `tools/list_changed`.
 
   `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
   sets it as it publishes, from the actor or the instance it is given.

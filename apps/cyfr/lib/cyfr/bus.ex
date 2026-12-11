@@ -266,9 +266,9 @@ defmodule Cyfr.Bus do
       struct: Connections,
       match: {:exact, "bus:connections"},
       template: "tenant:<athanor_id>:bus:connections",
-      producers: ["Emissary.External.Provider", "Emissary.External.Server"],
+      producers: ["Emissary.External.Provider"],
       consumers: ["PrismWeb.McpServersLive", "Emissary.MCP.Subscriptions"],
-      reason: "the athanor's connections or their tool lists changed"
+      reason: "the athanor's connections changed"
     },
     %{
       key: :schedules,
