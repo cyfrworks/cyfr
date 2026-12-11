@@ -283,7 +283,9 @@ defmodule PrismWeb.ProgramsLive do
   def handle_event("edit", %{"name" => name}, socket) do
     case socket.assigns.detail do
       %{name: ^name, epoch: epoch} = detail ->
-        read = config(detail)
+        # What an edit sends holds no talk, so what it is compared with
+        # holds none either.
+        read = Map.delete(config(detail), "talk")
         prefill = edit_prefill(read, detail[:talk])
 
         {:noreply,
