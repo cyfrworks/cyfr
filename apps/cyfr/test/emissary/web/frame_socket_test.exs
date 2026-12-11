@@ -1741,19 +1741,30 @@ defmodule Emissary.Web.FrameSocketTest do
 
     defp tell(socket, value), do: Socket.send_text(socket, TinctureWire.tell(value))
 
-    # A shared thread seating `people`, whose page is the state canvas at
-    # `digest`, as a placement leaves it.
-    defp group!(people, digest) do
+    # A shared thread seating `people`, whose page the first of them
+    # placed: the state canvas at `digest`, read from their registry as a
+    # resolver reads it and copied into the thread.
+    defp group!([placer | _] = people, digest) do
       thread = Cyfr.Test.ShareFixtures.thread!(Enum.map(people, & &1.user_id), "Planners")
+      ref = Prima.EntryRef.build("t", "local", @state_name, @version)
 
-      {1, _} =
-        Arca.Repo.update_all(
-          from(t in Arca.Schemas.Thread, where: t.id == ^thread.id),
-          set: [
-            page_ref: "local/#{@state_name}@#{@version}",
-            page_digest: digest,
-            page_by: hd(people).user_id
-          ]
+      {:ok, %{"release_digest" => ^digest, "manifest" => stored}} =
+        Compendium.inspect_entry(placer, ref)
+
+      manifest = if is_binary(stored), do: Jason.decode!(stored), else: stored
+      {:ok, declaration} = Compendium.tincture_declaration(manifest)
+
+      {:ok, _} =
+        Sanctum.SharedThreads.set_page(
+          thread.id,
+          placer,
+          %{
+            reference: %{publisher: "local", name: @state_name, version: @version},
+            version_digest: digest,
+            manifest: manifest,
+            declaration: declaration
+          },
+          nil
         )
 
       thread
@@ -2036,9 +2047,15 @@ defmodule Emissary.Web.FrameSocketTest do
       leaving = state_frame!(alice, digest, group.id)
       theirs = screen!(leaving, ["frame.told", "frame.state"])
 
-      # The end of Alice's right revokes her frame and announces it, as
-      # each transition that ends it does.
-      {:ok, _} = TinctureAuth.revoke_frame(alice, leaving.id)
+      # Another member removes Alice from the group: the removal revokes
+      # her frame and announces it.
+      :ok =
+        Sanctum.SharedThreads.remove(
+          Arca.Test.SuiteBoot.instance(),
+          source.user_id,
+          group.id,
+          user_id: alice.user_id
+        )
 
       for sub <- [1, 2], do: assert(%{"type" => "ended"} = answer(theirs, sub))
 
@@ -2056,21 +2073,77 @@ defmodule Emissary.Web.FrameSocketTest do
       assert %{"type" => "ended", "error" => %{"class" => "unauthenticated"}} = answer(again, 1)
     end
 
-    test "a closed group's put is refused archived", %{source: source} do
+    test "a group's close ends its frame's subscription at its notice, and a put after it is refused",
+         %{source: source} do
       fresh_for_the_case!()
       digest = state_canvas!(source)
       group = group!([source], digest)
       mine = screen!(state_frame!(source, digest, group.id), ["frame.state"])
 
       {:ok, _} =
-        Arca.SharedThreads.archive(
-          Prima.Actor.system(Arca.Test.SuiteBoot.instance()),
-          group.id,
-          source.user_id
-        )
+        Sanctum.SharedThreads.archive(Arca.Test.SuiteBoot.instance(), source.user_id, group.id)
 
-      assert %{"reason" => reason} = put!(mine, 1, "plan", "porto", 0)
-      assert reason in ["archived", "not_found"]
+      assert %{"type" => "ended"} = answer(mine, 1)
+      assert %{"reason" => "not_found"} = put!(mine, 1, "plan", "porto", 0)
+    end
+
+    test "in a shared thread, a member's act on a card reaches another member's screen as a fresh picture, and never the acting member's daily screen",
+         %{source: source} do
+      fresh_for_the_case!()
+      alice = person!("cards-alice-#{System.unique_integer([:positive])}")
+      digest = state_canvas!(source)
+      ^digest = state_canvas!(alice)
+      group = group!([source, alice], digest)
+
+      # Alice's Aqua writes the card, under a turn in a daily thread of hers.
+      actor = Sanctum.Context.actor(alice)
+      {:ok, day} = Arca.Test.Days.thread(actor)
+
+      {:ok, %{turn: turn}} =
+        Arca.TurnStorage.accept_message(actor, day.id, %{
+          message: %{author: alice.user_id, sent_by: "person", content: "go"},
+          turn: %{agent: "aqua", requested_by: alice.user_id, origin: :interactive}
+        })
+
+      {:ok, [%{id: card, revision: base}]} =
+        Aqua.Tape.put_cards(alice, turn, %{
+          fence: turn.fence,
+          cards: [%{"title" => "Trip"}],
+          thread: group.id
+        })
+
+      {:ok, _} =
+        Arca.TurnStorage.finish(actor, turn.id, "cancelled", %{
+          grant: :stored,
+          verify: &Arca.Test.Actor.admits/1,
+          fence: turn.fence
+        })
+
+      acting = state_frame!(source, digest, group.id)
+      _mine = screen!(acting, ["cards.changes"])
+      theirs = screen!(state_frame!(alice, digest, group.id), ["cards.changes"])
+      own_daily = screen!(state_frame!(source, digest, "daily"), ["cards.changes"])
+
+      # The act lands through the store's shared send, naming the frame's
+      # credential, as the frame's own act does.
+      {:ok, %{rows: [_]}} =
+        Arca.Cards.send(Prima.Actor.system(Arca.Test.SuiteBoot.instance()), group.id, %{
+          frame: group.id,
+          canvas: Prima.EntryRef.build("t", "local", @state_name, @version),
+          acts: [
+            %{"card" => card, "act" => "change", "set" => %{"text" => "Saturday"}, "base" => base}
+          ],
+          person_id: source.user_id,
+          origin: :interactive,
+          frame_credential: acting.id
+        })
+
+      # The thread's reset reaches Alice's screen on the thread's row: its
+      # fresh picture holds the card as the act left it.
+      assert %{"type" => "resync"} = answer(theirs, 1)
+      {items, _snapshot} = picture_of(theirs, 1)
+      assert %{"text" => "Saturday"} = Enum.find(items, &(&1["id"] == card))
+      refute_receive {:socket, ^own_daily, _}, 300
     end
 
     test "a picture names the head's revision, and a change at or below it that arrives after is dropped",
