@@ -1279,6 +1279,12 @@ defmodule Emissary.External.Server do
     Enum.map(term, &mask_values(&1, values))
   end
 
+  # A refusal carries the server's own words in a tagged tuple
+  # (`{:outside_error, words}`).
+  defp mask_values(term, values) when is_tuple(term) do
+    term |> Tuple.to_list() |> mask_values(values) |> List.to_tuple()
+  end
+
   defp mask_values(term, _values), do: term
 
   # A reason as the log prints it. The injected values are masked in the

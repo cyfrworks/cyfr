@@ -490,7 +490,9 @@ defmodule Emissary.External.ServerTest do
       {:ok, ctx: Sanctum.TestContext.local(), stub: stub}
     end
 
-    defp call_answering(name, ctx, stub, headers, text) do
+    # The call's answer, or, answered `:error`, its refusal: the upstream
+    # then answers the call with a JSON-RPC error whose message is `text`.
+    defp call_answering(name, ctx, stub, headers, text, answered \\ :result) do
       HTTPStub.stub(stub, "POST", "/mcp", fn conn ->
         {:ok, body, conn} = Plug.Conn.read_body(conn)
         request = Jason.decode!(body)
@@ -502,11 +504,20 @@ defmodule Emissary.External.ServerTest do
             "tools/call" -> %{"echo" => text.(Map.new(conn.req_headers))}
           end
 
+        reply =
+          case {request["method"], answered} do
+            {"tools/call", :error} ->
+              %{"error" => %{"code" => -32_000, "message" => result["echo"]}}
+
+            _result ->
+              %{"result" => result}
+          end
+
         conn
         |> Plug.Conn.put_resp_content_type("application/json")
         |> Plug.Conn.resp(
           200,
-          Jason.encode!(%{"jsonrpc" => "2.0", "id" => request["id"], "result" => result})
+          Jason.encode!(Map.merge(%{"jsonrpc" => "2.0", "id" => request["id"]}, reply))
         )
       end)
 
@@ -524,8 +535,14 @@ defmodule Emissary.External.ServerTest do
         )
       end)
 
-      assert {:ok, %{"echo" => echo}} = Server.call_tool(pid, "echo", %{})
-      echo
+      case answered do
+        :result ->
+          assert {:ok, %{"echo" => echo}} = Server.call_tool(pid, "echo", %{})
+          echo
+
+        :error ->
+          Server.call_tool(pid, "echo", %{})
+      end
     end
 
     test "masks resolved secret header values, and the bare token after its scheme", %{
@@ -556,6 +573,29 @@ defmodule Emissary.External.ServerTest do
         )
 
       assert echo == ["debug: got header [REDACTED] from you", "token was [REDACTED]"]
+    end
+
+    test "masks a resolved header value the server's error quotes, keeping its own words' tag",
+         %{name: name, ctx: ctx, stub: stub} do
+      {:ok, _} =
+        Sanctum.TestContext.create_vault(ctx, %{
+          name: "mask-error-token",
+          kind: "api_key",
+          fields: %{"token" => "sk-error-secret-token"},
+          destination: %{"hosts" => ["127.0.0.1"], "scheme" => "http", "port" => stub.port}
+        })
+
+      refused =
+        call_answering(
+          name,
+          ctx,
+          stub,
+          %{"authorization" => "Bearer vault:mask-error-token"},
+          fn headers -> "bad credential #{headers["authorization"]}" end,
+          :error
+        )
+
+      assert refused == {:error, {:outside_error, "bad credential [REDACTED]"}}
     end
 
     test "masks every literal header value it sent, whatever the header is named", %{
