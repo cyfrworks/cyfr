@@ -812,10 +812,12 @@ defmodule Aqua.Providers.ThreadsTest do
 
   # Fires once, in the calling process, after the first read of the
   # thread's turns, the verb's own check of the calling turn: the turn
-  # ends there, between the call's admission and the store's commit.
+  # ends there, between the call's admission and the store's commit. Only
+  # the handler armed last fires, so each call ends its own turn alone.
   @doc false
-  def end_turn(_event, _measurements, metadata, %{test: test, stop: stop}) do
-    if self() == test and Process.get(:end_turn) == :armed and metadata[:source] == "turns" do
+  def end_turn(_event, _measurements, metadata, %{test: test, stop: stop, handler: handler}) do
+    if self() == test and Process.get(:end_turn) == {:armed, handler} and
+         metadata[:source] == "turns" do
       Process.put(:end_turn, :fired)
       stop.()
     end
@@ -834,11 +836,12 @@ defmodule Aqua.Providers.ThreadsTest do
     :ok =
       :telemetry.attach(handler, [:arca, :repo, :query], &__MODULE__.end_turn/4, %{
         test: self(),
-        stop: stop
+        stop: stop,
+        handler: handler
       })
 
     on_exit(fn -> :telemetry.detach(handler) end)
-    Process.put(:end_turn, :armed)
+    Process.put(:end_turn, {:armed, handler})
   end
 
   test "page, put and card.put with the turn ended between admission and commit change nothing",
