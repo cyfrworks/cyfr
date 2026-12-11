@@ -562,6 +562,78 @@ defmodule Sanctum.Questions do
   end
 
   @doc """
+  What a visit's run of the caller `caller` (its text) would use now of
+  the context's recipient's standing answers for the reagent `publisher`
+  and `name`, each line decided as `ask/4` decides it for a visit's run:
+  an `http` or `storage` line by its one answer that stands now, for this
+  caller exactly, under the line's own digest; a `credential` or `secret`
+  line by this caller's deny, else by each allow that stands now and
+  names one of the recipient's own active entries that fits the need the
+  newest installed version declares, never a share given to the
+  recipient. An `ask` or `tool` line is no use. `{:ok, uses}`, each
+  `%{line: text, effect: "allow" | "deny", entry: nil | %{vault_entry_id:
+  id, name: name}}`; `{:ok, []}` for a reagent not installed or a context
+  with no recipient; `{:error, :invalid}` for a caller that is no
+  caller's text; `{:error, :unavailable}` for a store that cannot answer.
+  What a share's card lists (`Sanctum.Shares`).
+  """
+  @spec visit_uses(Context.t(), String.t(), String.t(), String.t()) ::
+          {:ok, [map()]} | {:error, :invalid | :unavailable}
+  def visit_uses(%Context{} = ctx, publisher, name, caller)
+      when is_binary(publisher) and is_binary(name) and is_binary(caller) do
+    asker = %Prima.EntryRef{kind: @reagent, namespace: publisher, name: name}
+
+    with {:ok, _caller} <- Caller.decode(caller),
+         {:ok, recipient} <- asked(recipient(ctx)),
+         {:ok, newest} <- installed(Entries.get_latest(ctx, name, publisher, @reagent)),
+         {:ok, rows} <- read(standing_rows(ctx, recipient, asker)),
+         {:ok, sources} <- sources(ctx, recipient) do
+      visit = owned(sources, :visit)
+
+      {:ok,
+       rows
+       |> Enum.map(& &1.line)
+       |> Enum.uniq()
+       |> Enum.flat_map(&visit_use(rows, &1, caller, newest.manifest, visit))}
+    else
+      {:error, :none} -> {:ok, []}
+      {:error, :unavailable} -> {:error, :unavailable}
+      {:error, _invalid} -> {:error, :invalid}
+    end
+  end
+
+  defp installed({:error, outage}) when Entries.is_outage(outage), do: {:error, :unavailable}
+  defp installed({:error, _absent}), do: {:error, :none}
+  defp installed({:ok, row}), do: {:ok, row}
+
+  defp visit_use(rows, text, caller, manifest, sources) do
+    digest = line_digest(text)
+
+    case Line.decode(text) do
+      {:ok, {kind, _subject} = line} when kind in [:http, :storage] ->
+        case covering(rows, line, digest, caller) do
+          %{effect: effect} -> [%{line: text, effect: effect, entry: nil}]
+          nil -> []
+        end
+
+      {:ok, {kind, _subject} = line} when kind in @with_entry ->
+        own = own_live(rows, line, digest, caller)
+
+        with nil <- Enum.find(own, &(&1.effect == "deny")),
+             {:ok, %{need: need}} <- declaration(manifest, line) do
+          for {_row, c} <- allowed_pairs(own, candidates(sources, need, kind)),
+              do: %{line: text, effect: "allow", entry: Map.put(identity(c), :name, c.name)}
+        else
+          %{effect: "deny"} -> [%{line: text, effect: "deny", entry: nil}]
+          {:error, _undeclared} -> []
+        end
+
+      _ask_tool_or_unread ->
+        []
+    end
+  end
+
+  @doc """
   The own entries and shares a card of a `credential` or `secret` line
   (`kind`) would offer the context's recipient for the declared need
   `need` (`Prima.Manifest.Needs.from_manifest/1`'s), ranked as the module
@@ -1208,8 +1280,8 @@ defmodule Sanctum.Questions do
   # otherwise; unnamed, the one allowed entry is used, and none or several
   # ask. An allowed entry counts only while it fits and is live.
   defp pick(rows, line, digest, question, candidates) do
-    own = Enum.filter(live(rows, line, digest), &(&1.caller == question.caller))
-    allowed = for row <- own, row.effect == "allow", c <- candidates, held?(row, c), do: {row, c}
+    own = own_live(rows, line, digest, question.caller)
+    allowed = allowed_pairs(own, candidates)
     named = Enum.find(candidates, &(&1.source == "own" and &1.name == question.connection))
 
     cond do
@@ -1230,6 +1302,14 @@ defmodule Sanctum.Questions do
         nil
     end
   end
+
+  # The live rows of the caller exactly.
+  defp own_live(rows, line, digest, caller),
+    do: Enum.filter(live(rows, line, digest), &(&1.caller == caller))
+
+  # Each allow among `own` with the candidate it names.
+  defp allowed_pairs(own, candidates),
+    do: for(row <- own, row.effect == "allow", c <- candidates, held?(row, c), do: {row, c})
 
   defp allowed_state(row, candidate) do
     entry = identity(candidate)

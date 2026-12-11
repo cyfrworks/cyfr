@@ -83,13 +83,6 @@ defmodule Sanctum.Shares do
     "Recipients use your provider limits up to the caps you set and never see the credential. You can revoke the share at any time."
   ]
 
-  @tincture_warnings [
-    "Whoever visits it runs it as you, in your athanor, on your answers, keys and budget.",
-    "An always you give later serves every visitor too.",
-    "Its state, used by your window alone until now, opens to its visitors: they see it, change it and see who wrote each key.",
-    "You can revoke the share at any time."
-  ]
-
   @typedoc "What a share announces happened to it."
   @type kind :: Prima.ShareKinds.t()
 
@@ -161,12 +154,13 @@ defmodule Sanctum.Shares do
          {:ok, caps} <- caps_param(params),
          {:ok, source} <- source_param(params),
          {:ok, shown} <- shareable(ctx, source),
+         {:ok, to} <- audience_shown(ctx, audience),
          :ok <- not_shared(ctx, source, audience) do
       # The share's id is drawn here, with the store's generator, so its
       # line's words name it; the store writes both in one transaction.
       id = Prima.UUID7.generate_id("shr")
       attrs = source |> source_attrs() |> Map.merge(audience) |> Map.merge(caps)
-      change = sharing_change("share.create", attrs, shown, audience, caps)
+      change = sharing_change("share.create", attrs, shown, to, caps)
 
       with :ok <- Authz.check(ctx, :credential_sharing, change),
            {:ok, share} <-
@@ -260,11 +254,12 @@ defmodule Sanctum.Shares do
           arguments = %{share_id: id, audience: audience, expected: expected}
 
           with {:ok, shown} <- shown(ctx, share_source(share)),
+               {:ok, to} <- audience_shown(ctx, audience),
                :ok <-
                  Authz.confirm(
                    ctx,
                    :credential_sharing,
-                   sharing_change("share.set_audience", arguments, shown, audience, %{})
+                   sharing_change("share.set_audience", arguments, shown, to, %{})
                  ),
                do: write_audience(ctx, share, expected, audience)
 
@@ -928,8 +923,18 @@ defmodule Sanctum.Shares do
     with {:ok, manifest} <- tincture_manifest(ctx, publisher, name),
          {:ok, reagents} <- reagents(manifest),
          {:ok, answers} <-
-           standing(ctx, Caller.encode({:tincture, publisher <> "." <> name}), reagents) do
-      {:ok, {:tincture, name, card(ctx, reagents, answers)}}
+           standing(ctx, Caller.encode({:tincture, publisher <> "." <> name}), reagents),
+         {:ok, shared?} <- ever_shared(ctx, {:tincture, publisher, name}) do
+      {:ok, {:tincture, name, card(reagents, answers, shared?)}}
+    end
+  end
+
+  # Whether any share of `source` was ever made in the athanor, active or
+  # revoked.
+  defp ever_shared(ctx, source) do
+    case Store.list(Context.actor(ctx)) do
+      {:ok, shares} -> {:ok, Enum.any?(shares, &(share_source(&1) == source))}
+      {:error, _unanswered} -> {:error, :unavailable}
     end
   end
 
@@ -968,14 +973,13 @@ defmodule Sanctum.Shares do
     end
   end
 
-  # The owner's standing answers for those reagents that serve the
-  # tincture's runs: an answer for any caller, or for the tincture.
+  # The owner's standing answers for those reagents that a visit's run of
+  # the tincture would use now, read by the rule the run reads them by
+  # (`Sanctum.Questions.visit_uses/4`).
   defp standing(ctx, caller, reagents) do
-    callers = [Caller.any(), caller]
-
     collect(reagents, fn {_reference, publisher, name} ->
-      case Sanctum.Questions.answers(ctx, publisher, name) do
-        {:ok, %{answers: answers}} -> {:ok, Enum.filter(answers, &(&1.caller in callers))}
+      case Sanctum.Questions.visit_uses(ctx, publisher, name, caller) do
+        {:ok, uses} -> {:ok, uses}
         {:error, _unanswered} -> {:error, :unavailable}
       end
     end)
@@ -986,13 +990,13 @@ defmodule Sanctum.Shares do
   end
 
   # A tincture share's card: the reagents its manifest names, the owner's
-  # standing answers for them by kind, never a value, and what a visit
-  # spends and opens.
-  defp card(ctx, reagents, answers) do
+  # standing answers for them a visit's run would use now, by kind, never
+  # a value, and what a visit spends and opens.
+  defp card(reagents, answers, shared?) do
     by_kind =
       Enum.reduce(answers, %{}, fn answer, acc ->
-        case answer_item(ctx, answer) do
-          {kind, item} -> Map.update(acc, kind, [item], &[item | &1])
+        case answer_item(answer) do
+          {kind, item} -> Map.update(acc, kind, [fitted(item)], &[fitted(item) | &1])
           nil -> acc
         end
       end)
@@ -1007,7 +1011,23 @@ defmodule Sanctum.Shares do
     lists
     |> Enum.flat_map(fn {name, items} -> bounded(name, items) end)
     |> Map.new()
-    |> Map.put("warnings", @tincture_warnings)
+    |> Map.put("warnings", tincture_warnings(shared?))
+  end
+
+  # What a tincture's card says of its state: that only the owner's window
+  # used it is true while no share of it was ever made (a share is never
+  # deleted, `Arca.Shares`), since a visit may have come through any.
+  defp tincture_warnings(shared?) do
+    [
+      "Whoever visits it runs it as you, in your athanor, on your answers, keys and budget.",
+      "An always you give later serves every visitor too.",
+      if(shared?,
+        do: "Its state opens to its visitors: they see it, change it and see who wrote each key.",
+        else:
+          "Its state, used by your window alone until now, opens to its visitors: they see it, change it and see who wrote each key."
+      ),
+      "You can revoke the share at any time."
+    ]
   end
 
   # A list past the confirmation's bound shows its first items and the
@@ -1021,10 +1041,28 @@ defmodule Sanctum.Shares do
     end
   end
 
+  # An item the confirmation's bound cannot hold whole, cut to it at a
+  # character's edge and marked, so no answer the owner could give
+  # prevents a share; the bound stays the preview's.
+  defp fitted(item) do
+    max = Prima.Confirmation.Preview.max_text()
+
+    if byte_size(item) <= max,
+      do: item,
+      else: whole_characters(binary_part(item, 0, max - byte_size("…"))) <> "…"
+  end
+
+  # A cut that split a character steps back to its start.
+  defp whole_characters(bytes) do
+    if String.valid?(bytes),
+      do: bytes,
+      else: whole_characters(binary_part(bytes, 0, byte_size(bytes) - 1))
+  end
+
   # One standing answer as its card names it, by kind, never a value: an
   # address, a key by its entry's name, a storage act with its pattern, a
   # secret by name. An answer that refuses says so.
-  defp answer_item(ctx, %{line: line, effect: effect} = answer) do
+  defp answer_item(%{line: line, effect: effect} = answer) do
     refused = if effect == "deny", do: " (always refused)", else: ""
 
     case Prima.Question.Line.decode(line) do
@@ -1032,29 +1070,22 @@ defmodule Sanctum.Shares do
         {"addresses", host <> refused}
 
       {:ok, {:credential, {need, target}}} ->
-        {"keys", "#{need} for #{target}#{used(ctx, answer)}#{refused}"}
+        {"keys", "#{need} for #{target}#{used(answer)}#{refused}"}
 
       {:ok, {:storage, {act, path}}} ->
         {"storage", "#{act} #{path}#{refused}"}
 
       {:ok, {:secret, need}} ->
-        {"secrets", "#{need}#{used(ctx, answer)}#{refused}"}
+        {"secrets", "#{need}#{used(answer)}#{refused}"}
 
       _other_kind ->
         nil
     end
   end
 
-  # The entry an allow names, by the name its person sees it under.
-  defp used(ctx, %{vault_entry_id: id}) when is_binary(id) do
-    case entry_name(ctx, id) do
-      nil -> ""
-      name -> ": " <> name
-    end
-  end
-
-  defp used(_ctx, %{share_id: id}) when is_binary(id), do: ": a key shared with you"
-  defp used(_ctx, _answer), do: ""
+  # The entry an allow uses, by the name its person sees it under.
+  defp used(%{entry: %{name: name}}), do: ": " <> name
+  defp used(_deny), do: ""
 
   # The change a creation or a widening confirms: the source by its name,
   # the audience and caps, and for a tincture its card.
@@ -1153,12 +1184,27 @@ defmodule Sanctum.Shares do
 
   defp usage_days(_days), do: {:error, :invalid_days}
 
-  # What a person proving a share is shown: who it is offered to and its
-  # caps, never a value.
-  defp sharing_details(%{audience: audience}, caps) do
-    %{"audience" => audience}
-    |> Map.merge(cap_details(caps))
+  # What a person proving a share is shown: who it is offered to
+  # (`audience_shown/2`) and its caps, never a value.
+  defp sharing_details(to, caps), do: Map.merge(to, cap_details(caps))
+
+  # Who a share is offered to, as its owner reads it: everyone, or a chat
+  # by the name the owner's own seat there reads (a pair by its other
+  # person), so two chats never show one card; the confirmation's
+  # arguments bind the chat's id. A chat the owner holds no seat in is
+  # refused as the store refuses it.
+  defp audience_shown(_ctx, %{audience: "everyone"}), do: {:ok, %{"audience" => "everyone"}}
+
+  defp audience_shown(ctx, %{audience: "thread", thread_id: thread_id}) do
+    case Sanctum.SharedThreads.get(ctx.instance, ctx.user_id, thread_id) do
+      {:ok, thread} -> {:ok, %{"audience" => "thread", "chat" => chat_name(thread)}}
+      {:error, {:not_found, _what, _id}} -> {:error, :not_member}
+      {:error, _unanswered} -> {:error, :unavailable}
+    end
   end
+
+  defp chat_name(%{kind: "pair", with: %{name: name}}), do: name
+  defp chat_name(%{title: title}), do: title
 
   defp cap_details(caps) when map_size(caps) == 0, do: %{}
 

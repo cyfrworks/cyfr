@@ -63,6 +63,22 @@ defmodule Sanctum.SharesTest do
   @inside "https://api.example.com/v1/quotes"
   @everyone %{audience: "everyone", thread_id: nil}
 
+  # A reagent's need of a key for api.example.com, attached to its
+  # requests: what a `credential key api.example.com` or `secret key` line
+  # is decided against.
+  @key_need %{
+    "caps" => %{"egress" => %{"domains" => ["api.example.com"]}},
+    "needs" => %{
+      "key" => %{
+        "type" => "api_key:example.com",
+        "reason" => "read tables",
+        "hosts" => ["api.example.com"],
+        "fields" => ["key"],
+        "attach" => %{"in" => "header", "name" => "x-api-key", "template" => "{value}"}
+      }
+    }
+  }
+
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
 
@@ -205,6 +221,55 @@ defmodule Sanctum.SharesTest do
       })
 
     "t:local." <> name
+  end
+
+  # A reagent `publisher`.`name` installed in the owner's athanor as the
+  # Compendium installs one, so a standing answer can name its lines.
+  defp reagent!(owner, publisher, name, manifest \\ %{}) do
+    now = DateTime.utc_now()
+
+    {:ok, _row} =
+      Arca.EntryStorage.put_entry(Context.actor(owner), %{
+        id: "cmp_#{name}_#{uniq()}",
+        name: name,
+        version: "1.0.0",
+        kind: "r",
+        description: name,
+        tags: "[]",
+        digest: "sha256:" <> String.duplicate("d", 64),
+        release_digest: "sha256:" <> String.duplicate("e", 64),
+        size: 100,
+        exports: "[]",
+        manifest: Jason.encode!(Map.merge(%{"version" => "1.0.0"}, manifest)),
+        publisher: publisher,
+        publisher_id: "local|local|shares",
+        source: "filesystem",
+        signature_verified: false,
+        inserted_at: now,
+        updated_at: now
+      })
+
+    :ok
+  end
+
+  # The owner's standing answer `answer` for the reagent `publisher` and
+  # `name` as a visit's run of the tincture `reference` reads one: for the
+  # tincture's caller exactly, given under its line's own digest.
+  defp for_visits!(owner, reference, publisher, name, answer) do
+    "t:" <> tincture = reference
+
+    answered!(
+      owner,
+      publisher,
+      name,
+      Map.merge(
+        %{
+          caller: "tincture:" <> tincture,
+          declaration_digest: Sanctum.Questions.line_digest(answer.line)
+        },
+        answer
+      )
+    )
   end
 
   # The owner shares the tincture `reference` with the audience `over`
@@ -1045,6 +1110,7 @@ defmodule Sanctum.SharesTest do
             {created, "share.create", entry.name,
              %{
                "audience" => "thread",
+               "chat" => traders.title,
                "person_daily" => "5",
                "total_daily" => "no limit",
                "warnings" => [
@@ -1520,28 +1586,23 @@ defmodule Sanctum.SharesTest do
            "for them by kind, never a value, and says what a visit spends and opens",
          %{terry: terry, alice: alice} do
       traders = thread!(terry, [alice])
-      key = key!(terry)
+      key = key!(terry, %{fields: %{"key" => @secret}})
+      disclosed = key!(terry, %{fields: %{"key" => @secret}, disclose: true})
       reference = tincture!(terry, ["r:acme.weather", %{"ref" => "r:acme.tables"}])
       "t:local." <> name = reference
+      reagent!(terry, "acme", "weather", @key_need)
+      reagent!(terry, "acme", "tables", @key_need)
+      visits = &for_visits!(terry, reference, "acme", &1, &2)
 
-      # Given before the share: each kind, an answer for another caller,
-      # and one for a reagent the manifest does not name.
-      answered!(terry, "acme", "weather", %{line: "http api.weather.example"})
-
-      answered!(terry, "acme", "weather", %{
-        line: "credential WEATHER_KEY api.weather.example",
-        vault_entry_id: key.id
-      })
-
-      answered!(terry, "acme", "tables", %{line: "storage write tables/*"})
-
-      answered!(terry, "acme", "tables", %{
-        line: "http ads.example",
-        effect: "deny",
-        caller: "tincture:local." <> name
-      })
-
-      answered!(terry, "acme", "tables", %{line: "http elsewhere.example", caller: "device:d1"})
+      # Given before the share, as a visit's run reads them: each kind;
+      # and, for no visit, an answer for any caller, one for another
+      # caller, and one for a reagent the manifest does not name.
+      visits.("weather", %{line: "http api.weather.example"})
+      visits.("weather", %{line: "credential key api.example.com", vault_entry_id: key.id})
+      visits.("tables", %{line: "storage write tables/*"})
+      visits.("tables", %{line: "http ads.example", effect: "deny"})
+      visits.("tables", %{line: "http anyone.example", caller: "any"})
+      visits.("tables", %{line: "http elsewhere.example", caller: "device:d1"})
       answered!(terry, "acme", "other", %{line: "http other.example"})
 
       to_traders = %{audience: "thread", thread_id: traders.id}
@@ -1556,7 +1617,7 @@ defmodule Sanctum.SharesTest do
       assert_received {:posted, _thread}
 
       # Given after the share: the widening's card shows it.
-      answered!(terry, "acme", "tables", %{line: "secret TABLES_TOKEN", vault_entry_id: key.id})
+      visits.("tables", %{line: "secret key", vault_entry_id: disclosed.id})
 
       assert {:error, {:confirmation_required, %{id: widened}}} =
                Shares.set_audience(terry, %{
@@ -1576,7 +1637,7 @@ defmodule Sanctum.SharesTest do
       card = %{
         "reagents" => ["r:acme.weather", "r:acme.tables"],
         "addresses" => ["api.weather.example", "ads.example (always refused)"],
-        "keys" => ["WEATHER_KEY for api.weather.example: " <> key.name],
+        "keys" => ["key for api.example.com: " <> key.name],
         "storage" => ["write tables/*"],
         "warnings" => warnings
       }
@@ -1585,13 +1646,21 @@ defmodule Sanctum.SharesTest do
             {created, "share.create",
              Map.merge(card, %{
                "audience" => "thread",
+               "chat" => traders.title,
                "person_daily" => "5",
                "total_daily" => "no limit"
              })},
             {widened, "share.set_audience",
              Map.merge(card, %{
                "audience" => "everyone",
-               "secrets" => ["TABLES_TOKEN: " <> key.name]
+               "secrets" => ["key: " <> disclosed.name],
+               # Its share was made: a visit may have used its state since.
+               "warnings" =>
+                 List.replace_at(
+                   warnings,
+                   2,
+                   "Its state opens to its visitors: they see it, change it and see who wrote each key."
+                 )
              })}
           ] do
         record = confirmation!(terry, id)
@@ -1604,6 +1673,7 @@ defmodule Sanctum.SharesTest do
                  })
 
         refute record.preview =~ @secret
+        refute record.preview =~ "anyone.example"
         refute record.preview =~ "elsewhere.example"
         refute record.preview =~ "other.example"
       end
@@ -1613,9 +1683,10 @@ defmodule Sanctum.SharesTest do
            "count of the rest",
          %{terry: terry} do
       reference = tincture!(terry, ["r:acme.weather"])
+      reagent!(terry, "acme", "weather")
 
       for n <- 1..70 do
-        answered!(terry, "acme", "weather", %{line: "http host#{100 + n}.example"})
+        for_visits!(terry, reference, "acme", "weather", %{line: "http host#{100 + n}.example"})
       end
 
       assert {:error, {:confirmation_required, %{id: id}}} =
@@ -1624,6 +1695,152 @@ defmodule Sanctum.SharesTest do
       %{"details" => details} = Jason.decode!(confirmation!(terry, id).preview)
       assert length(details["addresses"]) == 64
       assert details["addresses_more"] == "6 more"
+    end
+
+    # The owner's confirm on the card is the share: one into a chat names
+    # the chat as its owner reads it, a pair by its other person, so two
+    # chats never show one card.
+    test "a share into a chat names the chat on its card as its owner reads it, a pair by " <>
+           "its other person; a move names the chat it moves to",
+         %{terry: terry, alice: alice} do
+      reference = tincture!(terry)
+      traders = thread!(terry, [alice])
+      bakers = thread!(terry, [person!("Bob")])
+      {:ok, pair} = SharedThreads.pair(terry.instance, terry.user_id, alice.user_id)
+
+      card = fn thread ->
+        assert {:error, {:confirmation_required, %{id: id}}} =
+                 Shares.create(terry, %{
+                   tincture: reference,
+                   audience: "thread",
+                   thread_id: thread.id
+                 })
+
+        Jason.decode!(confirmation!(terry, id).preview)["details"]
+      end
+
+      assert %{"audience" => "thread", "chat" => chat} = card.(traders)
+      assert chat == traders.title
+      assert card.(bakers)["chat"] == bakers.title
+      assert card.(pair)["chat"] == "Alice"
+      refute card.(traders) == card.(bakers)
+
+      to_traders = %{audience: "thread", thread_id: traders.id}
+      share = tincture_share!(terry, reference, to_traders)
+
+      assert {:error, {:confirmation_required, %{id: moved}}} =
+               Shares.set_audience(terry, %{
+                 share_id: share.id,
+                 audience: "thread",
+                 thread_id: bakers.id,
+                 expected: to_traders
+               })
+
+      assert Jason.decode!(confirmation!(terry, moved).preview)["details"]["chat"] == bakers.title
+    end
+
+    # No answer the owner could give prevents a share: an item past the
+    # preview's bound is shown cut to it, at a character's edge, and marked.
+    test "an item on its card past the confirmation's bound is shown cut to it, visibly, at a " <>
+           "character's edge",
+         %{terry: terry} do
+      reference = tincture!(terry, ["r:acme.tables"])
+      "t:local." <> name = reference
+      reagent!(terry, "acme", "tables")
+
+      # Cut at the bound, the last character is split: the cut steps back.
+      path =
+        Enum.join(
+          [String.duplicate("a", 208) | List.duplicate(String.duplicate("é", 101), 4)],
+          "/"
+        )
+
+      assert byte_size(path) == 1020
+      line = "storage write " <> path
+
+      assert {:ok, _row} =
+               Sanctum.Questions.set(
+                 terry,
+                 "acme",
+                 "tables",
+                 line,
+                 Sanctum.Questions.line_digest(line),
+                 %Prima.Question.Standing{effect: :allow, caller: {:tincture, "local." <> name}}
+               )
+
+      assert {:error, {:confirmation_required, %{id: id}}} =
+               Shares.create(terry, %{tincture: reference, audience: "everyone"})
+
+      %{"details" => %{"storage" => [shown]}} = Jason.decode!(confirmation!(terry, id).preview)
+      full = "write " <> path
+      assert byte_size(full) > Prima.Confirmation.Preview.max_text()
+      assert String.ends_with?(shown, "…")
+      kept = binary_part(shown, 0, byte_size(shown) - byte_size("…"))
+      assert String.valid?(kept)
+      assert String.starts_with?(full, kept)
+      assert byte_size(kept) == Prima.Confirmation.Preview.max_text() - byte_size("…") - 1
+    end
+
+    # A visit's run uses its owner's own entries alone, and only answers
+    # that stand: the card lists nothing else.
+    test "a share's card lists what a visit's run can use now: no key shared with the owner, " <>
+           "no answer past its time",
+         %{terry: terry, alice: alice} do
+      reference = tincture!(terry, ["r:acme.tables"])
+      reagent!(terry, "acme", "tables", @key_need)
+      own = key!(terry, %{fields: %{"key" => @secret}})
+      borrowed = share!(alice, key!(alice, %{fields: %{"key" => @secret}}))
+      visits = &for_visits!(terry, reference, "acme", "tables", &1)
+      key_line = "credential key api.example.com"
+
+      visits.(%{line: key_line, vault_entry_id: own.id})
+      visits.(%{line: key_line, share_id: borrowed.id})
+      visits.(%{line: "http api.example.com"})
+
+      visits.(%{
+        line: "http expired.example",
+        until: DateTime.add(DateTime.utc_now(), -60, :second)
+      })
+
+      assert {:error, {:confirmation_required, %{id: id}}} =
+               Shares.create(terry, %{tincture: reference, audience: "everyone"})
+
+      details = Jason.decode!(confirmation!(terry, id).preview)["details"]
+
+      assert {details["addresses"], details["keys"]} ==
+               {["api.example.com"], ["key for api.example.com: " <> own.name]}
+    end
+
+    # Once a share of the tincture was made, someone may have visited
+    # through it: only its first share says its state was the owner's alone.
+    test "only a tincture's first share says its state was used by the owner's window alone",
+         %{terry: terry, alice: alice} do
+      reference = tincture!(terry)
+      traders = thread!(terry, [alice])
+      to_traders = %{audience: "thread", thread_id: traders.id}
+
+      alone =
+        "Its state, used by your window alone until now, opens to its visitors: they see it, " <>
+          "change it and see who wrote each key."
+
+      opens =
+        "Its state opens to its visitors: they see it, change it and see who wrote each key."
+
+      warnings = fn audience ->
+        assert {:error, {:confirmation_required, %{id: id}}} =
+                 Shares.create(terry, Map.put(audience, :tincture, reference))
+
+        Jason.decode!(confirmation!(terry, id).preview)["details"]["warnings"]
+      end
+
+      assert alone in warnings.(to_traders)
+      first = tincture_share!(terry, reference, to_traders)
+      assert {:ok, _visit} = Shares.visit(alice, first.id)
+      :ok = revoke!(terry, first)
+
+      later = warnings.(@everyone)
+      assert opens in later
+      refute alone in later
     end
 
     test "a tincture shared to a chat writes one line there by its owner with its visit " <>

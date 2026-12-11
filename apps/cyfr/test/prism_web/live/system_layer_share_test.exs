@@ -513,11 +513,12 @@ defmodule PrismWeb.SystemLayerShareTest do
          %{ctx: ctx, view: view, plans: plans, threads: threads} do
       key = key!(ctx)
       reference = tincture!(ctx, "atlas", ["r:acme.weather"])
+      weather!(ctx)
       for n <- 1..64, do: answered!(ctx, %{line: "http host#{100 + n}.example"})
       answered!(ctx, %{line: "http ads.example", effect: "deny"})
 
       answered!(ctx, %{
-        line: "credential WEATHER_KEY api.weather.example",
+        line: "credential weather_key api.weather.example",
         vault_entry_id: key.id
       })
 
@@ -547,10 +548,11 @@ defmodule PrismWeb.SystemLayerShareTest do
       card = details(view, preview)
 
       assert card["Shared with"] == "thread"
+      assert card["The chat"] == plans.title
       assert card["Reagents it runs"] == "r:acme.weather"
       assert length(String.split(card["Addresses it may reach"], ", ")) == 64
       assert card["More addresses"] == "1 more"
-      assert card["Keys it may use"] == "WEATHER_KEY for api.weather.example: " <> key.name
+      assert card["Keys it may use"] == "weather_key for api.weather.example: " <> key.name
       assert card["Before you share"] =~ "An always you give later serves every visitor too."
       refute render(view) =~ @secret
 
@@ -640,23 +642,49 @@ defmodule PrismWeb.SystemLayerShareTest do
   # A tincture of the person's own athanor, `t:local.<name>`, its manifest
   # naming `reagents`, as the registry holds one installed.
   defp tincture!(ctx, name, reagents \\ []) do
-    actor = Sanctum.Context.actor(ctx)
-    now = DateTime.utc_now()
-
-    manifest = %{
+    install!(ctx, "t", "local", name, %{
       "name" => name,
       "version" => "1.0.0",
       "publisher" => "local",
       "tincture" => %{"entry" => "index.html"},
       "dependencies" => %{"static" => reagents}
-    }
+    })
+
+    "t:local." <> name
+  end
+
+  # `r:acme.weather`, needing the weather key for api.weather.example: what
+  # a visit's run decides its lines against.
+  defp weather!(ctx) do
+    install!(ctx, "r", "acme", "weather", %{
+      "name" => "weather",
+      "version" => "1.0.0",
+      "publisher" => "acme",
+      "caps" => %{"egress" => %{"domains" => ["api.weather.example"]}},
+      "needs" => %{
+        "weather_key" => %{
+          "type" => "api_key:weather.example",
+          "reason" => "read the weather",
+          "hosts" => ["api.weather.example"],
+          "fields" => ["KEY"],
+          "attach" => %{"in" => "header", "name" => "x-api-key", "template" => "{value}"}
+        }
+      }
+    })
+  end
+
+  # An entry of the person's athanor, registered as the Compendium
+  # registers one.
+  defp install!(ctx, kind, publisher, name, manifest) do
+    actor = Sanctum.Context.actor(ctx)
+    now = DateTime.utc_now()
 
     {:ok, _row} =
       Arca.EntryStorage.put_entry(actor, %{
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: "1.0.0",
-        kind: "t",
+        kind: kind,
         description: name,
         tags: "[]",
         digest: "sha256:" <> String.duplicate("d", 64),
@@ -664,7 +692,7 @@ defmodule PrismWeb.SystemLayerShareTest do
         size: 100,
         exports: "[]",
         manifest: Jason.encode!(manifest),
-        publisher: "local",
+        publisher: publisher,
         publisher_id: "local|local|sheet",
         source: "filesystem",
         signature_verified: false,
@@ -677,7 +705,7 @@ defmodule PrismWeb.SystemLayerShareTest do
     {:ok, :acknowledged} =
       Arca.StorageProjectionChanges.replace(actor, "entries", token, fn -> :acknowledged end)
 
-    "t:local." <> name
+    :ok
   end
 
   # An attach-only key of the person's own, holding the secret no card shows.
@@ -698,7 +726,8 @@ defmodule PrismWeb.SystemLayerShareTest do
     view
   end
 
-  # A standing answer of the person's for `r:acme.weather`.
+  # A standing answer of the person's for `r:acme.weather` as a visit's
+  # run of atlas reads one: for its caller exactly, under its line's digest.
   defp answered!(ctx, answer) do
     {:ok, _row} =
       Arca.Questions.put_standing(
@@ -708,8 +737,8 @@ defmodule PrismWeb.SystemLayerShareTest do
             publisher: "acme",
             kind: "r",
             name: "weather",
-            declaration_digest: String.duplicate("a", 64),
-            caller: "any",
+            declaration_digest: Sanctum.Questions.line_digest(answer.line),
+            caller: "tincture:local.atlas",
             effect: "allow",
             until: nil
           },

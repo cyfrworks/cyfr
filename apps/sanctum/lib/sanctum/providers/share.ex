@@ -297,11 +297,13 @@ defmodule Sanctum.Providers.Share do
 
   # ---------------------------------------------------------------------------
 
-  # The names a share's card shows (`Sanctum.Shares`): the audience, and a
-  # tincture's reagents and its owner's standing answers by kind.
+  # The names a share's card shows (`Sanctum.Shares`): the audience and
+  # its chat, and a tincture's reagents and its owner's standing answers by
+  # kind.
   defp card_labels do
     %{
       "audience" => "Shared with",
+      "chat" => "The chat",
       "reagents" => "Reagents it runs",
       "reagents_more" => "More reagents",
       "addresses" => "Addresses it may reach",
