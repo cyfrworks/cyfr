@@ -651,8 +651,9 @@ defmodule Cyfr.Boundaries do
         Sanctum.Link
         Sanctum.Newcomer Sanctum.Pairing Sanctum.PolicyLog
         Sanctum.Refusals Sanctum.RequestLog Sanctum.Session
-        Sanctum.SharedThreads Sanctum.SignIn
-        Sanctum.Tenancy Sanctum.TinctureAuth Sanctum.Unauthorized Sanctum.Webhook
+        Sanctum.Shares Sanctum.SharedThreads Sanctum.SignIn
+        Sanctum.Tenancy Sanctum.TinctureAccess Sanctum.TinctureAuth Sanctum.Unauthorized
+        Sanctum.Webhook
       ),
       reason:
         "the console, its browser sign-in (`PrismWeb.LoginLive`, which mints a request " <>
@@ -676,6 +677,11 @@ defmodule Cyfr.Boundaries do
           "files page's read of the people a person shares a thread with " <>
           "(`people_in_threads_with/1`), and the pane's per-file bound (`limits/0`); every " <>
           "change of a thread goes through the `shared_thread` tool. " <>
+          "`Sanctum.TinctureAccess` is the shell's read of a visit as the person may " <>
+          "make it now (`get_shared/3` at `:active`, `PrismWeb.ShellLive`), at a visit's " <>
+          "address and at a card's visit link, and `Sanctum.Shares` the shell's list of " <>
+          "the tinctures shared with the person (`offered/1`); each reads and grants " <>
+          "nothing more: the visit's frame is minted by `Prism.Frames`. " <>
           "`Sanctum.Pairing` is the system layer's reading of the action table and of " <>
           "whether this client has a person behind it who can confirm, which hides a " <>
           "control and never decides: the operation a confirmation dispatches decides; " <>
