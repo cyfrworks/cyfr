@@ -121,9 +121,9 @@ defmodule Aqua.Crew do
   `threads.state`, each with its true writer. A page's put marked a send
   in an own thread or on the shelf leaves a `canvas_send` record in the
   person's athanor; a send in a shared thread marks each seat its toggles
-  cover (`Arca.SharedThreadMembers.mark!/3`), which this consumer finds by
-  its tick (`Arca.SharedThreadMembers.marked_athanors/1`, then `marked/1`
-  in the drain): no wake reaches another person's athanor at a send. Once
+  cover, which this consumer finds by its tick
+  (`Sanctum.SharedThreads.marked_athanors/1`, then `marked/2` in the
+  drain): no wake reaches another person's athanor at a send. Once
   the scope's sends pause, five seconds after its state head's `sent_at`
   (`Arca.FrameState.read/4`), one message in the server's voice, sent as
   the person and worded by `Aqua.Reader.nudged/1`, opens, steers or waits
@@ -970,7 +970,7 @@ defmodule Aqua.Crew do
   defp athanors(instance) do
     @kinds
     |> Enum.map(&Arca.Outbox.pending_athanors(instance, @consumer, &1))
-    |> Enum.concat([Arca.SharedThreadMembers.marked_athanors(instance)])
+    |> Enum.concat([Sanctum.SharedThreads.marked_athanors(instance)])
     |> Enum.flat_map(fn
       {:ok, athanors} ->
         athanors
@@ -1045,7 +1045,7 @@ defmodule Aqua.Crew do
   end
 
   # The athanor's pending records, each kind oldest first, then its
-  # person's marked seats (`Arca.SharedThreadMembers.marked/1`).
+  # person's marked seats (`Sanctum.SharedThreads.marked/2`).
   defp pending(actor) do
     @kinds
     |> Enum.reduce_while({:ok, []}, fn kind, {:ok, acc} ->
@@ -1061,7 +1061,7 @@ defmodule Aqua.Crew do
   end
 
   defp marked(actor) do
-    with {:ok, seats} <- Arca.SharedThreadMembers.marked(actor),
+    with {:ok, seats} <- Sanctum.SharedThreads.marked(actor.instance, actor.athanor_id),
          do: {:ok, Enum.map(seats, &%{kind: "seat", seat: &1})}
   end
 
@@ -1294,9 +1294,12 @@ defmodule Aqua.Crew do
   # marks a landing already took, lands nothing, and marks set again
   # since they were read are read again.
   defp work(%{kind: "seat", seat: seat}, held) do
-    %{thread_id: thread_id, user_id: user_id} = seat
+    %{thread_id: thread_id} = seat
 
-    with {:ok, ctx} <-
+    # The seat is the athanor's owner's (`Sanctum.SharedThreads.marked/2`).
+    with {:ok, %{owner_user_id: user_id}} <-
+           Sanctum.Tenancy.Athanors.get(held.instance, held.athanor_id),
+         {:ok, ctx} <-
            Sanctum.Tenancy.continuation(held.instance, user_id, held.athanor_id, "programmatic"),
          :quiet <- quiet(Sanctum.Context.actor(ctx), {:seat, user_id}, thread_id, held.quiet),
          {:ok, thread} <- Sanctum.SharedThreads.get(held.instance, user_id, thread_id),
