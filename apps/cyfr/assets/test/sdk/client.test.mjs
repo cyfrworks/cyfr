@@ -2458,29 +2458,38 @@ describe("a frame keeps values of its scope and tells its other screens", () => 
     }
   })
 
-  test("a put the page gives no base, or a wrong one, rejects invalid_argument and sends nothing", async () => {
+  test("the SDK sends none of the puts and tells the wire refuses: each a page can write rejects invalid_argument and sends nothing", async () => {
     const {api, handshake, sockets} = await frameClient({streams: scopeEndpoint()})
     handshake()
     await api.stream("frame.state", null, () => {})
+    await api.stream("frame.told", null, () => {})
+    const sent = () => sockets[0].sent.filter(({type}) => type === "put" || type === "tell")
 
+    for (const {why, message, sdk} of STATE.refused) {
+      const before = sent().length
+      const options = Object.fromEntries(["base", "send"].filter((field) => field in message).map((field) => [field, message[field]]))
+      const asked = message.type === "put" ? api.put(message.key, message.value, options) : api.tell(message.value)
+      if (sdk === undefined) {
+        await assert.rejects(asked, {code: "invalid_argument"}, why)
+        assert.equal(sent().length, before, why)
+      } else {
+        // A case a page cannot write, as the vector says: what it can write
+        // of it is sent as the encoder writes it, never as the case.
+        await asked
+        await eventually(() => sent().length === before + 1)
+        assert.notDeepEqual(sent()[before], message, why)
+      }
+    }
+
+    // A put's call names no base the SDK fills in: one without, or with no options, is refused.
     for (const [why, args] of [
       ["no base", ["draft", 1, {}]],
       ["no options", ["draft", 1]],
-      ["a base below 0", ["draft", 1, {base: -1}]],
-      ["a base that is text", ["draft", 1, {base: "3"}]],
-      ["a base that is a fraction", ["draft", 1, {base: 1.5}]],
-      ["a send that is no boolean", ["draft", 1, {base: 0, send: "yes"}]],
-      ["no value", ["draft", undefined, {base: 0}]],
-      ["a key that is no string", [7, 1, {base: 0}]]
+      ["a base that is text", ["draft", 1, {base: "3"}]]
     ]) {
       await assert.rejects(api.put(...args), {code: "invalid_argument"}, why)
     }
-    // The positive control: a put after them is sent, and it is the only one.
-    await api.put(PUT_FIRST.key, PUT_FIRST.value, {base: PUT_FIRST.base})
-    assert.deepEqual(
-      sockets[0].sent.filter(({type}) => type === "put"),
-      [PUT_FIRST]
-    )
+    assert.equal(sent().length, STATE.refused.filter(({sdk}) => sdk !== undefined).length)
   })
 
   test("a value JSON cannot carry is refused in the page and nothing is sent: never a removal", async () => {

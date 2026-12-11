@@ -9487,7 +9487,7 @@
     ]
   },
   "state": {
-    "comment": "A scope's state (`frame.state`) and tells (`frame.told`) on the stream connection. `from_frame` are what a frame sends: `put`, exactly v, type, call (its number), key (a string; its grammar is the store's), value (any JSON; null removes the key), base (the key's revision the edit began on, 0 for a key never there) and send (a boolean); and `tell`, exactly v, type and value. `to_frame` are the endpoint's messages, in order: a put's answers by its call, `saved` with the key's revision, `refused` with each reason of `put_refusals` (a `stale` one with the key's revision and its value, and with revision 0 and no value for a key absent at commit); subscription 1 to `frame.state`, its picture (each key `set`, marked refresh) and the picture's `snapshot` carrying its revision, then a put of another screen as `set` and a removal as `removed` (its value null); subscription 2 to `frame.told`, whose picture is empty, and one tell as value, from, revision and at; and subscription 3 to the `frame.state` of a scope whose last key was removed: an empty picture whose `snapshot` carries the head's revision. `refused` are frame messages the endpoint does not read, each closing the connection (`unreadable`). Prima.TinctureWire builds and reads each; Prima's test and the SDK's wire test read every part.",
+    "comment": "A scope's state (`frame.state`) and tells (`frame.told`) on the stream connection. `from_frame` are what a frame sends: `put`, exactly v, type, call (its number), key (a string; its grammar is the store's), value (any JSON; null removes the key), base (the key's revision the edit began on, 0 for a key never there) and send (a boolean); and `tell`, exactly v, type and value. `to_frame` are the endpoint's messages, in order: a put's answers by its call, `saved` with the key's revision, `refused` with each reason of `put_refusals` (a `stale` one with the key's revision and its value, and with revision 0 and no value for a key absent at commit); subscription 1 to `frame.state`, its picture (each key `set`, marked refresh) and the picture's `snapshot` carrying its revision, then a put of another screen as `set` and a removal as `removed` (its value null); subscription 2 to `frame.told`, whose picture is empty, and one tell as value, from, revision and at; and subscription 3 to the `frame.state` of a scope whose last key was removed: an empty picture whose `snapshot` carries the head's revision. `refused` are frame messages the endpoint does not read, each closing the connection (`unreadable`); the SDK refuses each a page can write before sending it, and `sdk` says why a page cannot write the others. Prima.TinctureWire builds and reads each; Prima's test and the SDK's tests read every part.",
     "put_refusals": [
       "stale",
       "full",
@@ -9744,6 +9744,7 @@
     "refused": [
       {
         "why": "a put without send",
+        "sdk": "a page cannot send it: the SDK writes send false when the page gives none",
         "message": {
           "v": 1,
           "type": "put",
@@ -9802,6 +9803,7 @@
       },
       {
         "why": "a put whose call is 0",
+        "sdk": "a page cannot send it: the SDK numbers its puts from 1",
         "message": {
           "v": 1,
           "type": "put",
@@ -9826,6 +9828,7 @@
       },
       {
         "why": "a put carrying a subscription's number",
+        "sdk": "a page cannot send it: the SDK writes a put's fields alone",
         "message": {
           "v": 1,
           "type": "put",
@@ -9846,6 +9849,7 @@
       },
       {
         "why": "a tell carrying more than its value",
+        "sdk": "a page cannot send it: the SDK writes a tell's value alone",
         "message": {
           "v": 1,
           "type": "tell",
