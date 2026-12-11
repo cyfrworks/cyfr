@@ -252,13 +252,16 @@ const ShellPage = {
     this._handBack(held)
 
     // The shell joined again after a reconnect, a new view with no thread
-    // it came from and no address told: the address it begins at is its
-    // first again, or the thread the entry held when the socket dropped.
+    // it came from, no window open and no address told: the address it
+    // begins at is its first again, or the thread the entry held when the
+    // socket dropped, and a visit's address is handed to it once more.
     this._begun = () => {
       this._path = undefined
       shown(window.location.href)
       const thread = threadOf(window.location.href, window.location.origin)
       if (thread) this.pushEvent("switch_canvas", {canvas: thread, first: true})
+      this._visit = visitOf(window.location.href, window.location.origin)
+      if (this._visit) this.pushEvent("open_visit", {share: this._visit})
       this._handBack(this._held)
     }
 
