@@ -255,6 +255,12 @@
   function unsubscribeMessage(sub) {
     return { v: VERSION, type: "unsubscribe", sub };
   }
+  function putMessage(call, key, value, base, send) {
+    return { v: VERSION, type: "put", call, key, value, base, send };
+  }
+  function tellMessage(value) {
+    return { v: VERSION, type: "tell", value };
+  }
   var PUT_REFUSALS = Object.freeze([
     "stale",
     "full",
@@ -467,6 +473,11 @@
   var heard = (verb, args) => verb === "covered" ? args.rects : verb === "installed" ? args.tinctures : verb === "posture" ? args.posture : args.state;
   var UNCERTAIN = Object.freeze({ outcome: "refused", reason: "uncertain" });
   var CANCELLED = Object.freeze({ outcome: "cancelled" });
+  var UNKNOWN = Object.freeze({ outcome: "unknown" });
+  var STATE_STREAM = "frame.state";
+  var TOLD_STREAM = "frame.told";
+  var SCOPE_STREAMS = Object.freeze([STATE_STREAM, TOLD_STREAM]);
+  var CARDS_STREAM = "cards.changes";
   var CyfrError = class extends Error {
     constructor(message, code, stage) {
       super(message);
@@ -506,6 +517,7 @@
     const withheld = /* @__PURE__ */ new Set();
     let connection = null;
     let nextSubscription = 1;
+    let nextPut = 1;
     let desktop = null;
     let subject = null;
     let thread = null;
@@ -595,6 +607,7 @@
       if ("reason" in args) answer.reason = args.reason;
       if ("at" in args) answer.at = args.at;
       if ("document" in args) Object.assign(answer, { document: args.document, revision: args.revision });
+      else if ("revision" in args) answer.revision = args.revision;
       return Object.freeze(answer);
     }
     function answered(verb2, call2, answer) {
@@ -773,7 +786,11 @@
         tries: 0,
         timer: null,
         missed: false,
-        last: null
+        last: null,
+        // The revision of the picture the page holds, once its `snapshot`
+        // named one, and the revision of each item it heard since, by item.
+        picture: null,
+        seen: /* @__PURE__ */ new Map()
       };
       const opened = new Promise((resolve, reject) => Object.assign(subscription, { resolve, reject }));
       const closed = new Promise((resolve, reject) => subscription.closed = { resolve, reject });
@@ -837,10 +854,11 @@
       if (connection !== null) return connection;
       const url = new URL(canvas !== null ? socketPath(frame) : SOCKET_PATH, base);
       url.protocol = SOCKET_SCHEMES[url.protocol] || url.protocol;
-      const held = { socket: socketFn(url.toString()), open: false, subscriptions: /* @__PURE__ */ new Map() };
+      const held = { socket: socketFn(url.toString()), open: false, subscriptions: /* @__PURE__ */ new Map(), waiting: [], puts: /* @__PURE__ */ new Map() };
       held.socket.onopen = () => {
         held.open = true;
         for (const subscription of held.subscriptions.values()) ask(held, subscription);
+        for (const message of held.waiting.splice(0)) held.socket.send(JSON.stringify(message));
       };
       held.socket.onmessage = (event) => onConnectionMessage(held, event.data);
       held.socket.onclose = (event) => lost(held, event && event.code);
@@ -861,6 +879,7 @@
         return;
       }
       const decoded = decodeConnectionMessage(message);
+      if (decoded.ok && (message.type === "saved" || message.type === "refused")) return putAnswered(held, message);
       const subscription = decoded.ok ? held.subscriptions.get(decoded.message.sub) : void 0;
       if (subscription === void 0) return;
       if (message.type === "subscribed") {
@@ -871,28 +890,80 @@
         subscription.opened = true;
         subscription.resolve(subscription.handle);
       } else if (message.type === "event") {
-        if (subscription.state === "open") hear(subscription, heardEvent(message));
+        if (subscription.state === "open" && newer(subscription, message.data)) hear(subscription, heardEvent(subscription, message));
       } else if (message.type === "ended") {
         held.subscriptions.delete(subscription.number);
         if (message.reason === "frame_suspended" && canvas !== null && subscription.opened) return suspend(subscription);
         end(subscription, "error" in message ? message.error : null, null);
-      } else if (subscription.state === "open" && canvas !== null) {
+      } else if (subscription.state === "open" && delivered(subscription)) {
         if (message.type === "snapshot") Object.assign(subscription, { delivery: "live", tries: 0 });
+        if (message.type === "snapshot" && "revision" in message) subscription.picture = message.revision;
         if (message.type === "stale") subscription.delivery = "stale";
         told(subscription, message.type, null, "at" in message ? message.at : null);
       }
     }
-    function heardEvent({ id, stream, data }) {
-      if (canvas === null) return { id, event: stream, data };
-      const revision = isPlainObject(data) && Number.isInteger(data.revision) ? data.revision : null;
+    function delivered(subscription) {
+      return canvas !== null || SCOPE_STREAMS.includes(subscription.name);
+    }
+    function itemOf(name, data) {
+      if (!isPlainObject(data) || !Number.isInteger(data.revision)) return null;
+      if (name === STATE_STREAM && typeof data.key === "string") return data.key;
+      if (name === CARDS_STREAM && data.kind === "card" && typeof data.id === "string") return data.id;
+      return null;
+    }
+    function newer(subscription, data) {
+      const item = itemOf(subscription.name, data);
+      if (item === null) return true;
+      if (subscription.picture !== null && data.revision <= subscription.picture) return false;
+      const last = subscription.seen.get(item);
+      if (last !== void 0 && data.revision <= last) return false;
+      subscription.seen.set(item, data.revision);
+      return true;
+    }
+    function heardEvent(subscription, { id, stream, data }) {
+      if (!delivered(subscription)) return { id, event: stream, data };
       const at = isPlainObject(data) && typeof data.at === "string" ? data.at : null;
+      if (subscription.name === TOLD_STREAM && isPlainObject(data)) {
+        return { id, event: "told", data: Object.freeze({ value: data.value, from: data.from, at }), revision: null, at };
+      }
+      const revision = isPlainObject(data) && Number.isInteger(data.revision) ? data.revision : null;
       return { id, event: stream, data, revision, at };
     }
     function told(subscription, name, data = null, at = null) {
+      if (name === "resync") Object.assign(subscription, { picture: null, seen: /* @__PURE__ */ new Map() });
       hear(subscription, { id: null, event: name, data, revision: null, at });
+    }
+    function putAnswered(held, message) {
+      const settle2 = held.puts.get(message.call);
+      if (!settle2) return;
+      held.puts.delete(message.call);
+      const answer = { outcome: message.type };
+      if (message.type === "saved") answer.revision = message.revision;
+      else {
+        answer.reason = message.reason;
+        if ("revision" in message) answer.revision = message.revision;
+        if ("value" in message) answer.value = message.value;
+      }
+      settle2(Object.freeze(answer));
+    }
+    async function onConnection(message) {
+      await identity();
+      let held;
+      try {
+        held = connect();
+      } catch (_error) {
+        return UNKNOWN;
+      }
+      const answer = message.type === "put" ? new Promise((resolve) => held.puts.set(message.call, resolve)) : null;
+      if (held.open) held.socket.send(JSON.stringify(message));
+      else held.waiting.push(message);
+      return answer;
     }
     function lost(held, code) {
       if (connection === held) connection = null;
+      for (const settle2 of held.puts.values()) settle2(UNKNOWN);
+      held.puts.clear();
+      held.waiting.length = 0;
       const carried = [...held.subscriptions.values()];
       held.subscriptions.clear();
       const final = FINAL_CLOSE_CODES.includes(code);
@@ -908,7 +979,7 @@
     function end(subscription, error, broke) {
       const was = subscription.state;
       subscription.state = "over";
-      if (canvas !== null && subscription.opened) {
+      if (delivered(subscription) && subscription.opened) {
         if (broke !== null || error !== null && NO_ANSWER_CLASSES.includes(error.class)) return reopen(subscription);
         if (error === null && was === "asked") return reopen(subscription);
         if (error !== null) return deny(subscription, error);
@@ -1013,7 +1084,7 @@
       },
       /**
        * On a canvas, the thread it draws: `{kind, id, title}`, `kind` being
-       * `daily` or `workspace` and `id` the workspace thread's, or `daily`.
+       * `daily`, `workspace` or `shared` and `id` the thread's, or `daily`.
        * Null until the canvas's open arrives, and on a frame bound to no
        * thread.
        */
@@ -1083,7 +1154,14 @@
        *   answer) and `denied` (`data`, the refusal; the stream ended), each as
        *   {id: null, event, data, revision: null, at}. A stream open when the canvas is
        *   hidden hears nothing while it is hidden, its handle's state `suspended`, and
-       *   opens again once the canvas is shown, its fresh picture announced by `resync`
+       *   opens again once the canvas is shown, its fresh picture announced by `resync`.
+       *   `frame.state` and `frame.told`, the frame's scope's kept keys and tells, keep the
+       *   same contract on every frame. `frame.state`'s items are `{kind: "set" | "removed",
+       *   key, value, revision, by, by_kind, at}`, its `snapshot` naming the picture's
+       *   revision; a tell is heard as `{id: null, event: "told", data: {value, from, at},
+       *   revision: null, at}`. Of `frame.state`'s keys and `cards.changes`' cards the
+       *   handler hears only the newer of two items, and nothing at or below the revision
+       *   of the picture it holds
        * @returns {Promise<{close: function, closed: Promise, state: string}>} once the stream is open,
        *   carrying `close()` itself, the handle's: closed before it opened, the
        *   promise rejects `cancelled`. A refusal rejects with a CyfrError of
@@ -1100,6 +1178,46 @@
         }
         if (typeof onEvent !== "function") return invalid("onEvent must be a function");
         return subscribe(name, subject2, onEvent);
+      },
+      /**
+       * Keep a value under a key of the frame's scope, which every screen of
+       * that scope reads through `frame.state`; a null value removes the key.
+       * Sent over the frame's stream connection, which must carry its open
+       * `frame.state` stream. `base` is the key's revision the edit began on,
+       * as the page read it, 0 for a key never there: the SDK never fills it
+       * in. `send` marks the put as a send to the others of a shared thread.
+       * Answers `{outcome: "saved", revision}`; `{outcome: "refused", reason}`,
+       * a `stale` one with the key's `revision` and, when the key stands, its
+       * `value`, to edit again from; or `{outcome: "unknown"}` when the
+       * connection was lost before the answer: it may have been saved, and it
+       * is never sent again.
+       * @param {string} key
+       * @param {any} value - any JSON, null removing the key
+       * @param {{base: number, send?: boolean}} options
+       * @returns {Promise<{outcome: string, revision?: number, reason?: string, value?: any}>}
+       */
+      put(key, value, options) {
+        if (typeof key !== "string") return invalid("a key is a string");
+        if (value === void 0) return invalid("a value is JSON, null removing the key");
+        if (!isPlainObject(options)) return invalid("a put names its base");
+        const { base: base2, send: send2 = false } = options;
+        if (!Number.isInteger(base2) || base2 < 0) return invalid("base is the key's revision the edit began on, 0 for a key never there");
+        if (typeof send2 !== "boolean") return invalid("send is a boolean");
+        if (!framed) return Promise.reject(noFrame());
+        return onConnection(putMessage(nextPut++, key, value, base2, send2));
+      },
+      /**
+       * Tell the other screens of the frame's scope that hear `frame.told`
+       * a value, any JSON: never kept, never answered, and never heard by
+       * the frame that told it. Sent over the frame's stream connection,
+       * which must carry its open `frame.told` stream.
+       * @param {any} value
+       * @returns {Promise<void>} once it is on its way
+       */
+      tell(value) {
+        if (value === void 0) return invalid("a tell is a JSON value");
+        if (!framed) return Promise.reject(noFrame());
+        return onConnection(tellMessage(value)).then(() => void 0);
       },
       /**
        * Ask the shell to open a tincture: a tincture reference, e.g.
