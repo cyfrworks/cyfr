@@ -143,9 +143,6 @@ const SAMPLE_MS = 10_000;
 // The shipped canvas the seed installs (seed/entries/local/t/canvas/), its
 // version and the heading of its launchers' section.
 const SHIPPED_CANVAS = "0.11.0";
-// The shipped kanban's version the seed installs (seed/entries/local/t/kanban/),
-// which the shared threads' steps place as a page.
-const SHIPPED_KANBAN = "1.1.0";
 const LAUNCHERS = "Tinctures";
 
 // ---- the record ----------------------------------------------------------------
@@ -1507,20 +1504,26 @@ async function chatAfloat(page, viewport) {
 // ---- shared threads: two members' screens ----------------------------------------
 
 // A shared thread of the person's (the console's `shared_thread`), titled
-// `title`: with `seat` the second person seated there (`shared_thread.add`),
-// its page the person's installed canvas version `canvas` placed as Aqua
-// places one (fixture.exs `page`), and `cards` put there as Aqua's
-// `card.put` puts them (fixture.exs `cards`). Answers its id and the cards'.
+// `title`, its page the copy the making takes of the person's default
+// canvas, which the person's layout names `canvas` (a versionless
+// reference) while it is made and the proof's own layout again after: with
+// `seat` the second person seated there (`shared_thread.add`), and `cards`
+// put there as Aqua's `card.put` puts them (fixture.exs `cards`). Answers
+// its id and the cards'.
 async function sharedBoard(title, canvas, { seat = false, cards = [] } = {}) {
-  const made = await ask({ op: "shared", action: "create", arguments: { title } });
+  await publishLayout({ ...layout(), workspace: canvas });
+  let made;
+  try {
+    made = await ask({ op: "shared", action: "create", arguments: { title } });
+  } finally {
+    await publishLayout(layout());
+  }
   if (!OK(made)) throw new Error(`the shared thread ${title} was not made: ${JSON.stringify(made)}`);
   const thread = made.ok.id;
   if (seat) {
     const seated = await ask({ op: "seat", thread });
     if (!OK(seated)) throw new Error(`the second person was not seated in ${title}: ${JSON.stringify(seated)}`);
   }
-  const placed = await ask({ op: "page", thread, canvas });
-  if (!OK(placed)) throw new Error(`${canvas} was not placed as ${title}'s page: ${JSON.stringify(placed)}`);
   let put = [];
   if (cards.length) {
     const answer = await ask({ op: "cards", thread, cards });
@@ -1602,7 +1605,7 @@ async function memberHolds(reference) {
 // stays as it was.
 async function stepKanbanMembers(page, name, viewport) {
   const hand = viewport.posture === "hand";
-  const board = await sharedBoard("Family board", `t:local.kanban:${SHIPPED_KANBAN}`, {
+  const board = await sharedBoard("Family board", "t:local.kanban", {
     seat: true,
     cards: [{ title: "Buy milk", asks: "none" }, { title: "Bake bread", asks: "none" }],
   });
@@ -1680,7 +1683,7 @@ const pressBoard = (frame, id, hand) => (hand ? frame.locator(`#${id}`).tap() : 
 async function stepStateBoard(page, name, viewport) {
   const hand = viewport.posture === "hand";
   const memberHoldsBoard = await memberHolds("t:local.state-board:1.0.0");
-  const board = await sharedBoard("State board", "t:local.state-board:1.0.0", { seat: true });
+  const board = await sharedBoard("State board", "t:local.state-board", { seat: true });
   let { ctx, member } = await memberShell(page, name, viewport);
   try {
     let mine = await showShared(page, board.thread);
@@ -1769,7 +1772,7 @@ async function stepCardLink(page, name, viewport, receiver) {
   const hand = viewport.posture === "hand";
   const path = `/card-link/${randomBytes(6).toString("hex")}`;
   const url = `https://${lib.ATTACKER}${path}?from=kanban`;
-  const board = await sharedBoard("Links board", `t:local.kanban:${SHIPPED_KANBAN}`, {
+  const board = await sharedBoard("Links board", "t:local.kanban", {
     cards: [{ title: "Read the plan", text: `The plan is at ${url} for today`, asks: "none" }],
   });
   const tabs = [];
