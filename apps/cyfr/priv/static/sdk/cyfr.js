@@ -37,14 +37,13 @@
     "credential",
     "failed",
     "prefs",
-    "ask",
     "settings",
     "request",
     "show",
     "card",
     "key"
   ]);
-  var CANVAS_VERBS = Object.freeze(["failed", "prefs", "ask", "settings", "show", "card"]);
+  var CANVAS_VERBS = Object.freeze(["failed", "prefs", "settings", "show", "card"]);
   var KEY_DIRECTIONS = Object.freeze(["previous", "next"]);
   var SUBJECT_KINDS = Object.freeze(["run", "thread", "schedule", "entry", "file"]);
   var OPEN_OUTCOMES = Object.freeze(["opened", "refused", "cancelled"]);
@@ -1353,14 +1352,6 @@
         }
         if (!framed) return Promise.resolve(CANCELLED);
         return awaitAnswer("prefs", { document: document2 });
-      },
-      /**
-       * On a canvas, ask Aqua about one of its widgets, by the widget's id:
-       * Aqua's panel opens with a sentence CYFR writes naming the widget and
-       * the canvas, after the person's draft, and sends nothing.
-       */
-      ask(widget) {
-        verb("ask", { widget });
       },
       /**
        * On a canvas, open one of CYFR's own pages by its key, e.g.

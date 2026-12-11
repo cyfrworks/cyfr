@@ -1066,21 +1066,6 @@ defmodule PrismWeb.ThreadPaneLive do
       else: {:noreply, open_thread(socket, thread_of(socket.assigns.context, id))}
   end
 
-  # A desktop asked about something it shows: Prism's sentence goes after
-  # the person's draft, which it never replaces, and nothing is sent.
-  # LiveView leaves a focused textarea's value alone, and the composer takes
-  # focus as the panel opens, so the value is also pushed to the composer's
-  # hook, which sets it; the assign stays what a send carries.
-  def handle_info({:aqua_ask, sentence}, socket) when is_binary(sentence) do
-    draft = String.trim_trailing(socket.assigns.input)
-    input = if draft == "", do: sentence, else: draft <> "\n\n" <> sentence
-
-    {:noreply,
-     socket
-     |> assign(:input, input)
-     |> push_event("aqua:composer", %{pane: pane_id(socket), value: input})}
-  end
-
   # The panel picked another External thread, or none, or the chats a line
   # may be pasted onto changed. Another room comes ticked, a notice about
   # the last goes with it; the same one keeps the box as the person left

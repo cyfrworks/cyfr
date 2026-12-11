@@ -1628,7 +1628,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
   end
 
   describe "a canvas not shown to the person" do
-    test "a hidden canvas's open, prefs, ask, settings and show each run nothing, and under one of CYFR's pages its show opens nothing; shown, they run",
+    test "a hidden canvas's open, prefs, settings and show each run nothing, and under one of CYFR's pages its show opens nothing; shown, they run",
          %{conn: conn, ctx: ctx, person: person, actor: actor} do
       canvas!(ctx, "board")
       app!(ctx, "notes")
@@ -1638,7 +1638,6 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       file = %{"file" => "#{moon_post}/s-moon.png"}
 
       view = shell!(conn)
-      :ok = Cyfr.Bus.subscribe_page(assigns(view).aqua_ask)
       show!(view, moon.id)
       frame = canvas(view, moon.id)
 
@@ -1654,11 +1653,10 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       dropped = Frames.dropped(frames(view))
       canvas_verb!(view, frame.id, :open, %{"ref" => "t:local.notes"})
       canvas_verb!(view, frame.id, :prefs, %{"document" => %{}, "call" => 1})
-      canvas_verb!(view, frame.id, :ask, %{"widget" => "runs"})
       canvas_verb!(view, frame.id, :settings, %{"page" => "schedules"})
       canvas_verb!(view, frame.id, :show, file)
 
-      assert Frames.dropped(frames(view)) == dropped + 5
+      assert Frames.dropped(frames(view)) == dropped + 4
       assert app(view, moon.id, "notes") == nil
       refute_push_event(view, "navigate", _)
 
@@ -1668,7 +1666,6 @@ defmodule PrismWeb.ShellThreadCanvasTest do
         args: %{"outcome" => "saved"}
       })
 
-      refute_received %Cyfr.Bus.AquaAsk{}
       refute has_element?(view, "#shell-large-view")
 
       # Shown again, the same frame's settings and show run.

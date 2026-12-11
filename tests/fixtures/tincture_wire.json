@@ -872,17 +872,6 @@
       }
     },
     {
-      "verb": "ask",
-      "message": {
-        "v": 1,
-        "verb": "ask",
-        "frame": "frm_01a09fee2e4f",
-        "args": {
-          "widget": "runs"
-        }
-      }
-    },
-    {
       "verb": "settings",
       "message": {
         "v": 1,
@@ -1285,6 +1274,17 @@
       }
     },
     {
+      "why": "ask, which is no verb",
+      "message": {
+        "v": 1,
+        "verb": "ask",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "widget": "runs"
+        }
+      }
+    },
+    {
       "why": "open names a tincture",
       "message": {
         "v": 1,
@@ -1374,29 +1374,6 @@
         "verb": "prefs",
         "frame": "frm_01a09fee2e4f",
         "args": {}
-      }
-    },
-    {
-      "why": "an ask naming a widget outside the id grammar",
-      "message": {
-        "v": 1,
-        "verb": "ask",
-        "frame": "frm_01a09fee2e4f",
-        "args": {
-          "widget": "Runs"
-        }
-      }
-    },
-    {
-      "why": "an ask carrying text",
-      "message": {
-        "v": 1,
-        "verb": "ask",
-        "frame": "frm_01a09fee2e4f",
-        "args": {
-          "widget": "runs",
-          "text": "why did this fail?"
-        }
       }
     },
     {
@@ -2460,7 +2437,6 @@
     "verbs": [
       "failed",
       "prefs",
-      "ask",
       "settings",
       "show",
       "card"

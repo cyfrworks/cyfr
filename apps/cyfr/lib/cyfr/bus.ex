@@ -26,8 +26,6 @@ defmodule Cyfr.Bus do
       its row gives (`topics/0`). Only those topics pass
       `broadcast_global/3`, `subscribe_global/2` and
       `unsubscribe_global/2`.
-    * `:page` — one page instance talking to the views nested beside it,
-      broadcast on this node alone (`broadcast_page/2`).
     * `:host` — the host's own topics, which carry no CYFR (`instances`,
       `health_check:<nonce>`): `broadcast_host/2`, `subscribe_host/1` and
       `unsubscribe_host/1`.
@@ -50,8 +48,7 @@ defmodule Cyfr.Bus do
   take the instance whose topic they reach (`broadcast_global/3`,
   `subscribe_global/2`, `unsubscribe_global/2`, `subscribe_standing/1`,
   `unsubscribe_standing/1`). A subscriber receives the payload struct
-  alone. A page's topics stay keyed by its socket's id, a live identity,
-  and the host's carry no CYFR.
+  alone. The host's topics carry no CYFR.
 
   ## Who publishes
 
@@ -68,7 +65,6 @@ defmodule Cyfr.Bus do
 
   alias Cyfr.Bus.{
     ApiKeys,
-    AquaAsk,
     AthanorArchived,
     BoundedDispatcher,
     Build,
@@ -793,24 +789,11 @@ defmodule Cyfr.Bus do
         "an offer crosses athanors and is addressed to a person, not an athanor: each " <>
           "person it concerns hears its transitions on their own topic, and a page reads " <>
           "the offers again under its own session"
-    },
-    # --- page: one page instance and the views beside it ---
-    %{
-      key: :aqua_ask,
-      scope: :page,
-      struct: AquaAsk,
-      match: {:prefix, "page:aqua_ask:"},
-      template: "page:aqua_ask:<socket_id>",
-      producers: ["PrismWeb.ShellLive"],
-      consumers: ["PrismWeb.AquaPanelLive"],
-      reason:
-        "the person asked, from their desktop, about one of its widgets: the shell opens " <>
-          "the assistant beside it with Prism's own sentence"
     }
   ]
 
   @typedoc "A topic's scope."
-  @type scope :: :tenant | :global | :page | :host
+  @type scope :: :tenant | :global | :host
 
   @typedoc "A row of the roster."
   @type row :: %{
@@ -1219,15 +1202,6 @@ defmodule Cyfr.Bus do
     do: "tincture_told:" <> scope
 
   # ---------------------------------------------------------------------------
-  # Page topics
-  # ---------------------------------------------------------------------------
-
-  @doc "What the page `socket_id` asks the assistant beside it (`Cyfr.Bus.AquaAsk`)."
-  @spec aqua_ask(String.t()) :: String.t()
-  def aqua_ask(socket_id) when is_binary(socket_id) and socket_id != "",
-    do: "page:aqua_ask:" <> socket_id
-
-  # ---------------------------------------------------------------------------
   # Publishing and subscribing
   # ---------------------------------------------------------------------------
 
@@ -1314,17 +1288,6 @@ defmodule Cyfr.Bus do
     publish(row, topic, payload)
   end
 
-  @doc """
-  Publish `payload` on the page topic `topic`, on this node only. A
-  publish inside a transaction raises.
-  """
-  @spec broadcast_page(String.t(), struct()) :: :ok
-  def broadcast_page(topic, %_{} = payload) when is_binary(topic) do
-    committed!("broadcast_page/2")
-    _row = scoped_row!(:page, topic, payload)
-    Phoenix.PubSub.local_broadcast(@pubsub, topic, payload)
-  end
-
   # A publish from inside a transaction would announce a write that may
   # still roll back, and holds the transaction's locks while it is
   # delivered (`ARCHITECTURE.md` §4.4): the caller publishes after the
@@ -1402,13 +1365,6 @@ defmodule Cyfr.Bus do
   def unsubscribe_host(topic) when is_binary(topic) do
     _row = scoped_row!(:host, topic)
     Phoenix.PubSub.unsubscribe(@pubsub, topic)
-  end
-
-  @doc "Subscribe the calling process to a page topic. Any other topic raises."
-  @spec subscribe_page(String.t()) :: :ok | {:error, term()}
-  def subscribe_page(topic) when is_binary(topic) do
-    _row = scoped_row!(:page, topic)
-    Phoenix.PubSub.subscribe(@pubsub, topic)
   end
 
   @doc """
@@ -1570,7 +1526,7 @@ defmodule Cyfr.Bus do
   end
 
   defp topic_key(topic) do
-    Enum.find_value([:global, :page, :host], fn scope ->
+    Enum.find_value([:global, :host], fn scope ->
       case find_row(scope, topic) do
         {:ok, row} -> row.key
         :error -> nil
