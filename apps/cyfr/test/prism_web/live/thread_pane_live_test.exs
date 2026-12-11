@@ -3477,6 +3477,206 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     end
   end
 
+  # A share of the person's tincture a turn offered for a chat waits for
+  # the person: its row names the tincture and the chat, and its one act,
+  # Open the sheet, reads the row, the tincture and the seat again under
+  # the person's own session and opens the sharing sheet on the panel's
+  # layer, preset with both. The offer shares nothing; the sheet's confirm
+  # does.
+  describe "a share a turn offered" do
+    setup %{here: here, user: user} do
+      {:ok, plans} = Sanctum.SharedThreads.create(here.instance, user.user_id, "Plans")
+      {:ok, market} = Sanctum.SharedThreads.create(here.instance, user.user_id, "Market")
+      share_tincture!(here, "atlas")
+      {:ok, plans: plans, market: market}
+    end
+
+    defp offered!(here, thread, tincture, chat),
+      do: proposed!(here, thread, %{"share" => %{"tincture" => tincture, "thread" => chat.id}})
+
+    @share_sheet ~s(#system-layer-panel-dialog [data-kind="share"] form#system-layer-panel-share)
+
+    defp chosen?(panel, chat),
+      do:
+        has_element?(
+          panel,
+          @share_sheet <> ~s( input[name="audience"][value="shared_thread:#{chat.id}"][checked])
+        )
+
+    defp tincture_shares(here) do
+      {:ok, shares} = Sanctum.Shares.list(here)
+      shares
+    end
+
+    defp share_lines(here, chat) do
+      {:ok, lines} = Sanctum.SharedThreads.messages(here.instance, here.user_id, chat.id)
+      for %{content: content} <- lines, content =~ "is shared with this chat", do: content
+    end
+
+    # The shell and the panel each mount a layer that hears its own
+    # records' facts alone (`listen: :own`). The record the panel's sheet
+    # asked is the panel's own; the shell's layer holds nothing of it, and
+    # the proof makes the share once.
+    test "Open the sheet opens the sharing sheet preset with the tincture and the chat; " <>
+           "nothing is shared until its confirm, which makes the share and its line once",
+         %{conn: conn, here: here, thread: thread, plans: plans} do
+      row = offered!(here, thread, "t:local.atlas", plans)
+      {desktop, _html} = mount_desktop(conn)
+      panel = child!(desktop, "aqua-panel")
+      send(panel.pid, {:open, :aqua, thread.id})
+      render(panel)
+      pane = on_thread!(child!(panel, "aqua-panel-pane"), thread.id)
+
+      assert pane |> element(card(row, "offer")) |> render() =~
+               "Aqua offers to share atlas with Plans"
+
+      pane |> element(card(row, "sheet")) |> render_click()
+
+      Prima.Test.Wait.wait_until(
+        fn -> has_element?(panel, @share_sheet) end,
+        2_000,
+        "the sheet on the panel's layer"
+      )
+
+      assert has_element?(panel, "#system-layer-panel-title", "Share atlas")
+      assert chosen?(panel, plans)
+      assert tincture_shares(here) == []
+
+      panel |> form(@share_sheet) |> render_submit()
+
+      assert {:ok, [%{ref: ref, operation: "share.create"}]} =
+               Arca.PendingConfirmations.list_open(Sanctum.Context.actor(here), here.user_id)
+
+      assert tincture_shares(here) == []
+      assert share_lines(here, plans) == []
+
+      record = ~s([data-test="confirmation"][data-ref="#{ref}"])
+
+      assert has_element?(panel, "#system-layer-panel " <> record <> ~s([data-own="true"]))
+
+      # Only the panel's layer holds the record's change, which it alone
+      # makes again once proven; the shell's, hearing its own alone, holds
+      # nothing of it.
+      assert Map.has_key?(layer_assigns(panel, "system-layer-panel").held, ref)
+      shell_layer = layer_assigns(desktop, "system-layer-desktop")
+      assert shell_layer.listen == :own
+      refute Map.has_key?(shell_layer.held, ref)
+      refute Map.has_key?(shell_layer.panels, ref)
+
+      Sanctum.TestContext.prove!(here, ref)
+
+      Prima.Test.Wait.wait_until(
+        fn -> tincture_shares(here) != [] end,
+        2_000,
+        "the share made once confirmed"
+      )
+
+      assert [%{tincture: "t:local.atlas", audience: "thread", thread_id: thread_id}] =
+               tincture_shares(here)
+
+      assert thread_id == plans.id
+      assert [_line] = share_lines(here, plans)
+
+      # Made once: no layer made it again, so none was refused as shared.
+      render(desktop)
+      assert [_share] = tincture_shares(here)
+      refute render(panel) =~ "already shared"
+      refute render(desktop) =~ "already shared"
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "two offers of one tincture for two chats, the second while the first's sheet is " <>
+           "queued, open two sheets, each with its own chat",
+         %{conn: conn, here: here, thread: thread, plans: plans, market: market} do
+      first = offered!(here, thread, "t:local.atlas", plans)
+      second = offered!(here, thread, "t:local.atlas", market)
+      {panel, pane} = panel_pane(conn, thread)
+
+      pane |> element(card(first, "sheet")) |> render_click()
+      pane |> element(card(second, "sheet")) |> render_click()
+
+      Prima.Test.Wait.wait_until(fn -> chosen?(panel, plans) end, 2_000, "the first sheet")
+      panel |> element(~s(#system-layer-panel button[phx-click="dismiss"])) |> render_click()
+
+      Prima.Test.Wait.wait_until(fn -> chosen?(panel, market) end, 2_000, "the second sheet")
+      assert tincture_shares(here) == []
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a tincture removed since, or a chat left since, opens nothing and says so",
+         %{conn: conn, here: here, user: user, thread: thread, plans: plans} do
+      bob = test_user()
+      left = Cyfr.Test.ShareFixtures.thread!([bob.user_id, user.user_id], "Left")
+      :ok = Cyfr.Test.ShareFixtures.leave!(left, %{user: %{id: user.user_id}})
+
+      gone = offered!(here, thread, "t:local.gone", plans)
+      unseated = offered!(here, thread, "t:local.atlas", left)
+      {panel, pane} = panel_pane(conn, thread)
+
+      for {row, words} <- [
+            {gone, "That tincture is no longer one of yours, so no sheet opened."},
+            {unseated, "You are no longer in that chat, so no sheet opened."}
+          ] do
+        pane |> element(card(row, "sheet")) |> render_click()
+        assert has_element?(pane, ~s([id$="-flash-error"]), words)
+        refute has_element?(panel, @share_sheet)
+      end
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+  end
+
+  # A tincture of the athanor, `t:local.<name>`, as the registry holds one
+  # installed.
+  # A layer's assigns, by its id, in the view that mounts it.
+  defp layer_assigns(view, id) do
+    {by_cid, _ids, _next} = :sys.get_state(view.pid).components
+
+    Enum.find_value(by_cid, fn {_cid, entry} ->
+      if elem(entry, 0) == PrismWeb.SystemLayer and elem(entry, 1) == id, do: elem(entry, 2)
+    end)
+  end
+
+  defp share_tincture!(ctx, name) do
+    actor = Sanctum.Context.actor(ctx)
+    now = DateTime.utc_now()
+
+    manifest = %{
+      "name" => name,
+      "version" => "1.0.0",
+      "publisher" => "local",
+      "tincture" => %{"entry" => "index.html"}
+    }
+
+    {:ok, _row} =
+      Arca.EntryStorage.put_entry(actor, %{
+        id: "cmp_#{name}_#{System.unique_integer([:positive])}",
+        name: name,
+        version: "1.0.0",
+        kind: "t",
+        description: name,
+        tags: "[]",
+        digest: "sha256:" <> String.duplicate("d", 64),
+        release_digest: "sha256:" <> String.duplicate("e", 64),
+        size: 100,
+        exports: "[]",
+        manifest: Jason.encode!(manifest),
+        publisher: "local",
+        publisher_id: "local|local|pane",
+        source: "filesystem",
+        signature_verified: false,
+        inserted_at: now,
+        updated_at: now
+      })
+
+    {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, "entries")
+
+    {:ok, :acknowledged} =
+      Arca.StorageProjectionChanges.replace(actor, "entries", token, fn -> :acknowledged end)
+
+    :ok
+  end
+
   # A file a turn proposed beside a scroll waits for the person: its card
   # shows its path, its size and digest, what it replaces, the whole text,
   # and the two things true of a script, each by its rule; Save file keeps

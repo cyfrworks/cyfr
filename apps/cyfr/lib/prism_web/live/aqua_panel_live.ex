@@ -135,7 +135,8 @@ defmodule PrismWeb.AquaPanelLive do
   chat's beside them: each heard of on the person's shared threads' topic,
   as the chat hears it, read once through their own seat
   (`Sanctum.SharedThreads.tail/4`) and drawn by the chat's own rule
-  (`PrismWeb.SharedThreadLive.line/1`), each marked with its chat. Each
+  (`PrismWeb.SharedThreadLive.line/1`), each marked with its chat, its
+  links drawn and, the layer being inert, never pressed. Each
   reading of the External rows tells the floating layer which chats may
   float, none when it fails; once the person no longer sits in a chat, or
   it is archived, every line of it is taken down there. The layer's hook
@@ -153,12 +154,15 @@ defmodule PrismWeb.AquaPanelLive do
   own has no panel. The dead render is the button alone; the athanor, the
   list and the kept state are read on the connected mount, once.
 
-  The asks of both views, the pane's grants and yes-or-no and the chat's
-  Remove, Archive and Leave, are placed on the panel's own system layer
-  (`PrismWeb.SystemLayer`, DOM id `system-layer-panel`), under the panel's
-  context, each answer reaching the view that asked. That layer opens no
-  stream (`listen: false`): the page's own layer shows the person's
-  confirmations, and none is drawn twice.
+  The asks of both views, the pane's grants and yes-or-no, the chat's
+  Remove, Archive and Leave, and the sharing sheet either opens (Aqua's
+  offer, a tincture dropped on the chat), are placed on the panel's own
+  system layer (`PrismWeb.SystemLayer`, DOM id `system-layer-panel`),
+  under the panel's context, each answer reaching the view that asked.
+  That layer hears the facts of its own changes' records alone
+  (`listen: :own`), so a sheet confirmed on any of the person's screens
+  makes its share here; the page's own layer shows the person's other
+  confirmations.
   """
 
   use PrismWeb, :live_view
@@ -190,6 +194,9 @@ defmodule PrismWeb.AquaPanelLive do
     socket =
       socket
       |> assign(:phase, :pending)
+      # This CYFR's origins, against which a floating chat line's links
+      # are told apart (`PrismWeb.SharedThreadLive.line/1`).
+      |> assign(:addresses, Sanctum.addresses(socket.assigns.context.instance))
       |> assign(:athanor, nil)
       |> assign(:kept, nil)
       |> assign(:open, false)
@@ -2323,7 +2330,12 @@ defmodule PrismWeb.AquaPanelLive do
             data-afloat-chat={chat_line?(row) && row.thread_id}
           >
             <%= if chat_line?(row) do %>
-              <SharedThreadLive.line msg={row.chat} name={row.name} thread_id={row.thread_id} />
+              <SharedThreadLive.line
+                msg={row.chat}
+                name={row.name}
+                thread_id={row.thread_id}
+                addresses={@addresses}
+              />
             <% else %>
               <ThreadPaneLive.line
                 dom="aqua-panel-afloat"
@@ -2346,7 +2358,7 @@ defmodule PrismWeb.AquaPanelLive do
         module={SystemLayer}
         id={layer_id()}
         context={@context}
-        listen={false}
+        listen={:own}
         athanor_route={Athanors.route_slug(@athanor)}
         athanor_name={@athanor.name}
       />

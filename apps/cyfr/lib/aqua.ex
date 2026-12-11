@@ -446,6 +446,77 @@ defmodule Aqua do
     do: Aqua.Files.Packs.offered_sheet(ctx, id, &Aqua.Files.Packs.fetch/2)
 
   @doc """
+  The share an Aqua's offer names (`aqua.share_offer`), by the offer's
+  row, which the loop marked `proposed`, read under the person's own
+  actor: the tincture's reference (`t:<publisher>.<name>`) and `name`,
+  and the shared `thread`, each read again, the tincture among the
+  person's own (`Compendium.inspect_entry/2`, the read the offer made) and
+  the thread by the person's seat (`Sanctum.SharedThreads.get/3`). It
+  shares nothing: the person's own sheet does, on their confirm. A row
+  that holds no share offer is `{:not_found, "Offer", id}`, a tincture
+  gone since `{:not_found, "Tincture", reference}` and a seat gone
+  `{:not_found, "Thread", id}`.
+  """
+  @spec offered_share(Context.t(), String.t()) ::
+          {:ok, %{tincture: String.t(), name: String.t(), thread: String.t()}}
+          | {:error, term()}
+  def offered_share(%Context{} = ctx, id) when is_binary(id) do
+    with {:ok, %{"tincture" => reference, "thread" => thread}} <- share_offer(ctx, id),
+         {:ok, name} <- own_tincture(ctx, reference),
+         :ok <- seated(ctx, thread) do
+      {:ok, %{tincture: reference, name: name, thread: thread}}
+    end
+  end
+
+  # The offer on a model's result row the loop marked `proposed`: a
+  # proposal that holds `share` is a share offer.
+  defp share_offer(ctx, id) do
+    case Arca.ThreadStorage.get_message(Context.actor(ctx), id) do
+      {:ok, %{kind: "tool_result", status: "proposed"} = row} ->
+        case Arca.ThreadStorage.payload(row)["proposal"] do
+          %{"share" => %{"tincture" => reference, "thread" => thread} = offer}
+          when is_binary(reference) and is_binary(thread) ->
+            {:ok, offer}
+
+          _not_a_share_offer ->
+            offer_not_found(id)
+        end
+
+      {:ok, _not_proposed} ->
+        offer_not_found(id)
+
+      {:error, reason} when reason in [:not_found, :no_athanor] ->
+        offer_not_found(id)
+
+      {:error, _reason} = failed ->
+        failed
+    end
+  end
+
+  defp offer_not_found(id), do: {:error, {:not_found, "Offer", id}}
+
+  # The tincture, by its reference with no version, still one of the
+  # person's own: its name.
+  defp own_tincture(ctx, reference) do
+    with {:ok, %Prima.EntryRef{kind: "t", version: nil, name: name}} <-
+           Prima.EntryRef.parse(reference),
+         {:ok, _tincture} <- Compendium.inspect_entry(ctx, reference) do
+      {:ok, name}
+    else
+      {:error, :projection_unavailable} -> {:error, {:unavailable, "Tinctures"}}
+      _not_own -> {:error, {:not_found, "Tincture", reference}}
+    end
+  end
+
+  defp seated(ctx, thread) do
+    case Sanctum.SharedThreads.get(ctx.instance, ctx.user_id, thread) do
+      {:ok, _thread} -> :ok
+      {:error, {:not_found, _what, _id}} -> {:error, {:not_found, "Thread", thread}}
+      {:error, _reason} = unread -> unread
+    end
+  end
+
+  @doc """
   One scroll by its full name, `<pack>:<scroll>`, read under the caller's
   actor (`Aqua.Files.Packs.skill/2`): the one read of a scroll by its
   name. A bare name is refused with a sentence naming the full names that

@@ -4,10 +4,15 @@
 defmodule PrismWeb.SystemLayer.Share do
   @moduledoc """
   The sharing sheet, which only the system layer draws: one of the
-  person's own vault entries offered to everyone on this CYFR or to one
-  shared thread they sit in, a pair included, with two optional daily
-  caps. The threads are the ones the prompt names (`threads`), each under
-  the name the person reads; there is no list of people to pick.
+  person's own vault entries, or one of their tinctures, offered to
+  everyone on this CYFR or to one shared thread they sit in, a pair
+  included, with two optional daily caps. The threads are the ones the
+  prompt names (`threads`), each under the name the person reads; there
+  is no list of people to pick. The person's confirm of the sheet is the
+  share: nothing else makes one. A tincture's card, what a visit reaches
+  and spends, is the share's own confirmation (`Sanctum.Shares`), drawn
+  on the sheet when it asks; while a thread is chosen the sheet says the
+  chat will show the tincture's line.
 
   The caps start empty. Empty is no limit, `0` admits no use, and a
   number is the most requests that day, per person or by everyone
@@ -25,10 +30,15 @@ defmodule PrismWeb.SystemLayer.Share do
   value of the entry and asks for none.
 
   A page opens the sheet with `prompt/3` for an entry `shareable?/1`
-  admits, offering the threads `threads/1` reads. The administrator's
-  setup opens it with the one preset there is (`:setup`): everyone, with a daily cap per person filled in. A preset only starts the sheet's
-  choice, held to the form like any change (`choice/2`), and what is made
-  is what the sheet shows when it is confirmed (`args/2`).
+  admits or a tincture of the person's own, offering the threads
+  `threads/1` reads. The administrator's setup opens it preset `:setup`:
+  everyone, with a daily cap per person filled in. Aqua's offer and a
+  tincture dropped on a chat open it preset `{:thread, id}`: that chat,
+  when the sheet offers it. A preset only starts the sheet's choice, held
+  to the form like any change (`choice/2`), and what is made is what the
+  sheet shows when it is confirmed (`args/2`). A prompt's id names its
+  source and a preset thread (`prompt/3`), so sheets of one tincture for
+  two chats are two prompts, each confirmed alone.
   """
 
   use Phoenix.Component
@@ -42,6 +52,16 @@ defmodule PrismWeb.SystemLayer.Share do
   @newcomers "You administer this CYFR, so a key you share with everyone is also what each " <>
                "new person's Aqua uses when it fits"
   @thread "shared_thread:"
+  @entry_warning [
+    "You are responsible for following the provider's terms when sharing this entry.",
+    "What recipients send reaches the provider as you.",
+    "Recipients use your provider limits up to the caps you set and never see the credential. You can revoke the share at any time."
+  ]
+  @tincture_warning [
+    "Whoever visits it runs it as you, in your athanor, on your answers, keys and budget.",
+    "You can revoke the share at any time."
+  ]
+  @chat "The chat will show it: a line there carries its link."
   # The administrator's setup's daily cap per person, until it is decided.
   @setup_person_daily 50
 
@@ -64,11 +84,7 @@ defmodule PrismWeb.SystemLayer.Share do
     >
       <input type="hidden" name="prompt_id" value={@prompt.id} />
       <div class="space-y-1 text-xs text-gray-300" data-test="share-warning">
-        <p>You are responsible for following the provider's terms when sharing this entry.</p>
-        <p>What recipients send reaches the provider as you.</p>
-        <p>
-          Recipients use your provider limits up to the caps you set and never see the credential. You can revoke the share at any time.
-        </p>
+        <p :for={line <- warning(@prompt.subject)}>{line}</p>
       </div>
       <fieldset class="space-y-1" data-test="share-audience">
         <legend class="text-sm font-medium">Share {@prompt.subject.name} with</legend>
@@ -98,6 +114,13 @@ defmodule PrismWeb.SystemLayer.Share do
           data-test="share-no-threads"
         >
           You are in no shared thread, so it can be shared with everyone alone.
+        </p>
+        <p
+          :if={chat_shown?(@prompt.subject, @choice)}
+          class="text-xs text-gray-300"
+          data-test="share-chat"
+        >
+          {chat_words()}
         </p>
       </fieldset>
       <fieldset class="space-y-2" data-test="share-caps">
@@ -134,11 +157,11 @@ defmodule PrismWeb.SystemLayer.Share do
           An empty cap is no limit. 0 admits no use. A number is the most requests that day; a day ends at midnight UTC.
         </p>
         <p
-          :if={everyone_words(@administrator, @choice)}
+          :if={everyone_words(@administrator, @prompt.subject, @choice)}
           class="text-xs text-gray-300"
           data-test="share-everyone"
         >
-          {everyone_words(@administrator, @choice)}
+          {everyone_words(@administrator, @prompt.subject, @choice)}
         </p>
       </fieldset>
     </form>
@@ -147,16 +170,18 @@ defmodule PrismWeb.SystemLayer.Share do
 
   @doc """
   `share.create`'s arguments for what the sheet of `subject` sent: the
-  entry the prompt names, the audience chosen, everyone or one of the
-  prompt's threads, and each cap typed, a whole number, absent when left
-  empty. `{:error, sentence}` for anything else, with nothing dispatched.
+  entry or tincture the prompt names, the audience chosen, everyone or one
+  of the prompt's threads, and each cap typed, a whole number, absent
+  when left empty. `{:error, sentence}` for anything else, with nothing
+  dispatched.
   """
   @spec args(map(), map()) :: {:ok, map()} | {:error, String.t()}
-  def args(%{entry_id: entry_id, threads: threads}, params) when is_map(params) do
+  def args(%{threads: threads} = subject, params) when is_map(params) do
     with {:ok, audience} <- audience(params["audience"], threads),
          {:ok, caps} <- caps(params) do
       {:ok,
-       %{"entry_id" => entry_id}
+       subject
+       |> source_arg()
        |> Map.merge(audience)
        |> Prima.MapUtil.put_present("person_daily", caps["person_daily"])
        |> Prima.MapUtil.put_present("total_daily", caps["total_daily"])}
@@ -213,6 +238,9 @@ defmodule PrismWeb.SystemLayer.Share do
          do: {:ok, %{"person_daily" => person, "total_daily" => total}}
   end
 
+  defp source_arg(%{tincture: reference}), do: %{"tincture" => reference}
+  defp source_arg(%{entry_id: entry_id}), do: %{"entry_id" => entry_id}
+
   defp no_audience,
     do: {:error, "Choose who it is shared with: everyone, or one of your threads."}
 
@@ -239,14 +267,27 @@ defmodule PrismWeb.SystemLayer.Share do
   defp everyone, do: @everyone
   defp thread_value(id), do: audience_value(%{"audience" => "thread", "thread_id" => id})
 
+  # What sharing the source means, before any audience is chosen: a key's
+  # provider and its terms, or that a tincture's visitor runs it as its
+  # owner.
+  defp warning(%{tincture: _reference}), do: @tincture_warning
+  defp warning(_entry), do: @entry_warning
+
+  # A tincture shared with a chat writes its line there, which the sheet
+  # says while a thread is chosen; a key's share writes none.
+  defp chat_shown?(%{tincture: _reference}, %{"audience" => @thread <> _id}), do: true
+  defp chat_shown?(_subject, _choice), do: false
+
+  defp chat_words, do: @chat
+
   # What a share to everyone means, said only while everyone is chosen and
   # each part only while it is true: no limit while both caps are empty, and
-  # to the platform administrator that newcomers' Aqua uses it, capped or
-  # not. A cap that is not a count is not empty. Nil when nothing applies.
-  defp everyone_words(administrator, %{"audience" => @everyone} = choice) do
+  # to the platform administrator that newcomers' Aqua uses a key, capped
+  # or not. A cap that is not a count is not empty. Nil when nothing applies.
+  defp everyone_words(administrator, subject, %{"audience" => @everyone} = choice) do
     uncapped = caps(choice) == {:ok, %{"person_daily" => nil, "total_daily" => nil}}
 
-    case {administrator, uncapped} do
+    case {administrator and not Map.has_key?(subject, :tincture), uncapped} do
       {false, false} -> nil
       {false, true} -> @uncapped
       {true, false} -> @newcomers <> "."
@@ -254,7 +295,7 @@ defmodule PrismWeb.SystemLayer.Share do
     end
   end
 
-  defp everyone_words(_administrator, _choice), do: nil
+  defp everyone_words(_administrator, _subject, _choice), do: nil
 
   @doc """
   Whether the store would share `entry`, as `vault.list` answers it: the
@@ -289,34 +330,49 @@ defmodule PrismWeb.SystemLayer.Share do
   defp thread_name(%{kind: "pair", with: %{name: name}}), do: name
   defp thread_name(%{title: title}), do: title
 
+  @typedoc "Where a sheet's choice starts (`drawn/1`)."
+  @type preset :: :setup | {:thread, String.t()}
+
   @doc """
-  The system layer's prompt for sharing `entry` (its `id` and `name`)
-  with everyone or one of `threads`; `preset` `:setup` starts the sheet
-  at the administrator's setup's choice.
+  The system layer's prompt for sharing `source`, an entry (its `id` and
+  `name`) or a tincture (`tincture`, its reference `t:<publisher>.<name>`,
+  and `name`), with everyone or one of `threads`. `preset` `:setup` starts
+  the sheet at the administrator's setup's choice, and `{:thread, id}` at
+  that thread. The prompt's id is `share-<source>`, or
+  `share-<source>-<thread>` for a sheet preset with a thread.
   """
-  @spec prompt(
-          %{:id => String.t(), :name => String.t(), optional(atom()) => term()},
-          [map()],
-          :setup | nil
-        ) :: map()
-  def prompt(%{id: id, name: name}, threads, preset \\ nil) do
-    subject = %{entry_id: id, name: name, threads: threads}
+  @spec prompt(map(), [map()], preset() | nil) :: map()
+  def prompt(source, threads, preset \\ nil) do
+    {key, value} = source_of(source)
+    subject = %{key => value, name: source.name, threads: threads}
 
     %{
-      id: "share-" <> id,
+      id: prompt_id(value, preset),
       kind: :share,
       action: :credential_sharing,
       subject: if(preset, do: Map.put(subject, :preset, preset), else: subject)
     }
   end
 
-  @doc "The presets a share prompt may carry: the administrator's setup's alone."
-  @spec presets() :: [:setup]
-  def presets, do: [:setup]
+  defp source_of(%{tincture: reference}), do: {:tincture, reference}
+  defp source_of(%{id: id}), do: {:entry_id, id}
+
+  defp prompt_id(source, {:thread, thread}), do: "share-" <> source <> "-" <> thread
+  defp prompt_id(source, _preset), do: "share-" <> source
+
+  @doc """
+  Whether `preset` is one a share prompt may carry: the administrator's
+  setup's (`:setup`) or a thread's (`{:thread, id}`).
+  """
+  @spec preset?(term()) :: boolean()
+  def preset?(:setup), do: true
+  def preset?({:thread, id}), do: is_binary(id) and id != ""
+  def preset?(_other), do: false
 
   @doc """
   The choice the sheet of the shown `prompt` draws: the form's last change
-  the layer kept, else the prompt's preset held to the form, else none.
+  the layer kept, else the prompt's preset held to the form (a thread's
+  only while the sheet offers it), else none.
   """
   @spec drawn(map()) :: map()
   def drawn(%{choice: %{} = choice}), do: choice
@@ -333,6 +389,10 @@ defmodule PrismWeb.SystemLayer.Share do
       )
 
     choice
+  end
+
+  def drawn(%{subject: %{preset: {:thread, id}, threads: threads}}) do
+    if Enum.any?(threads, &(&1.id == id)), do: %{"audience" => thread_value(id)}, else: %{}
   end
 
   def drawn(_prompt), do: %{}
