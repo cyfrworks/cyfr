@@ -638,7 +638,6 @@ describe("a canvas frame's bridge", () => {
   const [{frame: CANVAS, reply: LIVE}] = HANDSHAKES.valid
   const VALIDATION = HANDSHAKES.valid.find(({reply}) => reply.canvas.mode === "validation").reply
   const OPEN = {ref: "t:local.vault", call: 1}
-  const ASK = {widget: "runs"}
   const SETTINGS = {page: "schedules"}
   const SHOW = fixture.shell.find(({verb}) => verb === "show").message.args
 
@@ -735,7 +734,6 @@ describe("a canvas frame's bridge", () => {
     const messages = () => [
       {v: 1, verb: "open", frame: CANVAS, args: {ref: "t:local.vault", call: ++call}},
       {v: 1, verb: "prefs", frame: CANVAS, args: {document: {}, call: ++call}},
-      {v: 1, verb: "ask", frame: CANVAS, args: ASK},
       {v: 1, verb: "settings", frame: CANVAS, args: SETTINGS},
       {v: 1, verb: "show", frame: CANVAS, args: SHOW},
       {v: 1, verb: "key", frame: CANVAS, args: {direction: "next"}}
@@ -933,24 +931,20 @@ describe("a canvas frame's bridge", () => {
   test("a canvas covered by an inert layer, or not shown, acts on nothing", async () => {
     const bridge = connect()
     const port = bridge.load()
-    const ask = {v: 1, verb: "ask", frame: CANVAS, args: ASK}
     const settings = {v: 1, verb: "settings", frame: CANVAS, args: SETTINGS}
 
     try {
       bridge.el.wrapper.inert = true
-      await send(bridge, port, ask)
       await send(bridge, port, settings)
       bridge.el.wrapper.inert = false
       bridge.el.wrapper.dataset.canvasShown = "false"
-      await send(bridge, port, ask)
       await send(bridge, port, settings)
       assert.equal(forwarded(bridge.events).length, 0)
 
-      // The positive control: shown and not inert, the same ask and settings pass.
+      // The positive control: shown and not inert, the same settings passes.
       bridge.el.wrapper.dataset.canvasShown = "true"
-      await send(bridge, port, ask)
       await send(bridge, port, settings)
-      assert.deepEqual(forwarded(bridge.events), [ask, settings])
+      assert.deepEqual(forwarded(bridge.events), [settings])
     } finally {
       bridge.close()
       port.close()
@@ -1053,12 +1047,11 @@ describe("a canvas frame's bridge", () => {
     })
   }
 
-  test("a validation frame's open, ask and settings are dropped; its ready and failed reach the view", async () => {
+  test("a validation frame's open and settings are dropped; its ready and failed reach the view", async () => {
     const bridge = connect({reply: VALIDATION})
     const port = bridge.load()
     const asks = [
       {v: 1, verb: "open", frame: CANVAS, args: OPEN},
-      {v: 1, verb: "ask", frame: CANVAS, args: ASK},
       {v: 1, verb: "settings", frame: CANVAS, args: SETTINGS}
     ]
     const passes = [
@@ -1115,7 +1108,7 @@ describe("a canvas frame's bridge", () => {
     }
     const {handlers} = mountCanvas(canvasElement({frames: [bridge.el]}))
     bridge.el.dispatchEvent(new Event("load"))
-    const pressed = () => api.ask(ASK.widget)
+    const pressed = () => api.settings(SETTINGS.page)
 
     try {
       await eventually(() => states.length === 1)
@@ -1134,7 +1127,7 @@ describe("a canvas frame's bridge", () => {
       await new Promise((resolve) => setTimeout(resolve, 20))
 
       assert.deepEqual(states, ["live", "frozen", "live"])
-      assert.deepEqual(forwarded(bridge.events), [{v: 1, verb: "ask", frame: CANVAS, args: ASK}])
+      assert.deepEqual(forwarded(bridge.events), [{v: 1, verb: "settings", frame: CANVAS, args: SETTINGS}])
       assert.equal(bridge.hook.dropped, 1)
     } finally {
       bridge.close()

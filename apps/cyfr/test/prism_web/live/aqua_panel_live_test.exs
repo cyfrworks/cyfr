@@ -3036,69 +3036,6 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  describe "an ask from the desktop" do
-    test "opens the panel with Prism's sentence after the person's draft, attaching and sending nothing",
-         %{conn: conn, me: me, mine: mine} do
-      # The catalogue held, so the pane lists its models with no run that
-      # could outlive the test.
-      :ok =
-        PrismWeb.ModelCatalog.remember(Cyfr.Test.Instances.a(), mine.id, %{
-          "models" => %{"kept" => ["kept-model-1"]}
-        })
-
-      on_exit(fn -> PrismWeb.ModelCatalog.forget(Cyfr.Test.Instances.a(), mine.id) end)
-
-      shell = desktop!(conn)
-      topic = :sys.get_state(shell.pid).socket.assigns.aqua_ask
-      panel = child!(shell, "aqua-panel")
-      refute has_element?(panel, "#aqua-panel-sheet")
-
-      :ok = Cyfr.Bus.broadcast_page(topic, Cyfr.Bus.AquaAsk.new("About the runs widget: "))
-      pane = child!(panel, "aqua-panel-pane")
-
-      wait_until(
-        fn -> :sys.get_state(pane.pid).socket.assigns.input == "About the runs widget: " end,
-        2_000
-      )
-
-      assert has_element?(panel, "#aqua-panel-sheet")
-
-      # The composer took focus as the panel opened, and LiveView leaves a
-      # focused textarea's value alone: the value is pushed to this pane's
-      # composer hook, which sets it.
-      pane_dom = :sys.get_state(pane.pid).socket.assigns.dom <> "-pane"
-
-      assert_push_event(pane, "aqua:composer", %{
-        pane: ^pane_dom,
-        value: "About the runs widget: "
-      })
-
-      # A draft the person has is kept, the next sentence after it.
-      pane |> element("textarea[name=message]") |> render_change(%{"message" => "my own words"})
-      :ok = Cyfr.Bus.broadcast_page(topic, Cyfr.Bus.AquaAsk.new("About the apps widget: "))
-
-      wait_until(
-        fn ->
-          :sys.get_state(pane.pid).socket.assigns.input ==
-            "my own words\n\nAbout the apps widget: "
-        end,
-        2_000
-      )
-
-      assert_push_event(pane, "aqua:composer", %{
-        pane: ^pane_dom,
-        value: "my own words\n\nAbout the apps widget: "
-      })
-
-      # Nothing was sent: today's thread holds nothing, and nothing is
-      # attached.
-      assert Threads.latest_messages(Sanctum.Context.actor(me), today!(me).id, 10) == []
-      assert :sys.get_state(pane.pid).socket.assigns.uploads.attachments.entries == []
-
-      Cyfr.Test.Sandbox.end_views()
-    end
-  end
-
   describe "deleting a thread from its menu" do
     @delete ~s([id$="-menu"] button[phx-click="ask_delete"])
 

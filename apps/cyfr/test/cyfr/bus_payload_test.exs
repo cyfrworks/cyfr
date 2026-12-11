@@ -14,7 +14,6 @@ defmodule Cyfr.BusPayloadTest do
 
   alias Cyfr.Bus.{
     ApiKeys,
-    AquaAsk,
     AthanorArchived,
     Attention,
     Build,
@@ -139,7 +138,6 @@ defmodule Cyfr.BusPayloadTest do
       Notify.new(@actor, :schedule_failed, %{schedule_id: "s", execution_id: "e"}),
       Ping.new(1),
       InstanceEvent.new(:opened, @instance),
-      AquaAsk.new("About the runs widget on my main desktop (canvas): "),
       ScheduleCompleted.new(@actor),
       ScheduleTurnDue.new(@actor),
       PageCall.new(@actor, :call,
@@ -259,7 +257,6 @@ defmodule Cyfr.BusPayloadTest do
               :broadcast,
               :broadcast_global,
               :broadcast_host,
-              :broadcast_page,
               :broadcast_progress,
               :subscribe,
               :unsubscribe,
@@ -267,7 +264,6 @@ defmodule Cyfr.BusPayloadTest do
               :unsubscribe_global,
               :subscribe_host,
               :unsubscribe_host,
-              :subscribe_page,
               :subscribe_standing,
               :unsubscribe_standing,
               # Lookups over the roster a stream grant is checked and
@@ -284,7 +280,7 @@ defmodule Cyfr.BusPayloadTest do
 
     test "every topic has a scope, a template, a reason, producers and consumers" do
       for row <- Bus.topics() do
-        assert row.scope in [:tenant, :global, :host, :page]
+        assert row.scope in [:tenant, :global, :host]
         assert is_binary(row.template) and row.template != ""
         assert is_binary(row.reason) and row.reason != ""
         assert roster_gaps(row) == [], "#{row.key}: #{inspect(roster_gaps(row))}"

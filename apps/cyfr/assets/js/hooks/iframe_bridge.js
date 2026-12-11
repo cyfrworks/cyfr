@@ -28,7 +28,7 @@ import {
 // What a canvas's frame may send the shell, by its open's mode: a
 // validation frame only whether it came up.
 const FROM_CANVAS = Object.freeze({
-  live: Object.freeze(["ready", "failed", "card", "open", "prefs", "ask", "settings", "show", "key"]),
+  live: Object.freeze(["ready", "failed", "card", "open", "prefs", "settings", "show", "key"]),
   validation: Object.freeze(["ready", "failed"])
 })
 
@@ -80,7 +80,7 @@ const ANSWERED = Object.freeze({
  * (`subject`) before its credential, and a new one as the app is opened
  * again on it (`cyfr:to-canvas` with `subject`).
  *
- * From a canvas only `ready`, `failed`, `card`, `open`, `prefs`, `ask`,
+ * From a canvas only `ready`, `failed`, `card`, `open`, `prefs`,
  * `settings`, `show` and `key` reach the view, and from a validation frame
  * only `ready` and `failed`. A canvas's `ready` and `failed` are forwarded
  * whatever its shown state; its other verbs while the frame is shown and

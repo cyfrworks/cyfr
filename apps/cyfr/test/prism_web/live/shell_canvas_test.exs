@@ -1637,14 +1637,14 @@ defmodule PrismWeb.ShellCanvasTest do
       assert %{"error" => %{"class" => "forbidden"}} = canvas_stream_ended(socket, 1)
       wait_until(fn -> held_by.(first) == [] end, 5_000)
 
-      # A later read is refused, and its open and ask are dropped.
+      # A later read is refused, and its open and settings are dropped.
       assert %{"type" => "ended", "error" => %{"class" => "forbidden"}} =
                canvas_stream(socket, 2, bearer, "runs.changes")
 
       before = dropped(view)
       canvas_verb!(view, main.id, :open, %{"ref" => "t:local.app-dash"})
 
-      canvas_verb!(view, main.id, :ask, %{"widget" => "runs"})
+      canvas_verb!(view, main.id, :settings, %{"page" => "schedules"})
 
       assert dropped(view) == before + 2
       refute Enum.any?(opened(view), &match?(%{key: {:app, _, "t:local.app-dash"}}, &1))
@@ -2075,8 +2075,8 @@ defmodule PrismWeb.ShellCanvasTest do
           })
       })
 
-      # An ask with arguments its verb does not take, and a failure at no stage.
-      canvas_verb!(view, main, :ask, %{"widget" => "runs", "binding" => "btc"})
+      # A settings with arguments its verb does not take, and a failure at no stage.
+      canvas_verb!(view, main, :settings, %{"page" => "schedules", "binding" => "btc"})
       canvas_verb!(view, main, :failed, %{"stage" => "boot"})
 
       assert dropped(view) == 3
@@ -2094,7 +2094,7 @@ defmodule PrismWeb.ShellCanvasTest do
                Frames.get(frames(view), {:app, "daily", "t:local.loose-dash"})
 
       before = dropped(view)
-      canvas_verb!(view, app, :ask, %{"widget" => "runs"})
+      canvas_verb!(view, app, :settings, %{"page" => "schedules"})
       canvas_verb!(view, app, :failed, %{"stage" => "runtime"})
 
       assert dropped(view) == before + 2
@@ -2465,27 +2465,22 @@ defmodule PrismWeb.ShellCanvasTest do
       assert row(drawn.id).state == "revoked"
     end
 
-    test "a page's ask and settings reach neither viewer's Aqua nor their settings: each is " <>
+    test "a page's settings reach neither viewer's Aqua nor their settings: each is " <>
            "dropped, as its prefs and open are refused",
          %{conn: conn, bob_conn: bob_conn, thread: thread} do
       for viewer <- [conn, bob_conn] do
         view = shell!(viewer)
-        :ok = Cyfr.Bus.subscribe_page(assigns(view).aqua_ask)
         # This test's process stands in for the viewer's Aqua panel.
         send(view.pid, {:aqua_panel, self()})
         page = pick_page!(view, thread.id)
         handshake!(view, page.id)
         before = dropped(view)
 
-        # The widget the page declares, and Aqua's panel, its threads and
-        # a page of the viewer's settings.
-        canvas_verb!(view, page.id, :ask, %{"widget" => "runs"})
-
+        # Aqua's panel, its threads and a page of the viewer's settings.
         for tab <- ["aqua", "chat", "threads", "canvases", "aqua_setup", "schedules"],
             do: canvas_verb!(view, page.id, :settings, %{"page" => tab})
 
-        assert dropped(view) == before + 7
-        refute_received %Cyfr.Bus.AquaAsk{}
+        assert dropped(view) == before + 6
         refute_received {:open, _tab, _ref}
         refute_push_event(view, "navigate", %{to: _}, 50)
       end

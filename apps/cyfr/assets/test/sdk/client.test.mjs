@@ -2009,7 +2009,7 @@ describe("a canvas's verbs and data", () => {
     assert.equal(seen.length, 1)
   })
 
-  test("ask, settings and an open on a subject post the wire's messages; an open on a subject outside it posts nothing", async () => {
+  test("settings and an open on a subject post the wire's messages; an open on a subject outside it posts nothing", async () => {
     const client = await canvasClient()
     client.open(SHOWN)
     const {api, heard} = client
@@ -2017,21 +2017,19 @@ describe("a canvas's verbs and data", () => {
 
     const atRecord = fixture.shell.find(({verb, message}) => verb === "settings" && "ref" in message.args).message.args
 
-    api.ask("runs")
     api.settings("schedules")
     api.settings(atRecord.page, atRecord.ref)
     await assert.rejects(api.open("t:local.runs", {kind: "url", id: "x"}), {code: "invalid_argument"})
     api.open("t:local.runs", subject)
     await settled(client)
 
-    const asked = heard.filter(({verb}) => ["ask", "settings", "open"].includes(verb))
+    const asked = heard.filter(({verb}) => ["settings", "open"].includes(verb))
     assert.deepEqual(
       asked.map(({verb, args}) => [verb, args]),
       [
-        ["ask", {widget: "runs"}],
         ["settings", {page: "schedules"}],
         ["settings", atRecord],
-        ["open", {ref: "t:local.runs", subject, call: asked[3].args.call}]
+        ["open", {ref: "t:local.runs", subject, call: asked[2].args.call}]
       ]
     )
   })
