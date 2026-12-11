@@ -2257,7 +2257,10 @@ defmodule PrismWeb.ShellCanvasTest do
     # shared `Arca.Cards.put/3`; the merged tree runs them.
     @board %{
       "data" => ["cards.changes"],
-      "acts" => ~w(answer.words dismiss change.words change.params)
+      "acts" => ~w(answer.words dismiss change.words change.params),
+      "prefs" => %{
+        "widgets" => %{"runs" => %{"fields" => %{"compact" => %{"type" => "boolean"}}}}
+      }
     }
 
     # Ada (the setup's person) places her canvas `board` as the page of a
@@ -2379,6 +2382,32 @@ defmodule PrismWeb.ShellCanvasTest do
                  "at" => 0,
                  "revision" => current
                }
+    end
+
+    test "a page's ask and settings reach neither viewer's Aqua nor their settings: each is " <>
+           "dropped, as its prefs and open are refused",
+         %{conn: conn, bob_conn: bob_conn, thread: thread} do
+      for viewer <- [conn, bob_conn] do
+        view = shell!(viewer)
+        :ok = Cyfr.Bus.subscribe_page(assigns(view).aqua_ask)
+        # This test's process stands in for the viewer's Aqua panel.
+        send(view.pid, {:aqua_panel, self()})
+        page = pick_page!(view, thread.id)
+        handshake!(view, page.id)
+        before = dropped(view)
+
+        # The widget the page declares, and Aqua's panel, its threads and
+        # a page of the viewer's settings.
+        canvas_verb!(view, page.id, :ask, %{"widget" => "runs"})
+
+        for tab <- ["aqua", "chat", "threads", "canvases", "aqua_setup", "schedules"],
+            do: canvas_verb!(view, page.id, :settings, %{"page" => tab})
+
+        assert dropped(view) == before + 7
+        refute_received %Cyfr.Bus.AquaAsk{}
+        refute_received {:open, _tab, _ref}
+        refute_push_event(view, "navigate", %{to: _}, 50)
+      end
     end
 
     test "picking the thread draws its page and no playground window, and the shell stays up",

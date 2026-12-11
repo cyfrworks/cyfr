@@ -1348,11 +1348,24 @@ defmodule PrismWeb.ShellLive do
   defp live_canvas_verb(socket, frame, %{verb: :prefs, args: %{"document" => document} = args}),
     do: write_prefs(socket, frame, document, args["call"])
 
-  defp live_canvas_verb(socket, frame, %{verb: :ask, args: %{"widget" => widget}}),
-    do: ask(socket, frame, widget)
+  # A shared thread's page puts nothing before the viewer's own Aqua or
+  # their settings: its `ask` and `settings` are dropped, whatever they
+  # name, as its prefs and open are refused.
+  defp live_canvas_verb(socket, %{key: {:canvas, subject}} = frame, %{
+         verb: :ask,
+         args: %{"widget" => widget}
+       }) do
+    if shared?(subject), do: drop_message(socket), else: ask(socket, frame, widget)
+  end
 
-  defp live_canvas_verb(socket, _frame, %{verb: :settings, args: %{"page" => page} = args}),
-    do: settings(socket, page, Map.get(args, "ref"))
+  defp live_canvas_verb(socket, %{key: {:canvas, subject}}, %{
+         verb: :settings,
+         args: %{"page" => page} = args
+       }) do
+    if shared?(subject),
+      do: drop_message(socket),
+      else: settings(socket, page, Map.get(args, "ref"))
+  end
 
   defp live_canvas_verb(socket, frame, %{verb: :show, args: %{"file" => file_id}}),
     do: show_file(socket, frame, file_id)
