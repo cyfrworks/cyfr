@@ -15,7 +15,7 @@
 # arrangement and its archive, `canvas.write`, `feed.bind` and
 # `feed.remove`. The feed's source, each fixed result the
 # feeds show, each workspace thread Aqua would open and name a canvas
-# for, and the page and cards Aqua would place in a shared thread are the
+# for, and the cards Aqua would put in a shared thread are the
 # proof's own fixture (fixture.exs): no run executes, and no model or
 # execution worker is started. A second person, signed in in a browser
 # context of their own, sits with the first in the shared threads.
@@ -369,9 +369,6 @@ answer_ask() {
       # The second person seated in a shared thread of the first's, as the
       # first adds a person there (`shared_thread.add`).
       ANSWER="$(console shared_thread/add "{\"thread\":\"$(asked "$ask" thread)\",\"user_id\":\"$member_id\"}")"
-      ;;
-    page)
-      ANSWER="$(canvas_fixture page "$TOKEN" "$(asked "$ask" thread)" "$(asked "$ask" canvas)")"
       ;;
     cards)
       ANSWER="$(canvas_fixture cards "$TOKEN" "$(asked "$ask" thread)" "$(asked "$ask" cards)")"

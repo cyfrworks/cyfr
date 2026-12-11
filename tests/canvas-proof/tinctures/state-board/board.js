@@ -7,10 +7,14 @@
 //
 // It keeps one value in its thread's state, the key `spot`: where a marker
 // stands, a number. Move puts the next place on the revision the page
-// holds, Clear removes the key on it, and Wave tells the thread's other
+// holds, or on 0 when the key stands nowhere, a create; Clear removes the
+// key on the revision it holds; and Wave tells the thread's other
 // screens a value no one keeps. What the page holds and hears is drawn as
 // data attributes the proof reads: `#spot` carries the value and its
-// revision (`none` once removed or never kept), `#heard` one item per
+// revision (`none` once removed or never kept) and, in `data-picture`,
+// whether what it draws is a whole picture the stream handed it
+// (`whole` from its `snapshot` until a `resync`, `pending` before), with
+// `data-pictures` counting the pictures it took; `#heard` one item per
 // tell heard, `#waved` the last wave this page told, and `#said` the
 // last put's answer.
 
@@ -18,7 +22,7 @@ const KEY = "spot"
 const root = document.getElementById("root")
 root.innerHTML = `
   <h1>state board</h1>
-  <p id="spot" data-value="none" data-revision="0">nothing kept</p>
+  <p id="spot" data-value="none" data-revision="0" data-picture="pending" data-pictures="0">nothing kept</p>
   <p>
     <button id="move" type="button">Move</button>
     <button id="clear" type="button">Clear</button>
@@ -34,7 +38,8 @@ const wavedEl = document.getElementById("waved")
 const heardEl = document.getElementById("heard")
 
 // The key as this page holds it: its value (null when it stands nowhere)
-// and the revision a put names as its base, 0 for a key never there.
+// and the revision it was last heard at; a put of a key standing nowhere
+// is a create, on base 0.
 let held = { value: null, revision: 0 }
 
 function draw() {
@@ -59,7 +64,14 @@ function said(answer) {
 }
 
 function onState(event) {
-  if (event.event === "resync") held = { value: null, revision: 0 }
+  if (event.event === "resync") {
+    held = { value: null, revision: 0 }
+    spotEl.dataset.picture = "pending"
+  }
+  if (event.event === "snapshot") {
+    spotEl.dataset.picture = "whole"
+    spotEl.dataset.pictures = String(Number(spotEl.dataset.pictures) + 1)
+  }
   const item = event.data
   if (event.event !== "frame.state" || !item || item.key !== KEY) return draw()
   held = { value: item.kind === "removed" ? null : item.value, revision: item.revision }
@@ -77,9 +89,10 @@ function onTold(event) {
 
 document.getElementById("move").addEventListener("click", () => {
   const next = held.value === null ? 1 : Number(held.value) + 1
+  const base = held.value === null ? 0 : held.revision
   held = { value: next, revision: held.revision }
   draw()
-  cyfr.put(KEY, next, { base: held.revision }).then(said, (error) => said({ outcome: "error", error: String(error) }))
+  cyfr.put(KEY, next, { base }).then(said, (error) => said({ outcome: "error", error: String(error) }))
 })
 
 document.getElementById("clear").addEventListener("click", () => {

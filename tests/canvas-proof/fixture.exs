@@ -67,16 +67,6 @@
 #       it on the thread's topic), opening no turn: what the closed panel
 #       floats. Answers the line's id.
 #
-#   page TOKEN THREAD CANVAS
-#       The person's installed canvas version CANVAS (its reference with its
-#       version) placed as the shared thread THREAD's page, as Aqua's
-#       `threads.page` places one (`Sanctum.SharedThreads.set_page/4`, the
-#       version read from the person's own registry as that tool reads
-#       it), as the person's own act: no person path places a shared
-#       thread's page, and the cell runs no turn. The thread copies the
-#       version whole; every member sees that copy. Answers the thread and
-#       the page.
-#
 #   cards TOKEN THREAD CARDS_JSON
 #       The cards CARDS_JSON (`card.put`'s entries, each asking nobody)
 #       put into the shared thread THREAD as Aqua's `card.put` with its
@@ -362,28 +352,6 @@ fn args ->
         })
 
       %{daily: daily, asked: asked, turn: turn}
-    end
-
-    # The person's installed canvas version CANVAS (a reference with its
-    # version) as Aqua's `threads.page` reads it from their own registry
-    # for `Sanctum.SharedThreads.set_page/4`: its reference, its release
-    # digest, its manifest and its declaration.
-    canvas_version = fn ctx, canvas ->
-      {:ok, %Prima.EntryRef{kind: "t", namespace: publisher, name: name, version: version}} =
-        Prima.EntryRef.parse(canvas)
-
-      {:ok, %{"release_digest" => digest, "manifest" => stored}} =
-        Compendium.inspect_entry(ctx, canvas)
-
-      manifest = if is_binary(stored), do: Jason.decode!(stored), else: stored
-      {:ok, declaration} = Compendium.tincture_declaration(manifest)
-
-      %{
-        reference: %{publisher: publisher, name: name, version: version},
-        version_digest: digest,
-        manifest: manifest,
-        declaration: declaration
-      }
     end
 
     # The row's `next_run_at`: the cursor the scheduler's claim of a fire
@@ -716,12 +684,6 @@ fn args ->
           })
 
         answer.(%{ok: %{message_id: row.id}})
-
-      ["page", token, thread, canvas] ->
-        ctx = establish.(token)
-        version = canvas_version.(ctx, canvas)
-        {:ok, placed} = Sanctum.SharedThreads.set_page(thread, ctx, version, nil)
-        answer.(%{ok: %{thread: placed.id, page: canvas}})
 
       ["cards", token, thread, cards] ->
         ctx = establish.(token)

@@ -143,9 +143,6 @@ const SAMPLE_MS = 10_000;
 // The shipped canvas the seed installs (seed/entries/local/t/canvas/), its
 // version and the heading of its launchers' section.
 const SHIPPED_CANVAS = "0.11.0";
-// The shipped kanban's version the seed installs (seed/entries/local/t/kanban/),
-// which the shared threads' steps place as a page.
-const SHIPPED_KANBAN = "1.1.0";
 const LAUNCHERS = "Tinctures";
 
 // ---- the record ----------------------------------------------------------------
@@ -1506,21 +1503,43 @@ async function chatAfloat(page, viewport) {
 
 // ---- shared threads: two members' screens ----------------------------------------
 
+// The making copies a default canvas's working version alone, which a
+// canvas has once it was validated where it opened: one the person never
+// opened is opened once on a workspace thread that names it, as the
+// person would, and that thread archived.
+async function working(page, canvas) {
+  const name = canvas.replace(/^t:local\./, "");
+  if ((await versions(name)).working) return;
+  const thread = `default-${name}`;
+  await makeThread(thread, canvas);
+  await showCanvas(page, thread);
+  await lib.waitFor(async () => ((await versions(name)).working ? true : null), { timeoutMs: 15_000, what: `${canvas}'s working version` });
+  await showCanvas(page, "start");
+  await archiveThread(page, thread);
+}
+
 // A shared thread of the person's (the console's `shared_thread`), titled
-// `title`: with `seat` the second person seated there (`shared_thread.add`),
-// its page the person's installed canvas version `canvas` placed as Aqua
-// places one (fixture.exs `page`), and `cards` put there as Aqua's
-// `card.put` puts them (fixture.exs `cards`). Answers its id and the cards'.
-async function sharedBoard(title, canvas, { seat = false, cards = [] } = {}) {
-  const made = await ask({ op: "shared", action: "create", arguments: { title } });
+// `title`, its page the copy the making takes of the person's default
+// canvas, which the person's layout names `canvas` (a versionless
+// reference) while it is made and the proof's own layout again after: with
+// `seat` the second person seated there (`shared_thread.add`), and `cards`
+// put there as Aqua's `card.put` puts them (fixture.exs `cards`). Answers
+// its id and the cards'.
+async function sharedBoard(page, title, canvas, { seat = false, cards = [] } = {}) {
+  await working(page, canvas);
+  await publishLayout({ ...layout(), workspace: canvas });
+  let made;
+  try {
+    made = await ask({ op: "shared", action: "create", arguments: { title } });
+  } finally {
+    await publishLayout(layout());
+  }
   if (!OK(made)) throw new Error(`the shared thread ${title} was not made: ${JSON.stringify(made)}`);
   const thread = made.ok.id;
   if (seat) {
     const seated = await ask({ op: "seat", thread });
     if (!OK(seated)) throw new Error(`the second person was not seated in ${title}: ${JSON.stringify(seated)}`);
   }
-  const placed = await ask({ op: "page", thread, canvas });
-  if (!OK(placed)) throw new Error(`${canvas} was not placed as ${title}'s page: ${JSON.stringify(placed)}`);
   let put = [];
   if (cards.length) {
     const answer = await ask({ op: "cards", thread, cards });
@@ -1602,7 +1621,7 @@ async function memberHolds(reference) {
 // stays as it was.
 async function stepKanbanMembers(page, name, viewport) {
   const hand = viewport.posture === "hand";
-  const board = await sharedBoard("Family board", `t:local.kanban:${SHIPPED_KANBAN}`, {
+  const board = await sharedBoard(page, "Family board", "t:local.kanban", {
     seat: true,
     cards: [{ title: "Buy milk", asks: "none" }, { title: "Bake bread", asks: "none" }],
   });
@@ -1658,6 +1677,8 @@ const boardState = (frame) =>
       ready: root.dataset.ready || null,
       value: spot.dataset.value,
       revision: Number(spot.dataset.revision),
+      picture: spot.dataset.picture,
+      pictures: Number(spot.dataset.pictures),
       said: document.getElementById("said").dataset.outcome,
       waved: document.getElementById("waved").dataset.wave,
       heard: [...document.querySelectorAll("#heard li")].map((li) => ({ wave: li.dataset.wave, from: li.dataset.from })),
@@ -1678,12 +1699,14 @@ const pressBoard = (frame, id, hand) => (hand ? frame.locator(`#${id}`).tap() : 
 async function stepStateBoard(page, name, viewport) {
   const hand = viewport.posture === "hand";
   const memberHoldsBoard = await memberHolds("t:local.state-board:1.0.0");
-  const board = await sharedBoard("State board", "t:local.state-board:1.0.0", { seat: true });
+  const board = await sharedBoard(page, "State board", "t:local.state-board", { seat: true });
   let { ctx, member } = await memberShell(page, name, viewport);
   try {
     let mine = await showShared(page, board.thread);
     let theirs = await showShared(member, board.thread);
-    const ready = (s) => until(s.frame, boardState, (b) => b.ready === "true", "the state board's streams open", { timeoutMs: 15_000 });
+    // Ready once both streams are open and the board drew the whole picture
+    // its `frame.state` stream handed it, never on the acknowledgement alone.
+    const ready = (s) => until(s.frame, boardState, (b) => b.ready === "true" && b.picture === "whole", "the state board's picture drawn", { timeoutMs: 15_000 });
     await Promise.all([ready(mine), ready(theirs)]);
     const observed = { viewport: `${viewport.width}x${viewport.height}`, member_holds_board: memberHoldsBoard };
     const shows = (s, value, what) => until(s.frame, boardState, (b) => b.value === value, what, { timeoutMs: 10_000 }).catch(async () => null);
@@ -1698,8 +1721,7 @@ async function stepStateBoard(page, name, viewport) {
     await member.reload();
     await member.waitForSelector(".phx-connected", { timeout: 30_000 });
     theirs = await showShared(member, board.thread);
-    await ready(theirs);
-    observed.second_reloaded = await shows(theirs, "2", "the kept value after the second's reload");
+    observed.second_reloaded = await ready(theirs).then((b) => (b.value === "2" ? b : null), () => null);
 
     // Removed on the second screen, gone on both; the first's reload draws
     // it gone.
@@ -1708,8 +1730,16 @@ async function stepStateBoard(page, name, viewport) {
     await page.reload();
     await page.waitForSelector(".phx-connected", { timeout: 30_000 });
     mine = await showShared(page, board.thread);
-    await ready(mine);
-    observed.first_reloaded = await shows(mine, "none", "the removal after the first's reload");
+    observed.first_reloaded = await ready(mine).then((b) => (b.value === "none" ? b : null), () => null);
+
+    // Kept again after the removal on the screen that removed it: a create,
+    // on base 0, saved and shown on the first's reloaded screen.
+    await pressBoard(theirs.frame, "move", hand);
+    observed.created_again = {
+      first_sees: await shows(mine, "1", "the value kept again on the first's screen"),
+      second: null,
+    };
+    observed.created_again.second = await boardState(theirs.frame);
 
     // A wave each way: it reaches the other screen, and the sender never
     // hears its own, read once the other has heard it and again a second
@@ -1735,6 +1765,7 @@ async function stepStateBoard(page, name, viewport) {
       !memberHoldsBoard && observed.first_kept.second_sees !== null && observed.second_kept.first_sees !== null &&
         observed.second_reloaded !== null && observed.removed.first_sees !== null && observed.removed.second && observed.removed.second.value === "none" &&
         observed.first_reloaded !== null &&
+        observed.created_again.first_sees !== null && observed.created_again.second.said === "saved" &&
         tellHeld(observed.first_waved) && tellHeld(observed.second_waved) && observed.first_waved.from !== observed.second_waved.from,
       observed);
   } finally {
@@ -1757,7 +1788,7 @@ async function stepCardLink(page, name, viewport, receiver) {
   const hand = viewport.posture === "hand";
   const path = `/card-link/${randomBytes(6).toString("hex")}`;
   const url = `https://${lib.ATTACKER}${path}?from=kanban`;
-  const board = await sharedBoard("Links board", `t:local.kanban:${SHIPPED_KANBAN}`, {
+  const board = await sharedBoard(page, "Links board", "t:local.kanban", {
     cards: [{ title: "Read the plan", text: `The plan is at ${url} for today`, asks: "none" }],
   });
   const tabs = [];
