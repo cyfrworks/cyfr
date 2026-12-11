@@ -359,7 +359,12 @@ defmodule Aqua.Providers.ThreadsTest do
                "threads",
                Context.enter_guest(me),
                read,
-               Authority.turn(Prima.AgentRef.soul_ref(), @threads, [], :automatic),
+               Authority.turn(
+                 Prima.AgentRef.soul_ref(),
+                 ["threads.list", "threads.read"],
+                 [],
+                 :automatic
+               ),
                lineage: turn_lineage
              )
 
@@ -373,6 +378,9 @@ defmodule Aqua.Providers.ThreadsTest do
                "threads takes the action list, read or page with a thread, state or put"}}
   end
 
+  # Every action is in a chain only. list and read answer any open turn
+  # of the person's Aqua; page, state and put the soul's own step alone
+  # ("a crew member's turn lists and reads ..." below).
   test "it is in a chain only, page and put its writes and the rest reads: the wire neither lists nor serves it",
        %{me: me} do
     [%{operations: operations}] = Enum.filter(Tool.tools(), &(&1.name == "threads"))
@@ -507,6 +515,34 @@ defmodule Aqua.Providers.ThreadsTest do
     assert page_of(thread.id) == nil
     assert state_rows(thread.id) == []
     assert state_rows("daily:" <> me.athanor_id) == []
+  end
+
+  test "a crew member's turn lists and reads the person's shared threads, as on main, and is refused page, state and put",
+       %{me: me, other: other, thread: thread} do
+    say(other, thread, "ship friday")
+    {:ok, daily} = Arca.Test.Days.thread(Context.actor(me))
+    crew = running!(me, daily.id, "planner")
+
+    assert {:ok, %{count: 1, threads: [%{id: thread_id}]}} =
+             threads(me, %{"action" => "list"}, crew)
+
+    assert thread_id == thread.id
+
+    assert {:ok, %{unread: 1, text: text}} =
+             threads(me, %{"action" => "read", "thread" => thread.id}, crew)
+
+    assert text =~ "(unread) Otto: ship friday"
+
+    for args <- [
+          %{"action" => "page", "thread" => thread.id, "canvas" => "t:local.kanban:1.0.0"},
+          %{"action" => "state", "thread" => thread.id},
+          %{"action" => "put", "thread" => thread.id, "key" => "k", "value" => "1", "base" => 0}
+        ] do
+      assert threads(me, args, crew) == {:error, :not_in_a_turn}, inspect(args)
+    end
+
+    assert page_of(thread.id) == nil
+    assert state_rows(thread.id) == []
   end
 
   test "through the gate, a reagent's run granted every threads action is refused, a page's step too, and the soul's step is answered",

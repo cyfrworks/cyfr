@@ -53,10 +53,13 @@ defmodule Aqua.Providers.Thread do
   and `state` and `put`, which read a thread's state and write one key of
   it (`Arca.FrameState`): the turn's own thread's without `thread`, the
   Daily shelf's from a daily thread, and with it a shared thread's alone,
-  under the person's seat. Every one is in a chain only, and only the
-  soul's own step in an open turn of that person's Aqua calls it
-  (`Arca.TurnStorage.own_turn/3`): a page's step, a reagent's run and a
-  crew member's turn are refused `:not_in_a_turn`. The stores the writes
+  under the person's seat. Every one is in a chain only. `list` and
+  `read` answer an open turn of that person's Aqua
+  (`Aqua.Tape.calling_turn/2`, the rule `crew` keeps too): a reagent's
+  run that holds the grant reads nothing, refused `:not_in_a_turn`.
+  `page`, `state` and `put` answer only the soul's own step in such a
+  turn (`Arca.TurnStorage.own_turn/3`): a page's step, a reagent's run and
+  a crew member's turn are refused `:not_in_a_turn`. The stores the writes
   call check the turn and the seat again at their commit. Aqua's put is
   never a send, and nothing here writes a line: a line reaches a shared
   thread only when the person says it aloud. The
@@ -696,7 +699,7 @@ defmodule Aqua.Providers.Thread do
           "page, state, put: a shared thread's id, as threads.list names it; state and put without it act on this thread's own state, the Daily shelf's from a daily thread"
       )
 
-    # In a chain only, and only from the soul's own step.
+    # In a chain only; page, state and put from the soul's own step alone.
     Operation.tool(
       [
         Operation.new("threads", "list", "List threads", [],
@@ -1674,13 +1677,13 @@ defmodule Aqua.Providers.Thread do
   # Shared threads, read for the person
   # ---------------------------------------------------------------------------
 
-  # From the soul's own step in a turn of the person's own Aqua, and under
-  # their own seat: the threads they sit in, and only those. A chain with
-  # no open turn behind it, such as a reagent's run started by a key, a
-  # webhook or a schedule, reads none; the turn's person is the caller's.
+  # From a turn of the person's own Aqua, and under their own seat: the
+  # threads they sit in, and only those. A chain with no open turn behind
+  # it, such as a reagent's run started by a key, a webhook or a
+  # schedule, reads none; the turn's person is the caller's.
   defp shared_threads(ctx, args) do
-    with {:ok, turn} <- soul_turn(ctx, args),
-         {:ok, listed} <- Sanctum.SharedThreads.listed(ctx.instance, turn.requested_by) do
+    with {:ok, user_id} <- reader(ctx, args),
+         {:ok, listed} <- Sanctum.SharedThreads.listed(ctx.instance, user_id) do
       threads =
         for entry <- listed do
           %{
@@ -1699,12 +1702,23 @@ defmodule Aqua.Providers.Thread do
   # A thread the person's list of threads does not name, one they hold no
   # seat in or one archived, answers as a missing one does.
   defp shared_thread(ctx, id, args) do
-    with {:ok, _turn} <- soul_turn(ctx, args),
+    with {:ok, _user_id} <- reader(ctx, args),
          {:ok, %{text: text, unread: unread}} <-
            Aqua.RoomExcerpt.read_marked(ctx, %{shared_thread_id: id}) do
       {:ok, %{thread: id, unread: unread, text: text}}
     end
   end
+
+  defp reader(%Context{user_id: user_id} = ctx, args) when is_binary(user_id) do
+    case Aqua.Tape.calling_turn(ctx, args) do
+      {:ok, %{requested_by: ^user_id}} -> {:ok, user_id}
+      {:ok, _someone_else} -> {:error, :not_in_a_turn}
+      {:error, :not_addressable} -> {:error, :not_in_a_turn}
+      {:error, _} = refused -> refused
+    end
+  end
+
+  defp reader(_ctx, _args), do: {:error, :not_in_a_turn}
 
   # One of the person's canvas versions placed as a shared thread's page
   # (`Sanctum.SharedThreads.set_page/4`), which checks at its commit, under
