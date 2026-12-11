@@ -2699,8 +2699,6 @@ defmodule PrismWeb.ShellCanvasTest do
       [%{id: card, revision: revision}] =
         shared_cards!(ada_person, thread, [%{"title" => "Plan", "text" => Enum.join(urls, " ")}])
 
-      told = MapSet.new([origin <> "/visit/" <> revoked.id, origin <> "/visit/" <> made_up])
-
       # Bob holds a clock of his own and the share to everyone is offered
       # to him; Carol installed nothing.
       answers =
@@ -2713,8 +2711,7 @@ defmodule PrismWeb.ShellCanvasTest do
             link!(view, page.id, card, revision, url, call)
             answer = answer!(view, page.id, "opened")
 
-            if url in told,
-              do: assert(flash(view) == "This tincture is no longer shared with you.", url)
+            assert flash(view) == "This tincture is no longer shared with you.", url
 
             render_click(view, "lv:clear-flash", %{"key" => "error"})
             answer
