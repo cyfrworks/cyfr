@@ -2515,6 +2515,24 @@ defmodule PrismWeb.ShellCanvasTest do
     }
 
     {:ok, declaration} = Compendium.tincture_declaration(manifest)
+    # A started turn of the placer's, which ends once the page is placed:
+    # a page is placed in an Aqua's turn.
+    actor = Sanctum.Context.actor(person)
+    {:ok, day} = Arca.Test.Days.thread(actor)
+
+    {:ok, %{turn: accepted}} =
+      Arca.TurnStorage.accept_message(actor, day.id, %{
+        message: %{author: actor.user_id, sent_by: "person", content: "place the board"},
+        turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
+      })
+
+    {:ok, turn} =
+      Arca.TurnStorage.start(actor, accepted.id, %{
+        grant: Arca.Test.Actor.grant(actor.athanor_id),
+        verify: &Arca.Test.Actor.admits/1,
+        recovery_limit: 3,
+        fence: accepted.fence
+      })
 
     {:ok, _} =
       Sanctum.SharedThreads.set_page(
@@ -2526,8 +2544,15 @@ defmodule PrismWeb.ShellCanvasTest do
           manifest: manifest,
           declaration: declaration
         },
-        nil
+        %{turn_id: turn.id, fence: turn.fence}
       )
+
+    {:ok, _} =
+      Arca.TurnStorage.finish(actor, turn.id, "cancelled", %{
+        grant: :stored,
+        verify: &Arca.Test.Actor.admits/1,
+        fence: turn.fence
+      })
   end
 
   # Thread `id` picked, and its page's frame once it opens live.
@@ -2658,7 +2683,8 @@ defmodule PrismWeb.ShellCanvasTest do
         canvas: "t:local.board:1.0.0",
         acts: [%{"card" => card, "act" => "change", "set" => %{"text" => text}, "base" => base}],
         person_id: actor.user_id,
-        origin: :interactive
+        origin: :interactive,
+        frame_credential: Arca.Test.Cards.frame!(actor, thread.id).id
       })
   end
 
