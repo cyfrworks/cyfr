@@ -722,7 +722,9 @@ export function createClient({
       if (message.type === "snapshot") Object.assign(subscription, {delivery: "live", tries: 0})
       if (message.type === "snapshot" && "revision" in message) subscription.picture = message.revision
       if (message.type === "stale") subscription.delivery = "stale"
-      told(subscription, message.type, null, "at" in message ? message.at : null)
+      // A picture's revision reaches the page: the base of its next put.
+      const revision = message.type === "snapshot" && "revision" in message ? message.revision : null
+      told(subscription, message.type, null, "at" in message ? message.at : null, revision)
     }
   }
 
@@ -769,11 +771,12 @@ export function createClient({
     return {id, event: stream, data, revision, at}
   }
 
-  // A delivery event the page hears, `name` one of `DELIVERY_EVENTS`. A
-  // fresh picture replaces the one the page holds, its revision and items.
-  function told(subscription, name, data = null, at = null) {
+  // A delivery event the page hears, `name` one of `DELIVERY_EVENTS`, a
+  // `snapshot` with its picture's revision when it carries one. A fresh
+  // picture replaces the one the page holds, its revision and items.
+  function told(subscription, name, data = null, at = null, revision = null) {
     if (name === "resync") Object.assign(subscription, {picture: null, seen: new Map()})
-    hear(subscription, {id: null, event: name, data, revision: null, at})
+    hear(subscription, {id: null, event: name, data, revision, at})
   }
 
   // A put's answer settles the put waiting under its call on this
@@ -1071,8 +1074,8 @@ export function createClient({
      *   opens again once the canvas is shown, its fresh picture announced by `resync`.
      *   `frame.state` and `frame.told`, the frame's scope's kept keys and tells, keep the
      *   same contract on every frame. `frame.state`'s items are `{kind: "set" | "removed",
-     *   key, value, revision, by, by_kind, at}`, its `snapshot` naming the picture's
-     *   revision; a tell is heard as `{id: null, event: "told", data: {value, from, at},
+     *   key, value, revision, by, by_kind, at}`, its `snapshot` heard with the picture's
+     *   revision as `revision`, an empty picture's too: the base of a next put; a tell is heard as `{id: null, event: "told", data: {value, from, at},
      *   revision: null, at}`. Of `frame.state`'s keys and `cards.changes`' cards the
      *   handler hears only the newer of two items, and nothing at or below the revision
      *   of the picture it holds

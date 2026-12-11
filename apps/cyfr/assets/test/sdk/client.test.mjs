@@ -2558,7 +2558,8 @@ describe("a frame keeps values of its scope and tells its other screens", () => 
       const expected = [
         stateItem(changes[0]),
         stateItem(changes[1]),
-        {id: null, event: "snapshot", data: null, revision: null, at: STATE_PICTURE[3].at},
+        // The page is handed the picture's revision, the base of its next put.
+        {id: null, event: "snapshot", data: null, revision: PICTURE_REVISION, at: STATE_PICTURE[3].at},
         stateItem(changes[2]),
         stateItem(changes[3]),
         stateItem(later[3])
@@ -2566,6 +2567,16 @@ describe("a frame keeps values of its scope and tells its other screens", () => 
       await eventually(() => heard.length === expected.length)
       await tick()
       assert.deepEqual(heard, expected)
+    })
+
+    test(`on ${where}, an empty picture's snapshot hands the page its revision`, async () => {
+      // Subscription 3's scope had its last key removed: no item, and the head's revision.
+      const [, snapshot] = stateOf(3)
+      const {api} = await client(scopeEndpoint({state: stateOf(3)}))
+      const heard = []
+      await api.stream("frame.state", null, (event) => heard.push(event))
+      await eventually(() => heard.length === 1)
+      assert.deepEqual(heard, [{id: null, event: "snapshot", data: null, revision: snapshot.revision, at: snapshot.at}])
     })
 
     test(`on ${where}, frame.state opens again after a lost connection, its fresh picture without a key removed meanwhile`, async () => {
