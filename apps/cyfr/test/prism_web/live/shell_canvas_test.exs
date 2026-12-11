@@ -2288,6 +2288,8 @@ defmodule PrismWeb.ShellCanvasTest do
         "tincture" => %{"entry" => "index.html", "canvas" => @board}
       }
 
+      {:ok, declaration} = Compendium.tincture_declaration(manifest)
+
       {:ok, _} =
         Sanctum.SharedThreads.set_page(
           thread.id,
@@ -2295,7 +2297,8 @@ defmodule PrismWeb.ShellCanvasTest do
           %{
             reference: %{publisher: "local", name: "board", version: "1.0.0"},
             version_digest: release,
-            manifest: manifest
+            manifest: manifest,
+            declaration: declaration
           },
           nil
         )
