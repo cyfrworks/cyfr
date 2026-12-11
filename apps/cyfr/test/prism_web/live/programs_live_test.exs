@@ -1948,9 +1948,9 @@ defmodule PrismWeb.ProgramsLiveTest do
     assert saved.epoch == row.epoch + 1
     assert {saved.talk, saved.home} == {"terminal", "kept"}
 
-    # No timeout named is the default timeout, kept as none.
+    # An edit keeps the timeout get answered, the default.
     assert {saved.command, saved.env, saved.timeout_ms} ==
-             {"npx -y @anthropic-ai/claude-code@2.1.400", %{}, nil}
+             {"npx -y @anthropic-ai/claude-code@2.1.400", %{}, 30_000}
 
     # The folder is the row's, untouched: no reset or retire sent.
     refute_received {:control, "home", _home, _fields}
