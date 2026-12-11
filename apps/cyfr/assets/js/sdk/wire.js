@@ -556,30 +556,45 @@ export function tellMessage(value) {
 export const STATE_KEY = /^[A-Za-z0-9_.:/-]{1,128}$/
 export const MAX_STATE_VALUE_BYTES = 3072
 
-// Whether `value` is JSON as it is given, which JSON.stringify would carry
-// unchanged: null, a boolean, a string, a finite number, or a list or a
-// plain object of such values, holding no cycle. NaN, an infinity,
-// undefined, a function, a symbol and a bigint are none: stringify writes
-// the first three as null or leaves them out, so a value holding one would
-// reach the endpoint as another value, and a null put removes its key.
-function isJson(value, holding) {
-  if (value === null || typeof value === "string" || typeof value === "boolean") return true
-  if (typeof value === "number") return Number.isFinite(value)
-  if (typeof value !== "object" || holding.has(value)) return false
-  const list = Array.isArray(value)
-  // A plain object of any realm: its prototype is none, or its realm's Object.prototype.
-  const prototype = Object.getPrototypeOf(value)
-  if (!list && prototype !== null && Object.getPrototypeOf(prototype) !== null) return false
-  holding.add(value)
-  const json = (list ? Array.from(value) : Object.values(value)).every((item) => isJson(item, holding))
-  holding.delete(value)
-  return json
+// A value as a put or a tell sends it: its compact JSON text, made once at
+// the call, so what is checked is what is sent whatever the page does to
+// its value afterwards; or null for a value that text does not carry as it
+// is given. While it is written, each value in it must be null, a boolean,
+// a string, a finite number, a list or a plain object of any realm, and
+// written as it stands, no `toJSON` changing it: so NaN, an infinity,
+// undefined, a function, a symbol, a bigint, a cycle, a hole in a list or
+// any other object anywhere in it is refused, and a text of null is a
+// literal null alone, the only value that removes a key. A text holding a
+// lone surrogate, which JSON.stringify escapes as \udXXXX and the
+// endpoint cannot read, is refused too.
+const LONE_ESCAPE = /(?:^|[^\\])(?:\\\\)*\\ud[89a-f][0-9a-f]{2}/
+const isPlain = (item) => {
+  const prototype = Object.getPrototypeOf(item)
+  return prototype === null || Object.getPrototypeOf(prototype) === null
 }
+const isCarried = (item) =>
+  item === null ||
+  typeof item === "string" ||
+  typeof item === "boolean" ||
+  (typeof item === "number" && Number.isFinite(item)) ||
+  (typeof item === "object" && (Array.isArray(item) || isPlain(item)))
 
-// The bytes of `value`'s compact JSON, as the endpoint counts them, or null
-// for a value that is not JSON as it is given.
-export function jsonBytes(value) {
-  return isJson(value, new Set()) ? new TextEncoder().encode(JSON.stringify(value)).length : null
+export function jsonText(value) {
+  let carried = true
+  // JSON.stringify calls it with each value as it writes it, after any
+  // `toJSON`, its holder as `this`.
+  function written(key, item) {
+    if (item !== this[key] || !isCarried(item)) carried = false
+    return item
+  }
+  let text
+  try {
+    text = JSON.stringify(value, written)
+  } catch (_error) {
+    // A cycle, or a bigint.
+    return null
+  }
+  return carried && !LONE_ESCAPE.test(text) ? text : null
 }
 
 // Why a put wrote nothing (`Prima.TinctureWire.put_refusals/0`): a `stale`

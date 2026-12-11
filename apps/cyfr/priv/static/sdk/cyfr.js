@@ -275,20 +275,25 @@
   }
   var STATE_KEY = /^[A-Za-z0-9_.:/-]{1,128}$/;
   var MAX_STATE_VALUE_BYTES = 3072;
-  function isJson(value, holding) {
-    if (value === null || typeof value === "string" || typeof value === "boolean") return true;
-    if (typeof value === "number") return Number.isFinite(value);
-    if (typeof value !== "object" || holding.has(value)) return false;
-    const list = Array.isArray(value);
-    const prototype = Object.getPrototypeOf(value);
-    if (!list && prototype !== null && Object.getPrototypeOf(prototype) !== null) return false;
-    holding.add(value);
-    const json = (list ? Array.from(value) : Object.values(value)).every((item) => isJson(item, holding));
-    holding.delete(value);
-    return json;
-  }
-  function jsonBytes(value) {
-    return isJson(value, /* @__PURE__ */ new Set()) ? new TextEncoder().encode(JSON.stringify(value)).length : null;
+  var LONE_ESCAPE = /(?:^|[^\\])(?:\\\\)*\\ud[89a-f][0-9a-f]{2}/;
+  var isPlain = (item) => {
+    const prototype = Object.getPrototypeOf(item);
+    return prototype === null || Object.getPrototypeOf(prototype) === null;
+  };
+  var isCarried = (item) => item === null || typeof item === "string" || typeof item === "boolean" || typeof item === "number" && Number.isFinite(item) || typeof item === "object" && (Array.isArray(item) || isPlain(item));
+  function jsonText(value) {
+    let carried = true;
+    function written(key, item) {
+      if (item !== this[key] || !isCarried(item)) carried = false;
+      return item;
+    }
+    let text;
+    try {
+      text = JSON.stringify(value, written);
+    } catch (_error) {
+      return null;
+    }
+    return carried && !LONE_ESCAPE.test(text) ? text : null;
   }
   var PUT_REFUSALS = Object.freeze([
     "stale",
@@ -505,7 +510,8 @@
   var UNKNOWN = Object.freeze({ outcome: "unknown" });
   var PUT_OUTCOMES = Object.freeze(["saved", "refused"]);
   var putRefused = (reason) => Object.freeze({ outcome: "refused", reason });
-  var NOT_JSON = "a value is JSON as it is given, null removing a key: NaN, an infinity, undefined, a function, a symbol, a bigint and a cycle are none";
+  var NOT_JSON = "a value is JSON as it is given, null removing a key: NaN, an infinity, undefined, a function, a symbol, a bigint, a cycle, a toJSON and a lone surrogate are none";
+  var bytesOf = (text) => new TextEncoder().encode(text).length;
   var STATE_STREAM = "frame.state";
   var TOLD_STREAM = "frame.told";
   var SCOPE_STREAMS = Object.freeze([STATE_STREAM, TOLD_STREAM]);
@@ -1192,7 +1198,10 @@
        *   `frame.state` and `frame.told`, the frame's scope's kept keys and tells, keep the
        *   same contract on every frame. `frame.state`'s items are `{kind: "set" | "removed",
        *   key, value, revision, by, by_kind, at}`, its `snapshot` heard with the picture's
-       *   revision as `revision`, an empty picture's too: the base of a next put; a tell is heard as `{id: null, event: "told", data: {value, from, at},
+       *   revision as `revision`, an empty picture's too: how fresh the picture is, and the
+       *   revision at or below which later items are dropped. It is no key's revision: a put's
+       *   `base` is its key's own item's `revision`, or 0 for a key the picture lacks; a tell
+       *   is heard as `{id: null, event: "told", data: {value, from, at},
        *   revision: null, at}`. Of `frame.state`'s keys and `cards.changes`' cards the
        *   handler hears only the newer of two items, and nothing at or below the revision
        *   of the picture it holds
@@ -1230,8 +1239,9 @@
        * `[A-Za-z0-9_.:/-]` is refused `invalid_argument`, and a value over
        * 3,072 bytes of compact JSON `too_big`, without being sent. A value
        * that is not JSON as given (NaN, an infinity, undefined, a function, a
-       * symbol, a bigint, a cycle, anywhere in it) rejects `invalid_argument`
-       * and nothing is sent.
+       * symbol, a bigint, a cycle, a `toJSON` or a lone surrogate, anywhere in
+       * it) rejects `invalid_argument` and nothing is sent. The value is
+       * written once, at the call: what is sent is the value as it stood then.
        * @param {string} key
        * @param {any} value - any JSON, null removing the key
        * @param {{base: number, send?: boolean}} options
@@ -1239,35 +1249,36 @@
        */
       put(key, value, options) {
         if (typeof key !== "string") return invalid("a key is a string");
-        const bytes = jsonBytes(value);
-        if (bytes === null) return invalid(NOT_JSON);
+        const text = jsonText(value);
+        if (text === null) return invalid(NOT_JSON);
         if (!isPlainObject(options)) return invalid("a put names its base");
         const { base: base2, send: send2 = false } = options;
         if (!Number.isInteger(base2) || base2 < 0) return invalid("base is the key's revision the edit began on, 0 for a key never there");
         if (typeof send2 !== "boolean") return invalid("send is a boolean");
         if (!framed) return Promise.reject(noFrame());
         if (!STATE_KEY.test(key)) return Promise.resolve(putRefused("invalid_argument"));
-        if (bytes > MAX_STATE_VALUE_BYTES) return Promise.resolve(putRefused("too_big"));
-        return onConnection(putMessage(nextPut++, key, value, base2, send2));
+        if (bytesOf(text) > MAX_STATE_VALUE_BYTES) return Promise.resolve(putRefused("too_big"));
+        return onConnection(putMessage(nextPut++, key, JSON.parse(text), base2, send2));
       },
       /**
        * Tell the other screens of the frame's scope that hear `frame.told`
        * a value, any JSON: never kept, never answered, and never heard by
        * the frame that told it. Sent over the frame's stream connection,
        * which must carry its open `frame.told` stream. A value that is not
-       * JSON as given rejects `invalid_argument`, and one over 3,072 bytes of
-       * compact JSON `too_big`; neither is sent.
+       * JSON as given, as `put` says, rejects `invalid_argument`, and one over
+       * 3,072 bytes of compact JSON `too_big`; neither is sent. What is sent
+       * is the value as it stood at the call.
        * @param {any} value
        * @returns {Promise<void>} once it is on its way
        */
       tell(value) {
-        const bytes = jsonBytes(value);
-        if (bytes === null) return invalid(NOT_JSON);
+        const text = jsonText(value);
+        if (text === null) return invalid(NOT_JSON);
         if (!framed) return Promise.reject(noFrame());
-        if (bytes > MAX_STATE_VALUE_BYTES) {
+        if (bytesOf(text) > MAX_STATE_VALUE_BYTES) {
           return Promise.reject(new CyfrError(`A tell's value is at most ${MAX_STATE_VALUE_BYTES} bytes of compact JSON.`, "too_big"));
         }
-        return onConnection(tellMessage(value)).then(() => void 0);
+        return onConnection(tellMessage(JSON.parse(text))).then(() => void 0);
       },
       /**
        * Ask the shell to open a tincture: a tincture reference, e.g.
