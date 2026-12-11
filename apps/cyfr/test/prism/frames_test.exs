@@ -993,6 +993,24 @@ defmodule Prism.FramesTest do
                :count
              ) == 0
     end
+
+    test "a held visit withdrawn before it is shown again opens no frame, and the window " <>
+           "shown stays live",
+         %{owner: owner, visitor: visitor, share: share, visit: visit} do
+      own = installed!(visitor, "clock", %{"entry" => "index.html"})
+      key = {:full, share.id}
+      t = Frames.visit(visitor, Frames.new(), share.id, visit)
+      t = Frames.launch(visitor, t, own)
+      %{state: :frozen, credential_id: id} = Frames.get(t, key)
+
+      {:ok, _} = Arca.Shares.revoke(Sanctum.Context.actor(owner), share.id)
+      t = Frames.visit(visitor, t, share.id, visit)
+
+      assert Frames.get(t, key) == nil
+      assert Enum.map(Frames.list(t), &{&1.key, &1.state}) == [{{:full, own.id}, :live}]
+      assert Frames.active(t).key == {:full, own.id}
+      assert {:ok, %{state: "revoked"}} = state(visitor, id)
+    end
   end
 
   defp state(ctx, id), do: Arca.FrameCredentials.get(Sanctum.Context.actor(ctx), id)
