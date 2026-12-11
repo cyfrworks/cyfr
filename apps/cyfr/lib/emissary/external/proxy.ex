@@ -262,11 +262,30 @@ defmodule Emissary.External.Proxy do
            &Emissary.External.Server.offerings/3}
 
     with {:ok, pid} <- started(server, ctx),
+         :ok <- still_current(server, ctx),
          {:ok, offered} <- offerings.(ctx.instance, server.name, ctx.athanor_id) do
       case Registry.lookup(registry, key) do
         [{^pid, _registration}] -> {:ok, offered}
         _replaced -> {:error, :configuration_moved}
       end
+    end
+  end
+
+  # Whether the row's name still resolves to it once its process is
+  # started, the process stopped when it does not: a connection's server,
+  # or a program's MCP client. Each kind's delete removes the row and then
+  # stops the process registered under its name, and a start answers once
+  # its process is registered: a delete before the first read leaves the
+  # row out, one between that read and the start is seen here, which stops
+  # what the start put up, and one after the start finds the process
+  # registered and stops it itself.
+  defp still_current(server, ctx) do
+    with :replaced <- current(server, ctx) do
+      if program?(server),
+        do: Opus.Programs.Mcp.stop(ctx.instance, server.name, ctx.athanor_id),
+        else: Emissary.External.ServerSupervisor.stop(ctx.instance, server.name, ctx.athanor_id)
+
+      :replaced
     end
   end
 
