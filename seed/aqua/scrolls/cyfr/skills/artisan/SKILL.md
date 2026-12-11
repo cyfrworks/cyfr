@@ -83,6 +83,8 @@ Every library is bundled; nothing is imported from a remote URL.
 | `cyfr.action(name, args)` | `POST /_f/v1/action` |
 | `cyfr.invoke(ref, function, args)` | `POST /_f/v1/invoke` |
 | `cyfr.stream(name, subject, onEvent)` | the stream connection, `GET /_f/v1/socket` |
+| `cyfr.put(key, value, {base, send})` | the stream connection, `put` |
+| `cyfr.tell(value)` | the stream connection, `tell` |
 | `cyfr.open(ref, subject)` | the shell's port, `open` |
 | `cyfr.close()` | the shell's port, `close` |
 | `cyfr.title(title)` | the shell's port, `title` |
@@ -102,6 +104,7 @@ A canvas's own calls, and what `installed` tells it of each tincture:
 | `cyfr.settings(page, ref)` | the shell's port, `settings` |
 | `cyfr.show(file)` | the shell's port, `show` |
 | `cyfr.card(acts)` | the shell's port, `card` |
+| `cyfr.openLink(card, revision, url)` | the shell's port, `open` |
 | `cyfr.on("installed", handler)` | the shell's port, `installed`: each tincture's `icon`, `name`, `open`, `ref` |
 <!-- /tincture:canvas -->
 
