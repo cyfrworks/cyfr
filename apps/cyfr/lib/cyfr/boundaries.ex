@@ -862,7 +862,8 @@ defmodule Cyfr.Boundaries do
           "lease, reports health and reads an athanor's feeds for a canvas's " <>
           "validation answers (`Opus.feeds/1`) through the execution domain's " <>
           "root facade. Its proxy lists and calls the tools of the programs CYFR talks " <>
-          "MCP to through their MCP client (`Opus.Programs.Mcp`), a connection's server " <>
+          "MCP to through their MCP client (`Opus.Programs.Mcp`) and stops one it started " <>
+          "for a row deleted or replaced meanwhile, a connection's server " <>
           "makes its calls through the call code that client holds, and the reconciler " <>
           "stops a program's MCP process there and asks the programs controller which " <>
           "kept homes no program holds (`Opus.Programs.orphaned_homes/2`). " <>
