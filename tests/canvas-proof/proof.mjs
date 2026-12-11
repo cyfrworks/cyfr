@@ -1711,6 +1711,15 @@ async function stepStateBoard(page, name, viewport) {
     await ready(mine);
     observed.first_reloaded = await shows(mine, "none", "the removal after the first's reload");
 
+    // Kept again after the removal on the screen that removed it: a create,
+    // on base 0, saved and shown on the first's reloaded screen.
+    await pressBoard(theirs.frame, "move", hand);
+    observed.created_again = {
+      first_sees: await shows(mine, "1", "the value kept again on the first's screen"),
+      second: null,
+    };
+    observed.created_again.second = await boardState(theirs.frame);
+
     // A wave each way: it reaches the other screen, and the sender never
     // hears its own, read once the other has heard it and again a second
     // and a half later.
@@ -1735,6 +1744,7 @@ async function stepStateBoard(page, name, viewport) {
       !memberHoldsBoard && observed.first_kept.second_sees !== null && observed.second_kept.first_sees !== null &&
         observed.second_reloaded !== null && observed.removed.first_sees !== null && observed.removed.second && observed.removed.second.value === "none" &&
         observed.first_reloaded !== null &&
+        observed.created_again.first_sees !== null && observed.created_again.second.said === "saved" &&
         tellHeld(observed.first_waved) && tellHeld(observed.second_waved) && observed.first_waved.from !== observed.second_waved.from,
       observed);
   } finally {
