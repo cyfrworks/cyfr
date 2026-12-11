@@ -624,7 +624,7 @@ defmodule PrismWeb.McpServersLiveTest do
     view
     |> form("#edit-connection", %{
       "console" => "false",
-      "tool_patterns" => "search\nfetch_*",
+      "tool_patterns" => "search\nissues.*",
       "timeout_ms" => ""
     })
     |> render_submit()
@@ -634,7 +634,7 @@ defmodule PrismWeb.McpServersLiveTest do
     assert {:ok, saved} = Arca.ConnectionStorage.get(ctx(athanor), "relay")
 
     assert {saved.console, saved.tool_patterns, saved.timeout_ms, saved.headers} ==
-             {false, ["search", "fetch_*"], nil,
+             {false, ["search", "issues.*"], nil,
               %{"X-Hub" => "hub-literal-0123", "Authorization" => "vault:local-key"}}
 
     # A timeout that is not a whole number is refused in the form.
