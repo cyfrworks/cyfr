@@ -433,5 +433,37 @@ defmodule Aqua.ThreadListTest do
         assert {:error, :not_found} = Aqua.thread_canvas(ada.ctx, id)
       end
     end
+
+    test "is a shared thread's page for every seat, whatever they installed; none before a placement, and the thread's not-found to anyone not seated",
+         %{ada: ada, bob: bob} do
+      instance = Arca.Test.SuiteBoot.instance()
+      {:ok, thread} = SharedThreads.create(instance, ada.ctx.user_id, "Board")
+      id = thread.id
+
+      assert {:error, {:not_found, "Thread", ^id}} = Aqua.thread_canvas(bob.ctx, id)
+      {:ok, :added} = SharedThreads.add(instance, ada.ctx.user_id, id, user_id: bob.ctx.user_id)
+      assert {:error, {:not_found, "Page", ^id}} = Aqua.thread_canvas(bob.ctx, id)
+
+      digest = "sha256:" <> String.duplicate("c", 64)
+      :ok = Arca.put(ada.actor, ["data", "board", "index.html"], "<p>board</p>")
+
+      {:ok, %{placed: true}} =
+        Arca.SharedThreads.set_page(Prima.Actor.system(instance), id, ada.ctx.user_id, %{
+          reference: "t:acme.board:1.0.0",
+          digest: digest,
+          manifest: %{"tincture" => %{"canvas" => %{}}},
+          source: ada.actor,
+          segments: ["data", "board"]
+        }, nil)
+
+      for who <- [ada, bob] do
+        assert {:ok,
+                %{
+                  reference: %{publisher: "acme", name: "board", version: "1.0.0"},
+                  version_digest: ^digest,
+                  segments: ["shared", ^id, "page", _, "files"]
+                }} = Aqua.thread_canvas(who.ctx, id)
+      end
+    end
   end
 end
