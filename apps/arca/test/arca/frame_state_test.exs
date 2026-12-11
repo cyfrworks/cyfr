@@ -700,6 +700,11 @@ defmodule Arca.FrameStateTest do
       assert {:error, :not_found} = FrameState.read(b.actor, {:seat, b.user.id}, thread.id, :all)
       # An athanor's read of a shared thread's id finds none of its rows.
       assert %{revision: 0, items: []} = read!(b.actor, :athanor, thread.id)
+
+      # A seat is the actor's own person's: naming a seated person's id
+      # reads nothing for another person's actor.
+      assert {:error, :not_found} = FrameState.read(b.actor, {:seat, a.user.id}, thread.id, :all)
+      assert [%{key: "k"}] = read!(a.actor, {:seat, a.user.id}, thread.id).items
     end
   end
 

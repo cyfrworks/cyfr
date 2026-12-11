@@ -173,8 +173,9 @@ defmodule Arca.FrameState do
   selects no value; the one key for `{:key, key}`; every key for `:all`.
 
   A frame reads its credential's scope while its authority stands as a
-  put's does; a person reads a shared thread they sit in, open; the
-  athanor reads its own scopes. Anything else, a closed shared thread
+  put's does; a person reads a shared thread they sit in, open, by a
+  seat that names the actor's own person; the athanor reads its own
+  scopes. Anything else, a closed shared thread
   among them, is `:not_found`.
   """
   @spec read(Prima.Actor.t(), reader(), String.t(), selection()) ::
@@ -525,7 +526,10 @@ defmodule Arca.FrameState do
     {:ok, if(kind == :shared, do: nil, else: actor.athanor_id)}
   end
 
-  defp reading(_actor, {:seat, user_id}, scope) when is_binary(user_id) do
+  # A seat is the actor's own person's: an id naming anyone else reads
+  # nothing.
+  defp reading(%Prima.Actor{user_id: user_id}, {:seat, user_id}, scope)
+       when is_binary(user_id) do
     case Arca.SharedThreads.lock!(scope) do
       %Thread{archived_at: nil} ->
         if Arca.SharedThreadMembers.seated?(scope, user_id),
