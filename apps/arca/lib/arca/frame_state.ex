@@ -37,8 +37,8 @@ defmodule Arca.FrameState do
       deleted, or a shared thread not closed whose page digest is the
       credential's. Which canvas draws an own thread is held by the
       credential: each change of it revokes the frames it no longer
-      draws (`Arca.ThreadStorage.name_workspace/4`,
-      `Arca.Layouts.publish/4`).
+      draws (`Arca.ThreadStorage.name_workspace/4`, and a layout's
+      publication in `Arca.Layouts`).
     * Aqua's (`{:turn, turn_id, fence}`): the turn held at its fence
       (`Arca.TurnStorage.held!/3`), then its own thread's lock; the scope
       is that thread's (the shelf from a daily turn), or a shared thread
