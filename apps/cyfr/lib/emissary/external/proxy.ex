@@ -272,16 +272,18 @@ defmodule Emissary.External.Proxy do
   end
 
   # Whether the row's name still resolves to it once its process is
-  # started, the started connection's server stopped when it does not. A
-  # delete removes the row and then stops the server registered under its
-  # name, and a start answers once its server is registered: a delete
-  # before the first read leaves the row out, one between that read and
-  # the start is seen here, which stops what the start put up, and one
-  # after the start finds the server registered and stops it itself.
+  # started, the process stopped when it does not: a connection's server,
+  # or a program's MCP client. Each kind's delete removes the row and then
+  # stops the process registered under its name, and a start answers once
+  # its process is registered: a delete before the first read leaves the
+  # row out, one between that read and the start is seen here, which stops
+  # what the start put up, and one after the start finds the process
+  # registered and stops it itself.
   defp still_current(server, ctx) do
     with :replaced <- current(server, ctx) do
-      if not program?(server),
-        do: Emissary.External.ServerSupervisor.stop(ctx.instance, server.name, ctx.athanor_id)
+      if program?(server),
+        do: Opus.Programs.Mcp.stop(ctx.instance, server.name, ctx.athanor_id),
+        else: Emissary.External.ServerSupervisor.stop(ctx.instance, server.name, ctx.athanor_id)
 
       :replaced
     end

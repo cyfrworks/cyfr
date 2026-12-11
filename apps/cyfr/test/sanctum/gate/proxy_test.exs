@@ -390,5 +390,49 @@ defmodule Sanctum.Gate.ProxyTest do
         refute_received :gone_connection_asked
       end
     end
+
+    # A program that talks mcp, deleted right after the read that resolves
+    # its name and before its client starts: the read after the start sees
+    # the row gone and stops the client the start put up.
+    test "a program gone between its read and its start leaves no client of it", %{ctx: ctx} do
+      actor = Sanctum.Context.actor(ctx)
+      name = "gone-#{System.unique_integer([:positive])}"
+
+      {:ok, _program} =
+        Arca.ProgramStorage.insert(actor, %{
+          cap: 0,
+          name: name,
+          talk: "mcp",
+          command: "npx -y @modelcontextprotocol/server-github"
+        })
+
+      # At the first read of the row by its name, which resolves it.
+      armed = :atomics.new(1, [])
+      handler = "proxy-test-gone-#{name}"
+
+      :telemetry.attach(
+        handler,
+        [:arca, :repo, :query],
+        fn _event, _measures, meta, _config ->
+          if meta.source == "programs" and name in (meta[:params] || []) and
+               :atomics.compare_exchange(armed, 1, 0, 1) == :ok do
+            {:ok, _gone} = Arca.ProgramStorage.delete(actor, name)
+          end
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      assert Emissary.External.Proxy.list_external_tools(ctx, [name]) == []
+      assert :atomics.get(armed, 1) == 1
+
+      for {pid, _registration} <-
+            Registry.lookup(
+              Opus.Programs.Mcp.Registry,
+              Opus.Programs.Mcp.key(ctx.instance, name, ctx.athanor_id)
+            ),
+          do: refute(Process.alive?(pid))
+    end
   end
 end
