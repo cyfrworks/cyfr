@@ -2777,10 +2777,10 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           No MCP server here yet. One you add on
           <.link
             :if={@athanor}
-            navigate={PrismWeb.Focus.path(@athanor, "/programs")}
+            navigate={PrismWeb.Focus.path(@athanor, "/mcp-servers")}
             class="text-blue-400 hover:underline"
           >
-            Programs
+            MCP servers
           </.link>
           shows here with its tools, resources and prompts, off until you switch them on.
         </p>
@@ -2990,10 +2990,15 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             {state_words(@group)}
             <.link
               :if={@group.state == :off and @athanor}
-              navigate={PrismWeb.Focus.path(@athanor, "/programs")}
+              navigate={
+                PrismWeb.Focus.path(
+                  @athanor,
+                  "/mcp-servers?name=" <> URI.encode_www_form(server_of(@group))
+                )
+              }
               class="text-blue-400 hover:underline"
             >
-              Programs
+              MCP servers
             </.link>
           </p>
           {render_slot(@inner_block)}
