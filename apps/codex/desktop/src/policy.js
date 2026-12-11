@@ -197,12 +197,12 @@ const sameOrigin = (a, b) => {
 
 // Whether `host`, a hostname as the parser normalizes it (numeric and
 // abbreviated IPv4 spellings already dotted, IPv6 compressed), names this
-// computer: localhost or a name under it, 127.0.0.0/8, ::1 or an IPv4-
-// mapped 127.0.0.0/8.
+// computer: localhost or a name under it, 127.0.0.0/8, 0.0.0.0/8, ::1,
+// :: or an IPv4-mapped 127.0.0.0/8 or 0.0.0.0/8.
 const loopbackHost = (host) => {
   const name = host.replace(/\.$/, "")
-  return name === "localhost" || name.endsWith(".localhost") || /^127\.\d+\.\d+\.\d+$/.test(name) || name === "[::1]" ||
-    /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/.test(name)
+  return name === "localhost" || name.endsWith(".localhost") || /^(127|0)\.\d+\.\d+\.\d+$/.test(name) ||
+    name === "[::1]" || name === "[::]" || /^\[::ffff:(7f[0-9a-f]{2}|[0-9a-f]{1,2}):[0-9a-f]{1,4}\]$/.test(name)
 }
 
 // The request purpose each kind of hop carries: a sign-in hops the top

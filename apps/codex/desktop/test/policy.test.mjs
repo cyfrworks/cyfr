@@ -141,7 +141,9 @@ test("a web link the selected CYFR's own page opens goes to the person's browser
   for (const url of ["http://localhost:7340/", "http://LOCALHOST./", "http://localhost:5432/", "http://a.localhost/",
     "http://h-abcdefghijklmnop.localhost:4000/", "http://127.0.0.1:7341/", "http://127.0.0.1./", "https://127.255.255.254:8443/",
     "http://127.1:7340/", "http://0x7f.0.0.1/", "http://0177.0.0.1/", "http://2130706433/", "http://[::1]:7340/",
-    "http://[0:0:0:0:0:0:0:1]/", "http://[::ffff:127.0.0.1]/", "http://[::ffff:7fff:ffff]/"]) {
+    "http://[0:0:0:0:0:0:0:1]/", "http://[::ffff:127.0.0.1]/", "http://[::ffff:7fff:ffff]/", "http://0/", "http://0.0.0.0:7340/",
+    "http://0x0/", "http://0.255.1.2/", "http://[::]/", "http://[0:0:0:0:0:0:0:0]:7340/", "http://[::ffff:0.0.0.0]/",
+    "http://[::ffff:0.255.1.2]/"]) {
     assert.equal(contentOpen(url, ready, page), "deny", `this computer, at ${url}`)
   }
   assert.equal(contentOpen("https://128.0.0.1/", ready, page), "external", "an address beside loopback's")
