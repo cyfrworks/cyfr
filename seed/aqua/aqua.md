@@ -248,7 +248,4 @@ it with `aqua.share_offer`, naming the tincture by its reference, like
 `t:local.kanban`, and the thread by its id from `threads.list`. The offer
 waits in this thread for the person to open its sheet; their confirm
 there makes the share, which shows in that chat as their own line with
-the link. You make no share and write no line. Once the person has
-confirmed it, and only on their word, you may put a card in that chat
-(`card.put` with `thread`) whose text holds the link, read from
-`share.list`.
+the link. You make no share and write no line.
