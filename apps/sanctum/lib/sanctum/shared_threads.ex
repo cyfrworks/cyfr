@@ -950,13 +950,17 @@ defmodule Sanctum.SharedThreads do
   before revoked, and their owners told once it committed. Only a canvas
   is placed, which names no reagent and no outside reach (a canvas's
   declaration refuses `caps.egress`, a dependency and a frame
-  capability). `turn` is an Aqua's (its turn in the person's own thread,
-  held at its fence with its stamp standing at the commit), or nil for
-  the person's own act. A page is replaced, never removed, and the cards
-  stay. The thread's people are told it changed.
+  capability). `turn` is an Aqua's, its turn in the person's own thread,
+  held at its fence with its stamp standing at the commit: no person
+  places a page by their own act, and a placement with no turn is
+  `:not_in_a_turn`; the making's copy is the one placement without one
+  (`create/3`, `pair/3`). A page is replaced, never removed, and the
+  cards stay. The thread's people are told it changed.
   """
   @spec set_page(String.t(), Sanctum.Context.t(), page_version(), turn() | nil) ::
           {:ok, thread()} | {:error, term()}
+  def set_page(_thread_id, %Sanctum.Context{}, _version, nil), do: {:error, :not_in_a_turn}
+
   def set_page(
         thread_id,
         %Sanctum.Context{user_id: user_id, athanor_id: athanor_id} = ctx,
@@ -1049,8 +1053,6 @@ defmodule Sanctum.SharedThreads do
 
   defp a_canvas(_version), do: {:error, {:invalid_argument, "Only a canvas is a thread's page"}}
 
-  defp placing_turn(_ctx, nil), do: nil
-
   defp placing_turn(ctx, %{turn_id: turn_id, fence: fence})
        when is_binary(turn_id) and is_integer(fence) do
     %{
@@ -1066,14 +1068,15 @@ defmodule Sanctum.SharedThreads do
   its row names and where the thread's copy of its files lies, read
   through their seat in the same statement as the row, and the copy's
   manifest, which is written last, so only a whole copy reads.
-  `{:not_found, "Page", thread_id}` for a thread with no page, and the
-  thread's not-found to anyone not seated there.
+  `{:not_found, "Page", thread_id}` for a thread with no page and for a
+  closed one, whose page no one is served, and the thread's not-found to
+  anyone not seated there.
   """
   @spec page(Prima.Instance.t(), String.t(), String.t()) :: {:ok, page()} | {:error, term()}
   def page(instance, user_id, thread_id) when is_binary(user_id) and is_binary(thread_id) do
     no_page = {:error, {:not_found, "Page", thread_id}}
 
-    with {:ok, %{page_ref: ref, page_digest: digest}} when is_binary(ref) <-
+    with {:ok, %{page_ref: ref, page_digest: digest, archived_at: nil}} when is_binary(ref) <-
            seated(instance, user_id, thread_id),
          {:ok, %Prima.EntryRef{namespace: publisher, name: name, version: version}}
          when is_binary(version) <- Prima.EntryRef.parse(ref),
