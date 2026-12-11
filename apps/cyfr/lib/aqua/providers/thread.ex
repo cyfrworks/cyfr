@@ -1878,7 +1878,7 @@ defmodule Aqua.Providers.Thread do
   among them, is `{:not_found, "Thread", id}`, as a thread without their
   seat is; the caller's omitted `thread` is the turn's own, never this.
   """
-  @spec seated(Context.t(), %{requested_by: String.t()}, String.t()) :: :ok | {:error, term()}
+  @spec seated(Context.t(), Aqua.Tape.turn(), String.t()) :: :ok | {:error, term()}
   def seated(%Context{} = ctx, %{requested_by: person}, id) when is_binary(id) do
     case Sanctum.SharedThreads.get(ctx.instance, person, id) do
       {:ok, _thread} -> :ok
