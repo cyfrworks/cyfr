@@ -1172,11 +1172,15 @@ defmodule Prism.Frames do
   @doc """
   The card a shared thread's page is drawn from (`open_thread/4`): the
   page's version, its copy's manifest and entry, and its release digest
-  (`Sanctum.SharedThreads.page/3`, which `Aqua.ThreadList.canvas/2`
-  answers for a shared thread). `:error` for a page whose declaration
-  names no entry.
+  (`Aqua.ThreadList.canvas/2` answers it for a shared thread). `:error`
+  for a page whose declaration names no entry.
   """
-  @spec page_card(Sanctum.SharedThreads.page()) :: {:ok, card()} | :error
+  @spec page_card(%{
+          required(:reference) => %{publisher: String.t(), name: String.t(), version: String.t()},
+          required(:version_digest) => String.t(),
+          required(:manifest) => map(),
+          optional(atom()) => term()
+        }) :: {:ok, card()} | :error
   def page_card(%{
         reference: %{publisher: publisher, name: name, version: version},
         version_digest: digest,
