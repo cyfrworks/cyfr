@@ -2308,6 +2308,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
       {:ok,
        thread: thread,
+       release: release,
        ada_person: ada_person,
        bob: bob,
        bob_conn: bob_conn,
@@ -2384,6 +2385,38 @@ defmodule PrismWeb.ShellCanvasTest do
                }
     end
 
+    test "a page placed or replaced is drawn for a member looking at the chat: the first page " <>
+           "of a chat with none, and a new page in place of the one drawn, whose frame goes",
+         %{ctx: ctx, bob: bob, bob_conn: bob_conn, ada_person: ada, thread: thread} = context do
+      instance = Arca.Test.SuiteBoot.instance()
+      # Bob made it and installed no canvas: it starts with no page.
+      {:ok, empty} = Sanctum.SharedThreads.create(instance, bob.user_id, "Empty")
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(instance, bob.user_id, empty.id, user_id: ada.user_id)
+
+      view = shell!(bob_conn)
+      render_hook(view, "switch_canvas", %{"canvas" => empty.id})
+      settle!(view, fn -> assigns(view).shown == empty.id end)
+      refute canvas(view, empty.id)
+
+      place_page!(empty, ada, "1.0.0", context.release)
+      settle!(view, fn -> match?(%{state: :live}, canvas(view, empty.id)) end)
+
+      # A page drawn, replaced by another version of Ada's.
+      drawn = pick_page!(view, thread.id)
+      newer = canvas!(ctx, "board", "1.1.0", @board)
+      place_page!(thread, ada, "1.1.0", newer)
+
+      settle!(view, fn ->
+        match?(%{state: :live, reference: %{version: "1.1.0"}}, canvas(view, thread.id))
+      end)
+
+      refute canvas(view, thread.id).id == drawn.id
+      refute Enum.any?(opened(view), &(&1.id == drawn.id))
+      assert row(drawn.id).state == "revoked"
+    end
+
     test "a page's ask and settings reach neither viewer's Aqua nor their settings: each is " <>
            "dropped, as its prefs and open are refused",
          %{conn: conn, bob_conn: bob_conn, thread: thread} do
@@ -2421,6 +2454,32 @@ defmodule PrismWeb.ShellCanvasTest do
       refute Map.has_key?(assigns(view).playground_pages, thread.id)
       assert Process.alive?(view.pid)
     end
+  end
+
+  # Version `version` of Ada's canvas `board`, of digest `digest`, placed
+  # as shared thread `thread`'s page by `person`.
+  defp place_page!(thread, person, version, digest) do
+    manifest = %{
+      "name" => "board",
+      "version" => version,
+      "publisher" => "local",
+      "tincture" => %{"entry" => "index.html", "canvas" => @board}
+    }
+
+    {:ok, declaration} = Compendium.tincture_declaration(manifest)
+
+    {:ok, _} =
+      Sanctum.SharedThreads.set_page(
+        thread.id,
+        person,
+        %{
+          reference: %{publisher: "local", name: "board", version: version},
+          version_digest: digest,
+          manifest: manifest,
+          declaration: declaration
+        },
+        nil
+      )
   end
 
   # Thread `id` picked, and its page's frame once it opens live.

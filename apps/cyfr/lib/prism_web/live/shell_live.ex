@@ -2945,8 +2945,11 @@ defmodule PrismWeb.ShellLive do
   end
 
   # A shared thread's page frame stands until a change of the page ends
-  # its credential (`Sanctum.SharedThreads`).
-  defp runs?(_socket, _frame, %{shared: true}), do: true
+  # its credential (`Sanctum.SharedThreads`): one revoked is let go, so
+  # the page that stands now opens in its place. A store that does not
+  # answer keeps it.
+  defp runs?(socket, frame, %{shared: true}),
+    do: binding(socket.assigns.context, frame) != {:error, :revoked}
 
   defp runs?(socket, %{reference: reference}, entry) do
     running = Prima.EntryRef.build("t", reference.publisher, reference.name)
@@ -3542,13 +3545,16 @@ defmodule PrismWeb.ShellLive do
   # under the person's seat. One no longer seated or closed is let go: as
   # `previous` it is forgotten; as the pick, `previous` is picked in its
   # place when it still stands, else the daily thread, and neither names
-  # it after. A read the store does not answer keeps it.
+  # it after. One that stands, as the pick, has its canvas shown as it now
+  # stands (`show_canvas/1`), so a page placed since is drawn, and one
+  # placed over the page drawn replaces it. A read the store does not
+  # answer keeps it.
   defp seat_changed(%{assigns: %{shown: pick, previous: previous}} = socket, id)
        when id in [pick, previous] do
     %{instance: instance, user_id: user_id} = socket.assigns.context
 
     case Sanctum.SharedThreads.get(instance, user_id, id) do
-      {:ok, %{status: "active"}} -> socket
+      {:ok, %{status: "active"}} -> if id == pick, do: show_canvas(socket), else: socket
       {:error, {:unavailable, _what}} -> socket
       _closed_or_unseated -> unseat(socket, id)
     end
