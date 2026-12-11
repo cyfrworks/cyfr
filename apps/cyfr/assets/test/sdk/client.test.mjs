@@ -2483,6 +2483,77 @@ describe("a frame keeps values of its scope and tells its other screens", () => 
     )
   })
 
+  test("a value JSON cannot carry is refused in the page and nothing is sent: never a removal", async () => {
+    const {api, handshake, sockets} = await frameClient({streams: scopeEndpoint()})
+    handshake()
+    await api.stream("frame.state", null, () => {})
+    await api.stream("frame.told", null, () => {})
+
+    const cycle = {a: 1}
+    cycle.self = cycle
+    for (const [why, value] of [
+      ["NaN", NaN],
+      ["an infinity", Infinity],
+      ["a negative infinity", -Infinity],
+      ["a function", () => 1],
+      ["a symbol", Symbol("s")],
+      ["a bigint", 1n],
+      ["a cycle", cycle],
+      ["NaN inside an object", {total: NaN}],
+      ["undefined inside an object", {total: undefined}],
+      ["undefined inside a list", [1, undefined]],
+      ["a function inside a list", [() => 1]]
+    ]) {
+      await assert.rejects(api.put("total", value, {base: 7}), {code: "invalid_argument"}, `put: ${why}`)
+      await assert.rejects(api.tell(value), {code: "invalid_argument"}, `tell: ${why}`)
+    }
+    assert.deepEqual(sockets[0].sent.filter(({type}) => type === "put" || type === "tell"), [])
+
+    // The positive control: null is a removal, sent as it is given.
+    await api.put("total", null, {base: 7})
+    assert.deepEqual(
+      sockets[0].sent.filter(({type}) => type === "put"),
+      [{v: 1, type: "put", call: sockets[0].sent.find(({type}) => type === "put").call, key: "total", value: null, base: 7, send: false}]
+    )
+  })
+
+  test("a key or a value past the wire's bounds is refused in the page with the socket's reason, and nothing is sent", async () => {
+    // An endpoint that saves every put it is sent.
+    const scope = scopeEndpoint({puts: false})
+    const saving = (message) => (message.type === "put" ? [{v: 1, type: "saved", call: message.call, revision: 1}] : scope(message))
+    const {api, handshake, sockets} = await frameClient({streams: saving})
+    handshake()
+    await api.stream("frame.state", null, () => {})
+    await api.stream("frame.told", null, () => {})
+    const sent = () => sockets[0].sent.filter(({type}) => type === "put" || type === "tell")
+
+    // A key is 1 to 128 bytes of [A-Za-z0-9_.:/-].
+    for (const key of ["", "k".repeat(129), "a key", "clé", "draft\n"]) {
+      assert.deepEqual({...(await api.put(key, 1, {base: 0}))}, {outcome: "refused", reason: "invalid_argument"}, JSON.stringify(key))
+    }
+    // A value is at most 3,072 bytes of compact JSON, counted in bytes.
+    for (const value of ["x".repeat(3071), "é".repeat(1536), {text: "x".repeat(3062)}]) {
+      assert.deepEqual({...(await api.put("draft", value, {base: 0}))}, {outcome: "refused", reason: "too_big"}, JSON.stringify(value).length)
+      await assert.rejects(api.tell(value), {code: "too_big"})
+    }
+    assert.deepEqual(sent(), [])
+
+    // The positive control: at the bounds, each is sent.
+    const key = "a.Z_0:/-".padEnd(128, "k")
+    await api.put(key, "x".repeat(3070), {base: 0})
+    await api.put("draft", "é".repeat(1535), {base: 0})
+    await api.tell("x".repeat(3070))
+    await eventually(() => sent().length === 3)
+    assert.deepEqual(
+      sent().map(({type, key, value}) => [type, key, new TextEncoder().encode(JSON.stringify(value)).length]),
+      [
+        ["put", key, 3072],
+        ["put", "draft", 3072],
+        ["tell", undefined, 3072]
+      ]
+    )
+  })
+
   test("a put whose connection is lost before its answer answers unknown and is never sent again", async () => {
     const {api, handshake, sockets} = await frameClient({streams: scopeEndpoint({state: STATE_PICTURE, puts: false})})
     handshake()

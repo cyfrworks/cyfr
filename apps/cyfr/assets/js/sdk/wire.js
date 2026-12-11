@@ -547,6 +547,41 @@ export function tellMessage(value) {
   return {v: VERSION, type: "tell", value}
 }
 
+// The bounds of a put and a tell, the store's (`Arca.FrameState.put/4`) and
+// the endpoint's (`Emissary.Web.FrameSocket`): a key is 1 to 128 bytes of
+// `[A-Za-z0-9_.:/-]`, past which a put is refused `invalid_argument`; a
+// value is at most 3,072 bytes of compact JSON, past which a put is refused
+// `too_big` and a tell is dropped. Within them a put or a tell stays under
+// the connection's message bound, which closes the connection past it.
+export const STATE_KEY = /^[A-Za-z0-9_.:/-]{1,128}$/
+export const MAX_STATE_VALUE_BYTES = 3072
+
+// Whether `value` is JSON as it is given, which JSON.stringify would carry
+// unchanged: null, a boolean, a string, a finite number, or a list or a
+// plain object of such values, holding no cycle. NaN, an infinity,
+// undefined, a function, a symbol and a bigint are none: stringify writes
+// the first three as null or leaves them out, so a value holding one would
+// reach the endpoint as another value, and a null put removes its key.
+function isJson(value, holding) {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return true
+  if (typeof value === "number") return Number.isFinite(value)
+  if (typeof value !== "object" || holding.has(value)) return false
+  const list = Array.isArray(value)
+  // A plain object of any realm: its prototype is none, or its realm's Object.prototype.
+  const prototype = Object.getPrototypeOf(value)
+  if (!list && prototype !== null && Object.getPrototypeOf(prototype) !== null) return false
+  holding.add(value)
+  const json = (list ? Array.from(value) : Object.values(value)).every((item) => isJson(item, holding))
+  holding.delete(value)
+  return json
+}
+
+// The bytes of `value`'s compact JSON, as the endpoint counts them, or null
+// for a value that is not JSON as it is given.
+export function jsonBytes(value) {
+  return isJson(value, new Set()) ? new TextEncoder().encode(JSON.stringify(value)).length : null
+}
+
 // Why a put wrote nothing (`Prima.TinctureWire.put_refusals/0`): a `stale`
 // one carries the key's revision and, when the key stands, its value.
 export const PUT_REFUSALS = Object.freeze([

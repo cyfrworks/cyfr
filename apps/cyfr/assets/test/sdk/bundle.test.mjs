@@ -55,6 +55,7 @@ function page({
     window: win,
     document: {baseURI: BASE},
     URL,
+    TextEncoder,
     queueMicrotask,
     setTimeout,
     clearTimeout

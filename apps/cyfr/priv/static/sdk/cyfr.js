@@ -273,6 +273,23 @@
   function tellMessage(value) {
     return { v: VERSION, type: "tell", value };
   }
+  var STATE_KEY = /^[A-Za-z0-9_.:/-]{1,128}$/;
+  var MAX_STATE_VALUE_BYTES = 3072;
+  function isJson(value, holding) {
+    if (value === null || typeof value === "string" || typeof value === "boolean") return true;
+    if (typeof value === "number") return Number.isFinite(value);
+    if (typeof value !== "object" || holding.has(value)) return false;
+    const list = Array.isArray(value);
+    const prototype = Object.getPrototypeOf(value);
+    if (!list && prototype !== null && Object.getPrototypeOf(prototype) !== null) return false;
+    holding.add(value);
+    const json = (list ? Array.from(value) : Object.values(value)).every((item) => isJson(item, holding));
+    holding.delete(value);
+    return json;
+  }
+  function jsonBytes(value) {
+    return isJson(value, /* @__PURE__ */ new Set()) ? new TextEncoder().encode(JSON.stringify(value)).length : null;
+  }
   var PUT_REFUSALS = Object.freeze([
     "stale",
     "full",
@@ -487,6 +504,8 @@
   var CANCELLED = Object.freeze({ outcome: "cancelled" });
   var UNKNOWN = Object.freeze({ outcome: "unknown" });
   var PUT_OUTCOMES = Object.freeze(["saved", "refused"]);
+  var putRefused = (reason) => Object.freeze({ outcome: "refused", reason });
+  var NOT_JSON = "a value is JSON as it is given, null removing a key: NaN, an infinity, undefined, a function, a symbol, a bigint and a cycle are none";
   var STATE_STREAM = "frame.state";
   var TOLD_STREAM = "frame.told";
   var SCOPE_STREAMS = Object.freeze([STATE_STREAM, TOLD_STREAM]);
@@ -1207,7 +1226,12 @@
        * a `stale` one with the key's `revision` and, when the key stands, its
        * `value`, to edit again from; or `{outcome: "unknown"}` when the
        * connection was lost before the answer: it may have been saved, and it
-       * is never sent again.
+       * is never sent again. A key outside 1 to 128 bytes of
+       * `[A-Za-z0-9_.:/-]` is refused `invalid_argument`, and a value over
+       * 3,072 bytes of compact JSON `too_big`, without being sent. A value
+       * that is not JSON as given (NaN, an infinity, undefined, a function, a
+       * symbol, a bigint, a cycle, anywhere in it) rejects `invalid_argument`
+       * and nothing is sent.
        * @param {string} key
        * @param {any} value - any JSON, null removing the key
        * @param {{base: number, send?: boolean}} options
@@ -1215,25 +1239,34 @@
        */
       put(key, value, options) {
         if (typeof key !== "string") return invalid("a key is a string");
-        if (value === void 0) return invalid("a value is JSON, null removing the key");
+        const bytes = jsonBytes(value);
+        if (bytes === null) return invalid(NOT_JSON);
         if (!isPlainObject(options)) return invalid("a put names its base");
         const { base: base2, send: send2 = false } = options;
         if (!Number.isInteger(base2) || base2 < 0) return invalid("base is the key's revision the edit began on, 0 for a key never there");
         if (typeof send2 !== "boolean") return invalid("send is a boolean");
         if (!framed) return Promise.reject(noFrame());
+        if (!STATE_KEY.test(key)) return Promise.resolve(putRefused("invalid_argument"));
+        if (bytes > MAX_STATE_VALUE_BYTES) return Promise.resolve(putRefused("too_big"));
         return onConnection(putMessage(nextPut++, key, value, base2, send2));
       },
       /**
        * Tell the other screens of the frame's scope that hear `frame.told`
        * a value, any JSON: never kept, never answered, and never heard by
        * the frame that told it. Sent over the frame's stream connection,
-       * which must carry its open `frame.told` stream.
+       * which must carry its open `frame.told` stream. A value that is not
+       * JSON as given rejects `invalid_argument`, and one over 3,072 bytes of
+       * compact JSON `too_big`; neither is sent.
        * @param {any} value
        * @returns {Promise<void>} once it is on its way
        */
       tell(value) {
-        if (value === void 0) return invalid("a tell is a JSON value");
+        const bytes = jsonBytes(value);
+        if (bytes === null) return invalid(NOT_JSON);
         if (!framed) return Promise.reject(noFrame());
+        if (bytes > MAX_STATE_VALUE_BYTES) {
+          return Promise.reject(new CyfrError(`A tell's value is at most ${MAX_STATE_VALUE_BYTES} bytes of compact JSON.`, "too_big"));
+        }
         return onConnection(tellMessage(value)).then(() => void 0);
       },
       /**
