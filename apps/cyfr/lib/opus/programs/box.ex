@@ -9,10 +9,10 @@ defmodule Opus.Programs.Box do
   box and routes to it; the local box, named by `.env`
   (`CYFR_LOCUS_BACKENDS_URL`, `CYFR_LOCUS_BACKENDS_KEY`), is the only one.
 
-  An **owner** is one `mcp_servers` row of one athanor whose transport is
-  `program` — the pair `(athanor_id, mcp_servers.id)` — held by one or
-  more **holders**: the processes that speak over its sessions (an
-  `Emissary.External.Server` for an `mcp` program, a brain's holder
+  An **owner** is one `programs` row of one athanor — the pair
+  `(athanor_id, programs.id)` — held by one or more **holders**: the
+  processes that speak over its sessions (an `Opus.Programs.Mcp` client
+  for a program whose talk is `mcp`, a brain's holder
   (`Opus.Brain`) or a terminal (`Opus.Programs.Terminal`), each of
   whose sessions the box records and closes should the holder die). The service
   runs an owner's programs at a version `(g, e)`: `g` is this boot's
@@ -36,7 +36,7 @@ defmodule Opus.Programs.Box do
   ## One claimed controller per owner
 
   Exactly one opening of the CYFR runs an owner: the `job_claims` row of kind
-  `mcp_backend` under the key `"<athanor_id>:<mcp_servers.id>"`
+  `program` under the key `"<athanor_id>:<programs.id>"`
   (`Arca.JobClaims`, renewed every tick). A sync takes the row before it
   reads the store, resolves an env template or sends anything, so a BEAM
   that does not hold it runs nothing, asks the vault for nothing, and
@@ -137,7 +137,7 @@ defmodule Opus.Programs.Box do
       the removal of a whole CYFR. Only `removed` deletes the entry, and
       every owner of the athanor is revoked on any answer that may have
       removed the disk;
-    * `status` for `mcp_servers.get`, naming one owner, refused as
+    * `status` for `programs.get`, naming one owner, refused as
       `{:error, :too_many_owners}` or `{:error, :status_too_large}` past the
       wire's bounds, never cut.
 
@@ -200,8 +200,8 @@ defmodule Opus.Programs.Box do
 
   ## Sessions
 
-  Every caller opens through the box: a tool server
-  (`Emissary.External.Server`), a brain's holder (`Opus.Brain`) and a
+  Every caller opens through the box: a program's MCP client
+  (`Opus.Programs.Mcp`), a brain's holder (`Opus.Brain`) and a
   terminal (`Opus.Programs.Terminal`), the browser's among them. Each
   open names a lifetime (`t:lifetime/0`, `lifetime/2`), one process of one
   key, fixed before the open is sent and bound to the athanor,
@@ -286,7 +286,7 @@ defmodule Opus.Programs.Box do
 
   # The CYFR's claim on one owner. Its key carries no epoch: a restart at a
   # new epoch is the same owner, and the claim carries across it.
-  @claim_kind "mcp_backend"
+  @claim_kind "program"
 
   @control_timeout_ms 10_000
   # How far past the box's own deadline an open's transport waits, so the
@@ -379,7 +379,7 @@ defmodule Opus.Programs.Box do
       tick_ms: 10_000,
       disk_wait_ms: nil,
       owners: %{},
-      # The `mcp_backend` claim this controller holds for each owner, with
+      # The `program` claim this controller holds for each owner, with
       # its CYFR (`{instance, claim}`), and the keys whose claims it is
       # giving up once the service has released their owner.
       claims: %{},
@@ -1742,7 +1742,7 @@ defmodule Opus.Programs.Box do
     owner = %{athanor_id: spec.athanor_id, server_id: spec.server_id, epoch: spec.epoch}
 
     with {:ok, row} <- fence_one(spec.instance, owner),
-         {:ok, definition} <- Definition.validate(Arca.McpServerStorage.config(row)),
+         {:ok, definition} <- Definition.validate(Definition.of_row(row)),
          {:ok, program} <- Definition.program(row, definition),
          {:ok, sealed} <- seal_env(spec, keys.seal, program) do
       # A definition's warnings never stop its program: the administrator
@@ -1896,14 +1896,14 @@ defmodule Opus.Programs.Box do
     ctx = Sanctum.Context.internal(instance, athanor_id: local_athanor(athanor), scope: :athanor)
 
     Gate.held(instance, fn ->
-      Arca.McpServerStorage.bump_epoch(Sanctum.Context.actor(ctx), server, epoch)
+      Arca.ProgramStorage.bump_epoch(Sanctum.Context.actor(ctx), server, epoch)
     end)
   end
 
   defp fence_one(instance, owner) do
     key = {owner.athanor_id, owner.server_id}
 
-    case Arca.McpServerStorage.fenced(instance, [key]) do
+    case Arca.ProgramStorage.fenced(instance, [key]) do
       {:ok, rows} -> fence_verdict(rows[key], owner.epoch)
       {:error, _} -> {:error, :store_unavailable}
     end
@@ -1918,7 +1918,7 @@ defmodule Opus.Programs.Box do
     pairs
     |> Enum.group_by(&instances[&1])
     |> Enum.reduce({%{}, []}, fn {instance, owned}, {rows, unread} ->
-      case Arca.McpServerStorage.fenced(instance, Enum.map(owned, &local_pair/1)) do
+      case Arca.ProgramStorage.fenced(instance, Enum.map(owned, &local_pair/1)) do
         {:ok, read} -> {Map.merge(rows, Map.new(owned, &{&1, read[local_pair(&1)]})), unread}
         {:error, _} -> {rows, owned ++ unread}
       end
@@ -1927,12 +1927,9 @@ defmodule Opus.Programs.Box do
 
   defp fence_verdict(nil, _epoch), do: {:error, :not_found}
   defp fence_verdict(%{athanor_active: false}, _epoch), do: {:error, :archived}
-  defp fence_verdict(%{row: %{epoch: epoch, enabled: true} = row}, epoch), do: program(row)
+  defp fence_verdict(%{row: %{epoch: epoch, enabled: true} = row}, epoch), do: {:ok, row}
   defp fence_verdict(%{row: %{enabled: false}}, _epoch), do: {:error, :disabled}
   defp fence_verdict(_fenced, _epoch), do: {:error, :stale_epoch}
-
-  defp program(%{transport: "program"} = row), do: {:ok, row}
-  defp program(_row), do: {:error, :not_a_program}
 
   defp passes_fence?(fenced, epoch), do: match?({:ok, _row}, fence_verdict(fenced, epoch))
 

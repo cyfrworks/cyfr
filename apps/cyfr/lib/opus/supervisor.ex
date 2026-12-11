@@ -5,8 +5,8 @@ defmodule Opus.Supervisor do
   @moduledoc """
   The execution domain's processes: the slots, the attempt tree, the
   background roots, the watches and sweeper, the node's pin table and the
-  host API listener, the programs controller (`Opus.Programs`), each
-  person's browser holder (`Opus.Browser`), each thread's brain holder
+  host API listener, the programs controller (`Opus.Programs`), the MCP
+  clients of its programs (`Opus.Programs.Mcp`), each person's browser holder (`Opus.Browser`), each thread's brain holder
   (`Opus.Brain`) and the consumer of the removals forgetting owes
   (`Opus.Brain.Cleanup`), and last the record of who used what
   (`Opus.Memory`).
@@ -96,9 +96,21 @@ defmodule Opus.Supervisor do
          port: Keyword.fetch!(opts, :port),
          drain_ms: Keyword.fetch!(opts, :drain_ms)},
         # What the backends service runs: owners, their sessions and kept
-        # homes. Last, and started before Emissary's tree, so Emissary's
-        # servers stop first at shutdown and still release through it.
+        # homes, before every holder of its owners, which stop first at
+        # shutdown and still release through it.
         {Opus.Programs, Keyword.get(opts, :programs, [])},
+        # The MCP clients of the programs whose talk is mcp
+        # (`Opus.Programs.Mcp`), registered by CYFR, name and athanor, and
+        # the tasks their calls run in, after the programs controller whose
+        # owners they hold, so they stop first at shutdown and release
+        # through it. The tasks' 30 s: the longest MCP call they let finish.
+        group(Opus.Programs.Mcp.Tree, [
+          {Registry, keys: :unique, name: Opus.Programs.Mcp.Registry},
+          {DynamicSupervisor, name: Opus.Programs.Mcp.Supervisor, strategy: :one_for_one},
+          Supervisor.child_spec({Task.Supervisor, name: Opus.Programs.Mcp.TaskSupervisor},
+            shutdown: 30_000
+          )
+        ]),
         # Each person's browser holder (`Opus.Browser`), registered by
         # person, after the programs controller whose sessions they hold, so
         # they stop first at shutdown and close their sessions through it.

@@ -414,20 +414,19 @@ defmodule Opus.Programs.RealRoleTest do
     command = "printf %s '#{text}' > \"$HOME/#{@bytes_file}\" && exec sleep 3600"
 
     {:ok, row} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: if(same_as, do: same_as.name, else: "kept-#{System.unique_integer([:positive])}"),
-        transport: "program",
-        mark: "mcp",
-        url: nil,
+        talk: "mcp",
         home: "kept",
-        config_json: Jason.encode!(%{"command" => command, "env" => %{}})
+        command: command,
+        env: %{}
       })
 
     if same_as do
       Arca.Instance.bind(ctx.instance, fn ->
         {1, _} =
-          Arca.Repo.update_all(from(r in Arca.Schemas.McpServer, where: r.id == ^row.id),
+          Arca.Repo.update_all(from(r in Arca.Schemas.Program, where: r.id == ^row.id),
             set: [id: same_as.id]
           )
       end)
@@ -442,7 +441,7 @@ defmodule Opus.Programs.RealRoleTest do
   # row whose removal the box never heard of.
   defp forget_row!(ctx, server) do
     Arca.Instance.bind(ctx.instance, fn ->
-      {1, _} = Arca.Repo.delete_all(from(r in Arca.Schemas.McpServer, where: r.id == ^server))
+      {1, _} = Arca.Repo.delete_all(from(r in Arca.Schemas.Program, where: r.id == ^server))
     end)
   end
 

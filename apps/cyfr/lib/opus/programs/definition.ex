@@ -56,10 +56,13 @@ defmodule Opus.Programs.Definition do
   @max_literal_bytes 4096
   @program_name "program"
 
-  @program_keys ~w(mark home home_max_bytes hosts)
+  @program_keys ~w(talk home home_max_bytes hosts)
   # What a program's config may hold: its definition, its settings, and
-  # the keys every row's config shares.
-  @config_keys ~w(command env transport timeout_ms tool_patterns console) ++ @program_keys
+  # the keys a connection's config shares.
+  @config_keys ~w(command env timeout_ms tool_patterns console) ++ @program_keys
+  # How CYFR talks to a program: `Arca.Schemas.Program.talks/0`'s
+  # vocabulary, the `programs_talk_known` check's.
+  @talks ~w(terminal mcp brain browser)
 
   @typedoc "A validated definition: the command and its environment as stored."
   @type definition :: %{String.t() => String.t() | %{String.t() => String.t()}}
@@ -67,6 +70,13 @@ defmodule Opus.Programs.Definition do
   @doc "The name every program goes by on the backends wire."
   @spec program_name() :: String.t()
   def program_name, do: @program_name
+
+  @doc """
+  How CYFR talks to a program, the `talk` an add names: `terminal`, `mcp`,
+  `brain` or `browser`, the vocabulary the store's check holds too.
+  """
+  @spec talks() :: [String.t()]
+  def talks, do: @talks
 
   @doc "The keys a program's config may hold."
   @spec config_keys() :: [String.t()]
@@ -83,6 +93,10 @@ defmodule Opus.Programs.Definition do
   end
 
   def validate(_config), do: invalid("config must be an object")
+
+  @doc "A stored row's definition, as `validate/1` takes it: its command and env columns."
+  @spec of_row(map()) :: %{String.t() => term()}
+  def of_row(row), do: %{"command" => Map.get(row, :command), "env" => Map.get(row, :env) || %{}}
 
   @doc "The vault entry names a definition's env templates reference, sorted and unique."
   @spec entry_names(term()) :: [String.t()]
@@ -167,19 +181,18 @@ defmodule Opus.Programs.Definition do
 
   @doc """
   Aqua's browser as the config of the row a person adds once
-  (`mcp_servers.create`, confirmed as any program's definition is), which
+  (`programs.create`, confirmed as any program's definition is), which
   the Programs page's form is filled from: the browser driver's command,
   which starts the image's Chromium over its debugging pipe inside the
-  box, with no environment, driven, in the row's kept folder, which holds
-  its profile, bounded at 2 GiB.
+  box, with no environment, talked to as `browser`, in the row's kept
+  folder, which holds its profile, bounded at 2 GiB.
   """
   @spec browser() :: map()
   def browser do
     %{
-      "transport" => "program",
       "command" => @browser_command,
       "env" => %{},
-      "mark" => "driven",
+      "talk" => "browser",
       "home" => "kept",
       "home_max_bytes" => @browser_home_bytes
     }
@@ -187,19 +200,16 @@ defmodule Opus.Programs.Definition do
 
   @doc """
   Whether a stored row is one of Aqua's browsers: named by
-  `browser_name/1`, the driver's command with no environment, driven, in
-  a kept folder. Each of the two has its own folder, so its own profile,
-  and its hosts and bounds are the person's to set, as any program's are;
-  a row of either name with any other command, an environment, another
-  mark or a scratch folder is not the browser.
+  `browser_name/1`, whose `talk` is `browser`, the driver's command with
+  no environment, in a kept folder. Each of the two has its own folder, so
+  its own profile, and its hosts and bounds are the person's to set, as
+  any program's are; a row of either name with another talk, any other
+  command, an environment or a scratch folder is not the browser.
   """
   @spec browser?(map()) :: boolean()
-  def browser?(%{name: name, transport: "program", mark: "driven", home: "kept"} = row)
-      when is_binary(name) do
-    config = Arca.McpServerStorage.config(row)
-
-    name in Map.values(@browser_names) and config["command"] == @browser_command and
-      Map.get(config, "env", %{}) in [nil, %{}]
+  def browser?(%{name: name, talk: "browser", home: "kept"} = row) when is_binary(name) do
+    name in Map.values(@browser_names) and Map.get(row, :command) == @browser_command and
+      Map.get(row, :env) in [nil, %{}]
   end
 
   def browser?(_row), do: false
@@ -208,7 +218,7 @@ defmodule Opus.Programs.Definition do
   # person reads, and the command its install form is prefilled with, the
   # driver first and then the program where its vendor's installer leaves
   # it, which the driver installs on the row's terminal.
-  # `Arca.McpServerStorage.driver/1` is the one list of driver words; a
+  # `Arca.ProgramStorage.driver/1` is the one list of driver words; a
   # test holds each command to it.
   @brains [
     %{
@@ -251,7 +261,7 @@ defmodule Opus.Programs.Definition do
   Whether a program row's driver points its program at the athanor's
   packs in its session's space (`/run/cyfr/scrolls`), each loaded by the
   program as its own skills: the one fact that decides it, from the row's
-  driver word (`Arca.McpServerStorage.driver/1`). True for Claude Code's
+  driver word (`Arca.ProgramStorage.driver/1`). True for Claude Code's
   driver and Codex's; false for every other driver, an ACP program's
   among them, and for a row that names none. Such a program's own loader
   is the list of its scrolls, so its turn's briefing carries no index of
@@ -296,49 +306,48 @@ defmodule Opus.Programs.Definition do
         }
 
   @doc """
-  The program settings a row carries beside its definition, checked: the
-  `transport` is `program` (an `http` row has none); its `mark` is `mcp`
-  or `driven`; `home` is `"scratch"` or `"kept"`, a kept home being the
+  The program settings a row carries beside its definition, checked: its
+  `talk`, when the config names one (an add's does; an update's does not,
+  since no update writes it), is `terminal`, `mcp`, `brain` or `browser`;
+  `home` is `"scratch"` or `"kept"`, a kept home being the
   row's own folder; `home_max_bytes` is a kept home's alone, at least
   1 MiB; `hosts`, the only hosts the program reaches beside the resolver
   and the deployment's private hosts, is a list the keeper takes (`Prima.KeeperProtocol.valid_hosts?/1`: 1 to
   32 distinct exact hostnames, no wildcard, scheme, port or trailing dot),
   stored as its JSON text; absent, the program reaches public hosts.
-  Answers the columns to store, every one named (nil when absent), or
-  `{:error, {:invalid_argument, message}}`.
+  Answers the columns to store, every one named (nil when absent; `talk`
+  only when the config names it), or `{:error, {:invalid_argument, message}}`.
   """
   @spec validate_row(map()) :: {:ok, map()} | {:error, {:invalid_argument, String.t()}}
-  def validate_row(%{"transport" => "program"} = config) do
+  def validate_row(config) do
     home = Map.get(config, "home") || "scratch"
-    mark = config["mark"]
 
-    with :ok <- check_mark(mark),
+    with :ok <- check_talk(config),
          :ok <- check_home(home),
          :ok <- check_home_max(home, config["home_max_bytes"]),
          {:ok, hosts} <- check_hosts(config["hosts"]) do
+      columns = %{home: home, home_max_bytes: config["home_max_bytes"], hosts: hosts}
+
       {:ok,
-       %{
-         mark: mark,
-         home: home,
-         home_max_bytes: config["home_max_bytes"],
-         hosts: hosts
-       }}
+       if(Map.has_key?(config, "talk"),
+         do: Map.put(columns, :talk, config["talk"]),
+         else: columns
+       )}
     end
   end
-
-  def validate_row(_config), do: invalid("Only a row whose transport is program is a program")
 
   @doc "The config keys that are a program's settings, stored as columns rather than in `config_json`."
   @spec program_keys() :: [String.t()]
   def program_keys, do: @program_keys
 
-  defp check_mark(mark) when mark in ["mcp", "driven"], do: :ok
+  defp check_talk(%{"talk" => talk}) when talk in @talks, do: :ok
+  defp check_talk(config) when not is_map_key(config, "talk"), do: :ok
 
-  defp check_mark(_mark),
+  defp check_talk(_config),
     do:
       invalid(
-        "config.mark must be mcp (CYFR speaks MCP to it) or driven " <>
-          "(a person or a crew member runs it)"
+        "config.talk must be terminal (its terminal alone), mcp (CYFR speaks MCP to it), " <>
+          "brain (a crew member's brain drives it) or browser (Aqua's browser)"
       )
 
   defp check_home(home) when home in ["scratch", "kept"], do: :ok
@@ -376,11 +385,9 @@ defmodule Opus.Programs.Definition do
 
   @doc """
   A row's settings as its `config` shows them: each program key it holds,
-  `hosts` as the list it stores. An `http` row holds none.
+  `hosts` as the list it stores.
   """
   @spec settings(map()) :: %{String.t() => term()}
-  def settings(%{transport: "http"}), do: %{}
-
   def settings(row) do
     for key <- @program_keys,
         value = setting(row, key),
@@ -440,7 +447,7 @@ defmodule Opus.Programs.Definition do
          home: if(Map.get(row, :home) == "kept", do: :kept, else: :scratch),
          home_max_bytes: Map.get(row, :home_max_bytes),
          hosts: hosts,
-         packs: loads_packs?(Arca.McpServerStorage.driver(row))
+         packs: loads_packs?(Arca.ProgramStorage.driver(row))
        }}
     end
   end

@@ -710,13 +710,11 @@ defmodule Cyfr.GracefulStopTest do
       instance = ctx.instance
 
       {:ok, row} =
-        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+        Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
           name: "stopped",
-          transport: "program",
-          mark: "mcp",
-          url: nil,
-          config_json: Jason.encode!(%{"command" => "npx -y @modelcontextprotocol/server-github"})
+          talk: "mcp",
+          command: "npx -y @modelcontextprotocol/server-github"
         })
 
       owner = %{
@@ -733,7 +731,7 @@ defmodule Cyfr.GracefulStopTest do
 
       claims = [
         {"memory", Arca.JobClaims.instance_key()},
-        {"mcp_backend", ctx.athanor_id <> ":" <> row.id}
+        {"program", ctx.athanor_id <> ":" <> row.id}
       ]
 
       assert Enum.map(claims, &claim_live?(instance, &1)) == [true, true]

@@ -84,7 +84,7 @@ defmodule Opus.Brain do
       (its `tool_call` row) starts this row at this epoch: the loop
       dispatches a step only after deciding it, so the dispatched step is
       the proof;
-    * the row is the holder's, a driven program with a kept folder,
+    * the row is the holder's, a program whose talk is `brain` with a kept folder,
       enabled and at that epoch;
     * the thread is at that session generation.
 
@@ -668,7 +668,7 @@ defmodule Opus.Brain do
     with :ok <- interactive(ctx),
          {:ok, row} <-
            read(
-             Arca.McpServerStorage.get_by_id(Sanctum.Context.actor(ctx), row_id),
+             Arca.ProgramStorage.get_by_id(Sanctum.Context.actor(ctx), row_id),
              :row_not_found
            ),
          :ok <- brain_row(row),
@@ -705,9 +705,9 @@ defmodule Opus.Brain do
   end
 
   @doc """
-  Whether `row`, a server row, is a row a brain runs in, enabled or not:
-  a driven program with a kept folder, not Aqua's browser, whose command
-  starts with a driver CYFR ships. Only such a row is discovered,
+  Whether `row`, a program row, is a row a brain runs in, enabled or not:
+  one whose `talk` is `brain`, with a kept folder, whose command starts
+  with a driver CYFR ships. Only such a row is discovered,
   updated or started as a brain.
   """
   @spec brain_row?(map()) :: boolean()
@@ -953,7 +953,7 @@ defmodule Opus.Brain do
   defp brain_row_at(ctx, row_id, epoch) do
     with {:ok, row} <-
            read(
-             Arca.McpServerStorage.get_by_id(Sanctum.Context.actor(ctx), row_id),
+             Arca.ProgramStorage.get_by_id(Sanctum.Context.actor(ctx), row_id),
              :row_not_found
            ),
          :ok <- if(row.epoch == epoch, do: :ok, else: {:error, :row_changed}),
@@ -1109,7 +1109,7 @@ defmodule Opus.Brain do
   end
 
   defp forget_row(actor, row_id) do
-    case Arca.McpServerStorage.get_by_id(actor, row_id) do
+    case Arca.ProgramStorage.get_by_id(actor, row_id) do
       {:ok, row} -> with :ok <- brain_row(row), do: {:ok, row}
       {:error, :not_found} -> {:error, :row_gone}
       {:error, _unanswered} -> {:error, :unavailable}
@@ -1121,18 +1121,15 @@ defmodule Opus.Brain do
     with :ok <- brain_kind(row), do: if(row.enabled == true, do: :ok, else: {:error, :disabled})
   end
 
-  # A row a brain runs in: a driven program with a kept folder, not the
-  # browser, whose command starts with a driver. A row whose command is
-  # the bare harness runs no driver, so nothing would answer the wire.
+  # A row a brain runs in: talked to as a brain, with a kept folder, whose
+  # command starts with a driver. A row whose command is the bare harness
+  # runs no driver, so nothing would answer the wire.
   defp brain_kind(row) do
     cond do
-      row.transport != "program" or row.mark != "driven" or row.home != "kept" ->
+      Map.get(row, :talk) != "brain" or row.home != "kept" ->
         {:error, :not_a_brain_row}
 
-      Programs.Definition.browser?(row) ->
-        {:error, :not_a_brain_row}
-
-      Arca.McpServerStorage.driver(row) == nil ->
+      Arca.ProgramStorage.driver(row) == nil ->
         {:error, :no_driver}
 
       true ->
@@ -1320,7 +1317,7 @@ defmodule Opus.Brain do
          :ok <- start_step(step, turn),
          :ok <- start_call(actor, step, turn, binding),
          {:ok, row} <-
-           read(Arca.McpServerStorage.get_by_id(actor, binding.row_id), :row_not_found),
+           read(Arca.ProgramStorage.get_by_id(actor, binding.row_id), :row_not_found),
          :ok <- row(row, binding),
          {:ok, thread} <-
            read(Arca.ThreadStorage.get(actor, binding.thread_id), :thread_not_found),
@@ -1379,10 +1376,7 @@ defmodule Opus.Brain do
 
   defp row(row, binding) do
     cond do
-      row.transport != "program" or row.mark != "driven" or row.home != "kept" ->
-        {:error, :not_a_brain_row}
-
-      Programs.Definition.browser?(row) ->
+      row.talk != "brain" or row.home != "kept" ->
         {:error, :not_a_brain_row}
 
       row.enabled != true ->

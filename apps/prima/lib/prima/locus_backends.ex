@@ -4,9 +4,9 @@
 defmodule Prima.LocusBackends do
   @moduledoc """
   The wire between CYFR's programs controller (`Opus.Programs`, and the
-  owners that speak over its sessions, such as `Emissary.External.Server`)
+  holders that speak over its sessions, such as `Opus.Programs.Mcp`)
   and the backends service Locus serves: the programs CYFR registers, one
-  owner per athanor and `mcp_servers` row. The second service of the
+  owner per athanor and `programs` row. The second service of the
   `cyfr-locus/v1` domain beside `Prima.BuilderProtocol`. Data and codec
   only — no process and no HTTP live here.
   `tests/fixtures/locus_backends.json` holds the vectors every end

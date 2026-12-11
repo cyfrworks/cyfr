@@ -64,7 +64,7 @@ defmodule Opus.Memory do
 
   Before a page is stored the names of its programs and terminals are
   read from their rows, each in its own athanor's scope
-  (`Arca.McpServerStorage.list/1` under `Prima.Actor.in_athanor/2`): a
+  (`Arca.ProgramStorage.list/1` under `Prima.Actor.in_athanor/2`): a
   row's name, and whether a person reads it as a program, the browser
   (`Opus.Programs.Definition.browser?/1`) or a tool. A counter whose row
   is gone keeps what was read of it before.
@@ -795,7 +795,7 @@ defmodule Opus.Memory do
     )
     |> Enum.group_by(& &1.athanor, & &1.subject)
     |> Enum.flat_map(fn {athanor, subjects} ->
-      case Arca.McpServerStorage.list(Prima.Actor.in_athanor(instance, athanor)) do
+      case Arca.ProgramStorage.list(Prima.Actor.in_athanor(instance, athanor)) do
         {:ok, rows} ->
           for row <- rows, row.id in subjects do
             {{athanor, row.id}, %{name: row.name, shown: shown(row)}}
@@ -811,7 +811,7 @@ defmodule Opus.Memory do
   defp shown(row) do
     cond do
       Opus.Programs.Definition.browser?(row) -> "browser"
-      row.mark == "mcp" -> "tool"
+      row.talk == "mcp" -> "tool"
       true -> "program"
     end
   end

@@ -55,14 +55,13 @@ defmodule Opus.Brain.CleanupTest do
          command \\ "cyfr-claude-code claude"
        ) do
     {:ok, row} =
-      Arca.McpServerStorage.insert(actor, %{
+      Arca.ProgramStorage.insert(actor, %{
         cap: 0,
         name: name,
-        transport: "program",
-        mark: "driven",
-        url: nil,
+        talk: "brain",
         home: "kept",
-        config_json: Jason.encode!(%{"command" => command, "env" => %{}})
+        command: command,
+        env: %{}
       })
 
     row
@@ -119,9 +118,8 @@ defmodule Opus.Brain.CleanupTest do
 
   test "a row whose command names no driver leaves its removal owed until it names one again",
        %{fake: fake, actor: actor, thread: thread, row: row} do
-    driven = row.config_json
-    bare = Jason.encode!(%{"command" => "claude", "env" => %{}})
-    set_config!(row, bare)
+    command = row.command
+    set_command!(row, "claude")
     record = owed!(actor, thread.id, row)
 
     assert Cleanup.drain(actor.instance, actor.athanor_id) == {:ok, %{"owed" => 1}}
@@ -129,7 +127,7 @@ defmodule Opus.Brain.CleanupTest do
     assert pending(actor) == [record]
     assert outcome(actor, record) == :none
 
-    set_config!(row, driven)
+    set_command!(row, command)
     drain = draining(actor)
     assert %{"t" => "forget", "id" => id, "session" => @session} = driver!(fake, row)
     say(fake, row, %{"t" => "forgot", "id" => id, "session" => @session})
@@ -186,11 +184,11 @@ defmodule Opus.Brain.CleanupTest do
     )
   end
 
-  defp set_config!(row, config_json),
+  defp set_command!(row, command),
     do:
       {1, _} =
-        Arca.Repo.update_all(from(r in Arca.Schemas.McpServer, where: r.id == ^row.id),
-          set: [config_json: config_json]
+        Arca.Repo.update_all(from(r in Arca.Schemas.Program, where: r.id == ^row.id),
+          set: [command: command]
         )
 
   test "a confirmed removal is receipted applied; a refused one stays owed and is tried again",
@@ -347,7 +345,7 @@ defmodule Opus.Brain.CleanupTest do
     )
 
     assert {:ok, claim} =
-             Arca.JobClaims.read(actor.instance, "mcp_backend", actor.athanor_id <> ":" <> row.id)
+             Arca.JobClaims.read(actor.instance, "program", actor.athanor_id <> ":" <> row.id)
 
     refute Arca.JobClaims.live?(actor.instance, claim)
     assert pending(actor) == [record]
@@ -374,7 +372,7 @@ defmodule Opus.Brain.CleanupTest do
 
     gone = brain_row!(actor, "claude-code-gone")
     vanished = owed!(actor, "thr_gone", gone)
-    {1, _} = Arca.Repo.delete_all(from(r in Arca.Schemas.McpServer, where: r.id == ^gone.id))
+    {1, _} = Arca.Repo.delete_all(from(r in Arca.Schemas.Program, where: r.id == ^gone.id))
 
     bare = brain_row!(actor, "claude-code-bare", "npx -y @anthropic-ai/claude-code@2.1.323")
     driverless = owed!(actor, "thr_bare", bare)

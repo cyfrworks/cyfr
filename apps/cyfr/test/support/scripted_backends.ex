@@ -426,7 +426,7 @@ defmodule Cyfr.Test.ScriptedBackends do
     do: %{
       "t" => "hello",
       "v" => Opus.Brain.Wire.version(),
-      "driver" => Arca.McpServerStorage.driver(row),
+      "driver" => Arca.ProgramStorage.driver(row),
       "boot" => "b#{System.unique_integer([:positive])}"
     }
 
