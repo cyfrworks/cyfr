@@ -11,7 +11,7 @@ defmodule PrismWeb.Nav do
   mode (`shown?/2`).
 
   `lite` is Aqua, files, the Vault, schedules, webhooks, API keys,
-  programs, settings, tips and legal. `dev` adds the ops surfaces, sectioned. Keys are the
+  programs, MCP servers, settings, tips and legal. `dev` adds the ops surfaces, sectioned. Keys are the
   pages' `active_nav` values; the DOM id a surface renders is
   `<prefix>-<key>` with underscores as hyphens. Every page lives under
   `/a/<athanor>`, and `href/2` is the one place a path becomes a link.
@@ -127,6 +127,14 @@ defmodule PrismWeb.Nav do
       modes: @both
     },
     %{
+      key: "mcp_servers",
+      label: "MCP servers",
+      path: "/mcp-servers",
+      icon: "link",
+      section: :configuration,
+      modes: @both
+    },
+    %{
       key: "settings",
       label: "Settings",
       path: "/settings",
@@ -160,7 +168,7 @@ defmodule PrismWeb.Nav do
     }
   ]
 
-  @lite_order ~w(aqua files vault schedules webhooks api_keys programs settings tips legal)
+  @lite_order ~w(aqua files vault schedules webhooks api_keys programs mcp_servers settings tips legal)
 
   @sections [
     {:top, nil},

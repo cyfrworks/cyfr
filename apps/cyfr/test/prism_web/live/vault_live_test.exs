@@ -99,7 +99,7 @@ defmodule PrismWeb.VaultLiveTest do
       )
 
     {:ok, _} =
-      Sanctum.Gate.call_external("mcp_servers", ctx, %{
+      Sanctum.Gate.call_external("connections", ctx, %{
         "action" => "create",
         "name" => "bridge",
         "config" => %{
@@ -114,8 +114,8 @@ defmodule PrismWeb.VaultLiveTest do
     assert html =~ "used by the tool server bridge"
 
     # the list verb carries the names — never the header values
-    assert {:ok, %{servers: [server]}} =
-             Sanctum.Gate.call_external("mcp_servers", ctx, %{"action" => "list"})
+    assert {:ok, %{connections: [server]}} =
+             Sanctum.Gate.call_external("connections", ctx, %{"action" => "list"})
 
     assert server.vault_refs == ["bridge-token"]
     refute inspect(server) =~ "Authorization"
@@ -1705,7 +1705,7 @@ defmodule PrismWeb.VaultLiveTest do
 
     defp tool_server!(%{ctx: ctx}, name, entry_name) do
       {:ok, _} =
-        Sanctum.Gate.call_external("mcp_servers", ctx, %{
+        Sanctum.Gate.call_external("connections", ctx, %{
           "action" => "create",
           "name" => name,
           "config" => %{
@@ -1715,24 +1715,19 @@ defmodule PrismWeb.VaultLiveTest do
         })
     end
 
-    # A driven program reading the entry from its environment, stored as a
-    # row is (no backends service runs in the suite), and disabled, so the
-    # listing starts nothing.
+    # A program reading the entry from its environment, stored as a row is
+    # (no backends service runs in the suite), and disabled, so the listing
+    # starts nothing.
     defp driven_program!(%{ctx: ctx}, name, entry_name) do
       {:ok, _} =
-        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+        Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
           name: name,
-          transport: "program",
-          mark: "driven",
-          url: nil,
+          talk: "terminal",
           enabled: false,
-          config_json:
-            Jason.encode!(%{
-              "home" => "scratch",
-              "command" => "npx -y some-harness",
-              "env" => %{"TOKEN" => "vault:" <> entry_name}
-            })
+          home: "scratch",
+          command: "npx -y some-harness",
+          env: %{"TOKEN" => "vault:" <> entry_name}
         })
     end
 
@@ -1869,7 +1864,7 @@ defmodule PrismWeb.VaultLiveTest do
 
       {_html, _log} =
         ExUnit.CaptureLog.with_log(fn ->
-          hide_table!("mcp_servers")
+          hide_table!("connections")
 
           view
           |> element(~s([data-test="entry-rename"][phx-value-id="#{token.id}"]))
@@ -1879,7 +1874,7 @@ defmodule PrismWeb.VaultLiveTest do
           assert readers_line(view) == []
 
           view |> element(form) |> render_submit(%{"entry_id" => token.id, "name" => "renamed"})
-          restore_table!("mcp_servers")
+          restore_table!("connections")
         end)
 
       assert render(view) =~
@@ -1911,10 +1906,10 @@ defmodule PrismWeb.VaultLiveTest do
 
       {view, _log} =
         ExUnit.CaptureLog.with_log(fn ->
-          hide_table!("mcp_servers")
+          hide_table!("connections")
           {view, _html} = vault!(terry)
           render(view)
-          restore_table!("mcp_servers")
+          restore_table!("connections")
           view
         end)
 

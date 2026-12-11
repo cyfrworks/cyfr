@@ -270,14 +270,13 @@ defmodule Aqua.Loop.ProgramAccessTest do
   # A driven program row with a kept folder, as the Programs page sets one up.
   defp program_row!(ctx, name, command) do
     {:ok, row} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: name,
-        transport: "program",
-        mark: "driven",
-        url: nil,
+        talk: "brain",
         home: "kept",
-        config_json: Jason.encode!(%{"command" => command, "env" => %{}})
+        command: command,
+        env: %{}
       })
 
     row
@@ -408,7 +407,7 @@ defmodule Aqua.Loop.ProgramAccessTest do
     say(fake, row, %{
       "t" => "hello",
       "v" => Opus.Brain.Wire.version(),
-      "driver" => Arca.McpServerStorage.driver(row),
+      "driver" => Arca.ProgramStorage.driver(row),
       "boot" => "boot-one"
     })
 

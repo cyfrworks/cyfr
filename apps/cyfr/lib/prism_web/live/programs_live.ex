@@ -3,15 +3,21 @@
 
 defmodule PrismWeb.ProgramsLive do
   @moduledoc """
-  The athanor's programs and tool servers — the rows of the `mcp_servers`
-  tool, which keeps its name (the page says Programs). A row is one of two
-  kinds:
+  The athanor's programs — the rows of the `programs` tool: a harness,
+  Chrome, a CLI tool, an MCP server run from a command. Each is a program
+  the backends service runs, one command and one environment, with how
+  CYFR talks to it (`talk`), chosen when it is added and never changed:
 
-    * `http` — a tool server elsewhere, reached at its URL;
-    * `program` — a program the backends service runs, one command and
-      one environment, marked `mcp` (CYFR speaks MCP to it and offers its
-      tools, named `<row>:<tool>`) or `driven` (a person or a brain runs
-      it, such as a coding harness).
+    * `terminal` — the terminal every program has, and nothing more;
+    * `mcp` — CYFR speaks MCP to it and offers its tools, named
+      `<row>:<tool>`; its tag reads "MCP server";
+    * `brain` — a brain runs it (`Opus.Brain`), such as a coding harness;
+    * `browser` — Aqua's browser (`Opus.Browser`).
+
+  A remote MCP server, reached at a URL, is a connection and is listed on
+  the MCP servers page (`PrismWeb.McpServersLive`), never here; that page
+  links a program whose talk is mcp back to its row here, where its
+  settings are edited.
 
   A program's home is `scratch`, made for each process and scrubbed when
   it ends, or `kept`: the row's own folder, which survives its sessions
@@ -19,7 +25,7 @@ defmodule PrismWeb.ProgramsLive do
   no row sets a memory bound. A program's hosts are its network list: the
   only hosts it reaches beside the deployment's private hosts, exact names
   resolved each time it starts, which the program forms set and an
-  expanded program row changes (`mcp_servers.update` with the row's config and the
+  expanded program row changes (`programs.update` with the row's config and the
   new list); none named, every public host.
 
   A row says the program, who uses it, its state and its memory, with
@@ -55,20 +61,15 @@ defmodule PrismWeb.ProgramsLive do
   that it answers (`PrismWeb.SetUpComponent`, as on the Aqua page), its
   row made from its definition once the person confirms it. Under
   Something else, a program of the person's own opens the program form,
-  its mark chosen, and an MCP server opens the server form (its config as
-  JSON). **Edit** in a program's Settings replaces its whole definition
-  (`mcp_servers.update` at the epoch it was read at) in the program form;
-  its folder is kept. **Edit** on a tool server elsewhere opens its
-  address and its headers, one `Name: value` per line: a header whose
-  stored value is a literal shows as `[set]`, which `mcp_servers.get`
-  answers in its place, and a line left at `[set]` keeps that value
-  (`keep_headers`), so no stored value reaches the page. A kept row offers
+  its talk chosen. **Edit** in a program's Settings replaces its whole
+  definition but its talk (`programs.update` at the epoch it was read at)
+  in the program form; its folder is kept. A kept row offers
   **Reset folder**, which empties it under the same uid
-  (`mcp_servers.reset_home`). A program's folder is its own and is never
+  (`programs.reset_home`). A program's folder is its own and is never
   shared.
 
   Every program row offers **Open terminal**: its command runs on a
-  terminal (`mcp_servers.open`), followed in its Settings' **Open** by the
+  terminal (`programs.open`), followed in its Settings' **Open** by the
   words the person types, a session
   the server owns for the person (`Opus.Programs.start/3`), and the page
   shows it at `?terminal=<session>` in a frame of CYFR's own
@@ -99,14 +100,14 @@ defmodule PrismWeb.ProgramsLive do
   machine, and `starts when used` otherwise, so the list and the panel say
   one thing from one read. Before the read answers, when it fails, and
   for what a service that has not answered runs, it is `starts when used`.
-  A program a person drives has no other status: it says `running` by the
+  A program whose talk is not mcp has no other status: it says `running` by the
   same rule and a dash otherwise. An expanded row's own line says the
   list's word, never what its details said when they were read, with the
   program's crashes as of that read. Below the medium width a row shows
   its name and kind, its state, its buttons, and on a third line who uses
   it and its memory, each named.
 
-  A brain's row (`mcp_servers.list`'s `brain`, `Opus.Brain.brain_row?/1`)
+  A brain's row (`programs.list`'s `brain`, `Opus.Brain.brain_row?/1`)
   says its program's state in the words the Aqua page gives it
   (`PrismWeb.SetUpComponent.state_words/2`) from what is known of it
   (`Aqua.known_program/2`), never asking it: Ready only once its account
@@ -117,7 +118,7 @@ defmodule PrismWeb.ProgramsLive do
   Aqua runs on. Opening the page asks no program anything, and a step of
   Set up, or its terminal's end, reads the list again. Its Settings show
   its Version, `—` while nothing is known, and **Update**, which runs the
-  program's own updater (`mcp_servers.upgrade` with the row's id and
+  program's own updater (`programs.upgrade` with the row's id and
   epoch as the page read them, so a row replaced or changed since runs
   nothing): the row says `Updating…` and offers nothing else until the
   answer, then one line, `Already the newest: <version>`, `Updated from
@@ -128,10 +129,9 @@ defmodule PrismWeb.ProgramsLive do
   folder** nothing is known of the program.
 
   `?add=browser` and `?add=browser-apart` open the program form for Aqua's
-  two browsers. `?name=` (the `ui.mcp_server.focus` intent) opens one
-  row's Settings.
+  two browsers. `?name=` opens one row's Settings.
 
-  A definition the catalog refuses says why in its form. A server saved
+  A definition the catalog refuses says why in its form. A program saved
   whose connect is refused, and a Test whose connect is refused, say why
   in the flash, and a definition saved with warnings shows them.
 
@@ -159,27 +159,17 @@ defmodule PrismWeb.ProgramsLive do
 
   @mib 1_048_576
 
-  @placeholder_config Jason.encode!(
-                        %{
-                          "url" => "https://mcp.example.com/mcp",
-                          "headers" => %{"Authorization" => "Bearer vault:my-connection"}
-                        },
-                        pretty: true
-                      )
-
   @placeholder_env "GITHUB_PERSONAL_ACCESS_TOKEN=vault:github-token"
 
-  @forms ~w(add config program)
+  @forms ~w(add program)
 
   # The events that call off the page's process, one at a time. While one
   # runs, every control that sends one is drawn disabled, so a press is
   # never dropped unseen.
-  @calls ~w(add_server add_program save_server delete toggle_enabled test refresh restart reset_home upgrade set_hosts open set_up)
+  @calls ~w(add_program delete toggle_enabled test refresh restart reset_home upgrade set_hosts open set_up)
 
-  # What a tool server's Edit shows for a header whose stored value is a
-  # literal: `mcp_servers.get` never answers it, and saving the line as it
-  # stands keeps the stored value (`keep_headers`).
-  @kept "[set]"
+  # How CYFR talks to a program, as the program form offers it.
+  @talks ~w(terminal mcp brain browser)
 
   @impl true
   def mount(_params, _session, socket) do
@@ -188,7 +178,7 @@ defmodule PrismWeb.ProgramsLive do
     if connected?(socket) do
       ctx = socket.assigns[:context]
       actor = Sanctum.Context.actor(ctx)
-      Cyfr.Bus.subscribe(actor, Cyfr.Bus.mcp_servers(actor))
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.program_rows(actor))
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.programs(actor, ctx.user_id))
       send(self(), :memory)
     end
@@ -208,7 +198,7 @@ defmodule PrismWeb.ProgramsLive do
       # definition (`:person` or `:apart`); false for none.
       |> assign(:adding_browser, false)
       # The row whose definition an open form replaces: %{name, epoch,
-      # config}, its config as `mcp_servers.get` answered it.
+      # config}, its config as `programs.get` answered it.
       |> assign(:editing, nil)
       # The person's running sessions (`Opus.Programs.running/1`).
       |> assign(:running, [])
@@ -283,23 +273,22 @@ defmodule PrismWeb.ProgramsLive do
   def handle_event("fill_program", params, socket) do
     typed =
       params
-      |> Map.take(~w(name command mark home disk_mib env))
+      |> Map.take(~w(name command talk home disk_mib env))
       |> Map.put("hosts", host_list(params))
 
     {:noreply, assign(socket, :prefill, Map.merge(socket.assigns.prefill, typed))}
   end
 
-  # The whole definition of an expanded row, in the form that holds it:
-  # the program form for a program, the server form for a tool server.
+  # The whole definition of an expanded row, in the program form.
   def handle_event("edit", %{"name" => name}, socket) do
     case socket.assigns.detail do
       %{name: ^name, epoch: epoch} = detail ->
-        read = definition(detail)
-        {form, prefill} = edit_prefill(read)
+        read = config(detail)
+        prefill = edit_prefill(read, detail[:talk])
 
         {:noreply,
          socket
-         |> assign(:show_add, form)
+         |> assign(:show_add, "program")
          |> assign(:form_error, nil)
          |> assign(:adding_browser, false)
          |> assign(:editing, %{name: name, epoch: epoch, config: read})
@@ -310,47 +299,8 @@ defmodule PrismWeb.ProgramsLive do
     end
   end
 
-  # A tool server's whole definition: its address and its headers, one
-  # `Name: value` per line, a line left at [set] keeping its stored value.
-  # Every member the form does not show is kept as it was read.
-  def handle_event("save_server", %{"url" => url, "headers" => text}, socket) do
-    %{name: name, config: read} = socket.assigns.editing
-
-    case parse_headers(text) do
-      {:ok, headers} ->
-        {kept, given} = Enum.split_with(headers, fn {_name, value} -> value == @kept end)
-
-        config =
-          read
-          |> Map.merge(%{"url" => String.trim(url), "headers" => Map.new(given)})
-
-        if Map.put(config, "headers", Map.new(headers)) == read,
-          do: {:noreply, unchanged(socket, name)},
-          else: {:noreply, update_server(socket, name, config, Enum.map(kept, &elem(&1, 0)))}
-
-      {:error, message} ->
-        {:noreply, assign(socket, :form_error, message)}
-    end
-  end
-
-  def handle_event("add_server", %{"config" => config_json} = params, socket) do
-    name = form_name(socket, params)
-
-    with {:name, true} <- {:name, name != ""},
-         {:json, {:ok, %{} = config}} <- {:json, Jason.decode(config_json)} do
-      save(socket, name, config)
-    else
-      {:name, _} ->
-        {:noreply, assign(socket, :form_error, "Name is required.")}
-
-      {:json, {:error, %Jason.DecodeError{} = err}} ->
-        {:noreply, assign(socket, :form_error, "Invalid JSON: #{Exception.message(err)}")}
-
-      {:json, _} ->
-        {:noreply, assign(socket, :form_error, "Config must be a JSON object.")}
-    end
-  end
-
+  # A new program carries its talk; an edit carries none, since no update
+  # writes it.
   def handle_event("add_program", params, socket) do
     name = form_name(socket, params)
 
@@ -360,7 +310,8 @@ defmodule PrismWeb.ProgramsLive do
         socket.assigns.editing
         |> edited_base()
         |> Map.merge(program)
-        |> Map.merge(%{"transport" => "program", "command" => trimmed(params, "command")})
+        |> Map.put("command", trimmed(params, "command"))
+        |> talk(socket.assigns.editing, params)
 
       save(socket, name, config)
     else
@@ -372,24 +323,11 @@ defmodule PrismWeb.ProgramsLive do
     end
   end
 
-  # A program's removal is confirmed first (its folder goes with it); a
-  # tool server's is asked on the card.
-  def handle_event("ask_delete", %{"name" => name}, socket) do
-    {:noreply,
-     SystemLayer.ask(socket, %{
-       title: "Delete the tool server #{name}?",
-       sentence: "It is removed from this athanor.",
-       label: "Delete tool server",
-       event: "delete",
-       params: %{"name" => name}
-     })}
-  end
-
+  # A program's removal is confirmed first: its folder goes with it.
   def handle_event("delete", %{"name" => name}, socket) do
     args = %{"name" => name}
 
-    {:noreply,
-     call(socket, working({:delete, name}), {:delete, name}, "mcp_servers/delete", args)}
+    {:noreply, call(socket, working({:delete, name}), {:delete, name}, "programs/delete", args)}
   end
 
   # A disable that ends what runs in it is asked first; any other toggle
@@ -422,24 +360,24 @@ defmodule PrismWeb.ProgramsLive do
         do: {"disable", "Disabling #{name}…"},
         else: {"enable", "Enabling #{name}…"}
 
-    {:noreply, call(socket, working, {:toggle, name}, "mcp_servers/#{action}", %{"name" => name})}
+    {:noreply, call(socket, working, {:toggle, name}, "programs/#{action}", %{"name" => name})}
   end
 
   def handle_event("test", %{"name" => name}, socket),
     do:
       {:noreply,
-       call(socket, "Testing #{name}…", {:test, name}, "mcp_servers/test", %{"name" => name})}
+       call(socket, "Testing #{name}…", {:test, name}, "programs/test", %{"name" => name})}
 
   def handle_event("refresh", %{"name" => name}, socket) do
     {:noreply,
-     call(socket, "Refreshing #{name}…", {:refresh, name}, "mcp_servers/refresh", %{
+     call(socket, "Refreshing #{name}…", {:refresh, name}, "programs/refresh", %{
        "name" => name
      })}
   end
 
   def handle_event("restart", %{"name" => name}, socket) do
     {:noreply,
-     call(socket, "Restarting #{name}…", {:restart, name}, "mcp_servers/restart", %{
+     call(socket, "Restarting #{name}…", {:restart, name}, "programs/restart", %{
        "name" => name
      })}
   end
@@ -478,7 +416,7 @@ defmodule PrismWeb.ProgramsLive do
     {:noreply,
      socket
      |> assign(:acting, {:reset_home, name})
-     |> call("Emptying the folder…", :reset_home, "mcp_servers/reset_home", %{"name" => name})}
+     |> call("Emptying the folder…", :reset_home, "programs/reset_home", %{"name" => name})}
   end
 
   # The program's own updater, for the row as the page read it: its id and
@@ -492,7 +430,7 @@ defmodule PrismWeb.ProgramsLive do
         {:noreply,
          socket
          |> assign(:acting, {:upgrade, name})
-         |> call("Updating #{name}…", {:upgrade, id}, "mcp_servers/upgrade", args)}
+         |> call("Updating #{name}…", {:upgrade, id}, "programs/upgrade", args)}
 
       _unread ->
         {:noreply, socket}
@@ -508,13 +446,13 @@ defmodule PrismWeb.ProgramsLive do
     config =
       detail
       |> config()
-      |> Map.delete("hosts")
+      |> Map.drop(["hosts", "talk"])
       |> put_present("hosts", host_list(params))
 
     args = %{"name" => name, "epoch" => detail && detail[:epoch], "config" => config}
 
     {:noreply,
-     call(socket, working({:set_hosts, name}), {:set_hosts, name}, "mcp_servers/update", args)}
+     call(socket, working({:set_hosts, name}), {:set_hosts, name}, "programs/update", args)}
   end
 
   @impl true
@@ -523,9 +461,9 @@ defmodule PrismWeb.ProgramsLive do
     if connected?(socket) do
       send(self(), :load)
 
-      # `ui.mcp_server.focus` navigates here with `?name=`, the agent's half
-      # of the act a person performs by clicking the row. Deferred behind
-      # `:load` for the same reason as the list itself.
+      # `?name=` opens a row's Settings, as the MCP servers page's link to a
+      # program does. Deferred behind `:load` for the same reason as the
+      # list itself.
       case params["name"] do
         name when is_binary(name) and name != "" -> send(self(), {:focus, name})
         _ -> :ok
@@ -589,7 +527,7 @@ defmodule PrismWeb.ProgramsLive do
 
   # A row expanded here and disabled elsewhere has its details read again:
   # a disabled row's `get` starts nothing, so it is read in place.
-  def handle_info(%Cyfr.Bus.McpServers{}, socket) do
+  def handle_info(%Cyfr.Bus.ProgramRows{}, socket) do
     socket = refresh_servers(socket)
     name = socket.assigns.expanded_name
 
@@ -837,15 +775,13 @@ defmodule PrismWeb.ProgramsLive do
   defp save(%{assigns: %{editing: %{name: name, epoch: epoch}}} = socket, name, config) do
     args = %{"name" => name, "epoch" => epoch, "config" => config}
 
-    {:noreply,
-     call(socket, working({:update, name}), {:update, name}, "mcp_servers/update", args)}
+    {:noreply, call(socket, working({:update, name}), {:update, name}, "programs/update", args)}
   end
 
   defp save(socket, name, config) do
     args = %{"name" => name, "config" => config}
 
-    {:noreply,
-     call(socket, working({:create, name}), {:create, name}, "mcp_servers/create", args)}
+    {:noreply, call(socket, working({:create, name}), {:create, name}, "programs/create", args)}
   end
 
   defp unchanged(socket, name) do
@@ -856,34 +792,11 @@ defmodule PrismWeb.ProgramsLive do
     |> put_flash(:info, "Nothing changed in '#{name}'.")
   end
 
-  defp update_server(socket, name, config, kept) do
-    %{epoch: epoch} = socket.assigns.editing
-    args = %{"name" => name, "epoch" => epoch, "config" => config, "keep_headers" => kept}
-    call(socket, working({:update, name}), {:update, name}, "mcp_servers/update", args)
-  end
-
-  # One `Name: value` per line; blank lines are skipped.
-  defp parse_headers(text) do
-    text
-    |> String.split(~r/\R/)
-    |> Enum.map(&String.trim/1)
-    |> Enum.reject(&(&1 == ""))
-    |> Enum.reduce_while({:ok, []}, fn line, {:ok, headers} ->
-      case String.split(line, ":", parts: 2) do
-        [name, value] when name != "" ->
-          {:cont, {:ok, headers ++ [{String.trim(name), String.trim(value)}]}}
-
-        _ ->
-          {:halt, {:error, "Each header line is Name: value — #{inspect(line)} is not."}}
-      end
-    end)
-  end
-
   # What an edit keeps of the definition it replaces: every member the
   # program form does not show (the timeout, the tool patterns, console
   # reach), exactly as read. The members it shows are its own, a blank one
-  # clearing its member.
-  @shown ~w(command env mark home home_max_bytes hosts)
+  # clearing its member; its talk is never sent again.
+  @shown ~w(command env talk home home_max_bytes hosts)
 
   defp edited_base(%{config: config}), do: Map.drop(config, @shown)
   defp edited_base(nil), do: %{}
@@ -892,36 +805,25 @@ defmodule PrismWeb.ProgramsLive do
   defp form_name(%{assigns: %{editing: %{name: name}}}, _params), do: name
   defp form_name(_socket, params), do: trimmed(params, "name")
 
-  # A row's whole definition as an update takes it: its config, and a tool
-  # server's address, which the row holds beside it.
-  defp definition(%{transport: "http", url: url} = detail),
-    do: Map.put(config(detail), "url", url)
-
-  defp definition(detail), do: config(detail)
-
-  # The form an edit opens and what it holds: a tool server's own form,
-  # or the program form.
-  defp edit_prefill(%{"transport" => "http"} = config) do
-    {"server",
-     %{
-       "url" => config["url"],
-       "headers" =>
-         Enum.map_join(Enum.sort(config["headers"] || %{}), "\n", fn {k, v} -> "#{k}: #{v}" end)
-     }}
+  # What the program form holds for an edit: the row's settings, and its
+  # talk, which it shows and does not send.
+  defp edit_prefill(config, talk) do
+    %{
+      "command" => config["command"],
+      "env" => Enum.map_join(Enum.sort(config["env"] || %{}), "\n", fn {k, v} -> "#{k}=#{v}" end),
+      "talk" => talk,
+      "home" => config["home"],
+      "disk_mib" => mib_text(config["home_max_bytes"]),
+      "hosts" => config["hosts"]
+    }
   end
 
-  defp edit_prefill(config) do
-    {"program",
-     %{
-       "command" => config["command"],
-       "env" =>
-         Enum.map_join(Enum.sort(config["env"] || %{}), "\n", fn {k, v} -> "#{k}=#{v}" end),
-       "mark" => config["mark"],
-       "home" => config["home"],
-       "disk_mib" => mib_text(config["home_max_bytes"]),
-       "hosts" => config["hosts"]
-     }}
-  end
+  # A new program's talk, one of the four, mcp unless chosen; an edit's
+  # config carries none.
+  defp talk(config, nil, params),
+    do: Map.put(config, "talk", if(params["talk"] in @talks, do: params["talk"], else: "mcp"))
+
+  defp talk(config, _editing, _params), do: config
 
   # A bound as its field shows it: whole MiB, or its exact bytes, so a
   # save leaves it as it was.
@@ -931,17 +833,15 @@ defmodule PrismWeb.ProgramsLive do
   defp mib_text(bytes) when is_integer(bytes), do: "#{bytes} bytes"
   defp mib_text(_bytes), do: nil
 
-  # The program form's settings: the mark, the env, the home, a kept
-  # home's disk bound in MiB and the hosts. Only what is set is sent.
+  # The program form's settings: the env, the home, a kept home's disk
+  # bound in MiB and the hosts. Only what is set is sent.
   defp program_config(params) do
     with {:ok, env} <- parse_env(params["env"] || ""),
          {:ok, disk} <- mib(params, "disk_mib", "Disk") do
       home = if params["home"] == "kept", do: "kept", else: "scratch"
 
-      mark = if params["mark"] == "driven", do: "driven", else: "mcp"
-
       {:ok,
-       %{"env" => env, "home" => home, "mark" => mark}
+       %{"env" => env, "home" => home}
        |> put_present("home_max_bytes", if(home == "kept", do: disk))
        |> put_present("hosts", host_list(params))}
     end
@@ -1023,7 +923,7 @@ defmodule PrismWeb.ProgramsLive do
 
   # The program form, prefilled with the definition of Aqua's browser
   # `chrome`, the person's or the second (`Opus.Programs.Definition.browser/0`):
-  # the driver's command, driven, in a kept folder of its bound, under that
+  # the driver's command, its talk browser, in a kept folder of its bound, under that
   # browser's name. Adding it asks the
   # person to confirm the program, as any program's addition does; a
   # command changed here is not the browser.
@@ -1036,7 +936,7 @@ defmodule PrismWeb.ProgramsLive do
     |> assign(:editing, nil)
     |> assign(:adding_browser, chrome)
     |> assign(:prefill, %{
-      "mark" => browser["mark"],
+      "talk" => browser["talk"],
       "home" => browser["home"],
       "name" => Opus.Programs.Definition.browser_name(chrome),
       "command" => browser["command"],
@@ -1056,7 +956,7 @@ defmodule PrismWeb.ProgramsLive do
   # answer shows it (`answered/3`).
   defp open_program(socket, name, args) do
     params = %{"name" => name, "terminal_args" => args, "rows" => 24, "cols" => 80}
-    call(socket, working({:open, name}), {:open, name}, "mcp_servers/open", params)
+    call(socket, working({:open, name}), {:open, name}, "programs/open", params)
   end
 
   # The words a person typed after the command, split as a shell splits
@@ -1119,7 +1019,7 @@ defmodule PrismWeb.ProgramsLive do
 
       nil ->
         args = %{"name" => name, "rows" => 24, "cols" => 80}
-        call(socket, working({:open, name}), {:set_up_terminal, name}, "mcp_servers/open", args)
+        call(socket, working({:open, name}), {:set_up_terminal, name}, "programs/open", args)
     end
   end
 
@@ -1159,7 +1059,7 @@ defmodule PrismWeb.ProgramsLive do
   defp expand_server(socket, name), do: expanded(socket, name, detail(socket, name))
 
   defp detail(socket_or_ctx, name) do
-    case call_tool(socket_or_ctx, "mcp_servers/get", %{"name" => name}) do
+    case call_tool(socket_or_ctx, "programs/get", %{"name" => name}) do
       {:ok, result} -> result
       {:error, _} -> nil
     end
@@ -1190,8 +1090,8 @@ defmodule PrismWeb.ProgramsLive do
   defp refresh_servers(socket), do: assign(socket, :servers, servers(socket))
 
   defp servers(socket_or_ctx) do
-    case call_tool(socket_or_ctx, "mcp_servers/list", %{}) do
-      {:ok, %{servers: list}} -> with_brains(context(socket_or_ctx), list)
+    case call_tool(socket_or_ctx, "programs/list", %{}) do
+      {:ok, %{programs: list}} -> with_brains(context(socket_or_ctx), list)
       _ -> []
     end
   end
@@ -1199,7 +1099,7 @@ defmodule PrismWeb.ProgramsLive do
   defp context(%Sanctum.Context{} = ctx), do: ctx
   defp context(socket), do: socket.assigns.context
 
-  # Each brain's row in `list` (`mcp_servers.list`'s `brain`) with
+  # Each brain's row in `list` (`programs.list`'s `brain`) with
   # `:brain`: its id and epoch as listed, which its Update carries, what is
   # known of its program (`Aqua.known_program/2`, which asks it nothing),
   # its crew and which of them Aqua runs on. Nothing known of it at all is
@@ -1263,7 +1163,6 @@ defmodule PrismWeb.ProgramsLive do
   def render(assigns) do
     assigns =
       assigns
-      |> assign(:placeholder_config, @placeholder_config)
       |> assign(:placeholder_env, @placeholder_env)
       |> assign(:set_up_program, assigns.set_up && Opus.Programs.Definition.brain(assigns.set_up))
       |> assign(:set_up_facts, assigns.set_up && set_up_facts(assigns, assigns.set_up))
@@ -1273,7 +1172,7 @@ defmodule PrismWeb.ProgramsLive do
       <.page_header title="Programs">
         <:actions>
           <.button phx-click="toggle_add" phx-value-form="add" data-test="add-a-program">
-            {if @show_add in ~w(add program config) and !@editing,
+            {if @show_add in ~w(add program) and !@editing,
               do: "Close",
               else: "Add a program"}
           </.button>
@@ -1295,7 +1194,7 @@ defmodule PrismWeb.ProgramsLive do
       <.card>
         <div :if={@loading} class="py-8 text-center text-gray-500">Loading...</div>
         <div :if={!@loading && @servers == []} class="py-8">
-          <.empty_state message="No programs or external MCP servers yet" />
+          <.empty_state message="No programs yet" />
         </div>
         <div :if={!@loading && @servers != []} class="overflow-x-auto">
           <table class="block w-full divide-y divide-gray-800 md:table md:min-w-full" id="programs">
@@ -1329,7 +1228,7 @@ defmodule PrismWeb.ProgramsLive do
                     <span
                       :if={!server[:brain]}
                       class="block text-xs text-gray-500"
-                      data-test="transport"
+                      data-test="talk"
                     >
                       {kind(server)}
                     </span>
@@ -1345,9 +1244,9 @@ defmodule PrismWeb.ProgramsLive do
                   <%!-- A brain's program by what is known of it, in the
                         words every page gives it; any other row, and a
                         brain's turned off, by the list's own word. A
-                        driven program has no MCP client, so it says only
-                        that it runs, while it does, or that it is
-                        disabled. --%>
+                        program whose talk is not mcp has no MCP client,
+                        so it says only that it runs, while it does, or
+                        that it is disabled. --%>
                   <td
                     class="col-start-1 row-start-2 px-4 py-1 text-sm md:py-3 md:whitespace-nowrap"
                     data-test="status"
@@ -1394,7 +1293,7 @@ defmodule PrismWeb.ProgramsLive do
                         disabled={@working != nil}
                       />
                       <.button
-                        :if={server[:transport] == "program" and server[:enabled] != false}
+                        :if={server[:enabled] != false}
                         variant="ghost"
                         size="sm"
                         phx-click="open"
@@ -1443,13 +1342,6 @@ defmodule PrismWeb.ProgramsLive do
                         working={@working}
                         placeholder_env={@placeholder_env}
                       />
-                      <.edit_server_form
-                        :if={@show_add == "server"}
-                        prefill={@prefill}
-                        editing={@editing}
-                        form_error={@form_error}
-                        working={@working}
-                      />
                     </.card>
                   </td>
                 </tr>
@@ -1459,7 +1351,7 @@ defmodule PrismWeb.ProgramsLive do
         </div>
       </.card>
 
-      <.card :if={@show_add in ~w(add program config) and !@editing}>
+      <.card :if={@show_add in ~w(add program) and !@editing}>
         <%!-- Opened, its first control takes focus, which scrolls it into
              view below a long list, as Set up's "Use an API key instead"
              brings #aqua-keys. --%>
@@ -1521,30 +1413,6 @@ defmodule PrismWeb.ProgramsLive do
                 form_error={@form_error}
                 working={@working}
                 placeholder_env={@placeholder_env}
-              />
-            </div>
-            <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-3 sm:grid-cols-[12rem_minmax(0,1fr)_auto]">
-              <span class="text-sm font-medium text-gray-100">An MCP server</span>
-              <span class="order-last col-span-2 text-xs text-gray-400 sm:order-none sm:col-span-1">
-                you give its address or command; Aqua gets its tools
-              </span>
-              <.button
-                variant="secondary"
-                size="sm"
-                phx-click="toggle_add"
-                phx-value-form="config"
-                aria-expanded={to_string(@show_add == "config")}
-                data-test="mcp-server"
-              >
-                {if @show_add == "config", do: "Cancel", else: "Add"}
-              </.button>
-            </div>
-            <div :if={@show_add == "config"} class="py-4">
-              <.server_form
-                prefill={@prefill}
-                form_error={@form_error}
-                working={@working}
-                placeholder_config={@placeholder_config}
               />
             </div>
           </div>
@@ -1675,7 +1543,6 @@ defmodule PrismWeb.ProgramsLive do
         {warning}
       </div>
       <dl
-        :if={@server[:transport] == "program"}
         class="grid grid-cols-2 gap-x-6 gap-y-1 text-xs md:grid-cols-4"
         data-test="program-settings"
       >
@@ -1697,7 +1564,7 @@ defmodule PrismWeb.ProgramsLive do
         </dd>
       </dl>
       <form
-        :if={@detail && @server[:transport] == "program" && !acting?(@acting, @server)}
+        :if={@detail && !acting?(@acting, @server)}
         id={"hosts-" <> @server[:name]}
         phx-submit="set_hosts"
         class="flex flex-wrap items-end gap-2"
@@ -1760,7 +1627,7 @@ defmodule PrismWeb.ProgramsLive do
         </div>
       </div>
       <.terminal_actions
-        :if={@server[:transport] == "program" && !acting?(@acting, @server)}
+        :if={!acting?(@acting, @server)}
         server={@server}
         running={sessions(@running, @server[:name])}
         shown={shown_session(@terminal)}
@@ -1795,7 +1662,7 @@ defmodule PrismWeb.ProgramsLive do
           Edit
         </.button>
         <.button
-          :if={@server[:mark] != "driven"}
+          :if={@server[:talk] == "mcp"}
           variant="ghost"
           phx-click="test"
           disabled={@working != nil}
@@ -1804,7 +1671,7 @@ defmodule PrismWeb.ProgramsLive do
           Test
         </.button>
         <.button
-          :if={@server[:mark] != "driven"}
+          :if={@server[:talk] == "mcp"}
           variant="ghost"
           phx-click="refresh"
           disabled={@working != nil}
@@ -1813,7 +1680,7 @@ defmodule PrismWeb.ProgramsLive do
           Refresh
         </.button>
         <.button
-          :if={@server[:mark] == "mcp"}
+          :if={@server[:talk] == "mcp"}
           variant="ghost"
           phx-click="restart"
           disabled={@working != nil}
@@ -1822,7 +1689,6 @@ defmodule PrismWeb.ProgramsLive do
           Restart
         </.button>
         <.button
-          :if={@server[:transport] == "program"}
           variant="ghost"
           phx-click="delete"
           phx-value-name={@server[:name]}
@@ -1830,16 +1696,6 @@ defmodule PrismWeb.ProgramsLive do
           data-test="remove-program"
         >
           Remove
-        </.button>
-        <.button
-          :if={@server[:transport] != "program"}
-          variant="ghost"
-          phx-click="ask_delete"
-          phx-value-name={@server[:name]}
-          disabled={@working != nil}
-          data-test="delete-server"
-        >
-          Delete
         </.button>
       </div>
     </div>
@@ -1914,17 +1770,26 @@ defmodule PrismWeb.ProgramsLive do
         />
       </div>
       <div>
-        <label class="block text-xs text-gray-500 uppercase mb-1">How it is spoken to</label>
+        <label class="block text-xs text-gray-500 uppercase mb-1">How CYFR talks to it</label>
+        <%!-- Chosen when the program is added; an edit shows it and never
+             sends it, since no update writes it. --%>
         <select
-          name="mark"
-          data-test="mark"
+          name="talk"
+          data-test="talk"
+          disabled={@editing != nil}
           class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white"
         >
-          <option value="mcp" selected={@prefill["mark"] != "driven"}>
-            MCP: CYFR offers its tools, named &lt;name&gt;:&lt;tool&gt;
+          <option value="mcp" selected={@prefill["talk"] in [nil, "mcp"]}>
+            MCP server: CYFR offers its tools, named &lt;name&gt;:&lt;tool&gt;
           </option>
-          <option value="driven" selected={@prefill["mark"] == "driven"}>
-            driven: a person or a crew member runs it, such as a coding harness
+          <option value="terminal" selected={@prefill["talk"] == "terminal"}>
+            terminal: a person runs it on its terminal
+          </option>
+          <option value="brain" selected={@prefill["talk"] == "brain"}>
+            brain: a crew member runs it, such as a coding harness
+          </option>
+          <option value="browser" selected={@prefill["talk"] == "browser"}>
+            browser: Aqua's browser
           </option>
         </select>
       </div>
@@ -1938,89 +1803,8 @@ defmodule PrismWeb.ProgramsLive do
   end
 
   attr :prefill, :map, required: true
-  attr :editing, :map, required: true
-  attr :form_error, :any, required: true
-  attr :working, :any, required: true
 
-  # A tool server's whole definition, replaced.
-  defp edit_server_form(assigns) do
-    ~H"""
-    <form id="edit-server" phx-submit="save_server" class="space-y-4">
-      <p class="text-sm text-gray-300" data-test="editing">
-        Replace the whole definition of <span class="font-mono">{@editing.name}</span>, a
-        tool server elsewhere. A header shown as <code class="text-gray-400">[set]</code>
-        keeps its stored value unless you type a new one.
-      </p>
-      <div>
-        <label class="block text-xs text-gray-500 uppercase mb-1">Address</label>
-        <.input name="url" required value={@prefill["url"]} class="font-mono" />
-      </div>
-      <div>
-        <label class="block text-xs text-gray-500 uppercase mb-1">
-          Headers (Name: value per line)
-        </label>
-        <textarea
-          name="headers"
-          rows="4"
-          class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 font-mono"
-        >{@prefill["headers"]}</textarea>
-        <p class="text-xs text-gray-600 mt-1">
-          A value may be <code class="text-gray-500">vault:ENTRY</code>
-          or <code class="text-gray-500">Bearer vault:ENTRY</code>, a single-field entry
-          whose destination covers this address.
-        </p>
-      </div>
-      <div :if={@form_error} class="text-sm text-red-400">{@form_error}</div>
-      <.button type="submit" disabled={@working != nil}>Save</.button>
-    </form>
-    """
-  end
-
-  attr :prefill, :map, required: true
-  attr :form_error, :any, required: true
-  attr :working, :any, required: true
-  attr :placeholder_config, :string, required: true
-
-  # An MCP server, by its config.
-  defp server_form(assigns) do
-    ~H"""
-    <form id="add-config" phx-submit="add_server" class="space-y-4">
-      <div>
-        <label class="block text-xs text-gray-500 uppercase mb-1">Name</label>
-        <.input
-          name="name"
-          required
-          value={@prefill["name"]}
-          placeholder="notion"
-          class="max-w-xs font-mono"
-        />
-      </div>
-      <div>
-        <label class="block text-xs text-gray-500 uppercase mb-1">
-          Config (mcp.json format)
-        </label>
-        <textarea
-          name="config"
-          rows="6"
-          required
-          placeholder={@placeholder_config}
-          class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 font-mono"
-        >{@prefill["config"]}</textarea>
-        <p class="text-xs text-gray-600 mt-1">
-          A header value may be <code class="text-gray-500">vault:ENTRY</code>
-          or <code class="text-gray-500">Bearer vault:ENTRY</code>, a single-field entry
-          whose destination covers this server's URL (create one on the Vault page). A program's config is <code class="text-gray-500">{"{\"transport\": \"program\", \"mark\": \"mcp\" | \"driven\", \"command\": ..., \"env\": {...}, \"home\": ..., ...}"}</code>: one command and one environment, so a bundle of servers is a row each.
-        </p>
-      </div>
-      <div :if={@form_error} class="text-sm text-red-400">{@form_error}</div>
-      <.button type="submit" disabled={@working != nil}>Add server</.button>
-    </form>
-    """
-  end
-
-  attr :prefill, :map, required: true
-
-  # A program's settings beside its name, command and mark.
+  # A program's settings beside its name, command and talk.
   defp program_fields(assigns) do
     ~H"""
     <div class="grid gap-3 md:grid-cols-2">
@@ -2435,7 +2219,7 @@ defmodule PrismWeb.ProgramsLive do
   defp crashes(1), do: "1 crash"
   defp crashes(n), do: "#{n} crashes"
 
-  # The expanded row's settings, as `mcp_servers.get` answers them.
+  # The expanded row's settings, as `programs.get` answers them.
   defp config(%{config: %{} = config}), do: config
   defp config(_detail), do: %{}
 
@@ -2444,19 +2228,20 @@ defmodule PrismWeb.ProgramsLive do
   defp bytes(n, _fallback) when is_integer(n), do: "#{n} bytes"
   defp bytes(_n, fallback), do: fallback
 
-  defp kind(%{transport: "program", mark: mark}), do: "#{mark} program"
-  defp kind(_server), do: "http"
+  # A row's tag for its talk.
+  defp kind(%{talk: "mcp"}), do: "MCP server"
+  defp kind(%{talk: talk}), do: talk
 
   # A program CYFR is ready to call starts at its next call. The list says
   # it runs only while the panel's own read names it as holding memory, so
   # the two never disagree; a read not in, failed or silent of it names
-  # nothing. A program a person drives has no other status: it says that
-  # it runs by the same rule, and nothing (nil) otherwise.
-  defp status_word(%{transport: "program", mark: "driven", name: name}, memory) do
+  # nothing. A program whose talk is not mcp has no other status: it says
+  # that it runs by the same rule, and nothing (nil) otherwise.
+  defp status_word(%{talk: talk, name: name}, memory) when talk != "mcp" do
     if holds_memory?(memory, name), do: "running"
   end
 
-  defp status_word(%{transport: "program", status: "ready", name: name}, memory) do
+  defp status_word(%{status: "ready", name: name}, memory) do
     if holds_memory?(memory, name), do: "running", else: "starts when used"
   end
 

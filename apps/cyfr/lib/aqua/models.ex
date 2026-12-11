@@ -56,9 +56,9 @@ defmodule Aqua.Models do
   A brain that is a program (the agent's `"program"`, the name of one of
   the athanor's program rows) reads on the row of that name alone, since
   each of its turns is admitted by that turn's own `program.start` step:
-  `:ready` when the row stands as a brain's (the athanor's own, a driven
-  program with a kept folder whose command starts with a brain's driver,
-  enabled), which is signed in when the program says so;
+  `:ready` when the row stands as a brain's (the athanor's own, a program
+  whose talk is brain, with a kept folder and a command that starts with
+  a brain's driver, enabled), which is signed in when the program says so;
   `:program_unfit` when it is not a program a brain runs in (Aqua's
   browser and a bare harness among them), `:program_disabled` when it is
   turned off, `:program_missing` when the athanor has no row of that
@@ -765,7 +765,7 @@ defmodule Aqua.Models do
   """
   @spec program(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
   def program(%Context{} = ctx, name) when is_binary(name),
-    do: suited(Arca.McpServerStorage.get(Context.actor(ctx), name))
+    do: suited(Arca.ProgramStorage.get(Context.actor(ctx), name))
 
   @doc """
   The program row a turn pinned, by its id (`Arca.TurnStorage.pin_program/4`),
@@ -775,18 +775,18 @@ defmodule Aqua.Models do
   """
   @spec pinned_program(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
   def pinned_program(%Context{} = ctx, row_id) when is_binary(row_id),
-    do: suited(Arca.McpServerStorage.get_by_id(Context.actor(ctx), row_id))
+    do: suited(Arca.ProgramStorage.get_by_id(Context.actor(ctx), row_id))
 
   # A row a brain runs in: `{:ok, %{row, epoch, name, driver}}` for an
-  # enabled driven program with a kept folder whose command starts with a
-  # brain's driver (`Arca.McpServerStorage.driver/1`); else
+  # enabled program whose talk is brain, with a kept folder and a command
+  # that starts with a brain's driver (`Arca.ProgramStorage.driver/1`); else
   # `{:error, {:program_unfit, name}}` for any other row, Aqua's browser
   # and a bare harness among them, `{:error, {:program_disabled, name}}`
   # for a fit one that is disabled, `{:error, :program_missing}` or
   # `{:error, :unavailable}`. The holder checks the row again as it writes
   # (`Opus.Brain`).
-  defp suited({:ok, %{transport: "program", mark: "driven", home: "kept"} = row}) do
-    case {Arca.McpServerStorage.driver(row), row.enabled} do
+  defp suited({:ok, %{talk: "brain", home: "kept"} = row}) do
+    case {Arca.ProgramStorage.driver(row), row.enabled} do
       {nil, _enabled} ->
         {:error, {:program_unfit, row.name}}
 

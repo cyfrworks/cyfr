@@ -3473,38 +3473,15 @@ defmodule PrismWeb.SystemLayer do
   defp detail(value) when is_list(value), do: Enum.join(value, ", ")
   defp detail(value), do: value
 
-  # What a program's change does beyond its row, said before it is
-  # confirmed: a removal, by a delete or by making the row a tool server
-  # elsewhere (`becomes`), ends its sessions and its folder.
+  # What a program's removal does beyond its row, said before it is
+  # confirmed: it ends its sessions and its folder.
   defp consequence(%{
          action: "program_definition",
-         preview: %{"operation" => operation, "details" => details}
+         preview: %{"operation" => "programs.delete", "details" => details}
        }) do
-    becomes =
-      case details["becomes"] do
-        address when is_binary(address) ->
-          ["It stops being a program and becomes a tool server elsewhere at #{address}."]
-
-        _stays ->
-          []
-      end
-
-    ends =
-      cond do
-        operation != "mcp_servers.delete" and becomes == [] ->
-          []
-
-        details["folder"] == "scratch" ->
-          ["Removing it ends its sessions."]
-
-        true ->
-          ["Removing it ends its sessions and removes its folder with everything kept there."]
-      end
-
-    case becomes ++ ends do
-      [] -> nil
-      said -> Enum.join(said, " ")
-    end
+    if details["folder"] == "scratch",
+      do: "Removing it ends its sessions.",
+      else: "Removing it ends its sessions and removes its folder with everything kept there."
   end
 
   defp consequence(_entry), do: nil

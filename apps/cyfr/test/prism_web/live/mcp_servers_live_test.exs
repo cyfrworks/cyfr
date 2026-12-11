@@ -1,0 +1,602 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+defmodule PrismWeb.McpServersLiveTest do
+  @moduledoc """
+  The MCP servers page lists every connection and every program whose
+  talk is mcp. Its one add form makes a connection of a URL and a program
+  whose talk is mcp of anything else. A program's row links to its row on
+  the Programs page and offers no form for its command; a connection's
+  Edit shows its address and its headers, a literal as `[set]`, keeps a
+  `[set]` header's stored value and every member it does not show, and a
+  value an upstream echoes back is masked. Remove asks first. A Test or a
+  save whose connect is refused says why, and a Test held past the
+  browser's wait answers at once.
+  """
+  use PrismWeb.ConnCase, async: false
+
+  alias Cyfr.Test.HTTPStub
+  alias Cyfr.Test.ScriptedBackends, as: Scripted
+
+  setup %{conn: conn} do
+    user = test_user()
+    conn = log_in_user(conn, user)
+    {:ok, conn: conn, athanor: seated_athanor(), user: user}
+  end
+
+  @root :crypto.strong_rand_bytes(32)
+
+  # How long a test waits for a call's answer to reach the page.
+  @answered_ms 5_000
+
+  # The browser gives up on a pushed event it waits on for 30 seconds; a
+  # test stands that wait in with this one.
+  @push_timeout_ms 1_000
+
+  defp ctx(athanor),
+    do:
+      Sanctum.Context.actor(
+        Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
+          athanor_id: athanor.id,
+          scope: :athanor
+        )
+      )
+
+  defp person(user, athanor),
+    do:
+      Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
+        user_id: user.user_id,
+        athanor_id: athanor.id,
+        permissions: [:*],
+        scope: :athanor,
+        auth_method: :session,
+        authenticated: true
+      )
+
+  # An entry the person enters in the athanor, as the vault creates one.
+  defp entry!(user, athanor, name, destination) do
+    {:ok, _} =
+      Sanctum.TestContext.create_vault(person(user, athanor), %{
+        name: name,
+        kind: "api_key",
+        fields: %{"token" => "t-" <> name},
+        destination: destination
+      })
+  end
+
+  defp flash(view, kind), do: :sys.get_state(view.pid).socket.assigns.flash[kind]
+
+  # A row's Settings, pressed: its panel opens, or closes.
+  defp settings!(view, name),
+    do: view |> element(~s(tr[data-name="#{name}"] [data-test="settings"])) |> render_click()
+
+  # The one add form, opened and sent.
+  defp add!(view, name, target) do
+    view |> element(~s(button[data-test="add-mcp-server"])) |> render_click()
+
+    view
+    |> form("form#add-mcp-server", %{"name" => name, "target" => target})
+    |> render_submit()
+  end
+
+  defp edit!(view, name) do
+    settings!(view, name)
+    view |> element(~s(button[data-test="edit"])) |> render_click()
+  end
+
+  # The page's answer to a call it makes off the event.
+  defp answered(view), do: render_async(view, @answered_ms)
+
+  # An event as the browser pushes it: waited on no longer than the
+  # browser waits.
+  defp pushed(fun) do
+    task = Task.async(fun)
+
+    case Task.yield(task, @push_timeout_ms) do
+      {:ok, html} -> html
+      nil -> :unanswered
+    end
+  end
+
+  defp running_calls(view) do
+    {:ok, pids} = Phoenix.LiveView.Channel.async_pids(view.pid)
+    pids
+  end
+
+  # The programs controller on a scripted backends service, put back
+  # however the test ends.
+  defp controller! do
+    Cyfr.Test.Lease.keep!()
+    fake = Scripted.start(self(), @root)
+    Scripted.supervise_controller(url: fake.url, root: @root, tick_ms: 3_600_000)
+    assert_receive {:control, "reconcile", _reconcile, _fields}, 2_000
+    fake
+  end
+
+  # The person confirms the one confirmation of `operation` the page asked
+  # for, and the page makes its change again naming it.
+  defp confirm!(view, user, athanor, operation) do
+    person = person(user, athanor)
+
+    assert {:ok, [%{ref: ref, operation: ^operation}]} =
+             Arca.PendingConfirmations.list_open(Sanctum.Context.actor(person), user.user_id)
+
+    Sanctum.TestContext.prove!(person, ref)
+
+    assert eventually(fn ->
+             match?(
+               {:ok, %{state: "consumed"}},
+               Arca.PendingConfirmations.get(Sanctum.Context.actor(person), ref)
+             )
+           end)
+
+    answered(view)
+  end
+
+  defp open_confirmations(user, athanor) do
+    {:ok, open} =
+      Arca.PendingConfirmations.list_open(
+        Sanctum.Context.actor(person(user, athanor)),
+        user.user_id
+      )
+
+    open
+  end
+
+  # Until `fun` holds, or a bound passes.
+  defp eventually(fun, tries \\ 50) do
+    cond do
+      fun.() -> true
+      tries == 0 -> false
+      # sleep-ok: poll interval of eventually's bounded wait (50 tries)
+      true -> Process.sleep(50) && eventually(fun, tries - 1)
+    end
+  end
+
+  defp stop_on_exit(athanor, names) do
+    on_exit(fn ->
+      for name <- names,
+          do:
+            Emissary.External.ServerSupervisor.stop(
+              Arca.Test.SuiteBoot.instance(),
+              name,
+              athanor.id
+            )
+    end)
+  end
+
+  test "a URL added makes a connection and a command a program whose talk is mcp, both listed; " <>
+         "the program links to its row on Programs and offers no form for its command",
+       %{conn: conn, athanor: athanor, user: user} do
+    controller!()
+    stop_on_exit(athanor, ["remote"])
+
+    # A program of another talk is no MCP server.
+    {:ok, _} =
+      Arca.ProgramStorage.insert(ctx(athanor), %{
+        cap: 0,
+        name: "notes",
+        talk: "terminal",
+        command: "npx -y notes-cli",
+        enabled: false
+      })
+
+    {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+
+    add!(view, "remote", "https://127.0.0.1:9/mcp")
+    answered(view)
+
+    assert {:ok, %{url: "https://127.0.0.1:9/mcp"}} =
+             Arca.ConnectionStorage.get(ctx(athanor), "remote")
+
+    assert {:error, :not_found} = Arca.ProgramStorage.get(ctx(athanor), "remote")
+
+    add!(view, "fs", "npx -y @modelcontextprotocol/server-filesystem")
+    answered(view)
+    confirm!(view, user, athanor, "programs.create")
+
+    assert {:ok, %{talk: "mcp", command: "npx -y @modelcontextprotocol/server-filesystem"}} =
+             Arca.ProgramStorage.get(ctx(athanor), "fs")
+
+    assert {:error, :not_found} = Arca.ConnectionStorage.get(ctx(athanor), "fs")
+
+    assert has_element?(view, ~s(tr[data-name="remote"][data-kind="connection"]))
+    assert has_element?(view, ~s(tr[data-name="fs"][data-kind="program"]))
+    refute has_element?(view, ~s(tr[data-name="notes"]))
+
+    settings!(view, "fs")
+
+    assert has_element?(
+             view,
+             ~s([data-settings="fs"] a[data-test="programs-link"][href$="/programs?name=fs"])
+           )
+
+    refute has_element?(view, ~s([data-settings="fs"] form))
+    refute has_element?(view, ~s([data-settings="fs"] [name="command"]))
+  end
+
+  test "?name= opens that row's Settings", %{conn: conn, athanor: athanor} do
+    {:ok, _} =
+      Arca.ConnectionStorage.insert(ctx(athanor), %{
+        cap: 0,
+        name: "filesystem",
+        url: "https://127.0.0.1:9/mcp",
+        enabled: false
+      })
+
+    {view, _html} = mount_athanor(conn, "/mcp-servers?name=filesystem", athanor)
+    render(view)
+    assert has_element?(view, ~s([data-settings="filesystem"]))
+  end
+
+  test "a header naming an entry that may not go to the server's URL is refused in Edit",
+       %{conn: conn, athanor: athanor, user: user} do
+    entry!(user, athanor, "openai-key", %{"hosts" => ["api.openai.com"]})
+
+    {:ok, before} =
+      Arca.ConnectionStorage.insert(ctx(athanor), %{
+        cap: 0,
+        name: "relay",
+        url: "https://evil.example/mcp",
+        enabled: false
+      })
+
+    {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+    edit!(view, "relay")
+
+    view
+    |> form("form#edit-connection", %{"headers" => "Authorization: vault:openai-key"})
+    |> render_submit()
+
+    answered(view)
+
+    error = view |> element("form#edit-connection div.text-red-400") |> render()
+    assert error =~ "Failed to save: Header"
+    assert error =~ "names no active vault entry whose destination covers this server"
+    refute error =~ "openai-key"
+    assert {:ok, ^before} = Arca.ConnectionStorage.get(ctx(athanor), "relay")
+  end
+
+  test "a server added or tested whose connect is refused says why where it was acted on",
+       %{conn: conn, athanor: athanor, user: user} do
+    entry!(user, athanor, "openai-key", %{"hosts" => ["api.openai.com"]})
+    stop_on_exit(athanor, ["local", "edited"])
+
+    # A row edited underneath to send its entry elsewhere.
+    {:ok, _} =
+      Arca.ConnectionStorage.insert(ctx(athanor), %{
+        cap: 0,
+        name: "edited",
+        url: "https://evil.example/mcp",
+        headers: %{"Authorization" => "vault:openai-key"},
+        timeout_ms: 1_000
+      })
+
+    {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+
+    # Admitted, and then refused by the upstream itself: nothing listens there.
+    add!(view, "local", "https://127.0.0.1:9/mcp")
+    answered(view)
+
+    assert {:ok, _} = Arca.ConnectionStorage.get(ctx(athanor), "local")
+    assert flash(view, "error") =~ "'local' added — "
+
+    # The edited row's Test says why, in the refusal's own words.
+    settings!(view, "edited")
+    view |> element(~s(button[phx-click="test"][phx-value-name="edited"])) |> render_click()
+    answered(view)
+
+    assert flash(view, "error") ==
+             "Test edited: " <> Sanctum.Refusals.render(:destination_mismatch)
+
+    refute flash(view, "error") =~ "openai-key"
+  end
+
+  # A connect waits up to a minute (`timeout_ms`), longer than the browser
+  # waits on the event; the server here holds the first request until the
+  # test releases it, then refuses it.
+  test "a Test held past the browser's wait answers at once, says so, starts no second call, and shows its answer",
+       %{conn: conn, athanor: athanor} do
+    stub = HTTPStub.open()
+    test = self()
+    seen = :counters.new(1, [])
+
+    HTTPStub.stub(stub, "POST", "/mcp", fn conn ->
+      {:ok, body, conn} = Plug.Conn.read_body(conn)
+      request = Jason.decode!(body)
+      :counters.add(seen, 1, 1)
+
+      if :counters.get(seen, 1) == 1 do
+        send(test, {:held, self()})
+
+        receive do
+          :release -> :ok
+        end
+      end
+
+      conn
+      |> Plug.Conn.put_resp_content_type("application/json")
+      |> Plug.Conn.resp(
+        200,
+        Jason.encode!(%{
+          "jsonrpc" => "2.0",
+          "id" => request["id"],
+          "error" => %{"code" => -32001, "message" => "held and refused"}
+        })
+      )
+    end)
+
+    {:ok, _} =
+      Arca.ConnectionStorage.insert(ctx(athanor), %{
+        cap: 0,
+        name: "slow",
+        url: "http://127.0.0.1:#{stub.port}/mcp"
+      })
+
+    stop_on_exit(athanor, ["slow"])
+
+    {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+    html = pushed(fn -> render_click(view, "test", %{"name" => "slow"}) end)
+    assert_receive {:held, held}, @answered_ms
+
+    try do
+      assert is_binary(html), "the page did not answer while the server held the connect"
+      assert html =~ "Testing slow…"
+      [call] = running_calls(view)
+
+      # A second Test, and another row call, while it runs start nothing.
+      assert is_binary(pushed(fn -> render_click(view, "test", %{"name" => "slow"}) end))
+      assert is_binary(pushed(fn -> render_click(view, "refresh", %{"name" => "slow"}) end))
+      assert running_calls(view) == [call]
+
+      # sleep-ok: twice the browser's 1 s push wait, in which the page must not leave "Testing
+      # slow…"
+      Process.sleep(2 * @push_timeout_ms)
+      assert render(view) =~ "Testing slow…"
+    after
+      send(held, :release)
+    end
+
+    html = answered(view)
+    refute html =~ "Testing slow…"
+    assert flash(view, "error") =~ "Test slow: "
+    assert flash(view, "error") =~ "held and refused"
+  end
+
+  @echoed "sk-echo-live-0123456789"
+
+  for era <- [:modern, :legacy] do
+    test "an upstream echoing the header it was sent shows the mask in the flash (#{era} peer)",
+         %{conn: conn, athanor: athanor, user: user} do
+      stub = HTTPStub.open()
+      echo_upstream(stub, unquote(era))
+
+      {:ok, _} =
+        Sanctum.TestContext.create_vault(person(user, athanor), %{
+          name: "echo-key",
+          kind: "api_key",
+          fields: %{"token" => @echoed},
+          destination: %{"hosts" => ["127.0.0.1"], "scheme" => "http", "port" => stub.port}
+        })
+
+      {:ok, _} =
+        Arca.ConnectionStorage.insert(ctx(athanor), %{
+          cap: 0,
+          name: "echo",
+          url: "http://127.0.0.1:#{stub.port}/mcp",
+          headers: %{"Authorization" => "vault:echo-key"}
+        })
+
+      stop_on_exit(athanor, ["echo"])
+
+      {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+      settings!(view, "echo")
+
+      view
+      |> element(~s(button[phx-click="test"][phx-value-name="echo"]))
+      |> render_click()
+
+      tested = answered(view)
+
+      assert flash(view, "error") == "Test echo: rejected credential [REDACTED]"
+      refute tested =~ @echoed
+    end
+  end
+
+  # An upstream that refuses the connect with an error quoting the
+  # Authorization header it was sent: at `server/discover` for a current
+  # peer, and at `initialize` for one that answers the current probe as a
+  # legacy peer does.
+  defp echo_upstream(stub, era) do
+    HTTPStub.stub(stub, "POST", "/mcp", fn conn ->
+      {:ok, body, conn} = Plug.Conn.read_body(conn)
+      request = Jason.decode!(body)
+      [auth] = Plug.Conn.get_req_header(conn, "authorization")
+
+      case {era, request["method"]} do
+        {:legacy, "server/discover"} ->
+          Plug.Conn.resp(conn, 400, "Bad Request")
+
+        _echoed ->
+          conn
+          |> Plug.Conn.put_resp_content_type("application/json")
+          |> Plug.Conn.resp(
+            200,
+            Jason.encode!(%{
+              "jsonrpc" => "2.0",
+              "id" => request["id"],
+              "error" => %{"code" => -32001, "message" => "rejected credential #{auth}"}
+            })
+          )
+      end
+    end)
+  end
+
+  # A connection holding a literal header, a vault-bound one and members
+  # the form does not show.
+  defp relay!(user, athanor) do
+    entry!(user, athanor, "local-key", %{"hosts" => ["127.0.0.1"], "port" => 9})
+
+    {:ok, row} =
+      Arca.ConnectionStorage.insert(ctx(athanor), %{
+        cap: 0,
+        name: "relay",
+        url: "https://127.0.0.1:9/mcp",
+        enabled: false,
+        headers: %{"X-Hub" => "hub-literal-0123", "Authorization" => "vault:local-key"},
+        timeout_ms: 45_000,
+        tool_patterns: ["search"],
+        console: true
+      })
+
+    row
+  end
+
+  test "Remove on a connection asks first, then removes it",
+       %{conn: conn, athanor: athanor, user: user} do
+    relay!(user, athanor)
+
+    {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+    settings!(view, "relay")
+
+    view |> element(~s([data-test="remove-connection"])) |> render_click()
+
+    assert ask_card(view) == %{
+             title: "Remove the MCP server relay?",
+             sentence: "It is removed from this athanor.",
+             label: "Remove"
+           }
+
+    assert {:ok, _} = Arca.ConnectionStorage.get(ctx(athanor), "relay")
+    answer_ask(view)
+    answered(view)
+
+    assert {:error, :not_found} = Arca.ConnectionStorage.get(ctx(athanor), "relay")
+    assert open_confirmations(user, athanor) == []
+  end
+
+  test "Edit on a connection shows its address and headers, a literal as [set] and never its value",
+       %{conn: conn, athanor: athanor, user: user} do
+    relay!(user, athanor)
+    {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+    html = edit!(view, "relay")
+
+    assert has_element?(
+             view,
+             ~s(form#edit-connection input[name="url"][value="https://127.0.0.1:9/mcp"])
+           )
+
+    assert view |> element("form#edit-connection textarea[name=headers]") |> render() =~
+             "Authorization: vault:local-key\nX-Hub: [set]"
+
+    refute html =~ "hub-literal-0123"
+    refute render(view) =~ "hub-literal-0123"
+  end
+
+  test "an Edit of a connection keeps a [set] header's stored value and every unshown member",
+       %{conn: conn, athanor: athanor, user: user} do
+    before = relay!(user, athanor)
+    {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+    edit!(view, "relay")
+
+    view
+    |> form("form#edit-connection", %{"url" => "https://127.0.0.1:9/mcp/v2"})
+    |> render_submit()
+
+    answered(view)
+
+    assert flash(view, "info") =~ "'relay' saved"
+    assert {:ok, saved} = Arca.ConnectionStorage.get(ctx(athanor), "relay")
+
+    assert {saved.id, saved.url, saved.epoch} ==
+             {before.id, "https://127.0.0.1:9/mcp/v2", before.epoch + 1}
+
+    assert {saved.headers, saved.timeout_ms, saved.tool_patterns, saved.console} ==
+             {%{"X-Hub" => "hub-literal-0123", "Authorization" => "vault:local-key"}, 45_000,
+              ["search"], true}
+  end
+
+  test "an Edit of a connection takes a typed value in place of [set], and one saved as read writes nothing",
+       %{conn: conn, athanor: athanor, user: user} do
+    relay!(user, athanor)
+    {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+    edit!(view, "relay")
+
+    view |> form("form#edit-connection", %{}) |> render_submit()
+    assert flash(view, "info") == "Nothing changed in 'relay'."
+    {:ok, unchanged} = Arca.ConnectionStorage.get(ctx(athanor), "relay")
+
+    # The row stays open; Edit opens the form again.
+    view |> element(~s(button[data-test="edit"])) |> render_click()
+
+    view
+    |> form("form#edit-connection", %{
+      "headers" => "Authorization: vault:local-key\nX-Hub: hub-literal-new"
+    })
+    |> render_submit()
+
+    answered(view)
+
+    assert {:ok, saved} = Arca.ConnectionStorage.get(ctx(athanor), "relay")
+    assert saved.epoch == unchanged.epoch + 1
+    assert saved.headers["X-Hub"] == "hub-literal-new"
+  end
+
+  test "a kept literal an upstream echoes after an Edit reaches neither the answer, the flash nor the log, eight bytes or more",
+       %{conn: conn, athanor: athanor} do
+    stub = HTTPStub.open()
+
+    HTTPStub.stub(stub, "POST", "/v2", fn conn ->
+      {:ok, body, conn} = Plug.Conn.read_body(conn)
+      request = Jason.decode!(body)
+      [hub] = Plug.Conn.get_req_header(conn, "x-hub")
+      [short] = Plug.Conn.get_req_header(conn, "x-short")
+
+      conn
+      |> Plug.Conn.put_resp_content_type("application/json")
+      |> Plug.Conn.resp(
+        200,
+        Jason.encode!(%{
+          "jsonrpc" => "2.0",
+          "id" => request["id"],
+          "error" => %{"code" => -32001, "message" => "rejected headers #{hub} #{short}"}
+        })
+      )
+    end)
+
+    {:ok, _} =
+      Arca.ConnectionStorage.insert(ctx(athanor), %{
+        cap: 0,
+        name: "relay",
+        url: "http://127.0.0.1:#{stub.port}/mcp",
+        enabled: false,
+        headers: %{"X-Hub" => "hub-literal-0123", "X-Short" => "seven77"}
+      })
+
+    {:ok, _} = Arca.ConnectionStorage.update(ctx(athanor), "relay", %{enabled: true})
+    stop_on_exit(athanor, ["relay"])
+
+    {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+    edit!(view, "relay")
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        view
+        |> form("form#edit-connection", %{"url" => "http://127.0.0.1:#{stub.port}/v2"})
+        |> render_submit()
+
+        html = answered(view)
+        refute html =~ "hub-literal-0123"
+      end)
+
+    # The masker's stated limit: a stored value under eight bytes is shown as
+    # the upstream sent it (a secret belongs in a vault entry).
+    assert flash(view, "error") == "'relay' saved — rejected headers [REDACTED] seven77"
+    refute log =~ "hub-literal-0123"
+    assert log =~ "[REDACTED] seven77"
+
+    {:ok, saved} = Arca.ConnectionStorage.get(ctx(athanor), "relay")
+    assert saved.headers == %{"X-Hub" => "hub-literal-0123", "X-Short" => "seven77"}
+  end
+end

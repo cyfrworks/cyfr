@@ -829,31 +829,19 @@ defmodule PrismWeb.VaultLive do
   defp form_kinds, do: @form_kinds
 
   # Which programs and tool servers draw on each entry by its name (a
-  # tool server's headers, a program's environment), each with its kind
-  # as the Programs page says it — shown on the row, so revoking one is
-  # done knowing what it breaks.
+  # connection's headers, a program's env), each with its kind as the
+  # Programs and MCP servers pages say it — shown on the row, so revoking
+  # one is done knowing what it breaks. Either list unread leaves the
+  # readers unread.
   defp fetch_used_by(socket) do
     used_by =
-      case call_tool(socket, "mcp_servers/list", %{}) do
-        {:ok, %{servers: servers}} when is_list(servers) ->
-          Enum.reduce(servers, %{}, fn server, acc ->
-            reader = %{name: server[:name], kind: reader_kind(server[:transport])}
-
-            Enum.reduce(server[:vault_refs] || [], acc, fn ref, acc ->
-              Map.update(acc, ref, [reader], &[reader | &1])
-            end)
+      with {:ok, connections} <- readers(socket, "connections/list", :connections, :tool_server),
+           {:ok, programs} <- readers(socket, "programs/list", :programs, :program) do
+        Enum.reduce(connections ++ programs, %{}, fn {reader, refs}, acc ->
+          Enum.reduce(refs, acc, fn ref, acc ->
+            Map.update(acc, ref, [reader], &[reader | &1])
           end)
-
-        {:ok, other} ->
-          Logger.warning(
-            "[VaultLive] mcp_servers/list failed: #{fmt({:unexpected_shape, other})}"
-          )
-
-          :unread
-
-        {:error, reason} ->
-          Logger.warning("[VaultLive] mcp_servers/list failed: #{fmt(reason)}")
-          :unread
+        end)
       end
 
     assign(socket, :used_by, sorted_readers(used_by))
@@ -871,8 +859,22 @@ defmodule PrismWeb.VaultLive do
   defp readers_named(:unread, _name), do: :unread
   defp readers_named(used_by, name), do: Map.get(used_by, name, [])
 
-  defp reader_kind("program"), do: :program
-  defp reader_kind(_http), do: :tool_server
+  # Each row of one list as a reader of the kind it names, with the vault
+  # entries it draws on; `:unread` when the list fails.
+  defp readers(socket, tool, key, kind) do
+    case call_tool(socket, tool, %{}) do
+      {:ok, %{^key => rows}} when is_list(rows) ->
+        {:ok, for(row <- rows, do: {%{name: row[:name], kind: kind}, row[:vault_refs] || []})}
+
+      {:ok, other} ->
+        Logger.warning("[VaultLive] #{tool} failed: #{fmt({:unexpected_shape, other})}")
+        :unread
+
+      {:error, reason} ->
+        Logger.warning("[VaultLive] #{tool} failed: #{fmt(reason)}")
+        :unread
+    end
+  end
 
   # The readers of the entry `id` names, by the name it holds now, or
   # `:unread` when the listing failed.

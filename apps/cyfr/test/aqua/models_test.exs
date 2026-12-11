@@ -198,14 +198,13 @@ defmodule Aqua.ModelsTest do
     assert Aqua.known_program(ctx, agent) == nothing
 
     {:ok, row} =
-      Arca.McpServerStorage.insert(actor, %{
+      Arca.ProgramStorage.insert(actor, %{
         cap: 0,
         name: name,
-        transport: "program",
-        mark: "driven",
-        url: nil,
+        talk: "brain",
         home: "kept",
-        config_json: Jason.encode!(%{"command" => "cyfr-claude-code claude", "env" => %{}})
+        command: "cyfr-claude-code claude",
+        env: %{}
       })
 
     assert Aqua.known_program(ctx, agent) == nothing
@@ -221,7 +220,7 @@ defmodule Aqua.ModelsTest do
     assert Aqua.known_program(ctx, agent) == known
     assert Aqua.known_program(ctx, %{"brain_ref" => "r:local.openai"}) == nothing
 
-    {:ok, _raised} = Arca.McpServerStorage.bump_epoch(actor, row.id)
+    {:ok, _raised} = Arca.ProgramStorage.bump_epoch(actor, row.id)
     assert Aqua.known_program(ctx, agent) == nothing
   end
 
