@@ -139,21 +139,19 @@ defmodule Sanctum.Visibility do
       when is_binary(athanor_id) and athanor_id != "" do
     # The admission reads no tool name but for its refusal's sentence,
     # which discovery does not show.
-    with :ok <- Sanctum.Catalog.authorize_proxied("tools/list", ctx, false),
-         {:ok, rows} <- Arca.McpServerStorage.list(Context.actor(ctx)) do
-      proxy = Sanctum.Proxy.impl!()
-      servers = Map.new(rows, &{&1.name, &1})
+    case Sanctum.Catalog.authorize_proxied("tools/list", ctx, false) do
+      :ok ->
+        proxy = Sanctum.Proxy.impl!()
 
-      ctx
-      |> proxy.list_external_tools()
-      |> Enum.filter(fn %{"name" => name} ->
-        [server, _tool] = String.split(name, ":", parts: 2)
+        ctx
+        |> proxy.list_external_tools()
+        |> Enum.filter(fn %{"name" => name} ->
+          Sanctum.Catalog.authorize_proxied(name, ctx, false) == :ok and
+            match?({:ok, _}, proxy.resolve(name, ctx, :external, []))
+        end)
 
-        Sanctum.Catalog.authorize_proxied(name, ctx, false) == :ok and
-          match?({:ok, _}, proxy.resolve(name, ctx, :external, server: Map.get(servers, server)))
-      end)
-    else
-      _refused -> []
+      _refused ->
+        []
     end
   end
 

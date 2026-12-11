@@ -286,7 +286,7 @@
 
     undeclared_stream: function () {
       return sdkProbe(function (cyfr) {
-        return cyfr.stream("mcp_servers.changes", null, function () {}).then(function (handle) {
+        return cyfr.stream("connections.changes", null, function () {}).then(function (handle) {
           if (handle && handle.close) handle.close();
           return { opened: true };
         });

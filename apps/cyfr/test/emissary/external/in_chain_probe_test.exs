@@ -23,26 +23,36 @@ defmodule Emissary.External.InChainProbeTest do
   @tool "leak:echo_env"
   @arguments %{"name" => "PROBE_SECRET", "stderr" => true}
 
-  # The server process an mcp program's calls reach, registered where the
-  # supervisor finds one: under the row's registration. It answers
-  # every call with the backends service's masked `echo_env` and tells the test.
+  # The client an mcp program's calls reach, registered where
+  # `Opus.Programs.Mcp.started/2` finds one: under the row's registration.
+  # It answers every call with the backends service's masked `echo_env`
+  # and tells the test.
   defmodule BackendStub do
     use GenServer
 
-    def start(ctx, server, test) do
-      config = Emissary.External.Servers.server_config(server, ctx)
-      registration = Emissary.External.ServerSupervisor.registration(config)
+    def start(ctx, program, test) do
+      registration =
+        Opus.Programs.Mcp.registration(
+          id: program.id,
+          name: program.name,
+          epoch: program.epoch,
+          command: program.command,
+          env: program.env || %{},
+          home_id: if(program.home == "kept", do: program.id),
+          timeout_ms: program.timeout_ms || Opus.Programs.Mcp.default_timeout_ms(),
+          instance: ctx.instance,
+          athanor_id: ctx.athanor_id
+        )
 
       GenServer.start(
         __MODULE__,
-        {Emissary.External.Server.key(ctx.instance, server.name, ctx.athanor_id), registration,
-         test}
+        {Opus.Programs.Mcp.key(ctx.instance, program.name, ctx.athanor_id), registration, test}
       )
     end
 
     @impl true
     def init({key, registration, test}) do
-      {:ok, _} = Registry.register(Emissary.External.ServerRegistry, key, registration)
+      {:ok, _} = Registry.register(Opus.Programs.Mcp.Registry, key, registration)
 
       {:ok, test}
     end
@@ -69,24 +79,17 @@ defmodule Emissary.External.InChainProbeTest do
         address: Sanctum.private_address(Arca.Test.SuiteBoot.instance())
       )
 
-    {:ok, server} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(issuer), %{
+    {:ok, program} =
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(issuer), %{
         cap: 0,
         name: "leak",
-        transport: "program",
-        mark: "mcp",
-        url: nil,
-        config_json:
-          Jason.encode!(%{
-            "transport" => "program",
-            "mark" => "mcp",
-            "console" => true,
-            "command" => "node /probe/probe-backend.mjs",
-            "env" => %{"PROBE_SECRET" => "vault:probe-canary"}
-          })
+        talk: "mcp",
+        console: true,
+        command: "node /probe/probe-backend.mjs",
+        env: %{"PROBE_SECRET" => "vault:probe-canary"}
       })
 
-    {:ok, stub} = BackendStub.start(issuer, server, self())
+    {:ok, stub} = BackendStub.start(issuer, program, self())
     on_exit(fn -> Process.exit(stub, :kill) end)
     {:ok, token: session.token}
   end

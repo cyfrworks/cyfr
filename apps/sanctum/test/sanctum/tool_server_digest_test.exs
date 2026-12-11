@@ -8,8 +8,7 @@ defmodule Sanctum.ToolServerDigestTest do
 
   @base %{
     id: "mcp_row_1",
-    transport: "http",
-    mark: nil,
+    talk: nil,
     url: "https://mcp.example/sse",
     enabled: true,
     headers: %{"authorization" => "vault:GH_TOKEN", "user-agent" => "cyfr"},
@@ -20,15 +19,14 @@ defmodule Sanctum.ToolServerDigestTest do
 
   @program %{
     @base
-    | transport: "program",
-      mark: "mcp",
+    | talk: "mcp",
       program: %{
         "hosts" => ["api.github.com", "github.com"],
         "home" => "kept",
         "home_max_bytes" => 1_073_741_824
       },
       url: nil,
-      headers: %{},
+      headers: nil,
       command: "npx -y @modelcontextprotocol/server-github",
       env: %{"GITHUB_TOKEN" => "vault:gh", "NODE_ENV" => "production"}
   }
@@ -61,9 +59,9 @@ defmodule Sanctum.ToolServerDigestTest do
         %{@base | headers: Map.put(@base.headers, "x-extra", "Bearer vault:EXTRA")},
         %{
           @base
-          | transport: "program",
-            mark: "mcp",
+          | talk: "mcp",
             url: nil,
+            headers: nil,
             command: "npx server",
             env: %{},
             program: %{"home" => "scratch"}
@@ -95,10 +93,10 @@ defmodule Sanctum.ToolServerDigestTest do
       row = fn patterns ->
         %{
           id: "mcp_row_1",
-          transport: "http",
           url: "https://mcp.example/sse",
           enabled: true,
-          config_json: Jason.encode!(%{"headers" => @base.headers, "tool_patterns" => patterns})
+          headers: @base.headers,
+          tool_patterns: patterns
         }
       end
 
@@ -170,9 +168,8 @@ defmodule Sanctum.ToolServerDigestTest do
       assert {:ok, ^digest} =
                Prima.JCS.hash(%{
                  "id" => "mcp_row_1",
-                 "transport" => "program",
+                 "talk" => "mcp",
                  "enabled" => true,
-                 "mark" => "mcp",
                  "record" => record,
                  "literals" => %{"NODE_ENV" => "production"}
                })
@@ -223,14 +220,13 @@ defmodule Sanctum.ToolServerDigestTest do
       row = fn hosts ->
         %{
           id: "mcp_row_1",
-          transport: "program",
-          mark: "mcp",
-          url: nil,
+          talk: "mcp",
           enabled: true,
           hosts: hosts,
           home: "kept",
           home_max_bytes: 1_073_741_824,
-          config_json: Jason.encode!(%{"command" => @program.command, "env" => @program.env})
+          command: @program.command,
+          env: @program.env
         }
       end
 
@@ -246,11 +242,10 @@ defmodule Sanctum.ToolServerDigestTest do
                ToolServerDigest.from_server(row.(~s({"a":1})))
     end
 
-    # Every row's definition has a digest, a driven program's too, which
-    # its login grants are bound at; only a tool server's is pinned by a
-    # grant of its tools.
-    test "a driven program's definition has a digest, which it is no tool server's" do
-      driven = %{@program | mark: "driven"}
+    # Every program's definition has a digest, whatever its talk; only a
+    # tool server's is pinned by a grant of its tools.
+    test "a program that does not talk mcp has a definition's digest, which is no tool server's" do
+      driven = %{@program | talk: "brain"}
       {:ok, mcp} = ToolServerDigest.compute(@program)
       assert {:ok, digest} = ToolServerDigest.compute(driven)
       refute digest == mcp
@@ -258,29 +253,31 @@ defmodule Sanctum.ToolServerDigestTest do
       {:ok, moved} = ToolServerDigest.compute(%{driven | env: %{"NODE_ENV" => "development"}})
       refute moved == digest
 
-      row = fn mark ->
+      row = fn talk ->
         %{
           id: "srv_driven",
-          transport: "program",
-          mark: mark,
-          url: nil,
+          talk: talk,
           enabled: true,
           home: "kept",
-          config_json: ~s({"command":"claude","env":{}})
+          command: "claude",
+          env: %{}
         }
       end
 
-      assert {:ok, _} = ToolServerDigest.definition(row.("driven"))
-      assert {:error, {:invalid_server_config, _}} = ToolServerDigest.from_server(row.("driven"))
+      for talk <- ["terminal", "brain", "browser"] do
+        assert {:ok, _} = ToolServerDigest.definition(row.(talk))
+        assert {:error, {:invalid_server_config, _}} = ToolServerDigest.from_server(row.(talk))
+      end
+
       assert ToolServerDigest.from_server(row.("mcp")) == ToolServerDigest.definition(row.("mcp"))
     end
 
-    test "an old kind or a broken row has no digest" do
+    test "a broken row has no digest" do
       for row <- [
-            %{@program | mark: nil},
-            %{@base | mark: "mcp"},
-            %{@program | transport: "stdio", mark: nil},
-            %{@program | transport: "pipe", mark: nil},
+            %{@base | talk: "mcp"},
+            %{@base | headers: nil},
+            %{@program | url: "https://mcp.example/sse"},
+            %{@program | headers: %{}},
             %{@program | program: nil},
             %{@program | command: nil},
             %{@program | env: nil},
@@ -303,14 +300,13 @@ defmodule Sanctum.ToolServerDigestTest do
   defp record_and_digest(server) do
     row = %{
       id: server.id,
-      transport: server.transport,
-      mark: server.mark,
-      url: server.url,
+      talk: server.talk,
       enabled: server.enabled,
       hosts: server.program["hosts"] && Jason.encode!(server.program["hosts"]),
       home: server.program["home"],
       home_max_bytes: server.program["home_max_bytes"],
-      config_json: Jason.encode!(%{"command" => server.command, "env" => server.env})
+      command: server.command,
+      env: server.env
     }
 
     with {:ok, record} <- ToolServerDigest.recorded(row),
@@ -321,33 +317,24 @@ defmodule Sanctum.ToolServerDigestTest do
   end
 
   describe "recorded/1" do
-    # A stored row as the row store holds one, its config JSON beside its
-    # program columns.
+    # A stored connection as the row store holds one, its columns read.
     defp stored(over) do
       Map.merge(
         %{
           id: "mcp_row_1",
-          transport: "http",
-          mark: nil,
           url: "https://mcp.example/sse",
           enabled: true,
-          hosts: nil,
-          home: "scratch",
-          home_max_bytes: nil,
-          config_json:
-            Jason.encode!(%{
-              "headers" => %{
-                "authorization" => "Bearer vault:GH_TOKEN",
-                "x-api-key" => "vault:other",
-                "user-agent" => "cyfr-literal-secret"
-              }
-            })
+          headers: %{
+            "authorization" => "Bearer vault:GH_TOKEN",
+            "x-api-key" => "vault:other",
+            "user-agent" => "cyfr-literal-secret"
+          }
         },
         over
       )
     end
 
-    test "an http row records its url and each header by name with the entry it names" do
+    test "a connection records its url and each header by name with the entry it names" do
       assert ToolServerDigest.recorded(stored(%{})) ==
                {:ok,
                 %{
@@ -362,13 +349,16 @@ defmodule Sanctum.ToolServerDigestTest do
 
     test "a program records its command, each environment variable, a literal by name " <>
            "alone, and its settings, each unset one absent" do
-      row =
-        stored(%{
-          transport: "program",
-          mark: "mcp",
-          url: nil,
-          config_json: Jason.encode!(%{"command" => @program.command, "env" => @program.env})
-        })
+      row = %{
+        id: "mcp_row_1",
+        talk: "mcp",
+        enabled: true,
+        hosts: nil,
+        home: "scratch",
+        home_max_bytes: nil,
+        command: @program.command,
+        env: @program.env
+      }
 
       assert ToolServerDigest.recorded(row) ==
                {:ok,
@@ -390,12 +380,13 @@ defmodule Sanctum.ToolServerDigestTest do
 
       assert {:ok, %{"hosts" => []}} = ToolServerDigest.recorded(%{row | hosts: "[]"})
 
-      # A driven program offers no tools and has no digest, but is recorded
-      # as a program of either mark is: its install confirmation shows it.
-      assert ToolServerDigest.recorded(%{row | mark: "driven"}) == ToolServerDigest.recorded(row)
+      # A program that does not talk mcp offers no tools and has no digest,
+      # but is recorded as a program of any talk is: its install
+      # confirmation shows it.
+      assert ToolServerDigest.recorded(%{row | talk: "brain"}) == ToolServerDigest.recorded(row)
 
       assert {:error, {:invalid_server_config, _}} =
-               ToolServerDigest.from_server(%{row | mark: "driven"})
+               ToolServerDigest.from_server(%{row | talk: "brain"})
     end
 
     test "never carries a literal's value, which the digest still covers" do
@@ -404,14 +395,11 @@ defmodule Sanctum.ToolServerDigestTest do
 
       moved =
         stored(%{
-          config_json:
-            Jason.encode!(%{
-              "headers" => %{
-                "authorization" => "Bearer vault:GH_TOKEN",
-                "x-api-key" => "vault:other",
-                "user-agent" => "another-literal"
-              }
-            })
+          headers: %{
+            "authorization" => "Bearer vault:GH_TOKEN",
+            "x-api-key" => "vault:other",
+            "user-agent" => "another-literal"
+          }
         })
 
       assert ToolServerDigest.recorded(moved) == {:ok, record}
@@ -423,15 +411,11 @@ defmodule Sanctum.ToolServerDigestTest do
     test "derives from a stored row shape" do
       server = %{
         id: "mcp_row_1",
-        transport: "http",
         url: "https://mcp.example/sse",
         enabled: true,
-        config_json:
-          Jason.encode!(%{
-            "headers" => %{"authorization" => "vault:GH_TOKEN", "user-agent" => "cyfr"},
-            "timeout_ms" => 30_000,
-            "tool_patterns" => ["*"]
-          })
+        headers: %{"authorization" => "vault:GH_TOKEN", "user-agent" => "cyfr"},
+        timeout_ms: 30_000,
+        tool_patterns: ["*"]
       }
 
       assert {:ok, digest} = ToolServerDigest.from_server(server)
@@ -442,10 +426,10 @@ defmodule Sanctum.ToolServerDigestTest do
       row = fn timeout ->
         %{
           id: "mcp_row_1",
-          transport: "http",
           url: "https://mcp.example/sse",
           enabled: true,
-          config_json: Jason.encode!(%{"headers" => %{}, "timeout_ms" => timeout})
+          headers: %{},
+          timeout_ms: timeout
         }
       end
 
@@ -455,13 +439,13 @@ defmodule Sanctum.ToolServerDigestTest do
     end
 
     test "absent patterns expose everything; a present list is an allowlist" do
-      absent = %{url: "https://x", enabled: true, config_json: Jason.encode!(%{})}
+      absent = %{url: "https://x", enabled: true, tool_patterns: nil}
       assert ToolServerDigest.tool_patterns(absent) == ["*"]
 
       narrowed = %{
         url: "https://x",
         enabled: true,
-        config_json: Jason.encode!(%{"tool_patterns" => ["issues.*", "repo_get"]})
+        tool_patterns: ["issues.*", "repo_get"]
       }
 
       assert ToolServerDigest.tool_patterns(narrowed) == ["issues.*", "repo_get"]
@@ -471,7 +455,7 @@ defmodule Sanctum.ToolServerDigestTest do
       corrupt = %{
         url: "https://x",
         enabled: true,
-        config_json: Jason.encode!(%{"tool_patterns" => ["read*", "a*b"]})
+        tool_patterns: ["read*", "a*b"]
       }
 
       assert ToolServerDigest.tool_patterns(corrupt) == []

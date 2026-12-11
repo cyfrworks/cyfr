@@ -3,8 +3,11 @@
 
 defmodule Emissary.External.Proxy do
   @moduledoc """
-  The tools of the athanor's connected external MCP servers: discovering
-  them, and dispatching a call to one.
+  The tools of the athanor's MCP servers — its connections (`connections`,
+  each reached at its URL by `Emissary.External.Server`) and its programs
+  whose `talk` is `mcp` (`programs`, spoken to by `Opus.Programs.Mcp`):
+  discovering them, and dispatching a call to one. A name is held once
+  across both tables, so `<name>:<tool>` resolves in whichever holds it.
 
   They appear in `tools/list` as `server_name:tool_name` (e.g.
   `notion:create_page`) and are reachable only `:in_chain` — see
@@ -30,9 +33,10 @@ defmodule Emissary.External.Proxy do
   economy of vocabulary, not as a precedent for another surface
   implementing one.
 
-  Managing the connections themselves is the `mcp_servers` tool
-  (`Emissary.External.Provider`); the config both build a server from is
-  `Emissary.External.Servers`.
+  Managing the connections themselves is the `connections` tool
+  (`Emissary.External.Provider`), the programs the `programs` tool
+  (`Opus.Programs.Operations`); the config a connection's process is built
+  from is `Emissary.External.Servers`.
   """
 
   @behaviour Sanctum.Proxy
@@ -106,6 +110,7 @@ defmodule Emissary.External.Proxy do
 
   # What an enabled server declares it offers beside its tools, read from
   # the process serving this row's configuration, started when none runs.
+  # A program that does not talk MCP never reaches here (`resolve/4`).
   defp declared(server, ctx) do
     if server.enabled do
       with {:ok, %{declared: declared}} <- read_server(server, ctx), do: {:ok, declared}
@@ -141,13 +146,20 @@ defmodule Emissary.External.Proxy do
   end
 
   @doc """
-  The tools a server of the caller's athanor answers with now, from its
-  running process; `{:error, :not_running}` when none is running.
+  The row of the caller's athanor named `server_name`: its connection, or
+  else its program of any `talk`; `{:error, :not_found}` when neither table
+  holds the name.
   """
   @impl Sanctum.Proxy
-  @spec server_tools(Context.t(), String.t()) :: {:ok, [map()]} | {:error, term()}
-  def server_tools(%Context{} = ctx, server_name) when is_binary(server_name),
-    do: Emissary.External.Server.get_tools(ctx.instance, server_name, ctx.athanor_id)
+  @spec server_row(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
+  def server_row(%Context{} = ctx, server_name) when is_binary(server_name) do
+    actor = Sanctum.Context.actor(ctx)
+
+    case Arca.ConnectionStorage.get(actor, server_name) do
+      {:error, :not_found} -> Arca.ProgramStorage.get(actor, server_name)
+      found_or_refused -> found_or_refused
+    end
+  end
 
   @doc """
   Invalidate the cached external tools list for the given tenant.
@@ -165,15 +177,15 @@ defmodule Emissary.External.Proxy do
     Arca.Cache.invalidate(Arca.Cache.Keys.external_tools(actor))
   end
 
-  # Each enabled tool server of the athanor `listed?` keeps, read now: its
-  # row, the consent digest of that row (nil when it has none), and what it
-  # offers (`Emissary.External.Server.offerings/3`), read from the process
-  # serving that very row's configuration.
+  # Each enabled tool server of the athanor `listed?` keeps — its
+  # connections and its programs whose `talk` is `mcp` — read now: its row,
+  # the consent digest of that row (nil when it has none), and what it
+  # offers, read from the process serving that very row's configuration.
   defp read_servers(%Context{} = ctx, listed?) do
-    case Arca.McpServerStorage.list(Sanctum.Context.actor(ctx)) do
+    case tool_servers(ctx) do
       {:ok, servers} ->
         servers
-        |> Enum.filter(&(&1.enabled and &1.mark != "driven" and listed?.(&1)))
+        |> Enum.filter(&(&1.enabled and listed?.(&1)))
         |> Task.async_stream(
           fn server -> {server, read_server(server, ctx)} end,
           max_concurrency: 10,
@@ -207,22 +219,49 @@ defmodule Emissary.External.Proxy do
     end
   end
 
+  # The athanor's connections, then its programs whose `talk` is `mcp`.
+  defp tool_servers(ctx) do
+    actor = Sanctum.Context.actor(ctx)
+
+    with {:ok, connections} <- Arca.ConnectionStorage.list(actor),
+         {:ok, programs} <- Arca.ProgramStorage.list(actor) do
+      {:ok, connections ++ Enum.filter(programs, &(&1.talk == "mcp"))}
+    end
+  end
+
+  # A program's row carries its `talk`; a connection's carries none.
+  defp program?(server), do: Map.has_key?(server, :talk)
+
   # What the process started for this row's configuration offers: still
   # the one registered once it is read, so it is that process's, never a
   # replacement's another revision started meanwhile.
   defp read_server(server, ctx) do
-    with {:ok, pid} <-
-           Emissary.External.ServerSupervisor.ensure_started(Servers.server_config(server, ctx)),
-         {:ok, offerings} <-
-           Emissary.External.Server.offerings(ctx.instance, server.name, ctx.athanor_id) do
-      case Registry.lookup(
-             Emissary.External.ServerRegistry,
-             Emissary.External.Server.key(ctx.instance, server.name, ctx.athanor_id)
-           ) do
-        [{^pid, _registration}] -> {:ok, offerings}
+    {registry, key, offerings} =
+      if program?(server),
+        do:
+          {Opus.Programs.Mcp.Registry,
+           Opus.Programs.Mcp.key(ctx.instance, server.name, ctx.athanor_id),
+           &Opus.Programs.Mcp.offerings/3},
+        else:
+          {Emissary.External.ServerRegistry,
+           Emissary.External.Server.key(ctx.instance, server.name, ctx.athanor_id),
+           &Emissary.External.Server.offerings/3}
+
+    with {:ok, pid} <- started(server, ctx),
+         {:ok, offered} <- offerings.(ctx.instance, server.name, ctx.athanor_id) do
+      case Registry.lookup(registry, key) do
+        [{^pid, _registration}] -> {:ok, offered}
         _replaced -> {:error, :configuration_moved}
       end
     end
+  end
+
+  # The process serving this row's configuration, started when none runs:
+  # a program's by `Opus.Programs.Mcp`, a connection's here.
+  defp started(server, ctx) do
+    if program?(server),
+      do: Opus.Programs.Mcp.started(server, ctx),
+      else: Emissary.External.ServerSupervisor.ensure_started(Servers.server_config(server, ctx))
   end
 
   defp row_digest(server) do
@@ -335,8 +374,7 @@ defmodule Emissary.External.Proxy do
   `:external` from the console or any other direct caller. There is
   deliberately no default: proxied tools are in-chain by declaration
   (`Sanctum.Proxy`), and an external-plane call is
-  refused unless the server row opts in with `"console": true` in its
-  config. The console's own dispatch path is in-process, so without this
+  refused unless the server row opts in with its `console` column. The console's own dispatch path is in-process, so without this
   gate one dynamic tool name on a page would reach any upstream tool. The
   opt-in is per server, self-set by whoever may create the server row:
   its job is stopping accidental or attacker-influenced dynamic dispatch,
@@ -357,6 +395,10 @@ defmodule Emissary.External.Proxy do
     case String.split(tool_name, ":", parts: 2) do
       [server_name, remote_tool] ->
         case server_row(ctx, server_name, Keyword.get(opts, :server)) do
+          # A program that does not talk MCP offers no tools.
+          {:ok, %{talk: talk}} when talk != "mcp" ->
+            {:error, :not_external}
+
           {:ok, server} ->
             reachable(server, ctx, server_name, remote_tool, plane)
 
@@ -466,16 +508,12 @@ defmodule Emissary.External.Proxy do
   defp turn_call?(_args), do: false
 
   defp server_row(_ctx, server_name, %{name: server_name} = server), do: {:ok, server}
-
-  defp server_row(ctx, server_name, _none),
-    do: Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), server_name)
+  defp server_row(ctx, server_name, _none), do: server_row(ctx, server_name)
 
   # Whether the server's tools may be called from the external plane (the
-  # console). Absent means no — the in-chain default holds unless the row
+  # console). Off by default — the in-chain default holds unless the row
   # says otherwise.
-  defp console_reachable?(server) do
-    Arca.McpServerStorage.config(server)["console"] == true
-  end
+  defp console_reachable?(server), do: server.console == true
 
   # An outbound call from a reagent's chain is an execution of its own: a row of
   # kind `tool_call` with an attempt, admitted under the caller's lineage
@@ -738,22 +776,22 @@ defmodule Emissary.External.Proxy do
   end
 
   defp dispatch_external(server, server_name, remote_tool, ctx, args) do
-    server_config = Servers.server_config(server, ctx)
+    client = if program?(server), do: Opus.Programs.Mcp, else: Emissary.External.Server
 
-    case Emissary.External.ServerSupervisor.ensure_started(server_config) do
+    case started(server, ctx) do
       {:ok, pid} ->
         # The process started from THIS row's configuration is the one
         # called — never a lookup by name that a replacement in between
         # could answer with another revision's process.
         case request_of(remote_tool, upstream_args(args)) do
           {:tool, name, arguments} ->
-            pid |> Emissary.External.Server.call_tool(name, arguments) |> classified()
+            pid |> client.call_tool(name, arguments) |> classified()
 
           {:error, reason} ->
             {:error, reason}
 
           asked ->
-            pid |> Emissary.External.Server.offering(asked) |> answered() |> classified()
+            pid |> client.offering(asked) |> answered() |> classified()
         end
 
       # Another configuration's process stands under the name: the call was
