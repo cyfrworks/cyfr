@@ -32,7 +32,9 @@ defmodule Cyfr.Providers.Cards do
   ## Items
 
   Every item carries `id`, `kind`, `revision` and `at`, and exactly the
-  fields of its kind, keyed and valued as the wire carries them:
+  fields of its kind, keyed and valued as the wire carries them. A card's
+  `revision` is the card's stored one, the `base` a change of it names;
+  any other item's is its time (`Prima.Provider.Stream.stamped/2`).
 
   | `kind` | `id` | fields |
   |---|---|---|
@@ -398,6 +400,9 @@ defmodule Cyfr.Providers.Cards do
     %{
       kind: "card",
       id: card.id,
+      # The stored revision a change names as its base, never the time
+      # `Prima.Provider.Stream.stamped/2` puts where an item carries none.
+      revision: card.revision,
       at: card.changed_at,
       card_key: key,
       title: fields["title"],

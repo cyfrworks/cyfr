@@ -388,10 +388,14 @@ defmodule Cyfr.Providers.CardsTest do
         expected = vector["bindings"][binding]
         items = picture(ctx, subject)
 
-        # A picture's item carries its own time, and that time is its revision.
+        # A card's item carries the card's stored revision, which a change
+        # names as its base; any other item its own time as its revision.
         for item <- items do
           {:ok, at, 0} = DateTime.from_iso8601(item["at"])
-          assert item["revision"] == Prima.Provider.Stream.revision(at), inspect(item)
+
+          if item["kind"] == "card",
+            do: assert(item["revision"] == Map.fetch!(rows.revisions, item["id"]), inspect(item)),
+            else: assert(item["revision"] == Prima.Provider.Stream.revision(at), inspect(item))
         end
 
         named = Enum.map(items, &(&1 |> named(rows.names) |> Map.delete("revision")))
@@ -990,6 +994,88 @@ defmodule Cyfr.Providers.CardsTest do
     end
   end
 
+  describe "a card's revision" do
+    # A canvas sends a card's item revision back as a change's base, so an
+    # item that carried anything but the stored revision would have every
+    # change refused stale.
+    test "an item carries the card's stored revision in an own thread, and a change naming it as base lands",
+         %{ctx: ctx, actor: actor} do
+      {_today, ws} = threads!(actor)
+      [%{id: id}] = put!(actor, ws, [%{"title" => "Plan"}])
+      item = card(picture(ctx, ws.id), id)
+
+      assert {:ok, %{rows: [_]}} =
+               Cards.send(actor, ws.id, %{
+                 frame: ws.id,
+                 canvas: "t:alice.board:1.2.0",
+                 acts: [base_change(id, item["revision"], "Plan 2")],
+                 person_id: actor.user_id,
+                 origin: :interactive
+               })
+
+      {:ok, %{cards: [%{card: stored}]}} = Cards.read(actor, ws.id)
+      assert %Prima.Card{revision: 2, fields: %{"title" => "Plan 2"}} = stored
+      assert item["revision"] == 1
+      assert card(picture(ctx, ws.id), id)["revision"] == stored.revision
+    end
+
+    test "an item carries the card's stored revision in a shared thread, and a member's change naming it as base lands",
+         %{ctx: ctx, actor: actor} do
+      friend = person!("friend")
+      friend_actor = Context.actor(friend.ctx)
+      platform = Arca.Test.Actor.platform()
+
+      {:ok, thread} =
+        Arca.SharedThreads.create(platform, %{title: "Trip", created_by: friend.user.id})
+
+      {:ok, _} = Arca.SharedThreadMembers.seat(platform, thread.id, actor.user_id, friend.user.id)
+      turn = turn!(friend_actor, day!(friend_actor, Date.utc_today()))
+
+      {:ok, [%{id: id}]} =
+        Cards.put(platform, turn.id, %{
+          fence: turn.fence,
+          cards: [%{"title" => "Tickets"}],
+          thread: thread.id,
+          athanor_id: friend_actor.athanor_id
+        })
+
+      cancel!(friend_actor, turn)
+      item = card(picture(ctx, thread.id), id)
+
+      {:ok, credential} =
+        Arca.FrameCredentials.mint(actor, %{
+          user_id: actor.user_id,
+          publisher: "alice",
+          name: "board",
+          version: "1.2.0",
+          version_digest: "sha256:" <> String.duplicate("a", 64),
+          frame_id: "frm_#{System.unique_integer([:positive])}",
+          source_kind: "session",
+          source_id: "c2Vzc2lvbi1oYXNo",
+          deadline: DateTime.add(DateTime.utc_now(), 600, :second),
+          thread: thread.id
+        })
+
+      assert {:ok, %{rows: [_]}} =
+               Cards.send(platform, thread.id, %{
+                 frame: thread.id,
+                 canvas: "t:alice.board:1.2.0",
+                 acts: [base_change(id, item["revision"], "Tickets booked")],
+                 person_id: actor.user_id,
+                 origin: :interactive,
+                 frame_credential: credential.id
+               })
+
+      {:ok, %{cards: [%{card: stored}]}} = Cards.read(platform, thread.id, user: actor.user_id)
+      assert %Prima.Card{revision: 2, fields: %{"title" => "Tickets booked"}} = stored
+      assert item["revision"] == 1
+      assert card(picture(ctx, thread.id), id)["revision"] == stored.revision
+    end
+  end
+
+  defp base_change(id, base, title),
+    do: %{"card" => id, "act" => "change", "set" => %{"title" => title}, "base" => base}
+
   describe "a card's params" do
     test "are handed whole, null for a card that has none, and the shape admits any value there",
          %{ctx: ctx, actor: actor} do
@@ -1241,6 +1327,14 @@ defmodule Cyfr.Providers.CardsTest do
           {parcel, parcel_v["id"]}
         ] ++ for({f, post} <- posts, do: {post, f["post"]})
 
-    %{workspace: ws, names: Map.new(ids ++ questions)}
+    # Each card's stored revision, which its item carries.
+    revisions =
+      for thread <- [ws, today, yesterday],
+          {:ok, %{cards: read}} = Cards.read(actor, thread.id, per_card: 0),
+          %{card: card} <- read,
+          into: %{},
+          do: {card.id, card.revision}
+
+    %{workspace: ws, names: Map.new(ids ++ questions), revisions: revisions}
   end
 end
