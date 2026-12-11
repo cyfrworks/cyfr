@@ -41,6 +41,7 @@ defmodule Emissary.Web.FrameSocketTest do
   import Ecto.Query, only: [from: 2]
   import Prima.Test.Wait
 
+  alias Cyfr.Bus.FrameTold
   alias Cyfr.Test.FrameSocket, as: Socket
   alias Emissary.Web.FrameSocket
   alias Prima.Canvas.Shape
@@ -1995,6 +1996,48 @@ defmodule Emissary.Web.FrameSocketTest do
         assert revisions == Enum.sort(revisions) and revisions == Enum.uniq(revisions)
         refute_receive {:socket, ^socket, %{"stream" => "frame.told"}}, 200
       end
+    end
+
+    test "a tell never returns to the frame that told it, however late, and another frame of the same person hears it at any revision",
+         %{source: source} do
+      fresh_for_the_case!()
+      Prima.Test.RateLimiter.reset!()
+      on_exit(fn -> Prima.Test.RateLimiter.reset!() end)
+      digest = state_canvas!(source)
+      sender = screen!(state_frame!(source, digest, "daily"), ["frame.told"])
+      sibling = screen!(state_frame!(source, digest, "daily"), ["frame.told"])
+      actor = Sanctum.Context.actor(source)
+      # The shelf's scope, one across every day.
+      topic = Cyfr.Bus.frame_told(actor, "daily:" <> actor.athanor_id)
+      :ok = Cyfr.Bus.subscribe(actor, topic)
+
+      tell(sender, "first")
+      assert_receive %FrameTold{value: "first"} = first, @answer_ms
+      assert %{"data" => %{"value" => "first"}} = answer(sibling, 1)
+
+      # Past any count of tells a connection could remember, each its own
+      # second's worth under the frame's 20 a second.
+      for n <- 1..70 do
+        if rem(n, 20) == 0, do: Prima.Test.RateLimiter.reset!()
+        tell(sender, n)
+        assert %{"data" => %{"value" => ^n}} = answer(sibling, 1)
+      end
+
+      assert_receive %FrameTold{value: 70} = last, @answer_ms
+
+      # The first tell delivered again, late: its sender hears nothing.
+      :ok = Cyfr.Bus.broadcast(actor, topic, first)
+      assert %{"data" => %{"value" => "first"}} = answer(sibling, 1)
+      refute_receive {:socket, ^sender, %{"stream" => "frame.told"}}, 300
+
+      # The sibling's tell, at the very revision the sender last chose:
+      # the sender hears it.
+      tell(sibling, "same instant")
+      assert_receive %FrameTold{value: "same instant"} = theirs, @answer_ms
+      assert %{"data" => %{"value" => "same instant"}} = answer(sender, 1)
+      :ok = Cyfr.Bus.broadcast(actor, topic, %{theirs | revision: last.revision})
+      assert %{"data" => %{"value" => "same instant"}} = answer(sender, 1)
+      refute_receive {:socket, ^sibling, %{"stream" => "frame.told"}}, 300
     end
 
     test "in a shared thread, a tell reaches every other member's screen and a put rides the thread's row of no athanor",
