@@ -39,6 +39,7 @@ defmodule Aqua.Steps do
   @sentences %{
     {"aqua", "get"} => "Read Aqua's setup",
     {"aqua", "list"} => "Looked at the crew",
+    {"aqua", "share_offer"} => "Offered to share a tincture",
     {"aqua", "skill_create"} => "Wrote a scroll",
     {"aqua", "skill_file"} => "Wrote a file beside a scroll",
     {"aqua", "skill_get"} => "Read a scroll",
