@@ -475,6 +475,27 @@ defmodule Aqua.Providers.ThreadsTest do
     Arca.Repo.all(from(s in "frame_state", where: s.scope == ^scope, select: s.key))
   end
 
+  # A canvas of the test's own seed, kanban 1.0.0, installed in the
+  # person's athanor as the Compendium page pulls a shipped version.
+  defp kanban!(ctx) do
+    Cyfr.Test.SeedBundle.isolate_from!(Application.fetch_env!(:arca, :seed_path))
+
+    Arca.Test.UnitFixtures.seed_entry!("t", "local", "kanban", "1.0.0",
+      manifest: %{
+        "name" => "kanban",
+        "version" => "1.0.0",
+        "publisher" => "local",
+        "tincture" => %{"canvas" => %{}, "entry" => "index.html"}
+      },
+      files: [{"index.html", "<!doctype html><title>kanban</title>"}]
+    )
+
+    {:ok, _pulled} =
+      PrismWeb.Ops.call_tool(ctx, "entry/pull", %{"reference" => "t:local.kanban:1.0.0"})
+
+    :ok
+  end
+
   defp page_of(thread_id), do: Arca.Repo.get!(Arca.Schemas.Thread, thread_id).page_ref
 
   test "a member's values reach the model inside the outside frame: threads.state and card.read are outside words" do
@@ -737,6 +758,8 @@ defmodule Aqua.Providers.ThreadsTest do
 
   test "a thread the person holds no seat in answers as a missing one, for state, put, page and cards",
        %{me: me, other: other, turn: turn} do
+    # The canvas is the person's own, so the page's refusal is the seat's.
+    kanban!(me)
     {:ok, theirs} = SharedThreads.create(Instances.a(), other, "Not mine")
     id = theirs.id
     missing = {:error, {:not_found, "Thread", id}}
@@ -767,8 +790,7 @@ defmodule Aqua.Providers.ThreadsTest do
 
   test "threads.page places one of the person's canvas versions, which every seat's thread names",
        %{me: me, reader: reader, other: other, thread: thread, turn: turn} do
-    :ok = Sanctum.TestContext.shipped!(me.athanor_id)
-    {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: me)
+    kanban!(me)
 
     assert {:ok, %{thread: thread_id, page: page}} =
              threads(
@@ -821,8 +843,7 @@ defmodule Aqua.Providers.ThreadsTest do
 
   test "page, put and card.put with the turn ended between admission and commit change nothing",
        %{me: me, thread: thread, turn: turn} do
-    :ok = Sanctum.TestContext.shipped!(me.athanor_id)
-    {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: me)
+    kanban!(me)
 
     calls = [
       {&threads/3,
