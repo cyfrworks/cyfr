@@ -58,11 +58,9 @@ defmodule Prima.RateLimiter do
   to a few minutes of DISTINCT key arrivals — small fixed rows, an
   attacker buys table entries, never evictions of security state.
 
-  `check/3` is a read-then-count without a lock: N concurrent boundary
-  requests can each pass the `count >= max` read before any increments, so
-  the overshoot is off-by-concurrency, not off-by-one. Acceptable for an
-  advisory limit (not a security boundary); the storage/authority caps
-  make the same call explicitly at their own sites.
+  `check/4` decides and counts in one atomic step on the key's row, and
+  opens a window in another: callers at one instant never admit past
+  `max` between them, and the count is what was admitted.
 
   `peek/3` answers what `check/3` would at the cap, and counts nothing:
   for a caller that counts only what fails, which asks before its work
@@ -108,29 +106,49 @@ defmodule Prima.RateLimiter do
   @spec check(term(), pos_integer(), pos_integer(), pos_integer()) ::
           :ok | {:deny, pos_integer()}
   def check(key, max, window_ms, cost \\ 1) when is_integer(cost) and cost > 0 do
-    now = System.monotonic_time(:millisecond)
-
-    case :ets.lookup(@table, key) do
-      [{^key, count, window_start}] when now - window_start < window_ms ->
-        if count + cost > max do
-          {:deny, max(div(window_ms - (now - window_start), 1000), 1)}
-        else
-          :ets.update_counter(@table, key, {2, cost})
-          :ok
-        end
-
-      _ when cost > max ->
-        {:deny, max(div(window_ms, 1000), 1)}
-
-      _ ->
-        # Absent or a closed window: start a fresh one.
-        :ets.insert(@table, {key, cost, now})
-        :ok
-    end
+    counted(key, max, window_ms, cost, System.monotonic_time(:millisecond))
   rescue
     ArgumentError ->
       Logger.error("[Prima.RateLimiter] table unavailable; denying request")
       {:deny, 1}
+  end
+
+  # Each write is one atomic step on the key's row: the open window takes
+  # the cost only while it fits, and a fresh window replaces only what is
+  # absent or closed. A window another caller opened between the two is
+  # asked again.
+  defp counted(key, max, window_ms, cost, now) do
+    closed = now - window_ms
+    fits = [{:>, :"$2", closed}, {:"=<", {:+, :"$1", cost}, max}]
+
+    if replaced(key, fits, {:+, :"$1", cost}, :"$2") do
+      :ok
+    else
+      case :ets.lookup(@table, key) do
+        [{^key, count, window_start}] when window_start > closed and count + cost > max ->
+          {:deny, max(div(window_ms - (now - window_start), 1000), 1)}
+
+        [{^key, _count, window_start}] when window_start > closed ->
+          counted(key, max, window_ms, cost, now)
+
+        _absent_or_closed when cost > max ->
+          {:deny, max(div(window_ms, 1000), 1)}
+
+        _absent_or_closed ->
+          if :ets.insert_new(@table, {key, cost, now}) or
+               replaced(key, [{:"=<", :"$2", closed}], cost, now),
+             do: :ok,
+             else: counted(key, max, window_ms, cost, now)
+      end
+    end
+  end
+
+  # The key's row replaced by `{key, count, start}` when `guards` hold of
+  # its count (`$1`) and window start (`$2`).
+  defp replaced(key, guards, count, start) do
+    :ets.select_replace(@table, [
+      {{key, :"$1", :"$2"}, guards, [{{{:const, key}, count, start}}]}
+    ]) == 1
   end
 
   @doc """
