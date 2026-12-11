@@ -1068,14 +1068,15 @@ defmodule Sanctum.SharedThreads do
   its row names and where the thread's copy of its files lies, read
   through their seat in the same statement as the row, and the copy's
   manifest, which is written last, so only a whole copy reads.
-  `{:not_found, "Page", thread_id}` for a thread with no page, and the
-  thread's not-found to anyone not seated there.
+  `{:not_found, "Page", thread_id}` for a thread with no page and for a
+  closed one, whose page no one is served, and the thread's not-found to
+  anyone not seated there.
   """
   @spec page(Prima.Instance.t(), String.t(), String.t()) :: {:ok, page()} | {:error, term()}
   def page(instance, user_id, thread_id) when is_binary(user_id) and is_binary(thread_id) do
     no_page = {:error, {:not_found, "Page", thread_id}}
 
-    with {:ok, %{page_ref: ref, page_digest: digest}} when is_binary(ref) <-
+    with {:ok, %{page_ref: ref, page_digest: digest, archived_at: nil}} when is_binary(ref) <-
            seated(instance, user_id, thread_id),
          {:ok, %Prima.EntryRef{namespace: publisher, name: name, version: version}}
          when is_binary(version) <- Prima.EntryRef.parse(ref),

@@ -851,6 +851,19 @@ defmodule Emissary.Web.CanvasControllerTest do
       daily = viewer_frame!(alice, "page-canvas", digest, "daily")
       assert page(placer_asset, daily.frame_id).status == 404
     end
+
+    test "a closed thread serves no page and no file of it",
+         %{source: alice, asset: asset, frame: frame, thread: thread} do
+      assert served(asset, "page-canvas", "app.js").status == 200
+
+      {:ok, _} =
+        Sanctum.SharedThreads.archive(Arca.Test.SuiteBoot.instance(), alice.user_id, thread.id)
+
+      file = served(asset, "page-canvas", "app.js")
+      assert file.status == 404
+      assert %{"code" => "not_found"} = Jason.decode!(file.resp_body)
+      assert page(asset, frame.frame_id).status == 404
+    end
   end
 
   describe "the SDK" do
