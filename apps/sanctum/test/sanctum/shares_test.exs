@@ -207,6 +207,35 @@ defmodule Sanctum.SharesTest do
     "t:local." <> name
   end
 
+  # A reagent `publisher`.`name` installed in the owner's athanor as the
+  # Compendium installs one, so a standing answer can name its lines.
+  defp reagent!(owner, publisher, name) do
+    now = DateTime.utc_now()
+
+    {:ok, _row} =
+      Arca.EntryStorage.put_entry(Context.actor(owner), %{
+        id: "cmp_#{name}_#{uniq()}",
+        name: name,
+        version: "1.0.0",
+        kind: "r",
+        description: name,
+        tags: "[]",
+        digest: "sha256:" <> String.duplicate("d", 64),
+        release_digest: "sha256:" <> String.duplicate("e", 64),
+        size: 100,
+        exports: "[]",
+        manifest: Jason.encode!(%{"version" => "1.0.0"}),
+        publisher: publisher,
+        publisher_id: "local|local|shares",
+        source: "filesystem",
+        signature_verified: false,
+        inserted_at: now,
+        updated_at: now
+      })
+
+    :ok
+  end
+
   # The owner shares the tincture `reference` with the audience `over`
   # names, everyone unless it says otherwise, under the proof the creation
   # asks. The creation's announcement is taken here; a line's, when there
@@ -1668,6 +1697,48 @@ defmodule Sanctum.SharesTest do
                })
 
       assert Jason.decode!(confirmation!(terry, moved).preview)["details"]["chat"] == bakers.title
+    end
+
+    # No answer the owner could give prevents a share: an item past the
+    # preview's bound is shown cut to it, at a character's edge, and marked.
+    test "an item on its card past the confirmation's bound is shown cut to it, visibly, at a " <>
+           "character's edge",
+         %{terry: terry} do
+      reference = tincture!(terry, ["r:acme.tables"])
+      "t:local." <> name = reference
+      reagent!(terry, "acme", "tables")
+
+      # Cut at the bound, the last character is split: the cut steps back.
+      path =
+        Enum.join(
+          [String.duplicate("a", 208) | List.duplicate(String.duplicate("é", 101), 4)],
+          "/"
+        )
+
+      assert byte_size(path) == 1020
+      line = "storage write " <> path
+
+      assert {:ok, _row} =
+               Sanctum.Questions.set(
+                 terry,
+                 "acme",
+                 "tables",
+                 line,
+                 Sanctum.Questions.line_digest(line),
+                 %Prima.Question.Standing{effect: :allow, caller: {:tincture, "local." <> name}}
+               )
+
+      assert {:error, {:confirmation_required, %{id: id}}} =
+               Shares.create(terry, %{tincture: reference, audience: "everyone"})
+
+      %{"details" => %{"storage" => [shown]}} = Jason.decode!(confirmation!(terry, id).preview)
+      full = "write " <> path
+      assert byte_size(full) > Prima.Confirmation.Preview.max_text()
+      assert String.ends_with?(shown, "…")
+      kept = binary_part(shown, 0, byte_size(shown) - byte_size("…"))
+      assert String.valid?(kept)
+      assert String.starts_with?(full, kept)
+      assert byte_size(kept) == Prima.Confirmation.Preview.max_text() - byte_size("…") - 1
     end
 
     test "a tincture shared to a chat writes one line there by its owner with its visit " <>

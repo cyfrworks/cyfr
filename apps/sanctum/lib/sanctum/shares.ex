@@ -956,7 +956,7 @@ defmodule Sanctum.Shares do
     by_kind =
       Enum.reduce(answers, %{}, fn answer, acc ->
         case answer_item(ctx, answer) do
-          {kind, item} -> Map.update(acc, kind, [item], &[item | &1])
+          {kind, item} -> Map.update(acc, kind, [fitted(item)], &[fitted(item) | &1])
           nil -> acc
         end
       end)
@@ -983,6 +983,24 @@ defmodule Sanctum.Shares do
       {shown, []} -> [{name, shown}]
       {shown, rest} -> [{name, shown}, {name <> "_more", "#{length(rest)} more"}]
     end
+  end
+
+  # An item the confirmation's bound cannot hold whole, cut to it at a
+  # character's edge and marked, so no answer the owner could give
+  # prevents a share; the bound stays the preview's.
+  defp fitted(item) do
+    max = Prima.Confirmation.Preview.max_text()
+
+    if byte_size(item) <= max,
+      do: item,
+      else: whole_characters(binary_part(item, 0, max - byte_size("…"))) <> "…"
+  end
+
+  # A cut that split a character steps back to its start.
+  defp whole_characters(bytes) do
+    if String.valid?(bytes),
+      do: bytes,
+      else: whole_characters(binary_part(bytes, 0, byte_size(bytes) - 1))
   end
 
   # One standing answer as its card names it, by kind, never a value: an
