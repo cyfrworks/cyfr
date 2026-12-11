@@ -693,6 +693,94 @@ defmodule Arca.SharedThreadMembersTest do
       assert state_of(mine.id) == "revoked"
     end
 
+    # The athanor `owner` owns, made once.
+    defp own_athanor!(owner) do
+      athanor = "ath_v1e_#{System.unique_integer([:positive])}"
+      Arca.Test.Actor.ensure_athanor_row(athanor, owner_user_id: owner)
+      athanor
+    end
+
+    # A share of a tincture of the athanor `athanor`, `owner`'s, to
+    # `audience`, a thread's people or everyone, as the store holds one.
+    defp share!({athanor, owner}, audience) do
+      %{
+        id: Prima.UUID7.generate_id("shr"),
+        athanor_id: athanor,
+        publisher: "local",
+        name: "dash",
+        created_by: owner
+      }
+      |> Map.merge(audience)
+      |> Arca.Schemas.Share.changeset()
+      |> Arca.Repo.insert!()
+    end
+
+    # A visit of `share` by `visitor`: a live frame credential of theirs,
+    # in an athanor of their own, naming the share and bound to no thread,
+    # as a visit's frame holds one.
+    defp visit!(visitor, share) do
+      now = DateTime.utc_now()
+
+      Arca.Repo.insert!(%Arca.Schemas.FrameCredential{
+        id: Prima.UUID7.generate_id("frc"),
+        athanor_id: "ath_v1e_#{System.unique_integer([:positive])}",
+        user_id: visitor,
+        publisher: "local",
+        name: "dash",
+        version: "1.0.0",
+        version_digest: "sha256:" <> String.duplicate("e", 64),
+        frame_id: "frm_#{System.unique_integer([:positive])}",
+        source_kind: "session",
+        source_id: "c2Vzc2lvbg",
+        share_id: share.id,
+        deadline: DateTime.add(now, 600, :second),
+        inserted_at: now,
+        updated_at: now
+      })
+    end
+
+    test "a removal and a leave each revoke that member's visits through a share to the thread and answer their owner, keeping another member's, another thread's and everyone's",
+         %{by: by, thread: thread} do
+      owner = person()
+      who = person()
+      other = person()
+
+      for p <- [owner, who, other],
+          do: {:ok, _} = SharedThreadMembers.seat(server(), thread.id, p, by)
+
+      {:ok, elsewhere} = SharedThreads.create(server(), %{title: "Elsewhere", created_by: who})
+      {:ok, _} = SharedThreadMembers.seat(server(), elsewhere.id, other, who)
+
+      sharer = {own_athanor!(owner), owner}
+      here = share!(sharer, %{audience: "thread", thread_id: thread.id})
+      there = share!(sharer, %{audience: "thread", thread_id: elsewhere.id})
+      everyone = share!(sharer, %{audience: "everyone"})
+
+      who_here = visit!(who, here)
+      who_there = visit!(who, there)
+      who_everyone = visit!(who, everyone)
+      other_here = visit!(other, here)
+      other_there = visit!(other, there)
+
+      assert {:ok, %{revoked: [{^who, id}]}} =
+               SharedThreadMembers.remove(server(), thread.id, who, by)
+
+      assert id == who_here.id
+      assert state_of(who_here.id) == "revoked"
+
+      for kept <- [who_there, who_everyone, other_here, other_there],
+          do: assert(state_of(kept.id) == "active")
+
+      assert {:ok, %{ended: false, revoked: [{^other, left}]}} =
+               SharedThreadMembers.leave(server(), thread.id, other)
+
+      assert left == other_here.id
+      assert state_of(other_here.id) == "revoked"
+
+      for kept <- [who_there, who_everyone, other_there],
+          do: assert(state_of(kept.id) == "active")
+    end
+
     test "a card's rows leave the list's unread count and the read mark as they stand",
          %{by: by, thread: thread} do
       who = person()

@@ -12,8 +12,10 @@ defmodule Arca.SecurityTransitions do
   shared threads
   and the invitations their identifier holds there, closes every pair
   they sit in and every shared thread they leave empty, revoking every frame
-  bound to a thread it closes, the surviving members' among them, whose
-  owners it answers (`revoked_thread_frames`), deletes their sessions and revokes the
+  bound to a thread it closes and every visit through a share to it, the
+  surviving members' among them, whose owners it answers
+  (`revoked_thread_frames`) with the owners of the visits its share
+  revocations revoke, deletes their sessions and revokes the
   keys they created and the keys of their athanor, the frame
   credentials (`Arca.FrameCredentials`), paired clients
   (`Arca.PairedClients`), the passkeys that signed in here among them, and
@@ -334,7 +336,7 @@ defmodule Arca.SecurityTransitions do
           {left, ended} = leave_shared_threads(user_id, identifier, threads, now)
           thread_frames = Enum.flat_map(ended, &Arca.SharedThreads.closed!/1)
 
-          with {:ok, share_ids} <- revoke_shares(actor.instance, retire),
+          with {:ok, share_ids, visits} <- revoke_shares(actor.instance, retire),
                :ok <- deny_holds(user_id, retire) do
             %{
               empty_change()
@@ -361,7 +363,7 @@ defmodule Arca.SecurityTransitions do
                 revoked_share_ids: share_ids,
                 left_shared_thread_ids: left,
                 archived_shared_thread_ids: ended,
-                revoked_thread_frames: Enum.sort(thread_frames)
+                revoked_thread_frames: Enum.sort(thread_frames ++ visits)
             }
             |> Map.put(:ended_offers, ended_offers)
           end
@@ -437,16 +439,17 @@ defmodule Arca.SecurityTransitions do
   end
 
   # Every share of the athanors `athanor_ids` revoked, last in the
-  # transition, after every row the standing order takes before the shares.
+  # transition, after every row the standing order takes before the shares,
+  # with the owners of the visits each revoked.
   defp revoke_shares(instance, athanor_ids) do
-    Enum.reduce_while(athanor_ids, {:ok, []}, fn athanor_id, {:ok, acc} ->
+    Enum.reduce_while(athanor_ids, {:ok, [], []}, fn athanor_id, {:ok, acc, visits} ->
       case Arca.Shares.revoke_by_athanor(Prima.Actor.in_athanor(instance, athanor_id)) do
-        {:ok, %{share_ids: ids}} -> {:cont, {:ok, acc ++ ids}}
+        {:ok, %{share_ids: ids, frames: frames}} -> {:cont, {:ok, acc ++ ids, visits ++ frames}}
         {:error, _} = error -> {:halt, error}
       end
     end)
     |> case do
-      {:ok, ids} -> {:ok, Enum.sort(ids)}
+      {:ok, ids, visits} -> {:ok, Enum.sort(ids), visits}
       error -> error
     end
   end

@@ -1397,6 +1397,83 @@ defmodule Arca.SecurityTransitionsTest do
       assert again.revoked_share_ids == []
     end
 
+    # A share of a tincture of the athanor `athanor`, `owner`'s, to
+    # `audience`, as the store holds one.
+    defp tincture_share!(athanor, owner, audience) do
+      %{
+        id: Prima.UUID7.generate_id("shr"),
+        athanor_id: athanor.id,
+        publisher: "acme",
+        name: "dash",
+        created_by: owner.id
+      }
+      |> Map.merge(audience)
+      |> Arca.Schemas.Share.changeset()
+      |> Arca.Repo.insert!()
+    end
+
+    # A visit of `share` by `visitor`: a live frame credential of theirs,
+    # in their own athanor, naming the share and bound to no thread.
+    defp visit!({visitor, athanor}, share) do
+      id = frame!(athanor.id, visitor.id)
+
+      {1, _} =
+        Arca.Repo.update_all(from(f in Arca.Schemas.FrameCredential, where: f.id == ^id),
+          set: [share_id: share.id]
+        )
+
+      id
+    end
+
+    test "a denial of a pair's sharer closes the pair and revokes the other member's visit through the share to it, answering its owner once" do
+      {user, own} = owner!()
+      {peer, theirs} = visitor = owner!()
+      _together = shared_thread!(peer.id, [user.id])
+      {:ok, {:made, pair}} = Arca.SharedThreads.pair(server(), user.id, peer.id)
+      share = tincture_share!(own, user, %{audience: "thread", thread_id: pair.id})
+      visit = visit!(visitor, share)
+      # Another's visit of the peer's own share, which the denial does not end.
+      apart = visit!(owner!(), tincture_share!(theirs, peer, %{audience: "everyone"}))
+
+      assert {:ok, change} =
+               SecurityTransitions.deny_user(server(), user.id, slot: :none, verify: admit())
+
+      assert pair.id in change.archived_shared_thread_ids
+      assert change.revoked_share_ids == [share.id]
+      assert change.revoked_thread_frames == [{peer.id, visit}]
+      assert frame_state(visit) == "revoked"
+      assert frame_state(apart) == "active"
+    end
+
+    test "a denial of a share's owner answers the owners of every visit its share revocations revoked, and none of another's share" do
+      {user, own} = owner!()
+      {peer, _} = visitor = owner!()
+      {third, _} = other = owner!()
+      {stranger, elsewhere} = owner!()
+      # A thread the denial leaves open: the peer and a third stay seated.
+      kept = shared_thread!(peer.id, [user.id, third.id])
+      to_everyone = tincture_share!(own, user, %{audience: "everyone"})
+      to_kept = tincture_share!(own, user, %{audience: "thread", thread_id: kept.id})
+      theirs = tincture_share!(elsewhere, stranger, %{audience: "everyone"})
+
+      peer_everyone = visit!(visitor, to_everyone)
+      third_kept = visit!(other, to_kept)
+      peer_theirs = visit!(visitor, theirs)
+
+      assert {:ok, change} =
+               SecurityTransitions.deny_user(server(), user.id, slot: :none, verify: admit())
+
+      assert change.archived_shared_thread_ids == []
+      assert change.revoked_share_ids == Enum.sort([to_everyone.id, to_kept.id])
+
+      assert change.revoked_thread_frames ==
+               Enum.sort([{peer.id, peer_everyone}, {third.id, third_kept}])
+
+      assert frame_state(peer_everyone) == "revoked"
+      assert frame_state(third_kept) == "revoked"
+      assert frame_state(peer_theirs) == "active"
+    end
+
     test "a share created after a denial is refused, and a denial's failure keeps its shares" do
       terry = Arca.Test.Shares.owner!()
       share = shared!(terry)

@@ -77,7 +77,9 @@ defmodule Arca.SharedThreads do
   the thread revokes those frames in its own transaction and answers
   their owners (`revoke_frames!/2`): a close every frame bound to the
   thread, with every seat's marks (`closed!/1`), a page replaced every
-  frame of the page before.
+  frame of the page before. Every end but a page replaced also revokes
+  the visits through a share to the thread's people (`Arca.Shares`), a
+  seat's end its person's.
 
   A row crosses as a plain map (`Arca.Data`). A refusal is `:not_found`,
   `:archived` (a placement in a closed thread),
@@ -92,7 +94,7 @@ defmodule Arca.SharedThreads do
 
   import Ecto.Query
 
-  alias Arca.Schemas.{FrameCredential, SharedThreadMember, Thread}
+  alias Arca.Schemas.{FrameCredential, Share, SharedThreadMember, Thread}
   alias Arca.SharedThreadMembers
 
   @typedoc "A shared thread row, as a plain map."
@@ -754,18 +756,20 @@ defmodule Arca.SharedThreads do
   end
 
   @doc false
-  # Revoke every frame bound to the thread `thread_id` that `filters`
-  # name (`user_id:` a person's, `digest:` a page's), inside the caller's
-  # transaction under the thread's lock, and answer their owners, read
-  # first (`Arca.FrameCredentials.owners/1`). A frame's row is its
-  # viewer's, in their own athanor; the thread binds it.
+  # Revoke every frame bound to the thread `thread_id`, and every visit
+  # through a share to its people, that `filters` name (`user_id:` a
+  # person's, `digest:` a page's), inside the caller's transaction under
+  # the thread's lock, and answer their owners, read first
+  # (`Arca.FrameCredentials.owners/1`). A frame's row is its viewer's, in
+  # their own athanor; the thread binds it, or the share it names does. A
+  # page replaced ends no visit's right, so `digest:` takes no visit.
   @spec revoke_frames!(String.t(), keyword()) :: [{String.t(), String.t()}]
   # arca:db-raise-ok a step inside the caller's transaction.
   def revoke_frames!(thread_id, filters) when is_binary(thread_id) and is_list(filters) do
     Arca.Repo.Errors.bound!()
 
     query =
-      Enum.reduce(filters, from(f in FrameCredential, where: f.thread == ^thread_id), fn
+      Enum.reduce(filters, framed(thread_id, Keyword.has_key?(filters, :digest)), fn
         {:user_id, user_id}, query -> where(query, [f], f.user_id == ^user_id)
         {:digest, digest}, query -> where(query, [f], f.version_digest == ^digest)
       end)
@@ -773,6 +777,22 @@ defmodule Arca.SharedThreads do
     owners = Arca.FrameCredentials.owners(query)
     Arca.FrameCredentials.revoke_all(query)
     owners
+  end
+
+  # The frames bound to the thread, and unless a page alone is replaced,
+  # the visits through a share to its people: each names the share, a
+  # row of the sharer's athanor read by the thread across athanors.
+  defp framed(thread_id, true = _page?),
+    do: from(f in FrameCredential, where: f.thread == ^thread_id)
+
+  defp framed(thread_id, false = _page?) do
+    shares =
+      from(s in Share,
+        where: s.audience == "thread" and s.thread_id == ^thread_id,
+        select: s.id
+      )
+
+    from(f in FrameCredential, where: f.thread == ^thread_id or f.share_id in subquery(shares))
   end
 
   # Whose thread it is, which no write changes: the lock a reopening takes
