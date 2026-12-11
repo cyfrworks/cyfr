@@ -7,6 +7,7 @@ import {
   clearNote,
   deliveryNote,
   draftOf,
+  emptyWords,
   keepDraft,
   overview,
   pick,
@@ -95,7 +96,7 @@ export default function Overview() {
           <FigureBox key={figure.id} figure={figure} />
         ))}
       </div>
-      {empty && <p className="empty">No cards yet. Aqua writes them here as you talk.</p>}
+      {empty && <p className="empty">{emptyWords(state.thread)}</p>}
       <div className="cols">
         <div className="col">
           <section className="sec" aria-label="Open">

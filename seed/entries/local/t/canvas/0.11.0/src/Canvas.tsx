@@ -6,6 +6,7 @@ import {
   answerCard,
   boundWords,
   draftOf,
+  emptyWords,
   keepDraft,
   atWork,
   attentionColumn,
@@ -221,7 +222,7 @@ function Thread({ state }: { state: State }) {
         streams={[CARDS]}
       >
         {view.open.length === 0 && view.closed.length === 0 ? (
-          known && <p className="empty">No cards yet. Aqua writes them here as you talk.</p>
+          known && <p className="empty">{emptyWords(state.thread)}</p>
         ) : (
           <div className="items">
             {view.open.map((card) => (

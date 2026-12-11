@@ -91,6 +91,7 @@ import {
   told,
   week
 } from "../../../../../seed/entries/local/t/canvas/0.11.0/src/model.ts"
+import * as canvasModel from "../../../../../seed/entries/local/t/canvas/0.11.0/src/model.ts"
 
 const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.11.0/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
@@ -837,7 +838,7 @@ describe("the delivery contract", () => {
     const thread = component("Thread")
     assert.match(thread, /const known = told\(state, CARDS\);/)
     assert.match(thread, /count=\{known \? `\$\{view\.openCount\} open` : undefined\}/)
-    assert.match(thread, /\? \(\s*known && <p className="empty">No cards yet\./)
+    assert.match(thread, /\? \(\s*known && <p className="empty">\{emptyWords\(state\.thread\)\}<\/p>/)
     assert.match(thread, /count=\{known \? String\(view\.threads\.length \+ view\.threadsMore\) : undefined\}/)
     assert.match(thread, /\? \(\s*known && <p className="empty">No workspace threads\./)
     assert.match(component("Runs"), /\? \(\s*told\(state, "runs\.changes"\) && \(\s*<p className="empty">No runs yet\./)
@@ -2027,6 +2028,15 @@ describe("a shared thread", () => {
       page(),
       /if \(state\.thread\?\.kind === "shared"\) \{\s*return \(\s*<main className="stacked">\s*<Heading state=\{state\} now=\{now\} \/>\s*<Thread state=\{state\} \/>\s*<\/main>\s*\);\s*\}/
     )
+  })
+
+  test("an empty board there says what is true there: a card appears when someone adds one or asks their Aqua to, as no Aqua writes one unasked", () => {
+    assert.match(page(), /known && <p className="empty">\{emptyWords\(state\.thread\)\}<\/p>/)
+    assert.doesNotMatch(page(), /Aqua writes them here as you talk/)
+    assert.equal(canvasModel.emptyWords(bound(EMPTY, SHARED.reply.canvas.thread).thread), "No cards yet. A card appears here when someone adds one or asks their Aqua to.")
+    // A thread of the person's own keeps its words.
+    assert.equal(canvasModel.emptyWords({kind: "workspace", id: "t", title: "T"}), "No cards yet. Aqua writes them here as you talk.")
+    assert.equal(canvasModel.emptyWords({kind: "daily", id: "daily", title: ""}), "No cards yet. Aqua writes them here as you talk.")
   })
 })
 

@@ -12,6 +12,7 @@ import {
   deliveryNote,
   dismissCard,
   draftOf,
+  emptyWords,
   keepDraft,
   layout,
   memberLabel,
@@ -208,7 +209,7 @@ export default function Village() {
             </p>
           )}
           {view.unsent && <p className="note">{view.unsent}</p>}
-          {empty && <p className="note">No cards yet. Aqua writes them here as you talk.</p>}
+          {empty && <p className="note">{emptyWords(state.thread)}</p>}
           {note && <p className="note">{note}</p>}
           {state.refusal && <p className="refusal">{state.refusal}</p>}
         </header>

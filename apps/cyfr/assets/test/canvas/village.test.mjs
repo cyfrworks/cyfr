@@ -43,6 +43,7 @@ import {
   start,
   village
 } from "../../../../../seed/entries/local/t/village/1.1.0/src/model.ts"
+import * as model from "../../../../../seed/entries/local/t/village/1.1.0/src/model.ts"
 
 const VERSION = new URL("../../../../../seed/entries/local/t/village/1.1.0/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
@@ -442,6 +443,15 @@ describe("a shared thread", () => {
     assert.equal(view.title, SHARED.title)
     assert.deepEqual(keyed(view), keyed(village(pictured(), NOW)))
     assert.equal(village(bound(EMPTY, SHARED), NOW).title, SHARED.title)
+  })
+
+  test("an empty board there says what is true there: a card appears when someone adds one or asks their Aqua to, as no Aqua writes one unasked", () => {
+    assert.match(page(), /\{empty && <p className="note">\{emptyWords\(state\.thread\)\}<\/p>\}/)
+    assert.doesNotMatch(page(), /Aqua writes them here as you talk/)
+    assert.equal(model.emptyWords(bound(EMPTY, SHARED).thread), "No cards yet. A card appears here when someone adds one or asks their Aqua to.")
+    // A thread of the person's own keeps its words.
+    assert.equal(model.emptyWords({kind: "workspace", id: "t", title: "T"}), "No cards yet. Aqua writes them here as you talk.")
+    assert.equal(model.emptyWords({kind: "daily", id: "daily", title: ""}), "No cards yet. Aqua writes them here as you talk.")
   })
 })
 

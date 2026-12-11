@@ -187,6 +187,15 @@ export function bound(state: State, thread: unknown): State {
   return { ...state, thread: { kind: thread.kind, id: thread.id, title: text(thread.title) } };
 }
 
+// What an empty board says once the cards are told. In a shared thread no
+// Aqua writes a card unasked, so there a card appears when someone adds
+// one or asks their Aqua to.
+export function emptyWords(thread: Thread | null): string {
+  return thread?.kind === "shared"
+    ? "No cards yet. A card appears here when someone adds one or asks their Aqua to."
+    : "No cards yet. Aqua writes them here as you talk.";
+}
+
 // One change of the stream, whole, at `revision`: kept only above the
 // revision its item last had, an equal one being the same change heard
 // again.

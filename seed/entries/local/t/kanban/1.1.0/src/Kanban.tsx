@@ -13,6 +13,7 @@ import {
   dismissCard,
   draftOf,
   dropped,
+  emptyWords,
   keepDraft,
   moveCard,
   openEdit,
@@ -205,7 +206,7 @@ export default function Kanban() {
       </header>
       {note && <p className="note">{note}</p>}
       {state.refusal && <p className="refusal">{state.refusal}</p>}
-      {empty && <p className="empty">No cards yet. Aqua writes them here as you talk.</p>}
+      {empty && <p className="empty">{emptyWords(state.thread)}</p>}
       <div className="board">
         {view.columns.map((column) => (
           <section
