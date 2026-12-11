@@ -468,7 +468,6 @@ describe("a canvas's send of acts on cards", () => {
       ["open", (call) => ({ref: "t:local.vault", call}), (call) => ["opened", {call, outcome: "cancelled"}]],
       ["prefs", (call) => ({...shellArgs("prefs"), call}), (call) => ["prefs", {call, outcome: "cancelled", ...prefs}]],
       ["show", () => shellArgs("show"), null],
-      ["ask", () => shellArgs("ask"), null],
       ["settings", () => shellArgs("settings"), null]
     ]
 

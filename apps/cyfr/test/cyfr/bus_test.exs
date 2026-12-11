@@ -4,8 +4,7 @@
 defmodule Cyfr.BusTest do
   @moduledoc """
   The bus owns every topic: the tenant prefix and its refusals, the exact
-  global roster, the page scope and the checks every publish and subscribe
-  passes. `Cyfr.BusSourceScanTest` reads the tree for what no other `lib`
+  global roster and the checks every publish and subscribe passes. `Cyfr.BusSourceScanTest` reads the tree for what no other `lib`
   tree may do.
   """
   use ExUnit.Case, async: false
@@ -13,12 +12,10 @@ defmodule Cyfr.BusTest do
   alias Cyfr.Bus
 
   alias Cyfr.Bus.{
-    AquaAsk,
     Cards,
     Execution,
     FrameState,
     Notify,
-    Ping,
     Progress,
     Session,
     VaultEntry
@@ -232,18 +229,6 @@ defmodule Cyfr.BusTest do
     end
   end
 
-  describe "the page topics" do
-    test "stay on this node and carry their own structs" do
-      page = Bus.aqua_ask("phx-1")
-      assert :ok = Bus.subscribe_page(page)
-      assert :ok = Bus.broadcast_page(page, AquaAsk.new("About the runs widget: "))
-      assert_receive %AquaAsk{sentence: "About the runs widget: "}
-
-      assert_raise ArgumentError, fn -> Bus.broadcast_page(page, Ping.new(page)) end
-      assert_raise ArgumentError, fn -> Bus.subscribe_page(Bus.sessions()) end
-    end
-  end
-
   describe "a tenant publish" do
     setup do
       test = self()
@@ -412,14 +397,6 @@ defmodule Cyfr.BusTest do
       created = %{Session.new(:created) | instance: instance}
 
       held(fn -> Bus.broadcast_global(instance, topic, created) end, created)
-    end
-
-    test "of a page payload raises, and publishes once after the commit" do
-      topic = Bus.aqua_ask("phx-held")
-      :ok = Bus.subscribe_page(topic)
-      asked = AquaAsk.new("About the held widget: ")
-
-      held(fn -> Bus.broadcast_page(topic, asked) end, asked)
     end
   end
 
@@ -625,7 +602,6 @@ defmodule Cyfr.BusTest do
     test "refuses a key that is not a tenant row, or a subject its row does not take" do
       for {key, subject} <- [
             {:sessions, nil},
-            {:aqua_ask, "x"},
             {:no_such_topic, nil},
             {:connections, "x"},
             {:program_rows, "x"},

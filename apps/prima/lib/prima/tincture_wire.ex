@@ -165,8 +165,6 @@ defmodule Prima.TinctureWire do
     * `prefs` — write the desktop's preferences: `args.document`, an
       object (what it may hold is `Prima.CanvasPrefs`'), and `args.call`,
       the number its answer carries back;
-    * `ask` — ask Aqua about a widget: `args.widget`, a widget id
-      (`widget?/1`). The sentence Aqua's panel opens with is Prism's;
     * `settings` — open one of Prism's pages: `args.page`, a page's key
       (`page?/1`), and optionally `args.ref` (`subject_id?/1`), the record
       on that page to open at; which pages exist, and which take a record,
@@ -209,8 +207,8 @@ defmodule Prima.TinctureWire do
   asks the shell for the person's own chord, which tiles the active
   tincture or moves threads, and which frame is shown is otherwise the
   shell's and the person's. Which verbs the shell acts on is the shell's,
-  by the frame's kind: `failed`, `prefs`, `ask`, `settings`, `show` and
-  `card` only from a canvas (`canvas_verbs/0`), `request` only from an
+  by the frame's kind: `failed`, `prefs`, `settings`, `show` and `card`
+  only from a canvas (`canvas_verbs/0`), `request` only from an
   app, and `key` from any frame. A canvas runs no operation and asks the
   person for none.
 
@@ -317,8 +315,8 @@ defmodule Prima.TinctureWire do
   @idle_ms 60_000
   @close_codes %{unreadable: 4400, too_big: 1009, replaced: 4409, idle: 1000, closing: 1001}
 
-  @verbs ~w(open close title ready credential failed prefs ask settings request show card key)a
-  @canvas_verbs ~w(failed prefs ask settings show card)a
+  @verbs ~w(open close title ready credential failed prefs settings request show card key)a
+  @canvas_verbs ~w(failed prefs settings show card)a
   @stages ~w(load runtime)
   @key_directions ~w(previous next)
 
@@ -366,8 +364,6 @@ defmodule Prima.TinctureWire do
                  )
   # CYFR's own ceiling on a canonical name, not WIT's.
   @max_function_name_bytes 512
-  # A widget's id, as the canvas block spells it.
-  @desktop_id ~r/\A[a-z][a-z0-9_-]{0,62}\z/
   @page ~r/\A[a-z][a-z0-9_]{0,31}\z/
   @subject_id ~r/\A[A-Za-z0-9][A-Za-z0-9_.:@\/-]{0,255}\z/
   @request_id ~r/\Areq_[A-Za-z0-9_-]{16,64}\z/
@@ -392,7 +388,6 @@ defmodule Prima.TinctureWire do
           | :credential
           | :failed
           | :prefs
-          | :ask
           | :settings
           | :request
           | :show
@@ -457,7 +452,7 @@ defmodule Prima.TinctureWire do
 
   @doc """
   The shell verbs the shell takes from a canvas alone, `failed`, `prefs`,
-  `ask`, `settings`, `show` and `card`: from any other frame it drops them.
+  `settings`, `show` and `card`: from any other frame it drops them.
   """
   @spec canvas_verbs() :: [verb()]
   def canvas_verbs, do: @canvas_verbs
@@ -465,10 +460,6 @@ defmodule Prima.TinctureWire do
   @doc "The stages a `failed` message names: the page's load, or its run after it."
   @spec stages() :: [String.t()]
   def stages, do: @stages
-
-  @doc "Whether `id` is a widget's id, as the canvas block's `prefs` spells one."
-  @spec widget?(term()) :: boolean()
-  def widget?(id), do: is_binary(id) and Regex.match?(@desktop_id, id)
 
   @doc "Whether `page` is a page's key as Prism names its pages: a lowercase name."
   @spec page?(term()) :: boolean()
@@ -1668,12 +1659,6 @@ defmodule Prima.TinctureWire do
 
   defp shell_args(:prefs, _args),
     do: {:error, "prefs carries exactly a document, an object, and its call"}
-
-  defp shell_args(:ask, %{"widget" => widget} = args) when map_size(args) == 1 do
-    if widget?(widget), do: {:ok, args}, else: {:error, "ask names a widget by its id"}
-  end
-
-  defp shell_args(:ask, _args), do: {:error, "ask names a widget by its id"}
 
   defp shell_args(:settings, %{"page" => page} = args) when map_size(args) in [1, 2] do
     cond do

@@ -100,7 +100,6 @@ A canvas's own calls, and what `installed` tells it of each tincture:
 | Call | Carried by |
 |---|---|
 | `cyfr.prefs(document)` | the shell's port, `prefs` |
-| `cyfr.ask(widget)` | the shell's port, `ask` |
 | `cyfr.settings(page, ref)` | the shell's port, `settings` |
 | `cyfr.show(file)` | the shell's port, `show` |
 | `cyfr.card(acts)` | the shell's port, `card` |

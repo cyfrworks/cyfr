@@ -2166,7 +2166,6 @@ defmodule Cyfr.DocsDriftTest do
     title: "title",
     credential: "name",
     prefs: "document",
-    ask: "widget",
     settings: "page, ref",
     request: "operation, args",
     show: "file",

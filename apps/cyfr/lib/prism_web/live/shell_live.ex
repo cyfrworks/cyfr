@@ -19,7 +19,7 @@ defmodule PrismWeb.ShellLive do
 
   # A canvas's verbs that move the person's screen, which it sends only
   # while it is shown to the person: under no Dashboard page.
-  @moves_the_screen [:open, :ask, :settings, :show]
+  @moves_the_screen [:open, :settings, :show]
 
   # How long after the first gesture not yet written the layout is
   # written: every gesture made meanwhile folds into that one write.
@@ -52,9 +52,8 @@ defmodule PrismWeb.ShellLive do
   one panel, which holds the list of the person's threads at the screen's
   left edge and, for the thread picked, its Aqua tab and, for a shared
   thread, its chat tab. The panel is this view's nested LiveView, so it
-  too stays while the pages change. A desktop's `ask` reaches the panel
-  on its own topic (`Cyfr.Bus.aqua_ask/1`); it gets no frame's port, and
-  no message body enters a frame.
+  too stays while the pages change. It gets no frame's port, and no
+  message body enters a frame.
 
   The document's end ends the shell: `terminate/2` writes any gesture
   still waiting to be written (once more on the newer layout when another
@@ -245,9 +244,7 @@ defmodule PrismWeb.ShellLive do
   declares when it names one, which the app is handed at its handshake
   or, open already, as it is opened again; `prefs` writes the person's preferences for the canvas over
   the revision this view handed the frame or last answered it
-  (`Compendium.put_desktop_prefs/5`); `ask` opens Aqua's panel beside the
-  page with Prism's own sentence naming a widget the version declares
-  (`Cyfr.Bus.AquaAsk`); `card` runs the canvas's acts on cards as
+  (`Compendium.put_desktop_prefs/5`); `card` runs the canvas's acts on cards as
   `card.act` through the gate as the person, once the Compendium has held
   them to the frame's thread, its credential's standing on the release,
   the version's declared acts, the cards and choices the thread's
@@ -584,7 +581,6 @@ defmodule PrismWeb.ShellLive do
       |> assign(:person, %{"name" => nil})
       |> assign(:prefs_held, %{})
       |> assign(:chrome, nil)
-      |> assign(:aqua_ask, Cyfr.Bus.aqua_ask(socket.id))
       |> assign(:aqua_panel, nil)
       |> assign(:browser_shown, %{})
       |> assign(:playground_pages, %{})
@@ -1316,15 +1312,15 @@ defmodule PrismWeb.ShellLive do
   defp canvas_verb(socket, %{key: {:validation, _}}, _verb), do: drop_message(socket)
 
   # From the canvas the glass shows, live, `ready`, a failure at either
-  # stage, `open`, `card`, `prefs`, `ask`, `settings` and `show` act; a
+  # stage, `open`, `card`, `prefs`, `settings` and `show` act; a
   # canvas runs no operation and asks the person for none, so its
   # `request`, or any other verb, is dropped unanswered. A hidden canvas,
   # frozen or not the one shown, acts on nothing, its open, write, send or
   # request told `cancelled`, but its `ready` makes it ready and its failure
   # marks it died, which falls it back once it is shown (`put_frames/2`).
   # Under a Dashboard page (`covered`) the canvas is not shown to the
-  # person either: what would move their screen, its `open`, `ask`,
-  # `settings` and `show`, is dropped as a hidden canvas's is, while its
+  # person either: what would move their screen, its `open`, `settings`
+  # and `show`, is dropped as a hidden canvas's is, while its
   # sends of acts and writes of its preferences, which move nothing, run.
   defp canvas_verb(socket, %{key: {:canvas, subject}, state: state} = frame, decoded) do
     shown =
@@ -1367,15 +1363,8 @@ defmodule PrismWeb.ShellLive do
     do: write_prefs(socket, frame, document, args["call"])
 
   # A shared thread's page puts nothing before the viewer's own Aqua or
-  # their settings: its `ask` and `settings` are dropped, whatever they
-  # name, as its prefs and open are refused.
-  defp live_canvas_verb(socket, %{key: {:canvas, subject}} = frame, %{
-         verb: :ask,
-         args: %{"widget" => widget}
-       }) do
-    if shared?(subject), do: drop_message(socket), else: ask(socket, frame, widget)
-  end
-
+  # their settings: its `settings` is dropped, whatever it names, as its
+  # prefs and open are refused.
   defp live_canvas_verb(socket, %{key: {:canvas, subject}}, %{
          verb: :settings,
          args: %{"page" => page} = args
@@ -1844,30 +1833,7 @@ defmodule PrismWeb.ShellLive do
   defp decided(socket, frame, call, outcome, reason),
     do: answer(socket, frame, "decided", Prima.TinctureWire.decided(call, outcome, reason))
 
-  # ---- asking Aqua, and Prism's pages -----------------------------------------
-
-  # The person asked Aqua about one of the canvas's widgets: the panel
-  # opens with a sentence Prism writes, naming the widget and the canvas
-  # by what its declaration and the listing call them and nothing the page
-  # shows, after any draft the person had, and sends nothing.
-  defp ask(
-         socket,
-         %{key: {:canvas, _subject}, desktop: %{prefs: %{widgets: widgets}}} = frame,
-         widget
-       )
-       when is_map_key(widgets, widget) do
-    name =
-      case Enum.find(cards(socket), &(&1.id == frame.tincture_id)) do
-        %{name: name} when is_binary(name) -> name
-        _unlisted -> frame.reference.name
-      end
-
-    sentence = "About the #{widget} widget on my #{name} canvas: "
-    :ok = Cyfr.Bus.broadcast_page(socket.assigns.aqua_ask, Cyfr.Bus.AquaAsk.new(sentence))
-    socket
-  end
-
-  defp ask(socket, _frame, _widget), do: drop_message(socket)
+  # ---- files, and Prism's pages ----------------------------------------------
 
   # A file of a card of the thread the frame's credential is bound to: a
   # picture opens in the shell's own large view over the canvas, the one
@@ -4458,7 +4424,6 @@ defmodule PrismWeb.ShellLive do
             Map.merge(
               %{
                 "ui_mode" => Prism.Mode.mode(assigns[:ui_mode]),
-                "aqua_ask" => @aqua_ask,
                 "entry" => @request_entry,
                 "peer" => @request_peer
               },

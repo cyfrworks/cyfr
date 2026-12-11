@@ -554,8 +554,8 @@ describe("what does not decode", () => {
     assert.throws(() => shellMessage("focus", frame))
   })
 
-  test("press and grant are no verb, refused as any unknown verb is, and request is none of a canvas's", () => {
-    for (const verb of ["press", "grant"]) {
+  test("press, grant and ask are no verb, refused as any unknown verb is, and request is none of a canvas's", () => {
+    for (const verb of ["press", "grant", "ask"]) {
       const refused = fixture.shell_invalid.filter(({message}) => message.verb === verb)
       assert.equal(refused.length, 1, verb)
       assert.deepEqual(decodeShellMessage(refused[0].message), {ok: false, error: "unknown verb"}, verb)

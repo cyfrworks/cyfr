@@ -19,7 +19,7 @@ defmodule Cyfr.BusSourceScanTest do
             Cyfr.Boundaries.scan_exclusions()
 
   @topic_literals ~w("tenant: "sanctum:vault "sanctum:athanor "sanctum:caller "sanctum:sessions
-                     "platform:notify "health_check: "page: "bus: "thread: "execution:events
+                     "platform:notify "health_check: "bus: "thread: "execution:events
                      "progress: "cyfr:schedule_completions "cyfr:settings_changed
                      "aqua:crew_deliveries "aqua:schedule_turns "aqua:page_calls)
 

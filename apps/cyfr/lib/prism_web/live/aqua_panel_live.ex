@@ -113,12 +113,6 @@ defmodule PrismWeb.AquaPanelLive do
   tab, the list when no External thread is picked. A `ref` naming none of
   the person's threads opens on the pick.
 
-  A page may ask it about something it shows (`Cyfr.Bus.AquaAsk`, on the
-  page's own topic the session names, `aqua_ask`): a closed panel opens on
-  the thread on screen, an External thread on its Aqua tab, and its pane
-  takes Prism's sentence after the draft the person has, attaching and
-  sending nothing.
-
   Open, the panel is an overlay that takes no room from the page
   (`assets/js/aqua_panel/`). Its order among the desktop's layers is
   `PrismWeb.CanvasLive`'s. On the desk it moves and resizes (`AquaPanel`,
@@ -192,7 +186,6 @@ defmodule PrismWeb.AquaPanelLive do
   @impl true
   def mount(_params, session, socket) do
     token = CyfrWeb.SessionCookie.token(session, socket.assigns.context.instance)
-    aqua_ask = session["aqua_ask"]
 
     socket =
       socket
@@ -210,7 +203,6 @@ defmodule PrismWeb.AquaPanelLive do
       |> assign(:all, nil)
       |> assign(:pane, nil)
       |> assign(:ui_mode, session["ui_mode"])
-      |> assign(:asked, nil)
       |> assign(:daily_waits, false)
       |> assign(:screen, "daily")
       |> assign(:tab, "thread")
@@ -255,7 +247,6 @@ defmodule PrismWeb.AquaPanelLive do
       |> assign(:chat_asks, %{})
 
     if connected?(socket) do
-      if is_binary(aqua_ask), do: Cyfr.Bus.subscribe_page(aqua_ask)
       # The desktop opens the panel for a canvas's settings.
       if pid = socket.parent_pid, do: send(pid, {:aqua_panel, self()})
 
@@ -1349,30 +1340,14 @@ defmodule PrismWeb.AquaPanelLive do
   # tell the panel
   # ============================================================================
 
-  # The page asked about something it shows: a closed panel opens on the
-  # thread on screen, an External thread on its Aqua tab, and the pane
-  # takes the sentence once it is live.
+  # The pane is live: this is where a thread switch goes, and the room and
+  # its sight are told it again.
   @impl true
-  def handle_info(%Cyfr.Bus.AquaAsk{sentence: sentence}, %{assigns: %{phase: :ready}} = socket) do
-    socket = assign(socket, :asked, sentence)
-
-    socket =
-      if socket.assigns.open,
-        do: socket,
-        else: socket |> open_on(nil) |> remember()
-
-    {:noreply, socket |> assign(:to, "aqua") |> assign(:showing, "thread") |> pass_asked()}
-  end
-
-  def handle_info(%Cyfr.Bus.AquaAsk{}, socket), do: {:noreply, socket}
-
-  # The pane is live: this is where a thread switch goes, an ask waiting
-  # for it is handed over, and the room and its sight are told it again.
   def handle_info({:pane, _pane, {:ready, pid, thread_id}}, socket) do
     socket = assign(socket, pane: pid, told_room: nil, told_sight: nil)
     current = socket.assigns.thread && socket.assigns.thread.id
     socket = if current != thread_id, do: switch_pane(socket, socket.assigns.thread), else: socket
-    {:noreply, pass_asked(socket)}
+    {:noreply, socket}
   end
 
   # The pane asked for a thread of the person's: a crew member's thread or
@@ -1600,16 +1575,6 @@ defmodule PrismWeb.AquaPanelLive do
 
   defp on_tab(socket, :chat), do: on_tab(socket, :list)
   defp on_tab(socket, :aqua), do: socket
-
-  # The sentence goes to the pane once it is live: at once in an open
-  # panel, and in one just opened when its pane reports in.
-  defp pass_asked(%{assigns: %{asked: sentence, pane: pid}} = socket)
-       when is_binary(sentence) and is_pid(pid) do
-    send(pid, {:aqua_ask, sentence})
-    assign(socket, :asked, nil)
-  end
-
-  defp pass_asked(socket), do: socket
 
   # The person's day, read again: the date now in their stored zone, and
   # the thread of that date. An announced daily thread of that date is

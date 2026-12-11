@@ -491,8 +491,8 @@ defmodule Prima.TinctureWireTest do
     end
   end
 
-  test "a failure, prefs, ask, settings, show and card are the verbs the shell takes from a canvas alone" do
-    assert TinctureWire.canvas_verbs() == [:failed, :prefs, :ask, :settings, :show, :card]
+  test "a failure, prefs, settings, show and card are the verbs the shell takes from a canvas alone" do
+    assert TinctureWire.canvas_verbs() == [:failed, :prefs, :settings, :show, :card]
     refute :request in TinctureWire.canvas_verbs()
 
     assert Enum.map(TinctureWire.canvas_verbs(), &Atom.to_string/1) ==
@@ -517,17 +517,20 @@ defmodule Prima.TinctureWireTest do
 
   # A canvas runs no operation and asks the person for none: no frame
   # presses a control or a feed, or asks for a grant, so a message naming
-  # press or grant reads as no verb.
-  test "press and grant are no verb: a message naming either is refused as an unknown verb is" do
+  # press or grant reads as no verb. A canvas talks to Aqua by its acts on
+  # cards and its puts alone, so ask is no verb either.
+  test "press, grant and ask are no verb: a message naming one is refused as an unknown verb is" do
     refute :press in TinctureWire.verbs()
     refute :grant in TinctureWire.verbs()
+    refute :ask in TinctureWire.verbs()
     message = TinctureWire.shell_message(:ready, "frm_01a09fee2e4f")
 
     for {verb, args} <- [
           {"press",
            %{"binding" => "feed_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d", "action" => "go"}},
           {"press", %{"control" => "pause-digest", "call" => 1}},
-          {"grant", %{"ref" => "r:local.openai"}}
+          {"grant", %{"ref" => "r:local.openai"}},
+          {"ask", %{"widget" => "runs"}}
         ] do
       assert {:error, "verb must be one of " <> _} =
                TinctureWire.decode_shell_message(%{message | "verb" => verb, "args" => args}),
@@ -547,8 +550,8 @@ defmodule Prima.TinctureWireTest do
       refute TinctureWire.call?(0) or TinctureWire.call?(2_147_483_648)
     end
 
-    test "prefs, ask and settings are a canvas's alone, and open may carry a typed subject" do
-      assert Enum.all?([:prefs, :ask, :settings], &(&1 in TinctureWire.canvas_verbs()))
+    test "prefs and settings are a canvas's alone, and open may carry a typed subject" do
+      assert Enum.all?([:prefs, :settings], &(&1 in TinctureWire.canvas_verbs()))
 
       for kind <- Prima.Manifest.Tincture.subject_kinds() do
         assert TinctureWire.subject?(%{"kind" => kind, "id" => "id_1"})

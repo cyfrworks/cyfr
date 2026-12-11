@@ -35,7 +35,6 @@ export const VERBS = Object.freeze([
   "credential",
   "failed",
   "prefs",
-  "ask",
   "settings",
   "request",
   "show",
@@ -45,7 +44,7 @@ export const VERBS = Object.freeze([
 
 // The verbs only a canvas sends: from any other frame the SDK sends none
 // of them, and the shell drops them.
-export const CANVAS_VERBS = Object.freeze(["failed", "prefs", "ask", "settings", "show", "card"])
+export const CANVAS_VERBS = Object.freeze(["failed", "prefs", "settings", "show", "card"])
 
 // Where a `key` moves: to the previous thread or the next.
 export const KEY_DIRECTIONS = Object.freeze(["previous", "next"])
@@ -107,8 +106,6 @@ const FRAME_ID = /^[A-Za-z0-9_-]{8,64}$/
 // tincture. The rest is the server's to read (`Prima.EntryRef`).
 const ENTRY_REF = /^(r|t):\S+$/
 const MAX_TITLE = 120
-// A desktop widget's id (`Prima.TinctureWire.widget?/1`).
-const DESKTOP_ID = /^[a-z][a-z0-9_-]{0,62}$/
 // A page's key, as Prism names its pages (`Prima.TinctureWire.page?/1`).
 const PAGE = /^[a-z][a-z0-9_]{0,31}$/
 // What a tincture is opened on (`Prima.TinctureWire.subject_id?/1`).
@@ -185,8 +182,6 @@ const isControl = (character) => {
 // Text of 1 to `max` code points with no control character.
 const isBoundedText = (value, max) =>
   isText(value) && value !== "" && codePointCount(value) <= max && !Array.from(value).some(isControl)
-
-const isDesktopId = (id) => typeof id === "string" && DESKTOP_ID.test(id)
 
 // The number a frame gives an open, a write, a send or a request, which its
 // answer carries back (`Prima.TinctureWire.call?/1`).
@@ -731,8 +726,6 @@ function argsError(verb, args) {
       return sameKeys(args, ["document", "call"]) && isObject(args.document) && isCall(args.call)
         ? null
         : "prefs carries exactly a document and its call"
-    case "ask":
-      return sameKeys(args, ["widget"]) && isDesktopId(args.widget) ? null : "ask names a widget by its id"
     case "settings":
       if (typeof args.page !== "string" || !PAGE.test(args.page)) return "settings names a page by its key"
       if (sameKeys(args, ["page"])) return null
