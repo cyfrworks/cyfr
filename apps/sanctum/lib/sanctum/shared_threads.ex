@@ -671,7 +671,7 @@ defmodule Sanctum.SharedThreads do
              payload: payload
            }) do
         {:ok, row} ->
-          announce(instance, :posted, thread_id)
+          posted(instance, thread_id)
           {:ok, message(row)}
 
         {:error, reason} ->
@@ -1176,6 +1176,16 @@ defmodule Sanctum.SharedThreads do
   def marked(%Prima.Instance{} = instance, athanor_id)
       when is_binary(athanor_id) and athanor_id != "",
       do: Arca.SharedThreadMembers.marked(Prima.Actor.in_athanor(instance, athanor_id))
+
+  @doc """
+  Tell each person seated in the thread `thread_id` that a line landed
+  there, once its transaction committed: the one posted-line
+  announcement, a person's own post's and a tincture share's line's
+  (`Sanctum.Shares`).
+  """
+  @spec posted(Prima.Instance.t(), String.t()) :: :ok
+  def posted(%Prima.Instance{} = instance, thread_id) when is_binary(thread_id),
+    do: announce(instance, :posted, thread_id)
 
   # Each frame a committed transition revoked, told to its owner, as a
   # frame's own revocation is (`Sanctum.TinctureAuth.revoke_frame/2`), so

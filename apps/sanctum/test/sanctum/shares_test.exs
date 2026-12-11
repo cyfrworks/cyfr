@@ -1,6 +1,40 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
+defmodule Sanctum.SharesTest.Facts do
+  @moduledoc """
+  The entry-facts port a tincture's share reads its card through: the
+  newest row of the athanor's tincture as `Arca.EntryStorage` holds it,
+  its manifest as stored. Every other fact is the suite's own port's.
+  """
+
+  @behaviour Sanctum.Consent.Entries
+
+  @impl true
+  def get_entry(ctx, name, nil, publisher, kind) do
+    case Arca.EntryStorage.list_entries(Sanctum.Context.actor(ctx),
+           name: name,
+           publisher: publisher,
+           kind: kind,
+           limit: :none
+         ) do
+      {:ok, [row | _]} -> {:ok, %{version: row.version, manifest: row.manifest}}
+      {:ok, []} -> {:error, :not_found}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  def get_entry(ctx, name, version, publisher, kind),
+    do: Sanctum.Test.Entries.get_entry(ctx, name, version, publisher, kind)
+
+  @impl true
+  defdelegate frame_kind(ctx), to: Sanctum.Test.Entries
+  @impl true
+  defdelegate default_canvas(ctx), to: Sanctum.Test.Entries
+  @impl true
+  defdelegate fill(instance, athanor, ctx, kind), to: Sanctum.Test.Entries
+end
+
 defmodule Sanctum.SharesTest do
   @moduledoc """
   Sharing a key (`Sanctum.Shares`): the owner's verbs from their own
@@ -32,6 +66,11 @@ defmodule Sanctum.SharesTest do
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
 
+    # A tincture's card reads its manifest through the entry-facts port.
+    previous = Sanctum.Consent.Entries.impl!()
+    on_exit(fn -> Sanctum.Consent.Entries.install!(previous) end)
+    Sanctum.Consent.Entries.install!(Sanctum.SharesTest.Facts)
+
     test = self()
     handler = "shares-test-#{System.unique_integer([:positive])}"
     on_exit(fn -> :telemetry.detach(handler) end)
@@ -39,9 +78,20 @@ defmodule Sanctum.SharesTest do
     :ok =
       :telemetry.attach_many(
         handler,
-        for(kind <- Prima.ShareKinds.all(), do: [:cyfr, :sanctum, :share, kind]),
-        fn [:cyfr, :sanctum, :share, kind], _measurements, metadata, _config ->
-          send(test, {:share, kind, metadata})
+        for(kind <- Prima.ShareKinds.all(), do: [:cyfr, :sanctum, :share, kind]) ++
+          [
+            [:cyfr, :sanctum, :shared_thread, :posted],
+            [:cyfr, :sanctum, :frame_credential, :changed]
+          ],
+        fn
+          [:cyfr, :sanctum, :share, kind], _measurements, metadata, _config ->
+            send(test, {:share, kind, metadata})
+
+          [:cyfr, :sanctum, :shared_thread, :posted], _measurements, metadata, _config ->
+            send(test, {:posted, metadata.thread_id})
+
+          [:cyfr, :sanctum, :frame_credential, :changed], _measurements, metadata, _config ->
+            send(test, {:frame, metadata.change, metadata.user_id, metadata.credential_id})
         end,
         nil
       )
@@ -119,6 +169,115 @@ defmodule Sanctum.SharesTest do
     id = share.id
     assert_received {:share, :created, %{share_id: ^id}}
     share
+  end
+
+  # A tincture of the owner's athanor, its manifest naming the reagents
+  # `reagents` (references), registered as the Compendium registers one.
+  defp tincture!(owner, reagents \\ []) do
+    name = "dash-#{uniq()}"
+    now = DateTime.utc_now()
+
+    manifest = %{
+      "version" => "1.0.0",
+      "tincture" => %{"entry" => "index.html"},
+      "dependencies" => %{"static" => reagents}
+    }
+
+    {:ok, _row} =
+      Arca.EntryStorage.put_entry(Context.actor(owner), %{
+        id: "cmp_#{name}",
+        name: name,
+        version: "1.0.0",
+        kind: "t",
+        description: name,
+        tags: "[]",
+        digest: "sha256:" <> String.duplicate("d", 64),
+        release_digest: "sha256:" <> String.duplicate("e", 64),
+        size: 100,
+        exports: "[]",
+        manifest: Jason.encode!(manifest),
+        publisher: "local",
+        publisher_id: "local|local|shares",
+        source: "filesystem",
+        signature_verified: false,
+        inserted_at: now,
+        updated_at: now
+      })
+
+    "t:local." <> name
+  end
+
+  # The owner shares the tincture `reference` with the audience `over`
+  # names, everyone unless it says otherwise, under the proof the creation
+  # asks. The creation's announcement is taken here; a line's, when there
+  # is one, is left for the case.
+  defp tincture_share!(owner, reference, over \\ %{}) do
+    params = Map.merge(%{tincture: reference, audience: "everyone"}, over)
+    {:ok, share} = TestContext.confirming(owner, &Shares.create(&1, params))
+    id = share.id
+    assert_received {:share, :created, %{share_id: ^id}}
+    share
+  end
+
+  # A visit of the share by `visitor`: a live frame credential of theirs,
+  # in their own athanor, naming the share, as a visit's frame holds one.
+  defp visit!(visitor, share) do
+    now = DateTime.utc_now()
+
+    Arca.Repo.insert!(%Arca.Schemas.FrameCredential{
+      id: Prima.UUID7.generate_id("frc"),
+      athanor_id: visitor.athanor_id,
+      user_id: visitor.user_id,
+      publisher: "local",
+      name: "dash",
+      version: "1.0.0",
+      version_digest: "sha256:" <> String.duplicate("e", 64),
+      frame_id: "frm_#{uniq()}",
+      source_kind: "session",
+      source_id: "c2Vzc2lvbg",
+      state: "active",
+      purpose: "live",
+      share_id: share.id,
+      deadline: DateTime.add(now, 600, :second),
+      inserted_at: now,
+      updated_at: now
+    })
+  end
+
+  defp frame_state(frame), do: Arca.Repo.get!(Arca.Schemas.FrameCredential, frame.id).state
+
+  # The lines of a shared thread, oldest first, as `{author, kind, content, payload}`.
+  defp lines(thread) do
+    from(m in Arca.Schemas.Message,
+      where: m.thread_id == ^thread.id,
+      order_by: m.seq,
+      select: {m.author, m.kind, m.content, m.payload}
+    )
+    |> Arca.Repo.all()
+  end
+
+  # The standing answer `answer` of the owner's for the reagent
+  # `publisher` and `name`, written as a question's answer writes one.
+  defp answered!(owner, publisher, name, answer) do
+    {:ok, _row} =
+      Arca.Questions.put_standing(
+        Context.actor(owner),
+        Map.merge(
+          %{
+            publisher: publisher,
+            kind: "r",
+            name: name,
+            declaration_digest: String.duplicate("a", 64),
+            caller: "any",
+            effect: "allow",
+            until: nil
+          },
+          answer
+        ),
+        verify: fn -> :ok end
+      )
+
+    :ok
   end
 
   defp revoke!(owner, share) do
@@ -458,12 +617,17 @@ defmodule Sanctum.SharesTest do
          %{terry: terry, alice: alice} do
       entry = key!(terry)
       share = share!(terry, entry)
+      shown = tincture_share!(terry, tincture!(terry))
+      assert {:ok, [%{id: _}]} = Shares.offered(alice)
       :ok = deny!(terry)
 
       assert stored_share(terry, share).status == "revoked"
+      assert stored_share(terry, shown).status == "revoked"
       assert {:error, :not_offered} = Shares.binding(alice, share.id)
       assert {:error, :not_offered} = resolve(alice, share)
+      assert {:ok, []} = Shares.offered_with_use(alice)
       assert {:ok, []} = Shares.offered(alice)
+      assert {:error, :not_offered} = Shares.visit(alice, shown.id)
       untouched!(terry, share, entry)
     end
   end
@@ -482,9 +646,17 @@ defmodule Sanctum.SharesTest do
       share = share!(terry, entry, %{audience: "thread", thread_id: traders.id})
       id = share.id
 
+      shown =
+        tincture_share!(terry, tincture!(terry), %{audience: "thread", thread_id: traders.id})
+
+      tid = shown.id
+
       assert {:ok, %{id: ^id, owner: "Terry"} = view} = Shares.binding(alice, share.id)
-      assert {:ok, [^view]} = Shares.offered(alice)
+      assert {:ok, [with_use]} = Shares.offered_with_use(alice)
+      assert Map.drop(with_use, [:used_today, :person_daily]) == view
+      assert {:ok, [%{id: ^tid, owner_name: "Terry"}]} = Shares.offered(alice)
       assert {:error, :not_offered} = Shares.binding(bob, share.id)
+      assert {:ok, []} = Shares.offered_with_use(bob)
       assert {:ok, []} = Shares.offered(bob)
       before = stored_share(terry, share)
 
@@ -492,6 +664,7 @@ defmodule Sanctum.SharesTest do
         SharedThreads.remove(terry.instance, terry.user_id, traders.id, user_id: alice.user_id)
 
       assert {:error, :not_offered} = Shares.binding(alice, share.id)
+      assert {:ok, []} = Shares.offered_with_use(alice)
       assert {:ok, []} = Shares.offered(alice)
       assert {:error, :not_offered} = resolve(alice, share)
       untouched!(terry, share, entry)
@@ -499,7 +672,8 @@ defmodule Sanctum.SharesTest do
       {:ok, :added} =
         SharedThreads.add(terry.instance, terry.user_id, traders.id, user_id: bob.user_id)
 
-      assert {:ok, [%{id: ^id, owner: "Terry"}]} = Shares.offered(bob)
+      assert {:ok, [%{id: ^id, owner: "Terry"}]} = Shares.offered_with_use(bob)
+      assert {:ok, [%{id: ^tid, owner_name: "Terry"}]} = Shares.offered(bob)
       assert stored_share(terry, share) == before
     end
 
@@ -508,16 +682,20 @@ defmodule Sanctum.SharesTest do
       bob = person!("Bob")
       share = share!(terry, key!(terry))
       id = share.id
+      tid = tincture_share!(terry, tincture!(terry)).id
 
       for ctx <- [alice, bob] do
-        assert {:ok, [%{id: ^id, owner: "Terry"}]} = Shares.offered(ctx)
+        assert {:ok, [%{id: ^id, owner: "Terry"}]} = Shares.offered_with_use(ctx)
+        assert {:ok, [%{id: ^tid, owner_name: "Terry"}]} = Shares.offered(ctx)
         assert {:ok, %{id: ^id}} = Shares.binding(ctx, share.id)
       end
 
+      assert {:ok, []} = Shares.offered_with_use(terry)
       assert {:ok, []} = Shares.offered(terry)
       assert {:error, :not_offered} = Shares.binding(terry, share.id)
 
       :ok = deny!(bob)
+      assert {:error, :denied} = Shares.offered_with_use(bob)
       assert {:error, :denied} = Shares.offered(bob)
       assert {:error, :denied} = Shares.binding(bob, share.id)
     end
@@ -554,7 +732,8 @@ defmodule Sanctum.SharesTest do
 
       refute inspect(view) =~ entry.name
       refute inspect(view) =~ @secret
-      assert {:ok, [^view]} = Shares.offered(alice)
+      assert {:ok, [with_use]} = Shares.offered_with_use(alice)
+      assert Map.drop(with_use, [:used_today, :person_daily]) == view
       assert last_used(terry, entry) == nil
     end
 
@@ -641,7 +820,7 @@ defmodule Sanctum.SharesTest do
             set: damage
           )
 
-        assert {:ok, []} = Shares.offered(alice), inspect(damage)
+        assert {:ok, []} = Shares.offered_with_use(alice), inspect(damage)
         assert {:error, :corrupt} = Shares.binding(alice, share.id)
         assert {:error, :corrupt} = resolve(alice, share)
         untouched!(terry, share, entry)
@@ -666,7 +845,7 @@ defmodule Sanctum.SharesTest do
                damaged
 
         refute moved == approved
-        assert {:ok, [%{field_names: []}]} = Shares.offered(alice)
+        assert {:ok, [%{field_names: []}]} = Shares.offered_with_use(alice)
         assert {:error, :entry_unfit} = resolve(alice, share)
       end
 
@@ -734,6 +913,8 @@ defmodule Sanctum.SharesTest do
       assert listed == %{
                id: share.id,
                entry_id: entry.id,
+               tincture: nil,
+               link: nil,
                audience: "everyone",
                thread_id: nil,
                person_daily: 5,
@@ -822,18 +1003,18 @@ defmodule Sanctum.SharesTest do
 
       assert {:ok, :changed} = TestContext.confirming(terry, &move.(&1, to_desk, to_traders))
       assert_received {:share, :audience, %{share_id: ^id}}
-      assert {:ok, [%{id: ^id}]} = Shares.offered(bob)
-      assert {:ok, []} = Shares.offered(alice)
+      assert {:ok, [%{id: ^id}]} = Shares.offered_with_use(bob)
+      assert {:ok, []} = Shares.offered_with_use(alice)
 
       assert {:ok, :changed} = TestContext.confirming(terry, &move.(&1, @everyone, to_desk))
       assert_received {:share, :audience, %{share_id: ^id}}
-      assert {:ok, [%{id: ^id}]} = Shares.offered(alice)
+      assert {:ok, [%{id: ^id}]} = Shares.offered_with_use(alice)
 
       # Everyone to a thread narrows: the session alone.
       assert {:ok, :changed} = move.(terry, to_traders, @everyone)
       assert_received {:share, :audience, %{share_id: ^id}}
-      assert {:ok, []} = Shares.offered(bob)
-      assert {:ok, [%{id: ^id}]} = Shares.offered(alice)
+      assert {:ok, []} = Shares.offered_with_use(bob)
+      assert {:ok, [%{id: ^id}]} = Shares.offered_with_use(alice)
     end
 
     # What a person reads before proving a sharing is the sharing itself,
@@ -1149,6 +1330,411 @@ defmodule Sanctum.SharesTest do
                Shares.set_caps(terry, %{share_id: id, person_daily: 2})
 
       refute_received {:share, _, _}
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # A tincture's share
+  # ---------------------------------------------------------------------------
+
+  # Whether the share admits the person now, read in a transaction of its
+  # own as a caller's step reads it.
+  defp admits?(share, ctx) do
+    {:ok, admits} =
+      Arca.Instance.bind(ctx.instance, fn ->
+        Arca.Repo.locking_transaction(fn -> Arca.Shares.admits?(share.id, ctx.user_id) end)
+      end)
+
+    admits
+  end
+
+  defp line_words(ctx, reference, share) do
+    "t:local." <> name = reference
+    name <> " is shared with this chat: " <> Shares.link(ctx.instance, share.id)
+  end
+
+  # Closes the thread inside the transaction that inserts its line, at
+  # that insert, once: the shared thread's one insert then refuses, and
+  # the transaction rolls back with everything it wrote.
+  @doc false
+  def close_at_line(_event, _measurements, %{source: "messages", query: query}, {test, thread_id}) do
+    if self() == test and query =~ "INSERT" and not Process.get(:closed_at_line, false) do
+      Process.put(:closed_at_line, true)
+
+      Arca.Repo.update_all(from(t in Arca.Schemas.Thread, where: t.id == ^thread_id),
+        set: [archived_at: DateTime.utc_now()]
+      )
+    end
+
+    :ok
+  end
+
+  def close_at_line(_event, _measurements, _metadata, _config), do: :ok
+
+  describe "a tincture's share" do
+    test "admits a seat of its thread and no one outside it, and after a revoke no one; " <>
+           "its owner visits their own; offered/1 answers it by its owner's name",
+         %{terry: terry, alice: alice} do
+      bob = person!("Bob")
+      traders = thread!(terry, [alice])
+      reference = tincture!(terry)
+      "t:local." <> name = reference
+      share = tincture_share!(terry, reference, %{audience: "thread", thread_id: traders.id})
+      wide = tincture_share!(terry, tincture!(terry))
+
+      assert admits?(share, alice)
+      refute admits?(share, bob)
+      assert admits?(wide, bob)
+
+      assert {:ok, %{share: %{id: id}, owner: owner, publisher: "local", name: ^name}} =
+               Shares.visit(alice, share.id)
+
+      assert id == share.id
+      assert {owner.athanor_id, owner.user_id} == {terry.athanor_id, terry.user_id}
+      assert {:error, :not_offered} = Shares.visit(bob, share.id)
+      assert {:own, %{publisher: "local", name: ^name}} = Shares.visit(terry, share.id)
+
+      # A tincture's share binds no key.
+      assert {:error, :not_offered} = Shares.binding(alice, share.id)
+      assert {:ok, []} = Shares.offered_with_use(alice)
+
+      thread_id = traders.id
+
+      assert {:ok, offered} = Shares.offered(alice)
+
+      assert Enum.sort_by(offered, & &1.id) ==
+               Enum.sort_by(
+                 [
+                   %{
+                     id: share.id,
+                     publisher: "local",
+                     name: name,
+                     owner_name: "Terry",
+                     audience: "thread",
+                     thread_id: thread_id
+                   },
+                   %{
+                     id: wide.id,
+                     publisher: "local",
+                     name: String.replace_prefix(wide.tincture, "t:local.", ""),
+                     owner_name: "Terry",
+                     audience: "everyone",
+                     thread_id: nil
+                   }
+                 ],
+                 & &1.id
+               )
+
+      wide_id = wide.id
+      assert {:ok, [%{id: ^wide_id}]} = Shares.offered(bob)
+      assert {:ok, []} = Shares.offered(terry)
+
+      :ok = revoke!(terry, share)
+      refute admits?(share, alice)
+      assert {:error, :not_offered} = Shares.visit(alice, share.id)
+      assert {:ok, [%{id: ^wide_id}]} = Shares.offered(alice)
+    end
+
+    test "is made of a tincture of the owner's own athanor alone: another's is not found, " <>
+           "at the store as above it, with nothing written",
+         %{terry: terry, alice: alice} do
+      "t:local." <> name = reference = tincture!(alice)
+
+      assert {:error, :not_found} =
+               TestContext.confirming(
+                 terry,
+                 &Shares.create(&1, %{tincture: reference, audience: "everyone"})
+               )
+
+      # The store reads the tincture's row itself, under its locks.
+      assert {:error, :not_found} =
+               Arca.Shares.create(
+                 Context.actor(terry),
+                 %{publisher: "local", name: name, audience: "everyone"},
+                 verify: fn -> :ok end
+               )
+
+      assert {:ok, []} = Shares.list(terry)
+      refute_received {:share, _, _}
+
+      for bad <- ["t:local." <> name <> ":1.0.0", "r:local." <> name, "dash"] do
+        assert {:error, :invalid_tincture} =
+                 Shares.create(alice, %{tincture: bad, audience: "everyone"}),
+               bad
+      end
+    end
+
+    test "its card lists the reagents its manifest names and the owner's standing answers " <>
+           "for them by kind, never a value, and says what a visit spends and opens",
+         %{terry: terry, alice: alice} do
+      traders = thread!(terry, [alice])
+      key = key!(terry)
+      reference = tincture!(terry, ["r:acme.weather", %{"ref" => "r:acme.tables"}])
+      "t:local." <> name = reference
+
+      # Given before the share: each kind, an answer for another caller,
+      # and one for a reagent the manifest does not name.
+      answered!(terry, "acme", "weather", %{line: "http api.weather.example"})
+
+      answered!(terry, "acme", "weather", %{
+        line: "credential WEATHER_KEY api.weather.example",
+        vault_entry_id: key.id
+      })
+
+      answered!(terry, "acme", "tables", %{line: "storage write tables/*"})
+
+      answered!(terry, "acme", "tables", %{
+        line: "http ads.example",
+        effect: "deny",
+        caller: "tincture:local." <> name
+      })
+
+      answered!(terry, "acme", "tables", %{line: "http elsewhere.example", caller: "device:d1"})
+      answered!(terry, "acme", "other", %{line: "http other.example"})
+
+      to_traders = %{audience: "thread", thread_id: traders.id}
+
+      assert {:error, {:confirmation_required, %{id: created}}} =
+               Shares.create(
+                 terry,
+                 Map.merge(%{tincture: reference, person_daily: 5}, to_traders)
+               )
+
+      share = tincture_share!(terry, reference, to_traders)
+      assert_received {:posted, _thread}
+
+      # Given after the share: the widening's card shows it.
+      answered!(terry, "acme", "tables", %{line: "secret TABLES_TOKEN", vault_entry_id: key.id})
+
+      assert {:error, {:confirmation_required, %{id: widened}}} =
+               Shares.set_audience(terry, %{
+                 share_id: share.id,
+                 audience: "everyone",
+                 thread_id: nil,
+                 expected: to_traders
+               })
+
+      warnings = [
+        "Whoever visits it runs it as you, in your athanor, on your answers, keys and budget.",
+        "An always you give later serves every visitor too.",
+        "Its state, used by your window alone until now, opens to its visitors: they see it, change it and see who wrote each key.",
+        "You can revoke the share at any time."
+      ]
+
+      card = %{
+        "reagents" => ["r:acme.weather", "r:acme.tables"],
+        "addresses" => ["api.weather.example", "ads.example (always refused)"],
+        "keys" => ["WEATHER_KEY for api.weather.example: " <> key.name],
+        "storage" => ["write tables/*"],
+        "warnings" => warnings
+      }
+
+      for {id, operation, details} <- [
+            {created, "share.create",
+             Map.merge(card, %{
+               "audience" => "thread",
+               "person_daily" => "5",
+               "total_daily" => "no limit"
+             })},
+            {widened, "share.set_audience",
+             Map.merge(card, %{
+               "audience" => "everyone",
+               "secrets" => ["TABLES_TOKEN: " <> key.name]
+             })}
+          ] do
+        record = confirmation!(terry, id)
+        assert record.action == "credential_sharing"
+
+        assert Jason.decode!(record.preview) ==
+                 Map.merge(preview_frame(terry, operation), %{
+                   "resource" => name,
+                   "details" => details
+                 })
+
+        refute record.preview =~ @secret
+        refute record.preview =~ "elsewhere.example"
+        refute record.preview =~ "other.example"
+      end
+    end
+
+    test "a list on its card past the confirmation's bound shows its first items and the " <>
+           "count of the rest",
+         %{terry: terry} do
+      reference = tincture!(terry, ["r:acme.weather"])
+
+      for n <- 1..70 do
+        answered!(terry, "acme", "weather", %{line: "http host#{100 + n}.example"})
+      end
+
+      assert {:error, {:confirmation_required, %{id: id}}} =
+               Shares.create(terry, %{tincture: reference, audience: "everyone"})
+
+      %{"details" => details} = Jason.decode!(confirmation!(terry, id).preview)
+      assert length(details["addresses"]) == 64
+      assert details["addresses_more"] == "6 more"
+    end
+
+    test "a tincture shared to a chat writes one line there by its owner with its visit " <>
+           "address, announced once; to everyone, and a key's share, write none; a revoke " <>
+           "leaves the line",
+         %{terry: terry, alice: alice} do
+      traders = thread!(terry, [alice])
+      thread_id = traders.id
+      reference = tincture!(terry)
+      before = lines(traders)
+
+      share = tincture_share!(terry, reference, %{audience: "thread", thread_id: thread_id})
+      words = line_words(terry, reference, share)
+      assert lines(traders) == before ++ [{terry.user_id, "text", words, nil}]
+      assert_received {:posted, ^thread_id}
+      refute_received {:posted, _}
+
+      id = share.id
+      link = Shares.link(terry.instance, id)
+      assert {:visit, ^id} = Prima.Links.kind(link, Sanctum.addresses(terry.instance))
+
+      {:ok, listed} = Shares.list(terry)
+      assert [%{tincture: ^reference, link: ^link}] = Enum.filter(listed, &(&1.id == id))
+
+      # Everyone, and a key's share to the thread, write no line.
+      _everyone = tincture_share!(terry, tincture!(terry))
+      _key = share!(terry, key!(terry), %{audience: "thread", thread_id: thread_id})
+      assert lines(traders) == before ++ [{terry.user_id, "text", words, nil}]
+      refute_received {:posted, _}
+
+      :ok = revoke!(terry, share)
+      assert lines(traders) == before ++ [{terry.user_id, "text", words, nil}]
+    end
+
+    test "a move from everyone onto a chat writes exactly one line, announced once; the same " <>
+           "request again, a stale expected audience and a failed line write none",
+         %{terry: terry, alice: alice} do
+      traders = thread!(terry, [alice])
+      thread_id = traders.id
+      reference = tincture!(terry)
+      share = tincture_share!(terry, reference)
+      id = share.id
+      before = lines(traders)
+      to_traders = %{audience: "thread", thread_id: thread_id}
+      move = &Shares.set_audience(terry, Map.merge(%{share_id: id, expected: &1}, &2))
+
+      # A stale expected audience: refused, no line.
+      assert {:error, {:conflict, _}} = move.(to_traders, @everyone)
+      assert lines(traders) == before
+
+      # The line's insert refused inside the move: the audience as it was,
+      # no line and no announcement.
+      handler = "shares-close-at-line-#{uniq()}"
+
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:arca, :repo, :query],
+          &__MODULE__.close_at_line/4,
+          {self(), thread_id}
+        )
+
+      try do
+        assert {:error, :archived} = move.(@everyone, to_traders)
+      after
+        :telemetry.detach(handler)
+      end
+
+      assert %{audience: "everyone", thread_id: nil} = stored_share(terry, share)
+      assert lines(traders) == before
+      assert Arca.Repo.get!(Arca.Schemas.Thread, thread_id).archived_at == nil
+      refute_received {:posted, _}
+      refute_received {:share, _, _}
+
+      # The move: one line by the owner, announced once.
+      assert {:ok, :changed} = move.(@everyone, to_traders)
+
+      assert lines(traders) ==
+               before ++ [{terry.user_id, "text", line_words(terry, reference, share), nil}]
+
+      assert_received {:share, :audience, %{share_id: ^id}}
+      assert_received {:posted, ^thread_id}
+      refute_received {:posted, _}
+
+      # The same request again: unchanged, nothing written or announced.
+      assert {:ok, :unchanged} = move.(to_traders, to_traders)
+      assert length(lines(traders)) == length(before) + 1
+      refute_received {:posted, _}
+      refute_received {:share, _, _}
+    end
+
+    test "an owner with no seat in the chat is refused the share and the move, with no line",
+         %{terry: terry, alice: alice} do
+      elsewhere = thread!(alice)
+      to_elsewhere = %{audience: "thread", thread_id: elsewhere.id}
+      reference = tincture!(terry)
+      before = lines(elsewhere)
+
+      assert {:error, :not_member} =
+               TestContext.confirming(
+                 terry,
+                 &Shares.create(&1, Map.put(to_elsewhere, :tincture, reference))
+               )
+
+      share = tincture_share!(terry, reference)
+
+      assert {:error, :not_member} =
+               Shares.set_audience(
+                 terry,
+                 Map.merge(%{share_id: share.id, expected: @everyone}, to_elsewhere)
+               )
+
+      assert lines(elsewhere) == before
+      refute_received {:posted, _}
+    end
+
+    test "a revoke and the owner's denial revoke its visits, a revoke announcing each to its " <>
+           "visitor once",
+         %{terry: terry, alice: alice} do
+      bob = person!("Bob")
+      share = tincture_share!(terry, tincture!(terry))
+      visit = visit!(alice, share)
+      other = tincture_share!(terry, tincture!(terry))
+      kept = visit!(bob, other)
+      visit_id = visit.id
+      alice_id = alice.user_id
+
+      :ok = revoke!(terry, share)
+      assert frame_state(visit) == "revoked"
+      assert_received {:frame, :revoked, ^alice_id, ^visit_id}
+      refute_received {:frame, _, _, _}
+      assert frame_state(kept) == "active"
+
+      :ok = deny!(terry)
+      assert frame_state(kept) == "revoked"
+    end
+
+    test "a move from one chat to another revokes the visits of the first chat's people with " <>
+           "no seat in the second, announcing each, and keeps those seated in both",
+         %{terry: terry, alice: alice} do
+      bob = person!("Bob")
+      traders = thread!(terry, [alice, bob])
+      desk = thread!(terry, [bob])
+      to_traders = %{audience: "thread", thread_id: traders.id}
+      to_desk = %{audience: "thread", thread_id: desk.id}
+      share = tincture_share!(terry, tincture!(terry), to_traders)
+      left = visit!(alice, share)
+      stays = visit!(bob, share)
+      {left_id, alice_id} = {left.id, alice.user_id}
+
+      assert {:ok, :changed} =
+               TestContext.confirming(
+                 terry,
+                 &Shares.set_audience(
+                   &1,
+                   Map.merge(%{share_id: share.id, expected: to_traders}, to_desk)
+                 )
+               )
+
+      assert frame_state(left) == "revoked"
+      assert frame_state(stays) == "active"
+      assert_received {:frame, :revoked, ^alice_id, ^left_id}
+      refute_received {:frame, _, _, _}
     end
   end
 end
