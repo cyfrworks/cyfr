@@ -56,11 +56,6 @@ Hooks.WorkspaceStream = WorkspaceStream
 // they are as lines stream in; scrolling back to within the band below
 // re-engages the follow. The band is remembered on each scroll, since new
 // content moves the bottom without firing one.
-// A scroll event is dispatched a frame after its scroll, and the layout can
-// move between: a resize clamps the position (firing one) and then shrinks
-// the list. Only a scroll over the size last measured is the person's and
-// moves the follow; one over a size that moved since is the layout's, and
-// the follow stands and is applied.
 const SCROLL_FOLLOW_BAND_PX = 50
 
 Hooks.ScrollBottom = {
@@ -68,22 +63,13 @@ Hooks.ScrollBottom = {
     const el = this.el
     return el.scrollHeight - el.scrollTop - el.clientHeight <= SCROLL_FOLLOW_BAND_PX
   },
-  _measured() {
-    const el = this.el
-    const moved = el.scrollHeight !== this._height || el.clientHeight !== this._client
-    this._height = el.scrollHeight
-    this._client = el.clientHeight
-    return !moved
-  },
   _follow() {
     if (this._following) this.el.scrollTop = this.el.scrollHeight
-    this._measured()
   },
   mounted() {
     this._following = true
     this._onScroll = () => {
-      if (this._measured()) this._following = this._nearBottom()
-      else this._follow()
+      this._following = this._nearBottom()
     }
     this.el.addEventListener("scroll", this._onScroll, { passive: true })
     this.handleEvent("scroll:bottom", ({id}) => {
