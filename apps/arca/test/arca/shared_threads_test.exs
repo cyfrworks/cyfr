@@ -546,6 +546,38 @@ defmodule Arca.SharedThreadsTest do
       assert copies(thread.id) == []
     end
 
+    test "a placement whose source is gone or holds no entry file names nothing, and the thread keeps its page" do
+      {thread, by} = thread!()
+
+      assert {:error, {:storage, _}} =
+               SharedThreads.set_page(server(), thread.id, by, page!(by, @page_a, %{}), turn!(by))
+
+      assert {:ok, %{page_ref: nil, page_digest: nil}} = SharedThreads.get(server(), thread.id)
+
+      {:ok, %{placed: true}} =
+        SharedThreads.set_page(server(), thread.id, by, page!(by), turn!(by))
+
+      no_entry = page!(by, @page_b, %{"app.js" => "go()"})
+
+      assert {:error, {:storage, _}} =
+               SharedThreads.set_page(server(), thread.id, by, no_entry, turn!(by))
+
+      assert {:ok, %{page_digest: @page_a}} = SharedThreads.get(server(), thread.id)
+
+      # The making's copy is held to the same.
+      {fresh, maker} = thread!()
+
+      assert {:error, {:storage, _}} =
+               SharedThreads.place_starter_page(
+                 server(),
+                 fresh.id,
+                 maker,
+                 page!(maker, @page_a, %{})
+               )
+
+      assert {:ok, %{page_ref: nil}} = SharedThreads.get(server(), fresh.id)
+    end
+
     test "the making's placement places its maker's first page in a thread that names none, and a pair's" do
       {thread, by} = thread!()
 

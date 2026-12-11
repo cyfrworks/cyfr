@@ -1266,7 +1266,10 @@ defmodule Sanctum.SharedThreadsTest do
         {:ok, version!(alice, %Prima.Manifest.Tincture{})},
         {:error, :entry_facts_unavailable},
         # A digest no copy can be filed under: the placement refuses it.
-        {:ok, %{version!(alice) | version_digest: "sha256:not-a-digest"}}
+        {:ok, %{version!(alice) | version_digest: "sha256:not-a-digest"}},
+        # A version whose files are gone from the maker's athanor.
+        {:ok,
+         %{version!(alice) | reference: %{publisher: "acme", name: "gone", version: "1.0.0"}}}
       ]
 
       for answer <- answers do

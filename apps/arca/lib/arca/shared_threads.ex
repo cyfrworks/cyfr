@@ -697,13 +697,16 @@ defmodule Arca.SharedThreads do
   end
 
   # The version copied whole under its page folder, one file at a time,
-  # its manifest last; a copy that fails rolls the placement back and
+  # its manifest last, only once its source holds the entry file its
+  # manifest names: a source gone, which lists empty, or one without its
+  # entry copies nothing. A copy that fails rolls the placement back and
   # leaves what it wrote for the next placement to clear.
   # arca:db-raise-ok a step inside the caller's transaction.
   defp copy!(actor, %{source: source, segments: segments, manifest: manifest}, id, dir) do
     target = page_root(id) ++ [dir]
 
     with {:ok, leaves} <- Arca.list_recursive(source, segments),
+         :ok <- entry_held(manifest, segments, leaves),
          :ok <- copy_each(actor, source, segments, leaves, target ++ ["files"]),
          :ok <- Arca.put(actor, target ++ ["manifest.json"], Jason.encode!(manifest)) do
       :ok
@@ -711,6 +714,15 @@ defmodule Arca.SharedThreads do
       {:error, reason} -> Arca.Repo.rollback({:storage, reason})
     end
   end
+
+  defp entry_held(%{"tincture" => %{"entry" => entry}}, segments, leaves)
+       when is_binary(entry) do
+    if (segments ++ String.split(entry, "/")) in leaves,
+      do: :ok,
+      else: {:error, :no_entry}
+  end
+
+  defp entry_held(_manifest, _segments, _leaves), do: {:error, :no_entry}
 
   defp copy_each(actor, source, segments, leaves, target) do
     Enum.reduce_while(leaves, :ok, fn leaf, :ok ->
