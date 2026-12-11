@@ -1033,6 +1033,40 @@ defmodule Aqua.Providers.ThreadsTest do
     assert card(me, %{"action" => "read", "thread" => thread.id}, turn) == missing
   end
 
+  # Who acts for whom in a thread no athanor owns: Aqua's rows there are
+  # written for its own person, under that person's seat, and never once
+  # the seat has ended, while the person's own thread takes them as ever.
+  test "Aqua's card.put in a shared thread lands as its person's under their seat, is refused once the seat has ended, and an own thread's put is unchanged",
+       %{me: me, reader: reader, other_ctx: other_ctx, thread: thread, turn: turn} do
+    {otto, otto_turn} = otto!(other_ctx)
+
+    assert {:ok, %{cards: [%{key: key, revision: 1}]}} =
+             card(
+               me,
+               %{"action" => "put", "thread" => thread.id, "cards" => [%{"title" => "Hall"}]},
+               turn
+             )
+
+    assert {:ok, %{card: hall}} =
+             card(otto, %{"action" => "read", "thread" => thread.id, "card" => key}, otto_turn)
+
+    assert hall.by["title"] == %{by: reader, via: "aqua"}
+
+    {:ok, _} = SharedThreads.leave(Instances.a(), reader, thread.id)
+
+    assert card(
+             me,
+             %{"action" => "put", "thread" => thread.id, "cards" => [%{"title" => "After"}]},
+             turn
+           ) == {:error, {:not_found, "thread", thread.id}}
+
+    assert {:ok, %{cards: [%{key: ^key}]}} =
+             card(otto, %{"action" => "read", "thread" => thread.id}, otto_turn)
+
+    assert {:ok, %{cards: [%{revision: 1}]}} =
+             card(me, %{"action" => "put", "cards" => [%{"title" => "Mine"}]}, turn)
+  end
+
   test "card rows written into a shared thread's messages are no lines: threads.read shows the two lines",
        %{me: me, reader: reader, other: other, thread: thread, turn: turn} do
     say(reader, thread, "plan?")

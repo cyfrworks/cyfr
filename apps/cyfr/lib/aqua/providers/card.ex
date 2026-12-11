@@ -483,8 +483,13 @@ defmodule Aqua.Providers.Card do
     end
   end
 
-  defp shared_cards(ctx, _turn, thread_id, opts) do
-    case Arca.Cards.read(Context.actor(ctx), thread_id, opts) do
+  # A shared thread's cards as the person's seat reads them: the platform
+  # actor naming its reader (`Arca.Cards.read/3`'s shared side), since no
+  # athanor owns the thread.
+  defp shared_cards(ctx, turn, thread_id, opts) do
+    actor = Prima.Actor.system(ctx.instance)
+
+    case Arca.Cards.read(actor, thread_id, Keyword.put(opts, :user, turn.requested_by)) do
       {:ok, read} ->
         {:ok, read}
 
@@ -512,12 +517,7 @@ defmodule Aqua.Providers.Card do
   # the turn's fence, which the seat side checks at its commit with the
   # person's seat and the thread open, every row or none.
   defp shared_put(ctx, turn, thread_id, entries),
-    do:
-      Arca.Cards.put(Context.actor(ctx), turn.id, %{
-        thread: thread_id,
-        fence: turn.fence,
-        cards: entries
-      })
+    do: Tape.put_cards(ctx, turn, %{thread: thread_id, fence: turn.fence, cards: entries})
 
   # A shared thread the person holds no seat in, or one closed, is not
   # found, as a thread they never sat in.
