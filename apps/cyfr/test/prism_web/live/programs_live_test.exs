@@ -22,8 +22,6 @@ defmodule PrismWeb.ProgramsLiveTest do
   """
   use PrismWeb.ConnCase, async: false
 
-  alias Cyfr.Test.HTTPStub
-
   import Cyfr.Test.ChatFixture, only: [held: 1]
   import Cyfr.Test.ScriptedBackends, only: [drives!: 4, sent!: 1]
 
@@ -43,7 +41,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       )
 
   # An entry the person enters in the athanor, as the vault creates one.
-  defp entry!(user, athanor, name, destination, disclose \\ false) do
+  defp entry!(user, athanor, name, destination, disclose) do
     ctx =
       Sanctum.Context.build(
         instance: Arca.Test.SuiteBoot.instance(),
@@ -114,22 +112,6 @@ defmodule PrismWeb.ProgramsLiveTest do
 
   # The page's answer to a call it makes off the event.
   defp answered(view), do: render_async(view, @answered_ms)
-
-  # The browser gives up on a pushed event it waits on for 30 seconds and
-  # reloads (the shipped script's push timeout); a test stands that wait
-  # in with this one.
-  @push_timeout_ms 1_000
-
-  # An event as the browser pushes it: waited on no longer than the
-  # browser waits.
-  defp pushed(fun) do
-    task = Task.async(fun)
-
-    case Task.yield(task, @push_timeout_ms) do
-      {:ok, html} -> html
-      nil -> :unanswered
-    end
-  end
 
   # The calls the page has running off its events.
   defp running_calls(view) do
@@ -1966,8 +1948,9 @@ defmodule PrismWeb.ProgramsLiveTest do
     assert saved.epoch == row.epoch + 1
     assert {saved.talk, saved.home} == {"terminal", "kept"}
 
+    # No timeout named is the default timeout, kept as none.
     assert {saved.command, saved.env, saved.timeout_ms} ==
-             {"npx -y @anthropic-ai/claude-code@2.1.400", %{}, 30_000}
+             {"npx -y @anthropic-ai/claude-code@2.1.400", %{}, nil}
 
     # The folder is the row's, untouched: no reset or retire sent.
     refute_received {:control, "home", _home, _fields}
@@ -2037,7 +2020,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       })
 
     on_exit(fn ->
-      Emissary.External.ServerSupervisor.stop(
+      Opus.Programs.Mcp.stop(
         Arca.Test.SuiteBoot.instance(),
         "github",
         athanor.id
@@ -2051,7 +2034,7 @@ defmodule PrismWeb.ProgramsLiveTest do
         scope: :athanor
       )
 
-    assert {:ok, [_tool]} = Emissary.External.Servers.ensure_started(row, internal)
+    assert {:ok, [_tool]} = Opus.Programs.Mcp.ensure_started(row, internal)
 
     {view, _html} = mount_athanor(conn, "/programs", athanor)
     settings!(view, "github")
@@ -2083,7 +2066,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       })
 
     on_exit(fn ->
-      Emissary.External.ServerSupervisor.stop(
+      Opus.Programs.Mcp.stop(
         Arca.Test.SuiteBoot.instance(),
         "github",
         athanor.id
@@ -2096,10 +2079,10 @@ defmodule PrismWeb.ProgramsLiveTest do
         scope: :athanor
       )
 
-    assert {:ok, [_tool]} = Emissary.External.Servers.ensure_started(row, internal)
+    assert {:ok, [_tool]} = Opus.Programs.Mcp.ensure_started(row, internal)
 
     assert %{status: :ready} =
-             Emissary.External.Server.status(Arca.Test.SuiteBoot.instance(), "github", athanor.id)
+             Opus.Programs.Mcp.status(Arca.Test.SuiteBoot.instance(), "github", athanor.id)
 
     {view, _html} = mount_athanor(conn, "/programs", athanor)
     status = view |> element(~s(tr[data-name="github"] [data-test="status"])) |> render()
@@ -2580,7 +2563,7 @@ defmodule PrismWeb.ProgramsLiveTest do
         })
 
       on_exit(fn ->
-        Emissary.External.ServerSupervisor.stop(
+        Opus.Programs.Mcp.stop(
           Arca.Test.SuiteBoot.instance(),
           "github",
           athanor.id
@@ -2593,7 +2576,7 @@ defmodule PrismWeb.ProgramsLiveTest do
           scope: :athanor
         )
 
-      assert {:ok, [_tool]} = Emissary.External.Servers.ensure_started(row, internal)
+      assert {:ok, [_tool]} = Opus.Programs.Mcp.ensure_started(row, internal)
       row
     end
 

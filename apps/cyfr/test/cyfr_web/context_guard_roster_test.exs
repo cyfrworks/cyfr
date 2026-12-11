@@ -81,6 +81,10 @@ defmodule CyfrWeb.ContextGuardRosterTest do
     # A program row's call: adding one, or its Test, Refresh, Restart,
     # hosts, Update or Reset folder.
     "live/programs_live.ex" => {1, [{"live/programs_live.ex", :call}]},
+    # A connection's or an MCP program's call on the MCP servers page:
+    # adding one, or a connection's Edit, Enable, Disable, Test, Refresh
+    # or Remove.
+    "live/mcp_servers_live.ex" => {1, [{"live/mcp_servers_live.ex", :call}]},
     # A person's disk removed, whose answer can take minutes.
     "live/settings_live.ex" => {1, [{"live/settings_live.ex", :disk_removal}]},
     # A program's Close from a page that shows its terminal's frame, which

@@ -451,12 +451,12 @@ defmodule Opus.Programs.Mcp do
   end
 
   @doc """
-  The programs of `instance`'s athanor `athanor_id` moved, a row written
-  or an `mcp` program's tools: the athanor's cached listing of outside
-  tools (`Emissary.External.Proxy`'s) is read again. Its epoch moves
-  first, so a listing read before it is never stored as an answer to a
-  later read. Each writer also publishes `Cyfr.Bus.ProgramRows`
-  `:changed`.
+  The outside tools of `instance`'s athanor `athanor_id` moved, a
+  program or a connection written or an `mcp` program's tools: the
+  athanor's cached listing of outside tools (`Emissary.External.Proxy`'s)
+  is read again. Its epoch moves first, so a listing read before it is
+  never stored as an answer to a later read. The one clearing of that
+  listing: the proxy's `invalidate_external_tools_cache/1` calls it.
   """
   @spec listing_moved(Prima.Instance.t(), String.t()) :: :ok
   def listing_moved(%Prima.Instance{} = instance, athanor_id) do

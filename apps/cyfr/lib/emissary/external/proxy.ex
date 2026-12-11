@@ -170,11 +170,9 @@ defmodule Emissary.External.Proxy do
   def invalidate_external_tools_cache(%Context{} = ctx) do
     # The consent-matching digest of a server is never cached: it is
     # derived from the row at every read, so a configuration change is
-    # its own invalidation. The epoch moves first, so a listing read before
-    # it is never stored as an answer to a later read.
-    actor = Sanctum.Context.actor(ctx)
-    :ok = Arca.Cache.Epoch.advance(Arca.Cache.Keys.external_tools_epoch(actor))
-    Arca.Cache.invalidate(Arca.Cache.Keys.external_tools(actor))
+    # its own invalidation. The clearing is `Opus.Programs.Mcp`'s, which
+    # a program's moved tools call where Opus cannot name this module.
+    Opus.Programs.Mcp.listing_moved(ctx.instance, ctx.athanor_id)
   end
 
   # Each enabled tool server of the athanor `listed?` keeps — its

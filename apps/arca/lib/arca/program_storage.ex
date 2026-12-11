@@ -73,6 +73,14 @@ defmodule Arca.ProgramStorage do
 
   def driver(_row), do: nil
 
+  @doc """
+  How CYFR talks to a program: the `talk` an insert names and the
+  `programs_talk_known` check holds, `terminal`, `mcp`, `brain` or
+  `browser`.
+  """
+  @spec talks() :: [String.t()]
+  def talks, do: Program.talks()
+
   @doc "The athanor's programs, by name."
   @spec list(Prima.Actor.t()) :: {:ok, [map()]} | {:error, term()}
   def list(%Prima.Actor{athanor_id: athanor_id} = actor)

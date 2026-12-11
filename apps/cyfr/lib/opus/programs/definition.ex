@@ -60,9 +60,9 @@ defmodule Opus.Programs.Definition do
   # What a program's config may hold: its definition, its settings, and
   # the keys a connection's config shares.
   @config_keys ~w(command env timeout_ms tool_patterns console) ++ @program_keys
-  # How CYFR talks to a program: `Arca.Schemas.Program.talks/0`'s
-  # vocabulary, the `programs_talk_known` check's.
-  @talks ~w(terminal mcp brain browser)
+  # How CYFR talks to a program: the store's vocabulary, the
+  # `programs_talk_known` check's, read once at compile time for the guard.
+  @talks Arca.ProgramStorage.talks()
 
   @typedoc "A validated definition: the command and its environment as stored."
   @type definition :: %{String.t() => String.t() | %{String.t() => String.t()}}
@@ -72,8 +72,8 @@ defmodule Opus.Programs.Definition do
   def program_name, do: @program_name
 
   @doc """
-  How CYFR talks to a program, the `talk` an add names: `terminal`, `mcp`,
-  `brain` or `browser`, the vocabulary the store's check holds too.
+  How CYFR talks to a program, the `talk` an add names:
+  `Arca.ProgramStorage.talks/0`'s vocabulary.
   """
   @spec talks() :: [String.t()]
   def talks, do: @talks

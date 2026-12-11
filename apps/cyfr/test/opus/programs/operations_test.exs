@@ -108,6 +108,34 @@ defmodule Opus.Programs.OperationsTest do
     assert {:error, :not_found} = Arca.ProgramStorage.get(Sanctum.Context.actor(ctx), "piped")
   end
 
+  test "an add that names no talk is refused, and so is an update that names one",
+       %{ctx: ctx} do
+    _fake = backends!()
+    actor = Sanctum.Context.actor(ctx)
+
+    assert {:error, {:invalid_argument, "config.talk names how CYFR talks" <> _}} =
+             Operations.handle("programs", ctx, %{
+               "action" => "create",
+               "name" => "piped",
+               "config" => Map.delete(@program_config, "talk")
+             })
+
+    assert {:error, :not_found} = Arca.ProgramStorage.get(actor, "piped")
+
+    row = insert!(ctx, Map.merge(@program_row, %{name: "scratchy", talk: "terminal"}))
+
+    assert {:error, {:invalid_argument, "config.talk is set when a program is added" <> _}} =
+             Operations.handle("programs", ctx, %{
+               "action" => "update",
+               "name" => "scratchy",
+               "epoch" => row.epoch,
+               "config" => Map.put(@program_config, "talk", "brain")
+             })
+
+    assert {:ok, %{talk: "terminal", epoch: epoch}} = Arca.ProgramStorage.get(actor, "scratchy")
+    assert epoch == row.epoch
+  end
+
   test "an open and a reset name the program, never a vault entry, and only a kept " <>
          "program's home resets",
        %{ctx: ctx} do

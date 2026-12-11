@@ -253,7 +253,10 @@ defmodule PrismWeb.McpServersLiveTest do
 
     error = view |> element("form#edit-connection div.text-red-400") |> render()
     assert error =~ "Failed to save: Header"
-    assert error =~ "names no active vault entry whose destination covers this server"
+
+    assert error =~
+             "names no active vault entry whose destination covers this connection&#39;s URL"
+
     refute error =~ "openai-key"
     assert {:ok, ^before} = Arca.ConnectionStorage.get(ctx(athanor), "relay")
   end

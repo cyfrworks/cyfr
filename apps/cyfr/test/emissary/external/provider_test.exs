@@ -248,13 +248,25 @@ defmodule Emissary.External.ProviderTest do
                  "config" => %{"url" => "https://localhost:9/mcp"}
                })
 
+      # The row is read first, at the caller's epoch; its new URL is then
+      # judged as a create's is.
+      {:ok, present} =
+        Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
+          cap: 0,
+          name: "present",
+          url: "https://x.com/mcp"
+        })
+
       assert {:error, {:invalid_argument, "Invalid URL:" <> _}} =
                Provider.handle("connections", ctx, %{
                  "action" => "update",
-                 "name" => "absent",
-                 "epoch" => 1,
+                 "name" => "present",
+                 "epoch" => present.epoch,
                  "config" => %{"url" => "http://169.254.169.254/latest/meta-data/"}
                })
+
+      assert {:ok, %{url: "https://x.com/mcp"}} =
+               Arca.ConnectionStorage.get(Sanctum.Context.actor(ctx), "present")
     end
   end
 
@@ -595,6 +607,23 @@ defmodule Emissary.External.ProviderTest do
                  "action" => "delete",
                  "name" => "to-delete"
                })
+    end
+
+    test "a deleted connection's running server is stopped", %{ctx: ctx} do
+      attrs = %{name: "running", url: "https://127.0.0.1:9/mcp", cap: 0}
+      {:ok, row} = Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), attrs)
+
+      {:ok, pid} =
+        Emissary.External.ServerSupervisor.ensure_started(
+          Emissary.External.Servers.server_config(row, ctx)
+        )
+
+      watched = Process.monitor(pid)
+
+      assert {:ok, %{deleted: "running"}} =
+               Provider.handle("connections", ctx, %{"action" => "delete", "name" => "running"})
+
+      assert_receive {:DOWN, ^watched, :process, ^pid, _reason}, 2_000
     end
   end
 
