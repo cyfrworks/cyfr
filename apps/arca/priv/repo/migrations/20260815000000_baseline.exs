@@ -1192,8 +1192,8 @@ defmodule Arca.Repo.Migrations.Baseline do
         "executions_error_class_known",
         "error_class",
         ~w(unauthenticated forbidden confirmation_required setup_required
-           invalid_argument not_found conflict rate_limited not_owner unavailable corrupt
-           timeout cancelled uncertain internal)
+           invalid_argument not_found conflict stale rate_limited not_owner unavailable
+           corrupt timeout cancelled uncertain internal)
       )
 
     create table(:executions, primary_key: false) do
