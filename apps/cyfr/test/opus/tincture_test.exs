@@ -17,6 +17,8 @@ defmodule Opus.TinctureTest do
 
   use ExUnit.Case, async: false
 
+  require Ecto.Query
+
   alias Cyfr.Test.ScriptedWorker
 
   @dep "r:local.tinc-dep"
@@ -70,17 +72,23 @@ defmodule Opus.TinctureTest do
 
   # A registered tincture that declares `block` beside its entry and the
   # static dependencies `deps`, by default the dependency alone.
-  defp tincture!(ctx, name, block \\ %{}, deps \\ [%{"ref" => @dep, "reason" => "test"}]) do
+  defp tincture!(
+         ctx,
+         name,
+         block \\ %{},
+         deps \\ [%{"ref" => @dep, "reason" => "test"}],
+         version \\ "1.0.0"
+       ) do
     manifest = %{
       "name" => name,
       "type" => "tincture",
-      "version" => "1.0.0",
+      "version" => version,
       "publisher" => "local",
       "tincture" => Map.merge(%{"entry" => "index.html"}, block),
       "dependencies" => %{"static" => deps}
     }
 
-    digest = "sha256:" <> Base.encode16(:crypto.hash(:sha256, name), case: :lower)
+    digest = "sha256:" <> Base.encode16(:crypto.hash(:sha256, name <> version), case: :lower)
     {:ok, release_digest} = Compendium.ReleaseDigest.compute(digest, manifest)
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
@@ -88,7 +96,7 @@ defmodule Opus.TinctureTest do
       Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
-        version: "1.0.0",
+        version: version,
         kind: "t",
         description: name,
         tags: "[]",
@@ -354,6 +362,330 @@ defmodule Opus.TinctureTest do
             do: Arca.Repo.get!(Arca.Schemas.Execution, id).caller
 
       assert callers == ["person", "key:" <> narrowed.api_key_id]
+    end
+  end
+
+  describe "a visit" do
+    # Terry owns the tincture and its dependency, which declares an ask;
+    # Alice visits it through Terry's share, from a frame whose
+    # credential's row names the share, built here as the frame's
+    # admission builds it (`Sanctum.Context`'s `frame`).
+    @ask %{
+      "ask_no" => 1,
+      "action" => "delete_table",
+      "summary" => "Drop the table users",
+      "operation" => "DROP TABLE users"
+    }
+
+    setup %{ctx: ctx} do
+      terry = person!(ctx, "Terry", :prism)
+      alice = person!(ctx, "Alice", :api)
+
+      on_exit(fn ->
+        for who <- [terry, alice] do
+          Prima.Test.Slots.clear_unreaped(
+            Opus.Slots,
+            Opus.Attempt.slot_key(who.instance, who.athanor_id)
+          )
+        end
+      end)
+
+      {:ok, _dep} =
+        Compendium.Registry.publish_bytes(
+          terry,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: "tinc-dep",
+            version: "0.1.0",
+            manifest:
+              Jason.encode!(%{
+                "asks" => [%{"name" => "delete_table", "title" => "delete a table"}]
+              })
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
+
+      _node = tincture!(terry, "tinc-shared")
+      share = share!(terry, "t:local.tinc-shared")
+      ScriptedWorker.fresh_limits!(terry, [@dep_ref])
+
+      {:ok, terry: terry, alice: alice, share: share}
+    end
+
+    # A person signed in, in their own athanor, admitted through `path`.
+    defp person!(ctx, name, path) do
+      n = System.unique_integer([:positive])
+
+      {:ok, user} =
+        Sanctum.Test.People.linked(%{id: "local|local|visit-#{n}", provider: "local", name: name})
+
+      Sanctum.Context.build(
+        instance: ctx.instance,
+        user_id: user.id,
+        provider: "local",
+        namespace: "visit#{n}",
+        athanor_id: Sanctum.Test.People.athanor!(user).id,
+        permissions: Sanctum.Context.person_permissions(),
+        scope: :athanor,
+        auth_method: :session,
+        authenticated: true
+      )
+      |> Sanctum.TestContext.via(path)
+    end
+
+    # The owner shares `reference` with everyone, under the proof the
+    # creation asks.
+    defp share!(owner, reference) do
+      {:ok, share} =
+        Sanctum.TestContext.confirming(
+          owner,
+          &Sanctum.Shares.create(&1, %{tincture: reference, audience: "everyone"})
+        )
+
+      share
+    end
+
+    # The release digest of the owner's tincture `name` at `version`.
+    defp release!(owner, name, version) do
+      {:ok, row} = Sanctum.Consent.Entries.get_entry(owner, name, version, "local", "t")
+      row.release_digest
+    end
+
+    # `visitor`'s context in a frame of the share's tincture at `version`,
+    # pinned to its release then, its credential's row naming the share.
+    defp framed(visitor, owner, share, name, version \\ "1.0.0") do
+      reference = %{publisher: "local", name: name, version: version}
+
+      %{
+        visitor
+        | frame: %{
+            id: Prima.UUID7.generate_id("frc"),
+            frame_id: "frm_#{System.unique_integer([:positive])}",
+            reference: reference,
+            version_digest: release!(owner, name, version),
+            mode: :live,
+            share_id: share.id
+          },
+          frame_thread: :unbound,
+          frame_ref: reference
+      }
+    end
+
+    defp row(id), do: Arca.Repo.get!(Arca.Schemas.Execution, id)
+
+    test "runs in the owner's athanor, the owner its principal and the tincture its caller, " <>
+           "and its root names the visitor",
+         %{terry: terry, alice: alice, share: share} do
+      worker!([%{"answer" => 42}])
+
+      assert {:ok, %{"answer" => 42}} =
+               Opus.Tincture.invoke(
+                 framed(alice, terry, share, "tinc-shared"),
+                 args("tinc-shared")
+               )
+
+      assert [%{execution_id: id}] = ScriptedWorker.calls()
+
+      assert %{
+               athanor_id: athanor,
+               user_id: principal,
+               caller: "tincture:local.tinc-shared",
+               visitor_id: visitor,
+               parent_execution_id: nil
+             } = row(id)
+
+      assert {athanor, principal, visitor} == {terry.athanor_id, terry.user_id, alice.user_id}
+
+      # Nothing of the run is in the visitor's own athanor.
+      assert Arca.Repo.aggregate(
+               Ecto.Query.from(e in Arca.Schemas.Execution,
+                 where: e.athanor_id == ^alice.athanor_id
+               ),
+               :count
+             ) == 0
+
+      # One use of the share is counted, the visitor's.
+      assert {:ok, 1} =
+               Arca.ShareUsage.used_today(Sanctum.Context.actor(terry), share.id, alice.user_id)
+    end
+
+    test "charges the owner one root slot, budget and storage, and the visitor none of them",
+         %{terry: terry, alice: alice, share: share} do
+      worker!([{:probe, self()}, %{"answer" => 1}])
+      visit = framed(alice, terry, share, "tinc-shared")
+      task = Task.async(fn -> Opus.Tincture.invoke(visit, args("tinc-shared")) end)
+
+      assert_receive {:scripted_probe, player, id}, 10_000
+
+      held = Prima.Slots.status(Opus.Slots).keys
+      assert Map.get(held, Opus.Attempt.slot_key(terry.instance, terry.athanor_id)) == 1
+      refute Map.has_key?(held, Opus.Attempt.slot_key(alice.instance, alice.athanor_id))
+
+      for {schema, column} <- [
+            {Arca.Schemas.BudgetReservation, :root_execution_id},
+            {Arca.Schemas.ExecutionPayload, :execution_id}
+          ] do
+        athanors =
+          Arca.Repo.all(
+            Ecto.Query.from(r in schema, where: field(r, ^column) == ^id, select: r.athanor_id)
+          )
+
+        assert athanors != [] and Enum.uniq(athanors) == [terry.athanor_id], inspect(schema)
+      end
+
+      send(player, :continue)
+      assert {:ok, %{"answer" => 1}} = Task.await(task, 15_000)
+    end
+
+    test "stops at a line no answer covers, its card the owner's; the owner's always lets " <>
+           "the next visit through",
+         %{terry: terry, alice: alice, share: share} do
+      worker!([{:ask, @ask}, {:ask, @ask}, %{"answer" => 7}])
+      visit = framed(alice, terry, share, "tinc-shared")
+
+      assert {:error, %Prima.Refusal{}} = Opus.Tincture.invoke(visit, args("tinc-shared"))
+      assert [%{execution_id: stopped}] = ScriptedWorker.calls()
+
+      # The card is the owner's: the run's principal answers it, asked for
+      # the tincture, and nothing reaches the visitor.
+      assert [%{state: "left", user_id: recipient, caller: "tincture:local.tinc-shared"} = left] =
+               Arca.Repo.all(
+                 Ecto.Query.from(q in Arca.Schemas.Question, where: q.execution_id == ^stopped)
+               )
+
+      assert recipient == terry.user_id
+
+      assert {:ok, _} =
+               Sanctum.Gate.call_external("question", terry, %{
+                 "action" => "answer",
+                 "ref" => left.ref,
+                 "answer" => %{"effect" => "allow", "lasts" => "always"}
+               })
+
+      assert {:ok, %{"answer" => 7}} = Opus.Tincture.invoke(visit, args("tinc-shared"))
+    end
+
+    test "after the owner installs a newer version, runs the version at the frame's pin",
+         %{terry: terry, alice: alice, share: share} do
+      # The newer version declares no dependency: a run of it would be
+      # refused its edge.
+      _newer = tincture!(terry, "tinc-shared", %{}, [], "2.0.0")
+      worker!([%{"answer" => 3}])
+
+      assert {:ok, %{"answer" => 3}} =
+               Opus.Tincture.invoke(
+                 framed(alice, terry, share, "tinc-shared"),
+                 args("tinc-shared")
+               )
+
+      # A frame pinned to the newer release runs it, and is refused its edge.
+      assert {:error, %Prima.Refusal{reason: {:invoke_denied, :edge_only}}} =
+               Opus.Tincture.invoke(
+                 framed(alice, terry, share, "tinc-shared", "2.0.0"),
+                 args("tinc-shared")
+               )
+
+      # A pin whose release the version no longer carries is a missing tincture.
+      moved = framed(alice, terry, share, "tinc-shared")
+
+      moved = %{
+        moved
+        | frame: %{moved.frame | version_digest: "sha256:" <> String.duplicate("0", 64)}
+      }
+
+      assert {:error, %Prima.Refusal{class: :not_found}} =
+               Opus.Tincture.invoke(moved, args("tinc-shared"))
+
+      assert [_one] = ScriptedWorker.calls()
+    end
+
+    test "a frame naming a revoked share is refused as a missing tincture, and nothing runs",
+         %{terry: terry, alice: alice, share: share} do
+      worker!([%{"answer" => 1}])
+      visit = framed(alice, terry, share, "tinc-shared")
+
+      :ok = Sanctum.Shares.revoke(terry, share.id)
+
+      assert {:error, %Prima.Refusal{class: :not_found}} =
+               Opus.Tincture.invoke(visit, args("tinc-shared"))
+
+      assert ScriptedWorker.calls() == []
+    end
+
+    test "a frame whose share is of another tincture runs nothing, even one whose release " <>
+           "carries the frame's digest",
+         %{terry: terry, alice: alice} do
+      worker!([%{"answer" => 1}])
+      digest = release!(terry, "tinc-shared", "1.0.0")
+      now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
+
+      # Another tincture of the owner's, written past the registry's own
+      # checks with the release digest of the frame's tincture.
+      {:ok, _row} =
+        Arca.EntryStorage.put_entry(Sanctum.Context.actor(terry), %{
+          id: "cmp_tinc-other_#{System.unique_integer([:positive])}",
+          name: "tinc-other",
+          version: "1.0.0",
+          kind: "t",
+          description: "tinc-other",
+          tags: "[]",
+          digest: "sha256:" <> String.duplicate("a", 64),
+          release_digest: digest,
+          size: 100,
+          exports: "[]",
+          manifest:
+            Jason.encode!(%{
+              "name" => "tinc-other",
+              "type" => "tincture",
+              "version" => "1.0.0",
+              "publisher" => "local",
+              "tincture" => %{"entry" => "index.html"},
+              "dependencies" => %{"static" => [%{"ref" => @dep, "reason" => "test"}]}
+            }),
+          publisher: "local",
+          publisher_id: "local|local|testns",
+          source: Compendium.Source.filesystem(),
+          signature_verified: false,
+          inserted_at: now,
+          updated_at: now
+        })
+
+      other = share!(terry, "t:local.tinc-other")
+
+      assert {:error, %Prima.Refusal{class: :not_found}} =
+               Opus.Tincture.invoke(
+                 framed(alice, terry, other, "tinc-shared"),
+                 args("tinc-shared")
+               )
+
+      assert ScriptedWorker.calls() == []
+    end
+
+    test "a share's cap reached refuses the visit at admission, and nothing runs",
+         %{terry: terry, alice: alice, share: share} do
+      worker!([%{"answer" => 1}])
+      {:ok, _} = Arca.Shares.set_caps(Sanctum.Context.actor(terry), share.id, 0, nil)
+
+      assert {:error, %Prima.Refusal{class: :rate_limited}} =
+               Opus.Tincture.invoke(
+                 framed(alice, terry, share, "tinc-shared"),
+                 args("tinc-shared")
+               )
+
+      assert ScriptedWorker.calls() == []
+    end
+
+    test "the owner's own frame naming their share runs nothing as a visit",
+         %{terry: terry, share: share} do
+      worker!([%{"answer" => 1}])
+
+      assert {:error, %Prima.Refusal{class: :not_found}} =
+               Opus.Tincture.invoke(
+                 framed(terry, terry, share, "tinc-shared"),
+                 args("tinc-shared")
+               )
+
+      assert ScriptedWorker.calls() == []
     end
   end
 

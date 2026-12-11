@@ -532,8 +532,11 @@ defmodule Opus do
     |> put(:activation_digest, Keyword.get(opts, :activation_digest))
     |> put(:activation_stamp, Keyword.get(opts, :activation_stamp))
     |> put(:execution_id, Keyword.get(opts, :execution_id))
-    # The tincture a tincture-invoked root names as its caller (`Opus.Tincture`).
+    # The tincture a tincture-invoked root names as its caller, and a
+    # visit's visitor and share use (`Opus.Tincture`).
     |> put(:caller, Keyword.get(opts, :caller))
+    |> put(:visitor_id, Keyword.get(opts, :visitor_id))
+    |> put(:share_use, Keyword.get(opts, :share_use))
     |> put(:connection, decision.connection)
     # The edge authorizing this hop, for audit attribution.
     |> put(:dep_ref, decision.reference)
