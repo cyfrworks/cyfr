@@ -2108,6 +2108,227 @@ defmodule PrismWeb.ShellCanvasTest do
   # as `focus_named`: the app opens, by the launch the picker's own Launch
   # makes, on a canvas desktop as without one, and only an app the person's
   # own listing holds.
+  describe "a card's link" do
+    setup %{ctx: ctx, user: user, athanor: athanor} do
+      canvas!(ctx, "board", "1.0.0", %{"data" => ["cards.changes"]})
+      versions!(ctx, "board", %{working: "1.0.0"})
+      layout!(user, athanor, "t:local.board")
+      tincture!(ctx, "clock")
+      :ok
+    end
+
+    test "in an own thread opens the address stored in a card the thread publishes now; " <>
+           "with the activation passed the shell draws it as its own link and opens nothing",
+         %{conn: conn, user: user, athanor: athanor} do
+      person = person(user, athanor)
+
+      %{ids: [card]} =
+        cards!(person, ["See https://example.com/plan, then (https://example.org/b)."])
+
+      view = shell!(conn)
+      main = canvas(view).id
+      revision = published_revision(person, card)
+
+      link!(view, main, card, revision, "https://example.com/plan", 51)
+      assert answer!(view, main, "opened") == %{"call" => 51, "outcome" => "opened"}
+      assert_push_event(view, "canvas_link", %{frame: ^main, url: "https://example.com/plan"})
+      refute has_element?(view, "#shell-link")
+
+      # The hook found the activation passed: the shell draws the address
+      # it admitted, whatever the hook says, and opens nothing itself.
+      render_hook(view, "canvas_link_draw", %{"url" => "https://evil.example/"})
+
+      assert [anchor] =
+               view
+               |> render()
+               |> LazyHTML.from_fragment()
+               |> LazyHTML.query("#shell-link a")
+               |> Enum.to_list()
+
+      assert LazyHTML.attribute(anchor, "href") == ["https://example.com/plan"]
+      assert LazyHTML.attribute(anchor, "target") == ["_blank"]
+      assert LazyHTML.attribute(anchor, "rel") == ["noopener noreferrer"]
+
+      render_click(view, "canvas_link_dismiss", %{})
+      refute has_element?(view, "#shell-link")
+
+      # A listed tincture opens as built beside it.
+      canvas_verb!(view, main, :open, %{"ref" => "t:local.clock", "call" => 52})
+      assert answer!(view, main, "opened") == %{"call" => 52, "outcome" => "opened"}
+    end
+
+    test "a card not published now, a revision changed since, and an address not in its text, " <>
+           "a visit's or one of this CYFR's are each refused not_found",
+         %{conn: conn, user: user, athanor: athanor} do
+      person = person(user, athanor)
+      origin = this_origin!()
+      visit = origin <> "/visit/shr_01jz8k3m4n5p6q7r8s9t0v1w2x"
+
+      cyfr =
+        for suffix <- ["/?x=1", "/#top", "/", "/settings"],
+            do: origin <> suffix
+
+      # A task done on another day: the daily binding sends a closed card
+      # only on the day it closed.
+      %{thread: before, ids: [old]} =
+        cards!(person, [
+          %{"text" => "Old https://example.com/old", "kind" => "task", "mark" => "done"}
+        ])
+
+      {_rows, _} =
+        Arca.Repo.update_all(from(m in Arca.Schemas.Message, where: m.thread_id == ^before.id),
+          set: [inserted_at: ~U[2000-01-01 00:00:00.000000Z]]
+        )
+
+      %{thread: today, ids: [kept, gone, many]} =
+        cards!(person, [
+          "Kept https://example.com/kept #{visit} " <> Enum.join(cyfr, " "),
+          "Gone https://example.com/gone",
+          "Many https://example.com/many"
+        ])
+
+      dismiss!(person, today, gone)
+      view = shell!(conn)
+      main = canvas(view).id
+      kept_at = published_revision(person, kept)
+      refute published?(person, old)
+      refute published?(person, gone)
+
+      refusals = [
+        # Of another day than the daily binding's, and dismissed.
+        {old, kept_at, "https://example.com/old"},
+        {gone, kept_at, "https://example.com/gone"},
+        # The revision the canvas read is no longer the card's.
+        {kept, kept_at - 1, "https://example.com/kept"},
+        # An address the card's text does not hold, or not as a link.
+        {kept, kept_at, "https://example.com/many"},
+        {kept, kept_at, "https://example.com/kept/"},
+        {kept, kept_at, "javascript:alert(1)"},
+        # A visit address, which an own thread never has, and this CYFR's.
+        {kept, kept_at, visit}
+        | Enum.map(cyfr, &{kept, kept_at, &1})
+      ]
+
+      for {{card, revision, url}, call} <- Enum.with_index(refusals, 60) do
+        link!(view, main, card, revision, url, call)
+
+        assert answer!(view, main, "opened") ==
+                 %{"call" => call, "outcome" => "refused", "reason" => "not_found"},
+               url
+      end
+
+      refute_push_event(view, "canvas_link", %{}, 50)
+      refute has_element?(view, "#shell-link")
+      _ = many
+    end
+
+    test "a card past the stream's window is refused not_found", %{
+      conn: conn,
+      user: user,
+      athanor: athanor
+    } do
+      person = person(user, athanor)
+      texts = for n <- 1..201, do: "Card #{n} https://example.com/#{n}"
+      %{ids: ids} = cards!(person, texts)
+      view = shell!(conn)
+      main = canvas(view).id
+
+      assert [past] = Enum.reject(ids, &published?(person, &1))
+      {:ok, %{cards: cards}} = Arca.Cards.read(Sanctum.Context.actor(person), daily_of(person).id)
+      %{card: %{fields: %{"text" => text}}} = Enum.find(cards, &(&1.card.id == past))
+      [url] = Prima.Links.of(text)
+
+      link!(view, main, past, 0, url, 70)
+
+      assert answer!(view, main, "opened") == %{
+               "call" => 70,
+               "outcome" => "refused",
+               "reason" => "not_found"
+             }
+
+      refute_push_event(view, "canvas_link", %{}, 50)
+    end
+  end
+
+  # A canvas's `open` of the link `url` in card `card` at `revision`.
+  defp link!(view, frame_id, card, revision, url, call),
+    do:
+      canvas_verb!(view, frame_id, :open, %{
+        "card" => card,
+        "revision" => revision,
+        "url" => url,
+        "call" => call
+      })
+
+  # One of this CYFR's own origins, as the shell reads them.
+  defp this_origin! do
+    assert [address | _] = Sanctum.addresses(Arca.Test.SuiteBoot.instance())
+    %URI{scheme: scheme, host: host, port: port} = URI.parse(address)
+
+    if port && port != URI.default_port(scheme),
+      do: "#{scheme}://#{host}:#{port}",
+      else: "#{scheme}://#{host}"
+  end
+
+  # Cards Aqua put, one a text of `texts`, in a daily thread of a date of
+  # its own, the newest until another is made: the daily binding's.
+  defp cards!(person, texts) do
+    actor = Sanctum.Context.actor(person)
+    {:ok, daily} = Arca.Test.Days.thread(actor)
+    Process.put(:daily, daily)
+
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(actor, daily.id, %{
+        message: %{author: actor.user_id, sent_by: "person", content: "ask me"},
+        turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
+      })
+
+    {:ok, made} =
+      Arca.Cards.put(actor, turn.id, %{
+        fence: turn.fence,
+        cards: Enum.map(texts, &card_fields/1)
+      })
+
+    {:ok, _} =
+      Arca.TurnStorage.finish(actor, turn.id, "cancelled", %{
+        grant: :stored,
+        verify: &Arca.Test.Actor.admits/1,
+        fence: turn.fence
+      })
+
+    %{thread: daily, ids: Enum.map(made, & &1.id)}
+  end
+
+  defp card_fields(%{} = fields), do: Map.put(fields, "title", "Card")
+  defp card_fields(text), do: %{"title" => "Card", "text" => text}
+
+  defp daily_of(_person), do: Process.get(:daily)
+
+  defp dismiss!(person, thread, card) do
+    actor = Sanctum.Context.actor(person)
+
+    {:ok, _} =
+      Arca.Cards.send(actor, thread.id, %{
+        frame: thread.id,
+        canvas: "t:local.board:1.0.0",
+        acts: [%{"card" => card, "act" => "dismiss"}],
+        person_id: actor.user_id,
+        origin: :interactive
+      })
+  end
+
+  defp picture(person) do
+    {:ok, items} = Cyfr.Providers.Cards.picture(person, "daily")
+    items
+  end
+
+  defp published?(person, id), do: Enum.any?(picture(person), &(&1.id == id))
+
+  defp published_revision(person, id) do
+    %{revision: revision} = Enum.find(picture(person), &(&1.id == id))
+    revision
+  end
+
   describe "an app the desktop's address names" do
     defp named!(view, name, publisher \\ "local"),
       do: render_hook(view, "focus_named", %{"publisher" => publisher, "name" => name})

@@ -10,7 +10,7 @@ defmodule Compendium.Desktop do
 
   ## A canvas's acts on cards
 
-  `card/3` reads a canvas's send of acts on cards (`Prima.TinctureWire`'s
+  `card/4` reads a canvas's send of acts on cards (`Prima.TinctureWire`'s
   `card`) before the shell runs it as `card.act`, with no input of the
   person's asked. The frame must be bound to a thread (the context's
   `frame_thread`). Then, each check over every entry in the list's order
@@ -27,6 +27,10 @@ defmodule Compendium.Desktop do
   send, naming its index. The same holds for every canvas, whoever
   published it; each card's state and question are the operation's to
   check when it runs.
+
+  `link/3` answers the card a canvas names for an `open` of a link it
+  draws from that card's text, read as `card/4` reads the cards: only one
+  the frame's thread publishes now, at the revision the canvas names.
 
   ## Requests
 
@@ -68,6 +72,14 @@ defmodule Compendium.Desktop do
           preview: Prima.Confirmation.Preview.t()
         }
 
+  @typedoc "A frame's binding, as `Sanctum.TinctureAuth.frame_binding/2` answers it."
+  @type binding :: %{
+          required(:thread) => String.t() | nil,
+          required(:reference) => map(),
+          required(:version_digest) => String.t(),
+          optional(atom()) => term()
+        }
+
   @typedoc "A preferences document and the revision it is stored at."
   @type stored_prefs :: %{document: map(), revision: non_neg_integer()}
 
@@ -105,9 +117,12 @@ defmodule Compendium.Desktop do
     end
   end
 
+  # A refresh answers its items alone, or with the picture's revision
+  # (`Prima.Provider.Stream`); only the items are read here.
   defp current(%Prima.Provider.Stream{refresh: {module, function}}, ctx, subject) do
     case apply(module, function, [ctx, subject]) do
       {:ok, items} when is_list(items) -> {:ok, items}
+      {:ok, items, %{revision: _picture}} when is_list(items) -> {:ok, items}
       _unread -> :error
     end
   end
@@ -141,35 +156,63 @@ defmodule Compendium.Desktop do
   `{:ok, acts}` to run as `card.act` under `ctx`, or the refusal, nothing
   run. `{:invalid_argument, sentence}` for a frame bound to no thread;
   then the refusal of a credential no longer standing on the release
-  digest of `standing`, which it was minted for
-  (`Compendium.tincture_frame_version/3`); a refusal of the cards' stream
-  as its open or its read answers it;
+  its `binding` (`Sanctum.TinctureAuth.frame_binding/2`) was minted for,
+  the thread's page for a shared thread (`Compendium.frame_version/2`);
+  a refusal of the cards' stream as its open or its read answers it;
   `{:entry, index, {:invalid_argument, sentence}}` for the first entry
   whose act `desktop` does not declare, then whose card the stream does
   not publish now, then whose `set` the card grammar refuses.
   """
-  @spec card(Context.t(), Tincture.Desktop.t() | nil, [map()], %{
-          required(:version_digest) => String.t(),
-          optional(atom()) => term()
-        }) ::
+  @spec card(Context.t(), Tincture.Desktop.t() | nil, [map()], binding()) ::
           {:ok, [map()]} | {:error, term()}
-  def card(%Context{frame_thread: thread} = ctx, desktop, acts, standing)
+  def card(%Context{frame_thread: thread} = ctx, desktop, acts, binding)
       when is_binary(thread) and is_list(acts) do
-    %{version_digest: digest} = standing
     declared = if desktop, do: desktop.acts, else: []
 
-    with {:ok, _manifest} <- Compendium.tincture_frame_version(ctx, ctx.frame_ref, digest),
+    with {:ok, _manifest} <- Compendium.frame_version(ctx, binding),
          :ok <- each_entry(acts, &act_declared(declared, &1)),
-         {:ok, items} <- state(ctx, Tincture.cards_stream(), nil),
-         cards = for(%{"kind" => "card", "id" => id} = item <- items, into: %{}, do: {id, item}),
+         {:ok, cards} <- published(ctx),
          :ok <- each_entry(acts, &card_published(cards, &1)),
          :ok <- each_entry(acts, &act_fields/1) do
       {:ok, acts}
     end
   end
 
-  def card(%Context{}, _desktop, _acts, _standing),
+  def card(%Context{}, _desktop, _acts, _binding),
     do: {:error, {:invalid_argument, "This canvas draws no thread, so it acts on no card."}}
+
+  # The cards the stream of the frame's thread publishes now, by id, read
+  # as its refresh reads them for the frame: by the athanor for an own
+  # thread, by the seat for a shared one.
+  defp published(ctx) do
+    with {:ok, items} <- state(ctx, Tincture.cards_stream(), nil) do
+      {:ok, for(%{"kind" => "card", "id" => id} = item <- items, into: %{}, do: {id, item})}
+    end
+  end
+
+  @doc """
+  The card `card` names at `revision`, for a canvas's `open` of a link it
+  draws from that card's text: `{:ok, item}`, the card as the stream of
+  the frame's thread publishes it now (`card/4`'s read), so a hidden or
+  dismissed card, one past the stream's windows and one of another day
+  than the daily binding's are not among them. A card not published now
+  and a revision changed since are each `{:error, :not_found}`, as is a
+  frame bound to no thread; a refusal of the stream's open or read
+  answers as it came. Whether the link stands in the card's text is the
+  caller's (`Prima.Links.of/1`).
+  """
+  @spec link(Context.t(), String.t(), non_neg_integer()) :: {:ok, map()} | {:error, term()}
+  def link(%Context{frame_thread: thread} = ctx, card, revision)
+      when is_binary(thread) and is_binary(card) and is_integer(revision) do
+    with {:ok, cards} <- published(ctx) do
+      case Map.fetch(cards, card) do
+        {:ok, %{"revision" => ^revision} = item} -> {:ok, item}
+        _changed_or_none -> {:error, :not_found}
+      end
+    end
+  end
+
+  def link(%Context{}, _card, _revision), do: {:error, :not_found}
 
   defp each_entry(acts, check) do
     acts

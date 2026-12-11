@@ -10,6 +10,8 @@ defmodule Compendium.DesktopTest do
 
   use ExUnit.Case, async: false
 
+  import Ecto.Query, only: [from: 2]
+
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
     {ctx, other} = Sanctum.TestContext.two_contexts()
@@ -66,5 +68,207 @@ defmodule Compendium.DesktopTest do
                {:error,
                 {:invalid_argument, "This canvas draws no thread, so it acts on no card."}}
     end
+  end
+
+  describe "a card's link and a moved frame" do
+    setup do
+      base = Path.join(System.tmp_dir!(), "desktop_link_#{System.unique_integer([:positive])}")
+      # The restore is registered before the change.
+      Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
+      on_exit(fn -> File.rm_rf(base) end)
+
+      {:ok,
+       ada: Cyfr.Test.ShareFixtures.person!("Ada"), bob: Cyfr.Test.ShareFixtures.person!("Bob")}
+    end
+
+    test "link/3 answers only a card the binding publishes now, at its revision", %{ada: ada} do
+      %{daily: daily, ids: [shown, dismissed]} =
+        cards!(ada, ["Read https://example.com/a", "Gone"])
+
+      ctx = %{ada.ctx | frame_thread: "daily"}
+
+      revision = published_revision(ctx, shown)
+      dismissed_at = published_revision(ctx, dismissed)
+
+      assert {:ok, %{"id" => ^shown, "text" => text}} =
+               Compendium.desktop_link(ctx, shown, revision)
+
+      assert text =~ "https://example.com/a"
+
+      # The revision the canvas read is no longer the card's.
+      assert Compendium.desktop_link(ctx, shown, revision - 1) == {:error, :not_found}
+
+      # A dismissed card is published no more.
+      {:ok, _} =
+        Arca.Cards.send(ada.actor, daily.id, %{
+          frame: daily.id,
+          canvas: "t:local.board:1.0.0",
+          acts: [%{"card" => dismissed, "act" => "dismiss"}],
+          person_id: ada.actor.user_id,
+          origin: :interactive
+        })
+
+      assert Compendium.desktop_link(ctx, dismissed, dismissed_at) == {:error, :not_found}
+
+      # No card of that id, and a frame bound to no thread.
+      assert Compendium.desktop_link(ctx, "card_none", revision) == {:error, :not_found}
+
+      assert Compendium.desktop_link(%{ctx | frame_thread: :unbound}, shown, revision) ==
+               {:error, :not_found}
+    end
+
+    test "a card's act after its frame's version moved since the card was drawn is refused frame_moved",
+         %{ada: ada, bob: bob} do
+      %{ids: [card | _]} = cards!(ada, ["Ship it?"])
+      acts = [%{"card" => card, "act" => "dismiss"}]
+      reference = %{publisher: "local", name: "board", version: "1.0.0"}
+      ctx = %{ada.ctx | frame_thread: "daily", frame_ref: reference}
+
+      # An own thread's version reinstalled under another digest.
+      release = install!(ada, "first")
+      binding = %{thread: "daily", reference: reference, version_digest: release}
+      # Past the release, the act the absent declaration does not list.
+      assert {:error, {:entry, 0, {:invalid_argument, "This canvas does not declare" <> _}}} =
+               Compendium.desktop_card(ctx, nil, acts, binding)
+
+      :ok = rerelease!(ada)
+      assert frame_moved?(Compendium.desktop_card(ctx, nil, acts, binding))
+
+      # A shared thread's page replaced.
+      thread = Cyfr.Test.ShareFixtures.thread!([ada.user.id, bob.user.id], "Board")
+      page = "sha256:" <> String.duplicate("1", 64)
+      replaced = "sha256:" <> String.duplicate("2", 64)
+      :ok = place!(thread, ada.user.id, page)
+      shared = %{bob.ctx | frame_thread: thread.id, frame_ref: reference}
+      binding = %{thread: thread.id, reference: reference, version_digest: page}
+      refute frame_moved?(Compendium.desktop_card(shared, nil, acts, binding))
+      :ok = place!(thread, ada.user.id, replaced)
+      assert frame_moved?(Compendium.desktop_card(shared, nil, acts, binding))
+    end
+  end
+
+  defp frame_moved?({:error, %Prima.Refusal{reason: :frame_moved}}), do: true
+  defp frame_moved?(_answer), do: false
+
+  # Cards Aqua put in the person's daily thread under a turn of its own,
+  # one a title of `titles`, each with that title as its text too.
+  defp cards!(%{actor: actor}, titles) do
+    {:ok, daily} = Arca.Test.Days.thread(actor)
+
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(actor, daily.id, %{
+        message: %{author: actor.user_id, sent_by: "person", content: "ask me"},
+        turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
+      })
+
+    {:ok, made} =
+      Arca.Cards.put(actor, turn.id, %{
+        fence: turn.fence,
+        cards: Enum.map(titles, &%{"title" => "Card", "text" => &1})
+      })
+
+    {:ok, _} =
+      Arca.TurnStorage.finish(actor, turn.id, "cancelled", %{
+        grant: :stored,
+        verify: &Arca.Test.Actor.admits/1,
+        fence: turn.fence
+      })
+
+    %{daily: daily, ids: Enum.map(made, & &1.id)}
+  end
+
+  # The revision the cards' stream publishes card `id` at for `ctx`.
+  defp published_revision(ctx, id) do
+    {:ok, items} = Cyfr.Providers.Cards.picture(ctx, "daily")
+    %{revision: revision} = Enum.find(items, &(&1.id == id))
+    revision
+  end
+
+  # The canvas `board` installed in the person's athanor at the release
+  # `seed` makes: its release digest.
+  defp install!(%{ctx: ctx, actor: actor}, seed) do
+    manifest = %{
+      "name" => "board",
+      "version" => "1.0.0",
+      "publisher" => "local",
+      "description" => seed,
+      "tincture" => %{"entry" => "index.html", "canvas" => %{"data" => []}}
+    }
+
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", "board", "1.0.0",
+      manifest: manifest,
+      files: [{"index.html", "<html><head></head><body>#{seed}</body></html>"}]
+    )
+
+    digest = "sha256:" <> Base.encode16(:crypto.hash(:sha256, seed), case: :lower)
+    {:ok, release} = Compendium.ReleaseDigest.compute(digest, manifest)
+    now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
+
+    {:ok, _} =
+      Arca.EntryStorage.put_entry(actor, %{
+        id: "cmp_board_#{System.unique_integer([:positive])}",
+        name: "board",
+        version: "1.0.0",
+        kind: "t",
+        description: "board",
+        tags: "[]",
+        digest: digest,
+        release_digest: release,
+        size: 100,
+        exports: "[]",
+        manifest: Jason.encode!(manifest),
+        publisher: "local",
+        publisher_id: "local|local|#{ctx.namespace}",
+        source: Compendium.Source.filesystem(),
+        signature_verified: false,
+        inserted_at: now,
+        updated_at: now
+      })
+
+    {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, "entries")
+
+    {:ok, :acknowledged} =
+      Arca.StorageProjectionChanges.replace(actor, "entries", token, fn -> :acknowledged end)
+
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
+
+    release
+  end
+
+  # The thread's page placed at `digest`, with its copy's declaration.
+  defp place!(thread, by, digest) do
+    server = Prima.Actor.system(Arca.Test.SuiteBoot.instance())
+    manifest = %{"name" => "board", "tincture" => %{"canvas" => %{"data" => []}}}
+
+    :ok =
+      Arca.put(
+        server,
+        ["shared", thread.id, "page", digest, "cyfr-manifest.json"],
+        Jason.encode!(manifest)
+      )
+
+    {1, _} =
+      Arca.Repo.update_all(
+        from(t in Arca.Schemas.Thread, where: t.id == ^thread.id),
+        set: [page_ref: "t:local.board:1.0.0", page_digest: digest, page_by: by]
+      )
+
+    :ok
+  end
+
+  # The person's installed version given another release, as a reinstall
+  # under another digest leaves its row.
+  defp rerelease!(%{ctx: ctx}) do
+    {1, _} =
+      Arca.Repo.update_all(
+        from(e in Arca.Schemas.Entry,
+          where:
+            e.athanor_id == ^ctx.athanor_id and e.publisher == "local" and e.kind == "t" and
+              e.name == "board" and e.version == "1.0.0"
+        ),
+        set: [release_digest: "sha256:" <> String.duplicate("f", 64)]
+      )
+
+    :ok
   end
 end

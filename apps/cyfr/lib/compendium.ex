@@ -197,33 +197,68 @@ defmodule Compendium do
     as: :playground_connection_allowlist
 
   @doc """
-  Whether a frame's credential still stands on the release it was minted
-  for, read now: the version `reference` names must still carry the
-  release digest `digest` (`inspect_entry/2`). Answers the version's
-  manifest, or the refusal: `forbidden` (`frame_moved`) for another
-  release or a version no longer installed; `unavailable` when it cannot
-  be read. The one comparison a frame's admission and the check of a
-  canvas's acts (`desktop_card/4`) make: a frame opens on its release
-  alone.
+  The release a frame's credential still stands on, read now, given the
+  frame's `binding` as `Sanctum.TinctureAuth.frame_binding/2` answers it
+  (`%{thread, reference, version_digest}`): the one comparison a frame's
+  admission and the check of a canvas's acts (`desktop_card/4`) make, so
+  a frame opens on its release alone.
+
+  A frame bound to a shared thread reads the thread alone: the thread,
+  read through the context's person's own seat, must name as its page the
+  binding's digest, and the manifest is the one in the thread's copy
+  (`shared/<thread>/page/<digest>/`), whatever the person installed or
+  removed. Any other frame reads the registry: the version `reference`
+  names must still carry the binding's digest (`inspect_entry/2`).
+
+  Answers the version's manifest, or the refusal: `forbidden`
+  (`frame_moved`) for another release, a page replaced, a version no
+  longer installed or a seat no longer held; `unavailable` when it cannot
+  be read.
   """
-  @spec tincture_frame_version(Context.t(), map(), String.t()) ::
-          {:ok, map()} | {:error, Prima.Refusal.t()}
-  def tincture_frame_version(
-        %Context{} = ctx,
-        %{publisher: publisher, name: name, version: version},
-        digest
-      ) do
-    frame_release(ctx, Prima.EntryRef.build("t", publisher, name, version), digest)
+  @spec frame_version(Context.t(), %{
+          required(:thread) => String.t() | nil,
+          required(:reference) => map(),
+          required(:version_digest) => String.t(),
+          optional(atom()) => term()
+        }) :: {:ok, map()} | {:error, Prima.Refusal.t()}
+  def frame_version(%Context{} = ctx, %{thread: thread, version_digest: digest} = binding)
+      when is_binary(digest) do
+    if is_binary(thread) and Prima.UUID7.id?(thread, "sth"),
+      do: page_release(ctx, thread, digest),
+      else: frame_release(ctx, binding.reference, digest)
   end
 
-  defp frame_release(ctx, reference, digest) do
-    case inspect_entry(ctx, reference) do
+  defp frame_release(ctx, %{publisher: publisher, name: name, version: version}, digest) do
+    case inspect_entry(ctx, Prima.EntryRef.build("t", publisher, name, version)) do
       {:ok, %{"release_digest" => ^digest} = row} -> {:ok, frame_manifest(row["manifest"])}
       {:ok, _another_digest} -> {:error, frame_moved()}
       {:error, {:not_found, _reference}} -> {:error, frame_moved()}
       {:error, _unanswered} -> {:error, Prima.Refusal.classify(:unavailable)}
     end
   end
+
+  # A shared thread's page: the thread as the person's own seat reads it,
+  # its page the binding's digest, and the declaration the thread's copy
+  # holds. A thread with no seat of theirs, or naming another page, is a
+  # frame whose release moved.
+  defp page_release(%Context{instance: instance, user_id: user_id}, thread, digest)
+       when is_binary(user_id) do
+    system = Prima.Actor.system(instance)
+
+    with {:ok, %{page_digest: ^digest}} <- Arca.SharedThreads.get(system, thread, user_id),
+         {:ok, text} <- Arca.get(system, page_manifest(thread, digest)) do
+      {:ok, frame_manifest(text)}
+    else
+      {:ok, _another_page} -> {:error, frame_moved()}
+      {:error, :not_found} -> {:error, frame_moved()}
+      {:error, _unanswered} -> {:error, Prima.Refusal.classify(:unavailable)}
+    end
+  end
+
+  defp page_release(%Context{}, _thread, _digest), do: {:error, frame_moved()}
+
+  defp page_manifest(thread, digest),
+    do: ["shared", thread, "page", digest, EntryPath.manifest_name()]
 
   defp frame_manifest(manifest) when is_map(manifest), do: manifest
 
@@ -267,17 +302,27 @@ defmodule Compendium do
 
   @doc """
   A canvas's send of acts on cards held to what its frame may send: its
-  thread, its credential's standing on the release in `standing`, its
-  declared acts, the cards and choices its thread's stream publishes now
-  and each act's fields, or the refusal
+  thread, its credential's standing on the release its `binding` names
+  (`frame_version/2`), its declared acts, the cards and choices its
+  thread's stream publishes now and each act's fields, or the refusal
   (`Compendium.Desktop.card/4`). Nothing is run.
   """
-  @spec desktop_card(Context.t(), Prima.Manifest.Tincture.Desktop.t() | nil, [map()], %{
-          required(:version_digest) => String.t(),
-          optional(atom()) => term()
-        }) ::
-          {:ok, [map()]} | {:error, term()}
-  defdelegate desktop_card(ctx, desktop, acts, standing), to: Compendium.Desktop, as: :card
+  @spec desktop_card(
+          Context.t(),
+          Prima.Manifest.Tincture.Desktop.t() | nil,
+          [map()],
+          Compendium.Desktop.binding()
+        ) :: {:ok, [map()]} | {:error, term()}
+  defdelegate desktop_card(ctx, desktop, acts, binding), to: Compendium.Desktop, as: :card
+
+  @doc """
+  The card a frame's thread publishes now under `id`, at `revision`, for
+  a canvas's `open` of a link in its text, or `{:error, :not_found}`
+  (`Compendium.Desktop.link/3`).
+  """
+  @spec desktop_link(Context.t(), String.t(), non_neg_integer()) ::
+          {:ok, map()} | {:error, term()}
+  defdelegate desktop_link(ctx, id, revision), to: Compendium.Desktop, as: :link
 
   @doc """
   What an app's request asks the person for, one of their own acts with
