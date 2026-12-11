@@ -991,9 +991,12 @@ defmodule Emissary.Web.TinctureDataControllerTest do
         # stand-in while the endpoint reads again, as a slow runner holds it
         # while the endpoint still reads for the run's first event.
         parent = self()
+        repo = Arca.Repo.get_dynamic_repo()
 
         holder =
           spawn(fn ->
+            Arca.Repo.put_dynamic_repo(repo)
+
             Arca.Repo.checkout(fn ->
               send(parent, :holding)
 
