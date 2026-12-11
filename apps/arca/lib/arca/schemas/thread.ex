@@ -46,6 +46,10 @@ defmodule Arca.Schemas.Thread do
   (`Arca.Schemas.SharedThreadMember`), and every read and write of one is
   `Arca.SharedThreads`'. Neither holds a turn, an agent, a brain, an
   arrangement or a read mark, and `archived_at` set means it is closed.
+  Its page is the canvas version a member placed there: `page_ref`, the
+  version's reference, `page_digest`, its release digest, and `page_by`,
+  the member who placed it, null together until a placement
+  (`Sanctum.SharedThreads.set_page/4`).
 
   `archived_at` is when a daily or a workspace thread was archived
   (`archived?/1`): the person's list shows it behind its Archived filter,
@@ -149,6 +153,9 @@ defmodule Arca.Schemas.Thread do
     field :arrangement, :string
     field :canvas, :string
     field :tags, {:array, :string}
+    field :page_ref, :string
+    field :page_digest, :string
+    field :page_by, :string
     field :read_seq, :integer, default: 0
     field :brain_session, :string
     field :brain_generation, :integer, default: 0

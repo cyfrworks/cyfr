@@ -132,6 +132,7 @@
     {"why": "a message over its bound", "class": "invalid_argument", "reason": {"atom": "message_too_long"}, "sentence": "The message is longer than the 32 KiB bound"},
     {"why": "a named resource that is absent", "class": "not_found", "reason": {"tuple": [{"atom": "not_found"}, "entry", "c:1"]}, "sentence": "entry not found: c:1"},
     {"why": "a unit another write landed on first", "class": "conflict", "reason": {"atom": "stale_revision"}, "sentence": "Another write to this unit landed first — read it again and retry"},
+    {"why": "a change or a put on a revision another write moved past, naming the revision that stands", "class": "stale", "reason": {"tuple": [{"atom": "stale"}, 3]}, "sentence": "Someone changed this since you read it: revision 3 stands — read it again and change it from that revision"},
     {"why": "a full turn queue", "class": "rate_limited", "reason": {"atom": "busy"}, "sentence": "The turn queue is full — send again after the current turn"},
     {"why": "a server that lost its control plane", "class": "not_owner", "reason": {"atom": "control_plane_lost"}, "sentence": "This server does not currently own its database's control plane — retry shortly"},
     {"why": "a store that could not answer, nothing done", "class": "unavailable", "reason": {"atom": "unavailable"}, "sentence": "The service could not answer — retry shortly"},

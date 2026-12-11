@@ -117,9 +117,11 @@ defmodule Sanctum.Gate.ReplaySafeAuditTest do
              "thread.events",
              "thread.search",
              # A shared thread the person sits in, read again: what it says
-             # now, and no read mark moved.
+             # now, and no read mark moved; a thread's state, read again: the
+             # keys as they stand now.
              "threads.list",
              "threads.read",
+             "threads.state",
              "workspace.list"
            ]
 

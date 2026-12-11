@@ -12,12 +12,17 @@ import assert from "node:assert/strict"
 import {readFileSync, readdirSync} from "node:fs"
 import {describe, test} from "node:test"
 
+import {fixture} from "../sdk/support.mjs"
+
 import {
   BLANK,
   CARDS,
   EMPTY,
   GAP,
+  LINK_GONE,
+  LINK_NOT_OPENED,
   MARGIN,
+  STALE,
   answerCard,
   bound,
   canvas,
@@ -28,15 +33,18 @@ import {
   layout,
   memberLabel,
   openEdit,
+  openLink,
+  prose,
   resynced,
   saveEdit,
   scaleFor,
   snapshotted,
   start,
   village
-} from "../../../../../seed/entries/local/t/village/1.0.0/src/model.ts"
+} from "../../../../../seed/entries/local/t/village/1.1.0/src/model.ts"
+import * as model from "../../../../../seed/entries/local/t/village/1.1.0/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/village/1.0.0/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/village/1.1.0/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 
 const read = (path) => readFileSync(new URL(path, VERSION), "utf8")
@@ -50,7 +58,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve))
 // `answers`.
 function sdk() {
   const opens = []
-  const calls = {ready: 0, card: []}
+  const calls = {ready: 0, card: [], openLink: []}
   const answers = []
   const cyfr = {
     thread: {kind: "workspace", id: THREAD, title: "Move the blog"},
@@ -69,6 +77,13 @@ function sdk() {
     card(acts) {
       calls.card.push(acts)
       return Promise.resolve(answers.shift() ?? {outcome: "accepted"})
+    },
+    // cyfr.links's answer, each link with its place (the SDK's own tests
+    // hold its grammar); the model reads it only as prose's argument.
+    links: () => [],
+    openLink(card, revision, url) {
+      calls.openLink.push([card, revision, url])
+      return Promise.resolve(answers.shift() ?? {outcome: "opened"})
     },
     ready() {
       calls.ready += 1
@@ -409,18 +424,197 @@ describe("the acts", () => {
     assert.deepEqual(calls.card, [
       [{card: question.id, act: "answer", question: wire("Where should it run?").question, picked: [1], words: "soon"}],
       [{card: site.id, act: "dismiss"}],
-      [{card: site.id, act: "change", set: {title: "Write the four pages"}}],
+      [{card: site.id, act: "change", set: {title: "Write the four pages"}, base: wire("Write the pages").revision}],
       [{card: site.id, act: "dismiss"}],
       [{card: question.id, act: "answer", question: wire("Where should it run?").question, picked: [0]}]
     ])
   })
 })
 
+// The shared thread of the wire's vector, as the SDK's tests read it: a
+// canvas's open on a chat of several people.
+const SHARED = fixture.shared.handshake.valid[0].reply.canvas.thread
+
+describe("a shared thread", () => {
+  test("is drawn as a workspace thread is, under the chat's title", () => {
+    assert.equal(SHARED.kind, "shared")
+    assert.deepEqual(bound(EMPTY, SHARED).thread, {kind: "shared", id: SHARED.id, title: SHARED.title})
+    const items = workspace.picture.map((it) => (it.kind === "thread" ? {...it, id: SHARED.id, title: SHARED.title, at_work: []} : it))
+    const view = village(pictured(items, SHARED), NOW)
+    assert.equal(view.title, SHARED.title)
+    assert.deepEqual(keyed(view), keyed(village(pictured(), NOW)))
+    assert.equal(village(bound(EMPTY, SHARED), NOW).title, SHARED.title)
+  })
+
+  test("an empty board there says what is true there: a card appears when someone adds one or asks their Aqua to, as no Aqua writes one unasked", () => {
+    assert.match(page(), /\{empty && <p className="note">\{emptyWords\(state\.thread\)\}<\/p>\}/)
+    assert.doesNotMatch(page(), /Aqua writes them here as you talk/)
+    assert.equal(model.emptyWords(bound(EMPTY, SHARED).thread), "No cards yet. A card appears here when someone adds one or asks their Aqua to.")
+    // A thread of the person's own keeps its words.
+    assert.equal(model.emptyWords({kind: "workspace", id: "t", title: "T"}), "No cards yet. Aqua writes them here as you talk.")
+    assert.equal(model.emptyWords({kind: "daily", id: "daily", title: ""}), "No cards yet. Aqua writes them here as you talk.")
+  })
+})
+
+describe("a change's base", () => {
+  const first = card("vb_based", 1, {title: "Book the ferry", text: "Before Friday"})
+  const later = {...first, text: "Before Thursday", revision: 2}
+  const at = (...items) => village(pictured([...workspace.picture, ...items]), NOW).things.find((t) => t.card.id === "vb_based").card
+
+  test("an Edit begun on revision 1 saves with base 1 after revision 2 arrived; a stale answer keeps it open on the person's words, now on revision 2, to save again or cancel", async () => {
+    const {cyfr, calls, answers} = sdk()
+    const edit = openEdit(at(first))
+    assert.equal(edit.base, 1)
+    assert.equal(at(first, later).text, "Before Thursday")
+    // Before the person saves, the Edit says the card changed.
+    assert.equal(model.editNote(edit, at(first, later)), model.CHANGED)
+    assert.equal(model.CHANGED, "This card changed while you were typing; it now reads as shown above. Your words stay here until you save or cancel.")
+    assert.equal(model.editNote(edit, at(first)), null)
+    const values = {title: "Book the early ferry", text: "Before Friday"}
+    answers.push({outcome: "refused", reason: "stale", at: 0, revision: 2})
+    // Nothing to say where the person pressed: the Edit's own line says it.
+    assert.equal(await saveEdit(cyfr, edit, values), undefined)
+    assert.deepEqual(calls.card, [[{card: "vb_based", act: "change", set: {title: "Book the early ferry"}, base: 1}]])
+    // Told, the person saves again over revision 2.
+    assert.equal(edit.base, 2)
+    assert.equal(model.editNote(edit, at(first, later)), model.UNSAVED)
+    assert.equal(model.UNSAVED, "Not saved: this card changed while you were typing; it now reads as shown above. Save again to replace it with your words.")
+    // What saving again replaces stands above the person's words.
+    assert.deepEqual(model.standing(edit, at(first, later)), {title: "Book the ferry", text: "Before Thursday"})
+    assert.equal(model.standing(edit, at(first)), null)
+    assert.equal(await saveEdit(cyfr, edit, values), null)
+    assert.deepEqual(calls.card[1], [{card: "vb_based", act: "change", set: {title: "Book the early ferry"}, base: 2}])
+    // Only a Save that stands closes Edit, and the open Edit says what changed.
+    assert.match(page(), /if \(words === undefined\) return;\s*(?:\/\/[^\n]*\n\s*)*if \(words === null\) stop\(\);\s*else say\(words\);/)
+    assert.match(page(), /\{editNote\(edit, card\) && <p className="reason">\{editNote\(edit, card\)\}<\/p>\}/)
+    assert.match(page(), /const now = edit && standing\(edit, card\);/)
+    assert.match(page(), /<div className="edit">\s*\{now && \(\s*<p>\s*Now on the card: <b>\{now\.title\}<\/b>\s*\{now\.text && ` · \$\{now\.text\}`\}\s*<\/p>\s*\)\}\s*<input/)
+  })
+
+  test("a Save refused stale before the card as it now stands is drawn offers no second Save until it is, and says the card is on its way", async () => {
+    const {cyfr, answers} = sdk()
+    const edit = openEdit(at(first))
+    answers.push({outcome: "refused", reason: "stale", at: 0, revision: 2})
+    assert.equal(await saveEdit(cyfr, edit, {title: "Book the early ferry", text: "Before Friday"}), undefined)
+    // Revision 2 is not drawn yet: nothing stands above the words, and no Save.
+    assert.equal(model.standing(edit, at(first)), null)
+    assert.equal(model.saveable(edit, at(first)), false)
+    assert.equal(model.editNote(edit, at(first)), model.COMING)
+    assert.equal(model.COMING, "Not saved: this card changed while you were typing. The card as it now stands is on its way, and Save comes back once it is shown above.")
+    // Drawn: it stands above the words, the line says a second Save replaces it, and Save is offered.
+    assert.deepEqual(model.standing(edit, at(first, later)), {title: "Book the ferry", text: "Before Thursday"})
+    assert.equal(model.editNote(edit, at(first, later)), model.UNSAVED)
+    assert.equal(model.saveable(edit, at(first, later)), true)
+    // The page offers Save only when saveable.
+    assert.match(page(), /\{saveable\(edit, card\) && \(\s*<button type="button" className="btn primary" onClick=\{save\}>/)
+    assert.doesNotMatch(page(), /setSending|!sending/)
+  })
+
+  test("an Edit whose card is finished, dismissed or deleted on another screen stays with the person's words to copy and says why, with no Save; an accepted Save closes its own Edit alone", async () => {
+    let edits = model.beginEdit(new Map(), at(first))
+    const {edit} = edits.get("vb_based")
+    edits = model.keepWords(edits, edit, {title: "Book the early ferry", text: "Before Friday"})
+    const openIds = (items) => village(pictured([...workspace.picture, ...items]), NOW).things.filter((t) => t.card.stands === "open").map((t) => t.card.id)
+    // Still open: nothing is left.
+    assert.deepEqual(model.leftEdits(edits, openIds([first])), [])
+    // Finished: no longer open.
+    const [finished] = model.leftEdits(edits, openIds([first, {...first, revision: 2, stands: "done", closed_at: "2026-12-05T09:40:00Z"}]))
+    assert.deepEqual(finished.values, {title: "Book the early ferry", text: "Before Friday"})
+    // Dismissed or deleted: gone from the picture.
+    assert.equal(model.leftEdits(edits, openIds([])).length, 1)
+    assert.equal(model.GONE, "This card was finished or removed, so your change can't be saved to it. Your words stay here to copy.")
+    // An accepted Save closes its Edit and not a later one of the same card.
+    assert.equal(model.endEdit(edits, edit).get("vb_based"), undefined)
+    const again = model.beginEdit(model.endEdit(edits, edit), at(first))
+    assert.equal(model.endEdit(again, edit), again)
+    // The page holds the Edits above the things; CardBody keeps none of its
+    // own and draws none on a finished card; the heading draws each left one.
+    assert.match(page(), /const \[edits, setEdits\] = useState<Edits>\(\(\) => new Map\(\)\);/)
+    assert.match(page(), /editing=\{edits\.get\(placed\.thing\.card\.id\) \?\? null\}\s*setEdits=\{setEdits\}/)
+    assert.doesNotMatch(page(), /useState<Edit /)
+    assert.match(page(), /const edit = open \? \(editing\?\.edit \?\? null\) : null;/)
+    assert.match(page(), /const gone = leftEdits\(\s*edits,\s*view\.things\.filter\(\(thing\) => thing\.card\.stands === "open"\)\.map\(\(thing\) => thing\.card\.id\),\s*\);/)
+    assert.match(page(), /\{gone\.map\(\(open\) => \(\s*<LeftEdit key=\{open\.edit\.card\} open=\{open\} close=\{\(\) => setEdits\(\(held\) => endEdit\(held, open\.edit\)\)\} \/>/)
+    const drawn = page().slice(page().indexOf("function LeftEdit("), page().indexOf("function Prose("))
+    assert.match(drawn, /<input aria-label="Title" readOnly value=\{open\.values\.title\} \/>/)
+    assert.match(drawn, /<textarea aria-label="Text" rows=\{3\} readOnly value=\{open\.values\.text\} \/>/)
+    assert.match(drawn, /<p className="reason">\{GONE\}<\/p>/)
+    assert.doesNotMatch(drawn, /Save/)
+  })
+})
+
+describe("a card's links", () => {
+  const TEXT = "Tickets at (https://ferry.example/book?day=fri), the plan at https://cyfr.example/visit/shr_trip? " +
+    "Not javascript:alert(1), not www.ferry.example, not https://ada@ferry.example/ and not ferry.example/https://x"
+
+  test("draw each link the SDK found where it placed it, and the words around it as text", () => {
+    // cyfr.links(TEXT) as the SDK answers it: each link with its place.
+    const found = [{url: "https://ferry.example/book?day=fri", start: 12, end: 46}, {url: "https://cyfr.example/visit/shr_trip", start: 61, end: 96}]
+    const pieces = prose(TEXT, found)
+    assert.deepEqual(pieces.filter((piece) => "link" in piece).map((piece) => piece.link), found.map((link) => link.url))
+    assert.equal(pieces.map((piece) => piece.link ?? piece.text).join(""), TEXT)
+  })
+
+  test("a link's press asks CYFR to open it with the card, the revision drawn and the address, and says what opened nothing", async () => {
+    const note = village(pictured([...workspace.picture, card("vb_links", 7, {title: "Ferry", text: TEXT})]), NOW).things.find((t) => t.card.id === "vb_links").card
+    const {cyfr, calls, answers} = sdk()
+    assert.equal(await openLink(cyfr, note, "https://ferry.example/book?day=fri"), null)
+    answers.push({outcome: "refused", reason: "not_found"}, {outcome: "cancelled"})
+    assert.equal(model.linkWords(await openLink(cyfr, note, "https://cyfr.example/visit/shr_trip"), note), model.LINK_REFUSED)
+    assert.equal(model.linkWords(await openLink(cyfr, note, "https://ferry.example/book?day=fri"), note), LINK_NOT_OPENED)
+    assert.deepEqual(calls.openLink, [
+      ["vb_links", 7, "https://ferry.example/book?day=fri"],
+      ["vb_links", 7, "https://cyfr.example/visit/shr_trip"],
+      ["vb_links", 7, "https://ferry.example/book?day=fri"]
+    ])
+    assert.match(page(), /function Prose\([\s\S]*prose\(card\.text, cyfr\.links\(card\.text\)\)[\s\S]*<button key=\{index\} type="button" className="link" onClick=\{\(\) => openLink\(cyfr, card, piece\.link\)\.then\(setMissed\)\}>/)
+    assert.match(page(), /\{card\.text && <Prose card=\{card\} \/>\}/)
+    assert.doesNotMatch(page(), /<p>\{card\.text\}<\/p>/)
+  })
+  test("a link CYFR did not open says what is true: the card changed since it was drawn, or the link, still on it, is not one a card opens", async () => {
+    const note = village(pictured([...workspace.picture, card("vb_links", 7, {title: "Ferry", text: TEXT})]), NOW).things.find((t) => t.card.id === "vb_links").card
+    const {cyfr, answers} = sdk()
+    answers.push({outcome: "refused", reason: "not_found"}, {outcome: "refused", reason: "not_found"})
+    // A visit address still on the card at the revision the page holds.
+    assert.equal(model.linkWords(await openLink(cyfr, note, "https://cyfr.example/visit/shr_trip"), note), model.LINK_REFUSED)
+    // A card the page holds newer by the time the answer came.
+    const missed = await openLink(cyfr, note, "https://cyfr.example/visit/shr_trip")
+    assert.equal(model.linkWords(missed, {...note, revision: note.revision + 1}), LINK_GONE)
+    assert.equal(model.LINK_REFUSED, "This link can't be opened from a card")
+    assert.equal(LINK_GONE, "This card just changed: press the link again if it is still there")
+  })
+  test("a link refused before the card's newer picture is drawn says the card changed once that picture is drawn, with no second press", async () => {
+    const at = (revision, title) => village(pictured([...workspace.picture, card("vb_links", revision, {title, text: TEXT})]), NOW).things.find((t) => t.card.id === "vb_links").card
+    const note = at(7, "Ferry")
+    const {cyfr, calls, answers} = sdk()
+    // A title-only change made revision 8; the page still draws 7 when CYFR's refusal comes.
+    answers.push({outcome: "refused", reason: "not_found"})
+    const missed = await openLink(cyfr, note, "https://ferry.example/book?day=fri")
+    assert.deepEqual(missed, {revision: 7, refused: true})
+    assert.equal(model.linkWords(missed, note), model.LINK_REFUSED)
+    // Revision 8 is drawn: the same press's line says the card changed.
+    assert.equal(model.linkWords(missed, at(8, "The ferry")), LINK_GONE)
+    assert.equal(calls.openLink.length, 1)
+    // The page reads the line against the card it draws, not as the answer came.
+    const drawn = page().slice(page().indexOf("function Prose("), page().indexOf("function CardBody("))
+    assert.match(drawn, /\{missed !== null && \(\s*<p className="reason" role="status">\s*\{linkWords\(missed, card\)\}\s*<\/p>\s*\)\}/)
+    assert.doesNotMatch(drawn, /latest/)
+  })
+  test("a link is drawn exactly where the SDK placed it, with no search of the text: each address once, where it is", () => {
+    const TWO = "see https://example.org/a and https://example.org"
+    const placed = [{url: "https://example.org/a", start: 4, end: 25}, {url: "https://example.org", start: 30, end: 49}]
+    assert.deepEqual(prose(TWO, placed), [{text: "see "}, {link: "https://example.org/a"}, {text: " and "}, {link: "https://example.org"}])
+    // An address inside a word before the one the SDK found stays text.
+    const INSIDE = "xhttps://example.org then https://example.org"
+    assert.deepEqual(prose(INSIDE, [{url: "https://example.org", start: 26, end: 45}]), [{text: "xhttps://example.org then "}, {link: "https://example.org"}])
+  })
+})
+
 describe("the manifest", () => {
-  test("is the village at 1.0.0, reading the thread's cards alone, with an answer, a dismissal and a change of a card's words its only acts", () => {
+  test("is the village at 1.1.0, reading the thread's cards alone, with an answer, a dismissal and a change of a card's words its only acts", () => {
     const m = manifest()
     assert.equal(m.name, "village")
-    assert.equal(m.version, "1.0.0")
+    assert.equal(m.version, "1.1.0")
     assert.equal(m.type, undefined)
     const block = m.tincture
     assert.deepEqual(Object.keys(block).sort(), ["build", "canvas", "entry", "icon", "tagline"])
@@ -429,19 +623,20 @@ describe("the manifest", () => {
     assert.deepEqual(block.canvas.acts, ["answer.words", "dismiss", "change.words"])
   })
 
-  test("declares no feed, preference or params, and the page asks the SDK for nothing but its stream and its card acts", () => {
+  test("declares no feed, preference or params, and the page asks the SDK for nothing but its stream, its card acts and a card's links", () => {
     const block = manifest().tincture
     for (const key of ["feeds", "prefs", "chrome", "widgets", "params"]) {
       assert.equal(block[key], undefined, key)
       assert.equal(block.canvas[key], undefined, key)
     }
     const sdkType = read("src/model.ts").match(/export interface Sdk \{([\s\S]*?)\n\}/)[1]
-    assert.deepEqual([...sdkType.matchAll(/^ {2}(?:readonly )?(\w+)[(:]/gm)].map((m) => m[1]), ["on", "stream", "thread", "card", "ready"])
+    assert.deepEqual([...sdkType.matchAll(/^ {2}(?:readonly )?(\w+)[(:]/gm)].map((m) => m[1]), ["on", "stream", "thread", "card", "links", "openLink", "ready"])
     assert.match(read("src/cyfr.d.ts"), /declare const cyfr: import\("\.\/model"\)\.Sdk;/)
-    // The page calls the SDK at its start and in a press's handler, never
-    // while it draws.
+    // The page calls the SDK at its start and in a press's handler; while it
+    // draws, it reads a card's text's links alone.
     const calls = [...page().matchAll(/(\w+)\(cyfr\b/g)].map((m) => m[1])
-    assert.deepEqual([...new Set(calls)].sort(), ["answerCard", "dismissCard", "saveEdit", "start"])
+    assert.deepEqual([...new Set(calls)].sort(), ["answerCard", "dismissCard", "openLink", "saveEdit", "start"])
+    assert.deepEqual([...new Set([...page().matchAll(/\bcyfr\.(\w+)\(/g)].map((m) => m[1]))], ["links"])
     assert.doesNotMatch(read("src/model.ts") + read("src/paint.ts") + page(), /\b(request|grant|press|settings)\(/)
   })
 })
@@ -502,3 +697,11 @@ function reactTemplatePackages() {
   }
   return {dependencies: group("dependencies"), devDependencies: group("devDependencies")}
 }
+
+describe("a press no answer came to", () => {
+  test("says it is not known whether the change was saved, and to check the card before trying again", async () => {
+    const {cyfr, answers} = sdk()
+    answers.push({outcome: "refused", reason: "uncertain"})
+    assert.equal(await dismissCard(cyfr, thingOf(village(pictured(), NOW), "C2").card), "No answer came, so it is not known whether your change was saved: check the card before trying again")
+  })
+})

@@ -673,15 +673,26 @@ defmodule Prima.TinctureWireTest do
                ~w(accepted cancelled refused)
 
       for args <- answers do
-        assert TinctureWire.card_answer(args["call"], args["outcome"], args["reason"], args["at"]) ==
-                 args
+        assert TinctureWire.card_answer(
+                 args["call"],
+                 args["outcome"],
+                 args["reason"],
+                 args["at"],
+                 args["revision"]
+               ) == args
       end
 
       refused =
         for %{"why" => why, "message" => %{"verb" => "card", "args" => args}} <- rows["invalid"] do
           built =
             try do
-              TinctureWire.card_answer(args["call"], args["outcome"], args["reason"], args["at"])
+              TinctureWire.card_answer(
+                args["call"],
+                args["outcome"],
+                args["reason"],
+                args["at"],
+                args["revision"]
+              )
             rescue
               ArgumentError -> :raised
             end
@@ -692,9 +703,15 @@ defmodule Prima.TinctureWireTest do
 
       for why <- [
             "a refused send names the entry refused",
-            "a cancelled send names no reason"
+            "a cancelled send names no reason",
+            "a stale send names the revision that stands",
+            "only a stale send names a revision"
           ],
           do: assert(why in refused, why)
+
+      # A change refused on an older revision hands back the one standing.
+      assert [%{"revision" => revision}] = Enum.filter(answers, &(&1["reason"] == "stale"))
+      assert is_integer(revision)
     end
 
     test "a card send is told to Aqua unless its every act changes params alone, as the vector says of each" do
@@ -764,6 +781,9 @@ defmodule Prima.TinctureWireTest do
             "a send with an act outside the three",
             "a change that sets another field",
             "a change that sets nothing",
+            "a change without its base",
+            "a change whose base is below 0",
+            "a change whose base is no whole number",
             "an answer without its question",
             "an answer with its question and neither picks nor words",
             "an answer by a press",
@@ -795,12 +815,18 @@ defmodule Prima.TinctureWireTest do
       assert {:error, _} = decode.(%{"acts" => [hd(dismissals) | dismissals], "call" => 1})
 
       for field <- ~w(title text params) do
-        change = %{"card" => "msg_1", "act" => "change", "set" => %{field => "x"}}
+        change = %{"card" => "msg_1", "act" => "change", "set" => %{field => "x"}, "base" => 1}
         assert {:ok, _} = decode.(%{"acts" => [change], "call" => 1})
+        assert {:error, _} = decode.(%{"acts" => [Map.delete(change, "base")], "call" => 1})
       end
 
-      body = %{"card" => "msg_1", "act" => "change", "set" => %{"body" => "x"}}
+      body = %{"card" => "msg_1", "act" => "change", "set" => %{"body" => "x"}, "base" => 1}
       assert {:error, _} = decode.(%{"acts" => [body], "call" => 1})
+
+      # Every change the fixture sends names its base.
+      for %{"args" => %{"acts" => acts}} <- sends,
+          %{"act" => "change"} = act <- acts,
+          do: assert(is_integer(act["base"]) and act["base"] >= 0, inspect(act))
     end
   end
 
@@ -921,6 +947,258 @@ defmodule Prima.TinctureWireTest do
           assert_raise ArgumentError, fn -> TinctureWire.data_path(frame) end
           assert_raise ArgumentError, fn -> TinctureWire.socket_path(frame) end
         end
+      end
+    end
+  end
+
+  describe "a card's link" do
+    test "open names exactly one of a listed tincture and a card's link, each decoding as sent" do
+      opens = for %{"verb" => "open", "message" => message} <- vectors()["shell"], do: message
+      links = Enum.filter(opens, &is_map_key(&1["args"], "card"))
+      assert links != [] and length(links) < length(opens)
+
+      for message <- opens do
+        assert {:ok, %{verb: :open, args: args}} = TinctureWire.decode_shell_message(message)
+        assert args == message["args"]
+      end
+
+      for %{"args" => args} <- links do
+        assert Enum.sort(Map.keys(args)) == ~w(call card revision url)
+        assert Prima.Links.of(args["url"]) == [args["url"]]
+      end
+    end
+
+    test "an open of a card's link the fixture refuses is refused" do
+      refused =
+        for %{"why" => why, "message" => %{"verb" => "open"} = message} <-
+              vectors()["shell_invalid"] do
+          assert {:error, _sentence} = TinctureWire.decode_shell_message(message), why
+          why
+        end
+
+      for why <- [
+            "an open naming both a tincture and a card's link",
+            "an open of a card's link with no address",
+            "an open of a card's link whose address is empty",
+            "an open of a card's link with no revision",
+            "an open of a card's link with no call",
+            "an open of a card's link carrying a subject"
+          ],
+          do: assert(why in refused, why)
+    end
+  end
+
+  describe "a shared thread's canvas" do
+    defp shared, do: vectors()["shared"]
+
+    test "its handshake is the one the builder writes, and carries no prefs" do
+      valid = shared()["handshake"]["valid"]
+      assert valid != []
+      assert "shared" in TinctureWire.thread_kinds()
+
+      for %{"frame" => frame, "reply" => %{"canvas" => canvas} = reply} <- valid do
+        assert canvas["thread"]["kind"] == "shared"
+        refute Map.has_key?(canvas, "prefs")
+
+        assert TinctureWire.canvas_handshake(
+                 frame,
+                 reply["credential"],
+                 canvas["mode"],
+                 canvas["streams"],
+                 Map.take(canvas, ~w(prefs appearance person thread))
+               ) == reply
+      end
+    end
+
+    test "a shared thread's handshake carrying prefs, or another's without them, is no handshake" do
+      invalid = shared()["handshake"]["invalid"]
+
+      for %{"why" => why, "frame" => frame, "reply" => %{"canvas" => canvas} = reply} <- invalid do
+        built =
+          try do
+            TinctureWire.canvas_handshake(
+              frame,
+              reply["credential"],
+              canvas["mode"],
+              canvas["streams"],
+              Map.take(canvas, ~w(prefs appearance person thread))
+            )
+          rescue
+            ArgumentError -> :raised
+          end
+
+        assert built == :raised, why
+      end
+
+      whys = Enum.map(invalid, & &1["why"])
+
+      for why <- [
+            "a shared thread's canvas carrying prefs",
+            "a daily thread's canvas without prefs"
+          ],
+          do: assert(why in whys, why)
+    end
+
+    test "its cards.changes are card, thread and reset items alone, each as the encoders write it" do
+      messages = shared()["cards_changes"]
+
+      for message <- messages do
+        written =
+          case message do
+            %{"type" => "subscribed", "sub" => sub} ->
+              TinctureWire.subscribed(sub)
+
+            %{"type" => "snapshot", "sub" => sub, "at" => at} ->
+              TinctureWire.snapshot(sub, datetime(at))
+
+            %{"type" => "event"} = event ->
+              TinctureWire.event(
+                event["sub"],
+                event["stream"],
+                event["subject"],
+                event["id"],
+                event["data"]
+              )
+          end
+
+        assert written == message
+      end
+
+      items = for %{"type" => "event", "data" => data} <- messages, do: data
+
+      assert items |> Enum.map(& &1["kind"]) |> Enum.uniq() |> Enum.sort() ==
+               ~w(card reset thread)
+
+      for %{"kind" => "thread"} = thread <- items, do: assert(thread["at_work"] == [])
+
+      for %{"kind" => "card"} = card <- items,
+          do: assert(is_integer(card["revision"]) and card["revision"] > 0)
+    end
+  end
+
+  describe "a scope's state and tells" do
+    defp state, do: vectors()["state"]
+
+    defp datetime(at) do
+      {:ok, at, 0} = DateTime.from_iso8601(at)
+      at
+    end
+
+    test "every put and tell a frame sends decodes and encodes back to itself" do
+      sent = state()["from_frame"]
+      assert sent |> Enum.map(& &1["type"]) |> Enum.uniq() |> Enum.sort() == ~w(put tell)
+
+      for message <- sent do
+        case TinctureWire.decode_message(message) do
+          {:ok, {:put, %{call: call, key: key, value: value, base: base, send: send}}} ->
+            assert TinctureWire.put(call, key, value, base, send) == message
+
+          {:ok, {:tell, value}} ->
+            assert TinctureWire.tell(value) == message
+        end
+      end
+
+      # A removal is a put of null; a send is a put marked so.
+      assert Enum.any?(sent, &(&1["type"] == "put" and is_nil(&1["value"])))
+      assert Enum.any?(sent, &(&1["type"] == "put" and &1["send"] == true))
+    end
+
+    test "a put or a tell the wire does not shape closes the connection" do
+      for %{"why" => why, "message" => message} <- state()["refused"] do
+        assert {:error, sentence} = TinctureWire.decode_message(message), why
+        assert is_binary(sentence), why
+      end
+    end
+
+    test "every answer and item is the one its encoder writes" do
+      for message <- state()["to_frame"] do
+        written =
+          case message do
+            %{"type" => "saved", "call" => call, "revision" => revision} ->
+              TinctureWire.saved(call, revision)
+
+            %{"type" => "refused", "reason" => "stale"} = refused ->
+              TinctureWire.refused(
+                refused["call"],
+                {:stale, refused["revision"], refused["value"]}
+              )
+
+            %{"type" => "refused", "call" => call, "reason" => reason} ->
+              TinctureWire.refused(call, reason)
+
+            %{"type" => "subscribed", "sub" => sub} ->
+              TinctureWire.subscribed(sub)
+
+            %{"type" => "snapshot", "sub" => sub, "at" => at} = snapshot ->
+              TinctureWire.snapshot(sub, datetime(at), snapshot["revision"])
+
+            %{"type" => "event"} = event ->
+              TinctureWire.event(
+                event["sub"],
+                event["stream"],
+                event["subject"],
+                event["id"],
+                event["data"]
+              )
+          end
+
+        assert written == message
+      end
+    end
+
+    test "a put is answered saved, or refused for each reason, a stale one with the key as it stands" do
+      to_frame = state()["to_frame"]
+      assert TinctureWire.put_refusals() == state()["put_refusals"]
+
+      reasons = for %{"type" => "refused", "reason" => reason} <- to_frame, do: reason
+      assert reasons |> Enum.uniq() |> Enum.sort() == Enum.sort(TinctureWire.put_refusals())
+
+      stale = for %{"type" => "refused", "reason" => "stale"} = refused <- to_frame, do: refused
+      assert Enum.any?(stale, &(is_map_key(&1, "value") and &1["revision"] > 0))
+      assert Enum.any?(stale, &(not is_map_key(&1, "value") and &1["revision"] == 0))
+
+      for %{"type" => "refused", "reason" => reason} = refused <- to_frame,
+          reason != "stale",
+          do: assert(Map.keys(refused) |> Enum.sort() == ~w(call reason type v))
+
+      assert_raise ArgumentError, fn -> TinctureWire.refused(1, "stale") end
+      assert_raise ArgumentError, fn -> TinctureWire.refused(1, "busy") end
+      assert_raise ArgumentError, fn -> TinctureWire.saved(0, 1) end
+    end
+
+    test "frame.state's items name their key, writer and kind; frame.told's its value, teller and time" do
+      events = for %{"type" => "event"} = event <- state()["to_frame"], do: event
+
+      states = for %{"stream" => "frame.state", "data" => data} <- events, do: data
+      assert states |> Enum.map(& &1["kind"]) |> Enum.uniq() |> Enum.sort() == ~w(removed set)
+      assert states |> Enum.map(& &1["by_kind"]) |> Enum.uniq() |> Enum.sort() == ~w(agent person)
+
+      for item <- states do
+        assert Enum.sort(Map.keys(item) -- ["refresh"]) ==
+                 ~w(at by by_kind key kind revision value)
+
+        if item["kind"] == "removed", do: assert(is_nil(item["value"]))
+      end
+
+      [told] = for %{"stream" => "frame.told", "data" => data} <- events, do: data
+      assert Enum.sort(Map.keys(told)) == ~w(at from revision value)
+    end
+
+    test "a picture's snapshot carries its revision, an empty picture's too" do
+      to_frame = state()["to_frame"]
+      subscribed = for %{"type" => "subscribed", "sub" => sub} <- to_frame, do: sub
+
+      empty =
+        for sub <- subscribed,
+            not Enum.any?(to_frame, &(&1["type"] == "event" and &1["sub"] == sub)),
+            %{"type" => "snapshot", "sub" => ^sub} = snapshot <- to_frame,
+            do: snapshot
+
+      assert Enum.any?(empty, &is_integer(&1["revision"]))
+      assert Enum.any?(to_frame, &(&1["type"] == "snapshot" and is_map_key(&1, "revision")))
+
+      assert_raise ArgumentError, fn ->
+        TinctureWire.snapshot(1, DateTime.utc_now(), -1)
       end
     end
   end

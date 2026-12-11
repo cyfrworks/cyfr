@@ -7,7 +7,11 @@ defmodule Emissary.Web.TinctureController do
 
   A tincture version's files are served only under an asset credential in
   their path (`Prima.TinctureUrl`), which `Sanctum.TinctureAuth` mints for
-  a person and verifies on every request. No other credential opens a
+  a person and verifies on every request. A credential that names a
+  shared thread serves that thread's page from the thread's copy, while
+  its person holds a seat there and its digest is the page's
+  (`Sanctum.TinctureAuth.shared_page/3`); a failed seat or digest answers
+  the structured 404 `not_found`, never `not_member`'s 403. No other credential opens a
   tincture's files: the credential names the person, the version and its
   window, so the path is the whole of the authority a frame carries. A
   tincture opens for a person signed in to this CYFR; its `/t/` address
@@ -48,8 +52,8 @@ defmodule Emissary.Web.TinctureController do
              client_ip: client_ip,
              entry: entry
            ),
-         ctx = asset_context(instance, authority, client_ip, entry),
-         {:ok, tincture} <- version(ctx, publisher, name, version, authority.version_digest) do
+         {:ok, ctx, tincture} <-
+           served_version(instance, authority, [publisher, name, version], client_ip, entry) do
       TinctureAssets.serve(conn, ctx, tincture, file,
         cache: {:private, authority.remaining_s},
         base: Prima.TinctureUrl.asset_path(credential, [publisher, name, version]) <> "/"
@@ -75,6 +79,21 @@ defmodule Emissary.Web.TinctureController do
       _not_found ->
         CyfrWeb.ApiError.send(conn, 404, :not_found, nil)
     end
+  end
+
+  # The version the path names: a shared thread's page from the thread's
+  # copy (`Sanctum.TinctureAuth.shared_page/3`), any other from the
+  # credential's athanor.
+  defp served_version(instance, %{thread: thread} = authority, reference, _client_ip, _entry)
+       when is_binary(thread) do
+    Sanctum.TinctureAuth.shared_page(instance, authority, reference)
+  end
+
+  defp served_version(instance, authority, [publisher, name, version], client_ip, entry) do
+    ctx = asset_context(instance, authority, client_ip, entry)
+
+    with {:ok, tincture} <- version(ctx, publisher, name, version, authority.version_digest),
+         do: {:ok, ctx, tincture}
   end
 
   @doc """

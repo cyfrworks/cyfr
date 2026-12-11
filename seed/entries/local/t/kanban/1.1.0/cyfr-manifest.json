@@ -1,0 +1,30 @@
+{
+  "name": "kanban",
+  "version": "1.1.0",
+  "publisher": "local",
+  "description": "Your thread's cards in four columns you keep, New, Next, Doing and To check: drag a card to another column, or press its Move and pick one, and a card with no column stands in New. Done holds the cards Aqua marks done or dropped, folded into one line that Show opens; no card is moved into Done or out of it. Each open card is answered, edited or dismissed in place.",
+  "tags": ["canvas", "kanban"],
+  "category": "utility",
+  "tincture": {
+    "icon": "canvas",
+    "tagline": "Your thread's cards in columns you keep",
+    "entry": "dist/index.html",
+    "build": {
+      "tool": "vite"
+    },
+    "canvas": {
+      "data": ["cards.changes"],
+      "acts": ["answer.words", "dismiss", "change.words", "change.params"],
+      "params": {
+        "type": "object",
+        "fields": {
+          "column": {
+            "type": "enum",
+            "values": ["new", "next", "doing", "to_check"],
+            "labels": {"new": "New", "next": "Next", "doing": "Doing", "to_check": "To check"}
+          }
+        }
+      }
+    }
+  }
+}

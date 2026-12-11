@@ -383,7 +383,8 @@ defmodule Arca.ThreadStorageTest do
           canvas: "t:alice.board:1.2.0",
           acts: for(%{id: id} <- cards, do: %{"card" => id, "act" => "dismiss"}),
           person_id: ctx.user_id,
-          origin: :interactive
+          origin: :interactive,
+          frame_credential: Arca.Test.Cards.frame!(ctx, thread.id, ctx.user_id).id
         })
 
       assert length(rows) == 3

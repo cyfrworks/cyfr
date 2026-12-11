@@ -25,6 +25,8 @@ defmodule Arca.Layouts do
   caller's decision; this module keeps the rows.
   """
 
+  import Ecto.Query
+
   alias Arca.FencedPublication
 
   @prefix "layouts/"
@@ -112,7 +114,9 @@ defmodule Arca.Layouts do
         digest: Prima.Layout.digest(layout)
       }
 
-      case FencedPublication.publish(actor.instance, change, revision_read, slot) do
+      redrawn = fn _revision -> redrawn!(actor, user_id, layout) end
+
+      case FencedPublication.publish(actor.instance, change, revision_read, slot, also: redrawn) do
         {:ok, revision} ->
           {:ok, revision}
 
@@ -123,7 +127,47 @@ defmodule Arca.Layouts do
     end
   end
 
+  @doc false
+  # The frames of `query` that `canvas`, a canvas's versionless reference,
+  # does not draw: every one for a reference of no canvas.
+  @spec not_drawn(Ecto.Queryable.t(), String.t() | nil) :: Ecto.Query.t()
+  def not_drawn(query, canvas) do
+    case canvas && Prima.EntryRef.normalize_flexible(canvas) do
+      {:ok, %Prima.EntryRef{kind: "t", namespace: publisher, name: name}} ->
+        from(f in query, where: not (f.publisher == ^publisher and f.name == ^name))
+
+      _none ->
+        from(f in query)
+    end
+  end
+
   # ---- internals -------------------------------------------------------------
+
+  # The person's layout published: their frames bound to `daily` but its
+  # `daily`'s, and those bound to their workspace threads naming no
+  # canvas but its `workspace`'s, are revoked in the publication's
+  # transaction, so a frame of a canvas that no longer draws its thread
+  # writes no state there (`Arca.FrameState`).
+  # arca:db-raise-ok inside the publication's transaction, which rolls back on a raise.
+  defp redrawn!(%Prima.Actor{athanor_id: athanor_id}, user_id, %Prima.Layout{} = layout) do
+    frames =
+      from(f in Arca.Schemas.FrameCredential,
+        where: f.athanor_id == ^athanor_id and f.user_id == ^user_id
+      )
+
+    defaulted =
+      from(t in Arca.Schemas.Thread,
+        where: t.athanor_id == ^athanor_id and t.kind == "workspace" and is_nil(t.canvas),
+        select: t.id
+      )
+
+    daily = from(f in frames, where: f.thread == "daily")
+    workspace = from(f in frames, where: f.thread in subquery(defaulted))
+
+    _revoked = Arca.FrameCredentials.revoke_all(not_drawn(daily, layout.daily))
+    _revoked = Arca.FrameCredentials.revoke_all(not_drawn(workspace, layout.workspace))
+    :ok
+  end
 
   # The bytes the reference names, held to the digest it records: bytes
   # that changed under their reference are not this layout. Bytes that

@@ -30,6 +30,11 @@ defmodule Prima.Card do
       `canvas`, the pinned tincture reference of the canvas that sent it.
       It folds exactly as the person's act does.
 
+  In a shared thread each row names its member, a person's id: an act's
+  `payload["card"]["by"]`, the member whose screen sent it, and an Aqua's
+  row's `payload["by"]`, the member whose Aqua wrote it. A row of a
+  person's own thread names none.
+
   Rows of one card are ordered by `card_rev` alone: two ids minted in one
   millisecond sort at random.
 
@@ -121,6 +126,8 @@ defmodule Prima.Card do
         }
   @type dismissal :: %{row: String.t(), at: DateTime.t(), canvas: String.t() | nil}
   @type params_by :: %{canvas: String.t() | nil, at: DateTime.t()}
+  @typedoc "Who set a field: the row's member (nil in an own thread) and whether an act or an Aqua."
+  @type field_by :: %{by: String.t() | nil, kind: :person | :aqua}
   @type stands :: String.t()
 
   @type t :: %__MODULE__{
@@ -130,6 +137,7 @@ defmodule Prima.Card do
           revision: pos_integer(),
           fields: %{optional(field()) => term()},
           set_by: %{optional(field()) => String.t()},
+          field_by: %{optional(field()) => field_by()},
           question: String.t(),
           answer: answer() | nil,
           dismissal: dismissal() | nil,
@@ -161,6 +169,7 @@ defmodule Prima.Card do
     :closed_at,
     fields: %{},
     set_by: %{},
+    field_by: %{},
     stands: "open",
     waits: false,
     hidden: false,
@@ -387,7 +396,9 @@ defmodule Prima.Card do
 
   @doc """
   Folds one card's rows, in any order, by revision: each field's newest
-  value and the row that supplied it, the question's identity, the answer
+  value, the row that supplied it (`set_by`) and that row's member and
+  kind, `:person` for an act and `:aqua` for an Aqua's row (`field_by`),
+  the question's identity, the answer
   that stands, the dismissal, who last set `params` (`params_by`: the
   canvas, nil for the person's own act, and the time of the act that set
   them; nil when Aqua's row did), how the card stands, whether it waits, the
@@ -396,7 +407,7 @@ defmodule Prima.Card do
 
   Refuses `{:invalid_row, id, reason}` for a row that is no valid card row
   (an unknown act, a field of Aqua's in a person's change, a field past its
-  bound, a canvas's act that names no canvas), and `{:no_first_row, nil,
+  bound, a canvas's act that names no canvas, a member that is no string), and `{:no_first_row, nil,
   reason}` when the rows hold no first row or more than one.
   """
   @spec fold([map()]) :: {:ok, t()} | {:error, {atom(), term(), term()}}
@@ -428,7 +439,7 @@ defmodule Prima.Card do
        when is_binary(id) and is_integer(rev) and rev >= 1 and is_map(payload) do
     case {kind, payload} do
       {_kind, %{"card" => act}} when kind in ["text", "card"] -> act_role(row, kind, act)
-      {"card", %{"set" => set}} -> set_role(row, set)
+      {"card", %{"set" => set}} -> with_by(set_role(row, set), payload)
       _other -> {:error, :not_a_card_row}
     end
   end
@@ -448,12 +459,21 @@ defmodule Prima.Card do
 
   defp act_role(row, kind, %{"act" => act} = body) when act in @acts do
     with {:ok, canvas} <- act_canvas(kind, body),
-         {:ok, fields} <- act_fields(act, Map.drop(body, ["act", "canvas"])) do
-      {:ok, %{row: row, type: Map.fetch!(@act_types, act), canvas: canvas, fields: fields}}
+         {:ok, fields} <- act_fields(act, Map.drop(body, ["act", "canvas", "by"])) do
+      %{row: row, type: Map.fetch!(@act_types, act), canvas: canvas, fields: fields}
+      |> then(&with_by({:ok, &1}, body))
     end
   end
 
   defp act_role(_row, _kind, _body), do: {:error, :unknown_act}
+
+  # The member a row names, a person's id, or none.
+  defp with_by({:ok, role}, %{"by" => by}) when is_binary(by) and by != "",
+    do: {:ok, Map.put(role, :by, by)}
+
+  defp with_by({:ok, _role}, %{"by" => _other}), do: {:error, {"by", :invalid}}
+  defp with_by({:ok, role}, _payload), do: {:ok, Map.put(role, :by, nil)}
+  defp with_by(error, _payload), do: error
 
   # The person's act is a `text` row and names no canvas; a canvas's is a
   # `card` row and names the pinned tincture that sent it.
@@ -520,14 +540,25 @@ defmodule Prima.Card do
   end
 
   defp build(first, rest) do
-    acc = %{fields: %{}, set_by: %{}, answers: [], dismissal: nil, closed: nil, params_by: nil}
+    acc = %{
+      fields: %{},
+      set_by: %{},
+      field_by: %{},
+      answers: [],
+      dismissal: nil,
+      closed: nil,
+      params_by: nil
+    }
+
     acc = Enum.reduce([first | rest], acc, &apply_role/2)
     last = List.last([first | rest]).row
 
     fields = read_fields(acc.fields)
     # Choices the card does not read are supplied by no row.
-    set_by =
-      if Map.has_key?(fields, "choices"), do: acc.set_by, else: Map.delete(acc.set_by, "choices")
+    {set_by, field_by} =
+      if Map.has_key?(fields, "choices"),
+        do: {acc.set_by, acc.field_by},
+        else: {Map.delete(acc.set_by, "choices"), Map.delete(acc.field_by, "choices")}
 
     question = digest(set_by)
     answer = Enum.find(Enum.reverse(acc.answers), &(&1.question == question))
@@ -541,6 +572,7 @@ defmodule Prima.Card do
       revision: last.card_rev,
       fields: fields,
       set_by: set_by,
+      field_by: field_by,
       question: question,
       answer: answer,
       dismissal: acc.dismissal,
@@ -554,11 +586,14 @@ defmodule Prima.Card do
     }
   end
 
-  defp apply_role(%{type: type, set: set, row: row}, acc) when type in [:first, :set],
-    do: acc |> params_by(set, nil) |> apply_set(set, row)
+  defp apply_role(%{type: type, set: set, row: row, by: by}, acc) when type in [:first, :set],
+    do: acc |> params_by(set, nil) |> apply_set(set, row, %{by: by, kind: :aqua})
 
-  defp apply_role(%{type: :change, fields: %{set: set}, row: row, canvas: canvas}, acc),
-    do: acc |> params_by(set, %{canvas: canvas, at: row.inserted_at}) |> apply_set(set, row)
+  defp apply_role(%{type: :change, fields: %{set: set}, row: row, canvas: canvas, by: by}, acc),
+    do:
+      acc
+      |> params_by(set, %{canvas: canvas, at: row.inserted_at})
+      |> apply_set(set, row, %{by: by, kind: :person})
 
   defp apply_role(%{type: :answer, fields: fields, row: row, canvas: canvas}, acc) do
     answer = Map.merge(fields, %{row: row.id, at: row.inserted_at, canvas: canvas})
@@ -575,14 +610,15 @@ defmodule Prima.Card do
   defp params_by(acc, %{"params" => _}, by), do: %{acc | params_by: by}
   defp params_by(acc, _set, _by), do: acc
 
-  defp apply_set(acc, set, row) do
+  defp apply_set(acc, set, row, who) do
     # An `asks` that takes no pick clears `choices`, as the row's own.
     acc =
       if Map.has_key?(set, "asks") and set["asks"] not in ["one", "many"],
         do: %{
           acc
           | fields: Map.delete(acc.fields, "choices"),
-            set_by: Map.delete(acc.set_by, "choices")
+            set_by: Map.delete(acc.set_by, "choices"),
+            field_by: Map.delete(acc.field_by, "choices")
         },
         else: acc
 
@@ -592,7 +628,8 @@ defmodule Prima.Card do
       %{
         acc
         | fields: Map.put(acc.fields, field, value),
-          set_by: Map.put(acc.set_by, field, row.id)
+          set_by: Map.put(acc.set_by, field, row.id),
+          field_by: Map.put(acc.field_by, field, who)
       }
     end)
   end

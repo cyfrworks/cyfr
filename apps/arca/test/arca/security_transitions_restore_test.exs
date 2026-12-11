@@ -454,7 +454,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       Arca.SharedThreads.create(server(), %{title: "R#{uniq()}", created_by: alice.id})
 
     {:ok, _seat} = Arca.SharedThreadMembers.seat(server(), shared_thread.id, bob.id, alice.id)
-    {:ok, pair} = Arca.SharedThreads.pair(server(), alice.id, bob.id)
+    {:ok, {:made, pair}} = Arca.SharedThreads.pair(server(), alice.id, bob.id)
 
     {:ok, shared_invite} =
       Arca.SharedThreadMembers.invite(server(), shared_thread.id, "per_#{uniq()}", alice.id)

@@ -13,6 +13,7 @@ const proof = fileURLToPath(new URL("../../../../../tests/canvas-proof/proof.mjs
 const steps = [
   "two_canvases", "attention_moves", "finished_fold", "kanban_layout", "kanban_move", "overview_layout", "overview_answer", "village_layout", "village_act", "switch", "written_canvas", "feed_chart", "app_over_canvas",
   "window_drag", "tile_narrows", "covered_windows", "frame_kept", "hidden_canvas", "aqua_afloat",
+  "kanban_members", "state_board", "card_link",
   "validation_failures", "crash_fallback", "activation", "request",
   "connection_allowlist", "policy", "playground", "card_double_click", "question_double_click",
   "disconnect", "failed_fire", "page_reload",

@@ -47,6 +47,7 @@ defmodule Cyfr.TelemetryBridgeTest do
   @thread_archived [:cyfr, :arca, :thread, :archived]
   @thread_named [:cyfr, :arca, :thread, :named]
   @card_changed [:cyfr, :arca, :card, :changed]
+  @state_changed [:cyfr, :arca, :frame_state, :changed]
   @user "user_bridge"
   # A confirmation as the stream names it, and the secret its asker alone holds.
   @ref "cnr_RwUmgDNh5ufeCSEze6Mgzs_TKyc4u-HLi4RFA8i9XZ4"
@@ -55,6 +56,19 @@ defmodule Cyfr.TelemetryBridgeTest do
   # The suite's CYFR, which every event the bridge forwards names, and the
   # actor of the athanor the cases are about.
   defp instance, do: Arca.Test.SuiteBoot.instance()
+
+  # A frame's grant of the instance row `key` for `thread`, as the gate
+  # picks it from a shared thread's frame.
+  defp grant(key, thread),
+    do: %Prima.StreamGrant{
+      topic: key,
+      projection: [],
+      subject: thread,
+      deadline: DateTime.utc_now(),
+      bound: DateTime.utc_now(),
+      grant_id: "sgr_bridge"
+    }
+
   defp actor, do: Prima.Actor.in_athanor(instance(), @athanor)
 
   # Every bridged event: the metadata it is emitted with, the topic its
@@ -305,7 +319,13 @@ defmodule Cyfr.TelemetryBridgeTest do
     end
 
     test "every roster event has its message here, and nothing else does" do
-      events = [@thread_archived, @thread_named, @card_changed | Enum.map(cases(), &elem(&1, 0))]
+      events = [
+        @thread_archived,
+        @thread_named,
+        @card_changed,
+        @state_changed | Enum.map(cases(), &elem(&1, 0))
+      ]
+
       assert Enum.sort(events) == Catalog.consumed_by(:bridge)
     end
   end
@@ -436,6 +456,79 @@ defmodule Cyfr.TelemetryBridgeTest do
       })
 
       refute_received %Cyfr.Bus.ThreadListed{id: "thread_gone"}
+    end
+
+    # A shared thread's cards name no athanor: their reset rides the
+    # thread's row of its CYFR alone, never a tenant's or the daily binding.
+    test "a shared thread's cards moved reach the thread's instance row alone, as a reset" do
+      actor = actor()
+      thread = Prima.UUID7.generate_id("sth")
+      :ok = Bus.subscribe(actor, Bus.granted_topic(actor, grant(:shared_thread_cards, thread)))
+      :ok = Bus.subscribe(actor, Bus.cards(actor, thread))
+      :ok = Bus.subscribe(actor, Bus.cards(actor, "daily"))
+
+      :telemetry.execute(@card_changed, %{count: 1}, %{instance: instance(), thread_id: thread})
+
+      assert_receive %Cyfr.Bus.Cards{kind: :reset, id: ^thread, athanor_id: nil}, 1_000
+      refute_receive %Cyfr.Bus.Cards{}, 200
+    end
+
+    # A committed put's change: on the scope's tenant row for an own
+    # thread or the shelf, the thread's instance row for a shared thread,
+    # once for a frame's put and once for an Aqua's, its key and value as
+    # the put wrote them.
+    test "a frame's state moved reaches its scope's row, a shared thread's on the thread's row" do
+      actor = actor()
+      shelf = "daily:" <> @athanor
+      thread = Prima.UUID7.generate_id("sth")
+      :ok = Bus.subscribe(actor, Bus.frame_state(actor, shelf))
+      :ok = Bus.subscribe(actor, Bus.granted_topic(actor, grant(:shared_thread_state, thread)))
+      at = DateTime.utc_now()
+
+      change = %{
+        instance: instance(),
+        kind: :set,
+        key: "pinboard-7f3a",
+        value: %{"trip" => "porto"},
+        revision: 7,
+        by: @user,
+        at: at
+      }
+
+      for by_kind <- ["person", "agent"] do
+        :telemetry.execute(
+          @state_changed,
+          %{count: 1},
+          Map.merge(change, %{athanor_id: @athanor, scope: shelf, by_kind: by_kind})
+        )
+
+        assert_receive %Cyfr.Bus.FrameState{
+                         kind: :set,
+                         scope: ^shelf,
+                         key: "pinboard-7f3a",
+                         value: %{"trip" => "porto"},
+                         revision: 7,
+                         by: @user,
+                         by_kind: ^by_kind,
+                         athanor_id: @athanor
+                       },
+                       1_000
+      end
+
+      :telemetry.execute(
+        @state_changed,
+        %{count: 1},
+        Map.merge(change, %{
+          athanor_id: nil,
+          scope: thread,
+          kind: :removed,
+          value: nil,
+          by_kind: "person"
+        })
+      )
+
+      assert_receive %Cyfr.Bus.FrameState{kind: :removed, scope: ^thread, athanor_id: nil}, 1_000
+      refute_receive %Cyfr.Bus.FrameState{}, 200
     end
 
     # A thread's cards moved: a reset on its own binding and on the daily

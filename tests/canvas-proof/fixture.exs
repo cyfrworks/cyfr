@@ -67,6 +67,15 @@
 #       it on the thread's topic), opening no turn: what the closed panel
 #       floats. Answers the line's id.
 #
+#   cards TOKEN THREAD CARDS_JSON
+#       The cards CARDS_JSON (`card.put`'s entries, each asking nobody)
+#       put into the shared thread THREAD as Aqua's `card.put` with its
+#       `thread` puts them (`Aqua.Tape.put_cards/3`), under a turn of the
+#       person's daily thread held at its fence and started under the
+#       athanor's standing, as the loop starts one: the person's ask
+#       accepted there as in `thread`, which ends once the cards are put.
+#       Answers each card's id, key and revision.
+#
 #   write TOKEN CANVAS KIND DESKTOP_JSON
 #       A new version of the canvas CANVAS written with `canvas.write`,
 #       through `console`: its page the files KIND names (below), on the
@@ -322,6 +331,28 @@ fn args ->
     canvas_files = fn kind ->
       module = Map.fetch!(modules, kind)
       %{"index.html" => index_html.(kind), "app.js" => module}
+    end
+
+    # The person's ask accepted on today's daily thread with the soul's
+    # turn (`Arca.TurnStorage.accept_message/3`), as a person's message
+    # there is: the turn Aqua would run, held at its fence, which a step
+    # standing in for Aqua writes under. The cell runs no Locus runtime, so
+    # nothing runs it.
+    daily_ask = fn ctx, ask ->
+      actor = Sanctum.Context.actor(ctx)
+      {:ok, daily} = Arca.ThreadStorage.daily(actor, Aqua.Day.today(ctx))
+
+      {:ok, %{message: asked, turn: turn}} =
+        Arca.TurnStorage.accept_message(actor, daily.id, %{
+          message: %{
+            author: ctx.user_id,
+            sent_by: Aqua.Runner.Admission.person(),
+            content: ask
+          },
+          turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
+        })
+
+      %{daily: daily, asked: asked, turn: turn}
     end
 
     # The row's `next_run_at`: the cursor the scheduler's claim of a fire
@@ -597,18 +628,8 @@ fn args ->
       ["thread", token, title, canvas] ->
         ctx = establish.(token)
         actor = Sanctum.Context.actor(ctx)
-        {:ok, daily} = Arca.ThreadStorage.daily(actor, Aqua.Day.today(ctx))
         ask = "Open a workspace thread for " <> title
-
-        {:ok, %{message: asked, turn: turn}} =
-          Arca.TurnStorage.accept_message(actor, daily.id, %{
-            message: %{
-              author: ctx.user_id,
-              sent_by: Aqua.Runner.Admission.person(),
-              content: ask
-            },
-            turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
-          })
+        %{daily: daily, asked: asked, turn: turn} = daily_ask.(ctx, ask)
 
         opening_id = Prima.UUID7.generate_id("msg")
 
@@ -664,6 +685,24 @@ fn args ->
           })
 
         answer.(%{ok: %{message_id: row.id}})
+
+      ["cards", token, thread, cards] ->
+        ctx = establish.(token)
+        %{turn: accepted} = daily_ask.(ctx, "Put these on the shared board")
+        # Started as the loop starts a turn, under the athanor's standing
+        # it captures: Aqua writes a shared thread's cards only so.
+        {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
+        {:ok, turn} = Aqua.Tape.start_turn(ctx, accepted, %{recovery_limit: 3, grant: grant})
+
+        {:ok, results} =
+          Aqua.Tape.put_cards(ctx, turn, %{
+            thread: thread,
+            fence: turn.fence,
+            cards: Jason.decode!(cards)
+          })
+
+        {:ok, _} = Aqua.Tape.finish(ctx, turn, "cancelled", %{error: "stopped"})
+        answer.(%{ok: %{cards: Enum.map(results, &Map.take(&1, [:id, :key, :revision]))}})
 
       ["write", token, canvas, kind, desktop] ->
         {template, files} = {"vanilla", canvas_files.(kind)}

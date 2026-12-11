@@ -583,7 +583,9 @@ describe("shell verbs go over the port", () => {
       let asking = null
       // `key` is no call: the person's own key press sends it.
       if (verb === "key") onKeydown(keyPress(message.args.direction === "previous" ? "ArrowLeft" : "ArrowRight"))
-      else if (verb === "open") asking = api.open(message.args.ref, message.args.subject ?? null)
+      else if (verb === "open" && "card" in message.args) {
+        asking = api.openLink(message.args.card, message.args.revision, message.args.url)
+      } else if (verb === "open") asking = api.open(message.args.ref, message.args.subject ?? null)
       else if (verb === "title") api.title(message.args.title)
       else if (verb === "credential") api.credential(message.args.name)
       else if (verb === "request") asking = api.request(message.args.operation, message.args.args)
@@ -600,6 +602,62 @@ describe("shell verbs go over the port", () => {
         shell.postMessage(toFrameMessage("decided", FRAME, {call, outcome: "approved"}))
         assert.deepEqual({...(await asking)}, {outcome: "approved"})
       }
+    }
+  })
+
+  test("a link is answered with its place in the text, so a page draws what the SDK found and searches nothing", async () => {
+    const {api} = await frameClient()
+    for (const [text, urls] of [
+      // An address found again inside a longer one before it, and one inside a word before it.
+      ["see https://example.org/a and https://example.org", ["https://example.org/a", "https://example.org"]],
+      ["xhttps://example.org then https://example.org", ["https://example.org"]],
+      // A repeated address at each place, punctuation and a wide character before it.
+      ['(https://a.example), é "https://a.example" https://a.example.', ["https://a.example", "https://a.example", "https://a.example"]]
+    ]) {
+      const found = api.links(text)
+      assert.deepEqual(
+        found.map(({url}) => url),
+        urls,
+        text
+      )
+      let end = 0
+      for (const link of found) {
+        assert.deepEqual(Object.keys(link), ["url", "start", "end"], text)
+        assert.equal(text.slice(link.start, link.end), link.url, text)
+        assert.ok(link.start >= end, text)
+        end = link.end
+      }
+    }
+    assert.deepEqual(api.links("see https://example.org/a and https://example.org"), [
+      {url: "https://example.org/a", start: 4, end: 25},
+      {url: "https://example.org", start: 30, end: 49}
+    ])
+  })
+
+  test("a card's link is found in its text and opened by the card, its revision and the link", async () => {
+    const {api, handshake} = await frameClient()
+    const shell = handshake()
+    await eventually(() => api.frame === FRAME)
+
+    const text = "Book it (https://example.com/plan?week=12), not javascript:alert(1) or https://a@b.example."
+    assert.deepEqual(api.links(text), [{url: "https://example.com/plan?week=12", start: 9, end: 41}])
+    assert.deepEqual(api.links(42), [])
+
+    const received = nextMessage(shell)
+    const opening = api.openLink("msg_1", 7, "https://example.com/plan?week=12")
+    const got = await received
+    assert.deepEqual(got, {
+      v: 1,
+      verb: "open",
+      frame: FRAME,
+      args: {card: "msg_1", revision: 7, url: "https://example.com/plan?week=12", call: got.args.call}
+    })
+    shell.postMessage(toFrameMessage("opened", FRAME, {call: got.args.call, outcome: "refused", reason: "not_found"}))
+    assert.deepEqual({...(await opening)}, {outcome: "refused", reason: "not_found"})
+
+    // A link with no card, no revision or no address is refused before anything is sent.
+    for (const [card, revision, url] of [[null, 7, "https://x.example"], ["msg_1", -1, "https://x.example"], ["msg_1", 7, ""]]) {
+      await assert.rejects(api.openLink(card, revision, url), (error) => error.code === "invalid_argument")
     }
   })
 
@@ -2321,5 +2379,417 @@ describe("a canvas reads its thread, shows a file and sends acts on cards", () =
     await eventually(() => received.length === 1)
     await new Promise((resolve) => setTimeout(resolve, 20))
     assert.deepEqual(received, [{v: 1, verb: "ready", frame: FRAME, args: {}}])
+  })
+})
+
+// ---- a frame's scope: its kept keys and its tells ---------------------------------
+
+// The vector of a scope's state and tells: what a frame sends, and the
+// endpoint's answers to its puts (by their call) and its subscriptions (1
+// to `frame.state`, 2 to `frame.told`, 3 to an emptied `frame.state`).
+const STATE = fixture.state
+const SHARED = fixture.shared.handshake.valid[0].reply.canvas
+const [PUT_FIRST, PUT_STALE, PUT_GONE, TELL] = STATE.from_frame
+const stateOf = (sub) => STATE.to_frame.filter((message) => message.sub === sub)
+const putAnswer = (call) => STATE.to_frame.find((message) => message.call === call && !("sub" in message))
+const STATE_PICTURE = stateOf(1).slice(0, 4)
+const PICTURE_REVISION = STATE_PICTURE[3].revision
+
+// The endpoint of a scope: `frame.state` is answered `state`, `frame.told`
+// `told`, each under the number the frame gave it, and a put its vector
+// answer by its call, unless `puts` is false.
+function scopeEndpoint({state = stateOf(1), told = stateOf(2), puts = true} = {}) {
+  return (message) => {
+    if (message.type === "put") return puts ? [putAnswer(message.call)] : []
+    if (message.type !== "subscribe") return []
+    const replies = {"frame.state": state, "frame.told": told}[message.stream] || []
+    return replies.map((reply) => ({...reply, sub: message.sub}))
+  }
+}
+
+// A heard item of `frame.state`, as the handler hears it.
+const stateItem = ({data}) => ({id: null, event: "frame.state", data, revision: data.revision, at: data.at})
+const stateEvent = (kind, key, revision, value = 1) => ({
+  v: 1,
+  type: "event",
+  sub: 1,
+  stream: "frame.state",
+  subject: null,
+  id: null,
+  data: {kind, key, value, revision, by: "usr_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f70", by_kind: "person", at: "2026-12-10T09:40:00.000000Z"}
+})
+
+// A scope's streams are read alike on an app's frame and on a canvas's.
+const scopeFrames = {
+  "an app's frame": async (streams) => {
+    const client = await frameClient({streams})
+    client.handshake()
+    return client
+  },
+  "a canvas's frame": async (streams) => {
+    const client = await canvasClient({block: SHARED, streams})
+    client.open(SHOWN)
+    return client
+  }
+}
+
+describe("a frame keeps values of its scope and tells its other screens", () => {
+  test("a put carries the page's base and send, and settles with its answer by its call", async () => {
+    const {api, handshake, sockets} = await frameClient({streams: scopeEndpoint()})
+    handshake()
+    await api.stream("frame.state", null, () => {})
+
+    const saved = api.put(PUT_FIRST.key, PUT_FIRST.value, {base: PUT_FIRST.base})
+    const stale = api.put(PUT_STALE.key, PUT_STALE.value, {base: PUT_STALE.base, send: true})
+    const gone = api.put(PUT_GONE.key, PUT_GONE.value, {base: PUT_GONE.base})
+    assert.deepEqual({...(await saved)}, {outcome: "saved", revision: putAnswer(1).revision})
+    assert.deepEqual({...(await stale)}, {outcome: "refused", reason: "stale", revision: putAnswer(2).revision, value: putAnswer(2).value})
+    // A key absent at commit: revision 0 and no value.
+    assert.deepEqual({...(await gone)}, {outcome: "refused", reason: "stale", revision: 0})
+    assert.deepEqual(
+      sockets[0].sent.filter(({type}) => type === "put"),
+      [PUT_FIRST, PUT_STALE, PUT_GONE]
+    )
+
+    // Every other refusal is its reason alone: the vector answers calls 4 on
+    // with one each, in `put_refusals`' order.
+    for (const reason of STATE.put_refusals.filter((reason) => reason !== "stale")) {
+      assert.deepEqual({...(await api.put("k", 1, {base: 0}))}, {outcome: "refused", reason})
+    }
+  })
+
+  test("the SDK sends none of the puts and tells the wire refuses: each a page can write rejects invalid_argument and sends nothing", async () => {
+    const {api, handshake, sockets} = await frameClient({streams: scopeEndpoint()})
+    handshake()
+    await api.stream("frame.state", null, () => {})
+    await api.stream("frame.told", null, () => {})
+    const sent = () => sockets[0].sent.filter(({type}) => type === "put" || type === "tell")
+
+    for (const {why, message, sdk} of STATE.refused) {
+      const before = sent().length
+      const options = Object.fromEntries(["base", "send"].filter((field) => field in message).map((field) => [field, message[field]]))
+      const asked = message.type === "put" ? api.put(message.key, message.value, options) : api.tell(message.value)
+      if (sdk === undefined) {
+        await assert.rejects(asked, {code: "invalid_argument"}, why)
+        assert.equal(sent().length, before, why)
+      } else {
+        // A case a page cannot write, as the vector says: what it can write
+        // of it is sent as the encoder writes it, never as the case.
+        await asked
+        await eventually(() => sent().length === before + 1)
+        assert.notDeepEqual(sent()[before], message, why)
+      }
+    }
+
+    // A put's call names no base the SDK fills in: one without, or with no options, is refused.
+    for (const [why, args] of [
+      ["no base", ["draft", 1, {}]],
+      ["no options", ["draft", 1]],
+      ["a base that is text", ["draft", 1, {base: "3"}]]
+    ]) {
+      await assert.rejects(api.put(...args), {code: "invalid_argument"}, why)
+    }
+    assert.equal(sent().length, STATE.refused.filter(({sdk}) => sdk !== undefined).length)
+  })
+
+  test("a value JSON cannot carry is refused in the page and nothing is sent: never a removal", async () => {
+    const {api, handshake, sockets} = await frameClient({streams: scopeEndpoint()})
+    handshake()
+    await api.stream("frame.state", null, () => {})
+    await api.stream("frame.told", null, () => {})
+
+    const cycle = {a: 1}
+    cycle.self = cycle
+    for (const [why, value] of [
+      ["NaN", NaN],
+      ["an infinity", Infinity],
+      ["a negative infinity", -Infinity],
+      ["a function", () => 1],
+      ["a symbol", Symbol("s")],
+      ["a bigint", 1n],
+      ["a cycle", cycle],
+      ["NaN inside an object", {total: NaN}],
+      ["undefined inside an object", {total: undefined}],
+      ["undefined inside a list", [1, undefined]],
+      ["a function inside a list", [() => 1]]
+    ]) {
+      await assert.rejects(api.put("total", value, {base: 7}), {code: "invalid_argument"}, `put: ${why}`)
+      await assert.rejects(api.tell(value), {code: "invalid_argument"}, `tell: ${why}`)
+    }
+    assert.deepEqual(sockets[0].sent.filter(({type}) => type === "put" || type === "tell"), [])
+
+    // The positive control: null is a removal, sent as it is given.
+    await api.put("total", null, {base: 7})
+    assert.deepEqual(
+      sockets[0].sent.filter(({type}) => type === "put"),
+      [{v: 1, type: "put", call: sockets[0].sent.find(({type}) => type === "put").call, key: "total", value: null, base: 7, send: false}]
+    )
+  })
+
+  // A frame whose endpoint saves every put, and what it sent of puts and tells.
+  async function savingFrame() {
+    const scope = scopeEndpoint({puts: false})
+    const saving = (message) => (message.type === "put" ? [{v: 1, type: "saved", call: message.call, revision: 1}] : scope(message))
+    const {api, handshake, sockets} = await frameClient({streams: saving})
+    handshake()
+    await api.stream("frame.state", null, () => {})
+    await api.stream("frame.told", null, () => {})
+    return {api, sent: () => sockets[0].sent.filter(({type}) => type === "put" || type === "tell")}
+  }
+
+  test("a value that serializes as null without being null is refused: only a literal null removes a key", async () => {
+    const {api, sent} = await savingFrame()
+    const nulled = Object.defineProperty({score: 7}, "toJSON", {value: () => null})
+    await assert.rejects(api.put("total", nulled, {base: 7}), {code: "invalid_argument"})
+    await assert.rejects(api.tell(nulled), {code: "invalid_argument"})
+    assert.deepEqual(sent(), [])
+  })
+
+  test("a value the page changes after the call is sent as it stood at the call", async () => {
+    const {api, sent} = await savingFrame()
+    const kept = {score: 7}
+    const putting = api.put("total", kept, {base: 7})
+    const telling = api.tell(kept)
+    kept.score = NaN
+    await Promise.all([putting, telling])
+    assert.deepEqual(
+      sent().map(({type, value}) => [type, value]),
+      [
+        ["put", {score: 7}],
+        ["tell", {score: 7}]
+      ]
+    )
+  })
+
+  test("a lone surrogate, which the endpoint cannot read, is refused and nothing is sent", async () => {
+    const {api, sent} = await savingFrame()
+    for (const value of [String.fromCharCode(0xd800), `fine${String.fromCharCode(0xdfff)}`, {[String.fromCharCode(0xdfff)]: "fine"}]) {
+      await assert.rejects(api.put("total", value, {base: 7}), {code: "invalid_argument"}, JSON.stringify(value))
+      await assert.rejects(api.tell(value), {code: "invalid_argument"}, JSON.stringify(value))
+    }
+    assert.deepEqual(sent(), [])
+    // The positive control: a pair of surrogates, and text that only spells an escape, are sent.
+    await api.put("total", "🪴 \\ud800", {base: 7})
+    assert.deepEqual(sent().at(-1).value, "🪴 \\ud800")
+  })
+
+  test("a key or a value past the wire's bounds is refused in the page with the socket's reason, and nothing is sent", async () => {
+    // An endpoint that saves every put it is sent.
+    const scope = scopeEndpoint({puts: false})
+    const saving = (message) => (message.type === "put" ? [{v: 1, type: "saved", call: message.call, revision: 1}] : scope(message))
+    const {api, handshake, sockets} = await frameClient({streams: saving})
+    handshake()
+    await api.stream("frame.state", null, () => {})
+    await api.stream("frame.told", null, () => {})
+    const sent = () => sockets[0].sent.filter(({type}) => type === "put" || type === "tell")
+
+    // A key is 1 to 128 bytes of [A-Za-z0-9_.:/-].
+    for (const key of ["", "k".repeat(129), "a key", "clé", "draft\n"]) {
+      assert.deepEqual({...(await api.put(key, 1, {base: 0}))}, {outcome: "refused", reason: "invalid_argument"}, JSON.stringify(key))
+    }
+    // A value is at most 3,072 bytes of compact JSON, counted in bytes.
+    for (const value of ["x".repeat(3071), "é".repeat(1536), {text: "x".repeat(3062)}]) {
+      assert.deepEqual({...(await api.put("draft", value, {base: 0}))}, {outcome: "refused", reason: "too_big"}, JSON.stringify(value).length)
+      await assert.rejects(api.tell(value), {code: "too_big"})
+    }
+    assert.deepEqual(sent(), [])
+
+    // The positive control: at the bounds, each is sent.
+    const key = "a.Z_0:/-".padEnd(128, "k")
+    await api.put(key, "x".repeat(3070), {base: 0})
+    await api.put("draft", "é".repeat(1535), {base: 0})
+    await api.tell("x".repeat(3070))
+    await eventually(() => sent().length === 3)
+    assert.deepEqual(
+      sent().map(({type, key, value}) => [type, key, new TextEncoder().encode(JSON.stringify(value)).length]),
+      [
+        ["put", key, 3072],
+        ["put", "draft", 3072],
+        ["tell", undefined, 3072]
+      ]
+    )
+  })
+
+  test("a put whose connection is lost before its answer answers unknown and is never sent again", async () => {
+    const {api, handshake, sockets} = await frameClient({streams: scopeEndpoint({state: STATE_PICTURE, puts: false})})
+    handshake()
+    const handle = await api.stream("frame.state", null, () => {})
+
+    const put = api.put(PUT_FIRST.key, PUT_FIRST.value, {base: PUT_FIRST.base})
+    await eventually(() => sockets[0].sent.some(({type}) => type === "put"))
+    sockets[0].drop()
+    assert.deepEqual({...(await put)}, {outcome: "unknown"})
+
+    // The stream opens again on a new connection, and the put is not on it.
+    await eventually(() => handle.state === "live" && sockets.length === 2, {tries: 40, stepMs: 50})
+    assert.deepEqual(
+      sockets.flatMap((socket) => socket.sent).filter(({type}) => type === "put"),
+      [PUT_FIRST]
+    )
+    handle.close()
+  })
+
+  test("an answer naming a put this connection never issued, or an outcome no put answers with, settles nothing and throws nothing", async () => {
+    const {api, handshake, sockets} = await frameClient({streams: scopeEndpoint({puts: false})})
+    handshake()
+    await api.stream("frame.state", null, () => {})
+
+    let settled = null
+    api.put(PUT_FIRST.key, PUT_FIRST.value, {base: PUT_FIRST.base}).then((answer) => (settled = answer))
+    await eventually(() => sockets[0].sent.some(({type}) => type === "put"))
+    const {call} = sockets[0].sent.find(({type}) => type === "put")
+
+    const names = ["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf"]
+    const answers = [
+      {v: 1, type: "saved", call: call + 1, revision: 1},
+      {v: 1, type: "refused", call: call + 1, reason: "forbidden"},
+      ...names.map((name) => ({v: 1, type: "saved", call: name, revision: 1})),
+      ...names.map((name) => ({v: 1, type: name, call, revision: 1})),
+      ...names.map((name) => ({v: 1, type: name, sub: 1})),
+      {v: 1, type: "unknown", call},
+      `{"v":1,"type":"saved","call":${call},"revision":1,"__proto__":{"revision":2}}`
+    ]
+    for (const answer of answers) {
+      assert.doesNotThrow(() => sockets[0].say(answer), JSON.stringify(answer))
+    }
+
+    // The positive control: its own answer, by its call, settles it. A put
+    // settles once, so had any answer above settled it, this one would not.
+    sockets[0].say({v: 1, type: "saved", call, revision: 7})
+    await eventually(() => settled !== null)
+    assert.deepEqual({...settled}, {outcome: "saved", revision: 7})
+  })
+
+  test("a page that is no frame keeps and tells nothing", async () => {
+    const {api} = await frameClient({framed: false})
+    await assert.rejects(api.put("draft", 1, {base: 0}), {code: "no_frame"})
+    await assert.rejects(api.tell(1), {code: "no_frame"})
+  })
+
+  for (const [where, client] of Object.entries(scopeFrames)) {
+    test(`on ${where}, frame.state hears its picture with its revision, and drops an item at or below it or at or below the key's last`, async () => {
+      const later = [
+        // At or below the picture's revision: of a key it holds, and of one it lacks.
+        stateEvent("set", "budget", PICTURE_REVISION - 2),
+        stateEvent("set", "fresh", PICTURE_REVISION),
+        // Past it, but at or below the key's last.
+        stateEvent("set", "draft", STATE_PICTURE[3].revision + 1),
+        // Past both.
+        stateEvent("set", "fresh", PICTURE_REVISION + 10)
+      ]
+      const {api} = await client(scopeEndpoint({state: [...stateOf(1), ...later]}))
+      const heard = []
+      await api.stream("frame.state", null, (event) => heard.push(event))
+
+      const changes = stateOf(1).filter(({type}) => type === "event")
+      const expected = [
+        stateItem(changes[0]),
+        stateItem(changes[1]),
+        // The page is handed the picture's revision: how fresh its picture is.
+        {id: null, event: "snapshot", data: null, revision: PICTURE_REVISION, at: STATE_PICTURE[3].at},
+        stateItem(changes[2]),
+        stateItem(changes[3]),
+        stateItem(later[3])
+      ]
+      await eventually(() => heard.length === expected.length)
+      await tick()
+      assert.deepEqual(heard, expected)
+    })
+
+    test(`on ${where}, an empty picture's snapshot hands the page its revision`, async () => {
+      // Subscription 3's scope had its last key removed: no item, and the head's revision.
+      const [, snapshot] = stateOf(3)
+      const {api} = await client(scopeEndpoint({state: stateOf(3)}))
+      const heard = []
+      await api.stream("frame.state", null, (event) => heard.push(event))
+      await eventually(() => heard.length === 1)
+      assert.deepEqual(heard, [{id: null, event: "snapshot", data: null, revision: snapshot.revision, at: snapshot.at}])
+    })
+
+    test(`on ${where}, frame.state opens again after a lost connection, its fresh picture without a key removed meanwhile`, async () => {
+      // The second picture: `budget` was removed meanwhile, and `draft` moved on.
+      const [, draft, budget, snapshot] = STATE_PICTURE
+      const again = [{...draft, data: {...draft.data, revision: 18}}, {...snapshot, revision: 19}]
+      let opens = 0
+      const pictures = (message) => {
+        if (message.type !== "subscribe") return []
+        opens += 1
+        return [{v: 1, type: "subscribed", sub: message.sub}, ...(opens === 1 ? [draft, budget, snapshot] : again)].map((reply) => ({
+          ...reply,
+          sub: message.sub
+        }))
+      }
+      const {api, sockets} = await client(pictures)
+
+      const keys = new Map()
+      const events = []
+      const handle = await api.stream("frame.state", null, (event) => {
+        events.push(event.event)
+        if (event.event === "resync") keys.clear()
+        if (event.event === "frame.state" && event.data.kind === "set") keys.set(event.data.key, event.data.value)
+        if (event.event === "frame.state" && event.data.kind === "removed") keys.delete(event.data.key)
+      })
+      await eventually(() => events.length === 3)
+      assert.deepEqual([...keys.keys()].sort(), ["budget", "draft"])
+      sockets[sockets.length - 1].drop()
+
+      assert.equal(handle.state, "unavailable")
+      await eventually(() => events.length === 7, {tries: 40, stepMs: 50})
+      assert.deepEqual(events, ["frame.state", "frame.state", "snapshot", "unavailable", "resync", "frame.state", "snapshot"])
+      assert.deepEqual([...keys.keys()], ["draft"])
+      assert.equal(handle.state, "live")
+      handle.close()
+    })
+
+    test(`on ${where}, tell sends its value and frame.told's items are heard as told`, async () => {
+      const {api, sockets} = await client(scopeEndpoint())
+      const heard = []
+      await api.stream("frame.told", null, (event) => heard.push(event))
+      await api.tell(TELL.value)
+      await eventually(() => sockets[0].sent.some(({type}) => type === "tell") && heard.length === 2)
+
+      assert.deepEqual(
+        sockets[0].sent.filter(({type}) => type === "tell"),
+        [TELL]
+      )
+      const [, , {data}] = stateOf(2)
+      assert.deepEqual(heard, [
+        {id: null, event: "snapshot", data: null, revision: null, at: stateOf(2)[1].at},
+        {id: null, event: "told", data: {value: data.value, from: data.from, at: data.at}, revision: null, at: data.at}
+      ])
+      await assert.rejects(api.tell(undefined), {code: "invalid_argument"})
+    })
+  }
+})
+
+describe("a canvas's change names the base the page gave", () => {
+  const CHANGE = {card: "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f63", act: "change", set: {title: "Ship the beta"}, base: 6}
+
+  test("a change is sent with its base, and a stale answer carries the card's revision", async () => {
+    const client = await canvasClient()
+    const port = client.open(SHOWN)
+    const {api, heard} = client
+
+    const answer = api.card([CHANGE])
+    await eventually(() => heard.some((message) => message.verb === "card"))
+    const {args} = heard.find((message) => message.verb === "card")
+    assert.deepEqual(args.acts, [CHANGE])
+
+    port.postMessage(toFrameMessage("card", CANVAS, {call: args.call, outcome: "refused", reason: "stale", at: 0, revision: 9}))
+    assert.deepEqual({...(await answer)}, {outcome: "refused", reason: "stale", at: 0, revision: 9})
+  })
+
+  test("a change with no base is refused before anything is sent: the SDK never fills it in", async () => {
+    const client = await canvasClient()
+    client.open(SHOWN)
+    const {api, heard} = client
+    const {base: _base, ...baseless} = CHANGE
+
+    await assert.rejects(api.card([baseless]), {code: "invalid_argument"})
+    await settled(client)
+    assert.deepEqual(
+      heard.filter((message) => message.verb === "card"),
+      []
+    )
   })
 })

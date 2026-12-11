@@ -25,11 +25,11 @@ defmodule Arca.TenantTables do
 
   # Every table carrying `athanor_id`, children first. `verify_roster!/1`
   # checks this against the live schema, so a new athanor-scoped table
-  # fails every opening until it is named. Four of them may hold rows with
+  # fails every opening until it is named. Five of them may hold rows with
   # no athanor — `sessions` and `decision_logs`: a null-tenant decision is
-  # the host's, purged under its own retention; and `threads` and
-  # `messages`: a shared thread or a pair and its lines, a place several
-  # people talk in, which no athanor holds.
+  # the host's, purged under its own retention; and `threads`, `messages`
+  # and `frame_state`: a shared thread or a pair, its lines and its state, a
+  # place several people talk in, which no athanor holds.
   @roster [
     "execution_events",
     "rate_windows",
@@ -49,6 +49,7 @@ defmodule Arca.TenantTables do
     "shares",
     "vault_entries",
     "question_answers",
+    "frame_state",
     "messages",
     "threads",
     "webhooks",

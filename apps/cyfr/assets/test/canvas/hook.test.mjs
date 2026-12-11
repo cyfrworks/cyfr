@@ -1588,3 +1588,55 @@ describe("the signal grammar", () => {
     assert.deepEqual(nextStanding(standing, "bogus"), standing)
   })
 })
+
+describe("a card's link", () => {
+  const URL = "https://example.com/plan"
+
+  function withActivation(isActive, run) {
+    const before = Object.getOwnPropertyDescriptor(globalThis, "navigator")
+    Object.defineProperty(globalThis, "navigator", {
+      value: {userActivation: {isActive}},
+      configurable: true,
+      writable: true
+    })
+    try {
+      run()
+    } finally {
+      if (before) Object.defineProperty(globalThis, "navigator", before)
+      else delete globalThis.navigator
+    }
+  }
+
+  test("opens in a new tab with no opener and no referrer while the shell's page holds the activation", () => {
+    const opens = []
+    globalThis.window.open = (...args) => opens.push(args)
+    const {handlers, pushedToView} = mountCanvas(canvasElement())
+
+    withActivation(true, () => handlers.canvas_link({frame: FRAME, url: URL}))
+
+    assert.deepEqual(opens, [[URL, "_blank", "noopener,noreferrer"]])
+    assert.deepEqual(
+      pushedToView.filter(({event}) => event === "canvas_link_draw"),
+      []
+    )
+  })
+
+  test("once the activation has passed, opens nothing and asks the shell to draw its link", () => {
+    const opens = []
+    globalThis.window.open = (...args) => opens.push(args)
+    const {handlers, pushedToView} = mountCanvas(canvasElement())
+
+    withActivation(false, () => handlers.canvas_link({frame: FRAME, url: URL}))
+    handlers.canvas_link({frame: FRAME, url: URL})
+    handlers.canvas_link(null)
+
+    assert.deepEqual(opens, [])
+    assert.deepEqual(
+      pushedToView.filter(({event}) => event === "canvas_link_draw"),
+      [
+        {event: "canvas_link_draw", payload: {}},
+        {event: "canvas_link_draw", payload: {}}
+      ]
+    )
+  })
+})

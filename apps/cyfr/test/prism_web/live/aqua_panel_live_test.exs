@@ -948,10 +948,12 @@ defmodule PrismWeb.AquaPanelLiveTest do
     {:ok, _} =
       Arca.Cards.send(Sanctum.Context.actor(me), today!(me).id, %{
         frame: "daily",
-        canvas: "t:local.canvas:0.10.1",
+        canvas: "t:local.canvas:0.11.0",
         acts: [%{"card" => id, "act" => "dismiss"}],
         person_id: me.user_id,
-        origin: :interactive
+        origin: :interactive,
+        frame_credential:
+          Arca.Test.Cards.frame!(Sanctum.Context.actor(me), "daily", me.user_id).id
       })
   end
 

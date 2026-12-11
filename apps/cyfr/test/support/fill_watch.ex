@@ -51,7 +51,10 @@ defmodule Cyfr.Test.FillWatch do
     do: real().get_entry(ctx, name, version, publisher, type)
 
   @impl true
-  def tincture_kind(ctx, row), do: real().tincture_kind(ctx, row)
+  def frame_kind(ctx), do: real().frame_kind(ctx)
+
+  @impl true
+  def default_canvas(ctx), do: real().default_canvas(ctx)
 
   defp real, do: :persistent_term.get(@real)
 end

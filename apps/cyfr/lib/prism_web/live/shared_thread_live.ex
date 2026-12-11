@@ -33,6 +33,11 @@ defmodule PrismWeb.SharedThreadLive do
   gains and loses no one, so its only control is leave. The composer's
   words, "Write to" the thread, are its box's label too.
 
+  Under the title, two switches answer "Tell my Aqua about canvas
+  changes": "Mine" and "Other people's", the person's own two toggles
+  (`shared_thread.toggles`), drawn from their own entry among the people.
+  They stay out of `line/1`, which the panel's floating lines draw too.
+
   The pane listens on the person's own `Cyfr.Bus.shared_threads/1`: a
   message posted reads the messages after the last one shown; any other
   change reads the thread and its people again, and a thread the person
@@ -238,6 +243,15 @@ defmodule PrismWeb.SharedThreadLive do
   # What is typed into the invite form, read as it is typed.
   def handle_event("invite_form_changed", params, socket),
     do: {:noreply, assign(socket, :invite_typed, Map.take(params, ["name", "request"]))}
+
+  # The person's own two toggles: a switch sends its own toggle alone, so
+  # the other stays as stored, whatever this view last read of it.
+  def handle_event("canvas_changes", %{"which" => which}, socket)
+      when which in ["mine", "others"] do
+    %{send_mine: mine, send_others: others} = own_toggles(socket.assigns)
+    set = if which == "mine", do: %{"mine" => not mine}, else: %{"others" => not others}
+    tool(socket, "shared_thread/toggles", set, fn socket, _set -> load_people(socket) end)
+  end
 
   def handle_event("toggle_rename", _params, socket),
     do: {:noreply, update(socket, :renaming?, &(not &1))}
@@ -495,9 +509,22 @@ defmodule PrismWeb.SharedThreadLive do
   # Render
   # ============================================================================
 
-  defp title(%{kind: "pair", with: %{name: name}}), do: name
-  defp title(%{title: title}) when is_binary(title), do: title
-  defp title(_thread), do: "Thread"
+  # The reader's own toggles, as their entry among the people carries them.
+  defp own_toggles(%{people: people, context: %{user_id: user_id}}) do
+    case Enum.find(people, &match?(%{user_id: ^user_id, send_mine: _}, &1)) do
+      %{send_mine: mine, send_others: others} -> %{send_mine: mine, send_others: others}
+      nil -> %{send_mine: false, send_others: false}
+    end
+  end
+
+  @doc """
+  The title a shared thread is shown under, as its header reads it: a
+  pair's, the other person's name; any other's, its own title.
+  """
+  @spec title(map()) :: String.t()
+  def title(%{kind: "pair", with: %{name: name}}), do: name
+  def title(%{title: title}) when is_binary(title), do: title
+  def title(_thread), do: "Thread"
 
   defp pair?(%{kind: "pair"}), do: true
   defp pair?(_thread), do: false
@@ -596,6 +623,42 @@ defmodule PrismWeb.SharedThreadLive do
             </button>
           </div>
         </div>
+
+        <%!-- Two lines at every width, neither wrapping: the chat below
+        follows its newest post through a narrowing only while this
+        header's height holds. --%>
+        <fieldset
+          :if={@thread != nil and is_nil(@gone)}
+          id="shared-canvas-changes"
+          class="text-xs text-gray-400"
+        >
+          <legend class="truncate">Tell my Aqua about canvas changes</legend>
+          <div class="mt-1 flex gap-2 whitespace-nowrap">
+            <button
+              :for={
+                {which, label, on} <- [
+                  {"mine", "Mine", own_toggles(assigns).send_mine},
+                  {"others", "Other people's", own_toggles(assigns).send_others}
+                ]
+              }
+              type="button"
+              id={"shared-canvas-changes-" <> which}
+              role="switch"
+              aria-checked={to_string(on)}
+              phx-click="canvas_changes"
+              phx-value-which={which}
+              class={[
+                "rounded px-2 py-0.5",
+                if(on,
+                  do: "bg-blue-600 text-white",
+                  else: "border border-gray-700 text-gray-400 hover:bg-gray-800"
+                )
+              ]}
+            >
+              {label}
+            </button>
+          </div>
+        </fieldset>
 
         <form
           :if={@renaming? and @thread != nil and is_nil(@gone)}

@@ -13,8 +13,8 @@ defmodule PrismWeb.ShellThreadCanvasTest do
   lookup finds it a workspace thread of that athanor in the shell's own
   CYFR, not archived; one archived and named is shown and held beside the
   list, which the keys walk without it. A shared thread the person sits
-  in, picked, draws the daily thread's canvas, and leaves the screen when
-  their seat ends or the thread closes. Each
+  in, picked, draws its own page and hides the daily thread's canvas, and
+  leaves the screen when their seat ends or the thread closes. Each
   thread shown opens one frame of its own canvas, whose credential's row
   names the thread, and the thread left is frozen. The daily thread runs
   the layout's `daily`, a workspace thread the canvas its row names, else
@@ -798,7 +798,8 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       thread
     end
 
-    test "draws the daily thread's canvas, and no direction moves from it",
+    test "with no page draws no canvas and hides the daily thread's, and no direction " <>
+           "moves from it",
          %{conn: conn, ctx: ctx, person: person} do
       canvas!(ctx, "board")
       edit!(person, %{"daily" => "t:local.board", "workspace" => "t:local.board"})
@@ -809,9 +810,12 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       show!(view, team.id)
 
       assert picked(view) == team.id
-      assert shown(view) == "daily"
-      assert %{id: ^daily, state: :live, visible: true} = canvas(view, "daily")
-      refute team.id in subjects(view)
+      # The thread's own page is its canvas (`Prism.Frames.page_card/1`): a
+      # thread with none draws nothing, and the daily thread's is hidden.
+      assert shown(view) == team.id
+      assert %{id: ^daily, visible: false} = canvas(view, "daily")
+      # The shell holds the pick as its own entry, placing no app.
+      assert List.last(subjects(view)) == team.id
       refute canvas(view, team.id)
 
       for direction <- ["next", "previous"] do

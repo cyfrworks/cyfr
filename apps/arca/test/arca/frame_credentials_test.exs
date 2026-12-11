@@ -162,6 +162,54 @@ defmodule Arca.FrameCredentialsTest do
 
       assert Arca.Repo.aggregate(FrameCredential, :count) == 2
     end
+
+    # A shell reads the seat and the page, then mints: a removal, a close
+    # or a page replaced between the two revokes the frames that exist,
+    # so the mint itself must find the seat, the open thread and the page
+    # still standing, or its frame outlives the change it spanned.
+    test "a shared thread's frame is minted only for a person seated in it, open, for its " <>
+           "page: a mint after a removal, a page replaced or a close mints nothing" do
+      [a, b] = [Arca.Test.Shares.owner!(), Arca.Test.Shares.owner!()]
+      thread = Arca.Test.Shares.thread!([a.user.id, b.user.id])
+      paged!(thread, @digest)
+      for_thread = fn owner -> attrs(%{user_id: owner.user.id, thread: thread.id}) end
+
+      # The positive control: a seated person's frame of the page.
+      assert {:ok, %{thread: thread_id}} = FrameCredentials.mint(b.actor, for_thread.(b))
+      assert thread_id == thread.id
+
+      server = Arca.Test.Actor.platform()
+      {:ok, _} = Arca.SharedThreadMembers.remove(server, thread.id, b.user.id, a.user.id)
+      assert {:error, :not_found} = FrameCredentials.mint(b.actor, for_thread.(b))
+
+      paged!(thread, "sha256:" <> String.duplicate("b", 64))
+      assert {:error, :not_found} = FrameCredentials.mint(a.actor, for_thread.(a))
+
+      {:ok, _} = Arca.SharedThreads.archive(server, thread.id, a.user.id)
+
+      assert {:error, :not_found} =
+               FrameCredentials.mint(
+                 a.actor,
+                 attrs(%{
+                   user_id: a.user.id,
+                   thread: thread.id,
+                   version_digest: "sha256:" <> String.duplicate("b", 64)
+                 })
+               )
+
+      assert Arca.Repo.aggregate(
+               from(f in FrameCredential, where: f.thread == ^thread.id),
+               :count
+             ) ==
+               1
+    end
+  end
+
+  defp paged!(thread, digest) do
+    {1, _} =
+      Arca.Repo.update_all(from(t in Arca.Schemas.Thread, where: t.id == ^thread.id),
+        set: [page_ref: "t:acme.dash:1.0.0", page_digest: digest, page_by: "someone"]
+      )
   end
 
   describe "the state machine" do

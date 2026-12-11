@@ -41,6 +41,7 @@ defmodule Emissary.Web.FrameSocketTest do
   import Ecto.Query, only: [from: 2]
   import Prima.Test.Wait
 
+  alias Cyfr.Bus.FrameTold
   alias Cyfr.Test.FrameSocket, as: Socket
   alias Emissary.Web.FrameSocket
   alias Prima.Canvas.Shape
@@ -1588,7 +1589,7 @@ defmodule Emissary.Web.FrameSocketTest do
   defp shaped_streams do
     for %Prima.Provider.Stream{shape: %{}, filter: nil, bind: bind} = stream <-
           Sanctum.Catalog.streams(),
-        bind != :thread,
+        bind not in [:thread, :frame],
         do: stream
   end
 
@@ -1693,6 +1694,584 @@ defmodule Emissary.Web.FrameSocketTest do
 
       :ok = Socket.ws_send(socket, String.duplicate("x", TinctureWire.max_message_bytes() + 1))
       assert {8, <<1009::16, _reason::binary>>} = Socket.ws_recv(socket)
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # A frame's state and its tells
+  # ---------------------------------------------------------------------------
+
+  describe "a frame's state and its tells" do
+    @state_canvas %{"data" => ["cards.changes", "frame.state", "frame.told"]}
+    @state_name "state-canvas"
+
+    # The state canvas installed in `source`'s athanor, once each athanor.
+    defp state_canvas!(source), do: canvas!(source, @state_name, @state_canvas)
+
+    # A frame of the state canvas bound to `thread`, at the release `digest`.
+    defp state_frame!(source, digest, thread),
+      do: frame!(source, @state_name, digest, thread: thread)
+
+    # A screen of `frame` subscribed to `streams`, numbered from 1, each
+    # past its picture.
+    defp screen!(frame, streams) do
+      socket = Socket.connect({:canvas, frame.frame_id})
+
+      for {stream, sub} <- Enum.with_index(streams, 1) do
+        Socket.subscribe(socket, sub, frame.bearer, stream)
+        assert %{"type" => "subscribed"} = answer(socket, sub)
+        picture_of(socket, sub)
+      end
+
+      socket
+    end
+
+    # A picture's items, up to its snapshot: `{items, snapshot}`.
+    defp picture_of(socket, sub, items \\ []) do
+      case answer(socket, sub) do
+        %{"type" => "snapshot"} = snapshot -> {Enum.reverse(items), snapshot}
+        %{"type" => "event", "data" => data} -> picture_of(socket, sub, [data | items])
+      end
+    end
+
+    defp put!(socket, call, key, value, base, send \\ false) do
+      Socket.send_text(socket, TinctureWire.put(call, key, value, base, send))
+      assert_receive {:socket, ^socket, %{"call" => ^call} = answered}, @answer_ms
+      answered
+    end
+
+    defp tell(socket, value), do: Socket.send_text(socket, TinctureWire.tell(value))
+
+    # A shared thread seating `people`, whose page the first of them
+    # placed: the state canvas at `digest`, read from their registry as a
+    # resolver reads it and copied into the thread.
+    defp group!([placer | _] = people, digest) do
+      thread = Cyfr.Test.ShareFixtures.thread!(Enum.map(people, & &1.user_id), "Planners")
+      ref = Prima.EntryRef.build("t", "local", @state_name, @version)
+
+      {:ok, %{"release_digest" => ^digest, "manifest" => stored}} =
+        Compendium.inspect_entry(placer, ref)
+
+      manifest = if is_binary(stored), do: Jason.decode!(stored), else: stored
+      {:ok, declaration} = Compendium.tincture_declaration(manifest)
+      actor = Sanctum.Context.actor(placer)
+
+      # Its entry file, which a page's copy needs, laid under the row the
+      # registry already holds.
+      Arca.Test.UnitFixtures.tenant_entry!(placer, "t", "local", @state_name, @version,
+        files: [{"index.html", "<p>state</p>"}]
+      )
+
+      {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, "entries")
+
+      {:ok, :acknowledged} =
+        Arca.StorageProjectionChanges.replace(actor, "entries", token, fn -> :acknowledged end)
+
+      # A started turn of the placer's: a page is placed in an Aqua's turn.
+      {:ok, day} = Arca.Test.Days.thread(actor)
+
+      {:ok, %{turn: accepted}} =
+        Arca.TurnStorage.accept_message(actor, day.id, %{
+          message: %{author: actor.user_id, sent_by: "person", content: "place the board"},
+          turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
+        })
+
+      {:ok, turn} =
+        Arca.TurnStorage.start(actor, accepted.id, %{
+          grant: Arca.Test.Actor.grant(actor.athanor_id),
+          verify: &Arca.Test.Actor.admits/1,
+          recovery_limit: 3,
+          fence: accepted.fence
+        })
+
+      {:ok, _} =
+        Sanctum.SharedThreads.set_page(
+          thread.id,
+          placer,
+          %{
+            reference: %{publisher: "local", name: @state_name, version: @version},
+            version_digest: digest,
+            manifest: manifest,
+            declaration: declaration
+          },
+          %{turn_id: turn.id, fence: turn.fence}
+        )
+
+      thread
+    end
+
+    defp log_rows(user_id),
+      do:
+        Arca.Repo.all(
+          from(l in Arca.Schemas.McpLog, where: l.user_id == ^user_id and l.tool == "state")
+        )
+
+    test "a put saves at its revision, every screen of the scope hears it with its key whole, and the log keeps neither key nor value",
+         %{source: source} do
+      fresh_for_the_case!()
+      digest = state_canvas!(source)
+      mine = screen!(state_frame!(source, digest, "daily"), ["frame.state"])
+      other = screen!(state_frame!(source, digest, "daily"), ["frame.state"])
+
+      assert %{"type" => "saved", "revision" => revision} =
+               put!(mine, 1, "pinboard-7f3a", %{"trip" => "porto-lisbon-91c2"}, 0)
+
+      for socket <- [mine, other] do
+        assert %{
+                 "type" => "event",
+                 "stream" => "frame.state",
+                 "subject" => nil,
+                 "data" => %{
+                   "kind" => "set",
+                   "key" => "pinboard-7f3a",
+                   "value" => %{"trip" => "porto-lisbon-91c2"},
+                   "revision" => ^revision,
+                   "by" => by,
+                   "by_kind" => "person"
+                 }
+               } = answer(socket, 1)
+
+        assert by == source.user_id
+      end
+
+      # One decision, whose request row holds the value's size and digest
+      # and the key redacted, never either.
+      assert [row] = log_rows(source.user_id)
+      assert row.action == "put" and row.status != "error"
+      refute row.input =~ "pinboard-7f3a"
+      refute row.input =~ "porto-lisbon-91c2"
+      assert %{"value" => %{"size" => _, "digest" => "sha256:" <> _}} = Jason.decode!(row.input)
+    end
+
+    test "a put on an old base, or on a key another screen removed, answers stale; an empty key is refused",
+         %{source: source} do
+      fresh_for_the_case!()
+      digest = state_canvas!(source)
+      mine = screen!(state_frame!(source, digest, "daily"), ["frame.state"])
+      other = screen!(state_frame!(source, digest, "daily"), ["frame.state"])
+
+      assert %{"type" => "saved", "revision" => first} = put!(mine, 1, "draft", "a", 0)
+
+      assert %{"type" => "saved", "revision" => second} =
+               put!(other, 1, "draft", "plan-b-5e1d", first)
+
+      assert put!(mine, 2, "draft", "c", first) == %{
+               "v" => 1,
+               "type" => "refused",
+               "call" => 2,
+               "reason" => "stale",
+               "revision" => second,
+               "value" => "plan-b-5e1d"
+             }
+
+      # A put refused at commit publishes nothing.
+      refute_receive {:socket, _socket, %{"type" => "event", "data" => %{"value" => "c"}}}, 300
+
+      assert %{"type" => "saved"} = put!(other, 2, "draft", nil, second)
+
+      assert put!(mine, 3, "draft", "d", second) == %{
+               "v" => 1,
+               "type" => "refused",
+               "call" => 3,
+               "reason" => "stale",
+               "revision" => 0
+             }
+
+      assert %{"reason" => "invalid_argument"} = put!(mine, 4, "", "e", 0)
+
+      # A stale refusal's row keeps its words, each naming the revision that
+      # stood, never the key's value.
+      stale = [Prima.Refusal.message({:stale, second}), Prima.Refusal.message({:stale, 0})]
+      assert [_, _] = refusals = Enum.filter(log_rows(source.user_id), &(&1.error in stale))
+      for row <- refusals, do: refute(inspect(row) =~ "plan-b-5e1d")
+    end
+
+    test "a put or a tell before its stream's subscription, or of a validation trial, is refused",
+         %{source: source} do
+      fresh_for_the_case!()
+      digest = state_canvas!(source)
+      cards_only = screen!(state_frame!(source, digest, "daily"), ["cards.changes"])
+      hearing = screen!(state_frame!(source, digest, "daily"), ["frame.told", "frame.state"])
+
+      assert %{"reason" => "not_found"} = put!(cards_only, 1, "draft", "a", 0)
+      tell(cards_only, "unheard")
+      refute_receive {:socket, ^hearing, %{"stream" => "frame.told"}}, 300
+
+      # A connection no subscribe bound: no frame to put or tell for.
+      bare = Socket.connect({:canvas, "frm_unbound"})
+      assert %{"reason" => "not_found"} = put!(bare, 1, "draft", "a", 0)
+
+      trial = frame!(source, @state_name, digest, validation: true)
+      validation = Socket.connect({:canvas, trial.frame_id})
+      Socket.subscribe(validation, 1, trial.bearer, "frame.state")
+      assert %{"type" => "subscribed"} = answer(validation, 1)
+      assert %{"type" => "ended"} = Enum.at(pushed_until_ended(validation, 1), -1)
+      assert %{"reason" => "not_found"} = put!(validation, 2, "draft", "a", 0)
+      tell(validation, "unheard")
+      refute_receive {:socket, ^hearing, %{"stream" => "frame.told"}}, 300
+
+      assert [] == Arca.Repo.all(from(f in Arca.Schemas.FrameState, where: f.key == "draft"))
+    end
+
+    test "a frame's puts take its invocation rate, each admitted put one decision",
+         %{source: source} do
+      fresh_for_the_case!()
+      Cyfr.Test.Settings.put("frame_invocation_max", 3)
+      Cyfr.Test.Settings.put("frame_invocation_window_ms", 60_000)
+      digest = state_canvas!(source)
+      # The binding subscribe takes the first request of the window.
+      mine = screen!(state_frame!(source, digest, "daily"), ["frame.state"])
+
+      assert %{"type" => "saved"} = put!(mine, 1, "a", 1, 0)
+      assert %{"type" => "saved"} = put!(mine, 2, "b", 1, 0)
+      assert %{"reason" => "rate_limited"} = put!(mine, 3, "c", 1, 0)
+
+      assert [_, _] =
+               Arca.Repo.all(
+                 from(d in Arca.Schemas.DecisionLog,
+                   where: d.tool == "state" and d.user_id == ^source.user_id
+                 )
+               )
+    end
+
+    test "a tell reaches the scope's other screens that hear frame.told, never its sender nor a screen of cards alone",
+         %{source: source} do
+      fresh_for_the_case!()
+      digest = state_canvas!(source)
+      sender = screen!(state_frame!(source, digest, "daily"), ["frame.told", "frame.state"])
+      # Another day's screen on the shelf: the scope is one across every day.
+      earlier = screen!(state_frame!(source, digest, "daily"), ["frame.told"])
+      cards_only = screen!(state_frame!(source, digest, "daily"), ["cards.changes"])
+      thread = "thread_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f70"
+      workspace = screen!(state_frame!(source, digest, thread), ["frame.told"])
+
+      tell(sender, %{"cursor" => %{"x" => 120, "y" => 48}})
+
+      assert %{
+               "type" => "event",
+               "stream" => "frame.told",
+               "subject" => nil,
+               "data" => %{"value" => %{"cursor" => %{"x" => 120}}, "from" => from, "at" => _}
+             } = answer(earlier, 1)
+
+      assert from == source.user_id
+      refute_receive {:socket, ^sender, %{"stream" => "frame.told"}}, 300
+      refute_receive {:socket, ^cards_only, %{"type" => "event"}}, 100
+      refute_receive {:socket, ^workspace, %{"type" => "event"}}, 100
+
+      # A card's reset on the shelf reaches no screen of tells alone.
+      actor = Sanctum.Context.actor(source)
+
+      :ok =
+        Cyfr.Bus.broadcast(
+          actor,
+          Cyfr.Bus.cards(actor, "daily"),
+          Cyfr.Bus.Cards.new(actor, :reset, %{id: "daily"})
+        )
+
+      assert %{"type" => "resync"} = answer(cards_only, 1)
+      refute_receive {:socket, ^earlier, _}, 300
+    end
+
+    test "a tell over 3,072 bytes is refused, and past 20 a second the rest are dropped",
+         %{source: source} do
+      fresh_for_the_case!()
+      digest = state_canvas!(source)
+      sender = screen!(state_frame!(source, digest, "daily"), ["frame.told"])
+      hearing = screen!(state_frame!(source, digest, "daily"), ["frame.told"])
+
+      # A JSON string's two quotes count toward its bytes. Every tell
+      # takes one of the frame's 20 a second, a refused one too.
+      tell(sender, String.duplicate("x", 3_071))
+      tell(sender, String.duplicate("y", 3_070))
+      for n <- 3..21, do: tell(sender, n)
+
+      assert %{"data" => %{"value" => "y" <> _}} = answer(hearing, 1)
+      for n <- 3..20, do: assert(%{"data" => %{"value" => ^n}} = answer(hearing, 1))
+      refute_receive {:socket, ^hearing, %{"stream" => "frame.told"}}, 300
+    end
+
+    test "tells from one frame reach each receiver once and in order, a receiver paused and resumed among them",
+         %{source: source} do
+      fresh_for_the_case!()
+      digest = state_canvas!(source)
+      sender = screen!(state_frame!(source, digest, "daily"), ["frame.told"])
+      steady = screen!(state_frame!(source, digest, "daily"), ["frame.told"])
+      paused = screen!(state_frame!(source, digest, "daily"), ["frame.told"])
+
+      test = self()
+
+      Socket.update(paused, fn state ->
+        send(test, :paused)
+
+        receive do
+          :resume -> state
+        end
+      end)
+
+      assert_receive :paused, @answer_ms
+      for n <- 1..10, do: tell(sender, n)
+      send(paused, :resume)
+
+      for socket <- [steady, paused] do
+        revisions =
+          for n <- 1..10 do
+            assert %{"data" => %{"value" => ^n, "revision" => revision, "at" => at}} =
+                     answer(socket, 1)
+
+            assert {:ok, _at, 0} = DateTime.from_iso8601(at)
+            revision
+          end
+
+        assert revisions == Enum.sort(revisions) and revisions == Enum.uniq(revisions)
+        refute_receive {:socket, ^socket, %{"stream" => "frame.told"}}, 200
+      end
+    end
+
+    test "a tell never returns to the frame that told it, however late, and another frame of the same person hears it at any revision",
+         %{source: source} do
+      fresh_for_the_case!()
+      Prima.Test.RateLimiter.reset!()
+      on_exit(fn -> Prima.Test.RateLimiter.reset!() end)
+      digest = state_canvas!(source)
+      sender = screen!(state_frame!(source, digest, "daily"), ["frame.told"])
+      sibling = screen!(state_frame!(source, digest, "daily"), ["frame.told"])
+      actor = Sanctum.Context.actor(source)
+      # The shelf's scope, one across every day.
+      topic = Cyfr.Bus.frame_told(actor, "daily:" <> actor.athanor_id)
+      :ok = Cyfr.Bus.subscribe(actor, topic)
+
+      tell(sender, "first")
+      assert_receive %FrameTold{value: "first"} = first, @answer_ms
+      assert %{"data" => %{"value" => "first"}} = answer(sibling, 1)
+
+      # Past any count of tells a connection could remember, each its own
+      # second's worth under the frame's 20 a second.
+      for n <- 1..70 do
+        if rem(n, 20) == 0, do: Prima.Test.RateLimiter.reset!()
+        tell(sender, n)
+        assert %{"data" => %{"value" => ^n}} = answer(sibling, 1)
+      end
+
+      assert_receive %FrameTold{value: 70} = last, @answer_ms
+
+      # The first tell delivered again, late: its sender hears nothing.
+      :ok = Cyfr.Bus.broadcast(actor, topic, first)
+      assert %{"data" => %{"value" => "first"}} = answer(sibling, 1)
+      refute_receive {:socket, ^sender, %{"stream" => "frame.told"}}, 300
+
+      # The sibling's tell, at the very revision the sender last chose:
+      # the sender hears it.
+      tell(sibling, "same instant")
+      assert_receive %FrameTold{value: "same instant"} = theirs, @answer_ms
+      assert %{"data" => %{"value" => "same instant"}} = answer(sender, 1)
+      :ok = Cyfr.Bus.broadcast(actor, topic, %{theirs | revision: last.revision})
+      assert %{"data" => %{"value" => "same instant"}} = answer(sender, 1)
+      refute_receive {:socket, ^sibling, %{"stream" => "frame.told"}}, 300
+    end
+
+    test "in a shared thread, a tell reaches every other member's screen and a put rides the thread's row of no athanor",
+         %{source: source} do
+      fresh_for_the_case!()
+      alice = person!("state-alice-#{System.unique_integer([:positive])}")
+      digest = state_canvas!(source)
+      ^digest = state_canvas!(alice)
+      group = group!([source, alice], digest)
+
+      mine = screen!(state_frame!(source, digest, group.id), ["frame.told", "frame.state"])
+      theirs = screen!(state_frame!(alice, digest, group.id), ["frame.told", "frame.state"])
+      own_shelf = screen!(state_frame!(alice, digest, "daily"), ["frame.told", "frame.state"])
+
+      tell(mine, "hello")
+      assert %{"data" => %{"value" => "hello", "from" => from}} = answer(theirs, 1)
+      assert from == source.user_id
+      refute_receive {:socket, ^mine, %{"stream" => "frame.told"}}, 300
+
+      assert %{"type" => "saved", "revision" => revision} = put!(theirs, 1, "plan", "porto", 0)
+
+      for socket <- [mine, theirs] do
+        assert %{"data" => %{"key" => "plan", "revision" => ^revision, "by" => by}} =
+                 answer(socket, 2)
+
+        assert by == alice.user_id
+      end
+
+      # The rows are the thread's, of no athanor; the shelf of a member
+      # heard none of it.
+      assert [%{athanor_id: nil}] =
+               Arca.Repo.all(
+                 from(f in Arca.Schemas.FrameState,
+                   where: f.scope == ^group.id and f.key == "plan"
+                 )
+               )
+
+      refute_receive {:socket, ^own_shelf, %{"type" => "event"}}, 200
+    end
+
+    test "a frame whose right ends stops putting, telling and hearing at its notice, and its old credential opens nothing",
+         %{source: source} do
+      fresh_for_the_case!()
+      alice = person!("state-leaver-#{System.unique_integer([:positive])}")
+      digest = state_canvas!(source)
+      ^digest = state_canvas!(alice)
+      group = group!([source, alice], digest)
+
+      mine = screen!(state_frame!(source, digest, group.id), ["frame.told", "frame.state"])
+      leaving = state_frame!(alice, digest, group.id)
+      theirs = screen!(leaving, ["frame.told", "frame.state"])
+
+      # Another member removes Alice from the group: the removal revokes
+      # her frame and announces it.
+      :ok =
+        Sanctum.SharedThreads.remove(
+          Arca.Test.SuiteBoot.instance(),
+          source.user_id,
+          group.id,
+          user_id: alice.user_id
+        )
+
+      for sub <- [1, 2], do: assert(%{"type" => "ended"} = answer(theirs, sub))
+
+      tell(theirs, "after")
+      assert %{"reason" => "not_found"} = put!(theirs, 9, "plan", "late", 0)
+      refute_receive {:socket, ^mine, %{"stream" => "frame.told"}}, 300
+
+      tell(mine, "to the gone")
+      assert %{"type" => "saved"} = put!(mine, 1, "plan", "porto", 0)
+      refute_receive {:socket, ^theirs, %{"type" => "event"}}, 300
+
+      # The old credential opens nothing again.
+      again = Socket.connect({:canvas, leaving.frame_id})
+      Socket.subscribe(again, 1, leaving.bearer, "frame.told")
+      assert %{"type" => "ended", "error" => %{"class" => "unauthenticated"}} = answer(again, 1)
+    end
+
+    test "a group's close ends its frame's subscription at its notice, and a put after it is refused",
+         %{source: source} do
+      fresh_for_the_case!()
+      digest = state_canvas!(source)
+      group = group!([source], digest)
+      mine = screen!(state_frame!(source, digest, group.id), ["frame.state"])
+
+      {:ok, _} =
+        Sanctum.SharedThreads.archive(Arca.Test.SuiteBoot.instance(), source.user_id, group.id)
+
+      assert %{"type" => "ended"} = answer(mine, 1)
+      assert %{"reason" => "not_found"} = put!(mine, 1, "plan", "porto", 0)
+    end
+
+    test "in a shared thread, a member's act on a card reaches another member's screen as a fresh picture, and never the acting member's daily screen",
+         %{source: source} do
+      fresh_for_the_case!()
+      alice = person!("cards-alice-#{System.unique_integer([:positive])}")
+      digest = state_canvas!(source)
+      ^digest = state_canvas!(alice)
+      group = group!([source, alice], digest)
+
+      # Alice's Aqua writes the card, under a turn in a daily thread of hers.
+      actor = Sanctum.Context.actor(alice)
+      {:ok, day} = Arca.Test.Days.thread(actor)
+
+      {:ok, %{turn: accepted}} =
+        Arca.TurnStorage.accept_message(actor, day.id, %{
+          message: %{author: alice.user_id, sent_by: "person", content: "go"},
+          turn: %{agent: "aqua", requested_by: alice.user_id, origin: :interactive}
+        })
+
+      # Started, as the loop starts one: Aqua writes there under its stamp.
+      {:ok, turn} =
+        Arca.TurnStorage.start(actor, accepted.id, %{
+          grant: Arca.Test.Actor.grant(actor.athanor_id),
+          verify: &Arca.Test.Actor.admits/1,
+          recovery_limit: 3,
+          fence: accepted.fence
+        })
+
+      {:ok, [%{id: card, revision: base}]} =
+        Aqua.Tape.put_cards(alice, turn, %{
+          fence: turn.fence,
+          cards: [%{"title" => "Trip"}],
+          thread: group.id
+        })
+
+      {:ok, _} =
+        Arca.TurnStorage.finish(actor, turn.id, "cancelled", %{
+          grant: :stored,
+          verify: &Arca.Test.Actor.admits/1,
+          fence: turn.fence
+        })
+
+      acting = state_frame!(source, digest, group.id)
+      _mine = screen!(acting, ["cards.changes"])
+      theirs = screen!(state_frame!(alice, digest, group.id), ["cards.changes"])
+      own_daily = screen!(state_frame!(source, digest, "daily"), ["cards.changes"])
+
+      # The act lands through the store's shared send, naming the frame's
+      # credential, as the frame's own act does.
+      {:ok, %{rows: [_]}} =
+        Arca.Cards.send(Prima.Actor.system(Arca.Test.SuiteBoot.instance()), group.id, %{
+          frame: group.id,
+          canvas: Prima.EntryRef.build("t", "local", @state_name, @version),
+          acts: [
+            %{"card" => card, "act" => "change", "set" => %{"text" => "Saturday"}, "base" => base}
+          ],
+          person_id: source.user_id,
+          origin: :interactive,
+          frame_credential: acting.id
+        })
+
+      # The thread's reset reaches Alice's screen on the thread's row: its
+      # fresh picture holds the card as the act left it.
+      assert %{"type" => "resync"} = answer(theirs, 1)
+      {items, _snapshot} = picture_of(theirs, 1)
+      assert %{"text" => "Saturday"} = Enum.find(items, &(&1["id"] == card))
+      refute_receive {:socket, ^own_daily, _}, 300
+    end
+
+    test "a picture names the head's revision, and a change at or below it that arrives after is dropped",
+         %{source: source} do
+      fresh_for_the_case!()
+      digest = state_canvas!(source)
+      writer = screen!(state_frame!(source, digest, "daily"), ["frame.state"])
+
+      assert %{"type" => "saved", "revision" => set} = put!(writer, 1, "draft", "old", 0)
+      assert %{"type" => "saved", "revision" => removed} = put!(writer, 2, "draft", nil, set)
+
+      fresh = state_frame!(source, digest, "daily")
+      socket = Socket.connect({:canvas, fresh.frame_id})
+      Socket.subscribe(socket, 1, fresh.bearer, "frame.state")
+      assert %{"type" => "subscribed"} = answer(socket, 1)
+      assert {[], %{"revision" => ^removed}} = picture_of(socket, 1)
+
+      # The committed set, held back and delivered only now: in the
+      # picture already, so dropped; a newer change lands.
+      actor = Sanctum.Context.actor(source)
+      scope = "daily:" <> source.athanor_id
+      topic = Cyfr.Bus.frame_state(actor, scope)
+
+      held = %{
+        scope: scope,
+        key: "draft",
+        value: "old",
+        revision: set,
+        by: source.user_id,
+        by_kind: "person"
+      }
+
+      :ok = Cyfr.Bus.broadcast(actor, topic, Cyfr.Bus.FrameState.new(actor, :set, held))
+      refute_receive {:socket, ^socket, %{"type" => "event"}}, 300
+
+      newer = %{held | value: "new", revision: removed + 1}
+      :ok = Cyfr.Bus.broadcast(actor, topic, Cyfr.Bus.FrameState.new(actor, :set, newer))
+      next = removed + 1
+      assert %{"data" => %{"value" => "new", "revision" => ^next}} = answer(socket, 1)
+    end
+  end
+
+  defp pushed_until_ended(socket, sub, seen \\ []) do
+    case answer(socket, sub) do
+      %{"type" => "ended"} = ended -> Enum.reverse([ended | seen])
+      other -> pushed_until_ended(socket, sub, [other | seen])
     end
   end
 

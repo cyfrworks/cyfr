@@ -7,8 +7,9 @@ defmodule Arca.TenantTablesTest do
   roster, removes every row an athanor owns
   from the tables its writers fill, and no other athanor's. Each case
   writes its rows through the table's own writer, purges one athanor and
-  reads both back; the outbox's rows and the guest objects' generation
-  rows, whose writers come later, are written straight to their tables.
+  reads both back; the outbox's rows, the guest objects' generation
+  rows and a frame's state rows, whose writers come later, are written
+  straight to their tables.
 
   The roster's drift against the live schema is
   `apps/cyfr/test/arca/schema_baseline_test.exs`'s; here, the boot check
@@ -27,6 +28,7 @@ defmodule Arca.TenantTablesTest do
     Lease,
     ConsumerReceipt,
     FencedDocument,
+    FrameState,
     FencedDocumentFloor,
     Message,
     ObjectGeneration,
@@ -213,7 +215,7 @@ defmodule Arca.TenantTablesTest do
       Arca.SharedThreads.create(server, %{title: "Plans", created_by: purged.user_id})
 
     {:ok, _} = Arca.SharedThreadMembers.seat(server, shared.id, kept.user_id, purged.user_id)
-    {:ok, pair} = Arca.SharedThreads.pair(server, purged.user_id, kept.user_id)
+    {:ok, {:made, pair}} = Arca.SharedThreads.pair(server, purged.user_id, kept.user_id)
 
     for thread <- [shared, pair], %Prima.Actor{user_id: author} <- [purged, kept] do
       {:ok, _} = Arca.SharedMessages.append(server, thread.id, %{author: author, content: "ours"})
@@ -231,7 +233,48 @@ defmodule Arca.TenantTablesTest do
     assert shared_rows(together) == %{threads: 2, messages: 4, members: 4}
   end
 
+  test "an athanor's state goes with it, and a shared thread's, which holds no athanor, stays" do
+    [purged, kept] = for _ <- 1..2, do: person()
+    shared = "sth_tt_#{System.unique_integer([:positive])}"
+
+    rows =
+      for %Prima.Actor{athanor_id: athanor_id} <- [purged, kept],
+          scope <- ["daily:" <> athanor_id, "thr_tt_#{System.unique_integer([:positive])}"] do
+        state_row(scope, athanor_id)
+      end
+
+    # A shared thread's scope: its rows name no athanor, and the table
+    # takes them.
+    shared_rows = for key <- ["", "board"], do: %{state_row(shared, nil) | key: key}
+
+    assert {6, _} = Arca.Repo.insert_all(FrameState, rows ++ shared_rows)
+
+    assert {:ok, counts} = Arca.Test.TenantTables.delete_all_for(purged)
+    assert counts["frame_state"] == 2
+
+    assert state_rows(purged.athanor_id) == 0
+    assert state_rows(kept.athanor_id) == 2
+
+    assert Arca.Repo.aggregate(from(s in FrameState, where: s.scope == ^shared), :count) == 2
+  end
+
   # ---- helpers ---------------------------------------------------------------
+
+  defp state_row(scope, athanor_id) do
+    %{
+      scope: scope,
+      key: "note",
+      athanor_id: athanor_id,
+      value: ~s("hello"),
+      revision: 1,
+      by: "usr_tt",
+      by_kind: "person",
+      updated_at: DateTime.utc_now()
+    }
+  end
+
+  defp state_rows(athanor_id),
+    do: Arca.Repo.aggregate(from(s in FrameState, where: s.athanor_id == ^athanor_id), :count)
 
   defp actor,
     do: Arca.Test.Actor.local(athanor_id: "ath_tt_#{System.unique_integer([:positive])}")

@@ -11,7 +11,9 @@ defmodule Arca.SecurityTransitions do
   a denial marks the person denied, archives their own athanor, removes their seats in
   shared threads
   and the invitations their identifier holds there, closes every pair
-  they sit in and every shared thread they leave empty, deletes their sessions and revokes the
+  they sit in and every shared thread they leave empty, revoking every frame
+  bound to a thread it closes, the surviving members' among them, whose
+  owners it answers (`revoked_thread_frames`), deletes their sessions and revokes the
   keys they created and the keys of their athanor, the frame
   credentials (`Arca.FrameCredentials`), paired clients
   (`Arca.PairedClients`), the passkeys that signed in here among them, and
@@ -206,7 +208,8 @@ defmodule Arca.SecurityTransitions do
           required(:ended_offer_ids) => [String.t()],
           required(:revoked_share_ids) => [String.t()],
           required(:left_shared_thread_ids) => [String.t()],
-          required(:archived_shared_thread_ids) => [String.t()]
+          required(:archived_shared_thread_ids) => [String.t()],
+          required(:revoked_thread_frames) => [{String.t(), String.t()}]
         }
 
   @doc """
@@ -329,6 +332,7 @@ defmodule Arca.SecurityTransitions do
           own = void_confirmations(from(c in PendingConfirmation, where: c.user_id == ^user_id))
           ended_offers = Arca.FileOffers.end_for_person!(user_id, retire)
           {left, ended} = leave_shared_threads(user_id, identifier, threads, now)
+          thread_frames = Enum.flat_map(ended, &Arca.SharedThreads.closed!/1)
 
           with {:ok, share_ids} <- revoke_shares(actor.instance, retire),
                :ok <- deny_holds(user_id, retire) do
@@ -356,7 +360,8 @@ defmodule Arca.SecurityTransitions do
                   ended_offers |> Enum.map(& &1.offer_id) |> Enum.uniq() |> Enum.sort(),
                 revoked_share_ids: share_ids,
                 left_shared_thread_ids: left,
-                archived_shared_thread_ids: ended
+                archived_shared_thread_ids: ended,
+                revoked_thread_frames: Enum.sort(thread_frames)
             }
             |> Map.put(:ended_offers, ended_offers)
           end
@@ -1110,7 +1115,8 @@ defmodule Arca.SecurityTransitions do
       revoked_share_ids: [],
       ended_offer_ids: [],
       left_shared_thread_ids: [],
-      archived_shared_thread_ids: []
+      archived_shared_thread_ids: [],
+      revoked_thread_frames: []
     }
   end
 end

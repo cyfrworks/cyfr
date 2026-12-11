@@ -12,7 +12,12 @@ defmodule Emissary.Web.CanvasController do
   (`Sanctum.TinctureAuth.verify_asset_credential/3`) and a frame id naming
   a standing frame of the credential's person, athanor and version
   (`Sanctum.TinctureAuth.page_frame/3`), while that version's release
-  digest is still the credential's and it declares the canvas block. Every
+  digest is still the credential's and it declares the canvas block. A
+  shared thread's page is read from the thread's copy, while the person
+  holds a seat there now and the digest is the thread's page now
+  (`Sanctum.TinctureAuth.shared_page/3`), whatever they
+  installed; a person removed and seated again reads it through a fresh
+  frame. Every
   refusal is 404 with an empty body, whatever its cause, so the page says
   nothing of what a credential or a frame id names; an entry that cannot
   be read is one. A store that could not say is 503 with `retry-after`,
@@ -110,8 +115,7 @@ defmodule Emissary.Web.CanvasController do
              entry: entry
            ),
          {:ok, frame} <- Sanctum.TinctureAuth.page_frame(instance, authority, frame_id),
-         ctx = asset_context(instance, authority, client_ip, entry),
-         {:ok, version} <- canvas_version(ctx, frame.reference, authority.version_digest) do
+         {:ok, ctx, version} <- page_version(instance, authority, frame, client_ip, entry) do
       page(conn, ctx, version, credential, frame_id)
     else
       {:error, reason} when reason in [:unavailable, :identity_stale] -> unavailable(conn, reason)
@@ -123,6 +127,27 @@ defmodule Emissary.Web.CanvasController do
     if Prima.TinctureUrl.credential?(credential) and Prima.TinctureWire.frame_id?(frame_id),
       do: :ok,
       else: {:error, :not_found}
+  end
+
+  # The version the frame opened: a shared thread's page, read from the
+  # thread's copy while the person holds a seat there and the digest is
+  # the page's (`Sanctum.TinctureAuth.shared_page/3`); any
+  # other, in the credential's athanor (`canvas_version/3`).
+  defp page_version(instance, %{thread: thread} = authority, frame, _client_ip, _entry)
+       when is_binary(thread) do
+    %{publisher: publisher, name: name, version: version} = frame.reference
+
+    with {:ok, ctx, copy} <-
+           Sanctum.TinctureAuth.shared_page(instance, authority, [publisher, name, version]),
+         {:ok, page} <- a_page(copy.manifest, [publisher, name, version], copy.segments),
+         do: {:ok, ctx, page}
+  end
+
+  defp page_version(instance, authority, frame, client_ip, entry) do
+    ctx = asset_context(instance, authority, client_ip, entry)
+
+    with {:ok, version} <- canvas_version(ctx, frame.reference, authority.version_digest),
+         do: {:ok, ctx, version}
   end
 
   # The version the frame opened, in the credential's athanor, while its
@@ -137,20 +162,11 @@ defmodule Emissary.Web.CanvasController do
 
       case Compendium.inspect_entry(ctx, reference) do
         {:ok, %{"release_digest" => ^digest} = row} ->
-          manifest = decode_manifest(row["manifest"])
-
-          with :ok <- canvas_declared(manifest),
-               {:ok, entry} <- Compendium.tincture_entry(manifest) do
-            {:ok,
-             %{
-               reference: [publisher, name, version],
-               segments: Prima.EntryPath.version_dir("t", publisher, name, version),
-               manifest: manifest,
-               entry: entry
-             }}
-          else
-            _not_a_page -> {:error, :not_found}
-          end
+          a_page(
+            decode_manifest(row["manifest"]),
+            [publisher, name, version],
+            Prima.EntryPath.version_dir("t", publisher, name, version)
+          )
 
         {:ok, _another_version} ->
           {:error, :not_found}
@@ -163,6 +179,16 @@ defmodule Emissary.Web.CanvasController do
       end
     else
       _malformed -> {:error, :not_found}
+    end
+  end
+
+  # A canvas's page: its declaration a canvas's and its entry read.
+  defp a_page(manifest, reference, segments) do
+    with :ok <- canvas_declared(manifest),
+         {:ok, entry} <- Compendium.tincture_entry(manifest) do
+      {:ok, %{reference: reference, segments: segments, manifest: manifest, entry: entry}}
+    else
+      _not_a_page -> {:error, :not_found}
     end
   end
 

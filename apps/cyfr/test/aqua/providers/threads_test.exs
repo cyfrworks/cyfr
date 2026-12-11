@@ -15,6 +15,8 @@ defmodule Aqua.Providers.ThreadsTest do
   alias Sanctum.Context
   alias Sanctum.SharedThreads
 
+  @threads ~w(threads.list threads.read threads.page threads.state threads.put)
+
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
 
@@ -40,6 +42,7 @@ defmodule Aqua.Providers.ThreadsTest do
      me: me,
      reader: reader.user.id,
      other: other.user.id,
+     other_ctx: %{other.ctx | origin: :interactive},
      thread: thread,
      turn: turn,
      turn_lineage: turn_lineage}
@@ -98,7 +101,7 @@ defmodule Aqua.Providers.ThreadsTest do
               "rate_limit" => %{"requests" => 10_000, "window" => "1m"},
               "max_concurrent_tasks" => 10
             },
-            "edges" => %{"@ingress" => %{"tools" => ["threads.list", "threads.read"]}}
+            "edges" => %{"@ingress" => %{"tools" => @threads}}
           }
         }
       })
@@ -370,21 +373,778 @@ defmodule Aqua.Providers.ThreadsTest do
 
   test "an action it does not take is refused with what it takes", %{me: me, turn: turn} do
     assert threads(me, %{"action" => "post", "thread" => "x"}, turn) ==
-             {:error, {:invalid_argument, "threads takes the action list, or read with a thread"}}
+             {:error,
+              {:invalid_argument,
+               "threads takes the action list, read or page with a thread, state or put"}}
   end
 
-  test "it is a read in a chain only: the wire neither lists nor serves it", %{me: me} do
+  # Every action is in a chain only. list and read answer any open turn
+  # of the person's Aqua; page, state and put the soul's own step alone
+  # ("a crew member's turn lists and reads ..." below).
+  test "it is in a chain only, page and put its writes and the rest reads: the wire neither lists nor serves it",
+       %{me: me} do
     [%{operations: operations}] = Enum.filter(Tool.tools(), &(&1.name == "threads"))
 
+    kinds = Map.new(operations, &{&1.action, &1.kind})
+
+    assert kinds == %{
+             "list" => :read,
+             "read" => :read,
+             "state" => :read,
+             "page" => :write,
+             "put" => :write
+           }
+
     for op <- operations do
-      assert %Prima.Operation{kind: :read, planes: [:in_chain], threads: nil} = op
+      assert %Prima.Operation{planes: [:in_chain], threads: nil} = op
     end
 
-    for action <- ~w(list read) do
+    for action <- ~w(list read page state put) do
       pair = "threads." <> action
 
       assert {:error, %Prima.Refusal{stage: :admission, reason: {:unknown_action, ^pair}}} =
                Sanctum.Gate.call_external("threads", me, %{"action" => action, "thread" => "x"})
     end
+  end
+
+  # ---------------------------------------------------------------------------
+  # A shared thread's page, cards and state, from the soul's own step
+  # ---------------------------------------------------------------------------
+
+  defp card(ctx, args, lineage),
+    do: Aqua.Providers.Card.handle("card", Context.enter_guest(ctx), Map.merge(args, lineage))
+
+  # A running turn of `agent` in a thread of the person's own, as the loop
+  # starts one: the soul's on the person's line, or a crew member's.
+  defp running!(ctx, thread_id, agent) do
+    {:ok, %{turn: turn}} =
+      Aqua.Tape.accept(ctx, thread_id, %{
+        message: %{author: ctx.user_id, sent_by: "person", content: "@aqua the board"},
+        turn: %{agent: agent, requested_by: ctx.user_id, origin: :interactive}
+      })
+
+    {:ok, turn} =
+      Aqua.Tape.start_turn(ctx, turn, %{
+        grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
+        recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
+      })
+
+    %{
+      "turn_id" => turn.id,
+      "fence" => turn.fence,
+      "step_id" => "step_of_#{turn.id}",
+      "thread_id" => thread_id
+    }
+  end
+
+  # A workspace thread of the person's own, with a running turn of the
+  # soul's in it.
+  defp workspace_turn!(ctx) do
+    {:ok, daily} = Arca.Test.Days.thread(Context.actor(ctx))
+
+    {:ok, %{workspace: workspace}} =
+      Arca.TurnStorage.open_workspace(Context.actor(ctx), %{
+        daily_id: daily.id,
+        id: Prima.UUID7.generate_id("thread"),
+        title: "Board",
+        opened_from: "msg_ask",
+        opening: %{
+          id: Prima.UUID7.generate_id("msg"),
+          author: ctx.user_id,
+          content: "the board",
+          payload: %{"ask" => "the board"}
+        },
+        pointer: %{author: "aqua", sent_by: "aqua", content: "Board", payload: %{}},
+        files: fn _thread, _message -> {:ok, []} end,
+        person_id: ctx.user_id,
+        origin: :interactive
+      })
+
+    {workspace, running!(ctx, workspace.id, "aqua")}
+  end
+
+  # The other member's own Aqua, in a turn of theirs.
+  defp otto!(otto) do
+    {:ok, daily} = Arca.Test.Days.thread(Context.actor(otto))
+    {otto, running!(otto, daily.id, "aqua")}
+  end
+
+  defp state_rows(scope) do
+    import Ecto.Query, only: [from: 2]
+    # arca:unscoped-ok a test reads the rows its own call made at one scope
+    Arca.Repo.all(
+      from(s in "frame_state", where: s.scope == ^scope and s.key != "", select: s.key)
+    )
+  end
+
+  # A canvas of the test's own seed, kanban 1.0.0, installed in the
+  # person's athanor as the Compendium page pulls a shipped version.
+  defp kanban!(ctx, canvas \\ %{}) do
+    Cyfr.Test.SeedBundle.isolate_from!(Application.fetch_env!(:arca, :seed_path))
+
+    Arca.Test.UnitFixtures.seed_entry!("t", "local", "kanban", "1.0.0",
+      manifest: %{
+        "name" => "kanban",
+        "version" => "1.0.0",
+        "publisher" => "local",
+        "tincture" => %{"canvas" => canvas, "entry" => "index.html"}
+      },
+      files: [{"index.html", "<!doctype html><title>kanban</title>"}]
+    )
+
+    {:ok, _pulled} =
+      PrismWeb.Ops.call_tool(ctx, "entry/pull", %{"reference" => "t:local.kanban:1.0.0"})
+
+    :ok
+  end
+
+  defp page_of(thread_id), do: Arca.Repo.get!(Arca.Schemas.Thread, thread_id).page_ref
+
+  test "threads.page's example canvas is a reference the operation takes: it parses with its version" do
+    %{operations: operations} = Aqua.Providers.Thread.threads_definition()
+    %{args: args} = Enum.find(operations, &(&1.action == "page"))
+    %{description: words} = Enum.find(args, &(&1.name == "canvas"))
+    [example] = Regex.run(~r/t:[^\s,;]+/, words)
+
+    assert {:ok, %Prima.EntryRef{kind: "t", version: version}} = Prima.EntryRef.parse(example)
+    assert is_binary(version), example
+  end
+
+  test "the card tool says what Aqua is told of a canvas's change in each kind of thread: in a shared one only under the person's switch" do
+    %{description: words} = Aqua.Providers.Card.definition()
+    assert words =~ "in a shared thread"
+    assert words =~ "Tell my Aqua about canvas changes"
+  end
+
+  test "a member's values reach the model inside the outside frame: threads.state and card.read are outside words" do
+    for {tool, action} <- [{"threads", "state"}, {"threads", "read"}, {"card", "read"}] do
+      call = %Aqua.Loop.Binding.Call{kind: :catalog, tool: tool, action: action, args: %{}}
+      assert Aqua.Loop.Policy.answer_of(call) == :outside, "#{tool}.#{action}"
+    end
+
+    call = %Aqua.Loop.Binding.Call{kind: :catalog, tool: "threads", action: "list", args: %{}}
+    assert Aqua.Loop.Policy.answer_of(call) == :own
+  end
+
+  test "page, state and put are the soul's own step's alone: a crew member's turn, a page's step, a reagent's run and no turn are refused, the thread unchanged",
+       %{me: me, thread: thread, turn: turn} do
+    {:ok, daily} = Arca.Test.Days.thread(Context.actor(me))
+    crew = running!(me, daily.id, "planner")
+
+    calls = [
+      %{"action" => "page", "thread" => thread.id, "canvas" => "t:local.kanban:1.0.0"},
+      %{"action" => "state", "thread" => thread.id},
+      %{"action" => "state"},
+      %{"action" => "put", "thread" => thread.id, "key" => "k", "value" => "1", "base" => 0},
+      %{"action" => "put", "key" => "k", "value" => "1", "base" => 0}
+    ]
+
+    for lineage <- [
+          crew,
+          Map.put(turn, "called_by_page", true),
+          Map.take(turn, ["thread_id"]) |> Map.put("root_execution_id", "exec_root"),
+          %{},
+          %{turn | "fence" => turn["fence"] + 1}
+        ],
+        args <- calls do
+      assert threads(me, args, lineage) == {:error, :not_in_a_turn},
+             "#{inspect(lineage)} #{inspect(args)}"
+    end
+
+    assert page_of(thread.id) == nil
+    assert state_rows(thread.id) == []
+    assert state_rows("daily:" <> me.athanor_id) == []
+  end
+
+  test "a crew member's turn lists and reads the person's shared threads, as on main, and is refused page, state and put",
+       %{me: me, other: other, thread: thread} do
+    say(other, thread, "ship friday")
+    {:ok, daily} = Arca.Test.Days.thread(Context.actor(me))
+    crew = running!(me, daily.id, "planner")
+
+    assert {:ok, %{count: 1, threads: [%{id: thread_id}]}} =
+             threads(me, %{"action" => "list"}, crew)
+
+    assert thread_id == thread.id
+
+    assert {:ok, %{unread: 1, text: text}} =
+             threads(me, %{"action" => "read", "thread" => thread.id}, crew)
+
+    assert text =~ "(unread) Otto: ship friday"
+
+    for args <- [
+          %{"action" => "page", "thread" => thread.id, "canvas" => "t:local.kanban:1.0.0"},
+          %{"action" => "state", "thread" => thread.id},
+          %{"action" => "put", "thread" => thread.id, "key" => "k", "value" => "1", "base" => 0}
+        ] do
+      assert threads(me, args, crew) == {:error, :not_in_a_turn}, inspect(args)
+    end
+
+    assert page_of(thread.id) == nil
+    assert state_rows(thread.id) == []
+  end
+
+  test "through the gate, a reagent's run granted every threads action is refused, a page's step too, and the soul's step is answered",
+       %{me: me, thread: thread, turn_lineage: turn_lineage} do
+    for args <- [
+          %{"action" => "page", "thread" => thread.id, "canvas" => "t:local.kanban:1.0.0"},
+          %{"action" => "state", "thread" => thread.id},
+          %{"action" => "put", "thread" => thread.id, "key" => "k", "value" => "1", "base" => 0}
+        ] do
+      assert in_chain(me, args) == {:error, :not_in_a_turn}
+
+      assert {:error, refused} =
+               Sanctum.Gate.call_in_chain(
+                 "threads",
+                 Context.enter_guest(me),
+                 args,
+                 Authority.turn(Prima.AgentRef.soul_ref(), @threads, [], :automatic),
+                 lineage: Map.put(turn_lineage, :called_by_page, true)
+               )
+
+      assert refused == :not_in_a_turn or match?(%Prima.Refusal{stage: :admission}, refused)
+    end
+
+    assert page_of(thread.id) == nil
+    assert state_rows(thread.id) == []
+  end
+
+  test "a named thread is a shared thread the person sits in: another of their own threads, the shelf and the turn's own are not found alike, for page, state, put and card.put",
+       %{me: me, turn: turn} do
+    {workspace, _workspace_turn} = workspace_turn!(me)
+    shelf = "daily:" <> me.athanor_id
+
+    for id <- [workspace.id, turn["thread_id"], shelf] do
+      for args <- [
+            %{"action" => "state", "thread" => id},
+            %{"action" => "put", "thread" => id, "key" => "k", "value" => "1", "base" => 0},
+            %{"action" => "page", "thread" => id, "canvas" => "t:local.kanban:1.0.0"}
+          ] do
+        assert threads(me, args, turn) == {:error, {:not_found, "Thread", id}},
+               inspect({id, args["action"]})
+      end
+
+      assert card(
+               me,
+               %{"action" => "put", "thread" => id, "cards" => [%{"title" => "Hall"}]},
+               turn
+             ) ==
+               {:error, {:not_found, "thread", id}},
+             id
+
+      assert state_rows(id) == []
+    end
+
+    assert {:ok, %{cards: []}} = card(me, %{"action" => "read"}, turn)
+  end
+
+  test "state and put without thread reach the Daily shelf from a daily turn and the workspace thread from its own",
+       %{me: me, turn: turn} do
+    assert {:ok, %{key: "plan", revision: daily_rev}} =
+             threads(
+               me,
+               %{"action" => "put", "key" => "plan", "value" => ~s({"a":1}), "base" => 0},
+               turn
+             )
+
+    assert state_rows("daily:" <> me.athanor_id) == ["plan"]
+
+    assert {:ok,
+            %{items: [%{key: "plan", value: %{"a" => 1}, revision: ^daily_rev, via: "aqua"}]}} =
+             threads(me, %{"action" => "state"}, turn)
+
+    {workspace, at_work} = workspace_turn!(me)
+
+    assert {:ok, %{items: []}} = threads(me, %{"action" => "state"}, at_work)
+
+    assert {:ok, %{key: "plan"}} =
+             threads(
+               me,
+               %{"action" => "put", "key" => "plan", "value" => "2", "base" => 0},
+               at_work
+             )
+
+    assert state_rows(workspace.id) == ["plan"]
+  end
+
+  test "a shared thread's state: each key with its member and revision, newest first, no head; an old base is refused stale with the winning revision alone",
+       %{me: me, reader: reader, other: other, other_ctx: other_ctx, thread: thread, turn: turn} do
+    {otto, otto_turn} = otto!(other_ctx)
+
+    assert {:ok, %{revision: first}} =
+             threads(
+               me,
+               %{
+                 "action" => "put",
+                 "thread" => thread.id,
+                 "key" => "dish",
+                 "value" => ~s("soup"),
+                 "base" => 0
+               },
+               turn
+             )
+
+    assert {:ok, %{revision: second}} =
+             threads(
+               otto,
+               %{
+                 "action" => "put",
+                 "thread" => thread.id,
+                 "key" => "dish",
+                 "value" => ~s("pie"),
+                 "base" => first
+               },
+               otto_turn
+             )
+
+    assert {:error, {:stale, ^second}} =
+             threads(
+               me,
+               %{
+                 "action" => "put",
+                 "thread" => thread.id,
+                 "key" => "dish",
+                 "value" => ~s("stew"),
+                 "base" => first
+               },
+               turn
+             )
+
+    assert {:ok, %{revision: _}} =
+             threads(
+               me,
+               %{
+                 "action" => "put",
+                 "thread" => thread.id,
+                 "key" => "when",
+                 "value" => ~s("friday"),
+                 "base" => 0
+               },
+               turn
+             )
+
+    assert {:ok, %{items: items} = answer} =
+             threads(me, %{"action" => "state", "thread" => thread.id}, turn)
+
+    assert Map.keys(answer) == [:items]
+
+    assert [
+             %{key: "when", value: "friday", by: ^reader, via: "aqua"},
+             %{key: "dish", value: "pie", by: ^other, via: "aqua", revision: ^second}
+           ] = items
+
+    refute Enum.any?(items, &(&1.key == ""))
+
+    assert {:ok, %{items: [%{key: "dish", value: "pie"}]}} =
+             threads(me, %{"action" => "state", "thread" => thread.id, "key" => "dish"}, turn)
+  end
+
+  test "six keys of 3 KiB and a change to the first: state lists it first within its 16 KiB",
+       %{me: me, thread: thread, turn: turn} do
+    value = Jason.encode!(String.duplicate("a", 3_000))
+
+    revisions =
+      for n <- 1..6, into: %{} do
+        {:ok, %{revision: revision}} =
+          threads(
+            me,
+            %{
+              "action" => "put",
+              "thread" => thread.id,
+              "key" => "k#{n}",
+              "value" => value,
+              "base" => 0
+            },
+            turn
+          )
+
+        {"k#{n}", revision}
+      end
+
+    {:ok, _} =
+      threads(
+        me,
+        %{
+          "action" => "put",
+          "thread" => thread.id,
+          "key" => "k1",
+          "value" => Jason.encode!(String.duplicate("b", 3_000)),
+          "base" => revisions["k1"]
+        },
+        turn
+      )
+
+    assert {:ok, %{items: items, left_out: 1}} =
+             threads(me, %{"action" => "state", "thread" => thread.id}, turn)
+
+    assert [%{key: "k1", value: "bbb" <> _} | _] = items
+    assert Enum.map(items, & &1.key) == ~w(k1 k6 k5 k4 k3)
+    assert byte_size(Jason.encode!(items)) <= 16 * 1024
+  end
+
+  test "a thread the person holds no seat in answers as a missing one, for state, put, page and cards",
+       %{me: me, other: other, turn: turn} do
+    # The canvas is the person's own, so the page's refusal is the seat's.
+    kanban!(me)
+    {:ok, theirs} = SharedThreads.create(Instances.a(), other, "Not mine")
+    id = theirs.id
+    missing = {:error, {:not_found, "Thread", id}}
+
+    assert threads(me, %{"action" => "state", "thread" => id}, turn) == missing
+
+    assert threads(
+             me,
+             %{"action" => "put", "thread" => id, "key" => "k", "value" => "1", "base" => 0},
+             turn
+           ) == missing
+
+    assert threads(
+             me,
+             %{"action" => "page", "thread" => id, "canvas" => "t:local.kanban:1.0.0"},
+             turn
+           ) == missing
+
+    # The card tool's own not-found names its thread as its other reads do.
+    no_cards = {:error, {:not_found, "thread", id}}
+
+    assert card(me, %{"action" => "put", "thread" => id, "cards" => [%{"title" => "Hall"}]}, turn) ==
+             no_cards
+
+    assert card(me, %{"action" => "read", "thread" => id}, turn) == no_cards
+    assert state_rows(id) == []
+  end
+
+  test "threads.page places one of the person's canvas versions, which every seat's thread names",
+       %{me: me, reader: reader, other: other, thread: thread, turn: turn} do
+    kanban!(me)
+
+    assert {:ok, %{thread: thread_id, page: page}} =
+             threads(
+               me,
+               %{"action" => "page", "thread" => thread.id, "canvas" => "t:local.kanban:1.0.0"},
+               turn
+             )
+
+    assert thread_id == thread.id
+    assert page_of(thread.id) == page
+    assert page == "t:local.kanban:1.0.0"
+
+    # Every seat reads the one copy the thread's row names.
+    for person <- [reader, other] do
+      assert {:ok, %{reference: %{publisher: "local", name: "kanban", version: "1.0.0"}}} =
+               SharedThreads.page(Instances.a(), person, thread.id)
+    end
+  end
+
+  # Fires once, in the calling process, after the first read of the
+  # thread's turns, the verb's own check of the calling turn: the turn
+  # ends there, between the call's admission and the store's commit. Only
+  # the handler armed last fires, so each call ends its own turn alone.
+  @doc false
+  def end_turn(_event, _measurements, metadata, %{test: test, stop: stop, handler: handler}) do
+    if self() == test and Process.get(:end_turn) == {:armed, handler} and
+         metadata[:source] == "turns" do
+      Process.put(:end_turn, :fired)
+      stop.()
+    end
+
+    :ok
+  end
+
+  defp ended_between!(ctx, turn) do
+    stop = fn ->
+      {:ok, current} = Aqua.Tape.turn(ctx, turn["turn_id"])
+      {:ok, _} = Aqua.Tape.finish(ctx, current, "cancelled", %{error: "stopped"})
+    end
+
+    handler = "threads-end-#{System.unique_integer([:positive])}"
+
+    :ok =
+      :telemetry.attach(handler, [:arca, :repo, :query], &__MODULE__.end_turn/4, %{
+        test: self(),
+        stop: stop,
+        handler: handler
+      })
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+    Process.put(:end_turn, {:armed, handler})
+  end
+
+  test "page, put and card.put with the turn ended between admission and commit change nothing",
+       %{me: me, thread: thread, turn: turn} do
+    kanban!(me)
+
+    calls = [
+      {&threads/3,
+       %{"action" => "page", "thread" => thread.id, "canvas" => "t:local.kanban:1.0.0"}},
+      {&threads/3,
+       %{"action" => "put", "thread" => thread.id, "key" => "k", "value" => "1", "base" => 0}},
+      {&threads/3, %{"action" => "put", "key" => "k", "value" => "1", "base" => 0}},
+      {&card/3, %{"action" => "put", "thread" => thread.id, "cards" => [%{"title" => "Hall"}]}}
+    ]
+
+    # Each from a turn of its own, in a workspace thread of the person's.
+    workspaces =
+      for {call, args} <- calls do
+        {workspace, lineage} = workspace_turn!(me)
+        ended_between!(me, lineage)
+
+        assert {:error, _refused} = call.(me, args, lineage)
+        assert Process.get(:end_turn) == :fired
+        workspace.id
+      end
+
+    assert page_of(thread.id) == nil
+    assert state_rows(thread.id) == []
+    assert Enum.flat_map(workspaces, &state_rows/1) == []
+    assert {:ok, %{cards: []}} = card(me, %{"action" => "read", "thread" => thread.id}, turn)
+  end
+
+  test "card.read of a shared thread from a daily and a workspace turn names each field's member and revision, and its canvas none while no page was copied",
+       %{me: me, reader: reader, other: other, other_ctx: other_ctx, thread: thread, turn: turn} do
+    {otto, otto_turn} = otto!(other_ctx)
+
+    assert {:ok, %{cards: [%{key: key, revision: 1}]}} =
+             card(
+               me,
+               %{
+                 "action" => "put",
+                 "thread" => thread.id,
+                 "cards" => [%{"title" => "Book the hall", "kind" => "task"}]
+               },
+               turn
+             )
+
+    assert {:ok, %{cards: [%{key: ^key, revision: 2}]}} =
+             card(
+               otto,
+               %{
+                 "action" => "put",
+                 "thread" => thread.id,
+                 "cards" => [%{"card" => key, "text" => "Friday, not Thursday", "base" => 1}]
+               },
+               otto_turn
+             )
+
+    {_workspace, at_work} = workspace_turn!(me)
+
+    for lineage <- [turn, at_work] do
+      assert {:ok, %{cards: [item], canvas: nil, read_threads: []}} =
+               card(me, %{"action" => "read", "thread" => thread.id}, lineage)
+
+      assert %{key: ^key, title: "Book the hall", revision: 2} = item
+
+      assert item.by == %{
+               "title" => %{by: reader, via: "aqua"},
+               "kind" => %{by: reader, via: "aqua"}
+             }
+
+      assert {:ok, %{card: whole, read_threads: []}} =
+               card(me, %{"action" => "read", "thread" => thread.id, "card" => key}, lineage)
+
+      assert %{text: "Friday, not Thursday", revision: 2} = whole
+      assert whole.by["text"] == %{by: other, via: "aqua"}
+      refute Map.has_key?(whole, :jobs)
+      refute inspect(whole) =~ turn["turn_id"]
+    end
+  end
+
+  test "card.read of a shared thread names its page and what the page reads of a card's params, from the thread's copy, to a member who never installed it",
+       %{me: me, other_ctx: other_ctx, thread: thread, turn: turn} do
+    params = %{
+      "type" => "object",
+      "fields" => %{"column" => %{"type" => "enum", "values" => ["new", "doing"]}}
+    }
+
+    kanban!(me, %{"params" => params})
+
+    {:ok, _placed} =
+      threads(
+        me,
+        %{"action" => "page", "thread" => thread.id, "canvas" => "t:local.kanban:1.0.0"},
+        turn
+      )
+
+    {otto, otto_turn} = otto!(other_ctx)
+    assert {:error, _not_installed} = Compendium.inspect_entry(otto, "t:local.kanban:1.0.0")
+
+    assert {:ok, %{canvas: "t:local.kanban:1.0.0", params: ^params}} =
+             card(otto, %{"action" => "read", "thread" => thread.id}, otto_turn)
+  end
+
+  test "Aqua's edit of a shared thread's card on an old base after a member's move is refused stale",
+       %{me: me, other_ctx: other_ctx, thread: thread, turn: turn} do
+    {otto, otto_turn} = otto!(other_ctx)
+
+    {:ok, %{cards: [%{key: key, revision: 1}]}} =
+      card(
+        me,
+        %{"action" => "put", "thread" => thread.id, "cards" => [%{"title" => "Hall"}]},
+        turn
+      )
+
+    {:ok, %{cards: [%{revision: 2}]}} =
+      card(
+        otto,
+        %{
+          "action" => "put",
+          "thread" => thread.id,
+          "cards" => [%{"card" => key, "title" => "Big hall", "base" => 1}]
+        },
+        otto_turn
+      )
+
+    assert {:error, {:entry, 0, {:stale, 2}}} =
+             card(
+               me,
+               %{
+                 "action" => "put",
+                 "thread" => thread.id,
+                 "cards" => [%{"card" => key, "title" => "Small hall", "base" => 1}]
+               },
+               turn
+             )
+  end
+
+  test "a card in a shared thread asks nobody, at its making and at a later edit",
+       %{me: me, thread: thread, turn: turn} do
+    for asks <- ~w(one many words) do
+      entry = %{"title" => "Which?", "asks" => asks, "choices" => ["A", "B"]}
+
+      assert {:error, {:entry, 0, {:invalid_argument, words}}} =
+               card(me, %{"action" => "put", "thread" => thread.id, "cards" => [entry]}, turn)
+
+      assert words =~ "asks nobody"
+    end
+
+    {:ok, %{cards: [%{key: key, revision: revision}]}} =
+      card(
+        me,
+        %{"action" => "put", "thread" => thread.id, "cards" => [%{"title" => "Dinner"}]},
+        turn
+      )
+
+    assert {:error, {:entry, 0, {:invalid_argument, _}}} =
+             card(
+               me,
+               %{
+                 "action" => "put",
+                 "thread" => thread.id,
+                 "cards" => [%{"card" => key, "asks" => "words", "base" => revision}]
+               },
+               turn
+             )
+  end
+
+  test "card.put and card.read naming a shared thread are the soul's own step's alone; put names no other thread of the person's own",
+       %{me: me, thread: thread, turn: turn} do
+    {:ok, daily} = Arca.Test.Days.thread(Context.actor(me))
+    crew = running!(me, daily.id, "planner")
+
+    for lineage <- [
+          crew,
+          Map.put(turn, "called_by_page", true),
+          Map.take(turn, ["thread_id"]) |> Map.put("root_execution_id", "exec_root")
+        ],
+        args <- [
+          %{"action" => "put", "thread" => thread.id, "cards" => [%{"title" => "Hall"}]},
+          %{"action" => "read", "thread" => thread.id}
+        ] do
+      assert card(me, args, lineage) == {:error, :cards_not_a_turn}, inspect(lineage)
+    end
+
+    {workspace, _} = workspace_turn!(me)
+
+    assert card(
+             me,
+             %{"action" => "put", "thread" => workspace.id, "cards" => [%{"title" => "Hall"}]},
+             turn
+           ) == {:error, {:not_found, "thread", workspace.id}}
+  end
+
+  test "in a closed group a standing turn's card.put is refused and its second card.read finds nothing",
+       %{me: me, reader: reader, thread: thread, turn: turn} do
+    {:ok, %{cards: [_]}} =
+      card(
+        me,
+        %{"action" => "put", "thread" => thread.id, "cards" => [%{"title" => "Hall"}]},
+        turn
+      )
+
+    assert {:ok, %{cards: [_]}} = card(me, %{"action" => "read", "thread" => thread.id}, turn)
+    {:ok, _} = SharedThreads.archive(Instances.a(), reader, thread.id)
+    missing = {:error, {:not_found, "thread", thread.id}}
+
+    assert card(
+             me,
+             %{"action" => "put", "thread" => thread.id, "cards" => [%{"title" => "More"}]},
+             turn
+           ) == missing
+
+    assert card(me, %{"action" => "read", "thread" => thread.id}, turn) == missing
+  end
+
+  # Who acts for whom in a thread no athanor owns: Aqua's rows there are
+  # written for its own person, under that person's seat, and never once
+  # the seat has ended, while the person's own thread takes them as ever.
+  test "Aqua's card.put in a shared thread lands as its person's under their seat, is refused once the seat has ended, and an own thread's put is unchanged",
+       %{me: me, reader: reader, other_ctx: other_ctx, thread: thread, turn: turn} do
+    {otto, otto_turn} = otto!(other_ctx)
+
+    assert {:ok, %{cards: [%{key: key, revision: 1}]}} =
+             card(
+               me,
+               %{"action" => "put", "thread" => thread.id, "cards" => [%{"title" => "Hall"}]},
+               turn
+             )
+
+    assert {:ok, %{card: hall}} =
+             card(otto, %{"action" => "read", "thread" => thread.id, "card" => key}, otto_turn)
+
+    assert hall.by["title"] == %{by: reader, via: "aqua"}
+
+    {:ok, _} = SharedThreads.leave(Instances.a(), reader, thread.id)
+
+    assert card(
+             me,
+             %{"action" => "put", "thread" => thread.id, "cards" => [%{"title" => "After"}]},
+             turn
+           ) == {:error, {:not_found, "thread", thread.id}}
+
+    assert {:ok, %{cards: [%{key: ^key}]}} =
+             card(otto, %{"action" => "read", "thread" => thread.id}, otto_turn)
+
+    assert {:ok, %{cards: [%{revision: 1}]}} =
+             card(me, %{"action" => "put", "cards" => [%{"title" => "Mine"}]}, turn)
+  end
+
+  test "card rows written into a shared thread's messages are no lines: threads.read shows the two lines",
+       %{me: me, reader: reader, other: other, thread: thread, turn: turn} do
+    say(reader, thread, "plan?")
+
+    {1, _} =
+      Arca.Repo.insert_all("messages", [
+        %{
+          id: Prima.UUID7.generate_id("msg"),
+          thread_id: thread.id,
+          athanor_id: nil,
+          seq: 2,
+          author: "aqua",
+          kind: "card",
+          sent_by: "aqua",
+          content: "Book the hall",
+          card_rev: 1,
+          payload: Jason.encode!(%{"set" => %{"title" => "Book the hall"}, "by" => other}),
+          inserted_at: DateTime.utc_now()
+        }
+      ])
+
+    say(other, thread, "ship friday")
+
+    assert {:ok, %{unread: 1, text: text}} =
+             threads(me, %{"action" => "read", "thread" => thread.id}, turn)
+
+    assert text =~ ~r/\nRae: plan\?\n\(unread\) Otto: ship friday$/
+    refute text =~ "Book the hall"
   end
 end

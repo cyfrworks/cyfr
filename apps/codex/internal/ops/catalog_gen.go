@@ -45,6 +45,7 @@ const (
 	Settings     = "settings"
 	Share        = "share"
 	SharedThread = "shared_thread"
+	State        = "state"
 	System       = "system"
 	Thread       = "thread"
 	Tincture     = "tincture"
@@ -270,8 +271,10 @@ const (
 	SharedThreadPost        = "post"
 	SharedThreadRemove      = "remove"
 	SharedThreadRename      = "rename"
+	SharedThreadToggles     = "toggles"
 	SharedThreadUnarchive   = "unarchive"
 	SharedThreadWithdraw    = "withdraw"
+	StatePut                = "put"
 	SystemNotify            = "notify"
 	SystemStatus            = "status"
 	ThreadAloud             = "aloud"
@@ -344,7 +347,8 @@ var Actions = map[string][]string{
 	"session":       {"end", "list", "lock", "logout", "name", "read_resource", "unlock", "whoami"},
 	"settings":      {"list", "reset", "set"},
 	"share":         {"create", "list", "offered", "revoke", "set_audience", "set_caps", "usage"},
-	"shared_thread": {"add", "archive", "attach", "create", "get", "leave", "list", "messages", "pair", "people", "post", "remove", "rename", "unarchive", "withdraw"},
+	"shared_thread": {"add", "archive", "attach", "create", "get", "leave", "list", "messages", "pair", "people", "post", "remove", "rename", "toggles", "unarchive", "withdraw"},
+	"state":         {"put"},
 	"system":        {"notify", "status"},
 	"thread":        {"aloud", "archive", "attach", "delete", "discard", "events", "get", "list", "search", "send", "stop", "tags", "today"},
 	"tincture":      {"invoke_protected"},
@@ -938,6 +942,8 @@ type CardActArgsActsItem struct {
 	Picked Field[[]int] `json:"picked,omitzero"`
 	// answer: the answer's words, at most 4,096 code points
 	Words Field[string] `json:"words,omitzero"`
+	// change: the card's revision the page read when the edit began
+	Base Field[int] `json:"base,omitzero"`
 	// change: the card's new title, text or params, each whole; {} clears the params
 	Set Field[CardActArgsActsItemSet] `json:"set,omitzero"`
 }
@@ -4302,6 +4308,25 @@ func (args SharedThreadRenameArgs) MarshalJSON() ([]byte, error) {
 	}{Action: SharedThreadRename, fields: fields(args)})
 }
 
+// SharedThreadTogglesArgs carries arguments for shared_thread.toggles.
+type SharedThreadTogglesArgs struct {
+	// The shared thread's id (sth_…)
+	Thread string `json:"thread"`
+	// toggles: tell your Aqua when you change this thread's canvas; left out, it stays as it is
+	Mine Field[bool] `json:"mine,omitzero"`
+	// toggles: tell your Aqua when other people change this thread's canvas; left out, it stays as it is
+	Others Field[bool] `json:"others,omitzero"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args SharedThreadTogglesArgs) MarshalJSON() ([]byte, error) {
+	type fields SharedThreadTogglesArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: SharedThreadToggles, fields: fields(args)})
+}
+
 // SharedThreadUnarchiveArgs carries arguments for shared_thread.unarchive.
 type SharedThreadUnarchiveArgs struct {
 	// The shared thread's id (sth_…)
@@ -4332,6 +4357,27 @@ func (args SharedThreadWithdrawArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: SharedThreadWithdraw, fields: fields(args)})
+}
+
+// StatePutArgs carries arguments for state.put.
+type StatePutArgs struct {
+	// The key, as the page names it
+	Key string `json:"key"`
+	// The key's new value as compact JSON text; null removes the key
+	Value string `json:"value"`
+	// The key's revision the edit began on, 0 for a key never there
+	Base int `json:"base"`
+	// Whether the put is a send of the page's state
+	Send bool `json:"send"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args StatePutArgs) MarshalJSON() ([]byte, error) {
+	type fields StatePutArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: StatePut, fields: fields(args)})
 }
 
 // SystemNotifyArgs carries arguments for system.notify.

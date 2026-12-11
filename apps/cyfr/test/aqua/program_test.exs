@@ -9141,20 +9141,24 @@ defmodule Aqua.ProgramTest do
     {card, key}
   end
 
-  # A canvas's send of one change of `card`, its text set to `text`, which
-  # its act row holds (`Arca.Cards.send/3`): the act as the crew's message
-  # lists it (`Aqua.Crew`).
+  # A canvas's send of one change of `card`, its text set to `text`, on
+  # the card's revision as the page read it, which its act row holds
+  # (`Arca.Cards.send/3`): the act as the crew's message lists it
+  # (`Aqua.Crew`).
   defp canvas_act!(ctx, thread, {card, key}, text) do
     canvas = "t:alice.board:1.2.0"
+    actor = Sanctum.Context.actor(ctx)
     act = %{"card" => card, "act" => "change", "set" => %{"text" => text}}
+    {:ok, %{cards: [%{card: %{revision: base}}]}} = Arca.Cards.read(actor, thread.id, card: key)
 
     {:ok, %{rows: [_row]}} =
-      Arca.Cards.send(Sanctum.Context.actor(ctx), thread.id, %{
+      Arca.Cards.send(actor, thread.id, %{
         frame: thread.id,
         canvas: canvas,
-        acts: [act],
+        acts: [Map.put(act, "base", base)],
         person_id: ctx.user_id,
-        origin: :interactive
+        origin: :interactive,
+        frame_credential: Arca.Test.Cards.frame!(actor, thread.id, ctx.user_id).id
       })
 
     Map.merge(act, %{"key" => key, "title" => "Groceries", "canvas" => canvas})

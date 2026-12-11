@@ -248,12 +248,12 @@ defmodule PrismWeb.ShellLiveTest.DesktopTest do
       assert_receive {:open, :list, ref} when ref == team.id
       assert_push_event(view, "navigate", %{to: ^today, replace: true})
 
-      # The panel's pick of it: the shell picks the shared thread, draws the
-      # daily thread's canvas, and the address names the shared thread.
+      # The panel's pick of it: the shell picks the shared thread, draws its
+      # page as its canvas (none placed here), and the address names it.
       send(view.pid, {:show_thread, team.id})
       _ = render(view)
       assert picked(view) == team.id
-      assert drawn(view) == "daily"
+      assert drawn(view) == team.id
       assert_receive {:shown, id} when id == team.id
       to = address(view, team.id)
       assert to =~ "/workspace/" <> team.id
@@ -275,7 +275,7 @@ defmodule PrismWeb.ShellLiveTest.DesktopTest do
       view = shell!(conn)
       render_hook(view, "switch_canvas", %{"canvas" => team.id, "first" => true})
       assert picked(view) == team.id
-      assert drawn(view) == "daily"
+      assert drawn(view) == team.id
       assert assigns(view).previous == nil
 
       # The page's address after a later pick, the panel's, names that one.

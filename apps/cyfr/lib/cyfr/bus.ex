@@ -86,6 +86,8 @@ defmodule Cyfr.Bus do
     FileListed,
     FileOffer,
     FrameCredential,
+    FrameState,
+    FrameTold,
     InstanceEvent,
     LayoutPublished,
     Notify,
@@ -468,6 +470,30 @@ defmodule Cyfr.Bus do
           "thread's cards; Aqua's panel reads again whether a daily card waits"
     },
     %{
+      key: :frame_state,
+      scope: :tenant,
+      struct: FrameState,
+      match: {:prefix, "bus:frame_state:"},
+      template: "tenant:<athanor_id>:bus:frame_state:<scope>",
+      producers: ["Cyfr.TelemetryBridge"],
+      consumers: ["stream:frame.state"],
+      reason:
+        "one key of a frame's state moved, on its scope's own topic (an own thread's id, or " <>
+          "daily:<athanor_id> for the shelf), so a frame bound to one scope hears no other's"
+    },
+    %{
+      key: :frame_told,
+      scope: :tenant,
+      struct: FrameTold,
+      match: {:prefix, "bus:frame_told:"},
+      template: "tenant:<athanor_id>:bus:frame_told:<scope>",
+      producers: ["Emissary.Web.FrameSocket"],
+      consumers: ["stream:frame.told"],
+      reason:
+        "a frame told the other open frames of its scope, on that scope's own topic, never " <>
+          "stored: a frame bound to one scope hears no other's tells"
+    },
+    %{
       key: :threads,
       scope: :tenant,
       struct: ThreadListed,
@@ -568,6 +594,74 @@ defmodule Cyfr.Bus do
       reason:
         "the subject is the person: a shared thread is no athanor's, so its change is told " <>
           "to each of its people on their own topic"
+    },
+    # --- instance rows: a frame's grant names one, picked from its
+    # credential row (`granted: true`); no declaration does
+    # (`grantable?/2`) ---
+    %{
+      key: :shared_thread_cards,
+      scope: :global,
+      granted: true,
+      struct: Cards,
+      match: {:prefix, "shared_thread:"},
+      template: "shared_thread:<thread>",
+      producers: ["Cyfr.TelemetryBridge"],
+      consumers: ["Emissary.Web.FrameSocket"],
+      reason:
+        "a shared thread's cards moved: the thread is no athanor's, so its cards ride a row " <>
+          "of its CYFR keyed by the thread, granted to a frame bound to it alone"
+    },
+    %{
+      key: :shared_thread_state,
+      scope: :global,
+      granted: true,
+      struct: FrameState,
+      match: {:prefix, "shared_thread_state:"},
+      template: "shared_thread_state:<thread>",
+      producers: ["Cyfr.TelemetryBridge"],
+      consumers: ["Emissary.Web.FrameSocket"],
+      reason:
+        "one key of a shared thread's state moved: the thread is no athanor's, so its state " <>
+          "rides a row of its CYFR keyed by the thread, granted to a frame bound to it alone"
+    },
+    %{
+      key: :shared_thread_told,
+      scope: :global,
+      granted: true,
+      struct: FrameTold,
+      match: {:prefix, "shared_thread_told:"},
+      template: "shared_thread_told:<thread>",
+      producers: ["Emissary.Web.FrameSocket"],
+      consumers: ["Emissary.Web.FrameSocket"],
+      reason:
+        "a frame of a shared thread told the others: the thread is no athanor's, so its tells " <>
+          "ride a row of its CYFR keyed by the thread, granted to a frame bound to it alone"
+    },
+    %{
+      key: :tincture_state,
+      scope: :global,
+      granted: true,
+      struct: FrameState,
+      match: {:prefix, "tincture_state:"},
+      template: "tincture_state:<scope>",
+      producers: ["Cyfr.TelemetryBridge"],
+      consumers: ["Emissary.Web.FrameSocket"],
+      reason:
+        "one key of a tincture's state moved: its owner's window and every visitor of a share " <>
+          "read one state, so it rides a row of its CYFR keyed by the scope, never a tenant's"
+    },
+    %{
+      key: :tincture_told,
+      scope: :global,
+      granted: true,
+      struct: FrameTold,
+      match: {:prefix, "tincture_told:"},
+      template: "tincture_told:<scope>",
+      producers: ["Emissary.Web.FrameSocket"],
+      consumers: ["Emissary.Web.FrameSocket"],
+      reason:
+        "a frame of a tincture told the others: its owner's window and every visitor of a " <>
+          "share hear one scope, so it rides a row of its CYFR keyed by the scope"
     },
     %{
       key: :platform_notify,
@@ -758,7 +852,9 @@ defmodule Cyfr.Bus do
   (`subject?` true) or without one: the row is a tenant topic, so the
   tenant prefix scopes every grant to its holder's athanor, and a
   subject-taking stream rides a row whose topics end in a subject id
-  while a subject-less one rides a row that is one topic.
+  while a subject-less one rides a row that is one topic. An instance row
+  (`granted: true`) answers false: a grant names one only as its frame's
+  credential row picks it, so no declaration may.
   """
   @spec grantable?(atom(), boolean()) :: boolean()
   def grantable?(key, subject?) when is_boolean(subject?) do
@@ -772,10 +868,13 @@ defmodule Cyfr.Bus do
   @doc """
   The concrete topic a stream grant (`Prima.StreamGrant`) admits for
   `actor`: the grant's roster key under the actor's tenant prefix,
-  followed by the grant's subject for a row that takes one. A key that is
-  not a tenant row, or a subject the row's shape does not take, raises:
-  the gate admits only declared streams, and the host checks every
-  declaration against this roster at boot (`grantable?/2`).
+  followed by the grant's subject for a row that takes one; or, for an
+  instance row (`granted: true`), the row's topic of the actor's CYFR
+  keyed by the grant's subject, which it always takes. A key that is
+  neither, or a subject the row's shape does not take, raises: the gate
+  admits only declared streams and picks an instance row from a frame's
+  credential row alone, and the host checks every declaration against
+  this roster at boot (`grantable?/2`).
   """
   @spec granted_topic(Actor.t(), Prima.StreamGrant.t()) :: String.t()
   def granted_topic(%Actor{} = actor, %Prima.StreamGrant{topic: key, subject: subject}) do
@@ -787,11 +886,23 @@ defmodule Cyfr.Bus do
       when is_binary(subject) and subject != "" ->
         prefix(actor) <> base <> subject
 
+      {{:ok, %{scope: :global, granted: true, match: {:prefix, base}}}, subject}
+      when is_binary(subject) and subject != "" ->
+        of(instance!(actor), base <> subject)
+
       _ ->
         raise ArgumentError,
-              "a stream grant names a tenant topic of Cyfr.Bus and the subject its row takes, " <>
-                "got #{Prima.LoggerContext.shape(key)}"
+              "a stream grant names a tenant topic of Cyfr.Bus, or an instance row, and the " <>
+                "subject its row takes, got #{Prima.LoggerContext.shape(key)}"
     end
+  end
+
+  # An instance row's topic is its CYFR's: an actor of none has none.
+  defp instance!(%Actor{instance: %Prima.Instance{} = instance}), do: instance
+
+  defp instance!(%Actor{instance: instance}) do
+    raise ArgumentError,
+          "an instance row requires an actor of a CYFR, got #{Prima.LoggerContext.shape(instance)}"
   end
 
   @doc """
@@ -965,6 +1076,23 @@ defmodule Cyfr.Bus do
     do: prefix(actor) <> "bus:cards:" <> thread
 
   @doc """
+  One scope's state (`Cyfr.Bus.FrameState`): `scope` is an own workspace
+  thread's id, or `daily:<athanor_id>` for the shelf, and only a frame
+  bound to that scope hears it.
+  """
+  @spec frame_state(Actor.t(), String.t()) :: String.t()
+  def frame_state(actor, scope) when is_binary(scope) and scope != "",
+    do: prefix(actor) <> "bus:frame_state:" <> scope
+
+  @doc """
+  One scope's tells (`Cyfr.Bus.FrameTold`): `scope` as `frame_state/2`
+  takes it, and only a frame bound to that scope hears them.
+  """
+  @spec frame_told(Actor.t(), String.t()) :: String.t()
+  def frame_told(actor, scope) when is_binary(scope) and scope != "",
+    do: prefix(actor) <> "bus:frame_told:" <> scope
+
+  @doc """
   One person's list of threads (`Cyfr.Bus.ThreadListed`): `user_id` is
   that person, and only their clients hear it.
   """
@@ -1056,6 +1184,39 @@ defmodule Cyfr.Bus do
   @spec file_offers(String.t()) :: String.t()
   def file_offers(user_id) when is_binary(user_id) and user_id != "",
     do: "arca:file_offers:" <> user_id
+
+  # ---------------------------------------------------------------------------
+  # Instance rows: a frame's grant names one, picked from its credential row
+  # ---------------------------------------------------------------------------
+
+  @doc "A shared thread's cards (`Cyfr.Bus.Cards`), keyed by the thread."
+  @spec shared_thread_cards(String.t()) :: String.t()
+  def shared_thread_cards(thread) when is_binary(thread) and thread != "",
+    do: "shared_thread:" <> thread
+
+  @doc "A shared thread's state (`Cyfr.Bus.FrameState`), keyed by the thread."
+  @spec shared_thread_state(String.t()) :: String.t()
+  def shared_thread_state(thread) when is_binary(thread) and thread != "",
+    do: "shared_thread_state:" <> thread
+
+  @doc "A shared thread's tells (`Cyfr.Bus.FrameTold`), keyed by the thread."
+  @spec shared_thread_told(String.t()) :: String.t()
+  def shared_thread_told(thread) when is_binary(thread) and thread != "",
+    do: "shared_thread_told:" <> thread
+
+  @doc """
+  A tincture's state (`Cyfr.Bus.FrameState`), keyed by its scope
+  (`t:<athanor_id>:<canvas_key>`), which its owner's window and every
+  visitor of a share read.
+  """
+  @spec tincture_state(String.t()) :: String.t()
+  def tincture_state(scope) when is_binary(scope) and scope != "",
+    do: "tincture_state:" <> scope
+
+  @doc "A tincture's tells (`Cyfr.Bus.FrameTold`), keyed by its scope."
+  @spec tincture_told(String.t()) :: String.t()
+  def tincture_told(scope) when is_binary(scope) and scope != "",
+    do: "tincture_told:" <> scope
 
   # ---------------------------------------------------------------------------
   # Page topics
@@ -1196,15 +1357,16 @@ defmodule Cyfr.Bus do
 
   @doc """
   Subscribe the calling process to the tenant topic `topic` of `actor`'s
-  CYFR, which must lie under `actor`'s prefix: `{:error, :cross_tenant}`
-  otherwise.
+  CYFR, which must lie under `actor`'s prefix, or to a topic of an
+  instance row of that CYFR, as a grant names it (`granted_topic/2`):
+  `{:error, :cross_tenant}` otherwise.
   """
   @spec subscribe(Actor.t(), String.t()) :: :ok | {:error, term()}
   def subscribe(%Actor{} = actor, topic) when is_binary(topic) do
     with {:ok, _row} <- own_topic(actor, topic), do: Phoenix.PubSub.subscribe(@pubsub, topic)
   end
 
-  @doc "Unsubscribe the calling process from `actor`'s tenant topic `topic`."
+  @doc "Unsubscribe the calling process from `actor`'s tenant or instance-row topic `topic`."
   @spec unsubscribe(Actor.t(), String.t()) :: :ok | {:error, term()}
   def unsubscribe(%Actor{} = actor, topic) when is_binary(topic) do
     with {:ok, _row} <- own_topic(actor, topic), do: Phoenix.PubSub.unsubscribe(@pubsub, topic)
@@ -1301,9 +1463,25 @@ defmodule Cyfr.Bus do
          {:ok, row} <- tenant_row(topic, actor) do
       {:ok, row}
     else
+      _ -> instance_row(actor, topic)
+    end
+  end
+
+  # An instance row's topic of the actor's own CYFR, which only a grant
+  # names: no global row but those, and no other CYFR's.
+  defp instance_row(%Actor{instance: %Prima.Instance{} = instance}, topic) do
+    head = of(instance, "")
+
+    with true <- String.starts_with?(topic, head),
+         rest = binary_part(topic, byte_size(head), byte_size(topic) - byte_size(head)),
+         {:ok, %{granted: true} = row} <- find_row(:global, rest) do
+      {:ok, row}
+    else
       _ -> {:error, :cross_tenant}
     end
   end
+
+  defp instance_row(_actor, _topic), do: {:error, :cross_tenant}
 
   # The tenant row `topic` names under `actor`'s own prefix, its CYFR's and
   # its athanor's.

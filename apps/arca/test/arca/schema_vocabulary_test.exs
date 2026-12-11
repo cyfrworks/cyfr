@@ -26,7 +26,12 @@ defmodule Arca.SchemaVocabularyTest do
   only `threads` rows with no athanor, which hold none of an own thread's
   fields and have a title or a pair and never both, one open pair to two
   people, and a shared thread's row of people, a seat naming its person or
-  an invitation naming its identifier, and its read mark, never below 0.
+  an invitation naming its identifier, and its read mark, never below 0;
+  a shared thread's page, placed whole or not at all, and a seat's two
+  toggles, off by default, and its pending nudge's marks, set together or
+  not at all. So is a frame's state, one row a scope and key, a row of
+  no athanor among them, its writer's kind of its vocabulary and its
+  revision never below 0.
   """
 
   use ExUnit.Case, async: false
@@ -77,7 +82,8 @@ defmodule Arca.SchemaVocabularyTest do
       {"threads", "threads_kind_known", "kind", Arca.Schemas.Thread.kinds()},
       {"threads", "threads_workspace_outcome_known", "workspace_outcome",
        Arca.Schemas.Thread.workspace_outcomes()},
-      {"messages", "messages_outcome_known", "outcome", Arca.Schemas.Message.outcomes()}
+      {"messages", "messages_outcome_known", "outcome", Arca.Schemas.Message.outcomes()},
+      {"frame_state", "frame_state_by_kind_known", "by_kind", Arca.Schemas.FrameState.by_kinds()}
     ]
   end
 
@@ -601,6 +607,83 @@ defmodule Arca.SchemaVocabularyTest do
     end
   end
 
+  describe "a shared thread's page and a seat's toggles" do
+    test "a page is placed whole, its reference, digest and placer, or not at all" do
+      page = %{page_ref: "t:local.board@1.1.0", page_digest: "sha256:abc", page_by: id("usr")}
+
+      assert {1, _} = insert!("threads", shared_thread("shared", "Plans", nil))
+      assert {1, _} = insert!("threads", Map.merge(shared_thread("shared", "Plans", nil), page))
+
+      for missing <- Map.keys(page) do
+        refused!(
+          "threads",
+          Map.merge(shared_thread("shared", "Plans", nil), Map.delete(page, missing)),
+          "threads_page_whole"
+        )
+      end
+    end
+
+    test "a seat's toggles start off, and its marks are set together or not at all" do
+      thread = shared_thread("shared", "Plans", nil)
+      assert {1, _} = insert!("threads", thread)
+
+      assert {1, [%{send_mine: mine, send_others: others, told_seq: nil, told_revision: nil}]} =
+               Arca.Repo.insert_all(
+                 "thread_members",
+                 [seat(thread.id, "active", id("usr"), nil)],
+                 returning: [:send_mine, :send_others, :told_seq, :told_revision]
+               )
+
+      # SQLite answers a boolean column read with no schema as 0 or 1.
+      assert mine in [false, 0] and others in [false, 0]
+
+      marked =
+        Map.merge(seat(thread.id, "active", id("usr"), nil), %{told_seq: 4, told_revision: 2})
+
+      assert {1, _} = insert!("thread_members", marked)
+
+      for half <- [%{told_seq: 4}, %{told_revision: 2}] do
+        refused!(
+          "thread_members",
+          Map.merge(seat(thread.id, "active", id("usr"), nil), half),
+          "thread_members_told_whole"
+        )
+      end
+    end
+  end
+
+  describe "a frame's state" do
+    test "is one row a scope and key, a shared thread's of no athanor, and never below revision 0",
+         ctx do
+      own = state("daily:" <> ctx.athanor, ctx.athanor)
+      shared = state(id("sth"), nil)
+
+      assert {1, _} = insert!("frame_state", own)
+      assert {1, _} = insert!("frame_state", shared)
+      assert state_athanor!(shared.scope) == nil
+
+      # The head of a scope: key "", no value, no writer.
+      assert {1, _} =
+               insert!("frame_state", %{
+                 state(shared.scope, nil)
+                 | key: "",
+                   value: nil,
+                   by: nil,
+                   by_kind: nil
+               })
+
+      refused!("frame_state", own, ["frame_state_scope_key_index", "UNIQUE constraint failed"])
+
+      refused!(
+        "frame_state",
+        %{own | key: id("k"), by_kind: "bogus"},
+        "frame_state_by_kind_known"
+      )
+
+      refused!("frame_state", %{own | key: id("k"), revision: -1}, "frame_state_revision_counted")
+    end
+  end
+
   describe "a schedule's missed-run columns" do
     test "default to skip with no limit and no episode", ctx do
       {1, [row]} =
@@ -949,6 +1032,29 @@ defmodule Arca.SchemaVocabularyTest do
       inserted_at: now(),
       updated_at: now()
     }
+  end
+
+  defp state(scope, athanor_id) do
+    %{
+      scope: scope,
+      key: "board",
+      athanor_id: athanor_id,
+      value: ~s({"cards":[]}),
+      revision: 1,
+      by: id("usr"),
+      by_kind: "person",
+      updated_at: now()
+    }
+  end
+
+  defp state_athanor!(scope) do
+    %{rows: [[athanor_id]]} =
+      Arca.Repo.query!(
+        "SELECT athanor_id FROM frame_state WHERE scope = ?1 AND key = 'board'",
+        [scope]
+      )
+
+    athanor_id
   end
 
   defp seat(thread_id, status, user_id, identifier) do

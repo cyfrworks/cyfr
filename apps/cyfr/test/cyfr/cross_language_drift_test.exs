@@ -769,14 +769,14 @@ defmodule Cyfr.CrossLanguageDriftTest do
        ~w(streams connection connection.final_close_codes stream_rejections delivery)},
       {"apps/cyfr/assets/test/sdk/support.mjs", ~w()},
       {"apps/cyfr/assets/test/sdk/wire.test.mjs",
-       ~w(version bearer_header routes requests answers refusal streams connection connection.final_close_codes delivery shell shell_invalid canvas)},
+       ~w(version bearer_header routes requests answers refusal streams connection connection.final_close_codes delivery shell shell_invalid canvas state shared)},
       {"apps/cyfr/test/aqua/streams_test.exs", ~w(stream_events)},
       {"apps/cyfr/test/cyfr_web/controllers/api_error_test.exs", ~w(stream_rejections)},
       {"apps/cyfr/test/emissary/web/frame_socket_test.exs", ~w(stream_rejections)},
       {"apps/cyfr/test/opus/providers/feed_test.exs", ~w(stream_events)},
       {"apps/cyfr/test/opus/tincture_test.exs", ~w(requests answers)},
       {"apps/prima/test/prima/tincture_wire_test.exs",
-       ~w(version bearer_header routes requests public_request answers refusal streams connection stream_rejections delivery shell shell_invalid canvas function_names)}
+       ~w(version bearer_header routes requests public_request answers refusal streams connection stream_rejections delivery shell shell_invalid canvas function_names state shared)}
     ],
     "wire_json.json" => [
       {"apps/locus/keeper/internal/wire/macenvelope/macenvelope_test.go", ~w(base64url base64)},

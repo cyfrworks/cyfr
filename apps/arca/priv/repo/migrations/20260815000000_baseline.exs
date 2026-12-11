@@ -33,7 +33,8 @@ defmodule Arca.Repo.Migrations.Baseline do
   command line's pending sign-in (`identity/0`), which no one owns until
   the session its approval mints. A shared thread is a row of the one
   store every thread uses, `threads`, with no athanor, its messages rows
-  of `messages` with none, and its people `thread_members`
+  of `messages` with none, its state rows of `frame_state` with none
+  (`frame_state/0`), and its people `thread_members`
   (`thread_members/0`): a place several people talk in, which none of
   their athanors holds.
 
@@ -73,6 +74,7 @@ defmodule Arca.Repo.Migrations.Baseline do
     threads()
     turns()
     thread_members()
+    frame_state()
     memory_record()
     record_fingerprint()
   end
@@ -1190,8 +1192,8 @@ defmodule Arca.Repo.Migrations.Baseline do
         "executions_error_class_known",
         "error_class",
         ~w(unauthenticated forbidden confirmation_required setup_required
-           invalid_argument not_found conflict rate_limited not_owner unavailable corrupt
-           timeout cancelled uncertain internal)
+           invalid_argument not_found conflict stale rate_limited not_owner unavailable
+           corrupt timeout cancelled uncertain internal)
       )
 
     create table(:executions, primary_key: false) do
@@ -2437,6 +2439,15 @@ defmodule Arca.Repo.Migrations.Baseline do
 
     read_mark = %{name: "threads_read_seq_counted", expr: "read_seq >= 0"}
 
+    # A page is placed whole: its reference, its digest and who placed it,
+    # or none of them.
+    page_whole = %{
+      name: "threads_page_whole",
+      expr:
+        "(page_ref IS NULL) = (page_digest IS NULL) AND " <>
+          "(page_ref IS NULL) = (page_by IS NULL)"
+    }
+
     # `Arca.Schemas.Message.outcomes/0`.
     message_outcome =
       known("messages_outcome_known", "outcome", ~w(done failed cancelled uncertain))
@@ -2483,6 +2494,13 @@ defmodule Arca.Repo.Migrations.Baseline do
       # A workspace thread's tags, a list in their order, kept as JSON text;
       # null for none.
       add :tags, {:array, :string}
+      # A shared thread's page: the canvas version a member placed (its
+      # versioned reference), its release digest, under which its copy lies
+      # in `shared/<thread>/page/<digest>/`, and the member who placed it;
+      # null together until a placement (`Sanctum.SharedThreads.set_page/4`).
+      add :page_ref, :string
+      add :page_digest, :string
+      add :page_by, :string
       # `seq` of the last message the person has seen: one mark per thread,
       # since an athanor is one person's, moved forward only.
       add :read_seq, :integer, null: false, default: 0
@@ -2530,6 +2548,7 @@ defmodule Arca.Repo.Migrations.Baseline do
     check(:threads, workspace_state)
     check(:threads, workspace_outcome)
     check(:threads, read_mark)
+    check(:threads, page_whole)
 
     create unique_index(:threads, [:id, :athanor_id])
 
@@ -2802,6 +2821,12 @@ defmodule Arca.Repo.Migrations.Baseline do
 
     read_counted = %{name: "thread_members_read_seq_counted", expr: "read_seq >= 0"}
 
+    # A pending nudge's marks are set together or not at all.
+    told_whole = %{
+      name: "thread_members_told_whole",
+      expr: "(told_seq IS NULL) = (told_revision IS NULL)"
+    }
+
     create table(:thread_members, primary_key: false) do
       add :id, :string, primary_key: true, null: false
 
@@ -2821,11 +2846,22 @@ defmodule Arca.Repo.Migrations.Baseline do
       # The person's read mark: the `seq` of the thread's newest message
       # they have had open, 0 before any.
       add :read_seq, :integer, null: false, default: 0
+      # The person's two toggles: whether their own sends there, and the
+      # others', reach their own Aqua. Off until they turn one on.
+      add :send_mine, :boolean, null: false, default: false
+      add :send_others, :boolean, null: false, default: false
+      # The marks a pending nudge opened at, the thread's newest row `seq`
+      # and its state's head revision that the first send its toggles cover
+      # read; null together while none is pending, and gone with the seat
+      # (`Arca.SharedThreadMembers.mark!/3`).
+      add :told_seq, :integer
+      add :told_revision, :integer
     end
 
     check(:thread_members, seat_whole)
     check(:thread_members, member_status)
     check(:thread_members, read_counted)
+    check(:thread_members, told_whole)
 
     # One seat per person per thread, and one invitation per identifier per
     # thread.
@@ -2837,6 +2873,44 @@ defmodule Arca.Repo.Migrations.Baseline do
 
     create index(:thread_members, [:user_id])
     create index(:thread_members, [:person_identifier])
+  end
+
+  # ==========================================================================
+  # A frame's state
+  # ==========================================================================
+
+  # Each scope's keys and their values (`Arca.FrameState`): a scope is an
+  # own workspace thread's id, the shelf's `daily:<athanor_id>`, or a shared
+  # thread's id, whose rows hold no athanor. The head of a scope, key `""`,
+  # holds its counter, which only rises, so a revision is never reused in
+  # a scope, and for a thread or the shelf when it last took a send
+  # (`sent_at`). `by` is a person's id, `by_kind` whether their page
+  # (`person`) or their Aqua (`agent`) wrote the key.
+  defp frame_state do
+    # `Arca.Schemas.FrameState.by_kinds/0`.
+    by_kind = known("frame_state_by_kind_known", "by_kind", ~w(person agent))
+    revision = %{name: "frame_state_revision_counted", expr: "revision >= 0"}
+
+    create table(:frame_state, primary_key: false) do
+      add :scope, :string, null: false
+      add :key, :string, null: false
+      # Null exactly for a shared thread's scope, which no athanor holds.
+      add :athanor_id, :string
+      # The key's value as compact JSON text; null on the head.
+      add :value, :text
+      add :revision, :integer, null: false
+      add :by, :string
+      add :by_kind, :string
+      add :sent_at, :utc_datetime_usec
+      add :updated_at, :utc_datetime_usec, null: false
+    end
+
+    check(:frame_state, by_kind)
+    check(:frame_state, revision)
+
+    create unique_index(:frame_state, [:scope, :key])
+    # An athanor's scopes, which its erase removes.
+    create index(:frame_state, [:athanor_id, :scope])
   end
 
   # ==========================================================================

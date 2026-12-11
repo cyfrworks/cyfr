@@ -73,7 +73,15 @@ defmodule Prima.TinctureWire do
       message and never in the connection's URL;
     * `unsubscribe` — exactly `v`, `type` and `sub`: the subscription ends
       at once, admitted or still waiting for its answer, and nothing more
-      of it is sent.
+      of it is sent;
+    * `put` (`put/5`) — exactly `v`, `type`, `call` (the frame's number for
+      it, `call?/1`), `key` (a string, whose grammar is the store's),
+      `value` (any JSON; null removes the key), `base` (the key's revision
+      the edit began on, 0 for a key never there) and `send` (a boolean):
+      one key of its scope's state (`frame.state`), answered by `call`;
+    * `tell` (`tell/1`) — exactly `v`, `type` and `value` (any JSON): the
+      scope's other frames that hear `frame.told` are told it, and nothing
+      answers it.
 
   The endpoint answers each subscription by its `sub`:
 
@@ -103,6 +111,14 @@ defmodule Prima.TinctureWire do
       never opened. A tincture's handler hears an `error` after `subscribed`
       as its last event, named `refusal_event/0`, as it heard a stream's
       end before.
+
+  A `put` is answered by its `call`: `saved` (`saved/2`), exactly `v`,
+  `type`, `call` and `revision`, the key's stored revision; or `refused`
+  (`refused/2`), exactly `v`, `type`, `call` and `reason`
+  (`put_refusals/0`), and for `stale` the key's `revision` and, when the
+  key stands, its `value`. A `snapshot` of a stream whose refresh answers
+  its picture's revision carries it as `revision`, an empty picture's
+  included.
 
   `snapshot`, `resync` and `stale` belong to a canvas-readable stream
   alone, and what they mean, with how a canvas hears an `ended` (its
@@ -134,7 +150,12 @@ defmodule Prima.TinctureWire do
       optionally `args.subject`, exactly `kind` (one of
       `Prima.Manifest.Tincture.subject_kinds/0`) and `id` (`subject_id?/1`),
       what the tincture is opened on, and `args.call`, the number its answer,
-      `opened` (`opened/3`), carries back (`call?/1`);
+      `opened` (`opened/3`), carries back (`call?/1`); or open a card's
+      link: exactly `args.card` (`subject_id?/1`), `args.revision`, the
+      card's revision whose text the page read it from, `args.url`, a
+      non-empty string, and `args.call`. The shell opens `url` only when
+      `Prima.Links.of/1` finds it in that card's stored text at that
+      revision;
     * `title` — set the frame's title: `args.title`;
     * `credential` — ask the person for a secret through the shell's own
       prompt: `args.name`, the vault entry name to store it under, a
@@ -172,8 +193,9 @@ defmodule Prima.TinctureWire do
       most eight places of the card's choices counted from 0, `words`, a
       string of at most 4,096 code points (`Prima.Card.words_max/0`), or both; `dismiss` with nothing more; or `change` with
       `set`, one or more of `title`, `text` and `params` and nothing else, each the
-      field's new value whole. The list has no count: what bounds it is
-      the shell's socket. What each value may hold, and whether the act
+      field's new value whole, and `base`, the card's revision the page read
+      when the edit began, which the SDK never fills in. The list has no
+      count: what bounds it is the shell's socket. What each value may hold, and whether the act
       stands, are the shell's; whether Aqua is told of it is `told?/1`'s;
     * `key` — the person pressed Ctrl+Alt with the left or the right
       arrow inside the frame: `args.direction`, `previous` or `next`,
@@ -234,10 +256,10 @@ defmodule Prima.TinctureWire do
   `bottom` and `left`, whole CSS pixels to `max_safe_area/0`), and
   `person`, exactly `name`, the person's display name of 1 to
   `max_person_name/0` code points or null, never an identifier; and, for a
-  frame bound to a thread, `thread`, exactly `kind` (`daily` or `workspace`),
-  `id` (`subject_id?/1`) and `title`, 1 to 120 code points with no control
-  character. Prism
-  builds `streams` from the stored declaration of the version it serves,
+  frame bound to a thread, `thread`, exactly `kind` (`daily`, `workspace`
+  or `shared`), `id` (`subject_id?/1`) and `title`, 1 to 120 code points
+  with no control character. A shared thread's canvas carries no
+  `prefs`. Prism builds `streams` from the stored declaration of the version it serves,
   and `thread` from the frame's credential, never from anything a frame or
   a page sends. The
   shell's later messages to a canvas over its port (`canvas`, `posture`,
@@ -247,8 +269,9 @@ defmodule Prima.TinctureWire do
   the shell now holds it), with `reason` exactly when refused; `card`
   answers a `card` send, exactly its `call` and `outcome` (`accepted`,
   `refused` or `cancelled`), with `reason`, a refusal's class, and `at`, the
-  index of the entry refused, exactly when refused. The shell's end of
-  the port forwards a canvas's verbs from the shown, live canvas, with no
+  index of the entry refused, exactly when refused, and `revision`, the
+  card's standing revision, exactly when that class is `stale`. The
+  shell's end of the port forwards a canvas's verbs from the shown, live canvas, with no
   input of the person's asked, and answers a write or a send it drops
   `cancelled`, naming no reason. A frame numbers its opens, its
   writes and its sends upward, one count for all, and the
@@ -267,7 +290,11 @@ defmodule Prima.TinctureWire do
 
   `tests/fixtures/tincture_wire.json` holds one example of each request,
   one public request, one refusal, the stream connection's messages each
-  way and the messages refused, how the SDK rejects a subscription that
+  way and the messages refused, a scope's state and tells (`state`: each
+  `put` with each answer, a `tell`, an item of `frame.state` and of
+  `frame.told`, and pictures' `snapshot` with their revision), a shared
+  thread's canvas (`shared`: its handshake, and its `cards.changes`
+  items), how the SDK rejects a subscription that
   opens no stream, every shell verb's message and the messages refused,
   and a canvas's handshake replies, the shell's messages to a canvas and
   its paths; this module's test and the SDK's and the bridge's JavaScript
@@ -316,11 +343,13 @@ defmodule Prima.TinctureWire do
   @prefs_outcomes ~w(saved stale refused cancelled)
   @card_outcomes ~w(accepted refused cancelled)
   @card_set_fields ~w(title text params)
-  @thread_kinds ~w(daily workspace)
+  @thread_kinds ~w(daily workspace shared)
+  @shared "shared"
   @request_outcomes ~w(approved refused cancelled)
   @request_cancel_reasons ~w(busy expired dismissed)
   @declined "declined"
   @ended_reasons ~w(frame_suspended)
+  @put_refusals ~w(stale full too_big invalid_argument not_found archived rate_limited unavailable)
 
   @frame_id ~r/\A[A-Za-z0-9_-]{8,64}\z/
   @athanor_segment ~r/\A@[a-z0-9]+(-[a-z0-9]+)*\z/
@@ -477,6 +506,14 @@ defmodule Prima.TinctureWire do
   @doc "Whether `zone` is an IANA time zone's name, such as `Europe/Lisbon` or `UTC`."
   @spec time_zone?(term()) :: boolean()
   def time_zone?(zone), do: is_binary(zone) and Regex.match?(@time_zone, zone)
+
+  @doc """
+  The kinds of thread a canvas frame is bound to: a person's `daily` or
+  `workspace` thread, or a `shared` one, a chat of several people whose
+  canvas carries no preferences.
+  """
+  @spec thread_kinds() :: [String.t()]
+  def thread_kinds, do: @thread_kinds
 
   @doc "The modes a desktop's appearance names."
   @spec appearance_modes() :: [String.t()]
@@ -907,18 +944,49 @@ defmodule Prima.TinctureWire do
   @spec unsubscribe(pos_integer()) :: map()
   def unsubscribe(sub), do: %{"v" => @version, "type" => "unsubscribe", "sub" => sub}
 
+  @doc """
+  A `put` message, as the frame sends it: call `call` sets `key` to `value`
+  (null removes it) over `base`, the revision the edit began on (0 for a
+  key never there), marked a send when `send`.
+  """
+  @spec put(pos_integer(), String.t(), term(), non_neg_integer(), boolean()) :: map()
+  def put(call, key, value, base, send) do
+    %{
+      "v" => @version,
+      "type" => "put",
+      "call" => call,
+      "key" => key,
+      "value" => value,
+      "base" => base,
+      "send" => send
+    }
+  end
+
+  @doc "A `tell` message, as the frame sends it: `value` to its scope's other frames."
+  @spec tell(term()) :: map()
+  def tell(value), do: %{"v" => @version, "type" => "tell", "value" => value}
+
   @subscribe_keys ~w(credential stream sub subject type v)
+  @put_keys ~w(base call key send type v value)
+  @tell_keys ~w(type v value)
 
   @doc """
   A message the frame sent, decoded from its JSON: `{:ok, {:subscribe,
   fields}}` (atom-keyed `sub`, `credential`, `stream` and `subject`),
-  `{:ok, {:unsubscribe, sub}}`, `{:refused, sub, sentence}` for a
-  `subscribe` whose number reads and whose other fields do not, which
-  refuses that subscription alone, and `{:error, sentence}` for anything
-  else, of which no subscription can be told.
+  `{:ok, {:unsubscribe, sub}}`, `{:ok, {:put, fields}}` (atom-keyed `call`,
+  `key`, `value`, `base` and `send`), `{:ok, {:tell, value}}`,
+  `{:refused, sub, sentence}` for a `subscribe` whose number reads and
+  whose other fields do not, which refuses that subscription alone, and
+  `{:error, sentence}` for anything else, of which no subscription can be
+  told: a `put` or a `tell` the frame's SDK would never send among them.
+  What a put's key may be is the store's to refuse.
   """
   @spec decode_message(term()) ::
-          {:ok, {:subscribe, map()} | {:unsubscribe, pos_integer()}}
+          {:ok,
+           {:subscribe, map()}
+           | {:unsubscribe, pos_integer()}
+           | {:put, map()}
+           | {:tell, term()}}
           | {:refused, pos_integer(), String.t()}
           | {:error, String.t()}
   def decode_message(%{"v" => @version, "type" => "subscribe", "sub" => sub} = message) do
@@ -937,12 +1005,35 @@ defmodule Prima.TinctureWire do
     if subscription?(sub), do: {:ok, {:unsubscribe, sub}}, else: {:error, sub_sentence()}
   end
 
+  def decode_message(%{"v" => @version, "type" => "put"} = message) do
+    if Enum.sort(Map.keys(message)) == @put_keys and call?(message["call"]) and
+         is_binary(message["key"]) and String.valid?(message["key"]) and
+         revision?(message["base"]) and is_boolean(message["send"]),
+       do:
+         {:ok,
+          {:put,
+           %{
+             call: message["call"],
+             key: message["key"],
+             value: message["value"],
+             base: message["base"],
+             send: message["send"]
+           }}},
+       else: {:error, Prima.Refusal.message(:invalid_params)}
+  end
+
+  def decode_message(%{"v" => @version, "type" => "tell"} = message) do
+    if Enum.sort(Map.keys(message)) == @tell_keys,
+      do: {:ok, {:tell, message["value"]}},
+      else: {:error, Prima.Refusal.message(:invalid_params)}
+  end
+
   def decode_message(%{"v" => @version, "type" => type})
       when type in ["subscribe", "unsubscribe"],
       do: {:error, "#{type} carries exactly v, type, sub and its own fields"}
 
   def decode_message(%{"v" => @version}),
-    do: {:error, "a message is a subscribe or an unsubscribe"}
+    do: {:error, "a message is a subscribe, an unsubscribe, a put or a tell"}
 
   def decode_message(%{}), do: {:error, "the message carries no wire version #{@version}"}
   def decode_message(_message), do: {:error, "a message is a JSON object"}
@@ -999,11 +1090,26 @@ defmodule Prima.TinctureWire do
 
   @doc """
   `snapshot`: the items subscription `sub` was handed since it opened, or
-  since its last `resync`, are its stream's whole picture as of `at`.
+  since its last `resync`, are its stream's whole picture as of `at`, and,
+  for a stream whose refresh answers its picture's revision (`frame.state`),
+  as of `revision`, which an empty picture carries too: the frame drops a
+  later item at or below it.
   """
-  @spec snapshot(pos_integer(), DateTime.t()) :: map()
-  def snapshot(sub, %DateTime{} = at),
-    do: %{"v" => @version, "type" => "snapshot", "sub" => sub, "at" => DateTime.to_iso8601(at)}
+  @spec snapshot(pos_integer(), DateTime.t(), non_neg_integer() | nil) :: map()
+  def snapshot(sub, %DateTime{} = at, revision \\ nil) do
+    snapshot = %{
+      "v" => @version,
+      "type" => "snapshot",
+      "sub" => sub,
+      "at" => DateTime.to_iso8601(at)
+    }
+
+    cond do
+      is_nil(revision) -> snapshot
+      revision?(revision) -> Map.put(snapshot, "revision", revision)
+      true -> raise ArgumentError, "a picture's revision is a whole number from 0"
+    end
+  end
 
   @doc "`resync`: a fresh picture of subscription `sub`'s stream follows and replaces the last."
   @spec resync(pos_integer()) :: map()
@@ -1030,6 +1136,55 @@ defmodule Prima.TinctureWire do
     reason = if is_atom(refusal.reason), do: Atom.to_string(refusal.reason)
 
     if reason in @ended_reasons, do: Map.put(ended, "reason", reason), else: ended
+  end
+
+  @doc """
+  Why a put was refused, as `refused/2` names it: `stale` (another put
+  landed on the key first; the key's revision and value come with it),
+  `full`, `too_big`, `invalid_argument` (a malformed key, among them),
+  `not_found` (the seat, the share or the credential gone), `archived`,
+  `rate_limited` and `unavailable`.
+  """
+  @spec put_refusals() :: [String.t()]
+  def put_refusals, do: @put_refusals
+
+  @doc "`saved`: put `call` landed at `revision`, the key's stored one."
+  @spec saved(pos_integer(), non_neg_integer()) :: map()
+  def saved(call, revision) do
+    unless call?(call) and revision?(revision),
+      do: raise(ArgumentError, "saved names the put's call and its revision")
+
+    %{"v" => @version, "type" => "saved", "call" => call, "revision" => revision}
+  end
+
+  @doc """
+  `refused`: put `call` wrote nothing, for `reason`, one of
+  `put_refusals/0`. `{:stale, revision, value}` is `stale` with the key's
+  revision and value as they stand, `value` nil for a key absent at
+  commit (revision 0), which carries no `value`. A value outside the wire
+  raises.
+  """
+  @spec refused(pos_integer(), String.t() | {:stale, non_neg_integer(), term()}) :: map()
+  def refused(call, {:stale, revision, value}) do
+    unless call?(call) and revision?(revision),
+      do: raise(ArgumentError, "a stale put names its call and the key's revision")
+
+    stale = %{
+      "v" => @version,
+      "type" => "refused",
+      "call" => call,
+      "reason" => "stale",
+      "revision" => revision
+    }
+
+    if is_nil(value), do: stale, else: Map.put(stale, "value", value)
+  end
+
+  def refused(call, reason) do
+    unless call?(call) and reason in @put_refusals and reason != "stale",
+      do: raise(ArgumentError, "refused names the put's call and one of put_refusals/0")
+
+    %{"v" => @version, "type" => "refused", "call" => call, "reason" => reason}
   end
 
   # ---- a canvas --------------------------------------------------------------
@@ -1117,12 +1272,19 @@ defmodule Prima.TinctureWire do
         )
 
     {thread, desktop} = if is_map(desktop), do: Map.pop(desktop, "thread"), else: {nil, desktop}
+    shared? = match?(%{"kind" => @shared}, thread)
 
     case desktop do
-      %{"prefs" => prefs, "appearance" => appearance, "person" => person}
-      when map_size(desktop) == 3 ->
-        unless prefs?(prefs),
-          do: raise(ArgumentError, "a canvas's prefs are exactly a document and its revision")
+      %{"appearance" => appearance, "person" => person}
+      when map_size(desktop) == 3 or (shared? and map_size(desktop) == 2) ->
+        prefs = Map.get(desktop, "prefs")
+
+        unless if(shared?, do: is_nil(prefs), else: prefs?(prefs)),
+          do:
+            raise(
+              ArgumentError,
+              "a canvas's prefs are exactly a document and its revision, and a shared thread's none"
+            )
 
         unless appearance?(appearance),
           do:
@@ -1141,10 +1303,11 @@ defmodule Prima.TinctureWire do
           "mode" => mode,
           "data_path" => data_path(frame_id),
           "streams" => streams,
-          "prefs" => prefs,
           "appearance" => appearance,
           "person" => person
         }
+
+        canvas = if shared?, do: canvas, else: Map.put(canvas, "prefs", prefs)
 
         %{
           "credential" => credential,
@@ -1153,7 +1316,8 @@ defmodule Prima.TinctureWire do
 
       _other ->
         raise ArgumentError,
-              "a canvas's handshake carries exactly prefs, appearance and person, and perhaps a thread"
+              "a canvas's handshake carries exactly prefs, appearance and person, and perhaps a " <>
+                "thread; a shared thread's carries no prefs"
     end
   end
 
@@ -1205,34 +1369,49 @@ defmodule Prima.TinctureWire do
   @doc """
   The `card` answer's arguments: send `call` came to `outcome`: every act
   written (`accepted`); refused with nothing written (`refused`), with the
-  refusal's class `reason` and the index `at` of the entry refused; or not
-  run, since the canvas was not shown live or its socket was down
-  (`cancelled`, naming no reason). A value outside the wire raises.
+  refusal's class `reason` and the index `at` of the entry refused, and,
+  exactly when that class is `stale`, the card's `revision` that stands
+  now, which the change named an older one than; or not run, since the
+  canvas was not shown live or its socket was down (`cancelled`, naming no
+  reason). A value outside the wire raises.
   """
-  @spec card_answer(pos_integer(), String.t(), String.t() | nil, non_neg_integer() | nil) ::
-          map()
-  def card_answer(call, outcome, reason \\ nil, at \\ nil) do
+  @spec card_answer(
+          pos_integer(),
+          String.t(),
+          String.t() | nil,
+          non_neg_integer() | nil,
+          non_neg_integer() | nil
+        ) :: map()
+  def card_answer(call, outcome, reason \\ nil, at \\ nil, revision \\ nil) do
     unless call?(call), do: raise(ArgumentError, "a card answer names the send's call")
     args = %{"call" => call, "outcome" => outcome}
     classes = Enum.map(Prima.Refusal.classes(), &Atom.to_string/1)
+    stale? = reason == "stale"
 
     cond do
       outcome not in @card_outcomes ->
         raise ArgumentError, "an outcome is one of #{Enum.join(@card_outcomes, ", ")}"
 
-      outcome == "refused" and reason in classes and is_integer(at) and at >= 0 ->
-        Map.merge(args, %{"reason" => reason, "at" => at})
+      outcome == "refused" and reason in classes and is_integer(at) and at >= 0 and
+          stale? == revision?(revision) ->
+        args
+        |> Map.merge(%{"reason" => reason, "at" => at})
+        |> then(&if(stale?, do: Map.put(&1, "revision", revision), else: &1))
 
       outcome == "refused" ->
-        raise ArgumentError, "a refused send names its refusal's class and the entry refused"
+        raise ArgumentError,
+              "a refused send names its refusal's class and the entry refused, " <>
+                "and a stale one the revision that stands"
 
-      is_nil(reason) and is_nil(at) ->
+      is_nil(reason) and is_nil(at) and is_nil(revision) ->
         args
 
       true ->
         raise ArgumentError, "only a refused send names a reason and an entry"
     end
   end
+
+  defp revision?(revision), do: is_integer(revision) and revision >= 0
 
   @doc """
   Whether a canvas's send of acts on cards is told to Aqua: it is when
@@ -1448,7 +1627,22 @@ defmodule Prima.TinctureWire do
     end
   end
 
-  defp shell_args(:open, _args), do: {:error, "open names a tincture reference and its call"}
+  # A card's link: the card, the revision whose text the page read it
+  # from, and the address. Whether the card's stored text holds it is the
+  # shell's to read (`Prima.Links.of/1`).
+  defp shell_args(
+         :open,
+         %{"card" => card, "revision" => revision, "url" => url, "call" => call} = args
+       )
+       when map_size(args) == 4 do
+    if subject_id?(card) and revision?(revision) and is_binary(url) and url != "" and
+         String.valid?(url) and call?(call),
+       do: {:ok, args},
+       else: {:error, Prima.Refusal.message(:invalid_params)}
+  end
+
+  defp shell_args(:open, _args),
+    do: {:error, "open names a tincture reference, or a card's link, and its call"}
 
   defp shell_args(:title, %{"title" => title} = args)
        when map_size(args) == 1 and is_binary(title) and title != "" do
@@ -1570,10 +1764,13 @@ defmodule Prima.TinctureWire do
 
   defp act_shape?(%{"act" => "dismiss"} = entry), do: map_size(entry) == 2
 
-  defp act_shape?(%{"act" => "change", "set" => %{} = set} = entry) when map_size(entry) == 3,
-    do:
-      map_size(set) > 0 and not is_struct(set) and
-        Enum.all?(Map.keys(set), &(&1 in @card_set_fields))
+  # A change names `base`, the card's revision the page read when the edit
+  # began: one on an older revision is refused `stale` by the store.
+  defp act_shape?(%{"act" => "change", "set" => %{} = set, "base" => base} = entry)
+       when map_size(entry) == 4,
+       do:
+         map_size(set) > 0 and not is_struct(set) and revision?(base) and
+           Enum.all?(Map.keys(set), &(&1 in @card_set_fields))
 
   defp act_shape?(_entry), do: false
 

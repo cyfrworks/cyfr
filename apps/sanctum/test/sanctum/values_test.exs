@@ -68,4 +68,55 @@ defmodule Sanctum.ValuesTest do
     assert_raise ArgumentError, fn -> Cipher.keyring!(ended) end
     assert_raise ArgumentError, fn -> Cipher.encrypt(ended, "x", @aad) end
   end
+
+  # Each address as an owner may write it, and its origin as a browser
+  # serializes it (the URL standard's), or :refused where a browser reads it
+  # as another address than the one written.
+  @spellings [
+    {"https://board.example", "https://board.example"},
+    {"https://Board.Example:443", "https://board.example"},
+    {"http://LOCALHOST:4000", "http://localhost:4000"},
+    {"http://[0:0::1]", "http://[::1]"},
+    {"http://127.1", :refused},
+    {"http://0x7f.0.0.1:4000", :refused},
+    {"http://2130706433", :refused},
+    {"https://café.example", :refused}
+  ]
+
+  test "a CYFR opens only on addresses a browser reads as written, and its share link as a browser writes it is its own visit" do
+    id = Prima.UUID7.generate_id("shr")
+
+    for {address, serialized} <- @spellings,
+        values <- [
+          %{private: address, browser: nil},
+          %{private: nil, browser: {:domain, address}}
+        ] do
+      instance = %Prima.Instance{
+        id: Prima.Instance.new_id(),
+        activation: Prima.Instance.new_activation()
+      }
+
+      on_exit(fn -> Sanctum.close(instance) end)
+
+      opened =
+        Sanctum.open(instance, %{
+          addresses: values,
+          exposure: :private,
+          keyring: %{primary: "k1", keys: %{"k1" => :crypto.strong_rand_bytes(32)}}
+        })
+
+      case serialized do
+        :refused ->
+          assert {^address, {:error, {:addresses, sentence}}} = {address, opened}
+          refute sentence =~ address
+
+        origin ->
+          assert {address, opened} == {address, :ok}
+
+          assert {address,
+                  Prima.Links.kind(origin <> "/visit/" <> id, Sanctum.addresses(instance))} ==
+                   {address, {:visit, id}}
+      end
+    end
+  end
 end

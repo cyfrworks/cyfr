@@ -9,10 +9,12 @@ import {
   CREDENTIAL,
   FINAL_CLOSE_CODES,
   HANDSHAKE,
+  MAX_STATE_VALUE_BYTES,
   NO_ANSWER_CLASSES,
   REFUSAL_EVENT,
   ROUTES,
   SOCKET_PATH,
+  STATE_KEY,
   VERSION,
   answerLines,
   bearer,
@@ -23,15 +25,20 @@ import {
   isActs,
   isFrameId,
   isFunctionName,
+  isLinkOpen,
   isReagentRef,
   isRequest,
   isSubject,
+  jsonText,
+  links,
   pairKey,
   publicIdentity,
+  putMessage,
   request,
   shellMessage,
   socketPath,
   subscribeMessage,
+  tellMessage,
   unsubscribeMessage
 } from "./wire.js"
 
@@ -66,6 +73,29 @@ const heard = (verb, args) =>
 
 const UNCERTAIN = Object.freeze({outcome: "refused", reason: "uncertain"})
 const CANCELLED = Object.freeze({outcome: "cancelled"})
+// A put whose connection was lost before its answer: it may have been
+// saved, and it is never sent again, since a create on `base` 0 sent again
+// could bring back a key removed since.
+const UNKNOWN = Object.freeze({outcome: "unknown"})
+// The outcomes a put's answer carries on the stream connection; the third,
+// `unknown`, is the SDK's own and never an answer's.
+const PUT_OUTCOMES = Object.freeze(["saved", "refused"])
+// A put refused in the page, before it is sent, with the reason the socket
+// would answer.
+const putRefused = (reason) => Object.freeze({outcome: "refused", reason})
+// A value a put or a tell cannot carry.
+const NOT_JSON =
+  "a value is JSON as it is given, null removing a key: NaN, an infinity, undefined, a function, a symbol, a bigint, a cycle, a toJSON and a lone surrogate are none"
+// The bytes of a value's text as the endpoint counts them.
+const bytesOf = (text) => new TextEncoder().encode(text).length
+
+// The streams of a frame's scope: its kept keys and its tells. Each keeps
+// the delivery contract on every frame, a canvas's or not, and a tell's
+// item reaches the page as a `told` event.
+const STATE_STREAM = "frame.state"
+const TOLD_STREAM = "frame.told"
+const SCOPE_STREAMS = Object.freeze([STATE_STREAM, TOLD_STREAM])
+const CARDS_STREAM = "cards.changes"
 
 // A refusal or a failure, as a frame reads it: the sentence as the message,
 // the class as `code`, and the stage when the endpoint named one.
@@ -202,6 +232,8 @@ export function createClient({
   // subscription takes.
   let connection = null
   let nextSubscription = 1
+  // The call number the next put takes; its answer carries it back.
+  let nextPut = 1
   // A canvas's preferences, appearance and person, from its open and the
   // shell's answers to its writes; a tincture's subject.
   let desktop = null
@@ -318,6 +350,7 @@ export function createClient({
     if ("reason" in args) answer.reason = args.reason
     if ("at" in args) answer.at = args.at
     if ("document" in args) Object.assign(answer, {document: args.document, revision: args.revision})
+    else if ("revision" in args) answer.revision = args.revision
     return Object.freeze(answer)
   }
 
@@ -567,7 +600,11 @@ export function createClient({
       tries: 0,
       timer: null,
       missed: false,
-      last: null
+      last: null,
+      // The revision of the picture the page holds, once its `snapshot`
+      // named one, and the revision of each item it heard since, by item.
+      picture: null,
+      seen: new Map()
     }
     const opened = new Promise((resolve, reject) => Object.assign(subscription, {resolve, reject}))
     const closed = new Promise((resolve, reject) => (subscription.closed = {resolve, reject}))
@@ -640,10 +677,13 @@ export function createClient({
     if (connection !== null) return connection
     const url = new URL(canvas !== null ? socketPath(frame) : SOCKET_PATH, base)
     url.protocol = SOCKET_SCHEMES[url.protocol] || url.protocol
-    const held = {socket: socketFn(url.toString()), open: false, subscriptions: new Map()}
+    // `waiting`, the puts and tells asked for before it opened, in order;
+    // `puts`, the resolvers of the puts it carries, by their call.
+    const held = {socket: socketFn(url.toString()), open: false, subscriptions: new Map(), waiting: [], puts: new Map()}
     held.socket.onopen = () => {
       held.open = true
       for (const subscription of held.subscriptions.values()) ask(held, subscription)
+      for (const message of held.waiting.splice(0)) held.socket.send(JSON.stringify(message))
     }
     held.socket.onmessage = (event) => onConnectionMessage(held, event.data)
     held.socket.onclose = (event) => lost(held, event && event.code)
@@ -670,6 +710,7 @@ export function createClient({
       return
     }
     const decoded = decodeConnectionMessage(message)
+    if (decoded.ok && PUT_OUTCOMES.includes(message.type)) return putAnswered(held, message)
     const subscription = decoded.ok ? held.subscriptions.get(decoded.message.sub) : undefined
     if (subscription === undefined) return
 
@@ -682,31 +723,108 @@ export function createClient({
       subscription.opened = true
       subscription.resolve(subscription.handle)
     } else if (message.type === "event") {
-      if (subscription.state === "open") hear(subscription, heardEvent(message))
+      if (subscription.state === "open" && newer(subscription, message.data)) hear(subscription, heardEvent(subscription, message))
     } else if (message.type === "ended") {
       held.subscriptions.delete(subscription.number)
       if (message.reason === "frame_suspended" && canvas !== null && subscription.opened) return suspend(subscription)
       end(subscription, "error" in message ? message.error : null, null)
-    } else if (subscription.state === "open" && canvas !== null) {
-      // `snapshot`, `resync` and `stale`, a canvas-readable stream's alone.
+    } else if (subscription.state === "open" && delivered(subscription)) {
+      // `snapshot`, `resync` and `stale`, a stream's that keeps the delivery contract.
       if (message.type === "snapshot") Object.assign(subscription, {delivery: "live", tries: 0})
+      if (message.type === "snapshot" && "revision" in message) subscription.picture = message.revision
       if (message.type === "stale") subscription.delivery = "stale"
-      told(subscription, message.type, null, "at" in message ? message.at : null)
+      // A picture's revision reaches the page: how fresh the picture is.
+      const revision = message.type === "snapshot" && "revision" in message ? message.revision : null
+      told(subscription, message.type, null, "at" in message ? message.at : null, revision)
     }
   }
 
-  // An event as the page hears it; on a canvas, with its change's revision
-  // and time (the delivery contract, `Compendium.Canvas.catalog/1`).
-  function heardEvent({id, stream, data}) {
-    if (canvas === null) return {id, event: stream, data}
-    const revision = isPlainObject(data) && Number.isInteger(data.revision) ? data.revision : null
+  // Whether `subscription` keeps the delivery contract: every stream of a
+  // canvas, and a scope's streams on any frame.
+  function delivered(subscription) {
+    return canvas !== null || SCOPE_STREAMS.includes(subscription.name)
+  }
+
+  // The item a stream's event changes, of which the page keeps the newer of
+  // two: a key of `frame.state`, a card of `cards.changes`; null for any
+  // other event.
+  function itemOf(name, data) {
+    if (!isPlainObject(data) || !Number.isInteger(data.revision)) return null
+    if (name === STATE_STREAM && typeof data.key === "string") return data.key
+    if (name === CARDS_STREAM && data.kind === "card" && typeof data.id === "string") return data.id
+    return null
+  }
+
+  // Whether an event reaches the page: an item at or below the revision of
+  // the picture the page holds is dropped, of a key the picture holds or
+  // lacks, and so is one at or below the item's last; any other event
+  // reaches it.
+  function newer(subscription, data) {
+    const item = itemOf(subscription.name, data)
+    if (item === null) return true
+    if (subscription.picture !== null && data.revision <= subscription.picture) return false
+    const last = subscription.seen.get(item)
+    if (last !== undefined && data.revision <= last) return false
+    subscription.seen.set(item, data.revision)
+    return true
+  }
+
+  // An event as the page hears it; on a stream that keeps the delivery
+  // contract, with its change's revision and time (`Compendium.Canvas.catalog/1`).
+  // A tell is heard as `told`, `{value, from, at}`.
+  function heardEvent(subscription, {id, stream, data}) {
+    if (!delivered(subscription)) return {id, event: stream, data}
     const at = isPlainObject(data) && typeof data.at === "string" ? data.at : null
+    if (subscription.name === TOLD_STREAM && isPlainObject(data)) {
+      return {id, event: "told", data: Object.freeze({value: data.value, from: data.from, at}), revision: null, at}
+    }
+    const revision = isPlainObject(data) && Number.isInteger(data.revision) ? data.revision : null
     return {id, event: stream, data, revision, at}
   }
 
-  // A delivery event the page hears, `name` one of `DELIVERY_EVENTS`.
-  function told(subscription, name, data = null, at = null) {
-    hear(subscription, {id: null, event: name, data, revision: null, at})
+  // A delivery event the page hears, `name` one of `DELIVERY_EVENTS`, a
+  // `snapshot` with its picture's revision when it carries one. A fresh
+  // picture replaces the one the page holds, its revision and items.
+  function told(subscription, name, data = null, at = null, revision = null) {
+    if (name === "resync") Object.assign(subscription, {picture: null, seen: new Map()})
+    hear(subscription, {id: null, event: name, data, revision, at})
+  }
+
+  // A put's answer settles the put waiting under its call on this
+  // connection, and nothing an answer names chooses what runs: its call is
+  // found only among the numbers this connection issued, and what runs is
+  // the resolver stored under it. An answer for no such put, or with an
+  // outcome a put's answer does not carry, settles nothing.
+  function putAnswered(held, message) {
+    if (!PUT_OUTCOMES.includes(message.type) || !held.puts.has(message.call)) return
+    const settle = held.puts.get(message.call)
+    if (typeof settle !== "function") return
+    held.puts.delete(message.call)
+    const answer = {outcome: message.type}
+    if (message.type === "saved") answer.revision = message.revision
+    else {
+      answer.reason = message.reason
+      if ("revision" in message) answer.revision = message.revision
+      if ("value" in message) answer.value = message.value
+    }
+    settle(Object.freeze(answer))
+  }
+
+  // Sends `message` on the stream connection, opening it if none is, once
+  // it is open; a put waits there for its answer by its call. A connection
+  // that cannot open, or closes before the answer, answers `unknown`.
+  async function onConnection(message) {
+    await identity()
+    let held
+    try {
+      held = connect()
+    } catch (_error) {
+      return UNKNOWN
+    }
+    const answer = message.type === "put" ? new Promise((resolve) => held.puts.set(message.call, resolve)) : null
+    if (held.open) held.socket.send(JSON.stringify(message))
+    else held.waiting.push(message)
+    return answer
   }
 
   // Every subscription a closed connection carried ends with it. A canvas's
@@ -714,6 +832,9 @@ export function createClient({
   // `FINAL_CLOSE_CODES`.
   function lost(held, code) {
     if (connection === held) connection = null
+    for (const settle of held.puts.values()) settle(UNKNOWN)
+    held.puts.clear()
+    held.waiting.length = 0
     const carried = [...held.subscriptions.values()]
     held.subscriptions.clear()
     const final = FINAL_CLOSE_CODES.includes(code)
@@ -731,14 +852,14 @@ export function createClient({
   // A subscription ends by the endpoint's `ended`, `error` its refusal or
   // null, or as its connection broke, `broke` the rejection. One not yet
   // open is refused; an open one's handler hears the endpoint's refusal as
-  // its last event, and then its `closed` settles. A canvas's stream that
-  // opened once opens again when no answer ended it (a broken connection,
+  // its last event, and then its `closed` settles. A stream that keeps the
+  // delivery contract and opened once opens again when no answer ended it (a broken connection,
   // a refusal of a class `NO_ANSWER_CLASSES` names), is denied for any
   // other refusal, and ends when the endpoint ended it with none.
   function end(subscription, error, broke) {
     const was = subscription.state
     subscription.state = "over"
-    if (canvas !== null && subscription.opened) {
+    if (delivered(subscription) && subscription.opened) {
       if (broke !== null || (error !== null && NO_ANSWER_CLASSES.includes(error.class))) return reopen(subscription)
       if (error === null && was === "asked") return reopen(subscription)
       if (error !== null) return deny(subscription, error)
@@ -762,7 +883,7 @@ export function createClient({
     subscription.closed.resolve()
   }
 
-  // A canvas's stream with no answer: the page hears `unavailable` with
+  // A stream that keeps the delivery contract with no answer: the page hears `unavailable` with
   // when it opens again, and it opens then under a new number, its fresh
   // picture announced by `resync`.
   function reopen(subscription) {
@@ -887,7 +1008,7 @@ export function createClient({
 
     /**
      * On a canvas, the thread it draws: `{kind, id, title}`, `kind` being
-     * `daily` or `workspace` and `id` the workspace thread's, or `daily`.
+     * `daily`, `workspace` or `shared` and `id` the thread's, or `daily`.
      * Null until the canvas's open arrives, and on a frame bound to no
      * thread.
      */
@@ -961,7 +1082,17 @@ export function createClient({
      *   answer) and `denied` (`data`, the refusal; the stream ended), each as
      *   {id: null, event, data, revision: null, at}. A stream open when the canvas is
      *   hidden hears nothing while it is hidden, its handle's state `suspended`, and
-     *   opens again once the canvas is shown, its fresh picture announced by `resync`
+     *   opens again once the canvas is shown, its fresh picture announced by `resync`.
+     *   `frame.state` and `frame.told`, the frame's scope's kept keys and tells, keep the
+     *   same contract on every frame. `frame.state`'s items are `{kind: "set" | "removed",
+     *   key, value, revision, by, by_kind, at}`, its `snapshot` heard with the picture's
+     *   revision as `revision`, an empty picture's too: how fresh the picture is, and the
+     *   revision at or below which later items are dropped. It is no key's revision: a put's
+     *   `base` is its key's own item's `revision`, or 0 for a key the picture lacks; a tell
+     *   is heard as `{id: null, event: "told", data: {value, from, at},
+     *   revision: null, at}`. Of `frame.state`'s keys and `cards.changes`' cards the
+     *   handler hears only the newer of two items, and nothing at or below the revision
+     *   of the picture it holds
      * @returns {Promise<{close: function, closed: Promise, state: string}>} once the stream is open,
      *   carrying `close()` itself, the handle's: closed before it opened, the
      *   promise rejects `cancelled`. A refusal rejects with a CyfrError of
@@ -978,6 +1109,68 @@ export function createClient({
       }
       if (typeof onEvent !== "function") return invalid("onEvent must be a function")
       return subscribe(name, subject, onEvent)
+    },
+
+    /**
+     * Keep a value under a key of the frame's scope, which every screen of
+     * that scope reads through `frame.state`; a null value removes the key.
+     * Sent over the frame's stream connection, which must carry its open
+     * `frame.state` stream. `base` is the key's revision the edit began on,
+     * as the page read it, 0 for a key never there: the SDK never fills it
+     * in. `send: true` makes the put a canvas change Aqua is told about: the
+     * person's own Aqua in their own thread, and in a shared thread each
+     * member's whose "Tell my Aqua about canvas changes" covers it.
+     * Answers `{outcome: "saved", revision}`; `{outcome: "refused", reason}`,
+     * a `stale` one with the key's `revision` and, when the key stands, its
+     * `value`, to edit again from; or `{outcome: "unknown"}` when the
+     * connection was lost before the answer: it may have been saved, and it
+     * is never sent again. A key outside 1 to 128 bytes of
+     * `[A-Za-z0-9_.:/-]` is refused `invalid_argument`, and a value over
+     * 3,072 bytes of compact JSON `too_big`, without being sent. A value
+     * that is not JSON as given (NaN, an infinity, undefined, a function, a
+     * symbol, a bigint, a cycle, a `toJSON` or a lone surrogate, anywhere in
+     * it) rejects `invalid_argument` and nothing is sent. The value is
+     * written once, at the call: what is sent is the value as it stood then.
+     * @param {string} key
+     * @param {any} value - any JSON, null removing the key
+     * @param {{base: number, send?: boolean}} options
+     * @returns {Promise<{outcome: string, revision?: number, reason?: string, value?: any}>}
+     */
+    put(key, value, options) {
+      if (typeof key !== "string") return invalid("a key is a string")
+      const text = jsonText(value)
+      if (text === null) return invalid(NOT_JSON)
+      if (!isPlainObject(options)) return invalid("a put names its base")
+      const {base, send = false} = options
+      if (!Number.isInteger(base) || base < 0) return invalid("base is the key's revision the edit began on, 0 for a key never there")
+      if (typeof send !== "boolean") return invalid("send is a boolean")
+      if (!framed) return Promise.reject(noFrame())
+      // Past the wire's bounds, the socket's answer, and nothing is sent.
+      if (!STATE_KEY.test(key)) return Promise.resolve(putRefused("invalid_argument"))
+      if (bytesOf(text) > MAX_STATE_VALUE_BYTES) return Promise.resolve(putRefused("too_big"))
+      // The text read back is the page's no longer: what is sent is that text.
+      return onConnection(putMessage(nextPut++, key, JSON.parse(text), base, send))
+    },
+
+    /**
+     * Tell the other screens of the frame's scope that hear `frame.told`
+     * a value, any JSON: never kept, never answered, and never heard by
+     * the frame that told it. Sent over the frame's stream connection,
+     * which must carry its open `frame.told` stream. A value that is not
+     * JSON as given, as `put` says, rejects `invalid_argument`, and one over
+     * 3,072 bytes of compact JSON `too_big`; neither is sent. What is sent
+     * is the value as it stood at the call.
+     * @param {any} value
+     * @returns {Promise<void>} once it is on its way
+     */
+    tell(value) {
+      const text = jsonText(value)
+      if (text === null) return invalid(NOT_JSON)
+      if (!framed) return Promise.reject(noFrame())
+      if (bytesOf(text) > MAX_STATE_VALUE_BYTES) {
+        return Promise.reject(new CyfrError(`A tell's value is at most ${MAX_STATE_VALUE_BYTES} bytes of compact JSON.`, "too_big"))
+      }
+      return onConnection(tellMessage(JSON.parse(text))).then(() => undefined)
     },
 
     /**
@@ -1000,6 +1193,44 @@ export function createClient({
       if (on !== null && !isSubject(on)) return invalid("a subject is exactly a kind and an id")
       if (!framed) return Promise.resolve(CANCELLED)
       return awaitAnswer("open", on === null ? {ref} : {ref, subject: on})
+    },
+
+    /**
+     * The links of a text, e.g. a card's, for the page to draw, in order:
+     * each `http` or `https` address standing as a word of its own, the
+     * punctuation around it left out, as `{url, start, end}`, its place in
+     * the text, so `text.slice(start, end)` is `url` and no two overlap:
+     * the page draws each where it stands and searches nothing. A
+     * `javascript:` address, a word that only resembles an address and one
+     * that names a user stay text.
+     * @param {string} text
+     * @returns {{url: string, start: number, end: number}[]}
+     */
+    links(text) {
+      return links(text)
+    },
+
+    /**
+     * Ask the shell to open a link drawn from a card's text: the card's id,
+     * the revision whose text the page read it from, and the link as
+     * `url` of what `links` found. CYFR opens it only when it finds that link in the
+     * card's stored text at that revision, on a card the canvas is shown;
+     * while the person's press still counts it opens at once, and otherwise
+     * CYFR draws the link for the person to press. Answers what came of it
+     * as `open` does: `{outcome: "opened"}`, `{outcome: "refused", reason}`
+     * (`not_found` for a link the card does not hold), or `{outcome:
+     * "cancelled"}`.
+     * @param {string} card - the card's id
+     * @param {number} revision - the card's revision the link was read at
+     * @param {string} url - the link
+     * @returns {Promise<{outcome: string, reason?: string}>}
+     */
+    openLink(card, revision, url) {
+      if (!isLinkOpen({card, revision, url, call: 1})) {
+        return invalid("a link to open names a card by its id, its revision and the link")
+      }
+      if (!framed) return Promise.resolve(CANCELLED)
+      return awaitAnswer("open", {card, revision, url})
     },
 
     /**
@@ -1086,19 +1317,23 @@ export function createClient({
      * card's question as its stream publishes it, with `picked`, at most
      * eight places of its choices counted from 0, `words`, a string, or
      * both; `{card, act: "dismiss"}`; or `{card, act: "change",
-     * set}`, `set` holding one or more of `title`, `text` and `params`, each
-     * the field's new value whole. The list has no count. It needs no input
+     * set, base}`, `set` holding one or more of `title`, `text` and `params`,
+     * each the field's new value whole, and `base` the card's revision the
+     * page read when the edit began, which the SDK never fills in. The list
+     * has no count. It needs no input
      * of the person's: the canvas sends when it decides, while it is shown.
      * Every act is written, or none is. Answers `{outcome: "accepted"}`,
      * every act standing on its card; `{outcome: "refused", reason, at}`,
      * the refusal's class and the index of the entry refused, nothing
-     * written; `{outcome: "cancelled"}`, not run since the canvas was not
+     * written, with `revision`, the card's revision that stands now, when
+     * the reason is `stale`: another change landed after the one `base`
+     * names, so read the card again and change it then; `{outcome: "cancelled"}`, not run since the canvas was not
      * shown live; or, when no answer came within half a minute,
      * `{outcome: "refused", reason: "uncertain"}`, with no `at`: the acts
      * may have been written, and the canvas's stream says what stands.
      * Nothing is tried again. A list outside these shapes rejects
      * `invalid_argument` and sends nothing.
-     * @returns {Promise<{outcome: string, reason?: string, at?: number}>}
+     * @returns {Promise<{outcome: string, reason?: string, at?: number, revision?: number}>}
      */
     card(acts) {
       if (!isActs(acts)) {

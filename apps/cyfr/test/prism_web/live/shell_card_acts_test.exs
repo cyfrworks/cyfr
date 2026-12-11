@@ -213,6 +213,9 @@ defmodule PrismWeb.ShellCardActsTest do
 
   defp cards(made), do: Enum.map(made.ids, &card(made, &1))
 
+  # The card's revision as its thread stores it: the base a change names.
+  defp base(made, id), do: card(made, id).card.revision
+
   # An answer that picks the card's first choice, under its question as
   # its stream publishes it.
   defp answer(made, id) do
@@ -361,13 +364,43 @@ defmodule PrismWeb.ShellCardActsTest do
         {%{"data" => ["cards.changes"], "acts" => ["dismiss", "change.words"]},
          [[dismiss, answer(made, first)], 1]},
         {%{"data" => ["cards.changes"], "acts" => ["change.params"]},
-         [[%{"card" => first, "act" => "change", "set" => %{"text" => "Now"}}], 0]},
+         [
+           [
+             %{
+               "card" => first,
+               "act" => "change",
+               "base" => base(made, first),
+               "set" => %{"text" => "Now"}
+             }
+           ],
+           0
+         ]},
         {%{"data" => ["cards.changes"], "acts" => ["change.words"]},
-         [[%{"card" => first, "act" => "change", "set" => %{"params" => %{"x" => 1}}}], 0]},
+         [
+           [
+             %{
+               "card" => first,
+               "act" => "change",
+               "base" => base(made, first),
+               "set" => %{"params" => %{"x" => 1}}
+             }
+           ],
+           0
+         ]},
         {%{"data" => []}, [[answer(made, first)], 0]},
         {%{"data" => []}, [[dismiss], 0]},
         {%{"data" => []},
-         [[%{"card" => first, "act" => "change", "set" => %{"title" => "T"}}], 0]}
+         [
+           [
+             %{
+               "card" => first,
+               "act" => "change",
+               "base" => base(made, first),
+               "set" => %{"title" => "T"}
+             }
+           ],
+           0
+         ]}
       ]
 
       for {{block, [acts, at]}, n} <- Enum.with_index(cases) do
@@ -413,6 +446,7 @@ defmodule PrismWeb.ShellCardActsTest do
               %{
                 "card" => second,
                 "act" => "change",
+                "base" => base(made, second),
                 "set" => %{"title" => "Tag it now?", "params" => %{"lane" => "done"}}
               }
             ],
@@ -446,7 +480,9 @@ defmodule PrismWeb.ShellCardActsTest do
             %{"text" => String.duplicate("é", 4_097)},
             %{"params" => past}
           ] do
-        assert send!(view, main.id, [%{"card" => first, "act" => "change", "set" => set}]) ==
+        assert send!(view, main.id, [
+                 %{"card" => first, "act" => "change", "base" => base(made, first), "set" => set}
+               ]) ==
                  refused(0),
                inspect(Map.keys(set))
       end
@@ -590,7 +626,8 @@ defmodule PrismWeb.ShellCardActsTest do
           canvas: "t:alice.board:1.0.0",
           acts: [%{"card" => group.id, "act" => "dismiss"}],
           person_id: actor.user_id,
-          origin: :interactive
+          origin: :interactive,
+          frame_credential: Arca.Test.Cards.frame!(actor, daily.id, actor.user_id).id
         })
 
       # A card the stream publishes for another thread alone.
@@ -659,7 +696,12 @@ defmodule PrismWeb.ShellCardActsTest do
 
       assert %{"outcome" => "refused", "at" => 0} =
                send!(view, main.id, [
-                 %{"card" => closed.id, "act" => "change", "set" => %{"title" => "Open?"}}
+                 %{
+                   "card" => closed.id,
+                   "act" => "change",
+                   "base" => base(made, closed.id),
+                   "set" => %{"title" => "Open?"}
+                 }
                ])
 
       assert rows(actor, today) == before
@@ -670,9 +712,24 @@ defmodule PrismWeb.ShellCardActsTest do
       acts = [
         fine,
         %{"card" => gone.id, "act" => "dismiss"},
-        %{"card" => words.id, "act" => "change", "set" => %{"text" => "one\ntwo\nthree"}},
-        %{"card" => cleared.id, "act" => "change", "set" => %{"text" => ""}},
-        %{"card" => held.id, "act" => "change", "set" => %{"params" => params}}
+        %{
+          "card" => words.id,
+          "act" => "change",
+          "base" => base(made, words.id),
+          "set" => %{"text" => "one\ntwo\nthree"}
+        },
+        %{
+          "card" => cleared.id,
+          "act" => "change",
+          "base" => base(made, cleared.id),
+          "set" => %{"text" => ""}
+        },
+        %{
+          "card" => held.id,
+          "act" => "change",
+          "base" => base(made, held.id),
+          "set" => %{"params" => params}
+        }
       ]
 
       assert send!(view, main.id, acts) == %{"outcome" => "accepted"}
@@ -824,7 +881,12 @@ defmodule PrismWeb.ShellCardActsTest do
           acts = [
             answer(made, first),
             %{"card" => second, "act" => "dismiss"},
-            %{"card" => third, "act" => "change", "set" => %{"title" => "Noted?"}}
+            %{
+              "card" => third,
+              "act" => "change",
+              "base" => base(made, third),
+              "set" => %{"title" => "Noted?"}
+            }
           ]
 
           assert send!(view, main.id, acts) == %{"outcome" => "accepted"}

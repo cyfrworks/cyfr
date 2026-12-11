@@ -2158,6 +2158,9 @@ defmodule Cyfr.DocsDriftTest do
     action: {"action", "name, args"}
   }
   @sdk_stream {"stream", "name, subject, onEvent"}
+  # The stream connection's own messages beside its subscriptions, each
+  # the SDK's call of the same name.
+  @sdk_connection [{"put", "key, value, {base, send}"}, {"tell", "value"}]
   @sdk_verb_args %{
     open: "ref, subject",
     title: "title",
@@ -2258,6 +2261,10 @@ defmodule Cyfr.DocsDriftTest do
     stream =
       "| `cyfr.#{name}(#{args})` | the stream connection, `GET #{Prima.TinctureWire.socket_path()}` |"
 
+    connection =
+      for {name, args} <- @sdk_connection,
+          do: "| `cyfr.#{name}(#{args})` | the stream connection, `#{name}` |"
+
     # Every frame's verbs; a canvas's own are the guide's canvas section's.
     # `key` is no call: the SDK sends it itself on the person's key press,
     # and its row names the press.
@@ -2271,16 +2278,19 @@ defmodule Cyfr.DocsDriftTest do
         "| #{call} | the shell's port, `#{verb}` |"
       end
 
-    ["| Call | Carried by |", "|---|---|" | requests ++ [stream] ++ verbs]
+    ["| Call | Carried by |", "|---|---|" | requests ++ [stream | connection] ++ verbs]
   end
 
   # A canvas's own calls, and what `installed` carries of each tincture;
-  # `failed` is the SDK's own report, never a call.
+  # `failed` is the SDK's own report, never a call. A card's link is opened
+  # by the shell's `open`, naming the card instead of a tincture.
   defp tincture_list("canvas") do
     calls =
       for verb <- Prima.TinctureWire.canvas_verbs() -- [:failed],
           do:
             "| `cyfr.#{verb}(#{Map.fetch!(@sdk_verb_args, verb)})` | the shell's port, `#{verb}` |"
+
+    link = "| `cyfr.openLink(card, revision, url)` | the shell's port, `open` |"
 
     fields = Enum.map_join(Prima.TinctureWire.installed_keys(), ", ", &"`#{&1}`")
 
@@ -2288,7 +2298,7 @@ defmodule Cyfr.DocsDriftTest do
       "| `cyfr.on(\"installed\", handler)` | the shell's port, `installed`: each tincture's " <>
         "#{fields} |"
 
-    ["| Call | Carried by |", "|---|---|" | calls ++ [installed]]
+    ["| Call | Carried by |", "|---|---|" | calls ++ [link, installed]]
   end
 
   defp code_or_none(""), do: "—"
@@ -2415,11 +2425,14 @@ defmodule Cyfr.DocsDriftTest do
 
     # `failed` is the SDK's own report of a page that fails before it is
     # ready and `key` its own forward of the person's key press, neither a
-    # call; `on` hears what the shell sends a canvas.
+    # call; `on` hears what the shell sends a canvas; `links` finds a text's
+    # links for the page to draw, sending nothing; `put` and `tell` are the
+    # stream connection's own messages beside its subscriptions.
     wire =
       Enum.map(Prima.TinctureWire.kinds(), &elem(Map.fetch!(@sdk_requests, &1), 0)) ++
         [elem(@sdk_stream, 0)] ++
-        Enum.map(Prima.TinctureWire.verbs() -- [:failed, :key], &Atom.to_string/1) ++ ["on"]
+        Enum.map(Prima.TinctureWire.verbs() -- [:failed, :key], &Atom.to_string/1) ++
+        ["on", "links"] ++ Enum.map(@sdk_connection, &elem(&1, 0))
 
     assert methods == Enum.sort(wire),
            "the SDK's calls #{inspect(methods)} are not the wire's #{inspect(Enum.sort(wire))}"

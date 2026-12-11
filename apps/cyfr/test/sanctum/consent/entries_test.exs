@@ -131,6 +131,140 @@ defmodule Sanctum.Consent.EntriesTest do
     assert Sanctum.Consent.Authz.message(:guest_plane) != generic
   end
 
+  # A person signed in, in their own athanor, with nothing installed.
+  defp person!(name) do
+    Sanctum.TestContext.issuer!(%{Sanctum.TestContext.local() | user_id: name})
+  end
+
+  # The canvas `name` installed in the person's athanor at 1.0.0, its
+  # working version when `working` (as a validation leaves it), and the
+  # person's layout naming it their workspace threads' canvas.
+  defp default_canvas!(ctx, name, tincture, working) do
+    :ok = install!(ctx, name, "1.0.0", tincture)
+    actor = Sanctum.Context.actor(ctx)
+
+    if working do
+      {:ok, _} =
+        Arca.CanvasVersions.publish(
+          actor,
+          Prima.EntryRef.canvas_key("local", name),
+          %{Arca.CanvasVersions.empty() | working: "1.0.0"},
+          0
+        )
+    end
+
+    layout = %{Prima.Layout.default() | workspace: "t:local." <> name}
+    {:ok, _} = Arca.Layouts.publish(actor, ctx.user_id, layout, 0)
+    :ok
+  end
+
+  # The tincture `name` at `version` installed in the person's athanor.
+  defp install!(ctx, name, version, tincture) do
+    unit =
+      Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", name, version,
+        manifest: %{
+          "name" => name,
+          "version" => version,
+          "publisher" => "local",
+          "tincture" => tincture
+        },
+        files: [{"index.html", "<p>#{name}</p>"}]
+      )
+
+    {:ok, _} = Compendium.Registry.register_from_arca(ctx, unit)
+    :ok
+  end
+
+  test "a person's default canvas is the layout's workspace at its working version, read from their own registry" do
+    ctx = person!("facts-default-#{System.unique_integer([:positive])}")
+    :ok = default_canvas!(ctx, "facts-board", %{"canvas" => %{}, "entry" => "index.html"}, true)
+
+    assert {:ok,
+            %{
+              reference: %{publisher: "local", name: "facts-board", version: "1.0.0"},
+              version_digest: "sha256:" <> _,
+              manifest: %{"tincture" => %{"canvas" => %{}}},
+              declaration: %Prima.Manifest.Tincture{} = declaration
+            }} = Entries.default_canvas(ctx)
+
+    assert Prima.Manifest.Tincture.canvas?(declaration)
+
+    # Another person's own athanor holds none of it.
+    other = person!("facts-other-#{System.unique_integer([:positive])}")
+    assert {:error, _none} = Entries.default_canvas(other)
+
+    # Installed and never opened: no working version, so the version an
+    # opening gets, the latest installed, read as a working one is.
+    unworked = person!("facts-unworked-#{System.unique_integer([:positive])}")
+
+    :ok =
+      default_canvas!(
+        unworked,
+        "facts-unworked",
+        %{"canvas" => %{}, "entry" => "index.html"},
+        false
+      )
+
+    :ok =
+      install!(unworked, "facts-unworked", "1.2.0", %{"canvas" => %{}, "entry" => "index.html"})
+
+    assert {:ok,
+            %{
+              reference: %{publisher: "local", name: "facts-unworked", version: "1.2.0"},
+              version_digest: "sha256:" <> _,
+              manifest: %{"version" => "1.2.0", "tincture" => %{"canvas" => %{}}},
+              declaration: %Prima.Manifest.Tincture{} = unworked_declaration
+            }} = Entries.default_canvas(unworked)
+
+    assert Prima.Manifest.Tincture.canvas?(unworked_declaration)
+  end
+
+  test "a thread its maker makes before ever opening their default canvas holds it, served to a member" do
+    instance = Arca.Test.SuiteBoot.instance()
+    maker = person!("facts-unopened-#{System.unique_integer([:positive])}")
+    member = person!("facts-joiner-#{System.unique_integer([:positive])}")
+
+    :ok =
+      default_canvas!(maker, "facts-unopened", %{"canvas" => %{}, "entry" => "index.html"}, false)
+
+    {:ok, thread} = Sanctum.SharedThreads.create(instance, maker.user_id, "Family")
+
+    {:ok, :added} =
+      Sanctum.SharedThreads.add(instance, maker.user_id, thread.id, user_id: member.user_id)
+
+    assert {:ok, %{reference: %{name: "facts-unopened", version: "1.0.0"}, segments: segments}} =
+             Sanctum.SharedThreads.page(instance, member.user_id, thread.id)
+
+    assert {:ok, "<p>facts-unopened</p>"} =
+             Arca.get(Prima.Actor.system(instance), segments ++ ["index.html"])
+  end
+
+  test "a thread made holds its maker's default canvas, which a member with nothing installed is served" do
+    instance = Arca.Test.SuiteBoot.instance()
+    maker = person!("facts-maker-#{System.unique_integer([:positive])}")
+    member = person!("facts-member-#{System.unique_integer([:positive])}")
+    :ok = default_canvas!(maker, "facts-page", %{"canvas" => %{}, "entry" => "index.html"}, true)
+
+    {:ok, thread} = Sanctum.SharedThreads.create(instance, maker.user_id, "Family")
+
+    {:ok, :added} =
+      Sanctum.SharedThreads.add(instance, maker.user_id, thread.id, user_id: member.user_id)
+
+    assert {:ok, %{reference: %{name: "facts-page", version: "1.0.0"}, segments: segments}} =
+             Sanctum.SharedThreads.page(instance, member.user_id, thread.id)
+
+    assert {:ok, "<p>facts-page</p>"} =
+             Arca.get(Prima.Actor.system(instance), segments ++ ["index.html"])
+
+    # A default that is no canvas leaves the next thread made with no page.
+    app = person!("facts-app-#{System.unique_integer([:positive])}")
+    :ok = default_canvas!(app, "facts-app", %{"entry" => "index.html"}, true)
+    {:ok, plain} = Sanctum.SharedThreads.create(instance, app.user_id, "Plain")
+
+    assert Sanctum.SharedThreads.page(instance, app.user_id, plain.id) ==
+             {:error, {:not_found, "Page", plain.id}}
+  end
+
   # Consent reaches the transport through the ports and nowhere else: no
   # module under `sanctum/consent` names it.
   test "consent names no Emissary module" do

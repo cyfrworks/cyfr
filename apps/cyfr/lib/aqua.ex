@@ -293,10 +293,13 @@ defmodule Aqua do
   @doc """
   The canvas that draws the daily thread (`:daily`) or the thread
   `thread_id`: the layout's `daily` for a daily thread, a workspace
-  thread's own, else the layout's `workspace` (`Aqua.ThreadList.canvas/2`).
+  thread's own, else the layout's `workspace`; for a shared thread its
+  page, as `Sanctum.SharedThreads.page/3` answers it
+  (`Aqua.ThreadList.canvas/2`).
   """
   @spec thread_canvas(Context.t(), :daily | String.t()) ::
-          {:ok, String.t()} | {:error, :not_found | term()}
+          {:ok, Prima.Layout.ref() | Sanctum.SharedThreads.page()}
+          | {:error, :not_found | term()}
   defdelegate thread_canvas(ctx, thread), to: Aqua.ThreadList, as: :canvas
 
   @doc """

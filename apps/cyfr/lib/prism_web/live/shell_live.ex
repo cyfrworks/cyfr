@@ -130,9 +130,12 @@ defmodule PrismWeb.ShellLive do
 
   The thread on screen is the person's pick, which this view holds apart
   from the canvas it draws: `daily`, a workspace thread's id, or the id
-  of a shared thread they hold a seat in. A shared pick draws the daily
-  thread's canvas and arrangement, with no playground window over it,
-  since a shared thread runs no canvas of its own. Only a pick changes
+  of a shared thread they hold a seat in. A shared pick draws the
+  thread's page, read through the person's seat (`Aqua.thread_canvas/2`)
+  and drawn for every member whatever they installed
+  (`Prism.Frames.page_card/1`, `Prism.Frames.open_thread/4`), with no app
+  placed and no playground window over it; a thread with no page shows
+  no canvas. Only a pick changes
   it: a refresh of the arrangement, or a page closing over the canvas,
   draws the pick's canvas again.
 
@@ -250,7 +253,20 @@ defmodule PrismWeb.ShellLive do
   the version's declared acts, the cards and choices the thread's
   stream publishes now and each act's fields
   (`Compendium.desktop_card/4`), and is answered `card` with its outcome
-  and the index of an entry refused; `show` opens a file of a card of the
+  and the index of an entry refused, and a change refused `stale` with
+  the card's revision that stands now; the act's context carries the
+  frame's thread, the reference of its tincture and its credential's id
+  (`frame_credential`). `open` of a card's link (`card`, `revision`,
+  `url`) opens `url` only when the card is one the frame's thread
+  publishes now, at that revision (`Compendium.desktop_link/3`), its text
+  holds the link (`Prima.Links.of/1`) and the link is an address of the
+  web, of no origin of this CYFR (`Prima.Links.kind/2`, against
+  `Sanctum.addresses/1`); the canvas hook opens it in a new tab with no
+  opener and no referrer while the shell's page holds the person's
+  activation, and otherwise this view draws it as its own link over the
+  canvas, opening nothing. A visit address is refused until visits are
+  built, and every other refusal of a card's link is `not_found`.
+  `show` opens a file of a card of the
   thread the frame's credential is bound to, a picture in the shell's
   large view over the canvas and any other file as a download, and is
   answered nothing (`Prism.Frames.show_file/3`); and `settings` opens one of the Dashboard's pages
@@ -269,6 +285,12 @@ defmodule PrismWeb.ShellLive do
   did not act on them (an app's open too, `opened`, and a `card` from any
   frame but the canvas shown live). No verb of a canvas's waits on an
   input of the person's.
+
+  A canvas frame bound to a shared thread (`sth_`) runs that thread's
+  page, which no person's preferences or listing reach: its handshake
+  carries no preferences, it is pushed no `installed`, its `prefs` writes
+  are refused, and its `open` of a tincture is refused `not_found`
+  whatever the person installed; a card's link is opened as anywhere.
 
   A canvas frame's handshake carries the person's preferences for that
   canvas, reduced to the version's schema, with their revision; the
@@ -538,6 +560,9 @@ defmodule PrismWeb.ShellLive do
       |> assign(:write_timer, nil)
       |> assign(:write_retries, 0)
       |> assign(:told, %{})
+      |> assign(:link_admitted, nil)
+      |> assign(:shared, nil)
+      |> assign(:link_drawn, nil)
       |> assign(:showing, :pending)
       |> assign(:canvas_ready, MapSet.new())
       |> assign(:canvas_died, MapSet.new())
@@ -783,6 +808,34 @@ defmodule PrismWeb.ShellLive do
 
   def handle_event("frame_handshake", _params, socket),
     do: {:reply, %{error: "no_credential"}, socket}
+
+  # A card's link the shell admitted, which the canvas hook did not open
+  # since the page's activation had passed: drawn as the shell's own link
+  # over the canvas, the address this view admitted and nothing the page
+  # names. It holds no address the browser opens by itself: its press is
+  # checked again as the canvas's `open` was (`admit_link/3`), against the
+  # card and the frame as they stand at the press, and only then is the
+  # address handed to the canvas hook, within the press's activation; a
+  # card changed since or a frame ended opens nothing and lets the link
+  # go. Pressed or dismissed, it goes.
+  def handle_event("canvas_link_draw", _params, socket),
+    do: {:noreply, assign(socket, :link_drawn, socket.assigns.link_admitted)}
+
+  def handle_event("canvas_link_open", _params, socket) do
+    %{context: ctx, frames: frames, link_drawn: drawn} = socket.assigns
+    socket = assign(socket, :link_drawn, nil)
+
+    with %{frame: frame_id, url: url} <- drawn,
+         {:ok, frame} <- Frames.attribute(frames, frame_id),
+         :ok <- admit_link(ctx, frame, drawn) do
+      {:noreply, push_event(socket, "canvas_link", %{frame: frame_id, url: url})}
+    else
+      _refused -> {:noreply, assign(socket, :link_admitted, nil)}
+    end
+  end
+
+  def handle_event("canvas_link_dismiss", _params, socket),
+    do: {:noreply, assign(socket, link_drawn: nil, link_admitted: nil)}
 
   # A frame's own arrow (its `key`, which the canvas hook sends marked
   # `from: "frame"`) moves nothing while a Dashboard page covers the
@@ -1298,8 +1351,14 @@ defmodule PrismWeb.ShellLive do
   defp live_canvas_verb(socket, %{key: {:canvas, subject}} = frame, %{
          verb: :open,
          args: %{"ref" => ref} = args
-       }),
-       do: open_from_canvas(socket, frame, subject, ref, args)
+       }) do
+    if shared?(subject),
+      do: socket |> drop_message() |> opened(frame, args["call"], "refused", "not_found"),
+      else: open_from_canvas(socket, frame, subject, ref, args)
+  end
+
+  defp live_canvas_verb(socket, frame, %{verb: :open, args: %{"card" => _card} = args}),
+    do: open_link(socket, frame, args)
 
   defp live_canvas_verb(socket, frame, %{verb: :card, args: args}),
     do: send_acts(socket, frame, args)
@@ -1307,11 +1366,24 @@ defmodule PrismWeb.ShellLive do
   defp live_canvas_verb(socket, frame, %{verb: :prefs, args: %{"document" => document} = args}),
     do: write_prefs(socket, frame, document, args["call"])
 
-  defp live_canvas_verb(socket, frame, %{verb: :ask, args: %{"widget" => widget}}),
-    do: ask(socket, frame, widget)
+  # A shared thread's page puts nothing before the viewer's own Aqua or
+  # their settings: its `ask` and `settings` are dropped, whatever they
+  # name, as its prefs and open are refused.
+  defp live_canvas_verb(socket, %{key: {:canvas, subject}} = frame, %{
+         verb: :ask,
+         args: %{"widget" => widget}
+       }) do
+    if shared?(subject), do: drop_message(socket), else: ask(socket, frame, widget)
+  end
 
-  defp live_canvas_verb(socket, _frame, %{verb: :settings, args: %{"page" => page} = args}),
-    do: settings(socket, page, Map.get(args, "ref"))
+  defp live_canvas_verb(socket, %{key: {:canvas, subject}}, %{
+         verb: :settings,
+         args: %{"page" => page} = args
+       }) do
+    if shared?(subject),
+      do: drop_message(socket),
+      else: settings(socket, page, Map.get(args, "ref"))
+  end
 
   defp live_canvas_verb(socket, frame, %{verb: :show, args: %{"file" => file_id}}),
     do: show_file(socket, frame, file_id)
@@ -1387,30 +1459,89 @@ defmodule PrismWeb.ShellLive do
   defp send_acts(socket, frame, %{"acts" => acts, "call" => call}) do
     outcome =
       with {:ok, binding} <- binding(socket.assigns.context, frame),
-           ctx = bound(socket.assigns.context, binding),
+           ctx = bound(socket.assigns.context, binding, frame),
            {:ok, acts} <- Compendium.desktop_card(ctx, frame.desktop, acts, binding),
            {:ok, _sent} <- call_tool(ctx, "card/act", %{"acts" => acts}) do
         Prima.TinctureWire.card_answer(call, "accepted")
       else
         {:error, {:entry, at, reason}} when is_integer(at) and at >= 0 ->
-          Prima.TinctureWire.card_answer(call, "refused", refusal_class(reason), at)
+          card_refused(call, reason, at)
 
         {:error, reason} ->
-          Prima.TinctureWire.card_answer(call, "refused", refusal_class(reason), 0)
+          card_refused(call, reason, 0)
       end
 
     answer(socket, frame, "card", outcome)
   end
 
+  # A send refused, by its class: a change on an older revision than the
+  # card's names the revision that stands now, so the page reads again
+  # and edits over it.
+  defp card_refused(call, reason, at) do
+    case Prima.Refusal.classify(reason) do
+      %Prima.Refusal{class: :stale, reason: {:stale, revision}} ->
+        Prima.TinctureWire.card_answer(call, "refused", "stale", at, revision)
+
+      %Prima.Refusal{class: class} ->
+        Prima.TinctureWire.card_answer(call, "refused", Atom.to_string(class), at)
+    end
+  end
+
+  # ---- a card's link ------------------------------------------------------------
+
+  # A canvas's `open` of a link it draws from a card's text. The shell
+  # opens only an address standing in a stored card the frame's thread
+  # publishes now, at the revision the canvas read, found there by the
+  # shell's own grammar, and of the web: never one the page composed, a
+  # visit address (none is built yet, and no share names an own thread)
+  # or any other address of this CYFR. Admitted, the address goes to the
+  # canvas hook, which opens it within the page's activation or asks for
+  # it drawn (`canvas_link_draw`); the frame hears `opened` either way and
+  # `not_found` for every refusal, whatever failed.
+  defp open_link(socket, frame, %{
+         "card" => card,
+         "revision" => revision,
+         "url" => url,
+         "call" => call
+       }) do
+    link = %{frame: frame.id, card: card, revision: revision, url: url}
+
+    case admit_link(socket.assigns.context, frame, link) do
+      :ok ->
+        socket
+        |> assign(:link_admitted, link)
+        |> assign(:link_drawn, nil)
+        |> push_event("canvas_link", %{frame: frame.id, url: url})
+        |> opened(frame, call, "opened")
+
+      :refused ->
+        socket |> drop_message() |> opened(frame, call, "refused", "not_found")
+    end
+  end
+
+  defp admit_link(ctx, frame, %{card: card, revision: revision, url: url}) do
+    with {:ok, ctx} <- framed(ctx, frame),
+         {:ok, item} <- Compendium.desktop_link(ctx, card, revision),
+         true <- url in Prima.Links.of(card_text(item)),
+         :web <- Prima.Links.kind(url, Sanctum.addresses(ctx.instance)) do
+      :ok
+    else
+      _refused -> :refused
+    end
+  end
+
+  defp card_text(%{"text" => text}) when is_binary(text), do: text
+  defp card_text(_item), do: ""
+
   # The person's context for a call an app's request or a canvas's send
   # makes: it carries the thread the frame's credential row is bound
-  # to (`:unbound` for a row of none) and the pinned reference of the
-  # frame's tincture, read from that row by the id this server holds for
+  # to (`:unbound` for a row of none), the pinned reference of the
+  # frame's tincture and the row's id, read from that row by the id this server holds for
   # the frame, never from the frame or what it sent. The bearer is the
   # bridge's alone once it is handed over. A credential that no longer
   # opens anything makes no call.
   defp framed(%Sanctum.Context{} = ctx, frame) do
-    with {:ok, binding} <- binding(ctx, frame), do: {:ok, bound(ctx, binding)}
+    with {:ok, binding} <- binding(ctx, frame), do: {:ok, bound(ctx, binding, frame)}
   end
 
   defp binding(%Sanctum.Context{} = ctx, %{credential_id: id}) when is_binary(id),
@@ -1418,8 +1549,8 @@ defmodule PrismWeb.ShellLive do
 
   defp binding(%Sanctum.Context{}, _frame), do: {:error, :invalid_credential}
 
-  defp bound(ctx, %{thread: thread, reference: ref}),
-    do: %{ctx | frame_thread: thread || :unbound, frame_ref: ref}
+  defp bound(ctx, %{thread: thread, reference: ref}, %{credential_id: id}),
+    do: %{ctx | frame_thread: thread || :unbound, frame_ref: ref, frame_credential: id}
 
   defp refusal_class(reason),
     do: reason |> Prima.Refusal.classify() |> Map.fetch!(:class) |> Atom.to_string()
@@ -1431,8 +1562,16 @@ defmodule PrismWeb.ShellLive do
   # the person's name. A document the store cannot read is handed empty.
   # The preferences are the canvas's, by its key, whichever thread runs
   # it.
-  defp desktop_block(socket, %{key: {kind, _subject}, desktop: %{} = desktop} = frame)
+  defp desktop_block(socket, %{key: {kind, subject}, desktop: %{} = desktop} = frame)
        when kind in [:canvas, :validation] do
+    if shared?(subject),
+      do: %{"appearance" => socket.assigns.appearance, "person" => socket.assigns.person},
+      else: own_desktop_block(socket, frame, desktop)
+  end
+
+  defp desktop_block(_socket, _frame), do: nil
+
+  defp own_desktop_block(socket, frame, desktop) do
     prefs =
       case Compendium.desktop_prefs(socket.assigns.context, canvas_key(frame), desktop) do
         {:ok, %{document: document, revision: revision}} ->
@@ -1449,8 +1588,6 @@ defmodule PrismWeb.ShellLive do
     }
   end
 
-  defp desktop_block(_socket, _frame), do: nil
-
   defp hold_prefs(socket, %{id: id}, %{
          "prefs" => %{"document" => document, "revision" => revision}
        }),
@@ -1462,13 +1599,23 @@ defmodule PrismWeb.ShellLive do
   # A write of the desktop's preferences, over the revision this view
   # handed the frame or last answered it: written, or stale with the
   # current document, which the frame is handed so it may write again
-  # over it; nothing is merged across a stale revision.
+  # over it; nothing is merged across a stale revision. A shared thread's
+  # page holds no person's preferences, and its writes are refused.
   defp write_prefs(
          socket,
-         %{key: {:canvas, _subject}, desktop: %{} = desktop} = frame,
+         %{key: {:canvas, subject}, desktop: %{} = desktop} = frame,
          document,
          call
        ) do
+    if shared?(subject),
+      do: answer_prefs(socket, frame, call, "refused", "invalid_argument"),
+      else: write_own_prefs(socket, frame, desktop, document, call)
+  end
+
+  defp write_prefs(socket, frame, _document, call),
+    do: answer_prefs(socket, frame, call, "refused", "invalid_argument")
+
+  defp write_own_prefs(socket, frame, desktop, document, call) do
     %{revision: revision} = held_prefs(socket, frame)
 
     case Compendium.put_desktop_prefs(
@@ -1488,9 +1635,6 @@ defmodule PrismWeb.ShellLive do
         answer_prefs(socket, frame, call, "refused", refusal_class(reason))
     end
   end
-
-  defp write_prefs(socket, frame, _document, call),
-    do: answer_prefs(socket, frame, call, "refused", "invalid_argument")
 
   defp canvas_key(%{reference: %{publisher: publisher, name: name}}),
     do: Prima.EntryRef.canvas_key(publisher, name)
@@ -2026,18 +2170,23 @@ defmodule PrismWeb.ShellLive do
 
     Enum.reduce(frame_ids, socket, fn frame_id, socket ->
       case Enum.find(frames, &(&1.id == frame_id)) do
-        %{key: key} ->
-          canvas = Frames.canvas_of(key)
-          tinctures = installed(socket, canvas)
-
-          socket
-          |> push_event("canvas_installed", %{frame: frame_id, tinctures: tinctures})
-          |> update(:told, &Map.put(&1, canvas, tinctures))
-
-        nil ->
-          socket
+        %{key: key} -> push_installed_to(socket, frame_id, Frames.canvas_of(key))
+        nil -> socket
       end
     end)
+  end
+
+  # A shared thread's page is told nothing of what the person installed.
+  defp push_installed_to(socket, frame_id, canvas) do
+    if shared?(canvas) do
+      socket
+    else
+      tinctures = installed(socket, canvas)
+
+      socket
+      |> push_event("canvas_installed", %{frame: frame_id, tinctures: tinctures})
+      |> update(:told, &Map.put(&1, canvas, tinctures))
+    end
   end
 
   defp canvas_frame_ids(frames),
@@ -2605,26 +2754,21 @@ defmodule PrismWeb.ShellLive do
       else: show_subject(socket, "daily")
   end
 
-  # Thread `subject` picked: the canvas it draws (`drawn/1`), a workspace
-  # thread's arrangement read when it is not held yet (`read_held/2`),
-  # the apps it places held and every other thread's canvas and apps
-  # hidden (`Prism.Frames.show_thread/6`), and that canvas decided
+  # Thread `subject` picked: its canvas, a workspace thread's arrangement
+  # read when it is not held yet (`read_held/2`), the apps it places held
+  # and every other thread's canvas and apps hidden
+  # (`Prism.Frames.show_thread/6`), and that canvas decided
   # (`show_canvas/1`).
   defp show_subject(socket, subject) do
-    canvas = drawn(subject)
-    socket = socket |> read_held(canvas) |> read_playground(subject)
+    socket = socket |> read_held(subject) |> read_playground(subject)
     %{context: ctx, posture: posture} = socket.assigns
-    arrangement = thread_arrangement(socket.assigns, canvas)
+    arrangement = thread_arrangement(socket.assigns, subject)
 
     socket
-    |> frames(&Frames.show_thread(ctx, &1, canvas, arrangement, cards(socket), posture))
+    |> frames(&Frames.show_thread(ctx, &1, subject, arrangement, cards(socket), posture))
     |> show_canvas()
     |> tell_panel(subject)
   end
-
-  # The canvas a pick draws: its own, and the daily thread's for a shared
-  # thread, which runs none of its own.
-  defp drawn(subject), do: if(shared?(subject), do: "daily", else: subject)
 
   defp shared?(subject), do: Prima.UUID7.id?(subject, "sth")
 
@@ -2718,6 +2862,10 @@ defmodule PrismWeb.ShellLive do
   defp read_held(socket, "daily"), do: socket
 
   defp read_held(socket, thread) do
+    if shared?(thread), do: socket, else: read_held_workspace(socket, thread)
+  end
+
+  defp read_held_workspace(socket, thread) do
     case Map.get(socket.assigns.arrangements, thread) do
       %{base: %{}} ->
         socket
@@ -2764,8 +2912,15 @@ defmodule PrismWeb.ShellLive do
       apps: posture_apps(document, posture)
     }
 
-    assign(socket, :arrangement, [daily | workspace])
+    assign(socket, :arrangement, [daily | workspace] ++ shared_entry(socket.assigns))
   end
+
+  # The shared thread last picked under the person's seat, whose page its
+  # canvas is (`open_page/2`): it places no app.
+  defp shared_entry(%{shared: %{id: id, title: title}}),
+    do: [%{id: id, title: title, tincture: nil, apps: [], shared: true}]
+
+  defp shared_entry(_assigns), do: []
 
   # The thread a canvas frame is opened for, as its handshake carries it.
   defp thread_of(%{id: "daily"}), do: %{kind: "daily", id: "daily", title: @daily_title}
@@ -2817,6 +2972,13 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
+  # A shared thread's page frame stands until a change of the page ends
+  # its credential (`Sanctum.SharedThreads`): one revoked is let go, so
+  # the page that stands now opens in its place. A store that does not
+  # answer keeps it.
+  defp runs?(socket, frame, %{shared: true}),
+    do: binding(socket.assigns.context, frame) != {:error, :revoked}
+
   defp runs?(socket, %{reference: reference}, entry) do
     running = Prima.EntryRef.build("t", reference.publisher, reference.name)
 
@@ -2841,6 +3003,8 @@ defmodule PrismWeb.ShellLive do
     |> decide_canvas(entry)
   end
 
+  defp decide_canvas(socket, %{shared: true} = entry), do: open_page(socket, entry)
+
   defp decide_canvas(socket, entry) do
     cond do
       MapSet.member?(socket.assigns.spent, entry.id) ->
@@ -2857,6 +3021,24 @@ defmodule PrismWeb.ShellLive do
 
       true ->
         assign(socket, :showing, :none)
+    end
+  end
+
+  # A shared thread's page, read through the person's seat
+  # (`Aqua.thread_canvas/2`), drawn for every member whatever they
+  # installed (`Prism.Frames.page_card/1`); a thread with no page shows
+  # no canvas.
+  defp open_page(socket, %{id: id, title: title}) do
+    ctx = socket.assigns.context
+    thread = %{kind: "shared", id: id, title: handshake_title(title)}
+
+    with {:ok, page} <- Aqua.thread_canvas(ctx, id),
+         {:ok, card} <- Frames.page_card(page) do
+      socket
+      |> frames(&Frames.open_thread(ctx, &1, thread, card))
+      |> assign(:showing, :canvas)
+    else
+      _no_page -> assign(socket, :showing, :none)
     end
   end
 
@@ -3222,9 +3404,15 @@ defmodule PrismWeb.ShellLive do
     %{instance: instance, user_id: user_id} = socket.assigns.context
 
     case Sanctum.SharedThreads.get(instance, user_id, id) do
-      {:ok, %{status: "active"}} -> {socket, id}
-      {:ok, _closed} -> {socket, {:refused, "That thread has been archived."}}
-      {:error, _unseated} -> {socket, nil}
+      {:ok, %{status: "active"} = thread} ->
+        title = PrismWeb.SharedThreadLive.title(thread)
+        {socket |> assign(:shared, %{id: id, title: title}) |> entries(), id}
+
+      {:ok, _closed} ->
+        {socket, {:refused, "That thread has been archived."}}
+
+      {:error, _unseated} ->
+        {socket, nil}
     end
   end
 
@@ -3238,26 +3426,24 @@ defmodule PrismWeb.ShellLive do
   defp switch_canvas({socket, {:refused, sentence}}), do: put_flash(socket, :error, sentence)
 
   # The thread picked, named again, is placed as it now stands, so a
-  # canvas it runs since it was drawn opens at once. A pick that draws the
-  # canvas drawn now (the daily thread's, for a shared thread) moves the
-  # pick alone.
+  # canvas it runs since it was drawn opens at once. A pick of the canvas
+  # drawn now moves the pick alone.
   defp switch_canvas({socket, subject}) do
     %{context: ctx, frames: frames, shown: pick} = socket.assigns
     leaving = Frames.visible_canvas(frames)
-    canvas = drawn(subject)
 
     cond do
       subject == pick ->
         place(socket)
 
-      canvas == leaving ->
+      subject == leaving ->
         show_subject(socket, subject)
 
       true ->
         socket
         |> frames(&CanvasValidation.cancel(ctx, &1, leaving))
-        |> read_held(canvas)
-        |> drop_outdated(canvas)
+        |> read_held(subject)
+        |> drop_outdated(subject)
         |> show_subject(subject)
     end
   end
@@ -3388,13 +3574,16 @@ defmodule PrismWeb.ShellLive do
   # under the person's seat. One no longer seated or closed is let go: as
   # `previous` it is forgotten; as the pick, `previous` is picked in its
   # place when it still stands, else the daily thread, and neither names
-  # it after. A read the store does not answer keeps it.
+  # it after. One that stands, as the pick, has its canvas shown as it now
+  # stands (`show_canvas/1`), so a page placed since is drawn, and one
+  # placed over the page drawn replaces it. A read the store does not
+  # answer keeps it.
   defp seat_changed(%{assigns: %{shown: pick, previous: previous}} = socket, id)
        when id in [pick, previous] do
     %{instance: instance, user_id: user_id} = socket.assigns.context
 
     case Sanctum.SharedThreads.get(instance, user_id, id) do
-      {:ok, %{status: "active"}} -> socket
+      {:ok, %{status: "active"}} -> if id == pick, do: show_canvas(socket), else: socket
       {:error, {:unavailable, _what}} -> socket
       _closed_or_unseated -> unseat(socket, id)
     end
@@ -4209,6 +4398,31 @@ defmodule PrismWeb.ShellLive do
       </.live_component>
 
       <%!-- The shell's own chrome: no frame draws it or reaches it. --%>
+      <div
+        :if={@link_drawn}
+        id="shell-link"
+        data-test="shell-link"
+        class="absolute top-2 left-1/2 z-[67] flex max-w-[90%] -translate-x-1/2 items-center gap-2 rounded-md bg-black/70 px-3 py-2 text-sm text-white"
+      >
+        <a
+          role="link"
+          tabindex="0"
+          phx-click="canvas_link_open"
+          phx-keydown="canvas_link_open"
+          phx-key="Enter"
+          class="cursor-pointer truncate underline"
+        >
+          {@link_drawn.url}
+        </a>
+        <button
+          type="button"
+          phx-click="canvas_link_dismiss"
+          aria-label="Dismiss"
+          class="text-white/70 hover:text-white"
+        >
+          &times;
+        </button>
+      </div>
       <button
         id="shell-devices"
         type="button"

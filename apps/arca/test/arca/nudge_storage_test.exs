@@ -179,7 +179,8 @@ defmodule Arca.NudgeStorageTest do
           canvas: "t:alice.board:1.0.0",
           acts: [%{"card" => id, "act" => "dismiss"}],
           person_id: actor.user_id,
-          origin: :interactive
+          origin: :interactive,
+          frame_credential: Arca.Test.Cards.frame!(actor, workspace.id, actor.user_id).id
         })
     end
 

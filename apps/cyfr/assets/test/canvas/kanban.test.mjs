@@ -11,6 +11,8 @@ import assert from "node:assert/strict"
 import {readFileSync, readdirSync} from "node:fs"
 import {describe, test} from "node:test"
 
+import {fixture} from "../sdk/support.mjs"
+
 import {
   BLANK,
   CARDS,
@@ -18,6 +20,9 @@ import {
   DONE_REFUSED,
   EMPTY,
   FIRST,
+  LINK_GONE,
+  LINK_NOT_OPENED,
+  STALE,
   STAYS,
   answerCard,
   board,
@@ -32,13 +37,17 @@ import {
   moveCard,
   movable,
   openEdit,
+  openLink,
   paramsKey,
+  prose,
   resynced,
+  saveEdit,
   snapshotted,
   start
-} from "../../../../../seed/entries/local/t/kanban/1.0.0/src/model.ts"
+} from "../../../../../seed/entries/local/t/kanban/1.1.0/src/model.ts"
+import * as model from "../../../../../seed/entries/local/t/kanban/1.1.0/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/kanban/1.0.0/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/kanban/1.1.0/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 
 const read = (path) => readFileSync(new URL(path, VERSION), "utf8")
@@ -60,7 +69,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve))
 // `answers`.
 function sdk() {
   const opens = []
-  const calls = {ready: 0, card: [], show: []}
+  const calls = {ready: 0, card: [], show: [], openLink: []}
   const answers = []
   const cyfr = {
     thread: {kind: "workspace", id: THREAD, title: "Move the blog"},
@@ -82,6 +91,13 @@ function sdk() {
     },
     show(file) {
       calls.show.push(file)
+    },
+    // cyfr.links's answer, each link with its place (the SDK's own tests
+    // hold its grammar); the model reads it only as prose's argument.
+    links: () => [],
+    openLink(card, revision, url) {
+      calls.openLink.push([card, revision, url])
+      return Promise.resolve(answers.shift() ?? {outcome: "opened"})
     },
     ready() {
       calls.ready += 1
@@ -214,17 +230,20 @@ describe("a move", () => {
     assert.deepEqual(moveAct(card(view, "Walk at noon"), "doing"), {
       card: wire("Walk at noon").id,
       act: "change",
-      set: {params: {streak: 4, days: [true, false, true], goal: 1.5, column: "doing"}}
+      set: {params: {streak: 4, days: [true, false, true], goal: 1.5, column: "doing"}},
+      base: wire("Walk at noon").revision
     })
     assert.deepEqual(moveAct(card(view, "Ship the site"), "next"), {
       card: wire("Ship the site").id,
       act: "change",
-      set: {params: {column: "next", color: null}}
+      set: {params: {column: "next", color: null}},
+      base: wire("Ship the site").revision
     })
     assert.deepEqual(moveAct(card(view, "Old addresses keep working"), "next"), {
       card: wire("Old addresses keep working").id,
       act: "change",
-      set: {params: {column: "next"}}
+      set: {params: {column: "next"}},
+      base: wire("Old addresses keep working").revision
     })
     // To the column it stands in, nothing is sent.
     assert.equal(moveAct(card(view, "Ship the site"), "doing"), null)
@@ -354,17 +373,267 @@ describe("an open card's acts", () => {
     assert.deepEqual(editAct(edit, {title: "Old links keep working", text: note.text}), {
       card: note.id,
       act: "change",
-      set: {title: "Old links keep working"}
+      set: {title: "Old links keep working"},
+      base: wire("Old addresses keep working").revision
     })
     assert.equal(editAct(edit, {title: note.title, text: note.text}), null)
   })
 })
 
+// The shared thread of the wire's vector, as the SDK's tests read it: a
+// canvas's open on a chat of several people.
+const SHARED = fixture.shared.handshake.valid[0].reply.canvas.thread
+
+describe("a shared thread", () => {
+  test("is drawn as a workspace thread is: its title, and the open and finished cards its summary counts", () => {
+    assert.equal(SHARED.kind, "shared")
+    assert.deepEqual(bound(EMPTY, SHARED).thread, {kind: "shared", id: SHARED.id, title: SHARED.title})
+    // Its picture: the vector's cards under the chat's own item.
+    const items = workspace.picture.map((it) => (it.kind === "thread" ? {...it, id: SHARED.id, title: SHARED.title, at_work: []} : it))
+    const state = snapshotted(items.reduce((held, it) => fold(held, it, it.revision), resynced(bound(EMPTY, SHARED))))
+    const shared = board(state)
+    const own = board(pictured(workspace.picture))
+    assert.equal(shared.title, SHARED.title)
+    assert.deepEqual([shared.openCount, shared.finished], [own.openCount, own.finished])
+    assert.deepEqual(shared.columns, own.columns)
+    // Before the picture, the handshake's title stands.
+    assert.equal(board(bound(EMPTY, SHARED)).title, SHARED.title)
+    assert.match(component("Kanban"), /<h1>\{view\.title\}<\/h1>\s*\{state\.told && \(\s*<p className="tabular">\s*\{view\.openCount\} open · \{view\.finished\} finished/)
+  })
+
+  test("an empty board there says what is true there: a card appears when someone adds one or asks their Aqua to, as no Aqua writes one unasked", () => {
+    assert.match(page(), /\{empty && <p className="empty">\{emptyWords\(state\.thread\)\}<\/p>\}/)
+    assert.doesNotMatch(page(), /Aqua writes them here as you talk/)
+    assert.equal(model.emptyWords(bound(EMPTY, SHARED).thread), "No cards yet. A card appears here when someone adds one or asks their Aqua to.")
+    // A thread of the person's own keeps its words.
+    assert.equal(model.emptyWords({kind: "workspace", id: "t", title: "T"}), "No cards yet. Aqua writes them here as you talk.")
+    assert.equal(model.emptyWords({kind: "daily", id: "daily", title: ""}), "No cards yet. Aqua writes them here as you talk.")
+  })
+})
+
+describe("a change's base", () => {
+  // A card read at revision 1, and the same card at revision 2, changed by
+  // someone else before the person's save or drop.
+  const first = told("kb_based", 1, {title: "Book the ferry", text: "Before Friday"})
+  const later = {...first, text: "Before Thursday", revision: 2}
+  const at = (items) => card(board(pictured([...workspace.picture, ...items])), "Book the ferry")
+
+  test("an Edit begun on revision 1 saves with base 1 after revision 2 arrived; a stale answer keeps it open on the person's words, now on revision 2, to save again or cancel", async () => {
+    const {cyfr, calls, answers} = sdk()
+    const edit = openEdit(at([first]))
+    assert.equal(edit.base, 1)
+    assert.equal(at([first, later]).text, "Before Thursday")
+    const values = {title: "Book the early ferry", text: "Before Friday"}
+    answers.push({outcome: "refused", reason: "stale", at: 0, revision: 2})
+    // Nothing to say where the person pressed: the Edit's own line says it.
+    assert.equal(await saveEdit(cyfr, edit, values), undefined)
+    assert.deepEqual(calls.card, [[{card: "kb_based", act: "change", set: {title: "Book the early ferry"}, base: 1}]])
+    // Told, the person saves again over revision 2.
+    assert.equal(edit.base, 2)
+    assert.equal(model.editNote(edit, at([first, later])), model.UNSAVED)
+    assert.equal(model.UNSAVED, "Not saved: this card changed while you were typing; it now reads as shown above. Save again to replace it with your words.")
+    // What saving again replaces stands above the person's words.
+    assert.deepEqual(model.standing(edit, at([first, later])), {title: "Book the ferry", text: "Before Thursday"})
+    assert.equal(model.standing(edit, at([first])), null)
+    assert.equal(await saveEdit(cyfr, edit, values), null)
+    assert.deepEqual(calls.card[1], [{card: "kb_based", act: "change", set: {title: "Book the early ferry"}, base: 2}])
+    // Only a Save that stands closes Edit.
+    assert.match(component("CardItem"), /if \(reason === undefined\) return;\s*if \(reason === null\) close\(\);\s*say\(reason\);/)
+  })
+
+  test("a Save refused stale before the card as it now stands is drawn offers no second Save until it is, and says the card is on its way", async () => {
+    const {cyfr, answers} = sdk()
+    const edit = openEdit(at([first]))
+    answers.push({outcome: "refused", reason: "stale", at: 0, revision: 2})
+    assert.equal(await saveEdit(cyfr, edit, {title: "Book the early ferry", text: "Before Friday"}), undefined)
+    // Revision 2 is not drawn yet: nothing stands above the words, and no Save.
+    assert.equal(model.standing(edit, at([first])), null)
+    assert.equal(model.saveable(edit, at([first])), false)
+    assert.equal(model.editNote(edit, at([first])), model.COMING)
+    assert.equal(model.COMING, "Not saved: this card changed while you were typing. The card as it now stands is on its way, and Save comes back once it is shown above.")
+    // Drawn: it stands above the words, the line says a second Save replaces it, and Save is offered.
+    assert.deepEqual(model.standing(edit, at([first, later])), {title: "Book the ferry", text: "Before Thursday"})
+    assert.equal(model.editNote(edit, at([first, later])), model.UNSAVED)
+    assert.equal(model.saveable(edit, at([first, later])), true)
+    // The page offers Save only when saveable.
+    const item = component("CardItem")
+    assert.match(item, /\{saveable\(open\.edit, card\) && \(\s*<button type="button" className="chip action" onClick=\{\(\) => saveEdit\(cyfr, open\.edit, open\.values, redraw\)\.then\(saved\)\}>/)
+    assert.doesNotMatch(item, /setSending|!sending/)
+  })
+
+  test("an Edit open while its card is moved on another screen keeps the person's words where the card is drawn now, and says the card changed", () => {
+    const before = at([first])
+    let edits = model.beginEdit(new Map(), before)
+    const {edit} = edits.get("kb_based")
+    assert.deepEqual(edits.get("kb_based").values, {title: "Book the ferry", text: "Before Friday"})
+    edits = model.keepWords(edits, edit, {title: "Book the early ferry", text: "Before Friday"})
+    // Someone moves it to Doing: revision 2, drawn in another column.
+    const moved = card(board(pictured([...workspace.picture, first, {...first, revision: 2, params: {column: "doing"}}])), "Book the ferry")
+    assert.equal([before.column, moved.column].join(), "new,doing")
+    const found = edits.get(moved.id)
+    assert.deepEqual(found.values, {title: "Book the early ferry", text: "Before Friday"})
+    assert.equal(found.edit.base, 1)
+    assert.equal(model.editNote(found.edit, moved), model.CHANGED)
+    assert.equal(model.CHANGED, "This card changed while you were typing; it now reads as shown above. Your words stay here until you save or cancel.")
+    assert.equal(model.editNote(found.edit, before), null)
+    const item = component("CardItem")
+    assert.match(item, /onChange=\{\(event\) => write\(\{ \.\.\.open\.values, title: event\.target\.value \}\)\}/)
+    assert.match(item, /\{editNote\(open\.edit, card\) && <p className="reason">\{editNote\(open\.edit, card\)\}<\/p>\}/)
+    // The card as it stands now is drawn above the person's words.
+    assert.deepEqual(model.standing(found.edit, moved), {title: "Book the ferry", text: "Before Friday"})
+    assert.match(item, /const now = open && standing\(open\.edit, card\);/)
+    assert.match(item, /<div className="edit">\s*\{now && \(\s*<p className="muted">\s*Now on the card: <b>\{now\.title\}<\/b>\s*\{now\.text && ` · \$\{now\.text\}`\}\s*<\/p>\s*\)\}\s*<input aria-label="Title"/)
+    // Cancel lets the words go.
+    assert.equal(model.endEdit(edits, edit).get(moved.id), undefined)
+  })
+
+  test("a Save pending while its card is moved is the Edit drawn in the new column, offers no second Save, and once accepted closes it there", async () => {
+    const {cyfr, calls} = sdk()
+    let edits = model.beginEdit(new Map(), at([first]))
+    const {edit} = edits.get("kb_based")
+    edits = model.keepWords(edits, edit, {title: "Book the early ferry", text: "Before Friday"})
+    let answer
+    cyfr.card = (acts) => {
+      calls.card.push(acts)
+      return new Promise((resolve) => (answer = resolve))
+    }
+    const saving = saveEdit(cyfr, edit, edits.get("kb_based").values)
+    // Moved meanwhile: drawn in Doing, its Edit there the one whose Save is on its way.
+    const moved = card(board(pictured([...workspace.picture, first, {...first, revision: 2, params: {column: "doing"}}])), "Book the ferry")
+    assert.equal(edits.get(moved.id).edit, edit)
+    assert.equal(model.saveable(edit, moved), false)
+    answer({outcome: "accepted"})
+    assert.equal(await saving, null)
+    assert.equal(calls.card.length, 1)
+    // The accepted Save closes that Edit wherever its card is drawn by then;
+    // a later Edit of the same card is not closed by it.
+    assert.equal(model.endEdit(edits, edit).get(moved.id), undefined)
+    const again = model.beginEdit(model.endEdit(edits, edit), moved)
+    assert.equal(model.endEdit(again, edit), again)
+    // The page holds the Edits above the cards; a CardItem drawn again in
+    // another column keeps none of its own.
+    assert.match(component("Kanban"), /const \[edits, setEdits\] = useState<Edits>\(\(\) => new Map\(\)\);/)
+    assert.match(component("Kanban"), /open=\{edits\.get\(card\.id\) \?\? null\}\s*setEdits=\{setEdits\}/)
+    const item = component("CardItem")
+    assert.doesNotMatch(item, /useState<Edit/)
+    assert.match(item, /const close = \(\) => open && setEdits\(\(edits\) => endEdit\(edits, open\.edit\)\);/)
+  })
+
+  test("an Edit whose card is finished, dismissed or deleted on another screen stays with the person's words to copy and says why, with no Save", () => {
+    let edits = model.beginEdit(new Map(), at([first]))
+    edits = model.keepWords(edits, edits.get("kb_based").edit, {title: "Book the early ferry", text: "Before Friday"})
+    const openIds = (items) => board(pictured([...workspace.picture, ...items])).columns.flatMap((column) => column.cards.map((c) => c.id))
+    // Still open: nothing is left.
+    assert.deepEqual(model.leftEdits(edits, openIds([first])), [])
+    // Finished: drawn in Done, no longer in a column.
+    const [finished] = model.leftEdits(edits, openIds([first, {...first, revision: 2, stands: "done"}]))
+    assert.deepEqual(finished.values, {title: "Book the early ferry", text: "Before Friday"})
+    // Dismissed or deleted: gone from the picture.
+    assert.equal(model.leftEdits(edits, openIds([])).length, 1)
+    assert.equal(model.GONE, "This card was finished or removed, so your change can't be saved to it. Your words stay here to copy.")
+    // The page draws each one with the words, GONE and Close, and no Save.
+    const kanban = component("Kanban")
+    assert.match(kanban, /const gone = leftEdits\(\s*edits,\s*view\.columns\.flatMap\(\(column\) => column\.cards\.map\(\(card\) => card\.id\)\),\s*\);/)
+    assert.match(kanban, /\{gone\.map\(\(open\) => \(\s*<LeftEdit key=\{open\.edit\.card\} open=\{open\} close=\{\(\) => setEdits\(\(now\) => endEdit\(now, open\.edit\)\)\} \/>/)
+    const drawn = component("LeftEdit")
+    assert.match(drawn, /<input aria-label="Title" readOnly value=\{open\.values\.title\} \/>/)
+    assert.match(drawn, /<textarea aria-label="Text" rows=\{3\} readOnly value=\{open\.values\.text\} \/>/)
+    assert.match(drawn, /<p className="reason">\{GONE\}<\/p>/)
+    assert.doesNotMatch(drawn, /Save/)
+  })
+
+  test("a drag begun on revision 1 moves with base 1, and a stale answer lets the move go so the card stands where revision 2 keeps it", async () => {
+    const {cyfr, calls, answers} = sdk()
+    const dragged = at([first])
+    answers.push({outcome: "refused", reason: "stale", at: 0, revision: 2})
+    assert.equal(await moveCard(cyfr, dragged, "doing"), STALE)
+    assert.deepEqual(calls.card, [[{card: "kb_based", act: "change", set: {params: {column: "doing"}}, base: 1}]])
+    assert.equal(moveAct(at([first, later]), "doing").base, 2)
+    // The drag sends the card it was pressed on; a refused move is let go.
+    assert.match(component("Kanban"), /const press = \(card: CardView, event: ReactPointerEvent<HTMLElement>\) => \{[\s\S]*if \(outcome && "column" in outcome\) move\(card, outcome\.column\);/)
+    assert.match(component("Kanban"), /moveCard\(cyfr, card, column\)\.then\(\(text\) => \{\s*if \(text === null\) return;\s*setMoving/)
+  })
+})
+
+describe("a card's links", () => {
+  const TEXT = "Tickets at (https://ferry.example/book?day=fri), the plan at https://cyfr.example/visit/shr_trip? " +
+    "Not javascript:alert(1), not www.ferry.example, not https://ada@ferry.example/ and not ferry.example/https://x"
+  const note = card(board(pictured([...workspace.picture, told("kb_links", 7, {title: "Ferry", text: TEXT})])), "Ferry")
+
+  test("draw each link the SDK found where it placed it, and the words around it as text", () => {
+    // cyfr.links(TEXT) as the SDK answers it: each link with its place.
+    const found = [{url: "https://ferry.example/book?day=fri", start: 12, end: 46}, {url: "https://cyfr.example/visit/shr_trip", start: 61, end: 96}]
+    const pieces = prose(TEXT, found)
+    assert.deepEqual(pieces.filter((piece) => "link" in piece).map((piece) => piece.link), found.map((link) => link.url))
+    assert.equal(pieces.map((piece) => piece.link ?? piece.text).join(""), TEXT)
+    assert.deepEqual(prose("No address here", []), [{text: "No address here"}])
+    assert.deepEqual(prose("", []), [])
+  })
+
+  test("a link's press asks CYFR to open it with the card, the revision drawn and the address, and says what opened nothing", async () => {
+    const {cyfr, calls, answers} = sdk()
+    assert.equal(await openLink(cyfr, note, "https://ferry.example/book?day=fri"), null)
+    answers.push({outcome: "refused", reason: "not_found"})
+    assert.equal(model.linkWords(await openLink(cyfr, note, "https://cyfr.example/visit/shr_trip"), note), model.LINK_REFUSED)
+    answers.push({outcome: "cancelled"})
+    assert.equal(model.linkWords(await openLink(cyfr, note, "https://ferry.example/book?day=fri"), note), LINK_NOT_OPENED)
+    assert.deepEqual(calls.openLink, [
+      ["kb_links", 7, "https://ferry.example/book?day=fri"],
+      ["kb_links", 7, "https://cyfr.example/visit/shr_trip"],
+      ["kb_links", 7, "https://ferry.example/book?day=fri"]
+    ])
+    // The page draws an open card's text and a finished card's this way.
+    const drawn = component("Prose")
+    assert.match(drawn, /prose\(card\.text, cyfr\.links\(card\.text\)\)/)
+    assert.match(drawn, /<button key=\{index\} type="button" className="link" onClick=\{\(\) => openLink\(cyfr, card, piece\.link\)\.then\(setMissed\)\}>/)
+    assert.match(component("CardItem"), /\{card\.text && <Prose card=\{card\} \/>\}/)
+    assert.match(component("ClosedItem"), /\{card\.text && <Prose card=\{card\} \/>\}/)
+    assert.doesNotMatch(page(), /<p className="text">\{card\.text\}<\/p>/)
+  })
+  test("a link CYFR did not open says what is true: the card changed since it was drawn, or the link, still on it, is not one a card opens", async () => {
+    const note = card(board(pictured([...workspace.picture, told("kb_links", 7, {title: "Ferry", text: TEXT})])), "Ferry")
+    const {cyfr, answers} = sdk()
+    answers.push({outcome: "refused", reason: "not_found"}, {outcome: "refused", reason: "not_found"})
+    // A visit address still on the card at the revision the page holds.
+    assert.equal(model.linkWords(await openLink(cyfr, note, "https://cyfr.example/visit/shr_trip"), note), model.LINK_REFUSED)
+    // A card the page holds newer by the time the answer came.
+    const missed = await openLink(cyfr, note, "https://cyfr.example/visit/shr_trip")
+    assert.equal(model.linkWords(missed, {...note, revision: note.revision + 1}), LINK_GONE)
+    assert.equal(model.LINK_REFUSED, "This link can't be opened from a card")
+    assert.equal(LINK_GONE, "This card just changed: press the link again if it is still there")
+  })
+  test("a link refused before the card's newer picture is drawn says the card changed once that picture is drawn, with no second press", async () => {
+    const note = card(board(pictured([...workspace.picture, told("kb_links", 7, {title: "Ferry", text: TEXT})])), "Ferry")
+    const {cyfr, calls, answers} = sdk()
+    // A title-only change made revision 8; the page still draws 7 when CYFR's refusal comes.
+    answers.push({outcome: "refused", reason: "not_found"})
+    const missed = await openLink(cyfr, note, "https://ferry.example/book?day=fri")
+    assert.deepEqual(missed, {revision: 7, refused: true})
+    assert.equal(model.linkWords(missed, note), model.LINK_REFUSED)
+    // Revision 8 is drawn: the same press's line says the card changed.
+    const renamed = card(board(pictured([...workspace.picture, told("kb_links", 8, {title: "The ferry", text: TEXT})])), "The ferry")
+    assert.equal(model.linkWords(missed, renamed), LINK_GONE)
+    assert.equal(calls.openLink.length, 1)
+    // The page reads the line against the card it draws, not as the answer came.
+    const drawn = component("Prose")
+    assert.match(drawn, /\{missed !== null && <span className="reason bad"> \{linkWords\(missed, card\)\}<\/span>\}/)
+    assert.doesNotMatch(drawn, /latest/)
+  })
+  test("a link is drawn exactly where the SDK placed it, with no search of the text: each address once, where it is", () => {
+    const TWO = "see https://example.org/a and https://example.org"
+    const placed = [{url: "https://example.org/a", start: 4, end: 25}, {url: "https://example.org", start: 30, end: 49}]
+    assert.deepEqual(prose(TWO, placed), [{text: "see "}, {link: "https://example.org/a"}, {text: " and "}, {link: "https://example.org"}])
+    // An address inside a word before the one the SDK found stays text.
+    const INSIDE = "xhttps://example.org then https://example.org"
+    assert.deepEqual(prose(INSIDE, [{url: "https://example.org", start: 26, end: 45}]), [{text: "xhttps://example.org then "}, {link: "https://example.org"}])
+  })
+})
+
 describe("the manifest", () => {
-  test("is the kanban at 1.0.0, reading the cards alone, with the four acts and the columns as its params", () => {
+  test("is the kanban at 1.1.0, reading the cards alone, with the four acts and the columns as its params", () => {
     const m = manifest()
     assert.equal(m.name, "kanban")
-    assert.equal(m.version, "1.0.0")
+    assert.equal(m.version, "1.1.0")
     assert.equal(m.type, undefined)
     const block = m.tincture
     assert.deepEqual(Object.keys(block).sort(), ["build", "canvas", "entry", "icon", "tagline"])
@@ -377,19 +646,20 @@ describe("the manifest", () => {
     assert.deepEqual(shape.fields.column.labels, Object.fromEntries(COLUMNS.map((c) => [c.id, c.label])))
   })
 
-  test("declares no feed or preference, and the page asks the SDK for nothing but the cards, their acts and a file", () => {
+  test("declares no feed or preference, and the page asks the SDK for nothing but the cards, their acts, a file and a card's links", () => {
     const block = manifest().tincture
     for (const key of ["feeds", "prefs", "chrome", "widgets"]) {
       assert.equal(block[key], undefined, key)
       assert.equal(block.canvas[key], undefined, key)
     }
     const sdkType = read("src/model.ts").match(/export interface Sdk \{([\s\S]*?)\n\}/)[1]
-    assert.deepEqual([...sdkType.matchAll(/^ {2}(?:readonly )?(\w+)[(:]/gm)].map((m) => m[1]), ["on", "stream", "thread", "card", "show", "ready"])
+    assert.deepEqual([...sdkType.matchAll(/^ {2}(?:readonly )?(\w+)[(:]/gm)].map((m) => m[1]), ["on", "stream", "thread", "card", "show", "links", "openLink", "ready"])
     assert.match(read("src/cyfr.d.ts"), /declare const cyfr: import\("\.\/model"\)\.Sdk;/)
-    // The page calls the SDK at its start and in a press's handler, never
-    // while it draws.
+    // The page calls the SDK at its start and in a press's handler; while it
+    // draws, it reads a card's text's links alone.
     const calls = [...page().matchAll(/(\w+)\(cyfr\b/g)].map((m) => m[1])
-    assert.deepEqual([...new Set(calls)].sort(), ["answerCard", "dismissCard", "moveCard", "saveEdit", "showFile", "start"])
+    assert.deepEqual([...new Set(calls)].sort(), ["answerCard", "dismissCard", "moveCard", "openLink", "saveEdit", "showFile", "start"])
+    assert.deepEqual([...new Set([...page().matchAll(/\bcyfr\.(\w+)\(/g)].map((m) => m[1]))], ["links"])
   })
 })
 
@@ -454,3 +724,11 @@ function reactTemplatePackages() {
   }
   return {dependencies: group("dependencies"), devDependencies: group("devDependencies")}
 }
+
+describe("a press no answer came to", () => {
+  test("says it is not known whether the change was saved, and to check the card before trying again", async () => {
+    const {cyfr, answers} = sdk()
+    answers.push({outcome: "refused", reason: "uncertain"})
+    assert.equal(await dismissCard(cyfr, card(board(pictured()), "Old addresses keep working")), "No answer came, so it is not known whether your change was saved: check the card before trying again")
+  })
+})

@@ -556,7 +556,8 @@ defmodule Arca.OneStoreFenceTest do
           canvas: "t:alice.board:1.2.0",
           acts: [%{"card" => card, "act" => "dismiss"}],
           person_id: ann,
-          origin: :interactive
+          origin: :interactive,
+          frame_credential: Arca.Test.Cards.frame!(a, id, ann).id
         })
       end
 
@@ -1251,7 +1252,7 @@ defmodule Arca.OneStoreFenceTest do
           {"rename/4", &SharedThreads.rename(server(), &1, ann, "Renamed"), {:error, :not_found},
            &match?({:ok, %{title: "Renamed"}}, &1)},
           {"archive/3", &SharedThreads.archive(server(), &1, ann), {:error, :not_found},
-           &match?({:ok, %{archived_at: %DateTime{}}}, &1)},
+           &match?({:ok, %{thread: %{archived_at: %DateTime{}}}}, &1)},
           # Reopens what archive/3's control closed.
           {"unarchive/3", &SharedThreads.unarchive(server(), &1, ann), {:error, :not_found},
            &match?({:ok, %{archived_at: nil}}, &1)},
@@ -1280,7 +1281,7 @@ defmodule Arca.OneStoreFenceTest do
            {:error, :not_found}, &match?({:ok, %{person_identifier: ^identifier}}, &1)},
           # Removes the seat seat/5's control wrote.
           {"remove/4", &SharedThreadMembers.remove(server(), &1, newcomer, ann),
-           {:error, :not_found}, &match?({:ok, %{user_id: ^newcomer}}, &1)},
+           {:error, :not_found}, &match?({:ok, %{seat: %{user_id: ^newcomer}}}, &1)},
           {"mark_read/4", &SharedThreadMembers.mark_read(server(), &1, ann, 1),
            {:error, :not_found}, &match?({:ok, :moved}, &1)},
           {"unread/2", &SharedThreadMembers.unread(server(), thread_id: &1), {:ok, []},

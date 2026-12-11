@@ -11,7 +11,18 @@ defmodule Cyfr.BusTest do
   use ExUnit.Case, async: false
 
   alias Cyfr.Bus
-  alias Cyfr.Bus.{AquaAsk, Execution, Notify, Ping, Progress, Session, VaultEntry}
+
+  alias Cyfr.Bus.{
+    AquaAsk,
+    Cards,
+    Execution,
+    FrameState,
+    Notify,
+    Ping,
+    Progress,
+    Session,
+    VaultEntry
+  }
 
   defp instance, do: Arca.Test.SuiteBoot.instance()
   defp actor(athanor_id), do: Prima.Actor.in_athanor(instance(), athanor_id)
@@ -112,7 +123,12 @@ defmodule Cyfr.BusTest do
             Bus.page_calls(),
             Bus.crew_deliveries(),
             Bus.shares(),
-            Bus.file_offers("user_1")
+            Bus.file_offers("user_1"),
+            Bus.shared_thread_cards("sth_1"),
+            Bus.shared_thread_state("sth_1"),
+            Bus.shared_thread_told("sth_1"),
+            Bus.tincture_state("t:ath_1:local.board"),
+            Bus.tincture_told("t:ath_1:local.board")
           ] do
         # Neither a CYFR's head nor a tenant's: the bus puts the CYFR on
         # as the topic reaches PubSub (`subscribe_global/2`).
@@ -131,6 +147,11 @@ defmodule Cyfr.BusTest do
                "sanctum:sessions",
                "sanctum:frame_credentials:<user_id>",
                "sanctum:shared_threads:<user_id>",
+               "shared_thread:<thread>",
+               "shared_thread_state:<thread>",
+               "shared_thread_told:<thread>",
+               "tincture_state:<scope>",
+               "tincture_told:<scope>",
                "platform:notify",
                "cyfr:schedule_completions",
                "aqua:schedule_turns",
@@ -638,6 +659,130 @@ defmodule Cyfr.BusTest do
       refute Bus.grantable?(:execution_events, false)
       refute Bus.grantable?(:sessions, false)
       refute Bus.grantable?(:no_such_topic, false)
+    end
+  end
+
+  describe "an instance row" do
+    @instance_rows [
+      shared_thread_cards: :shared_thread_cards,
+      shared_thread_state: :shared_thread_state,
+      shared_thread_told: :shared_thread_told,
+      tincture_state: :tincture_state,
+      tincture_told: :tincture_told
+    ]
+
+    test "is exactly the rows a grant names from a frame's credential row" do
+      granted = for %{granted: true} = row <- Bus.topics(), do: row.key
+      assert Enum.sort(granted) == Enum.sort(Keyword.keys(@instance_rows))
+
+      for %{granted: true} = row <- Bus.topics(), do: assert(row.scope == :global)
+    end
+
+    test "is granted with its subject, on the holder's CYFR, and never without one" do
+      %Prima.Instance{id: id} = instance()
+
+      for {key, function} <- @instance_rows do
+        assert Bus.granted_topic(actor("ath_1"), grant(key, "sth_1")) ==
+                 "i:" <> id <> ":" <> apply(Bus, function, ["sth_1"])
+
+        # Two people's frames of one shared thread hear one topic, whatever
+        # their athanors.
+        assert Bus.granted_topic(actor("ath_2"), grant(key, "sth_1")) ==
+                 Bus.granted_topic(actor("ath_1"), grant(key, "sth_1"))
+
+        for subject <- [nil, ""] do
+          assert_raise ArgumentError, fn ->
+            Bus.granted_topic(actor("ath_1"), grant(key, subject))
+          end
+        end
+      end
+    end
+
+    test "is no declaration's: grantable? refuses it, and the boot check refuses a stream naming one" do
+      for {key, _function} <- @instance_rows do
+        refute Bus.grantable?(key, true)
+        refute Bus.grantable?(key, false)
+
+        assert [finding] =
+                 Cyfr.Application.stream_topic_findings([
+                   {Some.Provider, stream("some.state", key, ~S"\A[a-z_0-9]+\z")}
+                 ])
+
+        assert finding =~ "Some.Provider declares some.state on #{inspect(key)}"
+      end
+
+      # A thread's own rows are a declaration's, with the thread as subject.
+      for key <- [:cards, :frame_state, :frame_told] do
+        assert Bus.grantable?(key, true)
+        refute Bus.grantable?(key, false)
+      end
+    end
+
+    test "a declared stream's grant names its tenant row, never an instance row" do
+      for {key, tenant} <- [
+            cards: &Bus.cards/2,
+            frame_state: &Bus.frame_state/2,
+            frame_told: &Bus.frame_told/2
+          ] do
+        topic = Bus.granted_topic(actor("ath_1"), grant(key, "sth_1"))
+        assert topic == tenant.(actor("ath_1"), "sth_1")
+        assert String.starts_with?(topic, Bus.prefix(actor("ath_1")))
+      end
+    end
+
+    test "is subscribed to on the holder's own CYFR alone, and hears what is published there" do
+      topic = Bus.granted_topic(actor("ath_1"), grant(:shared_thread_state, "sth_sub"))
+      assert :ok = Bus.subscribe(actor("ath_1"), topic)
+
+      told =
+        FrameState.global(:set,
+          scope: "sth_sub",
+          key: "board",
+          value: 1,
+          revision: 2,
+          by: "usr_1",
+          by_kind: "person"
+        )
+
+      :ok = Bus.broadcast_global(instance(), Bus.shared_thread_state("sth_sub"), told)
+      assert_receive %FrameState{scope: "sth_sub", athanor_id: nil, revision: 2}
+
+      assert :ok = Bus.unsubscribe(actor("ath_1"), topic)
+
+      other = %Prima.Instance{
+        id: Prima.Instance.new_id(),
+        activation: Prima.Instance.new_activation()
+      }
+
+      # Another CYFR's same row, and a global row no grant names, are not
+      # the subscribe door's.
+      assert {:error, :cross_tenant} =
+               Bus.subscribe(
+                 Prima.Actor.in_athanor(other, "ath_1"),
+                 topic
+               )
+
+      assert {:error, :cross_tenant} =
+               Bus.subscribe(
+                 actor("ath_1"),
+                 "i:" <> instance().id <> ":" <> Bus.frame_credentials("usr_1")
+               )
+
+      assert {:error, :cross_tenant} =
+               Bus.subscribe(actor("ath_1"), "i:" <> instance().id <> ":shared_thread")
+
+      assert Registry.keys(Cyfr.PubSub, self()) == []
+    end
+
+    test "carries a payload that names no athanor" do
+      assert %Cards{athanor_id: nil, id: "sth_1", kind: :reset} =
+               Cards.global(:reset, id: "sth_1")
+
+      assert_raise ArgumentError, fn -> Cards.global(:card, id: "sth_1") end
+
+      assert_raise ArgumentError, fn ->
+        FrameState.global(:set, scope: "s", key: "k", token: 1)
+      end
     end
   end
 

@@ -10,6 +10,7 @@ import {
   CLOSE_CODES,
   FINAL_CLOSE_CODES,
   NO_ANSWER_CLASSES,
+  PUT_REFUSALS,
   REQUEST_CANCEL_REASONS,
   REQUEST_OUTCOMES,
   ROUTES,
@@ -20,6 +21,7 @@ import {
   CANVAS_VERBS,
   VERSION,
   SUBJECT_KINDS,
+  THREAD_KINDS,
   answerLines,
   bearer,
   dataPath,
@@ -30,14 +32,19 @@ import {
   decodeShellMessage,
   decodeToFrame,
   isEventToken,
+  isActs,
   isFunctionName,
+  isLinkOpen,
   isReagentRef,
   isSubject,
+  links,
   publicIdentity,
+  putMessage,
   request,
   shellMessage,
   socketPath,
   subscribeMessage,
+  tellMessage,
   toFrameMessage,
   told,
   unsubscribeMessage
@@ -244,6 +251,121 @@ describe("the stream connection agrees with the fixture", () => {
     for (const message of refused) {
       assert.deepEqual(decodeConnectionMessage(message), {ok: false}, JSON.stringify(message))
     }
+  })
+})
+
+describe("a scope's state and tells agree with the fixture", () => {
+  const state = fixture.state
+
+  test("every put and tell the frame sends is the one its encoder writes", () => {
+    assert.deepEqual([...new Set(state.from_frame.map(({type}) => type))].sort(), ["put", "tell"])
+    for (const message of state.from_frame) {
+      const built =
+        message.type === "put"
+          ? putMessage(message.call, message.key, message.value, message.base, message.send)
+          : tellMessage(message.value)
+      assert.deepEqual(built, message, message.type)
+      assert.deepEqual(Object.keys(built), Object.keys(message), message.type)
+    }
+  })
+
+  test("a put's every answer, both streams' items and each picture's snapshot decode", () => {
+    assert.deepEqual([...PUT_REFUSALS], state.put_refusals)
+    const reasons = new Set(state.to_frame.filter(({type}) => type === "refused").map(({reason}) => reason))
+    assert.deepEqual([...reasons].sort(), [...PUT_REFUSALS].sort())
+    for (const message of state.to_frame) {
+      assert.deepEqual(decodeConnectionMessage(message), {ok: true, message}, JSON.stringify(message))
+    }
+
+    const streams = new Set(state.to_frame.filter(({type}) => type === "event").map(({stream}) => stream))
+    assert.deepEqual([...streams].sort(), ["frame.state", "frame.told"])
+    // An empty picture's snapshot still carries its revision.
+    const empty = state.to_frame.filter(
+      ({type, sub}) => type === "snapshot" && !state.to_frame.some((m) => m.type === "event" && m.sub === sub)
+    )
+    assert.ok(empty.some(({revision}) => Number.isInteger(revision)))
+  })
+
+  test("a stale put names the key's revision, and its value only while the key stands", () => {
+    const stale = state.to_frame.filter(({reason}) => reason === "stale")
+    assert.ok(stale.some((m) => "value" in m) && stale.some((m) => !("value" in m) && m.revision === 0))
+
+    const [withValue] = stale.filter((m) => "value" in m)
+    const refused = [
+      {...withValue, revision: undefined},
+      {...withValue, revision: -1},
+      {v: 1, type: "refused", call: 3, reason: "stale"},
+      {v: 1, type: "refused", call: 4, reason: "full", revision: 3},
+      {v: 1, type: "refused", call: 4, reason: "busy"},
+      {v: 1, type: "refused", call: 0, reason: "full"},
+      {v: 1, type: "saved", call: 1},
+      {v: 1, type: "saved", call: 1, revision: 2, sub: 1},
+      {v: 1, type: "snapshot", sub: 1, at: "2026-12-10T09:31:00.500000Z", revision: -1}
+    ]
+    for (const message of refused) {
+      assert.deepEqual(decodeConnectionMessage(message), {ok: false}, JSON.stringify(message))
+    }
+  })
+})
+
+describe("a shared thread's canvas agrees with the fixture", () => {
+  const shared = fixture.shared
+
+  test("its handshake reads back, carrying no prefs, and the refused ones are refused", () => {
+    assert.ok(THREAD_KINDS.includes("shared"))
+    for (const {frame, reply} of shared.handshake.valid) {
+      assert.equal("prefs" in reply.canvas, false)
+      assert.deepEqual(decodeCanvasHandshake(reply, frame), {ok: true, credential: reply.credential, canvas: reply.canvas})
+    }
+    for (const {why, frame, reply} of shared.handshake.invalid) {
+      assert.equal(decodeCanvasHandshake(reply, frame).ok, false, why)
+    }
+  })
+
+  test("its cards.changes decode, card, thread and reset items alone, the thread at work with no one", () => {
+    for (const message of shared.cards_changes) {
+      assert.deepEqual(decodeConnectionMessage(message), {ok: true, message}, JSON.stringify(message))
+    }
+    const items = shared.cards_changes.filter(({type}) => type === "event").map(({data}) => data)
+    assert.deepEqual([...new Set(items.map(({kind}) => kind))].sort(), ["card", "reset", "thread"])
+    for (const thread of items.filter(({kind}) => kind === "thread")) assert.deepEqual(thread.at_work, [])
+  })
+})
+
+describe("a card's change and its link agree with the fixture", () => {
+  test("every change names its base, and one without it is no act", () => {
+    const changes = fixture.shell
+      .filter(({verb}) => verb === "card")
+      .flatMap(({message}) => message.args.acts)
+      .filter(({act}) => act === "change")
+    assert.ok(changes.length > 0)
+    for (const change of changes) {
+      assert.ok(Number.isInteger(change.base) && change.base >= 0, JSON.stringify(change))
+      const {base: _base, ...without} = change
+      assert.equal(isActs([without]), false)
+      assert.equal(isActs([change]), true)
+    }
+  })
+
+  test("a stale answer carries the revision that stands", () => {
+    const stale = fixture.canvas.to_frame.valid.filter(({message}) => message.args.reason === "stale")
+    assert.equal(stale.length, 1)
+    assert.ok(Number.isInteger(stale[0].message.args.revision))
+  })
+
+  test("an open of a card's link decodes, and the refused ones are refused", () => {
+    const opens = fixture.shell.filter(({verb, message}) => verb === "open" && "card" in message.args)
+    assert.ok(opens.length > 0)
+    for (const {message} of opens) {
+      assert.ok(isLinkOpen(message.args))
+      assert.deepEqual(
+        links(message.args.url).map(({url}) => url),
+        [message.args.url]
+      )
+    }
+    const refused = fixture.shell_invalid.filter(({message}) => message?.verb === "open")
+    assert.ok(refused.some(({why}) => why === "an open naming both a tincture and a card's link"))
+    for (const {why, message} of refused) assert.equal(decodeShellMessage(message).ok, false, why)
   })
 })
 

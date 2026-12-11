@@ -98,6 +98,30 @@ defmodule Arca.CardsTest do
     turn
   end
 
+  # An accepted turn started under its athanor's standing, as the loop
+  # starts one.
+  defp started!(actor, thread) do
+    turn = turn!(actor, thread)
+
+    {:ok, started} =
+      TurnStorage.start(actor, turn.id, %{
+        grant: Arca.Test.Actor.grant(actor.athanor_id),
+        verify: &Arca.Test.Actor.admits/1,
+        recovery_limit: 3,
+        fence: turn.fence
+      })
+
+    started
+  end
+
+  # The athanor's standing moved: a transition raised its generation.
+  defp moved!(athanor_id) do
+    {1, _} =
+      Arca.Repo.update_all(from(a in Arca.Schemas.Athanor, where: a.id == ^athanor_id),
+        inc: [security_generation: 1]
+      )
+  end
+
   defp cancel!(actor, turn) do
     {:ok, _} =
       TurnStorage.finish(actor, turn.id, "cancelled", Map.merge(@grant, %{fence: turn.fence}))
@@ -146,19 +170,57 @@ defmodule Arca.CardsTest do
     })
   end
 
+  # A send from a live frame of the actor's person bound to `frame`, the
+  # thread's own binding unless named.
   defp canvas(actor, thread, acts, frame \\ nil) do
+    binding = frame || thread.id
+
     Cards.send(actor, thread.id, %{
-      frame: frame || thread.id,
+      frame: binding,
       canvas: @canvas,
       acts: acts,
       person_id: actor.user_id,
-      origin: :interactive
+      origin: :interactive,
+      frame_credential: if(is_binary(binding), do: own_frame!(actor, binding).id)
     })
+  end
+
+  # A send from the frame `frame`, a credential row, bound to `binding`.
+  defp own_send(actor, thread, frame, acts, binding \\ nil) do
+    Cards.send(actor, thread.id, %{
+      frame: binding || thread.id,
+      canvas: @canvas,
+      acts: acts,
+      person_id: actor.user_id,
+      origin: :interactive,
+      frame_credential: frame.id
+    })
+  end
+
+  defp own_frame!(actor, binding), do: Arca.Test.Cards.frame!(actor, binding)
+
+  # The workspace thread's own canvas named, by a turn that then ends.
+  defp name!(actor, workspace, canvas) do
+    turn = turn!(actor, workspace)
+
+    {:ok, _} =
+      Threads.name_workspace(actor, turn.id, workspace.id, %{fence: turn.fence, canvas: canvas})
+
+    cancel!(actor, turn)
   end
 
   defp card(actor, thread, id) do
     {:ok, %{cards: cards}} = Cards.read(actor, thread.id)
     Enum.find_value(cards, fn %{card: card} -> card.id == id && card end)
+  end
+
+  # The revision a page reads of a card, which its change names as its
+  # base: 1 for a card the thread does not reach.
+  defp rev(actor, thread, id) do
+    case card(actor, thread, id) do
+      %Prima.Card{revision: revision} -> revision
+      nil -> 1
+    end
   end
 
   defp first(id), do: Arca.Repo.get!(Message, id)
@@ -361,7 +423,7 @@ defmodule Arca.CardsTest do
     end
 
     @tag :own_connections
-    test "a canvas's change and Aqua's put of params get two revisions, and the later value stands whole" do
+    test "a canvas's change on the revision it read and Aqua's put of params at once: the act lands first or is stale" do
       actor = unboxed_athanor!()
 
       {day, turn, id, key} =
@@ -381,18 +443,22 @@ defmodule Arca.CardsTest do
             act(actor, day, %{
               "card" => id,
               "act" => "change",
-              "set" => %{"params" => %{"zoom" => 2, "pin" => "home"}}
+              "set" => %{"params" => %{"zoom" => 2, "pin" => "home"}},
+              "base" => 1
             })
           end,
           fn -> put(actor, turn, [%{"card" => key, "params" => %{"zoom" => 3}}]) end
         )
 
-      assert {:ok, %{card_rev: mine_rev}} = mine
-      assert {:ok, [%{revision: aqua_rev}]} = aquas
-      assert Enum.sort([mine_rev, aqua_rev]) == [2, 3]
+      # The act names the revision its page read: it lands before Aqua's
+      # put, or after it is refused stale with the revision Aqua's put
+      # left; Aqua's put lands either way and its value stands.
+      case mine do
+        {:ok, %{card_rev: 2}} -> assert {:ok, [%{revision: 3}]} = aquas
+        {:error, {:stale, 2}} -> assert {:ok, [%{revision: 2}]} = aquas
+      end
 
-      later = if mine_rev == 3, do: %{"zoom" => 2, "pin" => "home"}, else: %{"zoom" => 3}
-      assert unboxed(fn -> card(actor, day, id) end).fields["params"] == later
+      assert unboxed(fn -> card(actor, day, id) end).fields["params"] == %{"zoom" => 3}
     end
   end
 
@@ -666,7 +732,12 @@ defmodule Arca.CardsTest do
       assert %{status: "answered"} = first(id)
       refute state(actor, workspace) == "needs_you"
 
-      change = %{"card" => id, "act" => "change", "set" => %{"title" => "Which day?"}}
+      change = %{
+        "card" => id,
+        "act" => "change",
+        "set" => %{"title" => "Which day?"},
+        "base" => 2
+      }
 
       assert {:ok, %{card_rev: 3, kind: "card", content: "Which day?"}} =
                act(actor, workspace, change)
@@ -696,7 +767,10 @@ defmodule Arca.CardsTest do
       {:ok, _} = act(actor, day, %{"card" => group, "act" => "dismiss"})
       {:ok, _} = act(actor, day, %{"card" => dismissed, "act" => "dismiss"})
       before = length(rows(day.id))
-      change = fn id -> %{"card" => id, "act" => "change", "set" => %{"text" => "x"}} end
+
+      change = fn id ->
+        %{"card" => id, "act" => "change", "set" => %{"text" => "x"}, "base" => 1}
+      end
 
       assert {:error, :dismissed} = act(actor, day, change.(dismissed))
       assert {:error, :hidden} = act(actor, day, change.(inside))
@@ -914,6 +988,46 @@ defmodule Arca.CardsTest do
   # ---- a canvas's send -----------------------------------------------------
 
   describe "a canvas's send" do
+    # The provider names the frame's credential; every end of an own
+    # thread's frame (its canvas named anew, the person's layout
+    # published) revokes it, so it is read live at the act's commit, as a
+    # shared thread's act reads it.
+    test "in an own thread needs its frame's credential live at commit: a canvas named anew " <>
+           "and a layout published each revoke it, and nothing lands",
+         %{actor: actor} do
+      workspace = workspace!(actor)
+      [%{id: id}] = aqua!(actor, workspace, [%{"title" => "Plan"}])
+      named = own_frame!(actor, workspace.id)
+      name!(actor, workspace, "t:bob.kanban")
+      before = length(rows(workspace.id))
+
+      assert {:error, :revoked} =
+               own_send(actor, workspace, named, [change(id, %{"text" => "x"}, 1)])
+
+      assert length(rows(workspace.id)) == before
+
+      # A person whose id a layout names.
+      person = %{actor | user_id: "usr_cards_layout"}
+      day = day!(person)
+      [%{id: daily_card}] = aqua!(person, day, [%{"title" => "Today"}])
+      drawn = own_frame!(person, "daily")
+
+      {:ok, _} =
+        Arca.Layouts.publish(
+          person,
+          person.user_id,
+          %Prima.Layout{Prima.Layout.default() | daily: "t:bob.day", workspace: "t:bob.work"},
+          0
+        )
+
+      before = length(rows(day.id))
+
+      assert {:error, :revoked} =
+               own_send(person, day, drawn, [change(daily_card, %{"text" => "x"}, 1)], "daily")
+
+      assert length(rows(day.id)) == before
+    end
+
     test "every act or none: three changes write three rows in the server's voice, of no turn, each naming the canvas",
          %{actor: actor} do
       workspace = workspace!(actor)
@@ -922,7 +1036,12 @@ defmodule Arca.CardsTest do
         aqua!(actor, workspace, [%{"title" => "A"}, %{"title" => "B"}, %{"title" => "C"}])
 
       change = fn id, title ->
-        %{"card" => id, "act" => "change", "set" => %{"title" => title}}
+        %{
+          "card" => id,
+          "act" => "change",
+          "set" => %{"title" => title},
+          "base" => rev(actor, workspace, id)
+        }
       end
 
       assert {:ok, %{rows: written, recorded: true}} =
@@ -971,7 +1090,8 @@ defmodule Arca.CardsTest do
                  canvas: "not a reference",
                  acts: [change.(a, "x")],
                  person_id: actor.user_id,
-                 origin: :interactive
+                 origin: :interactive,
+                 frame_credential: own_frame!(actor, workspace.id).id
                })
     end
 
@@ -990,7 +1110,7 @@ defmodule Arca.CardsTest do
       assert {:error, {:entry, 1, :hidden}} =
                canvas(actor, workspace, [
                  %{"card" => group, "act" => "dismiss"},
-                 %{"card" => inner, "act" => "change", "set" => %{"text" => "x"}}
+                 %{"card" => inner, "act" => "change", "set" => %{"text" => "x"}, "base" => 1}
                ])
 
       assert length(rows(workspace.id)) == before
@@ -1028,9 +1148,9 @@ defmodule Arca.CardsTest do
                  actor,
                  wednesday,
                  [
-                   %{"card" => a, "act" => "change", "set" => %{"title" => "A2"}},
+                   %{"card" => a, "act" => "change", "set" => %{"title" => "A2"}, "base" => 1},
                    %{"card" => b, "act" => "dismiss"},
-                   %{"card" => c, "act" => "change", "set" => %{"title" => "C2"}}
+                   %{"card" => c, "act" => "change", "set" => %{"title" => "C2"}, "base" => 1}
                  ],
                  "daily"
                )
@@ -1095,7 +1215,17 @@ defmodule Arca.CardsTest do
          %{actor: actor, held: held} do
       day = day!(actor)
       [%{id: id}] = aqua!(actor, day, [%{"title" => "Note"}])
-      change = fn t -> [%{"card" => id, "act" => "change", "set" => %{"text" => t}}] end
+
+      change = fn t ->
+        [
+          %{
+            "card" => id,
+            "act" => "change",
+            "set" => %{"text" => t},
+            "base" => rev(actor, day, id)
+          }
+        ]
+      end
 
       # A first send refused records nothing.
       assert {:error, {:entry, 1, :named_twice}} =
@@ -1125,7 +1255,12 @@ defmodule Arca.CardsTest do
       [%{id: a}, %{id: b}] = aqua!(actor, workspace, [%{"title" => "A"}, %{"title" => "B"}])
 
       move = fn id, column ->
-        %{"card" => id, "act" => "change", "set" => %{"params" => %{"column" => column}}}
+        %{
+          "card" => id,
+          "act" => "change",
+          "set" => %{"params" => %{"column" => column}},
+          "base" => rev(actor, workspace, id)
+        }
       end
 
       assert {:ok, %{rows: [moved_a, moved_b], recorded: false}} =
@@ -1142,7 +1277,7 @@ defmodule Arca.CardsTest do
       # move beside it and the moves before stay out, nor hold its quiet.
       assert {:ok, %{rows: [titled, moved_again], recorded: true}} =
                canvas(actor, workspace, [
-                 %{"card" => a, "act" => "change", "set" => %{"title" => "A2"}},
+                 %{"card" => a, "act" => "change", "set" => %{"title" => "A2"}, "base" => 2},
                  move.(b, "doing")
                ])
 
@@ -1172,7 +1307,7 @@ defmodule Arca.CardsTest do
         for %{id: id} <- cards do
           {:ok, %{rows: [row]}} =
             canvas(actor, workspace, [
-              %{"card" => id, "act" => "change", "set" => %{"text" => "x"}}
+              %{"card" => id, "act" => "change", "set" => %{"text" => "x"}, "base" => 1}
             ])
 
           row.id
@@ -1328,7 +1463,10 @@ defmodule Arca.CardsTest do
       tuesday = day!(actor)
       [%{id: c1}] = aqua!(actor, monday, [%{"title" => "C1"}])
       [%{id: c2}] = aqua!(actor, tuesday, [%{"title" => "C2"}])
-      change = fn id -> [%{"card" => id, "act" => "change", "set" => %{"text" => "x"}}] end
+
+      change = fn id ->
+        [%{"card" => id, "act" => "change", "set" => %{"text" => "x"}, "base" => 1}]
+      end
 
       {:ok, %{rows: [r1]}} = canvas(actor, tuesday, change.(c1), "daily")
       {:ok, %{rows: [r2]}} = canvas(actor, tuesday, change.(c2), "daily")
@@ -1354,7 +1492,7 @@ defmodule Arca.CardsTest do
         canvas(
           actor,
           tuesday,
-          [%{"card" => c1, "act" => "change", "set" => %{"text" => "x"}}],
+          [%{"card" => c1, "act" => "change", "set" => %{"text" => "x"}, "base" => 1}],
           "daily"
         )
 
@@ -1374,7 +1512,10 @@ defmodule Arca.CardsTest do
       tuesday = day!(actor)
       [%{id: c1}] = aqua!(actor, monday, [%{"title" => "C1"}])
       [%{id: c2}] = aqua!(actor, tuesday, [%{"title" => "C2"}])
-      change = fn id -> [%{"card" => id, "act" => "change", "set" => %{"text" => "x"}}] end
+
+      change = fn id ->
+        [%{"card" => id, "act" => "change", "set" => %{"text" => "x"}, "base" => 1}]
+      end
 
       {:ok, %{recorded: true}} = canvas(actor, tuesday, change.(c1), "daily")
       [record] = records(actor, tuesday)
@@ -1393,7 +1534,9 @@ defmodule Arca.CardsTest do
       [%{id: id}] = aqua!(actor, day, [%{"title" => "Note"}])
 
       {:ok, %{rows: [row]}} =
-        canvas(actor, day, [%{"card" => id, "act" => "change", "set" => %{"text" => "x"}}])
+        canvas(actor, day, [
+          %{"card" => id, "act" => "change", "set" => %{"text" => "x"}, "base" => 1}
+        ])
 
       quiet!([row.id])
       [record] = records(actor, day)
@@ -1747,6 +1890,506 @@ defmodule Arca.CardsTest do
 
       assert length(rows(day.id)) == before
     end
+  end
+
+  # ---- a shared thread ------------------------------------------------------
+
+  describe "a shared thread's cards" do
+    setup %{actor: actor} do
+      if :ets.whereis(Prima.RateLimiter.table_name()) == :undefined,
+        do: start_supervised!(Prima.RateLimiter)
+
+      # The frame's invocation rate is the host's setting; Arca's own
+      # suite runs with none installed, so this case installs the two
+      # keys an act reads, and restores the empty installation after.
+      if is_nil(Arca.PlatformSettings.installed()) do
+        on_exit(&Arca.PlatformSettings.uninstall/0)
+
+        Arca.PlatformSettings.install_defaults!(%{
+          "frame_invocation_max" => %{default: 120, stale: :serve},
+          "frame_invocation_window_ms" => %{default: 60_000, stale: :serve}
+        })
+      end
+
+      Arca.Test.Actor.athanor!("ath_a")
+      mine = Arca.Test.Actor.owner_id()
+      actor = %{actor | user_id: mine}
+      theirs = owner_of("ath_a")
+      other = Arca.Test.Actor.local(athanor_id: "ath_a", user_id: theirs)
+
+      {:ok, thread} =
+        Arca.SharedThreads.create(Arca.Test.Actor.platform(), %{title: "Plans", created_by: mine})
+
+      {:ok, _} =
+        Arca.SharedThreadMembers.seat(Arca.Test.Actor.platform(), thread.id, theirs, mine)
+
+      {:ok, actor: actor, other: other, thread: thread, mine: mine, theirs: theirs}
+    end
+
+    # The standing a page's placement holds Aqua's turn to
+    # (`Arca.SharedThreads.set_page/5`), checked at the put's commit.
+    test "Aqua's put there needs its turn started and standing at commit: a turn only " <>
+           "accepted, and a started one whose athanor's standing moved under the same fence, " <>
+           "write nothing",
+         %{actor: actor, thread: thread} do
+      accepted = turn!(actor, day!(actor))
+
+      assert {:error, :missing_grant} =
+               shared_put(actor, accepted, thread, [%{"title" => "Trip"}])
+
+      cancel!(actor, accepted)
+
+      started = started!(actor, day!(actor))
+      assert {:ok, [_]} = shared_put(actor, started, thread, [%{"title" => "Trip"}])
+      moved!(actor.athanor_id)
+
+      assert {:error, :not_standing} =
+               shared_put(actor, started, thread, [%{"title" => "Boat"}])
+
+      assert Arca.Repo.aggregate(
+               from(m in Message, where: m.thread_id == ^thread.id and m.kind == "card"),
+               :count
+             ) == 1
+    end
+
+    test "a member's act lands for every member, its row of no athanor naming that member",
+         %{actor: actor, other: other, thread: thread, mine: mine} do
+      [%{id: id}] = shared_aqua!(other, thread, [%{"title" => "Trip"}])
+
+      assert {:ok, %{rows: [row], recorded: false}} =
+               shared_act(actor, thread, [change(id, %{"text" => "Saturday"}, 1)])
+
+      assert %{athanor_id: nil, kind: "card", author: "system", card_rev: 2, turn_id: nil} =
+               first(row.id)
+
+      assert %{"card" => %{"act" => "change", "canvas" => @canvas, "by" => ^mine}} =
+               Threads.payload(first(row.id))
+
+      for reader <- [actor, other] do
+        assert %{revision: 2, fields: %{"text" => "Saturday"}} = shared_card(reader, thread, id)
+      end
+    end
+
+    test "Aqua's and an act's rows land through the thread's one insert, each naming its member; an own thread is refused",
+         %{actor: actor, other: other, thread: thread, theirs: theirs} do
+      turn = started!(other, day!(other))
+
+      assert {:ok, [%{id: id, key: "C1", revision: 1}]} =
+               shared_put(other, turn, thread, [%{"title" => "Trip"}])
+
+      assert %{athanor_id: nil, thread_id: thread_id, turn_id: nil} = first(id)
+      assert thread_id == thread.id
+      assert %{"by" => ^theirs, "set" => %{"title" => "Trip"}} = Threads.payload(first(id))
+
+      # An own thread is no shared thread: its one insert refuses it, and
+      # a put naming it lands nowhere.
+      day = day!(actor)
+      own_turn = started!(actor, day)
+      before = length(rows(day.id))
+
+      assert {:ok, {:error, :not_found}} =
+               Arca.Repo.locking_transaction(fn ->
+                 Arca.SharedMessages.insert!(
+                   day.id,
+                   %{kind: "card", author: "aqua", sent_by: "aqua", card_rev: 1, content: "x"},
+                   DateTime.utc_now()
+                 )
+               end)
+
+      assert {:error, :thread_not_found} =
+               shared_put(actor, own_turn, day, [%{"title" => "Mine"}])
+
+      assert length(rows(day.id)) == before
+    end
+
+    test "each field names who set it, by an act or by an Aqua, and no turn or execution id",
+         %{actor: actor, other: other, thread: thread, mine: mine, theirs: theirs} do
+      [%{id: id, key: key}] = shared_aqua!(actor, thread, [%{"title" => "Trip"}])
+      [_] = shared_aqua!(other, thread, [%{"card" => key, "text" => "By train", "base" => 1}])
+
+      {:ok, _} =
+        shared_act(actor, thread, [change(id, %{"params" => %{"column" => "next"}}, 2)])
+
+      card = shared_card(other, thread, id)
+
+      assert %{
+               "title" => %{by: ^mine, kind: :aqua},
+               "text" => %{by: ^theirs, kind: :aqua},
+               "params" => %{by: ^mine, kind: :person}
+             } = card.field_by
+
+      for row <- rows(thread.id), do: assert(%{turn_id: nil, execution_id: nil} = row)
+    end
+
+    test "a change names its base: none is refused, an old one stale with the current revision",
+         %{actor: actor, other: other, thread: thread} do
+      [%{id: id, key: key}] = shared_aqua!(actor, thread, [%{"title" => "Trip"}])
+      before = length(rows(thread.id))
+
+      assert {:error, {:entry, 0, :invalid_act}} =
+               shared_act(actor, thread, [
+                 %{"card" => id, "act" => "change", "set" => %{"text" => "x"}}
+               ])
+
+      # Two screens opened the card at revision 1; the first saves, and
+      # the second, its picture at revision 2 by then, saves on 1.
+      {:ok, _} = shared_act(actor, thread, [change(id, %{"text" => "first"}, 1)])
+
+      assert {:error, {:entry, 0, {:stale, 2}}} =
+               shared_act(other, thread, [change(id, %{"text" => "second"}, 1)])
+
+      # Aqua's edit names its base too.
+      assert {:error, {:entry, 0, {:stale, 2}}} =
+               shared_aqua(other, thread, [%{"card" => key, "text" => "third", "base" => 1}])
+
+      assert {:error, {:entry, 0, {"base", :invalid}}} =
+               shared_aqua(other, thread, [%{"card" => key, "text" => "third"}])
+
+      assert length(rows(thread.id)) == before + 1
+      assert %{revision: 2, fields: %{"text" => "first"}} = shared_card(other, thread, id)
+    end
+
+    test "in an own thread a change on an old base is stale too", %{actor: actor} do
+      day = day!(actor)
+      [%{id: id}] = aqua!(actor, day, [%{"title" => "Note"}])
+
+      {:ok, _} = act(actor, day, change(id, %{"text" => "first"}, 1))
+      assert {:error, {:stale, 2}} = act(actor, day, change(id, %{"text" => "second"}, 1))
+      assert {:error, :invalid_act} = act(actor, day, Map.delete(change(id, %{}, 2), "base"))
+      assert %{revision: 2, fields: %{"text" => "first"}} = card(actor, day, id)
+    end
+
+    test "every end of the frame's right refuses its act by the revoked credential, writing nothing",
+         %{actor: actor, other: other, thread: thread, mine: mine, theirs: theirs} do
+      [%{id: id}] = shared_aqua!(actor, thread, [%{"title" => "Trip"}])
+      platform = Arca.Test.Actor.platform()
+
+      # A page replaced and a denial each revoke the frame's credential
+      # and leave the seat standing.
+      for _end <- [:page_replaced, :denied] do
+        credential = credential!(actor, thread)
+        {:ok, _} = Arca.FrameCredentials.revoke(actor, credential.id)
+
+        assert {:error, :revoked} =
+                 shared_act(actor, thread, [change(id, %{"text" => "x"}, 1)], credential)
+      end
+
+      # A person who left and sat again with the same page still holds a
+      # credential that left's end revoked.
+      credential = credential!(other, thread)
+      {:ok, _} = Arca.SharedThreadMembers.leave(platform, thread.id, theirs)
+      {:ok, _} = Arca.FrameCredentials.revoke(other, credential.id)
+      {:ok, _} = Arca.SharedThreadMembers.seat(platform, thread.id, theirs, mine)
+
+      assert {:error, :revoked} =
+               shared_act(other, thread, [change(id, %{"text" => "x"}, 1)], credential)
+
+      # Another thread's, another person's and an unknown credential are
+      # no credential of this act.
+      {:ok, elsewhere} =
+        Arca.SharedThreads.create(platform, %{title: "Elsewhere", created_by: mine})
+
+      for credential <- [credential!(actor, elsewhere), %{id: "frc_none"}] do
+        assert {:error, :revoked} =
+                 shared_act(actor, thread, [change(id, %{"text" => "x"}, 1)], credential)
+      end
+
+      assert {:error, :revoked} =
+               shared_act(
+                 other,
+                 thread,
+                 [change(id, %{"text" => "x"}, 1)],
+                 credential!(actor, thread)
+               )
+
+      # A removal and a close refuse it.
+      credential = credential!(other, thread)
+      {:ok, _} = Arca.SharedThreadMembers.remove(platform, thread.id, theirs, mine)
+
+      assert {:error, :thread_not_found} =
+               shared_act(other, thread, [change(id, %{"text" => "x"}, 1)], credential)
+
+      credential = credential!(actor, thread)
+      {:ok, _} = Arca.SharedThreads.archive(platform, thread.id, mine)
+
+      assert {:error, :archived} =
+               shared_act(actor, thread, [change(id, %{"text" => "x"}, 1)], credential)
+
+      assert [_] = rows(thread.id)
+      assert {:error, :not_found} = shared_read(actor, thread)
+    end
+
+    test "a batch takes one request of the seat's allowance an act: one past what is left is " <>
+           "refused whole, writing nothing, and one at it lands and spends it",
+         %{actor: actor, thread: thread, mine: mine} do
+      ids = for title <- ~w(A B C), do: hd(shared_aqua!(actor, thread, [%{"title" => title}])).id
+      instance = actor.instance
+      {:ok, max} = Arca.PlatformSettings.effective(instance, "frame_invocation_max")
+      {:ok, window} = Arca.PlatformSettings.effective(instance, "frame_invocation_window_ms")
+
+      # Two requests left.
+      for _ <- 1..(max - 2)//1,
+          do: Prima.RateLimiter.check({:frame_seat, instance.id, thread.id, mine}, max, window)
+
+      before = length(rows(thread.id))
+      three = for id <- ids, do: change(id, %{"text" => "x"}, 1)
+      assert {:error, {:rate_limited, _seconds}} = shared_act(actor, thread, three)
+      assert length(rows(thread.id)) == before
+
+      assert {:ok, %{rows: [_, _]}} = shared_act(actor, thread, Enum.take(three, 2))
+
+      assert {:error, {:rate_limited, _seconds}} =
+               shared_act(actor, thread, [List.last(three)])
+    end
+
+    test "two frames of one seat share one allowance there, and an own thread charges none",
+         %{actor: actor, thread: thread, mine: mine} do
+      [%{id: id}] = shared_aqua!(actor, thread, [%{"title" => "Trip"}])
+      instance = actor.instance
+      {:ok, max} = Arca.PlatformSettings.effective(instance, "frame_invocation_max")
+      {:ok, window} = Arca.PlatformSettings.effective(instance, "frame_invocation_window_ms")
+
+      for _ <- 2..max//1,
+          do: Prima.RateLimiter.check({:frame_seat, instance.id, thread.id, mine}, max, window)
+
+      one = credential!(actor, thread)
+      two = credential!(actor, thread)
+      assert {:ok, _} = shared_act(actor, thread, [change(id, %{"text" => "x"}, 1)], one)
+
+      assert {:error, {:rate_limited, _seconds}} =
+               shared_act(actor, thread, [change(id, %{"text" => "y"}, 2)], two)
+
+      day = day!(actor)
+      [%{id: own}] = aqua!(actor, day, [%{"title" => "Mine"}])
+
+      for _ <- 1..max,
+          do: Prima.RateLimiter.check({:frame_seat, instance.id, day.id, mine}, max, window)
+
+      assert {:ok, _} = act(actor, day, change(own, %{"text" => "x"}, 1))
+    end
+
+    test "a told act marks each seat its toggles cover and stamps the state's send, recording nothing; params alone mark nothing",
+         %{actor: actor, other: other, thread: thread, mine: mine, theirs: theirs} do
+      [%{id: id}] = shared_aqua!(actor, thread, [%{"title" => "Trip"}])
+      toggles!(thread, mine, send_others: true)
+      toggles!(thread, theirs, send_others: true)
+
+      {:ok, _} = shared_act(actor, thread, [change(id, %{"params" => %{"column" => "next"}}, 1)])
+      assert marks(thread) == %{mine => {nil, nil}, theirs => {nil, nil}}
+      assert is_nil(sent_at(thread))
+
+      newest = Enum.max(Enum.map(rows(thread.id), & &1.seq))
+      {:ok, _} = shared_act(other, thread, [change(id, %{"title" => "Trip!"}, 2)])
+
+      # The other member's toggle covers others' sends; the sender's own
+      # covers none of theirs.
+      assert marks(thread) == %{mine => {newest, 0}, theirs => {nil, nil}}
+      assert %DateTime{} = sent_at(thread)
+      assert records(actor, %{id: thread.id}) == []
+      assert records(other, %{id: thread.id}) == []
+    end
+
+    test "an Aqua's card put marks no seat and stamps no send, every toggle on",
+         %{actor: actor, other: other, thread: thread, mine: mine, theirs: theirs} do
+      toggles!(thread, mine, send_mine: true, send_others: true)
+      toggles!(thread, theirs, send_mine: true, send_others: true)
+
+      # One member's Aqua makes a card and the other's edits it: an Aqua's
+      # own write tells nobody's Aqua.
+      [%{key: key}] = shared_aqua!(other, thread, [%{"title" => "Trip"}])
+      [_] = shared_aqua!(actor, thread, [%{"card" => key, "text" => "By train", "base" => 1}])
+
+      assert marks(thread) == %{mine => {nil, nil}, theirs => {nil, nil}}
+      assert is_nil(sent_at(thread))
+    end
+
+    test "Aqua's put with its turn ended between admission and commit changes nothing",
+         %{actor: actor, thread: thread} do
+      turn = turn!(actor, day!(actor))
+      cancel!(actor, turn)
+      assert {:error, _ended} = shared_put(actor, turn, thread, [%{"title" => "Late"}])
+      assert rows(thread.id) == []
+    end
+
+    test "a read is through the seat and the thread open: no jobs, no files, its own thread alone",
+         %{actor: actor, thread: thread, mine: mine} do
+      [%{id: id}] = shared_aqua!(actor, thread, [%{"title" => "Trip"}])
+
+      assert {:ok, %{cards: [entry], jobs: [], jobs_more: 0, thread: %{id: thread_id}}} =
+               shared_read(actor, thread)
+
+      assert thread_id == thread.id
+      assert %{key: "C1", jobs: [], files: [], threads: [^thread_id], card: %{id: ^id}} = entry
+
+      stranger = Arca.Test.Actor.local(athanor_id: "ath_b", user_id: owner_of("ath_b"))
+      Arca.Test.Actor.athanor!("ath_b")
+      assert {:error, :not_found} = shared_read(stranger, thread)
+
+      # An athanor's own side answers the thread as one it may not see.
+      assert {:error, :not_found} = Cards.read(actor, thread.id)
+
+      {:ok, _} = Arca.SharedThreads.archive(Arca.Test.Actor.platform(), thread.id, mine)
+      assert {:error, :not_found} = shared_read(actor, thread)
+    end
+
+    test "the daily binding reads none of a shared thread's cards", %{
+      actor: actor,
+      thread: thread
+    } do
+      day = day!(actor)
+      [_] = shared_aqua!(actor, thread, [%{"title" => "Shared"}])
+      [%{id: own}] = aqua!(actor, day, [%{"title" => "Own"}])
+      assert {:ok, %{cards: [%{card: %{id: ^own}}]}} = Cards.read(actor, day.id)
+    end
+
+    test "a write there is announced with its thread and no athanor", %{
+      actor: actor,
+      thread: thread
+    } do
+      ref = make_ref()
+      me = self()
+      handler = "cards-test-#{inspect(ref)}"
+
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:cyfr, :arca, :card, :changed],
+          fn _event, measurements, metadata, _ -> send(me, {ref, measurements, metadata}) end,
+          nil
+        )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+      [%{id: id}] = shared_aqua!(actor, thread, [%{"title" => "Told"}])
+      told = %{instance: actor.instance, athanor_id: nil, thread_id: thread.id}
+      assert_received {^ref, %{count: 1}, ^told}
+
+      {:ok, _} = shared_act(actor, thread, [change(id, %{"text" => "x"}, 1)])
+      assert_received {^ref, %{count: 1}, ^told}
+    end
+  end
+
+  defp owner_of(athanor_id) do
+    {:ok, row} = Arca.Athanors.get(Arca.Test.Actor.platform(), athanor_id)
+    row.owner_user_id
+  end
+
+  defp change(id, set, base), do: %{"card" => id, "act" => "change", "set" => set, "base" => base}
+
+  # A shared thread's side is the platform's, naming the person or the
+  # athanor whose turn writes.
+  defp platform, do: Arca.Test.Actor.platform()
+
+  # Under the turn's standing: its fence and its stamp's check (the
+  # identity domain's rule, as the gate's check spells it).
+  defp shared_put(actor, turn, thread, entries) do
+    Cards.put(platform(), turn.id, %{
+      fence: turn.fence,
+      grant: :stored,
+      verify: &Arca.Test.Actor.verify/1,
+      cards: entries,
+      thread: thread.id,
+      athanor_id: actor.athanor_id
+    })
+  end
+
+  defp shared_aqua(actor, thread, entries) do
+    turn = started!(actor, day!(actor))
+    answer = shared_put(actor, turn, thread, entries)
+    cancel!(actor, turn)
+    answer
+  end
+
+  defp shared_aqua!(actor, thread, entries) do
+    {:ok, results} = shared_aqua(actor, thread, entries)
+    results
+  end
+
+  # A frame credential of the actor's person, bound to `thread`, of the
+  # page the thread names: one is named first where it names none, since
+  # a shared thread's frame is minted only for its page.
+  defp credential!(actor, thread) do
+    digest = paged!(thread.id)
+
+    {:ok, row} =
+      Arca.FrameCredentials.mint(actor, %{
+        user_id: actor.user_id,
+        publisher: "alice",
+        name: "board",
+        version: "1.2.0",
+        version_digest: digest,
+        frame_id: "frm_#{System.unique_integer([:positive])}",
+        source_kind: "session",
+        source_id: "c2Vzc2lvbi1oYXNo",
+        deadline: DateTime.add(DateTime.utc_now(), 600, :second),
+        thread: thread.id
+      })
+
+    row
+  end
+
+  defp paged!(thread_id) do
+    case Arca.Repo.one!(
+           from(t in Arca.Schemas.Thread, where: t.id == ^thread_id, select: t.page_digest)
+         ) do
+      nil ->
+        digest = "sha256:" <> String.duplicate("a", 64)
+
+        {1, _} =
+          Arca.Repo.update_all(from(t in Arca.Schemas.Thread, where: t.id == ^thread_id),
+            set: [page_ref: "t:alice.board:1.2.0", page_digest: digest, page_by: "someone"]
+          )
+
+        digest
+
+      digest ->
+        digest
+    end
+  end
+
+  defp shared_act(actor, thread, acts, credential \\ nil) do
+    credential = credential || credential!(actor, thread)
+
+    Cards.send(platform(), thread.id, %{
+      frame: thread.id,
+      canvas: @canvas,
+      acts: acts,
+      person_id: actor.user_id,
+      origin: :interactive,
+      frame_credential: credential.id
+    })
+  end
+
+  defp shared_read(actor, thread), do: Cards.read(platform(), thread.id, user: actor.user_id)
+
+  defp shared_card(actor, thread, id) do
+    {:ok, %{cards: cards}} = shared_read(actor, thread)
+    Enum.find_value(cards, fn %{card: card} -> card.id == id && card end)
+  end
+
+  defp toggles!(thread, user_id, set) do
+    {1, _} =
+      from(m in Arca.Schemas.SharedThreadMember,
+        where: m.thread_id == ^thread.id and m.user_id == ^user_id
+      )
+      |> Arca.Repo.update_all(set: set)
+  end
+
+  defp marks(thread) do
+    from(m in Arca.Schemas.SharedThreadMember,
+      where: m.thread_id == ^thread.id and m.status == "active",
+      select: {m.user_id, {m.told_seq, m.told_revision}}
+    )
+    |> Arca.Repo.all()
+    |> Map.new()
+  end
+
+  defp sent_at(thread) do
+    Arca.Repo.one(
+      from(f in Arca.Schemas.FrameState,
+        where: f.scope == ^thread.id and f.key == "",
+        select: f.sent_at
+      )
+    )
   end
 
   # What the thread's writes announced so far, dropped.

@@ -282,6 +282,19 @@ defmodule Arca.TurnStorage do
     as `carried_by` on the rows it tells and records the rest of the
     batch, if any, for the person and origin it names
     (`Arca.Cards.carried!/4`).
+  - `:nudge` — the row tells that a page sent (`Aqua.Crew`), once the
+    scope's sends pause: `%{scope, quiet}` for a `canvas_send` record of
+    an own thread or the shelf, which comes with its `:receipt`, or
+    `%{thread, user_id, seq, revision, quiet}` for a shared thread's
+    marked seat. For a seat, under the shared thread's lock, it takes the
+    seat's marks (`Arca.SharedThreadMembers.take_marks!/2`): a seat that
+    ended answers `{:error, :seat_gone}`, marks already clear
+    `{:error, :unmarked}`, marks other than `seq` and `revision`
+    `{:error, :marks_moved}`, each with nothing written. Then, for
+    either, the scope's state head (`Arca.FrameState.read/4`'s `:head`,
+    read as the seat or as the athanor) must have had no send stamped
+    within `quiet` seconds by the database's clock
+    (`{:error, {:not_quiet, milliseconds_left}}`).
 
   A retired crew thread admits nothing (`{:error, :thread_retired}`). A
   person's message in a workspace thread is new work there: how its work
@@ -342,6 +355,7 @@ defmodule Arca.TurnStorage do
             still_asked!(actor, Map.get(attrs, :reply_address))
             batch = Map.get(attrs, :batch)
             if batch, do: Arca.Cards.due!(actor, thread, batch, Map.get(attrs, :receipt))
+            if nudge = Map.get(attrs, :nudge), do: nudged!(actor, nudge)
 
             # What a stopped answer would open or join the person stopped:
             # the steered turn's row, held above, keeps nothing of it.
@@ -408,6 +422,53 @@ defmodule Arca.TurnStorage do
   end
 
   def accept_message(%Prima.Actor{}, _thread_id, _attrs), do: {:error, :no_athanor}
+
+  # A page's nudge lands only while its scope's sends have paused, and a
+  # seat's only with the marks it names, which it takes: a retry finds them
+  # clear and lands nothing. The marks are taken under the shared thread's
+  # lock, as a send sets them.
+  # arca:db-raise-ok inside the caller's transaction
+  defp nudged!(actor, %{
+         thread: thread_id,
+         user_id: user_id,
+         seq: seq,
+         revision: revision,
+         quiet: quiet
+       }) do
+    if is_nil(Arca.SharedThreads.lock!(thread_id)), do: Arca.Repo.rollback(:seat_gone)
+
+    case Arca.SharedThreadMembers.take_marks!(actor, thread_id) do
+      %{told_seq: ^seq, told_revision: ^revision} -> :ok
+      %{told_seq: nil} -> Arca.Repo.rollback(:unmarked)
+      %{} -> Arca.Repo.rollback(:marks_moved)
+      :none -> Arca.Repo.rollback(:seat_gone)
+    end
+
+    quiet!(actor, {:seat, user_id}, thread_id, quiet)
+  end
+
+  defp nudged!(actor, %{scope: scope, quiet: quiet}), do: quiet!(actor, :athanor, scope, quiet)
+
+  # arca:db-raise-ok inside the caller's transaction
+  defp quiet!(actor, reader, scope, quiet) when is_integer(quiet) and quiet >= 0 do
+    case Arca.FrameState.read(actor, reader, scope, :head) do
+      {:ok, %{sent_at: %DateTime{} = sent_at}} ->
+        left =
+          DateTime.diff(
+            DateTime.add(sent_at, quiet, :second),
+            Arca.ServerMetaStorage.now!(),
+            :millisecond
+          )
+
+        if left > 0, do: Arca.Repo.rollback({:not_quiet, left}), else: :ok
+
+      {:ok, %{}} ->
+        :ok
+
+      {:error, reason} ->
+        Arca.Repo.rollback(reason)
+    end
+  end
 
   # The opening a `workspace_open` delivery starts the turn of: a row of
   # this workspace thread, still with no turn. One that has its turn
@@ -1517,6 +1578,22 @@ defmodule Arca.TurnStorage do
       when is_binary(athanor_id) and athanor_id != "" and is_binary(turn_id) and is_map(attrs) do
     Arca.Repo.Errors.bound!(actor)
     open!(own!(athanor_id, turn_id, attrs))
+  end
+
+  @doc false
+  # The open turn `turn_id` held at its fence (`held!/3`) with its
+  # standing required (the moduledoc's "The turn's standing"): `attrs`
+  # carry `grant:` (`:stored`, the turn's own stamp) and `verify:`, so a
+  # turn only accepted (`:missing_grant`) or one whose athanor's standing
+  # moved under the same fence writes nothing. An in-transaction helper
+  # for Aqua's writes outside a turn's own rows: a shared thread's page
+  # and cards, and a thread's state.
+  @spec standing_held!(Prima.Actor.t(), String.t(), map()) :: Turn.t()
+  # arca:db-raise-ok inside the caller's transaction
+  def standing_held!(%Prima.Actor{} = actor, turn_id, attrs) do
+    turn = held!(actor, turn_id, attrs)
+    _grant = standing!(actor, turn, attrs, :required)
+    turn
   end
 
   @doc false

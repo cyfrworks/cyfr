@@ -5,8 +5,9 @@ defmodule Sanctum.Gate.BulkArgumentLogTest do
   @moduledoc """
   An argument an operation declares as bulk content (`Prima.Arg`'s
   `bulk: true`) is what a log records as its size and digest, never its
-  bytes, and the catalog's bulk positions are exactly the arguments that
-  carry file content. The request log's own rows are
+  bytes, and the catalog's bulk positions are exactly the arguments whose
+  content is kept out of the log: file content, and a state value, which
+  reaches the gate declared bulk. The request log's own rows are
   `Sanctum.Gate.AttachmentBytesLogTest`'s.
   """
 
@@ -75,7 +76,7 @@ defmodule Sanctum.Gate.BulkArgumentLogTest do
   end
 
   describe "the catalog's bulk positions" do
-    test "are exactly the arguments that carry file content" do
+    test "are exactly the arguments whose content is kept out of the log: file content and a state value" do
       positions =
         for provider <- Sanctum.Catalog.available_providers(),
             tool <- provider.tools(),
@@ -85,7 +86,8 @@ defmodule Sanctum.Gate.BulkArgumentLogTest do
             do: "#{operation.tool}.#{operation.action} #{path}"
 
       # aqua.create takes no content: only the soul has a prompt, and it is
-      # edited with update, never created.
+      # edited with update, never created. A state value, a frame's or
+      # Aqua's, is logged by its size and digest as a file's content is.
       assert Enum.sort(Enum.uniq(positions)) == [
                "aqua.skill_create content",
                "aqua.skill_file content",
@@ -100,8 +102,10 @@ defmodule Sanctum.Gate.BulkArgumentLogTest do
                "shared_thread.attach files[].data",
                "source.edit edits[].content",
                "source.write content",
+               "state.put value",
                "thread.attach files[].data",
-               "thread.post files[].data"
+               "thread.post files[].data",
+               "threads.put value"
              ]
     end
   end

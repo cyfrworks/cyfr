@@ -1087,8 +1087,22 @@ defmodule Aqua.Tape do
   whose `attrs` it takes). A card that comes to wait, or no longer
   waits, moves its workspace thread's state, which the person's list
   shows, so the thread's place there is announced after the commit.
+
+  With `:thread` naming a shared thread, which no athanor owns, the rows
+  are written by the platform actor for the context's athanor, whose
+  person's seat and the turn's stamp the store checks at the commit
+  (`Arca.Cards.put/3`'s shared side); no list of the person's holds that
+  thread.
   """
   @spec put_cards(Context.t(), turn(), map()) :: {:ok, [map()]} | {:error, term()}
+  def put_cards(%Context{} = ctx, turn, %{thread: thread_id} = attrs) when is_binary(thread_id),
+    do:
+      Arca.Cards.put(
+        Prima.Actor.system(ctx.instance),
+        turn.id,
+        attrs |> Map.put(:athanor_id, ctx.athanor_id) |> standing({:current, ctx.instance})
+      )
+
   def put_cards(%Context{} = ctx, turn, attrs) when is_map(attrs) do
     with {:ok, results} <- Arca.Cards.put(Sanctum.Context.actor(ctx), turn.id, attrs) do
       announce_lists(ctx, turn.thread_id, nil)
@@ -1105,10 +1119,21 @@ defmodule Aqua.Tape do
   answer (`Aqua.Crew.at_once?/1`), wakes the crew's delivery consumer
   after its commit, which tells Aqua once the thread's sends are quiet,
   or at once for an answer; a lost wake is delivered by its tick.
+
+  A send into a shared thread, which no athanor owns, is the platform
+  actor's naming the person in `:person_id`, whose seat and frame the
+  store checks (`Arca.Cards.send/3`'s shared side). It records nothing
+  and wakes no crew: the seats it marks are found by the crew's tick.
   """
   @spec send_cards(Context.t(), String.t(), map()) ::
           {:ok, %{rows: [row()], recorded: boolean()}} | {:error, term()}
   def send_cards(%Context{} = ctx, thread_id, attrs) when is_map(attrs) do
+    if Prima.UUID7.id?(thread_id, "sth"),
+      do: Arca.Cards.send(Prima.Actor.system(ctx.instance), thread_id, attrs),
+      else: send_own_cards(ctx, thread_id, attrs)
+  end
+
+  defp send_own_cards(ctx, thread_id, attrs) do
     with {:ok, sent} <- Arca.Cards.send(Sanctum.Context.actor(ctx), thread_id, attrs) do
       announce_lists(ctx, thread_id, nil)
       if sent.recorded or Aqua.Crew.at_once?(Map.get(attrs, :acts, [])), do: wake_crew(ctx)

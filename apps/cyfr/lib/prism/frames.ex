@@ -216,9 +216,10 @@ defmodule Prism.Frames do
   @type canvas :: %{String.t() => term()}
 
   @typedoc """
-  The thread a canvas frame is opened for: its `kind`, `daily` or
-  `workspace`, its `id`, `daily` or the workspace thread's id, which is
-  the frame's subject, and its `title`, as the handshake carries them
+  The thread a canvas frame is opened for: its `kind`, `daily`,
+  `workspace` or `shared`, its `id`, `daily`, the workspace thread's id or
+  the shared thread's, which is the frame's subject, and its `title`, as
+  the handshake carries them
   (`Prima.TinctureWire.canvas_handshake/5`).
   """
   @type thread :: %{kind: String.t(), id: String.t(), title: String.t()}
@@ -785,20 +786,28 @@ defmodule Prism.Frames do
   `{:canvas, subject}`, unless one is held under it, and settle
   visibility. Its credential is minted with the subject, and its
   handshake carries the thread.
+
+  A shared thread (`kind` `shared`, its `sth_…` id) draws its page, the
+  card `page_card/1` makes of it, for every member whatever they
+  installed: its release digest is the page's, never read from the
+  viewer's registry, and its asset credential names the thread, so its
+  files are read from the thread's copy.
   """
   @spec open_thread(Context.t(), t(), thread(), card()) :: t()
   def open_thread(%Context{} = ctx, %__MODULE__{} = t, %{kind: kind, id: id, title: title}, card)
       when (kind == "daily" and id == "daily") or
-             (kind == "workspace" and is_binary(id) and id not in ["", "daily"]) do
+             (kind == "workspace" and is_binary(id) and id not in ["", "daily"]) or
+             (kind == "shared" and is_binary(id)) do
     key = {:canvas, id}
 
     if Map.has_key?(t.frames, key) do
       t
     else
       mint = &TinctureAuth.mint_frame_credential(&1, &2, &3, &4, id)
+      shared = if kind == "shared", do: id
 
       frame = %{
-        canvas_frame(ctx, key, card, "live", mint)
+        canvas_frame(ctx, key, card, "live", mint, shared)
         | thread: %{"kind" => kind, "id" => id, "title" => title}
       }
 
@@ -1161,6 +1170,41 @@ defmodule Prism.Frames do
   end
 
   @doc """
+  The card a shared thread's page is drawn from (`open_thread/4`): the
+  page's version, its copy's manifest and entry, and its release digest
+  (`Aqua.ThreadList.canvas/2` answers it for a shared thread). `:error`
+  for a page whose declaration names no entry.
+  """
+  @spec page_card(%{
+          required(:reference) => %{publisher: String.t(), name: String.t(), version: String.t()},
+          required(:version_digest) => String.t(),
+          required(:manifest) => map(),
+          optional(atom()) => term()
+        }) :: {:ok, card()} | :error
+  def page_card(%{
+        reference: %{publisher: publisher, name: name, version: version},
+        version_digest: digest,
+        manifest: manifest
+      }) do
+    case Compendium.tincture_entry(manifest) do
+      {:ok, entry} ->
+        {:ok,
+         %{
+           id: Prima.EntryRef.build("t", publisher, name),
+           publisher: publisher,
+           name: name,
+           version: version,
+           manifest: manifest,
+           entry: entry,
+           version_digest: digest
+         }}
+
+      _no_entry ->
+        :error
+    end
+  end
+
+  @doc """
   The path of `segments` inside a version, a card's or a frame's
   `reference`, under an asset credential.
   """
@@ -1309,14 +1353,14 @@ defmodule Prism.Frames do
   # page under an asset credential for the version, the canvas's sandbox
   # and no `allow`, and its handshake block from the version's stored
   # declaration. Only `mint` differs between the two.
-  defp canvas_frame(ctx, {kind, _id} = key, card, mode, mint) do
+  defp canvas_frame(ctx, {kind, _id} = key, card, mode, mint, shared \\ nil) do
     frame_id = new_frame_id()
     base = base_frame(key, frame_id, card, kind)
 
     with {:ok, declaration} <- Compendium.tincture_declaration(card.manifest),
          :ok <- opened_as_declared(declaration, key),
-         {:ok, digest} <- version_digest(ctx, card),
-         {:ok, %{credential: asset}} <- TinctureAuth.mint_asset_credential(ctx, digest),
+         {:ok, digest} <- frame_digest(ctx, card, shared),
+         {:ok, %{credential: asset}} <- TinctureAuth.mint_asset_credential(ctx, digest, shared),
          {:ok, minted} <- mint.(ctx, base.reference, digest, frame_id) do
       %{
         base
@@ -1341,6 +1385,14 @@ defmodule Prism.Frames do
       {:error, reason} -> %{base | refusal: refusal(reason)}
     end
   end
+
+  # A shared thread's page carries its own digest; every other version's
+  # is read from the viewer's registry.
+  defp frame_digest(_ctx, %{version_digest: digest}, shared) when is_binary(shared),
+    do: {:ok, digest}
+
+  defp frame_digest(_ctx, _card, shared) when is_binary(shared), do: {:error, :unregistered}
+  defp frame_digest(ctx, card, nil), do: version_digest(ctx, card)
 
   # A canvas frame opens only a canvas, and nothing else opens one.
   defp opened_as_declared(declaration, key) do

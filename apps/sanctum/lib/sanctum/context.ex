@@ -177,6 +177,8 @@ defmodule Sanctum.Context do
           frame: frame() | nil,
           frame_thread: frame_thread(),
           frame_ref: frame_ref(),
+          frame_credential: String.t() | nil,
+          frame_socket: boolean(),
           entry: Sanctum.entry() | nil,
           client_id: String.t() | nil,
           confirmation_id: String.t() | nil,
@@ -256,6 +258,12 @@ defmodule Sanctum.Context do
     # call it makes for a frame. No argument a caller sends carries either.
     :frame_thread,
     :frame_ref,
+    # The id of the frame credential's row of the frame a call came from
+    # (`Arca.FrameCredentials`), nil for a call that came from no frame:
+    # `Sanctum.Caller`'s frame-credential clause sets it from the row, and
+    # the shell for a call it makes for a frame. A card's act and a put
+    # read that row again in their own transaction.
+    :frame_credential,
     # The caller's resolved address, where the ingress knew one
     # (`Sanctum.ClientIp`). It is not identity and authorizes nothing — it
     # is what an anonymous, per-action budget can be charged to.
@@ -302,6 +310,10 @@ defmodule Sanctum.Context do
     # a capability, not a scope — the context still works inside one
     # athanor, the person's own.
     platform_admin: false,
+    # True only on a frame's `put` the frame socket admitted
+    # (`Emissary.Web.FrameSocket`), which alone sets it: `state.put`'s
+    # provider refuses every context without it.
+    frame_socket: false,
     # Which authorization plane this context is on. :external is every real
     # ingress; :guest is stamped one-way by enter_guest/1 when a context
     # enters a WASM closure (an execution's attempt for its guest's calls, the thread
@@ -507,6 +519,7 @@ defmodule Sanctum.Context do
       frame: frame!(Map.get(attrs, :frame)),
       frame_thread: frame_thread!(Map.get(attrs, :frame_thread)),
       frame_ref: frame_ref!(Map.get(attrs, :frame_ref)),
+      frame_credential: frame_credential!(Map.get(attrs, :frame_credential)),
       client_ip: Map.get(attrs, :client_ip),
       entry: entry!(Map.get(attrs, :entry)),
       peer: Map.get(attrs, :peer),
@@ -620,6 +633,12 @@ defmodule Sanctum.Context do
 
   defp frame_thread!(other),
     do: raise(ArgumentError, "frame_thread is malformed: #{Prima.LoggerContext.shape(other)}")
+
+  defp frame_credential!(nil), do: nil
+  defp frame_credential!(id) when is_binary(id) and id != "", do: id
+
+  defp frame_credential!(other),
+    do: raise(ArgumentError, "frame_credential is malformed: #{Prima.LoggerContext.shape(other)}")
 
   defp frame_ref!(nil), do: nil
 

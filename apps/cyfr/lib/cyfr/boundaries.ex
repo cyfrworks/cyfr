@@ -437,8 +437,8 @@ defmodule Cyfr.Boundaries do
       allow: ~w(
         Sanctum Sanctum.Caller Sanctum.Catalog Sanctum.Consent Sanctum.Context Sanctum.Egress
         Sanctum.Network Sanctum.Namespace Sanctum.Provisioning Sanctum.Refusals
-        Sanctum.RegistryCredentials Sanctum.SignIn Sanctum.Streams Sanctum.TinctureAuth
-        Sanctum.Webhook
+        Sanctum.RegistryCredentials Sanctum.SharedThreads Sanctum.SignIn Sanctum.Streams
+        Sanctum.TinctureAuth Sanctum.Webhook
       ),
       reason:
         "`Sanctum.Provisioning` is the first-need hook and the half of filling an " <>
@@ -467,6 +467,8 @@ defmodule Cyfr.Boundaries do
           "`Sanctum.Streams` the subject an opening admits, which a canvas's acts on " <>
           "cards read their thread's cards for (`admitted_subject/3`), and " <>
           "`Sanctum.Refusals` renders a refusal's one sentence. " <>
+          "A shared thread's frame reads its release from the thread's page as the " <>
+          "viewer's seat reads it (`Sanctum.SharedThreads.page/3`). " <>
           "Boundary's exports are global, and `Sanctum` exports more than this roster to " <>
           "every boundary that lists it, so no declaration can say it."
     },
@@ -483,7 +485,7 @@ defmodule Cyfr.Boundaries do
         Sanctum.Egress Sanctum.ExecutionStanding Sanctum.Gate Sanctum.IdentityFreshness
         Sanctum.Link Sanctum.Network Sanctum.Newcomer Sanctum.Policy Sanctum.Provisioning
         Sanctum.Proxy Sanctum.Questions Sanctum.Refusals Sanctum.RunningTasks
-        Sanctum.Session Sanctum.Shares Sanctum.SharedThreads Sanctum.Tenancy
+        Sanctum.Session Sanctum.Shares Sanctum.SharedThreads Sanctum.Streams Sanctum.Tenancy
         Sanctum.TinctureAccess Sanctum.ToolServerDigest Sanctum.Vault Sanctum.VaultReader
       ),
       reason:
@@ -1694,6 +1696,14 @@ defmodule Cyfr.Boundaries do
       reason:
         "the frame invocation rate's bounds are platform settings, read as they stand " <>
           "on each request and each stream connection's bind; no athanor's row."
+    },
+    %{
+      from: "Emissary.Web.FrameSocket",
+      into: "Arca.PlatformSettings",
+      functions: [:effective],
+      reason:
+        "a frame's put shares its invocation rate, whose bounds are platform settings " <>
+          "read as they stand on each put; no athanor's row."
     }
   ]
 
@@ -1878,6 +1888,9 @@ defmodule Cyfr.Boundaries do
       # The address of a request's listener, which the ingress, the MCP
       # origin check and a tincture's frame policy hold a request to.
       address: 2,
+      # This CYFR's origins, against which the shell tells a card's web
+      # link from one of its own (`Prima.Links.kind/2`).
+      addresses: 1,
       # Settings' How this CYFR is reached shows the browser address and
       # its kind (`PrismWeb.SettingsLive`).
       browser: 1,
@@ -2146,9 +2159,17 @@ defmodule Cyfr.Boundaries do
       listed: 2,
       listings: 3,
       mark_read: 3,
+      # The crew finds the seats a canvas change marked (`Aqua.Crew`).
+      marked: 2,
+      marked_athanors: 1,
       max_line_bytes: 0,
+      # A shared thread's page: read by a frame's release check
+      # (`Compendium.frame_version/2`) and Aqua's card read, placed by
+      # Aqua's `threads.page`.
+      page: 3,
       people_in_threads_with: 2,
       post: 6,
+      set_page: 4,
       tail: 4
     ],
     "Sanctum.SignIn" => [
@@ -2158,7 +2179,8 @@ defmodule Cyfr.Boundaries do
       record_namespace: 3,
       request: 4
     ],
-    "Sanctum.Streams" => [admitted_subject: 3],
+    # A frame's state reads its scope from the frame's credential row.
+    "Sanctum.Streams" => [admitted_subject: 3, scope: 1],
     "Sanctum.Tenancy" => [channel_active?: 3, continuation: 4, revalidate: 1],
     # The status a canvas reads names the athanor's storage cap.
     "Sanctum.Tenancy.Caps" => [get: 2],
@@ -2186,6 +2208,10 @@ defmodule Cyfr.Boundaries do
       consume_validation: 3,
       frame_binding: 2,
       mint_asset_credential: 2,
+      # A shared thread's page: its files' credential names the thread
+      # (`Prism.Frames.open_thread/4`), and the routes read the thread's
+      # copy through the credential (`shared_page/3`).
+      mint_asset_credential: 3,
       mint_frame_credential: 4,
       mint_frame_credential: 5,
       mint_playground_credential: 2,
@@ -2194,6 +2220,7 @@ defmodule Cyfr.Boundaries do
       renew_frame: 2,
       resume_frame: 2,
       revoke_frame: 2,
+      shared_page: 3,
       suspend_frame: 2,
       verify_asset_credential: 3,
       verify_playground_credential: 3
@@ -2748,8 +2775,8 @@ defmodule Cyfr.Boundaries do
     %{
       behaviour: "Sanctum.Consent.Entries",
       what:
-        "entry facts for the gate's stream admission and a tincture's kind, " <>
-          "and filling an athanor with its entries",
+        "entry facts for the gate's stream admission and a new shared thread's canvas, " <>
+          "and filling an athanor",
       declared_by: :sanctum,
       implemented_by: "Compendium.ConsentFacts",
       written_at_boot_by: @boot_writer

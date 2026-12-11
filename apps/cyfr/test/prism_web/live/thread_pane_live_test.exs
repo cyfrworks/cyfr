@@ -4001,9 +4001,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         Arca.Cards.send(Sanctum.Context.actor(here), today.id, %{
           frame: today.id,
           canvas: @canvas,
-          acts: [%{"card" => group, "act" => "change", "set" => %{"title" => "Chores"}}],
+          acts: [
+            %{"card" => group, "act" => "change", "set" => %{"title" => "Chores"}, "base" => 1}
+          ],
           person_id: here.user_id,
-          origin: :interactive
+          origin: :interactive,
+          frame_credential:
+            Arca.Test.Cards.frame!(Sanctum.Context.actor(here), today.id, here.user_id).id
         })
 
       html = render(pane)

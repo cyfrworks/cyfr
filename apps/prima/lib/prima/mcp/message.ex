@@ -155,6 +155,8 @@ defmodule Prima.MCP.Message do
   def class_code(:confirmation_required, _where), do: :confirmation_required
   def class_code(:rate_limited, _where), do: :rate_limited
   def class_code(:cancelled, _where), do: :request_cancelled
+  # A change on an older revision moved on as a conflict does: read again.
+  def class_code(:stale, _where), do: :conflict
 
   def class_code(class, _where)
       when class in [

@@ -2108,6 +2108,612 @@ defmodule PrismWeb.ShellCanvasTest do
   # as `focus_named`: the app opens, by the launch the picker's own Launch
   # makes, on a canvas desktop as without one, and only an app the person's
   # own listing holds.
+  describe "a card's link" do
+    setup %{ctx: ctx, user: user, athanor: athanor} do
+      canvas!(ctx, "board", "1.0.0", %{"data" => ["cards.changes"]})
+      versions!(ctx, "board", %{working: "1.0.0"})
+      layout!(user, athanor, "t:local.board")
+      tincture!(ctx, "clock")
+      :ok
+    end
+
+    test "in an own thread opens the address stored in a card the thread publishes now; " <>
+           "with the activation passed the shell draws it as its own link and opens nothing",
+         %{conn: conn, user: user, athanor: athanor} do
+      person = person(user, athanor)
+
+      %{ids: [card]} =
+        cards!(person, ["See https://example.com/plan, then (https://example.org/b)."])
+
+      view = shell!(conn)
+      main = canvas(view).id
+      revision = published_revision(person, card)
+
+      link!(view, main, card, revision, "https://example.com/plan", 51)
+      assert answer!(view, main, "opened") == %{"call" => 51, "outcome" => "opened"}
+      assert_push_event(view, "canvas_link", %{frame: ^main, url: "https://example.com/plan"})
+      refute has_element?(view, "#shell-link")
+
+      # The hook found the activation passed: the shell draws the address
+      # it admitted, whatever the hook says, and opens nothing itself.
+      render_hook(view, "canvas_link_draw", %{"url" => "https://evil.example/"})
+
+      assert [anchor] =
+               view
+               |> render()
+               |> LazyHTML.from_fragment()
+               |> LazyHTML.query("#shell-link a")
+               |> Enum.to_list()
+
+      assert LazyHTML.text(anchor) =~ "https://example.com/plan"
+      assert LazyHTML.attribute(anchor, "href") == []
+
+      render_click(view, "canvas_link_dismiss", %{})
+      refute has_element?(view, "#shell-link")
+
+      # A listed tincture opens as built beside it.
+      canvas_verb!(view, main, :open, %{"ref" => "t:local.clock", "call" => 52})
+      assert answer!(view, main, "opened") == %{"call" => 52, "outcome" => "opened"}
+    end
+
+    test "a drawn link opens only while its card still carries it: its press is checked again " <>
+           "as the canvas's open was, and a card changed since takes the link away",
+         %{conn: conn, user: user, athanor: athanor} do
+      person = person(user, athanor)
+      url = "https://example.com/plan"
+      %{thread: daily, ids: [card]} = cards!(person, ["See #{url}"])
+      view = shell!(conn)
+      main = canvas(view).id
+
+      link!(view, main, card, published_revision(person, card), url, 71)
+      assert answer!(view, main, "opened") == %{"call" => 71, "outcome" => "opened"}
+      assert_push_event(view, "canvas_link", %{frame: ^main, url: ^url})
+      render_hook(view, "canvas_link_draw", %{})
+
+      # The drawn link names no address the browser opens by itself: its
+      # press is the shell's, which opens it while the card carries it.
+      assert has_element?(view, "#shell-link a")
+      refute has_element?(view, "#shell-link a[href]")
+      view |> element("#shell-link a") |> render_click()
+      assert_push_event(view, "canvas_link", %{frame: ^main, url: ^url})
+      refute has_element?(view, "#shell-link")
+
+      # Drawn again, then the card edited on another screen: the press
+      # opens nothing, and the link goes.
+      render_hook(view, "canvas_link_draw", %{})
+      assert has_element?(view, "#shell-link a")
+      change!(person, daily, card, "See https://example.com/elsewhere")
+      view |> element("#shell-link a") |> render_click()
+      refute_push_event(view, "canvas_link", %{}, 100)
+      refute has_element?(view, "#shell-link")
+    end
+
+    test "a card not published now, a revision changed since, and an address not in its text, " <>
+           "a visit's or one of this CYFR's are each refused not_found",
+         %{conn: conn, user: user, athanor: athanor} do
+      person = person(user, athanor)
+      origin = this_origin!()
+      visit = origin <> "/visit/shr_01jz8k3m4n5p6q7r8s9t0v1w2x"
+
+      cyfr =
+        for suffix <- ["/?x=1", "/#top", "/", "/settings"],
+            do: origin <> suffix
+
+      # A task done on another day: the daily binding sends a closed card
+      # only on the day it closed.
+      %{thread: before, ids: [old]} =
+        cards!(person, [
+          %{"text" => "Old https://example.com/old", "kind" => "task", "mark" => "done"}
+        ])
+
+      {_rows, _} =
+        Arca.Repo.update_all(from(m in Arca.Schemas.Message, where: m.thread_id == ^before.id),
+          set: [inserted_at: ~U[2000-01-01 00:00:00.000000Z]]
+        )
+
+      %{thread: today, ids: [kept, gone, many]} =
+        cards!(person, [
+          "Kept https://example.com/kept #{visit} " <> Enum.join(cyfr, " "),
+          "Gone https://example.com/gone",
+          "Many https://example.com/many"
+        ])
+
+      dismiss!(person, today, gone)
+      view = shell!(conn)
+      main = canvas(view).id
+      kept_at = published_revision(person, kept)
+      refute published?(person, old)
+      refute published?(person, gone)
+
+      refusals = [
+        # Of another day than the daily binding's, and dismissed.
+        {old, kept_at, "https://example.com/old"},
+        {gone, kept_at, "https://example.com/gone"},
+        # The revision the canvas read is no longer the card's.
+        {kept, kept_at - 1, "https://example.com/kept"},
+        # An address the card's text does not hold, or not as a link.
+        {kept, kept_at, "https://example.com/many"},
+        {kept, kept_at, "https://example.com/kept/"},
+        {kept, kept_at, "javascript:alert(1)"},
+        # A visit address, which an own thread never has, and this CYFR's.
+        {kept, kept_at, visit}
+        | Enum.map(cyfr, &{kept, kept_at, &1})
+      ]
+
+      for {{card, revision, url}, call} <- Enum.with_index(refusals, 60) do
+        link!(view, main, card, revision, url, call)
+
+        assert answer!(view, main, "opened") ==
+                 %{"call" => call, "outcome" => "refused", "reason" => "not_found"},
+               url
+      end
+
+      refute_push_event(view, "canvas_link", %{}, 50)
+      refute has_element?(view, "#shell-link")
+      _ = many
+    end
+
+    test "a card past the stream's window is refused not_found", %{
+      conn: conn,
+      user: user,
+      athanor: athanor
+    } do
+      person = person(user, athanor)
+      texts = for n <- 1..201, do: "Card #{n} https://example.com/#{n}"
+      %{ids: ids} = cards!(person, texts)
+      view = shell!(conn)
+      main = canvas(view).id
+
+      assert [past] = Enum.reject(ids, &published?(person, &1))
+      {:ok, %{cards: cards}} = Arca.Cards.read(Sanctum.Context.actor(person), daily_of(person).id)
+      %{card: %{fields: %{"text" => text}}} = Enum.find(cards, &(&1.card.id == past))
+      [url] = Prima.Links.of(text)
+
+      link!(view, main, past, 0, url, 70)
+
+      assert answer!(view, main, "opened") == %{
+               "call" => 70,
+               "outcome" => "refused",
+               "reason" => "not_found"
+             }
+
+      refute_push_event(view, "canvas_link", %{}, 50)
+    end
+  end
+
+  describe "a shared thread's page" do
+    # Unrun on G1b's branch: the page is placed by G2's
+    # `Sanctum.SharedThreads.set_page/4` and drawn by G2's
+    # `Prism.Frames.open_thread/4`, and its cards are written by G1a's
+    # shared `Arca.Cards.put/3`; the merged tree runs them.
+    @board %{
+      "data" => ["cards.changes"],
+      "acts" => ~w(answer.words dismiss change.words change.params),
+      "prefs" => %{
+        "widgets" => %{"runs" => %{"fields" => %{"compact" => %{"type" => "boolean"}}}}
+      }
+    }
+
+    # Ada (the setup's person) places her canvas `board` as the page of a
+    # thread she shares with Bob. Each holds tinctures of their own, and
+    # Bob installed no canvas at all.
+    setup %{ctx: ctx, user: ada, athanor: ada_athanor} do
+      release = canvas!(ctx, "board", "1.0.0", @board)
+      tincture!(ctx, "clock")
+      instance = Arca.Test.SuiteBoot.instance()
+      ada_person = person(ada, ada_athanor)
+
+      bob = test_user()
+      bob_conn = log_in_user(Phoenix.ConnTest.build_conn(), bob)
+      bob_athanor = seated_athanor()
+      bob_ctx = %{Sanctum.TestContext.local() | athanor_id: bob_athanor.id}
+      tincture!(bob_ctx, "clock")
+      tincture!(bob_ctx, "secret-tool")
+
+      {:ok, thread} = Sanctum.SharedThreads.create(instance, ada.user_id, "Board")
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(instance, ada.user_id, thread.id, user_id: bob.user_id)
+
+      manifest = %{
+        "name" => "board",
+        "version" => "1.0.0",
+        "publisher" => "local",
+        "tincture" => %{"entry" => "index.html", "canvas" => @board}
+      }
+
+      {:ok, declaration} = Compendium.tincture_declaration(manifest)
+      actor = Sanctum.Context.actor(ada_person)
+      # A started turn of the placer's: a page is placed in an Aqua's turn.
+      {:ok, day} = Arca.Test.Days.thread(actor)
+
+      {:ok, %{turn: accepted}} =
+        Arca.TurnStorage.accept_message(actor, day.id, %{
+          message: %{author: actor.user_id, sent_by: "person", content: "place the board"},
+          turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
+        })
+
+      {:ok, turn} =
+        Arca.TurnStorage.start(actor, accepted.id, %{
+          grant: Arca.Test.Actor.grant(actor.athanor_id),
+          verify: &Arca.Test.Actor.admits/1,
+          recovery_limit: 3,
+          fence: accepted.fence
+        })
+
+      {:ok, _} =
+        Sanctum.SharedThreads.set_page(
+          thread.id,
+          ada_person,
+          %{
+            reference: %{publisher: "local", name: "board", version: "1.0.0"},
+            version_digest: release,
+            manifest: manifest,
+            declaration: declaration
+          },
+          %{turn_id: turn.id, fence: turn.fence}
+        )
+
+      {:ok,
+       thread: thread,
+       release: release,
+       ada_person: ada_person,
+       bob: bob,
+       bob_conn: bob_conn,
+       bob_person: person(bob, bob_athanor)}
+    end
+
+    test "neither viewer's preferences or tinctures reach the page: no prefs, no installed list, " <>
+           "its prefs write refused and its open of a tincture refused alike",
+         %{conn: conn, bob_conn: bob_conn, thread: thread} do
+      for viewer <- [conn, bob_conn] do
+        view = shell!(viewer)
+        page = pick_page!(view, thread.id)
+        reply = handshake!(view, page.id)
+
+        assert %{"thread" => %{"kind" => "shared", "id" => id}} = canvas = reply["canvas"]
+        assert id == thread.id
+        refute Map.has_key?(canvas, "prefs")
+        refute_push_event(view, "canvas_installed", %{frame: _}, 100)
+
+        canvas_verb!(view, page.id, :prefs, %{"document" => %{}, "call" => 81})
+
+        assert %{"call" => 81, "outcome" => "refused"} = answer!(view, page.id, "prefs")
+
+        # A tincture both installed, and one only Bob holds: alike.
+        for {ref, call} <- [{"t:local.clock", 82}, {"t:local.secret-tool", 83}] do
+          canvas_verb!(view, page.id, :open, %{"ref" => ref, "call" => call})
+
+          assert answer!(view, page.id, "opened") ==
+                   %{"call" => call, "outcome" => "refused", "reason" => "not_found"}
+        end
+
+        refute Enum.any?(opened(view), &match?(%{key: {:app, _, _}}, &1))
+      end
+    end
+
+    test "a member with nothing installed acts on a card there, and a stale change is answered " <>
+           "with the revision that stands",
+         %{bob_conn: bob_conn, thread: thread, ada_person: ada_person, bob_person: bob_person} do
+      [%{id: card, revision: revision}] =
+        shared_cards!(ada_person, thread, [%{"title" => "Plan"}])
+
+      view = shell!(bob_conn)
+      page = pick_page!(view, thread.id)
+      handshake!(view, page.id)
+
+      change = fn set, base, call ->
+        canvas_verb!(view, page.id, :card, %{
+          "acts" => [%{"card" => card, "act" => "change", "set" => set, "base" => base}],
+          "call" => call
+        })
+
+        answer!(view, page.id, "card")
+      end
+
+      assert change.(%{"title" => "Plan it"}, revision, 91) ==
+               %{"call" => 91, "outcome" => "accepted"}
+
+      {:ok, %{cards: [%{card: stored}]}} =
+        Arca.Cards.read(Prima.Actor.system(Arca.Test.SuiteBoot.instance()), thread.id,
+          user: bob_person.user_id
+        )
+
+      assert stored.fields["title"] == "Plan it"
+      current = stored.revision
+
+      # The base Bob's page read before his own change landed.
+      assert change.(%{"title" => "Plan it again"}, revision, 92) ==
+               %{
+                 "call" => 92,
+                 "outcome" => "refused",
+                 "reason" => "stale",
+                 "at" => 0,
+                 "revision" => current
+               }
+    end
+
+    test "a page placed or replaced is drawn for a member looking at the chat: the first page " <>
+           "of a chat with none, and a new page in place of the one drawn, whose frame goes",
+         %{ctx: ctx, bob: bob, bob_conn: bob_conn, ada_person: ada, thread: thread} = context do
+      instance = Arca.Test.SuiteBoot.instance()
+      # Bob made it and installed no canvas: it starts with no page.
+      {:ok, empty} = Sanctum.SharedThreads.create(instance, bob.user_id, "Empty")
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(instance, bob.user_id, empty.id, user_id: ada.user_id)
+
+      view = shell!(bob_conn)
+      render_hook(view, "switch_canvas", %{"canvas" => empty.id})
+      settle!(view, fn -> assigns(view).shown == empty.id end)
+      refute canvas(view, empty.id)
+
+      place_page!(empty, ada, "1.0.0", context.release)
+      settle!(view, fn -> match?(%{state: :live}, canvas(view, empty.id)) end)
+
+      # A page drawn, replaced by another version of Ada's.
+      drawn = pick_page!(view, thread.id)
+      newer = canvas!(ctx, "board", "1.1.0", @board)
+      place_page!(thread, ada, "1.1.0", newer)
+
+      settle!(view, fn ->
+        match?(%{state: :live, reference: %{version: "1.1.0"}}, canvas(view, thread.id))
+      end)
+
+      refute canvas(view, thread.id).id == drawn.id
+      refute Enum.any?(opened(view), &(&1.id == drawn.id))
+      assert row(drawn.id).state == "revoked"
+    end
+
+    test "a page's ask and settings reach neither viewer's Aqua nor their settings: each is " <>
+           "dropped, as its prefs and open are refused",
+         %{conn: conn, bob_conn: bob_conn, thread: thread} do
+      for viewer <- [conn, bob_conn] do
+        view = shell!(viewer)
+        :ok = Cyfr.Bus.subscribe_page(assigns(view).aqua_ask)
+        # This test's process stands in for the viewer's Aqua panel.
+        send(view.pid, {:aqua_panel, self()})
+        page = pick_page!(view, thread.id)
+        handshake!(view, page.id)
+        before = dropped(view)
+
+        # The widget the page declares, and Aqua's panel, its threads and
+        # a page of the viewer's settings.
+        canvas_verb!(view, page.id, :ask, %{"widget" => "runs"})
+
+        for tab <- ["aqua", "chat", "threads", "canvases", "aqua_setup", "schedules"],
+            do: canvas_verb!(view, page.id, :settings, %{"page" => tab})
+
+        assert dropped(view) == before + 7
+        refute_received %Cyfr.Bus.AquaAsk{}
+        refute_received {:open, _tab, _ref}
+        refute_push_event(view, "navigate", %{to: _}, 50)
+      end
+    end
+
+    test "a pair's page is headed with the name its chat's header shows, the other person's",
+         %{bob: bob, bob_conn: bob_conn, ada_person: ada} = context do
+      instance = Arca.Test.SuiteBoot.instance()
+      {:ok, pair} = Sanctum.SharedThreads.pair(instance, ada.user_id, bob.user_id)
+      place_page!(pair, ada, "1.0.0", context.release)
+      {:ok, %{with: %{name: name}}} = Sanctum.SharedThreads.get(instance, bob.user_id, pair.id)
+      assert is_binary(name) and name != ""
+
+      view = shell!(bob_conn)
+      page = pick_page!(view, pair.id)
+
+      assert page.thread["title"] == name
+    end
+
+    test "picking the thread draws its page and no playground window, and the shell stays up",
+         %{conn: conn, thread: thread} do
+      view = shell!(conn)
+      page = pick_page!(view, thread.id)
+
+      assert page.thread["kind"] == "shared"
+      assert %{reference: %{name: "board"}} = page
+      refute render(view) =~ ~s(id="canvas-playground")
+      refute Map.has_key?(assigns(view).playground_pages, thread.id)
+      assert Process.alive?(view.pid)
+    end
+  end
+
+  # Version `version` of Ada's canvas `board`, of digest `digest`, placed
+  # as shared thread `thread`'s page by `person`.
+  defp place_page!(thread, person, version, digest) do
+    manifest = %{
+      "name" => "board",
+      "version" => version,
+      "publisher" => "local",
+      "tincture" => %{"entry" => "index.html", "canvas" => @board}
+    }
+
+    {:ok, declaration} = Compendium.tincture_declaration(manifest)
+    # A started turn of the placer's, which ends once the page is placed:
+    # a page is placed in an Aqua's turn.
+    actor = Sanctum.Context.actor(person)
+    {:ok, day} = Arca.Test.Days.thread(actor)
+
+    {:ok, %{turn: accepted}} =
+      Arca.TurnStorage.accept_message(actor, day.id, %{
+        message: %{author: actor.user_id, sent_by: "person", content: "place the board"},
+        turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
+      })
+
+    {:ok, turn} =
+      Arca.TurnStorage.start(actor, accepted.id, %{
+        grant: Arca.Test.Actor.grant(actor.athanor_id),
+        verify: &Arca.Test.Actor.admits/1,
+        recovery_limit: 3,
+        fence: accepted.fence
+      })
+
+    {:ok, _} =
+      Sanctum.SharedThreads.set_page(
+        thread.id,
+        person,
+        %{
+          reference: %{publisher: "local", name: "board", version: version},
+          version_digest: digest,
+          manifest: manifest,
+          declaration: declaration
+        },
+        %{turn_id: turn.id, fence: turn.fence}
+      )
+
+    {:ok, _} =
+      Arca.TurnStorage.finish(actor, turn.id, "cancelled", %{
+        grant: :stored,
+        verify: &Arca.Test.Actor.admits/1,
+        fence: turn.fence
+      })
+  end
+
+  # Thread `id` picked, and its page's frame once it opens live.
+  defp pick_page!(view, id) do
+    render_hook(view, "switch_canvas", %{"canvas" => id})
+    settle!(view, fn -> match?(%{state: :live}, canvas(view, id)) end)
+    canvas(view, id)
+  end
+
+  # Cards Ada's Aqua puts in shared thread `thread` under a turn of hers.
+  defp shared_cards!(person, thread, entries) do
+    actor = Sanctum.Context.actor(person)
+    {:ok, daily} = Arca.Test.Days.thread(actor)
+
+    {:ok, %{turn: accepted}} =
+      Arca.TurnStorage.accept_message(actor, daily.id, %{
+        message: %{author: actor.user_id, sent_by: "person", content: "ask me"},
+        turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
+      })
+
+    # Started, as the loop starts one: Aqua writes there under its stamp.
+    {:ok, turn} =
+      Arca.TurnStorage.start(actor, accepted.id, %{
+        grant: Arca.Test.Actor.grant(actor.athanor_id),
+        verify: &Arca.Test.Actor.admits/1,
+        recovery_limit: 3,
+        fence: accepted.fence
+      })
+
+    {:ok, made} =
+      Arca.Cards.put(Prima.Actor.system(actor.instance), turn.id, %{
+        fence: turn.fence,
+        grant: :stored,
+        verify: &Arca.Test.Actor.admits/1,
+        cards: entries,
+        thread: thread.id,
+        athanor_id: actor.athanor_id
+      })
+
+    {:ok, _} =
+      Arca.TurnStorage.finish(actor, turn.id, "cancelled", %{
+        grant: :stored,
+        verify: &Arca.Test.Actor.admits/1,
+        fence: turn.fence
+      })
+
+    made
+  end
+
+  # A canvas's `open` of the link `url` in card `card` at `revision`.
+  defp link!(view, frame_id, card, revision, url, call),
+    do:
+      canvas_verb!(view, frame_id, :open, %{
+        "card" => card,
+        "revision" => revision,
+        "url" => url,
+        "call" => call
+      })
+
+  # One of this CYFR's own origins, as the shell reads them.
+  defp this_origin! do
+    assert [address | _] = Sanctum.addresses(Arca.Test.SuiteBoot.instance())
+    %URI{scheme: scheme, host: host, port: port} = URI.parse(address)
+
+    if port && port != URI.default_port(scheme),
+      do: "#{scheme}://#{host}:#{port}",
+      else: "#{scheme}://#{host}"
+  end
+
+  # Cards Aqua put, one a text of `texts`, in a daily thread of a date of
+  # its own, the newest until another is made: the daily binding's.
+  defp cards!(person, texts) do
+    actor = Sanctum.Context.actor(person)
+    {:ok, daily} = Arca.Test.Days.thread(actor)
+    Process.put(:daily, daily)
+
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(actor, daily.id, %{
+        message: %{author: actor.user_id, sent_by: "person", content: "ask me"},
+        turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
+      })
+
+    {:ok, made} =
+      Arca.Cards.put(actor, turn.id, %{
+        fence: turn.fence,
+        cards: Enum.map(texts, &card_fields/1)
+      })
+
+    {:ok, _} =
+      Arca.TurnStorage.finish(actor, turn.id, "cancelled", %{
+        grant: :stored,
+        verify: &Arca.Test.Actor.admits/1,
+        fence: turn.fence
+      })
+
+    %{thread: daily, ids: Enum.map(made, & &1.id)}
+  end
+
+  defp card_fields(%{} = fields), do: Map.put(fields, "title", "Card")
+  defp card_fields(text), do: %{"title" => "Card", "text" => text}
+
+  defp daily_of(_person), do: Process.get(:daily)
+
+  defp dismiss!(person, thread, card) do
+    actor = Sanctum.Context.actor(person)
+
+    {:ok, _} =
+      Arca.Cards.send(actor, thread.id, %{
+        frame: thread.id,
+        canvas: "t:local.board:1.0.0",
+        acts: [%{"card" => card, "act" => "dismiss"}],
+        person_id: actor.user_id,
+        origin: :interactive,
+        frame_credential: Arca.Test.Cards.frame!(actor, thread.id, actor.user_id).id
+      })
+  end
+
+  # Card `card`'s text set to `text` on another screen, over the revision
+  # stored now.
+  defp change!(person, thread, card, text) do
+    actor = Sanctum.Context.actor(person)
+    {:ok, %{cards: cards}} = Arca.Cards.read(actor, thread.id)
+    %{card: %{revision: base}} = Enum.find(cards, &(&1.card.id == card))
+
+    {:ok, _} =
+      Arca.Cards.send(actor, thread.id, %{
+        frame: thread.id,
+        canvas: "t:local.board:1.0.0",
+        acts: [%{"card" => card, "act" => "change", "set" => %{"text" => text}, "base" => base}],
+        person_id: actor.user_id,
+        origin: :interactive,
+        frame_credential: Arca.Test.Cards.frame!(actor, thread.id).id
+      })
+  end
+
+  defp picture(person) do
+    {:ok, items} = Cyfr.Providers.Cards.picture(person, "daily")
+    items
+  end
+
+  defp published?(person, id), do: Enum.any?(picture(person), &(&1.id == id))
+
+  defp published_revision(person, id) do
+    %{revision: revision} = Enum.find(picture(person), &(&1.id == id))
+    revision
+  end
+
   describe "an app the desktop's address names" do
     defp named!(view, name, publisher \\ "local"),
       do: render_hook(view, "focus_named", %{"publisher" => publisher, "name" => name})
@@ -3645,7 +4251,7 @@ defmodule PrismWeb.ShellCanvasTest do
       refute Map.has_key?(assigns(view).playground_pages, other)
     end
 
-    test "a shared pick draws the daily canvas with no playground window; a layout read and " <>
+    test "a shared pick draws no daily canvas and no playground window; a layout read and " <>
            "a page's close keep the pick, and previous returns to the thread before",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       playground_canvas!(ctx, user, athanor)
@@ -3660,12 +4266,13 @@ defmodule PrismWeb.ShellCanvasTest do
 
       render_hook(view, "switch_canvas", %{"canvas" => team.id})
       assert assigns(view).shown == team.id
-      assert %{id: ^daily, visible: true} = canvas(view)
+      # The thread's own page is its canvas: the daily thread's is hidden.
+      assert %{id: ^daily, visible: false} = canvas(view)
       refute render(view) =~ ~s(id="canvas-playground")
       refute Map.has_key?(assigns(view).playground_pages, team.id)
 
       # The layout read again, and a page closing over the canvas: the pick
-      # stays, the daily thread's canvas drawn under it.
+      # stays, and the daily thread's canvas stays hidden.
       published!(view, ctx, user)
       read_back!(view)
       assert assigns(view).shown == team.id
@@ -3673,7 +4280,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
       render_hook(view, "show_canvas", %{})
       assert assigns(view).shown == team.id
-      assert %{id: ^daily, visible: true} = canvas(view)
+      assert %{id: ^daily, visible: false} = canvas(view)
 
       # The thread before it.
       send(view.pid, {:show_thread, "previous"})
