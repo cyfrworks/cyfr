@@ -148,8 +148,19 @@ defmodule Aqua.Providers.Card do
            Arg.new("params", :json,
              description:
                "what the thread's canvas reads of the card beyond its fields, laid out as that canvas's manifest says; set whole, {} clears it"
+           ),
+           Arg.new("base", :integer,
+             min: 0,
+             description:
+               "an edit of a card in a shared thread: the card's revision as card.read answered it"
            )
          ]}
+      )
+
+    thread =
+      Arg.new("thread", :string,
+        description:
+          "a shared thread's id, as threads.list names it, for its cards; read also takes a workspace thread's id from a daily thread's turn; none is this thread's"
       )
 
     act =
@@ -192,6 +203,7 @@ defmodule Aqua.Providers.Card do
           "put",
           "Put cards",
           [
+            thread,
             Arg.new("cards", {:array, entry},
               required: true,
               min: 1,
@@ -208,10 +220,7 @@ defmodule Aqua.Providers.Card do
           "read",
           "Read cards",
           [
-            Arg.new("thread", :string,
-              description:
-                "read: a workspace thread's id, to read its cards from a daily thread's turn; none reads this thread's"
-            ),
+            thread,
             Arg.new("card", :string, description: "read: one card's key, for that card whole"),
             Arg.new("closed", :boolean,
               description: "read: list the closed and the hidden cards in place of the open ones"
@@ -240,7 +249,7 @@ defmodule Aqua.Providers.Card do
         )
       ],
       description:
-        "A thread's cards: put writes and changes cards, a group and the cards inside it among them; read lists the open cards, the waiting ones first, or answers one card whole; act is a thread's canvas's answer, dismissal or change of a card, which Aqua is told, but a change of params alone, which Aqua reads with the card.",
+        "A thread's cards: put writes and changes cards, a group and the cards inside it among them; read lists the open cards, the waiting ones first, or answers one card whole. With thread, put and read reach a shared thread's cards, each field named with the member who set it, by their page or by their Aqua; a card there asks nobody, and an edit there names its base. Put cards in a shared thread only when the person asks. act is a thread's canvas's answer, dismissal or change of a card, which Aqua is told, but a change of params alone, which Aqua reads with the card.",
       title: "Cards"
     )
   end
@@ -266,52 +275,112 @@ defmodule Aqua.Providers.Card do
   # ---------------------------------------------------------------------------
 
   defp put(ctx, args) do
-    with {:ok, turn} <- own_turn(ctx, args) do
-      case Tape.put_cards(ctx, turn, %{fence: turn.fence, cards: args["cards"]}) do
-        {:ok, results} ->
-          {:ok, %{cards: Enum.map(results, &Map.take(&1, [:key, :stands, :revision]))}}
-
-        {:error, {:entry, index, reason}} ->
-          {:error, {:entry, index, refusal(reason, entry_card(args["cards"], index))}}
-
-        {:error, reason} ->
-          {:error, turn_refusal(reason)}
-      end
+    with {:ok, turn} <- own_turn(ctx, args),
+         {:ok, target} <- put_target(ctx, turn, args["thread"]) do
+      put_into(ctx, turn, target, args)
     end
+  end
+
+  defp put_into(ctx, turn, :own, args) do
+    ctx
+    |> Tape.put_cards(turn, %{fence: turn.fence, cards: args["cards"]})
+    |> put_answer(args["cards"], &turn_refusal/1)
+  end
+
+  defp put_into(ctx, turn, {:shared, thread_id}, args) do
+    with :ok <- asks_nobody(args["cards"]) do
+      ctx
+      |> shared_put(turn, thread_id, args["cards"])
+      |> put_answer(args["cards"], &shared_refusal(&1, thread_id))
+    end
+  end
+
+  defp put_answer({:ok, results}, _entries, _refused),
+    do: {:ok, %{cards: Enum.map(results, &Map.take(&1, [:key, :stands, :revision]))}}
+
+  defp put_answer({:error, {:entry, index, reason}}, entries, _refused),
+    do: {:error, {:entry, index, refusal(reason, entry_card(entries, index))}}
+
+  defp put_answer({:error, reason}, _entries, refused), do: {:error, refused.(reason)}
+
+  # Where a put writes: the turn's own thread, or a shared thread `thread`
+  # names; another of the person's own threads is none a put reaches.
+  defp put_target(_ctx, _turn, nil), do: {:ok, :own}
+  defp put_target(_ctx, %{thread_id: own}, own), do: {:ok, :own}
+
+  defp put_target(ctx, _turn, id) when is_binary(id) do
+    case Arca.ThreadStorage.get(Context.actor(ctx), id) do
+      {:error, :not_found} ->
+        {:ok, {:shared, id}}
+
+      {:ok, _own} ->
+        {:error,
+         {:invalid_argument,
+          "card.put writes this thread's cards, or with thread a shared thread's"}}
+
+      {:error, reason} ->
+        {:error, turn_refusal(reason)}
+    end
+  end
+
+  # A card in a shared thread asks nobody (decisions.md §19): a card waits
+  # on one person, so a question for the person goes to their own thread,
+  # and a poll is drawn from a card's `params`.
+  defp asks_nobody(entries) do
+    entries
+    |> List.wrap()
+    |> Enum.with_index()
+    |> Enum.find_value(:ok, fn
+      {%{"asks" => asks}, index} when asks != "none" ->
+        {:error,
+         {:entry, index,
+          {:invalid_argument,
+           "A card in a shared thread asks nobody: ask the person in their own thread, or draw a poll from the card's params"}}}
+
+      _asks_nothing ->
+        nil
+    end)
   end
 
   defp read(ctx, args) do
     with {:ok, turn} <- own_turn(ctx, args),
-         {:ok, thread_id} <- target(ctx, turn, args["thread"]) do
-      if thread_id == turn.thread_id,
-        do: of_thread(ctx, thread_id, args),
-        else: named(ctx, turn, thread_id, args)
+         {:ok, target} <- target(ctx, turn, args["thread"]) do
+      case target do
+        {:shared, thread_id} -> of_shared(ctx, turn, thread_id, args)
+        thread_id when thread_id == turn.thread_id -> of_thread(ctx, thread_id, args)
+        thread_id -> named(ctx, turn, thread_id, args)
+      end
     end
   end
 
   # The thread a read is of: the turn's own, unless `thread` names
-  # another, which only a daily thread's turn may, and only a workspace
-  # thread of the actor's athanor, archived or not. Anything else is not
-  # found, so a read tells nothing of a thread it may not reach.
+  # another. A thread of the actor's athanor is read so only from a daily
+  # thread's turn, and only a workspace thread, archived or not; anything
+  # else of the athanor is not found. A thread the athanor does not hold
+  # is read as a shared thread, under the person's seat, from any of the
+  # person's own threads.
   defp target(_ctx, turn, nil), do: {:ok, turn.thread_id}
   defp target(_ctx, %{thread_id: own}, own), do: {:ok, own}
 
   defp target(ctx, turn, id) when is_binary(id) do
     actor = Context.actor(ctx)
 
+    case Arca.ThreadStorage.get(actor, id) do
+      {:error, :not_found} -> {:ok, {:shared, id}}
+      {:ok, named} -> own_target(actor, turn, named, id)
+      {:error, reason} -> {:error, turn_refusal(reason)}
+    end
+  end
+
+  defp own_target(actor, turn, named, id) do
     case Arca.ThreadStorage.get(actor, turn.thread_id) do
       {:ok, %{kind: "daily"}} ->
-        case Arca.ThreadStorage.get(actor, id) do
-          {:ok, %{kind: "workspace"}} -> {:ok, id}
-          {:ok, _other_kind} -> {:error, {:not_found, "thread", id}}
-          {:error, :not_found} -> {:error, {:not_found, "thread", id}}
-          {:error, reason} -> {:error, turn_refusal(reason)}
-        end
+        if named.kind == "workspace", do: {:ok, id}, else: {:error, {:not_found, "thread", id}}
 
       {:ok, _not_daily} ->
         {:error,
          {:invalid_argument,
-          "card.read names another thread only from a daily thread, and only a workspace thread"}}
+          "card.read names another thread of yours only from a daily thread, and only a workspace thread"}}
 
       {:error, :not_found} ->
         {:error, turn_refusal(:thread_not_found)}
@@ -363,6 +432,138 @@ defmodule Aqua.Providers.Card do
     end
   end
 
+  # ---------------------------------------------------------------------------
+  # A shared thread
+  # ---------------------------------------------------------------------------
+
+  # A shared thread's cards, read through `Arca.Cards`' seat side under
+  # the person's seat, read again at each call, so a removal or a close
+  # between two reads leaves the second with nothing. It joins no read
+  # thread: a shared thread is no thread of the turn's athanor
+  # (`Arca.TurnStorage.join_read/3`). Each field names the member who set
+  # it, by their page or by their Aqua, and no turn or execution.
+  defp of_shared(ctx, turn, thread_id, %{"card" => key}) when is_binary(key) do
+    with {:ok, %{cards: [entry]}} <- shared_cards(ctx, turn, thread_id, card: key),
+         {:ok, keys} <- shared_related(ctx, turn, thread_id, entry.card) do
+      {:ok, %{card: shared_whole(entry, keys), read_threads: []}}
+    end
+  end
+
+  defp of_shared(ctx, turn, thread_id, args) do
+    closed? = args["closed"] == true
+
+    with {:ok, cursor} <- cursor(args["cursor"], closed?),
+         {:ok, thread} <- seated(ctx, turn, thread_id),
+         {:ok, %{cards: entries}} <- shared_cards(ctx, turn, thread_id, []) do
+      answer = page(entries, closed?, cursor, thread.page_ref, &shared_item/2)
+      {:ok, %{answer | read_threads: []}}
+    end
+  end
+
+  # The thread under the person's seat; its page is the canvas its copy
+  # names, none for a thread whose page was never copied.
+  defp seated(ctx, turn, thread_id) do
+    case Sanctum.SharedThreads.get(ctx.instance, turn.requested_by, thread_id) do
+      {:ok, thread} -> {:ok, thread}
+      {:error, {:not_found, _what, _id}} -> {:error, {:not_found, "Thread", thread_id}}
+      {:error, _} = refused -> refused
+    end
+  end
+
+  defp shared_cards(ctx, turn, thread_id, opts) do
+    case Arca.Cards.read(
+           Prima.Actor.system(ctx.instance),
+           thread_id,
+           [seat: turn.requested_by] ++ opts
+         ) do
+      {:ok, read} ->
+        {:ok, read}
+
+      {:error, :not_found} ->
+        case Keyword.get(opts, :card) do
+          nil -> {:error, {:not_found, "Thread", thread_id}}
+          key -> {:error, {:not_found, "card", key}}
+        end
+
+      {:error, reason} ->
+        {:error, shared_refusal(reason, thread_id)}
+    end
+  end
+
+  defp shared_related(ctx, turn, thread_id, %Prima.Card{fields: fields}) do
+    if is_nil(fields["inside"]) and List.wrap(fields["after"]) == [] do
+      {:ok, %{}}
+    else
+      with {:ok, %{cards: entries}} <- shared_cards(ctx, turn, thread_id, per_card: 0),
+           do: {:ok, Map.new(entries, &{&1.card.id, &1.key})}
+    end
+  end
+
+  # Aqua's card rows in a shared thread, as the person's, under the turn's
+  # fence, which the seat side checks at its commit with the person's seat
+  # and the thread open, every row or none.
+  defp shared_put(ctx, turn, thread_id, entries) do
+    Arca.Cards.put(Prima.Actor.system(ctx.instance), turn.id, %{
+      thread: thread_id,
+      by: turn.requested_by,
+      actor: Context.actor(ctx),
+      fence: turn.fence,
+      cards: entries
+    })
+  end
+
+  # A shared thread the person holds no seat in, or one closed, is not
+  # found, as a thread they never sat in.
+  defp shared_refusal(reason, thread_id) when reason in [:not_found, :not_member, :archived],
+    do: {:not_found, "Thread", thread_id}
+
+  defp shared_refusal(reason, _thread_id), do: turn_refusal(reason)
+
+  defp shared_whole(%{card: card} = entry, keys) do
+    fields = card.fields
+
+    %{
+      key: entry.key,
+      kind: fields["kind"],
+      mark: fields["mark"],
+      stands: card.stands,
+      title: fields["title"],
+      text: fields["text"],
+      inside: fields["inside"] && Map.get(keys, fields["inside"]),
+      after: for(id <- List.wrap(fields["after"]), Map.has_key?(keys, id), do: keys[id]),
+      params: fields["params"],
+      by: field_by(card),
+      hidden: card.hidden,
+      revision: card.revision,
+      made_at: card.made_at,
+      changed_at: card.changed_at,
+      dismissed_at: card.dismissal && card.dismissal.at
+    }
+    |> counted(card)
+  end
+
+  defp shared_item(%{card: card, key: key}, closed?) do
+    item = %{
+      key: key,
+      kind: card.fields["kind"],
+      mark: card.fields["mark"],
+      title: card.fields["title"],
+      params: card.fields["params"],
+      by: field_by(card),
+      revision: card.revision
+    }
+
+    if closed?, do: Map.merge(item, %{stands: card.stands, hidden: card.hidden}), else: item
+  end
+
+  # Each field's member, and whether their page (an act) or their Aqua
+  # set it (`Prima.Card`'s `field_by`).
+  defp field_by(%Prima.Card{field_by: field_by}),
+    do:
+      Map.new(field_by, fn {field, %{by: by, kind: kind}} ->
+        {field, %{by: by, via: if(kind == :aqua, do: "aqua", else: "page")}}
+      end)
+
   defp of_thread(ctx, thread_id, %{"card" => key}) when is_binary(key) do
     actor = Context.actor(ctx)
 
@@ -378,7 +579,7 @@ defmodule Aqua.Providers.Card do
     with {:ok, cursor} <- cursor(args["cursor"], closed?),
          {:ok, %{cards: entries}} <- cards(Arca.Cards.read(Context.actor(ctx), thread_id), nil),
          {:ok, canvas} <- canvas(ctx, thread_id) do
-      {:ok, page(entries, closed?, cursor, canvas)}
+      {:ok, page(entries, closed?, cursor, canvas, &item/2)}
     end
   end
 
@@ -560,32 +761,32 @@ defmodule Aqua.Providers.Card do
   # renders it, but always the first. Each candidate is measured as the
   # page would be answered with it, `next` included, so the page answered
   # is one that was measured.
-  defp page(entries, closed?, cursor, canvas) do
+  defp page(entries, closed?, cursor, canvas, item) do
     entries
     |> Enum.filter(&listed?(&1.card, closed?))
     |> Enum.sort_by(&order(&1.card, closed?), if(closed?, do: :desc, else: :asc))
     |> Enum.drop_while(&(cursor != nil and not past?(order(&1.card, closed?), cursor, closed?)))
-    |> fill(closed?, canvas, [])
+    |> fill({closed?, item}, canvas, [])
   end
 
-  defp fill([], _closed?, canvas, taken), do: answered(taken, nil, canvas)
+  defp fill([], _how, canvas, taken), do: answered(taken, nil, canvas)
 
-  defp fill(_left, closed?, canvas, [{last, _item} | _] = taken)
+  defp fill(_left, {closed?, _item}, canvas, [{last, _taken} | _] = taken)
        when length(taken) == @page_max,
        do: answered(taken, next(last, closed?), canvas)
 
-  defp fill([entry | rest], closed?, canvas, taken) do
-    with_it = [{entry, item(entry, closed?)} | taken]
+  defp fill([entry | rest], {closed?, item} = how, canvas, taken) do
+    with_it = [{entry, item.(entry, closed?)} | taken]
     measured = answered(with_it, if(rest != [], do: next(entry, closed?)), canvas)
 
     case taken do
       [{last, _item} | _] ->
         if rendered(measured) > @page_bytes,
           do: answered(taken, next(last, closed?), canvas),
-          else: fill(rest, closed?, canvas, with_it)
+          else: fill(rest, how, canvas, with_it)
 
       [] ->
-        fill(rest, closed?, canvas, with_it)
+        fill(rest, how, canvas, with_it)
     end
   end
 
@@ -597,7 +798,11 @@ defmodule Aqua.Providers.Card do
       cards: Enum.map(entries, &elem(&1, 1)),
       next: next,
       canvas: canvas,
-      read_threads: entries |> Enum.flat_map(&elem(&1, 0).threads) |> Enum.uniq() |> Enum.sort()
+      read_threads:
+        entries
+        |> Enum.flat_map(&Map.get(elem(&1, 0), :threads, []))
+        |> Enum.uniq()
+        |> Enum.sort()
     }
   end
 
@@ -675,7 +880,8 @@ defmodule Aqua.Providers.Card do
              canvas: canvas,
              acts: acts,
              person_id: ctx.user_id,
-             origin: ctx.origin
+             origin: ctx.origin,
+             frame_credential: ctx.frame_credential
            }) do
         {:ok, %{rows: rows}} ->
           {:ok, %{acts: Enum.map(rows, &%{card: &1.card_id, message: &1.id})}}

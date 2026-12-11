@@ -40,6 +40,29 @@ defmodule Aqua.RoomExcerptTest do
     :ok
   end
 
+  # A card row of a shared thread written straight into `messages`, at
+  # `seq` among the thread's lines, as an Aqua's card row lands there.
+  defp card_row!(thread_id, by, seq, title) do
+    {1, _} =
+      Arca.Repo.insert_all("messages", [
+        %{
+          id: Prima.UUID7.generate_id("msg"),
+          thread_id: thread_id,
+          athanor_id: nil,
+          seq: seq,
+          author: "aqua",
+          kind: "card",
+          sent_by: "aqua",
+          content: title,
+          card_rev: 1,
+          payload: Jason.encode!(%{"set" => %{"title" => title}, "by" => by}),
+          inserted_at: DateTime.utc_now()
+        }
+      ])
+
+    :ok
+  end
+
   defp room(thread, extra \\ %{}), do: Map.merge(%{shared_thread_id: thread.id}, extra)
 
   test "reads what the thread's people said, each named, under the person's own seat",
@@ -153,5 +176,16 @@ defmodule Aqua.RoomExcerptTest do
 
     assert {:ok, [%{content: "only this"}]} =
              SharedThreads.messages(Instances.a(), reader, thread.id)
+  end
+
+  test "a shared thread's card rows are no lines: the excerpt reads the people's words alone",
+       %{me: me, reader: reader, other: other, thread: thread} do
+    say(reader, thread, "plan?")
+    card_row!(thread.id, other, 2, "Book the hall")
+    say(other, thread, "ship friday")
+
+    assert {:ok, text} = RoomExcerpt.read(me, room(thread, %{title: "Plans"}))
+    assert text =~ ~r/\nRae: plan\?\nOtto: ship friday$/
+    refute text =~ "Book the hall"
   end
 end

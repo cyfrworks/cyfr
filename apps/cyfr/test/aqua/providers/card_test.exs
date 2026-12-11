@@ -539,12 +539,12 @@ defmodule Aqua.Providers.CardTest do
       assert {:ok, %{card: %{params_by: nil}}} = read(ctx, turn, %{"card" => key})
       assert {:ok, %{cards: [%{key: ^key, params_by: nil}]}} = read(ctx, turn)
 
-      %{card: %{id: id}} = card!(ctx, room.id, key)
+      %{card: %{id: id, revision: base}} = card!(ctx, room.id, key)
       moved = %{"column" => "doing"}
 
       assert {:ok, %{acts: [%{message: row_id}]}} =
                act(framed(ctx, room.id), [
-                 %{"card" => id, "act" => "change", "set" => %{"params" => moved}}
+                 %{"card" => id, "act" => "change", "set" => %{"params" => moved}, "base" => base}
                ])
 
       by = %{
@@ -736,11 +736,11 @@ defmodule Aqua.Providers.CardTest do
           "fence" => soul.fence
         })
 
-      %{card: %{id: card_id}} = card!(ctx, room.id, key)
+      %{card: %{id: card_id, revision: base}} = card!(ctx, room.id, key)
 
       {:ok, _} =
         act(framed(ctx, room.id), [
-          %{"card" => card_id, "act" => "change", "set" => %{"text" => "Soup"}}
+          %{"card" => card_id, "act" => "change", "set" => %{"text" => "Soup"}, "base" => base}
         ])
 
       assert %{card: %{fields: %{"text" => "Soup"}}} = card!(ctx, room.id, key)
@@ -832,7 +832,12 @@ defmodule Aqua.Providers.CardTest do
 
       for entry <- [
             %{"card" => card_id, "act" => "answer", "question" => question, "picked" => [0]},
-            %{"card" => card_id, "act" => "change", "set" => %{"title" => "Mine"}},
+            %{
+              "card" => card_id,
+              "act" => "change",
+              "set" => %{"title" => "Mine"},
+              "base" => before_card.revision
+            },
             %{"card" => card_id, "act" => "dismiss"}
           ] do
         assert {:error, :card_not_by_canvas} = act(ctx, [entry])
@@ -853,11 +858,16 @@ defmodule Aqua.Providers.CardTest do
 
     test "a standing key is refused card.act, a change and an answer alike",
          %{ctx: ctx, room: room} do
-      [%{id: card_id}] = cards!(ctx, room, [%{"title" => "Menu"}])
+      [%{id: card_id, revision: base}] = cards!(ctx, room, [%{"title" => "Menu"}])
       key = %{ctx | auth_method: :api_key, permissions: MapSet.new([:*])}
 
       for entry <- [
-            %{"card" => card_id, "act" => "change", "set" => %{"title" => "Mine"}},
+            %{
+              "card" => card_id,
+              "act" => "change",
+              "set" => %{"title" => "Mine"},
+              "base" => base
+            },
             %{"card" => card_id, "act" => "dismiss"}
           ] do
         assert {:error,
@@ -877,7 +887,7 @@ defmodule Aqua.Providers.CardTest do
          %{ctx: ctx, room: room} do
       workspace = workspace!(ctx, room)
 
-      [%{key: menu, id: menu_id}, %{key: asks, id: asks_id}] =
+      [%{key: menu, id: menu_id, revision: menu_base}, %{key: asks, id: asks_id}] =
         cards!(ctx, workspace, [
           %{"title" => "Menu"},
           %{"title" => "Which?", "asks" => "one", "choices" => ["A", "B"]}
@@ -917,7 +927,12 @@ defmodule Aqua.Providers.CardTest do
       assert {:ok,
               %{acts: [%{card: ^menu_id, message: changed}, %{card: ^asks_id, message: answered}]}} =
                act(canvas, [
-                 %{"card" => menu_id, "act" => "change", "set" => %{"title" => "Dinner menu"}},
+                 %{
+                   "card" => menu_id,
+                   "act" => "change",
+                   "set" => %{"title" => "Dinner menu"},
+                   "base" => menu_base
+                 },
                  %{"card" => asks_id, "act" => "answer", "question" => question, "picked" => [0]}
                ])
 

@@ -38,6 +38,19 @@ streams.
   about a widget and shows a file, as the Tincture Guide gives them. It
   asks the person for nothing: what the person wants run from it, such
   as a schedule paused, they ask of you, and your tools do it.
+- A change of a card sends `base`, the card's revision the page read
+  when the edit began; refused `stale`, it carries the card's current
+  revision, and the page redraws from it. The page reads its thread's
+  cards from `cards.changes`, draws the links in a card's text
+  (`cyfr.links(text)`) and opens one with
+  `cyfr.openLink(card, revision, url)`.
+- The page keeps its own data in `frame.state` (declare it in `data`):
+  `cyfr.put(key, value, {base})` writes one key on the revision the page
+  heard for it, 0 for a new one, and `null` removes it; refused `stale`,
+  it carries the key's current revision and value. To tell the other
+  screens of the thread something that is not kept, declare
+  `frame.told` and call `cyfr.tell(value)`. In a shared thread every
+  member's screen draws the same page, cards and state.
 - Write with `canvas.write` what the person asked for, and declare only
   the streams the page opens.
 - A canvas that declares `playground` shows a window with the thread's

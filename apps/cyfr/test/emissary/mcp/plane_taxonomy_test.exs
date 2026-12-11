@@ -146,13 +146,16 @@ defmodule Emissary.MCP.PlaneTaxonomyTest do
       # report of a workspace thread's work, under its fence;
       # `workspace.canvas`: a turn's naming of a workspace thread's canvas
       # and title, under its fence; `card.put` and `card.read`: a turn's
-      # writes of its thread's cards, under its fence, and its reads of them;
-      # `aqua.wait`: a turn's wait until a time; `aqua.skill_pack`: a turn's
+      # writes of its thread's cards, under its fence, and its reads of them,
+      # a shared thread's among them; `threads.page`, `threads.state` and
+      # `threads.put`: the soul's step placing a shared thread's page and
+      # reading or writing a thread's state; `aqua.wait`: a turn's wait until a time; `aqua.skill_pack`: a turn's
       # offer of a pack from a GitHub repository, which the person brings in.
       assert in_chain_only ==
                MapSet.new(~w(aqua.wait aqua.skill_pack source.tree source.read source.grep
                                             source.write source.edit source.delete
                                             crew.ask crew.list threads.list threads.read
+                                            threads.page threads.state threads.put
                                             program.list program.start program.send
                                             program.read program.wait program.stop
                                             browser.open browser.read browser.click
