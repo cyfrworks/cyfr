@@ -67,6 +67,9 @@ defmodule Cyfr.Test.AttemptFixtures do
     inputs its guest's children are stepped with (default `[]` and none);
   - `:release_digest` — the release admission selected the artifact from,
     which the run's questions are bound to (default none);
+  - `:visitor_id` — the person a visit's root runs for (`Opus.Tincture`);
+  - `:parent_execution_id` and `:root_execution_id` — a child's parent and
+    root, both admitted already (`lineage!/2`): the row is that child's;
   - `:reservation` — `true` to admit the row with the invocation
     reservation its authority's budget names, as a root is admitted;
   - `:attach` — `false` to stop before attaching.
@@ -91,7 +94,8 @@ defmodule Cyfr.Test.AttemptFixtures do
     input = Keyword.get(opts, :input, %{"function" => "api#run", "args" => %{}})
     {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
 
-    record = Record.new(ctx, entry_ref, input, function: input["function"])
+    lineage = Keyword.take(opts, [:visitor_id, :parent_execution_id, :root_execution_id])
+    record = Record.new(ctx, entry_ref, input, [function: input["function"]] ++ lineage)
 
     service_id = Keyword.get(opts, :service_id, "wrk_fixture")
     boot_id = Keyword.get_lazy(opts, :boot_id, &Arca.Test.SuiteBoot.activation/0)
@@ -119,6 +123,7 @@ defmodule Cyfr.Test.AttemptFixtures do
         limits: limits,
         close: close,
         stream_id: Keyword.get(opts, :stream_id, record.id),
+        root_execution_id: record.root_execution_id,
         declared_needs: Keyword.get(opts, :declared_needs, []),
         connection: Keyword.get(opts, :connection),
         activation_digest: Keyword.get(opts, :activation_digest),

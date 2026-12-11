@@ -320,7 +320,9 @@ defmodule Opus.Attempt do
   its row was started under (`call_id`, the parent call of every call its
   guest makes; nil when none was recorded), the declared needs and
   activation digest the resolver gave its reagent, the endpoint of the
-  worker service it runs on, its subtree deadline and its node's limits.
+  worker service it runs on, its subtree deadline, its node's limits and
+  its record as admitted, which names the visitor of a visit's run
+  (`Opus.Record.visitor/1`).
   """
   @type chain :: %{
           ctx: Context.t(),
@@ -333,7 +335,8 @@ defmodule Opus.Attempt do
           activation_digest: String.t() | nil,
           worker: Prima.WorkerAPI.endpoint(),
           deadline: non_neg_integer() | nil,
-          limits: Prima.Limits.t()
+          limits: Prima.Limits.t(),
+          record: Opus.Record.t()
         }
 
   @typedoc """
@@ -1621,7 +1624,8 @@ defmodule Opus.Attempt do
       activation_digest: state.activation_digest,
       worker: state.worker,
       deadline: state.deadline,
-      limits: state.limits
+      limits: state.limits,
+      record: state.close.record
     }
 
     {:reply, {:ok, chain}, state}
@@ -1950,8 +1954,8 @@ defmodule Opus.Attempt do
     case Host.Question.decide(question(state), ask_no, request) do
       :left ->
         close_run(state, fn _result -> {:error, :asked} end, fn ->
-          # Recorded as `Opus.Close.stopped_at_line/0`'s sentence; a child
-          # that stops so ends its root.
+          # Recorded as `Opus.Close.stopped_at_line/0`'s sentence, a
+          # visit's naming its owner; a child that stops so ends its root.
           Close.fail(state.close, masking_set(state), :asked)
         end)
 
@@ -1966,7 +1970,8 @@ defmodule Opus.Attempt do
 
   # The field the chosen entry holds, read through the vault reader's
   # checks for this use; the value is masked from then on, and the run
-  # holds a readable credential. A share's material never crosses.
+  # holds a readable credential. A share's material never crosses, for any
+  # run, a visit's root and its children included.
   defp disclose(state, %{choice: {:entry, entry_id}, need: need}, field) do
     case Sanctum.VaultReader.secret(state.ctx, entry_id, need) do
       {:ok, %{^field => value}} when is_binary(value) ->
@@ -2134,7 +2139,8 @@ defmodule Opus.Attempt do
   end
 
   # The token comes from the entry the line chose, through the vault
-  # reader's checks for this use; a share offers no token.
+  # reader's checks for this use; a share offers no token, to any run, a
+  # visit's root and its children included.
   defp resolve_token(_state, %{choice: {:share, _share_id}}), do: {:error, :no_oauth_material}
 
   defp resolve_token(state, %{choice: {:entry, entry_id}, need: need}) do
