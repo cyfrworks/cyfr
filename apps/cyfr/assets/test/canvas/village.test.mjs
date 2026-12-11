@@ -12,12 +12,18 @@ import assert from "node:assert/strict"
 import {readFileSync, readdirSync} from "node:fs"
 import {describe, test} from "node:test"
 
+import {links} from "../../js/sdk/wire.js"
+import {fixture} from "../sdk/support.mjs"
+
 import {
   BLANK,
   CARDS,
   EMPTY,
   GAP,
+  LINK_GONE,
+  LINK_NOT_OPENED,
   MARGIN,
+  STALE,
   answerCard,
   bound,
   canvas,
@@ -28,15 +34,17 @@ import {
   layout,
   memberLabel,
   openEdit,
+  openLink,
+  prose,
   resynced,
   saveEdit,
   scaleFor,
   snapshotted,
   start,
   village
-} from "../../../../../seed/entries/local/t/village/1.0.0/src/model.ts"
+} from "../../../../../seed/entries/local/t/village/1.1.0/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/village/1.0.0/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/village/1.1.0/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 
 const read = (path) => readFileSync(new URL(path, VERSION), "utf8")
@@ -50,7 +58,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve))
 // `answers`.
 function sdk() {
   const opens = []
-  const calls = {ready: 0, card: []}
+  const calls = {ready: 0, card: [], openLink: []}
   const answers = []
   const cyfr = {
     thread: {kind: "workspace", id: THREAD, title: "Move the blog"},
@@ -69,6 +77,11 @@ function sdk() {
     card(acts) {
       calls.card.push(acts)
       return Promise.resolve(answers.shift() ?? {outcome: "accepted"})
+    },
+    links,
+    openLink(card, revision, url) {
+      calls.openLink.push([card, revision, url])
+      return Promise.resolve(answers.shift() ?? {outcome: "opened"})
     },
     ready() {
       calls.ready += 1
@@ -409,18 +422,81 @@ describe("the acts", () => {
     assert.deepEqual(calls.card, [
       [{card: question.id, act: "answer", question: wire("Where should it run?").question, picked: [1], words: "soon"}],
       [{card: site.id, act: "dismiss"}],
-      [{card: site.id, act: "change", set: {title: "Write the four pages"}}],
+      [{card: site.id, act: "change", set: {title: "Write the four pages"}, base: wire("Write the pages").revision}],
       [{card: site.id, act: "dismiss"}],
       [{card: question.id, act: "answer", question: wire("Where should it run?").question, picked: [0]}]
     ])
   })
 })
 
+// The shared thread of the wire's vector, as the SDK's tests read it: a
+// canvas's open on a chat of several people.
+const SHARED = fixture.shared.handshake.valid[0].reply.canvas.thread
+
+describe("a shared thread", () => {
+  test("is drawn as a workspace thread is, under the chat's title", () => {
+    assert.equal(SHARED.kind, "shared")
+    assert.deepEqual(bound(EMPTY, SHARED).thread, {kind: "shared", id: SHARED.id, title: SHARED.title})
+    const items = workspace.picture.map((it) => (it.kind === "thread" ? {...it, id: SHARED.id, title: SHARED.title, at_work: []} : it))
+    const view = village(pictured(items, SHARED), NOW)
+    assert.equal(view.title, SHARED.title)
+    assert.deepEqual(keyed(view), keyed(village(pictured(), NOW)))
+    assert.equal(village(bound(EMPTY, SHARED), NOW).title, SHARED.title)
+  })
+})
+
+describe("a change's base", () => {
+  test("an Edit begun on revision 1 saves with base 1 after revision 2 arrived, and a stale answer closes it on the card as it stands", async () => {
+    const first = card("vb_based", 1, {title: "Book the ferry", text: "Before Friday"})
+    const later = {...first, text: "Before Thursday", revision: 2}
+    const at = (...items) => village(pictured([...workspace.picture, ...items]), NOW).things.find((t) => t.card.id === "vb_based").card
+    const {cyfr, calls, answers} = sdk()
+    const edit = openEdit(at(first))
+    assert.equal(edit.base, 1)
+    assert.equal(at(first, later).text, "Before Thursday")
+    answers.push({outcome: "refused", reason: "stale", at: 0, revision: 2})
+    assert.equal(await saveEdit(cyfr, edit, {title: "Book the early ferry", text: "Before Friday"}), STALE)
+    assert.deepEqual(calls.card, [[{card: "vb_based", act: "change", set: {title: "Book the early ferry"}, base: 1}]])
+    assert.equal(openEdit(at(first, later)).base, 2)
+    assert.match(page(), /if \(words === undefined\) return;[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*if \(words === null \|\| words === STALE\) stop\(\);\s*if \(words !== null\) say\(words\);/)
+  })
+})
+
+describe("a card's links", () => {
+  const TEXT = "Tickets at (https://ferry.example/book?day=fri), the plan at https://cyfr.example/visit/shr_trip? " +
+    "Not javascript:alert(1), not www.ferry.example, not https://ada@ferry.example/ and not ferry.example/https://x"
+
+  test("draw a web address and a visit address as links, in place; a javascript: address and words that only resemble one stay text", () => {
+    const found = links(TEXT)
+    assert.deepEqual(found, ["https://ferry.example/book?day=fri", "https://cyfr.example/visit/shr_trip"])
+    const pieces = prose(TEXT, found)
+    assert.deepEqual(pieces.filter((piece) => "link" in piece).map((piece) => piece.link), found)
+    assert.equal(pieces.map((piece) => piece.link ?? piece.text).join(""), TEXT)
+  })
+
+  test("a link's press asks CYFR to open it with the card, the revision drawn and the address, and says what opened nothing", async () => {
+    const note = village(pictured([...workspace.picture, card("vb_links", 7, {title: "Ferry", text: TEXT})]), NOW).things.find((t) => t.card.id === "vb_links").card
+    const {cyfr, calls, answers} = sdk()
+    assert.equal(await openLink(cyfr, note, "https://ferry.example/book?day=fri"), null)
+    answers.push({outcome: "refused", reason: "not_found"}, {outcome: "cancelled"})
+    assert.equal(await openLink(cyfr, note, "https://cyfr.example/visit/shr_trip"), LINK_GONE)
+    assert.equal(await openLink(cyfr, note, "https://ferry.example/book?day=fri"), LINK_NOT_OPENED)
+    assert.deepEqual(calls.openLink, [
+      ["vb_links", 7, "https://ferry.example/book?day=fri"],
+      ["vb_links", 7, "https://cyfr.example/visit/shr_trip"],
+      ["vb_links", 7, "https://ferry.example/book?day=fri"]
+    ])
+    assert.match(page(), /function Prose\([\s\S]*prose\(card\.text, cyfr\.links\(card\.text\)\)[\s\S]*<button key=\{index\} type="button" className="link" onClick=\{\(\) => openLink\(cyfr, card, piece\.link\)\.then\(say\)\}>/)
+    assert.match(page(), /\{card\.text && <Prose card=\{card\} say=\{say\} \/>\}/)
+    assert.doesNotMatch(page(), /<p>\{card\.text\}<\/p>/)
+  })
+})
+
 describe("the manifest", () => {
-  test("is the village at 1.0.0, reading the thread's cards alone, with an answer, a dismissal and a change of a card's words its only acts", () => {
+  test("is the village at 1.1.0, reading the thread's cards alone, with an answer, a dismissal and a change of a card's words its only acts", () => {
     const m = manifest()
     assert.equal(m.name, "village")
-    assert.equal(m.version, "1.0.0")
+    assert.equal(m.version, "1.1.0")
     assert.equal(m.type, undefined)
     const block = m.tincture
     assert.deepEqual(Object.keys(block).sort(), ["build", "canvas", "entry", "icon", "tagline"])
@@ -429,19 +505,20 @@ describe("the manifest", () => {
     assert.deepEqual(block.canvas.acts, ["answer.words", "dismiss", "change.words"])
   })
 
-  test("declares no feed, preference or params, and the page asks the SDK for nothing but its stream and its card acts", () => {
+  test("declares no feed, preference or params, and the page asks the SDK for nothing but its stream, its card acts and a card's links", () => {
     const block = manifest().tincture
     for (const key of ["feeds", "prefs", "chrome", "widgets", "params"]) {
       assert.equal(block[key], undefined, key)
       assert.equal(block.canvas[key], undefined, key)
     }
     const sdkType = read("src/model.ts").match(/export interface Sdk \{([\s\S]*?)\n\}/)[1]
-    assert.deepEqual([...sdkType.matchAll(/^ {2}(?:readonly )?(\w+)[(:]/gm)].map((m) => m[1]), ["on", "stream", "thread", "card", "ready"])
+    assert.deepEqual([...sdkType.matchAll(/^ {2}(?:readonly )?(\w+)[(:]/gm)].map((m) => m[1]), ["on", "stream", "thread", "card", "links", "openLink", "ready"])
     assert.match(read("src/cyfr.d.ts"), /declare const cyfr: import\("\.\/model"\)\.Sdk;/)
-    // The page calls the SDK at its start and in a press's handler, never
-    // while it draws.
+    // The page calls the SDK at its start and in a press's handler; while it
+    // draws, it reads a card's text's links alone.
     const calls = [...page().matchAll(/(\w+)\(cyfr\b/g)].map((m) => m[1])
-    assert.deepEqual([...new Set(calls)].sort(), ["answerCard", "dismissCard", "saveEdit", "start"])
+    assert.deepEqual([...new Set(calls)].sort(), ["answerCard", "dismissCard", "openLink", "saveEdit", "start"])
+    assert.deepEqual([...new Set([...page().matchAll(/\bcyfr\.(\w+)\(/g)].map((m) => m[1]))], ["links"])
     assert.doesNotMatch(read("src/model.ts") + read("src/paint.ts") + page(), /\b(request|grant|press|settings)\(/)
   })
 })

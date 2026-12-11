@@ -211,7 +211,7 @@ defmodule Aqua.StreamsTest do
       {:ok, _} =
         Tape.send_cards(ada.ctx, id, %{
           frame: id,
-          canvas: Prima.EntryRef.build("t", "local", "canvas", "0.10.1"),
+          canvas: Prima.EntryRef.build("t", "local", "canvas", "0.11.0"),
           acts: [%{"card" => card.id, "act" => "dismiss"}],
           person_id: ada.user.id,
           origin: :interactive
@@ -239,7 +239,7 @@ defmodule Aqua.StreamsTest do
       {:ok, _} =
         Tape.send_cards(ada.ctx, id, %{
           frame: id,
-          canvas: Prima.EntryRef.build("t", "local", "canvas", "0.10.1"),
+          canvas: Prima.EntryRef.build("t", "local", "canvas", "0.11.0"),
           acts: [%{"card" => card.id, "act" => "dismiss"}],
           person_id: ada.user.id,
           origin: :interactive
