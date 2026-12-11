@@ -547,6 +547,42 @@ defmodule PrismWeb.SharedThreadLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  test "the two switches set the person's own toggles for canvas changes, each its one",
+       %{conn: conn, alice: alice, bob: bob, thread: thread} do
+    instance = Arca.Test.SuiteBoot.instance()
+    bob_id = bob.user_id
+    alice_id = alice.user_id
+    pane = open!(conn, bob, thread.id)
+
+    assert render(pane) =~ "Tell my Aqua about canvas changes"
+    assert has_element?(pane, ~s(#shared-canvas-changes-mine[aria-checked="false"]), "Mine")
+
+    assert has_element?(
+             pane,
+             ~s(#shared-canvas-changes-others[aria-checked="false"]),
+             "Other people's"
+           )
+
+    pane |> element("#shared-canvas-changes-others") |> render_click()
+    assert has_element?(pane, ~s(#shared-canvas-changes-others[aria-checked="true"]))
+    assert has_element?(pane, ~s(#shared-canvas-changes-mine[aria-checked="false"]))
+
+    pane |> element("#shared-canvas-changes-mine") |> render_click()
+    assert has_element?(pane, ~s(#shared-canvas-changes-mine[aria-checked="true"]))
+    assert has_element?(pane, ~s(#shared-canvas-changes-others[aria-checked="true"]))
+
+    {:ok, people} = SharedThreads.people(instance, bob_id, thread.id)
+    assert [%{send_mine: true, send_others: true}] = for(%{user_id: ^bob_id} = p <- people, do: p)
+
+    # Another member's stay as they were.
+    {:ok, people} = SharedThreads.people(instance, alice_id, thread.id)
+
+    assert [%{send_mine: false, send_others: false}] =
+             for(%{user_id: ^alice_id} = p <- people, do: p)
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "nothing runs in a shared thread: no agent, approval, grant or follow among its controls",
        %{conn: conn, alice: alice, bob: bob, thread: thread} do
     {:ok, _} = SharedThreads.post(Arca.Test.SuiteBoot.instance(), bob.user_id, thread.id, "hello")
@@ -568,7 +604,8 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     allowed =
       MapSet.new(~w(toggle_rename toggle_invite invite_link ask_archive ask_leave withdraw
-                    ask_remove cancel_upload post validate update_input add rename))
+                    ask_remove cancel_upload post validate update_input add rename
+                    canvas_changes))
 
     assert MapSet.subset?(events, allowed),
            "unexpected controls: #{inspect(MapSet.difference(events, allowed) |> MapSet.to_list())}"

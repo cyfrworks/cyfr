@@ -14,10 +14,11 @@ defmodule Emissary.Web.FrameAdmission do
   revoked, expired or retired-source credential is refused at the next
   request (`frame/3`). The context it builds is the frame's person in the
   frame's athanor, bound to the tincture version the frame opened, which
-  must still stand on the installed release
-  (`Compendium.tincture_frame_version/3`, the one comparison the shell's
-  dispatcher of a canvas's acts makes too): a credential presented for
-  another release is refused. A bearer copied out of its frame carries
+  must still stand: the thread's copy of its page for a frame bound to a
+  shared thread, the installed release for any other
+  (`Compendium.frame_version/2`, given the frame's binding, the one
+  comparison the shell's dispatcher of a canvas's acts makes too): a
+  credential presented for another release is refused. A bearer copied out of its frame carries
   exactly this authority and nothing wider.
 
   On a canvas's own data path the bearer is established first and refused
@@ -113,8 +114,19 @@ defmodule Emissary.Web.FrameAdmission do
   defp on_path(%Context{}, {:canvas, _another}), do: {:error, frame_path_mismatch()}
   defp on_path(%Context{}, :shared), do: :ok
 
-  defp frame_version(%Context{frame: %{reference: reference, version_digest: digest}} = ctx) do
-    with {:ok, manifest} <- Compendium.tincture_frame_version(ctx, reference, digest),
+  # The frame's release, read by the one function that decides it from
+  # the frame's binding: a shared thread's copy for a frame bound to a
+  # shared thread, the registry for any other.
+  defp frame_version(
+         %Context{frame: %{reference: reference, version_digest: digest}, frame_thread: thread} =
+           ctx
+       ) do
+    # The binding as `Sanctum.TinctureAuth.frame_binding/2` answers it: no
+    # thread for a frame bound to none.
+    thread = if thread == :unbound, do: nil, else: thread
+    binding = %{thread: thread, reference: reference, version_digest: digest}
+
+    with {:ok, manifest} <- Compendium.frame_version(ctx, binding),
          {:ok, declaration} <- declaration(manifest) do
       {:ok, %{manifest: manifest, declaration: declaration}}
     end

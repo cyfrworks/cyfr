@@ -57,6 +57,17 @@ defmodule Sanctum.SharedThreads do
   someone else wrote past it is unread to them (`listed/2`); their own
   messages never are.
 
+  ## The page and the seat's toggles
+
+  A thread's page is one canvas version of a member's, copied whole into
+  the thread (`set_page/4`), the thread's own whatever its placer later
+  installs, removes or leaves; every member reads it through their seat
+  (`page/3`), whatever they installed. A page is replaced, never removed.
+  Every end of a frame's right to the thread (a seat's end, a close, a
+  page replaced, a denial) revokes those frames in its own transaction,
+  and each is told to its owner once it committed. Each person's toggles
+  (`toggles/5`) are their seat's, set by them alone.
+
   ## Answers
 
   To anyone not seated in it a thread answers as a missing one does,
@@ -149,13 +160,15 @@ defmodule Sanctum.SharedThreads do
   @doc """
   The thread's people and invitations, oldest first, for a person seated
   in it: `%{user_id, name, handle, status: "active", since}` for a person
-  and `%{identifier, status: "invited", since}` for an invitation.
+  and `%{identifier, status: "invited", since}` for an invitation. The
+  reader's own entry carries their two toggles too (`send_mine`,
+  `send_others`, `toggles/5`), which no one else reads.
   """
   @spec people(Prima.Instance.t(), String.t(), String.t()) :: {:ok, [map()]} | {:error, term()}
   def people(instance, user_id, thread_id) when is_binary(user_id) and is_binary(thread_id) do
     with {:ok, _thread} <- seated(instance, user_id, thread_id) do
       case Arca.SharedThreadMembers.people(server(instance), thread_id, user_id) do
-        {:ok, rows} -> {:ok, Enum.map(rows, &person(instance, &1))}
+        {:ok, rows} -> {:ok, Enum.map(rows, &own_toggles(person(instance, &1), &1, user_id))}
         {:error, reason} -> unavailable(reason)
       end
     end
@@ -350,7 +363,7 @@ defmodule Sanctum.SharedThreads do
 
       true ->
         case Arca.SharedThreads.pair(server(instance), user_id, other) do
-          {:ok, thread} ->
+          {:ok, {_made_or_found, thread}} ->
             announce(instance, :changed, thread.id)
             {:ok, view(instance, thread, user_id)}
 
@@ -380,12 +393,14 @@ defmodule Sanctum.SharedThreads do
   @spec archive(Prima.Instance.t(), String.t(), String.t()) :: {:ok, thread()} | {:error, term()}
   def archive(instance, user_id, thread_id) when is_binary(user_id) and is_binary(thread_id) do
     with {:ok, _thread} <- seated(instance, user_id, thread_id) do
-      changed(
-        instance,
-        Arca.SharedThreads.archive(server(instance), thread_id, user_id),
-        user_id,
-        thread_id
-      )
+      case Arca.SharedThreads.archive(server(instance), thread_id, user_id) do
+        {:ok, %{thread: thread, revoked: revoked}} ->
+          frames_revoked(instance, revoked)
+          changed(instance, {:ok, thread}, user_id, thread_id)
+
+        refused ->
+          changed(instance, refused, user_id, thread_id)
+      end
     end
   end
 
@@ -412,7 +427,8 @@ defmodule Sanctum.SharedThreads do
           {:ok, %{ended: boolean()}} | {:error, term()}
   def leave(instance, user_id, thread_id) when is_binary(user_id) and is_binary(thread_id) do
     case Arca.SharedThreadMembers.leave(server(instance), thread_id, user_id) do
-      {:ok, %{ended: ended}} ->
+      {:ok, %{ended: ended, revoked: revoked}} ->
+        frames_revoked(instance, revoked)
         announce(instance, :changed, thread_id, [user_id])
         {:ok, %{ended: ended}}
 
@@ -537,7 +553,8 @@ defmodule Sanctum.SharedThreads do
 
   defp removed(instance, by, thread, user_id: member) when is_binary(member) do
     case Arca.SharedThreadMembers.remove(server(instance), thread.id, member, by) do
-      {:ok, _seat} ->
+      {:ok, %{revoked: revoked}} ->
+        frames_revoked(instance, revoked)
         announce(instance, :changed, thread.id, [member])
         :ok
 
@@ -877,11 +894,236 @@ defmodule Sanctum.SharedThreads do
   @doc """
   Tell everyone a committed denial changed a thread for, from what it
   returned (`Arca.SecurityTransitions.deny_user/3`): the denied person
-  and the people of each thread they left.
+  and the people of each thread they left, and the owner of each frame
+  bound to a thread the denial closed, whose revocation is announced to
+  them.
   """
   @spec announce_denied(Prima.Instance.t(), String.t(), map()) :: :ok
-  def announce_denied(instance, user_id, %{left_shared_thread_ids: thread_ids}) do
+  def announce_denied(
+        instance,
+        user_id,
+        %{left_shared_thread_ids: thread_ids, revoked_thread_frames: revoked}
+      ) do
+    frames_revoked(instance, revoked)
     Enum.each(thread_ids, &announce(instance, :changed, &1, [user_id]))
+  end
+
+  # ---- the page -----------------------------------------------------------------
+
+  @typedoc """
+  A canvas version of the caller's athanor, as its resolver read it from
+  the caller's registry: its reference, its release digest, its stored
+  manifest and its declaration, which must be a canvas's
+  (`Prima.Manifest.Tincture.canvas?/1`).
+  """
+  @type page_version :: %{
+          reference: %{publisher: String.t(), name: String.t(), version: String.t()},
+          version_digest: String.t(),
+          manifest: map(),
+          declaration: Prima.Manifest.Tincture.t()
+        }
+
+  @typedoc "The turn an Aqua's placement is made in, at its fence."
+  @type turn :: %{turn_id: String.t(), fence: integer()}
+
+  @typedoc "A thread's page as a seat reads it: its version and where its copy's files lie."
+  @type page :: %{
+          reference: %{publisher: String.t(), name: String.t(), version: String.t()},
+          version_digest: String.t(),
+          manifest: map(),
+          segments: [String.t()]
+        }
+
+  @doc """
+  Place `version`, a canvas version of the caller's athanor, as the
+  thread's page, as the context's person, who sits in it
+  (`Arca.SharedThreads.set_page/5`): under the thread's lock and the
+  caller's seat, in an open thread, the version copied whole under the
+  thread's page folder before the row names it, the frames of the page
+  before revoked, and their owners told once it committed. Only a canvas
+  is placed, which names no reagent and no outside reach (a canvas's
+  declaration refuses `caps.egress`, a dependency and a frame
+  capability). `turn` is an Aqua's (its turn in the person's own thread,
+  held at its fence with its stamp standing at the commit), or nil for
+  the person's own act. A page is replaced, never removed, and the cards
+  stay. The thread's people are told it changed.
+  """
+  @spec set_page(String.t(), Sanctum.Context.t(), page_version(), turn() | nil) ::
+          {:ok, thread()} | {:error, term()}
+  def set_page(
+        thread_id,
+        %Sanctum.Context{user_id: user_id, athanor_id: athanor_id} = ctx,
+        %{reference: reference, version_digest: digest, manifest: manifest} = version,
+        turn
+      )
+      when is_binary(thread_id) and is_binary(user_id) and is_binary(athanor_id) and
+             is_map(manifest) do
+    with :ok <- a_canvas(version),
+         {:ok, _thread} <- seated(ctx.instance, user_id, thread_id) do
+      %{publisher: publisher, name: name, version: number} = reference
+
+      page = %{
+        reference: Prima.EntryRef.build("t", publisher, name, number),
+        digest: digest,
+        manifest: manifest,
+        source: Sanctum.Context.actor(ctx),
+        segments: Prima.EntryPath.version_dir("t", publisher, name, number)
+      }
+
+      case Arca.SharedThreads.set_page(
+             server(ctx.instance),
+             thread_id,
+             user_id,
+             page,
+             placing_turn(ctx, turn)
+           ) do
+        {:ok, %{thread: thread, revoked: revoked}} ->
+          frames_revoked(ctx.instance, revoked)
+          changed(ctx.instance, {:ok, thread}, user_id, thread_id)
+
+        {:error, reason} ->
+          refused(reason, thread_id)
+      end
+    end
+  end
+
+  def set_page(_thread_id, _ctx, _version, _turn),
+    do: {:error, {:invalid_argument, "A page is a canvas version of your own"}}
+
+  defp a_canvas(%{declaration: %Prima.Manifest.Tincture{} = declaration}) do
+    if Prima.Manifest.Tincture.canvas?(declaration),
+      do: :ok,
+      else: {:error, {:invalid_argument, "Only a canvas is a thread's page"}}
+  end
+
+  defp a_canvas(_version), do: {:error, {:invalid_argument, "Only a canvas is a thread's page"}}
+
+  defp placing_turn(_ctx, nil), do: nil
+
+  defp placing_turn(ctx, %{turn_id: turn_id, fence: fence})
+       when is_binary(turn_id) and is_integer(fence) do
+    %{
+      actor: Sanctum.Context.actor(ctx),
+      id: turn_id,
+      attrs: %{fence: fence},
+      verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
+    }
+  end
+
+  @doc """
+  The thread's page as `user_id`, who sits in it, reads it: the version
+  its row names and where the thread's copy of its files lies, read
+  through their seat in the same statement as the row, and the copy's
+  manifest, which is written last, so only a whole copy reads.
+  `{:not_found, "Page", thread_id}` for a thread with no page, and the
+  thread's not-found to anyone not seated there.
+  """
+  @spec page(Prima.Instance.t(), String.t(), String.t()) :: {:ok, page()} | {:error, term()}
+  def page(instance, user_id, thread_id) when is_binary(user_id) and is_binary(thread_id) do
+    no_page = {:error, {:not_found, "Page", thread_id}}
+
+    with {:ok, %{page_ref: ref, page_digest: digest}} when is_binary(ref) <-
+           seated(instance, user_id, thread_id),
+         {:ok, %Prima.EntryRef{namespace: publisher, name: name, version: version}}
+         when is_binary(version) <- Prima.EntryRef.parse(ref),
+         {:ok, dir} <- Arca.SharedThreads.page_dir(thread_id, digest),
+         {:ok, manifest} <- copied_manifest(instance, dir, no_page) do
+      {:ok,
+       %{
+         reference: %{publisher: publisher, name: name, version: version},
+         version_digest: digest,
+         manifest: manifest,
+         segments: dir ++ ["files"]
+       }}
+    else
+      {:ok, %{}} -> no_page
+      {:error, {:not_found, "Thread", _id}} = missing -> missing
+      {:error, {:unavailable, _}} = unavailable -> unavailable
+      _unreadable -> no_page
+    end
+  end
+
+  defp copied_manifest(instance, dir, no_page) do
+    case Arca.get(server(instance), dir ++ ["manifest.json"]) do
+      {:ok, json} ->
+        case Jason.decode(json) do
+          {:ok, %{} = manifest} -> {:ok, manifest}
+          _unreadable -> no_page
+        end
+
+      {:error, :not_found} ->
+        no_page
+
+      {:error, _unread} ->
+        {:error, {:unavailable, "Storage"}}
+    end
+  end
+
+  @doc """
+  Set the person's own two toggles in the thread, whether their Aqua is
+  told of a change to the thread's canvas: their own changes
+  (`send_mine`) and other people's (`send_others`), under the thread's
+  lock and through their seat; a write that leaves both off clears the
+  seat's marks. Answers the two as they stand.
+  """
+  @spec toggles(Prima.Instance.t(), String.t(), String.t(), boolean(), boolean()) ::
+          {:ok, %{send_mine: boolean(), send_others: boolean()}} | {:error, term()}
+  def toggles(instance, user_id, thread_id, mine, others)
+      when is_binary(user_id) and is_binary(thread_id) and is_boolean(mine) and
+             is_boolean(others) do
+    case Arca.SharedThreadMembers.toggles(server(instance), thread_id, user_id, %{
+           send_mine: mine,
+           send_others: others
+         }) do
+      {:ok, seat} -> {:ok, Map.take(seat, [:send_mine, :send_others])}
+      {:error, reason} -> refused(reason, thread_id)
+    end
+  end
+
+  def toggles(_instance, _user_id, _thread_id, _mine, _others),
+    do: {:error, {:invalid_argument, "Each toggle is true or false"}}
+
+  @doc """
+  The athanors of `instance`'s CYFR whose owner holds a marked seat, in
+  id order (`Arca.SharedThreadMembers.marked_athanors/1`), handed on as
+  it answers. The crew (`Aqua.Crew`) is its one caller: it reads the
+  marks of its own CYFR to land each person's own message in their own
+  athanor, so no seat is checked here; nothing it answers reaches anyone
+  but the athanor it names.
+  """
+  @spec marked_athanors(Prima.Instance.t()) ::
+          {:ok, [String.t()]} | {:error, :database_error | :instance_closed}
+  def marked_athanors(%Prima.Instance{} = instance),
+    do: Arca.SharedThreadMembers.marked_athanors(instance)
+
+  @doc """
+  The marked seats of the person who owns the athanor `athanor_id` in
+  `instance`'s CYFR, each as `%{thread_id, told_seq, told_revision}`
+  (`Arca.SharedThreadMembers.marked/1`), handed on as it answers. The
+  crew (`Aqua.Crew`) is its one caller, draining that athanor: the seats
+  are the athanor's own owner's, so no other seat is checked.
+  """
+  @spec marked(Prima.Instance.t(), String.t()) ::
+          {:ok,
+           [
+             %{
+               thread_id: String.t(),
+               told_seq: non_neg_integer(),
+               told_revision: non_neg_integer()
+             }
+           ]}
+          | {:error, :no_athanor | :database_error | :instance_closed}
+  def marked(%Prima.Instance{} = instance, athanor_id)
+      when is_binary(athanor_id) and athanor_id != "",
+      do: Arca.SharedThreadMembers.marked(Prima.Actor.in_athanor(instance, athanor_id))
+
+  # Each frame a committed transition revoked, told to its owner, as a
+  # frame's own revocation is (`Sanctum.TinctureAuth.revoke_frame/2`), so
+  # its socket ends the frame's subscriptions at once.
+  defp frames_revoked(instance, revoked) do
+    Enum.each(revoked, fn {owner, id} ->
+      Sanctum.Telemetry.frame_credential_changed(instance, owner, id, :revoked)
+    end)
   end
 
   # ---- internals --------------------------------------------------------------
@@ -1042,6 +1284,12 @@ defmodule Sanctum.SharedThreads do
   defp person(_instance, %{status: "invited", person_identifier: identifier} = row),
     do: %{identifier: identifier, status: "invited", since: row.created_at}
 
+  # The reader's own seat answers its toggles; another's are its person's.
+  defp own_toggles(person, %{status: "active", user_id: reader} = row, reader),
+    do: Map.merge(person, %{send_mine: row.send_mine, send_others: row.send_others})
+
+  defp own_toggles(person, _row, _reader), do: person
+
   defp message(row) do
     %{
       id: row.id,
@@ -1064,6 +1312,12 @@ defmodule Sanctum.SharedThreads do
   defp refused(reason, _thread_id)
        when reason in [:archived, :pair, :not_together],
        do: {:error, {:shared_thread, reason}}
+
+  # An Aqua's placement whose turn no longer stands at its commit: it
+  # ended, a takeover moved its fence, or its athanor's standing moved.
+  defp refused(reason, _thread_id)
+       when reason in [:superseded, :not_open, :not_standing, :missing_grant],
+       do: {:error, :not_in_a_turn}
 
   defp refused({:limit_reached, _key, _cap} = reason, _thread_id), do: {:error, reason}
   defp refused({:cap_unverifiable, _key} = reason, _thread_id), do: {:error, reason}

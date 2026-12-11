@@ -83,13 +83,15 @@ defmodule Sanctum.TinctureAuth do
 
   @typedoc """
   What a verified asset credential opens: the person, the athanor, the
-  version digest, the source binding, its expiry and the seconds it has
-  left.
+  version digest, the shared thread whose page it serves (nil for a
+  version of the person's own), the source binding, its expiry and the
+  seconds it has left.
   """
   @type asset_authority :: %{
           user_id: String.t(),
           athanor_id: String.t(),
           version_digest: String.t(),
+          thread: String.t() | nil,
           credential_binding: Context.credential_binding(),
           expires_at: DateTime.t(),
           remaining_s: pos_integer()
@@ -276,13 +278,28 @@ defmodule Sanctum.TinctureAuth do
   (`:missing_generation`), a source that no longer stands, when the store
   cannot answer (`:unavailable`), and `:invalid_version` for a digest that
   is not one.
+
+  `thread` names the shared thread whose page the version is (`sth_…`),
+  or nil for a version of the person's own: the credential carries it
+  beside the digest, and the routes that serve under it read that
+  thread's copy, while the person holds a seat there and the digest is
+  its page's (`Emissary.Web.CanvasController`,
+  `Emissary.Web.TinctureController`). `:invalid_thread` for anything
+  else.
   """
-  @spec mint_asset_credential(Context.t(), String.t()) ::
+  @spec mint_asset_credential(Context.t(), String.t(), String.t() | nil) ::
           {:ok, %{credential: String.t(), expires_at: DateTime.t()}}
-          | {:error, mint_refusal() | :invalid_window | :invalid_version}
-  def mint_asset_credential(%Context{} = ctx, version_digest) do
+          | {:error, mint_refusal() | :invalid_window | :invalid_version | :invalid_thread}
+  def mint_asset_credential(%Context{} = ctx, version_digest, thread \\ nil) do
     with :ok <- version_digest(version_digest),
-         do: mint_windowed(ctx, @asset_credential_salt, version_digest)
+         :ok <- shared_thread(thread),
+         do: mint_windowed(ctx, @asset_credential_salt, [version_digest, thread])
+  end
+
+  defp shared_thread(nil), do: :ok
+
+  defp shared_thread(thread) do
+    if Prima.UUID7.id?(thread, "sth"), do: :ok, else: {:error, :invalid_thread}
   end
 
   @doc """
@@ -304,7 +321,8 @@ defmodule Sanctum.TinctureAuth do
   end
 
   # An asset credential or a playground credential: `subject` is the
-  # version digest or the thread it opens, under the salt of its kind.
+  # version digest and its shared thread, or the thread a playground
+  # opens, under the salt of its kind.
   defp mint_windowed(ctx, salt, subject) do
     with :ok <- owner(ctx.instance),
          :ok <- primary(ctx),
@@ -361,9 +379,18 @@ defmodule Sanctum.TinctureAuth do
              | :unavailable}
   def verify_asset_credential(%Prima.Instance{} = instance, credential, opts \\ [])
       when is_binary(credential) and is_list(opts) do
-    with {:ok, opened, version_digest} <-
-           verify_windowed(instance, @asset_credential_salt, credential, opts),
-         do: {:ok, Map.put(opened, :version_digest, version_digest)}
+    case verify_windowed(instance, @asset_credential_salt, credential, opts) do
+      {:ok, opened, [digest, thread]}
+      when is_binary(digest) and digest != "" and
+             (is_nil(thread) or (is_binary(thread) and thread != "")) ->
+        {:ok, Map.merge(opened, %{version_digest: digest, thread: thread})}
+
+      {:ok, _opened, _another_subject} ->
+        {:error, :invalid_credential}
+
+      {:error, _} = refused ->
+        refused
+    end
   end
 
   @doc """
@@ -388,7 +415,7 @@ defmodule Sanctum.TinctureAuth do
       when is_binary(credential) and is_list(opts) do
     with {:ok, opened, thread} <-
            verify_windowed(instance, @playground_credential_salt, credential, opts) do
-      if Prima.TinctureUrl.playground_thread?(thread),
+      if is_binary(thread) and Prima.TinctureUrl.playground_thread?(thread),
         do: {:ok, Map.put(opened, :thread, thread)},
         else: {:error, :invalid_credential}
     end
@@ -484,7 +511,7 @@ defmodule Sanctum.TinctureAuth do
          ^instance_id,
          user_id,
          athanor_id,
-         digest,
+         subject,
          kind,
          source_id,
          user_gen,
@@ -493,7 +520,7 @@ defmodule Sanctum.TinctureAuth do
        ]} ->
         with {:ok, source_kind} <- source_kind(kind),
              true <-
-               Enum.all?([user_id, athanor_id, digest, source_id], &(is_binary(&1) and &1 != "")),
+               Enum.all?([user_id, athanor_id, source_id], &(is_binary(&1) and &1 != "")),
              true <- positive?(user_gen) and positive?(ath_gen) and is_integer(expires),
              :ok <- unexpired(expires * 1_000) do
           {:ok,
@@ -504,7 +531,7 @@ defmodule Sanctum.TinctureAuth do
              athanor_generation: ath_gen,
              source_kind: source_kind,
              source_id: source_id
-           }, digest, expires}
+           }, subject, expires}
         else
           {:error, :expired_credential} -> {:error, :expired_credential}
           _ -> {:error, :invalid_credential}
@@ -958,7 +985,8 @@ defmodule Sanctum.TinctureAuth do
   person. It answers the tincture version the frame opened and its digest
   only while the row stands, active or suspended with its deadline after
   the store's clock, and only for a row minted for the version the asset
-  credential opens, so a page is served for its own open alone.
+  credential opens, and bound to the shared thread it names, if any, so
+  a page is served for its own open alone.
 
   Every other row, and no row, is `:not_found`; a store that cannot
   answer is `:unavailable`. Nothing is written.
@@ -968,7 +996,7 @@ defmodule Sanctum.TinctureAuth do
           | {:error, :not_found | :unavailable}
   def page_frame(
         instance,
-        %{user_id: user_id, athanor_id: athanor_id, version_digest: digest},
+        %{user_id: user_id, athanor_id: athanor_id, version_digest: digest} = authority,
         frame_id
       )
       when is_binary(user_id) and user_id != "" and is_binary(athanor_id) and athanor_id != "" and
@@ -979,7 +1007,7 @@ defmodule Sanctum.TinctureAuth do
 
     with {:ok, row} <- stored(Arca.FrameCredentials.get_by_frame_id(actor, frame_id)),
          {:ok, now} <- store_clock() do
-      if standing_page_frame?(row, digest, now),
+      if standing_page_frame?(row, digest, now) and page_thread?(row, authority),
         do:
           {:ok,
            %{
@@ -1004,6 +1032,58 @@ defmodule Sanctum.TinctureAuth do
        do: DateTime.compare(deadline, now) == :gt
 
   defp standing_page_frame?(_row, _digest, _now), do: false
+
+  @doc """
+  The page of the shared thread a verified asset credential names
+  (`verify_asset_credential/3`), for every route that serves under one:
+  answered only while the credential's person holds a seat in the thread
+  now and the credential's digest is the thread's page now, and only for
+  the version `wanted` names (`[publisher, name, version]`, nil for the
+  page's own), read from the thread's copy
+  (`Sanctum.SharedThreads.page/3`), whatever the person installed.
+  Answers the context the copy is read under, and the copy's segments,
+  manifest and reference. A seat or a digest that fails is `:not_found`,
+  as no thread is, so neither says which check failed; a store that could
+  not say is `:unavailable`.
+
+  The copy lies in the server's global storage, which the system actor
+  alone opens, so it is read under the server's own context
+  (`Sanctum.Context.internal/1`), at the segments the thread's row names
+  and nothing else of the path.
+  """
+  @spec shared_page(Prima.Instance.t(), asset_authority(), [String.t()] | nil) ::
+          {:ok, Context.t(),
+           %{segments: [String.t()], manifest: map(), reference: tincture_version()}}
+          | {:error, :not_found | :unavailable}
+  def shared_page(
+        %Prima.Instance{} = instance,
+        %{user_id: user_id, thread: thread, version_digest: digest},
+        wanted
+      )
+      when is_binary(thread) do
+    case Sanctum.SharedThreads.page(instance, user_id, thread) do
+      {:ok, %{version_digest: ^digest, reference: reference} = page} ->
+        if is_nil(wanted) or wanted == [reference.publisher, reference.name, reference.version],
+          do:
+            {:ok, Context.internal(instance),
+             %{segments: page.segments, manifest: page.manifest, reference: reference}},
+          else: {:error, :not_found}
+
+      {:error, {:unavailable, _}} ->
+        {:error, :unavailable}
+
+      _not_seated_or_another_page ->
+        {:error, :not_found}
+    end
+  end
+
+  def shared_page(_instance, _authority, _wanted), do: {:error, :not_found}
+
+  # A shared thread's page is served for a frame bound to that thread
+  # alone; a version of the person's own names no shared thread.
+  defp page_thread?(%{thread: thread}, %{thread: thread}) when is_binary(thread), do: true
+  defp page_thread?(_row, %{thread: shared}) when is_binary(shared), do: false
+  defp page_thread?(_row, _authority), do: true
 
   # The database's clock, which judges every frame credential's deadline.
   defp store_clock do

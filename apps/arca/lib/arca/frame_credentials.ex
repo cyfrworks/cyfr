@@ -477,6 +477,21 @@ defmodule Arca.FrameCredentials do
   defp set_state(%FrameCredential{}, _from, _to), do: {:error, :revoked}
 
   @doc false
+  @spec owners(Ecto.Queryable.t()) :: [{String.t(), String.t()}]
+  # The unrevoked rows `query` names, as `{user_id, id}` sorted by id, read
+  # in the caller's transaction before `revoke_all/1` revokes them: a
+  # transition that ends a frame's right to a shared thread answers each
+  # owner, so its caller announces each revocation once it committed.
+  # arca:unscoped-ok the caller's query carries its own scope: a person, a thread or a page.
+  # arca:db-raise-ok a transaction step: its callers rescue around it, so a raise rolls a transition back.
+  def owners(query) do
+    Arca.Repo.Errors.bound!()
+
+    from(f in query, where: f.state != "revoked", select: {f.user_id, f.id}, order_by: f.id)
+    |> Arca.Repo.all()
+  end
+
+  @doc false
   @spec revoke_all(Ecto.Queryable.t()) :: [String.t()]
   # Revoke every unrevoked row `query` names, in the caller's transaction
   # or its own statement, answering the ids it revoked, sorted. The one

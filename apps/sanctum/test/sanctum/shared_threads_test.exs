@@ -987,6 +987,181 @@ defmodule Sanctum.SharedThreadsTest do
       refute_received {_kind, %{thread_id: ^id}}
     end
   end
+
+  describe "the page and the seat's toggles" do
+    @digest "sha256:" <> String.duplicate("f", 64)
+
+    defp ctx!(user_id) do
+      Sanctum.Context.build(
+        instance: instance(),
+        user_id: user_id,
+        athanor_id: Sanctum.Test.People.athanor!(user_id).id,
+        scope: :athanor,
+        authenticated: true,
+        auth_method: :session
+      )
+    end
+
+    defp canvas,
+      do: %Prima.Manifest.Tincture{desktop: %Prima.Manifest.Tincture.Desktop{}}
+
+    # A canvas version of `user_id`'s own: its files in their athanor and
+    # the version as its resolver reads it.
+    defp version!(user_id, declaration \\ canvas()) do
+      ctx = ctx!(user_id)
+      dir = Prima.EntryPath.version_dir("t", "acme", "board", "1.0.0")
+
+      {:ok, _} =
+        Arca.Overlay.commit_unit(
+          Sanctum.Context.actor(ctx),
+          dir,
+          {:files,
+           [
+             {["index.html"], "<p>board</p>"},
+             {["cyfr-manifest.json"], ~s({"name":"board","tincture":{"canvas":{}}})}
+           ]},
+          cap: :exempt
+        )
+
+      %{
+        reference: %{publisher: "acme", name: "board", version: "1.0.0"},
+        version_digest: @digest,
+        manifest: %{"tincture" => %{"canvas" => %{}, "entry" => "index.html"}},
+        declaration: declaration
+      }
+    end
+
+    defp frame!(user_id, thread_id) do
+      actor = %{Sanctum.Context.actor(ctx!(user_id)) | user_id: user_id}
+
+      {:ok, row} =
+        Arca.FrameCredentials.mint(actor, %{
+          user_id: user_id,
+          publisher: "acme",
+          name: "board",
+          version: "1.0.0",
+          version_digest: @digest,
+          frame_id: "frm_#{System.unique_integer([:positive])}",
+          source_kind: "session",
+          source_id: "c2Vzc2lvbg",
+          deadline: DateTime.add(DateTime.utc_now(), 600, :second),
+          thread: thread_id
+        })
+
+      row.id
+    end
+
+    # Every frame revocation told, as `{user_id, credential_id}`.
+    defp told_revocations do
+      test = self()
+      handler = "g2-#{System.unique_integer([:positive])}"
+
+      :telemetry.attach(
+        handler,
+        [:cyfr, :sanctum, :frame_credential, :changed],
+        fn _event, _measure, %{user_id: user, credential_id: id, change: :revoked}, _ ->
+          send(test, {:revoked, user, id})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+    end
+
+    test "a member places a canvas of their own; every seat reads it whatever they installed, and it stays after the placer leaves",
+         %{alice: alice, bob: bob, carol: carol} do
+      thread = thread!(alice) |> seated!(alice, [bob, carol])
+      id = thread.id
+      missing = {:error, {:not_found, "Page", id}}
+      assert SharedThreads.page(instance(), carol, id) == missing
+
+      assert {:ok, %{id: ^id}} = SharedThreads.set_page(id, ctx!(bob), version!(bob), nil)
+
+      for who <- [alice, carol] do
+        assert {:ok,
+                %{
+                  reference: %{publisher: "acme", name: "board", version: "1.0.0"},
+                  version_digest: @digest,
+                  manifest: %{"tincture" => %{"canvas" => %{}}},
+                  segments: ["shared", ^id, "page", _hex, "files"] = segments
+                }} = SharedThreads.page(instance(), who, id)
+
+        assert {:ok, "<p>board</p>"} =
+                 Arca.get(Prima.Actor.system(instance()), segments ++ ["index.html"])
+      end
+
+      {:ok, _} = SharedThreads.leave(instance(), bob, id)
+      assert {:ok, %{version_digest: @digest}} = SharedThreads.page(instance(), carol, id)
+
+      assert {:error, {:not_found, "Thread", ^id}} = SharedThreads.page(instance(), bob, id)
+    end
+
+    test "a placement is refused in a closed thread, to someone not seated and for a version that is no canvas, writing nothing",
+         %{alice: alice, bob: bob} do
+      thread = thread!(alice)
+      id = thread.id
+
+      assert {:error, {:not_found, "Thread", ^id}} =
+               SharedThreads.set_page(id, ctx!(bob), version!(bob), nil)
+
+      assert {:error, {:invalid_argument, _}} =
+               SharedThreads.set_page(
+                 id,
+                 ctx!(alice),
+                 version!(alice, %Prima.Manifest.Tincture{}),
+                 nil
+               )
+
+      {:ok, _} = SharedThreads.archive(instance(), alice, id)
+
+      assert {:error, {:shared_thread, :archived}} =
+               SharedThreads.set_page(id, ctx!(alice), version!(alice), nil)
+
+      assert {:ok, %{page_ref: nil}} = Arca.SharedThreads.get(Prima.Actor.system(instance()), id)
+      assert stored(id) == []
+    end
+
+    test "a close, a removal and a page replaced each tell every revoked frame's owner",
+         %{alice: alice, bob: bob, carol: carol} do
+      told_revocations()
+      thread = thread!(alice) |> seated!(alice, [bob, carol])
+      {:ok, _} = SharedThreads.set_page(thread.id, ctx!(alice), version!(alice), nil)
+
+      carols = frame!(carol, thread.id)
+      :ok = SharedThreads.remove(instance(), alice, thread.id, user_id: carol)
+      assert_received {:revoked, ^carol, ^carols}
+
+      bobs = frame!(bob, thread.id)
+      other = %{version!(alice) | version_digest: "sha256:" <> String.duplicate("e", 64)}
+      {:ok, _} = SharedThreads.set_page(thread.id, ctx!(alice), other, nil)
+      assert_received {:revoked, ^bob, ^bobs}
+
+      alices = frame!(alice, thread.id)
+      {:ok, _} = SharedThreads.archive(instance(), alice, thread.id)
+      assert_received {:revoked, ^alice, ^alices}
+      refute_received {:revoked, _, _}
+    end
+
+    test "toggles/5 sets the person's own toggles, which their own entry among the people carries alone",
+         %{alice: alice, bob: bob, carol: carol} do
+      thread = thread!(alice) |> seated!(alice, [bob])
+
+      assert {:ok, %{send_mine: true, send_others: false}} =
+               SharedThreads.toggles(instance(), bob, thread.id, true, false)
+
+      people = people!(bob, thread)
+      assert [%{send_mine: true, send_others: false}] = for(%{user_id: ^bob} = p <- people, do: p)
+      refute Enum.any?(people, &match?(%{user_id: ^alice, send_mine: _}, &1))
+
+      assert [%{send_mine: false, send_others: false}] =
+               for(%{user_id: ^alice} = p <- people!(alice, thread), do: p)
+
+      id = thread.id
+
+      assert {:error, {:not_found, "Thread", ^id}} =
+               SharedThreads.toggles(instance(), carol, id, true, true)
+    end
+  end
 end
 
 defmodule Sanctum.SharedThreadsReadThenWriteTest do
