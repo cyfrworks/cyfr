@@ -3513,11 +3513,19 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       for %{content: content} <- lines, content =~ "is shared with this chat", do: content
     end
 
+    # The shell and the panel each mount a layer that hears its own
+    # records' facts alone (`listen: :own`). The record the panel's sheet
+    # asked is the panel's own; the shell's layer holds nothing of it, and
+    # the proof makes the share once.
     test "Open the sheet opens the sharing sheet preset with the tincture and the chat; " <>
-           "nothing is shared until its confirm, which makes the share and its line",
+           "nothing is shared until its confirm, which makes the share and its line once",
          %{conn: conn, here: here, thread: thread, plans: plans} do
       row = offered!(here, thread, "t:local.atlas", plans)
-      {panel, pane} = panel_pane(conn, thread)
+      {desktop, _html} = mount_desktop(conn)
+      panel = child!(desktop, "aqua-panel")
+      send(panel.pid, {:open, :aqua, thread.id})
+      render(panel)
+      pane = on_thread!(child!(panel, "aqua-panel-pane"), thread.id)
 
       assert pane |> element(card(row, "offer")) |> render() =~
                "Aqua offers to share atlas with Plans"
@@ -3542,6 +3550,19 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       assert tincture_shares(here) == []
       assert share_lines(here, plans) == []
 
+      record = ~s([data-test="confirmation"][data-ref="#{ref}"])
+
+      assert has_element?(panel, "#system-layer-panel " <> record <> ~s([data-own="true"]))
+
+      # Only the panel's layer holds the record's change, which it alone
+      # makes again once proven; the shell's, hearing its own alone, holds
+      # nothing of it.
+      assert Map.has_key?(layer_assigns(panel, "system-layer-panel").held, ref)
+      shell_layer = layer_assigns(desktop, "system-layer-desktop")
+      assert shell_layer.listen == :own
+      refute Map.has_key?(shell_layer.held, ref)
+      refute Map.has_key?(shell_layer.panels, ref)
+
       Sanctum.TestContext.prove!(here, ref)
 
       Prima.Test.Wait.wait_until(
@@ -3555,6 +3576,12 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       assert thread_id == plans.id
       assert [_line] = share_lines(here, plans)
+
+      # Made once: no layer made it again, so none was refused as shared.
+      render(desktop)
+      assert [_share] = tincture_shares(here)
+      refute render(panel) =~ "already shared"
+      refute render(desktop) =~ "already shared"
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -3601,6 +3628,15 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
   # A tincture of the athanor, `t:local.<name>`, as the registry holds one
   # installed.
+  # A layer's assigns, by its id, in the view that mounts it.
+  defp layer_assigns(view, id) do
+    {by_cid, _ids, _next} = :sys.get_state(view.pid).components
+
+    Enum.find_value(by_cid, fn {_cid, entry} ->
+      if elem(entry, 0) == PrismWeb.SystemLayer and elem(entry, 1) == id, do: elem(entry, 2)
+    end)
+  end
+
   defp share_tincture!(ctx, name) do
     actor = Sanctum.Context.actor(ctx)
     now = DateTime.utc_now()

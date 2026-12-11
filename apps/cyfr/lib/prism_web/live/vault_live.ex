@@ -775,22 +775,33 @@ defmodule PrismWeb.VaultLive do
   defp share_done({:share_audience, _id}), do: "Audience saved."
   defp share_done({:share_caps, _id}), do: "Caps saved."
 
-  # One share as its owner reads it: the entry, who it is shared with, and
-  # today's use and the caps, or that it is revoked.
+  # One share as its owner reads it: its source, a key by its entry's name
+  # or a tincture by its own, who it is shared with, and today's use and
+  # the caps, or that it is revoked.
   defp share_line(share, entries, threads) do
-    entry =
-      case Enum.find(entries, &(&1.id == share.entry_id)) do
-        %{name: name} -> name
-        nil -> "a deleted entry"
-      end
+    source = source_words(share, entries)
 
     case share.status do
       "active" ->
-        "#{entry}, #{audience_words(share, threads)}, #{share.used_today} today, " <>
+        "#{source}, #{audience_words(share, threads)}, #{share.used_today} today, " <>
           caps_words(share.person_daily, share.total_daily)
 
       status ->
-        "#{entry}, #{audience_words(share, threads)}, #{status}"
+        "#{source}, #{audience_words(share, threads)}, #{status}"
+    end
+  end
+
+  defp source_words(%{tincture: reference}, _entries) when is_binary(reference) do
+    case Prima.EntryRef.parse(reference) do
+      {:ok, %{name: name}} -> "the tincture " <> name
+      {:error, _unread} -> "the tincture " <> reference
+    end
+  end
+
+  defp source_words(share, entries) do
+    case Enum.find(entries, &(&1.id == share.entry_id)) do
+      %{name: name} -> name
+      nil -> "a deleted entry"
     end
   end
 
