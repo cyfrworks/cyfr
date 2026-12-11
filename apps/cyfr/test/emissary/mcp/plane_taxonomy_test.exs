@@ -150,9 +150,13 @@ defmodule Emissary.MCP.PlaneTaxonomyTest do
       # a shared thread's among them; `threads.page`, `threads.state` and
       # `threads.put`: the soul's step placing a shared thread's page and
       # reading or writing a thread's state; `aqua.wait`: a turn's wait until a time; `aqua.skill_pack`: a turn's
-      # offer of a pack from a GitHub repository, which the person brings in.
+      # offer of a pack from a GitHub repository, which the person brings in;
+      # `aqua.share_offer`: beside it, a turn's offer to share one of the
+      # person's tinctures with a shared thread, which the person's own sheet
+      # makes on their confirm.
       assert in_chain_only ==
-               MapSet.new(~w(aqua.wait aqua.skill_pack source.tree source.read source.grep
+               MapSet.new(~w(aqua.wait aqua.skill_pack aqua.share_offer source.tree
+                                            source.read source.grep
                                             source.write source.edit source.delete
                                             crew.ask crew.list threads.list threads.read
                                             threads.page threads.state threads.put
