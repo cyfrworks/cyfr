@@ -776,13 +776,16 @@ defmodule Emissary.Web.CanvasControllerTest do
       fresh = viewer_frame!(bob, "page-canvas", digest, thread.id)
       assert page(asset, fresh.frame_id).status == 200
 
-      # A page replaced: every frame and credential of the page before is
-      # refused.
-      canvas!(alice, "page-canvas-2")
-      lay!(alice, "page-canvas-2", @files)
+      # A page replaced by another release of the same version, so only its
+      # digest tells them apart: every frame and credential of the page
+      # before is refused.
+      replaced =
+        put_version!(alice, "page-canvas", %{"entry" => "index.html", "canvas" => %{}}, "again")
+
+      refute replaced == digest
 
       {:ok, _} =
-        Sanctum.SharedThreads.set_page(thread.id, alice, page_version!(alice, "page-canvas-2"), nil)
+        Sanctum.SharedThreads.set_page(thread.id, alice, page_version!(alice, "page-canvas"), nil)
 
       assert page(asset, fresh.frame_id).status == 404
       assert served(asset, "page-canvas", "app.js").status == 404
