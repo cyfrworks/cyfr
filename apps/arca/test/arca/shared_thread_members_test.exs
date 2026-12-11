@@ -579,11 +579,24 @@ defmodule Arca.SharedThreadMembersTest do
 
   describe "the ends of a seat, its toggles and its marks" do
     # A frame of `user_id`'s, in an athanor of their own, bound to `thread`.
+    # A shared thread that names no page is given one first, since a frame
+    # is minted only for its page.
     defp frame!(user_id, thread) do
       actor = %{
         Arca.Test.Actor.in_athanor("ath_g2_#{System.unique_integer([:positive])}")
         | user_id: user_id
       }
+
+      Arca.Repo.update_all(
+        from(t in Arca.Schemas.Thread,
+          where: t.id == ^thread and is_nil(t.athanor_id) and is_nil(t.page_digest)
+        ),
+        set: [
+          page_ref: "t:acme.board:1.0.0",
+          page_digest: "sha256:" <> String.duplicate("a", 64),
+          page_by: user_id
+        ]
+      )
 
       {:ok, row} =
         Arca.FrameCredentials.mint(actor, %{

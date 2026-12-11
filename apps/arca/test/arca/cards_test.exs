@@ -2157,15 +2157,19 @@ defmodule Arca.CardsTest do
     results
   end
 
-  # A frame credential of the actor's person, bound to `thread`.
+  # A frame credential of the actor's person, bound to `thread`, of the
+  # page the thread names: one is named first where it names none, since
+  # a shared thread's frame is minted only for its page.
   defp credential!(actor, thread) do
+    digest = paged!(thread.id)
+
     {:ok, row} =
       Arca.FrameCredentials.mint(actor, %{
         user_id: actor.user_id,
         publisher: "alice",
         name: "board",
         version: "1.2.0",
-        version_digest: "sha256:" <> String.duplicate("a", 64),
+        version_digest: digest,
         frame_id: "frm_#{System.unique_integer([:positive])}",
         source_kind: "session",
         source_id: "c2Vzc2lvbi1oYXNo",
@@ -2174,6 +2178,25 @@ defmodule Arca.CardsTest do
       })
 
     row
+  end
+
+  defp paged!(thread_id) do
+    case Arca.Repo.one!(
+           from(t in Arca.Schemas.Thread, where: t.id == ^thread_id, select: t.page_digest)
+         ) do
+      nil ->
+        digest = "sha256:" <> String.duplicate("a", 64)
+
+        {1, _} =
+          Arca.Repo.update_all(from(t in Arca.Schemas.Thread, where: t.id == ^thread_id),
+            set: [page_ref: "t:alice.board:1.2.0", page_digest: digest, page_by: "someone"]
+          )
+
+        digest
+
+      digest ->
+        digest
+    end
   end
 
   defp shared_act(actor, thread, acts, credential \\ nil) do

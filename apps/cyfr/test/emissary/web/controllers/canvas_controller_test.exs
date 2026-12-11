@@ -805,8 +805,13 @@ defmodule Emissary.Web.CanvasControllerTest do
       {:ok, %{credential: theirs}} =
         TinctureAuth.mint_asset_credential(stranger, digest, thread.id)
 
-      frame = viewer_frame!(stranger, "page-canvas", digest, thread.id)
-      assert page(theirs, frame.frame_id).status == 404
+      # No frame of the thread is minted for them: the mint reads the seat.
+      reference = %{publisher: "local", name: "page-canvas", version: @version}
+      frame = "frm_shared_#{System.unique_integer([:positive])}"
+
+      assert {:error, :not_found} =
+               TinctureAuth.mint_frame_credential(stranger, reference, digest, frame, thread.id)
+
       assert served(theirs, "page-canvas", "app.js").status == 404
 
       # The placer's own frame of their daily canvas, under a credential

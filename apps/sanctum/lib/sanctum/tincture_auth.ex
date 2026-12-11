@@ -561,8 +561,9 @@ defmodule Sanctum.TinctureAuth do
   of seconds is `:missing_deadline`. Otherwise refused as
   `mint_asset_credential/2` refuses, `:invalid_reference` for a reference
   that does not name a tincture version, `:invalid_version` for a digest
-  that is not one, and `:conflict` for a frame id the athanor already
-  holds.
+  that is not one, `:conflict` for a frame id the athanor already
+  holds, and `:not_found` for a shared thread's frame whose seat, open
+  thread or page no longer stands when it is minted.
 
   Answers the bearer, the row's id — which `suspend_frame/2`,
   `resume_frame/2` and `revoke_frame/2` name — and the deadline.
@@ -581,7 +582,8 @@ defmodule Sanctum.TinctureAuth do
              | :missing_deadline
              | :invalid_reference
              | :invalid_version
-             | :conflict}
+             | :conflict
+             | :not_found}
   def mint_frame_credential(%Context{} = ctx, reference, version_digest, frame_id, thread \\ nil)
       when is_nil(thread) or (is_binary(thread) and thread != ""),
       do: mint_frame(ctx, reference, version_digest, frame_id, :live, thread)

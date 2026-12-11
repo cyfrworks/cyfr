@@ -1042,6 +1042,16 @@ defmodule Cyfr.Providers.CardsTest do
       cancel!(friend_actor, turn)
       item = card(picture(ctx, thread.id), id)
 
+      # A frame is minted only for the page its thread names.
+      {1, _} =
+        Arca.Repo.update_all(from(t in Arca.Schemas.Thread, where: t.id == ^thread.id),
+          set: [
+            page_ref: "t:alice.board:1.2.0",
+            page_digest: "sha256:" <> String.duplicate("a", 64),
+            page_by: friend.user.id
+          ]
+        )
+
       {:ok, credential} =
         Arca.FrameCredentials.mint(actor, %{
           user_id: actor.user_id,

@@ -318,10 +318,18 @@ defmodule Arca.SharedThreadsTest do
 
     # A frame of `user_id`'s, in an athanor of their own, bound to `thread`
     # at the page `digest`: the row a viewer's shell mints for a thread's
-    # page, which stays the viewer's.
+    # page, which stays the viewer's. A shared thread that names no page
+    # is given `digest` first, since a frame is minted only for its page.
     defp frame!(user_id, thread, digest \\ @page_a) do
       athanor = "ath_g2_#{System.unique_integer([:positive])}"
       actor = %{Arca.Test.Actor.in_athanor(athanor) | user_id: user_id}
+
+      Arca.Repo.update_all(
+        from(t in Arca.Schemas.Thread,
+          where: t.id == ^thread and is_nil(t.athanor_id) and is_nil(t.page_digest)
+        ),
+        set: [page_ref: "t:acme.board:1.0.0", page_digest: digest, page_by: user_id]
+      )
 
       {:ok, row} =
         Arca.FrameCredentials.mint(actor, %{
@@ -342,6 +350,16 @@ defmodule Arca.SharedThreadsTest do
 
     defp state_of(id),
       do: Arca.Repo.one!(from(f in FrameCredential, where: f.id == ^id, select: f.state))
+
+    # `row` moved onto `thread` at `digest` by hand.
+    defp standing!(row, thread, digest) do
+      {1, _} =
+        Arca.Repo.update_all(from(f in FrameCredential, where: f.id == ^row.id),
+          set: [thread: thread, version_digest: digest]
+        )
+
+      %{row | thread: thread, version_digest: digest}
+    end
 
     # A canvas version's files in the placer's athanor, and the page that
     # names them.
@@ -383,7 +401,9 @@ defmodule Arca.SharedThreadsTest do
       mine = frame!(by, thread.id)
       theirs = frame!(other, thread.id)
       {elsewhere, _} = thread!("Elsewhere")
-      apart = frame!(by, elsewhere.id)
+      # A frame bound to a thread `by` holds no seat in, which no mint
+      # makes now: the close's revocation is held to its own thread.
+      apart = standing!(frame!(by, "daily"), elsewhere.id, @page_a)
       own = frame!(by, "daily")
 
       assert {:ok, %{thread: %{archived_at: %DateTime{}}, revoked: revoked}} =
@@ -419,7 +439,9 @@ defmodule Arca.SharedThreadsTest do
       assert %{"tincture" => %{"canvas" => %{}}} = Jason.decode!(json)
 
       before = frame!(by, thread.id, @page_a)
-      apart = frame!(by, thread.id, "sha256:" <> String.duplicate("c", 64))
+      # A frame of another page than the one replaced, which no mint makes
+      # now: the replacement's revocation is held to the page before.
+      apart = standing!(frame!(by, "daily"), thread.id, "sha256:" <> String.duplicate("c", 64))
 
       assert {:ok, %{placed: true, revoked: [{^by, before_id}]}} =
                SharedThreads.set_page(server(), thread.id, by, page!(by, @page_b), nil)

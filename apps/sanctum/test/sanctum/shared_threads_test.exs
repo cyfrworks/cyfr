@@ -1031,7 +1031,7 @@ defmodule Sanctum.SharedThreadsTest do
       }
     end
 
-    defp frame!(user_id, thread_id) do
+    defp frame!(user_id, thread_id, digest \\ @digest) do
       actor = %{Sanctum.Context.actor(ctx!(user_id)) | user_id: user_id}
 
       {:ok, row} =
@@ -1040,7 +1040,7 @@ defmodule Sanctum.SharedThreadsTest do
           publisher: "acme",
           name: "board",
           version: "1.0.0",
-          version_digest: @digest,
+          version_digest: digest,
           frame_id: "frm_#{System.unique_integer([:positive])}",
           source_kind: "session",
           source_id: "c2Vzc2lvbg",
@@ -1136,7 +1136,7 @@ defmodule Sanctum.SharedThreadsTest do
       {:ok, _} = SharedThreads.set_page(thread.id, ctx!(alice), other, nil)
       assert_received {:revoked, ^bob, ^bobs}
 
-      alices = frame!(alice, thread.id)
+      alices = frame!(alice, thread.id, other.version_digest)
       {:ok, _} = SharedThreads.archive(instance(), alice, thread.id)
       assert_received {:revoked, ^alice, ^alices}
       refute_received {:revoked, _, _}

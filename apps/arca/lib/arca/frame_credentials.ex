@@ -86,16 +86,25 @@ defmodule Arca.FrameCredentials do
   `thread`, the thread the frame draws, absent for a frame of no thread.
   No later write moves the thread. The row starts `active`.
 
+  A frame of a shared thread is minted under the thread's lock, only
+  while the person sits in it, it is open and its page is the version
+  `version_digest` names: so a removal, a close or a page replaced
+  either revokes the row with the thread's other frames or comes first
+  and leaves nothing minted (`:not_found`).
+
   Refused with `:no_athanor` for an actor that names none, `{:invalid,
   errors}` for a missing or malformed field, `:conflict` for a frame id
-  the athanor already holds, `:not_owner` on a server that does not own
-  its slot, and `:database_error` when the store cannot answer.
+  the athanor already holds, `:not_found` for a shared thread's frame
+  whose seat, open thread or page does not stand, `:not_owner` on a
+  server that does not own its slot, and `:database_error` when the
+  store cannot answer.
   """
   @spec mint(Prima.Actor.t(), map()) ::
           {:ok, row()}
           | {:error,
              :no_athanor
              | :conflict
+             | :not_found
              | :not_owner
              | :database_error
              | :instance_closed
@@ -108,12 +117,14 @@ defmodule Arca.FrameCredentials do
 
     if changeset.valid? do
       Arca.Repo.owned(actor.instance, "Arca.FrameCredentials.mint", fn ->
-        case Arca.Repo.insert(changeset) do
-          {:ok, row} ->
-            {:ok, row}
+        with :ok <- drawn(changeset) do
+          case Arca.Repo.insert(changeset) do
+            {:ok, row} ->
+              {:ok, row}
 
-          {:error, %Ecto.Changeset{errors: errors} = changeset} ->
-            conflict_or_invalid(errors, changeset)
+            {:error, %Ecto.Changeset{errors: errors} = changeset} ->
+              conflict_or_invalid(errors, changeset)
+          end
         end
       end)
     else
@@ -370,6 +381,31 @@ defmodule Arca.FrameCredentials do
   end
 
   # ---- internals -------------------------------------------------------------
+
+  # A shared thread's frame stands on the person's seat, the open thread
+  # and its page, read under the thread's lock, which every removal,
+  # close and placement takes before it revokes the thread's frames. A
+  # frame of an athanor's own thread, or of none, is not asked.
+  # arca:db-raise-ok inside `owned/3`'s transaction.
+  defp drawn(changeset) do
+    thread = Ecto.Changeset.get_field(changeset, :thread)
+
+    case is_binary(thread) && Arca.SharedThreads.lock!(thread) do
+      %Arca.Schemas.Thread{archived_at: nil, page_digest: digest} = shared ->
+        user_id = Ecto.Changeset.get_field(changeset, :user_id)
+
+        if digest == Ecto.Changeset.get_field(changeset, :version_digest) and
+             Arca.SharedThreadMembers.seated?(shared.id, user_id),
+           do: :ok,
+           else: {:error, :not_found}
+
+      %Arca.Schemas.Thread{} ->
+        {:error, :not_found}
+
+      _own_or_none ->
+        :ok
+    end
+  end
 
   defp changeset(attrs) do
     %FrameCredential{id: Prima.UUID7.generate_id("frc")}
