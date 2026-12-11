@@ -31,6 +31,7 @@ defmodule Prima.RateLimiterTest do
 
   defp key, do: {:peek_test, System.unique_integer([:positive])}
   defp counted(key), do: :ets.lookup(RateLimiter.table_name(), key)
+  defp start(key), do: :ets.lookup_element(RateLimiter.table_name(), key, 3)
 
   describe "check/4" do
     test "counts its cost whole: hits past the cap are denied and none is recorded" do
@@ -42,6 +43,48 @@ defmodule Prima.RateLimiterTest do
       assert RateLimiter.check(key, 3, 60_000) == :ok
       assert {:deny, _seconds} = RateLimiter.check(key(), 3, 60_000, 4)
     end
+
+    # Each window, many callers released at once on one key: as a fresh
+    # window opens, and again with one request left. What is admitted never
+    # passes the bound, and the count records exactly what was admitted.
+    test "callers at one instant never admit past the bound, and the count is what was admitted" do
+      for _window <- 1..2000 do
+        fresh = key()
+        admitted = at_once(32, fn -> RateLimiter.check(fresh, 1000, 60_000, 2) end)
+        assert {admitted, counted(fresh)} == {32, [{fresh, 64, start(fresh)}]}
+
+        last = key()
+        :ok = RateLimiter.check(last, 32, 60_000, 31)
+        admitted = at_once(32, fn -> RateLimiter.check(last, 32, 60_000) end)
+        assert {admitted, counted(last)} == {1, [{last, 32, start(last)}]}
+      end
+    end
+  end
+
+  # `n` callers held at a barrier and released together; how many were
+  # admitted.
+  defp at_once(n, call) do
+    parent = self()
+
+    callers =
+      for _ <- 1..n do
+        Task.async(fn ->
+          send(parent, {:ready, self()})
+
+          receive do
+            :go -> call.()
+          end
+        end)
+      end
+
+    for %Task{pid: pid} <- callers do
+      receive do
+        {:ready, ^pid} -> :ok
+      end
+    end
+
+    Enum.each(callers, &send(&1.pid, :go))
+    callers |> Task.await_many() |> Enum.count(&(&1 == :ok))
   end
 
   describe "peek/3" do
