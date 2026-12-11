@@ -728,15 +728,21 @@ describe("the closed panel's floating lines", () => {
     assert.equal(l.removed, true)
   })
 
-  test("taken away, it stops watching and no line goes later", () => {
+  test("destroyed, as a lost connection destroys it, it stops watching and takes every line with it, " +
+    "a chat's and Aqua's: none stays with nothing left to fade it", () => {
     const f = floating()
-    const l = line()
-    f.put(l)
+    const aqua = line()
+    const chat = line({chat: "sth_a"})
+    f.put(aqua)
+    f.put(chat)
     f.hook.destroyed()
     assert.equal(watcher.disconnected, true)
+    assert.equal(aqua.removed, true)
+    assert.equal(chat.removed, true)
+    assert.equal(f.hook.timers.size, 0)
     mock.timers.tick(FLOAT_MS)
-    assert.equal(l.fades.length, 0)
-    assert.equal(l.removed, false)
+    assert.equal(aqua.fades.length, 0)
+    assert.equal(chat.fades.length, 0)
   })
 
   test("a line put, or drawn before the hook mounted, has its times written in the reader's zone", () => {

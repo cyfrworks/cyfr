@@ -60,7 +60,8 @@
 // line names its chat (`data-afloat-chat`): at each reading of the person's
 // shared threads the server says which chats may float
 // (`aqua:afloat_chats`), and every line of any other chat goes at once,
-// without the fade.
+// without the fade. Destroyed, as a lost connection destroys it, the hook
+// takes every line away with it: none stays with nothing left to fade it.
 
 import {afloat, area, moved, opened, parseKept, postureFor, pulled, resized, settled, shown, sheet} from "./geometry.js"
 import {localTimes} from "../system_layer/index.js"
@@ -369,6 +370,7 @@ export const AquaFloat = {
     this.watch.disconnect()
     for (const timer of this.timers.values()) clearTimeout(timer)
     this.timers.clear()
+    for (const line of this.el.querySelectorAll(LINE)) line.remove()
   },
 
   draw() {

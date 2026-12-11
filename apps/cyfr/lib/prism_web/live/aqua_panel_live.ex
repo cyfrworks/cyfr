@@ -143,8 +143,9 @@ defmodule PrismWeb.AquaPanelLive do
   (`Sanctum.SharedThreads.tail/4`) and drawn by the chat's own rule
   (`PrismWeb.SharedThreadLive.line/1`), each marked with its chat. Each
   reading of the External rows tells the floating layer which chats may
-  float; once the person no longer sits in a chat, or it is archived, every
-  line of it is taken down there. Another thread's lines count on the
+  float, none when it fails; once the person no longer sits in a chat, or
+  it is archived, every line of it is taken down there. The layer's hook
+  destroyed, as a lost connection destroys it, takes every line with it. Another thread's lines count on the
   button.
 
   Nested in the desktop, which stays while the person moves between the
@@ -632,8 +633,9 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   # The chats whose lines may float now, at each reading of the External
-  # rows that succeeds: every open thread the person holds a seat in, the
-  # rule each floating line was read by. A closed panel tells its floating
+  # rows: every open thread the person holds a seat in, the rule each
+  # floating line was read by; none when the reading fails, until one
+  # succeeds and a line is heard afresh. A closed panel tells its floating
   # layer, which takes down at once every line of any other chat
   # (`AquaFloat`), however many float and whatever the screen has shown
   # since; the server keeps no list of them. A chat no longer among them
@@ -836,11 +838,9 @@ defmodule PrismWeb.AquaPanelLive do
           socket |> assign(:externals, rows) |> keep_chats(rows)
 
         {:error, reason} ->
-          assign(
-            socket,
-            :error,
-            "Your shared threads could not be read: #{error_message(reason)}"
-          )
+          socket
+          |> assign(:error, "Your shared threads could not be read: #{error_message(reason)}")
+          |> keep_chats([])
       end
 
     case Sanctum.SharedThreads.people_in_threads_with(ctx.instance, ctx.user_id) do

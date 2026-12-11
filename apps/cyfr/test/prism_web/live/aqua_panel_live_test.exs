@@ -2841,6 +2841,31 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "a reading of the External rows that fails tells the floating layer no chat may float",
+         %{conn: conn, other: other, team: team} do
+      view = desktop!(conn)
+      render_hook(view, "switch_canvas", %{"canvas" => team.id, "first" => true})
+      panel = child!(view, "aqua-panel")
+      wait_until(fn -> :sys.get_state(panel.pid).socket.assigns.screen == team.id end)
+      {:ok, said} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "on my way")
+      wait_until(fn -> marked?(panel, said, team) end, 5_000, "the chat's line")
+      told!(panel, &(team.id in &1))
+
+      # A change of the chat announced while its people cannot be read: the
+      # reading fails, and no chat may float.
+      Arca.Repo.query!("ALTER TABLE thread_members RENAME TO thread_members_gone")
+
+      try do
+        send(panel.pid, Cyfr.Bus.SharedThreadChanged.new(:changed, other.user_id, team.id))
+        told!(panel, &(&1 == []))
+        assert has_element?(panel, "#aqua-panel-error", "Your shared threads could not be read")
+      after
+        Arca.Repo.query!("ALTER TABLE thread_members_gone RENAME TO thread_members")
+      end
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "a chat's line taken down does not come back: not at a later reading, not as the layer is drawn again, not after a reload",
          %{conn: conn, me: me, user: user, other: other, team: team} do
       panel = closed_on!(desktop!(conn), user, team)
