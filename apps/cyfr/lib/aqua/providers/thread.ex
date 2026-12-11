@@ -48,11 +48,21 @@ defmodule Aqua.Providers.Thread do
   `threads` is the third: `list` and `read`, the person's shared threads
   as their own Aqua reads them when a question needs it, under the
   person's own seat (`Sanctum.SharedThreads.listed/1`,
-  `Aqua.RoomExcerpt`), and only from an open turn of that person's Aqua
+  `Aqua.RoomExcerpt`); `page`, which places one of the person's canvas
+  versions as a shared thread's page (`Sanctum.SharedThreads.set_page/4`);
+  and `state` and `put`, which read a thread's state and write one key of
+  it (`Arca.FrameState`): the turn's own thread's without `thread`, the
+  Daily shelf's from a daily thread, and with it a shared thread's alone,
+  under the person's seat. Every one is in a chain only. `list` and
+  `read` answer an open turn of that person's Aqua
   (`Aqua.Tape.calling_turn/2`, the rule `crew` keeps too): a reagent's
-  run that holds the grant reads nothing, refused `:not_in_a_turn`. Both
-  are in a chain only, and neither writes: a line reaches a shared thread
-  only when the person says it aloud. The
+  run that holds the grant reads nothing, refused `:not_in_a_turn`.
+  `page`, `state` and `put` answer only the soul's own step in such a
+  turn (`Arca.TurnStorage.own_turn/3`): a page's step, a reagent's run and
+  a crew member's turn are refused `:not_in_a_turn`. The stores the writes
+  call check the turn and the seat again at their commit. Aqua's put is
+  never a send, and nothing here writes a line: a line reaches a shared
+  thread only when the person says it aloud. The
   provider's `service/0` is `"aqua"` for all three, so `system.status`
   and the request log's `routed_to` read one label.
 
@@ -120,6 +130,10 @@ defmodule Aqua.Providers.Thread do
   # The most lines one `aloud` may carry: each one copies bytes into the
   # shared thread, so a call moves a slice, never a thread.
   @aloud_max 50
+
+  # The most bytes a `threads.state` answer's items take, as
+  # `Aqua.RoomExcerpt` cuts a shared thread's lines.
+  @state_bytes 16 * 1024
 
   alias Aqua.{Runner, Tape}
   alias Sanctum.Context
@@ -678,7 +692,14 @@ defmodule Aqua.Providers.Thread do
   @doc false
   def threads_definition do
     alias Prima.{Arg, Operation}
-    # In a chain only, and read only.
+
+    thread =
+      Arg.new("thread", :string,
+        description:
+          "page, state, put: a shared thread's id, as threads.list names it; state and put without it act on this thread's own state, the Daily shelf's from a daily thread"
+      )
+
+    # In a chain only; page, state and put from the soul's own step alone.
     Operation.tool(
       [
         Operation.new("threads", "list", "List threads", [],
@@ -699,10 +720,59 @@ defmodule Aqua.Providers.Thread do
           kind: :read,
           planes: [:in_chain],
           recovery: :replay_safe
+        ),
+        Operation.new(
+          "threads",
+          "page",
+          "Place a thread's page",
+          [
+            %{thread | required: true},
+            Arg.new("canvas", :string,
+              required: true,
+              description:
+                "page: one of the person's canvas versions, its reference with its version, like t:publisher/name@1.0.0"
+            )
+          ],
+          kind: :write,
+          planes: [:in_chain]
+        ),
+        Operation.new(
+          "threads",
+          "state",
+          "Read a thread's state",
+          [
+            thread,
+            Arg.new("key", :string, description: "state: one key; none reads every key")
+          ],
+          kind: :read,
+          planes: [:in_chain],
+          recovery: :replay_safe
+        ),
+        Operation.new(
+          "threads",
+          "put",
+          "Put a thread's state",
+          [
+            thread,
+            Arg.new("key", :string, required: true, description: "put: the key written"),
+            Arg.new("value", :string,
+              required: true,
+              bulk: true,
+              description: "put: the key's new value as JSON text; null removes the key"
+            ),
+            Arg.new("base", :integer,
+              required: true,
+              min: 0,
+              description:
+                "put: the key's revision as state answered it, 0 for a key it did not hold"
+            )
+          ],
+          kind: :write,
+          planes: [:in_chain]
         )
       ],
       description:
-        "Read the person's shared threads, the ones they sit in with other people: list names each with its people, when it last moved and how many of its messages the person has not seen; read gives a thread's newest lines, each by who said it, with those the person has not seen marked (unread). Reading marks nothing read and writes nothing. Read a thread only when the person's question needs it.",
+        "The person's shared threads, the ones they sit in with other people: list names each with its people, when it last moved and how many of its messages the person has not seen; read gives a thread's newest lines, each by who said it, with those the person has not seen marked (unread). Reading marks nothing read and writes nothing. Read a thread only when the person's question needs it. page places one of the person's canvases as a shared thread's page; state reads a thread's state, newest first, each key with who set it, by a page or by an Aqua; put writes one key. Place a page, or put a shared thread's state, only when the person asks; nothing here writes a line.",
       title: "Shared threads"
     )
   end
@@ -730,8 +800,18 @@ defmodule Aqua.Providers.Thread do
       when is_binary(id),
       do: shared_thread(ctx, id, args)
 
+  def handle("threads", %Context{} = ctx, %{"action" => "page", "thread" => id} = args)
+      when is_binary(id),
+      do: place_page(ctx, id, args)
+
+  def handle("threads", %Context{} = ctx, %{"action" => "state"} = args), do: state(ctx, args)
+  def handle("threads", %Context{} = ctx, %{"action" => "put"} = args), do: put_state(ctx, args)
+
   def handle("threads", _ctx, _args),
-    do: {:error, {:invalid_argument, "threads takes the action list, or read with a thread"}}
+    do:
+      {:error,
+       {:invalid_argument,
+        "threads takes the action list, read or page with a thread, state or put"}}
 
   # ---------------------------------------------------------------------------
   # Actions
@@ -1639,6 +1719,213 @@ defmodule Aqua.Providers.Thread do
   end
 
   defp reader(_ctx, _args), do: {:error, :not_in_a_turn}
+
+  # One of the person's canvas versions placed as a shared thread's page
+  # (`Sanctum.SharedThreads.set_page/4`), which checks at its commit, under
+  # the thread's lock, the turn held at its fence and the person's seat.
+  defp place_page(ctx, id, %{"canvas" => canvas} = args) when is_binary(canvas) do
+    with {:ok, turn} <- soul_turn(ctx, args),
+         :ok <- not_own(ctx, turn, id),
+         {:ok, version} <- page_version(ctx, canvas),
+         {:ok, _thread} <-
+           Sanctum.SharedThreads.set_page(id, ctx, version, %{turn_id: turn.id, fence: turn.fence}) do
+      %{publisher: publisher, name: name, version: number} = version.reference
+      {:ok, %{thread: id, page: Prima.EntryRef.build("t", publisher, name, number)}}
+    end
+  end
+
+  defp place_page(_ctx, _id, _args),
+    do: {:error, {:invalid_argument, "page takes a thread and the canvas placed there"}}
+
+  # The canvas version `canvas` names, read from the person's own
+  # registry: its reference, its release digest, its manifest and its
+  # declaration, which `set_page/4` holds to a canvas's.
+  defp page_version(ctx, canvas) do
+    case Prima.EntryRef.parse(canvas) do
+      {:ok, %Prima.EntryRef{kind: "t", namespace: publisher, name: name, version: version}}
+      when is_binary(version) ->
+        installed(ctx, canvas, %{publisher: publisher, name: name, version: version})
+
+      _no_version ->
+        {:error,
+         {:invalid_argument,
+          "canvas is one of your canvas versions, its reference with its version"}}
+    end
+  end
+
+  defp installed(ctx, canvas, reference) do
+    case Compendium.inspect_entry(ctx, canvas) do
+      {:ok, %{"release_digest" => digest, "manifest" => stored}} ->
+        manifest = manifest(stored)
+
+        case Compendium.tincture_declaration(manifest) do
+          {:ok, declaration} ->
+            {:ok,
+             %{
+               reference: reference,
+               version_digest: digest,
+               manifest: manifest,
+               declaration: declaration
+             }}
+
+          {:error, _not_a_tincture} ->
+            {:error, {:invalid_argument, "Only a canvas is a thread's page"}}
+        end
+
+      {:error, {:not_found, _entry}} ->
+        {:error, {:not_found, "canvas", canvas}}
+
+      {:error, _} = unread ->
+        unread
+    end
+  end
+
+  defp manifest(stored) when is_map(stored), do: stored
+  defp manifest(stored) when is_binary(stored), do: Jason.decode!(stored)
+
+  # A thread's state as Aqua reads it (`Arca.FrameState.read/4`): every
+  # key or one, newest first, the head never among them, cut at the bytes
+  # a shared thread's excerpt holds, each with its revision and who set it.
+  defp state(ctx, args) do
+    with {:ok, turn} <- soul_turn(ctx, args),
+         {:ok, scope, reader} <- state_scope(ctx, turn, args["thread"]),
+         {:ok, selection} <- selection(args["key"]),
+         {:ok, %{items: items}} <-
+           read_state(Context.actor(ctx), reader, scope, selection, args["thread"]) do
+      {:ok, %{items: fit_state(items)}}
+    end
+  end
+
+  # One key written as Aqua's, for the person, on the revision it read
+  # (`Arca.FrameState.put/4`), which checks the turn at its commit, and in
+  # a shared thread the person's seat. Never a send.
+  defp put_state(ctx, %{"key" => key, "value" => text, "base" => base} = args)
+       when is_binary(key) and is_binary(text) and is_integer(base) do
+    with {:ok, turn} <- soul_turn(ctx, args),
+         {:ok, scope, _reader} <- state_scope(ctx, turn, args["thread"]),
+         {:ok, value} <- state_value(text) do
+      case Arca.FrameState.put(
+             Context.actor(ctx),
+             {:turn, turn.id, turn.fence},
+             scope,
+             %{key: key, value: value, base: base, send: false}
+           ) do
+        {:ok, %{revision: revision}} -> {:ok, %{key: key, revision: revision}}
+        {:error, {:stale, revision, _value}} -> {:error, {:stale, revision}}
+        {:error, reason} -> {:error, state_refusal(reason, args["thread"])}
+      end
+    end
+  end
+
+  defp put_state(_ctx, _args),
+    do: {:error, {:invalid_argument, "put takes a key, its value as JSON text and its base"}}
+
+  # The open turn a chain's call is the soul's own step of: the turn the
+  # gate's lineage names, of the person's asking, at the fence it holds
+  # (`Arca.TurnStorage.own_turn/3`), whose agent is the soul. A page's step
+  # through the turn, a reagent's run, a crew member's turn and a call of
+  # no such turn are each `:not_in_a_turn`, the one public refusal.
+  defp soul_turn(%Context{user_id: user_id} = ctx, args) when is_binary(user_id) do
+    case Arca.TurnStorage.own_turn(Context.actor(ctx), user_id, args) do
+      {:ok, turn} ->
+        if Prima.AgentRef.soul?(turn.agent), do: {:ok, turn}, else: {:error, :not_in_a_turn}
+
+      {:error, reason} when reason in [:by_page, :by_reagent, :not_open] ->
+        {:error, :not_in_a_turn}
+
+      {:error, _} = refused ->
+        refused
+    end
+  end
+
+  defp soul_turn(_ctx, _args), do: {:error, :not_in_a_turn}
+
+  # The state a call reaches: without `thread`, the turn's own thread's,
+  # the Daily shelf from a daily turn, read for the athanor; with it, a
+  # shared thread's, read under the person's seat. Another of the person's
+  # own threads is no thread these reach.
+  defp state_scope(ctx, turn, nil) do
+    case Arca.ThreadStorage.get(Context.actor(ctx), turn.thread_id) do
+      {:ok, %{kind: "daily"}} -> {:ok, "daily:" <> ctx.athanor_id, :athanor}
+      {:ok, %{kind: "workspace"}} -> {:ok, turn.thread_id, :athanor}
+      {:ok, _other} -> {:error, :not_in_a_turn}
+      {:error, :not_found} -> {:error, :not_in_a_turn}
+      {:error, _} = unread -> unread
+    end
+  end
+
+  defp state_scope(ctx, turn, id) when is_binary(id) do
+    with :ok <- not_own(ctx, turn, id), do: {:ok, id, {:seat, turn.requested_by}}
+  end
+
+  defp state_scope(_ctx, _turn, _id),
+    do: {:error, {:invalid_argument, "thread is a shared thread's id"}}
+
+  # A thread of the person's athanor is no shared thread: these name a
+  # shared thread alone.
+  defp not_own(ctx, _turn, id) do
+    case Arca.ThreadStorage.get(Context.actor(ctx), id) do
+      {:error, :not_found} ->
+        :ok
+
+      {:ok, _own} ->
+        {:error,
+         {:invalid_argument,
+          "thread names a shared thread; this thread's own state is read and written without it"}}
+
+      {:error, _} = unread ->
+        unread
+    end
+  end
+
+  defp selection(nil), do: {:ok, :all}
+  defp selection(key) when is_binary(key), do: {:ok, {:key, key}}
+  defp selection(_key), do: {:error, {:invalid_argument, "key is a string"}}
+
+  defp read_state(actor, reader, scope, selection, thread) do
+    case Arca.FrameState.read(actor, reader, scope, selection) do
+      {:ok, _read} = read -> read
+      {:error, reason} -> {:error, state_refusal(reason, thread)}
+    end
+  end
+
+  defp state_value(text) do
+    case Jason.decode(text) do
+      {:ok, value} -> {:ok, value}
+      {:error, _} -> {:error, {:invalid_argument, "value is JSON text; null removes the key"}}
+    end
+  end
+
+  # A shared thread the person holds no seat in, or one closed, answers as
+  # a missing one does.
+  defp state_refusal(reason, thread) when reason in [:not_found, :archived] and is_binary(thread),
+    do: {:not_found, "Thread", thread}
+
+  defp state_refusal(reason, _thread), do: reason
+
+  # Newest first, as many as fit `@state_bytes`, always the newest one; each
+  # names its member and whether a page or an Aqua set it.
+  defp fit_state(items) do
+    items
+    |> Enum.map(fn item ->
+      %{
+        key: item.key,
+        value: item.value,
+        revision: item.revision,
+        by: item.by,
+        via: if(item.by_kind == "agent", do: "aqua", else: "page")
+      }
+    end)
+    |> Enum.reduce_while({[], 0}, fn item, {taken, bytes} ->
+      size = byte_size(Jason.encode!(item)) + 1
+
+      if taken == [] or bytes + size <= @state_bytes,
+        do: {:cont, {[item | taken], bytes + size}},
+        else: {:halt, {taken, bytes}}
+    end)
+    |> elem(0)
+    |> Enum.reverse()
+  end
 
   defp render_thread(thread) do
     %{
