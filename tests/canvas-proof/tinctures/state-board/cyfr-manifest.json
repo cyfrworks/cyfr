@@ -1,0 +1,10 @@
+{
+  "name": "state-board",
+  "version": "1.0.0",
+  "publisher": "local",
+  "description": "The canvas proof's state board, a vanilla page: it keeps one value, where a marker stands, in its thread's state and tells the thread's other screens a wave.",
+  "tincture": {
+    "entry": "index.html",
+    "canvas": {"data": ["frame.state", "frame.told"]}
+  }
+}

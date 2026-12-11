@@ -40,8 +40,8 @@ WebKit alike.
   and the record's own checks refuse one that carries any. The frame
   credential the fixture mints for the `policy` step is shown only by its
   refusal and never printed. On every exit path, an early exit, an
-  interrupt or a stop included, `run.sh` looks for the session token, the
-  cookie and every bearer the fixture minted in both records and removes a
+  interrupt or a stop included, `run.sh` looks for each person's session
+  token and cookie and every bearer the fixture minted in both records and removes a
   record that carries one; then it removes the answer files, the one place
   a minted bearer was kept.
 
@@ -77,17 +77,23 @@ What the person does goes through the console's own path and the gate
 (the release fixture's `console`): the layout, a workspace thread's
 arrangement (`layout.get` and `layout.arrange` with the thread) and its
 archive (`thread.archive`), `canvas.write`, `feed.bind` and
-`feed.remove`. A tincture's page, a canvas's validation and open among
+`feed.remove`, and a shared thread's making, a person seated there and its
+archive (`shared_thread`). A second person, signed in with a session of
+their own in a browser context of their own, sits with the first in the
+shared threads' steps; they install nothing, holding only what the seed
+ships every person. A tincture's page, a canvas's validation and open among
 them, opens for the person signed in, with nothing granted first.
 `fixture.exs` holds the rest, which a person cannot do from a browser and a
 run would otherwise do: the feed's source, each fixed
 result, the feed's row as the store reads it, the scheduler's failed fire,
-a canvas frame credential for the `policy` step, and each workspace thread
+a canvas frame credential for the `policy` step, each workspace thread
 Aqua would open and name a canvas for, made through the stores Aqua's
-`workspace.open` and `workspace.canvas` write through. `proof.mjs` asks for
-each mid-run through the output directory (`ask-N.json`, each the command
-and its non-secret arguments), and `run.sh`, which holds the session
-token, answers `answer-N.json`.
+`workspace.open` and `workspace.canvas` write through, and a shared
+thread's page and cards, placed and put as Aqua's `threads.page` and
+`card.put` place and put them (no person path places a page). `proof.mjs`
+asks for each mid-run through the output directory (`ask-N.json`, each the
+command and its non-secret arguments), and `run.sh`, which holds both
+session tokens, answers `answer-N.json`.
 
 ## The threads, the tinctures and the canvases
 
@@ -142,6 +148,11 @@ no push.
   where it asks the person to rename a schedule from its buttons
   (`request`, `card_double_click`), and on the desk the window over
   `markets`.
+- `state-board`: a shared thread's page (`tinctures/state-board/`), a
+  vanilla canvas declaring `frame.state` and `frame.told`: it keeps one
+  value, where a marker stands, under the key `spot` (Move puts the next
+  place on the revision it holds, Clear removes the key) and tells the
+  thread's other screens a wave (Wave), drawing what it holds and hears.
 - `canvas-probe`: the `probe` thread's canvas page (`tinctures/canvas-probe/`) that reads the
   feed `candles` and draws its candles as its own SVG, tags each feed event
   it reads with the state the shell last told it (`cyfr.on("state")`),
@@ -171,8 +182,8 @@ is outside the feed's result shape, so a fire's result is refused.
 Each step is recorded by name with the browsers it runs on, its
 observation and its result. Chromium runs every step; Firefox and WebKit
 also run the browser-behaviour steps (`request`,
-`connection_allowlist`, `policy`, `card_double_click`,
-`question_double_click`). A browser that cannot launch fails its
+`connection_allowlist`, `policy`, `playground`, `card_link`,
+`card_double_click`, `question_double_click`). A browser that cannot launch fails its
 steps and is recorded absent, never as a pass. Every wait is bounded. What
 reached the server is read from the harness's proxy, which every request
 of the browsers passes through; what the shell received is read from the
@@ -199,6 +210,9 @@ instrument (below).
 | `frame_kept` | on the desk, the window's iframe is the same element under the same frame id, with no new load, after it is raised from the shelf, tiled, made full and made a window again with Ctrl+Alt+ArrowDown; in the hand markets places no window |
 | `hidden_canvas` | moved away, the probe's frame is frozen and the probe hears `state` `frozen`; from then no subscription of it leaves its frame over its stream connection, a feed result accepted while it is hidden reaches its closed stream not, and an `open` it sends is dropped (its frame's `data-dropped` moves, the shell receives nothing), a count that outlives another move while it stays hidden, which draws its iframe again; moved back, its stream refreshes to the new result. Every feed event the probe read is tagged with the state the shell last told it, and none is tagged `frozen`. Nothing asserts the page's JavaScript stopped |
 | `aqua_afloat` | with Aqua's panel closed, on a new thread that names `written` (working since `written_canvas`, its page acting on no press), a line the person says from elsewhere in that thread, the one the panel's next open shows (`fixture.exs` `say`, which lands it as such a line lands), floats over the shown canvas as text in an inert layer, in the hand standing on the shelf with nothing of it over the shelf; the browser's hit test at the line's words finds the canvas's frame, not the line, and a press there (a click on the desk, a tap in the hand) reaches the canvas's page at that point; Aqua's control is as it was, the panel closed; and the line is gone 8 seconds or more after it was said. Then a shared thread of the person's (the console's `shared_thread`), picked from the list of threads and the panel closed over it: a line of theirs posted there floats in the same layer as the chat draws it, under "You" at a time in the browser's zone, its press reaching the canvas's page (whose window takes it first, so the shipped canvas does not act on it), and it is gone 8 seconds or more after it was posted; archived, the chat is let go and the daily thread is shown again |
+| `kanban_members` | a shared thread of the person's, made through the console's `shared_thread` with the second person seated (`shared_thread.add`), its page the shipped kanban placed as Aqua places one (`fixture.exs` `page`) and two cards put there as Aqua's `card.put` puts them (`fixture.exs` `cards`), shown on both people's screens, the second's in a browser context of their own, signed in as themselves and having installed nothing (the seed ships the kanban to every person, and a shipped version cannot be removed): both draw the two cards in New; a card the second moves to Next with Move is drawn in Next on the first's screen, and one the first moves to Doing in Doing on the second's (a click on the desk, a tap in the hand). Broken, the other member's screen keeps the card where it was |
+| `state_board` | a shared thread with the second person seated, its page `state-board` (the first's, of which the second's registry holds nothing, as `entry.inspect` reads it), on both screens: the first's Move keeps the value 1, drawn on the second's screen; the second's Move keeps 2 on the revision it read, drawn on the first's; the second's reload draws 2; the second's Clear removes it, gone on both; the first's reload draws it gone; a Wave on each screen reaches the other's, from the person who waved, and never the sender's own, read again a second and a half after the other heard it. Broken, the other screen keeps its old value, or the sender hears its own wave |
+| `card_link` | in each browser, a card whose stored text holds an address on the harness's other origin (`https://attacker.test/card-link/…`, the receiver's), on the shipped kanban as a shared thread's page: the kanban draws the address as a link, and a press on it opens exactly one new tab at exactly that address, of that origin, not the shell's, whose `document.referrer` is empty and whose `window.opener` is null; the receiver records the one request, carrying no `Referer`. Where the shell's page no longer holds the person's activation when the admitted link reaches it, the shell draws the link and the person presses it (decisions §17); the observation says which opened the tab. Broken, the tab carries a referrer or an opener |
 | `validation_failures` | `canvas-broken` 1.0.0 is working on the `broken` thread; a later version, shown on a new thread that names canvas-broken, that never becomes ready is recorded `not_ready` at its deadline, and one that dies before ready (the shell's receipt of its validation frame's `failed`) is recorded `died`; each later version reads a stream 1.0.0 does not, and once its validation fails the working version, 1.0.0, opens on the new thread; neither falls the canvas back: no fallback line is drawn |
 | `crash_fallback` | on a new thread that names canvas-broken, with canvas-full as its window on the desk, a version that becomes ready is activated, then its live frame loads a second time after `ready()` (the page reloads itself, the frame's death, and posts no `failed`: none reaches the shell): the shipped canvas shows in its place on that thread, the window over it on the desk stays open as the same frame, and Aqua's control is as it was; one line in the shelf's strip, level with the Devices chip and after it, over none of the shelf's own buttons nor the Devices chip, and under nothing, reads "Your canvas stopped. Showing the standard one." and offers Try again and Restore the last working one; restoring the kept version restores it, it opens, and the line goes |
 | `request` | `canvas-full`, an app, opened over the daily thread from the shipped canvas's launcher tile and, where it opens as a window on the desk, made full by the window's own Full, asks the person to rename a schedule of theirs (the fixture makes it, paused) from a button the person clicks, three times. Each ask raises the request prompt in the system layer of the shell's page, naming `schedule.update`, the new name and the app that asked, and nothing of it in the app's document, and the app hears the request's id. Refused, the schedule keeps its name and the app hears `refused` `declined`; left undecided, its expiry fires (the fixture sends the shell the message its five-minute timer sends, so the step waits no five minutes), the prompt is withdrawn, the name stays and the app hears `cancelled` `expired`; approved, the schedule is renamed and the app hears `approved`. Each time the prompt goes; the app is closed after |
@@ -211,9 +225,10 @@ instrument (below).
 | `failed_fire` | a feed bound at one minute for this step alone: the fixture claims a seq, the scheduler's own fire at the due minute claims a later one and ends with an error, having run nothing and accepted nothing, and the fixture's claim is then accepted; the step records the seqs, the fires' runs and errors, and whether the accepted seq moved, and the binding is removed. Why a fire failed is not observable: the store keeps no reason for a fire's error |
 | `page_reload` | with `markets` shown at its own address, Settings opened from the shelf's gear and the page reloaded: Settings stands at its own address with `markets`' canvas under it, not the daily thread's, and Settings' close leaves `markets`' address with its canvas shown and no page over it |
 
-The steps run in this order in each browser: the first eighteen on the
+The steps run in this order in each browser: the first nineteen on the
 daily thread's shipped canvas, the shipped kanban, overview and village
-and the workspace threads' probe and written canvases, then
+and the workspace threads' probe and written canvases, then the shared
+threads' `kanban_members`, `state_board` and `card_link`, then
 `request`, `connection_allowlist`, `policy`, `playground`,
 `card_double_click` and `question_double_click`, then the steps on `canvas-broken` (whose validation fails or whose frame
 dies into the fallback), the socket cut and the scheduler's fire.
@@ -386,8 +401,8 @@ measurement without its date, host (with its core
 count) and sample counts, a host class with no budget, a p95 over its
 class's budget or none to hold to it, or any credential value: a secret
 the run held, an asset credential in an address, a signed token or a
-bearer. A narrowed run's record never passes. `run.sh` then looks for the
-session token, the cookie and every bearer the fixture minted in both
-records, and removes a record that carries one. `node proof.mjs
+bearer. A narrowed run's record never passes. `run.sh` then looks for each
+person's session token and cookie and every bearer the fixture minted in
+both records, and removes a record that carries one. `node proof.mjs
 --check-record RECORD_JSON [SECRETS_JSON]` runs the record's checks over a
 saved record, without a browser.

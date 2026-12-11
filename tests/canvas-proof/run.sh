@@ -14,13 +14,15 @@
 # (the release fixture's `console`): the layout, a workspace thread's
 # arrangement and its archive, `canvas.write`, `feed.bind` and
 # `feed.remove`. The feed's source, each fixed result the
-# feeds show and each workspace thread Aqua would open and name a canvas
-# for are the proof's own fixture (fixture.exs): no run executes, and no
-# model or execution worker is started.
+# feeds show, each workspace thread Aqua would open and name a canvas
+# for, and the page and cards Aqua would place in a shared thread are the
+# proof's own fixture (fixture.exs): no run executes, and no model or
+# execution worker is started. A second person, signed in in a browser
+# context of their own, sits with the first in the shared threads.
 #
 # The proof asks for its fixture actions mid-run through the output
 # directory (`ask-N.json`, each the command and its non-secret arguments),
-# and this script, which holds the session token, answers `answer-N.json`.
+# and this script, which holds both session tokens, answers `answer-N.json`.
 # Once the proof has written its record, this script looks for every
 # credential the run held in it and removes a record that carries one. The
 # scan runs, and then the asks and the answers go, on every exit path, an
@@ -71,8 +73,8 @@ remove_asks() {
   rm -f "$OUT"/ask-* "$OUT"/answer-*
 }
 
-# The record carries no credential this run held: the session token, the
-# browser's cookie, or a bearer the fixture minted, read from the answers,
+# The record carries no credential this run held: either person's session
+# token or browser cookie, or a bearer the fixture minted, read from the answers,
 # so this runs before they go. A record that carries one is removed, so
 # no kept or uploaded output directory holds it, and so is every record
 # when an answer cannot be read or parsed, since its bearer is then
@@ -102,6 +104,8 @@ for path in glob.glob(sys.argv[1] + "/answer-*.json"):
       fi
     done <<<"${TOKEN:-}
 ${cookie:-}
+${MEMBER_TOKEN:-}
+${member_cookie:-}
 $bearers"
   done
   RECORDS_SCANNED=1
@@ -164,13 +168,28 @@ segment="$(field "$person" segment)"
 TOKEN="$(field "$person" token)"
 cookie="$(browser_cookie "$CELL" "$TOKEN")"
 
+# The second person, who sits with the first in the shared threads the
+# `kanban_members` and `state_board` steps make, and their own session.
+# They install nothing: they hold only what the seed ships every person,
+# and nothing of the state board. The first person, the administrator,
+# opens the door to them first.
+opened="$(console door/allow '{"value":"*"}')"
+printf '%s' "$opened" | grep -q '"ok"' || fail "the door was not opened to the second person: $opened"
+member="$(server_fixture "$CELL" person canvas-proof-member)"
+[ -n "$member" ] || fail "the fixture signed the second person in for nobody"
+member_id="$(field "$member" user_id)"
+member_segment="$(field "$member" segment)"
+MEMBER_TOKEN="$(field "$member" token)"
+member_cookie="$(browser_cookie "$CELL" "$MEMBER_TOKEN")"
+
 # The proof's tinctures: the full-frame tincture and the two canvases the
 # proof publishes as pages. The written canvases (markets, measure) go through
 # canvas.write below.
 for published in \
   "$HERE/tinctures/canvas-full canvas-full" \
   "$HERE/tinctures/canvas-broken canvas-broken" \
-  "$HERE/tinctures/canvas-probe canvas-probe"; do
+  "$HERE/tinctures/canvas-probe canvas-probe" \
+  "$HERE/tinctures/state-board state-board"; do
   read -r dir name <<<"$published"
   answer="$(server_fixture "$CELL" tincture "$user_id" "$dir" "$name")"
   printf '%s' "$answer" | grep -q '"entry":"' || fail "$name was not published: $answer"
@@ -346,6 +365,21 @@ answer_ask() {
       # chat does each (the console's `shared_thread`).
       ANSWER="$(console "shared_thread/$(asked "$ask" action)" "$(asked "$ask" arguments)")"
       ;;
+    seat)
+      # The second person seated in a shared thread of the first's, as the
+      # first adds a person there (`shared_thread.add`).
+      ANSWER="$(console shared_thread/add "{\"thread\":\"$(asked "$ask" thread)\",\"user_id\":\"$member_id\"}")"
+      ;;
+    page)
+      ANSWER="$(canvas_fixture page "$TOKEN" "$(asked "$ask" thread)" "$(asked "$ask" canvas)")"
+      ;;
+    cards)
+      ANSWER="$(canvas_fixture cards "$TOKEN" "$(asked "$ask" thread)" "$(asked "$ask" cards)")"
+      ;;
+    member_holds)
+      # What the second person's registry holds of a tincture version.
+      ANSWER="$(server_fixture "$CELL" console "$MEMBER_TOKEN" entry/inspect "{\"reference\":\"$(asked "$ask" reference)\"}")"
+      ;;
     failed_fire)
       rebound="$(bind_feed fire-check 1 '{"symbol":"FIRE"}' '[]' 'Fire check')"
       if printf '%s' "$rebound" | grep -q '"ok"'; then
@@ -366,7 +400,8 @@ answer_ask() {
 step "the canvas proof at $VIEWPORT on the $HOST_CLASS host class in $PLAYWRIGHT_IMAGE"
 # CANVAS_PROOF_DEV narrows a local run (browsers=…;steps=…;measure=0); its
 # record says it is narrowed and never passes. A full run leaves it unset.
-playwright_run canvas-proof proof.mjs "$segment" "$cookie" /out "$VIEWPORT" "${CANVAS_PROOF_DEV:-}" "$HOST_CLASS" &
+playwright_run canvas-proof proof.mjs "$segment" "$cookie" /out "$VIEWPORT" "${CANVAS_PROOF_DEV:-}" "$HOST_CLASS" \
+  "$member_segment" "$member_cookie" &
 PROOF_PID=$!
 proof_await answer_ask null
 status="$PROOF_STATUS"
