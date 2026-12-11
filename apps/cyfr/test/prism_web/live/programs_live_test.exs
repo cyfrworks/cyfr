@@ -2249,6 +2249,48 @@ defmodule PrismWeb.ProgramsLiveTest do
            }
   end
 
+  test "an Edit sends back an empty tool filter left as shown as empty",
+       %{conn: conn, athanor: athanor, user: user} do
+    controller!()
+    row = full_program!(user, athanor)
+    {:ok, _} = Arca.ProgramStorage.update(ctx(athanor), row.name, %{tool_patterns: []})
+    {view, _html} = mount_athanor(conn, "/programs", athanor)
+
+    settings!(view, "gh")
+    view |> element(~s(button[data-test="edit"])) |> render_click()
+    # A shorter timeout reaches no further: it is saved unasked.
+    view |> form("form#add-program", %{"timeout_ms" => "1234"}) |> render_submit()
+    answered(view)
+
+    assert {:ok, %{timeout_ms: 1234, tool_patterns: []}} =
+             Arca.ProgramStorage.get(ctx(athanor), "gh")
+  end
+
+  test "an Edit draws and sends the reach fields by the stored talk, whatever the form changes",
+       %{conn: conn, athanor: athanor} do
+    controller!()
+    row = driven_row!(athanor)
+    {view, _html} = mount_athanor(conn, "/programs", athanor)
+    settings!(view, row.name)
+    view |> element(~s(button[data-test="edit"])) |> render_click()
+    refute has_element?(view, "#add-program [data-test=reach]")
+
+    # A change event naming another talk, as a stale form sends one.
+    render_change(view, "fill_program", %{"talk" => "mcp"})
+    refute has_element?(view, "#add-program [data-test=reach]")
+
+    # The form as it stands, with a filter the stale form would send: none
+    # reaches the definition, so nothing changed.
+    view
+    |> element("form#add-program")
+    |> render_submit(%{"tool_patterns" => "only.this", "timeout_ms" => "1234"})
+
+    assert flash(view, "info") == "Nothing changed in 'claude'."
+
+    assert {:ok, %{talk: "terminal", tool_patterns: nil, timeout_ms: nil}} =
+             Arca.ProgramStorage.get(ctx(athanor), row.name)
+  end
+
   describe "memory in use now" do
     @mib 1_048_576
     @boot String.duplicate("e", 32)

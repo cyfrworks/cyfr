@@ -765,4 +765,198 @@ defmodule PrismWeb.McpServersLiveTest do
     assert has_element?(view, ~s([data-test="unread"]), "could not all be read")
     refute render(view) =~ "No MCP servers yet"
   end
+
+  describe "an Edit's reach fields left as shown" do
+    # A disabled connection, so a save connects nowhere.
+    defp unreached!(athanor, name, patterns) do
+      {:ok, _row} =
+        Arca.ConnectionStorage.insert(ctx(athanor), %{
+          cap: 0,
+          name: name,
+          url: "http://127.0.0.1:9/#{name}",
+          enabled: false,
+          tool_patterns: patterns
+        })
+    end
+
+    test "send back an empty tool filter as empty and an absent one as absent",
+         %{conn: conn, athanor: athanor} do
+      unreached!(athanor, "none-offered", [])
+      unreached!(athanor, "all-offered", nil)
+      {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+
+      for name <- ["none-offered", "all-offered"] do
+        edit!(view, name)
+        view |> form("#edit-connection", %{"timeout_ms" => "1234"}) |> render_submit()
+        answered(view)
+      end
+
+      # The timeout the person typed is saved; the filter they left is as read.
+      assert {:ok, %{timeout_ms: 1234, tool_patterns: []}} =
+               Arca.ConnectionStorage.get(ctx(athanor), "none-offered")
+
+      assert {:ok, %{timeout_ms: 1234, tool_patterns: nil}} =
+               Arca.ConnectionStorage.get(ctx(athanor), "all-offered")
+    end
+  end
+
+  test "an answer read before what is shown applies neither its list nor its details",
+       %{conn: conn, athanor: athanor} do
+    actor = ctx(athanor)
+
+    {:ok, row} =
+      Arca.ConnectionStorage.insert(actor, %{
+        name: "drifting",
+        cap: 0,
+        url: "http://127.0.0.1:9/old",
+        enabled: false
+      })
+
+    {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+    settings!(view, row.name)
+
+    # What a call read at epoch 1, held back while epoch 2 is shown.
+    old = :sys.get_state(view.pid).socket
+    tag = CyfrWeb.ContextGuard.capture(old.assigns.context)
+    pending = {{:toggle, row.name}, "connections/disable", %{"name" => row.name}}
+    outcome = {{:ok, %{}}, {old.assigns.rows, false}, {row.name, old.assigns.detail}}
+
+    {:ok, updated} =
+      Arca.ConnectionStorage.update(actor, row.name, %{url: "http://127.0.0.1:9/new"})
+
+    send(view.pid, Cyfr.Bus.Connections.new(actor, :changed))
+    render(view)
+    current = :sys.get_state(view.pid).socket
+    assert current.assigns.detail.epoch == updated.epoch
+
+    assert {:noreply, delivered} =
+             PrismWeb.McpServersLive.handle_async(:call, {:ok, {tag, pending, outcome}}, current)
+
+    assert {hd(delivered.assigns.rows).epoch, delivered.assigns.detail.epoch} ==
+             {updated.epoch, updated.epoch}
+  end
+
+  test "an add that answers leaves the Edit opened meanwhile of another row as it is",
+       %{conn: conn, athanor: athanor} do
+    actor = ctx(athanor)
+
+    for name <- ["first", "second"] do
+      {:ok, _} =
+        Arca.ConnectionStorage.insert(actor, %{
+          cap: 0,
+          name: name,
+          url: "http://127.0.0.1:9/#{name}",
+          enabled: false
+        })
+    end
+
+    stub = HTTPStub.open()
+    owner = self()
+    seen = :counters.new(1, [])
+
+    HTTPStub.stub(stub, "POST", "/mcp", fn conn ->
+      {:ok, body, conn} = Plug.Conn.read_body(conn)
+      request = Jason.decode!(body)
+      :counters.add(seen, 1, 1)
+
+      if :counters.get(seen, 1) == 1 do
+        send(owner, {:held, self()})
+
+        receive do
+          :release -> :ok
+        end
+      end
+
+      conn
+      |> Plug.Conn.put_resp_content_type("application/json")
+      |> Plug.Conn.resp(
+        200,
+        Jason.encode!(%{
+          "jsonrpc" => "2.0",
+          "id" => request["id"],
+          "error" => %{"code" => -32001, "message" => "finished"}
+        })
+      )
+    end)
+
+    stop_on_exit(athanor, ["slow"])
+    {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+    settings!(view, "first")
+    add!(view, "slow", "http://127.0.0.1:#{stub.port}/mcp")
+    assert_receive {:held, held}, @answered_ms
+    second = ~s(#edit-connection input[name="url"][value="http://127.0.0.1:9/second"])
+
+    try do
+      edit!(view, "second")
+      assert has_element?(view, second)
+    after
+      send(held, :release)
+    end
+
+    answered(view)
+    assert has_element?(view, second), "the open Edit of another row lost its address"
+  end
+
+  describe "a change elsewhere to the open row" do
+    test "closes its Edit, saying so, and shows the change, enabled",
+         %{conn: conn, athanor: athanor} do
+      actor = ctx(athanor)
+
+      {:ok, _} =
+        Arca.ConnectionStorage.insert(actor, %{
+          name: "moving",
+          cap: 0,
+          url: "http://127.0.0.1:9/previous"
+        })
+
+      stop_on_exit(athanor, ["moving"])
+      {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+      edit!(view, "moving")
+
+      {:ok, _} =
+        Arca.ConnectionStorage.update(actor, "moving", %{url: "http://127.0.0.1:9/current"})
+
+      send(view.pid, Cyfr.Bus.Connections.new(actor, :changed))
+      render(view)
+
+      refute has_element?(view, "#edit-connection")
+      assert flash(view, "info") == "'moving' changed elsewhere, so its Edit is closed."
+
+      # Edit opens again at the row as it now stands.
+      view |> element(~s(button[data-test="edit"])) |> render_click()
+
+      assert has_element?(
+               view,
+               ~s(#edit-connection input[name="url"][value="http://127.0.0.1:9/current"])
+             )
+    end
+
+    test "is shown, disabled, when the list was read again before its notification",
+         %{conn: conn, athanor: athanor} do
+      actor = ctx(athanor)
+      url = "http://127.0.0.1:9/new"
+
+      {:ok, row} =
+        Arca.ConnectionStorage.insert(actor, %{
+          name: "reloaded",
+          cap: 0,
+          url: "http://127.0.0.1:9/old",
+          enabled: false
+        })
+
+      {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+      settings!(view, row.name)
+      {:ok, _} = Arca.ConnectionStorage.update(actor, row.name, %{url: url})
+
+      render_patch(
+        view,
+        PrismWeb.ConnCase.athanor_path("/mcp-servers?name=reloaded", athanor)
+      )
+
+      send(view.pid, Cyfr.Bus.Connections.new(actor, :changed))
+      render(view)
+      view |> element(~s(button[data-test="edit"])) |> render_click()
+      assert has_element?(view, ~s(#edit-connection input[name="url"][value="#{url}"]))
+    end
+  end
 end
