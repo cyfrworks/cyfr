@@ -107,10 +107,11 @@ defmodule Sanctum.Consent.Entries do
   @doc """
   The default canvas of the person `ctx` names, in the athanor it works
   in, as a shared thread's page takes it (`Sanctum.SharedThreads.set_page/4`):
-  the layout's `workspace` at its working version, with its reference,
-  its release digest, its manifest and its declaration. `{:error,
-  reason}` when that version cannot be read: no working version, no
-  such entry installed, or a manifest the rules refuse. Whether it is a
+  the layout's `workspace` at its working version, or at the latest
+  installed version for a canvas never opened, with its reference, its
+  release digest, its manifest and its declaration. `{:error, reason}`
+  when that version cannot be read: no such entry installed, or a
+  manifest the rules refuse. Whether it is a
   canvas is the caller's check. The making of a shared thread asks it
   (`Sanctum.SharedThreads.create/3` and `pair/3`).
   """
