@@ -667,8 +667,9 @@ defmodule Compendium.Tincture.Rules do
   A stream whose entry carries a `shape` is what a canvas reads, and a
   canvas alone declares one: a declaration
   without the canvas block naming such a stream is refused, whatever its
-  subject. A desktop's streams are its `data` and `feeds`
-  (`Prima.Manifest.Tincture`).
+  subject, but a stream bound to the frame (`bind: :frame`, `frame.state`
+  and `frame.told`), which an app reads at its tincture's scope. A
+  desktop's streams are its `data` and `feeds` (`Prima.Manifest.Tincture`).
   """
   @spec check_streams(Tincture.t(), [Prima.Provider.Stream.t()]) :: :ok | {:error, refusal()}
   def check_streams(%Tincture{} = declaration, streams) when is_list(streams) do
@@ -683,7 +684,8 @@ defmodule Compendium.Tincture.Rules do
         {:error, :undeclared_stream} ->
           {:halt, refuse("tincture.streams names #{name}, which no provider declares")}
 
-        {:ok, %Prima.Provider.Stream{shape: shape}} when not is_nil(shape) ->
+        {:ok, %Prima.Provider.Stream{shape: shape, bind: bind}}
+        when not is_nil(shape) and bind != :frame ->
           {:halt,
            refuse(
              "tincture.streams names #{name}, which declares a shape: " <>

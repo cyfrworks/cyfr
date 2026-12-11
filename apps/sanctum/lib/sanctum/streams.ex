@@ -34,11 +34,12 @@ defmodule Sanctum.Streams do
   (`Sanctum.Consent.Entries.frame_kind/1`), since the gate names no
   domain; the Compendium reads that release from the frame's binding, a
   shared thread's copy or the registry, and the gate never knows which.
-  Only a desktop admits; an app, a declaration today's rules refuse, a
-  release that moved and a read that fails each refuse `forbidden`
-  (`canvas_stream`). A context without a frame is no frame's read: a
-  session, an MCP key and a paired device open such a stream on the
-  checks above alone.
+  A desktop admits, and an app admits a frame-bound stream (`frame.state`
+  and `frame.told`) alone; any other stream for an app, a declaration
+  today's rules refuse, a release that moved and a read that fails each
+  refuse `forbidden` (`canvas_stream`). A context without a frame is no
+  frame's read: a session, an MCP key and a paired device open such a
+  stream on the checks above alone.
 
   Every open is one decision (`Sanctum.Decisions`) named
   `stream:<name>`, whose request-log row's method is `streams/open`,
@@ -54,6 +55,14 @@ defmodule Sanctum.Streams do
   of its thread rather than the row the stream declares, which is a
   tenant's: the grant's row is picked from the frame's credential row,
   never from anything the frame sends.
+
+  A frame bound to no thread, an app's or a full window's, keeps its
+  state and tells at its tincture's scope (`scope/1`), whose `frame.state`
+  and `frame.told` ride the tincture's instance rows, so the owner's
+  window and every visitor of a share of it hear one row; its other
+  streams ride the rows they declare. A visit's frame, whose credential
+  row names a share, is admitted those two alone: anything else it
+  opened would be the visitor's own.
 
   The grant names the stream's `Cyfr.Bus` roster key and its subject,
   never a concrete topic: the gate never names the bus. The delivery owner
@@ -79,6 +88,14 @@ defmodule Sanctum.Streams do
     cards: :shared_thread_cards,
     frame_state: :shared_thread_state,
     frame_told: :shared_thread_told
+  }
+
+  # A frame of no thread reads its tincture's state and tells on the
+  # tincture's instance rows, keyed by the scope, rather than a tenant's,
+  # since a visitor of another athanor hears the same scope.
+  @tincture_rows %{
+    frame_state: :tincture_state,
+    frame_told: :tincture_told
   }
 
   @daily "daily"
@@ -147,7 +164,7 @@ defmodule Sanctum.Streams do
          :ok <- filtered_for_frame(stream, ctx),
          :ok <- Catalog.authorize_stream(tool, ctx),
          :ok <- tenant(ctx),
-         :ok <- shared_thread_reads(stream, ctx),
+         :ok <- bound_reads(stream, ctx),
          {:ok, subject} <- admitted_subject(stream, ctx, subject),
          bound = DateTime.add(now, stream.deadline_bound, :second),
          {:ok, deadline} <- deadline(bound, ctx, now),
@@ -204,9 +221,15 @@ defmodule Sanctum.Streams do
   defp shaped_for_canvas(%Prima.Provider.Stream{shape: nil}, _ctx), do: :ok
   defp shaped_for_canvas(%Prima.Provider.Stream{}, %Context{frame: nil}), do: :ok
 
-  defp shaped_for_canvas(%Prima.Provider.Stream{name: name}, %Context{frame: %{}} = ctx) do
+  defp shaped_for_canvas(
+         %Prima.Provider.Stream{name: name, bind: bind},
+         %Context{frame: %{}} = ctx
+       ) do
     case Entries.frame_kind(ctx) do
       {:ok, :desktop} ->
+        :ok
+
+      {:ok, :app} when bind == :frame ->
         :ok
 
       _not_a_canvas ->
@@ -218,41 +241,108 @@ defmodule Sanctum.Streams do
   end
 
   # A frame bound to a shared thread reads that thread's cards, state and
-  # tells, and nothing of the athanor of the person viewing it.
-  defp shared_thread_reads(%Prima.Provider.Stream{topic: topic, name: name}, ctx) do
-    if shared_frame?(ctx) and not Map.has_key?(@shared_rows, topic),
-      do:
+  # tells, and a visit's frame its share's state and tells, and nothing
+  # of the athanor of the person viewing it.
+  defp bound_reads(%Prima.Provider.Stream{topic: topic, name: name}, ctx) do
+    cond do
+      shared_frame?(ctx) and not Map.has_key?(@shared_rows, topic) ->
         canvas_stream_refusal(
           "A shared thread's canvas reads its thread's cards, state and tells alone, " <>
             "not #{name} (canvas_stream)"
-        ),
-      else: :ok
+        )
+
+      visit_frame?(ctx) and not Map.has_key?(@tincture_rows, topic) ->
+        canvas_stream_refusal(
+          "A visit reads its tincture's state and tells alone, not #{name} (canvas_stream)"
+        )
+
+      true ->
+        :ok
+    end
   end
 
   # The row a grant rides, picked from the frame's credential row: a
-  # shared thread's instance row for a frame bound to one, the row the
-  # stream declares for any other caller. Its subject is the thread for
-  # each of the three.
+  # shared thread's instance row for a frame bound to one, a tincture's
+  # for the state and tells of a frame bound to no thread, the row the
+  # stream declares for any other caller. Its subject is the thread, or
+  # the scope.
   defp granted_row(%Prima.Provider.Stream{topic: topic}, ctx) do
-    if shared_frame?(ctx), do: Map.fetch!(@shared_rows, topic), else: topic
+    cond do
+      shared_frame?(ctx) -> Map.fetch!(@shared_rows, topic)
+      unbound_frame?(ctx) and Map.has_key?(@tincture_rows, topic) -> @tincture_rows[topic]
+      true -> topic
+    end
   end
 
   defp shared_frame?(%Context{frame: %{}, frame_thread: thread}), do: shared_thread?(thread)
   defp shared_frame?(%Context{}), do: false
 
+  defp unbound_frame?(%Context{frame: %{}, frame_thread: :unbound}), do: true
+  defp unbound_frame?(%Context{}), do: false
+
+  # A visit's frame: bound to no thread, its credential row naming a share.
+  defp visit_frame?(%Context{frame: %{} = frame} = ctx),
+    do: unbound_frame?(ctx) and is_binary(Map.get(frame, :share_id))
+
+  defp visit_frame?(%Context{}), do: false
+
   defp shared_thread?(thread), do: Prima.UUID7.id?(thread, "sth")
 
   @doc """
   The scope of `ctx`'s frame (`t:scope/0`), read from its credential row
-  as the context carries it (`frame_thread`, `frame_credential`), never
-  from anything the frame sends: an own workspace thread's id, the
-  person's Daily shelf (`daily:<athanor>`, one across every day), or a
-  shared or pair thread's id, which no athanor holds. A grant of
-  `frame.state` or `frame.told` and the put of a key each read it.
+  as the context carries it (`frame_thread`, `frame_credential`, the
+  frame's `reference` and `share_id`), never from anything the frame
+  sends: an own workspace thread's id, the person's Daily shelf
+  (`daily:<athanor>`, one across every day), a shared or pair thread's
+  id, which no athanor holds, or, for a frame bound to no thread, its
+  tincture's (`Arca.FrameState.tincture_scope/3`): the frame's own
+  tincture in the person's athanor, or for a visit the share's tincture
+  in its owner's athanor, the share read again at the frame's pin
+  (`Sanctum.TinctureAccess.get_shared/3`). A grant of `frame.state` or
+  `frame.told`, its refresh and the put of a key each read it.
   `{:error, :not_found}` for a caller of no frame, a validation trial's
-  frame and a frame bound to no thread.
+  frame, and a visit whose share no longer admits the person or whose
+  release is no longer the one the frame opened.
   """
   @spec scope(Context.t()) :: {:ok, scope()} | {:error, :not_found}
+  def scope(
+        %Context{
+          frame: %{mode: :live, reference: reference} = frame,
+          frame_credential: credential,
+          frame_thread: :unbound,
+          athanor_id: athanor_id
+        } = ctx
+      )
+      when is_binary(credential) and is_binary(athanor_id) do
+    writer = {:frame, credential}
+
+    case Map.get(frame, :share_id) do
+      nil ->
+        {:ok,
+         %{
+           scope: Arca.FrameState.tincture_scope(athanor_id, reference.publisher, reference.name),
+           athanor_id: athanor_id,
+           writer: writer
+         }}
+
+      share_id ->
+        pin = %{version: reference.version, version_digest: frame.version_digest}
+
+        case Sanctum.TinctureAccess.get_shared(ctx, share_id, pin) do
+          {:ok, %{owner: %Context{athanor_id: owner}, share: %{publisher: publisher, name: name}}} ->
+            {:ok,
+             %{
+               scope: Arca.FrameState.tincture_scope(owner, publisher, name),
+               athanor_id: owner,
+               writer: writer
+             }}
+
+          _refused ->
+            {:error, :not_found}
+        end
+    end
+  end
+
   def scope(
         %Context{
           frame: %{mode: :live},

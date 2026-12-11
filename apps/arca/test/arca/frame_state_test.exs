@@ -764,6 +764,277 @@ defmodule Arca.FrameStateTest do
 
   # ---- the rule at commit: Aqua's put ------------------------------------------
 
+  # ---- a tincture's scope --------------------------------------------------
+
+  # The tincture alice.board's scope in `owner`'s athanor (an owner!/0's).
+  defp board(%{athanor: athanor}), do: FrameState.tincture_scope(athanor.id, "alice", "board")
+
+  # A share of `owner`'s tincture alice.board, to `audience`.
+  defp board_share!(owner, audience \\ %{audience: "everyone"}) do
+    %{
+      id: Prima.UUID7.generate_id("shr"),
+      athanor_id: owner.athanor.id,
+      publisher: "alice",
+      name: "board",
+      created_by: owner.user.id
+    }
+    |> Map.merge(audience)
+    |> Arca.Schemas.Share.changeset()
+    |> Arca.Repo.insert!()
+  end
+
+  # A visit's live frame credential: the visitor's, in their athanor,
+  # bound to no thread and naming `share`.
+  defp visit!(visitor, share), do: frame!(visitor.actor, nil, %{share_id: share.id})
+
+  # The owner's own window of alice.board, bound to no thread.
+  defp window!(person), do: frame!(person.actor, nil)
+
+  defp share_set!(share, fields) do
+    {1, _} =
+      Arca.Repo.update_all(from(s in Arca.Schemas.Share, where: s.id == ^share.id), set: fields)
+  end
+
+  describe "a tincture's put" do
+    test "the owner's window and a visit write one scope in the owner's athanor, each read " <>
+           "by the other with `by` naming who wrote it" do
+      [owner, visitor] = [Arca.Test.Shares.owner!(), Arca.Test.Shares.owner!()]
+      share = board_share!(owner)
+      scope = board(owner)
+      window = window!(owner)
+      visit = visit!(visitor, share)
+
+      assert {:ok, %{revision: 1}} = frame_put(owner.actor, window, scope, "mine", 1, 0)
+      assert {:ok, %{revision: 2}} = frame_put(visitor.actor, visit, scope, "theirs", 2, 0)
+
+      seen_by_visitor = read!(visitor.actor, {:frame, visit.id}, scope).items
+      seen_by_owner = read!(owner.actor, {:frame, window.id}, scope).items
+      assert seen_by_visitor == seen_by_owner
+
+      assert [%{key: "theirs", by: by_visitor}, %{key: "mine", by: by_owner}] = seen_by_owner
+      assert {by_visitor, by_owner} == {visitor.user.id, owner.user.id}
+
+      # Every row, the head's among them, is the owner's athanor's,
+      # whichever actor wrote it.
+      assert [_, _, _] = rows = rows(scope)
+      assert Enum.all?(rows, &(&1.athanor_id == owner.athanor.id))
+      assert read!(visitor.actor, :athanor, scope).items == []
+    end
+
+    test "a visit's puts spend no use of its share" do
+      [owner, visitor] = [Arca.Test.Shares.owner!(), Arca.Test.Shares.owner!()]
+      share = board_share!(owner, %{audience: "everyone", person_daily: 1, total_daily: 1})
+      visit = visit!(visitor, share)
+
+      for n <- 0..2,
+          do: assert({:ok, _} = frame_put(visitor.actor, visit, board(owner), "k", n, n))
+
+      assert Arca.Repo.aggregate(
+               from(u in Arca.Schemas.ShareUsage, where: u.share_id == ^share.id),
+               :count
+             ) == 0
+    end
+
+    test "a put with send is refused at a tincture's scope, and one without saves" do
+      [owner, visitor] = [Arca.Test.Shares.owner!(), Arca.Test.Shares.owner!()]
+      visit = visit!(visitor, board_share!(owner))
+
+      assert {:error, {:invalid_argument, _}} =
+               frame_put(visitor.actor, visit, board(owner), "k", 1, 0, true)
+
+      assert {:ok, %{revision: 1}} = frame_put(visitor.actor, visit, board(owner), "k", 1, 0)
+    end
+
+    test "a window bound to a thread, another tincture's and another person's put nothing " <>
+           "at the owner's tincture's scope" do
+      [owner, other] = [Arca.Test.Shares.owner!(), Arca.Test.Shares.owner!()]
+      scope = board(owner)
+
+      bound = frame!(owner.actor, "daily")
+      chart = frame!(owner.actor, nil, %{name: "chart"})
+      theirs = window!(other)
+
+      assert {:error, :not_found} = frame_put(owner.actor, bound, scope, "k", 1, 0)
+      assert {:error, :not_found} = frame_put(owner.actor, chart, scope, "k", 1, 0)
+      assert {:error, :not_found} = frame_put(other.actor, theirs, scope, "k", 1, 0)
+      # Nor the owner's window at another tincture's scope of theirs.
+      assert {:error, :not_found} =
+               frame_put(
+                 owner.actor,
+                 window!(owner),
+                 FrameState.tincture_scope(owner.athanor.id, "alice", "chart"),
+                 "k",
+                 1,
+                 0
+               )
+
+      assert rows(scope) == []
+    end
+
+    test "a visitor who installed the same tincture has two scopes apart: their own window's " <>
+           "and the visit's" do
+      [owner, visitor] = [Arca.Test.Shares.owner!(), Arca.Test.Shares.owner!()]
+      visit = visit!(visitor, board_share!(owner))
+      own = window!(visitor)
+
+      assert board(owner) != board(visitor)
+      {:ok, _} = frame_put(visitor.actor, visit, board(owner), "k", "the owner's", 0)
+      {:ok, _} = frame_put(visitor.actor, own, board(visitor), "k", "the visitor's", 0)
+
+      assert [%{value: "the owner's"}] =
+               read!(visitor.actor, {:frame, visit.id}, board(owner)).items
+
+      assert [%{value: "the visitor's"}] =
+               read!(visitor.actor, {:frame, own.id}, board(visitor)).items
+
+      # Neither window stands for the other's scope.
+      assert {:error, :not_found} = frame_put(visitor.actor, visit, board(visitor), "k", 2, 1)
+      assert {:error, :not_found} = frame_put(visitor.actor, own, board(owner), "k", 2, 1)
+
+      assert {:error, :not_found} =
+               FrameState.read(visitor.actor, {:frame, own.id}, board(owner), :all)
+
+      assert Enum.all?(rows(board(owner)), &(&1.athanor_id == owner.athanor.id))
+      assert Enum.all?(rows(board(visitor)), &(&1.athanor_id == visitor.athanor.id))
+    end
+
+    test "the store's own checks for a visit: the share revoked, its audience no longer holding " <>
+           "the visitor, its athanor not active, another tincture's share, and a credential " <>
+           "revoked while an everyone share stands, each with the visit's credential live" do
+      [owner, visitor] = [Arca.Test.Shares.owner!(), Arca.Test.Shares.owner!()]
+      scope = board(owner)
+      apart = Arca.Test.Shares.thread!([owner.user.id])
+
+      revoked = board_share!(owner)
+      revoked_visit = visit!(visitor, revoked)
+      share_set!(revoked, status: "revoked")
+      assert {:error, :not_found} = frame_put(visitor.actor, revoked_visit, scope, "k", 1, 0)
+
+      narrowed = board_share!(owner)
+      narrowed_visit = visit!(visitor, narrowed)
+      share_set!(narrowed, audience: "thread", thread_id: apart.id)
+      assert {:error, :not_found} = frame_put(visitor.actor, narrowed_visit, scope, "k", 1, 0)
+
+      chart = board_share!(owner, %{audience: "everyone", name: "chart"})
+
+      assert {:error, :not_found} =
+               frame_put(visitor.actor, visit!(visitor, chart), scope, "k", 1, 0)
+
+      standing = board_share!(owner)
+      revoked_window = visit!(visitor, standing)
+      revoke!(visitor.actor, revoked_window)
+      assert {:error, :not_found} = frame_put(visitor.actor, revoked_window, scope, "k", 1, 0)
+
+      assert {:error, :not_found} =
+               FrameState.read(visitor.actor, {:frame, revoked_window.id}, scope, :all)
+
+      dormant = visit!(visitor, standing)
+
+      {1, _} =
+        Arca.Repo.update_all(
+          from(a in Arca.Schemas.Athanor, where: a.id == ^owner.athanor.id),
+          set: [status: "suspended"]
+        )
+
+      assert {:error, :not_found} = frame_put(visitor.actor, dormant, scope, "k", 1, 0)
+      assert rows(scope) == []
+    end
+
+    test "after a revoke, a narrowed audience or a seat's end, a put admitted before and " <>
+           "committed after writes nothing" do
+      [owner, visitor] = [Arca.Test.Shares.owner!(), Arca.Test.Shares.owner!()]
+      scope = board(owner)
+      thread = Arca.Test.Shares.thread!([owner.user.id, visitor.user.id])
+      apart = Arca.Test.Shares.thread!([owner.user.id])
+
+      # Each visit's window was open, and its put admitted, before the end.
+      revoked = board_share!(owner)
+      revoked_visit = visit!(visitor, revoked)
+      {:ok, _} = Arca.Shares.revoke(owner.actor, revoked.id)
+      assert {:error, :not_found} = frame_put(visitor.actor, revoked_visit, scope, "k", 1, 0)
+
+      narrowed = board_share!(owner)
+      narrowed_visit = visit!(visitor, narrowed)
+
+      {:ok, _} =
+        Arca.Shares.set_audience(
+          owner.actor,
+          narrowed.id,
+          %{audience: "everyone", thread_id: nil},
+          %{audience: "thread", thread_id: apart.id},
+          line: "board is shared with this chat"
+        )
+
+      assert {:error, :not_found} = frame_put(visitor.actor, narrowed_visit, scope, "k", 1, 0)
+
+      seated = board_share!(owner, %{audience: "thread", thread_id: thread.id})
+      seated_visit = visit!(visitor, seated)
+      assert {:ok, %{revision: 1}} = frame_put(visitor.actor, seated_visit, scope, "k", 1, 0)
+
+      {:ok, _} =
+        Arca.SharedThreadMembers.remove(server(), thread.id, visitor.user.id, owner.user.id)
+
+      assert {:error, :not_found} = frame_put(visitor.actor, seated_visit, scope, "k", 2, 1)
+
+      assert [%{key: "k", value: 1}] =
+               read!(owner.actor, {:frame, window!(owner).id}, scope).items
+    end
+
+    test "a visitor who leaves the thread and rejoins puts nothing through the old window, and " <>
+           "a fresh window puts" do
+      [owner, visitor] = [Arca.Test.Shares.owner!(), Arca.Test.Shares.owner!()]
+      thread = Arca.Test.Shares.thread!([owner.user.id, visitor.user.id])
+      share = board_share!(owner, %{audience: "thread", thread_id: thread.id})
+      old = visit!(visitor, share)
+
+      {:ok, _} =
+        Arca.SharedThreadMembers.remove(server(), thread.id, visitor.user.id, owner.user.id)
+
+      {:ok, _} =
+        Arca.SharedThreadMembers.seat(server(), thread.id, visitor.user.id, owner.user.id)
+
+      assert {:error, :not_found} = frame_put(visitor.actor, old, board(owner), "k", 1, 0)
+
+      assert {:ok, %{revision: 1}} =
+               frame_put(visitor.actor, visit!(visitor, share), board(owner), "k", 1, 0)
+    end
+
+    test "a share moved from one chat to another ends the visits of the first chat's people " <>
+           "with no seat in the second, and moved back, their old windows put nothing" do
+      [owner, first, both] = [
+        Arca.Test.Shares.owner!(),
+        Arca.Test.Shares.owner!(),
+        Arca.Test.Shares.owner!()
+      ]
+
+      one = Arca.Test.Shares.thread!([owner.user.id, first.user.id, both.user.id])
+      two = Arca.Test.Shares.thread!([owner.user.id, both.user.id])
+      share = board_share!(owner, %{audience: "thread", thread_id: one.id})
+      [first_visit, both_visit] = [visit!(first, share), visit!(both, share)]
+
+      move = fn from, to ->
+        {:ok, _} =
+          Arca.Shares.set_audience(
+            owner.actor,
+            share.id,
+            %{audience: "thread", thread_id: from.id},
+            %{audience: "thread", thread_id: to.id},
+            line: "board is shared with this chat"
+          )
+      end
+
+      move.(one, two)
+      assert {:error, :not_found} = frame_put(first.actor, first_visit, board(owner), "k", 1, 0)
+
+      move.(two, one)
+      assert {:error, :not_found} = frame_put(first.actor, first_visit, board(owner), "k", 1, 0)
+      # A member seated in both chats kept their visit through each move,
+      # and the first chat's person puts again through a fresh window.
+      assert {:ok, %{revision: 1}} = frame_put(both.actor, both_visit, board(owner), "k", 1, 0)
+      assert {:ok, _} = frame_put(first.actor, visit!(first, share), board(owner), "k", 2, 1)
+    end
+  end
+
   describe "Aqua's put" do
     test "lands at its turn's own thread, and the shelf from a daily turn", %{actor: actor} do
       daily = day!(actor)
