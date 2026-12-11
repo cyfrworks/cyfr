@@ -66,6 +66,8 @@ defmodule PrismWeb.McpServersLive do
      |> assign(:page_title, "MCP servers")
      |> assign(:active_nav, "mcp_servers")
      |> assign(:rows, [])
+     # Whether the last read of either list failed.
+     |> assign(:unread, false)
      |> assign(:loading, true)
      |> assign(:show_add, false)
      |> assign(:expanded_name, nil)
@@ -136,13 +138,16 @@ defmodule PrismWeb.McpServersLive do
          socket
          |> assign(:form_error, nil)
          |> assign(:editing, %{name: name, epoch: epoch, config: config})
-         |> assign(:prefill, %{
-           "url" => config["url"],
-           "headers" =>
-             Enum.map_join(Enum.sort(config["headers"] || %{}), "\n", fn {k, v} ->
-               "#{k}: #{v}"
-             end)
-         })}
+         |> assign(
+           :prefill,
+           Map.merge(reach_prefill(config), %{
+             "url" => config["url"],
+             "headers" =>
+               Enum.map_join(Enum.sort(config["headers"] || %{}), "\n", fn {k, v} ->
+                 "#{k}: #{v}"
+               end)
+           })
+         )}
 
       _not_read ->
         {:noreply, put_flash(socket, :error, "Open the row first, then edit it.")}
@@ -151,33 +156,36 @@ defmodule PrismWeb.McpServersLive do
 
   # Every member the form does not show is kept as it was read; a header
   # line left at [set] keeps its stored value.
-  def handle_event("save_connection", %{"url" => url, "headers" => text}, socket) do
+  def handle_event("save_connection", %{"url" => url, "headers" => text} = params, socket) do
     %{name: name, epoch: epoch, config: read} = socket.assigns.editing
 
-    case parse_headers(text) do
-      {:ok, headers} ->
-        {kept, given} = Enum.split_with(headers, fn {_name, value} -> value == @kept end)
-        config = Map.merge(read, %{"url" => String.trim(url), "headers" => Map.new(given)})
+    with {:ok, headers} <- parse_headers(text),
+         {:ok, reach} <- reach(params) do
+      {kept, given} = Enum.split_with(headers, fn {_name, value} -> value == @kept end)
 
-        if Map.put(config, "headers", Map.new(headers)) == read do
-          {:noreply,
-           socket
-           |> assign(:editing, nil)
-           |> put_flash(:info, "Nothing changed in '#{name}'.")}
-        else
-          args = %{
-            "name" => name,
-            "epoch" => epoch,
-            "config" => config,
-            "keep_headers" => Enum.map(kept, &elem(&1, 0))
-          }
+      config =
+        read
+        |> Map.merge(%{"url" => String.trim(url), "headers" => Map.new(given)})
+        |> with_reach(reach)
 
-          {:noreply,
-           call(socket, working({:update, name}), {:update, name}, "connections/update", args)}
-        end
+      if Map.put(config, "headers", Map.new(headers)) == read do
+        {:noreply,
+         socket
+         |> assign(:editing, nil)
+         |> put_flash(:info, "Nothing changed in '#{name}'.")}
+      else
+        args = %{
+          "name" => name,
+          "epoch" => epoch,
+          "config" => config,
+          "keep_headers" => Enum.map(kept, &elem(&1, 0))
+        }
 
-      {:error, message} ->
-        {:noreply, assign(socket, :form_error, message)}
+        {:noreply,
+         call(socket, working({:update, name}), {:update, name}, "connections/update", args)}
+      end
+    else
+      {:error, message} -> {:noreply, assign(socket, :form_error, message)}
     end
   end
 
@@ -221,8 +229,10 @@ defmodule PrismWeb.McpServersLive do
   end
 
   @impl true
-  def handle_info(:load, socket),
-    do: {:noreply, socket |> assign(:rows, rows(socket)) |> assign(:loading, false)}
+  def handle_info(:load, socket) do
+    {rows, unread} = rows(socket)
+    {:noreply, assign(socket, rows: rows, unread: unread, loading: false)}
+  end
 
   def handle_info({:focus, name}, socket) do
     if socket.assigns.expanded_name == name,
@@ -276,8 +286,8 @@ defmodule PrismWeb.McpServersLive do
         outcome =
           run_to_end(ctx.instance, fn ->
             result = call_tool(ctx, tool, args, repeat)
-            rows = rows(ctx)
-            {result, rows, expanded && detail(ctx, rows, expanded)}
+            {rows, unread} = rows(ctx)
+            {result, {rows, unread}, {expanded, expanded && detail(ctx, rows, expanded)}}
           end)
 
         {tag, {answer, tool, args}, outcome}
@@ -295,11 +305,20 @@ defmodule PrismWeb.McpServersLive do
 
   defp called(socket, call, {:error, _crashed} = result), do: settle(socket, call, result)
 
-  defp called(socket, call, {result, rows, detail}) do
-    socket
-    |> assign(:rows, rows)
-    |> assign(:detail, if(socket.assigns.expanded_name, do: detail))
-    |> settle(call, result)
+  # The details read after the call are the row's that was open when it
+  # started: they apply while that row is still the open one, and are
+  # dropped once another is.
+  defp called(socket, call, {result, {rows, unread}, {read_for, detail}}) do
+    socket = assign(socket, rows: rows, unread: unread)
+
+    socket =
+      case socket.assigns.expanded_name do
+        nil -> assign(socket, :detail, nil)
+        ^read_for -> assign(socket, :detail, detail)
+        _another -> socket
+      end
+
+    settle(socket, call, result)
   end
 
   defp settle(socket, {answer, tool, args}, result) do
@@ -379,29 +398,32 @@ defmodule PrismWeb.McpServersLive do
 
   # What the add form makes of what was typed: a connection at a URL, or
   # a program whose talk is mcp run from a command.
-  defp added("http://" <> _ = url), do: {"connections/create", %{"url" => url}}
-  defp added("https://" <> _ = url), do: {"connections/create", %{"url" => url}}
-  defp added(command), do: {"programs/create", %{"talk" => "mcp", "command" => command}}
+  defp added(target) do
+    if String.match?(target, ~r{\Ahttps?://}i),
+      do: {"connections/create", %{"url" => target}},
+      else: {"programs/create", %{"talk" => "mcp", "command" => target}}
+  end
 
-  # Every connection and every program whose talk is mcp, by name; a list
-  # that cannot be read lists none of its rows.
+  # Every connection and every program whose talk is mcp, by name, and
+  # whether either list could not be read: the rows of a list that could
+  # not be read are not shown, and the page says so.
   defp rows(socket_or_ctx) do
-    connections =
+    {connections, connections_unread} =
       case call_tool(socket_or_ctx, "connections/list", %{}) do
-        {:ok, %{connections: list}} -> Enum.map(list, &Map.put(&1, :kind, :connection))
-        _unread -> []
+        {:ok, %{connections: list}} -> {Enum.map(list, &Map.put(&1, :kind, :connection)), false}
+        _unread -> {[], true}
       end
 
-    programs =
+    {programs, programs_unread} =
       case call_tool(socket_or_ctx, "programs/list", %{}) do
         {:ok, %{programs: list}} ->
-          for %{talk: "mcp"} = row <- list, do: Map.put(row, :kind, :program)
+          {for(%{talk: "mcp"} = row <- list, do: Map.put(row, :kind, :program)), false}
 
         _unread ->
-          []
+          {[], true}
       end
 
-    Enum.sort_by(connections ++ programs, & &1[:name])
+    {Enum.sort_by(connections ++ programs, & &1[:name]), connections_unread or programs_unread}
   end
 
   defp expand(socket, name) do
@@ -428,11 +450,17 @@ defmodule PrismWeb.McpServersLive do
     end
   end
 
+  # A change elsewhere reads the list again; the open row is read again
+  # only when the change is its own and leaves it disabled, so a change to
+  # another row leaves an open edit as it is.
   defp moved(socket) do
-    socket = assign(socket, :rows, rows(socket))
     name = socket.assigns.expanded_name
+    before = Enum.find(socket.assigns.rows, &(&1[:name] == name))
+    {rows, unread} = rows(socket)
+    socket = assign(socket, rows: rows, unread: unread)
 
-    case Enum.find(socket.assigns.rows, &(&1[:name] == name)) do
+    case Enum.find(rows, &(&1[:name] == name)) do
+      ^before -> socket
       %{enabled: false} -> expand(socket, name)
       _other -> socket
     end
@@ -459,6 +487,110 @@ defmodule PrismWeb.McpServersLive do
   defp config(_detail), do: %{}
 
   defp trimmed(params, key), do: String.trim(params[key] || "")
+
+  # ————— how an MCP server is reached —————
+
+  @reach ~w(console tool_patterns timeout_ms)
+
+  @doc """
+  How an MCP server's tools are reached, from a form `reach_fields/1`
+  drew: `console`, true when it may be called from the command line;
+  `tool_patterns`, the tool names or patterns it offers, one per line;
+  `timeout_ms`, its request timeout. Each is nil when left empty, which
+  is the stored default: not callable, every tool, the default timeout.
+  Used by this page's connection Edit and the Programs page's form for a
+  program whose talk is mcp.
+  """
+  @spec reach(map()) :: {:ok, map()} | {:error, String.t()}
+  def reach(params) do
+    case String.trim(params["timeout_ms"] || "") do
+      "" ->
+        {:ok, reach(params, nil)}
+
+      typed ->
+        case Integer.parse(typed) do
+          {ms, ""} when ms > 0 ->
+            {:ok, reach(params, ms)}
+
+          _other ->
+            {:error, "Timeout is a whole number of milliseconds, or empty for the default."}
+        end
+    end
+  end
+
+  defp reach(params, timeout) do
+    patterns = String.split(params["tool_patterns"] || "", ~r/\R/, trim: true)
+
+    %{
+      "console" => if(params["console"] == "true", do: true),
+      "tool_patterns" => if(patterns != [], do: Enum.map(patterns, &String.trim/1)),
+      "timeout_ms" => timeout
+    }
+  end
+
+  @doc """
+  `config` with what `reach/1` read in place of its own reach: a setting
+  left empty is left out, which writes its default.
+  """
+  @spec with_reach(map(), map()) :: map()
+  def with_reach(config, reach) do
+    Enum.reduce(reach, Map.drop(config, @reach), fn
+      {_key, nil}, config -> config
+      {key, value}, config -> Map.put(config, key, value)
+    end)
+  end
+
+  @doc "A stored config's reach as `reach_fields/1` shows it."
+  @spec reach_prefill(map()) :: map()
+  def reach_prefill(config) do
+    %{
+      "console" => to_string(config["console"] == true),
+      "tool_patterns" => Enum.join(config["tool_patterns"] || [], "\n"),
+      "timeout_ms" => config["timeout_ms"] && Integer.to_string(config["timeout_ms"])
+    }
+  end
+
+  attr :prefill, :map, required: true
+
+  @doc "The form's fields for `reach/1`."
+  def reach_fields(assigns) do
+    ~H"""
+    <div class="space-y-3" data-test="reach">
+      <label class="flex items-center gap-2 text-sm text-gray-300">
+        <input type="hidden" name="console" value="false" />
+        <input
+          type="checkbox"
+          name="console"
+          value="true"
+          checked={@prefill["console"] == "true"}
+          class="rounded border-gray-700 bg-gray-800"
+        />
+        Its tools may be called from the command line (<code class="text-gray-400">cyfr call</code>)
+      </label>
+      <div>
+        <label class="block text-xs text-gray-500 uppercase mb-1">
+          Tools it offers (one name or pattern per line; empty, every tool)
+        </label>
+        <textarea
+          name="tool_patterns"
+          rows="3"
+          class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 font-mono"
+        >{@prefill["tool_patterns"]}</textarea>
+      </div>
+      <div>
+        <label class="block text-xs text-gray-500 uppercase mb-1">
+          Timeout (milliseconds; empty, the default)
+        </label>
+        <.input
+          name="timeout_ms"
+          value={@prefill["timeout_ms"]}
+          placeholder="30000"
+          class="max-w-xs font-mono"
+        />
+      </div>
+    </div>
+    """
+  end
 
   # ————— the page —————
 
@@ -519,7 +651,10 @@ defmodule PrismWeb.McpServersLive do
 
       <.card>
         <div :if={@loading} class="py-8 text-center text-gray-500">Loading...</div>
-        <div :if={!@loading && @rows == []} class="py-8">
+        <p :if={!@loading && @unread} class="py-4 text-sm text-gray-300" data-test="unread">
+          The MCP servers could not all be read. Try again shortly.
+        </p>
+        <div :if={!@loading && !@unread && @rows == []} class="py-8">
           <.empty_state message="No MCP servers yet" />
         </div>
         <div :if={!@loading && @rows != []} class="overflow-x-auto">
@@ -661,6 +796,7 @@ defmodule PrismWeb.McpServersLive do
             whose destination covers this address (create one on the Vault page).
           </p>
         </div>
+        <.reach_fields prefill={@prefill} />
         <div :if={@form_error} class="text-sm text-red-400">{@form_error}</div>
         <.button type="submit" disabled={@working != nil}>Save</.button>
       </form>
