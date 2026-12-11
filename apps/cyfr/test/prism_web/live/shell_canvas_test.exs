@@ -2442,6 +2442,40 @@ defmodule PrismWeb.ShellCanvasTest do
   defp uses_of(share_id),
     do: Arca.Repo.all(from(u in Arca.Schemas.ShareUsage, where: u.share_id == ^share_id))
 
+  # Whether a statement the store ran during `fun` read the shares and the
+  # seats of a chat together: a share's audience and the presser's seat
+  # are one read, never two a revoke or a leave can fall between.
+  defp share_read_with_seat?(fun) do
+    ref = make_ref()
+    me = self()
+
+    :ok =
+      :telemetry.attach(
+        ref,
+        [:arca, :repo, :query],
+        fn _event, _measures, meta, _config ->
+          query = meta[:query] || ""
+
+          if String.contains?(query, ~s("shares")) and
+               String.contains?(query, ~s("thread_members")),
+             do: send(me, {ref, :together})
+        end,
+        nil
+      )
+
+    try do
+      fun.()
+    after
+      :telemetry.detach(ref)
+    end
+
+    receive do
+      {^ref, :together} -> true
+    after
+      0 -> false
+    end
+  end
+
   describe "a shared thread's page" do
     # Unrun on G1b's branch: the page is placed by G2's
     # `Sanctum.SharedThreads.set_page/4` and drawn by G2's
@@ -2571,8 +2605,11 @@ defmodule PrismWeb.ShellCanvasTest do
       page = pick_page!(view, thread.id)
       handshake!(view, page.id)
 
-      link!(view, page.id, card, revision, url, 31)
-      assert answer!(view, page.id, "opened") == %{"call" => 31, "outcome" => "opened"}
+      assert share_read_with_seat?(fn ->
+               link!(view, page.id, card, revision, url, 31)
+               assert answer!(view, page.id, "opened") == %{"call" => 31, "outcome" => "opened"}
+             end)
+
       assert_push_event(view, "navigate", %{to: to})
       assert to == "/visit/" <> share_id
       refute_push_event(view, "canvas_link", %{}, 50)
@@ -2593,8 +2630,12 @@ defmodule PrismWeb.ShellCanvasTest do
       view = shell!(conn)
       page = pick_page!(view, thread.id)
       handshake!(view, page.id)
-      link!(view, page.id, card, revision, url, 33)
-      assert answer!(view, page.id, "opened") == %{"call" => 33, "outcome" => "opened"}
+
+      assert share_read_with_seat?(fn ->
+               link!(view, page.id, card, revision, url, 33)
+               assert answer!(view, page.id, "opened") == %{"call" => 33, "outcome" => "opened"}
+             end)
+
       assert_push_event(view, "navigate", %{to: ^to})
       render_hook(view, "open_visit", %{"share" => share_id})
 
@@ -2655,8 +2696,9 @@ defmodule PrismWeb.ShellCanvasTest do
     end
 
     test "a card's visit link to everyone's, another chat's, a key's, a revoked or a made-up " <>
-           "share is not_found alike for two members, who are told",
-         %{bob_conn: bob_conn, bob: bob, thread: thread, ada_person: ada_person} = context do
+           "share is not_found alike for two members and the shares' owner, who are told",
+         %{conn: conn, bob_conn: bob_conn, bob: bob, thread: thread, ada_person: ada_person} =
+           context do
       instance = Arca.Test.SuiteBoot.instance()
       ada = context.user
       carol = test_user()
@@ -2700,9 +2742,10 @@ defmodule PrismWeb.ShellCanvasTest do
         shared_cards!(ada_person, thread, [%{"title" => "Plan", "text" => Enum.join(urls, " ")}])
 
       # Bob holds a clock of his own and the share to everyone is offered
-      # to him; Carol installed nothing.
+      # to him; Carol installed nothing; Ada owns each share but the made-up
+      # one, and none of hers is an open share to this chat.
       answers =
-        for viewer <- [bob_conn, carol_conn] do
+        for viewer <- [bob_conn, carol_conn, conn] do
           view = shell!(viewer)
           page = pick_page!(view, thread.id)
           handshake!(view, page.id)
@@ -2727,7 +2770,7 @@ defmodule PrismWeb.ShellCanvasTest do
         for call <- 60..64,
             do: %{"call" => call, "outcome" => "refused", "reason" => "not_found"}
 
-      assert answers == [expected, expected]
+      assert answers == [expected, expected, expected]
     end
 
     test "a member with nothing installed acts on a card there, and a stale change is answered " <>

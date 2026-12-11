@@ -939,6 +939,53 @@ defmodule Arca.Shares do
   end
 
   @doc """
+  The tincture share `share_id` made to the shared thread `thread_id`, as
+  the actor's person may reach it from that thread now, read in one
+  statement with their seat there: the share active and its audience that
+  thread, its athanor active, the person's seat in the thread active, the
+  thread not archived and the person active. A revoke or a leave falls
+  before or after the read, never between two of its parts. Any clause
+  that fails is `{:error, :not_found}` alike; the owner's own share is
+  answered as any other, the caller deciding what the owner's press opens.
+  """
+  @spec visit_in(Prima.Actor.t(), String.t(), String.t()) ::
+          {:ok, offered()} | {:error, :not_found | :no_person | term()}
+  # arca:unscoped-ok a card's visit link names a share of another athanor
+  # by its bare id: that one share, read with the presser's own seat in
+  # the thread the card is in, answered with the athanor it is in.
+  def visit_in(%Prima.Actor{user_id: user_id} = actor, share_id, thread_id)
+      when is_binary(user_id) and user_id != "" and is_binary(share_id) and
+             is_binary(thread_id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Shares.visit_in", fn ->
+      from(s in Share,
+        join: a in Athanor,
+        on: a.id == s.athanor_id,
+        join: m in SharedThreadMember,
+        on: m.thread_id == s.thread_id and m.user_id == ^user_id,
+        join: t in Thread,
+        on: t.id == s.thread_id,
+        join: u in User,
+        on: u.id == m.user_id,
+        where:
+          s.id == ^share_id and s.status == "active" and s.audience == "thread" and
+            s.thread_id == ^thread_id and is_nil(s.vault_entry_id) and
+            not is_nil(s.publisher) and a.status == "active" and m.status == "active" and
+            is_nil(t.archived_at) and u.status == "active",
+        select: {s, a.owner_user_id}
+      )
+      |> Arca.Repo.one()
+      |> case do
+        nil -> {:error, :not_found}
+        {share, owner} -> {:ok, offered({share, nil, owner})}
+      end
+    end)
+  end
+
+  def visit_in(%Prima.Actor{}, share_id, thread_id)
+      when is_binary(share_id) and is_binary(thread_id),
+      do: {:error, :no_person}
+
+  @doc """
   Whether the share `share_id` admits the person `user_id` now, a step of
   the caller's transaction: the share and its athanor are active, and its
   audience holds the person (everyone, or an active seat in its open

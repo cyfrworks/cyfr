@@ -263,9 +263,9 @@ defmodule PrismWeb.ShellLive do
   activation, and otherwise this view draws it as its own link over the
   canvas, opening nothing. A visit address (`{:visit, share}`) in the
   card opens only when the share's audience is the frame's thread and the
-  person is seated there, as the share's read answers it with the seat
-  (`Sanctum.TinctureAccess.get_shared/3`), or the share is the person's
-  own: no new tab and nothing drawn, the view moves its own page to the
+  person is seated there, read in one statement with the seat
+  (`Sanctum.Shares.visit_in/3`), the person's own share to that thread
+  among them: no new tab and nothing drawn, the view moves its own page to the
   visit's address through its hook's `navigate`, a live move that needs
   no activation, and the address opens it there (below). Every other
   refusal of a card's link is `not_found`, and the refusal of a visit
@@ -1572,18 +1572,20 @@ defmodule PrismWeb.ShellLive do
   end
 
   # A card's visit link, read with the person's seat in the share's
-  # audience in the share's one read: admitted only for a share to the
-  # card's own thread, `thread`, that the person sits in now, never from
-  # the address alone, so a share to everyone or to another thread is no
-  # card's to open. The share's owner moves to its address too, which
-  # opens their own window (`open_visit/2`).
-  defp visit_link(ctx, thread, share_id) do
-    case Sanctum.TinctureAccess.get_shared(ctx, share_id, :active) do
-      {:ok, %{share: %{audience: "thread", thread_id: ^thread}}} -> {:visit, share_id}
-      {:own, _tincture} -> {:visit, share_id}
-      _refused -> :visit_refused
+  # audience in one statement: admitted only for a share to the card's own
+  # thread, `thread`, that the person sits in now, never from the address
+  # alone, so a share to everyone or to another thread, the person's own
+  # among them, is no card's to open. The share's owner moves to its
+  # address too, which opens their own window (`open_visit/2`); a visit
+  # is admitted again there.
+  defp visit_link(ctx, thread, share_id) when is_binary(thread) do
+    case Sanctum.Shares.visit_in(ctx, share_id, thread) do
+      admitted when admitted in [:visit, :own] -> {:visit, share_id}
+      {:error, _refused} -> :visit_refused
     end
   end
+
+  defp visit_link(_ctx, _unbound, _share_id), do: :visit_refused
 
   # The visit `share_id` as the person may visit it now: its frame opened
   # as the active full launch; the owner's own window of the tincture, as
