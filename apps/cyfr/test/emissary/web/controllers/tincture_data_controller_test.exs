@@ -901,10 +901,14 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       frame = visit!(visitor, visit_share!(source, %{audience: "everyone"}))
       :ok = Cyfr.Test.ScriptedWorker.script([{:output, %{"done" => true}}])
 
-      assert {_events, {:ok, %{"done" => true}}} = streamed(invoke!(frame, reference))
+      assert {events, {:ok, %{"done" => true}}} = streamed(invoke!(frame, reference))
 
-      assert [%{athanor_id: athanor, user_id: owner, visitor_id: visited}] = executions()
+      assert [%{id: id, athanor_id: athanor, user_id: owner, visitor_id: visited}] = executions()
       assert {athanor, owner, visited} == {source.athanor_id, source.user_id, visitor.user_id}
+
+      # Its run's events, heard on the owner's athanor's topic, to the end.
+      assert [%{"type" => "execution.started", "execution_id" => ^id} | _] = events
+      assert %{"type" => "execution.completed"} = List.last(events)
 
       # The action it declares runs under its person's own permissions: a
       # visit reaches none, and nothing is dispatched.
