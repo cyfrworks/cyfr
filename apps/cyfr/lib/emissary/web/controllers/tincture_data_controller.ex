@@ -33,6 +33,13 @@ defmodule Emissary.Web.TinctureDataController do
   which the run takes as its call document (`Prima.Call`); an action
   through the gate under the frame's context.
 
+  A visit's frame (one whose row names a tincture share, `Sanctum.Context`'s
+  `frame.share_id`) invokes its tincture's declared reagents alone: the
+  invoke runs as the share's owner, in the owner's athanor, on the owner's
+  means (`Opus.Tincture`), and its events are heard on the owner's
+  athanor's topic, for the one run this route minted. An action, which
+  runs under the person's own permissions, is refused it.
+
   ## A frame's run as it happens
 
   A frame's invoke is answered with its run's events as they happen and
@@ -261,6 +268,10 @@ defmodule Emissary.Web.TinctureDataController do
       else: {:error, Prima.Refusal.undeclared(:reagent)}
   end
 
+  defp declared(:action, _request, %{ctx: %Context{frame: %{share_id: share}}})
+       when is_binary(share),
+       do: {:error, Prima.Refusal.undeclared(:action)}
+
   defp declared(:action, %{operation: operation}, %{declaration: declaration}) do
     if operation in declaration.actions,
       do: :ok,
@@ -305,14 +316,47 @@ defmodule Emissary.Web.TinctureDataController do
   # A frame's invoke: its run as it happens
   # ---------------------------------------------------------------------------
 
+  # The athanor the run is written in, whose topic carries its events: the
+  # frame's own, or for a visit's frame the share's owner's, read through
+  # the share at the frame's pin (`Sanctum.TinctureAuth.shared_page/3`).
+  defp run_athanor(%Context{frame: %{share_id: share} = frame} = ctx) when is_binary(share) do
+    %{reference: reference, version_digest: digest} = frame
+
+    authority = %{
+      user_id: ctx.user_id,
+      athanor_id: ctx.athanor_id,
+      share: share,
+      version_digest: digest
+    }
+
+    case Sanctum.TinctureAuth.shared_page(ctx.instance, authority, [
+           reference.publisher,
+           reference.name,
+           reference.version
+         ]) do
+      {:ok, %Context{athanor_id: owner}, _release} -> {:ok, owner}
+      {:error, :unavailable} -> {:error, Prima.Refusal.classify(:unavailable)}
+      {:error, _not_offered_or_moved} -> {:error, Prima.Refusal.classify(:not_found)}
+    end
+  end
+
+  defp run_athanor(%Context{athanor_id: athanor_id}), do: {:ok, athanor_id}
+
   # The run's events are heard from before the gate dispatches it, so none
   # is missed, and the gate runs in a task the endpoint is not linked to.
   # Every exit lets go of all of it, the task included, so nothing of this
   # run reaches the connection's next request; the run goes on to its end.
   defp run(conn, %{ctx: %Context{} = ctx} = caller, args) do
+    case run_athanor(ctx) do
+      {:ok, athanor_id} -> run(conn, caller, args, athanor_id)
+      {:error, refusal} -> refuse(conn, refusal)
+    end
+  end
+
+  defp run(conn, %{ctx: %Context{} = ctx} = caller, args, athanor_id) do
     stream = %{
       id: ctx.execution_id,
-      scope: Prima.Actor.in_athanor(ctx.instance, ctx.athanor_id),
+      scope: Prima.Actor.in_athanor(ctx.instance, athanor_id),
       caller: caller,
       entry: Sanctum.ClientIp.ingress(conn),
       cursor: {0, 0},

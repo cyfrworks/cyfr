@@ -466,6 +466,104 @@ defmodule Sanctum.TinctureAuthTest do
       assert {ctx.frame_thread, ctx.frame_ref} == {nil, nil}
     end
 
+    # A visit's frame: the share's id in the thread's argument names the
+    # share on the row and on both credentials, never a thread, and every
+    # read of the credential answers it, so the row, not an argument, makes
+    # a call a visit.
+    test "a share's id names the share on a visit's frame and asset credentials, never a thread",
+         %{source: ctx} do
+      share = visit_share!()
+
+      {:ok, %{credential: bearer, id: id}} =
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame_id(), share.id)
+
+      share_id = share.id
+      assert %{share_id: ^share_id, thread: nil} = Arca.Repo.get(Arca.Schemas.FrameCredential, id)
+      assert {:ok, %{share: ^share_id, thread: nil}} = verified(bearer)
+
+      assert TinctureAuth.frame_binding(ctx, id) ==
+               {:ok,
+                %{thread: nil, share: share_id, reference: @tincture, version_digest: @digest}}
+
+      assert {:ok, %{frame: %{share_id: ^share_id}, frame_thread: :unbound}} = established(bearer)
+
+      {:ok, %{credential: renewed, id: ^id}} = TinctureAuth.renew_frame(ctx, id)
+      assert {:ok, %{share: ^share_id}} = verified(renewed)
+      {:ok, _} = TinctureAuth.suspend_frame(ctx, id)
+      {:ok, %{credential: resumed, id: ^id}} = TinctureAuth.resume_frame(ctx, id)
+      assert {:ok, %{frame: %{share_id: ^share_id}}} = established(resumed)
+
+      # A frame of no share carries no share, on the row and the context.
+      {:ok, %{credential: own, id: own_id}} =
+        TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame_id())
+
+      assert %{share_id: nil} = Arca.Repo.get(Arca.Schemas.FrameCredential, own_id)
+      assert {:ok, %{frame: own_frame}} = established(own)
+      refute Map.has_key?(own_frame, :share_id)
+
+      {:ok, %{credential: asset}} = TinctureAuth.mint_asset_credential(ctx, @digest, share.id)
+
+      assert {:ok, %{share: ^share_id, thread: nil, version_digest: @digest}} =
+               TinctureAuth.verify_asset_credential(instance(), asset,
+                 client_ip: "127.0.0.1",
+                 entry: :loopback
+               )
+
+      {:ok, %{credential: plain}} = TinctureAuth.mint_asset_credential(ctx, @digest)
+
+      assert {:ok, %{share: nil, thread: nil}} =
+               TinctureAuth.verify_asset_credential(instance(), plain,
+                 client_ip: "127.0.0.1",
+                 entry: :loopback
+               )
+
+      assert {:error, :invalid_thread} =
+               TinctureAuth.mint_asset_credential(ctx, @digest, "shr_")
+    end
+
+    test "a visit's frame is minted only while its share admits the person", %{source: ctx} do
+      share = visit_share!()
+
+      {1, _} =
+        Arca.Repo.update_all(
+          Ecto.Query.from(s in Arca.Schemas.Share, where: s.id == ^share.id),
+          set: [status: "revoked"]
+        )
+
+      assert {:error, :not_found} =
+               TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame_id(), share.id)
+
+      assert Arca.Repo.aggregate(
+               Ecto.Query.from(f in Arca.Schemas.FrameCredential, where: f.share_id == ^share.id),
+               :count
+             ) == 0
+    end
+
+    # A share to everyone of the tincture `@tincture`, of another person's
+    # own athanor, as the store holds one.
+    defp visit_share! do
+      {:ok, owner} =
+        Sanctum.Test.People.linked(%{
+          id: "github|https://github.com|share-owner-#{System.unique_integer([:positive])}",
+          provider: "github",
+          email: "share-owner-#{System.unique_integer([:positive])}@example.com",
+          verified: true
+        })
+
+      athanor = Sanctum.Test.People.athanor!(owner)
+
+      %{
+        id: Prima.UUID7.generate_id("shr"),
+        athanor_id: athanor.id,
+        publisher: @tincture.publisher,
+        name: @tincture.name,
+        audience: "everyone",
+        created_by: owner.id
+      }
+      |> Arca.Schemas.Share.changeset()
+      |> Arca.Repo.insert!()
+    end
+
     defp verified(bearer),
       do: TinctureAuth.verify_frame_credential(instance(), bearer, entry: :loopback)
 
@@ -633,7 +731,7 @@ defmodule Sanctum.TinctureAuthTest do
       # The row's thread, reference, and the release digest it was minted
       # under, which a canvas's send is held to.
       assert TinctureAuth.frame_binding(ctx, id) ==
-               {:ok, %{thread: nil, reference: @tincture, version_digest: @digest}}
+               {:ok, %{thread: nil, share: nil, reference: @tincture, version_digest: @digest}}
 
       end_session!(session)
 

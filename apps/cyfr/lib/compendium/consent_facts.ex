@@ -35,14 +35,15 @@ defmodule Compendium.ConsentFacts do
 
   # The frame's rules' verdict on the release the frame runs, read from
   # its binding by the one function that decides it
-  # (`Compendium.frame_version/2`: a shared thread's copy, or the
-  # registry), then its declaration (`Compendium.tincture_declaration/1`):
+  # (`Compendium.frame_version/2`: a shared thread's copy, a share's
+  # owner's release, or the registry), then its declaration (`Compendium.tincture_declaration/1`):
   # a desktop or an app; the release's own refusal when it moved or
   # cannot be read; `:refused` when today's rules refuse the declaration.
   @impl Sanctum.Consent.Entries
   def frame_kind(%Context{frame: %{reference: reference, version_digest: digest}} = ctx) do
     binding = %{
       thread: bound_thread(ctx.frame_thread),
+      share: Map.get(ctx.frame, :share_id),
       reference: reference,
       version_digest: digest
     }

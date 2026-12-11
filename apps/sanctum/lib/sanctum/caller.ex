@@ -255,13 +255,7 @@ defmodule Sanctum.Caller do
             credential_deadline: authority.deadline,
             client_ip: Keyword.get(opts, :client_ip),
             entry: Keyword.get(opts, :entry),
-            frame: %{
-              id: authority.id,
-              frame_id: authority.frame_id,
-              reference: authority.reference,
-              version_digest: authority.version_digest,
-              mode: authority.mode
-            },
+            frame: frame_of(authority),
             # The opening's thread is the row's, so a renewal or a resume
             # of the bearer never moves it.
             frame_thread: authority.thread || :unbound,
@@ -448,6 +442,24 @@ defmodule Sanctum.Caller do
 
   defp device_deadline(%Prima.DeviceCert{expires_at: expires_at}),
     do: DateTime.from_unix!(expires_at, :millisecond)
+
+  # The frame a frame credential's context carries, from its row: a
+  # visit's names the share its row names (`share_id`), and no other
+  # frame carries the key.
+  defp frame_of(authority) do
+    frame = %{
+      id: authority.id,
+      frame_id: authority.frame_id,
+      reference: authority.reference,
+      version_digest: authority.version_digest,
+      mode: authority.mode
+    }
+
+    case authority do
+      %{share: share} when is_binary(share) -> Map.put(frame, :share_id, share)
+      _no_share -> frame
+    end
+  end
 
   # A frame acts as its person, whose session holds every person
   # permission; what it may reach of them is its tincture's declaration,

@@ -199,7 +199,7 @@ defmodule Compendium do
   @doc """
   The release a frame's credential still stands on, read now, given the
   frame's `binding` as `Sanctum.TinctureAuth.frame_binding/2` answers it
-  (`%{thread, reference, version_digest}`): the one comparison a frame's
+  (`%{thread, share, reference, version_digest}`): the one comparison a frame's
   admission and the check of a canvas's acts (`desktop_card/4`) make, so
   a frame opens on its release alone.
 
@@ -207,20 +207,29 @@ defmodule Compendium do
   read through the context's person's own seat, must name as its page the
   binding's digest, and the manifest is the one in the thread's copy
   (`Sanctum.SharedThreads.page/3`), whatever the person installed or
-  removed. Any other frame reads the registry: the version `reference`
-  names must still carry the binding's digest (`inspect_entry/2`).
+  removed. A visit's frame, bound to a share, reads the owner's release
+  through the share at the version `reference` names, which must still
+  carry the binding's digest (`Sanctum.TinctureAuth.shared_page/3`), never
+  the person's registry nor the owner's newest. Any other frame reads the
+  registry: the version `reference` names must still carry the binding's
+  digest (`inspect_entry/2`).
 
   Answers the version's manifest, or the refusal: `forbidden`
   (`frame_moved`) for another release, a page replaced, a version no
-  longer installed or a seat no longer held; `unavailable` when it cannot
-  be read.
+  longer installed, a seat no longer held or a share that no longer
+  admits the person; `unavailable` when it cannot be read.
   """
   @spec frame_version(Context.t(), %{
           required(:thread) => String.t() | nil,
+          optional(:share) => String.t() | nil,
           required(:reference) => map(),
           required(:version_digest) => String.t(),
           optional(atom()) => term()
         }) :: {:ok, map()} | {:error, Prima.Refusal.t()}
+  def frame_version(%Context{} = ctx, %{share: share, version_digest: digest} = binding)
+      when is_binary(share) and is_binary(digest),
+      do: visit_release(ctx, share, binding.reference, digest)
+
   def frame_version(%Context{} = ctx, %{thread: thread, version_digest: digest} = binding)
       when is_binary(digest) do
     if is_binary(thread) and Prima.UUID7.id?(thread, "sth"),
@@ -252,6 +261,27 @@ defmodule Compendium do
   end
 
   defp page_release(%Context{}, _thread, _digest), do: {:error, frame_moved()}
+
+  # A share's tincture at the frame's pin, read in its owner's athanor
+  # while the share admits the context's person: any refusal there is a
+  # frame whose release moved.
+  defp visit_release(
+         %Context{instance: instance, user_id: user_id, athanor_id: athanor_id},
+         share,
+         %{publisher: publisher, name: name, version: version},
+         digest
+       )
+       when is_binary(user_id) do
+    authority = %{user_id: user_id, athanor_id: athanor_id, share: share, version_digest: digest}
+
+    case Sanctum.TinctureAuth.shared_page(instance, authority, [publisher, name, version]) do
+      {:ok, _owner, %{manifest: manifest}} -> {:ok, frame_manifest(manifest)}
+      {:error, :unavailable} -> {:error, Prima.Refusal.classify(:unavailable)}
+      {:error, _not_offered_or_moved} -> {:error, frame_moved()}
+    end
+  end
+
+  defp visit_release(%Context{}, _share, _reference, _digest), do: {:error, frame_moved()}
 
   defp frame_manifest(manifest) when is_map(manifest), do: manifest
 
