@@ -43,6 +43,13 @@ const COVERING = ["window"]
  * `frame_subject` pushes (an app opened again on another subject) to the
  * app frame they name.
  *
+ * A card's link the shell admitted for a canvas's `open` (`canvas_link`)
+ * opens here, in a new tab with no opener and no referrer, only while the
+ * shell's own page holds the person's activation
+ * (`navigator.userActivation.isActive`). Once that has passed nothing
+ * opens: the hook asks the shell to draw the link it admitted
+ * (`canvas_link_draw`, naming nothing), which the person may press.
+ *
  * It wears the visible desktop's chrome (`chrome`, `./chrome.js`) on the
  * page's root while the shell says so, and takes it off for Prism's
  * default when the shell says so or the hook goes with the shell.
@@ -104,6 +111,7 @@ const Canvas = {
     this.handleEvent("canvas_installed", (payload) => this._installed(payload))
     this.handleEvent("canvas_answer", (payload) => this._answer(payload))
     this.handleEvent("frame_subject", (payload) => this._subject(payload))
+    this.handleEvent("canvas_link", (payload) => this._link(payload))
     this.handleEvent("chrome", (payload) => this._wear(payload && payload.chrome))
     this._worn = null
 
@@ -114,6 +122,17 @@ const Canvas = {
 
   updated() {
     this._layout()
+  },
+
+  _link(payload) {
+    const url = payload && payload.url
+    if (typeof url !== "string" || url === "") return
+
+    if (globalThis.navigator?.userActivation?.isActive === true) {
+      globalThis.window?.open?.(url, "_blank", "noopener,noreferrer")
+    } else {
+      this.pushEvent("canvas_link_draw", {})
+    }
   },
 
   disconnected() {
