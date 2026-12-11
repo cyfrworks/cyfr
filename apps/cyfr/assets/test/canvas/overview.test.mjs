@@ -26,9 +26,9 @@ import {
   snapshotted,
   start,
   status
-} from "../../../../../seed/entries/local/t/overview/1.0.0/src/model.ts"
+} from "../../../../../seed/entries/local/t/overview/1.1.0/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/overview/1.0.0/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/overview/1.1.0/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 
 const read = (path) => readFileSync(new URL(path, VERSION), "utf8")
@@ -40,12 +40,12 @@ const settle = () => new Promise((resolve) => setImmediate(resolve))
 // window.cyfr as the overview uses it: each stream open kept, opened or
 // refused by the test; each card act kept, answered with the next of
 // `answers`.
-function sdk() {
+function sdk(thread = {kind: "workspace", id: THREAD, title: "Move the blog"}) {
   const opens = []
   const calls = {ready: 0, card: []}
   const answers = []
   const cyfr = {
-    thread: {kind: "workspace", id: THREAD, title: "Move the blog"},
+    thread,
     on: () => () => {},
     stream(name, subject, onEvent) {
       return new Promise((resolve, reject) => {
@@ -159,6 +159,35 @@ describe("the streams", () => {
     assert.equal(refused.calls.ready, 1)
     assert.equal(later.at(-1).refusal, "This canvas may not read the thread's cards.")
     assert.equal(refused.opens.length, 2)
+  })
+})
+
+// The shared thread of the wire's vector (tests/fixtures/tincture_wire.json):
+// a canvas's open on a chat of several people.
+const SHARED = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/tincture_wire.json", import.meta.url), "utf8"))
+  .shared.handshake.valid[0].reply.canvas.thread
+
+describe("a shared thread", () => {
+  test("is drawn under the chat's title, and the status its frame is refused leaves no crew size and says nothing of why", async () => {
+    assert.equal(SHARED.kind, "shared")
+    assert.deepEqual(bound(EMPTY, SHARED).thread, {kind: "shared", id: SHARED.id, title: SHARED.title})
+    const opened = sdk(SHARED)
+    const states = []
+    const stop = start(opened.cyfr, (s) => states.push(s))
+    assert.equal(overview(states.at(-1) ?? bound(EMPTY, SHARED), NOW).title, SHARED.title)
+    opened.opens[0].accept()
+    opened.opens[1].refuse(new Error("This canvas may not read how your CYFR stands."))
+    await settle()
+    assert.equal(opened.calls.ready, 1)
+    for (const it of workspace.picture) opened.opens[0].send(CARDS, it.kind === "thread" ? {...it, id: SHARED.id, title: SHARED.title, at_work: []} : it)
+    opened.opens[0].send("snapshot")
+    const view = overview(states.at(-1), NOW)
+    assert.equal(view.title, SHARED.title)
+    assert.equal(states.at(-1).refusal, null)
+    assert.equal(states.at(-1).system, null)
+    assert.equal(figure(view, "at_work").unit, "")
+    assert.deepEqual(keys(view.open), keys(overview(pictured(workspace.picture, null), NOW).open))
+    stop()
   })
 })
 
@@ -354,10 +383,10 @@ describe("the acts", () => {
 })
 
 describe("the manifest", () => {
-  test("is the overview at 1.0.0, reading the cards and the status, with an answer and a dismissal its only acts", () => {
+  test("is the overview at 1.1.0, reading the cards and the status, with an answer and a dismissal its only acts", () => {
     const m = manifest()
     assert.equal(m.name, "overview")
-    assert.equal(m.version, "1.0.0")
+    assert.equal(m.version, "1.1.0")
     assert.equal(m.type, undefined)
     const block = m.tincture
     assert.deepEqual(Object.keys(block).sort(), ["build", "canvas", "entry", "icon", "tagline"])

@@ -11,7 +11,7 @@ import {readFileSync, readdirSync} from "node:fs"
 import {describe, mock, test} from "node:test"
 
 import {createClient} from "../../js/sdk/client.js"
-import {CREDENTIAL, HANDSHAKE, toFrameMessage} from "../../js/sdk/wire.js"
+import {CREDENTIAL, HANDSHAKE, links, toFrameMessage} from "../../js/sdk/wire.js"
 import {eventually, fixture, stubSockets} from "../sdk/support.mjs"
 
 import {
@@ -25,6 +25,9 @@ import {
   RETRY_MS,
   SAID_MS,
   SENTENCES,
+  STALE,
+  LINK_GONE,
+  LINK_NOT_OPENED,
   STEPS,
   STREAMS,
   WIDGETS,
@@ -59,8 +62,10 @@ import {
   isShown,
   monogram,
   openEdit,
+  openLink,
   editAct,
   pick,
+  prose,
   saveEdit,
   openTincture,
   parseRef,
@@ -85,9 +90,9 @@ import {
   today,
   told,
   week
-} from "../../../../../seed/entries/local/t/canvas/0.10.1/src/model.ts"
+} from "../../../../../seed/entries/local/t/canvas/0.11.0/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.10.1/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.11.0/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 const GLOSSARY = new URL("../../../../prima/lib/prima/glossary.ex", import.meta.url)
 
@@ -192,9 +197,14 @@ function started(thread = null) {
 // window.cyfr as the model's taps meet it: each call kept, and each answer
 // the next of its queue.
 function shell() {
-  const calls = {open: [], settings: [], prefs: [], card: [], show: []}
-  const answers = {open: [], prefs: [], card: []}
+  const calls = {open: [], settings: [], prefs: [], card: [], show: [], openLink: []}
+  const answers = {open: [], prefs: [], card: [], openLink: []}
   const cyfr = {
+    links,
+    openLink(card, revision, url) {
+      calls.openLink.push([card, revision, url])
+      return Promise.resolve(answers.openLink.shift() ?? {outcome: "opened"})
+    },
     card(acts) {
       calls.card.push(acts)
       return Promise.resolve(answers.card.shift())
@@ -675,11 +685,11 @@ describe("the installed tinctures", () => {
     t.mock.timers.tick(SAID_MS * 2)
     assert.deepEqual(shown.slice(3), ["Tap again in a moment", "No answer yet", null])
 
-    // Every tap's answer on the page is said through it: the tile's and a
-    // card's.
+    // Every tap's answer on the page is said through it: the tile's, a
+    // card's and a card's link's.
     assert.match(page(), /const \[\{ say, stop \}\] = useState\(\(\) => sayer\(setSaid\)\);/)
     assert.match(page(), /useEffect\(\(\) => stop, \[stop\]\);/)
-    assert.equal([...page().matchAll(/= useSaid\(\)/g)].length, 2)
+    assert.equal([...page().matchAll(/= useSaid\(\)/g)].length, 3)
     assert.doesNotMatch(page(), /setTimeout/)
   })
 })
@@ -1468,7 +1478,7 @@ describe("the thread's cards", () => {
     // The page offers no Save while one is on its way, ignores a Save that
     // sent nothing, and closes Edit on an acceptance alone.
     assert.match(page(), /\{!sending && \(\s*<button\s+type="button"\s+className="chip action"\s+onClick=\{\(\) => saveEdit\(cyfr, edit, values, setSending\)\.then\(saved\)\}\s*>\s*<b>Save<\/b>/)
-    assert.match(page(), /if \(reason === undefined\) return;\s*if \(reason === null\) setEdit\(null\);\s*say\(reason\);/)
+    assert.match(page(), /if \(reason === undefined\) return;\s*if \(reason === null \|\| reason === STALE\) setEdit\(null\);\s*say\(reason\);/)
   })
 
   test("Edit changes a card in place: Save sends only the fields changed from what Edit opened on, and the same Save twice sends one change", async () => {
@@ -1483,7 +1493,7 @@ describe("the thread's cards", () => {
     const values = {title: "Write the four pages", text: pages.text}
     assert.equal(await saveEdit(cyfr, edit, values), null)
     assert.equal(await saveEdit(cyfr, edit, values), undefined)
-    assert.deepEqual(calls.card, [[{card: pages.id, act: "change", set: {title: "Write the four pages"}}]])
+    assert.deepEqual(calls.card, [[{card: pages.id, act: "change", set: {title: "Write the four pages"}, base: pages.revision}]])
 
     // Nothing changed sends nothing; a refused Save may be pressed again.
     assert.equal(editAct(openEdit(pages), {title: pages.title, text: pages.text}), null)
@@ -1491,8 +1501,8 @@ describe("the thread's cards", () => {
     assert.equal(await saveEdit(cyfr, other, {title: pages.title, text: "New text"}), "This card has changed")
     assert.equal(await saveEdit(cyfr, other, {title: pages.title, text: "New text"}), null)
     assert.deepEqual(calls.card.slice(1), [
-      [{card: pages.id, act: "change", set: {text: "New text"}}],
-      [{card: pages.id, act: "change", set: {text: "New text"}}]
+      [{card: pages.id, act: "change", set: {text: "New text"}, base: pages.revision}],
+      [{card: pages.id, act: "change", set: {text: "New text"}, base: pages.revision}]
     ])
 
     assert.match(page(), /\{!card\.closed && \(\s*<footer className="acts">\s*\{!edit && \(\s*<button className="chip" title="Change its title and text" onClick=\{begin\}>\s*Edit/)
@@ -1899,10 +1909,10 @@ describe("nothing is pressed or written but by the page's own handlers", () => {
   test("the page calls the SDK only from a tap's handler, and the model presses and writes only in the handlers' calls", () => {
     const taps = [
       ...page().matchAll(
-        /(showWidget|hideStep|showSteps|takeStep|openTincture|showRun|answerCard|dismissCard|saveEdit|showFile|showThread)\(cyfr/g
+        /(showWidget|hideStep|showSteps|takeStep|openTincture|showRun|answerCard|dismissCard|saveEdit|showFile|showThread|openLink)\(cyfr/g
       )
     ]
-    assert.equal(taps.length, 12)
+    assert.equal(taps.length, 13)
     for (const tap of taps) assert.match(page().slice(0, tap.index), /onClick=\{\(\) => $/)
     assert.doesNotMatch(page(), /cyfr\.(press|prefs|open|settings|grant|card|show)\(/)
 
@@ -1972,6 +1982,103 @@ describe("on the SDK itself", () => {
   })
 })
 
+// The shared thread of the wire's vector: a canvas's open on a chat of
+// several people, which carries no preferences.
+const SHARED = fixture.shared.handshake.valid[0]
+
+describe("a shared thread", () => {
+  test("its open, through the SDK, binds the canvas to the chat, whose heading names its title and how it stands, and no section is hidden by preferences it was not given", async () => {
+    const {frame, reply} = SHARED
+    assert.equal(reply.canvas.thread.kind, "shared")
+    assert.equal(reply.canvas.prefs, undefined)
+    const win = {location: {pathname: "/"}, parent: {}}
+    const socketFn = () => assert.fail("the canvas connected before it was shown")
+    const {api, onWindowMessage} = createClient({win, socketFn, base: "https://cyfr.test/"})
+    const channel = new MessageChannel()
+    try {
+      onWindowMessage({source: win.parent, data: {v: 1, type: HANDSHAKE, frame}, ports: [channel.port2]})
+      channel.port1.postMessage(toFrameMessage("canvas", frame, reply.canvas))
+      channel.port1.postMessage({v: 1, type: CREDENTIAL, frame, credential: reply.credential})
+      await eventually(() => api.canvas !== null)
+      const states = []
+      const stop = start(api, (state) => states.push(state))
+      await eventually(() => states.length > 0)
+      assert.deepEqual(states.at(-1).thread, reply.canvas.thread)
+      assert.deepEqual(hidden(states.at(-1)), [])
+      stop()
+    } finally {
+      channel.port1.close()
+    }
+
+    // Its picture: the vector's cards under the chat's own item.
+    const thread = reply.canvas.thread
+    const items = workspace.picture.map((it) => (it.kind === "thread" ? {...it, id: thread.id, title: thread.title, at_work: []} : it))
+    const view = board(pictured(workspace, items, bound(EMPTY, thread)))
+    const own = board(pictured(workspace))
+    assert.equal(view.title, thread.title)
+    assert.deepEqual([view.status, view.count, view.atWork], [own.status, own.count, []])
+    assert.deepEqual(view.open.map((card) => card.title), own.open.map((card) => card.title))
+    assert.equal(board(bound(EMPTY, thread)).title, thread.title)
+    assert.match(component("Heading"), /if \(state\.thread\?\.kind === "workspace" \|\| state\.thread\?\.kind === "shared"\) \{\s*const view = board\(state\);/)
+  })
+
+  test("draws the chat's heading and its cards alone, none of the person's own runs, tinctures, schedules or first steps", () => {
+    assert.match(
+      page(),
+      /if \(state\.thread\?\.kind === "shared"\) \{\s*return \(\s*<main className="stacked">\s*<Heading state=\{state\} now=\{now\} \/>\s*<Thread state=\{state\} \/>\s*<\/main>\s*\);\s*\}/
+    )
+  })
+})
+
+describe("a change's base", () => {
+  test("an Edit begun on revision 1 saves with base 1 after revision 2 arrived, and a stale answer closes it on the card as it stands", async () => {
+    const card = {...workspace.picture.find((it) => it.kind === "card" && it.title === "Write the pages"), revision: 1}
+    const later = {...card, text: "Four pages, not three", revision: 2}
+    const at = (...items) => titled(board(pictured(workspace, [...workspace.picture.filter((it) => it.id !== card.id), ...items])), "Write the pages")
+    const {cyfr, calls, answers} = shell()
+    const edit = openEdit(at(card))
+    assert.equal(edit.base, 1)
+    assert.equal(at(card, later).text, "Four pages, not three")
+    answers.card.push({outcome: "refused", reason: "stale", at: 0, revision: 2})
+    assert.equal(await saveEdit(cyfr, edit, {title: "Write the four pages", text: card.text}), STALE)
+    assert.deepEqual(calls.card, [[{card: card.id, act: "change", set: {title: "Write the four pages"}, base: 1}]])
+    assert.equal(openEdit(at(card, later)).base, 2)
+  })
+})
+
+describe("a card's links", () => {
+  const TEXT = "Tickets at (https://ferry.example/book?day=fri), the plan at https://cyfr.example/visit/shr_trip? " +
+    "Not javascript:alert(1), not www.ferry.example, not https://ada@ferry.example/ and not ferry.example/https://x"
+
+  test("draw a web address and a visit address as links, in place; a javascript: address and words that only resemble one stay text", () => {
+    const found = links(TEXT)
+    assert.deepEqual(found, ["https://ferry.example/book?day=fri", "https://cyfr.example/visit/shr_trip"])
+    const pieces = prose(TEXT, found)
+    assert.deepEqual(pieces.filter((piece) => "link" in piece).map((piece) => piece.link), found)
+    assert.equal(pieces.map((piece) => piece.link ?? piece.text).join(""), TEXT)
+  })
+
+  test("a link's press asks CYFR to open it with the card, the revision drawn and the address, and says what opened nothing", async () => {
+    const item = {...workspace.picture.find((it) => it.kind === "card" && it.title === "Write the pages"), text: TEXT, revision: 7}
+    const card = titled(board(pictured(workspace, [...workspace.picture.filter((it) => it.id !== item.id), item])), "Write the pages")
+    const {cyfr, calls, answers} = shell()
+    assert.equal(await openLink(cyfr, card, "https://ferry.example/book?day=fri"), null)
+    answers.openLink.push({outcome: "refused", reason: "not_found"}, {outcome: "cancelled"})
+    assert.equal(await openLink(cyfr, card, "https://cyfr.example/visit/shr_trip"), LINK_GONE)
+    assert.equal(await openLink(cyfr, card, "https://ferry.example/book?day=fri"), LINK_NOT_OPENED)
+    assert.deepEqual(calls.openLink, [
+      [item.id, 7, "https://ferry.example/book?day=fri"],
+      [item.id, 7, "https://cyfr.example/visit/shr_trip"],
+      [item.id, 7, "https://ferry.example/book?day=fri"]
+    ])
+    const drawn = component("Prose")
+    assert.match(drawn, /prose\(card\.text, cyfr\.links\(card\.text\)\)/)
+    assert.match(drawn, /<button key=\{index\} className="link" onClick=\{\(\) => openLink\(cyfr, card, piece\.link\)\.then\(say\)\}>/)
+    assert.match(component("CardItem"), /\{card\.text && <Prose card=\{card\} \/>\}/)
+    assert.doesNotMatch(page(), /<p className="text">\{card\.text\}<\/p>/)
+  })
+})
+
 describe("the desk's layout", () => {
   const columns = [{x: 32, width: 600}, {x: 654, width: 480}]
 
@@ -2013,10 +2120,10 @@ describe("the desk's layout", () => {
 })
 
 describe("the manifest", () => {
-  test("is a tincture by its block alone: no type key, at 0.10.1, the canvas's name", () => {
+  test("is a tincture by its block alone: no type key, at 0.11.0, the canvas's name", () => {
     const declared = manifest()
     assert.equal("type" in declared, false)
-    assert.equal(declared.version, "0.10.1")
+    assert.equal(declared.version, "0.11.0")
     assert.equal(declared.name, "canvas")
     assert.equal(declared.publisher, "local")
     assert.equal(typeof declared.tincture, "object")

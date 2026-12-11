@@ -1,0 +1,20 @@
+{
+  "name": "village",
+  "version": "1.1.0",
+  "publisher": "local",
+  "description": "Your thread as a village at night: a task is a house, built once it is done and a building site while it is open, with the crew member at work on it standing there; a question is a lamp, lit once answered; a note is a board; a group is a fence around its cards, and a hall once it is done, a window for each card inside. Finished work stays built, the crew members who are free wait by the fire, and Aqua stands beside what was built last. Pressing a thing opens its card, where a question is answered and an open card edited or dismissed.",
+  "tags": ["canvas", "village"],
+  "category": "utility",
+  "tincture": {
+    "icon": "canvas",
+    "tagline": "Your thread as a village: finished work stays built",
+    "entry": "dist/index.html",
+    "build": {
+      "tool": "vite"
+    },
+    "canvas": {
+      "data": ["cards.changes"],
+      "acts": ["answer.words", "dismiss", "change.words"]
+    }
+  }
+}

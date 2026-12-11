@@ -11,6 +11,8 @@ import assert from "node:assert/strict"
 import {readFileSync, readdirSync} from "node:fs"
 import {describe, test} from "node:test"
 
+import {links} from "../../js/sdk/wire.js"
+
 import {
   BLANK,
   CARDS,
@@ -18,6 +20,9 @@ import {
   DONE_REFUSED,
   EMPTY,
   FIRST,
+  LINK_GONE,
+  LINK_NOT_OPENED,
+  STALE,
   STAYS,
   answerCard,
   board,
@@ -32,13 +37,16 @@ import {
   moveCard,
   movable,
   openEdit,
+  openLink,
   paramsKey,
+  prose,
   resynced,
+  saveEdit,
   snapshotted,
   start
-} from "../../../../../seed/entries/local/t/kanban/1.0.0/src/model.ts"
+} from "../../../../../seed/entries/local/t/kanban/1.1.0/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/kanban/1.0.0/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/kanban/1.1.0/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 
 const read = (path) => readFileSync(new URL(path, VERSION), "utf8")
@@ -60,7 +68,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve))
 // `answers`.
 function sdk() {
   const opens = []
-  const calls = {ready: 0, card: [], show: []}
+  const calls = {ready: 0, card: [], show: [], openLink: []}
   const answers = []
   const cyfr = {
     thread: {kind: "workspace", id: THREAD, title: "Move the blog"},
@@ -82,6 +90,11 @@ function sdk() {
     },
     show(file) {
       calls.show.push(file)
+    },
+    links,
+    openLink(card, revision, url) {
+      calls.openLink.push([card, revision, url])
+      return Promise.resolve(answers.shift() ?? {outcome: "opened"})
     },
     ready() {
       calls.ready += 1
@@ -214,17 +227,20 @@ describe("a move", () => {
     assert.deepEqual(moveAct(card(view, "Walk at noon"), "doing"), {
       card: wire("Walk at noon").id,
       act: "change",
-      set: {params: {streak: 4, days: [true, false, true], goal: 1.5, column: "doing"}}
+      set: {params: {streak: 4, days: [true, false, true], goal: 1.5, column: "doing"}},
+      base: wire("Walk at noon").revision
     })
     assert.deepEqual(moveAct(card(view, "Ship the site"), "next"), {
       card: wire("Ship the site").id,
       act: "change",
-      set: {params: {column: "next", color: null}}
+      set: {params: {column: "next", color: null}},
+      base: wire("Ship the site").revision
     })
     assert.deepEqual(moveAct(card(view, "Old addresses keep working"), "next"), {
       card: wire("Old addresses keep working").id,
       act: "change",
-      set: {params: {column: "next"}}
+      set: {params: {column: "next"}},
+      base: wire("Old addresses keep working").revision
     })
     // To the column it stands in, nothing is sent.
     assert.equal(moveAct(card(view, "Ship the site"), "doing"), null)
@@ -354,17 +370,111 @@ describe("an open card's acts", () => {
     assert.deepEqual(editAct(edit, {title: "Old links keep working", text: note.text}), {
       card: note.id,
       act: "change",
-      set: {title: "Old links keep working"}
+      set: {title: "Old links keep working"},
+      base: wire("Old addresses keep working").revision
     })
     assert.equal(editAct(edit, {title: note.title, text: note.text}), null)
   })
 })
 
+// The shared thread of the wire's vector (tests/fixtures/tincture_wire.json):
+// a canvas's open on a chat of several people.
+const SHARED = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/tincture_wire.json", import.meta.url), "utf8"))
+  .shared.handshake.valid[0].reply.canvas.thread
+
+describe("a shared thread", () => {
+  test("is drawn as a workspace thread is: its title, and the open and finished cards its summary counts", () => {
+    assert.equal(SHARED.kind, "shared")
+    assert.deepEqual(bound(EMPTY, SHARED).thread, {kind: "shared", id: SHARED.id, title: SHARED.title})
+    // Its picture: the vector's cards under the chat's own item.
+    const items = workspace.picture.map((it) => (it.kind === "thread" ? {...it, id: SHARED.id, title: SHARED.title, at_work: []} : it))
+    const state = snapshotted(items.reduce((held, it) => fold(held, it, it.revision), resynced(bound(EMPTY, SHARED))))
+    const shared = board(state)
+    const own = board(pictured(workspace.picture))
+    assert.equal(shared.title, SHARED.title)
+    assert.deepEqual([shared.openCount, shared.finished], [own.openCount, own.finished])
+    assert.deepEqual(shared.columns, own.columns)
+    // Before the picture, the handshake's title stands.
+    assert.equal(board(bound(EMPTY, SHARED)).title, SHARED.title)
+    assert.match(component("Kanban"), /<h1>\{view\.title\}<\/h1>\s*\{state\.told && \(\s*<p className="tabular">\s*\{view\.openCount\} open · \{view\.finished\} finished/)
+  })
+})
+
+describe("a change's base", () => {
+  // A card read at revision 1, and the same card at revision 2, changed by
+  // someone else before the person's save or drop.
+  const first = told("kb_based", 1, {title: "Book the ferry", text: "Before Friday"})
+  const later = {...first, text: "Before Thursday", revision: 2}
+  const at = (items) => card(board(pictured([...workspace.picture, ...items])), "Book the ferry")
+
+  test("an Edit begun on revision 1 saves with base 1 after revision 2 arrived, and a stale answer closes it on the card as it stands", async () => {
+    const {cyfr, calls, answers} = sdk()
+    const edit = openEdit(at([first]))
+    assert.equal(edit.base, 1)
+    assert.equal(at([first, later]).text, "Before Thursday")
+    answers.push({outcome: "refused", reason: "stale", at: 0, revision: 2})
+    assert.equal(await saveEdit(cyfr, edit, {title: "Book the early ferry", text: "Before Friday"}), STALE)
+    assert.deepEqual(calls.card, [[{card: "kb_based", act: "change", set: {title: "Book the early ferry"}, base: 1}]])
+    // Drawn again, the card is edited from revision 2.
+    assert.equal(openEdit(at([first, later])).base, 2)
+    assert.match(component("CardItem"), /if \(reason === null \|\| reason === STALE\) setEdit\(null\);\s*say\(reason\);/)
+  })
+
+  test("a drag begun on revision 1 moves with base 1, and a stale answer lets the move go so the card stands where revision 2 keeps it", async () => {
+    const {cyfr, calls, answers} = sdk()
+    const dragged = at([first])
+    answers.push({outcome: "refused", reason: "stale", at: 0, revision: 2})
+    assert.equal(await moveCard(cyfr, dragged, "doing"), STALE)
+    assert.deepEqual(calls.card, [[{card: "kb_based", act: "change", set: {params: {column: "doing"}}, base: 1}]])
+    assert.equal(moveAct(at([first, later]), "doing").base, 2)
+    // The drag sends the card it was pressed on; a refused move is let go.
+    assert.match(component("Kanban"), /const press = \(card: CardView, event: ReactPointerEvent<HTMLElement>\) => \{[\s\S]*if \(outcome && "column" in outcome\) move\(card, outcome\.column\);/)
+    assert.match(component("Kanban"), /moveCard\(cyfr, card, column\)\.then\(\(text\) => \{\s*if \(text === null\) return;\s*setMoving/)
+  })
+})
+
+describe("a card's links", () => {
+  const TEXT = "Tickets at (https://ferry.example/book?day=fri), the plan at https://cyfr.example/visit/shr_trip? " +
+    "Not javascript:alert(1), not www.ferry.example, not https://ada@ferry.example/ and not ferry.example/https://x"
+  const note = card(board(pictured([...workspace.picture, told("kb_links", 7, {title: "Ferry", text: TEXT})])), "Ferry")
+
+  test("draw a web address and a visit address as links, in place; a javascript: address and words that only resemble one stay text", () => {
+    const found = links(TEXT)
+    assert.deepEqual(found, ["https://ferry.example/book?day=fri", "https://cyfr.example/visit/shr_trip"])
+    const pieces = prose(TEXT, found)
+    assert.deepEqual(pieces.filter((piece) => "link" in piece).map((piece) => piece.link), found)
+    assert.equal(pieces.map((piece) => piece.link ?? piece.text).join(""), TEXT)
+    assert.deepEqual(prose("No address here", []), [{text: "No address here"}])
+    assert.deepEqual(prose("", []), [])
+  })
+
+  test("a link's press asks CYFR to open it with the card, the revision drawn and the address, and says what opened nothing", async () => {
+    const {cyfr, calls, answers} = sdk()
+    assert.equal(await openLink(cyfr, note, "https://ferry.example/book?day=fri"), null)
+    answers.push({outcome: "refused", reason: "not_found"})
+    assert.equal(await openLink(cyfr, note, "https://cyfr.example/visit/shr_trip"), LINK_GONE)
+    answers.push({outcome: "cancelled"})
+    assert.equal(await openLink(cyfr, note, "https://ferry.example/book?day=fri"), LINK_NOT_OPENED)
+    assert.deepEqual(calls.openLink, [
+      ["kb_links", 7, "https://ferry.example/book?day=fri"],
+      ["kb_links", 7, "https://cyfr.example/visit/shr_trip"],
+      ["kb_links", 7, "https://ferry.example/book?day=fri"]
+    ])
+    // The page draws an open card's text and a finished card's this way.
+    const drawn = component("Prose")
+    assert.match(drawn, /prose\(card\.text, cyfr\.links\(card\.text\)\)/)
+    assert.match(drawn, /<button key=\{index\} type="button" className="link" onClick=\{\(\) => openLink\(cyfr, card, piece\.link\)\.then\(setSaid\)\}>/)
+    assert.match(component("CardItem"), /\{card\.text && <Prose card=\{card\} \/>\}/)
+    assert.match(component("ClosedItem"), /\{card\.text && <Prose card=\{card\} \/>\}/)
+    assert.doesNotMatch(page(), /<p className="text">\{card\.text\}<\/p>/)
+  })
+})
+
 describe("the manifest", () => {
-  test("is the kanban at 1.0.0, reading the cards alone, with the four acts and the columns as its params", () => {
+  test("is the kanban at 1.1.0, reading the cards alone, with the four acts and the columns as its params", () => {
     const m = manifest()
     assert.equal(m.name, "kanban")
-    assert.equal(m.version, "1.0.0")
+    assert.equal(m.version, "1.1.0")
     assert.equal(m.type, undefined)
     const block = m.tincture
     assert.deepEqual(Object.keys(block).sort(), ["build", "canvas", "entry", "icon", "tagline"])
@@ -377,19 +487,20 @@ describe("the manifest", () => {
     assert.deepEqual(shape.fields.column.labels, Object.fromEntries(COLUMNS.map((c) => [c.id, c.label])))
   })
 
-  test("declares no feed or preference, and the page asks the SDK for nothing but the cards, their acts and a file", () => {
+  test("declares no feed or preference, and the page asks the SDK for nothing but the cards, their acts, a file and a card's links", () => {
     const block = manifest().tincture
     for (const key of ["feeds", "prefs", "chrome", "widgets"]) {
       assert.equal(block[key], undefined, key)
       assert.equal(block.canvas[key], undefined, key)
     }
     const sdkType = read("src/model.ts").match(/export interface Sdk \{([\s\S]*?)\n\}/)[1]
-    assert.deepEqual([...sdkType.matchAll(/^ {2}(?:readonly )?(\w+)[(:]/gm)].map((m) => m[1]), ["on", "stream", "thread", "card", "show", "ready"])
+    assert.deepEqual([...sdkType.matchAll(/^ {2}(?:readonly )?(\w+)[(:]/gm)].map((m) => m[1]), ["on", "stream", "thread", "card", "show", "links", "openLink", "ready"])
     assert.match(read("src/cyfr.d.ts"), /declare const cyfr: import\("\.\/model"\)\.Sdk;/)
-    // The page calls the SDK at its start and in a press's handler, never
-    // while it draws.
+    // The page calls the SDK at its start and in a press's handler; while it
+    // draws, it reads a card's text's links alone.
     const calls = [...page().matchAll(/(\w+)\(cyfr\b/g)].map((m) => m[1])
-    assert.deepEqual([...new Set(calls)].sort(), ["answerCard", "dismissCard", "moveCard", "saveEdit", "showFile", "start"])
+    assert.deepEqual([...new Set(calls)].sort(), ["answerCard", "dismissCard", "moveCard", "openLink", "saveEdit", "showFile", "start"])
+    assert.deepEqual([...new Set([...page().matchAll(/\bcyfr\.(\w+)\(/g)].map((m) => m[1]))], ["links"])
   })
 })
 
