@@ -14,21 +14,23 @@
 // revision (`none` once removed or never kept) and, in `data-picture`,
 // whether what it draws is a whole picture the stream handed it
 // (`whole` from its `snapshot` until a `resync`, `pending` before), with
-// `data-pictures` counting the pictures it took; `#heard` one item per
+// `data-pictures` counting the pictures it took and `data-picture-revision`
+// the revision its `snapshot` named (`none` before one); `#heard` one item per
 // tell heard, `#waved` the last wave this page told, and `#said` the
-// last put's answer.
+// last put's answer, with the revision it names: a put saved is saved at a
+// revision no other put's answer names.
 
 const KEY = "spot"
 const root = document.getElementById("root")
 root.innerHTML = `
   <h1>state board</h1>
-  <p id="spot" data-value="none" data-revision="0" data-picture="pending" data-pictures="0">nothing kept</p>
+  <p id="spot" data-value="none" data-revision="0" data-picture="pending" data-pictures="0" data-picture-revision="none">nothing kept</p>
   <p>
     <button id="move" type="button">Move</button>
     <button id="clear" type="button">Clear</button>
     <button id="wave" type="button">Wave</button>
   </p>
-  <p id="said" data-outcome=""></p>
+  <p id="said" data-outcome="" data-revision=""></p>
   <p id="waved" data-wave=""></p>
   <ul id="heard"></ul>
 `
@@ -51,6 +53,7 @@ function draw() {
 
 function said(answer) {
   saidEl.dataset.outcome = answer && answer.outcome ? answer.outcome : "none"
+  saidEl.dataset.revision = answer && Number.isInteger(answer.revision) ? String(answer.revision) : ""
   saidEl.textContent = JSON.stringify(answer)
   // A stale put names the key as it stands: the page holds that and draws it.
   if (answer && answer.outcome === "refused" && answer.reason === "stale" && Number.isInteger(answer.revision)) {
@@ -67,9 +70,11 @@ function onState(event) {
   if (event.event === "resync") {
     held = { value: null, revision: 0 }
     spotEl.dataset.picture = "pending"
+    spotEl.dataset.pictureRevision = "none"
   }
   if (event.event === "snapshot") {
     spotEl.dataset.picture = "whole"
+    spotEl.dataset.pictureRevision = Number.isInteger(event.revision) ? String(event.revision) : "none"
     spotEl.dataset.pictures = String(Number(spotEl.dataset.pictures) + 1)
   }
   const item = event.data
