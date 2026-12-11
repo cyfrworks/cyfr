@@ -2342,6 +2342,40 @@ defmodule PrismWeb.ShellCanvasTest do
       refute render(view) =~ ~s(data-kind="request")
     end
 
+    test "a visit's credential and request that reach the shell after its window went behind " <>
+           "another are each answered as not run, once",
+         %{conn: conn, everyone: share} do
+      view = shell!(conn)
+      share_id = share.id
+      render_hook(view, "open_visit", %{"share" => share_id})
+      %{state: :live, id: frame_id} = Frames.get(frames(view), {:full, share_id})
+
+      # Both were posted while the visit showed; the shell hears them after
+      # the person moved to their own clock, which froze the visit.
+      render_hook(view, "focus_named", %{"publisher" => "local", "name" => "clock"})
+
+      assert %{state: :frozen, visible: false} = Frames.get(frames(view), {:full, share_id})
+
+      canvas_verb!(view, frame_id, :credential, %{"name" => "api"})
+      assert_push_event(view, "frame_credential", %{frame: ^frame_id, saved: false})
+
+      canvas_verb!(view, frame_id, :request, %{
+        "operation" => "vault.list",
+        "args" => %{},
+        "call" => 9
+      })
+
+      assert answer!(view, frame_id, "decided") == %{"call" => 9, "outcome" => "cancelled"}
+      assert assigns(view).credential_prompts == %{}
+      assert assigns(view).requests == %{}
+
+      render_click(view, "close_active_tincture", %{})
+
+      assert %{state: :live, visible: true} = Frames.get(frames(view), {:full, share_id})
+      refute_push_event(view, "frame_credential", %{}, 50)
+      refute_push_event(view, "canvas_answer", %{}, 50)
+    end
+
     test "a revoked share, an ended seat, one never offered and a made-up address each open " <>
            "nothing and say the same words",
          %{conn: conn, user: user, ada: ada, ada_person: ada_person, everyone: everyone} do

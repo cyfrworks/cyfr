@@ -894,11 +894,13 @@ defmodule PrismWeb.ShellLive do
   # this view holds live, or, for a canvas's `ready` or `failed`, holds
   # live or frozen (`reporting/3`). A canvas or validation frame's verb is
   # a canvas's; any other frame's is a tincture's, its request and its
-  # credential asked only from a frame the person sees (`app_ask/3`).
+  # credential asked only from a frame the person sees (`app_ask/3`). A
+  # visit's frame frozen when its verb arrives, posted while it showed, is
+  # answered as not run: no call of a visit's page waits forever.
   def handle_event("frame_verb", %{"frame" => frame_id, "message" => message}, socket)
       when is_binary(frame_id) do
     with {:ok, %{frame: ^frame_id} = decoded} <- Prima.TinctureWire.decode_shell_message(message),
-         {:ok, %{key: key} = frame} <- reporting(socket.assigns.frames, frame_id, decoded.verb) do
+         {:ok, %{key: key} = frame} <- reporting(socket.assigns.frames, frame_id, decoded) do
       cond do
         Frames.canvas_key?(key) ->
           {:noreply, canvas_verb(socket, frame, decoded)}
@@ -910,7 +912,11 @@ defmodule PrismWeb.ShellLive do
           {:noreply, shell_verb(socket, frame, decoded)}
       end
     else
-      _ -> {:noreply, drop_message(socket)}
+      {:not_run, frame, decoded} ->
+        {:noreply, socket |> drop_message() |> not_run(frame, decoded)}
+
+      _ ->
+        {:noreply, drop_message(socket)}
     end
   end
 
@@ -1319,20 +1325,25 @@ defmodule PrismWeb.ShellLive do
   # for a canvas's `ready` or `failed`, which report how its page loaded
   # and runs rather than act, a canvas frame held frozen too, since a
   # hidden canvas's page still loads and can fail; and for its `card`,
-  # which a frozen canvas is told did not run.
-  defp reporting(frames, frame_id, verb) do
+  # which a frozen canvas is told did not run. A visit's frame held frozen
+  # is `{:not_run, frame, decoded}`: whatever it posted is answered as not
+  # run.
+  defp reporting(frames, frame_id, %{verb: verb} = decoded) do
     case Frames.attribute(frames, frame_id) do
       {:ok, frame} ->
         {:ok, frame}
 
-      :error when verb in [:ready, :failed, :card] ->
-        case Enum.find(Frames.list(frames), &(&1.id == frame_id)) do
-          %{key: {:canvas, _}, state: :frozen} = frame -> {:ok, frame}
-          _another -> :error
-        end
-
       :error ->
-        :error
+        case Enum.find(Frames.list(frames), &(&1.id == frame_id)) do
+          %{key: {:canvas, _}, state: :frozen} = frame when verb in [:ready, :failed, :card] ->
+            {:ok, frame}
+
+          %{share: share, state: :frozen} = frame when is_binary(share) ->
+            {:not_run, frame, decoded}
+
+          _another ->
+            :error
+        end
     end
   end
 
