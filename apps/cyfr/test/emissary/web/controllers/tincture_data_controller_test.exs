@@ -968,8 +968,14 @@ defmodule Emissary.Web.TinctureDataControllerTest do
 
     # Revalidation reads the frame's credential row, then its share. The
     # revoke commits both at once, so it lands after both reads or between
-    # them; each order is taken here on purpose, the endpoint suspended
-    # while it waits in its receive, and the visit ends by one refusal.
+    # them; each order is taken here on purpose, and the visit ends by one
+    # refusal. Every event the run sent before its hold is in the
+    # endpoint's mailbox when the hold is heard, so once the endpoint
+    # waits in its listening receive it has read for each of them, and it
+    # reads again only on news the test causes: the revoke's own, or the
+    # test's invalidation once it has revoked the share's row alone. The
+    # endpoint is never suspended: one suspended while it waits for the
+    # sandbox's one connection keeps it from the test.
     test "a revoke mid-run ends its delivery by one refusal, after both of the revalidation's " <>
            "reads or between them",
          %{source: source, visitor: visitor, reference: reference} do
@@ -987,45 +993,16 @@ defmodule Emissary.Web.TinctureDataControllerTest do
         endpoint = Task.async(fn -> invoke!(frame, reference) end)
         assert_receive {:scripted_probe, player, execution_id}, @answer_ms
 
-        # REPRODUCTION (not for merge): the run's one connection held by a
-        # stand-in while the endpoint reads again, as a slow runner holds it
-        # while the endpoint still reads for the run's first event.
-        parent = self()
-        repo = Arca.Repo.get_dynamic_repo()
-
-        holder =
-          spawn(fn ->
-            Arca.Repo.put_dynamic_repo(repo)
-
-            Arca.Repo.checkout(fn ->
-              send(parent, :holding)
-
-              receive do
-                :release -> :ok
-              end
-            end)
-          end)
-
-        assert_receive :holding, @answer_ms
-        send(endpoint.pid, Cyfr.Bus.CallerInvalidated.new("any"))
-
         Prima.Test.Wait.wait_until(
           fn ->
-            {:current_stacktrace, stack} = Process.info(endpoint.pid, :current_stacktrace)
-            Enum.any?(stack, fn {module, _, _, _} -> module == DBConnection end)
+            Process.info(endpoint.pid, [:current_function, :status]) == [
+              current_function: {Emissary.Web.TinctureDataController, :listen, 2},
+              status: :waiting
+            ]
           end,
           @answer_ms,
-          "the endpoint waiting for the connection"
+          "the endpoint waiting in its listening receive"
         )
-
-        Prima.Test.Wait.wait_until(
-          fn -> Process.info(endpoint.pid, :status) == {:status, :waiting} end,
-          @answer_ms,
-          "the endpoint waiting in its receive"
-        )
-
-        true = :erlang.suspend_process(endpoint.pid)
-        send(holder, :release)
 
         case order do
           :after_both ->
@@ -1042,7 +1019,6 @@ defmodule Emissary.Web.TinctureDataControllerTest do
             send(endpoint.pid, Cyfr.Bus.CallerInvalidated.new("any"))
         end
 
-        true = :erlang.resume_process(endpoint.pid)
         conn = Task.await(endpoint, @answer_ms)
         send(player, :continue)
 
