@@ -81,7 +81,8 @@ defmodule Compendium.FrameVersionTest do
   end
 
   # The thread's page as a placement leaves it: its copy's declaration
-  # under `shared/<thread>/page/<digest>/` and the row naming that digest.
+  # where the thread keeps the copy (`copy_manifest!/2`) and the row
+  # naming that digest.
   defp place!(thread, by, manifest, digest) do
     :ok = place_copy_only!(thread, manifest, digest)
 
@@ -181,7 +182,7 @@ defmodule Compendium.FrameVersionTest do
     :ok =
       Arca.put(
         server,
-        ["shared", thread.id, "page", digest, "cyfr-manifest.json"],
+        copy_manifest!(thread, digest),
         Jason.encode!(manifest)
       )
   end
@@ -200,5 +201,12 @@ defmodule Compendium.FrameVersionTest do
       )
 
     :ok
+  end
+
+  # Where the thread's copy of the page at `digest` keeps its manifest
+  # (`Arca.SharedThreads.page_dir/2`).
+  defp copy_manifest!(thread, digest) do
+    {:ok, dir} = Arca.SharedThreads.page_dir(thread.id, digest)
+    dir ++ ["manifest.json"]
   end
 end

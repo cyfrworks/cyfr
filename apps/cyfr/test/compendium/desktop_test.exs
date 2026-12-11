@@ -243,7 +243,7 @@ defmodule Compendium.DesktopTest do
     :ok =
       Arca.put(
         server,
-        ["shared", thread.id, "page", digest, "cyfr-manifest.json"],
+        copy_manifest!(thread, digest),
         Jason.encode!(manifest)
       )
 
@@ -270,5 +270,12 @@ defmodule Compendium.DesktopTest do
       )
 
     :ok
+  end
+
+  # Where the thread's copy of the page at `digest` keeps its manifest
+  # (`Arca.SharedThreads.page_dir/2`).
+  defp copy_manifest!(thread, digest) do
+    {:ok, dir} = Arca.SharedThreads.page_dir(thread.id, digest)
+    dir ++ ["manifest.json"]
   end
 end

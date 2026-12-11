@@ -206,7 +206,7 @@ defmodule Compendium do
   A frame bound to a shared thread reads the thread alone: the thread,
   read through the context's person's own seat, must name as its page the
   binding's digest, and the manifest is the one in the thread's copy
-  (`shared/<thread>/page/<digest>/`), whatever the person installed or
+  (`Sanctum.SharedThreads.page/3`), whatever the person installed or
   removed. Any other frame reads the registry: the version `reference`
   names must still carry the binding's digest (`inspect_entry/2`).
 
@@ -237,28 +237,21 @@ defmodule Compendium do
     end
   end
 
-  # A shared thread's page: the thread as the person's own seat reads it,
-  # its page the binding's digest, and the declaration the thread's copy
-  # holds. A thread with no seat of theirs, or naming another page, is a
-  # frame whose release moved.
+  # A shared thread's page, as the person's own seat reads it
+  # (`Sanctum.SharedThreads.page/3`): the binding's digest must be the
+  # page's, and the manifest is the thread's copy's. A thread with no seat
+  # of theirs, no page or another page is a frame whose release moved.
   defp page_release(%Context{instance: instance, user_id: user_id}, thread, digest)
        when is_binary(user_id) do
-    system = Prima.Actor.system(instance)
-
-    with {:ok, %{page_digest: ^digest}} <- Arca.SharedThreads.get(system, thread, user_id),
-         {:ok, text} <- Arca.get(system, page_manifest(thread, digest)) do
-      {:ok, frame_manifest(text)}
-    else
+    case Sanctum.SharedThreads.page(instance, user_id, thread) do
+      {:ok, %{version_digest: ^digest, manifest: manifest}} -> {:ok, frame_manifest(manifest)}
       {:ok, _another_page} -> {:error, frame_moved()}
-      {:error, :not_found} -> {:error, frame_moved()}
-      {:error, _unanswered} -> {:error, Prima.Refusal.classify(:unavailable)}
+      {:error, {:unavailable, _what}} -> {:error, Prima.Refusal.classify(:unavailable)}
+      {:error, _not_seated_or_no_page} -> {:error, frame_moved()}
     end
   end
 
   defp page_release(%Context{}, _thread, _digest), do: {:error, frame_moved()}
-
-  defp page_manifest(thread, digest),
-    do: ["shared", thread, "page", digest, EntryPath.manifest_name()]
 
   defp frame_manifest(manifest) when is_map(manifest), do: manifest
 

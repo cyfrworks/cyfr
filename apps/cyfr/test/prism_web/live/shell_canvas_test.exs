@@ -2250,6 +2250,183 @@ defmodule PrismWeb.ShellCanvasTest do
     end
   end
 
+  describe "a shared thread's page" do
+    # Unrun on G1b's branch: the page is placed by G2's
+    # `Sanctum.SharedThreads.set_page/4` and drawn by G2's
+    # `Prism.Frames.open_thread/4`, and its cards are written by G1a's
+    # shared `Arca.Cards.put/3`; the merged tree runs them.
+    @board %{
+      "data" => ["cards.changes"],
+      "acts" => ~w(answer.words dismiss change.words change.params)
+    }
+
+    # Ada (the setup's person) places her canvas `board` as the page of a
+    # thread she shares with Bob. Each holds tinctures of their own, and
+    # Bob installed no canvas at all.
+    setup %{ctx: ctx, user: ada, athanor: ada_athanor} do
+      release = canvas!(ctx, "board", "1.0.0", @board)
+      tincture!(ctx, "clock")
+      instance = Arca.Test.SuiteBoot.instance()
+      ada_person = person(ada, ada_athanor)
+
+      bob = test_user()
+      bob_conn = log_in_user(Phoenix.ConnTest.build_conn(), bob)
+      bob_athanor = seated_athanor()
+      bob_ctx = %{Sanctum.TestContext.local() | athanor_id: bob_athanor.id}
+      tincture!(bob_ctx, "clock")
+      tincture!(bob_ctx, "secret-tool")
+
+      {:ok, thread} = Sanctum.SharedThreads.create(instance, ada.user_id, "Board")
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(instance, ada.user_id, thread.id, user_id: bob.user_id)
+
+      manifest = %{
+        "name" => "board",
+        "version" => "1.0.0",
+        "publisher" => "local",
+        "tincture" => %{"entry" => "index.html", "canvas" => @board}
+      }
+
+      {:ok, _} =
+        Sanctum.SharedThreads.set_page(
+          thread.id,
+          ada_person,
+          %{
+            reference: %{publisher: "local", name: "board", version: "1.0.0"},
+            version_digest: release,
+            manifest: manifest
+          },
+          nil
+        )
+
+      {:ok,
+       thread: thread,
+       ada_person: ada_person,
+       bob: bob,
+       bob_conn: bob_conn,
+       bob_person: person(bob, bob_athanor)}
+    end
+
+    test "neither viewer's preferences or tinctures reach the page: no prefs, no installed list, " <>
+           "its prefs write refused and its open of a tincture refused alike",
+         %{conn: conn, bob_conn: bob_conn, thread: thread} do
+      for viewer <- [conn, bob_conn] do
+        view = shell!(viewer)
+        page = pick_page!(view, thread.id)
+        reply = handshake!(view, page.id)
+
+        assert %{"thread" => %{"kind" => "shared", "id" => id}} = canvas = reply["canvas"]
+        assert id == thread.id
+        refute Map.has_key?(canvas, "prefs")
+        refute_push_event(view, "canvas_installed", %{frame: _}, 100)
+
+        canvas_verb!(view, page.id, :prefs, %{"document" => %{}, "call" => 81})
+
+        assert %{"call" => 81, "outcome" => "refused"} = answer!(view, page.id, "prefs")
+
+        # A tincture both installed, and one only Bob holds: alike.
+        for {ref, call} <- [{"t:local.clock", 82}, {"t:local.secret-tool", 83}] do
+          canvas_verb!(view, page.id, :open, %{"ref" => ref, "call" => call})
+
+          assert answer!(view, page.id, "opened") ==
+                   %{"call" => call, "outcome" => "refused", "reason" => "not_found"}
+        end
+
+        refute Enum.any?(opened(view), &match?(%{key: {:app, _, _}}, &1))
+      end
+    end
+
+    test "a member with nothing installed acts on a card there, and a stale change is answered " <>
+           "with the revision that stands",
+         %{bob_conn: bob_conn, thread: thread, ada_person: ada_person, bob_person: bob_person} do
+      [%{id: card, revision: revision}] =
+        shared_cards!(ada_person, thread, [%{"title" => "Plan"}])
+
+      view = shell!(bob_conn)
+      page = pick_page!(view, thread.id)
+      handshake!(view, page.id)
+
+      change = fn set, base, call ->
+        canvas_verb!(view, page.id, :card, %{
+          "acts" => [%{"card" => card, "act" => "change", "set" => set, "base" => base}],
+          "call" => call
+        })
+
+        answer!(view, page.id, "card")
+      end
+
+      assert change.(%{"title" => "Plan it"}, revision, 91) ==
+               %{"call" => 91, "outcome" => "accepted"}
+
+      {:ok, %{cards: [%{card: stored}]}} =
+        Arca.Cards.read(Prima.Actor.system(Arca.Test.SuiteBoot.instance()), thread.id)
+
+      assert stored.fields["title"] == "Plan it"
+      current = stored.revision
+
+      # The base Bob's page read before his own change landed.
+      assert change.(%{"title" => "Plan it again"}, revision, 92) ==
+               %{
+                 "call" => 92,
+                 "outcome" => "refused",
+                 "reason" => "stale",
+                 "at" => 0,
+                 "revision" => current
+               }
+
+      _ = bob_person
+    end
+
+    test "picking the thread draws its page and no playground window, and the shell stays up",
+         %{conn: conn, thread: thread} do
+      view = shell!(conn)
+      page = pick_page!(view, thread.id)
+
+      assert page.thread["kind"] == "shared"
+      assert %{reference: %{name: "board"}} = page
+      refute render(view) =~ ~s(id="canvas-playground")
+      refute Map.has_key?(assigns(view).playground_pages, thread.id)
+      assert Process.alive?(view.pid)
+    end
+  end
+
+  # Thread `id` picked, and its page's frame once it opens live.
+  defp pick_page!(view, id) do
+    render_hook(view, "switch_canvas", %{"canvas" => id})
+    settle!(view, fn -> match?(%{state: :live}, canvas(view, id)) end)
+    canvas(view, id)
+  end
+
+  # Cards Ada's Aqua puts in shared thread `thread` under a turn of hers.
+  defp shared_cards!(person, thread, entries) do
+    actor = Sanctum.Context.actor(person)
+    {:ok, daily} = Arca.Test.Days.thread(actor)
+
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(actor, daily.id, %{
+        message: %{author: actor.user_id, sent_by: "person", content: "ask me"},
+        turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
+      })
+
+    {:ok, made} =
+      Arca.Cards.put(Prima.Actor.system(actor.instance), turn.id, %{
+        fence: turn.fence,
+        cards: entries,
+        thread: thread.id,
+        athanor_id: actor.athanor_id
+      })
+
+    {:ok, _} =
+      Arca.TurnStorage.finish(actor, turn.id, "cancelled", %{
+        grant: :stored,
+        verify: &Arca.Test.Actor.admits/1,
+        fence: turn.fence
+      })
+
+    made
+  end
+
   # A canvas's `open` of the link `url` in card `card` at `revision`.
   defp link!(view, frame_id, card, revision, url, call),
     do:
@@ -3866,7 +4043,7 @@ defmodule PrismWeb.ShellCanvasTest do
       refute Map.has_key?(assigns(view).playground_pages, other)
     end
 
-    test "a shared pick draws the daily canvas with no playground window; a layout read and " <>
+    test "a shared pick draws no daily canvas and no playground window; a layout read and " <>
            "a page's close keep the pick, and previous returns to the thread before",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       playground_canvas!(ctx, user, athanor)
@@ -3881,12 +4058,13 @@ defmodule PrismWeb.ShellCanvasTest do
 
       render_hook(view, "switch_canvas", %{"canvas" => team.id})
       assert assigns(view).shown == team.id
-      assert %{id: ^daily, visible: true} = canvas(view)
+      # The thread's own page is its canvas: the daily thread's is hidden.
+      assert %{id: ^daily, visible: false} = canvas(view)
       refute render(view) =~ ~s(id="canvas-playground")
       refute Map.has_key?(assigns(view).playground_pages, team.id)
 
       # The layout read again, and a page closing over the canvas: the pick
-      # stays, the daily thread's canvas drawn under it.
+      # stays, and the daily thread's canvas stays hidden.
       published!(view, ctx, user)
       read_back!(view)
       assert assigns(view).shown == team.id
@@ -3894,7 +4072,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
       render_hook(view, "show_canvas", %{})
       assert assigns(view).shown == team.id
-      assert %{id: ^daily, visible: true} = canvas(view)
+      assert %{id: ^daily, visible: false} = canvas(view)
 
       # The thread before it.
       send(view.pid, {:show_thread, "previous"})

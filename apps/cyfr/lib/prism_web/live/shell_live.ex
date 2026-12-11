@@ -130,9 +130,12 @@ defmodule PrismWeb.ShellLive do
 
   The thread on screen is the person's pick, which this view holds apart
   from the canvas it draws: `daily`, a workspace thread's id, or the id
-  of a shared thread they hold a seat in. A shared pick draws the daily
-  thread's canvas and arrangement, with no playground window over it,
-  since a shared thread runs no canvas of its own. Only a pick changes
+  of a shared thread they hold a seat in. A shared pick draws the
+  thread's page, read through the person's seat (`Aqua.thread_canvas/2`)
+  and drawn for every member whatever they installed
+  (`Prism.Frames.page_card/1`, `Prism.Frames.open_thread/4`), with no app
+  placed and no playground window over it; a thread with no page shows
+  no canvas. Only a pick changes
   it: a refresh of the arrangement, or a page closing over the canvas,
   draws the pick's canvas again.
 
@@ -558,6 +561,7 @@ defmodule PrismWeb.ShellLive do
       |> assign(:write_retries, 0)
       |> assign(:told, %{})
       |> assign(:link_admitted, nil)
+      |> assign(:shared, nil)
       |> assign(:link_drawn, nil)
       |> assign(:showing, :pending)
       |> assign(:canvas_ready, MapSet.new())
@@ -2709,26 +2713,21 @@ defmodule PrismWeb.ShellLive do
       else: show_subject(socket, "daily")
   end
 
-  # Thread `subject` picked: the canvas it draws (`drawn/1`), a workspace
-  # thread's arrangement read when it is not held yet (`read_held/2`),
-  # the apps it places held and every other thread's canvas and apps
-  # hidden (`Prism.Frames.show_thread/6`), and that canvas decided
+  # Thread `subject` picked: its canvas, a workspace thread's arrangement
+  # read when it is not held yet (`read_held/2`), the apps it places held
+  # and every other thread's canvas and apps hidden
+  # (`Prism.Frames.show_thread/6`), and that canvas decided
   # (`show_canvas/1`).
   defp show_subject(socket, subject) do
-    canvas = drawn(subject)
-    socket = socket |> read_held(canvas) |> read_playground(subject)
+    socket = socket |> read_held(subject) |> read_playground(subject)
     %{context: ctx, posture: posture} = socket.assigns
-    arrangement = thread_arrangement(socket.assigns, canvas)
+    arrangement = thread_arrangement(socket.assigns, subject)
 
     socket
-    |> frames(&Frames.show_thread(ctx, &1, canvas, arrangement, cards(socket), posture))
+    |> frames(&Frames.show_thread(ctx, &1, subject, arrangement, cards(socket), posture))
     |> show_canvas()
     |> tell_panel(subject)
   end
-
-  # The canvas a pick draws: its own, and the daily thread's for a shared
-  # thread, which runs none of its own.
-  defp drawn(subject), do: if(shared?(subject), do: "daily", else: subject)
 
   defp shared?(subject), do: Prima.UUID7.id?(subject, "sth")
 
@@ -2822,6 +2821,10 @@ defmodule PrismWeb.ShellLive do
   defp read_held(socket, "daily"), do: socket
 
   defp read_held(socket, thread) do
+    if shared?(thread), do: socket, else: read_held_workspace(socket, thread)
+  end
+
+  defp read_held_workspace(socket, thread) do
     case Map.get(socket.assigns.arrangements, thread) do
       %{base: %{}} ->
         socket
@@ -2868,8 +2871,15 @@ defmodule PrismWeb.ShellLive do
       apps: posture_apps(document, posture)
     }
 
-    assign(socket, :arrangement, [daily | workspace])
+    assign(socket, :arrangement, [daily | workspace] ++ shared_entry(socket.assigns))
   end
+
+  # The shared thread last picked under the person's seat, whose page its
+  # canvas is (`open_page/2`): it places no app.
+  defp shared_entry(%{shared: %{id: id, title: title}}),
+    do: [%{id: id, title: title, tincture: nil, apps: [], shared: true}]
+
+  defp shared_entry(_assigns), do: []
 
   # The thread a canvas frame is opened for, as its handshake carries it.
   defp thread_of(%{id: "daily"}), do: %{kind: "daily", id: "daily", title: @daily_title}
@@ -2921,6 +2931,10 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
+  # A shared thread's page frame stands until a change of the page ends
+  # its credential (`Sanctum.SharedThreads`).
+  defp runs?(_socket, _frame, %{shared: true}), do: true
+
   defp runs?(socket, %{reference: reference}, entry) do
     running = Prima.EntryRef.build("t", reference.publisher, reference.name)
 
@@ -2945,6 +2959,8 @@ defmodule PrismWeb.ShellLive do
     |> decide_canvas(entry)
   end
 
+  defp decide_canvas(socket, %{shared: true} = entry), do: open_page(socket, entry)
+
   defp decide_canvas(socket, entry) do
     cond do
       MapSet.member?(socket.assigns.spent, entry.id) ->
@@ -2961,6 +2977,24 @@ defmodule PrismWeb.ShellLive do
 
       true ->
         assign(socket, :showing, :none)
+    end
+  end
+
+  # A shared thread's page, read through the person's seat
+  # (`Aqua.thread_canvas/2`), drawn for every member whatever they
+  # installed (`Prism.Frames.page_card/1`); a thread with no page shows
+  # no canvas.
+  defp open_page(socket, %{id: id, title: title}) do
+    ctx = socket.assigns.context
+    thread = %{kind: "shared", id: id, title: handshake_title(title)}
+
+    with {:ok, page} <- Aqua.thread_canvas(ctx, id),
+         {:ok, card} <- Frames.page_card(page) do
+      socket
+      |> frames(&Frames.open_thread(ctx, &1, thread, card))
+      |> assign(:showing, :canvas)
+    else
+      _no_page -> assign(socket, :showing, :none)
     end
   end
 
@@ -3326,9 +3360,14 @@ defmodule PrismWeb.ShellLive do
     %{instance: instance, user_id: user_id} = socket.assigns.context
 
     case Sanctum.SharedThreads.get(instance, user_id, id) do
-      {:ok, %{status: "active"}} -> {socket, id}
-      {:ok, _closed} -> {socket, {:refused, "That thread has been archived."}}
-      {:error, _unseated} -> {socket, nil}
+      {:ok, %{status: "active", title: title}} ->
+        {socket |> assign(:shared, %{id: id, title: title}) |> entries(), id}
+
+      {:ok, _closed} ->
+        {socket, {:refused, "That thread has been archived."}}
+
+      {:error, _unseated} ->
+        {socket, nil}
     end
   end
 
@@ -3342,26 +3381,24 @@ defmodule PrismWeb.ShellLive do
   defp switch_canvas({socket, {:refused, sentence}}), do: put_flash(socket, :error, sentence)
 
   # The thread picked, named again, is placed as it now stands, so a
-  # canvas it runs since it was drawn opens at once. A pick that draws the
-  # canvas drawn now (the daily thread's, for a shared thread) moves the
-  # pick alone.
+  # canvas it runs since it was drawn opens at once. A pick of the canvas
+  # drawn now moves the pick alone.
   defp switch_canvas({socket, subject}) do
     %{context: ctx, frames: frames, shown: pick} = socket.assigns
     leaving = Frames.visible_canvas(frames)
-    canvas = drawn(subject)
 
     cond do
       subject == pick ->
         place(socket)
 
-      canvas == leaving ->
+      subject == leaving ->
         show_subject(socket, subject)
 
       true ->
         socket
         |> frames(&CanvasValidation.cancel(ctx, &1, leaving))
-        |> read_held(canvas)
-        |> drop_outdated(canvas)
+        |> read_held(subject)
+        |> drop_outdated(subject)
         |> show_subject(subject)
     end
   end
