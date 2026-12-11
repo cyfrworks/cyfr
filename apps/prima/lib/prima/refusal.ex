@@ -166,7 +166,7 @@ defmodule Prima.Refusal do
       {:setup_required,
        "This connection is none of your own vault entries the reagent can use; name one of " <>
          "them, or none."},
-    connection_cap: {:rate_limited, "This key's request cap for today is reached."}
+    connection_cap: {:rate_limited, "This share's request cap for today is reached."}
   }
 
   # A turn or a runner refused a transition the caller asked for: the
