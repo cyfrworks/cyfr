@@ -500,6 +500,15 @@
         },
         %{
           verb: "GET",
+          path: "/visit/:share",
+          plug: "Phoenix.LiveView.Plug",
+          plug_opts: ":visit",
+          auth: "browser_authenticated",
+          live_view: "PrismWeb.DesktopLive",
+          pipe_through: ["browser"]
+        },
+        %{
+          verb: "GET",
           path: "/auth/device/complete",
           plug: "PrismWeb.DeviceUnlockController",
           plug_opts: ":show",

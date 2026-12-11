@@ -2154,7 +2154,7 @@ defmodule Cyfr.Boundaries do
       retire_elsewhere: 1,
       token_hash: 1
     ],
-    "Sanctum.Shares" => [announce_each: 4, sweep_usage: 1],
+    "Sanctum.Shares" => [announce_each: 4, offered: 1, sweep_usage: 1],
     "Sanctum.SharedThreads" => [
       attachment: 5,
       get: 3,

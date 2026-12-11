@@ -18,6 +18,12 @@ defmodule PrismWeb.DesktopLive do
   its lookup admits it (`PrismWeb.ShellLive`), so the page does nothing
   with it.
 
+  A visit's address, `/visit/<share>`, the same for every person the
+  share reaches and naming no athanor, is this page too: the desktop's
+  own hook hands the share to the shell, which opens the visit as the
+  share admits the person now (`PrismWeb.ShellLive`, `open_visit`), so
+  the page does nothing with it.
+
   `?publisher=<p>&tincture_name=<n>` (the palette's and Aqua's
   `ui.tincture.focus`) asks the desktop to open that tincture; the
   desktop's own hook reads it from this page's address and hands it to
