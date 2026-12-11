@@ -161,12 +161,13 @@ defmodule Sanctum.Shares do
          {:ok, caps} <- caps_param(params),
          {:ok, source} <- source_param(params),
          {:ok, shown} <- shareable(ctx, source),
+         {:ok, to} <- audience_shown(ctx, audience),
          :ok <- not_shared(ctx, source, audience) do
       # The share's id is drawn here, with the store's generator, so its
       # line's words name it; the store writes both in one transaction.
       id = Prima.UUID7.generate_id("shr")
       attrs = source |> source_attrs() |> Map.merge(audience) |> Map.merge(caps)
-      change = sharing_change("share.create", attrs, shown, audience, caps)
+      change = sharing_change("share.create", attrs, shown, to, caps)
 
       with :ok <- Authz.check(ctx, :credential_sharing, change),
            {:ok, share} <-
@@ -260,11 +261,12 @@ defmodule Sanctum.Shares do
           arguments = %{share_id: id, audience: audience, expected: expected}
 
           with {:ok, shown} <- shown(ctx, share_source(share)),
+               {:ok, to} <- audience_shown(ctx, audience),
                :ok <-
                  Authz.confirm(
                    ctx,
                    :credential_sharing,
-                   sharing_change("share.set_audience", arguments, shown, audience, %{})
+                   sharing_change("share.set_audience", arguments, shown, to, %{})
                  ),
                do: write_audience(ctx, share, expected, audience)
 
@@ -1115,12 +1117,27 @@ defmodule Sanctum.Shares do
 
   defp usage_days(_days), do: {:error, :invalid_days}
 
-  # What a person proving a share is shown: who it is offered to and its
-  # caps, never a value.
-  defp sharing_details(%{audience: audience}, caps) do
-    %{"audience" => audience}
-    |> Map.merge(cap_details(caps))
+  # What a person proving a share is shown: who it is offered to
+  # (`audience_shown/2`) and its caps, never a value.
+  defp sharing_details(to, caps), do: Map.merge(to, cap_details(caps))
+
+  # Who a share is offered to, as its owner reads it: everyone, or a chat
+  # by the name the owner's own seat there reads (a pair by its other
+  # person), so two chats never show one card; the confirmation's
+  # arguments bind the chat's id. A chat the owner holds no seat in is
+  # refused as the store refuses it.
+  defp audience_shown(_ctx, %{audience: "everyone"}), do: {:ok, %{"audience" => "everyone"}}
+
+  defp audience_shown(ctx, %{audience: "thread", thread_id: thread_id}) do
+    case Sanctum.SharedThreads.get(ctx.instance, ctx.user_id, thread_id) do
+      {:ok, thread} -> {:ok, %{"audience" => "thread", "chat" => chat_name(thread)}}
+      {:error, {:not_found, _what, _id}} -> {:error, :not_member}
+      {:error, _unanswered} -> {:error, :unavailable}
+    end
   end
+
+  defp chat_name(%{kind: "pair", with: %{name: name}}), do: name
+  defp chat_name(%{title: title}), do: title
 
   defp cap_details(caps) when map_size(caps) == 0, do: %{}
 

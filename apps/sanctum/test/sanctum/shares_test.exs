@@ -1045,6 +1045,7 @@ defmodule Sanctum.SharesTest do
             {created, "share.create", entry.name,
              %{
                "audience" => "thread",
+               "chat" => traders.title,
                "person_daily" => "5",
                "total_daily" => "no limit",
                "warnings" => [
@@ -1585,6 +1586,7 @@ defmodule Sanctum.SharesTest do
             {created, "share.create",
              Map.merge(card, %{
                "audience" => "thread",
+               "chat" => traders.title,
                "person_daily" => "5",
                "total_daily" => "no limit"
              })},
@@ -1624,6 +1626,48 @@ defmodule Sanctum.SharesTest do
       %{"details" => details} = Jason.decode!(confirmation!(terry, id).preview)
       assert length(details["addresses"]) == 64
       assert details["addresses_more"] == "6 more"
+    end
+
+    # The owner's confirm on the card is the share: one into a chat names
+    # the chat as its owner reads it, a pair by its other person, so two
+    # chats never show one card.
+    test "a share into a chat names the chat on its card as its owner reads it, a pair by " <>
+           "its other person; a move names the chat it moves to",
+         %{terry: terry, alice: alice} do
+      reference = tincture!(terry)
+      traders = thread!(terry, [alice])
+      bakers = thread!(terry, [person!("Bob")])
+      {:ok, pair} = SharedThreads.pair(terry.instance, terry.user_id, alice.user_id)
+
+      card = fn thread ->
+        assert {:error, {:confirmation_required, %{id: id}}} =
+                 Shares.create(terry, %{
+                   tincture: reference,
+                   audience: "thread",
+                   thread_id: thread.id
+                 })
+
+        Jason.decode!(confirmation!(terry, id).preview)["details"]
+      end
+
+      assert %{"audience" => "thread", "chat" => chat} = card.(traders)
+      assert chat == traders.title
+      assert card.(bakers)["chat"] == bakers.title
+      assert card.(pair)["chat"] == "Alice"
+      refute card.(traders) == card.(bakers)
+
+      to_traders = %{audience: "thread", thread_id: traders.id}
+      share = tincture_share!(terry, reference, to_traders)
+
+      assert {:error, {:confirmation_required, %{id: moved}}} =
+               Shares.set_audience(terry, %{
+                 share_id: share.id,
+                 audience: "thread",
+                 thread_id: bakers.id,
+                 expected: to_traders
+               })
+
+      assert Jason.decode!(confirmation!(terry, moved).preview)["details"]["chat"] == bakers.title
     end
 
     test "a tincture shared to a chat writes one line there by its owner with its visit " <>

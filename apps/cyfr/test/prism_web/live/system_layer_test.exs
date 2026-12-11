@@ -1289,19 +1289,22 @@ defmodule PrismWeb.SystemLayerTest do
     test "a cancel answered not_pending, the record spent before the refusal, shows the " <>
            "refusal alone",
          %{view: view, ctx: ctx} do
-      %{share: share, first: first} = made_share!(ctx)
-      # A thread the person does not sit in.
-      elsewhere = ShareFixtures.thread!([Arca.Test.Shares.person!().id])
+      %{share: share, first: first, second: second} = made_share!(ctx)
       tag = {:audience, share.id}
 
       args = %{
         "share_id" => share.id,
         "audience" => "thread",
-        "thread_id" => elsewhere.id,
+        "thread_id" => second.id,
         "expected" => %{"audience" => "thread", "thread_id" => first.id}
       }
 
       ref = asked!(view, ctx, tag, "share/set_audience", args)
+
+      # The thread is closed between the ask and its proof: the card named
+      # it, and the store no longer admits a share there.
+      server = Prima.Actor.system(Arca.Test.SuiteBoot.instance())
+      {:ok, _closed} = Arca.SharedThreads.archive(server, second.id, ctx.user_id)
       Sanctum.TestContext.prove!(ctx, ref)
 
       # The proof is spent by the widening, which the store then refuses:
