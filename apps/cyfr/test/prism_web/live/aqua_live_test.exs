@@ -6494,12 +6494,12 @@ defmodule PrismWeb.AquaLiveTest do
     fake
   end
 
-  # The kept driven row of the program brain `name`, its command as the
+  # The kept brain row of the program brain `name`, its command as the
   # brain's definition holds it (`Opus.Programs.Definition.brains/0`).
   defp brain_row!(ctx, name),
     do: program_row!(ctx, name, Opus.Programs.Definition.brain(name).command)
 
-  # The athanor's kept driven program row `name`, as an install confirmed
+  # The athanor's kept brain program row `name`, as an install confirmed
   # on the Programs page leaves it.
   defp program_row!(ctx, name, command) do
     {:ok, row} =

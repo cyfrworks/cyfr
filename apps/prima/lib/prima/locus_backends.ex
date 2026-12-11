@@ -16,7 +16,7 @@ defmodule Prima.LocusBackends do
   session is opened in one of two modes. In mode `run` a program is a
   process whose lines go to and from one owner, which speaks whatever
   protocol it speaks over them (Emissary MCP to an `mcp` program, the
-  brain wire, `Opus.Brain.Wire`, to a `driven` one). In mode `terminal` it
+  brain wire, `Opus.Brain.Wire`, to a `brain` one). In mode `terminal` it
   is a process on a pseudo-terminal of a size the owner sets, whose raw
   bytes go both ways, for a person at a terminal.
 

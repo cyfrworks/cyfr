@@ -2902,7 +2902,7 @@ defmodule Aqua.RunnerTest do
     assert {:error, :execution_unavailable} = Opus.Dispatch.worker()
   end
 
-  # The person's `claude` program, driven, as the Programs page adds it:
+  # The person's `claude` program, whose talk is brain, as the Programs page adds it:
   # the row a crew member's `program: claude` names.
   defp program_row!(ctx) do
     {:ok, row} =

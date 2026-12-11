@@ -1036,7 +1036,7 @@ defmodule PrismWeb.ProgramsLiveTest do
   end
 
   describe "a brain's row" do
-    # The kept driven row of the program brain `name`, its command as the
+    # The kept brain row of the program brain `name`, its command as the
     # brain's definition holds it.
     defp brain_row!(athanor, name \\ "claude-code") do
       {:ok, row} =

@@ -280,7 +280,7 @@ defmodule Opus.Programs.Definition do
 
   @doc """
   The program brains a person can connect, in the order Aqua's setup
-  lists them: each a driven row with a kept folder, named `name`, whose
+  lists them: each a row whose talk is brain, with a kept folder, named `name`, whose
   command is `command`. `sign_in` says whether the program answers only
   once signed in to the person's own plan (`:required`), or also unsigned,
   on models of its own that cost nothing (`:optional`). The one source of a brain's install: Set up

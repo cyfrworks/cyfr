@@ -1135,7 +1135,7 @@ defmodule PrismWeb.AquaLive do
 
   defp plan_line(:program_unfit),
     do:
-      "Not one Aqua can run on: a driven program with a kept folder whose command starts with its driver"
+      "Not one Aqua can run on: a program whose talk is brain, with a kept folder and a command that starts with its driver"
 
   defp shared_line(%{owner: owner, person_daily: cap}) when is_integer(cap),
     do: "#{owner}'s key, shared with you, up to #{cap} requests a day"

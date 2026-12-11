@@ -2174,8 +2174,9 @@ defmodule PrismWeb.ThreadPaneLiveTest do
                "Coder's program is not installed here — install it from its card on the " <>
                  "Aqua page",
                "Coder's program is disabled — enable it on the Programs page",
-               "Coder's program is not one a crew member can run on — on the Programs page, make " <>
-                 "it a driven program with a kept folder whose command starts with its driver"
+               "Coder's program is not one a crew member can run on — on the Programs page, choose " <>
+                 "or add a program whose talk is brain, with a kept folder and a command that starts " <>
+                 "with its driver"
              ]
 
       assert [missing, disabled, unfit] ==
@@ -2830,7 +2831,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     end
   end
 
-  # A program row a brain runs on, driven in a kept folder.
+  # A program row a brain runs on: its talk is brain, its folder kept.
   defp program_row!(actor) do
     {:ok, row} =
       Arca.ProgramStorage.insert(actor, %{

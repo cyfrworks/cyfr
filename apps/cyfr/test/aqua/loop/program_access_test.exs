@@ -267,7 +267,7 @@ defmodule Aqua.Loop.ProgramAccessTest do
       })
   end
 
-  # A driven program row with a kept folder, as the Programs page sets one up.
+  # A program row whose talk is brain, with a kept folder, as the Programs page sets one up.
   defp program_row!(ctx, name, command) do
     {:ok, row} =
       Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
