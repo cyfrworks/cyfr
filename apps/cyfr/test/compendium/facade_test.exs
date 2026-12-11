@@ -56,6 +56,9 @@ defmodule Compendium.FacadeTest do
     desktop_request: 3,
     discover_entries: 1,
     encode_activation_graph: 1,
+    # The one refusal a frame whose release moved, or whose visit ended,
+    # answers; `Emissary.Web.FrameAdmission` reads it for a visit's end.
+    frame_moved: 0,
     frame_version: 2,
     get_blob: 2,
     group_by_entry: 1,
