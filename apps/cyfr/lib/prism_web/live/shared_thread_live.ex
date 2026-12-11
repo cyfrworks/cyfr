@@ -520,9 +520,10 @@ defmodule PrismWeb.SharedThreadLive do
   @doc """
   A line of the chat as it draws it: who wrote it (`name`, credited as
   `PrismWeb.People.credit/2` credits a copy of their assistant's line),
-  when, in the reader's zone once a `LocalTimes` hook around it has run,
-  its words and its files. The panel's floating lines
-  (`PrismWeb.AquaPanelLive`) draw a chat's line by it too.
+  when, in the reader's zone once the hook around it has written it (the
+  chat's `LocalTimes`, the floating layer's `AquaFloat`), its words and
+  its files. The panel's floating lines (`PrismWeb.AquaPanelLive`) draw a
+  chat's line by it too.
   """
   def line(assigns) do
     ~H"""

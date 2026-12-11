@@ -2630,6 +2630,28 @@ defmodule PrismWeb.AquaPanelLiveTest do
     # A chat's line in the floating layer.
     defp chat_afloat(line), do: "#aqua-panel-afloat-line-chat-" <> line.id
 
+    # A chat's floating line marked with its chat, by which its layer takes
+    # it down.
+    defp marked?(panel, line, thread),
+      do: has_element?(panel, chat_afloat(line) <> ~s([data-afloat-chat="#{thread.id}"]))
+
+    # The chats the closed panel tells its floating layer may float
+    # (`aqua:afloat_chats`), the first time it tells a list `held?` holds
+    # for: the layer takes down at once every line of any other chat.
+    defp told!(panel, held?) do
+      assert_push_event(panel, "aqua:afloat_chats", %{chats: chats}, 5_000)
+      if held?.(chats), do: chats, else: told!(panel, held?)
+    end
+
+    # How many chat lines the floating layer holds as the server drew it.
+    defp chat_lines(panel) do
+      panel
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#aqua-panel-afloat [data-afloat-chat]")
+      |> Enum.count()
+    end
+
     # The panel closed with the chat `thread` on screen: picked from the
     # list, read there, and the panel closed over it.
     defp closed_on!(view, user, thread) do
@@ -2656,13 +2678,13 @@ defmodule PrismWeb.AquaPanelLiveTest do
       )
 
       # Drawn as the chat draws it: under its writer's name, at a time the
-      # browser shows in the reader's zone.
+      # floating layer's hook writes in the reader's zone, the line having
+      # no hook of its own; and marked with its chat.
       assert has_element?(panel, chat_afloat(said), named(other))
-
-      assert has_element?(
-               panel,
-               chat_afloat(said) <> ~s([phx-hook="LocalTimes"] time[data-local])
-             )
+      assert has_element?(panel, chat_afloat(said) <> " time[data-local]")
+      refute has_element?(panel, chat_afloat(said) <> "[phx-hook]")
+      refute has_element?(panel, chat_afloat(said) <> " [phx-hook]")
+      assert marked?(panel, said, team)
 
       # Today's lines go on floating beside it.
       post = fire!(me, today!(me), "Morning brief")
@@ -2725,15 +2747,14 @@ defmodule PrismWeb.AquaPanelLiveTest do
       panel = closed_on!(desktop!(conn), user, team)
       {:ok, said} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "on my way")
       wait_until(fn -> has_element?(panel, chat_afloat(said)) end, 5_000, "the chat's line")
+      assert marked?(panel, said, team)
 
       :ok =
         Sanctum.SharedThreads.remove(instance(), other.user_id, team.id, user_id: user.user_id)
 
-      wait_until(
-        fn -> render(panel) && not has_element?(panel, chat_afloat(said)) end,
-        5_000,
-        "the line taken down"
-      )
+      # The layer is told the chats that may float, this one no longer
+      # among them: it takes the line down.
+      told!(panel, &(team.id not in &1))
 
       # A line after the seat's end, though the screen still named the
       # chat and its line were announced, does not float.
@@ -2761,24 +2782,93 @@ defmodule PrismWeb.AquaPanelLiveTest do
       {:ok, last} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "last word")
       wait_until(fn -> has_element?(panel, chat_afloat(last)) end, 5_000, "the second line")
 
-      {:ok, _} = Sanctum.SharedThreads.archive(instance(), user.user_id, team.id)
+      assert marked?(panel, said, team) and marked?(panel, last, team)
 
-      wait_until(
-        fn ->
-          (render(panel) &&
-             not has_element?(panel, chat_afloat(said))) and
-            not has_element?(panel, chat_afloat(last))
-        end,
-        5_000,
-        "the lines taken down"
-      )
+      {:ok, _} = Sanctum.SharedThreads.archive(instance(), user.user_id, team.id)
+      told!(panel, &(team.id not in &1))
 
       # Announced again with the screen on it: archived, it answers as a
-      # thread that does not exist.
+      # thread that does not exist, and nothing more of it is drawn.
       send(panel.pid, {:shown, team.id})
       send(panel.pid, Cyfr.Bus.SharedThreadChanged.new(:posted, user.user_id, team.id))
-      render(panel)
-      refute has_element?(panel, "#aqua-panel-afloat [data-afloat-line]")
+      assert chat_lines(panel) == 2
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "archiving a chat takes down every line of it still floating, more than one read's worth",
+         %{conn: conn, user: user, other: other, team: team} do
+      panel = closed_on!(desktop!(conn), user, team)
+
+      lines =
+        for n <- 1..21 do
+          {:ok, line} =
+            Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "line #{n}")
+
+          wait_until(fn -> has_element?(panel, chat_afloat(line)) end, 5_000, "line #{n}")
+          line
+        end
+
+      assert Enum.all?(lines, &marked?(panel, &1, team))
+      {:ok, _} = Sanctum.SharedThreads.archive(instance(), user.user_id, team.id)
+      told!(panel, &(team.id not in &1))
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "the first chat's seat ending takes down its line while a second chat's floats, whatever the screen has shown since",
+         %{conn: conn, user: user, other: other, team: team} do
+      {:ok, second} = Sanctum.SharedThreads.create(instance(), user.user_id, "Second chat")
+      view = desktop!(conn)
+      panel = closed_on!(view, user, team)
+      {:ok, a} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "from the first")
+      wait_until(fn -> has_element?(panel, chat_afloat(a)) end, 5_000, "the first chat's line")
+
+      render_hook(view, "switch_canvas", %{"canvas" => second.id})
+      wait_until(fn -> :sys.get_state(panel.pid).socket.assigns.screen == second.id end)
+
+      {:ok, b} =
+        Sanctum.SharedThreads.post(instance(), user.user_id, second.id, "from the second")
+
+      wait_until(fn -> has_element?(panel, chat_afloat(b)) end, 5_000, "the second chat's line")
+      assert marked?(panel, a, team) and marked?(panel, b, second)
+
+      :ok =
+        Sanctum.SharedThreads.remove(instance(), other.user_id, team.id, user_id: user.user_id)
+
+      told!(panel, &(team.id not in &1 and second.id in &1))
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a chat's line taken down does not come back: not at a later reading, not as the layer is drawn again, not after a reload",
+         %{conn: conn, me: me, user: user, other: other, team: team} do
+      panel = closed_on!(desktop!(conn), user, team)
+      {:ok, said} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "on my way")
+      wait_until(fn -> has_element?(panel, chat_afloat(said)) end, 5_000, "the chat's line")
+
+      :ok =
+        Sanctum.SharedThreads.remove(instance(), other.user_id, team.id, user_id: user.user_id)
+
+      told!(panel, &(team.id not in &1))
+
+      # A later reading says it again, and a line announced for the chat
+      # with the screen on it puts nothing of it in the layer.
+      send(panel.pid, {:shown, team.id})
+      send(panel.pid, Cyfr.Bus.SharedThreadChanged.new(:posted, user.user_id, team.id))
+      told!(panel, &(team.id not in &1))
+      assert chat_lines(panel) == 1
+
+      # The layer drawn again, a line of today's put in it: no chat line is
+      # sent again.
+      post = fire!(me, today!(me), "Morning brief")
+      wait_until(fn -> has_element?(panel, afloat(post)) end, 5_000, "today's post floating")
+      assert chat_lines(panel) == 1
+
+      # A reload, which is how a reconnect mounts the panel again, floats
+      # nothing of it.
+      reloaded = child!(desktop!(conn), "aqua-panel")
+      assert chat_lines(reloaded) == 0
 
       Cyfr.Test.Sandbox.end_views()
     end

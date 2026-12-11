@@ -55,9 +55,15 @@
 // motion asked for, it is taken away at once. The fade is an animation of
 // its own, which changes no attribute, so it is never heard as a change.
 // The text still being written (`[data-afloat-writing]`) stays as long as
-// the server draws it.
+// the server draws it. A line put has its times written in the reader's
+// zone here (`localTimes`), so no line carries a hook of its own. A chat's
+// line names its chat (`data-afloat-chat`): at each reading of the person's
+// shared threads the server says which chats may float
+// (`aqua:afloat_chats`), and every line of any other chat goes at once,
+// without the fade.
 
 import {afloat, area, moved, opened, parseKept, postureFor, pulled, resized, settled, shown, sheet} from "./geometry.js"
+import {localTimes} from "../system_layer/index.js"
 
 const TOP_BAR = "topbar"
 const BUTTON = "aqua-panel-button"
@@ -65,6 +71,7 @@ const PALETTE = "command-palette"
 const LIST = "aqua-panel-list"
 const SHELF = "canvas-shelf"
 const LINE = "[data-afloat-line]"
+const CHAT = "[data-afloat-chat]"
 
 // How long a floating line stays after its last change, and how long it
 // then takes to fade out.
@@ -349,8 +356,12 @@ export const AquaFloat = {
       if (put) this.draw()
     })
     this.watch.observe(this.el, {childList: true, subtree: true, characterData: true, attributes: true})
+    this.handleEvent("aqua:afloat_chats", ({chats}) => this.keepChats(chats))
     this.draw()
-    for (const line of this.el.querySelectorAll(LINE)) this.keep(line)
+    for (const line of this.el.querySelectorAll(LINE)) {
+      localTimes(line)
+      this.keep(line)
+    }
   },
 
   destroyed() {
@@ -365,16 +376,34 @@ export const AquaFloat = {
     place(this.el, afloat(posture, parseKept(this.el.dataset), buttonBox(), panelSpace(), shelfTop()))
   },
 
-  // A line put, or changed anywhere inside, stays FLOAT_MS more. A line
-  // taken away changes only the list around it, which is no line. Answers
-  // whether a line was put.
+  // A line put, or changed anywhere inside, stays FLOAT_MS more; a line put
+  // has its times written in the reader's zone, which is a change inside it
+  // and no line put. A line taken away changes only the list around it,
+  // which is no line. Answers whether a line was put.
   changed(record) {
     const added = record.type === "childList" ? Array.from(record.addedNodes) : []
     for (const node of [record.target, ...added]) {
       const line = lineOf(node)
       if (line) this.keep(line)
     }
-    return added.some((node) => lineOf(node) === node)
+    const put = added.filter((node) => lineOf(node) === node)
+    for (const line of put) localTimes(line)
+    return put.length > 0
+  },
+
+  // The server's word: the chats whose lines may float. Every line of any
+  // other chat goes now, its timer and any fade with it.
+  keepChats(chats) {
+    for (const line of this.el.querySelectorAll(CHAT)) {
+      if (!chats.includes(line.dataset.afloatChat)) this.drop(line)
+    }
+  },
+
+  drop(line) {
+    clearTimeout(this.timers.get(line))
+    this.timers.delete(line)
+    if (typeof line.getAnimations === "function") for (const fading of line.getAnimations()) fading.cancel()
+    line.remove()
   },
 
   keep(line) {
