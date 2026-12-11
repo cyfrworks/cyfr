@@ -812,9 +812,27 @@ defmodule PrismWeb.ShellLive do
   # A card's link the shell admitted, which the canvas hook did not open
   # since the page's activation had passed: drawn as the shell's own link
   # over the canvas, the address this view admitted and nothing the page
-  # names. Pressed or dismissed, it goes.
+  # names. It holds no address the browser opens by itself: its press is
+  # checked again as the canvas's `open` was (`admit_link/3`), against the
+  # card and the frame as they stand at the press, and only then is the
+  # address handed to the canvas hook, within the press's activation; a
+  # card changed since or a frame ended opens nothing and lets the link
+  # go. Pressed or dismissed, it goes.
   def handle_event("canvas_link_draw", _params, socket),
     do: {:noreply, assign(socket, :link_drawn, socket.assigns.link_admitted)}
+
+  def handle_event("canvas_link_open", _params, socket) do
+    %{context: ctx, frames: frames, link_drawn: drawn} = socket.assigns
+    socket = assign(socket, :link_drawn, nil)
+
+    with %{frame: frame_id, url: url} <- drawn,
+         {:ok, frame} <- Frames.attribute(frames, frame_id),
+         :ok <- admit_link(ctx, frame, drawn) do
+      {:noreply, push_event(socket, "canvas_link", %{frame: frame_id, url: url})}
+    else
+      _refused -> {:noreply, assign(socket, :link_admitted, nil)}
+    end
+  end
 
   def handle_event("canvas_link_dismiss", _params, socket),
     do: {:noreply, assign(socket, link_drawn: nil, link_admitted: nil)}
@@ -1348,11 +1366,24 @@ defmodule PrismWeb.ShellLive do
   defp live_canvas_verb(socket, frame, %{verb: :prefs, args: %{"document" => document} = args}),
     do: write_prefs(socket, frame, document, args["call"])
 
-  defp live_canvas_verb(socket, frame, %{verb: :ask, args: %{"widget" => widget}}),
-    do: ask(socket, frame, widget)
+  # A shared thread's page puts nothing before the viewer's own Aqua or
+  # their settings: its `ask` and `settings` are dropped, whatever they
+  # name, as its prefs and open are refused.
+  defp live_canvas_verb(socket, %{key: {:canvas, subject}} = frame, %{
+         verb: :ask,
+         args: %{"widget" => widget}
+       }) do
+    if shared?(subject), do: drop_message(socket), else: ask(socket, frame, widget)
+  end
 
-  defp live_canvas_verb(socket, _frame, %{verb: :settings, args: %{"page" => page} = args}),
-    do: settings(socket, page, Map.get(args, "ref"))
+  defp live_canvas_verb(socket, %{key: {:canvas, subject}}, %{
+         verb: :settings,
+         args: %{"page" => page} = args
+       }) do
+    if shared?(subject),
+      do: drop_message(socket),
+      else: settings(socket, page, Map.get(args, "ref"))
+  end
 
   defp live_canvas_verb(socket, frame, %{verb: :show, args: %{"file" => file_id}}),
     do: show_file(socket, frame, file_id)
@@ -1473,19 +1504,29 @@ defmodule PrismWeb.ShellLive do
          "url" => url,
          "call" => call
        }) do
-    ctx = socket.assigns.context
+    link = %{frame: frame.id, card: card, revision: revision, url: url}
 
+    case admit_link(socket.assigns.context, frame, link) do
+      :ok ->
+        socket
+        |> assign(:link_admitted, link)
+        |> assign(:link_drawn, nil)
+        |> push_event("canvas_link", %{frame: frame.id, url: url})
+        |> opened(frame, call, "opened")
+
+      :refused ->
+        socket |> drop_message() |> opened(frame, call, "refused", "not_found")
+    end
+  end
+
+  defp admit_link(ctx, frame, %{card: card, revision: revision, url: url}) do
     with {:ok, ctx} <- framed(ctx, frame),
          {:ok, item} <- Compendium.desktop_link(ctx, card, revision),
          true <- url in Prima.Links.of(card_text(item)),
          :web <- Prima.Links.kind(url, Sanctum.addresses(ctx.instance)) do
-      socket
-      |> assign(:link_admitted, url)
-      |> assign(:link_drawn, nil)
-      |> push_event("canvas_link", %{frame: frame.id, url: url})
-      |> opened(frame, call, "opened")
+      :ok
     else
-      _refused -> socket |> drop_message() |> opened(frame, call, "refused", "not_found")
+      _refused -> :refused
     end
   end
 
@@ -2932,8 +2973,11 @@ defmodule PrismWeb.ShellLive do
   end
 
   # A shared thread's page frame stands until a change of the page ends
-  # its credential (`Sanctum.SharedThreads`).
-  defp runs?(_socket, _frame, %{shared: true}), do: true
+  # its credential (`Sanctum.SharedThreads`): one revoked is let go, so
+  # the page that stands now opens in its place. A store that does not
+  # answer keeps it.
+  defp runs?(socket, frame, %{shared: true}),
+    do: binding(socket.assigns.context, frame) != {:error, :revoked}
 
   defp runs?(socket, %{reference: reference}, entry) do
     running = Prima.EntryRef.build("t", reference.publisher, reference.name)
@@ -3529,13 +3573,16 @@ defmodule PrismWeb.ShellLive do
   # under the person's seat. One no longer seated or closed is let go: as
   # `previous` it is forgotten; as the pick, `previous` is picked in its
   # place when it still stands, else the daily thread, and neither names
-  # it after. A read the store does not answer keeps it.
+  # it after. One that stands, as the pick, has its canvas shown as it now
+  # stands (`show_canvas/1`), so a page placed since is drawn, and one
+  # placed over the page drawn replaces it. A read the store does not
+  # answer keeps it.
   defp seat_changed(%{assigns: %{shown: pick, previous: previous}} = socket, id)
        when id in [pick, previous] do
     %{instance: instance, user_id: user_id} = socket.assigns.context
 
     case Sanctum.SharedThreads.get(instance, user_id, id) do
-      {:ok, %{status: "active"}} -> socket
+      {:ok, %{status: "active"}} -> if id == pick, do: show_canvas(socket), else: socket
       {:error, {:unavailable, _what}} -> socket
       _closed_or_unseated -> unseat(socket, id)
     end
@@ -4357,13 +4404,14 @@ defmodule PrismWeb.ShellLive do
         class="absolute top-2 left-1/2 z-[67] flex max-w-[90%] -translate-x-1/2 items-center gap-2 rounded-md bg-black/70 px-3 py-2 text-sm text-white"
       >
         <a
-          href={@link_drawn}
-          target="_blank"
-          rel="noopener noreferrer"
-          phx-click="canvas_link_dismiss"
-          class="truncate underline"
+          role="link"
+          tabindex="0"
+          phx-click="canvas_link_open"
+          phx-keydown="canvas_link_open"
+          phx-key="Enter"
+          class="cursor-pointer truncate underline"
         >
-          {@link_drawn}
+          {@link_drawn.url}
         </a>
         <button
           type="button"
