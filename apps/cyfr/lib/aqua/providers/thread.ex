@@ -738,7 +738,10 @@ defmodule Aqua.Providers.Thread do
           "Read a thread's state",
           [
             thread,
-            Arg.new("key", :string, description: "state: one key; none reads every key")
+            Arg.new("key", :string,
+              description:
+                "state: one key; none reads every key that fits the answer's 16 KiB, newest first"
+            )
           ],
           kind: :read,
           planes: [:in_chain],
@@ -768,7 +771,7 @@ defmodule Aqua.Providers.Thread do
         )
       ],
       description:
-        "The person's shared threads, the ones they sit in with other people: list names each with its people, when it last moved and how many of its messages the person has not seen; read gives a thread's newest lines, each by who said it, with those the person has not seen marked (unread). Reading marks nothing read and writes nothing. Read a thread only when the person's question needs it. page places one of the person's canvases as a shared thread's page; state reads a thread's state, newest first, each key with who set it, by a page or by an Aqua; put writes one key. Place a page, or put a shared thread's state, only when the person asks; nothing here writes a line.",
+        "The person's shared threads, the ones they sit in with other people: list names each with its people, when it last moved and how many of its messages the person has not seen; read gives a thread's newest lines, each by who said it, with those the person has not seen marked (unread). Reading marks nothing read and writes nothing. Read a thread only when the person's question needs it. page places one of the person's canvases as a shared thread's page; state reads a thread's state, newest first, each key with who set it, by a page or by an Aqua, as many as fit 16 KiB, an answer cut short naming in left_out how many keys it left out; put writes one key. Place a page, or put a shared thread's state, only when the person asks; nothing here writes a line.",
       title: "Shared threads"
     )
   end
@@ -1781,14 +1784,20 @@ defmodule Aqua.Providers.Thread do
 
   # A thread's state as Aqua reads it (`Arca.FrameState.read/4`): every
   # key or one, newest first, the head never among them, cut at the bytes
-  # a shared thread's excerpt holds, each with its revision and who set it.
+  # a shared thread's excerpt holds, each with its revision and who set it;
+  # an answer cut short names how many keys it left out.
   defp state(ctx, args) do
     with {:ok, turn} <- soul_turn(ctx, args),
          {:ok, scope, reader} <- state_scope(ctx, turn, args["thread"]),
          {:ok, selection} <- selection(args["key"]),
          {:ok, %{items: items}} <-
            read_state(Context.actor(ctx), reader, scope, selection, args["thread"]) do
-      {:ok, %{items: fit_state(items)}}
+      fitted = fit_state(items)
+
+      case length(items) - length(fitted) do
+        0 -> {:ok, %{items: fitted}}
+        left_out -> {:ok, %{items: fitted, left_out: left_out}}
+      end
     end
   end
 

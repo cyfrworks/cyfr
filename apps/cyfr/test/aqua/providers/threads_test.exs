@@ -768,7 +768,7 @@ defmodule Aqua.Providers.ThreadsTest do
         turn
       )
 
-    assert {:ok, %{items: items}} =
+    assert {:ok, %{items: items, left_out: 1}} =
              threads(me, %{"action" => "state", "thread" => thread.id}, turn)
 
     assert [%{key: "k1", value: "bbb" <> _} | _] = items
