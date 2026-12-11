@@ -5279,8 +5279,8 @@ defmodule PrismWeb.AquaLiveTest do
 
       assert has_element?(
                view,
-               ~s(#aqua-may-use [data-test="aqua-no-servers"] a[href$="/programs"]),
-               "Programs"
+               ~s(#aqua-may-use [data-test="aqua-no-servers"] a[href$="/mcp-servers"]),
+               "MCP servers"
              )
 
       Cyfr.Test.Sandbox.end_views()
@@ -5617,6 +5617,13 @@ defmodule PrismWeb.AquaLiveTest do
       send(view.pid, {:refresh, :agents})
       settled(fn -> has_element?(view, docs <> ~s([data-state="off"])) end, "turned off")
       assert entries(view, docs) == [{"docs:search", true}]
+
+      # A connection is turned on in its own row, on the MCP servers page.
+      assert has_element?(
+               view,
+               docs <> ~s( [data-test="aqua-group-state"] a[href$="/mcp-servers?name=docs"]),
+               "MCP servers"
+             )
 
       assert has_element?(
                view,
