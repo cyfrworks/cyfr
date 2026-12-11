@@ -636,10 +636,10 @@ defmodule Arca.SecurityTransitionsTest do
 
       alone = shared_thread!(user.id)
       kept = shared_thread!(peer.id, [user.id])
-      {:ok, pair} = Arca.SharedThreads.pair(server(), user.id, peer.id)
+      {:ok, {:made, pair}} = Arca.SharedThreads.pair(server(), user.id, peer.id)
       ended = shared_thread!(user.id, [peer.id])
 
-      {:ok, %{archived_at: %DateTime{} = closed_at}} =
+      {:ok, %{thread: %{archived_at: %DateTime{} = closed_at}}} =
         Arca.SharedThreads.archive(server(), ended.id, ended.created_by)
 
       invited = shared_thread!(host.id)
@@ -680,7 +680,7 @@ defmodule Arca.SecurityTransitionsTest do
       {user, own} = owner!()
       {peer, peer_own} = owner!()
       shared = shared_thread!(user.id, [peer.id])
-      {:ok, pair} = Arca.SharedThreads.pair(server(), user.id, peer.id)
+      {:ok, {:made, pair}} = Arca.SharedThreads.pair(server(), user.id, peer.id)
 
       [daily | _] =
         owns = [
@@ -723,7 +723,7 @@ defmodule Arca.SecurityTransitionsTest do
       host = person!()
       guest = person!()
       invited = shared_thread!(host.id, [guest.id])
-      {:ok, pair} = Arca.SharedThreads.pair(server(), host.id, guest.id)
+      {:ok, {:made, pair}} = Arca.SharedThreads.pair(server(), host.id, guest.id)
 
       {:ok, invitation} =
         Arca.SharedThreadMembers.invite(server(), invited.id, identifier, host.id)
@@ -1110,6 +1110,51 @@ defmodule Arca.SecurityTransitionsTest do
           do: assert(frame_state(id) == "revoked")
 
       assert frame_state(peer_theirs) == "active"
+    end
+
+    test "a denial closing a pair revokes the other member's frame of it and answers its owner; the denied person's marks go with their seats" do
+      {user, own} = owner!()
+      {peer, theirs} = owner!()
+      kept = shared_thread!(peer.id, [user.id])
+      {:ok, {:made, pair}} = Arca.SharedThreads.pair(server(), user.id, peer.id)
+
+      bound = fn id, thread ->
+        {1, _} =
+          Arca.Repo.update_all(from(f in Arca.Schemas.FrameCredential, where: f.id == ^id),
+            set: [thread: thread]
+          )
+
+        id
+      end
+
+      # The other member's screen open on their pair, and on a thread that
+      # stays open.
+      peer_pair = bound.(frame!(theirs.id, peer.id), pair.id)
+      peer_kept = bound.(frame!(theirs.id, peer.id), kept.id)
+
+      {:ok, _} =
+        Arca.SharedThreadMembers.toggles(server(), kept.id, user.id, %{
+          send_mine: true,
+          send_others: true
+        })
+
+      {:ok, :ok} =
+        Arca.Repo.locking_transaction(fn ->
+          Arca.SharedThreads.lock!(kept.id)
+          Arca.SharedThreadMembers.mark!(kept.id, peer.id, %{seq: 1, revision: 1})
+        end)
+
+      denied_actor = Arca.Test.Actor.in_athanor(own.id)
+      assert {:ok, [%{told_seq: 1}]} = Arca.SharedThreadMembers.marked(denied_actor)
+
+      assert {:ok, change} =
+               SecurityTransitions.deny_user(server(), user.id, slot: :none, verify: admit())
+
+      assert pair.id in change.archived_shared_thread_ids
+      assert change.revoked_thread_frames == [{peer.id, peer_pair}]
+      assert frame_state(peer_pair) == "revoked"
+      assert frame_state(peer_kept) == "active"
+      assert {:ok, []} = Arca.SharedThreadMembers.marked(denied_actor)
     end
 
     test "an allow revokes a frame that outlived the denial and restores none" do

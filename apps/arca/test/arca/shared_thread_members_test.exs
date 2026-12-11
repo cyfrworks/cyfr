@@ -208,7 +208,7 @@ defmodule Arca.SharedThreadMembersTest do
       assert [%{user_id: ^by, status: "active", added_by: ^by}] = people(thread)
 
       {:ok, _} = SharedThreadMembers.seat(server(), thread.id, other, by)
-      {:ok, pair} = SharedThreads.pair(server(), other, by)
+      {:ok, {:made, pair}} = SharedThreads.pair(server(), other, by)
 
       assert Enum.sort([by, other]) ==
                pair |> people() |> Enum.map(& &1.user_id) |> Enum.sort()
@@ -317,7 +317,7 @@ defmodule Arca.SharedThreadMembersTest do
       assert {:error, :not_found} =
                SharedThreadMembers.withdraw(server(), thread.id, id, thread.created_by)
 
-      assert {:ok, ^seat} =
+      assert {:ok, %{seat: ^seat, revoked: []}} =
                SharedThreadMembers.remove(server(), thread.id, who, thread.created_by)
 
       assert {:error, :not_found} =
@@ -373,7 +373,7 @@ defmodule Arca.SharedThreadMembersTest do
     test "ends a pair when either of its two leaves", %{by: by, thread: thread} do
       other = person()
       {:ok, _} = SharedThreadMembers.seat(server(), thread.id, other, by)
-      {:ok, pair} = SharedThreads.pair(server(), by, other)
+      {:ok, {:made, pair}} = SharedThreads.pair(server(), by, other)
 
       assert {:ok, %{seat: %{user_id: ^other}, ended: true}} =
                SharedThreadMembers.leave(server(), pair.id, other)
@@ -423,7 +423,7 @@ defmodule Arca.SharedThreadMembersTest do
       assert {:ok, false} = SharedThreadMembers.together?(server(), by, stranger)
       assert {:ok, false} = SharedThreadMembers.together?(server(), by, id)
 
-      {:ok, pair} = SharedThreads.pair(server(), by, who)
+      {:ok, {:made, pair}} = SharedThreads.pair(server(), by, who)
       :ok = archived!(thread)
       assert {:ok, true} = SharedThreadMembers.together?(server(), who, by)
 
@@ -575,6 +575,202 @@ defmodule Arca.SharedThreadMembersTest do
     end
 
     assert {:ok, [%{user_id: ^by, read_seq: 0}]} = SharedThreadMembers.list(server(), thread.id)
+  end
+
+  describe "the ends of a seat, its toggles and its marks" do
+    # A frame of `user_id`'s, in an athanor of their own, bound to `thread`.
+    defp frame!(user_id, thread) do
+      actor = %{Arca.Test.Actor.in_athanor("ath_g2_#{System.unique_integer([:positive])}") | user_id: user_id}
+
+      {:ok, row} =
+        Arca.FrameCredentials.mint(actor, %{
+          user_id: user_id,
+          publisher: "acme",
+          name: "board",
+          version: "1.0.0",
+          version_digest: "sha256:" <> String.duplicate("a", 64),
+          frame_id: "frm_#{System.unique_integer([:positive])}",
+          source_kind: "session",
+          source_id: "c2Vzc2lvbg",
+          deadline: DateTime.add(DateTime.utc_now(), 600, :second),
+          thread: thread
+        })
+
+      row
+    end
+
+    defp state_of(id),
+      do:
+        Arca.Repo.one!(
+          from(f in Arca.Schemas.FrameCredential, where: f.id == ^id, select: f.state)
+        )
+
+    # The athanor `user_id` owns.
+    defp owned_athanor!(user_id) do
+      id = "ath_g2_own_#{System.unique_integer([:positive])}"
+      Arca.Test.Actor.ensure_athanor_row(id, owner_user_id: user_id)
+      Arca.Test.Actor.in_athanor(id)
+    end
+
+    # A card's row in the thread, as a canvas's act or an Aqua writes one.
+    defp card_row!(thread, author) do
+      seq =
+        (Arca.Repo.one(
+           from(m in Arca.Schemas.Message, where: m.thread_id == ^thread.id, select: max(m.seq))
+         ) || 0) + 1
+
+      {1, _} =
+        Arca.Repo.insert_all(Arca.Schemas.Message, [
+          %{
+            id: Prima.UUID7.generate_id("msg"),
+            thread_id: thread.id,
+            seq: seq,
+            author: author,
+            kind: "card",
+            content: "moved",
+            inserted_at: DateTime.utc_now()
+          }
+        ])
+
+      seq
+    end
+
+    defp marks!(thread_id, sender, marks) do
+      {:ok, :ok} =
+        Arca.Repo.locking_transaction(fn ->
+          SharedThreads.lock!(thread_id)
+          SharedThreadMembers.mark!(thread_id, sender, marks)
+        end)
+    end
+
+    test "a removal revokes the removed person's frames bound to the thread and answers them; a leave the leaver's, and the close it makes every frame",
+         %{by: by, thread: thread} do
+      who = person()
+      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, who, by)
+      theirs = frame!(who, thread.id)
+      mine = frame!(by, thread.id)
+      own = frame!(who, "daily")
+
+      assert {:ok, %{seat: %{user_id: ^who}, revoked: [{^who, id}]}} =
+               SharedThreadMembers.remove(server(), thread.id, who, by)
+
+      assert id == theirs.id
+      assert state_of(theirs.id) == "revoked"
+      assert state_of(mine.id) == "active"
+      assert state_of(own.id) == "active"
+
+      other = person()
+      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, other, by)
+      held = frame!(other, thread.id)
+
+      assert {:ok, %{ended: false, revoked: [{^other, held_id}]}} =
+               SharedThreadMembers.leave(server(), thread.id, other)
+
+      assert held_id == held.id
+      assert state_of(mine.id) == "active"
+
+      # The last leave closes the thread: every frame bound to it goes.
+      assert {:ok, %{ended: true, revoked: [{^by, mine_id}]}} =
+               SharedThreadMembers.leave(server(), thread.id, by)
+
+      assert mine_id == mine.id
+      assert state_of(mine.id) == "revoked"
+    end
+
+    test "a card's rows leave the list's unread count and the read mark as they stand",
+         %{by: by, thread: thread} do
+      who = person()
+      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, who, by)
+      posted!(thread, by)
+      card_row!(thread, by)
+      card_row!(thread, who)
+
+      {:ok, rows} = SharedThreadMembers.unread(server(), thread_id: thread.id)
+      assert %{^who => 1, ^by => 0} = Map.new(rows, &{&1.user_id, &1.unread})
+      assert mark!(thread, who) == 0
+    end
+
+    test "toggles are the person's own, mark!/3 marks the seats they cover once, take_marks!/2 answers and clears, and a seat's end leaves no mark",
+         %{by: by, thread: thread} do
+      who = person()
+      third = person()
+      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, who, by)
+      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, third, by)
+      by_athanor = owned_athanor!(by)
+      who_athanor = owned_athanor!(who)
+      third_athanor = owned_athanor!(third)
+
+      assert {:ok, %{send_mine: true, send_others: false}} =
+               SharedThreadMembers.toggles(server(), thread.id, by, %{
+                 send_mine: true,
+                 send_others: false
+               })
+
+      assert {:ok, %{send_mine: false, send_others: true}} =
+               SharedThreadMembers.toggles(server(), thread.id, who, %{
+                 send_mine: false,
+                 send_others: true
+               })
+
+      assert {:error, :not_found} =
+               SharedThreadMembers.toggles(server(), thread.id, person(), %{
+                 send_mine: true,
+                 send_others: true
+               })
+
+      assert {:error, {:invalid, _}} =
+               SharedThreadMembers.toggles(server(), thread.id, by, %{
+                 send_mine: "yes",
+                 send_others: true
+               })
+
+      # `by` sends: their own seat (send_mine) and `who`'s (send_others)
+      # are marked; `third`, with both off, is not.
+      marks!(thread.id, by, %{seq: 4, revision: 7})
+      # A second send keeps the marks the pending nudge opened at.
+      marks!(thread.id, by, %{seq: 9, revision: 8})
+
+      assert {:ok, athanors} = SharedThreadMembers.marked_athanors(Arca.Test.SuiteBoot.instance())
+      assert Enum.sort([by_athanor.athanor_id, who_athanor.athanor_id]) -- athanors == []
+      refute third_athanor.athanor_id in athanors
+
+      assert {:ok, [%{thread_id: id, told_seq: 4, told_revision: 7}]} =
+               SharedThreadMembers.marked(who_athanor)
+
+      assert id == thread.id
+
+      assert {:ok, %{send_mine: true, send_others: false, told_seq: 4, told_revision: 7}} =
+               Arca.Repo.locking_transaction(fn ->
+                 SharedThreadMembers.take_marks!(by_athanor, thread.id)
+               end)
+
+      assert {:ok, []} = SharedThreadMembers.marked(by_athanor)
+
+      assert {:ok, :none} =
+               Arca.Repo.locking_transaction(fn ->
+                 SharedThreadMembers.take_marks!(owned_athanor!(person()), thread.id)
+               end)
+
+      # Both off clears the seat's marks.
+      {:ok, _} =
+        SharedThreadMembers.toggles(server(), thread.id, who, %{
+          send_mine: false,
+          send_others: false
+        })
+
+      assert {:ok, []} = SharedThreadMembers.marked(who_athanor)
+
+      # A seat's end takes its marks with it.
+      {:ok, _} =
+        SharedThreadMembers.toggles(server(), thread.id, who, %{send_mine: true, send_others: true})
+
+      marks!(thread.id, by, %{seq: 10, revision: 9})
+      assert {:ok, [_]} = SharedThreadMembers.marked(who_athanor)
+      {:ok, _} = SharedThreadMembers.remove(server(), thread.id, who, by)
+      assert {:ok, []} = SharedThreadMembers.marked(who_athanor)
+      {:ok, athanors} = SharedThreadMembers.marked_athanors(Arca.Test.SuiteBoot.instance())
+      refute who_athanor.athanor_id in athanors
+    end
   end
 end
 
