@@ -332,6 +332,10 @@ defmodule Cyfr.Telemetry.Catalog do
     # with the CYFR, the athanor and the thread, never what moved. The
     # bridge puts a reset on the thread's bindings (`Cyfr.Bus.cards/2`) ———
     [:cyfr, :arca, :card, :changed] => %{consumers: [:bridge]},
+    # ——— a put to a frame's state committed (`Arca.FrameState.put/4`,
+    # after its commit): the bridge, its one publisher, puts it on the
+    # scope's state row ———
+    [:cyfr, :arca, :frame_state, :changed] => %{consumers: [:bridge]},
     [:cyfr, :storage_gc, :sweep] => %{
       consumers: [:operator],
       note:
