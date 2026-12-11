@@ -40,6 +40,9 @@ defmodule Sanctum.Gate.StreamsTest do
     defdelegate get_entry(ctx, name, version, publisher, kind), to: Compendium.ConsentFacts
 
     @impl true
+    defdelegate default_canvas(ctx), to: Compendium.ConsentFacts
+
+    @impl true
     def frame_kind(%Context{frame: %{reference: reference}} = ctx) do
       send(self(), {:release_read, reference.name})
       Compendium.ConsentFacts.frame_kind(ctx)
@@ -57,6 +60,9 @@ defmodule Sanctum.Gate.StreamsTest do
 
     @impl true
     defdelegate get_entry(ctx, name, version, publisher, type), to: Compendium.ConsentFacts
+
+    @impl true
+    defdelegate default_canvas(ctx), to: Compendium.ConsentFacts
 
     @impl true
     def frame_kind(_ctx), do: {:error, :entry_facts_unavailable}

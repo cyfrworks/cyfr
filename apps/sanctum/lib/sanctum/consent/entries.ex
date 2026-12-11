@@ -10,7 +10,8 @@ defmodule Sanctum.Consent.Entries do
   a ref names (a run's manifest and its dependencies, a webhook's target,
   a question's reagent, a tincture an address serves) and whether the
   release a frame runs reads as a desktop or an app under the frame's
-  rules (a stream's admission). None of that is identity's to know, and
+  rules (a stream's admission), and the canvas a person's new shared
+  thread starts with (its making). None of that is identity's to know, and
   all of it lives in the Compendium, so the contract is written here, in
   the domain that depends on it, and the Compendium implements it
   (`Compendium.ConsentFacts`).
@@ -104,6 +105,26 @@ defmodule Sanctum.Consent.Entries do
   @callback frame_kind(Context.t()) :: {:ok, :desktop | :app} | {:error, term()}
 
   @doc """
+  The default canvas of the person `ctx` names, in the athanor it works
+  in, as a shared thread's page takes it (`Sanctum.SharedThreads.set_page/4`):
+  the layout's `workspace` at its working version, with its reference,
+  its release digest, its manifest and its declaration. `{:error,
+  reason}` when that version cannot be read: no working version, no
+  such entry installed, or a manifest the rules refuse. Whether it is a
+  canvas is the caller's check. The making of a shared thread asks it
+  (`Sanctum.SharedThreads.create/3` and `pair/3`).
+  """
+  @callback default_canvas(Context.t()) ::
+              {:ok,
+               %{
+                 reference: %{publisher: String.t(), name: String.t(), version: String.t()},
+                 version_digest: String.t(),
+                 manifest: map(),
+                 declaration: Prima.Manifest.Tincture.t()
+               }}
+              | {:error, term()}
+
+  @doc """
   Fill `athanor`, of the CYFR `instance`, with its entries, acting as
   `acting_ctx` (the person's context focused on the athanor, whose pull
   credential is used; nil fills as the server).
@@ -188,6 +209,16 @@ defmodule Sanctum.Consent.Entries do
   """
   @spec frame_kind(Context.t()) :: {:ok, :desktop | :app} | {:error, term()}
   def frame_kind(%Context{frame: %{}} = ctx), do: call(& &1.frame_kind(ctx))
+
+  @doc """
+  The default canvas of the person `ctx` names (`c:default_canvas/1`).
+  `{:error, :entry_facts_unavailable}` when no implementation is
+  installed.
+  """
+  @spec default_canvas(Context.t()) :: {:ok, map()} | {:error, term()}
+  def default_canvas(%Context{user_id: user_id, athanor_id: athanor_id} = ctx)
+      when is_binary(user_id) and is_binary(athanor_id),
+      do: call(& &1.default_canvas(ctx))
 
   @doc """
   Fill `athanor`, as `c:fill/4` describes. Raises

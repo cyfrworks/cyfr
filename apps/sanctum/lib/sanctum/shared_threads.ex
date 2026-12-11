@@ -63,6 +63,11 @@ defmodule Sanctum.SharedThreads do
   the thread (`set_page/4`), the thread's own whatever its placer later
   installs, removes or leaves; every member reads it through their seat
   (`page/3`), whatever they installed. A page is replaced, never removed.
+  A new thread starts with its maker's default canvas: the call that made
+  it, once its row and seats committed, copies that canvas as its first
+  page while the thread names none (`create/3`, and `pair/3` when it
+  makes the pair); a default that is not installed, is no canvas, or
+  whose copy fails leaves the thread made with no page.
   Every end of a frame's right to the thread (a seat's end, a close, a
   page replaced, a denial) revokes those frames in its own transaction,
   and each is told to its owner once it committed. Each person's toggles
@@ -336,6 +341,7 @@ defmodule Sanctum.SharedThreads do
       case Arca.SharedThreads.create(server(instance), %{title: title, created_by: user_id}) do
         {:ok, thread} ->
           announce(instance, :changed, thread.id)
+          :ok = starter_page(instance, user_id, thread.id)
           {:ok, view(instance, thread, user_id)}
 
         {:error, reason} ->
@@ -363,8 +369,9 @@ defmodule Sanctum.SharedThreads do
 
       true ->
         case Arca.SharedThreads.pair(server(instance), user_id, other) do
-          {:ok, {_made_or_found, thread}} ->
+          {:ok, {made_or_found, thread}} ->
             announce(instance, :changed, thread.id)
+            if made_or_found == :made, do: :ok = starter_page(instance, user_id, thread.id)
             {:ok, view(instance, thread, user_id)}
 
           {:error, reason} ->
@@ -953,28 +960,18 @@ defmodule Sanctum.SharedThreads do
   def set_page(
         thread_id,
         %Sanctum.Context{user_id: user_id, athanor_id: athanor_id} = ctx,
-        %{reference: reference, version_digest: digest, manifest: manifest} = version,
+        %{reference: %{}, version_digest: _digest, manifest: manifest} = version,
         turn
       )
       when is_binary(thread_id) and is_binary(user_id) and is_binary(athanor_id) and
              is_map(manifest) do
     with :ok <- a_canvas(version),
          {:ok, _thread} <- seated(ctx.instance, user_id, thread_id) do
-      %{publisher: publisher, name: name, version: number} = reference
-
-      page = %{
-        reference: Prima.EntryRef.build("t", publisher, name, number),
-        digest: digest,
-        manifest: manifest,
-        source: Sanctum.Context.actor(ctx),
-        segments: Prima.EntryPath.version_dir("t", publisher, name, number)
-      }
-
       case Arca.SharedThreads.set_page(
              server(ctx.instance),
              thread_id,
              user_id,
-             page,
+             placed_page(ctx, version),
              placing_turn(ctx, turn)
            ) do
         {:ok, %{thread: thread, revoked: revoked}} ->
@@ -989,6 +986,59 @@ defmodule Sanctum.SharedThreads do
 
   def set_page(_thread_id, _ctx, _version, _turn),
     do: {:error, {:invalid_argument, "A page is a canvas version of your own"}}
+
+  # The version as Arca places it: its files read from the placer's own
+  # athanor, where their registry keeps them.
+  defp placed_page(ctx, %{reference: reference, version_digest: digest, manifest: manifest}) do
+    %{publisher: publisher, name: name, version: number} = reference
+
+    %{
+      reference: Prima.EntryRef.build("t", publisher, name, number),
+      digest: digest,
+      manifest: manifest,
+      source: Sanctum.Context.actor(ctx),
+      segments: Prima.EntryPath.version_dir("t", publisher, name, number)
+    }
+  end
+
+  # The making's copy (decisions §23), after the transaction that made
+  # the thread committed: the maker's default canvas, read from their own
+  # athanor through the entry-facts port, placed as the thread's first
+  # page in a transaction of its own, under the thread's lock and only
+  # while it names no page (`Arca.SharedThreads.place_starter_page/4`), so
+  # a page a member placed meanwhile stands. Every check of `set_page/4`
+  # holds but the turn's: the maker's own act, the seat the making wrote,
+  # a canvas of their own athanor. A default not installed, not a canvas,
+  # or a copy that fails leaves the thread made with no page.
+  defp starter_page(instance, user_id, thread_id) do
+    with {:ok, %{id: athanor_id, status: "active"}} <- Athanors.get_by_owner(instance, user_id),
+         maker = maker(instance, user_id, athanor_id),
+         {:ok, version} <- Sanctum.Consent.Entries.default_canvas(maker),
+         :ok <- a_canvas(version),
+         {:ok, %{placed: true}} <-
+           Arca.SharedThreads.place_starter_page(
+             server(instance),
+             thread_id,
+             user_id,
+             placed_page(maker, version)
+           ) do
+      announce(instance, :changed, thread_id)
+    end
+
+    :ok
+  end
+
+  # The maker in their own athanor, holding no permission: a reader of
+  # what it holds for the making's copy, and nothing else.
+  defp maker(instance, user_id, athanor_id),
+    do:
+      Sanctum.Context.build(
+        instance: instance,
+        user_id: user_id,
+        athanor_id: athanor_id,
+        scope: :athanor,
+        authenticated: true
+      )
 
   defp a_canvas(%{declaration: %Prima.Manifest.Tincture{} = declaration}) do
     if Prima.Manifest.Tincture.canvas?(declaration),

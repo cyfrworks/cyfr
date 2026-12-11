@@ -7,8 +7,9 @@ defmodule Compendium.ConsentFacts do
   `Sanctum.Consent.Entries`, the entry-facts port.
 
   Each answer is one call: the row a ref names (its kind given as the
-  reference's letter), and the kind of the release a frame runs, desktop
-  or app, under the frame's rules. `fill/4` is the one answer that writes: filling an
+  reference's letter), the kind of the release a frame runs, desktop
+  or app, under the frame's rules, and a person's default canvas at its
+  working version. `fill/4` is the one answer that writes: filling an
   athanor with its entries, which `Compendium.Provisioning.request/4`
   does.
   """
@@ -49,6 +50,48 @@ defmodule Compendium.ConsentFacts do
     with {:ok, manifest} <- Compendium.frame_version(ctx, binding),
          {:ok, declaration} <- declaration(manifest) do
       {:ok, if(Prima.Manifest.Tincture.canvas?(declaration), do: :desktop, else: :app)}
+    end
+  end
+
+  # The layout's `workspace` (`Compendium.Providers.Layout.read/1`), at the
+  # working version its versions document names
+  # (`Compendium.canvas_versions/2`), read from the context's own
+  # registry (`Compendium.inspect_entry/2`) with its declaration
+  # (`Compendium.tincture_declaration/1`). A canvas with no working
+  # version answers as one not installed.
+  @impl Sanctum.Consent.Entries
+  def default_canvas(%Context{} = ctx) do
+    with {:ok, %{document: %{workspace: workspace}}} <-
+           Compendium.Providers.Layout.read(ctx),
+         {:ok, %{document: %{working: working}}} when is_binary(working) <-
+           Compendium.canvas_versions(ctx, workspace),
+         {:ok, %Prima.EntryRef{namespace: publisher, name: name}} <-
+           Prima.EntryRef.parse(workspace),
+         reference = Prima.EntryRef.build("t", publisher, name, working),
+         {:ok, %{"release_digest" => digest, "manifest" => stored}} <-
+           Compendium.inspect_entry(ctx, reference),
+         {:ok, manifest} <- stored_manifest(stored),
+         {:ok, declaration} <- declaration(manifest) do
+      {:ok,
+       %{
+         reference: %{publisher: publisher, name: name, version: working},
+         version_digest: digest,
+         manifest: manifest,
+         declaration: declaration
+       }}
+    else
+      {:ok, %{document: %{working: nil}}} -> {:error, {:not_found, "canvas", "working version"}}
+      {:error, _} = refused -> refused
+      _unreadable -> {:error, {:not_found, "canvas", "default"}}
+    end
+  end
+
+  defp stored_manifest(stored) when is_map(stored), do: {:ok, stored}
+
+  defp stored_manifest(stored) when is_binary(stored) do
+    case Jason.decode(stored) do
+      {:ok, %{} = manifest} -> {:ok, manifest}
+      _corrupt -> {:error, :refused}
     end
   end
 

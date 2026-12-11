@@ -290,10 +290,12 @@ defmodule Arca.SeatSeamTest do
       {:marked,
        "the athanors whose owner holds a seat with marks; bound: marked active seats alone",
        [athanors: [:status, :told_seq]]},
-    "Arca.SharedThreads.set_page/5" =>
+    "Arca.SharedThreads.place/6" =>
       {:after_seat,
        "a placement's page columns written and read back by the thread's id, after " <>
-         "placeable/2 read the placer's seat under the thread's lock; bound: that one thread",
+         "placeable/2 read the placer's seat under the thread's lock (set_page/5, and " <>
+         "place_starter_page/4, the making's, only while the thread names no page and " <>
+         "for its maker); bound: that one thread",
        [threads: [:athanor_id, :id], threads: [:athanor_id, :id]]},
     "Arca.SharedThreadMembers.mark!/3" =>
       {:after_seat,
