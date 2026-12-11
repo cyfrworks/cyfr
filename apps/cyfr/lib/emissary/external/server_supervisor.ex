@@ -142,11 +142,13 @@ defmodule Emissary.External.ServerSupervisor do
 
   @doc """
   At an operator's close of `instance`'s opening, stop every connection's
-  process that opening started; the next use after the opening starts it
-  again. Another opening's of the CYFR, and another CYFR's, run on.
+  process that opening started, side by side
+  (`Opus.Programs.stop_holders/2`), and answer once each has ended; the
+  next use after the opening starts it again. Another opening's of the
+  CYFR, and another CYFR's, run on.
   """
   @impl Prima.InstanceParticipant
-  def quiesce(%Prima.Instance{} = instance), do: close(instance)
+  def quiesce(%Prima.Instance{} = instance), do: Opus.Programs.stop_holders(of_opening(instance))
 
   @doc """
   The close of `instance`'s opening: every external server process that

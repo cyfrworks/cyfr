@@ -92,7 +92,7 @@ defmodule Emissary.External.ProviderTest do
         assert {:ok, %{name: ^name}} = create(ctx, name)
       end
 
-      assert {:error, "Maximum server limit (2) reached"} = create(ctx, "limit-s3")
+      assert {:error, "Maximum program and connection limit (2) reached"} = create(ctx, "limit-s3")
 
       assert {:ok, [%{name: "limit-s1"}, %{name: "limit-s2"}]} =
                Arca.ConnectionStorage.list(Sanctum.Context.actor(ctx))
