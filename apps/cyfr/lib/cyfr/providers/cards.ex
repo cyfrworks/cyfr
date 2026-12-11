@@ -13,16 +13,21 @@ defmodule Cyfr.Providers.Cards do
   The stream is bound to the thread of the caller's frame opening
   (`bind: :thread`): the gate supplies it and refuses any other, and a
   frame bound to no thread is refused the stream
-  (`Sanctum.Streams`). The subject is a workspace thread's id or `daily`.
-  A workspace thread's binding reads that thread's cards, its jobs and
-  their files; the daily binding reads the cards of every daily thread,
+  (`Sanctum.Streams`). The subject is a workspace thread's id, a shared
+  thread's id or `daily`. A workspace thread's binding reads that
+  thread's cards, its jobs and their files; a shared thread's reads its
+  cards through the seat of the frame's person (`Arca.Cards.read/3`),
+  whatever they installed, with no job and no file, its own item's
+  `at_work` empty; the daily binding reads the cards of every daily thread,
   the jobs handed from a daily thread, their files, and a summary of each
-  workspace thread not archived, and never a card of a workspace thread.
+  workspace thread not archived, and never a card of a workspace or a
+  shared thread.
   Its plain keys are those of the person's present daily thread, the one
   their daily chat writes to today, or of the newest daily thread while
-  today has none. Each binding rides its own tenant topic
-  (`Cyfr.Bus.cards/2`), so what one thread publishes reaches no frame of
-  another thread, athanor or CYFR.
+  today has none. Each own thread's binding rides its own tenant topic
+  (`Cyfr.Bus.cards/2`) and a shared thread's its instance row
+  (`Cyfr.Bus.shared_thread_cards/1`), so what one thread publishes
+  reaches no frame of another thread, athanor or CYFR.
 
   ## Items
 
@@ -195,8 +200,16 @@ defmodule Cyfr.Providers.Cards do
     case Threads.get(actor, subject) do
       {:ok, %{kind: "workspace"} = thread} -> thread_items(actor, thread, today, %{})
       {:ok, _other} -> {:error, :not_found}
+      {:error, :not_found} -> shared_items(actor, subject, today)
       {:error, _} = unread -> unread
     end
+  end
+
+  # A shared thread's binding: its cards read through the person's seat,
+  # the thread beside them; any other id is not found.
+  defp shared_items(actor, subject, today) do
+    with {:ok, %{thread: thread} = read} <- Arca.Cards.read(actor, subject, @read),
+         do: {:ok, built(thread, read, today, %{})}
   end
 
   # The daily thread the person's daily chat writes to today, or the
@@ -228,51 +241,53 @@ defmodule Cyfr.Providers.Cards do
   # windows, their jobs and files, and the jobs naming no card. `extra`
   # holds the own item's counts the thread's read does not give.
   defp thread_items(actor, thread, today, extra) do
+    with {:ok, read} <- Arca.Cards.read(actor, thread.id, @read),
+         do: {:ok, built(thread, read, today, extra)}
+  end
+
+  defp built(thread, read, today, extra) do
     daily? = thread.kind == "daily"
+    visible = for %{card: card} = entry <- read.cards, visible?(card), do: entry
 
-    with {:ok, read} <- Arca.Cards.read(actor, thread.id, @read) do
-      visible = for %{card: card} = entry <- read.cards, visible?(card), do: entry
+    open =
+      visible
+      |> Enum.filter(&(&1.card.stands == "open"))
+      |> Enum.sort_by(&{not &1.card.waits, -micro(&1.card.changed_at), &1.card.id})
 
-      open =
-        visible
-        |> Enum.filter(&(&1.card.stands == "open"))
-        |> Enum.sort_by(&{not &1.card.waits, -micro(&1.card.changed_at), &1.card.id})
+    closed =
+      visible
+      |> Enum.filter(&(&1.card.stands in ["done", "dropped"]))
+      |> Enum.filter(&(not daily? or closed_on?(&1.card, today)))
+      |> Enum.sort_by(&{-micro(&1.card.closed_at), &1.card.id})
 
-      closed =
-        visible
-        |> Enum.filter(&(&1.card.stands in ["done", "dropped"]))
-        |> Enum.filter(&(not daily? or closed_on?(&1.card, today)))
-        |> Enum.sort_by(&{-micro(&1.card.closed_at), &1.card.id})
+    {open_sent, open_rest} = Enum.split(open, @open_window)
+    {closed_sent, closed_rest} = Enum.split(closed, @closed_window)
+    sent = open_sent ++ closed_sent
+    orders = orders(read.cards)
 
-      {open_sent, open_rest} = Enum.split(open, @open_window)
-      {closed_sent, closed_rest} = Enum.split(closed, @closed_window)
-      sent = open_sent ++ closed_sent
-      orders = orders(read.cards)
+    own =
+      if daily? do
+        @daily
+        |> own_item(Date.to_iso8601(today.date), nil, standing(open ++ closed, read))
+        |> Map.put(:at, thread.last_message_at || thread.inserted_at)
+      else
+        summary(thread, read)
+      end
+      |> Map.merge(%{
+        open_more: length(open_rest),
+        closed_more: length(closed_rest),
+        jobs_more: read.jobs_more,
+        threads_more: nil
+      })
+      |> Map.merge(extra)
 
-      own =
-        if daily? do
-          @daily
-          |> own_item(Date.to_iso8601(today.date), nil, standing(open ++ closed, read))
-          |> Map.put(:at, thread.last_message_at || thread.inserted_at)
-        else
-          summary(thread, read)
-        end
-        |> Map.merge(%{
-          open_more: length(open_rest),
-          closed_more: length(closed_rest),
-          jobs_more: read.jobs_more,
-          threads_more: nil
-        })
-        |> Map.merge(extra)
+    cards = Enum.map(sent, &card_item(&1, orders[&1.card.id]))
+    jobs = Enum.flat_map(sent, &per_card(&1, :jobs, fn job -> job_item(job, &1.card.id) end))
 
-      cards = Enum.map(sent, &card_item(&1, orders[&1.card.id]))
-      jobs = Enum.flat_map(sent, &per_card(&1, :jobs, fn job -> job_item(job, &1.card.id) end))
+    files =
+      Enum.flat_map(sent, &per_card(&1, :files, fn file -> file_item(file, &1.card.id) end))
 
-      files =
-        Enum.flat_map(sent, &per_card(&1, :files, fn file -> file_item(file, &1.card.id) end))
-
-      {:ok, [own | cards] ++ jobs ++ Enum.map(read.jobs, &job_item(&1, nil)) ++ files}
-    end
+    [own | cards] ++ jobs ++ Enum.map(read.jobs, &job_item(&1, nil)) ++ files
   end
 
   # A card's newest jobs or files, those its window sends.
