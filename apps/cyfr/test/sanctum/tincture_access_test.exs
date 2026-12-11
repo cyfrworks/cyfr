@@ -23,6 +23,8 @@ defmodule Sanctum.TinctureAccessTest do
     def get_entry(_ctx, _name, _version, _publisher, _type), do: failed()
     @impl true
     def frame_kind(_ctx), do: failed()
+    @impl true
+    def default_canvas(_ctx), do: failed()
 
     defp failed, do: {:error, %RuntimeError{message: @canary}}
   end
@@ -41,6 +43,8 @@ defmodule Sanctum.TinctureAccessTest do
     def get_entry(_ctx, _name, _version, _publisher, _type), do: failed()
     @impl true
     def frame_kind(_ctx), do: failed()
+    @impl true
+    def default_canvas(_ctx), do: failed()
 
     defp failed, do: {:error, %{__exception__: true, __struct__: RaisingFacts.canary()}}
   end

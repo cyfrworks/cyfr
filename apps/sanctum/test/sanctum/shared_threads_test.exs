@@ -1162,6 +1162,190 @@ defmodule Sanctum.SharedThreadsTest do
                SharedThreads.toggles(instance(), carol, id, true, true)
     end
   end
+
+  describe "the making's copy of its maker's default canvas" do
+    @other "sha256:" <> String.duplicate("e", 64)
+
+    # The port is one process-wide term, and an umbrella's run installs the
+    # host's: these cases install the stand-in that answers each case's
+    # default canvas, the previous port put back first on exit.
+    setup do
+      previous = Sanctum.Consent.Entries.impl!()
+      on_exit(fn -> Sanctum.Consent.Entries.install!(previous) end)
+      Sanctum.Consent.Entries.install!(Sanctum.Test.Entries)
+      :ok
+    end
+
+    # The maker's default canvas as the entry-facts port answers it, for
+    # their own athanor alone: anyone else's context reads none.
+    defp default_canvas!(maker, version) do
+      athanor = Sanctum.Test.People.athanor!(maker).id
+
+      Sanctum.Test.Entries.put_default_canvas(fn
+        %Sanctum.Context{user_id: ^maker, athanor_id: ^athanor} -> {:ok, version}
+        _someone_else -> {:error, {:not_found, "canvas", "default"}}
+      end)
+    end
+
+    defp page_files!(user_id, thread_id) do
+      {:ok, %{segments: segments} = page} = SharedThreads.page(instance(), user_id, thread_id)
+      {:ok, html} = Arca.get(Prima.Actor.system(instance()), segments ++ ["index.html"])
+      {page.version_digest, html}
+    end
+
+    defp no_page?(user_id, thread_id),
+      do:
+        SharedThreads.page(instance(), user_id, thread_id) ==
+          {:error, {:not_found, "Page", thread_id}}
+
+    test "a thread made holds its maker's default canvas whole, served to a member with nothing installed",
+         %{alice: alice, bob: bob} do
+      default_canvas!(alice, version!(alice))
+      thread = thread!(alice) |> seated!(alice, [bob])
+
+      assert page_files!(bob, thread.id) == {@digest, "<p>board</p>"}
+
+      assert {:ok, %{page_ref: "t:acme.board:1.0.0", page_by: ^alice}} =
+               Arca.SharedThreads.get(Prima.Actor.system(instance()), thread.id)
+    end
+
+    test "a pair made holds its maker's default canvas; a pair found copies nothing",
+         %{alice: alice, bob: bob} do
+      thread!(alice) |> seated!(alice, [bob])
+      default_canvas!(bob, version!(bob))
+      {:ok, pair} = SharedThreads.pair(instance(), bob, alice)
+
+      assert page_files!(alice, pair.id) == {@digest, "<p>board</p>"}
+
+      test = self()
+
+      Sanctum.Test.Entries.put_default_canvas(fn _ctx ->
+        send(test, :asked)
+        {:ok, %{version!(alice) | version_digest: @other}}
+      end)
+
+      assert {:ok, %{id: found}} = SharedThreads.pair(instance(), alice, bob)
+      assert found == pair.id
+      refute_received :asked
+      assert {@digest, _html} = page_files!(bob, pair.id)
+    end
+
+    test "a default not installed, one that is no canvas, one unreadable or a copy that fails leaves the thread made with no page, its chat working",
+         %{alice: alice} do
+      answers = [
+        {:error, {:not_found, "canvas", "default"}},
+        {:ok, version!(alice, %Prima.Manifest.Tincture{})},
+        {:error, :entry_facts_unavailable},
+        # A digest no copy can be filed under: the placement refuses it.
+        {:ok, %{version!(alice) | version_digest: "sha256:not-a-digest"}}
+      ]
+
+      for answer <- answers do
+        Sanctum.Test.Entries.put_default_canvas(answer)
+        assert {:ok, %{id: id}} = SharedThreads.create(instance(), alice, "Plans")
+        assert no_page?(alice, id), "a page was placed for #{inspect(answer)}"
+        assert stored(id) == []
+        assert {:ok, _line} = SharedThreads.post(instance(), alice, id, "still here")
+      end
+    end
+
+    test "a page a member placed after the making committed and before its copy stands",
+         %{alice: alice, bob: bob} do
+      test = self()
+      placed = version!(bob)
+      maker = version!(alice)
+      athanor = Sanctum.Test.People.athanor!(alice).id
+
+      {pid, ref} =
+        spawn_monitor(fn ->
+          Sanctum.Test.Entries.put_default_canvas(fn %{athanor_id: ^athanor} ->
+            send(test, {:asked, self()})
+
+            receive do
+              :go -> {:ok, %{maker | version_digest: @other}}
+            end
+          end)
+
+          send(test, {:made, SharedThreads.create(instance(), alice, "Plans")})
+        end)
+
+      assert_receive {:asked, ^pid}, 5_000
+      {:ok, [%{id: id}]} = SharedThreads.list(instance(), alice)
+      {:ok, :added} = SharedThreads.add(instance(), alice, id, user_id: bob)
+      {:ok, _} = SharedThreads.set_page(id, ctx!(bob), placed, nil)
+
+      send(pid, :go)
+      assert_receive {:made, {:ok, %{id: ^id}}}, 5_000
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}
+
+      assert {@digest, "<p>board</p>"} = page_files!(alice, id)
+
+      assert {:ok, %{page_by: ^bob}} =
+               Arca.SharedThreads.get(Prima.Actor.system(instance()), id)
+
+      assert {:ok, [_one_copy]} =
+               Arca.list(Prima.Actor.system(instance()), ["shared", id, "page"])
+    end
+
+    test "a maker that dies before the copy leaves the thread made, its chat working, with no page; a half copy is never served",
+         %{alice: alice, bob: bob} do
+      test = self()
+
+      {pid, ref} =
+        spawn_monitor(fn ->
+          Sanctum.Test.Entries.put_default_canvas(fn _ctx ->
+            send(test, {:asked, self()})
+
+            receive do
+              :never -> :ok
+            end
+          end)
+
+          SharedThreads.create(instance(), alice, "Plans")
+        end)
+
+      assert_receive {:asked, ^pid}, 5_000
+      Process.exit(pid, :kill)
+      assert_receive {:DOWN, ^ref, :process, ^pid, :killed}
+
+      {:ok, [%{id: id}]} = SharedThreads.list(instance(), alice)
+      assert no_page?(alice, id)
+      {:ok, :added} = SharedThreads.add(instance(), alice, id, user_id: bob)
+      assert {:ok, _line} = SharedThreads.post(instance(), bob, id, "still here")
+
+      # What a death in the middle of the copy leaves: files and no
+      # manifest, under a folder the row does not name.
+      half = ["shared", id, "page", String.duplicate("d", 64)]
+      :ok = Arca.put(Prima.Actor.system(instance()), half ++ ["files", "index.html"], "<p>")
+      assert no_page?(bob, id)
+
+      {:ok, _} = SharedThreads.set_page(id, ctx!(bob), version!(bob), nil)
+      assert page_files!(alice, id) == {@digest, "<p>board</p>"}
+
+      assert {:ok, [_one_copy]} =
+               Arca.list(Prima.Actor.system(instance()), ["shared", id, "page"])
+    end
+
+    test "the copy is the thread's: it holds after its maker changes their default, removes that version and leaves",
+         %{alice: alice, bob: bob} do
+      default_canvas!(alice, version!(alice))
+      thread = thread!(alice) |> seated!(alice, [bob])
+
+      default_canvas!(alice, %{version!(alice) | version_digest: @other})
+      assert page_files!(bob, thread.id) == {@digest, "<p>board</p>"}
+
+      :ok =
+        Arca.delete_tree(
+          Sanctum.Context.actor(ctx!(alice)),
+          Prima.EntryPath.version_dir("t", "acme", "board", "1.0.0")
+        )
+
+      assert page_files!(bob, thread.id) == {@digest, "<p>board</p>"}
+
+      {:ok, _} = SharedThreads.leave(instance(), alice, thread.id)
+      assert page_files!(bob, thread.id) == {@digest, "<p>board</p>"}
+    end
+  end
 end
 
 defmodule Sanctum.SharedThreadsReadThenWriteTest do

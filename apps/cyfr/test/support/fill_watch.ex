@@ -53,5 +53,8 @@ defmodule Cyfr.Test.FillWatch do
   @impl true
   def frame_kind(ctx), do: real().frame_kind(ctx)
 
+  @impl true
+  def default_canvas(ctx), do: real().default_canvas(ctx)
+
   defp real, do: :persistent_term.get(@real)
 end

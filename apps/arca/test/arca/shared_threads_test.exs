@@ -492,6 +492,63 @@ defmodule Arca.SharedThreadsTest do
       assert {:error, :cross_tenant} =
                SharedThreads.set_page(Arca.Test.Actor.local(), thread.id, by, page!(by), nil)
     end
+
+    test "the making's placement places its maker's first page in a thread that names none, and a pair's" do
+      {thread, by} = thread!()
+
+      assert {:ok, %{placed: true, revoked: [], thread: %{page_digest: @page_a, page_by: ^by}}} =
+               SharedThreads.place_starter_page(server(), thread.id, by, page!(by))
+
+      {:ok, dir} = SharedThreads.page_dir(thread.id, @page_a)
+      assert {:ok, "<p>board</p>"} = Arca.get(system(), dir ++ ["files", "index.html"])
+      assert {:ok, _manifest} = Arca.get(system(), dir ++ ["manifest.json"])
+
+      [maker, other] = [person(), person()]
+      together!([maker, other])
+      {:ok, {:made, pair}} = SharedThreads.pair(server(), maker, other)
+
+      assert {:ok, %{placed: true, thread: %{page_by: ^maker}}} =
+               SharedThreads.place_starter_page(server(), pair.id, maker, page!(maker))
+    end
+
+    test "the making's placement refuses a thread that names a page, and anyone but its maker, writing nothing" do
+      {thread, by} = thread!()
+      other = person()
+      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, other, by)
+
+      # A member seated in the thread who did not make it.
+      assert {:error, :not_starter} =
+               SharedThreads.place_starter_page(server(), thread.id, other, page!(other))
+
+      assert {:ok, %{page_ref: nil}} = SharedThreads.get(server(), thread.id)
+      assert copies(thread.id) == []
+
+      # A page a member placed after the making stands.
+      {:ok, %{placed: true}} =
+        SharedThreads.set_page(server(), thread.id, other, page!(other), nil)
+
+      assert {:error, :page_named} =
+               SharedThreads.place_starter_page(server(), thread.id, by, page!(by, @page_b))
+
+      assert {:ok, %{page_digest: @page_a, page_by: ^other}} =
+               SharedThreads.get(server(), thread.id)
+
+      assert copies(thread.id) == [String.slice(@page_a, 7, 64)]
+
+      {closed, maker} = thread!()
+      {:ok, _} = SharedThreads.archive(server(), closed.id, maker)
+
+      assert {:error, :archived} =
+               SharedThreads.place_starter_page(server(), closed.id, maker, page!(maker))
+
+      assert {:error, :cross_tenant} =
+               SharedThreads.place_starter_page(
+                 Arca.Test.Actor.local(),
+                 closed.id,
+                 maker,
+                 page!(maker)
+               )
+    end
   end
 end
 

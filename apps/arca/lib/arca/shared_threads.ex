@@ -71,8 +71,9 @@ defmodule Arca.SharedThreads do
 
   A thread's page is one canvas version copied whole under its page
   folder in global storage (`page_dir/2`) and named by the row's
-  `page_ref`, `page_digest` and `page_by` (`set_page/5`). A page is
-  replaced, never removed. Each transition that ends a frame's right to
+  `page_ref`, `page_digest` and `page_by` (`set_page/5`); at its making,
+  its maker's first page is placed only while it names none
+  (`place_starter_page/4`). A page is replaced, never removed. Each transition that ends a frame's right to
   the thread revokes those frames in its own transaction and answers
   their owners (`revoke_frames!/2`): a close every frame bound to the
   thread, a page replaced every frame of the page before.
@@ -80,6 +81,8 @@ defmodule Arca.SharedThreads do
   A row crosses as a plain map (`Arca.Data`). A refusal is `:not_found`,
   `:archived` (a placement in a closed thread),
   `:pair` (a pair has no title and stays ended once archived),
+  `:not_starter` and `:page_named` (a first page placed by anyone but the
+  thread's maker, or once it names one),
   `:not_member` (the caller sits nowhere in the thread), `:not_together`,
   `{:invalid, %{field => [message]}}`, a cap's `{:limit_reached, key, cap}`
   or `{:cap_unverifiable, key}`, `:cross_tenant`, `:not_owner`,
@@ -510,7 +513,6 @@ defmodule Arca.SharedThreads do
              | :missing_grant
              | {:storage, term()}}
           | refusal()
-  # arca:unscoped-ok a shared thread is no athanor's; its page is written under its lock and the placer's seat.
   def set_page(
         %Prima.Actor{scope: :platform} = actor,
         id,
@@ -520,12 +522,64 @@ defmodule Arca.SharedThreads do
       )
       when is_binary(id) and is_binary(by) and is_binary(reference) and is_binary(digest) and
              is_map(manifest) do
+    place(actor, "Arca.SharedThreads.set_page", id, by, page, fn ->
+      if turn, do: turn_stands!(turn)
+      placeable(id, by)
+    end)
+  end
+
+  def set_page(%Prima.Actor{}, _id, _by, _page, _turn), do: {:error, :cross_tenant}
+
+  @doc """
+  Place `page` as the thread `id`'s first page at its making, as `by`,
+  who made it (`created_by`) and sits in it: the placement of
+  `set_page/5` with no turn, held to a thread that names no page under
+  its lock, so a page a member placed after the making committed stands
+  and this one is refused with `:page_named`. `:not_starter` for anyone
+  but the thread's maker. Only the making calls it
+  (`Sanctum.SharedThreads.create/3` and `pair/3`), in a transaction of
+  its own after the one that made the thread.
+  """
+  @spec place_starter_page(Prima.Actor.t(), String.t(), String.t(), page()) ::
+          {:ok, %{thread: row(), revoked: [{String.t(), String.t()}], placed: boolean()}}
+          | {:error,
+             :not_found
+             | :not_member
+             | :not_starter
+             | :page_named
+             | :archived
+             | {:storage, term()}}
+          | refusal()
+  def place_starter_page(
+        %Prima.Actor{scope: :platform} = actor,
+        id,
+        by,
+        %{reference: reference, digest: digest, manifest: manifest} = page
+      )
+      when is_binary(id) and is_binary(by) and is_binary(reference) and is_binary(digest) and
+             is_map(manifest) do
+    place(actor, "Arca.SharedThreads.place_starter_page", id, by, page, fn ->
+      with {:ok, thread} <- placeable(id, by) do
+        cond do
+          thread.created_by != by -> {:error, :not_starter}
+          not is_nil(thread.page_ref) -> {:error, :page_named}
+          true -> {:ok, thread}
+        end
+      end
+    end)
+  end
+
+  def place_starter_page(%Prima.Actor{}, _id, _by, _page), do: {:error, :cross_tenant}
+
+  # One placement, in one transaction under the thread's lock: `held`
+  # locks the thread and answers it, or the refusal; then the copy, the
+  # row and the revocations, and once that committed the clearing.
+  # arca:unscoped-ok a shared thread is no athanor's; its page is written under its lock and the placer's seat.
+  defp place(actor, name, id, by, %{reference: reference, digest: digest} = page, held) do
     with {:ok, dir} <- digest_dir(digest),
          {:ok, placed} <-
-           Arca.Repo.owned(actor.instance, "Arca.SharedThreads.set_page", fn ->
-             if turn, do: turn_stands!(turn)
-
-             with {:ok, thread} <- placeable(id, by) do
+           Arca.Repo.owned(actor.instance, name, fn ->
+             with {:ok, thread} <- held.() do
                if thread.page_ref == reference and thread.page_digest == digest do
                  {:ok, %{thread: thread, revoked: [], placed: false}}
                else
@@ -551,8 +605,6 @@ defmodule Arca.SharedThreads do
       {:ok, placed}
     end
   end
-
-  def set_page(%Prima.Actor{}, _id, _by, _page, _turn), do: {:error, :cross_tenant}
 
   @doc """
   Remove everything under the thread `id`'s page folder but the copy its
