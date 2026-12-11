@@ -3,6 +3,7 @@ import {
   COLUMNS,
   DONE_REFUSED,
   EMPTY,
+  GONE,
   STAYS,
   SAID_MS,
   answerCard,
@@ -14,11 +15,11 @@ import {
   draftOf,
   dropped,
   editNote,
-  editingOf,
   emptyWords,
   endEdit,
   keepDraft,
   keepWords,
+  leftEdits,
   linkWords,
   moveCard,
   openLink,
@@ -26,6 +27,7 @@ import {
   pick,
   prose,
   saveEdit,
+  saveable,
   showFile,
   standing,
   start,
@@ -33,6 +35,7 @@ import {
   type Column,
   type Draft,
   type Editing,
+  type Edits,
   type JobView,
   type Missed,
   type Moving,
@@ -75,6 +78,8 @@ export default function Kanban() {
   const [moving, setMoving] = useState<Map<string, Moving>>(() => new Map());
   const [drag, setDrag] = useState<Drag | null>(null);
   const [said, setSaid] = useState<Said | null>(null);
+  // The open Edits, by card, held here above the cards (`Edits`).
+  const [edits, setEdits] = useState<Edits>(() => new Map());
   const columns = useRef(new Map<string, HTMLElement>());
   const quiet = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -194,6 +199,10 @@ export default function Kanban() {
   };
 
   const note = deliveryNote(state);
+  const gone = leftEdits(
+    edits,
+    view.columns.flatMap((column) => column.cards.map((card) => card.id)),
+  );
   const empty = state.told && view.columns.every((c) => c.cards.length === 0) && view.done.length === 0 && view.finished === 0;
   const keep = (id: string) => (el: HTMLElement | null) => {
     if (el) columns.current.set(id, el);
@@ -213,6 +222,9 @@ export default function Kanban() {
       {note && <p className="note">{note}</p>}
       {state.refusal && <p className="refusal">{state.refusal}</p>}
       {empty && <p className="empty">{emptyWords(state.thread)}</p>}
+      {gone.map((open) => (
+        <LeftEdit key={open.edit.card} open={open} close={() => setEdits((now) => endEdit(now, open.edit))} />
+      ))}
       <div className="board">
         {view.columns.map((column) => (
           <section
@@ -233,6 +245,8 @@ export default function Kanban() {
               <CardItem
                 key={card.id}
                 card={card}
+                open={edits.get(card.id) ?? null}
+                setEdits={setEdits}
                 drag={drag && drag.card === card.id ? drag : null}
                 said={said && said.card === card.id ? said.text : null}
                 say={(text) => say(card.id, text)}
@@ -266,6 +280,8 @@ export default function Kanban() {
 // the pointer, and pressed, by a tap or a key, offers the other columns.
 function CardItem({
   card,
+  open,
+  setEdits,
   drag,
   said,
   say,
@@ -273,14 +289,14 @@ function CardItem({
   move,
 }: {
   card: CardView;
+  open: Editing | null;
+  setEdits: (change: (edits: Edits) => Edits) => void;
   drag: Drag | null;
   said: string | null;
   say: (text: string | null) => void;
   press: (card: CardView, event: ReactPointerEvent<HTMLElement>) => void;
   move: (card: CardView, column: Column) => void;
 }) {
-  const [open, setOpen] = useState<Editing | null>(() => editingOf(card));
-  const [sending, setSending] = useState(false);
   const now = open && standing(open.edit, card);
   const [choosing, setChoosing] = useState(false);
   const moveButton = useRef<HTMLButtonElement>(null);
@@ -298,12 +314,12 @@ function CardItem({
   }, [choosing]);
 
   const classes = ["item", card.kind && `kind-${card.kind}`, card.waits && "waits", drag && "lifted"];
-  const begin = () => setOpen(beginEdit(card));
-  const write = (values: { title: string; text: string }) => open && setOpen(keepWords(open, values));
-  const close = () => {
-    if (open) endEdit(open);
-    setOpen(null);
-  };
+  const begin = () => setEdits((edits) => beginEdit(edits, card));
+  const write = (values: { title: string; text: string }) => open && setEdits((edits) => keepWords(edits, open.edit, values));
+  // Closes this Edit wherever its card is drawn by then.
+  const close = () => open && setEdits((edits) => endEdit(edits, open.edit));
+  // A Save's sending is its Edit's (`edit.sent`): a new map draws it again.
+  const redraw = () => setEdits((edits) => new Map(edits));
   // A Save that stands closes Edit; one refused keeps the person's words in
   // it, to be saved again or cancelled.
   const saved = (reason: string | null | undefined) => {
@@ -344,8 +360,8 @@ function CardItem({
           />
           {editNote(open.edit, card) && <p className="reason">{editNote(open.edit, card)}</p>}
           <div className="acts">
-            {!sending && (
-              <button type="button" className="chip action" onClick={() => saveEdit(cyfr, open.edit, open.values, setSending).then(saved)}>
+            {saveable(open.edit, card) && (
+              <button type="button" className="chip action" onClick={() => saveEdit(cyfr, open.edit, open.values, redraw).then(saved)}>
                 <b>Save</b>
               </button>
             )}
@@ -423,6 +439,28 @@ function CardItem({
           ))}
         </div>
       )}
+    </article>
+  );
+}
+
+// An Edit whose card is no longer open: the person's words, to copy, and
+// why there is no Save; Close lets them go.
+function LeftEdit({ open, close }: { open: Editing; close: () => void }) {
+  return (
+    <article className="item">
+      <div className="edit">
+        <p className="muted">
+          Your edit of <b>{open.edit.read.title}</b>
+        </p>
+        <input aria-label="Title" readOnly value={open.values.title} />
+        <textarea aria-label="Text" rows={3} readOnly value={open.values.text} />
+        <p className="reason">{GONE}</p>
+        <div className="acts">
+          <button type="button" className="chip" onClick={close}>
+            Close
+          </button>
+        </div>
+      </div>
     </article>
   );
 }

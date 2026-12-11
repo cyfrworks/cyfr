@@ -671,47 +671,68 @@ export function openEdit(card: CardView): Edit {
   return { card: card.id, read: { title: card.title, text: card.text }, base: card.revision, opened: card.revision, sent: false };
 }
 
-// An open Edit and the words in it, kept per card here and not in the card
-// drawn: a change made on another screen can draw the card again in
-// another column, and the Edit drawn there finds the person's words.
+// An open Edit and the words in it. The page holds its open Edits by their
+// card's id, above the cards it draws and never in a card's own state: a
+// change made on another screen can draw a card again elsewhere, where its
+// Edit finds the person's words, and a Save's answer reaches its Edit
+// wherever the card is drawn by then.
 export interface Editing {
   edit: Edit;
   values: { title: string; text: string };
 }
 
-const editing = new Map<string, Editing>();
+export type Edits = ReadonlyMap<string, Editing>;
 
-// The Edit open on `card`, or null.
-export function editingOf(card: CardView): Editing | null {
-  return editing.get(card.id) ?? null;
-}
-
-// Opens an Edit of `card`, for the person's press on Edit.
-export function beginEdit(card: CardView): Editing {
+// `edits` with an Edit of `card` opened, for the person's press on Edit.
+export function beginEdit(edits: Edits, card: CardView): Edits {
   const edit = openEdit(card);
-  const open = { edit, values: edit.read };
-  editing.set(card.id, open);
-  return open;
+  return new Map(edits).set(card.id, { edit, values: edit.read });
 }
 
-// Keeps the words the person wrote in an open Edit, and answers it.
-export function keepWords(open: Editing, values: { title: string; text: string }): Editing {
-  const next = { ...open, values };
-  editing.set(open.edit.card, next);
+// `edits` with the words the person wrote in `edit`, while it is open.
+export function keepWords(edits: Edits, edit: Edit, values: { title: string; text: string }): Edits {
+  if (edits.get(edit.card)?.edit !== edit) return edits;
+  return new Map(edits).set(edit.card, { edit, values });
+}
+
+// `edits` without `edit`, its words let go: Cancel, Close, or a Save that
+// stands, wherever its card is drawn by then. A later Edit of the same card
+// stays.
+export function endEdit(edits: Edits, edit: Edit): Edits {
+  if (edits.get(edit.card)?.edit !== edit) return edits;
+  const next = new Map(edits);
+  next.delete(edit.card);
   return next;
 }
 
-// Closes an Edit, letting its words go: Cancel, or a Save that stands.
-export function endEdit(open: Editing): void {
-  editing.delete(open.edit.card);
+// The Edits whose card the page no longer draws open, `open` being the ids
+// of those it does: finished, dismissed or deleted meanwhile. Each stays
+// with the person's words to copy and GONE, and offers no Save.
+export function leftEdits(edits: Edits, open: Iterable<string>): Editing[] {
+  const drawn = new Set(open);
+  return [...edits.values()].filter(({ edit }) => !drawn.has(edit.card));
 }
 
-// What an open Edit says once its card changed after the Edit began, the
-// card as it stands drawn above the person's words (`standing`).
+export const GONE = "This card was finished or removed, so your change can't be saved to it. Your words stay here to copy.";
+
+// What an open Edit says: that a Save was refused `stale` and the card as
+// it now stands is on its way (COMING); that the card changed while the
+// person was typing (CHANGED); that the refused Save's card now stands
+// above the words, a second Save replacing it (UNSAVED); or nothing.
 export const CHANGED = "This card changed while you were typing; it now reads as shown above. Your words stay here until you save or cancel.";
+export const COMING = "Not saved: this card changed while you were typing. The card as it now stands is on its way, and Save comes back once it is shown above.";
+export const UNSAVED = "Not saved: this card changed while you were typing; it now reads as shown above. Save again to replace it with your words.";
 
 export function editNote(edit: Edit, card: CardView): string | null {
-  return card.revision > edit.base ? CHANGED : null;
+  if (edit.base > card.revision) return COMING;
+  if (card.revision > edit.base) return CHANGED;
+  return edit.base > edit.opened ? UNSAVED : null;
+}
+
+// Whether Save is offered: not while one is on its way, nor until the card
+// as a stale Save's refusal says it stands is drawn above the words.
+export function saveable(edit: Edit, card: CardView): boolean {
+  return !edit.sent && card.revision >= edit.base;
 }
 
 // The card's title and text as they stand now, drawn above an open Edit's
@@ -720,10 +741,6 @@ export function editNote(edit: Edit, card: CardView): string | null {
 export function standing(edit: Edit, card: CardView): { title: string; text: string } | null {
   return card.revision > edit.opened ? { title: card.title, text: card.text } : null;
 }
-
-// What a Save refused `stale` says: the person's words stay in Edit, which
-// now names the card's revision that stands as its base.
-export const UNSAVED = "Not saved: this card changed while you were typing; it now reads as shown above. Save again to replace it with your words.";
 
 // The change Save makes: the fields the person changed from what they read
 // when Edit opened; null when they changed nothing.
@@ -735,10 +752,11 @@ export function editAct(edit: Edit, values: { title: string; text: string }): Ac
 }
 
 // Saves an Edit, for the person's Save. Its answer is null once the change
-// stands or nothing changed, the words said when it was not taken (UNSAVED
-// for one refused `stale`, the Edit then based on the revision that
-// stands), and undefined for a Save pressed while one is on its way or
-// stands.
+// stands or nothing changed, the words said when it was not taken, and
+// undefined when nothing is to be said: a Save pressed while one is on its
+// way or stands, or one refused `stale`, the Edit then based on the
+// revision that stands and its note saying so (`editNote`). `sending`
+// hears when a send leaves and when its answer comes (`edit.sent`).
 export function saveEdit(
   sdk: Sdk,
   edit: Edit,
@@ -757,7 +775,7 @@ export function saveEdit(
   return sendCard(sdk, act, heard).then((said) => {
     if (said !== null) edit.sent = false;
     sending(false);
-    return said === STALE ? UNSAVED : said;
+    return said === STALE ? undefined : said;
   });
 }
 

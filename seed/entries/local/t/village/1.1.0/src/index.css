@@ -392,6 +392,11 @@ body {
   margin-top: 2px;
 }
 
+/* An Edit whose card is gone, kept in the heading with the person's words. */
+.pop.left {
+  position: static;
+}
+
 .pop .answer,
 .pop .edit {
   display: flex;
