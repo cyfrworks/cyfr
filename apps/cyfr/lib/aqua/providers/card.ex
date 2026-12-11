@@ -550,6 +550,9 @@ defmodule Aqua.Providers.Card do
     |> counted(card)
   end
 
+  # A listed card names the member of the fields it shows alone.
+  @shared_listed ~w(kind mark title params)
+
   defp shared_item(%{card: card, key: key}, closed?) do
     item = %{
       key: key,
@@ -557,7 +560,7 @@ defmodule Aqua.Providers.Card do
       mark: card.fields["mark"],
       title: card.fields["title"],
       params: card.fields["params"],
-      by: field_by(card),
+      by: Map.take(field_by(card), @shared_listed),
       revision: card.revision
     }
 

@@ -438,9 +438,9 @@ defmodule Arca.TurnStorage do
     if is_nil(Arca.SharedThreads.lock!(thread_id)), do: Arca.Repo.rollback(:seat_gone)
 
     case Arca.SharedThreadMembers.take_marks!(actor, thread_id) do
-      {:ok, %{told_seq: ^seq, told_revision: ^revision}} -> :ok
-      {:ok, %{told_seq: nil}} -> Arca.Repo.rollback(:unmarked)
-      {:ok, _moved} -> Arca.Repo.rollback(:marks_moved)
+      %{told_seq: ^seq, told_revision: ^revision} -> :ok
+      %{told_seq: nil} -> Arca.Repo.rollback(:unmarked)
+      %{} -> Arca.Repo.rollback(:marks_moved)
       :none -> Arca.Repo.rollback(:seat_gone)
     end
 
