@@ -1010,8 +1010,9 @@ defmodule Prism.Frames do
     do: transition(t, key, &%{&1 | placement: placement, stack: stack, minimised: minimised})
 
   @doc """
-  Discard every frame whose tincture `cards` no longer lists, and settle
-  visibility.
+  Discard every frame whose tincture `cards`, the person's own, no longer
+  lists, and settle visibility. A visit's frame is the share's, never the
+  person's registry's: what ends it is the share's end.
   """
   @spec prune(Context.t(), t(), [card()]) :: t()
   def prune(%Context{} = ctx, %__MODULE__{} = t, cards) do
@@ -1019,7 +1020,7 @@ defmodule Prism.Frames do
 
     t
     |> list()
-    |> Enum.reject(&MapSet.member?(listed, &1.tincture_id))
+    |> Enum.reject(&(&1.share != nil or MapSet.member?(listed, &1.tincture_id)))
     |> Enum.reduce(t, &drop(ctx, &2, &1.key))
     |> then(&settle(ctx, &1))
   end

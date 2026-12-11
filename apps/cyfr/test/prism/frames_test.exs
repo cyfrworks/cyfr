@@ -929,6 +929,21 @@ defmodule Prism.FramesTest do
       assert {:error, :not_found} = TinctureAuth.frame_binding(owner, id)
     end
 
+    test "a refresh of the visitor's own tinctures keeps the visit open",
+         %{visitor: visitor, share: share, visit: visit} do
+      own = installed!(visitor, "clock", %{"entry" => "index.html"})
+      key = {:full, share.id}
+      t = Frames.launch(visitor, Frames.new(), own)
+      t = Frames.visit(visitor, t, share.id, visit)
+      %{credential_id: id} = Frames.get(t, key)
+
+      t = Frames.prune(visitor, t, [])
+
+      assert Enum.map(Frames.list(t), & &1.key) == [key]
+      assert %{state: :live, credential_id: ^id} = Frames.get(t, key)
+      assert {:ok, %{state: "active"}} = state(visitor, id)
+    end
+
     test "renews, suspends, resumes and closes under the visitor's own context",
          %{owner: owner, visitor: visitor, notes: notes, share: share, visit: visit} do
       own = installed!(visitor, "clock", %{"entry" => "index.html"})
