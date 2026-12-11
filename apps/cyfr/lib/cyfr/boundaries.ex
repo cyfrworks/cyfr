@@ -2208,6 +2208,10 @@ defmodule Cyfr.Boundaries do
       consume_validation: 3,
       frame_binding: 2,
       mint_asset_credential: 2,
+      # A shared thread's page: its files' credential names the thread
+      # (`Prism.Frames.open_thread/4`), and the routes read the thread's
+      # copy through the credential (`shared_page/3`).
+      mint_asset_credential: 3,
       mint_frame_credential: 4,
       mint_frame_credential: 5,
       mint_playground_credential: 2,
@@ -2216,6 +2220,7 @@ defmodule Cyfr.Boundaries do
       renew_frame: 2,
       resume_frame: 2,
       revoke_frame: 2,
+      shared_page: 3,
       suspend_frame: 2,
       verify_asset_credential: 3,
       verify_playground_credential: 3
