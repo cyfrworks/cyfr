@@ -624,35 +624,40 @@ defmodule PrismWeb.SharedThreadLive do
           </div>
         </div>
 
+        <%!-- Two lines at every width, neither wrapping: the chat below
+        follows its newest post through a narrowing only while this
+        header's height holds. --%>
         <fieldset
           :if={@thread != nil and is_nil(@gone)}
           id="shared-canvas-changes"
-          class="flex items-center gap-2 text-xs text-gray-400"
+          class="text-xs text-gray-400"
         >
-          <legend class="contents">Tell my Aqua about canvas changes</legend>
-          <button
-            :for={
-              {which, label, on} <- [
-                {"mine", "Mine", own_toggles(assigns).send_mine},
-                {"others", "Other people's", own_toggles(assigns).send_others}
-              ]
-            }
-            type="button"
-            id={"shared-canvas-changes-" <> which}
-            role="switch"
-            aria-checked={to_string(on)}
-            phx-click="canvas_changes"
-            phx-value-which={which}
-            class={[
-              "rounded px-2 py-0.5",
-              if(on,
-                do: "bg-blue-600 text-white",
-                else: "border border-gray-700 text-gray-400 hover:bg-gray-800"
-              )
-            ]}
-          >
-            {label}
-          </button>
+          <legend class="truncate">Tell my Aqua about canvas changes</legend>
+          <div class="mt-1 flex gap-2 whitespace-nowrap">
+            <button
+              :for={
+                {which, label, on} <- [
+                  {"mine", "Mine", own_toggles(assigns).send_mine},
+                  {"others", "Other people's", own_toggles(assigns).send_others}
+                ]
+              }
+              type="button"
+              id={"shared-canvas-changes-" <> which}
+              role="switch"
+              aria-checked={to_string(on)}
+              phx-click="canvas_changes"
+              phx-value-which={which}
+              class={[
+                "rounded px-2 py-0.5",
+                if(on,
+                  do: "bg-blue-600 text-white",
+                  else: "border border-gray-700 text-gray-400 hover:bg-gray-800"
+                )
+              ]}
+            >
+              {label}
+            </button>
+          </div>
         </fieldset>
 
         <form
