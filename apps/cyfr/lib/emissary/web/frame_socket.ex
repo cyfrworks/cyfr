@@ -1253,7 +1253,8 @@ defmodule Emissary.Web.FrameSocket do
     case FrameAdmission.frame(state.instance, caller.bearer, state.client_ip,
            path: state.path,
            entry: state.entry,
-           held: true
+           held: true,
+           share: FrameAdmission.held_share(caller.ctx)
          ) do
       {:ok, held} ->
         state = %{state | caller: held}

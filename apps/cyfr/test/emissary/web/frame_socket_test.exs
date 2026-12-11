@@ -463,15 +463,24 @@ defmodule Emissary.Web.FrameSocketTest do
   # A suspended frame is the shell's to show again, and its end says so
   # beside the refusal, so the SDK opens its streams again once shown; a
   # revoked bearer opens nothing, and its end names no reason.
+  # A frame of the person's own and a shared thread's answer so alike: a
+  # visit's end is the visit's alone.
   for {act, class, reason} <- [
         {:suspend_frame, "forbidden", "frame_suspended"},
         {:revoke_frame, "unauthenticated", nil}
-      ] do
-    @tag act: act, class: class, reason: reason
-    test "a frame's #{act} ends every subscription at its announcement",
-         %{source: source, act: act, class: class, reason: reason} do
+      ],
+      thread <- [nil, "thread_x"] do
+    @tag act: act, class: class, reason: reason, thread: thread
+    test "a frame's #{act} ends every subscription at its announcement (thread #{inspect(thread)})",
+         %{source: source, act: act, class: class, reason: reason, thread: thread} do
       fresh_for_the_case!()
-      frame = canvas_frame!(source)
+      name = "sock-canvas-#{System.unique_integer([:positive])}"
+
+      frame =
+        frame!(source, name, canvas!(source, name, %{"data" => ["connections.changes"]}),
+          thread: thread
+        )
+
       socket = Socket.connect({:canvas, frame.frame_id})
 
       for sub <- [1, 2] do
@@ -2324,6 +2333,47 @@ defmodule Emissary.Web.FrameSocketTest do
       end
 
       socket
+    end
+
+    # Revalidation reads the frame's credential row, then its share, and a
+    # revoke commits both at once: it lands after both reads or between
+    # them, each order taken here on purpose. Either way the visit ends by
+    # the one refusal.
+    for order <- [:after_both, :between] do
+      @tag order: order
+      test "a revoke ends a visit's subscriptions by one refusal, #{order} of the reads",
+           %{source: source, order: order} do
+        fresh_for_the_case!()
+        visitor = person!("visitor-#{System.unique_integer([:positive])}")
+        %{share: share} = visited_app!(source)
+        frame = visit_frame!(visitor, share)
+        socket = window!(frame, ["frame.state"])
+
+        case order do
+          :after_both ->
+            :ok = Sanctum.Shares.revoke(source, share.id)
+
+          :between ->
+            {1, _} =
+              Arca.Repo.update_all(from(s in Arca.Schemas.Share, where: s.id == ^share.id),
+                set: [status: "revoked"]
+              )
+
+            :ok =
+              Cyfr.Bus.broadcast_global(
+                Arca.Test.SuiteBoot.instance(),
+                Cyfr.Bus.caller_invalidated_global(),
+                Cyfr.Bus.CallerInvalidated.new("any")
+              )
+        end
+
+        moved = Compendium.frame_moved()
+
+        assert %{"type" => "ended", "error" => %{"class" => "forbidden", "message" => message}} =
+                 answer(socket, 1)
+
+        assert message == moved.message
+      end
     end
 
     test "the owner's window and a visit put, tell and hear one state, `by` and `from` naming " <>
