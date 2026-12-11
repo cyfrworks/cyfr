@@ -259,6 +259,7 @@ defmodule Prima.RefusalTest do
     {:thread_in_use, :conflict},
     {:not_addressable, :forbidden},
     {:not_in_a_turn, :forbidden},
+    {{:stale, 3}, :stale},
     {:aqua_line_by_person, :forbidden},
     {:schedule_by_reagent, :forbidden},
     {:schedule_turn_not_yours, :forbidden},
@@ -635,8 +636,8 @@ defmodule Prima.RefusalTest do
              } = Refusal.classify(:projection_unavailable)
     end
 
-    test "every class has a sentence, and the table reaches all fifteen" do
-      assert length(Refusal.classes()) == 15
+    test "every class has a sentence, and the table reaches all sixteen" do
+      assert length(Refusal.classes()) == 16
 
       reached = @rostered |> Enum.map(&elem(&1, 1)) |> MapSet.new()
       assert reached == MapSet.new(Refusal.classes())
@@ -645,6 +646,25 @@ defmodule Prima.RefusalTest do
         {reason, ^class} = Enum.find(@rostered, &(elem(&1, 1) == class))
         assert Refusal.classify(reason).message =~ ~r/\w/
       end
+    end
+
+    test "a change on an older revision is refused stale, keeping the revision that stands" do
+      assert %Refusal{class: :stale, reason: {:stale, 3}, message: message} =
+               Refusal.classify({:stale, 3})
+
+      assert message =~ "read it again"
+      assert Refusal.http_status(:stale) == 409
+
+      # A turn's own `:stale` stays a conflict: its state moved on.
+      assert %Refusal{class: :conflict} = Refusal.classify(:stale)
+    end
+
+    test "only a person's own Aqua, in a turn of its own, reads or writes their shared threads" do
+      assert %Refusal{
+               class: :forbidden,
+               message: "Only your Aqua does this, in a turn of its own"
+             } =
+               Refusal.classify(:not_in_a_turn)
     end
 
     test "every access and setup row reads as its class and its words" do
@@ -753,7 +773,7 @@ defmodule Prima.RefusalTest do
                             endpoints_immutable disclosure_refused not_offered
                             owner_not_standing)a)
 
-      assert length(Refusal.classes()) == 15
+      assert length(Refusal.classes()) == 16
 
       for reason <- Refusal.credential_reasons() do
         refusal = Refusal.classify(reason)

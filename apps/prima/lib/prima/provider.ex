@@ -53,8 +53,11 @@ defmodule Prima.Provider do
         caller's frame opening is bound to (`Sanctum.Context`'s
         `frame_thread`): the gate supplies it, refuses any other, and
         refuses a caller whose frame is bound to no thread or that came
-        from no frame. A bound stream has a subject grammar, which the
-        holder's id or the thread must also match.
+        from no frame; or `:frame` for a stream whose subject is the scope
+        of the caller's frame (its thread, the shelf or its tincture): the
+        gate supplies it as it supplies a thread-bound stream's. A bound
+        stream has a subject grammar, which the holder's id, the thread or
+        the scope must also match.
       * `deadline_bound` — the longest a grant on it lives, in seconds; a
         grant's own deadline is never later.
       * `shape` — `nil`, or the normalized `Prima.Canvas.Shape` of its
@@ -65,8 +68,10 @@ defmodule Prima.Provider do
         draws beside the stream's name. A stream with a shape carries one;
         a stream with none needs none.
       * `refresh` — `nil`, or `{module, function}`, called with the context
-        and the subject and answering `{:ok, [payload]}`: the current state
-        a subscriber is handed before the live events.
+        and the subject and answering `{:ok, [payload]}`, or
+        `{:ok, [payload], %{revision: n}}` for a picture that carries its
+        own revision, an empty one's included (`frame.state`): the current
+        state a subscriber is handed before the live events.
       * `filter` — `nil`, or a projected field whose value must equal the
         grant's subject for a payload to be delivered, for a stream whose
         subject selects payloads on one exact topic rather than naming the
@@ -89,7 +94,11 @@ defmodule Prima.Provider do
         fresh one is stale; its deliverer reads it again before then.
     """
 
-    @type bind :: :holder | :thread | nil
+    @type bind :: :holder | :thread | :frame | nil
+
+    @typedoc "What a stream's refresh answers: the picture's items, and perhaps its revision."
+    @type refreshed ::
+            {:ok, [map()]} | {:ok, [map()], %{revision: non_neg_integer()}} | {:error, term()}
 
     @type t :: %__MODULE__{
             name: String.t(),
@@ -138,7 +147,7 @@ defmodule Prima.Provider do
     Whether `stream` is a well-formed declaration: a stream name, an atom
     topic, a non-empty list of distinct field names, a subject grammar that
     compiles and is anchored at both ends (or none), a binding of `nil`,
-    `:holder` or `:thread` (a bound stream with a grammar), a positive bound,
+    `:holder`, `:thread` or `:frame` (a bound stream with a grammar), a positive bound,
     a `shape`, `refresh` and `filter` each `nil` or as `t:t/0` describes,
     `reads` one non-blank line, holding none of `Prima.Card.line_breaks/0`,
     on a stream with a shape and `nil` or such a line on any other, and the
@@ -223,11 +232,11 @@ defmodule Prima.Provider do
 
     @doc """
     Whether the gate supplies the stream's subject: its grant holder's own
-    user id (`bind: :holder`) or the thread of the caller's frame opening
-    (`bind: :thread`).
+    user id (`bind: :holder`), the thread of the caller's frame opening
+    (`bind: :thread`) or its frame's scope (`bind: :frame`).
     """
     @spec bound?(t()) :: boolean()
-    def bound?(%__MODULE__{bind: bind}) when bind in [:holder, :thread], do: true
+    def bound?(%__MODULE__{bind: bind}) when bind in [:holder, :thread, :frame], do: true
     def bound?(%__MODULE__{}), do: false
 
     # A clause error's report would print the argument.
@@ -251,7 +260,7 @@ defmodule Prima.Provider do
     def admits?(_other, _subject), do: raise(ArgumentError, "expected a Prima.Provider.Stream")
 
     defp bind?(nil, _subject), do: true
-    defp bind?(bind, subject) when bind in [:holder, :thread], do: is_binary(subject)
+    defp bind?(bind, subject) when bind in [:holder, :thread, :frame], do: is_binary(subject)
     defp bind?(_bind, _subject), do: false
 
     # Proper before it is walked: an improper tail would fail the walk with

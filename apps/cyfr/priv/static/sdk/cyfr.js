@@ -51,7 +51,7 @@
   var PREFS_OUTCOMES = Object.freeze(["saved", "stale", "refused", "cancelled"]);
   var CARD_OUTCOMES = Object.freeze(["accepted", "refused", "cancelled"]);
   var CARD_SET_FIELDS = Object.freeze(["title", "text", "params"]);
-  var THREAD_KINDS = Object.freeze(["daily", "workspace"]);
+  var THREAD_KINDS = Object.freeze(["daily", "workspace", "shared"]);
   var REQUEST_OUTCOMES = Object.freeze(["approved", "refused", "cancelled"]);
   var REQUEST_CANCEL_REASONS = Object.freeze(["busy", "expired", "dismissed"]);
   var STAGES = Object.freeze(["load", "runtime"]);
@@ -121,12 +121,13 @@
       case "dismiss":
         return sameKeys(entry, ["card", "act"]);
       case "change":
-        return sameKeys(entry, ["card", "act", "set"]) && isObject(entry.set) && Object.keys(entry.set).length > 0 && only(entry.set, CARD_SET_FIELDS);
+        return sameKeys(entry, ["card", "act", "set", "base"]) && isObject(entry.set) && Object.keys(entry.set).length > 0 && only(entry.set, CARD_SET_FIELDS) && isRevision(entry.base);
       default:
         return false;
     }
   };
   var isActs = (acts) => Array.isArray(acts) && acts.length > 0 && [...acts].every(isAct) && new Set(acts.map(({ card }) => card)).size === acts.length;
+  var isLinkOpen = (args) => isObject(args) && sameKeys(args, ["card", "revision", "url", "call"]) && isItemId(args.card) && isRevision(args.revision) && isText(args.url) && args.url !== "" && isCall(args.call);
   var isRequest = (operation, args) => typeof operation === "string" && OPERATION.test(operation) && isObject(args);
   var isSubject = (subject) => isObject(subject) && sameKeys(subject, ["kind", "id"]) && SUBJECT_KINDS.includes(subject.kind) && typeof subject.id === "string" && SUBJECT_ID.test(subject.id);
   function isFrameId(id) {
@@ -211,6 +212,14 @@
       }
     };
   }
+  var WHITE_SPACE = /[\t\n\v\f\r \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]+/;
+  var LEADING = /^[([<"']+/;
+  var TRAILING = /[.,;:!?)\]>"']+$/;
+  var LINK = /^https?:\/\/((?:\[[^\]/]*\]|[^:[\]/?#@]+)(?::[0-9]*)?)(?:[/?#]|$)/i;
+  function links(text) {
+    if (!isText(text)) return [];
+    return text.split(WHITE_SPACE).map((word) => word.replace(LEADING, "").replace(TRAILING, "")).filter((word) => !word.includes("\\") && LINK.test(word));
+  }
   var EVENT_TOKEN = /^[0-9a-f]{32}$/;
   var isEventToken = (token) => typeof token === "string" && EVENT_TOKEN.test(token);
   var PAGE_EVENT = "cyfr:event";
@@ -246,10 +255,35 @@
   function unsubscribeMessage(sub) {
     return { v: VERSION, type: "unsubscribe", sub };
   }
+  var PUT_REFUSALS = Object.freeze([
+    "stale",
+    "full",
+    "too_big",
+    "invalid_argument",
+    "not_found",
+    "archived",
+    "rate_limited",
+    "unavailable"
+  ]);
+  var isPutAnswer = (message) => {
+    if (!isCall(message.call)) return false;
+    if (message.type === "saved") {
+      return sameKeys(message, ["v", "type", "call", "revision"]) && isRevision(message.revision);
+    }
+    if (message.reason === "stale") {
+      const keys = "value" in message ? ["v", "type", "call", "reason", "revision", "value"] : ["v", "type", "call", "reason", "revision"];
+      return sameKeys(message, keys) && isRevision(message.revision);
+    }
+    return sameKeys(message, ["v", "type", "call", "reason"]) && PUT_REFUSALS.includes(message.reason);
+  };
   var isEvent = ({ stream, subject, id }) => typeof stream === "string" && (subject === null || typeof subject === "string") && (id === null || Number.isInteger(id) && id >= 0);
   var isTime = (at) => typeof at === "string" && at !== "" && !Number.isNaN(Date.parse(at));
   function decodeConnectionMessage(message) {
-    if (!isObject(message) || message.v !== VERSION || !isCall(message.sub)) return { ok: false };
+    if (!isObject(message) || message.v !== VERSION) return { ok: false };
+    if (message.type === "saved" || message.type === "refused") {
+      return isPutAnswer(message) ? { ok: true, message } : { ok: false };
+    }
+    if (!isCall(message.sub)) return { ok: false };
     const head = ["v", "type", "sub"];
     let read;
     switch (message.type) {
@@ -260,6 +294,8 @@
         read = sameKeys(message, [...head, "stream", "subject", "id", "data"]) && isEvent(message);
         break;
       case "snapshot":
+        read = isTime(message.at) && (sameKeys(message, [...head, "at"]) || sameKeys(message, [...head, "at", "revision"]) && isRevision(message.revision));
+        break;
       case "stale":
         read = sameKeys(message, [...head, "at"]) && isTime(message.at);
         break;
@@ -334,11 +370,13 @@
   var isAppearance = (appearance) => isObject(appearance) && sameKeys(appearance, ["mode", "accent", "locale", "time_zone", "safe_areas"]) && APPEARANCE_MODES.includes(appearance.mode) && typeof appearance.accent === "string" && ACCENT.test(appearance.accent) && typeof appearance.locale === "string" && appearance.locale.length <= 64 && LOCALE.test(appearance.locale) && typeof appearance.time_zone === "string" && TIME_ZONE.test(appearance.time_zone) && isSafeAreas(appearance.safe_areas);
   var isPerson = (person) => isObject(person) && sameKeys(person, ["name"]) && (person.name === null || isBoundedText(person.name, MAX_PERSON_NAME));
   var CANVAS_KEYS = ["mode", "data_path", "streams", "prefs", "appearance", "person"];
+  var SHARED_CANVAS_KEYS = ["mode", "data_path", "streams", "appearance", "person", "thread"];
   var isThread = (thread) => isObject(thread) && sameKeys(thread, ["kind", "id", "title"]) && THREAD_KINDS.includes(thread.kind) && isItemId(thread.id) && isBoundedText(thread.title, MAX_TITLE);
   function canvasError(block, frame) {
-    const keys = isObject(block) && "thread" in block ? [...CANVAS_KEYS, "thread"] : CANVAS_KEYS;
+    const shared = isObject(block) && isObject(block.thread) && block.thread.kind === "shared";
+    const keys = shared ? SHARED_CANVAS_KEYS : isObject(block) && "thread" in block ? [...CANVAS_KEYS, "thread"] : CANVAS_KEYS;
     if (!isObject(block) || !sameKeys(block, keys)) {
-      return "a canvas is exactly mode, data_path, streams, prefs, appearance and person, and perhaps a thread";
+      return "a canvas is exactly mode, data_path, streams, prefs, appearance and person, and perhaps a thread; a shared thread's has no prefs";
     }
     if ("thread" in block && !isThread(block.thread)) return "a canvas's thread is exactly a kind, an id and a title";
     if (!MODES.includes(block.mode)) return "a canvas's mode is live or validation";
@@ -346,7 +384,7 @@
     if (!isStreams(block.streams)) {
       return `a canvas names at most ${MAX_STREAMS} distinct streams of name and subject`;
     }
-    if (!isPrefs(block.prefs)) return "a canvas's prefs are exactly a document and its revision";
+    if (!shared && !isPrefs(block.prefs)) return "a canvas's prefs are exactly a document and its revision";
     if (!isAppearance(block.appearance)) {
       return "a canvas's appearance is exactly mode, accent, locale, time_zone and safe_areas";
     }
@@ -366,8 +404,9 @@
   }
   function cardAnswerError(args) {
     const refused = args.outcome === "refused";
-    const keys = refused ? ["call", "outcome", "reason", "at"] : ["call", "outcome"];
-    return sameKeys(args, keys) && isCall(args.call) && CARD_OUTCOMES.includes(args.outcome) && (!refused || typeof args.reason === "string" && REFUSAL_CLASS.test(args.reason) && Number.isInteger(args.at) && args.at >= 0) ? null : "card is exactly a call and its outcome, with a reason and the entry refused exactly when refused";
+    const stale = refused && args.reason === "stale";
+    const keys = stale ? ["call", "outcome", "reason", "at", "revision"] : refused ? ["call", "outcome", "reason", "at"] : ["call", "outcome"];
+    return sameKeys(args, keys) && isCall(args.call) && CARD_OUTCOMES.includes(args.outcome) && (!refused || typeof args.reason === "string" && REFUSAL_CLASS.test(args.reason) && Number.isInteger(args.at) && args.at >= 0) && (!stale || isRevision(args.revision)) ? null : "card is exactly a call and its outcome, with a reason and the entry refused exactly when refused, and a stale one's revision";
   }
   function decidedError(args) {
     return sameKeys(args, withReason(args, ["call", "outcome"])) && isCall(args.call) && isOutcome(args, REQUEST_OUTCOMES, REQUEST_CANCEL_REASONS) ? null : "decided is exactly a call and its outcome, with a reason when refused and perhaps when cancelled";
@@ -1084,6 +1123,39 @@
         return awaitAnswer("open", on === null ? { ref } : { ref, subject: on });
       },
       /**
+       * The links of a text, e.g. a card's, for the page to draw, in order:
+       * each `http` or `https` address standing as a word of its own, the
+       * punctuation around it left out. A `javascript:` address, a word that
+       * only resembles an address and one that names a user stay text.
+       * @param {string} text
+       * @returns {string[]}
+       */
+      links(text) {
+        return links(text);
+      },
+      /**
+       * Ask the shell to open a link drawn from a card's text: the card's id,
+       * the revision whose text the page read it from, and the link as
+       * `links` found it. CYFR opens it only when it finds that link in the
+       * card's stored text at that revision, on a card the canvas is shown;
+       * while the person's press still counts it opens at once, and otherwise
+       * CYFR draws the link for the person to press. Answers what came of it
+       * as `open` does: `{outcome: "opened"}`, `{outcome: "refused", reason}`
+       * (`not_found` for a link the card does not hold), or `{outcome:
+       * "cancelled"}`.
+       * @param {string} card - the card's id
+       * @param {number} revision - the card's revision the link was read at
+       * @param {string} url - the link
+       * @returns {Promise<{outcome: string, reason?: string}>}
+       */
+      openLink(card, revision, url) {
+        if (!isLinkOpen({ card, revision, url, call: 1 })) {
+          return invalid("a link to open names a card by its id, its revision and the link");
+        }
+        if (!framed) return Promise.resolve(CANCELLED);
+        return awaitAnswer("open", { card, revision, url });
+      },
+      /**
        * On a canvas, write the person's preferences for it: `document`,
        * `{widgets: {<id>: {on, rect, <field>…}}, canvas: {<field>…}}`, each
        * widget it names replacing that widget's whole entry, over the
@@ -1162,19 +1234,23 @@
        * card's question as its stream publishes it, with `picked`, at most
        * eight places of its choices counted from 0, `words`, a string, or
        * both; `{card, act: "dismiss"}`; or `{card, act: "change",
-       * set}`, `set` holding one or more of `title`, `text` and `params`, each
-       * the field's new value whole. The list has no count. It needs no input
+       * set, base}`, `set` holding one or more of `title`, `text` and `params`,
+       * each the field's new value whole, and `base` the card's revision the
+       * page read when the edit began, which the SDK never fills in. The list
+       * has no count. It needs no input
        * of the person's: the canvas sends when it decides, while it is shown.
        * Every act is written, or none is. Answers `{outcome: "accepted"}`,
        * every act standing on its card; `{outcome: "refused", reason, at}`,
        * the refusal's class and the index of the entry refused, nothing
-       * written; `{outcome: "cancelled"}`, not run since the canvas was not
+       * written, with `revision`, the card's revision that stands now, when
+       * the reason is `stale`: another change landed after the one `base`
+       * names, so read the card again and change it then; `{outcome: "cancelled"}`, not run since the canvas was not
        * shown live; or, when no answer came within half a minute,
        * `{outcome: "refused", reason: "uncertain"}`, with no `at`: the acts
        * may have been written, and the canvas's stream says what stands.
        * Nothing is tried again. A list outside these shapes rejects
        * `invalid_argument` and sends nothing.
-       * @returns {Promise<{outcome: string, reason?: string, at?: number}>}
+       * @returns {Promise<{outcome: string, reason?: string, at?: number, revision?: number}>}
        */
       card(acts) {
         if (!isActs(acts)) {

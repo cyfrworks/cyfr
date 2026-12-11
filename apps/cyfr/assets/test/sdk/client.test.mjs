@@ -583,7 +583,9 @@ describe("shell verbs go over the port", () => {
       let asking = null
       // `key` is no call: the person's own key press sends it.
       if (verb === "key") onKeydown(keyPress(message.args.direction === "previous" ? "ArrowLeft" : "ArrowRight"))
-      else if (verb === "open") asking = api.open(message.args.ref, message.args.subject ?? null)
+      else if (verb === "open" && "card" in message.args) {
+        asking = api.openLink(message.args.card, message.args.revision, message.args.url)
+      } else if (verb === "open") asking = api.open(message.args.ref, message.args.subject ?? null)
       else if (verb === "title") api.title(message.args.title)
       else if (verb === "credential") api.credential(message.args.name)
       else if (verb === "request") asking = api.request(message.args.operation, message.args.args)
@@ -600,6 +602,33 @@ describe("shell verbs go over the port", () => {
         shell.postMessage(toFrameMessage("decided", FRAME, {call, outcome: "approved"}))
         assert.deepEqual({...(await asking)}, {outcome: "approved"})
       }
+    }
+  })
+
+  test("a card's link is found in its text and opened by the card, its revision and the link", async () => {
+    const {api, handshake} = await frameClient()
+    const shell = handshake()
+    await eventually(() => api.frame === FRAME)
+
+    const text = "Book it (https://example.com/plan?week=12), not javascript:alert(1) or https://a@b.example."
+    assert.deepEqual(api.links(text), ["https://example.com/plan?week=12"])
+    assert.deepEqual(api.links(42), [])
+
+    const received = nextMessage(shell)
+    const opening = api.openLink("msg_1", 7, "https://example.com/plan?week=12")
+    const got = await received
+    assert.deepEqual(got, {
+      v: 1,
+      verb: "open",
+      frame: FRAME,
+      args: {card: "msg_1", revision: 7, url: "https://example.com/plan?week=12", call: got.args.call}
+    })
+    shell.postMessage(toFrameMessage("opened", FRAME, {call: got.args.call, outcome: "refused", reason: "not_found"}))
+    assert.deepEqual({...(await opening)}, {outcome: "refused", reason: "not_found"})
+
+    // A link with no card, no revision or no address is refused before anything is sent.
+    for (const [card, revision, url] of [[null, 7, "https://x.example"], ["msg_1", -1, "https://x.example"], ["msg_1", 7, ""]]) {
+      await assert.rejects(api.openLink(card, revision, url), (error) => error.code === "invalid_argument")
     }
   })
 

@@ -1,5 +1,5 @@
 {
-  "comment": "The vectors pinning Prima.TinctureWire: the requests a tincture's frame posts to the endpoint, each with the frame credential as a bearer in the authorization header and a JSON body carrying v, the wire version; one request a public tincture's page posts with no bearer, naming the tincture as public, as a page in Aqua's browser posts an invoke that hears its run's events, with the event token the SDK minted for it as ev; the answer each is given; one refusal, the projection of a Prima.Refusal a frame may read; a frame's invoke answered as the stream of lines it is (`streams`): each case's `body` the stream's text, its `events` the run's events as its execution stream carries them, durable rows and deltas under them, in order, and its `answer` the last line, a result or a refusal; the stream connection's messages (`connection`): what a frame sends over it and what the endpoint answers, how the page's handler hears each answer, the messages the endpoint refuses, and the codes it closes with, those after which the SDK opens nothing again among them; how the SDK rejects a subscription that opens no stream, for each answer it can get (`stream_rejections`: no connection, or a refusal of a class in `no_answer_classes`, is unavailable, anything else its refusal); a message of each shell verb the frame posts over its MessagePort (`shell`, `failed`, `show` and `card` among them, which the shell takes from a canvas alone, `request`, which it takes from an app's frame alone, and `key`, which it takes from any frame; each `card` send with `told`, whether Aqua is told of it, false for a send of params changes alone, Prima.TinctureWire.told?/1), and the messages the wire refuses, each for the reason `why` gives (`shell_invalid`); and a canvas's part of the wire (`canvas`): the stages a failure names, the shell's handshake replies, the shell's messages to a canvas and a canvas open's paths, its own comment saying who builds and reads each. Prima's test (apps/prima/test/prima/tincture_wire_test.exs) reads every section; the console's API error test (apps/cyfr/test/cyfr_web/controllers/api_error_test.exs) reads `stream_rejections`' `no_answer_classes`, exactly the classes answered with a server error; the SDK's JavaScript tests (apps/cyfr/assets/test/sdk/, through its support.mjs, wire.test.mjs among them) the console bridge's (apps/cyfr/assets/test/canvas/hook.test.mjs) and the shipped canvas's (apps/cyfr/assets/test/canvas/shipped_canvas.test.mjs) read the sections their side holds: every body decodes and encodes back to itself, every answer reads back, every stream reads back as its events and its answer, and is heard through invoke's onEvent, every connection message the frame sends is the one its encoder writes and every answer is heard as its events, every close code is the SDK's and a connection closed with one not final opens its canvas's streams again, every message decodes and every refused one is refused, every valid handshake reply is the one Prism builds and no refused one is, and every path is the one built. `stream_events` holds stream payloads as a canvas reads them, by stream: `runs.changes`, each run naming its reference and the function it called, a run a person started still running (no `ended_at`, no `error`, `origin` `interactive`, not `retryable`) and one a schedule started that ended failed (its `ended_at`, its error's `class` and `cause`, `origin` `schedule`, `retryable`), each time ISO 8601 UTC; the runs stream's owner's test (apps/cyfr/test/opus/providers/feed_test.exs) builds each from a run's payload and finds it in the stream's shape and projection, and the shipped canvas's test folds them as it folds a run; `threads.changes` a shared thread (its `unread` a count of the messages someone else posted after the person last had it open, its `archived` null since only a thread of the athanor is archived) and a daily thread, the person's with their Aqua (titled with its date, its `unread` a count of the posts past its read mark the person did not send, not archived), each `last_activity` ISO 8601 UTC; the threads stream's owner's test (apps/cyfr/test/aqua/streams_test.exs) builds each from a listing's payload and reads it back as a canvas reads it, in the stream's shape and projection.",
+  "comment": "The vectors pinning Prima.TinctureWire: the requests a tincture's frame posts to the endpoint, each with the frame credential as a bearer in the authorization header and a JSON body carrying v, the wire version; one request a public tincture's page posts with no bearer, naming the tincture as public, as a page in Aqua's browser posts an invoke that hears its run's events, with the event token the SDK minted for it as ev; the answer each is given; one refusal, the projection of a Prima.Refusal a frame may read; a frame's invoke answered as the stream of lines it is (`streams`): each case's `body` the stream's text, its `events` the run's events as its execution stream carries them, durable rows and deltas under them, in order, and its `answer` the last line, a result or a refusal; the stream connection's messages (`connection`): what a frame sends over it and what the endpoint answers, how the page's handler hears each answer, the messages the endpoint refuses, and the codes it closes with, those after which the SDK opens nothing again among them; how the SDK rejects a subscription that opens no stream, for each answer it can get (`stream_rejections`: no connection, or a refusal of a class in `no_answer_classes`, is unavailable, anything else its refusal); a message of each shell verb the frame posts over its MessagePort (`shell`, `failed`, `show` and `card` among them, which the shell takes from a canvas alone, `request`, which it takes from an app's frame alone, and `key`, which it takes from any frame; each `card` send with `told`, whether Aqua is told of it, false for a send of params changes alone, Prima.TinctureWire.told?/1), and the messages the wire refuses, each for the reason `why` gives (`shell_invalid`); and a canvas's part of the wire (`canvas`): the stages a failure names, the shell's handshake replies, the shell's messages to a canvas and a canvas open's paths, its own comment saying who builds and reads each. A shared thread's canvas (`shared`): its handshake, which carries no prefs, and its `cards.changes` items; and a scope's state and tells (`state`): each `put` with each answer, a `tell`, items of `frame.state` and `frame.told`, and pictures' `snapshot` with its revision, an empty picture's among them, each part with its own comment. Prima's test (apps/prima/test/prima/tincture_wire_test.exs) reads every section; the console's API error test (apps/cyfr/test/cyfr_web/controllers/api_error_test.exs) reads `stream_rejections`' `no_answer_classes`, exactly the classes answered with a server error; the SDK's JavaScript tests (apps/cyfr/assets/test/sdk/, through its support.mjs, wire.test.mjs among them) the console bridge's (apps/cyfr/assets/test/canvas/hook.test.mjs) and the shipped canvas's (apps/cyfr/assets/test/canvas/shipped_canvas.test.mjs) read the sections their side holds: every body decodes and encodes back to itself, every answer reads back, every stream reads back as its events and its answer, and is heard through invoke's onEvent, every connection message the frame sends is the one its encoder writes and every answer is heard as its events, every close code is the SDK's and a connection closed with one not final opens its canvas's streams again, every message decodes and every refused one is refused, every valid handshake reply is the one Prism builds and no refused one is, and every path is the one built. `stream_events` holds stream payloads as a canvas reads them, by stream: `runs.changes`, each run naming its reference and the function it called, a run a person started still running (no `ended_at`, no `error`, `origin` `interactive`, not `retryable`) and one a schedule started that ended failed (its `ended_at`, its error's `class` and `cause`, `origin` `schedule`, `retryable`), each time ISO 8601 UTC; the runs stream's owner's test (apps/cyfr/test/opus/providers/feed_test.exs) builds each from a run's payload and finds it in the stream's shape and projection, and the shipped canvas's test folds them as it folds a run; `threads.changes` a shared thread (its `unread` a count of the messages someone else posted after the person last had it open, its `archived` null since only a thread of the athanor is archived) and a daily thread, the person's with their Aqua (titled with its date, its `unread` a count of the posts past its read mark the person did not send, not archived), each `last_activity` ISO 8601 UTC; the threads stream's owner's test (apps/cyfr/test/aqua/streams_test.exs) builds each from a listing's payload and reads it back as a canvas reads it, in the stream's shape and projection.",
   "version": 1,
   "bearer_header": "authorization",
   "routes": {
@@ -926,6 +926,20 @@
       }
     },
     {
+      "verb": "open",
+      "message": {
+        "v": 1,
+        "verb": "open",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f63",
+          "revision": 7,
+          "url": "https://example.com/plan?week=12",
+          "call": 34
+        }
+      }
+    },
+    {
       "verb": "request",
       "message": {
         "v": 1,
@@ -1044,7 +1058,8 @@
               "set": {
                 "title": "Ship the beta",
                 "text": "Two of three tasks are done."
-              }
+              },
+              "base": 4
             },
             {
               "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f64",
@@ -1054,7 +1069,8 @@
                   "column": "doing",
                   "order": 2
                 }
-              }
+              },
+              "base": 5
             }
           ],
           "call": 8
@@ -1169,14 +1185,16 @@
                 "params": {
                   "column": "next"
                 }
-              }
+              },
+              "base": 6
             },
             {
               "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f64",
               "act": "change",
               "set": {
                 "params": {}
-              }
+              },
+              "base": 7
             }
           ],
           "call": 13
@@ -1200,7 +1218,8 @@
                 "params": {
                   "column": "doing"
                 }
-              }
+              },
+              "base": 8
             }
           ],
           "call": 14
@@ -1751,7 +1770,8 @@
               "act": "change",
               "set": {
                 "title": "Again"
-              }
+              },
+              "base": 9
             }
           ],
           "call": 10
@@ -2136,7 +2156,8 @@
             {
               "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f63",
               "act": "change",
-              "set": {}
+              "set": {},
+              "base": 10
             }
           ],
           "call": 10
@@ -2157,7 +2178,8 @@
               "set": {
                 "title": "x",
                 "mark": "done"
-              }
+              },
+              "base": 11
             }
           ],
           "call": 10
@@ -2233,6 +2255,198 @@
         "args": {
           "direction": "next",
           "call": 3
+        }
+      }
+    },
+    {
+      "why": "a change without its base",
+      "message": {
+        "v": 1,
+        "verb": "card",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "acts": [
+            {
+              "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f63",
+              "act": "change",
+              "set": {
+                "title": "x"
+              }
+            }
+          ],
+          "call": 10
+        }
+      }
+    },
+    {
+      "why": "a change whose base is below 0",
+      "message": {
+        "v": 1,
+        "verb": "card",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "acts": [
+            {
+              "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f63",
+              "act": "change",
+              "set": {
+                "title": "x"
+              },
+              "base": -1
+            }
+          ],
+          "call": 10
+        }
+      }
+    },
+    {
+      "why": "a change whose base is no whole number",
+      "message": {
+        "v": 1,
+        "verb": "card",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "acts": [
+            {
+              "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f63",
+              "act": "change",
+              "set": {
+                "title": "x"
+              },
+              "base": "4"
+            }
+          ],
+          "call": 10
+        }
+      }
+    },
+    {
+      "why": "an open naming both a tincture and a card's link",
+      "message": {
+        "v": 1,
+        "verb": "open",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f63",
+          "revision": 7,
+          "url": "https://example.com/plan?week=12",
+          "call": 34,
+          "ref": "t:local.weather-lookup"
+        }
+      }
+    },
+    {
+      "why": "an open of a card's link with no address",
+      "message": {
+        "v": 1,
+        "verb": "open",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f63",
+          "revision": 7,
+          "call": 34
+        }
+      }
+    },
+    {
+      "why": "an open of a card's link whose address is empty",
+      "message": {
+        "v": 1,
+        "verb": "open",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f63",
+          "revision": 7,
+          "url": "",
+          "call": 34
+        }
+      }
+    },
+    {
+      "why": "an open of a card's link whose address is no string",
+      "message": {
+        "v": 1,
+        "verb": "open",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f63",
+          "revision": 7,
+          "url": [
+            "https://example.com"
+          ],
+          "call": 34
+        }
+      }
+    },
+    {
+      "why": "an open of a card's link whose revision is below 0",
+      "message": {
+        "v": 1,
+        "verb": "open",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f63",
+          "revision": -1,
+          "url": "https://example.com/plan?week=12",
+          "call": 34
+        }
+      }
+    },
+    {
+      "why": "an open of a card's link with no revision",
+      "message": {
+        "v": 1,
+        "verb": "open",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f63",
+          "url": "https://example.com/plan?week=12",
+          "call": 34
+        }
+      }
+    },
+    {
+      "why": "an open of a card's link with no call",
+      "message": {
+        "v": 1,
+        "verb": "open",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f63",
+          "revision": 7,
+          "url": "https://example.com/plan?week=12"
+        }
+      }
+    },
+    {
+      "why": "an open of a card's link naming no card",
+      "message": {
+        "v": 1,
+        "verb": "open",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "card": "-x",
+          "revision": 7,
+          "url": "https://example.com/plan?week=12",
+          "call": 34
+        }
+      }
+    },
+    {
+      "why": "an open of a card's link carrying a subject",
+      "message": {
+        "v": 1,
+        "verb": "open",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "card": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f63",
+          "revision": 7,
+          "url": "https://example.com/plan?week=12",
+          "call": 34,
+          "subject": {
+            "kind": "file",
+            "id": "notes/today.md"
+          }
         }
       }
     }
@@ -6417,6 +6631,20 @@
               "outcome": "cancelled"
             }
           }
+        },
+        {
+          "message": {
+            "v": 1,
+            "verb": "card",
+            "frame": "frm_8f3c2a1b9d",
+            "args": {
+              "call": 12,
+              "outcome": "refused",
+              "reason": "stale",
+              "at": 1,
+              "revision": 9
+            }
+          }
         }
       ],
       "invalid": [
@@ -8372,6 +8600,63 @@
               "outcome": "approved"
             }
           }
+        },
+        {
+          "why": "a stale send names the revision that stands",
+          "message": {
+            "v": 1,
+            "verb": "card",
+            "frame": "frm_8f3c2a1b9d",
+            "args": {
+              "call": 12,
+              "outcome": "refused",
+              "reason": "stale",
+              "at": 1
+            }
+          }
+        },
+        {
+          "why": "only a stale send names a revision",
+          "message": {
+            "v": 1,
+            "verb": "card",
+            "frame": "frm_8f3c2a1b9d",
+            "args": {
+              "call": 9,
+              "outcome": "refused",
+              "reason": "not_found",
+              "at": 2,
+              "revision": 9
+            }
+          }
+        },
+        {
+          "why": "an accepted send names no revision",
+          "message": {
+            "v": 1,
+            "verb": "card",
+            "frame": "frm_8f3c2a1b9d",
+            "args": {
+              "call": 8,
+              "outcome": "accepted",
+              "revision": 9
+            }
+          }
+        },
+        {
+          "why": "a stale send's revision is a whole number from 0",
+          "message": {
+            "v": 1,
+            "verb": "card",
+            "frame": "frm_8f3c2a1b9d",
+            "args": {
+              "call": 12,
+              "outcome": "refused",
+              "reason": "stale",
+              "at": 1,
+              "revision": -1
+            }
+          }
         }
       ]
     },
@@ -8822,6 +9107,752 @@
       "api ema",
       "api#ema#x",
       "api#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ]
+  },
+  "shared": {
+    "comment": "A shared thread's canvas: a chat of several people, owned by no athanor, drawn by the page its members placed. `handshake` is the shell's answer to the handshake of a canvas frame bound to a shared thread, as `canvas.handshake` describes one, but carrying no `prefs`: a shared thread's canvas reads and writes no person's preferences; every other canvas carries them, and a reply that breaks either rule is refused for the reason `why` gives. `cards_changes` are the endpoint's messages on a shared thread's `cards.changes`, in order: its items are of the kinds `card`, `thread` and `reset` alone (no job and no file), the `thread` item's `at_work` empty, each with the stream's every field, null where its kind does not carry one, as the endpoint projects them, and a card's `revision` the stored one. Prima.TinctureWire builds each message; Prima's test and the SDK's wire test read both.",
+    "handshake": {
+      "valid": [
+        {
+          "frame": "frm_8f3c2a1b9d",
+          "reply": {
+            "credential": "frm.v1.c2lnbmVkLWZyYW1lLWNyZWRlbnRpYWw",
+            "canvas": {
+              "mode": "live",
+              "data_path": "/_f/v1/o/frm_8f3c2a1b9d/",
+              "streams": [
+                {
+                  "name": "cards.changes",
+                  "subject": null
+                },
+                {
+                  "name": "frame.state",
+                  "subject": null
+                },
+                {
+                  "name": "frame.told",
+                  "subject": null
+                }
+              ],
+              "appearance": {
+                "mode": "dark",
+                "accent": "#6366f1",
+                "locale": "en-GB",
+                "time_zone": "Europe/Lisbon",
+                "safe_areas": {
+                  "top": 0,
+                  "right": 0,
+                  "bottom": 0,
+                  "left": 0
+                }
+              },
+              "person": {
+                "name": "Ada"
+              },
+              "thread": {
+                "kind": "shared",
+                "id": "sth_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f60",
+                "title": "Lisbon trip"
+              }
+            }
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "why": "a shared thread's canvas carrying prefs",
+          "frame": "frm_8f3c2a1b9d",
+          "reply": {
+            "credential": "frm.v1.c2lnbmVkLWZyYW1lLWNyZWRlbnRpYWw",
+            "canvas": {
+              "mode": "live",
+              "data_path": "/_f/v1/o/frm_8f3c2a1b9d/",
+              "streams": [
+                {
+                  "name": "cards.changes",
+                  "subject": null
+                },
+                {
+                  "name": "frame.state",
+                  "subject": null
+                },
+                {
+                  "name": "frame.told",
+                  "subject": null
+                }
+              ],
+              "appearance": {
+                "mode": "dark",
+                "accent": "#6366f1",
+                "locale": "en-GB",
+                "time_zone": "Europe/Lisbon",
+                "safe_areas": {
+                  "top": 0,
+                  "right": 0,
+                  "bottom": 0,
+                  "left": 0
+                }
+              },
+              "person": {
+                "name": "Ada"
+              },
+              "thread": {
+                "kind": "shared",
+                "id": "sth_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f60",
+                "title": "Lisbon trip"
+              },
+              "prefs": {
+                "document": {
+                  "widgets": {
+                    "runs": {
+                      "on": true,
+                      "rect": {
+                        "x": 0,
+                        "y": 0,
+                        "w": 5000,
+                        "h": 4000
+                      }
+                    },
+                    "tinctures": {
+                      "on": false
+                    }
+                  },
+                  "canvas": {
+                    "compact": false
+                  }
+                },
+                "revision": 3
+              }
+            }
+          }
+        },
+        {
+          "why": "a daily thread's canvas without prefs",
+          "frame": "frm_8f3c2a1b9d",
+          "reply": {
+            "credential": "frm.v1.c2lnbmVkLWZyYW1lLWNyZWRlbnRpYWw",
+            "canvas": {
+              "mode": "live",
+              "data_path": "/_f/v1/o/frm_8f3c2a1b9d/",
+              "streams": [
+                {
+                  "name": "cards.changes",
+                  "subject": null
+                },
+                {
+                  "name": "frame.state",
+                  "subject": null
+                },
+                {
+                  "name": "frame.told",
+                  "subject": null
+                }
+              ],
+              "appearance": {
+                "mode": "dark",
+                "accent": "#6366f1",
+                "locale": "en-GB",
+                "time_zone": "Europe/Lisbon",
+                "safe_areas": {
+                  "top": 0,
+                  "right": 0,
+                  "bottom": 0,
+                  "left": 0
+                }
+              },
+              "person": {
+                "name": "Ada"
+              },
+              "thread": {
+                "kind": "daily",
+                "id": "daily",
+                "title": "Thursday 10 December"
+              }
+            }
+          }
+        },
+        {
+          "why": "a thread of a kind that is none of daily, workspace and shared",
+          "frame": "frm_8f3c2a1b9d",
+          "reply": {
+            "credential": "frm.v1.c2lnbmVkLWZyYW1lLWNyZWRlbnRpYWw",
+            "canvas": {
+              "mode": "live",
+              "data_path": "/_f/v1/o/frm_8f3c2a1b9d/",
+              "streams": [
+                {
+                  "name": "cards.changes",
+                  "subject": null
+                },
+                {
+                  "name": "frame.state",
+                  "subject": null
+                },
+                {
+                  "name": "frame.told",
+                  "subject": null
+                }
+              ],
+              "appearance": {
+                "mode": "dark",
+                "accent": "#6366f1",
+                "locale": "en-GB",
+                "time_zone": "Europe/Lisbon",
+                "safe_areas": {
+                  "top": 0,
+                  "right": 0,
+                  "bottom": 0,
+                  "left": 0
+                }
+              },
+              "person": {
+                "name": "Ada"
+              },
+              "thread": {
+                "kind": "group",
+                "id": "sth_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f60",
+                "title": "Lisbon trip"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "cards_changes": [
+      {
+        "v": 1,
+        "type": "subscribed",
+        "sub": 1
+      },
+      {
+        "v": 1,
+        "type": "event",
+        "sub": 1,
+        "stream": "cards.changes",
+        "subject": null,
+        "id": null,
+        "data": {
+          "kind": "card",
+          "id": "msg_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f63",
+          "card_key": "c-3",
+          "title": "Book the train",
+          "text": "Lisbon to Porto, see https://example.com/plan?week=12.",
+          "params": {
+            "column": "doing"
+          },
+          "card_kind": "task",
+          "mark": "open",
+          "stands": "open",
+          "waits": false,
+          "asks": null,
+          "choices": null,
+          "question": "0a1b2c3d4e5f6a7b",
+          "answer": null,
+          "inside": null,
+          "after": [],
+          "order": 3,
+          "done": null,
+          "of": null,
+          "jobs_more": 0,
+          "files_more": 0,
+          "made_at": "2026-12-10T09:00:00.000000Z",
+          "closed_at": null,
+          "card": null,
+          "member": null,
+          "status": null,
+          "asked_at": null,
+          "delivered_at": null,
+          "ended_at": null,
+          "post": null,
+          "stored_name": null,
+          "name": null,
+          "media_type": null,
+          "size": null,
+          "at_work": null,
+          "open_more": null,
+          "closed_more": null,
+          "threads_more": null,
+          "revision": 7,
+          "at": "2026-12-10T09:30:00.000000Z",
+          "refresh": true
+        }
+      },
+      {
+        "v": 1,
+        "type": "event",
+        "sub": 1,
+        "stream": "cards.changes",
+        "subject": null,
+        "id": null,
+        "data": {
+          "kind": "thread",
+          "id": "sth_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f60",
+          "card_key": null,
+          "title": "Lisbon trip",
+          "text": null,
+          "params": null,
+          "card_kind": null,
+          "mark": null,
+          "stands": null,
+          "waits": null,
+          "asks": null,
+          "choices": null,
+          "question": null,
+          "answer": null,
+          "inside": null,
+          "after": null,
+          "order": null,
+          "done": 1,
+          "of": 4,
+          "jobs_more": 0,
+          "files_more": null,
+          "made_at": null,
+          "closed_at": null,
+          "card": null,
+          "member": null,
+          "status": "active",
+          "asked_at": null,
+          "delivered_at": null,
+          "ended_at": null,
+          "post": null,
+          "stored_name": null,
+          "name": null,
+          "media_type": null,
+          "size": null,
+          "at_work": [],
+          "open_more": 0,
+          "closed_more": 0,
+          "threads_more": 0,
+          "revision": 1794304800000000,
+          "at": "2026-12-10T09:30:00.000000Z",
+          "refresh": true
+        }
+      },
+      {
+        "v": 1,
+        "type": "snapshot",
+        "sub": 1,
+        "at": "2026-12-10T09:30:00.500000Z"
+      },
+      {
+        "v": 1,
+        "type": "event",
+        "sub": 1,
+        "stream": "cards.changes",
+        "subject": null,
+        "id": null,
+        "data": {
+          "kind": "reset",
+          "id": "sth_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f60",
+          "card_key": null,
+          "title": null,
+          "text": null,
+          "params": null,
+          "card_kind": null,
+          "mark": null,
+          "stands": null,
+          "waits": null,
+          "asks": null,
+          "choices": null,
+          "question": null,
+          "answer": null,
+          "inside": null,
+          "after": null,
+          "order": null,
+          "done": null,
+          "of": null,
+          "jobs_more": null,
+          "files_more": null,
+          "made_at": null,
+          "closed_at": null,
+          "card": null,
+          "member": null,
+          "status": null,
+          "asked_at": null,
+          "delivered_at": null,
+          "ended_at": null,
+          "post": null,
+          "stored_name": null,
+          "name": null,
+          "media_type": null,
+          "size": null,
+          "at_work": null,
+          "open_more": null,
+          "closed_more": null,
+          "threads_more": null,
+          "revision": 1794304860000000,
+          "at": "2026-12-10T09:31:00.000000Z"
+        }
+      }
+    ]
+  },
+  "state": {
+    "comment": "A scope's state (`frame.state`) and tells (`frame.told`) on the stream connection. `from_frame` are what a frame sends: `put`, exactly v, type, call (its number), key (a string; its grammar is the store's), value (any JSON; null removes the key), base (the key's revision the edit began on, 0 for a key never there) and send (a boolean); and `tell`, exactly v, type and value. `to_frame` are the endpoint's messages, in order: a put's answers by its call, `saved` with the key's revision, `refused` with each reason of `put_refusals` (a `stale` one with the key's revision and its value, and with revision 0 and no value for a key absent at commit); subscription 1 to `frame.state`, its picture (each key `set`, marked refresh) and the picture's `snapshot` carrying its revision, then a put of another screen as `set` and a removal as `removed` (its value null); subscription 2 to `frame.told`, whose picture is empty, and one tell as value, from, revision and at; and subscription 3 to the `frame.state` of a scope whose last key was removed: an empty picture whose `snapshot` carries the head's revision. `refused` are frame messages the endpoint does not read, each closing the connection (`unreadable`). Prima.TinctureWire builds and reads each; Prima's test and the SDK's wire test read every part.",
+    "put_refusals": [
+      "stale",
+      "full",
+      "too_big",
+      "invalid_argument",
+      "not_found",
+      "archived",
+      "rate_limited",
+      "unavailable"
+    ],
+    "from_frame": [
+      {
+        "v": 1,
+        "type": "put",
+        "call": 1,
+        "key": "draft",
+        "value": {
+          "title": "Lisbon",
+          "days": 4
+        },
+        "base": 0,
+        "send": false
+      },
+      {
+        "v": 1,
+        "type": "put",
+        "call": 2,
+        "key": "draft",
+        "value": {
+          "title": "Lisbon and Porto",
+          "days": 6
+        },
+        "base": 14,
+        "send": true
+      },
+      {
+        "v": 1,
+        "type": "put",
+        "call": 3,
+        "key": "pinned",
+        "value": null,
+        "base": 9,
+        "send": false
+      },
+      {
+        "v": 1,
+        "type": "tell",
+        "value": {
+          "cursor": {
+            "x": 120,
+            "y": 48
+          }
+        }
+      }
+    ],
+    "to_frame": [
+      {
+        "v": 1,
+        "type": "saved",
+        "call": 1,
+        "revision": 14
+      },
+      {
+        "v": 1,
+        "type": "refused",
+        "call": 2,
+        "reason": "stale",
+        "revision": 15,
+        "value": {
+          "title": "Porto first",
+          "days": 5
+        }
+      },
+      {
+        "v": 1,
+        "type": "refused",
+        "call": 3,
+        "reason": "stale",
+        "revision": 0
+      },
+      {
+        "v": 1,
+        "type": "refused",
+        "call": 4,
+        "reason": "full"
+      },
+      {
+        "v": 1,
+        "type": "refused",
+        "call": 5,
+        "reason": "too_big"
+      },
+      {
+        "v": 1,
+        "type": "refused",
+        "call": 6,
+        "reason": "invalid_argument"
+      },
+      {
+        "v": 1,
+        "type": "refused",
+        "call": 7,
+        "reason": "not_found"
+      },
+      {
+        "v": 1,
+        "type": "refused",
+        "call": 8,
+        "reason": "archived"
+      },
+      {
+        "v": 1,
+        "type": "refused",
+        "call": 9,
+        "reason": "rate_limited"
+      },
+      {
+        "v": 1,
+        "type": "refused",
+        "call": 10,
+        "reason": "unavailable"
+      },
+      {
+        "v": 1,
+        "type": "subscribed",
+        "sub": 1
+      },
+      {
+        "v": 1,
+        "type": "event",
+        "sub": 1,
+        "stream": "frame.state",
+        "subject": null,
+        "id": null,
+        "data": {
+          "kind": "set",
+          "key": "draft",
+          "value": {
+            "title": "Porto first",
+            "days": 5
+          },
+          "revision": 15,
+          "by": "usr_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f71",
+          "by_kind": "person",
+          "at": "2026-12-10T09:31:00.000000Z",
+          "refresh": true
+        }
+      },
+      {
+        "v": 1,
+        "type": "event",
+        "sub": 1,
+        "stream": "frame.state",
+        "subject": null,
+        "id": null,
+        "data": {
+          "kind": "set",
+          "key": "budget",
+          "value": 900,
+          "revision": 12,
+          "by": "usr_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f70",
+          "by_kind": "agent",
+          "at": "2026-12-10T09:20:00.000000Z",
+          "refresh": true
+        }
+      },
+      {
+        "v": 1,
+        "type": "snapshot",
+        "sub": 1,
+        "at": "2026-12-10T09:31:00.500000Z",
+        "revision": 15
+      },
+      {
+        "v": 1,
+        "type": "event",
+        "sub": 1,
+        "stream": "frame.state",
+        "subject": null,
+        "id": null,
+        "data": {
+          "kind": "set",
+          "key": "draft",
+          "value": {
+            "title": "Porto, then Lisbon",
+            "days": 5
+          },
+          "revision": 16,
+          "by": "usr_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f70",
+          "by_kind": "person",
+          "at": "2026-12-10T09:32:00.000000Z"
+        }
+      },
+      {
+        "v": 1,
+        "type": "event",
+        "sub": 1,
+        "stream": "frame.state",
+        "subject": null,
+        "id": null,
+        "data": {
+          "kind": "removed",
+          "key": "budget",
+          "value": null,
+          "revision": 17,
+          "by": "usr_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f71",
+          "by_kind": "person",
+          "at": "2026-12-10T09:33:00.000000Z"
+        }
+      },
+      {
+        "v": 1,
+        "type": "subscribed",
+        "sub": 2
+      },
+      {
+        "v": 1,
+        "type": "snapshot",
+        "sub": 2,
+        "at": "2026-12-10T09:31:00.500000Z"
+      },
+      {
+        "v": 1,
+        "type": "event",
+        "sub": 2,
+        "stream": "frame.told",
+        "subject": null,
+        "id": null,
+        "data": {
+          "value": {
+            "cursor": {
+              "x": 120,
+              "y": 48
+            }
+          },
+          "from": "usr_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f71",
+          "revision": 1794304920000000,
+          "at": "2026-12-10T09:32:00.000000Z"
+        }
+      },
+      {
+        "v": 1,
+        "type": "subscribed",
+        "sub": 3
+      },
+      {
+        "v": 1,
+        "type": "snapshot",
+        "sub": 3,
+        "at": "2026-12-10T09:34:00.500000Z",
+        "revision": 21
+      }
+    ],
+    "refused": [
+      {
+        "why": "a put without send",
+        "message": {
+          "v": 1,
+          "type": "put",
+          "call": 4,
+          "key": "draft",
+          "value": 1,
+          "base": 0
+        }
+      },
+      {
+        "why": "a put without value",
+        "message": {
+          "v": 1,
+          "type": "put",
+          "call": 4,
+          "key": "draft",
+          "base": 0,
+          "send": false
+        }
+      },
+      {
+        "why": "a put whose send is no boolean",
+        "message": {
+          "v": 1,
+          "type": "put",
+          "call": 4,
+          "key": "draft",
+          "value": 1,
+          "base": 0,
+          "send": "yes"
+        }
+      },
+      {
+        "why": "a put whose base is below 0",
+        "message": {
+          "v": 1,
+          "type": "put",
+          "call": 4,
+          "key": "draft",
+          "value": 1,
+          "base": -1,
+          "send": false
+        }
+      },
+      {
+        "why": "a put whose base is no whole number",
+        "message": {
+          "v": 1,
+          "type": "put",
+          "call": 4,
+          "key": "draft",
+          "value": 1,
+          "base": 1.5,
+          "send": false
+        }
+      },
+      {
+        "why": "a put whose call is 0",
+        "message": {
+          "v": 1,
+          "type": "put",
+          "call": 0,
+          "key": "draft",
+          "value": 1,
+          "base": 0,
+          "send": false
+        }
+      },
+      {
+        "why": "a put whose key is no string",
+        "message": {
+          "v": 1,
+          "type": "put",
+          "call": 4,
+          "key": 7,
+          "value": 1,
+          "base": 0,
+          "send": false
+        }
+      },
+      {
+        "why": "a put carrying a subscription's number",
+        "message": {
+          "v": 1,
+          "type": "put",
+          "call": 4,
+          "key": "draft",
+          "value": 1,
+          "base": 0,
+          "send": false,
+          "sub": 1
+        }
+      },
+      {
+        "why": "a tell without value",
+        "message": {
+          "v": 1,
+          "type": "tell"
+        }
+      },
+      {
+        "why": "a tell carrying more than its value",
+        "message": {
+          "v": 1,
+          "type": "tell",
+          "value": 1,
+          "to": "usr_0190f3a2-7b1c-7d2e-8f3a-1b2c3d4e5f70"
+        }
+      }
     ]
   }
 }

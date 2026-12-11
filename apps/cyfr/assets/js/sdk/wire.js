@@ -62,8 +62,9 @@ export const PREFS_OUTCOMES = Object.freeze(["saved", "stale", "refused", "cance
 export const CARD_OUTCOMES = Object.freeze(["accepted", "refused", "cancelled"])
 // The fields a change of a card sets, one or more of them, each whole.
 export const CARD_SET_FIELDS = Object.freeze(["title", "text", "params"])
-// The kinds of thread a canvas frame is bound to.
-export const THREAD_KINDS = Object.freeze(["daily", "workspace"])
+// The kinds of thread a canvas frame is bound to: a person's daily or
+// workspace thread, or a shared one, whose canvas carries no preferences.
+export const THREAD_KINDS = Object.freeze(["daily", "workspace", "shared"])
 // What a request comes to, as `decided` says: approved and run, refused
 // (`declined` by the person, or a refusal's class) or cancelled, perhaps
 // naming why: `busy` (another request of the frame waited), `expired` or
@@ -216,7 +217,9 @@ const isWords = (words) => typeof words === "string" && [...words].length <= MAX
 
 // One act on one card: exactly `card` and `act`, with an answer's `question`
 // and its `picked`, its `words` or both, or a change's `set`, one or more of
-// `CARD_SET_FIELDS`. What each value holds is the shell's to judge.
+// `CARD_SET_FIELDS`, and its `base`, the card's revision the page read when
+// the edit began, which the page gives and the SDK never fills in. What each
+// value holds is the shell's to judge.
 const isAct = (entry) => {
   if (!isObject(entry) || !isItemId(entry.card)) return false
   switch (entry.act) {
@@ -232,10 +235,11 @@ const isAct = (entry) => {
       return sameKeys(entry, ["card", "act"])
     case "change":
       return (
-        sameKeys(entry, ["card", "act", "set"]) &&
+        sameKeys(entry, ["card", "act", "set", "base"]) &&
         isObject(entry.set) &&
         Object.keys(entry.set).length > 0 &&
-        only(entry.set, CARD_SET_FIELDS)
+        only(entry.set, CARD_SET_FIELDS) &&
+        isRevision(entry.base)
       )
     default:
       return false
@@ -256,6 +260,18 @@ export const isActs = (acts) =>
 // and reaches Aqua only as it reads the card (Prima.TinctureWire.told?/1).
 export const told = (acts) =>
   acts.some(({act, set}) => !(act === "change" && isObject(set) && sameKeys(set, ["params"])))
+
+// An open of a card's link: exactly the card, the revision whose text the
+// page read the link from, the link and the call. Whether the card's stored
+// text holds the link is the shell's to read.
+export const isLinkOpen = (args) =>
+  isObject(args) &&
+  sameKeys(args, ["card", "revision", "url", "call"]) &&
+  isItemId(args.card) &&
+  isRevision(args.revision) &&
+  isText(args.url) &&
+  args.url !== "" &&
+  isCall(args.call)
 
 // What a request may ask for by its form: an operation's name with an object
 // of arguments. Which the shell asks the person for is the shell's.
@@ -397,6 +413,29 @@ export function answerLines(kind) {
   }
 }
 
+// ---- links in a card's text ---------------------------------------------------
+
+// The links of a text for a canvas to draw, in order, a repeated one at each
+// place: the text split at Unicode's White_Space characters (U+FEFF is not
+// one), each word stripped of a leading run of `( [ < " '` and a trailing
+// run of `. , ; : ! ? ) ] > " '`, and kept when it begins `http://` or
+// `https://` in any case, names a host, and holds no userinfo and no
+// backslash. It is `Prima.Links.of/1`'s grammar for drawing alone: the shell
+// opens a card's link only when its own check finds it in the card's stored
+// text, so no vector ties the two.
+const WHITE_SPACE = /[\t\n\v\f\r \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]+/
+const LEADING = /^[([<"']+/
+const TRAILING = /[.,;:!?)\]>"']+$/
+const LINK = /^https?:\/\/((?:\[[^\]/]*\]|[^:[\]/?#@]+)(?::[0-9]*)?)(?:[/?#]|$)/i
+
+export function links(text) {
+  if (!isText(text)) return []
+  return text
+    .split(WHITE_SPACE)
+    .map((word) => word.replace(LEADING, "").replace(TRAILING, ""))
+    .filter((word) => !word.includes("\\") && LINK.test(word))
+}
+
 // ---- a run's events pushed to a page ---------------------------------------
 
 // An invoke's event token (`Prima.TinctureWire.event_token?/1`): what the
@@ -485,6 +524,47 @@ export function unsubscribeMessage(sub) {
   return {v: VERSION, type: "unsubscribe", sub}
 }
 
+// A put of one key of the frame's scope (`frame.state`), numbered by the
+// frame, over `base`, the key's revision the edit began on (0 for a key
+// never there): `value` any JSON, null removing the key, and `send` whether
+// it is a send. The page gives `base`; the SDK never fills it in.
+export function putMessage(call, key, value, base, send) {
+  return {v: VERSION, type: "put", call, key, value, base, send}
+}
+
+// A tell to the scope's other frames that hear `frame.told`.
+export function tellMessage(value) {
+  return {v: VERSION, type: "tell", value}
+}
+
+// Why a put wrote nothing (`Prima.TinctureWire.put_refusals/0`): a `stale`
+// one carries the key's revision and, when the key stands, its value.
+export const PUT_REFUSALS = Object.freeze([
+  "stale",
+  "full",
+  "too_big",
+  "invalid_argument",
+  "not_found",
+  "archived",
+  "rate_limited",
+  "unavailable"
+])
+
+// A put's answer, by its call: `saved` with the key's revision, or `refused`
+// with a reason of `PUT_REFUSALS`, a stale one with the key's revision and
+// perhaps its value.
+const isPutAnswer = (message) => {
+  if (!isCall(message.call)) return false
+  if (message.type === "saved") {
+    return sameKeys(message, ["v", "type", "call", "revision"]) && isRevision(message.revision)
+  }
+  if (message.reason === "stale") {
+    const keys = "value" in message ? ["v", "type", "call", "reason", "revision", "value"] : ["v", "type", "call", "reason", "revision"]
+    return sameKeys(message, keys) && isRevision(message.revision)
+  }
+  return sameKeys(message, ["v", "type", "call", "reason"]) && PUT_REFUSALS.includes(message.reason)
+}
+
 const isEvent = ({stream, subject, id}) =>
   typeof stream === "string" &&
   (subject === null || typeof subject === "string") &&
@@ -494,14 +574,19 @@ const isEvent = ({stream, subject, id}) =>
 const isTime = (at) => typeof at === "string" && at !== "" && !Number.isNaN(Date.parse(at))
 
 // What the endpoint sends over the stream connection read back: `{ok: true,
-// message}` for exactly a `subscribed`, an `event`, a `snapshot` or a
-// `stale` with its `at`, a `resync` or an `ended`, the last with `error`, a
-// refusal's projection, when the endpoint said why, and with `reason`
-// beside it when that is one of `ENDED_REASONS`; `{ok: false}` for
-// anything else. A subscription's number has a call's grammar
-// (`Prima.TinctureWire.subscription?/1`).
+// message}` for exactly a `subscribed`, an `event`, a `snapshot` with its
+// `at` and perhaps its picture's `revision`, a `stale` with its `at`, a
+// `resync` or an `ended`, the last with `error`, a refusal's projection,
+// when the endpoint said why, and with `reason` beside it when that is one
+// of `ENDED_REASONS`; or a put's answer, `saved` or `refused`, by its call;
+// `{ok: false}` for anything else. A subscription's number has a call's
+// grammar (`Prima.TinctureWire.subscription?/1`).
 export function decodeConnectionMessage(message) {
-  if (!isObject(message) || message.v !== VERSION || !isCall(message.sub)) return {ok: false}
+  if (!isObject(message) || message.v !== VERSION) return {ok: false}
+  if (message.type === "saved" || message.type === "refused") {
+    return isPutAnswer(message) ? {ok: true, message} : {ok: false}
+  }
+  if (!isCall(message.sub)) return {ok: false}
   const head = ["v", "type", "sub"]
   let read
   switch (message.type) {
@@ -512,6 +597,10 @@ export function decodeConnectionMessage(message) {
       read = sameKeys(message, [...head, "stream", "subject", "id", "data"]) && isEvent(message)
       break
     case "snapshot":
+      read =
+        isTime(message.at) &&
+        (sameKeys(message, [...head, "at"]) || (sameKeys(message, [...head, "at", "revision"]) && isRevision(message.revision)))
+      break
     case "stale":
       read = sameKeys(message, [...head, "at"]) && isTime(message.at)
       break
@@ -560,6 +649,7 @@ function argsError(verb, args) {
   const keys = Object.keys(args)
   switch (verb) {
     case "open":
+      if ("card" in args) return isLinkOpen(args) ? null : "open names a card, its revision, a link and its call"
       if (!isTinctureRef(args.ref)) return "open names a tincture reference"
       if (!isCall(args.call)) return "open names its call"
       if (keys.length === 2) return null
@@ -755,6 +845,7 @@ const isPerson = (person) =>
   (person.name === null || isBoundedText(person.name, MAX_PERSON_NAME))
 
 const CANVAS_KEYS = ["mode", "data_path", "streams", "prefs", "appearance", "person"]
+const SHARED_CANVAS_KEYS = ["mode", "data_path", "streams", "appearance", "person", "thread"]
 
 // The thread a frame is bound to: its kind, its id and its title.
 const isThread = (thread) =>
@@ -767,11 +858,13 @@ const isThread = (thread) =>
 // A canvas block, as the handshake reply carries it and the `canvas`
 // message's args are: the open's mode, its frame's data path, the
 // version's declared streams, the desktop's preferences, appearance
-// and person, and, for a frame bound to a thread, that thread.
+// and person, and, for a frame bound to a thread, that thread. A shared
+// thread's carries no preferences: no person's are read or written there.
 function canvasError(block, frame) {
-  const keys = isObject(block) && "thread" in block ? [...CANVAS_KEYS, "thread"] : CANVAS_KEYS
+  const shared = isObject(block) && isObject(block.thread) && block.thread.kind === "shared"
+  const keys = shared ? SHARED_CANVAS_KEYS : isObject(block) && "thread" in block ? [...CANVAS_KEYS, "thread"] : CANVAS_KEYS
   if (!isObject(block) || !sameKeys(block, keys)) {
-    return "a canvas is exactly mode, data_path, streams, prefs, appearance and person, and perhaps a thread"
+    return "a canvas is exactly mode, data_path, streams, prefs, appearance and person, and perhaps a thread; a shared thread's has no prefs"
   }
   if ("thread" in block && !isThread(block.thread)) return "a canvas's thread is exactly a kind, an id and a title"
   if (!MODES.includes(block.mode)) return "a canvas's mode is live or validation"
@@ -779,7 +872,7 @@ function canvasError(block, frame) {
   if (!isStreams(block.streams)) {
     return `a canvas names at most ${MAX_STREAMS} distinct streams of name and subject`
   }
-  if (!isPrefs(block.prefs)) return "a canvas's prefs are exactly a document and its revision"
+  if (!shared && !isPrefs(block.prefs)) return "a canvas's prefs are exactly a document and its revision"
   if (!isAppearance(block.appearance)) {
     return "a canvas's appearance is exactly mode, accent, locale, time_zone and safe_areas"
   }
@@ -811,17 +904,20 @@ function prefsAnswerError(args) {
 }
 
 // A send's answer: its call and outcome, with the refusal's class and the
-// index of the entry refused exactly when refused, and nothing more when
+// index of the entry refused exactly when refused, the card's standing
+// revision exactly when that class is `stale`, and nothing more when
 // cancelled.
 function cardAnswerError(args) {
   const refused = args.outcome === "refused"
-  const keys = refused ? ["call", "outcome", "reason", "at"] : ["call", "outcome"]
+  const stale = refused && args.reason === "stale"
+  const keys = stale ? ["call", "outcome", "reason", "at", "revision"] : refused ? ["call", "outcome", "reason", "at"] : ["call", "outcome"]
   return sameKeys(args, keys) &&
     isCall(args.call) &&
     CARD_OUTCOMES.includes(args.outcome) &&
-    (!refused || (typeof args.reason === "string" && REFUSAL_CLASS.test(args.reason) && Number.isInteger(args.at) && args.at >= 0))
+    (!refused || (typeof args.reason === "string" && REFUSAL_CLASS.test(args.reason) && Number.isInteger(args.at) && args.at >= 0)) &&
+    (!stale || isRevision(args.revision))
     ? null
-    : "card is exactly a call and its outcome, with a reason and the entry refused exactly when refused"
+    : "card is exactly a call and its outcome, with a reason and the entry refused exactly when refused, and a stale one's revision"
 }
 
 function decidedError(args) {

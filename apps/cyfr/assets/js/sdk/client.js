@@ -23,9 +23,11 @@ import {
   isActs,
   isFrameId,
   isFunctionName,
+  isLinkOpen,
   isReagentRef,
   isRequest,
   isSubject,
+  links,
   pairKey,
   publicIdentity,
   request,
@@ -1003,6 +1005,41 @@ export function createClient({
     },
 
     /**
+     * The links of a text, e.g. a card's, for the page to draw, in order:
+     * each `http` or `https` address standing as a word of its own, the
+     * punctuation around it left out. A `javascript:` address, a word that
+     * only resembles an address and one that names a user stay text.
+     * @param {string} text
+     * @returns {string[]}
+     */
+    links(text) {
+      return links(text)
+    },
+
+    /**
+     * Ask the shell to open a link drawn from a card's text: the card's id,
+     * the revision whose text the page read it from, and the link as
+     * `links` found it. CYFR opens it only when it finds that link in the
+     * card's stored text at that revision, on a card the canvas is shown;
+     * while the person's press still counts it opens at once, and otherwise
+     * CYFR draws the link for the person to press. Answers what came of it
+     * as `open` does: `{outcome: "opened"}`, `{outcome: "refused", reason}`
+     * (`not_found` for a link the card does not hold), or `{outcome:
+     * "cancelled"}`.
+     * @param {string} card - the card's id
+     * @param {number} revision - the card's revision the link was read at
+     * @param {string} url - the link
+     * @returns {Promise<{outcome: string, reason?: string}>}
+     */
+    openLink(card, revision, url) {
+      if (!isLinkOpen({card, revision, url, call: 1})) {
+        return invalid("a link to open names a card by its id, its revision and the link")
+      }
+      if (!framed) return Promise.resolve(CANCELLED)
+      return awaitAnswer("open", {card, revision, url})
+    },
+
+    /**
      * On a canvas, write the person's preferences for it: `document`,
      * `{widgets: {<id>: {on, rect, <field>…}}, canvas: {<field>…}}`, each
      * widget it names replacing that widget's whole entry, over the
@@ -1086,19 +1123,23 @@ export function createClient({
      * card's question as its stream publishes it, with `picked`, at most
      * eight places of its choices counted from 0, `words`, a string, or
      * both; `{card, act: "dismiss"}`; or `{card, act: "change",
-     * set}`, `set` holding one or more of `title`, `text` and `params`, each
-     * the field's new value whole. The list has no count. It needs no input
+     * set, base}`, `set` holding one or more of `title`, `text` and `params`,
+     * each the field's new value whole, and `base` the card's revision the
+     * page read when the edit began, which the SDK never fills in. The list
+     * has no count. It needs no input
      * of the person's: the canvas sends when it decides, while it is shown.
      * Every act is written, or none is. Answers `{outcome: "accepted"}`,
      * every act standing on its card; `{outcome: "refused", reason, at}`,
      * the refusal's class and the index of the entry refused, nothing
-     * written; `{outcome: "cancelled"}`, not run since the canvas was not
+     * written, with `revision`, the card's revision that stands now, when
+     * the reason is `stale`: another change landed after the one `base`
+     * names, so read the card again and change it then; `{outcome: "cancelled"}`, not run since the canvas was not
      * shown live; or, when no answer came within half a minute,
      * `{outcome: "refused", reason: "uncertain"}`, with no `at`: the acts
      * may have been written, and the canvas's stream says what stands.
      * Nothing is tried again. A list outside these shapes rejects
      * `invalid_argument` and sends nothing.
-     * @returns {Promise<{outcome: string, reason?: string, at?: number}>}
+     * @returns {Promise<{outcome: string, reason?: string, at?: number, revision?: number}>}
      */
     card(acts) {
       if (!isActs(acts)) {

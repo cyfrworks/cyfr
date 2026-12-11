@@ -56,7 +56,7 @@ defmodule Cyfr.Bus.Payload do
   # payloads that carry a cause (`Cyfr.Bus.Execution`,
   # `Cyfr.Bus.ScheduleRun`) each give every cause its own readable sentence.
   @causes [
-    failed: [:internal, :corrupt, :conflict],
+    failed: [:internal, :corrupt, :conflict, :stale],
     cancelled: [:cancelled],
     timed_out: [:timeout],
     refused: [:unauthenticated, :forbidden, :not_owner],

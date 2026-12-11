@@ -1,0 +1,151 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+defmodule Prima.LinksTest do
+  @moduledoc """
+  The one grammar of a link in prose (`Prima.Links`): the shell opens a
+  card's link only when this finds it in the card's stored text, so a word
+  it takes for a link that a browser reads another way would open an
+  address the card never held.
+  """
+
+  use ExUnit.Case, async: true
+
+  alias Prima.Links
+
+  doctest Prima.Links
+
+  @origins ["https://cyfr.example"]
+
+  defp cp(code), do: <<code::utf8>>
+
+  defp share, do: Prima.UUID7.generate_id("shr")
+
+  describe "of/1" do
+    test "finds a text's links in order, stripped of the punctuation around them" do
+      text =
+        "Read (https://example.com/a), then \"https://example.org/b?q=1#top\"! " <>
+          "<http://example.net/c>; and 'https://example.com/a'."
+
+      assert Links.of(text) == [
+               "https://example.com/a",
+               "https://example.org/b?q=1#top",
+               "http://example.net/c",
+               "https://example.com/a"
+             ]
+    end
+
+    test "a repeated link is found at each place, and the scheme's case is any" do
+      assert Links.of("HTTPS://Example.com/x and https://example.com/x https://example.com/x") ==
+               ["HTTPS://Example.com/x", "https://example.com/x", "https://example.com/x"]
+    end
+
+    test "every White_Space character separates two links, and U+FEFF separates nothing" do
+      for separator <- ["\t", cp(0x00A0), cp(0x0085), cp(0x2028), cp(0x3000)] do
+        assert Links.of("https://a.example" <> separator <> "https://b.example") ==
+                 ["https://a.example", "https://b.example"],
+               "U+#{separator |> String.to_charlist() |> hd() |> Integer.to_string(16)}"
+      end
+
+      assert Links.of("https://a.example" <> cp(0xFEFF) <> "https://b.example") ==
+               ["https://a.example" <> cp(0xFEFF) <> "https://b.example"]
+    end
+
+    test "an authority that reads two ways is no link" do
+      for ambiguous <- [
+            "https://a@b.example",
+            "https://b.example\\@c",
+            "https:/b.example",
+            "https:///b.example",
+            "https://a.example\\b.example"
+          ] do
+        assert Links.of("see " <> ambiguous <> " now") == [], ambiguous
+      end
+    end
+
+    test "a javascript: address and a word that only resembles an address stay text" do
+      for text <- [
+            "javascript:alert(1)",
+            "JavaScript://example.com/%0aalert(1)",
+            "hxxps://example.com",
+            "https//example.com",
+            "www.example.com",
+            "data:text/html,hi"
+          ] do
+        assert Links.of(text) == [], text
+      end
+    end
+
+    test "a visit at a question's end is the visit followed by a question mark" do
+      id = share()
+      link = "https://cyfr.example/visit/" <> id
+
+      assert Links.of("Did you open " <> link <> "?") == [link]
+      assert Links.kind(link, @origins) == {:visit, id}
+    end
+  end
+
+  describe "kind/2" do
+    test "a visit of this CYFR is read in its canonical spelling and every look-alike of it" do
+      id = share()
+      "shr_" <> rest = id
+
+      for link <- [
+            "https://cyfr.example/visit/" <> id,
+            "HTTPS://CYFR.Example/visit/" <> id,
+            "https://cyfr.example:443/visit/" <> id,
+            "https://cyfr.example/a/../visit/" <> id,
+            "https://cyfr.example/./visit/%73hr_" <> rest
+          ] do
+        assert Links.kind(link, @origins) == {:visit, id}, link
+      end
+    end
+
+    test "another address of this CYFR is none: a query, a fragment, a trailing slash or another path" do
+      id = share()
+      visit = "https://cyfr.example/visit/" <> id
+
+      for link <- [
+            visit <> "?",
+            visit <> "?a=1",
+            visit <> "#top",
+            visit <> "/",
+            "https://cyfr.example/visit/" <> id <> "/.",
+            "https://cyfr.example/visit/shr_x",
+            "https://cyfr.example/vault",
+            "https://cyfr.example"
+          ] do
+        assert Links.kind(link, @origins) == :none, link
+      end
+    end
+
+    test "an address of another origin is the web's: another host, scheme or port" do
+      id = share()
+
+      for link <- [
+            "https://example.com/visit/" <> id,
+            "http://cyfr.example/visit/" <> id,
+            "https://cyfr.example:8443/visit/" <> id,
+            "https://cyfr.example.evil/visit/" <> id
+          ] do
+        assert Links.kind(link, @origins) == :web, link
+      end
+
+      assert Links.kind("http://localhost:4000/visit/" <> id, ["http://localhost:4000"]) ==
+               {:visit, id}
+    end
+  end
+
+  describe "address?/1" do
+    test "is an http or https address with a host, and nothing else" do
+      assert Links.address?("https://example.com")
+      assert Links.address?("http://example.com/a")
+
+      refute Links.address?("javascript:alert(1)")
+      refute Links.address?("data:text/html,hi")
+      refute Links.address?("https://")
+      refute Links.address?("ftp://example.com")
+      refute Links.address?(nil)
+    end
+  end
+end

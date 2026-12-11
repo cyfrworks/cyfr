@@ -9,13 +9,18 @@ defmodule Prima.Refusal do
   A producer returns its own reason term; `classify/1` turns it into
   `%Prima.Refusal{class, reason, message}`, the normalized form every edge
   reads — the wire, the console, stored rows, bus payloads. The class is
-  one of fifteen (`classes/0`) and decides status and code at each
+  one of sixteen (`classes/0`) and decides status and code at each
   surface; the message is a sentence with no internal field name, no
   Elixir syntax and no `inspect/1` of a term.
 
   `confirmation_required` is a class of its own: the change stands and
   waits for the person's fresh confirmation, so it is no denial
   (`forbidden`).
+
+  `stale` is a class of its own too: a change or a put named the revision
+  it began on, and another landed first. Its reason, `{:stale, revision}`,
+  carries the revision that stands now, which the wire hands back beside
+  the class so the page reads again and edits over it.
 
   The authorization vocabulary is `Sanctum.Unauthorized`'s, which
   classifies its own reasons; `Sanctum.Refusals.classify/1` tries it first
@@ -45,6 +50,7 @@ defmodule Prima.Refusal do
           | :invalid_argument
           | :not_found
           | :conflict
+          | :stale
           | :rate_limited
           | :not_owner
           | :unavailable
@@ -71,6 +77,7 @@ defmodule Prima.Refusal do
     :invalid_argument,
     :not_found,
     :conflict,
+    :stale,
     :rate_limited,
     :not_owner,
     :unavailable,
@@ -321,7 +328,7 @@ defmodule Prima.Refusal do
        "turn on HTTPS on the DNS page of the Tailscale admin console, then run `cyfr access browser tailnet`"}
   }
 
-  @doc "The fifteen refusal classes."
+  @doc "The sixteen refusal classes."
   @spec classes() :: [class()]
   def classes, do: @classes
 
@@ -334,6 +341,7 @@ defmodule Prima.Refusal do
     confirmation_required: 428,
     not_found: 404,
     conflict: 409,
+    stale: 409,
     not_owner: 409,
     rate_limited: 429,
     setup_required: 503,
@@ -724,10 +732,15 @@ defmodule Prima.Refusal do
          "daily or workspace thread, only Aqua hands a job to a crew member, and a crew " <>
          "member answers only the thread that asked it"}
 
-  # A person's shared threads are read by their own Aqua, from a turn of
-  # its own (`Aqua.Tape.calling_turn/2`), and by no other chain.
+  # A person's shared threads are read and written by their own Aqua, from
+  # a turn of its own (`Aqua.Tape.calling_turn/2`), and by no other chain.
   defp row(:not_in_a_turn),
-    do: {:forbidden, "Only Aqua reads your shared threads, in a turn of its own"}
+    do: {:forbidden, "Only your Aqua does this, in a turn of its own"}
+
+  # A change or a put that named an older revision than the one standing:
+  # `revision` is the one standing now (`Prima.TinctureWire.card_answer/5`).
+  defp row({:stale, revision}) when is_integer(revision) and revision >= 0,
+    do: {:stale, "Someone changed this since you read it — read it again and change it then"}
 
   defp row(:thread_retired),
     do: {:forbidden, "This crew member's thread is retired — ask the member again from its room"}
