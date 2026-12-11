@@ -203,7 +203,7 @@ defmodule Sanctum.Providers.Share do
         )
       ],
       description:
-        "Keys and tinctures shared between people on this CYFR: one of your attach-only vault entries, or one of your tinctures, offered to a shared thread you sit in or to everyone. A key's people may use it in what they run; CYFR attaches the key to each request and never discloses it. A tincture's people visit it at its link and run it as you. list, usage and offered are reads; create, set_audience, set_caps and revoke are the owner's.",
+        "Keys shared between people on this CYFR, and tinctures: one of your attach-only vault entries, or one of your tinctures, offered to a shared thread you sit in or to everyone. A key's people may use it in what they run; CYFR attaches the key to each request and never discloses it. A tincture's people visit it at its link and run it as you. list, usage and offered are reads; create, set_audience, set_caps and revoke are the owner's.",
       title: "Shares"
     )
   end

@@ -532,8 +532,9 @@ defmodule Arca.Shares do
   # The share's visits of every person `audience` leaves out, revoked
   # inside the move's transaction, their owners read first: none for
   # everyone, and for a thread every visitor with no active seat in it.
-  # arca:unscoped-ok a share's visits, read by the share's id in its owner's
-  # transaction: each is its visitor's row, in the visitor's own athanor.
+  # The query names the share's visits by its id alone, across athanors:
+  # each is its visitor's row, in the visitor's own athanor, and the share
+  # is the scope (`Arca.FrameCredentials.owners/1` and `revoke_all/1` run it).
   defp left_out!(_share_id, %{audience: "everyone"}), do: []
 
   defp left_out!(share_id, %{audience: "thread", thread_id: thread_id}) do
@@ -752,9 +753,9 @@ defmodule Arca.Shares do
     {:ok, %{share_ids: ids, frames: visits!(ids)}}
   end
 
-  # The visits of the shares `ids`, revoked in the caller's transaction.
-  # arca:unscoped-ok a share's visits, read by the share's id in its owner's
-  # transaction: each is its visitor's row, in the visitor's own athanor.
+  # The visits of the shares `ids`, revoked in the caller's transaction: by
+  # the shares' ids alone, across their visitors' athanors, as
+  # `left_out!/2`'s are.
   defp visits!([]), do: []
 
   defp visits!(ids),
