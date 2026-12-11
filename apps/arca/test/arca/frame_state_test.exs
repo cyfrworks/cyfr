@@ -750,6 +750,37 @@ defmodule Arca.FrameStateTest do
                put(actor, {:turn, turn.id, turn.fence}, shelf(actor), "k", 1, 0, true)
     end
 
+    test "in a shared thread marks no seat and stamps no send, every toggle on" do
+      [a, b] = [Arca.Test.Shares.owner!(), Arca.Test.Shares.owner!()]
+      thread = group!([a, b])
+
+      {2, _} =
+        Arca.Repo.update_all(
+          from(m in Arca.Schemas.SharedThreadMember, where: m.thread_id == ^thread.id),
+          set: [send_mine: true, send_others: true]
+        )
+
+      for {owner, base} <- [{a, 0}, {b, 1}] do
+        turn = turn!(owner.actor, day!(owner.actor))
+        aqua = {:turn, turn.id, turn.fence}
+        assert {:ok, _} = put(owner.actor, aqua, thread.id, "k", owner.user.id, base)
+
+        # Aqua's put is never a send: one marked a send is refused before
+        # any statement, in a shared thread as on the shelf.
+        assert {:error, {:invalid_argument, _}} =
+                 put(owner.actor, aqua, thread.id, "k", "sent", base + 1, true)
+      end
+
+      assert Arca.Repo.all(
+               from(m in Arca.Schemas.SharedThreadMember,
+                 where: m.thread_id == ^thread.id,
+                 select: {m.told_seq, m.told_revision}
+               )
+             ) == [{nil, nil}, {nil, nil}]
+
+      assert %{revision: 2, sent_at: nil} = read!(a.actor, {:seat, a.user.id}, thread.id, :head)
+    end
+
     test "from one standing daily turn: lands in an open group, and after its close a second " <>
            "read finds nothing and its put is refused" do
       [a, b] = [Arca.Test.Shares.owner!(), Arca.Test.Shares.owner!()]
