@@ -179,7 +179,7 @@ defmodule Sanctum.Gate.StreamsTest do
       do: [
         %Prima.Provider.Stream{
           name: "undotted",
-          topic: :mcp_servers,
+          topic: :connections,
           projection: ["kind"],
           deadline_bound: 1
         }
@@ -283,12 +283,12 @@ defmodule Sanctum.Gate.StreamsTest do
   end
 
   describe "the table" do
-    test "holds every provider's declared streams, the servers stream among them" do
-      assert %Prima.Provider.Stream{topic: :mcp_servers, projection: ["kind"], subject: nil} =
-               Enum.find(Catalog.streams(), &(&1.name == "mcp_servers.changes"))
+    test "holds every provider's declared streams, the connections stream among them" do
+      assert %Prima.Provider.Stream{topic: :connections, projection: ["kind"], subject: nil} =
+               Enum.find(Catalog.streams(), &(&1.name == "connections.changes"))
 
       assert {:ok, {Emissary.External.Provider, %Prima.Provider.Stream{}}} =
-               Catalog.lookup_stream("mcp_servers.changes")
+               Catalog.lookup_stream("connections.changes")
 
       assert Catalog.streams() == Enum.sort_by(Catalog.streams(), & &1.name)
       assert Catalog.lookup_stream("nobody.declares") == :miss
@@ -308,7 +308,7 @@ defmodule Sanctum.Gate.StreamsTest do
       end
 
       assert Catalog.lookup_stream("probe.deltas") == :miss
-      assert {:ok, _entry} = Catalog.lookup_stream("mcp_servers.changes")
+      assert {:ok, _entry} = Catalog.lookup_stream("connections.changes")
     end
 
     test "a malformed declaration refuses the table" do
@@ -336,9 +336,9 @@ defmodule Sanctum.Gate.StreamsTest do
       before = DateTime.utc_now()
 
       assert {:ok, %Prima.StreamGrant{} = grant} =
-               Sanctum.Gate.open_stream(ctx, "mcp_servers.changes")
+               Sanctum.Gate.open_stream(ctx, "connections.changes")
 
-      assert grant.topic == :mcp_servers
+      assert grant.topic == :connections
       assert grant.projection == ["kind"]
       assert grant.subject == nil
       assert "sgr_" <> _ = grant.grant_id
@@ -347,7 +347,7 @@ defmodule Sanctum.Gate.StreamsTest do
       assert DateTime.diff(grant.deadline, before, :second) in 86_399..86_401
 
       assert [decision] = decisions(ctx)
-      assert decision.tool == "stream:mcp_servers.changes"
+      assert decision.tool == "stream:connections.changes"
       assert decision.admission == "admitted"
       assert decision.completion == "succeeded"
       assert decision.athanor_id == ctx.athanor_id
@@ -359,8 +359,8 @@ defmodule Sanctum.Gate.StreamsTest do
     end
 
     test "every open is a decision of its own", %{ctx: ctx} do
-      assert {:ok, first} = Sanctum.Gate.open_stream(ctx, "mcp_servers.changes", nil)
-      assert {:ok, second} = Sanctum.Gate.open_stream(ctx, "mcp_servers.changes", nil)
+      assert {:ok, first} = Sanctum.Gate.open_stream(ctx, "connections.changes", nil)
+      assert {:ok, second} = Sanctum.Gate.open_stream(ctx, "connections.changes", nil)
       refute first.grant_id == second.grant_id
 
       assert [a, b] = decisions(ctx)
@@ -666,7 +666,7 @@ defmodule Sanctum.Gate.StreamsTest do
       credential = DateTime.add(DateTime.utc_now(), 30, :second)
       ctx = %{ctx | credential_deadline: credential}
 
-      assert {:ok, grant} = Sanctum.Gate.open_stream(ctx, "mcp_servers.changes")
+      assert {:ok, grant} = Sanctum.Gate.open_stream(ctx, "connections.changes")
       assert grant.deadline == credential
     end
 
@@ -684,7 +684,7 @@ defmodule Sanctum.Gate.StreamsTest do
       ctx = %{ctx | credential_deadline: DateTime.add(DateTime.utc_now(), -1, :second)}
 
       assert {:error, %Prima.Refusal{stage: :admission, class: :unauthenticated}} =
-               Sanctum.Gate.open_stream(ctx, "mcp_servers.changes")
+               Sanctum.Gate.open_stream(ctx, "connections.changes")
 
       assert_one_refusal(ctx, :unauthenticated)
     end
@@ -693,7 +693,7 @@ defmodule Sanctum.Gate.StreamsTest do
       now = DateTime.utc_now()
 
       grant = %Prima.StreamGrant{
-        topic: :mcp_servers,
+        topic: :connections,
         projection: ["kind"],
         subject: nil,
         deadline: DateTime.add(now, 1, :second),
@@ -725,7 +725,7 @@ defmodule Sanctum.Gate.StreamsTest do
       end)
 
       assert {:error, %Prima.Refusal{class: :invalid_argument}} =
-               Sanctum.Gate.open_stream(ctx, "mcp_servers.changes", "a subject")
+               Sanctum.Gate.open_stream(ctx, "connections.changes", "a subject")
 
       assert length(decisions(ctx)) == 5
       assert Enum.all?(decisions(ctx), &(&1.refusal_class == "invalid_argument"))
@@ -735,7 +735,7 @@ defmodule Sanctum.Gate.StreamsTest do
       guest = Context.enter_guest(ctx)
 
       assert {:error, %Prima.Refusal{stage: :admission, class: :forbidden}} =
-               Sanctum.Gate.open_stream(guest, "mcp_servers.changes")
+               Sanctum.Gate.open_stream(guest, "connections.changes")
 
       assert_one_refusal(ctx, :forbidden)
     end
@@ -759,7 +759,7 @@ defmodule Sanctum.Gate.StreamsTest do
       Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
 
       assert {:error, %Prima.Refusal{class: :not_owner, reason: :control_plane_lost}} =
-               Sanctum.Gate.open_stream(ctx, "mcp_servers.changes")
+               Sanctum.Gate.open_stream(ctx, "connections.changes")
 
       Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
       assert_receive {:lost, %{count: 1}, %{stage: :append}}, 1_000
@@ -771,7 +771,7 @@ defmodule Sanctum.Gate.StreamsTest do
       ctx = %{ctx | authenticated: false}
 
       assert {:error, %Prima.Refusal{class: :unauthenticated}} =
-               Sanctum.Gate.open_stream(ctx, "mcp_servers.changes")
+               Sanctum.Gate.open_stream(ctx, "connections.changes")
 
       assert_one_refusal(ctx, :unauthenticated)
     end
@@ -780,7 +780,7 @@ defmodule Sanctum.Gate.StreamsTest do
       ctx = %{ctx | athanor_id: nil}
 
       assert {:error, %Prima.Refusal{class: :unauthenticated, reason: :no_athanor}} =
-               Sanctum.Gate.open_stream(ctx, "mcp_servers.changes")
+               Sanctum.Gate.open_stream(ctx, "connections.changes")
 
       # No tenant to file a row under: the decision alone.
       assert_one_refusal(ctx, :unauthenticated)

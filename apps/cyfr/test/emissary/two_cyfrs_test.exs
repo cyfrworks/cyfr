@@ -26,7 +26,7 @@ defmodule Emissary.TwoCyfrsTest do
 
   # The stream a twin frame reads, and how long an admission or a
   # delivery may take on a loaded host.
-  @stream "mcp_servers.changes"
+  @stream "connections.changes"
   @answer_ms 10_000
 
   setup_all do
@@ -464,10 +464,10 @@ defmodule Emissary.TwoCyfrsTest do
       assert_receive {:reconciled, %{server: "twinsrv"}}, 2_000
 
       assert {:ok, %{epoch: 2}} =
-               Arca.McpServerStorage.get(Sanctum.Context.actor(ctx_b), "twinsrv")
+               Arca.ConnectionStorage.get(Sanctum.Context.actor(ctx_b), "twinsrv")
 
       assert {:ok, %{epoch: 1}} =
-               Arca.McpServerStorage.get(Sanctum.Context.actor(ctx_a), "twinsrv")
+               Arca.ConnectionStorage.get(Sanctum.Context.actor(ctx_a), "twinsrv")
     end
 
     # The periodic pass walks every open CYFR: B's credential rotated with
@@ -497,10 +497,10 @@ defmodule Emissary.TwoCyfrsTest do
       assert_receive {:DOWN, ^watched_b, :process, ^pid_b, _reason}, 2_000
       assert_receive {:reconciled, %{server: "twinsrv", entry_id: nil}}, 2_000
       refute_receive {:DOWN, ^watched_a, :process, ^pid_a, _reason}, 200
-      assert {:ok, %{epoch: 2}} = Arca.McpServerStorage.get(actor_b, "twinsrv")
+      assert {:ok, %{epoch: 2}} = Arca.ConnectionStorage.get(actor_b, "twinsrv")
 
       assert {:ok, %{epoch: 1}} =
-               Arca.McpServerStorage.get(Sanctum.Context.actor(ctx_a), "twinsrv")
+               Arca.ConnectionStorage.get(Sanctum.Context.actor(ctx_a), "twinsrv")
     end
   end
 
@@ -535,15 +535,12 @@ defmodule Emissary.TwoCyfrsTest do
       })
 
     {:ok, _server} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "twinsrv",
         url: "https://127.0.0.1:9/mcp",
-        config_json:
-          Jason.encode!(%{
-            "headers" => %{"authorization" => "vault:twin-token"},
-            "timeout_ms" => 1_000
-          })
+        headers: %{"authorization" => "vault:twin-token"},
+        timeout_ms: 1_000
       })
 
     entry

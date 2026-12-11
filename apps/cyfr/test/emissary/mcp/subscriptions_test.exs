@@ -22,7 +22,7 @@ defmodule Emissary.MCP.SubscriptionsTest do
 
   describe "listen/2 acknowledges the honourable subset" do
     test "tools/list changes are real, so they are acknowledged", %{ctx: ctx} do
-      assert {:ok, %{"toolsListChanged" => true}, [_grant]} =
+      assert {:ok, %{"toolsListChanged" => true}, [_, _]} =
                Subscriptions.listen(ctx, %{"toolsListChanged" => true})
     end
 
@@ -62,22 +62,38 @@ defmodule Emissary.MCP.SubscriptionsTest do
   end
 
   describe "the stream carries only what was subscribed" do
-    test "an external MCP server change becomes tools/list_changed", %{ctx: ctx} do
+    test "a connection's write and a program's write each become tools/list_changed", %{
+      ctx: ctx
+    } do
       {:ok, _, _} = Subscriptions.listen(ctx, %{"toolsListChanged" => true})
 
       actor = Context.actor(ctx)
 
+      # What a connection's write publishes (`Emissary.External.Provider`).
       :ok =
         Cyfr.Bus.broadcast(
           actor,
-          Cyfr.Bus.mcp_servers(actor),
-          Cyfr.Bus.McpServers.new(actor, :changed)
+          Cyfr.Bus.connections(actor),
+          Cyfr.Bus.Connections.new(actor, :changed)
         )
 
-      assert_receive %Cyfr.Bus.McpServers{kind: :changed} = changed, 500
+      assert_receive %Cyfr.Bus.Connections{kind: :changed} = connection, 500
 
       assert {:ok, "notifications/tools/list_changed", %{}} =
-               Subscriptions.notification_for(changed)
+               Subscriptions.notification_for(connection)
+
+      # What a program's write publishes (`Opus.Programs.Operations`).
+      :ok =
+        Cyfr.Bus.broadcast(
+          actor,
+          Cyfr.Bus.program_rows(actor),
+          Cyfr.Bus.ProgramRows.new(actor, :changed)
+        )
+
+      assert_receive %Cyfr.Bus.ProgramRows{kind: :changed} = program, 500
+
+      assert {:ok, "notifications/tools/list_changed", %{}} =
+               Subscriptions.notification_for(program)
     end
 
     # Filtering at translation rather than at subscribe time: a topic that grows
@@ -104,30 +120,48 @@ defmodule Emissary.MCP.SubscriptionsTest do
     defp decisions(request_id),
       do: Arca.Repo.all(from(d in Arca.Schemas.DecisionLog, where: d.request_id == ^request_id))
 
-    # A local publish reaches every subscriber, this process among them,
-    # before it returns.
+    # What a connection's write and a program's write publish. A local
+    # publish reaches every subscriber, this process among them, before it
+    # returns.
     defp changed(actor) do
       :ok =
         Cyfr.Bus.broadcast(
           actor,
-          Cyfr.Bus.mcp_servers(actor),
-          Cyfr.Bus.McpServers.new(actor, :changed)
+          Cyfr.Bus.connections(actor),
+          Cyfr.Bus.Connections.new(actor, :changed)
+        )
+
+      :ok =
+        Cyfr.Bus.broadcast(
+          actor,
+          Cyfr.Bus.program_rows(actor),
+          Cyfr.Bus.ProgramRows.new(actor, :changed)
         )
     end
 
-    test "each acknowledged type is one gate decision on its declared stream", %{ctx: ctx} do
+    test "each acknowledged type is one gate decision on each of its declared streams", %{
+      ctx: ctx
+    } do
       ctx = %{ctx | request_id: Prima.UUID7.request_id()}
+      actor = Context.actor(ctx)
 
-      assert {:ok, %{"toolsListChanged" => true}, [grant]} =
+      assert {:ok, %{"toolsListChanged" => true}, grants} =
                Subscriptions.listen(ctx, %{"toolsListChanged" => true})
 
-      assert %Prima.StreamGrant{topic: :mcp_servers, subject: nil, projection: ["kind"]} = grant
+      assert [
+               %Prima.StreamGrant{topic: :connections, subject: nil, projection: ["kind"]} =
+                 connections,
+               %Prima.StreamGrant{topic: :program_rows, subject: nil, projection: ["kind"]} =
+                 programs
+             ] = Enum.sort_by(grants, & &1.topic)
 
-      assert Cyfr.Bus.granted_topic(Context.actor(ctx), grant) ==
-               Cyfr.Bus.mcp_servers(Context.actor(ctx))
+      assert Cyfr.Bus.granted_topic(actor, connections) == Cyfr.Bus.connections(actor)
+      assert Cyfr.Bus.granted_topic(actor, programs) == Cyfr.Bus.program_rows(actor)
 
-      assert [%{tool: "stream:mcp_servers.changes", admission: "admitted"}] =
-               decisions(ctx.request_id)
+      assert [
+               %{tool: "stream:connections.changes", admission: "admitted"},
+               %{tool: "stream:programs.changes", admission: "admitted"}
+             ] = Enum.sort_by(decisions(ctx.request_id), & &1.tool)
     end
 
     test "nothing requested is nothing admitted", %{ctx: ctx} do
@@ -145,7 +179,8 @@ defmodule Emissary.MCP.SubscriptionsTest do
       assert [%{admission: "refused"}] = decisions(ctx.request_id)
 
       changed(Context.actor(ctx))
-      refute_received %Cyfr.Bus.McpServers{}
+      refute_received %Cyfr.Bus.Connections{}
+      refute_received %Cyfr.Bus.ProgramRows{}
     end
 
     test "a guest-planed context is refused", %{ctx: ctx} do
@@ -165,17 +200,22 @@ defmodule Emissary.MCP.SubscriptionsTest do
       :ok = Subscriptions.close(ctx, grants)
 
       changed(Context.actor(ctx))
-      refute_received %Cyfr.Bus.McpServers{}
+      refute_received %Cyfr.Bus.Connections{}
+      refute_received %Cyfr.Bus.ProgramRows{}
     end
 
     test "a reconnect is a new admission with a new grant", %{ctx: ctx} do
       ctx = %{ctx | request_id: Prima.UUID7.request_id()}
-      {:ok, _, [first]} = Subscriptions.listen(ctx, %{"toolsListChanged" => true})
-      :ok = Subscriptions.close(ctx, [first])
-      {:ok, _, [second]} = Subscriptions.listen(ctx, %{"toolsListChanged" => true})
+      {:ok, _, first} = Subscriptions.listen(ctx, %{"toolsListChanged" => true})
+      :ok = Subscriptions.close(ctx, first)
+      {:ok, _, second} = Subscriptions.listen(ctx, %{"toolsListChanged" => true})
 
-      refute first.grant_id == second.grant_id
-      assert length(decisions(ctx.request_id)) == 2
+      assert MapSet.disjoint?(
+               MapSet.new(first, & &1.grant_id),
+               MapSet.new(second, & &1.grant_id)
+             )
+
+      assert length(decisions(ctx.request_id)) == 4
     end
   end
 
@@ -184,14 +224,14 @@ defmodule Emissary.MCP.SubscriptionsTest do
       now = DateTime.utc_now()
       credential = DateTime.add(now, 5, :second)
 
-      {:ok, _, [grant]} =
+      {:ok, _, [_, _] = grants} =
         Subscriptions.listen(%{ctx | credential_deadline: credential}, %{
           "toolsListChanged" => true
         })
 
-      assert grant.deadline == credential
-      assert Subscriptions.remaining_ms([grant], now) == 5_000
-      assert Subscriptions.remaining_ms([grant], DateTime.add(now, 10, :second)) == 0
+      assert Enum.all?(grants, &(&1.deadline == credential))
+      assert Subscriptions.remaining_ms(grants, now) == 5_000
+      assert Subscriptions.remaining_ms(grants, DateTime.add(now, 10, :second)) == 0
       assert Subscriptions.remaining_ms([], now) == :infinity
     end
 
@@ -225,18 +265,27 @@ defmodule Emissary.MCP.SubscriptionsTest do
       :ok =
         Cyfr.Bus.broadcast(
           other,
-          Cyfr.Bus.mcp_servers(other),
-          Cyfr.Bus.McpServers.new(other, :changed)
+          Cyfr.Bus.connections(other),
+          Cyfr.Bus.Connections.new(other, :changed)
         )
 
-      refute_receive %Cyfr.Bus.McpServers{}, 200
+      :ok =
+        Cyfr.Bus.broadcast(
+          other,
+          Cyfr.Bus.program_rows(other),
+          Cyfr.Bus.ProgramRows.new(other, :changed)
+        )
+
+      refute_receive %Cyfr.Bus.Connections{}, 200
+      refute_received %Cyfr.Bus.ProgramRows{}
     end
 
     test "a listener cannot subscribe to another tenant's topic", %{ctx: ctx} do
       other = Context.actor(%{ctx | athanor_id: "ath_other"})
       mine = Context.actor(ctx)
 
-      assert {:error, :cross_tenant} = Cyfr.Bus.subscribe(mine, Cyfr.Bus.mcp_servers(other))
+      assert {:error, :cross_tenant} = Cyfr.Bus.subscribe(mine, Cyfr.Bus.connections(other))
+      assert {:error, :cross_tenant} = Cyfr.Bus.subscribe(mine, Cyfr.Bus.program_rows(other))
     end
   end
 end
@@ -244,8 +293,9 @@ end
 defmodule Emissary.MCP.SubscriptionsStreamTest do
   @moduledoc """
   The frames a `subscriptions/listen` stream carries, written by the
-  transport: each fact the stream's topic carries is one notification on
-  it, and none is a decision. The listen's one admission is.
+  transport: each fact the stream's topics carry is one notification on
+  it, and none is a decision. The listen's admissions, one per stream,
+  are.
   """
   use Emissary.Web.ConnCase, async: false
 
@@ -271,11 +321,12 @@ defmodule Emissary.MCP.SubscriptionsStreamTest do
     {:ok, ctx: ctx, session: session}
   end
 
-  test "three facts are three frames on the stream, and the listen is its one decision", %{
-    conn: conn,
-    ctx: ctx,
-    session: session
-  } do
+  test "three writes, of connections and a program, are three frames, and the listen is two decisions",
+       %{
+         conn: conn,
+         ctx: ctx,
+         session: session
+       } do
     listen =
       Task.async(fn ->
         conn
@@ -307,13 +358,15 @@ defmodule Emissary.MCP.SubscriptionsStreamTest do
 
     actor = Sanctum.Context.actor(ctx)
 
-    for _ <- 1..3 do
-      :ok =
-        Cyfr.Bus.broadcast(
-          actor,
-          Cyfr.Bus.mcp_servers(actor),
-          Cyfr.Bus.McpServers.new(actor, :changed)
-        )
+    # A connection's write, a program's write and a connection's write, as
+    # each publishes it: `Emissary.External.Provider` for a connection,
+    # `Opus.Programs.Operations` for a program.
+    for {topic, fact} <- [
+          {Cyfr.Bus.connections(actor), Cyfr.Bus.Connections.new(actor, :changed)},
+          {Cyfr.Bus.program_rows(actor), Cyfr.Bus.ProgramRows.new(actor, :changed)},
+          {Cyfr.Bus.connections(actor), Cyfr.Bus.Connections.new(actor, :changed)}
+        ] do
+      :ok = Cyfr.Bus.broadcast(actor, topic, fact)
     end
 
     conn = Task.await(listen, 10_000)
@@ -327,9 +380,15 @@ defmodule Emissary.MCP.SubscriptionsStreamTest do
 
     assert [request_id] = get_resp_header(conn, "x-request-id")
 
-    assert [%{tool: "stream:mcp_servers.changes", admission: "admitted"}] =
+    assert [
+             %{tool: "stream:connections.changes", admission: "admitted"},
+             %{tool: "stream:programs.changes", admission: "admitted"}
+           ] =
              Arca.Repo.all(
-               from(d in Arca.Schemas.DecisionLog, where: d.request_id == ^request_id)
+               from(d in Arca.Schemas.DecisionLog,
+                 where: d.request_id == ^request_id,
+                 order_by: d.tool
+               )
              )
   end
 end

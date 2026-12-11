@@ -59,15 +59,12 @@ defmodule Emissary.External.ReconcilerTest do
       })
 
     {:ok, _} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "refsrv",
         url: "https://127.0.0.1:9/mcp",
-        config_json:
-          Jason.encode!(%{
-            "headers" => %{"authorization" => "vault:gh-header-token"},
-            "timeout_ms" => 1_000
-          })
+        headers: %{"authorization" => "vault:gh-header-token"},
+        timeout_ms: 1_000
       })
 
     {:ok, _} =
@@ -92,15 +89,12 @@ defmodule Emissary.External.ReconcilerTest do
       })
 
     {:ok, _} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "oldnamesrv",
         url: "https://127.0.0.1:9/mcp",
-        config_json:
-          Jason.encode!(%{
-            "headers" => %{"authorization" => "vault:prod-token"},
-            "timeout_ms" => 1_000
-          })
+        headers: %{"authorization" => "vault:prod-token"},
+        timeout_ms: 1_000
       })
 
     :ok = Vault.rename(ctx, entry.id, "prod-token-retired")
@@ -119,15 +113,12 @@ defmodule Emissary.External.ReconcilerTest do
       })
 
     {:ok, _} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "bearersrv",
         url: "https://127.0.0.1:9/mcp",
-        config_json:
-          Jason.encode!(%{
-            "headers" => %{"authorization" => "Bearer vault:bearer-token"},
-            "timeout_ms" => 1_000
-          })
+        headers: %{"authorization" => "Bearer vault:bearer-token"},
+        timeout_ms: 1_000
       })
 
     {:ok, _} = Vault.revoke(ctx, entry.id)
@@ -147,24 +138,19 @@ defmodule Emissary.External.ReconcilerTest do
       })
 
     {:ok, %{epoch: 1}} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "envsrv",
-        transport: "program",
-        mark: "mcp",
-        url: nil,
-        config_json:
-          Jason.encode!(%{
-            "command" => "npx -y gh",
-            "env" => %{"TOKEN" => "vault:env-token"}
-          })
+        talk: "mcp",
+        command: "npx -y gh",
+        env: %{"TOKEN" => "vault:env-token"}
       })
 
     {:ok, _} = Vault.revoke(ctx, entry.id)
 
     sync_reconciler()
     assert_receive {:reconciled, %{server: "envsrv"}}, 2_000
-    assert {:ok, %{epoch: 2}} = Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), "envsrv")
+    assert {:ok, %{epoch: 2}} = Arca.ProgramStorage.get(Sanctum.Context.actor(ctx), "envsrv")
   end
 
   describe "the member's slot" do
@@ -195,15 +181,12 @@ defmodule Emissary.External.ReconcilerTest do
         })
 
       {:ok, server} =
-        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+        Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
           name: "slotsrv",
           url: "https://127.0.0.1:9/mcp",
-          config_json:
-            Jason.encode!(%{
-              "headers" => %{"authorization" => "vault:slot-token"},
-              "timeout_ms" => 1_000
-            })
+          headers: %{"authorization" => "vault:slot-token"},
+          timeout_ms: 1_000
         })
 
       {:ok, slot: slot, entry: entry, server: server}
@@ -216,7 +199,7 @@ defmodule Emissary.External.ReconcilerTest do
       assert_receive {:reconciled, %{server: "slotsrv"}}, 2_000
 
       assert {:ok, %{epoch: 2, revision: 1}} =
-               Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), "slotsrv")
+               Arca.ConnectionStorage.get(Sanctum.Context.actor(ctx), "slotsrv")
     end
 
     test "a slot taken over after the member last renewed raises nothing, and the reconcile stays pending",
@@ -236,7 +219,7 @@ defmodule Emissary.External.ReconcilerTest do
       refute_received {:reconcile_failed, _}
 
       assert {:ok, %{epoch: 1, revision: 0}} =
-               Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), "slotsrv")
+               Arca.ConnectionStorage.get(Sanctum.Context.actor(ctx), "slotsrv")
     end
 
     # The open opening holds the row and has not passed its checks: a
@@ -258,7 +241,7 @@ defmodule Emissary.External.ReconcilerTest do
       refute_received {:reconciled, %{server: "slotsrv"}}
 
       assert {:ok, %{epoch: 1, revision: 0}} =
-               Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), "slotsrv")
+               Arca.ConnectionStorage.get(Sanctum.Context.actor(ctx), "slotsrv")
     end
 
     test "a slot that ran out with no successor raises nothing", %{
@@ -280,7 +263,7 @@ defmodule Emissary.External.ReconcilerTest do
       assert Map.has_key?(pending, {ctx.instance, ctx.athanor_id, entry.id})
 
       assert {:ok, %{epoch: 1}} =
-               Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), "slotsrv")
+               Arca.ConnectionStorage.get(Sanctum.Context.actor(ctx), "slotsrv")
     end
   end
 
@@ -291,11 +274,12 @@ defmodule Emissary.External.ReconcilerTest do
           {"literalsrv", %{"accept" => "application/json"}}
         ] do
       {:ok, _} =
-        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+        Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
           name: name,
           url: "https://127.0.0.1:9/mcp",
-          config_json: Jason.encode!(%{"headers" => headers, "timeout_ms" => 1_000})
+          headers: headers,
+          timeout_ms: 1_000
         })
     end
 
@@ -347,15 +331,12 @@ defmodule Emissary.External.ReconcilerTest do
       })
 
     {:ok, _} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "quietsrv",
         url: "https://127.0.0.1:9/mcp",
-        config_json:
-          Jason.encode!(%{
-            "headers" => %{"authorization" => "vault:SOME_TOKEN"},
-            "timeout_ms" => 1_000
-          })
+        headers: %{"authorization" => "vault:SOME_TOKEN"},
+        timeout_ms: 1_000
       })
 
     {:ok, _} = Vault.revoke(ctx, entry.id)
@@ -390,7 +371,7 @@ defmodule Emissary.External.ReconcilerTest do
     # Unreachable URL: creation validates and persists the row, and the
     # connect it then makes is what fails.
     assert {:ok, %{name: "vaultref"}} =
-             Emissary.External.Provider.handle("mcp_servers", admin_ctx, %{
+             Emissary.External.Provider.handle("connections", admin_ctx, %{
                "action" => "create",
                "name" => "vaultref",
                "config" => %{
@@ -399,7 +380,7 @@ defmodule Emissary.External.ReconcilerTest do
                }
              })
 
-    assert {:ok, _} = Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), "vaultref")
+    assert {:ok, _} = Arca.ConnectionStorage.get(Sanctum.Context.actor(ctx), "vaultref")
     sync_reconciler()
   end
 
@@ -450,7 +431,7 @@ defmodule Emissary.External.ReconcilerTest do
 
     # The URL matches at create: the row is stored and its process started.
     assert {:ok, %{name: "movedsrv"}} =
-             Emissary.External.Provider.handle("mcp_servers", admin_ctx, %{
+             Emissary.External.Provider.handle("connections", admin_ctx, %{
                "action" => "create",
                "name" => "movedsrv",
                "config" => %{
@@ -484,7 +465,7 @@ defmodule Emissary.External.ReconcilerTest do
     # before it is unsealed.
     actor = Sanctum.Context.actor(ctx)
     {:ok, %{last_used_at: used}} = Arca.VaultStorage.get(actor, entry.id)
-    {:ok, row} = Arca.McpServerStorage.get(actor, "movedsrv")
+    {:ok, row} = Arca.ConnectionStorage.get(actor, "movedsrv")
     assert {:error, sentence} = Emissary.External.Servers.ensure_started(row, ctx)
     assert sentence == Sanctum.Refusals.render(:destination_mismatch)
     assert {:ok, %{last_used_at: ^used}} = Arca.VaultStorage.get(actor, entry.id)
@@ -495,15 +476,12 @@ defmodule Emissary.External.ReconcilerTest do
     # revision token (the payload revision and the binding digest).
     defp swept_server!(ctx, name, entry_name) do
       {:ok, _} =
-        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+        Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
           name: name,
           url: "https://127.0.0.1:9/mcp",
-          config_json:
-            Jason.encode!(%{
-              "headers" => %{"authorization" => "vault:" <> entry_name},
-              "timeout_ms" => 1_000
-            })
+          headers: %{"authorization" => "vault:" <> entry_name},
+          timeout_ms: 1_000
         })
 
       {:ok, pid} =
@@ -556,7 +534,7 @@ defmodule Emissary.External.ReconcilerTest do
       sweep!()
       assert_receive {:DOWN, ^watched, :process, ^pid, _}, 2_000
       assert_receive {:reconciled, %{server: "sweptsrv", entry_id: nil}}, 2_000
-      assert {:ok, %{epoch: epoch}} = Arca.McpServerStorage.get(actor, "sweptsrv")
+      assert {:ok, %{epoch: epoch}} = Arca.ConnectionStorage.get(actor, "sweptsrv")
       assert epoch > 0
     end
 

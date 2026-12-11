@@ -178,7 +178,7 @@ defmodule Sanctum.Gate.TurnLineageTest do
       assert @turn_keys -- Sanctum.Proxy.host_stamped() == []
 
       {:ok, _} =
-        Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+        Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
           name: "upstream",
           url: url

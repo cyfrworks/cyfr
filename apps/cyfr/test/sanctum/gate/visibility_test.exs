@@ -159,7 +159,8 @@ defmodule Sanctum.Gate.VisibilityTest do
       assert "aqua" in names
       assert "system" in names
       assert "tools" in names
-      assert "mcp_servers" in names
+      assert "programs" in names
+      assert "connections" in names
       refute "key" in names
       refute "record" in names
       refute "retention" in names

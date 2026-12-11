@@ -53,6 +53,8 @@ defmodule Sanctum.Gate.ProxyTest do
   """
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.HTTPStub
+  alias Cyfr.Test.ScriptedBackends, as: Scripted
   alias Sanctum.Proxy
   alias Sanctum.Gate.ProxyTest.{Partial, Stub}
 
@@ -146,6 +148,105 @@ defmodule Sanctum.Gate.ProxyTest do
                Sanctum.Providers.System.handle("tools", ctx, %{"action" => "list"})
 
       assert Enum.any?(tools, &(&1["name"] == "stub:echo"))
+    end
+  end
+
+  # The installed port lists the tools of both tables a server lives in:
+  # a connection's, reached at its URL, and a program's whose `talk` is
+  # `mcp`, run on the scripted backends service. A program that talks
+  # another way serves no tools, though its command would answer as an
+  # MCP server if spoken to as one.
+  describe "the installed port's listing" do
+    @root :crypto.strong_rand_bytes(32)
+
+    setup tags do
+      Cyfr.Test.Sandbox.setup!(tags)
+      Arca.Cache.init()
+
+      ctx = Sanctum.TestContext.local()
+      fake = Scripted.start(self(), @root)
+
+      on_exit(fn ->
+        Arca.ControlPlane.forget_generation(Arca.Test.SuiteBoot.instance())
+        Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
+      end)
+
+      Scripted.supervise_controller(url: fake.url, root: @root, tick_ms: 3_600_000)
+      assert_receive {:control, "hello", %{"g" => 1}, _fields}, 2_000
+      assert_receive {:control, "reconcile", %{"keep" => []}, _fields}, 2_000
+
+      Emissary.External.Proxy.invalidate_external_tools_cache(ctx)
+      on_exit(fn -> Emissary.External.Proxy.invalidate_external_tools_cache(ctx) end)
+
+      {:ok, ctx: ctx, fake: fake}
+    end
+
+    test "names a connection's tools and an mcp program's, and none of a terminal program's",
+         %{ctx: ctx, fake: fake} do
+      actor = Sanctum.Context.actor(ctx)
+      stub = HTTPStub.open()
+
+      HTTPStub.stub(stub, "POST", "/mcp", fn conn ->
+        {:ok, raw, conn} = Plug.Conn.read_body(conn)
+        body = Jason.decode!(raw)
+
+        result =
+          case body["method"] do
+            "server/discover" ->
+              %{"capabilities" => %{"tools" => %{}}}
+
+            "tools/list" ->
+              %{"tools" => [%{"name" => "probe", "inputSchema" => %{"type" => "object"}}]}
+          end
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.resp(
+          200,
+          Jason.encode!(%{"jsonrpc" => "2.0", "id" => body["id"], "result" => result})
+        )
+      end)
+
+      {:ok, _connection} =
+        Arca.ConnectionStorage.insert(actor, %{
+          cap: 0,
+          name: "upstream",
+          url: "http://127.0.0.1:#{stub.port}/mcp",
+          console: true
+        })
+
+      {:ok, mcp} =
+        Arca.ProgramStorage.insert(actor, %{
+          cap: 0,
+          name: "gh",
+          talk: "mcp",
+          command: "npx -y @modelcontextprotocol/server-github",
+          timeout_ms: 5_000,
+          console: true
+        })
+
+      {:ok, terminal} =
+        Arca.ProgramStorage.insert(actor, %{
+          cap: 0,
+          name: "term",
+          talk: "terminal",
+          command: "npx -y @modelcontextprotocol/server-github",
+          timeout_ms: 5_000,
+          console: true
+        })
+
+      Scripted.tools(fake, mcp.id, ["search", "issues"])
+      Scripted.tools(fake, terminal.id, ["shell"])
+
+      assert {:ok, %{tools: tools}} =
+               Sanctum.Providers.System.handle("tools", ctx, %{"action" => "list"})
+
+      outside = for %{"name" => name} <- tools, String.contains?(name, ":"), do: name
+      assert Enum.sort(outside) == ["gh:issues", "gh:search", "upstream:probe"]
+
+      # The box's teardown waits for every owner to be released, and a
+      # program's MCP process holds one while it runs.
+      Opus.Programs.Mcp.stop(ctx.instance, mcp.name, ctx.athanor_id)
     end
   end
 end
