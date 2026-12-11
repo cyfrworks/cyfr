@@ -167,8 +167,9 @@ defmodule Opus.TwoCyfrsTest do
     pid
   end
 
-  test "an operator's close's quiesce of one opening stops its brains, browsers, terminals and " <>
-         "servers, and the other CYFR's and an ended opening's of the same ids run on",
+  test "an operator's close's quiesce of one opening stops its brains, browsers, terminals, " <>
+         "program clients and connections, and the other CYFR's and an ended opening's of " <>
+         "the same ids run on",
        %{a: a, b: b} do
     ended = %{a | activation: Prima.Instance.new_activation()}
     person = {"ath_twin", "usr_twin"}
@@ -194,6 +195,11 @@ defmodule Opus.TwoCyfrsTest do
           Emissary.External.ServerRegistry,
           Emissary.External.Server.key(instance, "srv_" <> tag, "ath_twin"),
           {instance.activation, "digest"}
+        ),
+        stand_in!(
+          Opus.Programs.Mcp.Registry,
+          Opus.Programs.Mcp.key(instance, "prg_" <> tag, "ath_twin"),
+          {instance.activation, "digest"}
         )
       ]
     end
@@ -207,6 +213,7 @@ defmodule Opus.TwoCyfrsTest do
           Opus.Programs,
           Opus.Browser,
           Opus.Programs.Terminal,
+          Opus.Programs.Mcp,
           Emissary.External.ServerSupervisor
         ],
         do: assert(participant.quiesce(a) == :ok)
