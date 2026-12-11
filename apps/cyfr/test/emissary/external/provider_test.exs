@@ -197,7 +197,7 @@ defmodule Emissary.External.ProviderTest do
                  "config" => %{"url" => "https://localhost:8/mcp"}
                })
 
-      assert message =~ "update"
+      assert message =~ "already used by a program or a connection"
 
       assert {:ok, %{url: "https://localhost:9/mcp"}} =
                Arca.ConnectionStorage.get(Sanctum.Context.actor(ctx), "kept")
