@@ -4332,6 +4332,32 @@ defmodule Aqua.CrewTest do
       end
     end
 
+    test "a pair ended by the other person's removal during the quiet drops out of the crew's " <>
+           "work and lands nothing",
+         %{ctx: ctx} do
+      other = Cyfr.Test.ShareFixtures.person!("Bo")
+      _board = shared!([ctx.user_id, other.user.id], "Chores")
+      server = Prima.Actor.system(Instances.a())
+      today = today!(ctx)
+
+      {:ok, {:made, pair}} = Arca.SharedThreads.pair(server, ctx.user_id, other.user.id)
+      toggles!(pair, ctx.user_id, mine: true)
+      shared_sent!(ctx, pair, ctx.user_id, %{seq: 1, revision: 1})
+      assert {:ok, %{"pending" => 1}} = drain(ctx)
+
+      {:ok, _} =
+        Arca.SecurityTransitions.deny_user(server, other.user.id,
+          slot: :none,
+          verify: fn _rows -> :ok end
+        )
+
+      quiet!(pair.id)
+
+      assert drain(ctx) == {:ok, %{}}
+      assert nudges(ctx, today) == []
+      assert turns(ctx, today) == []
+    end
+
     test "another member's canvas change reaches a person's Aqua only through their own " <>
            "toggle: with other people's changes off it marks nothing and lands nothing, and " <>
            "turned on after the change it brings in no earlier one",
