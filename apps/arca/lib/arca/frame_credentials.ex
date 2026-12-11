@@ -37,7 +37,8 @@ defmodule Arca.FrameCredentials do
   and a revoke only narrow, and are never refused for ownership: a server
   that lost its slot may still close what it opened.
 
-  Every function takes the actor first. An athanor actor reads and writes
+  Every function takes the actor first but `visiting?/3`, a visit's
+  admission's read of one row by its id. An athanor actor reads and writes
   its own athanor's rows, and `get_by_frame_id/2` reads only its own
   person's among them. Rows are answered as plain maps (`Arca.Data`).
   """
@@ -316,6 +317,37 @@ defmodule Arca.FrameCredentials do
   end
 
   def revoke(%Prima.Actor{}, _id), do: {:error, :no_athanor}
+
+  @doc """
+  Whether the row `id` is a live visit of the share `share_id` by
+  `user_id`, read as `Arca.FrameState` reads a frame's credential at a
+  put: `active`, of purpose `live`, before its deadline on the database's
+  clock, and naming that person and that share. The row is the visitor's,
+  in their athanor, read by its id from the share owner's transaction, as
+  `Arca.Shares.admits?/2` reads a share: a step of the caller's
+  transaction, a visit's admission (`Arca.Execution.admit/3`), so a frame
+  that ended before it starts no run.
+  """
+  @spec visiting?(String.t(), String.t(), String.t()) :: boolean()
+  # arca:unscoped-ok a visit's frame credential row is its visitor's athanor's, read by the id the gate read from it, in the admission's transaction in the share owner's athanor; the row must name the visitor and the share.
+  # arca:db-raise-ok a step inside the caller's transaction.
+  def visiting?(id, share_id, user_id)
+      when is_binary(id) and is_binary(share_id) and is_binary(user_id) do
+    Arca.Repo.Errors.bound!()
+    now = Arca.ServerMetaStorage.now!()
+
+    case Arca.Repo.one(
+           from(f in FrameCredential,
+             where: f.id == ^id and f.user_id == ^user_id and f.share_id == ^share_id
+           )
+         ) do
+      %FrameCredential{state: "active", purpose: "live", deadline: deadline} ->
+        DateTime.compare(deadline, now) == :gt
+
+      _absent_or_ended ->
+        false
+    end
+  end
 
   @doc """
   Spend the validation row of the frame `frame_id` in the actor's

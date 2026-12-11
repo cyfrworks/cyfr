@@ -452,17 +452,33 @@ defmodule Opus.TinctureTest do
     end
 
     # `visitor`'s context in a frame of the share's tincture at `version`,
-    # pinned to its release then, its credential's row naming the share.
+    # pinned to its release then, its credential's row, in the visitor's
+    # athanor, naming the share: as `Sanctum.Caller` reads it.
     defp framed(visitor, owner, share, name, version \\ "1.0.0") do
       reference = %{publisher: "local", name: name, version: version}
+      digest = release!(owner, name, version)
+
+      {:ok, row} =
+        Arca.FrameCredentials.mint(Sanctum.Context.actor(visitor), %{
+          user_id: visitor.user_id,
+          publisher: "local",
+          name: name,
+          version: version,
+          version_digest: digest,
+          frame_id: "frm_#{System.unique_integer([:positive])}",
+          source_kind: "session",
+          source_id: "c2Vzc2lvbg",
+          deadline: DateTime.add(DateTime.utc_now(), 600, :second),
+          share_id: share.id
+        })
 
       %{
         visitor
         | frame: %{
-            id: Prima.UUID7.generate_id("frc"),
-            frame_id: "frm_#{System.unique_integer([:positive])}",
+            id: row.id,
+            frame_id: row.frame_id,
             reference: reference,
-            version_digest: release!(owner, name, version),
+            version_digest: digest,
             mode: :live,
             share_id: share.id
           },
@@ -610,6 +626,31 @@ defmodule Opus.TinctureTest do
                Opus.Tincture.invoke(visit, args("tinc-shared"))
 
       assert ScriptedWorker.calls() == []
+    end
+
+    test "a frame whose credential ended after its call was admitted runs nothing and counts " <>
+           "no use, while the share still admits its visitor",
+         %{terry: terry, alice: alice, share: share} do
+      worker!([%{"answer" => 1}])
+      visit = framed(alice, terry, share, "tinc-shared")
+
+      # The window closed after the gate read its credential.
+      {:ok, _} = Arca.FrameCredentials.revoke(Sanctum.Context.actor(alice), visit.frame.id)
+
+      assert {:error, %Prima.Refusal{class: :not_found}} =
+               Opus.Tincture.invoke(visit, args("tinc-shared"))
+
+      assert ScriptedWorker.calls() == []
+
+      assert [] =
+               Arca.Repo.all(
+                 Ecto.Query.from(e in Arca.Schemas.Execution,
+                   where: e.visitor_id == ^alice.user_id
+                 )
+               )
+
+      assert {:ok, 0} =
+               Arca.ShareUsage.used_today(Sanctum.Context.actor(terry), share.id, alice.user_id)
     end
 
     test "a frame whose share is of another tincture runs nothing, even one whose release " <>
