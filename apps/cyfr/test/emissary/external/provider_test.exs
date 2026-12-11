@@ -104,6 +104,24 @@ defmodule Emissary.External.ProviderTest do
       assert {:ok, [%{name: "limit-s1"}]} = Arca.ConnectionStorage.list(actor)
     end
 
+    test "a name a program holds is refused a connection, the sentence naming both kinds",
+         %{ctx: ctx} do
+      {:ok, _program} =
+        Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
+          cap: 0,
+          name: "held-name",
+          talk: "terminal"
+        })
+
+      assert {:error, {:conflict, sentence} = reason} = create(ctx, "held-name")
+
+      assert sentence ==
+               "'held-name' is already used by a program or a connection: " <>
+                 "change that one or choose another name"
+
+      assert %Prima.Refusal{class: :conflict} = Sanctum.Refusals.classify(reason)
+    end
+
     test "a server ceiling of 0 is no ceiling", %{ctx: ctx} do
       Cyfr.Test.Settings.put("max_external_servers_per_athanor", 0)
 
