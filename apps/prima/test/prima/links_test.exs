@@ -134,6 +134,45 @@ defmodule Prima.LinksTest do
       assert Links.kind("http://localhost:4000/visit/" <> id, ["http://localhost:4000"]) ==
                {:visit, id}
     end
+
+    test "every spelling a browser reads as this CYFR's origin gets the canonical spelling's decision, and an origin that cannot be read is never the web's" do
+      id = share()
+
+      for path <- ["/visit/" <> id, "/vault"],
+          canonical = Links.kind("https://cyfr.example" <> path, @origins),
+          origin <- [
+            "https://cyfr%2Eexample",
+            "https://%63%79%66%72.%65xample",
+            "https://cyfr.example.",
+            "https://CYFR.EXAMPLE",
+            "https://u@cyfr.example",
+            "https://u:p@cyfr.example",
+            "https://evil.example@cyfr.example",
+            "https://cyfr.example:443",
+            "https://CYFR%2eExample.:443"
+          ] do
+        assert Links.kind(origin <> path, @origins) == canonical, origin <> path
+        assert Links.kind("https://cyfr.example" <> path, [origin]) == canonical, origin
+      end
+
+      assert Links.kind("http://[::1]:4000/vault", ["http://[0:0::1]:4000"]) == :none
+      assert Links.kind("https://cyfr.example:443@evil.example/", @origins) == :web
+
+      for unreadable <- [
+            "https://cyfr.example\\@evil.example/",
+            "https://cyfr%zz.example/",
+            "https://cyfr%2Fexample/",
+            "https://cyfr%00.example/",
+            "https://ｃｙｆｒ.example/",
+            "https://%EF%BD%83yfr.example/",
+            "https://0x7f.1/",
+            "https://127.000.0.1/",
+            "https://cyfr.example:99999/",
+            "https://[::1/"
+          ] do
+        assert Links.kind(unreadable, @origins) == :none, unreadable
+      end
+    end
   end
 
   describe "address?/1" do

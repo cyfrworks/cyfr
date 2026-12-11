@@ -15,7 +15,8 @@ defmodule Prima.Links do
   repeated one at each place.
 
   `kind/2` reads a link `of/1` found against this CYFR's origins: a visit
-  of a share, another address of this CYFR, or an address of the web.
+  of a share, an address of the web, or neither: another address of this
+  CYFR, or one whose origin cannot be read as a browser reads it.
 
   The shell opens a card's link only when this grammar finds it in the
   card's stored text (`Prima.TinctureWire`'s `open`); the SDK's
@@ -29,9 +30,15 @@ defmodule Prima.Links do
   @leading ~r/\A[(\[<"']+/
   @trailing ~r/[.,;:!?)\]>"']+\z/
   @scheme ~r/\Ahttps?:\/\//i
-  # An authority that reads one way: a host, bracketed or not, and
-  # perhaps a port of digits alone.
+  # A host and port, after any userinfo, that read one way: a host,
+  # bracketed or not, and perhaps a port of digits alone.
   @authority ~r/\A(?:\[[^\]\/]*\]|[^:\[\]\/]*)(?::[0-9]*)?\z/
+  # What a browser reads otherwise than `URI` does: a backslash as a
+  # slash, and a space or control character as nothing.
+  @unreadable ~r/[\\\x00-\x20\x7F]/
+  # What no host holds once decoded: what is not plain ASCII, a control
+  # character, and the code points the URL standard forbids in a domain.
+  @forbidden_host ~r/[^\x21-\x7E]|[#%\/:<>?@\[\\\]^|]/
   @default_ports %{"http" => 80, "https" => 443}
   @unreserved ~c"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
   @visit "/visit/"
@@ -86,12 +93,19 @@ defmodule Prima.Links do
   @doc """
   What `link`, a link `of/1` found, is to this CYFR, whose origins are
   `origins` (`"https://host"` or `"http://host:port"`). Both are read
-  normalised: scheme and host lower-cased, a scheme's default port
-  dropped, a percent-escape of an unreserved character decoded and dot
-  segments removed. `{:visit, share}` for an address of one of
-  `origins` whose path is exactly `/visit/` and a share's id (`shr_`),
-  with no query and no fragment; `:none` for any other address of
-  `origins`; `:web` for an address of another origin.
+  by the origin a browser reaches: the userinfo before the authority's
+  last `@` dropped, the host percent-decoded, lower-cased and stripped of
+  one trailing dot (a bracketed IPv6 host in its canonical spelling), a
+  scheme's default port dropped; and the path with a percent-escape of an
+  unreserved character decoded and dot segments removed. An address
+  whose origin cannot be read so, its host not plain ASCII once decoded,
+  holding a character no host may, a number other than a dotted quad's
+  canonical spelling or a port past 65535, or the address holding a
+  backslash, a space or a control character, is no address of the web.
+  `{:visit, share}` for an address of one of `origins` whose path is
+  exactly `/visit/` and a share's id (`shr_`), with no query and no
+  fragment; `:web` for a readable address of another origin; `:none` for
+  any other.
 
       iex> Prima.Links.kind("https://cyfr.example/visit/shr_01936f43-8c2a-7b3e-9d4f-0a1b2c3d4e5f", ["https://cyfr.example"])
       {:visit, "shr_01936f43-8c2a-7b3e-9d4f-0a1b2c3d4e5f"}
@@ -104,11 +118,12 @@ defmodule Prima.Links do
   """
   @spec kind(String.t(), [String.t()]) :: kind()
   def kind(link, origins) when is_binary(link) and is_list(origins) do
-    with {:ok, origin, uri} <- normalise(link),
-         true <- origin in Enum.flat_map(origins, &origin/1) do
-      visit(uri)
-    else
-      _other -> :web
+    case normalise(link) do
+      {:ok, origin, uri} ->
+        if origin in Enum.flat_map(origins, &origin/1), do: visit(uri), else: :web
+
+      :error ->
+        :none
     end
   end
 
@@ -121,26 +136,69 @@ defmodule Prima.Links do
 
   defp origin(_other), do: []
 
-  # The origin, `{scheme, host, port}`, and the address with its path
-  # normalised, or `:error` for an address whose authority reads two ways.
+  # The origin, `{scheme, host, port}`, a browser reaches, and the address
+  # with its path normalised; `:error` for an address whose origin cannot
+  # be read as a browser reads it.
   defp normalise(text) do
-    with %URI{scheme: scheme, host: host, authority: authority} = uri
+    with false <- Regex.match?(@unreadable, text),
+         %URI{scheme: scheme, host: host, authority: authority} = uri
          when scheme in ["http", "https"] and is_binary(host) and host != "" <- URI.parse(text),
-         true <- Regex.match?(@authority, authority),
-         {:ok, port} <- port(authority, scheme) do
-      {:ok, {scheme, String.downcase(host), port}, %{uri | path: path(uri.path)}}
+         host_port = authority |> String.split("@") |> List.last(),
+         true <- Regex.match?(@authority, host_port),
+         {:ok, host} <- host(host_port, host),
+         {:ok, port} <- port(host_port, scheme) do
+      {:ok, {scheme, host, port}, %{uri | path: path(uri.path)}}
     else
       _other -> :error
     end
   end
 
-  defp port(authority, scheme) do
-    case Regex.run(~r/:([0-9]*)\z/, String.replace(authority, ~r/\A\[[^\]]*\]/, "")) do
+  # A bracketed host is an IPv6 address, read in its canonical spelling.
+  # Any other is percent-decoded, plain ASCII, lower-cased and stripped of
+  # one trailing dot; one that ends in a number is an IPv4 address, read
+  # only in a dotted quad's canonical spelling, since a browser reads its
+  # other spellings (hex, octal, fewer parts) as the same address.
+  defp host("[" <> _rest, host) do
+    with {:ok, address} <- :inet.parse_ipv6strict_address(String.to_charlist(host)),
+         do: {:ok, address |> :inet.ntoa() |> to_string()}
+  end
+
+  defp host(_host_port, host) do
+    with {:ok, decoded} <- percent_decode(host),
+         false <- Regex.match?(@forbidden_host, decoded),
+         host = decoded |> String.downcase() |> String.replace_suffix(".", ""),
+         true <- host != "" and (not number?(host) or canonical_ipv4?(host)) do
+      {:ok, host}
+    else
+      _other -> :error
+    end
+  end
+
+  defp percent_decode(host) do
+    {:ok, URI.decode(host)}
+  rescue
+    ArgumentError -> :error
+  end
+
+  defp number?(host), do: Regex.match?(~r/(?:\A|\.)(?:[0-9]+|0x[0-9a-f]*)\z/, host)
+
+  defp canonical_ipv4?(host) do
+    case :inet.parse_ipv4strict_address(String.to_charlist(host)) do
+      {:ok, address} -> address |> :inet.ntoa() |> to_string() == host
+      {:error, _reason} -> false
+    end
+  end
+
+  defp port(host_port, scheme) do
+    case Regex.run(~r/:([0-9]*)\z/, String.replace(host_port, ~r/\A\[[^\]]*\]/, "")) do
       [_, ""] -> {:ok, Map.fetch!(@default_ports, scheme)}
-      [_, digits] -> {:ok, String.to_integer(digits)}
+      [_, digits] -> port_number(String.to_integer(digits))
       nil -> {:ok, Map.fetch!(@default_ports, scheme)}
     end
   end
+
+  defp port_number(port) when port <= 65_535, do: {:ok, port}
+  defp port_number(_port), do: :error
 
   defp visit(%URI{path: @visit <> id, query: nil, fragment: nil}) do
     if Prima.UUID7.id?(id, "shr"), do: {:visit, id}, else: :none
