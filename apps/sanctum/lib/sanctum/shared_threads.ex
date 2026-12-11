@@ -950,13 +950,17 @@ defmodule Sanctum.SharedThreads do
   before revoked, and their owners told once it committed. Only a canvas
   is placed, which names no reagent and no outside reach (a canvas's
   declaration refuses `caps.egress`, a dependency and a frame
-  capability). `turn` is an Aqua's (its turn in the person's own thread,
-  held at its fence with its stamp standing at the commit), or nil for
-  the person's own act. A page is replaced, never removed, and the cards
-  stay. The thread's people are told it changed.
+  capability). `turn` is an Aqua's, its turn in the person's own thread,
+  held at its fence with its stamp standing at the commit: no person
+  places a page by their own act, and a placement with no turn is
+  `:not_in_a_turn`; the making's copy is the one placement without one
+  (`create/3`, `pair/3`). A page is replaced, never removed, and the
+  cards stay. The thread's people are told it changed.
   """
   @spec set_page(String.t(), Sanctum.Context.t(), page_version(), turn() | nil) ::
           {:ok, thread()} | {:error, term()}
+  def set_page(_thread_id, %Sanctum.Context{}, _version, nil), do: {:error, :not_in_a_turn}
+
   def set_page(
         thread_id,
         %Sanctum.Context{user_id: user_id, athanor_id: athanor_id} = ctx,
@@ -1048,8 +1052,6 @@ defmodule Sanctum.SharedThreads do
   end
 
   defp a_canvas(_version), do: {:error, {:invalid_argument, "Only a canvas is a thread's page"}}
-
-  defp placing_turn(_ctx, nil), do: nil
 
   defp placing_turn(ctx, %{turn_id: turn_id, fence: fence})
        when is_binary(turn_id) and is_integer(fence) do

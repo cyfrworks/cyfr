@@ -485,9 +485,9 @@ defmodule Arca.SharedThreads do
         }
 
   @doc """
-  Place `page` as the thread `id`'s page, as `by`, who sits in it. In one
-  transaction: `turn`, when given, is held at its fence with its stamp
-  standing (an Aqua's placement); then the thread is locked, `by`'s seat
+  Place `page` as the thread `id`'s page, as `by`, who sits in it, in an
+  Aqua's `turn`. In one transaction: the turn is held at its fence with
+  its stamp standing; then the thread is locked, `by`'s seat
   read under the lock and the thread held open (`:archived` otherwise);
   the version is copied whole under the thread's page folder
   (`page_dir/2`), its files and then its manifest, before the row names
@@ -499,7 +499,9 @@ defmodule Arca.SharedThreads do
   the next placement and no sweeper runs.
 
   Answers the thread, the frames revoked as `{user_id, id}` each, and
-  whether the row changed (`placed`).
+  whether the row changed (`placed`). A placement with no turn is
+  `:not_in_a_turn`: the making's copy is the one without one
+  (`place_starter_page/4`).
   """
   @spec set_page(Prima.Actor.t(), String.t(), String.t(), page(), turn() | nil) ::
           {:ok, %{thread: row(), revoked: [{String.t(), String.t()}], placed: boolean()}}
@@ -511,19 +513,23 @@ defmodule Arca.SharedThreads do
              | :not_open
              | :not_standing
              | :missing_grant
+             | :not_in_a_turn
              | {:storage, term()}}
           | refusal()
+  def set_page(%Prima.Actor{scope: :platform}, _id, _by, _page, nil),
+    do: {:error, :not_in_a_turn}
+
   def set_page(
         %Prima.Actor{scope: :platform} = actor,
         id,
         by,
         %{reference: reference, digest: digest, manifest: manifest} = page,
-        turn
+        %{} = turn
       )
       when is_binary(id) and is_binary(by) and is_binary(reference) and is_binary(digest) and
              is_map(manifest) do
     place(actor, "Arca.SharedThreads.set_page", id, by, page, fn ->
-      if turn, do: turn_stands!(turn)
+      turn_stands!(turn)
       placeable(id, by)
     end)
   end

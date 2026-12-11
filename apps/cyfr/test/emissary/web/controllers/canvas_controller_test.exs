@@ -706,6 +706,30 @@ defmodule Emissary.Web.CanvasControllerTest do
       }
     end
 
+    # An Aqua's turn of the placer's, accepted in their daily thread and
+    # started under their athanor's standing: the one a placement is made
+    # in (`threads.page`).
+    defp turn!(placer) do
+      actor = Sanctum.Context.actor(placer)
+      {:ok, day} = Arca.Test.Days.thread(actor)
+
+      {:ok, %{turn: turn}} =
+        Arca.TurnStorage.accept_message(actor, day.id, %{
+          message: %{author: placer.user_id, sent_by: "person", content: "place the board"},
+          turn: %{agent: "aqua", requested_by: placer.user_id, origin: :interactive}
+        })
+
+      {:ok, turn} =
+        Arca.TurnStorage.start(actor, turn.id, %{
+          grant: Arca.Test.Actor.grant(actor.athanor_id),
+          verify: &Arca.Test.Actor.admits/1,
+          recovery_limit: 3,
+          fence: turn.fence
+        })
+
+      %{turn_id: turn.id, fence: turn.fence}
+    end
+
     defp viewer_frame!(viewer, name, digest, thread) do
       frame = "frm_shared_#{System.unique_integer([:positive])}"
       reference = %{publisher: "local", name: name, version: @version}
@@ -725,7 +749,12 @@ defmodule Emissary.Web.CanvasControllerTest do
         Sanctum.SharedThreads.add(instance, alice.user_id, thread.id, user_id: bob.user_id)
 
       {:ok, _} =
-        Sanctum.SharedThreads.set_page(thread.id, alice, page_version!(alice, "page-canvas"), nil)
+        Sanctum.SharedThreads.set_page(
+          thread.id,
+          alice,
+          page_version!(alice, "page-canvas"),
+          turn!(alice)
+        )
 
       {:ok, %{credential: asset}} = TinctureAuth.mint_asset_credential(bob, digest, thread.id)
 
@@ -792,7 +821,12 @@ defmodule Emissary.Web.CanvasControllerTest do
       refute replaced == digest
 
       {:ok, _} =
-        Sanctum.SharedThreads.set_page(thread.id, alice, page_version!(alice, "page-canvas"), nil)
+        Sanctum.SharedThreads.set_page(
+          thread.id,
+          alice,
+          page_version!(alice, "page-canvas"),
+          turn!(alice)
+        )
 
       assert page(asset, fresh.frame_id).status == 404
       assert served(asset, "page-canvas", "app.js").status == 404
