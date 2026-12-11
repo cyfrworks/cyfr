@@ -1581,6 +1581,22 @@ defmodule Arca.TurnStorage do
   end
 
   @doc false
+  # The open turn `turn_id` held at its fence (`held!/3`) with its
+  # standing required (the moduledoc's "The turn's standing"): `attrs`
+  # carry `grant:` (`:stored`, the turn's own stamp) and `verify:`, so a
+  # turn only accepted (`:missing_grant`) or one whose athanor's standing
+  # moved under the same fence writes nothing. An in-transaction helper
+  # for Aqua's writes outside a turn's own rows: a shared thread's page
+  # and cards, and a thread's state.
+  @spec standing_held!(Prima.Actor.t(), String.t(), map()) :: Turn.t()
+  # arca:db-raise-ok inside the caller's transaction
+  def standing_held!(%Prima.Actor{} = actor, turn_id, attrs) do
+    turn = held!(actor, turn_id, attrs)
+    _grant = standing!(actor, turn, attrs, :required)
+    turn
+  end
+
+  @doc false
   # The state rule asked of `thread_id` once a write moved a card of it:
   # a workspace thread's state written when it moved (`settle_work!/2`),
   # and nothing for a daily thread, which has none. An in-transaction

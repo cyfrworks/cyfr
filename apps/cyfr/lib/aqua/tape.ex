@@ -1090,8 +1090,9 @@ defmodule Aqua.Tape do
 
   With `:thread` naming a shared thread, which no athanor owns, the rows
   are written by the platform actor for the context's athanor, whose
-  person's seat the store checks at the commit (`Arca.Cards.put/3`'s
-  shared side); no list of the person's holds that thread.
+  person's seat and the turn's stamp the store checks at the commit
+  (`Arca.Cards.put/3`'s shared side); no list of the person's holds that
+  thread.
   """
   @spec put_cards(Context.t(), turn(), map()) :: {:ok, [map()]} | {:error, term()}
   def put_cards(%Context{} = ctx, turn, %{thread: thread_id} = attrs) when is_binary(thread_id),
@@ -1099,7 +1100,7 @@ defmodule Aqua.Tape do
       Arca.Cards.put(
         Prima.Actor.system(ctx.instance),
         turn.id,
-        Map.put(attrs, :athanor_id, ctx.athanor_id)
+        attrs |> Map.put(:athanor_id, ctx.athanor_id) |> standing({:current, ctx.instance})
       )
 
   def put_cards(%Context{} = ctx, turn, attrs) when is_map(attrs) do

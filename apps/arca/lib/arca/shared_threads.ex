@@ -682,12 +682,14 @@ defmodule Arca.SharedThreads do
   # places nothing.
   # arca:db-raise-ok a step inside the caller's transaction.
   defp turn_stands!(%{actor: turn_actor, id: turn_id, attrs: attrs, verify: verify}) do
-    turn = Arca.TurnStorage.held!(turn_actor, turn_id, attrs)
+    _turn =
+      Arca.TurnStorage.standing_held!(
+        turn_actor,
+        turn_id,
+        Map.merge(attrs, %{grant: :stored, verify: verify})
+      )
 
-    case Prima.ExecutionGrant.new(turn.athanor_id, turn.athanor_generation) do
-      {:ok, grant} -> Arca.ExecutionStanding.verify!(grant, verify)
-      {:error, _no_stamp} -> Arca.Repo.rollback(:missing_grant)
-    end
+    :ok
   end
 
   # The version copied whole under its page folder, one file at a time,

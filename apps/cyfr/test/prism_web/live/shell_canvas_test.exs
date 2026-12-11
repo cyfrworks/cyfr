@@ -2406,15 +2406,26 @@ defmodule PrismWeb.ShellCanvasTest do
     actor = Sanctum.Context.actor(person)
     {:ok, daily} = Arca.Test.Days.thread(actor)
 
-    {:ok, %{turn: turn}} =
+    {:ok, %{turn: accepted}} =
       Arca.TurnStorage.accept_message(actor, daily.id, %{
         message: %{author: actor.user_id, sent_by: "person", content: "ask me"},
         turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
       })
 
+    # Started, as the loop starts one: Aqua writes there under its stamp.
+    {:ok, turn} =
+      Arca.TurnStorage.start(actor, accepted.id, %{
+        grant: Arca.Test.Actor.grant(actor.athanor_id),
+        verify: &Arca.Test.Actor.admits/1,
+        recovery_limit: 3,
+        fence: accepted.fence
+      })
+
     {:ok, made} =
       Arca.Cards.put(Prima.Actor.system(actor.instance), turn.id, %{
         fence: turn.fence,
+        grant: :stored,
+        verify: &Arca.Test.Actor.admits/1,
         cards: entries,
         thread: thread.id,
         athanor_id: actor.athanor_id

@@ -135,6 +135,22 @@ defmodule Cyfr.Providers.CardsTest do
     turn
   end
 
+  # A turn accepted and started, as the loop starts one: Aqua writes a
+  # shared thread's cards under its stamp.
+  defp started!(actor, thread) do
+    accepted = turn!(actor, thread)
+
+    {:ok, started} =
+      TurnStorage.start(actor, accepted.id, %{
+        grant: Arca.Test.Actor.grant(actor.athanor_id),
+        verify: &Arca.Test.Actor.admits/1,
+        recovery_limit: 3,
+        fence: accepted.fence
+      })
+
+    started
+  end
+
   defp cancel!(actor, turn) do
     {:ok, _} =
       TurnStorage.finish(actor, turn.id, "cancelled", Map.merge(@grant, %{fence: turn.fence}))
@@ -969,11 +985,13 @@ defmodule Cyfr.Providers.CardsTest do
       {:ok, _} = Arca.SharedThreadMembers.seat(platform, thread.id, actor.user_id, friend.user.id)
 
       today = day!(friend_actor, Date.utc_today())
-      turn = turn!(friend_actor, today)
+      turn = started!(friend_actor, today)
 
       {:ok, [%{id: id}]} =
         Cards.put(platform, turn.id, %{
           fence: turn.fence,
+          grant: :stored,
+          verify: &Arca.Test.Actor.admits/1,
           cards: [%{"title" => "Tickets", "kind" => "task"}],
           thread: thread.id,
           athanor_id: friend_actor.athanor_id
@@ -1029,11 +1047,13 @@ defmodule Cyfr.Providers.CardsTest do
         Arca.SharedThreads.create(platform, %{title: "Trip", created_by: friend.user.id})
 
       {:ok, _} = Arca.SharedThreadMembers.seat(platform, thread.id, actor.user_id, friend.user.id)
-      turn = turn!(friend_actor, day!(friend_actor, Date.utc_today()))
+      turn = started!(friend_actor, day!(friend_actor, Date.utc_today()))
 
       {:ok, [%{id: id}]} =
         Cards.put(platform, turn.id, %{
           fence: turn.fence,
+          grant: :stored,
+          verify: &Arca.Test.Actor.admits/1,
           cards: [%{"title" => "Tickets"}],
           thread: thread.id,
           athanor_id: friend_actor.athanor_id

@@ -39,8 +39,10 @@ defmodule Arca.FrameState do
       credential: each change of it revokes the frames it no longer
       draws (`Arca.ThreadStorage.name_workspace/4`, and a layout's
       publication in `Arca.Layouts`).
-    * Aqua's (`{:turn, turn_id, fence}`): the turn held at its fence
-      (`Arca.TurnStorage.held!/3`), then its own thread's lock; the scope
+    * Aqua's (`{:turn, turn_id, standing}`): the turn held at the fence
+      `standing` carries, with its stamp standing under its `grant:` and
+      `verify:` (`Arca.TurnStorage.standing_held!/3`, as a shared
+      thread's page is placed), then its own thread's lock; the scope
       is that thread's (the shelf from a daily turn), or a shared thread
       the person sits in, open, read under its lock. Aqua's put is never
       a send.
@@ -100,8 +102,12 @@ defmodule Arca.FrameState do
   @consumer "crew_delivery"
   @record_kind "canvas_send"
 
-  @typedoc "Who writes: a frame by its credential row, or Aqua's turn under its fence."
-  @type writer :: {:frame, String.t()} | {:turn, String.t(), integer()}
+  @typedoc """
+  Who writes: a frame by its credential row, or Aqua's turn under its
+  standing, the fence and the stamp's check (`fence:`, `grant:`,
+  `verify:`).
+  """
+  @type writer :: {:frame, String.t()} | {:turn, String.t(), map()}
 
   @typedoc "Who reads: a frame by its credential row, a person by their seat, or the athanor."
   @type reader :: {:frame, String.t()} | {:seat, String.t()} | :athanor
@@ -381,9 +387,9 @@ defmodule Arca.FrameState do
     owned(actor, kind, credential.user_id, "person")
   end
 
-  defp writing!(actor, {:turn, turn_id, fence}, scope)
+  defp writing!(actor, {:turn, turn_id, %{fence: fence} = standing}, scope)
        when is_binary(turn_id) and is_integer(fence) do
-    turn = Arca.TurnStorage.held!(actor, turn_id, %{fence: fence})
+    turn = Arca.TurnStorage.standing_held!(actor, turn_id, standing)
 
     home =
       case Arca.ThreadStorage.lock_threads!(actor, [turn.thread_id]) do

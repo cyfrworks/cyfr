@@ -93,6 +93,37 @@ defmodule Arca.FrameStateTest do
     turn
   end
 
+  # An accepted turn started under its athanor's standing, as the loop
+  # starts one.
+  defp started!(actor, thread) do
+    turn = turn!(actor, thread)
+
+    {:ok, started} =
+      TurnStorage.start(actor, turn.id, %{
+        grant: Arca.Test.Actor.grant(actor.athanor_id),
+        verify: &Arca.Test.Actor.admits/1,
+        recovery_limit: 3,
+        fence: turn.fence
+      })
+
+    started
+  end
+
+  # The athanor's standing moved: a transition raised its generation.
+  defp moved!(athanor_id) do
+    {1, _} =
+      Arca.Repo.update_all(from(a in Arca.Schemas.Athanor, where: a.id == ^athanor_id),
+        inc: [security_generation: 1]
+      )
+  end
+
+  # Aqua's writer: its turn under its standing, the fence and the stamp's
+  # check (the identity domain's rule, as the gate's check spells it).
+  defp aqua(turn, fence \\ nil),
+    do:
+      {:turn, turn.id,
+       %{fence: fence || turn.fence, grant: :stored, verify: &Arca.Test.Actor.verify/1}}
+
   defp end!(actor, turn) do
     {:ok, _} =
       TurnStorage.finish(actor, turn.id, "cancelled", Map.merge(@grant, %{fence: turn.fence}))
@@ -713,22 +744,22 @@ defmodule Arca.FrameStateTest do
   describe "Aqua's put" do
     test "lands at its turn's own thread, and the shelf from a daily turn", %{actor: actor} do
       daily = day!(actor)
-      turn = turn!(actor, daily)
+      turn = started!(actor, daily)
 
       assert {:ok, %{revision: 1}} =
-               put(actor, {:turn, turn.id, turn.fence}, shelf(actor), "k", 1, 0)
+               put(actor, aqua(turn), shelf(actor), "k", 1, 0)
 
       assert {:error, :not_found} =
-               put(actor, {:turn, turn.id, turn.fence}, daily.id, "k", 1, 0)
+               put(actor, aqua(turn), daily.id, "k", 1, 0)
 
       end!(actor, turn)
 
       workspace = workspace!(actor)
-      turn = turn!(actor, workspace)
-      assert {:ok, _} = put(actor, {:turn, turn.id, turn.fence}, workspace.id, "k", 1, 0)
+      turn = started!(actor, workspace)
+      assert {:ok, _} = put(actor, aqua(turn), workspace.id, "k", 1, 0)
 
       assert {:error, :not_found} =
-               put(actor, {:turn, turn.id, turn.fence}, shelf(actor), "k", 1, 0)
+               put(actor, aqua(turn), shelf(actor), "k", 1, 0)
 
       assert [%{by_kind: "agent", by: by}] = read!(actor, :athanor, workspace.id).items
       assert by == actor.user_id
@@ -737,22 +768,49 @@ defmodule Arca.FrameStateTest do
     test "with its turn ended or moved writes nothing, from a daily and from a workspace turn",
          %{actor: actor} do
       for {thread, scope} <- [{day!(actor), shelf(actor)}, then(workspace!(actor), &{&1, &1.id})] do
-        moved = turn!(actor, thread)
+        moved = started!(actor, thread)
 
         assert {:error, :not_found} =
-                 put(actor, {:turn, moved.id, moved.fence + 1}, scope, "k", 1, 0)
+                 put(actor, aqua(moved, moved.fence + 1), scope, "k", 1, 0)
 
         end!(actor, moved)
-        assert {:error, :not_found} = put(actor, {:turn, moved.id, moved.fence}, scope, "k", 1, 0)
+        assert {:error, :not_found} = put(actor, aqua(moved), scope, "k", 1, 0)
         assert rows(scope) == []
       end
     end
 
+    # The standing a page's placement holds Aqua's turn to
+    # (`Arca.SharedThreads.set_page/5`), checked at the put's commit.
+    test "needs its turn started and standing at commit: a turn only accepted, and a started " <>
+           "one whose athanor's standing moved under the same fence, write nothing at any scope" do
+      [a, b] = [Arca.Test.Shares.owner!(), Arca.Test.Shares.owner!()]
+      actor = a.actor
+      thread = group!([a, b])
+      workspace = workspace!(actor)
+
+      for {home, scope} <- [
+            {day!(actor), shelf(actor)},
+            {workspace, workspace.id},
+            {day!(actor), thread.id}
+          ] do
+        accepted = turn!(actor, home)
+        assert {:error, :missing_grant} = put(actor, aqua(accepted), scope, "k", 1, 0)
+        end!(actor, accepted)
+        assert rows(scope) == []
+      end
+
+      started = started!(actor, day!(actor))
+      assert {:ok, %{revision: 1}} = put(actor, aqua(started), thread.id, "k", 1, 0)
+      moved!(actor.athanor_id)
+      assert {:error, :not_standing} = put(actor, aqua(started), thread.id, "k", 2, 1)
+      assert [%{value: 1}] = read!(actor, {:seat, a.user.id}, thread.id).items
+    end
+
     test "is never a send", %{actor: actor} do
-      turn = turn!(actor, day!(actor))
+      turn = started!(actor, day!(actor))
 
       assert {:error, {:invalid_argument, _}} =
-               put(actor, {:turn, turn.id, turn.fence}, shelf(actor), "k", 1, 0, true)
+               put(actor, aqua(turn), shelf(actor), "k", 1, 0, true)
     end
 
     test "in a shared thread marks no seat and stamps no send, every toggle on" do
@@ -766,8 +824,8 @@ defmodule Arca.FrameStateTest do
         )
 
       for {owner, base} <- [{a, 0}, {b, 1}] do
-        turn = turn!(owner.actor, day!(owner.actor))
-        aqua = {:turn, turn.id, turn.fence}
+        turn = started!(owner.actor, day!(owner.actor))
+        aqua = aqua(turn)
         assert {:ok, _} = put(owner.actor, aqua, thread.id, "k", owner.user.id, base)
 
         # Aqua's put is never a send: one marked a send is refused before
@@ -790,8 +848,8 @@ defmodule Arca.FrameStateTest do
            "read finds nothing and its put is refused" do
       [a, b] = [Arca.Test.Shares.owner!(), Arca.Test.Shares.owner!()]
       thread = group!([a, b])
-      turn = turn!(a.actor, day!(a.actor))
-      aqua = {:turn, turn.id, turn.fence}
+      turn = started!(a.actor, day!(a.actor))
+      aqua = aqua(turn)
 
       assert {:ok, %{revision: 1}} = put(a.actor, aqua, thread.id, "k", "v", 0)
       assert [%{by_kind: "agent"}] = read!(a.actor, {:seat, a.user.id}, thread.id).items
@@ -805,10 +863,10 @@ defmodule Arca.FrameStateTest do
     test "is refused in a group the person does not sit in" do
       [a, b] = [Arca.Test.Shares.owner!(), Arca.Test.Shares.owner!()]
       thread = group!([b])
-      turn = turn!(a.actor, day!(a.actor))
+      turn = started!(a.actor, day!(a.actor))
 
       assert {:error, :not_found} =
-               put(a.actor, {:turn, turn.id, turn.fence}, thread.id, "k", 1, 0)
+               put(a.actor, aqua(turn), thread.id, "k", 1, 0)
 
       assert rows(thread.id) == []
     end

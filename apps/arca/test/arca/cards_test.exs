@@ -98,6 +98,30 @@ defmodule Arca.CardsTest do
     turn
   end
 
+  # An accepted turn started under its athanor's standing, as the loop
+  # starts one.
+  defp started!(actor, thread) do
+    turn = turn!(actor, thread)
+
+    {:ok, started} =
+      TurnStorage.start(actor, turn.id, %{
+        grant: Arca.Test.Actor.grant(actor.athanor_id),
+        verify: &Arca.Test.Actor.admits/1,
+        recovery_limit: 3,
+        fence: turn.fence
+      })
+
+    started
+  end
+
+  # The athanor's standing moved: a transition raised its generation.
+  defp moved!(athanor_id) do
+    {1, _} =
+      Arca.Repo.update_all(from(a in Arca.Schemas.Athanor, where: a.id == ^athanor_id),
+        inc: [security_generation: 1]
+      )
+  end
+
   defp cancel!(actor, turn) do
     {:ok, _} =
       TurnStorage.finish(actor, turn.id, "cancelled", Map.merge(@grant, %{fence: turn.fence}))
@@ -1832,6 +1856,32 @@ defmodule Arca.CardsTest do
       {:ok, actor: actor, other: other, thread: thread, mine: mine, theirs: theirs}
     end
 
+    # The standing a page's placement holds Aqua's turn to
+    # (`Arca.SharedThreads.set_page/5`), checked at the put's commit.
+    test "Aqua's put there needs its turn started and standing at commit: a turn only " <>
+           "accepted, and a started one whose athanor's standing moved under the same fence, " <>
+           "write nothing",
+         %{actor: actor, thread: thread} do
+      accepted = turn!(actor, day!(actor))
+
+      assert {:error, :missing_grant} =
+               shared_put(actor, accepted, thread, [%{"title" => "Trip"}])
+
+      cancel!(actor, accepted)
+
+      started = started!(actor, day!(actor))
+      assert {:ok, [_]} = shared_put(actor, started, thread, [%{"title" => "Trip"}])
+      moved!(actor.athanor_id)
+
+      assert {:error, :not_standing} =
+               shared_put(actor, started, thread, [%{"title" => "Boat"}])
+
+      assert Arca.Repo.aggregate(
+               from(m in Message, where: m.thread_id == ^thread.id and m.kind == "card"),
+               :count
+             ) == 1
+    end
+
     test "a member's act lands for every member, its row of no athanor naming that member",
          %{actor: actor, other: other, thread: thread, mine: mine} do
       [%{id: id}] = shared_aqua!(other, thread, [%{"title" => "Trip"}])
@@ -1852,7 +1902,7 @@ defmodule Arca.CardsTest do
 
     test "Aqua's and an act's rows land through the thread's one insert, each naming its member; an own thread is refused",
          %{actor: actor, other: other, thread: thread, theirs: theirs} do
-      turn = turn!(other, day!(other))
+      turn = started!(other, day!(other))
 
       assert {:ok, [%{id: id, key: "C1", revision: 1}]} =
                shared_put(other, turn, thread, [%{"title" => "Trip"}])
@@ -1864,7 +1914,7 @@ defmodule Arca.CardsTest do
       # An own thread is no shared thread: its one insert refuses it, and
       # a put naming it lands nowhere.
       day = day!(actor)
-      own_turn = turn!(actor, day)
+      own_turn = started!(actor, day)
       before = length(rows(day.id))
 
       assert {:ok, {:error, :not_found}} =
@@ -2136,9 +2186,13 @@ defmodule Arca.CardsTest do
   # athanor whose turn writes.
   defp platform, do: Arca.Test.Actor.platform()
 
+  # Under the turn's standing: its fence and its stamp's check (the
+  # identity domain's rule, as the gate's check spells it).
   defp shared_put(actor, turn, thread, entries) do
     Cards.put(platform(), turn.id, %{
       fence: turn.fence,
+      grant: :stored,
+      verify: &Arca.Test.Actor.verify/1,
       cards: entries,
       thread: thread.id,
       athanor_id: actor.athanor_id
@@ -2146,7 +2200,7 @@ defmodule Arca.CardsTest do
   end
 
   defp shared_aqua(actor, thread, entries) do
-    turn = turn!(actor, day!(actor))
+    turn = started!(actor, day!(actor))
     answer = shared_put(actor, turn, thread, entries)
     cancel!(actor, turn)
     answer

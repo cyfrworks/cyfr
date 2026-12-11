@@ -231,7 +231,11 @@ defmodule Arca.Cards do
   shared thread (`:thread`) and the athanor whose turn writes
   (`:athanor_id`): the rows land there as Aqua's for that athanor's
   person (`by`), checked at the commit, after the turn is held under its
-  fence in the person's own thread, under the shared thread's lock: the
+  fence in the person's own thread with its stamp standing under
+  `attrs`' `:grant` and `:verify` (`Arca.TurnStorage.standing_held!/3`,
+  as a shared thread's page is placed: `{:error, :missing_grant}` for a
+  turn only accepted, the check's refusal for a standing that moved),
+  under the shared thread's lock: the
   person's seat (`{:error, :thread_not_found}` otherwise, as for any id
   that is no shared thread) and the thread open (`{:error, :archived}`).
   An entry that names a card there carries `base`, the revision Aqua
@@ -327,11 +331,12 @@ defmodule Arca.Cards do
   end
 
   # Aqua's rows in a shared thread, for the person whose athanor's turn
-  # writes them, the turn held under its fence first, then under the
-  # thread's lock and through their seat, the thread open.
+  # writes them, the turn held under its fence with its stamp standing
+  # first (`attrs`' `grant:` and `verify:`, as a page is placed), then
+  # under the thread's lock and through their seat, the thread open.
   # arca:db-raise-ok inside the caller's transaction
   defp put_shared!(actor, athanor, turn_id, %{thread: thread_id, cards: entries} = attrs) do
-    turn = Arca.TurnStorage.held!(athanor, turn_id, attrs)
+    turn = Arca.TurnStorage.standing_held!(athanor, turn_id, attrs)
     person = owner(athanor.athanor_id) || Repo.rollback(:thread_not_found)
     {thread, scope} = seated!(thread_id, person)
     now = DateTime.utc_now()

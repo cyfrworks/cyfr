@@ -1793,8 +1793,8 @@ defmodule Aqua.Providers.Thread do
   end
 
   # One key written as Aqua's, for the person, on the revision it read
-  # (`Arca.FrameState.put/4`), which checks the turn at its commit, and in
-  # a shared thread the person's seat. Never a send.
+  # (`Arca.FrameState.put/4`), which checks the turn and its stamp at its
+  # commit, and in a shared thread the person's seat. Never a send.
   defp put_state(ctx, %{"key" => key, "value" => text, "base" => base} = args)
        when is_binary(key) and is_binary(text) and is_integer(base) do
     with {:ok, turn} <- soul_turn(ctx, args),
@@ -1802,7 +1802,12 @@ defmodule Aqua.Providers.Thread do
          {:ok, value} <- state_value(text) do
       case Arca.FrameState.put(
              Context.actor(ctx),
-             {:turn, turn.id, turn.fence},
+             {:turn, turn.id,
+              %{
+                fence: turn.fence,
+                grant: :stored,
+                verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
+              }},
              scope,
              %{key: key, value: value, base: base, send: false}
            ) do
