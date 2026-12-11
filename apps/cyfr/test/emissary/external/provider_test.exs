@@ -84,19 +84,42 @@ defmodule Emissary.External.ProviderTest do
       assert {:error, {:invalid_argument, "Invalid URL:" <> _}} = result
     end
 
-    test "the server ceiling is the platform setting, and the refusal names it", %{ctx: ctx} do
+    test "the server ceiling is the platform setting, programs and connections together, " <>
+           "and a full one is the typed limit refusal",
+         %{ctx: ctx} do
       Cyfr.Test.Settings.put("max_external_servers_per_athanor", 2)
+      actor = Sanctum.Context.actor(ctx)
 
-      # Saved, though they fail to connect.
-      for name <- ~w(limit-s1 limit-s2) do
-        assert {:ok, %{name: ^name}} = create(ctx, name)
-      end
+      # Saved, though it fails to connect.
+      assert {:ok, %{name: "limit-s1"}} = create(ctx, "limit-s1")
 
-      assert {:error, "Maximum program and connection limit (2) reached"} =
+      {:ok, _program} =
+        Arca.ProgramStorage.insert(actor, %{cap: 2, name: "limit-p1", talk: "terminal"})
+
+      assert {:error, {:limit_reached, :max_external_servers_per_athanor, 2} = reason} =
                create(ctx, "limit-s3")
 
-      assert {:ok, [%{name: "limit-s1"}, %{name: "limit-s2"}]} =
-               Arca.ConnectionStorage.list(Sanctum.Context.actor(ctx))
+      assert %Prima.Refusal{class: :rate_limited} = Sanctum.Refusals.classify(reason)
+
+      assert {:ok, [%{name: "limit-s1"}]} = Arca.ConnectionStorage.list(actor)
+    end
+
+    test "a name a program holds is refused a connection, the sentence naming both kinds",
+         %{ctx: ctx} do
+      {:ok, _program} =
+        Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
+          cap: 0,
+          name: "held-name",
+          talk: "terminal"
+        })
+
+      assert {:error, {:conflict, sentence} = reason} = create(ctx, "held-name")
+
+      assert sentence ==
+               "'held-name' is already used by a program or a connection: " <>
+                 "change that one or choose another name"
+
+      assert %Prima.Refusal{class: :conflict} = Sanctum.Refusals.classify(reason)
     end
 
     test "a server ceiling of 0 is no ceiling", %{ctx: ctx} do
@@ -174,7 +197,7 @@ defmodule Emissary.External.ProviderTest do
                  "config" => %{"url" => "https://localhost:8/mcp"}
                })
 
-      assert message =~ "update"
+      assert message =~ "already used by a program or a connection"
 
       assert {:ok, %{url: "https://localhost:9/mcp"}} =
                Arca.ConnectionStorage.get(Sanctum.Context.actor(ctx), "kept")

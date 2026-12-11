@@ -179,13 +179,18 @@ defmodule Emissary.External.Proxy do
   # connections and its programs whose `talk` is `mcp` — read now: its row,
   # the consent digest of that row (nil when it has none), and what it
   # offers, read from the process serving that very row's configuration.
+  # The two tables are read apart, so a row is read only while its name
+  # still resolves to it (`current/2`): a name is one server, and a row
+  # replaced under its name in between starts no client.
   defp read_servers(%Context{} = ctx, listed?) do
     case tool_servers(ctx) do
       {:ok, servers} ->
         servers
         |> Enum.filter(&(&1.enabled and listed?.(&1)))
         |> Task.async_stream(
-          fn server -> {server, read_server(server, ctx)} end,
+          fn server ->
+            {server, with(:ok <- current(server, ctx), do: read_server(server, ctx))}
+          end,
           max_concurrency: 10,
           timeout: 15_000,
           on_timeout: :kill_task,
@@ -194,6 +199,9 @@ defmodule Emissary.External.Proxy do
         |> Enum.flat_map(fn
           {:ok, {server, {:ok, offerings}}} ->
             [{server, row_digest(server), offerings}]
+
+          {:ok, {_server, :replaced}} ->
+            []
 
           {:ok, {_server, {:error, reason}}} ->
             Logger.warning(
@@ -224,6 +232,14 @@ defmodule Emissary.External.Proxy do
     with {:ok, connections} <- Arca.ConnectionStorage.list(actor),
          {:ok, programs} <- Arca.ProgramStorage.list(actor) do
       {:ok, connections ++ Enum.filter(programs, &(&1.talk == "mcp"))}
+    end
+  end
+
+  # Whether `server`'s name still resolves to it, read now.
+  defp current(%{id: id, name: name}, ctx) do
+    case server_row(ctx, name) do
+      {:ok, %{id: ^id}} -> :ok
+      _replaced_or_gone -> :replaced
     end
   end
 
