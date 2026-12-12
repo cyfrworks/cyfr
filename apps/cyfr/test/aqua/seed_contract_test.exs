@@ -228,8 +228,7 @@ defmodule Aqua.SeedContractTest do
     archive = Aqua.Files.PackArchive
 
     for words <- [
-          "at most #{thousands(bounds.pack_files)} files and #{mib(bounds.pack_bytes)}",
-          "each file at most #{thousands(bounds.file_bytes)} bytes",
+          "at most #{thousands(bounds.pack_files)} files, each file at most #{thousands(bounds.file_bytes)} bytes",
           "each path inside it at most #{bounds.path_bytes} bytes",
           "no `#{Aqua.Files.Path.record_name()}` at its top",
           "at most #{mib(archive.max_input())}, #{mib(archive.max_expanded())} unpacked and " <>

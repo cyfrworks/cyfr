@@ -77,7 +77,6 @@ defmodule Aqua.Files.Packs do
   @index_limit 40
 
   @pack_files 2_048
-  @pack_bytes 32 * 1024 * 1024
   @set_files 8_192
   @set_bytes 128 * 1024 * 1024
   @path_bytes 255
@@ -251,7 +250,6 @@ defmodule Aqua.Files.Packs do
   """
   @spec bounds() :: %{
           pack_files: pos_integer(),
-          pack_bytes: pos_integer(),
           set_files: pos_integer(),
           set_bytes: pos_integer(),
           path_bytes: pos_integer(),
@@ -261,7 +259,6 @@ defmodule Aqua.Files.Packs do
   def bounds,
     do: %{
       pack_files: @pack_files,
-      pack_bytes: @pack_bytes,
       set_files: @set_files,
       set_bytes: @set_bytes,
       path_bytes: @path_bytes,
@@ -496,7 +493,7 @@ defmodule Aqua.Files.Packs do
           :unread -> {0, "its size cannot be read"}
         end
 
-      past = past || unread || pack_past(length(files), bytes)
+      past = past || unread || pack_past(length(files))
       scrolls = scrolls_of(actor, name, files, past)
 
       %{
@@ -526,13 +523,10 @@ defmodule Aqua.Files.Packs do
     end
   end
 
-  defp pack_past(files, _bytes) when files > @pack_files,
+  defp pack_past(files) when files > @pack_files,
     do: "it holds #{files} files, past a pack's #{@pack_files}"
 
-  defp pack_past(_files, bytes) when bytes > @pack_bytes,
-    do: "it holds #{bytes} bytes, past a pack's #{@pack_bytes}"
-
-  defp pack_past(_files, _bytes), do: nil
+  defp pack_past(_files), do: nil
 
   # The scrolls of a pack: each `skills/<folder>/SKILL.md`, named by its
   # front matter's `name` where that is of the grammar, else by its folder;
@@ -1614,14 +1608,10 @@ defmodule Aqua.Files.Packs do
   defp bounded(pack, pairs) do
     body = Enum.reject(pairs, &(elem(&1, 0) == [AquaPath.record_name()]))
     count = length(body)
-    bytes = Enum.reduce(body, 0, fn {_rel, b}, n -> n + byte_size(b) end)
 
     cond do
       count > @pack_files ->
         refuse("The pack `#{pack}` would hold #{count} files, past a pack's #{@pack_files}")
-
-      bytes > @pack_bytes ->
-        refuse("The pack `#{pack}` would hold #{bytes} bytes, past a pack's #{@pack_bytes}")
 
       true ->
         Enum.reduce_while(body, :ok, fn {rel, b}, :ok ->

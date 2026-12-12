@@ -1626,8 +1626,7 @@ MEASURED_ROW = "mcp_vm-measured"
 
 def largest():
     """The largest generation a set may be, cheaply made: four packs of two random files each, every file under the
-    store's bound on one file and every pack under its own, all of them under the set's (packview's MaxFileBytes,
-    MaxPackBytes and MaxSetBytes)."""
+    store's bound on one file, all of them under the set's (packview's MaxFileBytes and MaxSetBytes)."""
     return {f"big{i}/{name}": (os.urandom(size), False)
             for i in range(4) for name, size in (("one.bin", 19_000_000), ("two.bin", 13_000_000))}
 

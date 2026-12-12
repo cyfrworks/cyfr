@@ -79,7 +79,7 @@ defmodule Aqua.Files.PacksSettleTest do
   defp shipped_planner,
     do: File.read!(Path.expand("../../support/fixtures/planner_before_packs.md", __DIR__))
 
-  test "the program view withholds a pack retained past the pack size bound", %{
+  test "a migrated pack over 32 MiB reaches the program", %{
     actor: actor,
     ctx: ctx
   } do
@@ -93,16 +93,41 @@ defmodule Aqua.Files.PacksSettleTest do
 
     assert :ok = Packs.settle(ctx)
     {:ok, index} = Packs.index(ctx)
+    assert %{carried: true} = Enum.find(index, &(&1.name == "mine:large"))
+    {:ok, digest} = Packs.digest(ctx, ctx.athanor_id)
+    {:ok, view} = Packs.view(ctx, ctx.athanor_id, digest)
+    mine = Enum.find(view.packs, &(&1.name == "mine"))
+
+    assert Enum.map(mine.files, & &1.path) == [
+             "skills/large/SKILL.md",
+             "skills/large/a",
+             "skills/large/b"
+           ]
+
+    assert is_nil(mine.withheld)
+    assert view.archive =~ "mine/skills/large/SKILL.md"
+    assert {:ok, ^chunk} = Packs.pack_file(ctx, ctx.athanor_id, "mine", "skills/large/a")
+  end
+
+  test "the program view withholds a pack retained past the file count bound", %{
+    actor: actor,
+    ctx: ctx
+  } do
+    files = for i <- 1..2_048, do: {["f#{i}"], ""}
+    before_packs!(actor, "large", [{["SKILL.md"], "---\nname: large\n---\nbody"} | files])
+
+    assert :ok = Packs.settle(ctx)
+    {:ok, index} = Packs.index(ctx)
     assert %{carried: false} = Enum.find(index, &(&1.name == "mine:large"))
     {:ok, digest} = Packs.digest(ctx, ctx.athanor_id)
     {:ok, view} = Packs.view(ctx, ctx.athanor_id, digest)
     mine = Enum.find(view.packs, &(&1.name == "mine"))
     assert Enum.map(mine.files, & &1.path) == []
-    assert is_binary(mine.withheld)
+    assert mine.withheld =~ "would hold 2049 files, past a pack's 2048"
     refute view.archive =~ "mine/"
 
     # The same rule answers a file by its path: a withheld pack hands none.
-    for path <- ["skills/large/SKILL.md", "skills/large/a"] do
+    for path <- ["skills/large/SKILL.md", "skills/large/f1"] do
       assert {:error, :not_found} = Packs.pack_file(ctx, ctx.athanor_id, "mine", path)
     end
   end

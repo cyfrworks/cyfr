@@ -420,8 +420,6 @@ defmodule Aqua.Files.PacksTest do
 
       cases = [
         {[scroll | many], "2049 files"},
-        {[scroll, {"p/skills/x/big", :binary.copy(<<0>>, 32 * 1024 * 1024 + 1), false}],
-         "past a pack's 33554432"},
         {[scroll, {"p/skills/x/huge", :binary.copy(<<0>>, Files.max_write() + 1), false}],
          "past a file's"},
         {[scroll, {"p/.cyfr-pack.json", "{}", false}], ".cyfr-pack.json"},
@@ -438,6 +436,28 @@ defmodule Aqua.Files.PacksTest do
       end
 
       assert {:ok, []} = Packs.list(ctx)
+    end
+
+    # No pack is refused for its total bytes: its files, its paths, the
+    # archive's bounds and the set's budget are what bound it.
+    test "a pack past 32 MiB within a pack's files and the archive's bounds is brought in, handed and switched",
+         %{ctx: ctx} do
+      big = :binary.copy(<<0>>, 17_000_000)
+      scroll = {"p/skills/x/SKILL.md", "---\nname: x\ndescription: d\n---\n\nb\n", false}
+      archive = tgz([scroll, {"p/skills/x/a", big, false}, {"p/skills/x/b", big, false}])
+
+      assert {:ok, %{refusal: nil}} = Packs.sheet(ctx, archive, "p.tar.gz")
+      {name, _sheet} = bring_in!(ctx, archive, "p.tar.gz")
+
+      assert {:ok, %{on: true, past: nil, bytes: bytes}} = Packs.pack(ctx, name)
+      assert bytes > 32 * 1024 * 1024
+
+      {:ok, digest} = Packs.digest(ctx, ctx.athanor_id)
+      {:ok, view} = Packs.view(ctx, ctx.athanor_id, digest)
+      assert [%{withheld: nil, files: [_, _, _]}] = Enum.filter(view.packs, &(&1.name == name))
+
+      assert :ok = Packs.switch(ctx, name, false)
+      assert :ok = Packs.switch(ctx, name, true)
     end
 
     test "an update whose archive changed between the sheet and the press is refused and shown again",

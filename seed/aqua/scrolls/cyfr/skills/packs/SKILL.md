@@ -69,9 +69,8 @@ pack, and a pack of the person's own keeps its name.
 
 The sheet refuses a pack past them:
 
-- the pack: at most 2,048 files and 32 MiB, each file at most 20,000,000
-  bytes, each path inside it at most 255 bytes, and no `.cyfr-pack.json`
-  at its top;
+- the pack: at most 2,048 files, each file at most 20,000,000 bytes, each
+  path inside it at most 255 bytes, and no `.cyfr-pack.json` at its top;
 - the repository's archive: at most 64 MiB, 128 MiB unpacked and 16,384
   entries, with no links.
 
