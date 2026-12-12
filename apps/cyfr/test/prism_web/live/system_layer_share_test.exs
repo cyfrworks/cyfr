@@ -586,7 +586,6 @@ defmodule PrismWeb.SystemLayerShareTest do
       card = details(view, preview)
       open = facts(view, preview)
 
-      assert card["Shared with"] == "thread"
       assert card["Reagents it runs"] == "r:acme.weather"
       assert length(String.split(card["Addresses it may reach"], ", ")) == 64
       assert card["More addresses"] == "1 more"
@@ -594,8 +593,9 @@ defmodule PrismWeb.SystemLayerShareTest do
 
       # Read before the passkey, with Details closed: the chat and every
       # "Before you share" line, its state's among them.
-      assert Map.take(card, ["The chat", "Before you share"]) == %{}
+      assert Map.take(card, ["Shared with", "The chat", "Before you share"]) == %{}
       assert open["The chat"] == "Plans, made #{day(plans)}"
+      refute Map.has_key?(open, "Shared with")
 
       assert open["Before you share"] == [
                "Whoever visits it runs it as you, in your athanor, on your answers, keys and budget.",

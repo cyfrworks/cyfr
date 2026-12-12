@@ -1568,18 +1568,25 @@ defmodule PrismWeb.SystemLayer do
   def handle_event("notice_choose", _params, socket), do: {:noreply, socket}
 
   # The sheet's audience and caps, held to `share.create`'s arguments
-  # before anything is dispatched; the operation decides the rest.
+  # before anything is dispatched; the operation decides the rest. What
+  # was sent stays the sheet's choice, so the sheet shows what its proof
+  # shares. While that proof waits the sheet sends nothing more
+  # (`sharing?/2`): to choose again, the person cancels the proof.
   def handle_event("share_create", %{"prompt_id" => id} = params, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      case open(socket, id, [:share]) do
-        {:ok, prompt} ->
-          case Share.args(prompt.subject, params) do
-            {:ok, args} -> {:noreply, share_create(socket, prompt, args)}
-            {:error, sentence} -> {:noreply, assign(socket, :error, sentence)}
-          end
+      with {:ok, prompt} <- open(socket, id, [:share]),
+           false <- sharing?(socket.assigns.held, id) do
+        case Share.args(prompt.subject, params) do
+          {:ok, args} ->
+            sent = Map.take(params, ["audience", "person_daily", "total_daily"])
+            prompt = Map.put(prompt, :choice, sent)
+            {:noreply, socket |> assign(:current, prompt) |> share_create(prompt, args)}
 
-        :none ->
-          {:noreply, socket}
+          {:error, sentence} ->
+            {:noreply, assign(socket, :error, sentence)}
+        end
+      else
+        _unsent -> {:noreply, socket}
       end
     end)
   end
@@ -1589,9 +1596,11 @@ defmodule PrismWeb.SystemLayer do
   # the shown prompt itself, so it ends with that prompt, however it ends,
   # and a prompt arriving under the same id starts from none
   # (`Prompt.validate/1` keeps no choice). A change the sheet's form could
-  # not have sent is not kept (`Share.choice/2`).
+  # not have sent is not kept (`Share.choice/2`), nor any change while the
+  # share's proof waits (`sharing?/2`).
   def handle_event("share_change", %{"prompt_id" => id} = params, socket) do
     with {:ok, prompt} <- open(socket, id, [:share]),
+         false <- sharing?(socket.assigns.held, id),
          {:ok, choice} <- Share.choice(params, prompt.subject) do
       {:noreply, assign(socket, :current, Map.put(prompt, :choice, choice))}
     else
@@ -1890,6 +1899,15 @@ defmodule PrismWeb.SystemLayer do
         {:done, result, drop_prompt_asks(socket, prompt.id)}
     end
   end
+
+  # Whether a share the sheet of `prompt_id` sent waits for its proof: the
+  # layer holds its change.
+  defp sharing?(held, prompt_id),
+    do:
+      Enum.any?(
+        Map.values(held),
+        &match?(%{prompt_id: ^prompt_id, repeat: {:share_create, _args}}, &1)
+      )
 
   defp held_of(socket, prompt_id, repeat) do
     socket.assigns.held
@@ -2749,6 +2767,7 @@ defmodule PrismWeb.SystemLayer do
             pairing={@pairing}
             shell={@shell}
             context={assigns[:context]}
+            sharing={sharing?(@held, @shown.id)}
           />
 
           <.record :if={@panel} panel={@panel} kind={@shown.kind} id={@id} />
@@ -2914,6 +2933,7 @@ defmodule PrismWeb.SystemLayer do
   attr :pairing, :map, default: nil
   attr :shell, :boolean, default: false
   attr :context, :any, default: nil
+  attr :sharing, :boolean, default: false
 
   # The form is the browser's: kept as typed across every update, so the
   # value can be submitted again once its record is confirmed, and gone
@@ -3030,6 +3050,7 @@ defmodule PrismWeb.SystemLayer do
       administrator={match?(%Context{platform_admin: true}, @context)}
       myself={@myself}
       choice={Share.drawn(@prompt)}
+      sharing={@sharing}
     />
     """
   end
@@ -3073,10 +3094,10 @@ defmodule PrismWeb.SystemLayer do
 
   defp body(assigns), do: ~H""
 
-  # The details a card draws open, never under Details: a share's chat and
-  # its "Before you share" lines, which only a share's preview carries
-  # (`Sanctum.Shares`).
-  @open_details ~w(chat warnings)
+  # The details a card draws open, never under Details: who a share
+  # reaches, everyone on this CYFR or its chat, and its "Before you share"
+  # lines, which only a share's preview carries (`Sanctum.Shares`).
+  @open_details ~w(audience chat warnings)
 
   attr :preview, :map, required: true
   attr :words, :map, default: nil
@@ -3091,7 +3112,7 @@ defmodule PrismWeb.SystemLayer do
   # label its operation's words give it, the operation's name only when it
   # declares no words, and the frame that asked. Details is closed as each
   # card opens and left as the person sets it: a share's confirm is the
-  # share, so its chat and its warnings are read before the passkey.
+  # share, so who it reaches and its warnings are read before the passkey.
   defp facts(assigns) do
     {open, closed} =
       (assigns.preview["details"] || %{})

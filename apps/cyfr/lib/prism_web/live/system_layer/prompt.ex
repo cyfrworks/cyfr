@@ -29,8 +29,9 @@ defmodule PrismWeb.SystemLayer.Prompt do
       threads the person sits in, each `%{id, name}` with the name the
       person reads (a pair's is the other person's), which the sheet offers
       beside everyone as the share's audience, and optionally `preset`,
-      one `Share.preset?/1` admits (the administrator's setup's,
-      everyone, or a thread's), which only starts the sheet's choice. It creates the share through
+      one `Share.preset?/2` admits (the administrator's setup's, a
+      thread's, or a tincture's everyone), which only starts the sheet's
+      choice. It creates the share through
       `share.create`. While it is shown the layer keeps the
       sheet's choice on it as `choice` (`Share.choice/2`); an arriving
       prompt carrying one is refused, so a choice ends with its prompt;
@@ -317,7 +318,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
     if share_source?(source) and Enum.all?(threads, &thread?/1) and
          (preset == %{} or
             (map_size(preset) == 1 and
-               PrismWeb.SystemLayer.Share.preset?(Map.get(preset, :preset)))),
+               PrismWeb.SystemLayer.Share.preset?(Map.get(preset, :preset), source))),
        do: {:ok, subject},
        else: {:error, :invalid_prompt}
   end

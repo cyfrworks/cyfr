@@ -70,8 +70,13 @@ defmodule PrismWeb.SystemLayer.Share do
   attr :administrator, :boolean, required: true
   attr :myself, :any, required: true
   attr :choice, :map, default: %{}
+  attr :sharing, :boolean, default: false
 
-  @doc "The sheet's form: the audience, the two caps and what they mean."
+  @doc """
+  The sheet's form: the audience, the two caps and what they mean. While
+  the share it sent waits for its proof (`sharing`), its choice is shown
+  as it was sent and cannot be changed.
+  """
   def sheet(assigns) do
     ~H"""
     <form
@@ -86,7 +91,7 @@ defmodule PrismWeb.SystemLayer.Share do
       <div class="space-y-1 text-xs text-gray-300" data-test="share-warning">
         <p :for={line <- warning(@prompt.subject)}>{line}</p>
       </div>
-      <fieldset class="space-y-1" data-test="share-audience">
+      <fieldset class="space-y-1" data-test="share-audience" disabled={@sharing}>
         <legend class="text-sm font-medium">Share {@prompt.subject.name} with</legend>
         <label class="flex items-center gap-2 text-sm">
           <input
@@ -123,7 +128,7 @@ defmodule PrismWeb.SystemLayer.Share do
           {chat_words()}
         </p>
       </fieldset>
-      <fieldset class="space-y-2" data-test="share-caps">
+      <fieldset class="space-y-2" data-test="share-caps" disabled={@sharing}>
         <legend class="text-sm font-medium">Daily caps</legend>
         <div class="grid grid-cols-2 gap-3">
           <label class="block text-xs text-gray-300">
@@ -334,8 +339,8 @@ defmodule PrismWeb.SystemLayer.Share do
   The system layer's prompt for sharing `source`, an entry (its `id` and
   `name`) or a tincture (`tincture`, its reference `t:<publisher>.<name>`,
   and `name`), with everyone or one of `threads`. `preset` `:setup` starts
-  the sheet at the administrator's setup's choice, `:everyone` at
-  everyone with the caps empty, and `{:thread, id}` at that thread. The
+  the sheet at the administrator's setup's choice, `:everyone` (a
+  tincture's alone) at everyone with the caps empty, and `{:thread, id}` at that thread. The
   prompt's id is `share-` and a digest of the source and the preset
   thread, if any: one id for one source and thread, whatever their
   length.
@@ -369,14 +374,15 @@ defmodule PrismWeb.SystemLayer.Share do
   end
 
   @doc """
-  Whether `preset` is one a share prompt may carry: the administrator's
-  setup's (`:setup`), everyone (`:everyone`) or a thread's (`{:thread, id}`).
+  Whether `preset` is one a share prompt of `source` may carry: the
+  administrator's setup's (`:setup`), a thread's (`{:thread, id}`), or,
+  for a tincture's share alone, everyone (`:everyone`).
   """
-  @spec preset?(term()) :: boolean()
-  def preset?(:setup), do: true
-  def preset?(:everyone), do: true
-  def preset?({:thread, id}), do: is_binary(id) and id != ""
-  def preset?(_other), do: false
+  @spec preset?(term(), map()) :: boolean()
+  def preset?(:setup, _source), do: true
+  def preset?(:everyone, source), do: Map.has_key?(source, :tincture)
+  def preset?({:thread, id}, _source), do: is_binary(id) and id != ""
+  def preset?(_other, _source), do: false
 
   @doc """
   The choice the sheet of the shown `prompt` draws: the form's last change

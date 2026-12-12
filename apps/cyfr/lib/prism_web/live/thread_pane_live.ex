@@ -3367,7 +3367,7 @@ defmodule PrismWeb.ThreadPaneLive do
         offer
 
       %{"share" => %{"tincture" => tincture} = everyone} = offer
-      when is_binary(tincture) and map_size(everyone) == 1 ->
+      when is_binary(tincture) and map_size(everyone) == 1 and map_size(offer) == 1 ->
         offer
 
       %{"pack" => pack, "owner" => owner, "repo" => repo, "ref" => ref, "folder" => folder} =

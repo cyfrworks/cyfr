@@ -482,8 +482,8 @@ defmodule Aqua do
           when is_binary(reference) and is_binary(thread) ->
             {:ok, offer}
 
-          %{"share" => %{"tincture" => reference} = offer}
-          when is_binary(reference) and map_size(offer) == 1 ->
+          %{"share" => %{"tincture" => reference} = offer} = proposal
+          when is_binary(reference) and map_size(offer) == 1 and map_size(proposal) == 1 ->
             {:ok, offer}
 
           _not_a_share_offer ->
