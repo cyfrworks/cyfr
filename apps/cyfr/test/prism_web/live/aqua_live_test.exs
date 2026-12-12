@@ -2299,9 +2299,8 @@ defmodule PrismWeb.AquaLiveTest do
     end
 
     # Each ask carries its number and its answer comes back with it, so
-    # of two answers for a brain the one asked last stands, whichever
-    # arrives last.
-    test "an answer asked before the one the page holds for a brain does not replace it, " <>
+    # of two answers the one asked last stands, whichever arrives last.
+    test "an answer asked before the page's latest ask does not replace what that ask said, " <>
            "whichever arrives last, and one asked after does",
          %{conn: conn, ctx: ctx} do
       ref = "r:local.openai"
@@ -2312,7 +2311,7 @@ defmodule PrismWeb.AquaLiveTest do
       settled(fn -> standing.() == ["Connected · one model"] end, "the first catalogue")
       socket = :sys.get_state(view.pid).socket
       tag = CyfrWeb.ContextGuard.capture(socket.assigns.context)
-      asked = socket.assigns.asks
+      latest = socket.assigns.asks
 
       listed = %{"models" => %{"openai" => ["previous-model"]}, "refs" => %{"openai" => ref}}
 
@@ -2325,14 +2324,14 @@ defmodule PrismWeb.AquaLiveTest do
 
       # Two catalogues out at once: A asked under the working key, the key
       # rotated, B asked; B's refusal arrives first and A's list after it.
-      catalogue.(asked + 11, refused)
+      catalogue.(latest, refused)
       assert standing.() == ["Not connected"]
-      catalogue.(asked + 10, listed)
+      catalogue.(latest - 1, listed)
       assert standing.() == ["Not connected"]
       assert elem(picker(view), 0) == %{}
 
-      # One asked after them replaces what the page holds.
-      catalogue.(asked + 12, listed)
+      # The page's next ask replaces what it holds.
+      render_click(view, "read_models")
       assert standing.() == ["Connected · one model"]
       assert elem(picker(view), 0) == %{"openai" => ["previous-model"]}
 
