@@ -2091,8 +2091,8 @@ defmodule PrismWeb.AquaLiveTest do
     # hold for it (`PrismWeb.AquaLive.programs_panel/1`): only a provider
     # that listed models reads connected, and only a refused key of the
     # person's own is theirs to replace.
-    test "a saved key reads one state at a time: asked, not asked yet, connected, " <>
-           "no models, no answer, or not connected with the way to replace it" do
+    test "a saved key reads one state at a time: asked, not asked yet, connected, no models, " <>
+           "no answer, or not connected with the way to replace it" do
       brain = %{
         provider: "openai",
         ref: "r:local.openai",
@@ -2116,43 +2116,36 @@ defmodule PrismWeb.AquaLiveTest do
 
         %{
           state: words.(~s(#aqua-key-openai [data-test="key-state"])),
-          replace: words.(~s(#aqua-key-openai [data-test="replace-key"])),
-          list: words.(~s(#aqua-key-openai [data-test="list-models"]))
+          replace: words.(~s(#aqua-key-openai [data-test="replace-key"]))
         }
       end
 
       # The page's first listing is still out.
-      assert row.(%{models_loaded: false}) == %{state: ["Asking…"], replace: [], list: []}
+      assert row.(%{models_loaded: false}) == %{state: ["Asking…"], replace: []}
 
       # The listing came back with nothing for it: no answer of the
-      # person's covers its line yet, and only their press asks it.
-      assert row.(%{}) == %{state: ["Not asked yet"], replace: [], list: ["List its models"]}
-
-      # Its press is out.
-      assert row.(%{key_asks: %{"openai" => :asking}}) ==
-               %{state: ["Asking…"], replace: [], list: []}
+      # person's covers its line yet.
+      assert row.(%{}) == %{state: ["Not asked yet"], replace: []}
 
       assert row.(%{models_by_provider: %{"openai" => ["m-1", "m-2"]}}) ==
-               %{state: ["Connected · 2 models"], replace: [], list: []}
+               %{state: ["Connected · 2 models"], replace: []}
 
       # The key was taken and there is nothing to choose.
       assert row.(%{models_by_provider: %{"openai" => []}}) == %{
                state: ["No models"],
-               replace: [],
-               list: []
+               replace: []
              }
 
       # No answer is not a refused key: nothing to replace.
       assert row.(%{model_errors: %{"openai" => "the listing did not answer"}}) ==
-               %{state: ["No answer"], replace: [], list: []}
+               %{state: ["No answer"], replace: []}
 
       refused = %{model_refused: %{"openai" => "invalid x-api-key"}}
 
       assert row.(refused) ==
                %{
                  state: ["Not connected"],
-                 replace: ["If the key is wrong, replace it in the Vault with its Rotate button."],
-                 list: []
+                 replace: ["If the key is wrong, replace it in the Vault with its Rotate button."]
                }
 
       # The link is the Vault's, on the words that name it.
@@ -2167,19 +2160,91 @@ defmodule PrismWeb.AquaLiveTest do
       shared = %{brain | shared: %{owner: "Mira", person_daily: nil}}
 
       assert row.(Map.put(refused, :providers, {:ok, [shared]})) ==
-               %{state: ["Not connected"], replace: [], list: []}
+               %{state: ["Not connected"], replace: []}
 
       assert %{state: ["Asking…"]} = row.(%{providers: {:ok, [shared]}, models_loaded: false})
-
-      assert %{state: ["Not asked yet"], list: ["List its models"]} =
-               row.(%{providers: {:ok, [shared]}})
+      assert %{state: ["Not asked yet"]} = row.(%{providers: {:ok, [shared]}})
 
       # A brain that takes no key has none saved and none to replace.
       keyless = %{brain | need: nil}
-      assert %{state: ["Ready"], list: []} = row.(%{providers: {:ok, [keyless]}})
+      assert %{state: ["Ready"]} = row.(%{providers: {:ok, [keyless]}})
 
       assert row.(Map.put(refused, :providers, {:ok, [keyless]})) ==
-               %{state: ["Not connected"], replace: [], list: []}
+               %{state: ["Not connected"], replace: []}
+    end
+
+    # A key's List its models (`PrismWeb.AquaLive.programs_panel/1`): offered
+    # where no answer of the person's covers the key yet, gone while it is
+    # out, and offered again beside the answer's own sentence when its run
+    # listed nothing, the person's no among them; the catalogue's refused
+    # row is the catalogue's alone, with no press.
+    test "a key's List its models: offered never asked, out while asking, and again beside " <>
+           "the sentence its run answered" do
+      brain = %{
+        provider: "openai",
+        ref: "r:local.openai",
+        need: %{qualifier: "keyed.test", reason: nil},
+        state: :ready,
+        shared: nil
+      }
+
+      row = fn assigns ->
+        tree =
+          %{providers: {:ok, [brain]}}
+          |> Map.merge(assigns)
+          |> panel_html()
+          |> LazyHTML.from_fragment()
+
+        words = fn selector ->
+          tree
+          |> LazyHTML.query(selector)
+          |> Enum.map(&(&1 |> LazyHTML.text() |> String.replace(~r/\s+/, " ") |> String.trim()))
+        end
+
+        %{
+          state: words.(~s(#aqua-key-openai [data-test="key-state"])),
+          buttons:
+            words.(
+              ~s(#aqua-key-openai [data-test="list-models"], #aqua-key-openai [data-test="change-key"])
+            ),
+          replace: words.(~s(#aqua-key-openai [data-test="replace-key"]))
+        }
+      end
+
+      assert row.(%{}) ==
+               %{
+                 state: ["Not asked yet"],
+                 buttons: ["List its models", "Change key"],
+                 replace: []
+               }
+
+      assert row.(%{key_asks: %{"openai" => :asking}}) ==
+               %{state: ["Asking…"], buttons: ["Change key"], replace: []}
+
+      no = "The person answered no to this call"
+
+      assert row.(%{key_asks: %{"openai" => {:failed, no}}}) ==
+               %{state: [no], buttons: ["List its models", "Change key"], replace: []}
+
+      assert row.(%{key_asks: %{"openai" => {:failed, "invalid x-api-key"}}}) ==
+               %{
+                 state: ["invalid x-api-key"],
+                 buttons: ["List its models", "Change key"],
+                 replace: []
+               }
+
+      # A shared key has no Change key; its press is the same.
+      shared = %{brain | shared: %{owner: "Mira", person_daily: nil}}
+
+      assert row.(%{providers: {:ok, [shared]}, key_asks: %{"openai" => {:failed, no}}}) ==
+               %{state: [no], buttons: ["List its models"], replace: []}
+
+      # The catalogue's own refused row offers no press.
+      assert %{state: ["Not connected"], buttons: ["Change key"]} =
+               row.(%{model_refused: %{"openai" => "invalid x-api-key"}})
+
+      # A brain that takes no key is never asked by a press.
+      assert %{state: ["Ready"], buttons: []} = row.(%{providers: {:ok, [%{brain | need: nil}]}})
     end
 
     # A member's row reads its key as the key's row reads it, and Aqua on
@@ -2292,7 +2357,8 @@ defmodule PrismWeb.AquaLiveTest do
     # context, where a line no answer covers asks them on their card. Its
     # models fill the row, and the crew form offers the key.
     test "a key never asked reads not asked yet, and its List its models runs the brain as " <>
-           "Aqua on the press and offers the key to the crew form",
+           "Aqua on the press, says a failure in its own words with the press again, and " <>
+           "offers the key to the crew form once listed",
          %{conn: conn, ctx: ctx} do
       ref = "r:local.openai"
 
@@ -2323,6 +2389,26 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(view, ~s([data-test="new-member-waits"]))
       assert runs(ctx, ref) == []
 
+      # A press whose run lists nothing says the answer's own sentence, with
+      # the press again, and is never the catalogue's refused row.
+      failed =
+        with_refused_worker(fn ->
+          view |> element(key <> ~s( [data-test="list-models"])) |> render_click()
+
+          Prima.Test.Wait.wait_until(
+            fn -> words(view, state) not in [["Not asked yet"], ["Asking…"]] end,
+            10_000,
+            "the press's failure"
+          )
+
+          words(view, state)
+        end)
+
+      assert [sentence] = failed
+      refute sentence in ["Not connected", "No answer", "Not read"]
+      assert has_element?(view, key <> ~s( [data-test="list-models"]))
+      refute has_element?(view, key <> ~s( [data-test="replace-key"]))
+
       view |> element(key <> ~s( [data-test="list-models"])) |> render_click()
 
       Prima.Test.Wait.wait_until(
@@ -2331,7 +2417,8 @@ defmodule PrismWeb.AquaLiveTest do
         "the press's listing"
       )
 
-      assert [%{caller: "agent:aqua", origin: "interactive"}] = runs(ctx, ref)
+      assert [_ | _] = listed = runs(ctx, ref)
+      assert Enum.all?(listed, &match?(%{caller: "agent:aqua", origin: "interactive"}, &1))
       refute has_element?(view, key <> ~s( [data-test="list-models"]))
       refute has_element?(view, ~s([data-test="new-member-waits"]))
       assert has_element?(view, "#aqua-new-member-open")
