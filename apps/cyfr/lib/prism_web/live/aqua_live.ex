@@ -233,7 +233,8 @@ defmodule PrismWeb.AquaLive do
 
   # List its models: the key's brain asked for its models once, as Aqua,
   # on this press alone (`Aqua.models/2`), its line asking the person on
-  # their card when no answer of theirs covers it yet.
+  # their card when no answer of theirs covers it yet. One key is asked at
+  # a time.
   def handle_event("list_models", %{"provider" => provider}, socket) when is_binary(provider) do
     ctx = socket.assigns.context
 
@@ -244,7 +245,7 @@ defmodule PrismWeb.AquaLive do
         {:noreply,
          socket
          |> update(:key_asks, &Map.put(&1, provider, :asking))
-         |> start_async({:list_models, provider}, fn -> {tag, Aqua.models(ctx, ref)} end)}
+         |> start_async(:list_models, fn -> {tag, provider, Aqua.models(ctx, ref)} end)}
 
       nil ->
         {:noreply, socket}
@@ -279,8 +280,8 @@ defmodule PrismWeb.AquaLive do
   # What a key's List its models answered stands as its row's answer on
   # this page; a no is said as one. The kept catalogue is dropped, so an
   # always given on its card reaches every picker at once.
-  def handle_async({:list_models, provider}, {:ok, {tag, result}}, socket) do
-    socket = update(socket, :key_asks, &Map.delete(&1, provider))
+  def handle_async(:list_models, {:ok, {tag, provider, result}}, socket) do
+    socket = asked_out(socket)
 
     CyfrWeb.ContextGuard.deliver(socket, tag, fn socket ->
       ctx = socket.assigns.context
@@ -289,12 +290,7 @@ defmodule PrismWeb.AquaLive do
     end)
   end
 
-  def handle_async({:list_models, provider}, {:exit, _reason}, socket) do
-    {:noreply,
-     socket
-     |> update(:key_asks, &Map.delete(&1, provider))
-     |> key_listed(provider, {:error, "the listing did not answer"})}
-  end
+  def handle_async(:list_models, {:exit, _reason}, socket), do: {:noreply, socket}
 
   # ============================================================================
   # Loads and refreshes
@@ -421,7 +417,8 @@ defmodule PrismWeb.AquaLive do
   # The key a List its models names: a saved key no answer has listed
   # yet, or one whose line the person answered no.
   defp listable(assigns, provider) do
-    with {:ok, keys} <- assigns.providers,
+    with [] <- asking(assigns),
+         {:ok, keys} <- assigns.providers,
          %{} = key <- Enum.find(keys, &(&1.provider == provider)),
          true <- listable?(Map.put(key, :answer, answer(key, assigns))) do
       key
@@ -429,6 +426,12 @@ defmodule PrismWeb.AquaLive do
       _none -> nil
     end
   end
+
+  # The key whose List its models is out, and the page once it is back.
+  defp asking(assigns), do: for({provider, :asking} <- assigns.key_asks, do: provider)
+
+  defp asked_out(socket),
+    do: update(socket, :key_asks, &Map.reject(&1, fn {_provider, ask} -> ask == :asking end))
 
   defp listable?(key),
     do: key.state == :ready and key.need != nil and brain_state(key) in [:unasked, :denied]

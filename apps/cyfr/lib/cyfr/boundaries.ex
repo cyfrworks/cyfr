@@ -2140,14 +2140,17 @@ defmodule Cyfr.Boundaries do
     # manual turn's step and reads its decision and the rule its card's
     # words are written to (`text_rule/0`, `Aqua.Loop`), and reads
     # the entries a card would offer a brain's need, the card's own rule,
-    # for a model's row, and whether the host would allow each line of a
-    # brain's console read at once (`allows/4`, `Aqua.Models`).
+    # for a model's row, whether the host would allow each line of a
+    # brain's console read at once (`allows/4`, `Aqua.Models`), and
+    # whether the person said no to a line of a listing their press ran
+    # (`denied?/2`, `Aqua.Models`).
     "Sanctum.Questions" => [
       allowed_entries: 3,
       allows: 4,
       ask: 4,
       ask_step: 3,
       decision: 2,
+      denied?: 2,
       ended: 4,
       left: 3,
       offered_entries: 3,
