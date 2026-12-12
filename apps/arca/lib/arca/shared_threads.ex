@@ -333,7 +333,8 @@ defmodule Arca.SharedThreads do
   or birth first, each read in the same statement as the reader's seat
   with its seats and invitations, oldest first (`people`), how many of
   its lines someone else wrote past the reader's mark (`unread`) and the
-  reader's own archive (`seat_archived_at`; no one else's is answered):
+  reader's own archive (`seat_archived_at`), each seat as the reader
+  reads it (`Arca.SharedThreadMembers.as_read_by/2`):
   one snapshot, so a seat
   removed or added meanwhile is in all of it or none.
   """

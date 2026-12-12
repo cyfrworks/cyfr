@@ -644,8 +644,9 @@ defmodule Arca.SharedThreadMembers do
   The thread's seats and invitations, oldest first, read through
   `user_id`'s active seat in it in the same statement: `{:ok, []}` when
   they hold none, so a removal that committed first shows them no one.
-  A seat's archive is its own person's: every other row answers
-  `archived_at: nil`.
+  A seat's archive, switch and marks are its own person's: every other
+  row answers them unset (`archived_at: nil`, `tell_aqua: false`,
+  `told_seq: nil`, `told_revision: nil`).
   """
   @spec people(Prima.Actor.t(), String.t(), String.t()) ::
           {:ok, [row()]} | {:error, :cross_tenant | :database_error | :instance_closed}
@@ -672,11 +673,17 @@ defmodule Arca.SharedThreadMembers do
   def people(%Prima.Actor{}, _thread_id, _user_id), do: {:error, :cross_tenant}
 
   @doc false
-  # A seat as `reader` reads it: its archive is its own person's alone
-  # (`people/3`, `remove/4`, `Arca.SharedThreads.list_for/2`).
+  # A seat as `reader` reads it (`people/3`, `remove/4`,
+  # `Arca.SharedThreads.list_for/2`): its archive, its switch and its
+  # Aqua's marks are its own person's alone, so another's answers them
+  # unset. The platform's reads of another seat's switch and marks keep
+  # paths of their own: `mark!/2`, `marked/1`, `marked_athanors/1` and
+  # `take_marks!/2`.
   @spec as_read_by(SharedThreadMember.t(), String.t()) :: SharedThreadMember.t()
   def as_read_by(%SharedThreadMember{user_id: reader} = seat, reader), do: seat
-  def as_read_by(%SharedThreadMember{} = seat, _reader), do: %{seat | archived_at: nil}
+
+  def as_read_by(%SharedThreadMember{} = seat, _reader),
+    do: %{seat | archived_at: nil, tell_aqua: false, told_seq: nil, told_revision: nil}
 
   @doc """
   The thread's seats and invitations, oldest first, by its id alone: an

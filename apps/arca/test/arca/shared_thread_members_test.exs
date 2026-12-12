@@ -864,6 +864,29 @@ defmodule Arca.SharedThreadMembersTest do
       refute who_athanor.athanor_id in athanors
     end
 
+    test "another seat's switch and marks are its person's: people/3, list_for/2 and remove/4 answer them off and unmarked, the reader's own as they stand",
+         %{by: by, thread: thread} do
+      who = person()
+      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, who, by)
+      {:ok, _} = SharedThreadMembers.tell_aqua(server(), thread.id, by, true)
+      {:ok, _} = SharedThreadMembers.tell_aqua(server(), thread.id, who, true)
+      marks!(thread.id, %{seq: 4, revision: 7})
+      private = [:tell_aqua, :told_seq, :told_revision]
+      hidden = %{tell_aqua: false, told_seq: nil, told_revision: nil}
+      held = %{tell_aqua: true, told_seq: 4, told_revision: 7}
+
+      {:ok, rows} = SharedThreadMembers.people(server(), thread.id, who)
+      {:ok, [%{people: listed}]} = SharedThreads.list_for(server(), who)
+
+      for seats <- [rows, listed], seat <- seats do
+        assert Map.take(seat, private) == if(seat.user_id == who, do: held, else: hidden)
+      end
+
+      {:ok, %{seat: removed}} = SharedThreadMembers.remove(server(), thread.id, by, who)
+      assert %{user_id: ^by} = removed
+      assert Map.take(removed, private) == hidden
+    end
+
     test "turning the switch off clears the seat's marks, and a seat with it off is never marked",
          %{by: by, thread: thread} do
       who = person()
