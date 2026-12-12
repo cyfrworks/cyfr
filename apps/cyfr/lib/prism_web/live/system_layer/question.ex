@@ -106,7 +106,7 @@ defmodule PrismWeb.SystemLayer.Question do
 
   defp first_entry(%{entries: [_ | _] = entries}) do
     chosen =
-      Enum.find(entries, &Map.get(&1, :named)) || Enum.find(entries, & &1.allowed) ||
+      Enum.find(entries, & &1.named) || Enum.find(entries, & &1.allowed) ||
         Enum.find(entries, & &1.suggested) || hd(entries)
 
     identity(chosen)
