@@ -515,14 +515,13 @@ defmodule PrismWeb.CompendiumLive do
         grouped = group_search_results(entries)
 
         # The registry's half failed when the answer carries a note; with
-        # none and no row of the registry's (`remote_latest`), it answered
-        # nothing.
+        # none and no drawn row of the registry's, it answered nothing.
         socket
         |> assign(:search_results, grouped)
         |> assign(:search_note, note)
         |> assign(
           :search_registry_empty,
-          note == nil and not Enum.any?(entries, & &1[:remote_latest])
+          note == nil and not Enum.any?(entries, &from_registry?/1)
         )
         |> assign(:search_searching, false)
 
@@ -533,6 +532,10 @@ defmodule PrismWeb.CompendiumLive do
         |> assign(:search_searching, false)
     end
   end
+
+  # A search row is the registry's when this athanor holds no version of
+  # it, or it names the registry's latest.
+  defp from_registry?(entry), do: is_nil(entry[:local_version]) or entry[:remote_latest] != nil
 
   defp group_search_results(entries),
     do: Compendium.group_search_results(entries)

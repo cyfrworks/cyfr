@@ -330,6 +330,28 @@ defmodule PrismWeb.CompendiumLiveTest do
       assert has_element?(view, ~s(tr[phx-click="toggle_search_expand"]), "shelf-tool")
     end
 
+    test "a registry row with no version is shown, and the line says nothing of it", %{
+      conn: conn
+    } do
+      stub = Cyfr.Test.HTTPStub.open()
+      Prima.Test.Env.put_app_env(:cyfr, :registry_url, "127.0.0.1:#{stub.port}")
+
+      Cyfr.Test.HTTPStub.expect_once(stub, "GET", "/v1/entries", fn conn ->
+        row = %{"name" => "weather", "kind" => "r", "namespace_slug" => "alice"}
+
+        conn
+        |> Plug.Conn.put_resp_header("content-type", "application/json")
+        |> Plug.Conn.resp(200, Jason.encode!(%{"entries" => [row], "total" => 1}))
+      end)
+
+      {view, _html} = mount_athanor(conn, "/compendium")
+      search!(view, "weather")
+
+      assert has_element?(view, ~s(tr[phx-click="toggle_search_expand"]), "weather")
+      assert has_element?(view, ~s(button[phx-click="pull"][phx-value-ref="r:alice.weather"]))
+      refute has_element?(view, ~s([data-test="registry-empty"]))
+    end
+
     # config/test.exs points the registry at a port with no listener.
     test "a registry that could not be searched shows its note and never says it lists nothing",
          %{conn: conn} do

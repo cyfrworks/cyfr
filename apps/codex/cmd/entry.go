@@ -158,8 +158,8 @@ var searchCmd = &cobra.Command{
 		}
 
 		// The registry's half: its failure is the answer's note; an answer
-		// with no note and no row from the registry (remote_latest) is a
-		// registry that listed nothing. An embeddable search never asks it.
+		// with no note and no drawn row of the registry's is a registry that
+		// listed nothing. An embeddable search never asks it.
 		if note, ok := result["note"].(string); ok && note != "" {
 			fmt.Fprintf(os.Stderr, "\nWarning: %s\n", note)
 		} else if !embeddable && !anyFromRegistry(entries) {
@@ -412,11 +412,12 @@ var registryDiscoverCmd = &cobra.Command{
 	},
 }
 
-// anyFromRegistry is whether a search row came from the registry: the
-// server names the registry's latest version on each such row.
+// anyFromRegistry is whether a drawn search row is the registry's: one
+// this athanor holds no version of, or one naming the registry's latest.
 func anyFromRegistry(entries []any) bool {
 	for _, e := range entries {
-		if entry, ok := e.(map[string]any); ok && strVal(entry, "remote_latest") != "" {
+		if entry, ok := e.(map[string]any); ok &&
+			(strVal(entry, "local_version") == "" || strVal(entry, "remote_latest") != "") {
 			return true
 		}
 	}

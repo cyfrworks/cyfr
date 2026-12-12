@@ -153,6 +153,12 @@ func TestSearch_SaysWhatTheRegistryAnswered(t *testing.T) {
 			never:  []string{empty},
 		},
 		{
+			name:   "the registry answered a row with no version",
+			answer: `{"entries":[{"kind":"r","name":"weather","publisher":"alice","namespace_slug":"alice","remote_latest":null,"local_version":null,"remote_versions":[null],"entry_ref":"r:alice.weather","update_available":false}],"total":1,"local_count":0,"remote_count":1}`,
+			want:   []string{"r:alice.weather"},
+			never:  []string{empty},
+		},
+		{
 			name:   "an embeddable search never asked the registry",
 			answer: `{"entries":[],"total":0}`,
 			args:   []string{"--embeddable"},
