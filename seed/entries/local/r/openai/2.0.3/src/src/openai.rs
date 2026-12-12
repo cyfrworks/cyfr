@@ -300,6 +300,10 @@ pub struct Assembly {
 
 impl Assemble for Assembly {
     async fn apply<H: Host>(&mut self, frame: &Frame, deltas: &mut Deltas<'_, H>) {
+        if let Some(error) = stream::named_error(frame) {
+            self.error = Some(error);
+            return;
+        }
         let Ok(data) = serde_json::from_str::<Value>(&frame.data) else {
             return;
         };
@@ -409,14 +413,7 @@ fn stream_refusal(error: &Value) -> Declined {
         c if c.starts_with("invalid") || c == "context_length_exceeded" => DeclineKind::InvalidRequest,
         _ => DeclineKind::ProviderError,
     };
-    Declined {
-        kind,
-        message: error["message"]
-            .as_str()
-            .unwrap_or("the provider stopped the stream")
-            .to_string(),
-        provider: Some(error.to_string()),
-    }
+    chat::reported(kind, error)
 }
 
 /// A Responses API response as the interface's response.
@@ -756,6 +753,13 @@ mod tests {
         let (overloaded, events) = streamed(&failed);
         assert_eq!(overloaded.unwrap_err().kind, DeclineKind::Overloaded);
         assert_eq!(events.last().unwrap()["declined"]["kind"], "overloaded");
+
+        // An error with no message of its own is its JSON text whole.
+        let bare = event("error", json!({"type": "error", "code": "server_error"}));
+        let (bare, events) = streamed(&bare);
+        let bare = bare.unwrap_err();
+        assert_eq!((bare.kind, bare.message.as_str()), (DeclineKind::ProviderError, "{\"code\":\"server_error\",\"type\":\"error\"}"));
+        assert_eq!(events.last().unwrap()["declined"]["message"], bare.message);
 
         let (cut, events) = streamed("");
         assert_eq!(cut.unwrap_err().kind, DeclineKind::IncompleteStream);

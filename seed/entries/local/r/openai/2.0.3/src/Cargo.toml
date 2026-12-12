@@ -1,13 +1,13 @@
 [package]
 name = "model-reagent"
-version = "2.0.2"
+version = "2.0.3"
 edition = "2021"
 
 [lib]
 crate-type = ["cdylib"]
 
 # A build is one provider's reagent: openai (this entry) or openrouter
-# (seed/entries/local/r/openrouter/2.0.2, whose stamp names this source and
+# (seed/entries/local/r/openrouter/2.0.3, whose stamp names this source and
 # its feature). Exactly one is chosen.
 [features]
 openai = []

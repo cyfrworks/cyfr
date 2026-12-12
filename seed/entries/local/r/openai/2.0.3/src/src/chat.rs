@@ -242,7 +242,7 @@ pub async fn chat<H: Host>(host: &H, request: Request) -> Result<Response, Decli
     let outcome = stream::read(host, provider::chat_request(&chat), &mut deltas, &mut assembly).await;
     let answer = match outcome {
         Outcome::Completed => provider::finish(assembly, &chat.model),
-        Outcome::Refused { status, body } => Err(refusal(status, &body)),
+        Outcome::Refused { status, body, broke } => Err(refusal(status, &body, broke)),
         Outcome::Failed(error) => Err(host_declined(error)),
     };
     match &answer {
@@ -304,14 +304,18 @@ pub async fn get_json<H: Host>(host: &H, url: String) -> Result<Value, Declined>
         .map_err(host_declined)?;
     let (body, bytes) = read_whole(body).await;
     let ended = body.end().await;
-    let text = String::from_utf8_lossy(&bytes);
     if !(200..300).contains(&status) {
-        return Err(refusal(status, &text));
+        return Err(refusal(status, &bytes, ended.err()));
     }
     ended.map_err(host_declined)?;
-    serde_json::from_str(&text).map_err(|e| {
+    let value: Value = serde_json::from_slice(&bytes).map_err(|e| {
         declined(DeclineKind::ProviderError, format!("unreadable provider body: {e}"))
-    })
+    })?;
+    // The provider's error object is its error whatever status carried it.
+    if error_of(&value).is_some() {
+        return Err(refusal(status, &bytes, None));
+    }
+    Ok(value)
 }
 
 /// A body's bytes, read to its end.
@@ -342,23 +346,124 @@ pub fn unknown_model(model: &str) -> Declined {
     )
 }
 
-/// The provider's refusal, its kind read from its status, with the
-/// provider's own body kept beside the message.
-pub fn refusal(status: u16, body: &str) -> Declined {
-    let provider: Value = serde_json::from_str(body).unwrap_or(Value::String(body.to_string()));
-    let message = match provider.get("error") {
-        Some(Value::String(s)) => s.clone(),
-        Some(err) => err
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or("the provider refused the request")
-            .to_string(),
-        None => "the provider refused the request".to_string(),
+/// The most of a provider's error the reagent's answer carries, as JSON
+/// writes it. The runner records an answer of about 768 KiB of JSON
+/// (`output_too_large` in its words); this leaves room for the answer's
+/// other members and keeps whole every body up to 512 KiB of plain text.
+/// A longer error is cut here, and its message says so.
+pub const ANSWER_ROOM: usize = 512 * 1024;
+
+/// The provider's refusal, its kind read from its status, carrying what
+/// the provider answered once. A body in the provider's error shape
+/// (`{"error": "…"}` or `{"error": {"message": "…"}}`) whose message says
+/// something gives that message, with the body beside it as the
+/// provider's account, when the two fit the answer. Any other body is the
+/// message, whole after its status, or cut at `ANSWER_ROOM` saying so; no
+/// body says just that. An answer the transport broke off (`broke`) says
+/// so with the transport's own reason, before what of the body arrived.
+pub fn refusal(status: u16, body: &[u8], broke: Option<Error>) -> Declined {
+    let kind = status_kind(status);
+    let text = String::from_utf8_lossy(body);
+    if broke.is_none() {
+        let shaped = serde_json::from_str::<Value>(&text).ok().and_then(|provider| {
+            let error = error_of(&provider)?;
+            with_message(kind, error, provider.to_string())
+        });
+        if let Some(declined) = shaped {
+            return declined;
+        }
+    }
+    let mut head = format!("the provider answered {status}");
+    if let Some(error) = broke {
+        head = format!("{head}, then its answer broke off ({})", host_declined(error).message);
+    }
+    let message = if text.is_empty() {
+        format!("{head} with no body")
+    } else {
+        match cut(&text) {
+            None => format!("{head}: {text}"),
+            Some(kept) => format!(
+                "{head} with a body of {} bytes, cut here to its first {}: {kept}",
+                body.len(),
+                kept.len()
+            ),
+        }
     };
-    Declined {
-        kind: status_kind(status),
-        message,
-        provider: (!body.is_empty()).then(|| provider.to_string()),
+    declined(kind, message)
+}
+
+/// The provider's error object a JSON answer carries: its member named
+/// `error`, when it has one that is not null. A null error is no error:
+/// some services send it beside every success.
+pub fn error_of(value: &Value) -> Option<&Value> {
+    value.get("error").filter(|error| !error.is_null())
+}
+
+/// An error a provider's stream reported, carried once: its message, with
+/// its JSON text beside it as the provider's account, when it has a
+/// message that says something and the two fit the answer; otherwise its
+/// text alone (a string's own words when they say something, else its
+/// JSON), whole or cut at `ANSWER_ROOM` saying so.
+pub fn reported(kind: DeclineKind, error: &Value) -> Declined {
+    let text = match error {
+        Value::String(message) if !message.trim().is_empty() => message.clone(),
+        Value::String(_) => error.to_string(),
+        error => match with_message(kind, error, error.to_string()) {
+            Some(declined) => return declined,
+            None => error.to_string(),
+        },
+    };
+    let message = match cut(&text) {
+        None => text,
+        Some(kept) => format!(
+            "an error of {} bytes, cut here to its first {}: {kept}",
+            text.len(),
+            kept.len()
+        ),
+    };
+    declined(kind, message)
+}
+
+/// An error's own message beside `account`, when its message says
+/// something and the two fit the answer.
+fn with_message(kind: DeclineKind, error: &Value, account: String) -> Option<Declined> {
+    let message = match error {
+        Value::String(message) => message,
+        error => error.get("message")?.as_str()?,
+    };
+    if message.trim().is_empty() || json_len(message) + json_len(&account) > ANSWER_ROOM {
+        return None;
+    }
+    Some(Declined {
+        kind,
+        message: message.to_string(),
+        provider: Some(account),
+    })
+}
+
+/// `text` cut where its JSON would pass `ANSWER_ROOM`, or none when it fits
+/// whole.
+fn cut(text: &str) -> Option<&str> {
+    let mut written = 0;
+    for (at, c) in text.char_indices() {
+        written += json_char_len(c);
+        if written > ANSWER_ROOM {
+            return Some(&text[..at]);
+        }
+    }
+    None
+}
+
+/// `text`'s length as a JSON string writes it, its quotes apart.
+fn json_len(text: &str) -> usize {
+    text.chars().map(json_char_len).sum()
+}
+
+fn json_char_len(c: char) -> usize {
+    match c {
+        '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+        c if (c as u32) < 0x20 => 6,
+        c => c.len_utf8(),
     }
 }
 
@@ -564,21 +669,99 @@ mod tests {
 
     #[test]
     fn a_provider_refusal_is_declined_by_its_status_with_the_provider_s_account() {
-        let limited = refusal(429, "{\"error\":{\"message\":\"slow down\",\"type\":\"rate_limit\"}}");
+        let limited = refusal(429, b"{\"error\":{\"message\":\"slow down\",\"type\":\"rate_limit\"}}", None);
         assert_eq!(limited.kind, DeclineKind::RateLimited);
         assert_eq!(limited.message, "slow down");
         assert_eq!(limited.provider.as_deref(), Some("{\"error\":{\"message\":\"slow down\",\"type\":\"rate_limit\"}}"));
 
-        let denied = refusal(401, "{\"error\":\"bad key\"}");
+        let denied = refusal(401, b"{\"error\":\"bad key\"}", None);
         assert_eq!((denied.kind, denied.message.as_str()), (DeclineKind::Authentication, "bad key"));
 
-        let rejected = refusal(400, "not json");
+        let rejected = refusal(400, b"not json", None);
         assert_eq!(rejected.kind, DeclineKind::InvalidRequest);
-        assert_eq!(rejected.provider.as_deref(), Some("\"not json\""));
+        assert_eq!(rejected.message, "the provider answered 400: not json");
+        assert_eq!(rejected.provider, None);
 
-        assert_eq!(refusal(529, "").kind, DeclineKind::Overloaded);
-        assert_eq!(refusal(529, "").provider, None);
-        assert_eq!(refusal(500, "{}").kind, DeclineKind::ProviderError);
+        assert_eq!(refusal(529, b"", None).kind, DeclineKind::Overloaded);
+        assert_eq!(refusal(529, b"", None).message, "the provider answered 529 with no body");
+        assert_eq!(refusal(529, b"", None).provider, None);
+        assert_eq!(refusal(500, b"{}", None).kind, DeclineKind::ProviderError);
+        assert_eq!(refusal(500, b"{}", None).message, "the provider answered 500: {}");
+    }
+
+    #[test]
+    fn a_provider_body_outside_its_error_shape_is_the_message_whole_after_its_status() {
+        let gateway = "<html><body><h1>502 Bad Gateway</h1></body></html>\n";
+        for (status, body) in [
+            (500, "Internal Server Error"),
+            (502, gateway),
+            (500, "{\"detail\":\"upstream timed out\"}"),
+            (500, "{\"error\":{\"code\":\"server_error\"}}"),
+            (500, "{\"error\":7}"),
+            (500, "{\"error\":\"\"}"),
+            (500, "{\"error\":{\"message\":\" \",\"code\":\"server_failure\"}}"),
+            (500, "[1,2]"),
+            (503, " "),
+        ] {
+            let refused = refusal(status, body.as_bytes(), None);
+            assert_eq!((refused.message, refused.provider), (format!("the provider answered {status}: {body}"), None));
+        }
+        assert_eq!(refusal(503, b"", None).message, "the provider answered 503 with no body");
+    }
+
+    #[test]
+    fn an_answer_the_transport_broke_off_says_so_with_what_arrived() {
+        let reset = || Some(Error::Failed(cyfr_refusal("http_error", "HTTP request failed: closed")));
+        assert_eq!(
+            refusal(502, b"prefix", reset()).message,
+            "the provider answered 502, then its answer broke off (HTTP request failed: closed): prefix"
+        );
+        assert_eq!(
+            refusal(500, b"", reset()).message,
+            "the provider answered 500, then its answer broke off (HTTP request failed: closed) with no body"
+        );
+        // A prefix in the error shape is not read as the whole error.
+        let cut_short = refusal(500, b"{\"error\":{\"message\":\"x\"}}", reset());
+        assert_eq!(cut_short.provider, None);
+    }
+
+    #[test]
+    fn a_body_past_the_answer_s_room_is_cut_where_its_json_would_pass_it() {
+        let long = "a".repeat(ANSWER_ROOM);
+        assert_eq!(refusal(500, long.as_bytes(), None).message, format!("the provider answered 500: {long}"));
+
+        let past = "a".repeat(ANSWER_ROOM + 1);
+        assert_eq!(
+            refusal(500, past.as_bytes(), None).message,
+            format!("the provider answered 500 with a body of {} bytes, cut here to its first {ANSWER_ROOM}: {long}", ANSWER_ROOM + 1)
+        );
+
+        // A control byte is written as six: the cut is the JSON's.
+        let controls = "\u{1}".repeat(ANSWER_ROOM);
+        let refused = refusal(500, controls.as_bytes(), None);
+        assert!(refused.message.ends_with(&"\u{1}".repeat(ANSWER_ROOM / 6)));
+        assert!(json_len(&refused.message) <= ANSWER_ROOM + 128);
+
+        // An error in its shape too long to carry with its account is its
+        // body, cut.
+        let shaped = format!("{{\"error\":{{\"message\":\"{}\"}}}}", "m".repeat(ANSWER_ROOM));
+        let refused = refusal(500, shaped.as_bytes(), None);
+        assert_eq!(refused.provider, None);
+        assert!(refused.message.starts_with(&format!("the provider answered 500 with a body of {} bytes", shaped.len())));
+    }
+
+    #[test]
+    fn a_reported_error_is_its_own_message_or_its_json_text_whole() {
+        let said = |error: Value| {
+            let declined = reported(DeclineKind::ProviderError, &error);
+            (declined.message, declined.provider)
+        };
+        assert_eq!(said(json!({"message": "busy", "code": 503})), ("busy".into(), Some("{\"code\":503,\"message\":\"busy\"}".into())));
+        assert_eq!(said(json!("upstream died")), ("upstream died".into(), None));
+        assert_eq!(said(json!({"code": "server_error"})), ("{\"code\":\"server_error\"}".into(), None));
+        assert_eq!(said(json!({"message": 7})), ("{\"message\":7}".into(), None));
+        assert_eq!(said(json!({"message": " ", "code": 1})), ("{\"code\":1,\"message\":\" \"}".into(), None));
+        assert_eq!(said(json!("")), ("\"\"".into(), None));
     }
 
     #[test]

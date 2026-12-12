@@ -270,11 +270,11 @@ CREDENTIAL_HEADER_REFUSED = refused("credential_header_refused",
 FIELD_NAME_REFUSED = refused("invalid_request", "A field's name is 1 to 256 bytes with no control character")
 # The shipped model reagents, each run as its seed artifact: the seed refs
 # this suite names.
-SHIPPED_MODELS = {name: "2.0.2" for name in ("openai", "openrouter")}
+SHIPPED_MODELS = {name: "2.0.3" for name in ("openai", "openrouter")}
 SHIPPED = {name: os.path.join(ROOT, "seed", "entries", "local", "r", name, version)
            for name, version in SHIPPED_MODELS.items()}
 SHIPPED_MANIFESTS = {}
-# The interface both export (seed/entries/local/r/openai/2.0.2/src/wit/chat.wit).
+# The interface both export (seed/entries/local/r/openai/2.0.3/src/wit/chat.wit).
 MODEL_CHAT = "model:chat/chat@1.0.0"
 # The model a shipped reagent's chat names, and the paths its `models` and
 # its `chat` ask its provider for.

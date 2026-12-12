@@ -235,8 +235,14 @@ pub trait Assemble {
 pub enum Outcome {
     /// A 2xx stream, read to its end.
     Completed,
-    /// A non-2xx status, with the body the provider sent.
-    Refused { status: u16, body: String },
+    /// A non-2xx status, with the body the provider sent and the
+    /// transport's error when the body broke off; or a 2xx whose body,
+    /// read as no event, is the provider's error object.
+    Refused {
+        status: u16,
+        body: Vec<u8>,
+        broke: Option<Error>,
+    },
     /// CYFR could not make the request, or the body broke off.
     Failed(Error),
 }
@@ -257,14 +263,18 @@ pub async fn read<H: Host>(
     };
     if !(200..300).contains(&status) {
         let (body, bytes) = chat::read_whole(body).await;
-        let _ = body.end().await;
+        let broke = body.end().await.err();
         return Outcome::Refused {
             status,
-            body: String::from_utf8_lossy(&bytes).into_owned(),
+            body: bytes,
+            broke,
         };
     }
 
     let mut sse = Sse::default();
+    // The body as it arrived while no event has been read, for a success
+    // that carries the provider's error object instead of a stream.
+    let mut unread: Option<Vec<u8>> = Some(Vec::new());
     let mut pending = Box::pin(body.read());
     let body = loop {
         let (body, chunk) = match deltas.due_in() {
@@ -278,7 +288,13 @@ pub async fn read<H: Host>(
             },
         };
         let Some(chunk) = chunk else { break body };
-        for frame in sse.feed(&chunk) {
+        let frames = sse.feed(&chunk);
+        if !frames.is_empty() {
+            unread = None;
+        } else if let Some(unread) = unread.as_mut() {
+            unread.extend_from_slice(&chunk);
+        }
+        for frame in frames {
             assembly.apply(&frame, deltas).await;
         }
         deltas.flush_due().await;
@@ -290,9 +306,29 @@ pub async fn read<H: Host>(
     deltas.flush().await;
 
     match body.end().await {
-        Ok(()) => Outcome::Completed,
+        Ok(()) => match unread {
+            Some(bytes) if carries_error(&bytes) => Outcome::Refused {
+                status,
+                body: bytes,
+                broke: None,
+            },
+            _ => Outcome::Completed,
+        },
         Err(error) => Outcome::Failed(error),
     }
+}
+
+/// Whether a body is a JSON object holding the provider's error.
+fn carries_error(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(bytes).is_ok_and(|value| chat::error_of(&value).is_some())
+}
+
+/// The error a stream's event named `error` carries: its data, as JSON
+/// when it is JSON, else its text.
+pub fn named_error(frame: &Frame) -> Option<Value> {
+    (frame.event.as_deref() == Some("error")).then(|| {
+        serde_json::from_str(&frame.data).unwrap_or_else(|_| Value::String(frame.data.clone()))
+    })
 }
 
 /// The read's answer if it comes first, or none once the timer ends. The

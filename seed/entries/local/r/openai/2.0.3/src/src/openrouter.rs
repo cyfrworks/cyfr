@@ -245,6 +245,10 @@ pub struct Assembly {
 
 impl Assemble for Assembly {
     async fn apply<H: Host>(&mut self, frame: &Frame, deltas: &mut Deltas<'_, H>) {
+        if let Some(error) = stream::named_error(frame) {
+            self.error = Some(error);
+            return;
+        }
         if frame.data == "[DONE]" {
             self.done = true;
             return;
@@ -252,7 +256,7 @@ impl Assemble for Assembly {
         let Ok(data) = serde_json::from_str::<Value>(&frame.data) else {
             return;
         };
-        if let Some(error) = data.get("error") {
+        if let Some(error) = chat::error_of(&data) {
             self.error = Some(error.clone());
             return;
         }
@@ -393,14 +397,7 @@ fn stream_refusal(error: &Value) -> Declined {
         .and_then(Value::as_u64)
         .filter(|code| (400..600).contains(code))
         .unwrap_or(502);
-    Declined {
-        kind: status_kind(status as u16),
-        message: error["message"]
-            .as_str()
-            .unwrap_or("the provider stopped the stream")
-            .to_string(),
-        provider: Some(error.to_string()),
-    }
+    chat::reported(status_kind(status as u16), error)
 }
 
 /// A Chat Completions response as the interface's response.
@@ -693,6 +690,11 @@ mod tests {
 
         let busy = format!("data: {}\n\n", json!({"error": {"code": 503, "message": "busy"}}));
         assert_eq!(streamed(&busy).0.unwrap_err().kind, DeclineKind::Overloaded);
+
+        // An error with no message of its own is its JSON text whole.
+        let bare = format!("data: {}\n\n", json!({"error": {"code": 502}}));
+        let bare = streamed(&bare).0.unwrap_err();
+        assert_eq!((bare.kind, bare.message.as_str()), (DeclineKind::ProviderError, "{\"code\":502}"));
 
         assert_eq!(streamed("").0.unwrap_err().kind, DeclineKind::IncompleteStream);
     }

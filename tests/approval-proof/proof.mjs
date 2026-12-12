@@ -157,7 +157,7 @@ const REAGENTS = {
 const lineOf = (kind) => `credential api_key ${REAGENTS[kind].host}`;
 
 // The needs the shipped OpenAI reagent's manifest declares
-// (seed/entries/local/r/openai/2.0.2/cyfr-manifest.json), as a root's
+// (seed/entries/local/r/openai/2.0.3/cyfr-manifest.json), as a root's
 // ingress edge carries them, unbound.
 const OPENAI_NEEDS = {
   api_key: { provider: "openai.com", fields: ["OPENAI_API_KEY"], scopes: [], attach: BEARER, disclose: false },
