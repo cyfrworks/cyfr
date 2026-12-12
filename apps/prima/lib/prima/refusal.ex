@@ -1011,7 +1011,10 @@ defmodule Prima.Refusal do
     do: {:rate_limited, "This thread holds as many people as this CYFR allows"}
 
   defp row({:limit_reached, :max_pairs_per_person, _limit}),
-    do: {:rate_limited, "One of you holds as many pairs as this CYFR allows — end one first"}
+    do:
+      {:rate_limited,
+       "One of you holds as many pairs as this CYFR allows — talk in a pair you " <>
+         "already have, or ask whoever runs this CYFR to raise the limit"}
 
   defp row(:execution_unavailable),
     do: {:unavailable, "The execution engine is unavailable — retry shortly"}

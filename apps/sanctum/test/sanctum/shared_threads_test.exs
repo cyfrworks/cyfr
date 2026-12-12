@@ -292,6 +292,25 @@ defmodule Sanctum.SharedThreadsTest do
       assert {:ok, %{kind: "pair"}} = SharedThreads.pair(instance(), alice, carol)
     end
 
+    test "at max_pairs_per_person, with no pair to leave, the refusal says what a person can do",
+         %{alice: alice, bob: bob, carol: carol} do
+      Settings.put("max_pairs_per_person", 1)
+      thread!(alice) |> seated!(alice, [bob, carol])
+      {:ok, pair} = SharedThreads.pair(instance(), alice, bob)
+
+      for who <- [alice, bob] do
+        {:ok, _} = SharedThreads.archive(instance(), who, pair.id)
+        assert {:error, {:shared_thread, :pair}} = SharedThreads.leave(instance(), who, pair.id)
+      end
+
+      assert {:error, {:limit_reached, :max_pairs_per_person, 1} = reason} =
+               SharedThreads.pair(instance(), alice, carol)
+
+      assert Prima.Refusal.classify(reason).message ==
+               "One of you holds as many pairs as this CYFR allows — talk in a pair you " <>
+                 "already have, or ask whoever runs this CYFR to raise the limit"
+    end
+
     test "takes no add or remove, no rename and no leave",
          %{alice: alice, bob: bob, carol: carol} do
       thread!(alice) |> seated!(alice, [bob, carol])
