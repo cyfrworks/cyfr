@@ -328,6 +328,35 @@ defmodule Cyfr.BusPayloadTest do
       assert found == []
     end
 
+    test "the frame credentials topic's subscribers are exactly its rostered consumers" do
+      row = Enum.find(Bus.topics(), &(&1.key == :frame_credentials))
+
+      subscribers =
+        for path <- Path.wildcard(Path.expand("../../lib/**/*.ex", __DIR__)),
+            source = File.read!(path),
+            subscribes_to_frame_credentials?(source),
+            [_, module] <- [Regex.run(~r/defmodule ([\w.]+) do/, source)],
+            do: module
+
+      assert Enum.sort(subscribers) == Enum.sort(row.consumers)
+    end
+
+    test "a subscription to the frame credentials topic is found however its topic is passed" do
+      assert subscribes_to_frame_credentials?("Bus.subscribe_global(i, Bus.frame_credentials(u))")
+
+      assert subscribes_to_frame_credentials?(
+               "topic = Bus.frame_credentials(u)\nBus.subscribe_global(\n  i,\n  topic\n)"
+             )
+
+      refute subscribes_to_frame_credentials?(
+               "Bus.unsubscribe_global(i, Bus.frame_credentials(u))"
+             )
+
+      refute subscribes_to_frame_credentials?(
+               "topic = Bus.files(a)\nBus.subscribe_global(i, topic)\nBus.frame_credentials(u)"
+             )
+    end
+
     test "a module that never names the struct is reported" do
       refute names?("defmodule X do\n  def a, do: :ok\nend\n", Webhooks, :consumers)
       assert names?("def handle_info(%Cyfr.Bus.Webhooks{}, s), do: s", Webhooks, :consumers)
@@ -745,6 +774,18 @@ defmodule Cyfr.BusPayloadTest do
   # A consumer names the struct in a pattern or a reference; a producer
   # calls its constructor. Either through the full name, `Bus.` under an
   # alias of the bus, or the bare name under an alias that names it.
+  # Whether a module's source subscribes to the frame credentials topic:
+  # a subscription (never an unsubscription) whose topic is that topic's
+  # constructor, or a variable assigned from it.
+  defp subscribes_to_frame_credentials?(source) do
+    ~r/(?<![\w])(?:Bus\.)?subscribe(?:_global)?\([^,]+,\s*([\w.]+)/
+    |> Regex.scan(source, capture: :all_but_first)
+    |> Enum.any?(fn [topic] ->
+      String.ends_with?(topic, "frame_credentials") or
+        source =~ ~r/(?<![\w.])#{Regex.escape(topic)}\s*=\s*[\w.]*frame_credentials\(/
+    end)
+  end
+
   defp names?(source, struct, role) do
     short = struct |> Module.split() |> List.last()
 

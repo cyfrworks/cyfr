@@ -64,7 +64,7 @@ defmodule PrismWeb.CanvasLive do
   which opens a menu of minimise (`frame_minimise`), close
   (`close_active_tincture`) and the other open apps, each pushing what its
   shelf entry pushes (a launch from the picker, `select_tincture`), and
-  close. At a phone's width the shelf keeps room for the open apps, each
+  close. Each close names the frame it was pressed on. At a phone's width the shelf keeps room for the open apps, each
   drawn as its icon, so an app minimised there comes back with a tap.
 
   A workspace thread's browser view (`browser`, the shell's: the thread
@@ -827,6 +827,7 @@ defmodule PrismWeb.CanvasLive do
       <span class="h-4 w-px bg-white/15" aria-hidden="true"></span>
       <button
         phx-click="close_active_tincture"
+        phx-value-frame={@frame.id}
         class="flex h-8 w-10 items-center justify-center rounded-r-full text-text-secondary transition-colors hover:bg-white/5 hover:text-text-primary"
         title="Close (Esc)"
         aria-label="Close tincture"
@@ -854,7 +855,9 @@ defmodule PrismWeb.CanvasLive do
           type="button"
           role="menuitem"
           data-canvas-menu="close"
-          phx-click={shut_menu(@frame.id) |> JS.push("close_active_tincture")}
+          phx-click={
+            shut_menu(@frame.id) |> JS.push("close_active_tincture", value: %{frame: @frame.id})
+          }
           class="block w-full px-3 py-2 text-left hover:bg-white/10 hover:text-text-primary"
         >
           Close

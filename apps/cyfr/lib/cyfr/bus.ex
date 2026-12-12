@@ -568,11 +568,16 @@ defmodule Cyfr.Bus do
       match: {:prefix, "sanctum:frame_credentials:"},
       template: "sanctum:frame_credentials:<user_id>",
       producers: ["Cyfr.TelemetryBridge"],
-      consumers: ["Emissary.Web.FrameSocket", "Emissary.Web.TinctureDataController"],
+      consumers: [
+        "Emissary.Web.FrameSocket",
+        "Emissary.Web.TinctureDataController",
+        "PrismWeb.ShellLive"
+      ],
       reason:
         "the subject is the person whose frame it is: a frame's stream connection " <>
           "ends its subscriptions, and a frame's invoke its run's events, at once " <>
-          "when its frame credential is suspended or revoked"
+          "when its frame credential is suspended or revoked, and the shell closes " <>
+          "a visit's window when its credential is revoked"
     },
     %{
       key: :shared_threads,

@@ -45,7 +45,9 @@
 // read when the socket drops.
 //
 // The picker's keys are the desktop's: an arrow, Enter or Escape typed on
-// the desktop is handed to the shell as `keynav`, and one typed into a
+// the desktop is handed to the shell as `keynav`, Escape naming the window
+// the shell shows (this element's `data-frame`) as a Close press names
+// it, so one typed on a window since gone closes no other; and one typed into a
 // field or on a control (a button, a link: Enter on the shelf's Aqua is
 // the button's, never also the picker's launch), with a modifier held, or
 // anywhere inside what stands over the
@@ -266,7 +268,9 @@ const ShellPage = {
     }
 
     this._onKey = (event) => {
-      if (desktopKey(event)) this.pushEvent("keynav", {key: event.key})
+      if (!desktopKey(event)) return
+      const frame = event.key === "Escape" && this.el.dataset && this.el.dataset.frame
+      this.pushEvent("keynav", frame ? {key: event.key, frame} : {key: event.key})
     }
     window.addEventListener("keydown", this._onKey)
   },

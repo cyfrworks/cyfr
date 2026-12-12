@@ -301,9 +301,12 @@ defmodule PrismWeb.ShellLive do
   share's owner gets their own window of the tincture, as a pick of
   their list opens it (`focus_named/3`), with no frame naming the share
   and no use of it; and every refusal, whatever its cause, opens nothing
-  and says "This tincture is no longer shared with you.". A visit's frame
-  asks the person nothing: its `request` and `credential` are dropped as
-  a hidden frame's are (`app_ask/3`).
+  and says "This tincture is no longer shared with you.". A held visit
+  whose frame credential is revoked ends and says the same, once: at the
+  news (`Cyfr.Bus.FrameCredential`), or when a suspend, a resume or a
+  renewal finds it revoked (`Prism.Frames.end_visit/3`). A
+  visit's frame asks the person nothing: its `request` and `credential`
+  are dropped as a hidden frame's are (`app_ask/3`).
 
   The view lists the tinctures shared with the person
   (`Sanctum.Shares.offered/1`, read at its connected mount), each
@@ -482,7 +485,8 @@ defmodule PrismWeb.ShellLive do
   bring back a frame the layer discarded: the shell's keys (`keynav`) are
   heard by the shell's own hook (`ShellPage`, on `#shell-page`, an empty
   element of its own), which hands this view a key typed on the desktop as
-  `keynav` and keeps every key typed into a field or inside what stands
+  `keynav`, Escape naming the window shown (the element's `data-frame`) as
+  a Close press does, and keeps every key typed into a field or inside what stands
   over the desktop (a Dashboard page, the top bar, Aqua's panel) for
   that, so no key typed there launches or closes an app. The system layer
   (`PrismWeb.SystemLayer`) is mounted above them.
@@ -629,8 +633,9 @@ defmodule PrismWeb.ShellLive do
         # decided again, to the person's own layout topic so a layout
         # published anywhere is read again, to their list of threads,
         # so a thread new, renamed, given another canvas or archived is
-        # read again, and to their shared threads, so a seat that ends
-        # or a thread closed leaves the screen.
+        # read again, to their shared threads, so a seat that ends or a
+        # thread closed leaves the screen, and to their frame credentials,
+        # so a visit whose right ended closes at once.
         ctx = socket.assigns.context
 
         if ctx.athanor_id do
@@ -644,6 +649,7 @@ defmodule PrismWeb.ShellLive do
             Cyfr.Bus.subscribe(actor, Cyfr.Bus.programs(actor, ctx.user_id))
             Cyfr.Bus.subscribe(actor, Cyfr.Bus.files(actor))
             Cyfr.Bus.subscribe_global(ctx.instance, Cyfr.Bus.shared_threads(ctx.user_id))
+            Cyfr.Bus.subscribe_global(ctx.instance, Cyfr.Bus.frame_credentials(ctx.user_id))
           end
         end
 
@@ -749,15 +755,15 @@ defmodule PrismWeb.ShellLive do
 
   # A key typed into a prompt the shell opened, or over its large view,
   # is that one's: it moves no picker and closes no frame.
-  def handle_event("keynav", %{"key" => key}, socket) do
+  def handle_event("keynav", %{"key" => key} = params, socket) do
     if prompting?(socket.assigns) or socket.assigns.large_view,
       do: {:noreply, socket},
-      else: {:noreply, handle_keynav(socket, key)}
+      else: {:noreply, handle_keynav(socket, key, params["frame"])}
   end
 
-  def handle_event("close_active_tincture", _params, socket) do
-    {:noreply, close_active_tincture(socket)}
-  end
+  # A Close press names the window it was made on (`PrismWeb.CanvasLive`).
+  def handle_event("close_active_tincture", %{"frame" => frame_id}, socket),
+    do: {:noreply, close_named(socket, frame_id)}
 
   # Shell events
 
@@ -1085,9 +1091,22 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
-  defp handle_keynav(socket, "Escape"), do: close_active_tincture(socket)
-
   defp handle_keynav(socket, _key), do: socket
+
+  # Escape is a Close press: it names the window the page showed as it was
+  # typed (`#shell-page`'s `data-frame`).
+  defp handle_keynav(socket, "Escape", frame_id), do: close_named(socket, frame_id)
+  defp handle_keynav(socket, key, _frame_id), do: handle_keynav(socket, key)
+
+  # A press naming a window closes that window while it is the one shown
+  # and nothing else, so a press on its way when a revocation took that
+  # window away closes none.
+  defp close_named(socket, frame_id) do
+    case Frames.active(socket.assigns.frames) do
+      %{id: ^frame_id} when is_binary(frame_id) -> close_active_tincture(socket)
+      _gone -> socket
+    end
+  end
 
   defp focus_tincture(socket, idx) do
     case length(socket.assigns.tinctures) do
@@ -1124,6 +1143,14 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
+  # The window shown, which a press of Escape names.
+  defp shown_frame_id(frames) do
+    case Frames.active(frames) do
+      %{id: id} -> id
+      nil -> nil
+    end
+  end
+
   # A launch is closed; an app full over its canvas is closed as the
   # person's gesture, which leaves the layout too.
   defp close_active_tincture(socket) do
@@ -1154,6 +1181,11 @@ defmodule PrismWeb.ShellLive do
     # A rotated bearer reaches its frame ahead of the signal that makes the
     # frame live, and is never kept in the assigns.
     {replacements, later} = Frames.take_replacements(later)
+    # A visit ended because its credential was found revoked
+    # (`Prism.Frames.end_visit/3`), however the shell found it, says the
+    # one sentence, once.
+    {ended, later} = Frames.take_ended(later)
+    socket = if ended == [], do: socket, else: put_flash(socket, :error, @no_longer_shared)
 
     socket =
       replacements
@@ -4324,6 +4356,23 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
+  # A visit's frame credential revoked by the end of its right (the
+  # share's revocation or audience, the seat or the thread it names, a
+  # denial): its window ends at once, as any finding of that revocation
+  # ends it (`Prism.Frames.end_visit/3`). News of a frame no longer held,
+  # the shell's own revokes among it, changes nothing.
+  def handle_info(%Cyfr.Bus.FrameCredential{kind: :revoked, id: id}, socket) do
+    case Enum.find(Frames.list(socket.assigns.frames), &(&1.share && &1.credential_id == id)) do
+      %{key: key} ->
+        {:noreply, frames(socket, &Frames.end_visit(socket.assigns.context, &1, key))}
+
+      nil ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_info(%Cyfr.Bus.FrameCredential{}, socket), do: {:noreply, socket}
+
   # A validation's deadline. One for a frame no longer held changes nothing.
   def handle_info({:validation_deadline, frame_id}, socket) do
     case CanvasValidation.canvas_of(socket.assigns.frames, frame_id) do
@@ -4579,7 +4628,7 @@ defmodule PrismWeb.ShellLive do
            `settings` verb names, hands this view the tincture a desktop
            address names (`focus_named`) and the keys typed on the desktop
            (`keynav`). --%>
-      <div id="shell-page" phx-hook="ShellPage" hidden></div>
+      <div id="shell-page" phx-hook="ShellPage" data-frame={shown_frame_id(@frames)} hidden></div>
 
       <.flash_group flash={@flash} />
 

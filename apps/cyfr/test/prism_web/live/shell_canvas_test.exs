@@ -334,6 +334,11 @@ defmodule PrismWeb.ShellCanvasTest do
 
   defp assigns(%Phoenix.LiveViewTest.View{pid: pid}), do: :sys.get_state(pid).socket.assigns
   defp frames(view), do: assigns(view).frames
+
+  # A press of the shown window's Close, which names that window.
+  defp close_active!(view),
+    do: render_click(view, "close_active_tincture", %{"frame" => Frames.active(frames(view)).id})
+
   defp canvas(view, id \\ "daily"), do: Frames.get(frames(view), {:canvas, id})
   defp validation(view, id \\ "daily"), do: Frames.get(frames(view), {:validation, id})
   defp opened(view), do: Frames.list(frames(view))
@@ -644,7 +649,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
   # The hidden daily canvas shown again as `hidden_canvas!/5` hid it.
   defp show_again!(view, :switch), do: render_hook(view, "switch_canvas", %{"canvas" => "daily"})
-  defp show_again!(view, :full_frame), do: render_click(view, "close_active_tincture", %{})
+  defp show_again!(view, :full_frame), do: close_active!(view)
 
   # A shell whose daily canvas opened hidden: a full frame its own open
   # put over it is shown when the layout gives the daily thread another
@@ -930,7 +935,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert %{state: :live, visible: true, placement: :full} =
                Frames.get(frames(view), {:app, "daily", "t:local.app-dash"})
 
-      render_click(view, "close_active_tincture", %{})
+      close_active!(view)
       assert %{id: ^id, state: :live, visible: true} = canvas(view)
       assert row(id).state == "active"
     end
@@ -968,7 +973,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
       refute has_element?(view, "#chat-overlay")
 
-      render_click(view, "close_active_tincture", %{})
+      close_active!(view)
       refute has_element?(view, ~s([data-canvas-place="canvas"][inert]))
     end
 
@@ -1946,7 +1951,7 @@ defmodule PrismWeb.ShellCanvasTest do
                Frames.get(frames(view), {:app, "daily", "t:local.full-dash"})
 
       # Closing it closes the app on the layout too.
-      render_click(view, "close_active_tincture", %{})
+      close_active!(view)
       assert Frames.get(frames(view), {:app, "daily", "t:local.full-dash"}) == nil
 
       canvas_verb!(view, id, :open, %{"ref" => "t:local.loose-dash"})
@@ -2369,7 +2374,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert assigns(view).credential_prompts == %{}
       assert assigns(view).requests == %{}
 
-      render_click(view, "close_active_tincture", %{})
+      close_active!(view)
 
       assert %{state: :live, visible: true} = Frames.get(frames(view), {:full, share_id})
       refute_push_event(view, "frame_credential", %{}, 50)
@@ -2405,6 +2410,295 @@ defmodule PrismWeb.ShellCanvasTest do
         assert credentials_naming(share_id) == [], share_id
         render_click(view, "lv:clear-flash", %{"key" => "error"})
       end
+    end
+
+    test "an open visit whose share the owner revokes closes at once and says the words",
+         %{conn: conn, ada_person: ada_person, everyone: share} do
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      assert %{state: :live, visible: true} = Frames.get(frames(view), {:full, share.id})
+
+      :ok = Sanctum.Shares.revoke(ada_person, share.id)
+
+      # The revocation's announcement reached the shell before this read.
+      render(view)
+      assert Frames.get(frames(view), {:full, share.id}) == nil
+      refute Enum.any?(opened(view), &(&1.share != nil))
+      assert flash(view) == "This tincture is no longer shared with you."
+    end
+
+    test "an open visit closes at once when its person is removed from the thread it names",
+         %{conn: conn, user: user, ada: ada, ada_person: ada_person} do
+      instance = Arca.Test.SuiteBoot.instance()
+      third = test_user()
+      thread = Cyfr.Test.ShareFixtures.thread!([ada.user_id, user.user_id, third.user_id], "Trio")
+      share = tincture_share!(ada_person, "keeper", %{audience: "thread", thread_id: thread.id})
+
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      assert %{state: :live, visible: true} = Frames.get(frames(view), {:full, share.id})
+
+      :ok = Sanctum.SharedThreads.remove(instance, ada.user_id, thread.id, user_id: user.user_id)
+
+      render(view)
+      assert Frames.get(frames(view), {:full, share.id}) == nil
+      refute Enum.any?(opened(view), &(&1.share != nil))
+      assert flash(view) == "This tincture is no longer shared with you."
+    end
+
+    test "a Close pressed on a visit and reaching the shell after its revocation closes no " <>
+           "other window",
+         %{conn: conn, everyone: share, ada_person: ada_person} do
+      view = shell!(conn)
+      render_hook(view, "focus_named", %{"publisher" => "local", "name" => "clock"})
+      %{id: clock_id, key: clock_key} = Frames.active(frames(view))
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{id: visit_id} = Frames.active(frames(view))
+
+      # The press as the visit's capsule makes it, sent before the
+      # revocation's patch reached the browser.
+      [button] =
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(~s(#capsule-#{visit_id} button[aria-label="Close tincture"]))
+        |> Enum.to_list()
+
+      [event] = LazyHTML.attribute(button, "phx-click")
+      [attributes] = LazyHTML.attributes(button)
+      params = for {"phx-value-" <> key, value} <- attributes, into: %{}, do: {key, value}
+
+      :ok = Sanctum.Shares.revoke(ada_person, share.id)
+      render_click(view, event, params)
+
+      assert Frames.get(frames(view), {:full, share.id}) == nil
+      assert %{state: :live, visible: true, id: ^clock_id} = Frames.get(frames(view), clock_key)
+    end
+
+    test "a visit whose frame another window's opening let go before the revocation's news " <>
+           "still says the words, once",
+         %{conn: conn, everyone: share, ada_person: ada_person} do
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      assert %{state: :live} = Frames.get(frames(view), {:full, share.id})
+
+      # The revocation committed and its announcement held back while the
+      # person opens their clock, which leaves the visit's frame.
+      test = self()
+      ref = make_ref()
+
+      :ok =
+        :telemetry.attach(
+          ref,
+          [:cyfr, :sanctum, :share, :revoked],
+          fn _event, _measures, %{share_id: id}, _config ->
+            if id == share.id do
+              send(test, {ref, self()})
+
+              receive do
+                {^ref, :go} -> :ok
+              after
+                5_000 -> :ok
+              end
+            end
+          end,
+          nil
+        )
+
+      on_exit(fn -> :telemetry.detach(ref) end)
+      revoking = Task.async(fn -> Sanctum.Shares.revoke(ada_person, share.id) end)
+      assert_receive {^ref, revoker}, 5_000
+      render_hook(view, "focus_named", %{"publisher" => "local", "name" => "clock"})
+      send(revoker, {ref, :go})
+      assert :ok = Task.await(revoking, 5_000)
+
+      render(view)
+      assert Frames.get(frames(view), {:full, share.id}) == nil
+      assert %{state: :live, share: nil} = Frames.active(frames(view))
+      assert flash(view) == "This tincture is no longer shared with you."
+    end
+
+    test "a paused identity's shell is given nothing, its own visit's revocation included",
+         %{conn: conn, user: user, everyone: share, ada_person: ada_person} do
+      stale_identity = pausable_identity!(ada_person.instance, user)
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{credential_id: credential} = Frames.get(frames(view), {:full, share.id})
+
+      stale_identity.(true)
+
+      for held <- [
+            {:open_page, "/settings"},
+            Cyfr.Bus.FrameCredential.new(:suspended, user.user_id, credential),
+            Cyfr.Bus.FrameCredential.new(:revoked, user.user_id, credential)
+          ] do
+        send(view.pid, held)
+        render(view)
+        refute_push_event(view, "navigate", %{}, 50)
+        assert flash(view) == Prima.Refusal.message(:identity_stale)
+        assert %{state: :live} = Frames.get(frames(view), {:full, share.id})
+      end
+    end
+
+    test "a paused page holds a revoked frame's notice, another person's on the shell and its " <>
+           "own on Settings",
+         %{conn: conn, user: user, athanor: athanor, everyone: share, ada_person: ada_person} do
+      other = test_user()
+      theirs = shell!(log_in_user(Phoenix.ConnTest.build_conn(), other))
+      render_hook(theirs, "open_visit", %{"share" => share.id})
+      %{credential_id: their_credential} = Frames.active(frames(theirs))
+
+      stale_identity = pausable_identity!(ada_person.instance, user)
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{credential_id: credential} = Frames.active(frames(view))
+      {settings, _html} = mount_athanor(conn, "/settings", athanor)
+      render(settings)
+      stale_identity.(true)
+
+      for {page, notice} <- [
+            {view, Cyfr.Bus.FrameCredential.new(:revoked, other.user_id, their_credential)},
+            {settings, Cyfr.Bus.FrameCredential.new(:revoked, user.user_id, credential)}
+          ] do
+        socket = :sys.get_state(page.pid).socket
+        assert {:halt, _held} = Phoenix.LiveView.Lifecycle.handle_info(notice, socket)
+      end
+    end
+
+    test "two paused tabs visiting one share are told alike when the owner revokes it",
+         %{conn: conn, user: user, everyone: share, ada_person: ada_person} do
+      stale_identity = pausable_identity!(ada_person.instance, user)
+
+      views =
+        for _tab <- 1..2 do
+          view = shell!(conn)
+          render_hook(view, "open_visit", %{"share" => share.id})
+          view
+        end
+
+      stale_identity.(true)
+      :ok = Sanctum.Shares.revoke(ada_person, share.id)
+
+      told =
+        for view <- views do
+          render(view)
+          {Frames.get(frames(view), {:full, share.id}) != nil, flash(view)}
+        end
+
+      assert told == List.duplicate({true, Prima.Refusal.message(:identity_stale)}, 2)
+    end
+
+    test "a visit revoked while the person's identity is paused ends at their next act once " <>
+           "the identity is fresh, and says the words",
+         %{conn: conn, user: user, everyone: share, ada_person: ada_person} do
+      stale_identity = pausable_identity!(ada_person.instance, user)
+      view = shell!(conn)
+      render_hook(view, "focus_named", %{"publisher" => "local", "name" => "clock"})
+      %{id: clock_id, key: clock_key} = Frames.active(frames(view))
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{state: :live} = Frames.get(frames(view), {:full, share.id})
+
+      stale_identity.(true)
+      :ok = Sanctum.Shares.revoke(ada_person, share.id)
+      render(view)
+      assert %{state: :live} = Frames.get(frames(view), {:full, share.id})
+      assert flash(view) == Prima.Refusal.message(:identity_stale)
+
+      stale_identity.(false)
+      render_hook(view, "focus_named", %{"publisher" => "local", "name" => "clock"})
+      assert Frames.get(frames(view), {:full, share.id}) == nil
+      assert flash(view) == "This tincture is no longer shared with you."
+      assert %{state: :live, id: ^clock_id} = Frames.get(frames(view), clock_key)
+    end
+
+    test "a visit whose credential was revoked unannounced ends, and says the words once, when " <>
+           "another window's opening hides it",
+         %{conn: conn, user: user, everyone: share} do
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{id: visit_id, credential_id: credential} = Frames.active(frames(view))
+
+      revoke!(visit_id)
+      render_hook(view, "focus_named", %{"publisher" => "local", "name" => "clock"})
+      assert Frames.get(frames(view), {:full, share.id}) == nil
+      refute Map.has_key?(assigns(view).renewals, visit_id)
+      assert flash(view) == "This tincture is no longer shared with you."
+      assert %{state: :live, share: nil} = Frames.active(frames(view))
+
+      # Its news, late, says nothing more.
+      render_click(view, "lv:clear-flash", %{"key" => "error"})
+      send(view.pid, Cyfr.Bus.FrameCredential.new(:revoked, user.user_id, credential))
+      render(view)
+      assert flash(view) == nil
+    end
+
+    test "a hidden visit whose credential was revoked unannounced ends, and says the words, " <>
+           "when it is shown again",
+         %{conn: conn, everyone: share} do
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{id: visit_id} = Frames.active(frames(view))
+      render_hook(view, "focus_named", %{"publisher" => "local", "name" => "clock"})
+      assert %{state: :frozen} = Frames.get(frames(view), {:full, share.id})
+
+      revoke!(visit_id)
+      close_active!(view)
+      assert Frames.get(frames(view), {:full, share.id}) == nil
+      assert flash(view) == "This tincture is no longer shared with you."
+    end
+
+    test "a visit whose credential was revoked unannounced ends, and says the words, when its " <>
+           "renewal is refused",
+         %{conn: conn, everyone: share} do
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{id: visit_id, deadline: deadline} = Frames.active(frames(view))
+      {_timer, token} = assigns(view).renewals[visit_id]
+
+      revoke!(visit_id)
+      send(view.pid, {:frame_renewal, visit_id, deadline, token})
+      render(view)
+      assert Frames.get(frames(view), {:full, share.id}) == nil
+      assert flash(view) == "This tincture is no longer shared with you."
+    end
+
+    test "Escape pressed on a visit and reaching the shell after its revocation closes no " <>
+           "other window",
+         %{conn: conn, everyone: share, ada_person: ada_person} do
+      view = shell!(conn)
+      render_hook(view, "focus_named", %{"publisher" => "local", "name" => "clock"})
+      %{id: clock_id} = Frames.active(frames(view))
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{id: visit_id} = Frames.active(frames(view))
+
+      # The key as the page's hook sends it: the frame the page names.
+      assert shown_frame(view) == visit_id
+
+      :ok = Sanctum.Shares.revoke(ada_person, share.id)
+      render(view)
+      assert shown_frame(view) == clock_id
+      render_hook(view, "keynav", %{"key" => "Escape", "frame" => visit_id})
+      assert %{id: ^clock_id, state: :live} = Frames.active(frames(view))
+      assert row(clock_id).state == "active"
+
+      render_hook(view, "keynav", %{"key" => "Escape", "frame" => shown_frame(view)})
+      assert Frames.active(frames(view)) == nil
+    end
+
+    test "the menu's Close names the window it was opened on", %{conn: conn, everyone: share} do
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{id: visit_id} = Frames.active(frames(view))
+
+      [js] =
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(~s(#capsule-#{visit_id} button[data-canvas-menu="close"]))
+        |> LazyHTML.attribute("phx-click")
+
+      assert [["push", %{"event" => "close_active_tincture", "value" => %{"frame" => ^visit_id}}]] =
+               js |> Jason.decode!() |> Enum.filter(&match?(["push", _], &1))
     end
 
     test "the owner's own address opens their own window, no frame naming the share and no use",
@@ -2471,6 +2765,36 @@ defmodule PrismWeb.ShellCanvasTest do
   end
 
   defp flash(view), do: Phoenix.Flash.get(assigns(view).flash, :error)
+
+  # The frame the page names to its hook (`#shell-page`'s `data-frame`),
+  # which its Escape carries.
+  defp shown_frame(view) do
+    case view
+         |> render()
+         |> LazyHTML.from_fragment()
+         |> LazyHTML.query("#shell-page")
+         |> LazyHTML.attribute("data-frame") do
+      [frame] -> frame
+      _none -> nil
+    end
+  end
+
+  # A remote person's identity that can be paused: the CYFR is public, so
+  # its sessions read the directory's head, and the answered function
+  # moves the head's verification past its bound (true) or back (false).
+  defp pausable_identity!(instance, user) do
+    Cyfr.Test.SanctumValues.exposure!(instance, :public)
+    identifier = Sanctum.TestContext.account!(user.user_id).identifier
+    head = from(h in Arca.Schemas.DirectoryHead, where: h.identifier == ^identifier)
+
+    fn stale? ->
+      at =
+        if stale?, do: DateTime.add(DateTime.utc_now(), -400, :second), else: DateTime.utc_now()
+
+      {1, _} = Arca.Repo.update_all(head, set: [verified_at: at])
+      :ok
+    end
+  end
 
   defp credentials_naming(share_id),
     do: Arca.Repo.all(from(f in Arca.Schemas.FrameCredential, where: f.share_id == ^share_id))
@@ -3381,7 +3705,7 @@ defmodule PrismWeb.ShellCanvasTest do
       # Shown, however near the end of a period counted from its open that
       # is: the whole period runs from its showing.
       shown_at = System.monotonic_time(:millisecond)
-      render_click(view, "close_active_tincture", %{})
+      close_active!(view)
       assert %{id: ^id, state: :live, visible: true} = canvas(view)
       assert %{^id => {timer, token}} = assigns(view).canvas_deadlines
       assert map_size(assigns(view).canvas_deadlines) == 1

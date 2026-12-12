@@ -411,6 +411,18 @@ describe("the desktop's keys", () => {
     ])
   })
 
+  test("Escape names the window the page shows, as Close does, and closes no other", () => {
+    const {hook, pushed} = mount()
+    hook.el.dataset = {frame: "visit"}
+    windowListeners.keydown({key: "Escape", target: el()})
+    hook.el.dataset = {}
+    windowListeners.keydown({key: "Escape", target: el()})
+    assert.deepEqual(pushed, [
+      {event: "keynav", payload: {key: "Escape", frame: "visit"}},
+      {event: "keynav", payload: {key: "Escape"}}
+    ])
+  })
+
   test("a key typed in a field or over the canvas stays there", () => {
     for (const inside of [["input"], ["textarea"], ["#page-layer"], ["#aqua-panel-sheet"], ["#shell-large-view"], ["dialog[open]"]]) {
       assert.equal(desktopKey({key: "Enter", target: el(inside)}), false, inside[0])
