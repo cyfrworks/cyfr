@@ -245,6 +245,10 @@ pub struct Assembly {
 
 impl Assemble for Assembly {
     async fn apply<H: Host>(&mut self, frame: &Frame, deltas: &mut Deltas<'_, H>) {
+        if let Some(error) = stream::named_error(frame) {
+            self.error = Some(error);
+            return;
+        }
         if frame.data == "[DONE]" {
             self.done = true;
             return;
@@ -393,11 +397,7 @@ fn stream_refusal(error: &Value) -> Declined {
         .and_then(Value::as_u64)
         .filter(|code| (400..600).contains(code))
         .unwrap_or(502);
-    Declined {
-        kind: status_kind(status as u16),
-        message: chat::error_message(error),
-        provider: Some(error.to_string()),
-    }
+    chat::reported(status_kind(status as u16), error)
 }
 
 /// A Chat Completions response as the interface's response.

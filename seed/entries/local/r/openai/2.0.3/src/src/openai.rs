@@ -300,6 +300,10 @@ pub struct Assembly {
 
 impl Assemble for Assembly {
     async fn apply<H: Host>(&mut self, frame: &Frame, deltas: &mut Deltas<'_, H>) {
+        if let Some(error) = stream::named_error(frame) {
+            self.error = Some(error);
+            return;
+        }
         let Ok(data) = serde_json::from_str::<Value>(&frame.data) else {
             return;
         };
@@ -409,11 +413,7 @@ fn stream_refusal(error: &Value) -> Declined {
         c if c.starts_with("invalid") || c == "context_length_exceeded" => DeclineKind::InvalidRequest,
         _ => DeclineKind::ProviderError,
     };
-    Declined {
-        kind,
-        message: chat::error_message(error),
-        provider: Some(error.to_string()),
-    }
+    chat::reported(kind, error)
 }
 
 /// A Responses API response as the interface's response.
