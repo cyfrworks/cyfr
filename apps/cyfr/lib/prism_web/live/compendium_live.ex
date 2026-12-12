@@ -822,7 +822,12 @@ defmodule PrismWeb.CompendiumLive do
               Searching
             </span>
           </.button>
-          <.button :if={@search_results != nil} type="button" variant="ghost" phx-click="clear_search">
+          <.button
+            :if={@search_results != nil || @search_note != nil}
+            type="button"
+            variant="ghost"
+            phx-click="clear_search"
+          >
             Clear
           </.button>
         </form>

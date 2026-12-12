@@ -362,7 +362,7 @@ defmodule PrismWeb.CompendiumLiveTest do
       refute has_element?(view, ~s([data-test="registry-empty"]))
     end
 
-    test "a search that could not be run says why, and not that nothing was found", %{
+    test "a search that could not be run says why, and can still be cleared", %{
       conn: conn,
       ctx: ctx
     } do
@@ -383,6 +383,12 @@ defmodule PrismWeb.CompendiumLiveTest do
       assert has_element?(view, ~s([data-test="search-note"]), "Could not search: " <> reason)
       refute html =~ "No results for"
       refute has_element?(view, ~s([data-test="registry-empty"]))
+
+      # The box keeps the query, and Clear still empties it.
+      assert has_element?(view, ~s(input[name="query"][value="shelf"]))
+      view |> element(~s(button[phx-click="clear_search"]), "Clear") |> render_click()
+      refute has_element?(view, ~s(input[name="query"][value="shelf"]))
+      refute has_element?(view, ~s([data-test="search-note"]))
     end
   end
 
