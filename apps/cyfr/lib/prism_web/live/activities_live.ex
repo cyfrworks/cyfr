@@ -175,22 +175,13 @@ defmodule PrismWeb.ActivitiesLive do
   def handle_info(:do_refresh, socket) do
     socket = socket |> assign(:refresh_pending, false) |> fetch_decisions()
 
-    cond do
-      is_nil(socket.assigns.expanded_id) ->
-        {:noreply, socket}
-
-      Enum.any?(socket.assigns.decisions, &(&1.request_id == socket.assigns.expanded_id)) ->
-        # Expanded row still present — re-correlate so drill-down reflects fresh data.
-        send(self(), {:load_correlate, socket.assigns.expanded_id})
-        {:noreply, assign(socket, :expanded_loading, true)}
-
-      true ->
-        # Expanded row dropped off the page (filter change or pushed past limit).
-        {:noreply,
-         socket
-         |> assign(:expanded_id, nil)
-         |> assign(:expanded_tree, nil)
-         |> assign(:expanded_loading, false)}
+    # An open request is correlated again so its detail reflects fresh
+    # data, under its row or, off the loaded page, above the list.
+    if is_nil(socket.assigns.expanded_id) do
+      {:noreply, socket}
+    else
+      send(self(), {:load_correlate, socket.assigns.expanded_id})
+      {:noreply, assign(socket, :expanded_loading, true)}
     end
   end
 
@@ -462,6 +453,37 @@ defmodule PrismWeb.ActivitiesLive do
       <.live_loading :if={@loading} message="Loading activity…" />
       <.live_error :if={!@loading && @error} message={@error} />
       <.live_empty :if={!@loading && !@error && @decisions == []} message="No activity yet." />
+
+      <div
+        :if={!@loading && @expanded_id && !Enum.any?(@decisions, &(&1.request_id == @expanded_id))}
+        id="activity-focus"
+        class="rounded-lg border border-gray-800 bg-gray-900/60 px-4 py-4"
+      >
+        <div class="flex items-center justify-between mb-3">
+          <span class="text-xs text-gray-500">
+            This request's row is not among the {length(@decisions)} newest shown.
+          </span>
+          <button
+            type="button"
+            phx-click="toggle_expand"
+            phx-value-id={@expanded_id}
+            class="text-xs text-gray-400 hover:text-white"
+          >
+            Close
+          </button>
+        </div>
+        <.live_loading :if={@expanded_loading} message="Correlating…" />
+        <%!-- The request's newest decision heads it, as its row would: correlate reads oldest first. --%>
+        <.expanded_tree
+          :if={!@expanded_loading && @expanded_tree && @expanded_tree.decisions != []}
+          tree={@expanded_tree}
+          decision={List.last(@expanded_tree.decisions)}
+        />
+        <.live_empty
+          :if={!@expanded_loading && !(@expanded_tree && @expanded_tree.decisions != [])}
+          message="No correlation data."
+        />
+      </div>
 
       <div
         :if={!@loading && !@error && @decisions != []}

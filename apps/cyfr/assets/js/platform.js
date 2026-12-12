@@ -10,3 +10,7 @@
 export const isMac = /Mac|iP(od|hone|ad)|iOS/.test(
   navigator.userAgentData?.platform ?? navigator.platform ?? ""
 )
+
+// The page's root carries the mark too, so a shortcut's label is drawn
+// for the person's keyboard: Ctrl+Shift+K elsewhere, ⌘⇧K on a Mac.
+globalThis.document?.documentElement?.toggleAttribute("data-mac", isMac)

@@ -607,7 +607,7 @@ defmodule PrismWeb.TopbarLive do
           aria-label="Open menu"
           title="Menu"
         >
-          <.icon name="grid" class="h-5 w-5" />
+          <.icon name="menu" class="h-5 w-5" />
         </button>
         <button
           id="brand"
@@ -667,7 +667,7 @@ defmodule PrismWeb.TopbarLive do
           <span class="h-1.5 w-1.5 rounded-full bg-violet-400" />
           {@answers_waiting} waiting
         </button>
-        <!-- Search: the palette, by click as well as ⌘⇧K -->
+        <!-- Search: the palette, by click as well as Ctrl+Shift+K (⌘⇧K on a Mac) -->
         <button
           :if={@authenticated}
           type="button"
@@ -675,9 +675,9 @@ defmodule PrismWeb.TopbarLive do
           phx-click={Phoenix.LiveView.JS.push("toggle", target: "#command-palette")}
           class="rounded-md p-1.5 text-gray-400 hover:bg-gray-800 hover:text-gray-200"
           aria-label="Search"
-          title="Search (⌘⇧K)"
+          title="Search (Ctrl+Shift+K, or ⌘⇧K on a Mac)"
         >
-          <.icon name="grid" class="h-4 w-4" />
+          <.icon name="search" class="h-4 w-4" />
         </button>
         <div :if={@ui_mode == "dev"} id="live-indicators" class="hidden md:flex items-center gap-2">
           <!-- Builds (only when active) -->
@@ -998,6 +998,7 @@ defmodule PrismWeb.TopbarLive do
     ~H"""
     <div class="relative">
       <button
+        id={"topbar-" <> @name}
         type="button"
         phx-click="toggle_popover"
         phx-value-name={@name}
@@ -1023,10 +1024,17 @@ defmodule PrismWeb.TopbarLive do
         </span>
       </button>
 
+      <%!-- Escape closes it as a click away does, and gives the focus back
+            to its button, so the next click lands where the person aims. --%>
       <div
         :if={@open}
         data-topbar-menu
         phx-click-away="close_popover"
+        phx-window-keydown={
+          Phoenix.LiveView.JS.push("close_popover")
+          |> Phoenix.LiveView.JS.focus(to: "#topbar-" <> @name)
+        }
+        phx-key="Escape"
         class="absolute right-0 top-full mt-2 w-72 rounded-lg border border-gray-700 bg-gray-900 shadow-xl p-3 z-40"
       >
         {render_slot(@popover)}

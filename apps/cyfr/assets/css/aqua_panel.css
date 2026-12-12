@@ -77,25 +77,9 @@
   box-shadow: inset 0 -2px 0 var(--panel-tint);
 }
 
-/* Floating on the desk while the person is not using it (the pointer and
- * the focus outside it, `data-aqua-idle`, the hook's), it is see-through;
- * a press on it still lands on it. */
-:root { --aqua-idle-opacity: 0.8; }
-.aqua-panel[data-aqua-idle] { opacity: var(--aqua-idle-opacity); }
-
-/* The raised, translucent surface. It is drawn by a layer of its own
- * because a backdrop filter on the panel would make the panel the
- * containing block of the gesture's shield, which must cover the whole
- * viewport. */
-.aqua-panel::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  background: color-mix(in srgb, var(--color-surface-raised) 92%, transparent);
-  backdrop-filter: blur(16px);
-}
+/* The raised surface, opaque whether or not the person is using the
+ * panel, so nothing of the page under it shows through what it says. */
+.aqua-panel { background: var(--color-surface-raised); }
 
 .aqua-panel-orb {
   width: 18px;
@@ -253,7 +237,7 @@
 
   .aqua-panel {
     --aqua-w: 100vw;
-    --aqua-h: calc((100dvh - 3rem) * 0.75);
+    --aqua-h: calc((100dvh - 3rem) * 0.5);
     --aqua-x: 0px;
     --aqua-y: calc(100dvh - var(--aqua-h));
     border-radius: 20px 20px 0 0;
@@ -272,7 +256,7 @@
 
   .aqua-afloat {
     --aqua-w: 100vw;
-    --aqua-h: calc((100dvh - 3rem) * 0.75);
+    --aqua-h: calc((100dvh - 3rem) * 0.5);
     --aqua-x: 0px;
     --aqua-y: calc(100dvh - var(--canvas-shelf-height) - var(--aqua-h));
   }

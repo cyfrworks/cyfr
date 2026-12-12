@@ -21,8 +21,9 @@ export const MIN = Object.freeze({w: 300, h: 360})
 export const GAP = 8
 
 // The sheet's heights in the hand, as shares of the area: where it rests
-// when it opens and where a pull up takes it.
-export const SHEET = Object.freeze({rest: 0.75, full: 1})
+// when it opens, half the screen so the page beside it stays in sight, and
+// where a pull up takes it.
+export const SHEET = Object.freeze({rest: 0.5, full: 1})
 
 // What the panel may cover: the viewport `width` by `height` below `top`,
 // the bottom of the top bar, so the bar stays reachable.
@@ -115,11 +116,11 @@ export function pulled(level, dy, space) {
 }
 
 // Where a pull of `dy` from `level` settles: `full` past halfway between
-// rest and full, `closed` under half the area's height, `rest` between.
+// rest and full, `closed` under half the rest height, `rest` between.
 export function settled(level, dy, space) {
   const h = pulled(level, dy, space).h
   if (h >= space.h * ((SHEET.rest + SHEET.full) / 2)) return "full"
-  if (h < space.h / 2) return "closed"
+  if (h < (space.h * SHEET.rest) / 2) return "closed"
   return "rest"
 }
 

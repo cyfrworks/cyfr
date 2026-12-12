@@ -279,6 +279,41 @@ defmodule PrismWeb.TopbarLiveTest do
     refute html =~ "t:local.maps"
   end
 
+  test "Escape closes the account popover, so a later click cannot land on Sign out",
+       %{conn: conn} do
+    {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("")
+    bar = topbar(view)
+
+    bar |> element("#topbar-user") |> render_click()
+    assert has_element?(bar, "[data-topbar-menu]", "Sign out")
+
+    # The browser sends it on Escape alone (phx-key), which the test's
+    # client does not filter.
+    assert has_element?(bar, ~s([data-topbar-menu][phx-key="Escape"]))
+
+    bar |> element("[data-topbar-menu]") |> render_keydown(%{"key" => "Escape"})
+    refute has_element?(bar, "[data-topbar-menu]")
+  end
+
+  test "the menu and Search wear different icons, and the shortcut is named for each keyboard",
+       %{conn: conn} do
+    {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("")
+    bar = topbar(view)
+
+    menu = bar |> element("#open-drawer svg path") |> render()
+    search = bar |> element("#open-palette svg path") |> render()
+    assert menu != search
+
+    title =
+      bar
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#open-palette")
+      |> LazyHTML.attribute("title")
+
+    assert title == ["Search (Ctrl+Shift+K, or ⌘⇧K on a Mac)"]
+  end
+
   test "a tincture's request in flight is badged as a tincture's", %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)

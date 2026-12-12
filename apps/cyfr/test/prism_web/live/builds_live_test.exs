@@ -3,14 +3,64 @@
 
 defmodule PrismWeb.BuildsLiveTest do
   @moduledoc """
-  The Builds page's compile form.
+  The Builds page's compile form: it offers only what a build compiles,
+  keeps the entry chosen, and shows a refusal in Output.
   """
   use PrismWeb.ConnCase, async: false
 
   setup %{conn: conn} do
     conn = log_in_user(conn, test_user())
     {view, _html} = mount_athanor(conn, "/builds")
-    {:ok, view: view}
+    {:ok, conn: conn, view: view}
+  end
+
+  @plain "t:local.plain-app:0.1.0"
+  @built "t:local.built-app:0.1.0"
+
+  # A vanilla tincture and one from a built template, in the athanor the
+  # page mounts, then the page read again.
+  defp two_tinctures!(conn) do
+    ctx =
+      Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
+        user_id: "_test",
+        athanor_id: seated_athanor().id,
+        scope: :athanor
+      )
+
+    {:ok, _} = Compendium.Scaffold.create(ctx, "plain-app", "t", "0.1.0")
+    {:ok, _} = Compendium.Scaffold.create(ctx, "built-app", "t", "0.1.0", template: "react")
+    {view, _html} = mount_athanor(conn, "/builds")
+    view
+  end
+
+  defp offered(view, ref),
+    do: has_element?(view, ~s(select[name="reference"] option[value="#{ref}"]))
+
+  test "a vanilla tincture is not offered to Compile; one from a built template is",
+       %{conn: conn} do
+    view = two_tinctures!(conn)
+
+    assert {offered(view, @plain), offered(view, @built)} == {false, true}
+  end
+
+  test "a refused compile says why in Output, and the entry stays chosen", %{conn: conn} do
+    view = two_tinctures!(conn)
+
+    # A page read before the tincture lost its package manifest still sends it.
+    render_submit(view, "compile", %{"reference" => @plain})
+
+    Prima.Test.Wait.wait_until(fn -> has_element?(view, ~s([data-test="build-refusal"])) end)
+
+    # The refusal as compile gave it: a suite runs no builds service, so it
+    # is that one here, and No package.json found on a CYFR that has one.
+    assert view |> element(~s([data-test="build-refusal"])) |> render() =~
+             ~r/Build failed: \S/
+
+    render_submit(view, "compile", %{"reference" => @built})
+    assert has_element?(view, ~s(option[value="#{@built}"][selected]))
+
+    # The build ends, whichever way, before the test does.
+    Prima.Test.Wait.wait_until(fn -> not (render(view) =~ "Building...") end)
   end
 
   # The placeholder is submitted like any choice, so a compile with

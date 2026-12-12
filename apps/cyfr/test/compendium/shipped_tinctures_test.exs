@@ -3,8 +3,8 @@
 
 defmodule Compendium.ShippedTincturesTest do
   @moduledoc """
-  The shipped tinctures that are not desktops, vault 0.2.0 and
-  weather-lookup 0.3.0, each ship one version under `seed/entries/local/t`,
+  The shipped tinctures that are not desktops, vault 0.3.0 and
+  weather-lookup 0.4.0, each ship one version under `seed/entries/local/t`,
   and a fill registers each as the tincture `t:local.<name>:<version>` with
   the manifest it ships. weather-lookup reaches wttr.in through the shipped
   http reagent: its manifest declares no `connect` and names
@@ -16,7 +16,7 @@ defmodule Compendium.ShippedTincturesTest do
   alias Arca.EntryStorage
 
   @repo_tinctures Path.expand("../../../../seed/entries/local/t", __DIR__)
-  @shipped [{"vault", "0.2.0"}, {"weather-lookup", "0.3.0"}]
+  @shipped [{"vault", "0.3.0"}, {"weather-lookup", "0.4.0"}]
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -89,14 +89,38 @@ defmodule Compendium.ShippedTincturesTest do
     fill!(ctx)
     actor = Sanctum.Context.actor(ctx)
 
-    {:ok, row} = EntryStorage.get_entry(actor, "weather-lookup", "0.3.0", "local", "t")
+    {:ok, row} = EntryStorage.get_entry(actor, "weather-lookup", "0.4.0", "local", "t")
     manifest = Jason.decode!(row.manifest)
 
     refute Map.has_key?(manifest["tincture"], "connect")
     assert manifest["dependencies"] == %{"static" => ["r:local.http:2.0.4"]}
 
-    page = File.read!(Path.join([@repo_tinctures, "weather-lookup", "0.3.0", "app.js"]))
+    page = File.read!(Path.join([@repo_tinctures, "weather-lookup", "0.4.0", "app.js"]))
     assert page =~ "https://wttr.in/"
     assert page =~ ~s|cyfr.invoke("r:local.http:2.0.4", "api#fetch"|
+  end
+
+  # The service can match a city to another place (Rome to Lome): the
+  # heading is what the person typed, and the match is named beside it.
+  test "weather-lookup titles a result with the city typed and names the service's match beside it" do
+    page = File.read!(Path.join([@repo_tinctures, "weather-lookup", "0.4.0", "app.js"]))
+
+    assert [heading] =
+             Regex.run(~r/elCity\.textContent\s*=\s*([^;\n]+)/, page, capture: :all_but_first)
+
+    assert heading == "lastCity"
+    assert page =~ "wttr.in matched ${matched}"
+  end
+
+  test "the vault tincture says where entries change in the product's words" do
+    dir = Path.join([@repo_tinctures, "vault", "0.3.0"])
+
+    words =
+      for file <- ["index.html", "vault.js", "cyfr-manifest.json"],
+          do: File.read!(Path.join(dir, file))
+
+    assert hd(words) =~ "Entries are changed and removed on CYFR's Vault page."
+
+    for text <- words, word <- ~w(shell console forms), do: refute(text =~ ~r/\b#{word}\b/i, word)
   end
 end

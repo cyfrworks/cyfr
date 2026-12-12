@@ -172,26 +172,14 @@ describe("on the desk", () => {
     }
   })
 
-  test("on the desk, it is see-through while the pointer and the focus are outside it, and solid " +
-    "with either on it; in the hand it is never see-through", () => {
+  test("it is never marked see-through, on the desk with the pointer away or in the hand", () => {
     const p = panel({x: "100", y: "100", w: "400", h: "500"})
-    const inside = {}
-    p.el.contains = (node) => node === inside
-    assert.equal(p.el.dataset.aquaIdle, "true")
-
-    p.fire("pointerenter")
-    assert.equal(p.el.dataset.aquaIdle, undefined)
-    p.fire("focusin")
-    p.fire("pointerleave")
-    assert.equal(p.el.dataset.aquaIdle, undefined, "the focus inside keeps it solid")
-    p.fire("focusout", {relatedTarget: inside})
-    assert.equal(p.el.dataset.aquaIdle, undefined, "the focus moved inside it")
-    p.fire("focusout", {relatedTarget: null})
-    assert.equal(p.el.dataset.aquaIdle, "true")
+    const marks = [p.el.dataset.aquaIdle]
 
     window.innerWidth = 390
     windowListeners.resize()
-    assert.equal(p.el.dataset.aquaIdle, undefined, "in the hand")
+    marks.push(p.el.dataset.aquaIdle)
+    assert.deepEqual(marks, [undefined, undefined])
   })
 
   test("a smaller window brings it inside", () => {
@@ -381,7 +369,7 @@ describe("an interrupted gesture", () => {
     p.fire("pointerdown", {target: HANDLE, clientX: 195, clientY: 205})
     p.fire("pointermove", {clientX: 195, clientY: 60})
     windowListeners.blur()
-    assert.deepEqual(p.drawn(), {x: 0, y: 200, w: 390, h: 600})
+    assert.deepEqual(p.drawn(), {x: 0, y: 400, w: 390, h: 400})
     assert.deepEqual(p.pushed, [])
   })
 })
@@ -389,21 +377,21 @@ describe("an interrupted gesture", () => {
 describe("in the hand", () => {
   beforeEach(() => screen(390, 800))
 
-  test("a sheet at three-quarters height from the bottom, with no drag or edge", () => {
+  test("a sheet at half height from the bottom, with no drag or edge", () => {
     const p = panel({x: "100", y: "100", w: "400", h: "500"})
-    assert.deepEqual(p.drawn(), {x: 0, y: 200, w: 390, h: 600})
-    gesture(p, GRIP, [200, 220], [100, 100])
+    assert.deepEqual(p.drawn(), {x: 0, y: 400, w: 390, h: 400})
+    gesture(p, GRIP, [200, 420], [100, 300])
     gesture(p, edge("se"), [380, 790], [200, 500])
-    assert.deepEqual(p.drawn(), {x: 0, y: 200, w: 390, h: 600})
+    assert.deepEqual(p.drawn(), {x: 0, y: 400, w: 390, h: 400})
     assert.deepEqual(p.pushed, [])
   })
 
   test("its handle pulls it to full height and back", () => {
     const p = panel()
-    gesture(p, HANDLE, [195, 205], [195, 60])
+    gesture(p, HANDLE, [195, 405], [195, 60])
     assert.deepEqual(p.drawn(), {x: 0, y: 0, w: 390, h: 800})
-    gesture(p, HANDLE, [195, 5], [195, 200])
-    assert.deepEqual(p.drawn(), {x: 0, y: 200, w: 390, h: 600})
+    gesture(p, HANDLE, [195, 5], [195, 300])
+    assert.deepEqual(p.drawn(), {x: 0, y: 400, w: 390, h: 400})
     assert.deepEqual(p.pushed, [])
   })
 
@@ -814,7 +802,7 @@ describe("the closed panel's floating lines", () => {
     screen(390, 800)
     const shelf = {getBoundingClientRect: () => ({top: 748, bottom: 800})}
     globalThis.document = {getElementById: (id) => (id === "canvas-shelf" ? shelf : null)}
-    assert.deepEqual(floating({x: "100", y: "100", w: "400", h: "500"}).drawn(), {x: 0, y: 148, w: 390, h: 600})
+    assert.deepEqual(floating({x: "100", y: "100", w: "400", h: "500"}).drawn(), {x: 0, y: 348, w: 390, h: 400})
   })
 
   test("a line put stands it again: a shelf drawn after it mounted is stood on", () => {
@@ -822,11 +810,11 @@ describe("the closed panel's floating lines", () => {
     let shelf = null
     globalThis.document = {getElementById: (id) => (id === "canvas-shelf" ? shelf : null)}
     const f = floating()
-    assert.deepEqual(f.drawn(), {x: 0, y: 200, w: 390, h: 600}, "no shelf yet: on the screen's foot")
+    assert.deepEqual(f.drawn(), {x: 0, y: 400, w: 390, h: 400}, "no shelf yet: on the screen's foot")
     shelf = {getBoundingClientRect: () => ({top: 748, bottom: 800})}
     f.change(line(), "characterData")
-    assert.deepEqual(f.drawn(), {x: 0, y: 200, w: 390, h: 600}, "a line changed does not move it")
+    assert.deepEqual(f.drawn(), {x: 0, y: 400, w: 390, h: 400}, "a line changed does not move it")
     f.put(line())
-    assert.deepEqual(f.drawn(), {x: 0, y: 148, w: 390, h: 600})
+    assert.deepEqual(f.drawn(), {x: 0, y: 348, w: 390, h: 400})
   })
 })

@@ -7,11 +7,12 @@ defmodule Prima.Links do
   addresses, and what an address is to this CYFR.
 
   `places/1` splits a text into words at Unicode's `White_Space` characters
-  (U+FEFF is not one). A word loses a leading run of `(`, `[`, `<`, `"`
+  (U+FEFF is not one) and at a backslash, which a browser reads as a slash,
+  so a link ends where one stands and its authority reads one way. A word loses a leading run of `(`, `[`, `<`, `"`
   and `'` and a trailing run of `.`, `,`, `;`, `:`, `!`, `?`, `)`, `]`,
   `>`, `"` and `'`; what remains is a link when it begins `http://` or
-  `https://` in any case, passes `address?/1`, and holds no userinfo and
-  no backslash, so no authority reads two ways. Links come in order, a
+  `https://` in any case, passes `address?/1`, and holds no userinfo, so
+  no authority reads two ways. Links come in order, a
   repeated one at each place, each with its place in the text, counted in
   UTF-16 code units as a page's JavaScript counts a string; `of/1` is
   their addresses alone.
@@ -29,9 +30,9 @@ defmodule Prima.Links do
   """
 
   # A word: a run of characters outside Unicode's White_Space property,
-  # every character of which is named here; U+FEFF, the byte order mark,
-  # is not one.
-  @word ~r/[^\x{0009}-\x{000D}\x{0020}\x{0085}\x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}]+/u
+  # every character of which is named here, and other than a backslash;
+  # U+FEFF, the byte order mark, is not one.
+  @word ~r/[^\x{0009}-\x{000D}\x{0020}\x{0085}\x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\\]+/u
   @leading ~r/\A[(\[<"']+/
   @trailing ~r/[.,;:!?)\]>"']+\z/
   @scheme ~r/\Ahttps?:\/\//i

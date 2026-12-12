@@ -572,9 +572,37 @@ defmodule Compendium.Builds do
   @spec package_manifest([String.t()]) :: [String.t()]
   def package_manifest(base) when is_list(base), do: base ++ ["package.json"]
 
+  @doc """
+  Whether a build compiles the local entry `reference` names, version and
+  all: a tincture with its package manifest (`package_manifest/1`), a
+  reagent with its Rust source. Builds' picker offers only these; compile
+  refuses the rest with the reason its sources' read gives.
+  """
+  @spec compiles?(Sanctum.Context.t(), String.t()) :: boolean()
+  def compiles?(ctx, reference) when is_binary(reference) do
+    case parse_reference(reference) do
+      {:ok, kind, name, version} when kind in ["t", "r"] and is_binary(version) ->
+        Arca.exists?(Sanctum.Context.actor(ctx), source_marker(kind, name, version))
+
+      _ ->
+        false
+    end
+  end
+
+  # The one file whose presence makes an entry's version one a build
+  # compiles, read by `compiles?/2` and by the sources' read.
+  defp source_marker("t", name, version),
+    do: package_manifest(EntryPath.version_dir("t", publisher(), name, version))
+
+  defp source_marker("r", name, version),
+    do: rust_base(name, version) ++ ["src", "lib.rs"]
+
+  defp rust_base(name, version),
+    do: EntryPath.version_dir("r", publisher(), name, version) ++ ["src"]
+
   defp read_sources(ctx, "t", name, version) do
     base = EntryPath.version_dir("t", publisher(), name, version)
-    package = package_manifest(base)
+    package = source_marker("t", name, version)
 
     case Arca.get(Sanctum.Context.actor(ctx), package) do
       # Refused here as well as by the builder, so a unit without its
@@ -594,8 +622,8 @@ defmodule Compendium.Builds do
   end
 
   defp read_sources(ctx, "r", name, version) do
-    base = EntryPath.version_dir("r", publisher(), name, version) ++ ["src"]
-    lib_rs = base ++ ["src", "lib.rs"]
+    base = rust_base(name, version)
+    lib_rs = source_marker("r", name, version)
 
     case Arca.get(Sanctum.Context.actor(ctx), lib_rs) do
       {:ok, _} ->

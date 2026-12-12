@@ -173,24 +173,26 @@ describe("a kept placement on another screen", () => {
 describe("the sheet in the hand", () => {
   const HAND = area(390, 844, 48)
 
-  test("rests at three-quarters of the area from the bottom, and full is the whole area", () => {
-    assert.deepEqual(sheet("rest", HAND), {x: 0, y: 844 - 597, w: 390, h: 597})
+  test("rests at half the area from the bottom, and full is the whole area", () => {
+    assert.deepEqual(sheet("rest", HAND), {x: 0, y: 844 - 398, w: 390, h: 398})
     assert.deepEqual(sheet("full", HAND), HAND)
   })
 
   test("follows its handle, between nothing and the area", () => {
-    assert.equal(pulled("rest", 100, HAND).h, 497)
+    assert.equal(pulled("rest", 100, HAND).h, 298)
     assert.equal(pulled("rest", -5000, HAND).h, 796)
     assert.equal(pulled("full", 5000, HAND).h, 0)
   })
 
-  test("settles full past halfway up, closed under half the area, at rest between", () => {
-    assert.equal(settled("rest", -120, HAND), "full")
+  test("settles full past halfway up, closed under half its rest height, at rest between", () => {
+    assert.equal(settled("rest", -200, HAND), "full")
     assert.equal(settled("rest", -50, HAND), "rest")
+    assert.equal(settled("rest", 1, HAND), "rest")
     assert.equal(settled("rest", 150, HAND), "rest")
     assert.equal(settled("rest", 220, HAND), "closed")
-    assert.equal(settled("full", 120, HAND), "rest")
-    assert.equal(settled("full", 500, HAND), "closed")
+    assert.equal(settled("full", 120, HAND), "full")
+    assert.equal(settled("full", 250, HAND), "rest")
+    assert.equal(settled("full", 700, HAND), "closed")
   })
 
   test("is what the hand shows", () => {
@@ -217,7 +219,7 @@ describe("where the closed panel's lines float", () => {
   })
 
   test("in the hand, the sheet at rest raised to stand on the shelf", () => {
-    assert.deepEqual(afloat("hand", null, BUTTON, HAND, 792), {x: 0, y: 792 - 597, w: 390, h: 597})
+    assert.deepEqual(afloat("hand", null, BUTTON, HAND, 792), {x: 0, y: 792 - 398, w: 390, h: 398})
     // With no shelf, on the area's foot, as the sheet rests.
     assert.deepEqual(afloat("hand", null, BUTTON, HAND), sheet("rest", HAND))
     // A shelf standing higher than the sheet is tall leaves it the room above.

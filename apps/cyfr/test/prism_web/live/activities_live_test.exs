@@ -223,6 +223,28 @@ defmodule PrismWeb.ActivitiesLiveTest do
     assert html =~ decision.call_id
   end
 
+  test "?id=req_… of a request whose row is past the first page shows its detail",
+       %{conn: conn} do
+    ctx = athanor_context()
+    earlier = DateTime.add(DateTime.utc_now(), -3600, :second)
+    decision = decision(ctx, tool: "execution", action: "run", inserted_at: earlier)
+    :ok = Sanctum.Decisions.open(ctx, decision, %{input: %{"reference" => "page-three"}})
+
+    # 110 newer requests put its row on the third page of 50.
+    for _ <- 1..110 do
+      other = %{ctx | request_id: Prima.UUID7.request_id()}
+      :ok = Sanctum.Decisions.open(other, decision(other, tool: "execution", action: "run"), %{})
+    end
+
+    {view, _html} = mount_athanor(conn, "/activities?id=#{ctx.request_id}")
+    html = settled_render(view)
+
+    refute has_element?(view, ~s(tr[phx-value-id="#{ctx.request_id}"]))
+    assert html =~ "Decisions (1)"
+    assert html =~ decision.call_id
+    assert html =~ "page-three"
+  end
+
   # An execution row of another athanor under `request_id`, written as the
   # store holds it: nobody is seated there to start a run.
   defp foreign_execution!(athanor_id, request_id) do

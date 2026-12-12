@@ -394,6 +394,9 @@ defmodule PrismWeb.SchedulesLiveTest do
       {:ok, _} = Arca.CronSchedule.record_error(actor, id, failed, occurrence!(ctx, schedule))
       {page, _html} = mount_athanor(conn, "/schedules")
       assert has_element?(page, "p", failed)
+      # The counts are named for what they count: a failure is no run of the success column.
+      assert has_element?(page, "th", "Last Success")
+      assert results(page) == "Successes 0 · errors 1"
       assert has_element?(page, ~s(a[href="#{run}"]), "Open the run")
 
       # A run whose end was never recorded is never called a failure.
@@ -419,6 +422,7 @@ defmodule PrismWeb.SchedulesLiveTest do
       {:ok, _} = Arca.CronSchedule.record_run(actor, id, "exec_good")
       {page, _html} = mount_athanor(conn, "/schedules")
       refute has_element?(page, "p", "Last run")
+      assert results(page) == "Successes 1 · errors 3"
       refute has_element?(page, "a", "Open the run")
     end
   end
@@ -1036,5 +1040,15 @@ defmodule PrismWeb.SchedulesLiveTest do
 
     assert assigns.cron_preset == "custom"
     assert assigns.cron_custom == params["cron_custom"]
+  end
+
+  defp results(page) do
+    page
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query(~s([data-test="schedule-results"]))
+    |> LazyHTML.text()
+    |> String.split()
+    |> Enum.join(" ")
   end
 end
