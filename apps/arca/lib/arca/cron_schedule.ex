@@ -640,7 +640,6 @@ defmodule Arca.CronSchedule do
              | {:validation, %{atom() => [String.t()]}}
              | :database_error
              | :instance_closed}
-  # arca:unscoped-ok the row was read and locked tenant-scoped by `guarded/4`'s locked_tenant/3.
   def soft_delete(%Prima.Actor{} = actor, id, opts \\ []) do
     still? = Keyword.get(opts, :while, fn _row -> true end)
 
@@ -652,6 +651,7 @@ defmodule Arca.CronSchedule do
     |> Arca.Data.project()
   end
 
+  # arca:unscoped-ok the row was read and locked tenant-scoped by `guarded/4`'s locked_tenant/3.
   defp delete_row(actor, schedule) do
     schedule
     |> Row.delete_changeset(DateTime.utc_now())
