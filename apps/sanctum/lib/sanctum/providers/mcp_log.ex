@@ -21,8 +21,9 @@ defmodule Sanctum.Providers.McpLog do
   `correlate` answers what a request left behind: its request-log rows,
   the executions it started and its policy logs (`correlation/2`, which
   the `decision` tool's `correlate` joins its own decisions to), beside
-  its decisions, rendered by `Sanctum.Providers.Decision`; an id that
-  none of them carries is answered as not found.
+  its decisions, rendered by `Sanctum.Providers.Decision`. A leg that
+  could not be read fails the lookup by the record it could not read; an
+  id that every leg answered for and none carries is not found.
   """
 
   @behaviour Prima.Provider
@@ -172,14 +173,14 @@ defmodule Sanctum.Providers.McpLog do
     with :ok <- tenant_ok(actor) do
       decisions =
         case Arca.DecisionLog.correlate(actor, request_id) do
-          {:ok, rows} -> Enum.map(rows, &Decision.decision_to_map/1)
-          {:error, _} -> []
+          {:ok, rows} -> {:ok, Enum.map(rows, &Decision.decision_to_map/1)}
+          {:error, _} = error -> error
         end
 
       actor
-      |> correlation(request_id)
+      |> legs(request_id)
       |> Map.put(:decisions, decisions)
-      |> matched(request_id)
+      |> concluded(request_id)
     end
   end
 
@@ -232,38 +233,67 @@ defmodule Sanctum.Providers.McpLog do
   # the policy logs by the policy log's, each the owner of its projection.
   @spec correlation(Prima.Actor.t(), String.t()) :: map()
   def correlation(%Prima.Actor{} = actor, request_id) do
-    mcp_logs =
-      case Arca.McpLog.list(actor, request_id: request_id, limit: 100) do
-        {:ok, rows} -> Enum.map(rows, &mcp_log_to_map/1)
-        {:error, _} -> []
-      end
+    actor
+    |> legs(request_id)
+    |> Map.new(fn {leg, read} -> {leg, rows_or_empty(read)} end)
+    |> Map.put(:request_id, request_id)
+  end
 
-    executions =
-      case Arca.Execution.list_by_request(actor, request_id) do
-        rows when is_list(rows) -> Enum.map(rows, &Arca.Providers.Records.execution_to_map/1)
-        {:error, _} -> []
-      end
+  defp rows_or_empty({:ok, rows}), do: rows
+  defp rows_or_empty({:error, _}), do: []
 
-    policy_logs =
-      case Arca.PolicyLog.list(actor, request_id: request_id, limit: 100) do
-        {:ok, rows} -> Enum.map(rows, &PolicyLog.policy_log_to_map/1)
-        {:error, _} -> []
-      end
-
+  # Each leg's read as its store answered it: its rows, or the failure.
+  defp legs(actor, request_id) do
     %{
-      request_id: request_id,
-      mcp_logs: mcp_logs,
-      executions: executions,
-      policy_logs: policy_logs
+      mcp_logs:
+        case Arca.McpLog.list(actor, request_id: request_id, limit: 100) do
+          {:ok, rows} -> {:ok, Enum.map(rows, &mcp_log_to_map/1)}
+          {:error, _} = error -> error
+        end,
+      executions:
+        case Arca.Execution.list_by_request(actor, request_id) do
+          rows when is_list(rows) ->
+            {:ok, Enum.map(rows, &Arca.Providers.Records.execution_to_map/1)}
+
+          {:error, _} = error ->
+            error
+        end,
+      policy_logs:
+        case Arca.PolicyLog.list(actor, request_id: request_id, limit: 100) do
+          {:ok, rows} -> {:ok, Enum.map(rows, &PolicyLog.policy_log_to_map/1)}
+          {:error, _} = error -> error
+        end
     }
   end
 
-  # An id no leg carries, a row's call id passed for its request id among
-  # them, is answered as matching nothing rather than as four empty lists.
-  defp matched(%{mcp_logs: [], executions: [], policy_logs: [], decisions: []}, request_id),
-    do: {:error, {:not_found, "Request", request_id}}
+  @leg_names %{
+    decisions: "the decision log",
+    mcp_logs: "the request log",
+    executions: "the executions",
+    policy_logs: "the policy log"
+  }
 
-  defp matched(correlation, _request_id), do: {:ok, correlation}
+  # What the legs' reads conclude. A leg that could not be read fails the
+  # lookup by the record it could not read: a failed read is never drawn
+  # as an empty leg, nor as a request that is not there. Only when every
+  # leg answered and none holds the id, a row's call id passed for its
+  # request id among them, is the request not found.
+  defp concluded(reads, request_id) do
+    case for {leg, {:error, _}} <- reads, do: @leg_names[leg] do
+      [] ->
+        rows = Map.new(reads, fn {leg, {:ok, rows}} -> {leg, rows} end)
+
+        if Enum.all?(Map.values(rows), &(&1 == [])),
+          do: {:error, {:not_found, "Request", request_id}},
+          else: {:ok, Map.put(rows, :request_id, request_id)}
+
+      unread ->
+        {:error,
+         {:unavailable,
+          "The lookup of #{request_id} could not be completed, since " <>
+            Enum.join(Enum.sort(unread), " and ") <> " could not be read; storage"}}
+    end
+  end
 
   @doc false
   # A `since` argument as the stores filter on it: an ISO8601 timestamp,

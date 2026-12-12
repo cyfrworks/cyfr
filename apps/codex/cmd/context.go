@@ -127,7 +127,7 @@ var contextAddCmd = &cobra.Command{
 		if cfg.CurrentContext == name {
 			fmt.Printf("Added context '%s' (%s), the one commands now use\n", name, url)
 		} else {
-			fmt.Printf("Added context '%s' (%s); cyfr context set %s makes it the one commands use\n", name, url, name)
+			fmt.Printf("Added context '%s' (%s); %s makes it the one commands use\n", name, url, commandSaid([]string{"context", "set", name}))
 		}
 		return nil
 	},

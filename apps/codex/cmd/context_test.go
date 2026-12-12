@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/cyfr/codex/internal/config"
@@ -74,4 +75,27 @@ func currentContext(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return cfg.CurrentContext
+}
+
+// A context added while another is active is offered as the command that
+// switches to it, a command a shell runs as it is printed: a name with a
+// space is quoted.
+func TestContextAdd_AdvisesTheSetCommandThatRuns(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	if _, err := runCommand(t, t.Context(), "context", "add", "first", "http://127.0.0.1:4177"); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runCommand(t, t.Context(), "context", "add", "team home", "http://127.0.0.1:4182")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "cyfr context set 'team home'"; !strings.Contains(out, want) {
+		t.Fatalf("the second add printed %q, want the advice %q", out, want)
+	}
+	if _, err := runCommand(t, t.Context(), "context", "set", "team home"); err != nil {
+		t.Fatal(err)
+	}
+	if got := currentContext(t); got != "team home" {
+		t.Errorf("the advised command made %q active, want team home", got)
+	}
 }

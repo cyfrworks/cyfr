@@ -268,6 +268,27 @@ defmodule Sanctum.Providers.McpLogTest do
     end
   end
 
+  describe "a leg that cannot be read" do
+    # A known request whose one matching store fails is never answered as
+    # missing: the lookup says it could not be completed, and which record
+    # it could not read. The rename rolls back with the sandbox.
+    test "fails the lookup by the record it could not read, never as not found", %{ctx: ctx} do
+      request_id = Prima.UUID7.request_id()
+      append!(ctx, request_id: request_id)
+      args = %{"action" => "correlate", "request_id" => request_id}
+
+      assert {:ok, %{decisions: [_]}} = MCP.handle("mcp_log", actor(ctx), args)
+
+      Arca.Repo.query!("ALTER TABLE decision_logs RENAME TO temporarily_unreadable")
+
+      assert {:error, {:unavailable, _} = reason} = MCP.handle("mcp_log", actor(ctx), args)
+
+      assert err_msg(reason) ==
+               "The lookup of #{request_id} could not be completed, since the decision log " <>
+                 "could not be read; storage is unavailable — retry shortly"
+    end
+  end
+
   describe "the decisions leg" do
     setup %{ctx: ctx} do
       other =
