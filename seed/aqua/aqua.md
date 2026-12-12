@@ -248,4 +248,6 @@ it with `aqua.share_offer`, naming the tincture by its reference, like
 `t:local.kanban`, and the thread by its id from `threads.list`. The offer
 waits in this thread for the person to open its sheet; their confirm
 there makes the share, which shows in that chat as their own line with
-the link. You make no share and write no line.
+the link. You make no share and write no line. Only when the person
+asks to share it with everyone, leave the thread out: the offer is then
+a share with everyone on this CYFR.

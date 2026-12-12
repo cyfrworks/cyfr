@@ -3813,6 +3813,50 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "an offer that names no chat says everyone on this CYFR, and Open the sheet opens " <>
+           "the sheet preset to everyone; nothing is shared until its confirm, which shares " <>
+           "with everyone",
+         %{conn: conn, here: here, thread: thread, plans: plans} do
+      row = proposed!(here, thread, %{"share" => %{"tincture" => "t:local.atlas"}})
+      {panel, pane} = panel_pane(conn, thread)
+
+      assert pane |> element(card(row, "offer")) |> render() =~
+               "Aqua offers to share atlas with everyone on this CYFR"
+
+      pane |> element(card(row, "sheet")) |> render_click()
+
+      everyone = @share_sheet <> ~s( input[name="audience"][value="everyone"][checked])
+
+      Prima.Test.Wait.wait_until(
+        fn -> has_element?(panel, everyone) end,
+        2_000,
+        "the sheet preset to everyone"
+      )
+
+      assert has_element?(panel, "#system-layer-panel-title", "Share atlas")
+      refute chosen?(panel, plans)
+      assert tincture_shares(here) == []
+
+      panel |> form(@share_sheet) |> render_submit()
+
+      assert {:ok, [%{ref: ref, operation: "share.create"}]} =
+               Arca.PendingConfirmations.list_open(Sanctum.Context.actor(here), here.user_id)
+
+      assert tincture_shares(here) == []
+
+      Sanctum.TestContext.prove!(here, ref)
+
+      Prima.Test.Wait.wait_until(
+        fn -> tincture_shares(here) != [] end,
+        2_000,
+        "the share made once confirmed"
+      )
+
+      assert [%{tincture: "t:local.atlas", audience: "everyone"}] = tincture_shares(here)
+      assert share_lines(here, plans) == []
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "two offers of one tincture for two chats, the second while the first's sheet is " <>
            "queued, open two sheets, each with its own chat",
          %{conn: conn, here: here, thread: thread, plans: plans, market: market} do
@@ -3838,11 +3882,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       :ok = Cyfr.Test.ShareFixtures.leave!(left, %{user: %{id: user.user_id}})
 
       gone = offered!(here, thread, "t:local.gone", plans)
+      gone_everyone = proposed!(here, thread, %{"share" => %{"tincture" => "t:local.gone"}})
       unseated = offered!(here, thread, "t:local.atlas", left)
       {panel, pane} = panel_pane(conn, thread)
 
       for {row, words} <- [
             {gone, "That tincture is no longer one of yours, so no sheet opened."},
+            {gone_everyone, "That tincture is no longer one of yours, so no sheet opened."},
             {unseated, "You are no longer in that chat, so no sheet opened."}
           ] do
         pane |> element(card(row, "sheet")) |> render_click()

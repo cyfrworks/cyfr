@@ -34,7 +34,8 @@ defmodule PrismWeb.SystemLayer.Share do
   `threads/1` reads. The administrator's setup opens it preset `:setup`:
   everyone, with a daily cap per person filled in. Aqua's offer and a
   tincture dropped on a chat open it preset `{:thread, id}`: that chat,
-  when the sheet offers it. A preset only starts the sheet's choice, held
+  when the sheet offers it; Aqua's offer that names no chat opens it
+  preset `:everyone`, with the caps empty. A preset only starts the sheet's choice, held
   to the form like any change (`choice/2`), and what is made is what the
   sheet shows when it is confirmed (`args/2`). A prompt's id names its
   source and a preset thread (`prompt/3`), so sheets of one tincture for
@@ -328,14 +329,14 @@ defmodule PrismWeb.SystemLayer.Share do
   end
 
   @typedoc "Where a sheet's choice starts (`drawn/1`)."
-  @type preset :: :setup | {:thread, String.t()}
+  @type preset :: :setup | :everyone | {:thread, String.t()}
 
   @doc """
   The system layer's prompt for sharing `source`, an entry (its `id` and
   `name`) or a tincture (`tincture`, its reference `t:<publisher>.<name>`,
   and `name`), with everyone or one of `threads`. `preset` `:setup` starts
-  the sheet at the administrator's setup's choice, and `{:thread, id}` at
-  that thread. The prompt's id is `share-` and a digest of the source and
+  the sheet at the administrator's setup's choice, `:everyone` at
+  everyone, and `{:thread, id}` at that thread. The prompt's id is `share-` and a digest of the source and
   the preset thread, if any: one id for one source and thread, whatever
   their length.
   """
@@ -369,10 +370,11 @@ defmodule PrismWeb.SystemLayer.Share do
 
   @doc """
   Whether `preset` is one a share prompt may carry: the administrator's
-  setup's (`:setup`) or a thread's (`{:thread, id}`).
+  setup's (`:setup`), everyone (`:everyone`) or a thread's (`{:thread, id}`).
   """
   @spec preset?(term()) :: boolean()
   def preset?(:setup), do: true
+  def preset?(:everyone), do: true
   def preset?({:thread, id}), do: is_binary(id) and id != ""
   def preset?(_other), do: false
 
@@ -397,6 +399,8 @@ defmodule PrismWeb.SystemLayer.Share do
 
     choice
   end
+
+  def drawn(%{subject: %{preset: :everyone}}), do: %{"audience" => @everyone}
 
   def drawn(%{subject: %{preset: {:thread, id}, threads: threads}}) do
     if Enum.any?(threads, &(&1.id == id)), do: %{"audience" => thread_value(id)}, else: %{}

@@ -4,13 +4,14 @@
 defmodule Aqua.ShareOfferTest do
   @moduledoc """
   A turn's offer to share one of the person's tinctures with a shared
-  thread, `aqua.share_offer`: a turn's own call alone offers, it shares,
-  confirms and writes nothing, and the loop keeps the tincture and the
-  thread on its result row, `proposed`, for the person's own sheet to
-  share on their confirm. The tincture is one installed in the person's
-  athanor and the thread one the person sits in; any other is not found,
-  so an Aqua never offers another athanor's tincture nor names a chat its
-  person is not in.
+  thread, or with everyone on this CYFR when it names none,
+  `aqua.share_offer`: a turn's own call alone offers, it shares, confirms
+  and writes nothing, and the loop keeps the tincture and the thread, if
+  any, on its result row, `proposed`, for the person's own sheet to share
+  on their confirm. The tincture is one installed in the person's athanor
+  and a thread one the person sits in; any other is not found, so an Aqua
+  never offers another athanor's tincture nor names a chat its person is
+  not in.
   """
   use ExUnit.Case, async: false
 
@@ -110,6 +111,43 @@ defmodule Aqua.ShareOfferTest do
     assert {:ok, ^lines} = SharedThreads.messages(ctx.instance, ctx.user_id, plans.id)
   end
 
+  test "a turn's offer that names no thread completes with its row proposed for everyone, " <>
+         "naming the tincture alone, and makes no share",
+       %{ctx: ctx, own: own} do
+    turn = accept!(ctx, own, "share my ledger with everyone")
+
+    start_supervised!(
+      {ScriptedWorker,
+       ref: @model,
+       script: [
+         calls([
+           {"offer-1", "aqua", %{"action" => "share_offer", "tincture" => "t:local.ledger"}}
+         ]),
+         reply("It waits in this thread for you.")
+       ]}
+    )
+
+    assert :completed =
+             Task.async(fn -> Aqua.Loop.run(ctx: ctx, turn_id: turn.id) end)
+             |> Task.await(60_000)
+
+    [row] =
+      from(m in Arca.Schemas.Message,
+        where: m.athanor_id == ^ctx.athanor_id and m.thread_id == ^own.id,
+        where: m.turn_id == ^turn.id and m.kind == "tool_result"
+      )
+      |> Arca.Repo.all()
+
+    assert row.status == "proposed"
+
+    assert Jason.decode!(row.payload)["proposal"] == %{
+             "share" => %{"tincture" => "t:local.ledger"}
+           }
+
+    # arca:unscoped-ok a test counts every share its own offer could have made
+    assert Arca.Repo.aggregate(from(s in "shares", select: s.id), :count) == 0
+  end
+
   test "a version of the reference is dropped: the offer names the tincture", %{
     ctx: ctx,
     plans: plans
@@ -125,10 +163,11 @@ defmodule Aqua.ShareOfferTest do
        %{ctx: ctx, plans: plans} do
     lineage = turn!(ctx)
 
-    for reference <- ["t:local.board", "t:local.nothing", "r:local.ledger", "ledger"] do
-      assert offer(ctx, reference, plans.id, lineage) ==
+    for reference <- ["t:local.board", "t:local.nothing", "r:local.ledger", "ledger"],
+        thread <- [plans.id, nil] do
+      assert offer(ctx, reference, thread, lineage) ==
                {:error, {:not_found, "Tincture", reference}},
-             reference
+             "#{reference} #{inspect(thread)}"
     end
   end
 
@@ -162,6 +201,14 @@ defmodule Aqua.ShareOfferTest do
              offer(ctx, "t:local.ledger", plans.id, turn!(ctx, "paused"))
 
     assert {:ok, %{offered: "t:local.ledger"}} = offer(ctx, "t:local.ledger", plans.id, lineage)
+
+    assert {:error, :propose_not_a_turn} =
+             offer(ctx, "t:local.ledger", nil, Map.put(lineage, :called_by_page, true))
+
+    assert {:ok, %{offered: "t:local.ledger"} = everyone} =
+             offer(ctx, "t:local.ledger", nil, lineage)
+
+    refute Map.has_key?(everyone, :thread)
   end
 
   # ---------------------------------------------------------------------------
@@ -212,12 +259,17 @@ defmodule Aqua.ShareOfferTest do
       "usage" => %{"input_tokens" => 10, "output_tokens" => 5}
     }
 
-  # A turn's in-chain call of the offer under the soul's authority.
+  # A turn's in-chain call of the offer under the soul's authority, with
+  # no thread when `thread` is nil.
   defp offer(ctx, tincture, thread, lineage) do
     Sanctum.Gate.call_in_chain(
       "aqua",
       Sanctum.Context.enter_guest(ctx),
-      %{"action" => "share_offer", "tincture" => tincture, "thread" => thread},
+      Prima.MapUtil.put_present(
+        %{"action" => "share_offer", "tincture" => tincture},
+        "thread",
+        thread
+      ),
       Prima.Authority.turn(Prima.AgentRef.ref("aqua"), ["aqua.share_offer"], [], :automatic),
       lineage: lineage
     )
