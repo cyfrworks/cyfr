@@ -87,8 +87,10 @@ defmodule Sanctum.Questions do
   share it allows, a row each; a deny names none and refuses the line.
   Which entry a call uses: a run naming one of the recipient's own
   entries that fits the line's need uses it when an answer allows it and
-  asks for it otherwise; unnamed, one allowed entry is used, and none or
-  several ask. An allowed entry counts while it is live: an own entry
+  asks for it otherwise; a run naming an entry that is no longer one of
+  the recipient's own active entries asks, as for a first use, and no
+  answer for another entry stands in for it; unnamed, one allowed entry
+  is used, and none or several ask. An allowed entry counts while it is live: an own entry
   still active, a share still offered to the recipient
   (`Sanctum.Shares.offered_with_use/1`). A visit's run uses the owner's
   own entries alone: an answer naming a share given to the owner is not
@@ -1241,8 +1243,9 @@ defmodule Sanctum.Questions do
   defp covered(ctx, recipient, rows, {kind, _subject} = line, digest, question, declared)
        when kind in @with_entry do
     with {:ok, sources} <- sources(ctx, recipient) do
-      candidates = candidates(owned(sources, visit(question)), declared.need, kind)
-      {:ok, pick(rows, line, digest, question, candidates)}
+      sources = owned(sources, visit(question))
+      candidates = candidates(sources, declared.need, kind)
+      {:ok, pick(rows, line, digest, question, candidates, gone?(question, sources))}
     end
   end
 
@@ -1282,10 +1285,12 @@ defmodule Sanctum.Questions do
   defp standing?(row, now), do: is_nil(row.until) or DateTime.compare(row.until, now) == :gt
 
   # Which entry a `credential` or `secret` line uses: this caller's deny
-  # refuses it; a named entry that fits is used when allowed and asked for
-  # otherwise; unnamed, the one allowed entry is used, and none or several
-  # ask. An allowed entry counts only while it fits and is live.
-  defp pick(rows, line, digest, question, candidates) do
+  # refuses it; a named entry that is gone asks, as for a first use, so no
+  # answer for another entry stands in for it; a named entry that fits is
+  # used when allowed and asked for otherwise; unnamed, the one allowed
+  # entry is used, and none or several ask. An allowed entry counts only
+  # while it fits and is live.
+  defp pick(rows, line, digest, question, candidates, gone?) do
     own = own_live(rows, line, digest, question.caller)
     allowed = allowed_pairs(own, candidates)
     named = Enum.find(candidates, &(&1.source == "own" and &1.name == question.connection))
@@ -1293,6 +1298,9 @@ defmodule Sanctum.Questions do
     cond do
       deny = Enum.find(own, &(&1.effect == "deny")) ->
         %{state: "denied", standing_answer_id: deny.id}
+
+      gone? ->
+        nil
 
       named ->
         case Enum.find(allowed, fn {_row, c} -> c == named end) do
@@ -1308,6 +1316,15 @@ defmodule Sanctum.Questions do
         nil
     end
   end
+
+  # The run names an entry and none of the recipient's own active entries
+  # bears that name: it was revoked, deleted or stopped working after the
+  # name was admitted. A live entry of that name that does not fit the
+  # line leaves the line unnamed instead.
+  defp gone?(%{connection: name}, sources) when is_binary(name),
+    do: not Enum.any?(sources.own, &(&1.name == name))
+
+  defp gone?(_question, _sources), do: false
 
   # The live rows of the caller exactly.
   defp own_live(rows, line, digest, caller),

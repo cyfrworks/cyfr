@@ -904,6 +904,62 @@ defmodule Sanctum.QuestionsTest do
       assert {:answer, {:allowed, %{vault_entry_id: ^kept}}} = ask.(run.(), 1, nil)
     end
 
+    # The name passes the run's admission while its entry is revoked (a
+    # revoked entry stays listed), or the entry goes after the run began.
+    test "a run naming an entry that is gone asks as for a first use: another allowed " <>
+           "entry never answers its line, and an unwatched run stops at it",
+         person do
+      release = ship_needing!(person.ctx)
+      kept = vault_entry!(person.ctx, "kept")
+      revoked = vault_entry!(person.ctx, "revoked")
+      deleted = vault_entry!(person.ctx, "deleted")
+      line = {:credential, {"key", "api.example.com"}}
+      summary = "GET https://api.example.com/v1/"
+
+      ask = fn name, origin ->
+        Questions.ask(
+          asking(person.ctx, origin),
+          run!(person, reference: @mailer, release: release),
+          1,
+          request(%{line: line, connection: name, summary: summary})
+        )
+      end
+
+      assert {:pending, ref} = ask.(nil, :interactive)
+
+      assert {:ok, %{state: "allowed"}} =
+               Questions.answer(person.ctx, ref, always("allow"), %{vault_entry_id: kept.id})
+
+      assert {:answer, {:allowed, %{vault_entry_id: kept_id}}} = ask.(nil, :interactive)
+      assert kept_id == kept.id
+
+      # A live entry the line's need does not fit leaves the line unnamed:
+      # the name applies where it fits.
+      elsewhere =
+        vault_entry!(person.ctx, "elsewhere", "example.com", %{
+          destination: ~s({"hosts":["other.example.com"],"scheme":"https"})
+        })
+
+      assert {:answer, {:allowed, %{vault_entry_id: ^kept_id}}} =
+               ask.(elsewhere.name, :interactive)
+
+      assert {:ok, _affected} = Sanctum.Vault.revoke(person.ctx, revoked.id)
+      assert :ok = Sanctum.Vault.delete(person.ctx, deleted.id)
+
+      for gone <- [revoked.name, deleted.name] do
+        assert {:pending, asked} = ask.(gone, :interactive)
+
+        # The card offers what is there, the allowed entry marked so, and
+        # names nothing: no entry the run named is there to pick.
+        assert {:ok, [%{ref: ^asked, entries: [entry]}]} = Questions.pending(person.ctx, asked)
+        assert %{vault_entry_id: ^kept_id, allowed: true, named: false} = entry
+
+        assert {:answer, :asked} = ask.(gone, :programmatic)
+      end
+
+      assert [%{vault_entry_id: ^kept_id}] = standing(person.ctx, "local", "mailer")
+    end
+
     # What a reader that must open no card asks before it runs a reagent
     # (`Aqua.Models`' listing): the first answer the host's ask would give.
     test "allows/4 says what an unnamed run's ask is decided at once: one allowed entry " <>
