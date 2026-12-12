@@ -1388,7 +1388,8 @@ The rules:
 
 - **A release never changes an athanor's copy.** A newer shipped version
   reads as available: the Compendium page offers **Update to x.y.z** beside
-  the shipped version you hold, `entry list` carries `shipped_versions`,
+  the shipped version you hold, also when a later release has retired that
+  version from its bundle, `entry list` carries `shipped_versions`,
   and `entry pull r:local.name` (or `:version`) copies the shipped
   version in beside what you hold — the same pull as a registry entry,
   from the seed instead of a registry. Nothing is pulled behind your back.
