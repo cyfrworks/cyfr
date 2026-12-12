@@ -1061,7 +1061,7 @@ What a person answers, and the answers that stand. Every action is the person's 
 | `set` | `publisher`, `name`, `line`, `declaration_digest`, `standing`, `entry` | Set a standing answer before any question, for a line under the declaration the person was shown |
 | `forget` | `id` | Remove a standing answer |
 
-A standing answer is tied to the reagent's publisher and name, the line and the exact caller, never the version; it answers its reagent's lines and nothing else, adds no reach beyond the manifest and satisfies no fresh confirmation. A reagent's answers go when its last installed version is removed.
+A standing answer is tied to the reagent's publisher and name, the line and the exact caller, never the version; it answers its reagent's lines and nothing else, adds no reach beyond the manifest and satisfies no fresh confirmation. A reagent's answers go when its person uninstalls its last installed version; a reagent that only stops registering (its manifest or folder deleted, its unit pruned) keeps them, so the same reagent back is covered again.
 
 ### Typed errors
 
