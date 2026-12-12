@@ -7184,7 +7184,25 @@ defmodule PrismWeb.AquaLiveTest do
 
       assert has_element?(view, @list_models)
       view |> element(@other_list_models) |> render_click()
-      assert has_element?(view, ~s(#aqua-key-openrouter [data-test="key-state"]), "Asking…")
+      other = ~s(#aqua-key-openrouter [data-test="key-state"])
+      assert has_element?(view, other, "Asking…")
+
+      # Its card answered, so no run is left waiting on it.
+      Prima.Test.Wait.wait_until(
+        fn -> has_element?(view, ~s([data-test="prompt-dismiss"])) end,
+        10_000,
+        "the second key's card"
+      )
+
+      view |> element(~s([data-test="prompt-dismiss"])) |> render_click()
+
+      Prima.Test.Wait.wait_until(
+        fn -> not has_element?(view, other, "Asking…") end,
+        10_000,
+        "the second key's answer"
+      )
+
+      assert has_element?(view, other, "or openrouter refused the key.")
       Cyfr.Test.Sandbox.end_views()
     end
   end
