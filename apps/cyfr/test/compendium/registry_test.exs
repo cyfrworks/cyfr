@@ -497,7 +497,12 @@ defmodule Compendium.RegistryTest do
           version: "1.0.0"
         })
 
-      assert {:ok, _} = Registry.delete(ctx, "delete-test", "1.0.0", nil, "r")
+      assert {:ok, _} =
+               Registry.delete(ctx, "delete-test", "1.0.0", nil, "r", %{
+                 registrations: [],
+                 answers: true
+               })
+
       assert {:error, :not_found} = Registry.get(ctx, "delete-test", "1.0.0", nil, "r")
     end
 
@@ -505,7 +510,11 @@ defmodule Compendium.RegistryTest do
     # the cascade test file; policy rows are unreferenced and drop with
     # their table.
     test "returns error for a non-existent entry", %{ctx: ctx} do
-      assert {:error, :not_found} = Registry.delete(ctx, "nonexistent", "1.0.0", nil, "r")
+      assert {:error, :not_found} =
+               Registry.delete(ctx, "nonexistent", "1.0.0", nil, "r", %{
+                 registrations: [],
+                 answers: true
+               })
     end
 
     test "deleting a reagent leaves the tincture of its name and version whole", %{ctx: ctx} do
@@ -514,7 +523,11 @@ defmodule Compendium.RegistryTest do
       # the row it dispositioned, bytes and all.
       lay_weather!(ctx)
 
-      assert {:ok, %{removed_with: []}} = Registry.delete(ctx, "weather", "1.0.0", nil, "r")
+      assert {:ok, %{removed_with: []}} =
+               Registry.delete(ctx, "weather", "1.0.0", nil, "r", %{
+                 registrations: [],
+                 answers: true
+               })
 
       assert {:error, :not_found} = Registry.get(ctx, "weather", "1.0.0", nil, "r")
       assert {:ok, %{kind: "t"}} = Registry.get(ctx, "weather", "1.0.0", nil, "t")
@@ -1050,7 +1063,11 @@ defmodule Compendium.RegistryTest do
       assert {:ok, _} = Arca.get(Sanctum.Context.actor(ctx_other), storage_path)
 
       # Delete the entry
-      assert {:ok, _} = Registry.delete(ctx_other, "other-cleanup-test", "1.0.0", nil, "r")
+      assert {:ok, _} =
+               Registry.delete(ctx_other, "other-cleanup-test", "1.0.0", nil, "r", %{
+                 registrations: [],
+                 answers: true
+               })
 
       # Verify the version directory is cleaned up, and the name, kind and
       # publisher directories it emptied with it

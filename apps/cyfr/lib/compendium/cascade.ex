@@ -5,15 +5,17 @@ defmodule Compendium.Cascade do
   @moduledoc """
   What a person's uninstall of an entry's last version takes with it: the
   schedules and feeds of its kind, publisher and name are removed and its
-  webhooks disabled, so removing `t:alice.weather` leaves
+  webhooks revoked, so removing `t:alice.weather` leaves
   `r:alice.weather`'s registrations alone. A webhook targets a reagent
   (`r:`), so a tincture's removal disables none. Vault entries remain. A
   registration whose removal is refused is logged by its id and the
   reason, and the uninstall still completes.
 
-  Called by the registry's delete alone (`Compendium.Registry.delete/5`),
+  Called by the registry's delete alone (`Compendium.Registry.delete/6`),
   which owns removal of the entry's bytes and row; `related/2`, the same
-  rule read before the person confirms, names what it would take. An
+  rule read before the person confirms, names what it would take and
+  words it: every caller (the Compendium page, `cyfr remove`) shows these
+  sentences and composes none, and the delete takes only what they named. An
   entry that stops registering without its person uninstalling it (its
   manifest deleted or broken, its unit pruned) takes nothing with it.
   """
@@ -32,15 +34,24 @@ defmodule Compendium.Cascade do
   @typedoc "A registration as the person is shown it: its id beside its kind and name."
   @type shown :: %{id: String.t(), kind: String.t(), name: String.t()}
 
+  @typedoc """
+  What an uninstall would take: `last` when no other version of the name
+  remains, the registrations by id, kind and name, and the sentences a
+  person is shown before confirming, in order.
+  """
+  @type preview :: %{last: boolean(), related: [shown()], sentences: [String.t()]}
+
   @doc """
   What uninstalling the release `reference` names would take with it:
   nothing while another version of its kind, publisher and name remains
   (`last: false`); otherwise its name's schedules, feeds and enabled
   webhooks, each by its id, kind and name, which `name_removed/3` removes
-  once the release is gone.
+  once the release is gone. `sentences` says it, as the store will do it:
+  a schedule or feed is deleted, a webhook is revoked and its name is not
+  used again (`Arca.WebhookStorage`), and a last version's standing
+  answers are forgotten.
   """
-  @spec related(Context.t(), String.t()) ::
-          {:ok, %{last: boolean(), related: [shown()]}} | {:error, term()}
+  @spec related(Context.t(), String.t()) :: {:ok, preview()} | {:error, term()}
   def related(%Context{} = ctx, reference) when is_binary(reference) do
     actor = Sanctum.Context.actor(ctx)
 
@@ -54,17 +65,14 @@ defmodule Compendium.Cascade do
          {:ok, rows} <-
            Arca.EntryStorage.list_entries(actor, name: ref.name, kind: ref.kind, limit: :none) do
       if Enum.any?(rows, &(&1.publisher == publisher and &1.version != version)) do
-        {:ok, %{last: false, related: []}}
+        {:ok, %{last: false, related: [], sentences: sentences(false, [])}}
       else
         name_ref = Prima.EntryRef.build(ref.kind, publisher, ref.name)
 
         with {:ok, schedules} <- schedules_of(ctx, name_ref),
              {:ok, hooks} <- Sanctum.Webhook.for_entry(ctx, name_ref) do
-          {:ok,
-           %{
-             last: true,
-             related: Enum.map(schedules, &with_id/1) ++ Enum.map(hooks, &with_id(&1, "webhook"))
-           }}
+          related = Enum.map(schedules, &with_id/1) ++ Enum.map(hooks, &with_id(&1, "webhook"))
+          {:ok, %{last: true, related: related, sentences: sentences(true, related)}}
         end
       end
     else
@@ -74,17 +82,54 @@ defmodule Compendium.Cascade do
     end
   end
 
+  # A version removed while another remains takes nothing; a name's last
+  # version takes its schedules and feeds, revokes its webhooks for good
+  # and forgets the standing answers given for it.
+  defp sentences(false, []),
+    do: [
+      "It is deleted from this athanor. Its other versions stay, and nothing else goes with it."
+    ]
+
+  defp sentences(true, related) do
+    {hooks, schedules} = Enum.split_with(related, &(&1.kind == "webhook"))
+
+    deleted =
+      case schedules do
+        [] -> "It is deleted from this athanor."
+        _ -> "It is deleted from this athanor with its " <> listed(schedules) <> "."
+      end
+
+    revoked =
+      case hooks do
+        [] -> []
+        [_one] -> ["Its " <> listed(hooks) <> " is revoked, and its name is not used again."]
+        _ -> ["Its " <> listed(hooks) <> " are revoked, and their names are not used again."]
+      end
+
+    nothing = if related == [], do: ["Nothing else goes with it."], else: []
+
+    [deleted | revoked] ++
+      nothing ++ ["The standing answers given for it in this athanor are forgotten."]
+  end
+
+  defp listed(registrations) do
+    case Enum.map(registrations, &"#{&1.kind} #{&1.name}") do
+      [one] -> one
+      many -> Enum.join(Enum.drop(many, -1), ", ") <> " and " <> List.last(many)
+    end
+  end
+
   @doc """
   Run the name-level cascade for a just-deleted entry row: a no-op
   while other versions of its kind and name remain; when none do, remove
-  the name's schedules and feeds and disable its webhooks. Answers what it
-  removed and disabled, by kind and name, each as the write found it.
-  `shown`, when given, is the ids of the registrations the person was
-  shown would go (`related/2`): only those are taken, whatever their names
-  by then; one made since stays.
+  the name's schedules and feeds and revoke its webhooks. Answers what it
+  removed and revoked, by kind and name, each as the write found it.
+  `shown` is the ids of the registrations the person was shown would go
+  (`related/2`): only those are taken, whatever their names by then; one
+  made since stays.
   """
-  @spec name_removed(Context.t(), map(), [String.t()] | nil) :: [registration()]
-  def name_removed(%Context{} = ctx, entry, shown \\ nil) do
+  @spec name_removed(Context.t(), map(), [String.t()]) :: [registration()]
+  def name_removed(%Context{} = ctx, entry, shown) when is_list(shown) do
     publisher = EntryPath.normalize_publisher(Map.get(entry, :publisher))
 
     if Arca.EntryStorage.has_remaining_versions?(
@@ -147,7 +192,7 @@ defmodule Compendium.Cascade do
     case schedules_of(ctx, name_ref) do
       {:ok, schedules} ->
         for schedule <- schedules,
-            shown == nil or schedule.id in shown,
+            schedule.id in shown,
             removed = remove_registration(ctx, schedule, name_ref),
             do: said(removed)
 

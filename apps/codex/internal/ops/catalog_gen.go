@@ -125,6 +125,7 @@ const (
 	EntryPull               = "pull"
 	EntryPush               = "push"
 	EntryReadResource       = "read_resource"
+	EntryRemoval            = "removal"
 	EntryReset              = "reset"
 	EntrySearch             = "search"
 	EntryStatus             = "status"
@@ -325,7 +326,7 @@ var Actions = map[string][]string{
 	"connections":   {"create", "delete", "disable", "enable", "get", "list", "refresh", "test", "update"},
 	"decision":      {"correlate", "get", "get_global", "list", "list_global"},
 	"door":          {"allow", "clear_admin", "deny", "list", "mark_admin", "remove", "requests", "resolve"},
-	"entry":         {"categories", "create", "delete", "deprecate", "discover", "fork", "get_blob", "inspect", "list", "pull", "push", "read_resource", "reset", "search", "status", "yank"},
+	"entry":         {"categories", "create", "delete", "deprecate", "discover", "fork", "get_blob", "inspect", "list", "pull", "push", "read_resource", "removal", "reset", "search", "status", "yank"},
 	"execution":     {"cancel", "list", "logs", "read_resource", "retry", "run", "run_stream", "status"},
 	"feed":          {"bind", "list", "press", "remove"},
 	"file":          {"accept", "decline", "delete", "list", "move", "offer", "offers", "read", "withdraw", "write"},
@@ -1474,8 +1475,8 @@ func (args EntryCreateArgs) MarshalJSON() ([]byte, error) {
 type EntryDeleteArgs struct {
 	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
 	Reference string `json:"reference"`
-	// What the person's card showed goes with the entry: only those registrations are taken, and the standing answers are forgotten only when it said so and no version of the name remains. Omit to delete all that is related and be answered what went.
-	Shown Field[EntryDeleteArgsShown] `json:"shown,omitzero"`
+	// What the person was shown goes with the entry (read it with action=removal first): only those registrations are taken, and the standing answers are forgotten only when it said so and no version of the name remains.
+	Shown EntryDeleteArgsShown `json:"shown"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -1658,6 +1659,21 @@ func (args EntryReadResourceArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: EntryReadResource, fields: fields(args)})
+}
+
+// EntryRemovalArgs carries arguments for entry.removal.
+type EntryRemovalArgs struct {
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
+	Reference string `json:"reference"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args EntryRemovalArgs) MarshalJSON() ([]byte, error) {
+	type fields EntryRemovalArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: EntryRemoval, fields: fields(args)})
 }
 
 // EntryResetArgs carries arguments for entry.reset.

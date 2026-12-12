@@ -1534,7 +1534,8 @@ defmodule Aqua.Providers.CardTest do
       assert {:ok, %{status: "deleted"}} =
                Compendium.Providers.Entry.handle(ctx, %{
                  "action" => "delete",
-                 "reference" => "t:local.board:1.0.0"
+                 "reference" => "t:local.board:1.0.0",
+                 "shown" => %{"registrations" => [], "answers" => false}
                })
 
       assert named(ctx, turn) == board

@@ -2054,7 +2054,10 @@ defmodule Sanctum.QuestionsTest do
       assert_receive {:question, :opened, %{ref: ^ref}, false}
 
       assert {:ok, %{removed_with: []}} =
-               Compendium.Registry.delete(person.ctx, "archive", "1.0.0", "local", "r")
+               Compendium.Registry.delete(person.ctx, "archive", "1.0.0", "local", "r", %{
+                 registrations: [],
+                 answers: true
+               })
 
       assert {:error, %Prima.Refusal{reason: :removed, message: message}} =
                call(person.ctx, "answer", %{"ref" => ref, "answer" => for_an_hour("allow")})
@@ -2113,7 +2116,10 @@ defmodule Sanctum.QuestionsTest do
         )
 
       assert {:ok, %{removed_with: []}} =
-               Compendium.Registry.delete(person.ctx, "archive", "1.0.0", "local", "r")
+               Compendium.Registry.delete(person.ctx, "archive", "1.0.0", "local", "r", %{
+                 registrations: [],
+                 answers: true
+               })
 
       assert_received {:reinstalled, release}
       assert standing(person.ctx, "local", "archive") == []
@@ -2130,7 +2136,10 @@ defmodule Sanctum.QuestionsTest do
                Questions.ask(asking(person.ctx), archive_run!(person, release), 1, request())
 
       assert {:ok, %{removed_with: []}} =
-               Compendium.Registry.delete(person.ctx, "archive", "1.0.0", "local", "r")
+               Compendium.Registry.delete(person.ctx, "archive", "1.0.0", "local", "r", %{
+                 registrations: [],
+                 answers: true
+               })
 
       assert {:ok, %{state: "allowed"}} =
                call(person.ctx, "answer", %{
@@ -2159,7 +2168,10 @@ defmodule Sanctum.QuestionsTest do
               :telemetry.detach(handler)
 
               {:ok, %{removed_with: []}} =
-                Compendium.Registry.delete(person.ctx, "archive", "1.0.0", "local", "r")
+                Compendium.Registry.delete(person.ctx, "archive", "1.0.0", "local", "r", %{
+                  registrations: [],
+                  answers: true
+                })
 
               send(test, {:republished, publish_archive!(person.ctx, "delete every table")})
             end
@@ -2591,7 +2603,10 @@ defmodule Sanctum.QuestionsTest do
       do:
         assert(
           {:ok, %{removed_with: _}} =
-            Compendium.Registry.delete(ctx, "archive", version, "local", "r")
+            Compendium.Registry.delete(ctx, "archive", version, "local", "r", %{
+              registrations: [],
+              answers: true
+            })
         )
 
     defp answers(ctx), do: standing(ctx, "local", "archive")

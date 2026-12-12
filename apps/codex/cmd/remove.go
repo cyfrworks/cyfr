@@ -6,8 +6,9 @@ package cmd
 import (
 	"context"
 	"fmt"
-	"github.com/cyfr/codex/internal/ops"
+	"strings"
 
+	"github.com/cyfr/codex/internal/ops"
 	"github.com/cyfr/codex/internal/output"
 	"github.com/cyfr/codex/internal/prompt"
 	"github.com/spf13/cobra"
@@ -21,7 +22,12 @@ var removeCmd = &cobra.Command{
 	Use:     "remove [reference]",
 	Short:   "Remove an entry [interactive]",
 	GroupID: "entries",
-	Long:    "Remove a reagent or tincture installed here.\nRun without arguments for interactive selection.",
+	Long: "Remove a reagent or tincture installed here.\n" +
+		"It first prints what goes with it, as the Compendium page says it: the schedules, feeds\n" +
+		"and webhooks of its name when it is the last version, and the standing answers given for\n" +
+		"it. It asks before removing; with no terminal it removes without asking. Either way it\n" +
+		"takes exactly what it printed: a registration made since stays.\n" +
+		"Run without arguments for interactive selection.",
 	Example: `  cyfr remove r:local.sentiment:1.0.0
   cyfr remove t:local.my-dashboard:0.1.0
   cyfr remove`,
@@ -43,8 +49,23 @@ var removeCmd = &cobra.Command{
 			return err
 		}
 
-		// Confirm before removing — for an argument-given ref too, not just
-		// a picked one.
+		// What goes with it, read and worded by the Compendium
+		// (entry.removal), the sentences its page shows; the delete sends
+		// back what was printed and takes only that.
+		preview, err := client.CallTool(cmd.Context(), ops.Entry, ops.EntryRemovalArgs{Reference: normalized})
+		if err != nil {
+			return handleToolError(err, "Remove failed")
+		}
+		shown, sentences, err := removalShown(preview)
+		if err != nil {
+			return err
+		}
+		if !flagJSON {
+			for _, sentence := range sentences {
+				fmt.Println(sentence)
+			}
+		}
+
 		if prompt.IsInteractive(flagNoInteractive) {
 			confirmed, err := prompt.Confirm(cmd.Context(), fmt.Sprintf("Remove '%s'?", normalized))
 			if err != nil {
@@ -59,18 +80,62 @@ var removeCmd = &cobra.Command{
 			}
 		}
 
-		result, err := client.CallTool(cmd.Context(), ops.Entry, ops.EntryDeleteArgs{Reference: normalized})
+		result, err := client.CallTool(cmd.Context(), ops.Entry, ops.EntryDeleteArgs{Reference: normalized, Shown: shown})
 		if err != nil {
 			return handleToolError(err, "Delete failed")
 		}
 		if flagJSON {
 			output.JSON(result)
 		} else {
-			fmt.Printf("Deleted '%s'.\n", normalized)
-			if note, ok := result["note"].(string); ok && note != "" {
-				fmt.Printf("Note: %s\n", note)
-			}
+			fmt.Println(removedSentence(normalized, result))
 		}
 		return nil
 	},
+}
+
+// removalShown reads entry.removal's answer: the registrations it named,
+// by id, whether it said the standing answers are forgotten, and its
+// sentences.
+func removalShown(preview map[string]any) (ops.EntryDeleteArgsShown, []string, error) {
+	last, ok := preview["last"].(bool)
+	related, okRelated := preview["related"].([]any)
+	said, okSaid := preview["sentences"].([]any)
+	if !ok || !okRelated || !okSaid {
+		return ops.EntryDeleteArgsShown{}, nil, fmt.Errorf("CYFR's answer to what removing it takes is unreadable")
+	}
+	shown := ops.EntryDeleteArgsShown{Registrations: make([]string, 0, len(related)), Answers: last}
+	for _, item := range related {
+		row, _ := item.(map[string]any)
+		id, ok := row["id"].(string)
+		if !ok {
+			return ops.EntryDeleteArgsShown{}, nil, fmt.Errorf("CYFR's answer to what removing it takes is unreadable")
+		}
+		shown.Registrations = append(shown.Registrations, id)
+	}
+	sentences := make([]string, 0, len(said))
+	for _, item := range said {
+		sentence, ok := item.(string)
+		if !ok {
+			return ops.EntryDeleteArgsShown{}, nil, fmt.Errorf("CYFR's answer to what removing it takes is unreadable")
+		}
+		sentences = append(sentences, sentence)
+	}
+	return shown, sentences, nil
+}
+
+// removedSentence says what the delete took, as its answer names it.
+func removedSentence(reference string, result map[string]any) string {
+	went := []string{}
+	if rows, ok := result["removed_with"].([]any); ok {
+		for _, item := range rows {
+			row, _ := item.(map[string]any)
+			kind, _ := row["kind"].(string)
+			name, _ := row["name"].(string)
+			went = append(went, kind+" "+name)
+		}
+	}
+	if len(went) == 0 {
+		return fmt.Sprintf("Removed '%s'.", reference)
+	}
+	return fmt.Sprintf("Removed '%s' with its %s.", reference, strings.Join(went, ", "))
 }

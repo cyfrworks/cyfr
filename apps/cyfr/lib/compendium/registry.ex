@@ -916,23 +916,37 @@ defmodule Compendium.Registry do
   answers them, by kind and name, as `removed_with`; a version removed
   while another remains takes nothing.
 
-  `shown:`, what the person's card showed (`Compendium.Cascade.related/2`
-  read before they confirmed), `%{registrations: ids, answers: boolean}`:
-  only those registrations are taken, each only while it still points at
-  the component, and the standing answers are forgotten only when the card
-  said so and no release of the name remains. Whatever else is related by
-  then stays, under its own governance. A caller that shows nothing sends
-  none: all that is related goes, and is answered.
+  `shown`, what the person was shown before confirming
+  (`Compendium.Cascade.related/2`), `%{registrations: ids, answers:
+  boolean}`: only those registrations are taken, each only while it still
+  points at the component, and the standing answers are forgotten only
+  when it said so and no release of the name remains. Whatever else is
+  related by then stays, under its own governance.
   """
-  @spec delete(Context.t(), String.t(), String.t(), String.t() | nil, String.t(), keyword()) ::
+  @spec delete(
+          Context.t(),
+          String.t(),
+          String.t(),
+          String.t() | nil,
+          String.t(),
+          %{registrations: [String.t()], answers: boolean()}
+        ) ::
           {:ok, %{removed_with: [Compendium.Cascade.registration()]}}
           | {:error, :not_found | :bundled | :not_owner | term()}
-  def delete(%Context{} = ctx, name, version, publisher, kind, opts \\ [])
-      when is_binary(name) and is_binary(version) and is_binary(kind) do
+  def delete(
+        %Context{} = ctx,
+        name,
+        version,
+        publisher,
+        kind,
+        %{registrations: ids, answers: answers} = shown
+      )
+      when is_binary(name) and is_binary(version) and is_binary(kind) and is_list(ids) and
+             is_boolean(answers) do
     publisher = EntryPath.normalize_publisher(publisher)
 
     with :ok <- ProjectionReconciler.await(ctx, @root),
-         do: delete_row(ctx, name, version, publisher, kind, Keyword.get(opts, :shown))
+         do: delete_row(ctx, name, version, publisher, kind, shown)
   end
 
   defp delete_row(ctx, name, version, publisher, kind, shown) do
@@ -954,11 +968,10 @@ defmodule Compendium.Registry do
             version,
             publisher,
             kind,
-            forget_answers: shown == nil or shown.answers
+            forget_answers: shown.answers
           )
 
-          removed_with =
-            Compendium.Cascade.name_removed(ctx, entry, shown && shown.registrations)
+          removed_with = Compendium.Cascade.name_removed(ctx, entry, shown.registrations)
 
           invalidate_executor_caches(ctx)
 
