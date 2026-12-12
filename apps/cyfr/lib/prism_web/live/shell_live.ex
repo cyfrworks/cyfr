@@ -301,9 +301,11 @@ defmodule PrismWeb.ShellLive do
   share's owner gets their own window of the tincture, as a pick of
   their list opens it (`focus_named/3`), with no frame naming the share
   and no use of it; and every refusal, whatever its cause, opens nothing
-  and says "This tincture is no longer shared with you.". A visit's frame
-  asks the person nothing: its `request` and `credential` are dropped as
-  a hidden frame's are (`app_ask/3`).
+  and says "This tincture is no longer shared with you.". A held visit
+  whose right ends, its frame credential revoked
+  (`Cyfr.Bus.FrameCredential`), closes at once and says the same. A
+  visit's frame asks the person nothing: its `request` and `credential`
+  are dropped as a hidden frame's are (`app_ask/3`).
 
   The view lists the tinctures shared with the person
   (`Sanctum.Shares.offered/1`, read at its connected mount), each
@@ -629,8 +631,9 @@ defmodule PrismWeb.ShellLive do
         # decided again, to the person's own layout topic so a layout
         # published anywhere is read again, to their list of threads,
         # so a thread new, renamed, given another canvas or archived is
-        # read again, and to their shared threads, so a seat that ends
-        # or a thread closed leaves the screen.
+        # read again, to their shared threads, so a seat that ends or a
+        # thread closed leaves the screen, and to their frame credentials,
+        # so a visit whose right ended closes at once.
         ctx = socket.assigns.context
 
         if ctx.athanor_id do
@@ -644,6 +647,7 @@ defmodule PrismWeb.ShellLive do
             Cyfr.Bus.subscribe(actor, Cyfr.Bus.programs(actor, ctx.user_id))
             Cyfr.Bus.subscribe(actor, Cyfr.Bus.files(actor))
             Cyfr.Bus.subscribe_global(ctx.instance, Cyfr.Bus.shared_threads(ctx.user_id))
+            Cyfr.Bus.subscribe_global(ctx.instance, Cyfr.Bus.frame_credentials(ctx.user_id))
           end
         end
 
@@ -4323,6 +4327,25 @@ defmodule PrismWeb.ShellLive do
         {:noreply, socket}
     end
   end
+
+  # A visit's frame credential revoked by the end of its right (the
+  # share's revocation or audience, the seat or the thread it names, a
+  # denial): its window closes at once and says the one sentence. The
+  # shell's own revokes and suspends match no held visit and change nothing.
+  def handle_info(%Cyfr.Bus.FrameCredential{kind: :revoked, id: id}, socket) do
+    case Enum.find(Frames.list(socket.assigns.frames), &(&1.share && &1.credential_id == id)) do
+      %{key: key} ->
+        {:noreply,
+         socket
+         |> frames(&Frames.discard(socket.assigns.context, &1, key))
+         |> put_flash(:error, @no_longer_shared)}
+
+      nil ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_info(%Cyfr.Bus.FrameCredential{}, socket), do: {:noreply, socket}
 
   # A validation's deadline. One for a frame no longer held changes nothing.
   def handle_info({:validation_deadline, frame_id}, socket) do
