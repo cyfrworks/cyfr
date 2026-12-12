@@ -231,9 +231,10 @@ def main():
         failed = fresh_turn(d, WORK, "stp_post_fail", "fail")
         errors = [e for e in failed if e["t"] == "error"]
         expect(len(errors) == 1 and errors[0]["type"] == "provider_error"
-               and errors[0]["message"] == "Cursor could not reach its service; ask again once the network is back."
+               and errors[0]["message"] == "Cursor could not reach its service; ask again once the network is back: "
+               "Error: RetriableError: [unavailable] getaddrinfo EAI_AGAIN agentn.global.api5.cursor.sh"
                and not [e for e in failed if e["t"] in ("text", "said")] and failed[-1]["stop"] == "error",
-               "a turn whose whole output is Cursor's failure is an error in CYFR's words, its text never shown", failed)
+               "a turn whose whole output is Cursor's failure is an error, the driver's kind and then Cursor's words, never text", failed)
 
         # ————— a post while the prompt runs is later —————
         d.send({"t": "post", "id": "stp_post_2", "work": WORK, "content": [{"type": "text", "text": "slow one"}]})
