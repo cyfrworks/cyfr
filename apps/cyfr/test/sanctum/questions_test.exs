@@ -2543,7 +2543,9 @@ defmodule Sanctum.QuestionsTest do
       refute_received {:consent, _}
     end
 
-    test "of the last release by the projection's reconcile deletes its answers", person do
+    # A release that goes with its unit, not by its person's uninstall:
+    # the answers stay, so the same release back is covered as before.
+    test "of the last release by the projection's reconcile keeps its answers", person do
       publish!(person.ctx, "1.0.0")
       archive_answer!(person.ctx)
 
@@ -2552,6 +2554,26 @@ defmodule Sanctum.QuestionsTest do
       assert {:error, :not_found} =
                Compendium.Registry.get(person.ctx, "archive", "1.0.0", "local", "r")
 
+      assert [_kept] = answers(person.ctx)
+    end
+
+    # The uninstall deletes the files before the row: the reconcile may
+    # remove the row in between, and the uninstall's row deletion then
+    # finds none. It forgets the answers all the same.
+    test "of the last release by an uninstall whose row the reconcile removed first deletes " <>
+           "its answers",
+         person do
+      publish!(person.ctx, "1.0.0")
+      archive_answer!(person.ctx)
+      actor = Context.actor(person.ctx)
+
+      :ok = Arca.delete_tree(actor, unit("1.0.0"))
+
+      assert {:error, :not_found} =
+               Compendium.Registry.get(person.ctx, "archive", "1.0.0", "local", "r")
+
+      assert [_kept] = answers(person.ctx)
+      :ok = Arca.EntryStorage.delete_entry(actor, "archive", "1.0.0", "local", "r")
       assert answers(person.ctx) == []
     end
 

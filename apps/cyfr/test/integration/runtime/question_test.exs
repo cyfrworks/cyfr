@@ -439,11 +439,13 @@ defmodule Cyfr.QuestionTest do
     assert answers!(next, task) == ~w(allowed)
   end
 
-  # What holds today: a release's removal leaves the schedule
-  # (`Compendium.Registry`) and takes its person's standing answers for the
-  # entry (`Arca.EntryStorage`), so the same bytes back ask again.
-  test "a schedule outlives its reagent's removal, and the creator's always does not: " <>
-         "the same bytes back, its next fire asks again",
+  # A reagent that stops registering without its person uninstalling it
+  # (its version's folder deleted, as the Files page deletes one) takes
+  # neither its schedule nor its person's standing answers
+  # (`Compendium.Registry`): the same bytes back, a line an Always covered
+  # runs with no card.
+  test "a schedule and its creator's always outlive their reagent's folder deleted: " <>
+         "the same bytes back, its next fire runs covered",
        %{ctx: ctx, ref: ref} do
     "r:local." <> name = ref
     schedule = schedule!(ctx, ref)
@@ -455,13 +457,17 @@ defmodule Cyfr.QuestionTest do
     {covered, task} = fire!(ctx, schedule, ["DROP TABLE users"])
     assert answers!(covered, task) == ~w(allowed)
 
-    {:ok, :deleted} = Compendium.Registry.delete(ctx, name, "1.0.0", "local", "r")
+    unit = Compendium.EntryPath.version_dir("r", "local", name, "1.0.0")
+    :ok = Arca.delete_tree(Sanctum.Context.actor(ctx), unit)
+
+    assert {:error, :not_found} =
+             Compendium.Registry.get(ctx, name, "1.0.0", "local", "r")
+
     assert ^ref = publish!(ctx, name, exact: true)
 
     {again, task} = fire!(ctx, schedule, ["DROP TABLE users"])
-    stopped!(again, task)
-    assert [%{state: "left", caller: caller}] = questions(again)
-    assert caller == "schedule:" <> schedule.id
+    assert answers!(again, task) == ~w(allowed)
+    assert Enum.map(questions(again), & &1.state) == ~w(allowed)
   end
 
   test "a webhook's run stops at its ask, its question its creator's and its run the webhook's",
