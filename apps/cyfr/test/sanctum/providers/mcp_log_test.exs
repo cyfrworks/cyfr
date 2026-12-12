@@ -166,12 +166,16 @@ defmodule Sanctum.Providers.McpLogTest do
                })
     end
 
-    test "correlate succeeds for a :storage_read context", %{ctx: ctx} do
-      assert {:ok, %{request_id: "req_none"}} =
+    # A row's call id passed where a request id belongs matches nothing,
+    # and the answer says so rather than four empty lists.
+    test "correlate of an id nothing carries says it matched nothing", %{ctx: ctx} do
+      assert {:error, reason} =
                MCP.handle("mcp_log", actor(ctx), %{
                  "action" => "correlate",
-                 "request_id" => "req_none"
+                 "request_id" => "call_none"
                })
+
+      assert err_msg(reason) == "Request not found: call_none"
     end
   end
 
@@ -261,6 +265,27 @@ defmodule Sanctum.Providers.McpLogTest do
                MCP.handle("mcp_log", actor(ctx), %{"action" => "get", "id" => "req_x"})
 
       assert err_msg(reason) =~ "unavailable"
+    end
+  end
+
+  describe "a leg that cannot be read" do
+    # A known request whose one matching store fails is never answered as
+    # missing: the lookup says it could not be completed, and which record
+    # it could not read. The rename rolls back with the sandbox.
+    test "fails the lookup by the record it could not read, never as not found", %{ctx: ctx} do
+      request_id = Prima.UUID7.request_id()
+      append!(ctx, request_id: request_id)
+      args = %{"action" => "correlate", "request_id" => request_id}
+
+      assert {:ok, %{decisions: [_]}} = MCP.handle("mcp_log", actor(ctx), args)
+
+      Arca.Repo.query!("ALTER TABLE decision_logs RENAME TO temporarily_unreadable")
+
+      assert {:error, {:unavailable, _} = reason} = MCP.handle("mcp_log", actor(ctx), args)
+
+      assert err_msg(reason) ==
+               "The lookup of #{request_id} could not be completed, since the decision log " <>
+                 "could not be read; storage is unavailable — retry shortly"
     end
   end
 
