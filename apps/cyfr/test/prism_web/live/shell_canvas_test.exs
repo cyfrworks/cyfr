@@ -2407,6 +2407,40 @@ defmodule PrismWeb.ShellCanvasTest do
       end
     end
 
+    test "an open visit whose share the owner revokes closes at once and says the words",
+         %{conn: conn, ada_person: ada_person, everyone: share} do
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      assert %{state: :live, visible: true} = Frames.get(frames(view), {:full, share.id})
+
+      :ok = Sanctum.Shares.revoke(ada_person, share.id)
+
+      # The revocation's announcement reached the shell before this read.
+      render(view)
+      assert Frames.get(frames(view), {:full, share.id}) == nil
+      refute Enum.any?(opened(view), &(&1.share != nil))
+      assert flash(view) == "This tincture is no longer shared with you."
+    end
+
+    test "an open visit closes at once when its person is removed from the thread it names",
+         %{conn: conn, user: user, ada: ada, ada_person: ada_person} do
+      instance = Arca.Test.SuiteBoot.instance()
+      third = test_user()
+      thread = Cyfr.Test.ShareFixtures.thread!([ada.user_id, user.user_id, third.user_id], "Trio")
+      share = tincture_share!(ada_person, "keeper", %{audience: "thread", thread_id: thread.id})
+
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      assert %{state: :live, visible: true} = Frames.get(frames(view), {:full, share.id})
+
+      :ok = Sanctum.SharedThreads.remove(instance, ada.user_id, thread.id, user_id: user.user_id)
+
+      render(view)
+      assert Frames.get(frames(view), {:full, share.id}) == nil
+      refute Enum.any?(opened(view), &(&1.share != nil))
+      assert flash(view) == "This tincture is no longer shared with you."
+    end
+
     test "the owner's own address opens their own window, no frame naming the share and no use",
          %{ada_conn: ada_conn, everyone: share} do
       view = shell!(ada_conn)
