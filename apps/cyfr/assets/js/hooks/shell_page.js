@@ -19,12 +19,15 @@
 // thread's address, `/a/<athanor>/workspace/<id>`, a workspace thread's or
 // a shared thread's, is a desktop address too, handed to the shell as
 // `switch_canvas` naming that thread, marked `first` when it is the address
-// the shell itself begins at, and otherwise each time the page's address
-// changes (`phx:navigate`) to one that names a thread other than the one
-// the shell last said it shows (`thread_shown`): the address the shell
-// sent the page to follows its own move and is no news to it, so a move of
-// the shell's is never undone by the address of a move before it. A
-// visit's address, `/visit/<share>`, is handed to the shell as
+// the shell itself begins at, and otherwise each time the person moves the
+// page there (`phx:navigate`: Back, Forward, a link), never when the page
+// arrives where the shell's own `navigate` sent it, which is no news to the
+// shell. Each names how many of the shell's `navigate`s the hook had taken
+// when the page got there (`seen`, counted from the hook's mount and again
+// from the shell's rejoin, as the shell counts its own): the shell takes
+// one reached before its latest move of the page as stale, so whatever
+// crosses within a round trip, the address and the shell end on one
+// thread. A visit's address, `/visit/<share>`, is handed to the shell as
 // `open_visit` naming the share.
 // Each is read when the hook mounts and after each move of the page.
 //
@@ -175,9 +178,16 @@ const ShellPage = {
   mounted() {
     const held = heldOf(history.state)
 
+    // Every `navigate` of the shell's is counted, one it does not follow
+    // too: the shell counts each it sends. The address it sends the page to
+    // is kept until the page's address next changes (`_going`).
+    this._seen = 0
     this.handleEvent("navigate", ({to, replace}) => {
-      if (typeof to === "string" && to.startsWith("/") && !to.startsWith("//"))
+      this._seen++
+      if (typeof to === "string" && to.startsWith("/") && !to.startsWith("//")) {
+        this._going = new URL(to, window.location.origin).href
         this.js().navigate(to, {replace: replace === true})
+      }
     })
 
     this.handleEvent("download", ({url}) => {
@@ -210,7 +220,7 @@ const ShellPage = {
       const ask = shellAsk(href, window.location.origin)
       if (ask) this.pushEvent("shell_key", ask)
       const thread = first && threadOf(href, window.location.origin)
-      if (thread) this.pushEvent("switch_canvas", {canvas: thread, first: true})
+      if (thread) this.pushEvent("switch_canvas", {canvas: thread, first: true, seen: this._seen})
       // A navigation stops twice at its address (the move's stop, then the
       // new page's join's), so a visit is handed once per address reached.
       const share = visitOf(href, window.location.origin)
@@ -242,7 +252,7 @@ const ShellPage = {
     // address that names none.
     this._handBack = (thread) => {
       if (thread && !threadOf(window.location.href, window.location.origin))
-        this.pushEvent("switch_canvas", {canvas: thread, first: true, held: true})
+        this.pushEvent("switch_canvas", {canvas: thread, first: true, held: true, seen: this._seen})
     }
 
     // A move names where the page went. A join's stop (`initial`) is the
@@ -260,14 +270,21 @@ const ShellPage = {
 
     // The page's address changed: a navigation committed, or Back or
     // Forward, LiveView's `phx:navigate` naming the address (`href`). A
-    // navigation superseded before it committed changes no address. The
-    // shell's own `navigate` push reaches the window under the same name,
-    // naming where to go (`to`), not where the page is: it is no address.
+    // navigation superseded before it committed changes no address, so the
+    // one that commits at the address the shell sent the page to, and is no
+    // Back or Forward, is the shell's own. The shell's own `navigate` push
+    // reaches the window under the same name, naming where to go (`to`),
+    // not where the page is: it is no address. The path is told before the
+    // thread, so the shell reads a thread's address with no page over it.
     this._onNavigate = (event) => {
-      const href = event.detail && event.detail.href
-      if (typeof href !== "string") return
-      const thread = threadOf(href, window.location.origin)
-      if (thread && thread !== this._canvas) this.pushEvent("switch_canvas", {canvas: thread})
+      const detail = event.detail || {}
+      if (typeof detail.href !== "string") return
+      const href = new URL(detail.href, window.location.origin).href
+      const own = detail.pop !== true && href === this._going
+      this._going = undefined
+      shown(href)
+      const thread = !own && threadOf(href, window.location.origin)
+      if (thread) this.pushEvent("switch_canvas", {canvas: thread, seen: this._seen})
     }
     window.addEventListener("phx:navigate", this._onNavigate)
     shown(window.location.href)
@@ -280,9 +297,11 @@ const ShellPage = {
     // socket dropped, and a visit's address is handed to it once more.
     this._begun = () => {
       this._path = undefined
+      this._seen = 0
+      this._going = undefined
       shown(window.location.href)
       const thread = threadOf(window.location.href, window.location.origin)
-      if (thread) this.pushEvent("switch_canvas", {canvas: thread, first: true})
+      if (thread) this.pushEvent("switch_canvas", {canvas: thread, first: true, seen: 0})
       this._visit = visitOf(window.location.href, window.location.origin)
       if (this._visit) this.pushEvent("open_visit", {share: this._visit})
       this._handBack(this._held)

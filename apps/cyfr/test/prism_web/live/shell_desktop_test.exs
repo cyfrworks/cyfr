@@ -1124,10 +1124,10 @@ defmodule PrismWeb.ShellDesktopTest do
                "keywords" => %{"controls" => "left"}
              }
 
-      render_hook(view, "switch_canvas", %{"canvas" => work.id})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work.id})
       assert_push_event(view, "chrome", %{chrome: nil})
 
-      render_hook(view, "switch_canvas", %{"canvas" => "daily"})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => "daily"})
       assert_push_event(view, "chrome", %{chrome: ^chrome})
     end
 
@@ -1409,7 +1409,7 @@ defmodule PrismWeb.ShellDesktopTest do
 
       # A card's id, from the daily thread's canvas, is no thread: the
       # screen stays.
-      render_hook(view, "switch_canvas", %{"canvas" => "daily"})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => "daily"})
       main = canvas(view).id
       verb!(view, main, :settings, %{"page" => "aqua", "ref" => card})
       _ = render(view)
@@ -1433,7 +1433,7 @@ defmodule PrismWeb.ShellDesktopTest do
           workspace.id
         )
 
-      render_hook(view, "switch_canvas", %{"canvas" => workspace.id})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => workspace.id})
       assert Frames.visible_canvas(frames(view)) == workspace.id
 
       # No page over the canvas: the thread shown asked again moves nothing.
@@ -1464,7 +1464,7 @@ defmodule PrismWeb.ShellDesktopTest do
       here = PrismWeb.DesktopLive.thread_path(route, workspace.id)
       today = PrismWeb.DesktopLive.thread_path(route, "daily")
 
-      render_hook(view, "switch_canvas", %{"canvas" => workspace.id})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => workspace.id})
       assert Frames.visible_canvas(frames(view)) == workspace.id
 
       # No page over the canvas: the brand moves nothing.
@@ -1487,7 +1487,7 @@ defmodule PrismWeb.ShellDesktopTest do
 
       # Over the daily thread's canvas, the daily thread's.
       render_hook(view, "page_shown", %{"path" => "/a/@me"})
-      render_hook(view, "switch_canvas", %{"canvas" => "daily"})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => "daily"})
       render_hook(view, "page_shown", %{"path" => "/a/@me/settings"})
       render_hook(view, "show_canvas", %{})
       assert_push_event(view, "navigate", move)
@@ -1515,7 +1515,7 @@ defmodule PrismWeb.ShellDesktopTest do
       assert Frames.visible_canvas(frames(view)) == "daily"
       assert_push_event(view, "thread_shown", %{canvas: nil})
 
-      render_hook(view, "switch_canvas", %{"canvas" => id, "first" => true, "held" => true})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => id, "first" => true, "held" => true})
       assert Frames.visible_canvas(frames(view)) == id
       assert_push_event(view, "thread_shown", %{canvas: ^id})
       refute_push_event(view, "navigate", %{to: _})
@@ -1538,14 +1538,14 @@ defmodule PrismWeb.ShellDesktopTest do
       # On the desktop's own address, which names its own thread: nothing.
       view = shell!(put_connect_params(conn, %{"_path" => PrismWeb.DesktopLive.path(route)}))
       held = %{"canvas" => workspace.id, "first" => true, "held" => true}
-      render_hook(view, "switch_canvas", held)
+      Cyfr.Test.ShellAddress.address(view, held)
       assert Frames.visible_canvas(frames(view)) == "daily"
 
       # Under a page, a thread the lookup refuses (none of the person's):
       # the page stays over the daily canvas, with no word and no move.
       view = shell!(put_connect_params(conn, %{"_path" => PrismWeb.Focus.path(route, "/files")}))
       missing = Prima.UUID7.generate_id("thread")
-      html = render_hook(view, "switch_canvas", %{held | "canvas" => missing})
+      html = Cyfr.Test.ShellAddress.address(view, %{held | "canvas" => missing})
       assert Frames.visible_canvas(frames(view)) == "daily"
       refute html =~ "This workspace thread is not here."
       refute_push_event(view, "navigate", %{to: _})

@@ -1044,7 +1044,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     assert {:error, :not_found} = Threads.day(actor, Aqua.today(me))
 
     desktop = settled_desktop!(conn)
-    render_hook(desktop, "switch_canvas", %{"canvas" => work_id})
+    Cyfr.Test.ShellAddress.address(desktop, %{"canvas" => work_id})
     {panel, _html} = open_panel(desktop)
     on_thread!(child!(panel, "aqua-panel-pane"), work_id)
     assert has_element?(panel, "#aqua-panel-today-waits", "Needs you")
@@ -1096,7 +1096,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
        %{conn: conn, me: me} do
     work = workspace!(me, "Moon report")
     desktop = settled_desktop!(conn)
-    render_hook(desktop, "switch_canvas", %{"canvas" => work.id})
+    Cyfr.Test.ShellAddress.address(desktop, %{"canvas" => work.id})
     assert screen(desktop) == work.id
 
     {panel, _html} = open_panel(desktop)
@@ -2778,7 +2778,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       # The page loaded on the chat's address, the panel closed: the
       # panel holds no pick of it, only the screen.
       view = desktop!(conn)
-      render_hook(view, "switch_canvas", %{"canvas" => team.id, "first" => true})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => team.id, "first" => true})
       panel = child!(view, "aqua-panel")
       wait_until(fn -> :sys.get_state(panel.pid).socket.assigns.screen == team.id end)
       assert is_nil(:sys.get_state(panel.pid).socket.assigns.external)
@@ -2829,7 +2829,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       {:ok, a} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "from the first")
       wait_until(fn -> has_element?(panel, chat_afloat(a)) end, 5_000, "the first chat's line")
 
-      render_hook(view, "switch_canvas", %{"canvas" => second.id})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => second.id})
       wait_until(fn -> :sys.get_state(panel.pid).socket.assigns.screen == second.id end)
 
       {:ok, b} =
@@ -2849,7 +2849,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     test "a reading of the External rows that fails tells the floating layer no chat may float",
          %{conn: conn, other: other, team: team} do
       view = desktop!(conn)
-      render_hook(view, "switch_canvas", %{"canvas" => team.id, "first" => true})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => team.id, "first" => true})
       panel = child!(view, "aqua-panel")
       wait_until(fn -> :sys.get_state(panel.pid).socket.assigns.screen == team.id end)
       {:ok, said} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "on my way")
@@ -3016,7 +3016,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     assert screen(desktop) == workspace.id
     assert has_element?(panel, "#aqua-panel-sheet")
 
-    render_hook(desktop, "switch_canvas", %{"canvas" => "daily"})
+    Cyfr.Test.ShellAddress.address(desktop, %{"canvas" => "daily"})
     assert screen(desktop) == "daily"
     send(panel.pid, {:open, :aqua, under.id})
     render(panel)

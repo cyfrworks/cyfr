@@ -289,7 +289,7 @@ defmodule PrismWeb.ShellPromptsTest do
   # page.
   defp open!(view, name) do
     subject = Map.fetch!(@placed, name)
-    render_hook(view, "switch_canvas", %{"canvas" => subject})
+    Cyfr.Test.ShellAddress.address(view, %{"canvas" => subject})
 
     case full(view, name) do
       %{visible: true} ->

@@ -114,7 +114,7 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
       "the shell to read the person's threads"
     )
 
-    render_hook(view, "switch_canvas", %{"canvas" => workspace.id})
+    Cyfr.Test.ShellAddress.address(view, %{"canvas" => workspace.id})
     {view, child!(view, "shell-browser-" <> workspace.id)}
   end
 
@@ -450,7 +450,7 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
       render_hook(browser, "browser_watch", %{"width" => 640, "height" => 640})
       assert_receive {:driver, :req, _s, %{"op" => "cast", "id" => cast}}, 5_000
 
-      render_hook(view, "switch_canvas", %{"canvas" => "daily"})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => "daily"})
       assert_receive {:driver, :uncast, _s, ^cast}, 5_000
       refute find_live_child(view, "shell-browser-" <> work.id)
     end
