@@ -476,6 +476,36 @@ defmodule PrismWeb.SystemLayerShareTest do
       {:ok, conn: conn, ctx: ctx, view: view, plans: plans, market: market, threads: threads}
     end
 
+    test "a share with everyone names everyone on this CYFR in the confirmation's open part, " <>
+           "before the passkey, on the screen that asked it and on another",
+         %{conn: conn, ctx: ctx, view: view, threads: threads} do
+      reference = tincture!(ctx, "atlas")
+      show!(view, Share.prompt(%{tincture: reference, name: "atlas"}, threads, :everyone))
+      sheet = ~s(#system-layer-dialog [data-kind="share"] form#system-layer-share)
+      wait_until(fn -> has_element?(view, sheet) end, 2_000, "the sheet")
+      assert has_element?(view, sheet <> ~s( input[name="audience"][value="everyone"][checked]))
+      view |> form(sheet) |> render_submit()
+      assert {:ok, [%{ref: ref, operation: "share.create"}]} = pending(ctx)
+      other = elsewhere!(conn, ref)
+
+      preview =
+        ~s([data-test="confirmation"][data-ref="#{ref}"] [data-test="confirmation-preview"])
+
+      wait_until(fn -> has_element?(view, preview) end, 2_000, "the owner's card")
+
+      for screen <- [view, other] do
+        open = facts(screen, preview)
+        assert open["Shared with"] == "everyone on this CYFR"
+        assert length(open["Before you share"]) == 4
+        refute Map.has_key?(details(screen, preview), "Shared with")
+      end
+    end
+
+    test "a key's prompt preset to everyone is refused: that preset is a tincture's share's alone" do
+      prompt = put_in(@prompt, [:subject, :preset], :everyone)
+      assert PrismWeb.SystemLayer.Prompt.validate(prompt) == {:error, :invalid_prompt}
+    end
+
     test "a share's confirmation is headed in one set of words on the screen that asked it " <>
            "and on another, naming the tincture or the key shared and no other kind",
          %{conn: conn, ctx: ctx, view: view, plans: plans, threads: threads} do

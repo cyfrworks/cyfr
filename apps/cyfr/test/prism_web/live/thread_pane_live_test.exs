@@ -3813,6 +3813,89 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # What the person reads when they confirm is what is shared: while a
+    # share's proof waits, a change of the sheet's choice is refused and the
+    # sheet goes on showing what was submitted, both ways round.
+    for {from, to} <- [{:everyone, :plans}, {:plans, :everyone}] do
+      test "a sheet submitted for #{from} keeps showing #{from} when #{to} is chosen while its " <>
+             "proof waits, and the share made is with #{from}",
+           %{conn: conn, here: here, thread: thread, plans: plans} do
+        audience = fn
+          :everyone -> "everyone"
+          :plans -> "shared_thread:#{plans.id}"
+        end
+
+        offer =
+          if unquote(from) == :everyone,
+            do: %{"share" => %{"tincture" => "t:local.atlas"}},
+            else: %{"share" => %{"tincture" => "t:local.atlas", "thread" => plans.id}}
+
+        row = proposed!(here, thread, offer)
+        {panel, pane} = panel_pane(conn, thread)
+        pane |> element(card(row, "sheet")) |> render_click()
+
+        submitted =
+          @share_sheet <>
+            ~s( input[name="audience"][value="#{audience.(unquote(from))}"][checked])
+
+        Prima.Test.Wait.wait_until(fn -> has_element?(panel, submitted) end, 2_000, "the sheet")
+        panel |> form(@share_sheet) |> render_submit()
+
+        assert {:ok, [%{ref: ref, operation: "share.create"}]} =
+                 Arca.PendingConfirmations.list_open(Sanctum.Context.actor(here), here.user_id)
+
+        panel
+        |> form(@share_sheet, %{"audience" => audience.(unquote(to))})
+        |> render_change()
+
+        assert has_element?(panel, submitted)
+
+        refute has_element?(
+                 panel,
+                 @share_sheet <>
+                   ~s( input[name="audience"][value="#{audience.(unquote(to))}"][checked])
+               )
+
+        assert has_element?(
+                 panel,
+                 @share_sheet <> ~s( fieldset[data-test="share-audience"][disabled])
+               )
+
+        assert has_element?(panel, ~s([data-test="confirmation"][data-ref="#{ref}"]))
+        assert tincture_shares(here) == []
+
+        Sanctum.TestContext.prove!(here, ref)
+
+        Prima.Test.Wait.wait_until(
+          fn -> tincture_shares(here) != [] end,
+          2_000,
+          "the share made once confirmed"
+        )
+
+        made = Enum.map(tincture_shares(here), &{&1.audience, &1.thread_id})
+        Cyfr.Test.Sandbox.end_views()
+
+        assert made ==
+                 if(unquote(from) == :everyone,
+                   do: [{"everyone", nil}],
+                   else: [{"thread", plans.id}]
+                 )
+      end
+    end
+
+    test "an offer whose thread sits outside its share is no offer: not drawn, and no sheet " <>
+           "opens from it",
+         %{here: here, thread: thread, plans: plans} do
+      row =
+        proposed!(here, thread, %{
+          "share" => %{"tincture" => "t:local.atlas"},
+          "thread" => plans.id
+        })
+
+      refute PrismWeb.ThreadPaneLive.drawn?(row)
+      assert {:error, {:not_found, "Offer", _}} = Aqua.offered_share(here, row.id)
+    end
+
     test "an offer that names no chat says everyone on this CYFR, and Open the sheet opens " <>
            "the sheet preset to everyone; nothing is shared until its confirm, which shares " <>
            "with everyone",
