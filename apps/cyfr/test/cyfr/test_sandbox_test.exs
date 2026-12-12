@@ -893,7 +893,16 @@ defmodule Cyfr.Test.SandboxTest do
       previous = Map.new(keys, &{&1, Application.get_env(:arca, &1)})
       Application.put_env(:arca, :test_storage, {:local, test_path})
 
+      ctx = Sanctum.TestContext.local(:api)
+
       on_exit(fn ->
+        # The sweep's kill of the busy run is noted against the athanor
+        # every test shares; registered before the sweep, this runs after it.
+        Prima.Test.Slots.clear_unreaped(
+          Opus.Slots,
+          Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+        )
+
         File.rm_rf!(test_path)
 
         for {key, value} <- previous do
@@ -905,7 +914,6 @@ defmodule Cyfr.Test.SandboxTest do
 
       Sandbox.stop_work_on_exit()
 
-      ctx = Sanctum.TestContext.local(:api)
       Sanctum.TestContext.ready!(ctx.athanor_id)
       :ok = Probe.publish_probe!(ctx)
       {:ok, ctx: ctx, seen: seen}
