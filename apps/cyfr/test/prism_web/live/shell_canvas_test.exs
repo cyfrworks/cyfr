@@ -2518,6 +2518,54 @@ defmodule PrismWeb.ShellCanvasTest do
       assert flash(view) == "This tincture is no longer shared with you."
     end
 
+    test "a visit revoked while the person's identity is paused closes at once and says the " <>
+           "words; the window behind it is not resumed until the identity is fresh",
+         %{conn: conn, user: user, everyone: share, ada_person: ada_person} do
+      stale_identity = pausable_identity!(ada_person.instance, user)
+      view = shell!(conn)
+      render_hook(view, "focus_named", %{"publisher" => "local", "name" => "clock"})
+      %{id: clock_id, key: clock_key} = Frames.active(frames(view))
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{id: visit_id, state: :live} = Frames.get(frames(view), {:full, share.id})
+
+      stale_identity.(true)
+      :ok = Sanctum.Shares.revoke(ada_person, share.id)
+      render(view)
+
+      assert Frames.get(frames(view), {:full, share.id}) == nil
+      refute has_element?(view, ~s(iframe[data-frame-id="#{visit_id}"]))
+      assert flash(view) == "This tincture is no longer shared with you."
+      assert %{state: :frozen, id: ^clock_id} = Frames.get(frames(view), clock_key)
+      assert row(clock_id).state == "suspended"
+
+      # Opened again once the identity is fresh, the address is refused.
+      stale_identity.(false)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      assert Frames.get(frames(view), {:full, share.id}) == nil
+      assert flash(view) == "This tincture is no longer shared with you."
+    end
+
+    test "a paused identity's shell is still given nothing but a revoked visit's end",
+         %{conn: conn, user: user, everyone: share, ada_person: ada_person} do
+      stale_identity = pausable_identity!(ada_person.instance, user)
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{credential_id: credential} = Frames.get(frames(view), {:full, share.id})
+
+      stale_identity.(true)
+
+      for held <- [
+            {:open_page, "/settings"},
+            Cyfr.Bus.FrameCredential.new(:suspended, user.user_id, credential)
+          ] do
+        send(view.pid, held)
+        render(view)
+        refute_push_event(view, "navigate", %{}, 50)
+        assert flash(view) == Prima.Refusal.message(:identity_stale)
+        assert %{state: :live} = Frames.get(frames(view), {:full, share.id})
+      end
+    end
+
     test "the owner's own address opens their own window, no frame naming the share and no use",
          %{ada_conn: ada_conn, everyone: share} do
       view = shell!(ada_conn)
@@ -2582,6 +2630,23 @@ defmodule PrismWeb.ShellCanvasTest do
   end
 
   defp flash(view), do: Phoenix.Flash.get(assigns(view).flash, :error)
+
+  # A remote person's identity that can be paused: the CYFR is public, so
+  # its sessions read the directory's head, and the answered function
+  # moves the head's verification past its bound (true) or back (false).
+  defp pausable_identity!(instance, user) do
+    Cyfr.Test.SanctumValues.exposure!(instance, :public)
+    identifier = Sanctum.TestContext.account!(user.user_id).identifier
+    head = from(h in Arca.Schemas.DirectoryHead, where: h.identifier == ^identifier)
+
+    fn stale? ->
+      at =
+        if stale?, do: DateTime.add(DateTime.utc_now(), -400, :second), else: DateTime.utc_now()
+
+      {1, _} = Arca.Repo.update_all(head, set: [verified_at: at])
+      :ok
+    end
+  end
 
   defp credentials_naming(share_id),
     do: Arca.Repo.all(from(f in Arca.Schemas.FrameCredential, where: f.share_id == ^share_id))

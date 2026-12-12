@@ -4337,13 +4337,23 @@ defmodule PrismWeb.ShellLive do
   # A visit's frame credential revoked by the end of its right (the
   # share's revocation or audience, the seat or the thread it names, a
   # denial): its window closes at once and says the one sentence. The
-  # shell's own revokes and suspends match no held visit and change nothing.
+  # credential is already revoked, so the frame is only forgotten; the
+  # windows left are settled only on a context that checks good now, since
+  # the news reaches a paused person too (`CyfrWeb.ContextGuard`), whose
+  # shell then resumes nothing until their next act. The shell's own
+  # revokes and suspends match no held visit and change nothing.
   def handle_info(%Cyfr.Bus.FrameCredential{kind: :revoked, id: id}, socket) do
     case Enum.find(Frames.list(socket.assigns.frames), &(&1.share && &1.credential_id == id)) do
       %{key: key} ->
+        settle =
+          case CyfrWeb.ContextGuard.check(socket.assigns.context) do
+            {:ok, ctx} -> &Frames.settle(ctx, &1)
+            {:error, _paused} -> & &1
+          end
+
         {:noreply,
          socket
-         |> frames(&Frames.discard(socket.assigns.context, &1, key))
+         |> frames(&(&1 |> Frames.forget(key) |> settle.()))
          |> put_flash(:error, @no_longer_shared)}
 
       nil ->
