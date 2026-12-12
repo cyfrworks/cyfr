@@ -402,3 +402,25 @@ func TestRestoreSaysHowToLoadTheRestoredReleasesProfile(t *testing.T) {
 		t.Errorf("the restore did not say, before its start, %q:\n%s", want, out)
 	}
 }
+
+// Every cyfr command the profile's header names is one this cyfr has: the
+// header tells root which command installs the profile.
+func TestTheProfilesHeaderNamesCommandsThatExist(t *testing.T) {
+	var named []string
+	for _, line := range strings.Split(string(apparmor.Profile), "\n") {
+		if !strings.HasPrefix(line, "#") {
+			continue
+		}
+		for _, m := range regexp.MustCompile("`cyfr ([a-z][a-z-]*)`").FindAllStringSubmatch(line, -1) {
+			named = append(named, m[1])
+		}
+	}
+	if len(named) == 0 {
+		t.Fatal("the profile's header names no command that installs it")
+	}
+	for _, name := range named {
+		if c, _, err := rootCmd.Find([]string{name}); err != nil || c.Name() != name {
+			t.Errorf("the profile's header names `cyfr %s`, which is no command", name)
+		}
+	}
+}
