@@ -245,6 +245,30 @@ defmodule PrismWeb.ActivitiesLiveTest do
     assert html =~ "page-three"
   end
 
+  test "a request shown off the list stays open across a refresh, and the list never calls itself empty above it",
+       %{conn: conn} do
+    ctx = athanor_context()
+    decision = decision(ctx, tool: "execution", action: "run")
+    :ok = Sanctum.Decisions.open(ctx, decision, %{input: %{"reference" => "kept-open"}})
+
+    # The source filter leaves its row, and every other, off the list.
+    {view, _html} = mount_athanor(conn, "/activities?id=#{ctx.request_id}&source=tincture")
+    settled_render(view)
+    assert has_element?(view, "#activity-focus", "kept-open")
+    refute render(view) =~ "No activity yet."
+
+    send(view.pid, :do_refresh)
+    settled_render(view)
+    assert has_element?(view, "#activity-focus", "kept-open")
+    refute render(view) =~ "No activity yet."
+
+    # Closed, it stays closed through the next refresh.
+    view |> element("#activity-focus button", "Close") |> render_click()
+    send(view.pid, :do_refresh)
+    settled_render(view)
+    refute has_element?(view, "#activity-focus")
+  end
+
   # An execution row of another athanor under `request_id`, written as the
   # store holds it: nobody is seated there to start a run.
   defp foreign_execution!(athanor_id, request_id) do

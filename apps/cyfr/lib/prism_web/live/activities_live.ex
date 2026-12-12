@@ -452,7 +452,12 @@ defmodule PrismWeb.ActivitiesLive do
 
       <.live_loading :if={@loading} message="Loading activity…" />
       <.live_error :if={!@loading && @error} message={@error} />
-      <.live_empty :if={!@loading && !@error && @decisions == []} message="No activity yet." />
+      <%!-- A request shown off the list (`#activity-focus`) is activity:
+           the list says nothing of being empty above it. --%>
+      <.live_empty
+        :if={!@loading && !@error && @decisions == [] && is_nil(@expanded_id)}
+        message="No activity yet."
+      />
 
       <div
         :if={!@loading && @expanded_id && !Enum.any?(@decisions, &(&1.request_id == @expanded_id))}
