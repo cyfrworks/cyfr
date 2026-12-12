@@ -5,9 +5,10 @@
 // elsewhere). navigator.platform is deprecated, so prefer the User-Agent
 // Client Hints platform ("macOS", "iOS") where the browser provides it
 // (Chromium) and fall back to navigator.platform ("MacIntel", "iPhone",
-// ...) on Safari and Firefox, which still ship it. The final "" keeps the
-// regex off `undefined` in an environment that exposes neither.
-export const isMac = /Mac|iP(od|hone|ad)|iOS/.test(
+// ...) on Safari and Firefox, which still ship it, in either case. The
+// final "" keeps the regex off `undefined` in an environment that exposes
+// neither.
+export const isMac = /mac|ip(od|hone|ad)|ios/i.test(
   navigator.userAgentData?.platform ?? navigator.platform ?? ""
 )
 
