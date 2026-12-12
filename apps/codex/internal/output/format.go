@@ -42,23 +42,52 @@ func Table(headers []string, rows []map[string]string) {
 	w.Flush()
 }
 
-// KeyValue prints a map as key: value pairs, sorted by key.
+// KeyValue prints a map as key: value pairs, sorted by key. A nested map's
+// pairs are rows under its key, indented two spaces, and a list's items
+// rows marked "- "; an empty one reads none. The values of every depth
+// line up in one column.
 func KeyValue(data map[string]any) {
+	keyValues("", data)
+}
+
+func keyValues(indent string, data map[string]any) {
 	keys := make([]string, 0, len(data))
 	for k := range data {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-
 	for _, k := range keys {
-		v := data[k]
-		switch val := v.(type) {
-		case map[string]any, []any:
-			jsonBytes, _ := json.MarshalIndent(val, "                     ", "  ")
-			fmt.Printf("%-20s %s\n", k+":", string(jsonBytes))
-		default:
-			fmt.Printf("%-20s %v\n", k+":", val)
+		row(indent, k+":", data[k])
+	}
+}
+
+// row prints label and its value at indent: a scalar beside it, a nested
+// value under it.
+func row(indent, label string, v any) {
+	switch val := v.(type) {
+	case map[string]any:
+		if len(val) == 0 {
+			fmt.Printf("%-20s none\n", indent+label)
+			return
 		}
+		fmt.Println(indent + label)
+		keyValues(indent+"  ", val)
+	case []any:
+		if len(val) == 0 {
+			fmt.Printf("%-20s none\n", indent+label)
+			return
+		}
+		fmt.Println(indent + label)
+		for _, item := range val {
+			switch item.(type) {
+			case map[string]any, []any:
+				row(indent+"  ", "-", item)
+			default:
+				fmt.Printf("%s  - %v\n", indent, item)
+			}
+		}
+	default:
+		fmt.Printf("%-20s %v\n", indent+label, val)
 	}
 }
 

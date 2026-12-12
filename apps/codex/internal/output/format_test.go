@@ -114,3 +114,26 @@ func TestSuccess_Output(t *testing.T) {
 		t.Errorf("expected 'operation complete', got %q", trimmed)
 	}
 }
+
+// A nested value is shown as rows under its key, never as a JSON block.
+func TestKeyValue_NestedValuesAreRows(t *testing.T) {
+	out := captureStdout(t, func() {
+		KeyValue(map[string]any{
+			"services": map[string]any{"arca": "ok", "registry": "unreachable"},
+			"names":    []any{"one", "two"},
+			"empty":    []any{},
+			"status":   "ok",
+		})
+	})
+	want := "empty:               none\n" +
+		"names:\n" +
+		"  - one\n" +
+		"  - two\n" +
+		"services:\n" +
+		"  arca:              ok\n" +
+		"  registry:          unreachable\n" +
+		"status:              ok\n"
+	if out != want {
+		t.Errorf("got:\n%s\nwant:\n%s", out, want)
+	}
+}

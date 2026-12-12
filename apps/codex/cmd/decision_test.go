@@ -107,3 +107,21 @@ func TestDecisionCommandTree(t *testing.T) {
 		t.Error("log correlate's help names the decisions it answers")
 	}
 }
+
+// cyfr log list shows each row's request id beside its call id: the call id
+// is what log get reads, the request id what correlate reads.
+func TestLogList_ShowsTheRequestIdBesideTheCallId(t *testing.T) {
+	srv := newCLIServer(t, "", `{"logs":[{"id":"call_1","request_id":"req_1","tool":"storage","action":"get","status":"success","duration_ms":3,"timestamp":"2026-12-01T00:00:00Z"}]}`)
+	out, err := runCLI(t, srv, "log", "list")
+	if err != nil {
+		t.Fatalf("log list answered %v:\n%s", err, out)
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("want a header, its rule and one row, got:\n%s", out)
+	}
+	header, row := strings.Fields(lines[0]), strings.Fields(lines[2])
+	if len(header) < 2 || header[0] != "id" || header[1] != "request_id" || len(row) < 2 || row[0] != "call_1" || row[1] != "req_1" {
+		t.Errorf("want the request id beside the call id, got:\n%s", out)
+	}
+}

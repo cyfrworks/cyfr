@@ -3,7 +3,11 @@
 
 package cmd
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/cyfr/codex/internal/config"
+)
 
 func TestValidateContextURL(t *testing.T) {
 	valid := []string{
@@ -43,4 +47,31 @@ func TestIsLoopbackHost(t *testing.T) {
 			t.Errorf("expected %q to be non-loopback", h)
 		}
 	}
+}
+
+// The first context a person adds, while none they chose is active, is the
+// one later commands use; a context added after it leaves the choice alone.
+func TestContextAdd_TheFirstBecomesActive(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	if _, err := runCommand(t, t.Context(), "context", "add", "oren", "http://h-oren.localhost:4050"); err != nil {
+		t.Fatal(err)
+	}
+	if got := currentContext(t); got != "oren" {
+		t.Fatalf("after the first context add the active context is %q, want oren", got)
+	}
+	if _, err := runCommand(t, t.Context(), "context", "add", "staging", "https://staging.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if got := currentContext(t); got != "oren" {
+		t.Errorf("a second context add made %q active, want oren kept", got)
+	}
+}
+
+func currentContext(t *testing.T) string {
+	t.Helper()
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg.CurrentContext
 }
