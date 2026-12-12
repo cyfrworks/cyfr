@@ -654,6 +654,13 @@ defmodule PrismWeb.AquaLiveTest do
     on_exit(fn -> PrismWeb.ModelCatalog.forget(Cyfr.Test.Instances.a(), athanor.id) end)
   end
 
+  # The runs of the brain `ref` in the person's athanor, oldest first.
+  defp runs(ctx, ref) do
+    Sanctum.Context.actor(ctx)
+    |> Arca.Execution.list(status: :all)
+    |> Enum.filter(&String.starts_with?(&1.reference, ref))
+  end
+
   # What the page's picker offers, and the reference each provider names.
   defp picker(view) do
     assigns = :sys.get_state(view.pid).socket.assigns
@@ -2084,8 +2091,8 @@ defmodule PrismWeb.AquaLiveTest do
     # hold for it (`PrismWeb.AquaLive.programs_panel/1`): only a provider
     # that listed models reads connected, and only a refused key of the
     # person's own is theirs to replace.
-    test "a saved key reads one state at a time: asked, key saved, connected, no models, " <>
-           "no answer, or not connected with the way to replace it" do
+    test "a saved key reads one state at a time: asked, not asked yet, not allowed, connected, " <>
+           "no models, no answer, or not connected with the way to replace it" do
       brain = %{
         provider: "openai",
         ref: "r:local.openai",
@@ -2109,35 +2116,46 @@ defmodule PrismWeb.AquaLiveTest do
 
         %{
           state: words.(~s(#aqua-key-openai [data-test="key-state"])),
-          replace: words.(~s(#aqua-key-openai [data-test="replace-key"]))
+          replace: words.(~s(#aqua-key-openai [data-test="replace-key"])),
+          list: words.(~s(#aqua-key-openai [data-test="list-models"]))
         }
       end
 
       # The page's first listing is still out.
-      assert row.(%{models_loaded: false}) == %{state: ["Asking…"], replace: []}
+      assert row.(%{models_loaded: false}) == %{state: ["Asking…"], replace: [], list: []}
 
-      # The listing came back with nothing for it.
-      assert row.(%{}) == %{state: ["Key saved"], replace: []}
+      # The listing came back with nothing for it: no answer of the
+      # person's covers its line yet, and only their press asks it.
+      assert row.(%{}) == %{state: ["Not asked yet"], replace: [], list: ["List its models"]}
+
+      # Its press is out, and then the person answered its card no.
+      assert row.(%{key_asks: %{"openai" => :asking}}) ==
+               %{state: ["Asking…"], replace: [], list: []}
+
+      assert row.(%{key_asks: %{"openai" => :denied}}) ==
+               %{state: ["Not allowed"], replace: [], list: ["List its models"]}
 
       assert row.(%{models_by_provider: %{"openai" => ["m-1", "m-2"]}}) ==
-               %{state: ["Connected · 2 models"], replace: []}
+               %{state: ["Connected · 2 models"], replace: [], list: []}
 
       # The key was taken and there is nothing to choose.
       assert row.(%{models_by_provider: %{"openai" => []}}) == %{
                state: ["No models"],
-               replace: []
+               replace: [],
+               list: []
              }
 
       # No answer is not a refused key: nothing to replace.
       assert row.(%{model_errors: %{"openai" => "the listing did not answer"}}) ==
-               %{state: ["No answer"], replace: []}
+               %{state: ["No answer"], replace: [], list: []}
 
       refused = %{model_refused: %{"openai" => "invalid x-api-key"}}
 
       assert row.(refused) ==
                %{
                  state: ["Not connected"],
-                 replace: ["If the key is wrong, replace it in the Vault with its Rotate button."]
+                 replace: ["If the key is wrong, replace it in the Vault with its Rotate button."],
+                 list: []
                }
 
       # The link is the Vault's, on the words that name it.
@@ -2152,17 +2170,19 @@ defmodule PrismWeb.AquaLiveTest do
       shared = %{brain | shared: %{owner: "Mira", person_daily: nil}}
 
       assert row.(Map.put(refused, :providers, {:ok, [shared]})) ==
-               %{state: ["Not connected"], replace: []}
+               %{state: ["Not connected"], replace: [], list: []}
 
       assert %{state: ["Asking…"]} = row.(%{providers: {:ok, [shared]}, models_loaded: false})
-      assert %{state: ["Not asked yet"]} = row.(%{providers: {:ok, [shared]}})
+
+      assert %{state: ["Not asked yet"], list: ["List its models"]} =
+               row.(%{providers: {:ok, [shared]}})
 
       # A brain that takes no key has none saved and none to replace.
       keyless = %{brain | need: nil}
-      assert %{state: ["Ready"]} = row.(%{providers: {:ok, [keyless]}})
+      assert %{state: ["Ready"], list: []} = row.(%{providers: {:ok, [keyless]}})
 
       assert row.(Map.put(refused, :providers, {:ok, [keyless]})) ==
-               %{state: ["Not connected"], replace: []}
+               %{state: ["Not connected"], replace: [], list: []}
     end
 
     # A member's row reads its key as the key's row reads it, and Aqua on
@@ -2266,6 +2286,58 @@ defmodule PrismWeb.AquaLiveTest do
       state = ~s(#aqua-key-openai [data-test="key-state"])
       settled(fn -> words(view, state) == ["No models"] end, "the empty list")
       assert has_element?(view, ~s([data-test="new-member-waits"]))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A key saved and never asked: the page's listing runs nothing for it
+    # (no answer of the person's covers its line), and its row's List its
+    # models runs the brain once as Aqua in the person's own watched
+    # context, where a line no answer covers asks them on their card. Its
+    # models fill the row, and the crew form offers the key.
+    test "a key never asked reads not asked yet, and its List its models runs the brain as " <>
+           "Aqua on the press and offers the key to the crew form",
+         %{conn: conn, ctx: ctx} do
+      ref = "r:local.openai"
+
+      publish_brain!(ctx, "openai", %{
+        "api_key" => %{
+          "type" => "api_key:keyed.test",
+          "reason" => "to call the model with your key",
+          "fields" => ["KEYED_API_KEY"],
+          "required" => true,
+          "hosts" => ["api.keyed.example"]
+        }
+      })
+
+      {:ok, _entry} =
+        Sanctum.TestContext.create_vault(ctx, %{
+          name: "keyed key",
+          kind: "api_key",
+          provider_hint: "keyed.test",
+          fields: %{"KEYED_API_KEY" => "sk-made-up"},
+          destination: %{"hosts" => ["api.keyed.example"]},
+          disclose: true
+        })
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      key = "#aqua-key-openai"
+      state = key <> ~s( [data-test="key-state"])
+      settled(fn -> words(view, state) == ["Not asked yet"] end, "the listing's answer")
+      assert has_element?(view, ~s([data-test="new-member-waits"]))
+      assert runs(ctx, ref) == []
+
+      view |> element(key <> ~s( [data-test="list-models"])) |> render_click()
+
+      Prima.Test.Wait.wait_until(
+        fn -> words(view, state) == ["Connected · one model"] end,
+        10_000,
+        "the press's listing"
+      )
+
+      assert [%{caller: "agent:aqua", origin: "interactive"}] = runs(ctx, ref)
+      refute has_element?(view, key <> ~s( [data-test="list-models"]))
+      refute has_element?(view, ~s([data-test="new-member-waits"]))
+      assert has_element?(view, "#aqua-new-member-open")
       Cyfr.Test.Sandbox.end_views()
     end
 

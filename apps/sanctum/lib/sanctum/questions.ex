@@ -421,6 +421,20 @@ defmodule Sanctum.Questions do
   end
 
   @doc """
+  Whether the context's person answered no to a line of the run rooted
+  at `execution_id`, on its card or by a standing deny: `{:ok, boolean}`;
+  a store that cannot answer is `{:error, :unavailable}`. Only the
+  person's own questions count: another's no reads false.
+  """
+  @spec denied?(Context.t(), String.t()) :: {:ok, boolean()} | {:error, :unavailable}
+  def denied?(%Context{} = ctx, execution_id) when is_binary(execution_id) do
+    case Store.denied_in_run?(Context.actor(ctx), execution_id) do
+      {:ok, denied} -> {:ok, denied}
+      {:error, _unread} -> {:error, :unavailable}
+    end
+  end
+
+  @doc """
   What the newest question of the turn `turn_id`'s step `step_id` answers
   now, as `decision/2` answers one by its ref: `{:answer, answer}` or
   `{:pending, ref}`, and `none(invalid)` when the step asked none. The

@@ -84,9 +84,9 @@ defmodule Aqua do
   @spec models(Context.t()) :: {:ok, map()} | {:error, :forbidden | :unavailable}
   defdelegate models(ctx), to: Models, as: :catalogue
 
-  @doc "One brain asked for its models. See `Aqua.Models.models/2`."
+  @doc "One brain asked for its models on the person's demand. See `Aqua.Models.models/2`."
   @spec models(Context.t(), String.t()) ::
-          {:ok, [String.t()]} | :unasked | {:refused, String.t()} | {:error, String.t()}
+          {:ok, [String.t()]} | :denied | {:refused, String.t()} | {:error, String.t()}
   defdelegate models(ctx, ref), to: Models
 
   @doc "Every brain the athanor can connect. See `Aqua.Models.providers/1`."
