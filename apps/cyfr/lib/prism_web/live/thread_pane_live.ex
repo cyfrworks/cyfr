@@ -1949,11 +1949,11 @@ defmodule PrismWeb.ThreadPaneLive do
               <span>Reading the models…</span>
           <% end %>
         </div>
-        <p :if={@models_unread} data-test="models-unread" class="aqua-panel-menu-row">
-          <span>
-            The list of models cannot be read right now.
-            <button type="button" phx-click="read_models" class="underline">Try again</button>
-          </span>
+        <%!-- Not a menu row: a row's first child keeps its width, and the
+              sentence must wrap so its button stays inside the menu. --%>
+        <p :if={@models_unread} data-test="models-unread" class="px-1.5 py-1">
+          The list of models cannot be read right now.
+          <button type="button" phx-click="read_models" class="underline">Try again</button>
         </p>
         <div class="aqua-panel-menu-row" title="Aqua or the crew member this thread is on">
           <span>Aqua or crew member</span>
