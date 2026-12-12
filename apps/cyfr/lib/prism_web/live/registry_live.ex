@@ -11,7 +11,9 @@ defmodule PrismWeb.RegistryLive do
   Sources:
     * Personal namespace — from `@personal_namespace_slug` (set by `PrismWeb.Focus`).
     * The namespaces whose push tokens this CYFR holds — `registry.whoami`,
-      which also names a stored token that does not open.
+      which also names a stored token that does not open. The page says the
+      person's name and the tokens held as two facts, and manages only a
+      namespace a token is held for.
 
   For each owned namespace we call `entry.discover` (which hits
   `/v1/entries?namespace=<slug>` on cyfr.run) and merge results into a
@@ -68,6 +70,7 @@ defmodule PrismWeb.RegistryLive do
       |> assign(:page_title, "My Registry")
       |> assign(:active_nav, "registry")
       |> assign(:namespaces, [])
+      |> assign(:held, nil)
       |> assign(:damaged, [])
       |> assign(:entries, [])
       |> assign(:loading, true)
@@ -199,7 +202,7 @@ defmodule PrismWeb.RegistryLive do
 
   # ---- A namespace's push tokens and members ----
   def handle_event("manage", %{"slug" => slug}, socket) do
-    if slug in socket.assigns.namespaces do
+    if slug in (socket.assigns.held || []) do
       {:noreply, socket |> assign(:managing, slug) |> assign_managed_idle() |> load_managed()}
     else
       {:noreply, socket}
@@ -580,17 +583,21 @@ defmodule PrismWeb.RegistryLive do
 
   defp managed(socket, _slug, _managed), do: socket
 
-  # The namespaces read are the personal one and those whose push tokens
-  # this CYFR holds (`registry.whoami`); a refusal of that read is the
-  # page's error.
+  # What this CYFR holds is `registry.whoami`'s one answer: the namespaces
+  # of the push tokens stored here (`held`, nil when the read is refused,
+  # which is then the page's error) and the rows that do not open. The
+  # entries listed are those of the person's name and of every held
+  # namespace.
   defp read_registry(ctx, personal) do
     case call_tool(ctx, "registry/whoami", %{}) do
-      {:ok, %{push_tokens: held, damaged_credentials: damaged}} ->
-        namespaces = owned_namespaces(personal, held)
+      {:ok, %{push_tokens: tokens, damaged_credentials: damaged}} ->
+        held = Enum.map(tokens, & &1.namespace)
+        namespaces = listed_namespaces(personal, held)
 
         %{
           terms: terms(ctx),
           namespaces: namespaces,
+          held: held,
           damaged: Enum.map(damaged, & &1.id),
           entries: fetch_entries(ctx, namespaces)
         }
@@ -598,22 +605,27 @@ defmodule PrismWeb.RegistryLive do
       {:error, reason} ->
         %{
           terms: terms(ctx),
-          namespaces: owned_namespaces(personal, []),
+          namespaces: listed_namespaces(personal, []),
+          held: nil,
           damaged: [],
           entries: {:error, reason}
         }
     end
   end
 
-  defp loaded(socket, %{terms: terms, namespaces: namespaces, damaged: damaged, entries: entries}) do
+  defp loaded(
+         socket,
+         %{terms: terms, namespaces: namespaces, held: held, damaged: damaged} = read
+       ) do
     socket =
       socket
       |> assign(:terms, terms)
       |> assign(:namespaces, namespaces)
+      |> assign(:held, held)
       |> assign(:damaged, damaged)
       |> assign(:loading, false)
 
-    case entries do
+    case read.entries do
       {:ok, entries} -> socket |> assign(:entries, entries) |> assign(:error, nil)
       {:error, err} -> socket |> assign(:entries, []) |> assign(:error, error_message(err))
     end
@@ -621,8 +633,8 @@ defmodule PrismWeb.RegistryLive do
 
   # Personal-namespace slug is already computed by `PrismWeb.Focus`; a slug
   # that is also held is listed once.
-  defp owned_namespaces(personal, held) do
-    [personal | Enum.map(held, & &1.namespace)]
+  defp listed_namespaces(personal, held) do
+    [personal | held]
     |> Enum.reject(&(not is_binary(&1) or &1 == ""))
     |> Enum.uniq()
     |> Enum.sort()
@@ -754,7 +766,7 @@ defmodule PrismWeb.RegistryLive do
       </div>
 
       <div :if={!@loading}>
-        <div :if={@namespaces == [] && !@error}>
+        <div :if={@namespaces == [] && @damaged == [] && !@error}>
           <.empty_state message="You haven't claimed a namespace on the registry yet." />
         </div>
 
@@ -840,25 +852,33 @@ defmodule PrismWeb.RegistryLive do
           </table>
         </.card>
 
-        <.card :if={@namespaces != []} class="mt-6">
-          <h3 class="text-sm font-semibold text-white">Your namespaces</h3>
-          <p class="text-xs text-gray-400 mt-1">
-            Push tokens let a CYFR publish to a namespace; a publisher namespace's administrators add and remove its members.
-          </p>
-          <ul class="mt-3 divide-y divide-gray-800">
-            <li :for={ns <- @namespaces} class="flex items-center justify-between gap-3 py-2">
-              <span class="font-mono text-sm text-gray-300">{ns}</span>
-              <button
-                type="button"
-                phx-click="manage"
-                phx-value-slug={ns}
-                class="px-3 py-1.5 text-xs rounded bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700 disabled:opacity-50 whitespace-nowrap"
-              >
-                Manage
-              </button>
-            </li>
-          </ul>
-        </.card>
+        <div :if={@held} id="registry-held" class="mt-6">
+          <.card>
+            <h3 class="text-sm font-semibold text-white">Your name and push tokens</h3>
+            <p :if={@personal_namespace_slug} class="text-sm text-gray-300 mt-2">
+              Your name at the registry: <span class="font-mono">{@personal_namespace_slug}</span>
+            </p>
+            <p class="text-xs text-gray-400 mt-2">
+              A push token lets this CYFR publish to a namespace and manage its tokens; a publisher namespace's administrators add and remove its members.
+            </p>
+            <p :if={@held == []} class="text-sm text-gray-400 mt-3">
+              This CYFR holds no push token of yours: Sync push tokens asks the registry for them.
+            </p>
+            <ul :if={@held != []} class="mt-3 divide-y divide-gray-800">
+              <li :for={ns <- @held} class="flex items-center justify-between gap-3 py-2">
+                <span class="font-mono text-sm text-gray-300">{ns}</span>
+                <button
+                  type="button"
+                  phx-click="manage"
+                  phx-value-slug={ns}
+                  class="px-3 py-1.5 text-xs rounded bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700 disabled:opacity-50 whitespace-nowrap"
+                >
+                  Manage
+                </button>
+              </li>
+            </ul>
+          </.card>
+        </div>
 
         <.card :if={@managing} class="mt-6">
           <div class="flex items-start justify-between gap-4">
