@@ -1581,11 +1581,36 @@ defmodule Sanctum.SharedThreadsReadThenWriteTest do
     assert {{:error, {:not_found, "Thread", _}}, _} =
              read.(fn _ -> SharedThreads.mark_read(instance(), bob, thread.id) end)
 
-    # Its pause follows its read of the reader's own archive through their
-    # seat; its lines are then read through that seat again, which the
-    # removal took.
-    assert {{:error, {:not_found, "Thread", _}}, _late} =
+    # One statement: its pause follows its only read, so it answers the
+    # thread as it stood before the removal.
+    assert {{:ok, %{messages: tail}}, late} =
              read.(fn _ -> SharedThreads.tail(instance(), bob, thread.id, 50) end)
+
+    assert "EARLY" in Enum.map(tail, & &1.content)
+    refute late in Enum.map(tail, & &1.id)
+  end
+
+  test "a tail paused after its read and archived meanwhile shows no line posted after",
+       %{bob: bob, carol: carol, thread: thread} do
+    test = self()
+
+    task =
+      Task.async(fn ->
+        Process.put(@pause, test)
+        SharedThreads.tail(instance(), bob, thread.id, 20)
+      end)
+
+    assert_receive {:paused, reader}, 5_000
+    {:ok, _} = SharedThreads.archive(instance(), bob, thread.id)
+    {:ok, _} = SharedThreads.post(instance(), carol, thread.id, "AFTER ARCHIVE")
+    send(reader, :continue)
+
+    # One statement: its pause follows its only read, so it answers the
+    # thread as it stood before the archive, never a line posted after it.
+    assert {:ok, %{messages: []}} = Task.await(task, 10_000)
+
+    assert {:error, {:not_found, "Thread", _}} =
+             SharedThreads.tail(instance(), bob, thread.id, 20)
   end
 
   test "listed, paused after its one read, shows neither a newcomer nor a later count",

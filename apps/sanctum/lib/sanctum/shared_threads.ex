@@ -276,31 +276,34 @@ defmodule Sanctum.SharedThreads do
   messages someone else wrote past it (`unread`), and its newest `count`
   messages, oldest first (`Aqua.RoomExcerpt`); the person's closed panel
   reads the newest lines it floats here too (`PrismWeb.AquaPanelLive`).
-  All three come from one read of the store
-  (`Arca.SharedMessages.read_tail/4`), so they agree however the thread
-  moves meanwhile; whether they archived it is read through their seat
-  just before. Any other thread answers as a missing one.
+  All of it, whether the thread is closed and whether they archived it
+  included, comes from one read of the store
+  (`Arca.SharedMessages.read_tail/4`), so it agrees however the thread
+  moves meanwhile: an archive just before is never read past. Any other
+  thread answers as a missing one.
   """
   @spec tail(Prima.Instance.t(), String.t(), String.t(), pos_integer()) ::
           {:ok, %{read_seq: non_neg_integer(), unread: non_neg_integer(), messages: [map()]}}
           | {:error, term()}
   def tail(instance, user_id, thread_id, count)
       when is_binary(user_id) and is_binary(thread_id) and is_integer(count) and count > 0 do
-    with {:ok, thread} <- seated(instance, user_id, thread_id),
-         true <- listed?(thread) || missing(thread_id) do
-      case Arca.SharedMessages.read_tail(server(instance), thread_id, user_id, count) do
-        {:ok, %{archived_at: nil, read_seq: read_seq, unread: unread, messages: rows}} ->
-          {:ok, %{read_seq: read_seq, unread: unread, messages: Enum.map(rows, &message/1)}}
+    case Arca.SharedMessages.read_tail(server(instance), thread_id, user_id, count) do
+      {:ok, %{archived_at: nil, seat_archived_at: nil} = tail} ->
+        {:ok,
+         %{
+           read_seq: tail.read_seq,
+           unread: tail.unread,
+           messages: Enum.map(tail.messages, &message/1)
+         }}
 
-        {:ok, %{archived_at: %DateTime{}}} ->
-          missing(thread_id)
+      {:ok, %{}} ->
+        missing(thread_id)
 
-        {:error, :not_found} ->
-          missing(thread_id)
+      {:error, :not_found} ->
+        missing(thread_id)
 
-        {:error, reason} ->
-          unavailable(reason)
-      end
+      {:error, reason} ->
+        unavailable(reason)
     end
   end
 
@@ -1221,11 +1224,6 @@ defmodule Sanctum.SharedThreads do
       {:error, reason} -> unavailable(reason)
     end
   end
-
-  # A thread a person's list shows, among those they hold a seat in: an
-  # open one they did not archive (`tail/4`).
-  defp listed?(%{archived_at: nil, seat_archived_at: nil}), do: true
-  defp listed?(_thread), do: false
 
   # A thread gone is no one's to list: `nil`, which every person drops.
   defp listed_thread(instance, thread_id) do
