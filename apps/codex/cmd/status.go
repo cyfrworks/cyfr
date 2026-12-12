@@ -52,7 +52,7 @@ var statusCmd = &cobra.Command{
 			output.JSON(result)
 		} else {
 			fmt.Printf("cyfr v%s (commit: %s, built: %s)\n\n", version.Version, version.Commit, version.Date)
-			output.KeyValue(result)
+			output.KeyValue(statusRows("", result))
 
 			// Hint if registry is not reachable
 			if services, ok := result["services"].(map[string]any); ok {
@@ -67,6 +67,23 @@ var statusCmd = &cobra.Command{
 		}
 		return nil
 	},
+}
+
+// statusRows is the status answer as one row per value: a nested map's
+// values under its key joined by a dot (services.arca), so the renderer
+// prints no JSON block.
+func statusRows(prefix string, values map[string]any) map[string]any {
+	rows := make(map[string]any, len(values))
+	for k, v := range values {
+		if nested, ok := v.(map[string]any); ok && len(nested) > 0 {
+			for nk, nv := range statusRows(prefix+k+".", nested) {
+				rows[nk] = nv
+			}
+			continue
+		}
+		rows[prefix+k] = v
+	}
+	return rows
 }
 
 // noCYFRHere refuses a call to this computer's own loopback where CYFR's
