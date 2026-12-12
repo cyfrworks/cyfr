@@ -231,9 +231,9 @@ defmodule PrismWeb.SystemLayerShareTest do
       end
     end
 
-    test "a share prompt carries no preset but the administrator's setup's or a thread's, " <>
-           "which only starts the choice drawn" do
-      for preset <- [:everyone, "setup", %{"audience" => "everyone"}, nil] do
+    test "a share prompt carries no preset but the administrator's setup's, everyone or a " <>
+           "thread's, which only starts the choice drawn" do
+      for preset <- [:anyone, "setup", "everyone", %{"audience" => "everyone"}, nil] do
         prompt = put_in(@prompt, [:subject, :preset], preset)
 
         assert PrismWeb.SystemLayer.Prompt.validate(prompt) == {:error, :invalid_prompt},
@@ -250,6 +250,14 @@ defmodule PrismWeb.SystemLayerShareTest do
                "person_daily" => "50",
                "total_daily" => ""
              }
+
+      # Everyone's starts the choice at everyone, with the caps empty.
+      assert {:ok, everyone} =
+               PrismWeb.SystemLayer.Prompt.validate(
+                 Share.prompt(%{tincture: "t:local.atlas", name: "atlas"}, @threads, :everyone)
+               )
+
+      assert Share.drawn(everyone) == %{"audience" => "everyone"}
 
       # A change the person made replaces it; no preset, nothing chosen.
       chosen = %{"audience" => "shared_thread:sth_pair"}
