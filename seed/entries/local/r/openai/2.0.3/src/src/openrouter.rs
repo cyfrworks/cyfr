@@ -256,7 +256,7 @@ impl Assemble for Assembly {
         let Ok(data) = serde_json::from_str::<Value>(&frame.data) else {
             return;
         };
-        if let Some(error) = data.get("error") {
+        if let Some(error) = chat::error_of(&data) {
             self.error = Some(error.clone());
             return;
         }

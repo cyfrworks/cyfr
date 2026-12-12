@@ -320,7 +320,7 @@ pub async fn read<H: Host>(
 
 /// Whether a body is a JSON object holding the provider's error.
 fn carries_error(bytes: &[u8]) -> bool {
-    serde_json::from_slice::<Value>(bytes).is_ok_and(|value| value.get("error").is_some())
+    serde_json::from_slice::<Value>(bytes).is_ok_and(|value| chat::error_of(&value).is_some())
 }
 
 /// The error a stream's event named `error` carries: its data, as JSON

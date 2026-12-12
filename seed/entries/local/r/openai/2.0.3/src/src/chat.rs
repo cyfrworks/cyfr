@@ -312,7 +312,7 @@ pub async fn get_json<H: Host>(host: &H, url: String) -> Result<Value, Declined>
         declined(DeclineKind::ProviderError, format!("unreadable provider body: {e}"))
     })?;
     // The provider's error object is its error whatever status carried it.
-    if value.get("error").is_some() {
+    if error_of(&value).is_some() {
         return Err(refusal(status, &bytes, None));
     }
     Ok(value)
@@ -366,7 +366,7 @@ pub fn refusal(status: u16, body: &[u8], broke: Option<Error>) -> Declined {
     let text = String::from_utf8_lossy(body);
     if broke.is_none() {
         let shaped = serde_json::from_str::<Value>(&text).ok().and_then(|provider| {
-            let error = provider.get("error")?;
+            let error = error_of(&provider)?;
             with_message(kind, error, provider.to_string())
         });
         if let Some(declined) = shaped {
@@ -390,6 +390,13 @@ pub fn refusal(status: u16, body: &[u8], broke: Option<Error>) -> Declined {
         }
     };
     declined(kind, message)
+}
+
+/// The provider's error object a JSON answer carries: its member named
+/// `error`, when it has one that is not null. A null error is no error:
+/// some services send it beside every success.
+pub fn error_of(value: &Value) -> Option<&Value> {
+    value.get("error").filter(|error| !error.is_null())
 }
 
 /// An error a provider's stream reported, carried once: its message, with
