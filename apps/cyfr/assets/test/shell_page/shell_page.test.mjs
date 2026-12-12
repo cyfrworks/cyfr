@@ -7,14 +7,23 @@ import {afterEach, beforeEach, describe, test} from "node:test"
 import ShellPage, {desktopKey, focusOf, heldOf, shellKeyOf, threadOf, visitOf} from "../../js/hooks/shell_page.js"
 
 const ORIGIN = "https://cyfr.example"
+// The window's listeners by event type, each type's one function calling
+// every listener of that type.
 let windowListeners
 function at(href) {
   windowListeners = {}
   globalThis.window = {
     location: {origin: ORIGIN, href: ORIGIN + href},
-    addEventListener: (type, fn) => (windowListeners[type] = fn),
+    addEventListener: (type, fn) => {
+      if (!windowListeners[type]) {
+        const heard = new Set()
+        windowListeners[type] = Object.assign((event) => [...heard].forEach((each) => each(event)), {heard})
+      }
+      windowListeners[type].heard.add(fn)
+    },
     removeEventListener: (type, fn) => {
-      if (windowListeners[type] === fn) delete windowListeners[type]
+      const listeners = windowListeners[type]
+      if (listeners && listeners.heard.delete(fn) && listeners.heard.size === 0) delete windowListeners[type]
     }
   }
 }
@@ -38,9 +47,32 @@ afterEach(() => {
   delete globalThis.history
 })
 
-// The hook as LiveView mounts it: the shell's pushes it handles, the
-// events it pushes (`page_shown` apart, which `shown` reads), and the page
-// moves it asks for.
+// What LiveView dispatches on the window as the page reaches `path`: the
+// address changed (`phx:navigate`), then the move's stops. A move to
+// another LiveView (`redirect`) stops twice, the new page's join stopping
+// at the address too; Back and Forward (`pop`) stop once, at that join.
+function arrive(path, how = "redirect") {
+  const href = ORIGIN + path
+  window.location.href = href
+  const navigated = windowListeners["phx:navigate"]
+  if (navigated) navigated({detail: {href, patch: how === "patch", pop: how === "pop"}})
+  const stops = {redirect: ["redirect", "initial"], patch: ["patch"], pop: ["initial"]}[how]
+  for (const kind of stops) windowListeners["phx:page-loading-stop"]({detail: {kind, to: href}})
+}
+
+// A push of the shell's as LiveView delivers it: on the window as
+// `phx:<event>`, which the hook's handler listens to as every listener of
+// that name does, the shell's `navigate` thus a `phx:navigate` naming
+// where to go.
+function told(handlers, event, payload) {
+  windowListeners["phx:" + event]({detail: payload})
+}
+
+// The hook as LiveView mounts it: the shell's pushes it handles, each a
+// listener of the window's `phx:<event>` as LiveView's `handleEvent`
+// makes it (so LiveView's own `phx:navigate` reaches the `navigate`
+// handler too), the events it pushes (`page_shown` apart, which `shown`
+// reads), and the page moves it asks for.
 function mount() {
   const handlers = {}
   const pushed = []
@@ -50,7 +82,10 @@ function mount() {
   const hook = Object.create(ShellPage)
   Object.assign(hook, {
     el: {},
-    handleEvent: (event, fn) => (handlers[event] = fn),
+    handleEvent: (event, fn) => {
+      handlers[event] = fn
+      window.addEventListener("phx:" + event, (heard) => fn(heard.detail))
+    },
     pushEvent: (event, payload, onReply) => {
       if (event === "page_shown") return shown.push(payload)
       pushed.push({event, payload})
@@ -217,7 +252,7 @@ describe("a workspace thread's address", () => {
   test("is handed to the shell as its first thread when the hook mounts on it", () => {
     at("/a/@alice/workspace/thr_01")
     const {pushed} = mount()
-    assert.deepEqual(pushed, [{event: "switch_canvas", payload: {canvas: "thr_01", first: true}}])
+    assert.deepEqual(pushed, [{event: "switch_canvas", payload: {canvas: "thr_01", first: true, seen: 0}}])
   })
 
   test("is handed to the shell as its first thread when the shell joins again", () => {
@@ -225,27 +260,213 @@ describe("a workspace thread's address", () => {
     const {hook, pushed} = mount()
     pushed.length = 0
     hook.reconnected()
-    assert.deepEqual(pushed, [{event: "switch_canvas", payload: {canvas: "thr_03", first: true}}])
+    assert.deepEqual(pushed, [{event: "switch_canvas", payload: {canvas: "thr_03", first: true, seen: 0}}])
   })
 
-  // One navigation from the daily thread's address to a workspace
-  // thread's: the move's stop, then the new page's join's stop, at the
-  // address it moved to.
-  test("is a move, never the shell's first, at both stops of a navigation to it", () => {
-    const {pushed} = mount()
-    windowListeners["phx:page-loading-stop"]({detail: {kind: "redirect", to: ORIGIN + "/a/@alice/workspace/thr_02"}})
-    window.location.href = ORIGIN + "/a/@alice/workspace/thr_02"
-    windowListeners["phx:page-loading-stop"]({detail: {kind: "initial", to: ORIGIN + "/a/@alice/workspace/thr_02"}})
-    assert.deepEqual(pushed, [
-      {event: "switch_canvas", payload: {canvas: "thr_02"}},
-      {event: "switch_canvas", payload: {canvas: "thr_02"}}
+  // The shell moved and named the thread it now shows, then the address
+  // of that thread: the page going there is the shell's own move, told it
+  // already. A second move quick behind the first, the first's address
+  // still arriving, is not undone by it.
+  test("is no move when the page goes there at the shell's word, two quick moves included", () => {
+    const {handlers, pushed} = mount()
+    const shell = (event, payload) => told(handlers, event, payload)
+    shell("thread_shown", {canvas: "thr_01"})
+    shell("navigate", {to: "/a/@alice/workspace/thr_01", replace: true})
+    arrive("/a/@alice/workspace/thr_01")
+    shell("thread_shown", {canvas: "thr_02"})
+    shell("navigate", {to: "/a/@alice/workspace/thr_02", replace: true})
+    // The first page's join, superseded, stops late at its address.
+    windowListeners["phx:page-loading-stop"]({detail: {kind: "initial", to: ORIGIN + "/a/@alice/workspace/thr_01"}})
+    arrive("/a/@alice/workspace/thr_02")
+    assert.deepEqual(pushed, [])
+  })
+
+  // An address the person went to: Back, Forward, a link to another
+  // LiveView, a patch. Each is handed once, a move from the thread shown.
+  test("is a move, once, when the person goes there", () => {
+    const {handlers, pushed} = mount()
+    const moves = []
+    for (const [path, how] of [
+      ["/a/@alice/workspace/thr_01", "pop"],
+      ["/a/@alice/workspace/thr_02", "pop"],
+      ["/a/@alice/workspace/thr_03", "redirect"],
+      ["/a/@alice/workspace/thr_04", "patch"]
+    ]) {
+      arrive(path, how)
+      moves.push(pushed.splice(0).map(({event, payload}) => [event, payload]))
+      handlers.thread_shown({canvas: threadOf(path, ORIGIN)})
+    }
+    assert.deepEqual(moves, [
+      [["switch_canvas", {canvas: "thr_01", seen: 0}]],
+      [["switch_canvas", {canvas: "thr_02", seen: 0}]],
+      [["switch_canvas", {canvas: "thr_03", seen: 0}]],
+      [["switch_canvas", {canvas: "thr_04", seen: 0}]]
     ])
   })
+})
 
-  test("is handed to the shell when the page moves to it", () => {
+// The review's three regressions (PR 1110), as the reviewer wrote them:
+// the page and the shell crossing within one round trip.
+describe("a person's move by address and a move of the shell's crossing", () => {
+  const root = ORIGIN + "/a/@person/workspace/"
+
+  test("Back twice through One, Two, One before the shell's first answer lands on One", () => {
+    const listeners = {}, handlers = {}, sent = []
+    globalThis.window = {location: new URL(root + "One"), addEventListener: (k, f) => (listeners[k] = f)}
+    globalThis.history = {state: null, replaceState: (s) => (history.state = s)}
+    const hook = Object.assign(Object.create(ShellPage), {
+      el: {},
+      handleEvent: (k, f) => (handlers[k] = f),
+      pushEvent: (k, data) => {
+        if (k === "switch_canvas") sent.push(data.canvas)
+      }
+    })
+    hook.mounted()
+    handlers.thread_shown({canvas: "One"})
+    sent.length = 0
+    for (const id of ["Two", "One"]) {
+      const href = root + id
+      window.location.href = href
+      listeners["phx:navigate"]?.({detail: {href, pop: true, patch: false, direction: "backward"}})
+    }
+    listeners["phx:page-loading-stop"]({detail: {kind: "initial", to: root + "One"}})
+    assert.equal(sent.at(-1), "One")
+  })
+
+  test("Back from Settings reaches a thread the person left as an uncovered address", () => {
+    const listeners = {}, handlers = {}, seen = []
+    globalThis.window = {location: new URL("/a/@person/settings", root), addEventListener: (k, f) => (listeners[k] = f)}
+    globalThis.history = {state: null, replaceState: (s) => (history.state = s)}
+    let covered
+    const hook = Object.assign(Object.create(ShellPage), {
+      el: {},
+      handleEvent: (k, f) => (handlers[k] = f),
+      pushEvent: (k, data) => {
+        if (k === "page_shown") covered = data.path.endsWith("/settings")
+        if (k === "switch_canvas") seen.push([data.canvas, covered])
+      }
+    })
+    hook.mounted()
+    handlers.thread_shown({canvas: null})
+    const href = root + "Left"
+    window.location.href = href
+    listeners["phx:navigate"]?.({detail: {href, pop: true, patch: false, direction: "backward"}})
+    listeners["phx:page-loading-stop"]({detail: {kind: "initial", to: href}})
+    assert.deepEqual(seen, [["Left", false]])
+  })
+
+  test("Back to One after a chord is not undone by that chord's address arriving late", () => {
+    const listeners = {}, handlers = {}, sent = []
+    globalThis.window = {location: new URL(root + "Two"), addEventListener: (k, f) => (listeners[k] = f)}
+    globalThis.history = {state: null, replaceState: (s) => (history.state = s)}
+    const hook = Object.assign(Object.create(ShellPage), {
+      el: {},
+      handleEvent: (k, f) => (handlers[k] = f),
+      pushEvent: (k, data) => {
+        if (k === "switch_canvas") sent.push(data.canvas)
+      },
+      js: () => ({navigate: () => {}})
+    })
+    hook.mounted()
+    handlers.thread_shown({canvas: "Two"})
+    sent.length = 0
+    window.location.href = root + "One"
+    listeners["phx:navigate"]?.({detail: {href: window.location.href, pop: true, patch: false, direction: "backward"}})
+    listeners["phx:page-loading-stop"]({detail: {kind: "initial", to: window.location.href}})
+    handlers.thread_shown({canvas: "Three"})
+    handlers.navigate({to: "/a/@person/workspace/Three", replace: true})
+    handlers.thread_shown({canvas: "One"})
+    window.location.href = root + "Three"
+    listeners["phx:navigate"]?.({detail: {href: window.location.href, pop: false, patch: false, direction: "forward"}})
+    listeners["phx:page-loading-stop"]({detail: {kind: "redirect", to: window.location.href}})
+    listeners["phx:page-loading-stop"]({detail: {kind: "initial", to: window.location.href}})
+    assert.equal(sent.at(-1), "One")
+  })
+})
+
+// Each address the person moves the page to names how many of the shell's
+// moves of the page the hook had taken when it got there (`seen`): the
+// shell takes one reached before its latest move as stale, so the two end
+// on one thread whichever crosses which (ShellLive's own test of orders).
+describe("an address the person moves to, in order with the shell's moves", () => {
+  const thread = (id) => "/a/@alice/workspace/" + id
+  const reports = (pushed) =>
+    pushed.filter(({event}) => event === "switch_canvas").map(({payload}) => [payload.canvas, payload.seen])
+
+  test("Back made before a chord's move reached the page names the moves before it", () => {
+    at(thread("two"))
+    const {handlers, pushed} = mount()
+    pushed.length = 0
+    arrive(thread("one"), "pop")
+    told(handlers, "thread_shown", {canvas: "three"})
+    told(handlers, "navigate", {to: thread("three"), replace: true, move: 1})
+    arrive(thread("three"))
+    assert.deepEqual(reports(pushed), [["one", 0]])
+  })
+
+  test("Back or Forward made after a chord's move reached the page names that move", () => {
+    at(thread("two"))
+    const {handlers, pushed} = mount()
+    pushed.length = 0
+    told(handlers, "thread_shown", {canvas: "three"})
+    told(handlers, "navigate", {to: thread("three"), replace: true, move: 1})
+    arrive(thread("three"))
+    arrive(thread("one"), "pop")
+    arrive(thread("three"), "pop")
+    assert.deepEqual(reports(pushed), [["one", 1], ["three", 1]])
+  })
+
+  test("two Backs within one round trip each name the same moves, the last the page's", () => {
+    at(thread("one"))
     const {pushed} = mount()
-    windowListeners["phx:page-loading-stop"]({detail: {kind: "patch", to: ORIGIN + "/a/@alice/workspace/thr_02"}})
-    assert.deepEqual(pushed, [{event: "switch_canvas", payload: {canvas: "thr_02"}}])
+    pushed.length = 0
+    arrive(thread("two"), "pop")
+    arrive(thread("one"), "pop")
+    assert.deepEqual(reports(pushed), [["two", 0], ["one", 0]])
+  })
+
+  test("the number of the shell's last navigate is kept, a page's address and one not followed too", () => {
+    const {handlers, pushed} = mount()
+    pushed.length = 0
+    told(handlers, "navigate", {to: "/a/@alice/settings", move: 1})
+    told(handlers, "navigate", {to: "https://example.com/elsewhere", move: 2})
+    arrive("/a/@alice/settings")
+    arrive(thread("one"), "pop")
+    assert.deepEqual(reports(pushed), [["one", 2]])
+  })
+
+  // The page keeps the number it was told, never a count of its own: a
+  // push it missed or heard twice leaves it behind no longer than the
+  // shell's next move.
+  test("a navigate the hook never heard, then the next: the address after it names the next", () => {
+    at(thread("one"))
+    const {handlers, pushed} = mount()
+    pushed.length = 0
+    told(handlers, "navigate", {to: thread("three"), replace: true, move: 2})
+    arrive(thread("three"))
+    arrive(thread("one"), "pop")
+    assert.deepEqual(reports(pushed), [["one", 2]])
+  })
+
+  test("a navigate heard twice names its own number once", () => {
+    at(thread("one"))
+    const {handlers, pushed} = mount()
+    pushed.length = 0
+    told(handlers, "navigate", {to: thread("two"), replace: true, move: 1})
+    told(handlers, "navigate", {to: thread("two"), replace: true, move: 1})
+    arrive(thread("two"))
+    arrive(thread("one"), "pop")
+    assert.deepEqual(reports(pushed), [["one", 1]])
+  })
+
+  test("the number starts again when the shell joins again", () => {
+    at(thread("one"))
+    const {hook, handlers, pushed} = mount()
+    told(handlers, "navigate", {to: thread("two"), replace: true, move: 1})
+    hook.disconnected()
+    hook.reconnected()
+    arrive(thread("three"), "pop")
+    assert.deepEqual(reports(pushed).slice(-2), [["one", 0], ["three", 0]])
   })
 })
 
@@ -511,13 +732,13 @@ describe("the thread shown, kept in the page's history entry", () => {
     at("/a/@alice/settings")
     entry({type: "redirect", canvas: "thr_01"})
     const {pushed} = mount()
-    assert.deepEqual(pushed, [{event: "switch_canvas", payload: {canvas: "thr_01", first: true, held: true}}])
+    assert.deepEqual(pushed, [{event: "switch_canvas", payload: {canvas: "thr_01", first: true, held: true, seen: 0}}])
   })
 
   test("is not handed back on an address that names its thread, or when the entry holds none", () => {
     at("/a/@alice/workspace/thr_02")
     entry({canvas: "thr_01"})
-    assert.deepEqual(mount().pushed, [{event: "switch_canvas", payload: {canvas: "thr_02", first: true}}])
+    assert.deepEqual(mount().pushed, [{event: "switch_canvas", payload: {canvas: "thr_02", first: true, seen: 0}}])
 
     at("/a/@alice/settings")
     entry({type: "redirect"})
@@ -534,7 +755,7 @@ describe("the thread shown, kept in the page's history entry", () => {
     hook.disconnected()
     handlers.thread_shown({canvas: null})
     hook.reconnected()
-    assert.deepEqual(pushed, [{event: "switch_canvas", payload: {canvas: "thr_01", first: true, held: true}}])
+    assert.deepEqual(pushed, [{event: "switch_canvas", payload: {canvas: "thr_01", first: true, held: true, seen: 0}}])
   })
 })
 

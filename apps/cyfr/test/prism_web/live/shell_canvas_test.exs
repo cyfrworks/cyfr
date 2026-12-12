@@ -639,7 +639,7 @@ defmodule PrismWeb.ShellCanvasTest do
     assert %{reference: %{version: "1.0.1"}, state: :live} = main = canvas(view)
 
     case hidden_by do
-      :switch -> render_hook(view, "switch_canvas", %{"canvas" => work})
+      :switch -> Cyfr.Test.ShellAddress.address(view, %{"canvas" => work})
       :full_frame -> canvas_verb!(view, main.id, :open, %{"ref" => "t:local.app-dash"})
     end
 
@@ -648,7 +648,9 @@ defmodule PrismWeb.ShellCanvasTest do
   end
 
   # The hidden daily canvas shown again as `hidden_canvas!/5` hid it.
-  defp show_again!(view, :switch), do: render_hook(view, "switch_canvas", %{"canvas" => "daily"})
+  defp show_again!(view, :switch),
+    do: Cyfr.Test.ShellAddress.address(view, %{"canvas" => "daily"})
+
   defp show_again!(view, :full_frame), do: close_active!(view)
 
   # A shell whose daily canvas opened hidden: a full frame its own open
@@ -1056,7 +1058,7 @@ defmodule PrismWeb.ShellCanvasTest do
       # a fresh thread on the same tincture shown.
       canvas!(ctx, "markets", "1.0.1")
       fresh = thread!(ctx, "Fresh")
-      render_hook(view, "switch_canvas", %{"canvas" => fresh})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => fresh})
       assert Frames.visible_canvas(frames(view)) == fresh
 
       assert %{state: :live, visible: false, reference: %{name: "markets", version: "1.0.1"}} =
@@ -1278,7 +1280,7 @@ defmodule PrismWeb.ShellCanvasTest do
       work = thread!(ctx, "Work", canvas: "t:local.notes-canvas")
       listed!(view, ctx, work)
       settle!(view, fn -> Enum.any?(assigns(view).arrangement || [], &(&1.id == work)) end)
-      render_hook(view, "switch_canvas", %{"canvas" => work})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work})
 
       assert %{
                state: :live,
@@ -1305,7 +1307,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
       # The picker drawn over the held frames, for a canvas whose tincture
       # nobody installed: the last child, every other child as it was.
-      render_hook(view, "switch_canvas", %{"canvas" => ghost})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => ghost})
       assert %{state: :frozen} = canvas(view)
       assert has_element?(view, "#shell-picker")
       drawn = shell_children(view)
@@ -1313,7 +1315,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert List.last(drawn) == "shell-picker"
       assert List.delete(drawn, "shell-picker") == without
 
-      render_hook(view, "switch_canvas", %{"canvas" => "daily"})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => "daily"})
       refute has_element?(view, "#shell-picker")
       assert shell_children(view) == without
     end
@@ -1332,7 +1334,7 @@ defmodule PrismWeb.ShellCanvasTest do
       work = thread!(ctx, "Work", canvas: "t:local.plain-dash")
       listed!(view, ctx, work)
       settle!(view, fn -> Enum.any?(assigns(view).arrangement || [], &(&1.id == work)) end)
-      render_hook(view, "switch_canvas", %{"canvas" => work})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work})
 
       assert %{^work => %{fallback: %{reason: :not_ready}}} = assigns(view).fallbacks
       assert has_element?(view, "#system-layer-desktop-notice")
@@ -1350,7 +1352,7 @@ defmodule PrismWeb.ShellCanvasTest do
       work = thread!(ctx, "Work", canvas: "t:local.plain-dash")
       listed!(view, ctx, work)
       settle!(view, fn -> Enum.any?(assigns(view).arrangement || [], &(&1.id == work)) end)
-      render_hook(view, "switch_canvas", %{"canvas" => work})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work})
 
       assert %{^work => %{fallback: %{reason: :not_ready}}} = assigns(view).fallbacks
       assert has_element?(view, "#system-layer-desktop-notice")
@@ -1372,7 +1374,7 @@ defmodule PrismWeb.ShellCanvasTest do
       work = thread!(ctx, "Work", canvas: "t:local.plain-dash")
       listed!(view, ctx, work)
       settle!(view, fn -> Enum.any?(assigns(view).arrangement || [], &(&1.id == work)) end)
-      render_hook(view, "switch_canvas", %{"canvas" => work})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work})
 
       assert assigns(view).fallbacks == %{}
       assert assigns(view).showing == :none
@@ -1402,7 +1404,7 @@ defmodule PrismWeb.ShellCanvasTest do
       # Installed after the shell listed its tinctures: the switch's decision
       # reads the listing again, and every held canvas frame is told.
       tincture!(ctx, "plain-dash")
-      render_hook(view, "switch_canvas", %{"canvas" => work})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work})
       assert %{state: :live} = canvas(view, work)
       assert %{state: :frozen} = canvas(view, "daily")
       assert Enum.sort(Enum.map(assigns(view).tinctures, & &1.name)) == ["app-dash", "plain-dash"]
@@ -1466,7 +1468,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
       # Nothing installed or removed since: the switch's decision reads the
       # same listing, and no frame is pushed `installed`.
-      render_hook(view, "switch_canvas", %{"canvas" => work})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work})
       assert %{state: :live} = canvas(view, work)
       assert %{state: :frozen} = canvas(view, "daily")
       refute_push_event(view, "canvas_installed", %{frame: _})
@@ -1494,7 +1496,7 @@ defmodule PrismWeb.ShellCanvasTest do
       })
 
       unlay!(ctx, "plain-dash")
-      render_hook(view, "switch_canvas", %{"canvas" => work})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work})
       assert %{state: :live} = canvas(view, work)
       assert %{state: :frozen} = canvas(view, "daily")
       assert Enum.map(assigns(view).tinctures, & &1.name) == ["app-dash"]
@@ -1532,14 +1534,14 @@ defmodule PrismWeb.ShellCanvasTest do
       view = shell!(conn)
       assert %{reference: %{version: "1.0.0"}, state: :live} = held = canvas(view)
 
-      render_hook(view, "switch_canvas", %{"canvas" => work})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work})
       assert %{state: :frozen} = canvas(view)
 
       # A new version written while the canvas is hidden, as `canvas.write`
       # writes one: installed, its versions document unchanged.
       canvas!(ctx, "markets", "1.0.1")
 
-      render_hook(view, "switch_canvas", %{"canvas" => "daily"})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => "daily"})
 
       assert %{reference: %{version: "1.0.1"}} = validation(view)
       assert canvas(view) == nil
@@ -1552,8 +1554,8 @@ defmodule PrismWeb.ShellCanvasTest do
       view = shell!(conn)
       held = canvas(view)
 
-      render_hook(view, "switch_canvas", %{"canvas" => work})
-      render_hook(view, "switch_canvas", %{"canvas" => "daily"})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => "daily"})
 
       held_id = held.id
       assert %{id: ^held_id, state: :live, visible: true} = canvas(view)
@@ -1604,7 +1606,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert %{state: :frozen} = canvas(view, work)
 
       # A thread the person does not have, or no thread at all, is no switch.
-      render_hook(view, "switch_canvas", %{"canvas" => "elsewhere"})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => "elsewhere"})
       render_hook(view, "switch_canvas", %{"direction" => "sideways"})
       assert Frames.visible_canvas(frames(view)) == "daily"
     end
@@ -1634,7 +1636,7 @@ defmodule PrismWeb.ShellCanvasTest do
       # Hidden: the switch returns once the canvas is frozen and its
       # credential suspended, which ends its open subscription with a
       # refusal.
-      render_hook(view, "switch_canvas", %{"canvas" => work})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work})
       assert %{state: :frozen, visible: false} = canvas(view)
       assert row(main.id).state == "suspended"
       assert {:error, :suspended} = verify(bearer)
@@ -1656,7 +1658,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
       # Shown again, its credential resumes and a new open reads again,
       # holding one subscription.
-      render_hook(view, "switch_canvas", %{"canvas" => "daily"})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => "daily"})
       assert row(main.id).state == "active"
       assert {:ok, _} = verify(bearer)
 
@@ -1683,10 +1685,10 @@ defmodule PrismWeb.ShellCanvasTest do
       old = handshake!(view, main_id)["credential"]
       %{deadline: first} = row(main_id)
 
-      render_hook(view, "switch_canvas", %{"canvas" => work})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work})
       assert row(main_id).state == "suspended"
       _ = frame_pushes(view, main_id)
-      render_hook(view, "switch_canvas", %{"canvas" => "daily"})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => "daily"})
 
       assert [{"frame_bearer", %{credential: new}}, {"frame_state", %{state: "live"}}] =
                frame_pushes(view, main_id)
@@ -1701,7 +1703,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
       # Shown and left shown, nothing moves its credential.
       _ = frame_pushes(view, main_id)
-      render_hook(view, "switch_canvas", %{"canvas" => "daily"})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => "daily"})
       assert %{state: :live, deadline: ^resumed} = canvas(view)
       assert %{state: "active", deadline: ^resumed} = row(main_id)
       assert frame_pushes(view, main_id) == []
@@ -1718,7 +1720,7 @@ defmodule PrismWeb.ShellCanvasTest do
       socket = canvas_socket(main_id)
       assert %{"type" => "subscribed"} = canvas_stream(socket, 1, old, "runs.changes")
 
-      render_hook(view, "switch_canvas", %{"canvas" => work})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work})
       assert row(main_id).state == "suspended"
       assert %{"error" => %{"class" => "forbidden"}} = canvas_stream_ended(socket, 1)
 
@@ -1730,7 +1732,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
       deadline_setting!(900)
       _ = frame_pushes(view, main_id)
-      render_hook(view, "switch_canvas", %{"canvas" => "daily"})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => "daily"})
 
       # The new bearer reaches the frame ahead of the signal that makes it
       # live.
@@ -1777,7 +1779,7 @@ defmodule PrismWeb.ShellCanvasTest do
       main_id = canvas(view).id
       old = handshake!(view, main_id)["credential"]
 
-      render_hook(view, "switch_canvas", %{"canvas" => work})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work})
       assert row(main_id).state == "suspended"
 
       wait_until(
@@ -1826,7 +1828,7 @@ defmodule PrismWeb.ShellCanvasTest do
       # Armed again for the new deadline while shown; hidden, it is not.
       assert %{^main_id => {_next, next_token}} = assigns(view).renewals
       refute next_token == token
-      render_hook(view, "switch_canvas", %{"canvas" => work})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work})
       assert row(main_id).state == "suspended"
       refute Map.has_key?(assigns(view).renewals, main_id)
     end
@@ -1844,7 +1846,7 @@ defmodule PrismWeb.ShellCanvasTest do
       trial = validation(view)
       assert %{state: :live} = trial
 
-      render_hook(view, "switch_canvas", %{"canvas" => work})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work})
 
       assert validation(view) == nil
       assert row(trial.id).state == "revoked"
@@ -1858,7 +1860,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert %{working: nil, failed: nil} = versions(ctx, "markets")
 
       # Shown again, it is validated again.
-      render_hook(view, "switch_canvas", %{"canvas" => "daily"})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => "daily"})
       assert %{state: :live} = again = validation(view)
       refute again.id == trial.id
     end
@@ -1884,7 +1886,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert row(daily_trial.id).state == "revoked"
       assert %{working: nil, kept: nil, failed: nil} = versions(ctx, "markets")
 
-      render_hook(view, "switch_canvas", %{"canvas" => work})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work})
       trial = validation(view, work)
       assert %{state: :live, reference: %{name: "markets"}} = trial
 
@@ -2032,7 +2034,7 @@ defmodule PrismWeb.ShellCanvasTest do
       canvas_verb!(view, main, :open, %{"ref" => "t:local.nobody"})
       canvas_verb!(view, main, :open, %{"ref" => "t:local.notes-canvas"})
 
-      render_hook(view, "switch_canvas", %{"canvas" => work})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work})
       canvas_verb!(view, main, :open, %{"ref" => "t:local.loose-dash"})
 
       assert dropped(view) == 4
@@ -3211,7 +3213,7 @@ defmodule PrismWeb.ShellCanvasTest do
         Sanctum.SharedThreads.add(instance, bob.user_id, empty.id, user_id: ada.user_id)
 
       view = shell!(bob_conn)
-      render_hook(view, "switch_canvas", %{"canvas" => empty.id})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => empty.id})
       settle!(view, fn -> assigns(view).shown == empty.id end)
       refute canvas(view, empty.id)
 
@@ -3333,7 +3335,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
   # Thread `id` picked, and its page's frame once it opens live.
   defp pick_page!(view, id) do
-    render_hook(view, "switch_canvas", %{"canvas" => id})
+    Cyfr.Test.ShellAddress.address(view, %{"canvas" => id})
     settle!(view, fn -> match?(%{state: :live}, canvas(view, id)) end)
     canvas(view, id)
   end
@@ -3637,7 +3639,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
       # Away and back: the workspace thread's canvas, never ready, falls back
       # at its deadline, and its late ready reaches a frame no longer held.
-      render_hook(view, "switch_canvas", %{"canvas" => work})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work})
       shown = canvas(view, work)
       handshake!(view, shown.id)
       deadlines_pass!(view)
@@ -3650,9 +3652,9 @@ defmodule PrismWeb.ShellCanvasTest do
 
       # The line is the shown canvas's: back on the daily thread, none; on
       # the workspace thread, its.
-      render_hook(view, "switch_canvas", %{"canvas" => "daily"})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => "daily"})
       refute has_element?(view, "#system-layer-desktop-notice")
-      render_hook(view, "switch_canvas", %{"canvas" => work})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work})
       assert has_element?(view, "#system-layer-desktop-notice")
     end
 
@@ -3741,12 +3743,12 @@ defmodule PrismWeb.ShellCanvasTest do
 
       # Away to the workspace thread and back, which shows the full frame
       # over the daily canvas again: the canvas is never shown, and no deadline is ever its.
-      render_hook(view, "switch_canvas", %{"canvas" => work})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work})
       assert %{state: :live, visible: true} = canvas(view, work)
       assert %{state: :frozen, visible: false} = canvas(view)
       refute Map.has_key?(assigns(view).canvas_deadlines, id)
 
-      render_hook(view, "switch_canvas", %{"canvas" => "daily"})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => "daily"})
       assert %{id: ^id, state: :frozen, visible: false} = canvas(view)
       assert assigns(view).canvas_deadlines == %{}
 
@@ -3782,7 +3784,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
       # The workspace thread's canvas reports ready, then a page error:
       # nothing.
-      render_hook(view, "switch_canvas", %{"canvas" => work})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work})
       shown = canvas(view, work)
       canvas_verb!(view, shown.id, :ready)
       canvas_verb!(view, shown.id, :failed, %{"stage" => "runtime"})
@@ -3791,7 +3793,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert shown_id == shown.id
 
       # The daily canvas fails before its ready, at whatever stage it names.
-      render_hook(view, "switch_canvas", %{"canvas" => "daily"})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => "daily"})
       assert %{id: main_id} = canvas(view)
       assert main_id == main.id
       canvas_verb!(view, main.id, :failed, %{"stage" => "runtime"})
@@ -3866,8 +3868,8 @@ defmodule PrismWeb.ShellCanvasTest do
       # Nothing opens in its place again by itself: not on a switch away
       # and back, nor when the deadlines pass.
       assert canvas(view) == nil
-      render_hook(view, "switch_canvas", %{"canvas" => work})
-      render_hook(view, "switch_canvas", %{"canvas" => "daily"})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => "daily"})
       deadlines_pass!(view)
       assert canvas(view) == nil
       assert assigns(view).fallbacks == kept
@@ -3908,7 +3910,7 @@ defmodule PrismWeb.ShellCanvasTest do
       work = two_canvases!(ctx, user, athanor)
       view = shell!(conn)
       main = canvas(view)
-      render_hook(view, "switch_canvas", %{"canvas" => work})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work})
       assert %{state: :frozen} = canvas(view)
 
       render_hook(view, "frame_gone", %{"frame" => main.id})
@@ -3919,7 +3921,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert %{state: :live, visible: true} = canvas(view, work)
       assert %{working: "1.0.0", failed: nil} = versions(ctx, "markets")
 
-      render_hook(view, "switch_canvas", %{"canvas" => "daily"})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => "daily"})
       assert %{state: :live, visible: true} = again = canvas(view)
       refute again.id == main.id
       assert row(again.id).state == "active"
@@ -4508,7 +4510,7 @@ defmodule PrismWeb.ShellCanvasTest do
       end
 
       # An app of a canvas the glass no longer shows is not arranged.
-      render_hook(view, "switch_canvas", %{"canvas" => work})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work})
       hidden = app_frame(view, "app-dash")
       gesture!(view, "frame_raise", %{"frame" => dash.id})
       assert app_frame(view, "app-dash") == hidden
@@ -4642,7 +4644,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert_push_event(view, "canvas_installed", %{frame: ^main_id, tinctures: first})
       assert %{open: true} = Enum.find(first, &(&1.name == "app-dash"))
 
-      render_hook(view, "switch_canvas", %{"canvas" => work})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work})
       work_id = canvas(view, work).id
       _ = handshake!(view, work_id)
       assert_push_event(view, "canvas_installed", %{frame: ^work_id, tinctures: told})
@@ -4900,13 +4902,13 @@ defmodule PrismWeb.ShellCanvasTest do
       view = shell!(conn)
       main = canvas(view)
       canvas_verb!(view, main.id, :ready)
-      render_hook(view, "switch_canvas", %{"canvas" => work})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work})
       assert %{state: :frozen} = canvas(view)
 
       canvas_verb!(view, main.id, :failed, %{"stage" => "runtime"})
       refute MapSet.member?(assigns(view).canvas_died, main.id)
 
-      render_hook(view, "switch_canvas", %{"canvas" => "daily"})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => "daily"})
       assert assigns(view).fallbacks == %{}
       assert %{id: id, state: :live} = canvas(view)
       assert id == main.id
@@ -5026,7 +5028,7 @@ defmodule PrismWeb.ShellCanvasTest do
       settle!(view, fn -> playground_id(view) == "canvas-playground-0" end)
       daily = canvas(view).id
 
-      render_hook(view, "switch_canvas", %{"canvas" => team.id})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => team.id})
       assert assigns(view).shown == team.id
       # The thread's own page is its canvas: the daily thread's is hidden.
       assert %{id: ^daily, visible: false} = canvas(view)

@@ -273,7 +273,7 @@ defmodule PrismWeb.ShellLiveTest.DesktopTest do
       team = seated!(user, user, "Team")
 
       view = shell!(conn)
-      render_hook(view, "switch_canvas", %{"canvas" => team.id, "first" => true})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => team.id, "first" => true})
       assert picked(view) == team.id
       assert drawn(view) == team.id
       assert assigns(view).previous == nil
@@ -286,7 +286,7 @@ defmodule PrismWeb.ShellLiveTest.DesktopTest do
       assert_push_event(view, "navigate", %{to: ^to, replace: true})
 
       reloaded = shell!(conn)
-      render_hook(reloaded, "switch_canvas", %{"canvas" => plans.id, "first" => true})
+      Cyfr.Test.ShellAddress.address(reloaded, %{"canvas" => plans.id, "first" => true})
       assert picked(reloaded) == plans.id
     end
 
@@ -320,20 +320,20 @@ defmodule PrismWeb.ShellLiveTest.DesktopTest do
       team = seated!(stranger, user, "Team")
 
       view = shell!(conn)
-      render_hook(view, "switch_canvas", %{"canvas" => theirs.id})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => theirs.id})
       assert picked(view) == "daily"
       assert flash(view) == "This workspace thread is not here."
 
-      render_hook(view, "switch_canvas", %{"canvas" => team.id})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => team.id})
       assert picked(view) == team.id
-      render_hook(view, "switch_canvas", %{"canvas" => "daily"})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => "daily"})
       render_hook(view, "lv:clear-flash", %{"key" => "error"})
 
       # The seat ends in the store alone: nothing is announced to the shell.
       {:ok, _left} =
         Arca.SharedThreadMembers.leave(Prima.Actor.system(instance), team.id, user.user_id)
 
-      render_hook(view, "switch_canvas", %{"canvas" => team.id})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => team.id})
       assert picked(view) == "daily"
       assert flash(view) == "This workspace thread is not here."
 
@@ -351,7 +351,7 @@ defmodule PrismWeb.ShellLiveTest.DesktopTest do
       Arca.Test.SharedThreads.close!(team.id, instance)
 
       view = shell!(conn)
-      render_hook(view, "switch_canvas", %{"canvas" => team.id})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => team.id})
       assert picked(view) == "daily"
       assert flash(view) == "That thread has been archived."
 

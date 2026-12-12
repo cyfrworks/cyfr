@@ -146,8 +146,13 @@ defmodule PrismWeb.ShellLive do
   handing them to the page's chord (the frame's `key` verb, which reaches
   no view). A thread's address (`/a/<athanor>/workspace/<id>`,
   `PrismWeb.DesktopLive`), a shared thread's as a workspace thread's,
-  names its thread, which the shell's page hook sends as `switch_canvas`,
-  and Aqua's panel picks the thread a press in it reaches, or one a
+  names its thread, which the shell's page hook sends as `switch_canvas`
+  where the shell begins and each time the person moves the page to it
+  (Back, Forward, a link), never for an address this view sent the page
+  to; one the page reached before it took this view's latest move of it
+  is stale and moves nothing (`seen`), so the address and the screen end
+  on the same thread whatever crosses within a round trip, and Aqua's
+  panel picks the thread a press in it reaches, or one a
   turn of Aqua's shows (`{:show_thread, subject}`); Aqua may name
   `previous`, the pick before the one shown, a shared thread too,
   which the view holds and stores nowhere. A workspace thread, named or
@@ -617,6 +622,7 @@ defmodule PrismWeb.ShellLive do
       |> assign(:playground_pages, %{})
       |> assign(:shown, nil)
       |> assign(:previous, nil)
+      |> assign(:moves, 0)
       |> assign(:covered, false)
       |> assign(:programs, [])
       |> assign(:programs_retry, nil)
@@ -725,7 +731,7 @@ defmodule PrismWeb.ShellLive do
   # A screen that shows no thread yet sends the page to the desktop's.
   def handle_event("show_canvas", _params, socket) do
     case socket.assigns.shown do
-      nil -> {:noreply, push_event(socket, "navigate", %{to: shown_path(socket)})}
+      nil -> {:noreply, move_page(socket, shown_path(socket))}
       subject -> {:noreply, shown_asked(socket, subject)}
     end
   end
@@ -976,10 +982,32 @@ defmodule PrismWeb.ShellLive do
   # canvas: an address of the canvas's own names its thread itself. A
   # thread refused while a page covers the canvas changes nothing and says
   # nothing: the page stays over the canvas shown.
-  def handle_event("switch_canvas", %{"held" => true}, %{assigns: %{covered: false}} = socket),
-    do: {:noreply, socket}
+  #
+  # Each address the hook hands names the number of this view's last move
+  # of the page it had taken when the page reached it (`seen`, the
+  # `navigate` push's `move`, of `moves`). One
+  # reached before the latest of them is stale and changes nothing: the
+  # page is on its way to the address of that move, which this view shows,
+  # so a person's Back or Forward crossing a move of the shell's within
+  # one round trip gives way to it, and the address and the screen end on
+  # the same thread. A hand-over naming no `seen` is no address's.
+  def handle_event(
+        "switch_canvas",
+        %{"canvas" => _named, "seen" => seen},
+        %{assigns: %{moves: moves}} = socket
+      )
+      when is_integer(seen) and seen < moves,
+      do: {:noreply, socket}
 
-  def handle_event("switch_canvas", %{"canvas" => _named} = params, socket) do
+  def handle_event(
+        "switch_canvas",
+        %{"held" => true, "seen" => _},
+        %{assigns: %{covered: false}} = socket
+      ),
+      do: {:noreply, socket}
+
+  def handle_event("switch_canvas", %{"canvas" => _named, "seen" => seen} = params, socket)
+      when is_integer(seen) do
     case switch_target(socket, params) do
       {%{assigns: %{covered: true}} = socket, refused} when not is_binary(refused) ->
         {:noreply, socket}
@@ -996,8 +1024,10 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
-  def handle_event("switch_canvas", params, socket) when is_map(params),
+  def handle_event("switch_canvas", %{"direction" => _} = params, socket),
     do: {:noreply, switch_followed(socket, params)}
+
+  def handle_event("switch_canvas", _params, socket), do: {:noreply, socket}
 
   # The person's threads, by the key `threads` from a canvas address
   # (`?shell=threads&ref=<id>`, the palette's), as the `settings` of
@@ -1587,7 +1617,7 @@ defmodule PrismWeb.ShellLive do
 
       {:visit, share_id} ->
         socket
-        |> push_event("navigate", %{to: visit_path(share_id)})
+        |> move_page(visit_path(share_id))
         |> opened(frame, call, "opened")
 
       :visit_refused ->
@@ -2025,9 +2055,7 @@ defmodule PrismWeb.ShellLive do
   # The two settings of the canvases the person's threads run, on Aqua's
   # page, opened as the overlay over the canvas like any of Prism's pages.
   defp settings(socket, "canvases", _ref) do
-    push_event(socket, "navigate", %{
-      to: PrismWeb.Nav.href("/aqua?canvases=1", socket.assigns.athanor_route)
-    })
+    move_page(socket, PrismWeb.Nav.href("/aqua?canvases=1", socket.assigns.athanor_route))
   end
 
   # The person's threads: the panel on its list, and with a `ref` the
@@ -2041,9 +2069,7 @@ defmodule PrismWeb.ShellLive do
   # The Aqua page at its programs and keys, opened as the overlay over the
   # desktop like any of Prism's pages.
   defp settings(socket, "aqua_setup", _ref) do
-    push_event(socket, "navigate", %{
-      to: PrismWeb.Nav.href("/aqua#aqua-programs", socket.assigns.athanor_route)
-    })
+    move_page(socket, PrismWeb.Nav.href("/aqua#aqua-programs", socket.assigns.athanor_route))
   end
 
   # A run's page, Executions at the run `ref` names, as its address focuses
@@ -2051,13 +2077,13 @@ defmodule PrismWeb.ShellLive do
   # is read nowhere else. What the page shows of it is the page's, under
   # the person's own reads.
   defp settings(socket, "executions", ref) when is_binary(ref) do
-    push_event(socket, "navigate", %{
-      to:
-        PrismWeb.Nav.href(
-          "/executions?" <> URI.encode_query(%{"id" => ref}),
-          socket.assigns.athanor_route
-        )
-    })
+    move_page(
+      socket,
+      PrismWeb.Nav.href(
+        "/executions?" <> URI.encode_query(%{"id" => ref}),
+        socket.assigns.athanor_route
+      )
+    )
   end
 
   # One of Prism's own pages, by its key in the Dashboard's list for the
@@ -2070,9 +2096,7 @@ defmodule PrismWeb.ShellLive do
 
     case Enum.find(PrismWeb.Nav.items(mode), &(&1.key == page)) do
       %{} = item ->
-        push_event(socket, "navigate", %{
-          to: PrismWeb.Nav.href(item, socket.assigns.athanor_route)
-        })
+        move_page(socket, PrismWeb.Nav.href(item, socket.assigns.athanor_route))
 
       nil ->
         drop_message(socket)
@@ -2948,7 +2972,7 @@ defmodule PrismWeb.ShellLive do
     socket = switch_followed(socket, %{"canvas" => subject})
 
     if socket.assigns.covered and leaving == subject and socket.assigns.shown == subject,
-      do: push_event(socket, "navigate", %{to: shown_path(socket)}),
+      do: move_page(socket, shown_path(socket)),
       else: socket
   end
 
@@ -2958,8 +2982,25 @@ defmodule PrismWeb.ShellLive do
   defp follow_address(socket) do
     case socket.assigns.shown do
       nil -> socket
-      _subject -> push_event(socket, "navigate", %{to: shown_path(socket), replace: true})
+      _subject -> move_page(socket, shown_path(socket), replace: true)
     end
+  end
+
+  # The page's LiveView moved to `to` by this view's hook (`navigate`), as
+  # a new entry of the history or, with `replace`, in the current one's
+  # place: every move of the page this view makes goes through here,
+  # numbered (`moves`) and named by its number (`move`), which the hook
+  # keeps and hands back with each address the page reports
+  # (`switch_canvas`'s `seen`), so one reached before this view's latest
+  # move is known.
+  defp move_page(socket, to, opts \\ []) do
+    move = socket.assigns.moves + 1
+    payload = %{to: to, move: move}
+    payload = if opts[:replace], do: Map.put(payload, :replace, true), else: payload
+
+    socket
+    |> assign(:moves, move)
+    |> push_event("navigate", payload)
   end
 
   # The address of the thread this screen picked (`PrismWeb.DesktopLive`'s
@@ -4179,7 +4220,7 @@ defmodule PrismWeb.ShellLive do
   # Aqua's panel (`{:open_page, href}`, the Schedules form it filled): it
   # opens over the canvas as any of Prism's pages does.
   def handle_info({:open_page, href}, socket) when is_binary(href),
-    do: {:noreply, push_event(socket, "navigate", %{to: href})}
+    do: {:noreply, move_page(socket, href)}
 
   def handle_info({:deliver, tag, message}, socket),
     do: CyfrWeb.ContextGuard.deliver(socket, tag, &handle_info(message, &1))

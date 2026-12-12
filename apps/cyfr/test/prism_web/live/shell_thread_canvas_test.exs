@@ -497,7 +497,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
 
   # Thread `subject` named, as the switcher names it, and its canvas loaded.
   defp show!(view, subject) do
-    render_hook(view, "switch_canvas", %{"canvas" => subject})
+    Cyfr.Test.ShellAddress.address(view, %{"canvas" => subject})
     ready!(view)
   end
 
@@ -1059,7 +1059,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
           set: [canvas: "t:local.tracker"]
         )
 
-      render_hook(view, "switch_canvas", %{"canvas" => moon.id})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => moon.id})
 
       assert credential(board).state == "revoked"
 
@@ -1193,6 +1193,108 @@ defmodule PrismWeb.ShellThreadCanvasTest do
   end
 
   describe "a workspace thread's address" do
+    # The page's hook names, with each address the person moves the page
+    # to, how many of the shell's moves of the page it had taken
+    # (`seen`). Whichever crosses which within one round trip, the screen
+    # ends on the thread of the address the page ends at: the last move
+    # of the shell's the page takes, or the person's address after it.
+    test "a Back or Forward made before a chord's move reached the page gives way to the chord, " <>
+           "the screen and the address ending on the chord's thread",
+         %{conn: conn, athanor: athanor, person: person} do
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      workspaces!(athanor.id, ["One", "Two", "Three"], 1)
+      view = shell!(conn)
+      [_daily, one, two, three] = subjects(view)
+      route = Sanctum.Tenancy.Athanors.route_slug(athanor)
+
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => two})
+      seen = Cyfr.Test.ShellAddress.moves(view)
+
+      render_hook(view, "switch_canvas", %{"direction" => "next"})
+      render_hook(view, "switch_canvas", %{"canvas" => one, "seen" => seen})
+
+      to = PrismWeb.DesktopLive.thread_path(route, three)
+      assert_push_event(view, "navigate", %{to: ^to, replace: true})
+      assert shown(view) == three
+    end
+
+    test "a Back made before a chord the person pressed after it moves the screen, then the chord " <>
+           "moves it on, the address following",
+         %{conn: conn, athanor: athanor, person: person} do
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      workspaces!(athanor.id, ["One", "Two", "Three"], 1)
+      view = shell!(conn)
+      [_daily, one, two, _three] = subjects(view)
+      route = Sanctum.Tenancy.Athanors.route_slug(athanor)
+
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => two})
+      seen = Cyfr.Test.ShellAddress.moves(view)
+
+      render_hook(view, "switch_canvas", %{"canvas" => one, "seen" => seen})
+      assert shown(view) == one
+      render_hook(view, "switch_canvas", %{"direction" => "next"})
+
+      to = PrismWeb.DesktopLive.thread_path(route, two)
+      assert_push_event(view, "navigate", %{to: ^to, replace: true})
+      assert shown(view) == two
+    end
+
+    test "a Back or Forward made after a chord's move reached the page moves the screen to its " <>
+           "address",
+         %{conn: conn, athanor: athanor, person: person} do
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      workspaces!(athanor.id, ["One", "Two", "Three"], 1)
+      view = shell!(conn)
+      [_daily, _one, two, three] = subjects(view)
+      route = Sanctum.Tenancy.Athanors.route_slug(athanor)
+
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => two})
+      render_hook(view, "switch_canvas", %{"direction" => "next"})
+      to = PrismWeb.DesktopLive.thread_path(route, three)
+      assert_push_event(view, "navigate", %{to: ^to, replace: true})
+      assert shown(view) == three
+
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => two})
+      assert shown(view) == two
+      refute_push_event(view, "navigate", %{to: _, replace: true}, 100)
+    end
+
+    test "a move of the page names its number, the number an address is compared with: one " <>
+           "naming the move before it is stale, one naming it is taken",
+         %{conn: conn, athanor: athanor, person: person} do
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      workspaces!(athanor.id, ["One", "Two", "Three"], 1)
+      view = shell!(conn)
+      [_daily, one, two, three] = subjects(view)
+      route = Sanctum.Tenancy.Athanors.route_slug(athanor)
+
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => two})
+      render_hook(view, "switch_canvas", %{"direction" => "next"})
+      to = PrismWeb.DesktopLive.thread_path(route, three)
+      assert_push_event(view, "navigate", %{to: ^to, replace: true, move: move})
+
+      render_hook(view, "switch_canvas", %{"canvas" => one, "seen" => move - 1})
+      assert shown(view) == three
+
+      render_hook(view, "switch_canvas", %{"canvas" => one, "seen" => move})
+      assert shown(view) == one
+    end
+
+    test "two Backs within one round trip each move the screen, which ends on the last address",
+         %{conn: conn, athanor: athanor, person: person} do
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      workspaces!(athanor.id, ["One", "Two", "Three"], 1)
+      view = shell!(conn)
+      [_daily, one, two, _three] = subjects(view)
+
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => one})
+      seen = Cyfr.Test.ShellAddress.moves(view)
+
+      render_hook(view, "switch_canvas", %{"canvas" => two, "seen" => seen})
+      render_hook(view, "switch_canvas", %{"canvas" => one, "seen" => seen})
+      assert shown(view) == one
+    end
+
     test "is its canvas: the page mounts with nothing over the canvas, and the thread the page's hook hands the shell from it is shown, bound to that thread; one of no thread of the person's is not",
          %{conn: conn, ctx: ctx, athanor: athanor, person: person} do
       canvas!(ctx, "board")
@@ -1208,7 +1310,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       end
 
       view = shell!(conn)
-      render_hook(view, "switch_canvas", %{"canvas" => moon.id})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => moon.id})
       ready!(view)
 
       assert shown(view) == moon.id
@@ -1219,7 +1321,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       assert %{"kind" => "workspace", "id" => id} = handshake!(view, frame)
       assert id == moon.id
 
-      render_hook(view, "switch_canvas", %{"canvas" => theirs.id})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => theirs.id})
       assert shown(view) == moon.id
       refute theirs.id in subjects(view)
     end
@@ -1468,7 +1570,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
 
       # The page's hook hands the shell the address it opened at.
       view = shell!(conn)
-      render_hook(view, "switch_canvas", %{"canvas" => moon.id, "first" => true})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => moon.id, "first" => true})
       aqua!(view)
       assert shown(view) == moon.id
 
@@ -1477,41 +1579,20 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       assert shown(view) == moon.id
     end
 
-    test "previous: a navigation from the daily thread to a workspace thread's address, its " <>
-           "move and its page's join each naming it, goes back to the daily thread",
+    test "previous: a navigation from the daily thread to a workspace thread's address goes " <>
+           "back to the daily thread",
          %{conn: conn, athanor: athanor, person: person} do
       edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
       [moon] = workspaces!(athanor.id, ["Moon report"], 1)
 
       view = conn |> shell!() |> aqua!()
-      render_hook(view, "switch_canvas", %{"canvas" => moon.id})
-      render_hook(view, "switch_canvas", %{"canvas" => moon.id})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => moon.id})
       followed!(view)
       assert shown(view) == moon.id
 
       aqua_asks!(view, person, "previous")
       heard!(view)
       assert shown(view) == "daily"
-    end
-
-    test "previous: a shell that joins again at a workspace thread's address came from no " <>
-           "other thread, whichever of its beginning and its page's join it hears first",
-         %{conn: conn, athanor: athanor, person: person} do
-      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
-      [moon] = workspaces!(athanor.id, ["Moon report"], 1)
-      begun = %{"canvas" => moon.id, "first" => true}
-      joined = %{"canvas" => moon.id}
-
-      for heard <- [[begun, joined], [joined, begun]] do
-        view = shell!(conn)
-        for params <- heard, do: render_hook(view, "switch_canvas", params)
-        aqua!(view)
-        assert shown(view) == moon.id
-
-        aqua_asks!(view, person, "previous")
-        heard!(view)
-        assert shown(view) == moon.id
-      end
     end
 
     test "previous is each screen's own: two screens that came to one thread from different " <>
@@ -1777,7 +1858,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       card!(actor, other.id, "Elsewhere")
 
       view = shell!(conn)
-      render_hook(view, "switch_canvas", %{"canvas" => garden.id})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => garden.id})
 
       assert %{state: :live, reference: %{publisher: "alice", name: "garden", version: "1.0.0"}} =
                trialled = trial(view, garden.id)
@@ -1888,7 +1969,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       canvas!(ctx, "garden", publisher: "alice")
       canvas!(ctx, "garden", publisher: "alice", version: "1.0.1", working: nil)
       view = shell!(conn)
-      render_hook(view, "switch_canvas", %{"canvas" => garden})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => garden})
       assert %{reference: %{version: "1.0.1"}} = first = trial(view, garden)
 
       send(view.pid, {:validation_deadline, first.id})
@@ -1898,7 +1979,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       assert %{working: "1.0.0", failed: nil} = versions(ctx, "alice", "garden")
 
       show!(view, "daily")
-      render_hook(view, "switch_canvas", %{"canvas" => garden})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => garden})
       assert %{reference: %{version: "1.0.1"}} = again = trial(view, garden)
       refute again.id == first.id
     end
@@ -1908,7 +1989,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       seeded!(ctx)
       canvas!(ctx, "garden", publisher: "alice", working: nil)
       view = shell!(conn)
-      render_hook(view, "switch_canvas", %{"canvas" => garden})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => garden})
       first = trial(view, garden)
 
       send(view.pid, {:validation_deadline, first.id})
@@ -1918,7 +1999,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       assert versions(ctx, "alice", "garden") == Arca.CanvasVersions.empty()
 
       show!(view, "daily")
-      render_hook(view, "switch_canvas", %{"canvas" => garden})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => garden})
       assert fallback(view, garden) != nil
       assert trial(view, garden) == nil
 
@@ -1938,7 +2019,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       view = shell!(conn)
 
       for {subject, name, shows} <- [{garden, "garden", "garden"}, {plot.id, "plot", "canvas"}] do
-        render_hook(view, "switch_canvas", %{"canvas" => subject})
+        Cyfr.Test.ShellAddress.address(view, %{"canvas" => subject})
         assert %{state: :live} = started = trial(view, subject)
         canvas_verb!(view, started.id, :failed, %{"stage" => "load"})
         settle!(view, fn -> match?(%{state: :live}, canvas(view, subject)) end)
@@ -1948,7 +2029,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
         assert failed == started.reference.version
 
         show!(view, "daily")
-        render_hook(view, "switch_canvas", %{"canvas" => subject})
+        Cyfr.Test.ShellAddress.address(view, %{"canvas" => subject})
         assert trial(view, subject) == nil
         assert %{reference: %{name: ^shows}} = canvas(view, subject)
       end
@@ -1959,7 +2040,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       canvas!(ctx, "garden", publisher: "alice")
       canvas!(ctx, "garden", publisher: "alice", version: "1.0.1", working: nil)
       view = shell!(conn)
-      render_hook(view, "switch_canvas", %{"canvas" => garden})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => garden})
 
       assert %{state: :live} = started = trial(view, garden)
       canvas_verb!(view, started.id, :failed, %{"stage" => "load"})

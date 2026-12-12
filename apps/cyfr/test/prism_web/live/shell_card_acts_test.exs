@@ -311,7 +311,7 @@ defmodule PrismWeb.ShellCardActsTest do
       assert send!(view, app.id, acts) == %{"outcome" => "cancelled"}
 
       # The canvas hidden behind another thread's, frozen there.
-      render_hook(view, "switch_canvas", %{"canvas" => work.id})
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work.id})
       assert %{state: :frozen} = Frames.get(frames(view), {:canvas, "daily"})
       assert send!(view, main.id, acts) == %{"outcome" => "cancelled"}
 
