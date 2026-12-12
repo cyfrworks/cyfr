@@ -17,7 +17,7 @@ physics and input). A reagent is the `cyfr:builder` scroll's.
 - Re-read edited lines to confirm the change landed.
 - Compile after every change to a built tincture. On failure: read the error, fix one thing, recompile.
 - Source files must be valid UTF-8 — never write raw bytes.
-- `source(action: "write")` for new files or full rewrites; `source(action: "edit")` for surgical changes. `source` works inside `entries/local/t/{name}/{version}/` — the compiled artifact is written by a build, not by hand, and `cyfr-manifest.json` is read here but changed by the person on the Files page. Use `files` for `data/`.
+- `source(action: "write")` for new files or full rewrites; `source(action: "edit")` for surgical changes. `source` works inside `entries/local/t/{name}/{version}/` — the compiled artifact is written by a build, not by hand, and `cyfr-manifest.json` is written like any other file of the entry. Use `files` for `data/`.
 
 ## Scope
 
@@ -55,7 +55,7 @@ Every library is bundled; nothing is imported from a remote URL.
 3. Write the tincture in files — `src/main.js` (vite), `src/App.tsx` (react) or `app.js` (vanilla); an inline `<script>` in `index.html` is blocked without an error
 4. Call `cyfr.ready()` first, then reach the server only through `window.cyfr` (below)
 5. Built templates: `build(action: "compile", reference: "t:local.my-viewer:0.1.0")`
-6. Ask the person to add to `cyfr-manifest.json` on the Files page what the tincture uses — the reagents in `dependencies.static`, and the `frame` capabilities, `actions` and `streams` of its declaration — `source` reads the manifest but does not change it
+6. Add to `cyfr-manifest.json` with `source` what the tincture uses — the reagents in `dependencies.static`, and the `frame` capabilities, `actions` and `streams` of its declaration
 7. Verify (below)
 
 ## Fixing / Improving

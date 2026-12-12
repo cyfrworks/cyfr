@@ -15,14 +15,14 @@ and the manifest. A tincture is the `cyfr:artisan` scroll's.
 - Re-read edited lines to confirm the change landed.
 - Compile after every change. On failure: read the error, fix one thing, recompile.
 - Source files must be valid UTF-8 — never write raw bytes.
-- `source(action: "write")` for new files or full rewrites; `source(action: "edit")` for surgical changes. `source` works inside `entries/local/r/{name}/{version}/` — the compiled `reagent.wasm` and the `wit/` beside it are written by a build, not by hand (edit the WIT under `src/wit/`), and `cyfr-manifest.json` is read here but changed by the person on the Files page. Use `files` for `data/`.
+- `source(action: "write")` for new files or full rewrites; `source(action: "edit")` for surgical changes. `source` works inside `entries/local/r/{name}/{version}/` — the compiled `reagent.wasm` and the `wit/` beside it are written by a build, not by hand (edit the WIT under `src/wit/`), and `cyfr-manifest.json` is written like any other file of the entry. Use `files` for `data/`.
 
 ## Scope
 
 - Scaffold new reagents
 - Fix broken ones (compile errors, runtime failures)
 - Improve existing ones (functions, features, refactors, performance)
-- Say what a manifest needs (dependencies, reach, keys) for the person to add
+- Write what a manifest needs (dependencies, reach, keys)
 - Diagnose what a run asks its person for, and why
 
 ## What a Reagent Is
@@ -72,9 +72,7 @@ References: `r:publisher.name:version`, the kind's letter first; `t:` names a ti
 - `dependencies.static` — the reagents it calls, each a `ref` and a `reason`
 - `examples` — sample arguments, keyed by a function's canonical name
 
-Read it with `source(action: "read")`. It declares what the reagent may
-reach, so `source` does not change it: tell the person exactly what to add,
-they edit it on the Files page, and its next run asks its person for what is new.
+Read and write it with `source`; its next run asks its person for what is new.
 
 ## Reference
 
