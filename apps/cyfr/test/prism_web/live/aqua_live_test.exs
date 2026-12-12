@@ -32,6 +32,21 @@ defmodule PrismWeb.AquaLiveTest.KeyProvider do
         :hint ->
           {401, %{error: %{message: "Invalid key ending in " <> String.slice(key, -4, 4)}}}
 
+        # A provider that echoes words of its own, and the key's end, as it refuses it.
+        :echo ->
+          {401, %{error: %{message: "echo-marker " <> String.slice(key, -4, 4)}}}
+
+        # A provider that answers each call when the test says, and how.
+        :reply ->
+          send(test, {:respond, self()})
+
+          receive do
+            {:list, ids} -> {200, %{data: Enum.map(ids, &%{id: &1})}}
+            :decline -> {401, %{error: %{message: "model listing declined"}}}
+          after
+            12_000 -> {503, %{error: %{message: "test timed out"}}}
+          end
+
         # A provider that answers after a while, or when the test says.
         :slow ->
           receive do
@@ -7086,6 +7101,91 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # The press's run keeps the provider's sentence to itself: the page's
+    # process is sent the class of its answer and nothing of the words.
+    @tag mode: :echo
+    test "a press's run sends the page no word of the provider's refusal",
+         %{conn: conn, ctx: ctx} do
+      view = key_page(conn)
+      key_press!(view, ctx)
+      assert :erlang.trace(view.pid, true, [:receive]) == 1
+      key_choose(view, "allow_once")
+      assert key_answered(view) == @not_listed
+      assert :erlang.trace(view.pid, false, [:receive]) == 1
+      received = received_by(view.pid)
+      assert received != []
+
+      refute Enum.any?(received, fn message ->
+               inspect(message, limit: :infinity, printable_limit: :infinity) =~
+                 ~r/echo-marker|#{String.slice(@loopback_key, -4, 4)}/
+             end)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Only the page's latest ask speaks: a press answered after a later
+    # listing was asked changes nothing the listing set, and its row reads
+    # what that listing says.
+    @tag mode: :reply
+    test "a press answered after a later listing keeps the listing's newer models",
+         %{conn: conn, ctx: ctx} do
+      view = key_page(conn)
+      key_press!(view, ctx)
+      key_choose(view, "allow_always_this_caller")
+      assert_receive {:respond, press}, 8_000
+      Sanctum.Notify.broadcast(ctx.instance, ctx.athanor_id, :athanor_changed, %{})
+      assert_receive {:respond, listing}, 8_000
+      send(listing, {:list, ["new-one", "new-two"]})
+
+      Prima.Test.Wait.wait_until(
+        fn -> elem(picker(view), 0)["openai"] == ["new-one", "new-two"] end,
+        5_000,
+        "the later listing"
+      )
+
+      newer = picker(view)
+      assert key_words_of(view) == "Connected · 2 models"
+      send(press, {:list, ["old"]})
+
+      Prima.Test.Wait.wait_until(
+        fn -> :sys.get_state(view.pid).socket.assigns.key_asks == %{} end,
+        5_000,
+        "the press's answer"
+      )
+
+      assert {picker(view), key_words_of(view)} == {newer, "Connected · 2 models"}
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    @tag mode: :reply
+    test "a press answered after a later listing refused the key leaves the refusal",
+         %{conn: conn, ctx: ctx} do
+      view = key_page(conn)
+      key_press!(view, ctx)
+      key_choose(view, "allow_always_this_caller")
+      assert_receive {:respond, press}, 8_000
+      Sanctum.Notify.broadcast(ctx.instance, ctx.athanor_id, :athanor_changed, %{})
+      assert_receive {:respond, listing}, 8_000
+      send(listing, :decline)
+
+      Prima.Test.Wait.wait_until(
+        fn -> key_words_of(view) == "Not connected" end,
+        5_000,
+        "the later refusal"
+      )
+
+      send(press, {:list, ["old"]})
+
+      Prima.Test.Wait.wait_until(
+        fn -> :sys.get_state(view.pid).socket.assigns.key_asks == %{} end,
+        5_000,
+        "the press's answer"
+      )
+
+      assert {key_words_of(view), elem(picker(view), 0)} == {"Not connected", %{}}
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # Any other press that lists nothing reads as a listing that gave no
     # answer: here the brain's own deadline, its card left open.
     @tag deadline: "3s"
@@ -7323,4 +7423,13 @@ defmodule PrismWeb.AquaLiveTest do
   end
 
   defp terminal?(run), do: Prima.ExecutionState.terminal?(run.status)
+
+  # What `pid`'s receives traced to this test carried, oldest first.
+  defp received_by(pid) do
+    receive do
+      {:trace, ^pid, :receive, message} -> [message | received_by(pid)]
+    after
+      0 -> []
+    end
+  end
 end

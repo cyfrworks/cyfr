@@ -356,15 +356,16 @@ defmodule PrismWeb.AquaLive do
       do: {:noreply, socket |> assign(:out, nil) |> lost(doing)}
 
   # What a key's List its models answered stands as its row's answer on
-  # this page. The kept catalogue is dropped again, so a catalogue read
-  # while its card was open does not outlive an always given there.
-  def handle_info({:list_models, tag, provider, ref, result}, socket) do
+  # this page, unless a later ask was made since. The kept catalogue is
+  # dropped again, so a catalogue read while its card was open does not
+  # outlive an always given there.
+  def handle_info({:list_models, tag, provider, ref, ask, answer}, socket) do
     socket = asked_out(socket)
 
     CyfrWeb.ContextGuard.deliver(socket, tag, fn socket ->
       ctx = socket.assigns.context
       PrismWeb.ModelCatalog.forget(ctx.instance, ctx.athanor_id)
-      {:noreply, key_listed(socket, provider, ref, result)}
+      {:noreply, key_listed(socket, provider, ref, ask, answer)}
     end)
   end
 
@@ -434,18 +435,23 @@ defmodule PrismWeb.AquaLive do
   end
 
   # The press's run, off the page's process and watched: it ends with the
-  # page (`while_shown/2`), and its loss ends Asking on its row. The kept
-  # catalogue is dropped as it starts, so no catalogue read before an
-  # answer given on its card outlives the press.
+  # page (`while_shown/2`), and its loss ends Asking on its row. It is one
+  # of the page's asks, numbered as a listing is (`asked/1`), so only the
+  # latest ask speaks. The kept catalogue is dropped as it starts, so no
+  # catalogue read before an answer given on its card outlives the press.
+  # The run answers the page the class of its answer alone: a provider's
+  # words never leave it.
   defp list_models(socket, provider, ref) do
+    socket = asked(socket)
+    ask = socket.assigns.asks
     ctx = socket.assigns.context
     tag = CyfrWeb.ContextGuard.capture(ctx)
     page = self()
     PrismWeb.ModelCatalog.forget(ctx.instance, ctx.athanor_id)
 
     case Task.Supervisor.start_child(Prism.TaskSupervisor, fn ->
-           result = while_shown(page, fn -> Aqua.models(ctx, ref) end)
-           send(page, {:list_models, tag, provider, ref, result})
+           answer = while_shown(page, fn -> listed_class(Aqua.models(ctx, ref)) end)
+           send(page, {:list_models, tag, provider, ref, ask, answer})
          end) do
       {:ok, task} -> put_key_ask(socket, provider, {:asking, Process.monitor(task)})
       {:error, _refused} -> put_key_ask(socket, provider, {:failed, :no_answer})
@@ -472,10 +478,23 @@ defmodule PrismWeb.AquaLive do
   defp listable?(key),
     do: key.state == :ready and key.need != nil and brain_state(key) in [:unasked, :failed]
 
+  # A press's answer, its sentence left behind: a provider's words may
+  # carry part of a key, and a shared key's is never the recipient's to
+  # see. The person's no and a key the provider refused are one class.
+  defp listed_class({:ok, ids}), do: {:ok, ids}
+  defp listed_class({:refused, _sentence}), do: :refused
+  defp listed_class({:error, _sentence}), do: :no_answer
+
+  # An answer of an earlier ask changes nothing: its row reads what the
+  # page's latest listing says of the key.
+  defp key_listed(%{assigns: %{asks: asks}} = socket, _provider, _ref, ask, _answer)
+       when ask < asks,
+       do: socket
+
   # A press's models, applied as the page's listing applies the
   # catalogue's (`put_listing/2`): with the brain they name, over every other
   # provider's.
-  defp key_listed(socket, provider, ref, {:ok, ids}) do
+  defp key_listed(socket, provider, ref, _ask, {:ok, ids}) do
     one =
       PrismWeb.ModelCatalog.parse(%{"models" => %{provider => ids}, "refs" => %{provider => ref}})
 
@@ -489,18 +508,12 @@ defmodule PrismWeb.AquaLive do
     })
   end
 
-  # A press that listed nothing keeps only the class of its answer, never
-  # its sentence: a provider's words may carry part of a key, and a shared
-  # key's is never the recipient's to see. The person's no and a key the
-  # provider refused are one class.
-  defp key_listed(socket, provider, _ref, {:refused, _sentence}),
-    do: put_key_ask(socket, provider, {:failed, :refused})
-
-  defp key_listed(socket, provider, _ref, {:error, _sentence}),
-    do: put_key_ask(socket, provider, {:failed, :no_answer})
+  # A press that listed nothing: its row reads its class.
+  defp key_listed(socket, provider, _ref, _ask, class),
+    do: put_key_ask(socket, provider, {:failed, class})
 
   # A listing on the page: the catalogue's whole (`models_loaded/3`), or a
-  # key's press over the rest (`key_listed/4`).
+  # key's press over the rest (`key_listed/5`).
   defp put_listing(socket, parsed) do
     socket
     |> assign(:models_by_provider, parsed.models)
