@@ -38,6 +38,12 @@ let count = 0
 let binding = null
 let result = null
 const stream = { opened: false, events: 0, refresh: false, revision: null }
+// The stream's handle, and whether its current open has its picture: the
+// page's own open, or the SDK's reopen of it (announced by `resync`) once
+// the stream ended while the canvas was hidden, each caught up when its
+// refresh ends with `snapshot`.
+let handle = null
+let pictured = false
 
 // The state the shell last told this canvas, and the feed events read under
 // each: `none` before the shell told it anything.
@@ -86,12 +92,15 @@ function render() {
 
 // Each open of the stream is numbered; `refreshedOpen` is the last open whose
 // refresh has been delivered, so the page can say when its current open has
-// caught up (`settled`), whatever order the open's answer and its first
-// event arrive in.
+// caught up (`settled`: that refresh delivered, the handle `live` rather than
+// waiting to open again, and the open's picture come), whatever order the
+// open's answer and its first event arrive in.
 let opens = 0
 let refreshedOpen = 0
 
 function onEvent(event, open) {
+  if (event && event.event === "resync") pictured = false
+  if (event && event.event === "snapshot") pictured = true
   const data = event && event.data
   if (!data || data.feed !== "candles") return
   tagged[told === null ? "none" : told] += 1
@@ -112,8 +121,10 @@ function onEvent(event, open) {
 // from its refresh then; a refused open is retried on the same pause.
 function follow() {
   const open = ++opens
+  pictured = false
   cyfr.stream("feed.results", "candles", (event) => onEvent(event, open)).then(
-    (handle) => {
+    (opened) => {
+      handle = opened
       stream.opened = true
       render()
       const again = () => {
@@ -121,7 +132,7 @@ function follow() {
         render()
         setTimeout(follow, 600)
       }
-      handle.closed.then(again, again)
+      opened.closed.then(again, again)
     },
     () => {
       stream.opened = false
@@ -211,7 +222,7 @@ window.__probe = Object.freeze({
   state: () => ({
     count,
     binding,
-    stream: { ...stream, settled: stream.opened && refreshedOpen === opens },
+    stream: { ...stream, settled: stream.opened && refreshedOpen === opens && pictured && handle !== null && handle.state === "live" },
     candles: result && Array.isArray(result.candles) ? result.candles.length : 0,
     revision: stream.revision,
     told,

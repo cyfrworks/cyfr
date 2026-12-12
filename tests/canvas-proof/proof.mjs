@@ -2847,14 +2847,16 @@ async function stepValidationFailures(page, name) {
   await showCanvas(page, "start");
 
   // Each later version is shown on a new workspace thread that names
-  // canvas-broken, the first after the daily thread, one chord from it.
+  // canvas-broken, the first after the daily thread, one chord from it:
+  // showCanvas makes the move and waits for the shell to take it before it
+  // reads which thread is shown, so no second chord follows a move the
+  // shell has not yet made.
   const outcomes = {};
   for (const [id, kind, feed, outcome] of [["brk1", "broken-quiet", "broken-quiet", "not_ready"], ["brk2", "broken-die", "broken-die", "died"]]) {
     const written = await ask({ op: "write", canvas: "canvas-broken", kind, desktop: { feeds: [feed] } });
     if (!OK(written)) throw new Error(`canvas.write refused canvas-broken: ${JSON.stringify(written)}`);
     await makeThread(id, "t:local.canvas-broken");
     const from = (await instrument(page)).receipts.length;
-    await moveToward(page, id);
     const shown = await showCanvas(page, id);
     await until(shown.frame, rootText, (t) => t === `broken ${start.working}`, "the working version opened");
     const marks = await instrument(page);
