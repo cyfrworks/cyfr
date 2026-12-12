@@ -3358,29 +3358,26 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp pack_offer?(row), do: match?(%{"repo" => _}, proposal(row))
 
-  defp share_offer?(row), do: match?(%{"share" => _}, proposal(row))
+  defp share_offer?(row), do: match?({:ok, _offer}, Aqua.share_offer(proposal(row)))
 
   defp proposal(%{kind: "tool_result"} = row) do
-    case Threads.payload(row)["proposal"] do
-      %{"share" => %{"tincture" => tincture, "thread" => thread}} = offer
-      when is_binary(tincture) and is_binary(thread) ->
+    proposal = Threads.payload(row)["proposal"]
+
+    case {Aqua.share_offer(proposal), proposal} do
+      {{:ok, _offer}, offer} ->
         offer
 
-      %{"share" => %{"tincture" => tincture} = everyone} = offer
-      when is_binary(tincture) and map_size(everyone) == 1 and map_size(offer) == 1 ->
-        offer
-
-      %{"pack" => pack, "owner" => owner, "repo" => repo, "ref" => ref, "folder" => folder} =
-          offer
+      {:error,
+       %{"pack" => pack, "owner" => owner, "repo" => repo, "ref" => ref, "folder" => folder}}
       when is_binary(pack) and is_binary(owner) and is_binary(repo) and is_binary(ref) and
              is_binary(folder) ->
-        offer
+        proposal
 
-      %{"name" => name, "path" => path, "content" => content, "against" => _} = proposal
+      {:error, %{"name" => name, "path" => path, "content" => content, "against" => _}}
       when is_binary(name) and is_binary(path) and is_binary(content) ->
         proposal
 
-      %{"name" => name, "description" => _, "content" => _, "against" => _} = proposal ->
+      {:error, %{"name" => name, "description" => _, "content" => _, "against" => _}} ->
         proposal
         |> Map.put("name", full_scroll_name(name))
         |> Map.put("bare", is_binary(name) and not String.contains?(name, ":"))

@@ -464,30 +464,41 @@ defmodule Aqua do
            %{tincture: String.t(), name: String.t(), audience: :everyone | {:thread, String.t()}}}
           | {:error, term()}
   def offered_share(%Context{} = ctx, id) when is_binary(id) do
-    with {:ok, %{"tincture" => reference} = offer} <- share_offer(ctx, id),
+    with {:ok, %{"tincture" => reference} = offer} <- offer_on_row(ctx, id),
          {:ok, name} <- own_tincture(ctx, reference),
          {:ok, audience} <- audience(ctx, offer) do
       {:ok, %{tincture: reference, name: name, audience: audience}}
     end
   end
 
-  # The offer on a model's result row the loop marked `proposed`: a
-  # proposal that holds `share` is a share offer, with a thread or, for
-  # everyone, none.
-  defp share_offer(ctx, id) do
+  @doc """
+  The share offer a proposal holds, in the one shape the loop writes for
+  `aqua.share_offer` and nothing beside it: `%{"share" => %{"tincture" =>
+  reference}}`, a share with everyone on this CYFR, or with `"thread"`
+  beside the tincture, a share with that chat. Any other proposal holds
+  none: the one reading of an offer's shape, the thread pane's and
+  `offered_share/2`'s alike.
+  """
+  @spec share_offer(term()) :: {:ok, %{required(String.t()) => String.t()}} | :error
+  def share_offer(%{"share" => %{"tincture" => reference, "thread" => thread} = offer} = proposal)
+      when is_binary(reference) and is_binary(thread) and map_size(offer) == 2 and
+             map_size(proposal) == 1,
+      do: {:ok, offer}
+
+  def share_offer(%{"share" => %{"tincture" => reference} = offer} = proposal)
+      when is_binary(reference) and map_size(offer) == 1 and map_size(proposal) == 1,
+      do: {:ok, offer}
+
+  def share_offer(_proposal), do: :error
+
+  # The offer on a model's result row the loop marked `proposed`
+  # (`share_offer/1`).
+  defp offer_on_row(ctx, id) do
     case Arca.ThreadStorage.get_message(Context.actor(ctx), id) do
       {:ok, %{kind: "tool_result", status: "proposed"} = row} ->
-        case Arca.ThreadStorage.payload(row)["proposal"] do
-          %{"share" => %{"tincture" => reference, "thread" => thread} = offer}
-          when is_binary(reference) and is_binary(thread) ->
-            {:ok, offer}
-
-          %{"share" => %{"tincture" => reference} = offer} = proposal
-          when is_binary(reference) and map_size(offer) == 1 and map_size(proposal) == 1 ->
-            {:ok, offer}
-
-          _not_a_share_offer ->
-            offer_not_found(id)
+        case share_offer(Arca.ThreadStorage.payload(row)["proposal"]) do
+          {:ok, offer} -> {:ok, offer}
+          :error -> offer_not_found(id)
         end
 
       {:ok, _not_proposed} ->

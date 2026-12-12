@@ -54,6 +54,7 @@ defmodule Aqua.FacadeTest do
     room_excerpt: 2,
     roster: 1,
     scroll_view: 3,
+    share_offer: 1,
     skill: 2,
     skill_bound: 0,
     steps: 2,
