@@ -147,8 +147,8 @@ defmodule Arca.FilesTest do
     assert {:ok, %{path: "data/reports", entries: entries}} = Files.list(actor, "data/reports/")
 
     assert entries == [
-             %{name: "logo.bin", kind: :file, size: 3},
-             %{name: "q3.csv", kind: :file, size: 8}
+             %{name: "logo.bin", kind: :file, size: 3, shipped: false},
+             %{name: "q3.csv", kind: :file, size: 8, shipped: false}
            ]
 
     assert {:ok, %{content: "a,b\n1,2\n", encoding: "utf8", size: 8, path: "data/reports/q3.csv"}} =
@@ -204,7 +204,7 @@ defmodule Arca.FilesTest do
                 %{
                   path: "data",
                   tier: :open,
-                  entries: [%{name: "reports", kind: :dir, size: nil}],
+                  entries: [%{name: "reports", kind: :dir, size: nil, shipped: false}],
                   truncated: false
                 }}
 
@@ -640,8 +640,8 @@ defmodule Arca.FilesTest do
     assert {:ok, %{tier: :read, entries: entries, truncated: false}} = Files.list(actor, "notes")
 
     assert entries == [
-             %{name: "about-you.md", kind: :file, size: 2},
-             %{name: "plan.md", kind: :file, size: 8}
+             %{name: "about-you.md", kind: :file, size: 2, shipped: false},
+             %{name: "plan.md", kind: :file, size: 8, shipped: false}
            ]
 
     assert {:ok, %{content: "the plan", encoding: "utf8", size: 8}} =
