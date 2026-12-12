@@ -518,6 +518,38 @@ defmodule Aqua.RunnerTest do
     assert %{turn_id: ^first} = Enum.find(rows, &(&1.content == "steered"))
   end
 
+  test "a running turn asked beside a chat is steered only by a send beside the same chat: one beside another chat, or none, is a turn of its own",
+       %{ctx: ctx, thread: thread} do
+    script!([{:probe, self()}, reply("about a"), reply("about b"), reply("about none")])
+    room_a = %{"shared_thread_id" => "sth_a", "title" => "A"}
+    room_b = %{"shared_thread_id" => "sth_b", "title" => "B"}
+
+    {:ok, %{turn_id: beside_a}} = Runner.send_message(ctx, thread.id, "@aqua go", room: room_a)
+    assert_receive {:scripted_probe, worker, _}, 30_000
+
+    assert {:ok, %{admitted: :steer, turn_id: ^beside_a}} =
+             Runner.send_message(ctx, thread.id, "@aqua and here too", room: room_a)
+
+    assert {:ok, %{admitted: :turn, turn_id: beside_b}} =
+             Runner.send_message(ctx, thread.id, "@aqua what about B?", room: room_b)
+
+    assert {:ok, %{admitted: :turn, turn_id: beside_none}} =
+             Runner.send_message(ctx, thread.id, "@aqua and in general?")
+
+    assert Enum.uniq([beside_a, beside_b, beside_none]) == [beside_a, beside_b, beside_none]
+
+    send(worker, :continue)
+
+    wait_until(fn ->
+      match?(%{running: false, queued: 0}, Runner.state(Instances.a(), thread.id, ctx.athanor_id))
+    end)
+
+    rows = Threads.messages(Sanctum.Context.actor(ctx), thread.id)
+    assert %{turn_id: ^beside_a} = Enum.find(rows, &(&1.content == "@aqua and here too"))
+    assert %{turn_id: ^beside_b} = Enum.find(rows, &(&1.content == "@aqua what about B?"))
+    assert %{turn_id: ^beside_none} = Enum.find(rows, &(&1.content == "@aqua and in general?"))
+  end
+
   test "a queued question keeps the chat it was asked beside when a send beside another chat arrives: each is a turn of its own",
        %{ctx: ctx, thread: thread} do
     script!([{:probe, self()}, reply("first"), reply("about a"), reply("about b")])
