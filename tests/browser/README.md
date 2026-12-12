@@ -322,11 +322,11 @@ The fixture's person, signed in (`session.exs` signs the session's cookie as
 a sign-in's response does), opens `frame-probe` from the Prism shell at
 `/a/<athanor>`, the shell, on the site origin. The shell creates the frame as
 it creates every frame: the probe declares no capability, so
-`sandbox="allow-scripts"`, at the page's address under its asset credential, whose document
+`sandbox="allow-scripts allow-forms"`, at the page's address under its asset credential, whose document
 carries the policy the frame's rules derive
 (`Compendium.Tincture.Rules.csp/2`, with `frame-ancestors` naming the
-site origin, `connect-src` paths of it and a `sandbox allow-scripts`
-directive). The probe (`tinctures/frame-probe/probe.js`) makes nine attempts
+site origin, `connect-src` paths of it and a `sandbox allow-scripts allow-forms`
+directive). The probe (`tinctures/frame-probe/probe.js`) makes ten attempts
 from inside it. Every browser reaches the server through the harness's proxy
 (`lib.mjs`) at `https://cyfr.test`, the home the server is started as
 (`CYFR_HOST` and `CYFR_PUBLIC_URL` as `cyfr access browser domain` writes them,
@@ -336,8 +336,10 @@ forwards it. The document's origin is `null` in all three browsers.
 
 Each browser sees the shell at `/a/<segment>` frame
 `/t/<segment>/local/frame-probe`, `<segment>` the route segment of the
-fixture person's own athanor, as the release fixture answers it. The experiment asserts no outcome:
-it fails only when an attempt cannot be observed, and `frame-facts.json`,
+fixture person's own athanor, as the release fixture answers it. The experiment asserts two outcomes
+alone, the ones a tincture's form rests on: in every browser a form's
+submit handler runs and no form's send reaches the server. It fails then,
+or when an attempt cannot be observed, and `frame-facts.json`,
 written by each run, holds every request, message, CSP report and console
 line behind a row. Each column names the browser version the facts were
 observed in.
@@ -346,7 +348,8 @@ observed in.
 |---|---|---|---|
 | self-navigation (`location.assign` to its own page) | allowed: the frame loaded its page again | allowed | allowed |
 | fetch of its own asset (`asset.json`) | allowed: sent with `Origin: null`, answered 200, readable (`type: cors`) | allowed, as Chromium | allowed, as Chromium (`connect-src` names its files on the site origin) |
-| form POST to its own path | refused: no request; "Blocked form submission … the 'allow-forms' permission is not set" | refused: no request | refused: no request; the same console line as Chromium |
+| form POST to its own path | refused by `form-action 'none'`: no request; "Sending form data to '…/form-target.json' violates the following Content Security Policy directive: "form-action 'none'"" | refused by `form-action 'none'`: no request | refused by `form-action 'none'`: no request; "Refused to load …/form-target.json because it does not appear in the form-action directive" |
+| a form's submit button pressed, its submit handler calling `preventDefault()` | allowed: the handler ran, its message arrived at the shell's window; no request | allowed, as Chromium | allowed, as Chromium |
 | `postMessage` to the parent | allowed: arrived at the shell's window with `event.origin` `"null"` | allowed, `"null"` | allowed, `"null"` |
 | `<script>` from another tincture's path on the origin (`frame-neighbour/neighbour.js`) | allowed under `script-src 'self'`: sent with `Origin: null`, ran; no CSP report. Since `Compendium.Tincture.Rules` names only a frame's own files in `script-src`, it is refused before it is sent | as Chromium | as Chromium |
 | module script of its own (`module.js`) | allowed: sent with `Origin: null` (cors), ran; no CSP report | allowed, as Chromium | allowed, as Chromium |
@@ -360,7 +363,8 @@ it makes is cross-origin and needs an explicit CORS answer, and `connect-src`
 names paths of the site origin rather than `'self'`; scripts from any path of the
 origin run under `script-src 'self'`, another tincture's included, so
 `script-src` names the frame's own files alone; blob
-workers and WebAssembly run because the policy opens them; forms are closed
-by the sandbox and `form-action 'none'`; messages to the parent arrive with
+workers and WebAssembly run because the policy opens them; a form runs
+(`allow-forms`), its submit handler included, and its send is closed by
+`form-action 'none'` alone; messages to the parent arrive with
 origin `"null"`, so the shell tells its frames apart by the port it handed
 each, never by origin.

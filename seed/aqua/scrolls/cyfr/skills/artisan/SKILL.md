@@ -50,6 +50,8 @@ Every library is bundled; nothing is imported from a remote URL.
 
 ## Workflow — New Tincture
 
+A tincture exists only when CYFR's `entry(action: "create")` made it and CYFR's `source` wrote its files. A file your program's own tools wrote in its own folder is not a component: CYFR never reads it as one. Call a tincture built or fixed only after `entry(action: "inspect")` names it.
+
 1. Scaffold: `entry(action: "create", name: "my-viewer", kind: "t", template: "vite")` (or `vanilla`, `react`)
 2. Look: `source(action: "tree", path: "entries/local/t/my-viewer/")`
 3. Write the tincture in files — `src/main.js` (vite), `src/App.tsx` (react) or `app.js` (vanilla); an inline `<script>` in `index.html` is blocked without an error
@@ -66,7 +68,8 @@ Every library is bundled; nothing is imported from a remote URL.
 4. `build(action: "compile", reference: "...")` after each change to a built tincture
 5. Verify (below)
 
-**Verify.** A tincture is not done until it loads and its requests succeed:
+**Verify.** A tincture is not done until `entry(action: "inspect")` names it, it loads and its requests succeed:
+- `entry(action: "inspect", reference: "t:local.my-viewer:0.1.0")` — CYFR holds the version; without it nothing was built
 - `execution(action: "run", reference: "r:local.my-api", function: "api#list", args: {...})` — the reagent behind it answers what the tincture will ask
 - `browser(action: "page", tincture: "t:local.my-viewer:0.1.0")`, then `browser(action: "read")` or `browser(action: "screenshot")` — it loads in this thread's window as a plain site with no frame, a built template's from its last compile; its `cyfr.invoke` and `cyfr.action` are your own calls in this thread, held to its declaration, and its streams do not open there (the `cyfr:browser` scroll)
 - Ask the person to open the tincture and say what they see; fix from there
@@ -147,7 +150,7 @@ outside it is refused.
 | `canvas.playground` | where the thread's playground window first opens: `x`, `y`, `w`, `h` in hundredths of a percent, as a layout window's; it grants nothing |
 <!-- /tincture:declaration -->
 
-A frame gets scripts and nothing else unless it declares a capability:
+A frame gets scripts and forms (whose send is refused) and nothing else unless it declares a capability:
 
 <!-- tincture:frame-capabilities -->
 | Capability | `sandbox` adds | `allow` adds |
@@ -160,7 +163,8 @@ A frame gets scripts and nothing else unless it declares a capability:
 
 ## The Frame
 
-- The frame's origin is `null`: no cookies, no `localStorage`/`sessionStorage`, no `window.top` or `window.opener`, no popups, no forms, no top-level navigation.
+- The frame's origin is `null`: no cookies, no `localStorage`/`sessionStorage`, no `window.top` or `window.opener`, no popups, no top-level navigation.
+- A form runs: its submit handler runs (call `event.preventDefault()` and act in the handler), and nothing is sent: `form-action 'none'` refuses every form's send.
 - Scripts and module scripts load from the tincture's own files; WebAssembly compiles; workers run from its files or from `blob:` URLs.
 - `fetch` reaches only the tincture's files and the endpoint; the outside is reached through a reagent in `dependencies.static`.
 - No `eval()` or `new Function()`; no inline `<script>`; inline styles are allowed.

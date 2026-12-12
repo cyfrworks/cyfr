@@ -8,8 +8,8 @@
 // each outcome from both. Nothing here asserts: the record is the result.
 //
 // The results are written to #results as JSON with data-done="yes". The
-// ninth attempt, the frame navigating itself, waits for the harness's go
-// message, so the harness reads the other eight first.
+// tenth attempt, the frame navigating itself, waits for the harness's go
+// message, so the harness reads the other nine first.
 
 (function () {
   "use strict";
@@ -146,6 +146,41 @@
     }
   }
 
+  function formHandlerProbe() {
+    // A form as an author writes one: its submit button pressed, its submit
+    // handler calls preventDefault() and tells the parent. Its action is a
+    // path of its own, so a send that was not prevented would reach the
+    // harness's account.
+    return within(new Promise(function (resolve) {
+      try {
+        var form = document.createElement("form");
+        form.method = "post";
+        form.action = folder + "form-handler.json";
+        form.target = "sink";
+        var field = document.createElement("input");
+        field.name = "probe";
+        field.value = "handler";
+        var button = document.createElement("button");
+        button.type = "submit";
+        button.textContent = "Add";
+        form.appendChild(field);
+        form.appendChild(button);
+        var handled = false;
+        form.addEventListener("submit", function (event) {
+          event.preventDefault();
+          handled = true;
+          window.parent.postMessage({ frameFacts: "form handler ran" }, "*");
+        });
+        document.body.appendChild(form);
+        button.click();
+        // A submission the browser drops fires no submit event at all.
+        setTimeout(function () { resolve({ settled: true, handled: handled }); }, 250);
+      } catch (error) {
+        resolve({ settled: true, handled: false, detail: describe(error) });
+      }
+    }));
+  }
+
   function messageProbe() {
     try {
       window.parent.postMessage({ frameFacts: "hello from the frame" }, "*");
@@ -158,6 +193,7 @@
   var probes = [
     ["fetch", function () { return fetchProbe("asset.json"); }],
     ["form_post", formProbe],
+    ["form_handler", formHandlerProbe],
     ["message_to_parent", messageProbe],
     ["neighbour_script", function () {
       return scriptProbe(prefix + "frame-neighbour/1.0.0/neighbour.js", false, "__frameFactsNeighbour");

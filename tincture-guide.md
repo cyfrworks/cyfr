@@ -10,7 +10,7 @@ The lists in this guide — served types, frame capabilities, templates, the dec
 
 The shell is the one place a tincture's frame is created. Launching a tincture:
 
-1. The shell reads the version's declaration and renders the frame's `sandbox` and `allow` attributes from the rules for the capabilities it declares: `allow-scripts` always, every other token or permission only for a capability declared, and never `allow-same-origin`, `allow-forms`, `allow-popups` or any `allow-top-navigation`. A declaration the rules refuse opens nothing.
+1. The shell reads the version's declaration and renders the frame's `sandbox` and `allow` attributes from the rules for the capabilities it declares: `allow-scripts` and `allow-forms` always, every other token or permission only for a capability declared, and never `allow-same-origin`, `allow-popups` or any `allow-top-navigation`. A declaration the rules refuse opens nothing.
 2. The frame's page is the version's entry under an **asset credential** in its path. No URL carries anything that opens more than the version's own files.
 3. The shell mints a **frame credential** for this open, bound to the person, the tincture version and its release digest and a fresh frame id.
 4. On the frame's first load the shell posts it one handshake carrying a `MessagePort` and the frame id, and sends the frame credential over that port only. The SDK accepts the handshake only from its parent window, and only once.
@@ -167,7 +167,7 @@ The page's policy (`Compendium.Tincture.Rules.canvas_page_csp/1` holds its direc
 - workers from the version's files or `blob:` URLs, under this same policy;
 - requests to the version's files and the open's own stream connection, under its data path over the endpoint's WebSocket origin (`ws://` or `wss://…/_f/v1/o/<frame id>/`), and nowhere else;
 - no frame of an address, a `blob:` URL or a `data:` URL (`frame-src 'none'`); a `srcdoc` frame the page writes still loads, under this same policy and sandbox, so it runs only the version's own scripts and reaches no more than the page;
-- no plugin or form of its own, and a sandbox of `allow-scripts` alone: no popup and no top-level navigation.
+- no plugin; a form runs, its submit handler included, and sends nothing (`form-action 'none'`); a sandbox of `allow-scripts` and `allow-forms` alone: no popup and no top-level navigation.
 
 Nothing on those paths redirects.
 
@@ -178,8 +178,8 @@ A canvas that declares `playground` in its block gives each thread it draws a pl
 Its policy (`Compendium.Tincture.Rules.playground_page_csp/1`) is sealed tighter than a canvas page's:
 
 - inline scripts and inline styles only, and images, fonts and media from `data:` and `blob:` URLs only;
-- no request of any kind, no frame of an address, a `blob:` URL or a `data:` URL (a `srcdoc` frame loads under this same policy), no form, no `<base>` and no plugin;
-- framed by the shell alone, under a sandbox of `allow-scripts` alone, with an empty `Connection-Allowlist`, which only Chromium reads.
+- no request of any kind, no frame of an address, a `blob:` URL or a `data:` URL (a `srcdoc` frame loads under this same policy), no `<base>` and no plugin; a form runs and sends nothing;
+- framed by the shell alone, under a sandbox of `allow-scripts` and `allow-forms` alone, with an empty `Connection-Allowlist`, which only Chromium reads.
 
 It has no SDK, bridge, credential or verb: nothing it sends reaches the shell or the canvas. The canvas's `playground` reaches nothing. In Firefox and Safari a page under this policy can still open a peer connection, and in Safari a preconnect, as a canvas page can.
 
@@ -595,7 +595,7 @@ The frame's document is sandboxed without `allow-same-origin`, so its origin is 
 | `connect-src` | the `action` and `invoke` routes, the stream connection over the endpoint's WebSocket origin (`ws://` or `wss://`), the version's own files | fetches only its own files and the routes above |
 | `img-src`, `media-src`, `font-src` | the version's own files, plus `data:` and `blob:` where they apply | decodes images, audio and fonts it ships or generates, and loads none from another address of the site |
 | `style-src` | the version's own files, `'unsafe-inline'` | uses its own stylesheets and inline styles |
-| `form-action` | `'none'` | submits no form (the sandbox has no `allow-forms` either) |
+| `form-action` | `'none'` | runs its forms: a submit handler runs, and the form's send is refused, so nothing leaves |
 | `default-src`, `object-src`, `base-uri`, `frame-ancestors` | `'none'`, `'none'`, the version's own files, the shell | loads nothing else, frames no address, embeds no plugin, and is framed by the shell alone |
 
 It gets no camera, microphone or screen capture: the endpoint serves every page and file of a tincture or canvas with `Permissions-Policy: camera=(), microphone=(), display-capture=()`, and no capability opens them. It has no cookies and no `localStorage` or `sessionStorage` (the opaque origin has none), no access to `window.top`, `window.opener` or the shell's document, no popups and no top-level navigation. A frame may navigate itself; that navigation carries no `Referer` and nothing the frame was not given, and ends its handshake. Keep all JavaScript in files — an inline `<script>` of your own is blocked without an error.

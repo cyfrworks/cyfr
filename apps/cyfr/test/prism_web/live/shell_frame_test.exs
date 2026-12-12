@@ -252,18 +252,18 @@ defmodule PrismWeb.ShellFrameTest do
       {:ok, allow} = Compendium.tincture_allow_attribute(declared)
 
       assert attribute(tag, "sandbox") |> String.split() |> Enum.sort() ==
-               Enum.sort(["allow-scripts", "allow-pointer-lock"])
+               Enum.sort(["allow-scripts", "allow-forms", "allow-pointer-lock"])
 
       assert attribute(tag, "sandbox") == Enum.join(tokens, " ")
       assert attribute(tag, "allow") == allow
       assert allow |> String.split("; ") |> Enum.sort() == ["autoplay", "fullscreen", "gamepad"]
 
       bare = iframe(open!(view, "bare-dash"), "bare-dash")
-      assert attribute(bare, "sandbox") == "allow-scripts"
+      assert attribute(bare, "sandbox") == "allow-scripts allow-forms"
       assert attribute(bare, "allow") == nil
 
       for tag <- [tag, bare],
-          token <- ~w(allow-same-origin allow-top-navigation allow-popups allow-forms) do
+          token <- ~w(allow-same-origin allow-top-navigation allow-popups) do
         refute attribute(tag, "sandbox") =~ token
       end
 
@@ -279,7 +279,7 @@ defmodule PrismWeb.ShellFrameTest do
       assert {:error, {:undeclared_capability, ["fullscreen"]}} =
                Prism.Frames.frame_attributes(declaration, ["pointer_lock", "fullscreen"])
 
-      assert {:ok, %{sandbox: "allow-scripts allow-pointer-lock", allow: ""}} =
+      assert {:ok, %{sandbox: "allow-scripts allow-forms allow-pointer-lock", allow: ""}} =
                Prism.Frames.frame_attributes(declaration, ["pointer_lock"])
     end
 

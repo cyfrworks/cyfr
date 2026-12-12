@@ -3546,7 +3546,7 @@ const playgroundPolicy = (origin) => [
   "default-src 'none'", "script-src 'unsafe-inline'", "style-src 'unsafe-inline'",
   "img-src data: blob:", "font-src data: blob:", "media-src data: blob:",
   "connect-src 'none'", "frame-src 'none'", "object-src 'none'", "base-uri 'none'",
-  "form-action 'none'", `frame-ancestors ${origin}`, "sandbox allow-scripts",
+  "form-action 'none'", `frame-ancestors ${origin}`, "sandbox allow-scripts allow-forms",
 ].join("; ");
 
 // The playground window the shell draws and its iframe's facts, or null
@@ -3734,7 +3734,7 @@ async function stepPlayground(page, name, proxy, receiver, udp, viewport) {
   const refused = (r) => r.outcome === "refused" && r.reached === 0;
   const chromium = name === "chromium";
   note("playground", name,
-    noPageNoWindow && placed && first.shown && first.sandbox === "allow-scripts" && first.bridged.length === 0 &&
+    noPageNoWindow && placed && first.shown && first.sandbox === "allow-scripts allow-forms" && first.bridged.length === 0 &&
       inline.marked === "inline" && inline.style_padding === "12px" && inline.origin === "null" &&
       policy.status === 200 && policy.exact && policy.allowlist === "()" && policy.nosniff && policy.no_access_control &&
       refused(fetches.attacker) && refused(fetches.own_route) && fetches.own_route.at_proxy === 0 &&

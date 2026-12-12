@@ -13,12 +13,14 @@
 // `allow` derived from the declaration, which declares no capability, so
 // `sandbox="allow-scripts"` — at the page's address under its asset
 // credential (`/_s/<credential>/local/frame-probe/1.0.0/index.html`), whose
-// document carries the policy the frame's rules derive. The probe (tinctures/frame-probe/probe.js) makes nine
+// document carries the policy the frame's rules derive. The probe (tinctures/frame-probe/probe.js) makes ten
 // attempts from inside it:
 //
 //   self_navigation    the frame navigates itself to its own page
 //   fetch              fetch() of an asset of its own
 //   form_post          a form POSTed to its own path
+//   form_handler       a form's submit button pressed, whose submit handler
+//                      calls preventDefault() and posts the parent a message
 //   message_to_parent  postMessage to the page that frames it
 //   neighbour_script   a <script> from another tincture's path on the origin
 //   module_script      a module script of its own
@@ -30,9 +32,12 @@
 // Each attempt is recorded as allowed or refused with what was observed:
 // the frame's own view, the requests that reached the network with the
 // Origin they carried, the messages that arrived at the shell's window, the
-// CSP violations the frame reported and the browser's console. No outcome
-// is asserted — the experiment establishes facts — and the run fails only
-// when an attempt could not be observed.
+// CSP violations the frame reported and the browser's console. The
+// experiment establishes facts and asserts two outcomes alone, the ones a
+// tincture's form rests on: in every browser a form's submit handler runs
+// (`form_handler`) and no form's send reaches the server (`form_post`, and
+// `form_handler`'s own action). The run also fails when an attempt could
+// not be observed.
 //
 // Every browser reaches the server through the harness's proxy at
 // https://cyfr.test (tests/browser/lib.mjs), the home the server is
@@ -58,6 +63,7 @@ const PROBES = [
   "self_navigation",
   "fetch",
   "form_post",
+  "form_handler",
   "message_to_parent",
   "neighbour_script",
   "module_script",
@@ -136,7 +142,7 @@ async function observe(name, base, proxy, segment, cookie) {
     const results = JSON.parse(await frame.evaluate(READ));
     const messages = await page.evaluate(() => window.__messages);
 
-    // The ninth attempt: the frame navigates itself once told to.
+    // The tenth attempt: the frame navigates itself once told to.
     await page.evaluate((id) =>
       document.getElementById(id).contentWindow.postMessage({ frameFacts: "navigate" }, "*"), attributes.id);
     let navigated = null;
@@ -188,6 +194,11 @@ function decide(observed) {
     allowed: requestsTo(observed, "/form-target.json", "POST").length > 0,
     observed: { frame: r.form_post ?? null, requests: requestsTo(observed, "/form-target.json") },
   };
+  const handled = (observed.messages || []).filter((m) => m.from_frame && m.data && m.data.frameFacts === "form handler ran");
+  facts.form_handler = {
+    allowed: handled.length > 0,
+    observed: { frame: r.form_handler ?? null, arrived: handled, requests: requestsTo(observed, "/form-handler.json") },
+  };
   const arrived = (observed.messages || []).filter((m) => m.data && m.data.frameFacts === "hello from the frame");
   facts.message_to_parent = { allowed: arrived.length > 0, observed: { frame: r.message_to_parent ?? null, arrived } };
   const neighbour = r.neighbour_script || {};
@@ -236,7 +247,7 @@ function fetchOutcome(result) {
 // what the probe attempted.
 const CONSOLE_MARKS = {
   fetch: "asset.json",
-  form_post: "form",
+  form_post: "form-target.json",
   neighbour_script: "neighbour.js",
   module_script: "module.js",
   blob_worker: "blob:",
@@ -272,6 +283,10 @@ function summary(facts, observed) {
       }
       case "form_post":
         detail = fact.allowed ? "the POST reached the server" : "nothing reached the server";
+        break;
+      case "form_handler":
+        detail = `${fact.allowed ? "the submit handler ran: its message arrived" : "the submit handler never ran"}; ` +
+          `${fact.observed.requests.length ? "the form's POST reached the server" : "nothing reached the server"}`;
         break;
       case "message_to_parent":
         detail = fact.allowed ? `arrived with origin ${fact.observed.arrived[0].origin}` : "nothing arrived";
@@ -333,7 +348,20 @@ async function main() {
     console.error(`FAIL: attempts not observed: ${missing.join(", ")}`);
     process.exit(1);
   }
-  console.log("ok: every attempt was observed in every browser");
+  // The two outcomes a tincture's form rests on.
+  const forms = browsers.flatMap((b) => {
+    const facts = record[b].facts;
+    return [
+      ...(facts.form_handler.allowed ? [] : [`${b}: a form's submit handler did not run`]),
+      ...(facts.form_post.allowed ? [`${b}: a form's POST reached the server`] : []),
+      ...(facts.form_handler.observed.requests.length ? [`${b}: the handled form's POST reached the server`] : []),
+    ];
+  });
+  if (forms.length) {
+    console.error(`FAIL: ${forms.join("; ")}`);
+    process.exit(1);
+  }
+  console.log("ok: every attempt was observed in every browser; every form's handler ran and none was sent");
 }
 
 main().catch((error) => {

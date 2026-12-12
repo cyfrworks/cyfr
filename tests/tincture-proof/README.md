@@ -19,7 +19,7 @@ frame-facts experiment's and the containment proof's to decide:
   `Compendium.Tincture.check_version/2`); its `/t/` address answers 404.
 - **Opened from the shell.** `proof.mjs` signs in, opens the game from the
   Prism shell in each browser it runs, and checks the frame's
-  `sandbox` (`allow-scripts allow-pointer-lock`), `allow`
+  `sandbox` (`allow-scripts allow-forms allow-pointer-lock`), `allow`
   (`autoplay; fullscreen`) and its `/_s/` address; that Rapier stepped and
   the sound decoded, and the scene rendered unless the browser has no
   WebGL (headless Firefox has none), which the record notes; that the save

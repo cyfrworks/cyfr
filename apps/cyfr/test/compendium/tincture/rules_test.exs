@@ -13,7 +13,7 @@ defmodule Compendium.Tincture.RulesTest do
   version's own page on the vanilla or the react template, and is held
   tighter: its policy is the one string the plan names, naming only its
   own files, the SDK's one path and its open's data path, its sandbox is
-  scripts alone, each declaration it may not make is refused with its own
+  scripts and forms alone, each declaration it may not make is refused with its own
   sentence, its page is among its files, and it reads only streams that
   declare a shape, each feed by its name; a stream that declares a shape
   is a canvas's alone. A frame connects to CYFR alone: a manifest that
@@ -39,7 +39,6 @@ defmodule Compendium.Tincture.RulesTest do
     allow-top-navigation allow-top-navigation-by-user-activation
     allow-top-navigation-to-custom-protocols
     allow-popups allow-popups-to-escape-sandbox
-    allow-forms
   )
 
   @runs "r:local.runs"
@@ -86,14 +85,41 @@ defmodule Compendium.Tincture.RulesTest do
   end
 
   describe "the sandbox and the permissions policy" do
-    test "allow-scripts always, and pointer lock only when granted" do
-      assert Rules.sandbox_tokens([]) == {:ok, ["allow-scripts"]}
+    test "allow-scripts and allow-forms always, and pointer lock only when granted" do
+      assert Rules.sandbox_tokens([]) == {:ok, ["allow-scripts", "allow-forms"]}
 
       assert Rules.sandbox_tokens(["pointer_lock"]) ==
-               {:ok, ["allow-scripts", "allow-pointer-lock"]}
+               {:ok, ["allow-scripts", "allow-forms", "allow-pointer-lock"]}
 
       assert Rules.sandbox_tokens(["fullscreen", "gamepad", "audio_autoplay"]) ==
-               {:ok, ["allow-scripts"]}
+               {:ok, ["allow-scripts", "allow-forms"]}
+    end
+
+    # A tincture's form runs as its author wrote it, whatever the frame is
+    # granted; where a form may be sent stays the control: every page
+    # policy refuses every form's send.
+    test "every frame runs its forms, and every policy refuses their send" do
+      grants = [[] | Enum.map(Rules.frame_capabilities(), &[&1])] ++ [Rules.frame_capabilities()]
+
+      for granted <- grants do
+        {:ok, tokens} = Rules.sandbox_tokens(granted)
+        assert "allow-forms" in tokens, inspect(granted)
+      end
+
+      assert "allow-forms" in Rules.canvas_sandbox_tokens()
+      assert "allow-forms" in Rules.playground_sandbox_tokens()
+
+      policies = [
+        Rules.frame_policy(manifest(%{}), @opts),
+        Rules.canvas_page_csp(canvas_opts()),
+        Rules.playground_page_csp(%{shell: @endpoint})
+      ]
+
+      for policy <- policies do
+        d = directives(policy)
+        assert d["form-action"] == ["'none'"]
+        assert "allow-forms" in d["sandbox"]
+      end
     end
 
     test "the allow attribute names fullscreen, gamepad and autoplay only when granted" do
@@ -215,15 +241,15 @@ defmodule Compendium.Tincture.RulesTest do
       pointer = manifest(%{"frame" => %{"capabilities" => ["pointer_lock"]}})
 
       assert Rules.frame_policy(pointer, opts) ==
-               Rules.csp(pointer, opts) <> "; sandbox allow-scripts allow-pointer-lock"
+               Rules.csp(pointer, opts) <> "; sandbox allow-scripts allow-forms allow-pointer-lock"
 
       assert Compendium.tincture_frame_policy(pointer, opts) == Rules.frame_policy(pointer, opts)
 
-      # A declaration the rules refuse opens nothing beyond scripts.
+      # A declaration the rules refuse opens nothing beyond scripts and forms.
       refused = manifest(%{"frame" => %{"capabilities" => ["camera"]}})
 
       assert Rules.frame_policy(refused, opts) ==
-               Rules.csp(refused, opts) <> "; sandbox allow-scripts"
+               Rules.csp(refused, opts) <> "; sandbox allow-scripts allow-forms"
     end
 
     test "an origin, a nonce or a files path outside its grammar raises rather than reaching a header" do
@@ -282,7 +308,10 @@ defmodule Compendium.Tincture.RulesTest do
       assert record =~ "`<script>` from another tincture's path on the origin"
       assert record =~ "Worker from a `blob:` URL"
       assert record =~ "`script-src` lacks `'wasm-unsafe-eval'`"
-      assert record =~ "the 'allow-forms' permission is not set"
+      # A form runs, its submit handler included, and its send is refused
+      # by `form-action 'none'` alone, before any request leaves.
+      assert record =~ ~s(violates the following Content Security Policy directive: "form-action 'none'")
+      assert record =~ "its submit handler calling `preventDefault()` | allowed: the handler ran"
 
       d = directives(Rules.csp(manifest(%{}), @opts))
 
@@ -292,10 +321,11 @@ defmodule Compendium.Tincture.RulesTest do
       # A blob worker and WebAssembly are permitted.
       assert "blob:" in d["worker-src"]
       assert "'wasm-unsafe-eval'" in d["script-src"]
-      # A form POST is refused by the policy and by the sandbox.
+      # A form runs (its submit handler, the record's `form_handler` row)
+      # and its send is refused by the policy alone.
       assert d["form-action"] == ["'none'"]
       {:ok, tokens} = Rules.sandbox_tokens(Rules.frame_capabilities())
-      refute "allow-forms" in tokens
+      assert "allow-forms" in tokens
       refute "allow-same-origin" in tokens
       # A script from another tincture's path runs under `script-src
       # 'self'` (the record), so `script-src` names the version's own files.
@@ -566,7 +596,7 @@ defmodule Compendium.Tincture.RulesTest do
                  "img-src #{files} data: blob:; font-src #{files}; media-src #{files}; " <>
                  "connect-src #{data} #{files}; frame-src 'none'; object-src 'none'; " <>
                  "base-uri #{files}; form-action 'none'; frame-ancestors #{@shell}; " <>
-                 "sandbox allow-scripts"
+                 "sandbox allow-scripts allow-forms"
 
       assert files == @endpoint <> "/" <> Prima.TinctureUrl.asset_prefix() <> "/#{@credential}/"
       assert data == "wss://cyfr.test" <> Prima.TinctureWire.data_path(@frame)
@@ -670,9 +700,9 @@ defmodule Compendium.Tincture.RulesTest do
       refute Exception.message(error) =~ canary
     end
 
-    test "a canvas's sandbox is scripts alone, never with the same origin" do
-      assert Rules.canvas_sandbox_tokens() == ["allow-scripts"]
-      assert Compendium.tincture_canvas_sandbox_tokens() == ["allow-scripts"]
+    test "a canvas's sandbox is scripts and forms alone, never with the same origin" do
+      assert Rules.canvas_sandbox_tokens() == ["allow-scripts", "allow-forms"]
+      assert Compendium.tincture_canvas_sandbox_tokens() == ["allow-scripts", "allow-forms"]
 
       for token <- Rules.canvas_sandbox_tokens(), do: refute(token in @forbidden)
     end
@@ -695,7 +725,8 @@ defmodule Compendium.Tincture.RulesTest do
                "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " <>
                  "img-src data: blob:; font-src data: blob:; media-src data: blob:; " <>
                  "connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; " <>
-                 "form-action 'none'; frame-ancestors #{@playground_shell}; sandbox allow-scripts"
+                 "form-action 'none'; frame-ancestors #{@playground_shell}; " <>
+                 "sandbox allow-scripts allow-forms"
 
       assert Compendium.tincture_playground_page_csp(%{shell: @playground_shell}) == policy
     end
@@ -733,8 +764,8 @@ defmodule Compendium.Tincture.RulesTest do
       refute Rules.playground_connection_allowlist() == Rules.canvas_connection_allowlist()
 
       assert d["sandbox"] == Rules.playground_sandbox_tokens()
-      assert Rules.playground_sandbox_tokens() == ["allow-scripts"]
-      assert Compendium.tincture_playground_sandbox_tokens() == ["allow-scripts"]
+      assert Rules.playground_sandbox_tokens() == ["allow-scripts", "allow-forms"]
+      assert Compendium.tincture_playground_sandbox_tokens() == ["allow-scripts", "allow-forms"]
       for token <- Rules.playground_sandbox_tokens(), do: refute(token in @forbidden)
     end
 

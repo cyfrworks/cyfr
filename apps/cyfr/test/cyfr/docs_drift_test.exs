@@ -2222,9 +2222,13 @@ defmodule Cyfr.DocsDriftTest do
   end
 
   defp tincture_list("frame-capabilities") do
+    # What a capability adds beside the tokens every frame carries.
+    {:ok, always} = Compendium.tincture_sandbox_tokens([])
+
     rows =
       for capability <- Compendium.Tincture.Rules.frame_capabilities() do
-        {:ok, ["allow-scripts" | sandbox]} = Compendium.tincture_sandbox_tokens([capability])
+        {:ok, tokens} = Compendium.tincture_sandbox_tokens([capability])
+        sandbox = tokens -- always
         {:ok, allow} = Compendium.tincture_allow_attribute([capability])
 
         "| `#{capability}` | #{code_or_none(Enum.join(sandbox, " "))} | #{code_or_none(allow)} |"

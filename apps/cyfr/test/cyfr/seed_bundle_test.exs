@@ -448,6 +448,25 @@ defmodule Cyfr.Test.SeedBundleTest do
                "operation's name, and stop"
   end
 
+  # Aqua on a program once wrote a tincture with its program's own tools in
+  # its own folder and called it built: the scroll says what a built
+  # tincture is, and restricts nothing.
+  test "the artisan scroll says a tincture is only what CYFR's entry tool made, and built once inspect names it" do
+    scroll =
+      File.read!(
+        Path.expand("../../../../seed/aqua/scrolls/cyfr/skills/artisan/SKILL.md", __DIR__)
+      )
+
+    assert scroll =~
+             "A tincture exists only when CYFR's `entry(action: \"create\")` made it and " <>
+               "CYFR's `source` wrote its files. A file your program's own tools wrote in its " <>
+               "own folder is not a component: CYFR never reads it as one. Call a tincture " <>
+               "built or fixed only after `entry(action: \"inspect\")` names it."
+
+    assert scroll =~
+             "**Verify.** A tincture is not done until `entry(action: \"inspect\")` names it"
+  end
+
   # Aqua says each of CYFR's words to the person with its one plain
   # sentence (`Prima.Glossary`): the soul a scroll's. A canvas is written
   # at the person's own ask, so the canvas scroll has Aqua say no sentence

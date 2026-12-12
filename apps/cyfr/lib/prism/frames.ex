@@ -457,7 +457,7 @@ defmodule Prism.Frames do
   @doc """
   The frame's `sandbox` and `allow` attributes for the capabilities it
   asks for, derived by `Compendium`'s rules: `sandbox` always carries
-  `allow-scripts` and never `allow-same-origin`, and each other token or
+  `allow-scripts` and `allow-forms` and never `allow-same-origin`, and each other token or
   permission is present only for a capability asked for. A capability the
   declaration does not list is refused as `{:undeclared_capability,
   names}`; one no frame has, with the rules' own refusal.
