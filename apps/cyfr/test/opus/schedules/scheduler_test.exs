@@ -948,6 +948,42 @@ defmodule Opus.Schedules.SchedulerTest do
     end
   end
 
+  describe "a schedule whose reagent's last version was removed" do
+    test "stays, each fire refused naming the version, and fires well once that version is back",
+         %{ctx: ctx} do
+      script!([%{"ran" => true}])
+      schedule = due!(create_schedule(ctx, %{cron_expression: hourly_away()}))
+
+      {:ok, _} = Compendium.Registry.delete(ctx, "test", "1.0.0", "local", "r")
+      assert {:ok, %{status: "active"}} = CronSchedule.get_for_daemon(instance(), schedule.id)
+
+      pid = scheduler!()
+
+      wait_until(fn ->
+        match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(instance(), schedule.id))
+      end)
+
+      assert [%{state: "failed", execution_id: nil}] = occurrences(ctx, schedule)
+      said = "Last run did not start: Entry not found: r:local.test:1.0.0"
+
+      assert {:ok, %{status: "active", last_error: ^said}} =
+               CronSchedule.get_for_daemon(instance(), schedule.id)
+
+      # The same version registered again: the next fire runs it, with
+      # nothing done to the schedule.
+      published!(ctx)
+      due!(schedule)
+      send(pid, {:fire, instance(), schedule.id})
+
+      wait_until(fn ->
+        match?({:ok, %{run_count: 1}}, CronSchedule.get_for_daemon(instance(), schedule.id))
+      end)
+
+      assert {:ok, %{status: "active", last_error: nil}} =
+               CronSchedule.get_for_daemon(instance(), schedule.id)
+    end
+  end
+
   # The scheduler's failure events, as `{ref, metadata}` messages to the case.
   defp watch_failures do
     ref = make_ref()

@@ -453,8 +453,6 @@ defmodule Cyfr.Boundaries do
           "namespace a token mint names recorded by it (`record_namespace/2`), and the " <>
           "caller's standing read again by `Sanctum.Caller` (`revalidate_session/1`) " <>
           "before the answer's tokens are stored. " <>
-          "Removing an entry's last version disables its webhooks " <>
-          "(`Sanctum.Webhook.disable_for_entry/2`). " <>
           "`Sanctum.TinctureAuth` is a canvas activation's spend of the validation " <>
           "credential its trial ran under (`consume_validation/3`, from " <>
           "`Compendium.Canvas`), and nothing else of the frame credentials: the shell " <>
@@ -2269,7 +2267,6 @@ defmodule Cyfr.Boundaries do
     "Sanctum.Visibility" => [external_tools: 1, filter_for_context: 2],
     "Sanctum.Webhook" => [
       decode_args_template: 1,
-      disable_for_entry: 2,
       resolve_ingress: 2,
       verify_with_grace: 5
     ]

@@ -339,60 +339,26 @@ defmodule Opus.Schedules.StreamsTest do
       refute_received %Schedules{}
     end
 
-    test "a cascade that listed the live row before a delete announces no second removal",
+    test "a removal carries the status the row held when its delete locked it",
          %{ctx: ctx, actor: actor} do
-      row = stored!(actor, "raced-cascade", "r:local.review:1.0.0")
+      row = stored!(actor, "raced-status")
 
-      {late, worker} =
+      {deleting, worker} =
         held_after_first_read(fn ->
-          Compendium.Cascade.name_removed(ctx, %{
-            name: "review",
-            kind: "r",
-            publisher: "local"
-          })
+          call(ctx, %{"action" => "delete", "schedule_id" => row.id})
         end)
 
-      assert {:ok, %{deleted: true}} = call(ctx, %{"action" => "delete", "schedule_id" => row.id})
-      assert_receive %Schedules{kind: :removed}
+      # Paused after the delete's first read and before its write.
+      assert {:ok, %{status: "paused"}} =
+               call(ctx, %{"action" => "pause", "schedule_id" => row.id})
+
+      assert_receive %Schedules{kind: :changed, status: "paused"}
 
       send(worker, :continue)
-      assert :ok = Task.await(late, 10_000)
+      Task.await(deleting, 10_000)
       assert {:ok, %{status: "deleted"}} = Arca.CronSchedule.get(actor, row.id)
-      refute_received %Schedules{}
-    end
-
-    for via <- [:tool, :cascade] do
-      test "a removal by the #{via} carries the status the row held when its delete locked it",
-           %{ctx: ctx, actor: actor} do
-        row = stored!(actor, "raced-status-#{unquote(via)}", "r:local.review:1.0.0")
-
-        {deleting, worker} =
-          held_after_first_read(fn ->
-            case unquote(via) do
-              :tool ->
-                call(ctx, %{"action" => "delete", "schedule_id" => row.id})
-
-              :cascade ->
-                Compendium.Cascade.name_removed(ctx, %{
-                  name: "review",
-                  kind: "r",
-                  publisher: "local"
-                })
-            end
-          end)
-
-        # Paused after the delete's first read and before its write.
-        assert {:ok, %{status: "paused"}} =
-                 call(ctx, %{"action" => "pause", "schedule_id" => row.id})
-
-        assert_receive %Schedules{kind: :changed, status: "paused"}
-
-        send(worker, :continue)
-        Task.await(deleting, 10_000)
-        assert {:ok, %{status: "deleted"}} = Arca.CronSchedule.get(actor, row.id)
-        assert_receive %Schedules{kind: :removed} = removed, 1_000
-        assert removed.status == "paused"
-      end
+      assert_receive %Schedules{kind: :removed} = removed, 1_000
+      assert removed.status == "paused"
     end
   end
 
@@ -568,7 +534,9 @@ defmodule Opus.Schedules.StreamsTest do
     data
   end
 
-  defp stored!(actor, name, reference \\ "r:local.test:1.0.0") do
+  defp stored!(actor, name) do
+    reference = "r:local.test:1.0.0"
+
     {:ok, row} =
       Arca.CronSchedule.create(actor, %{
         user_id: actor.user_id,

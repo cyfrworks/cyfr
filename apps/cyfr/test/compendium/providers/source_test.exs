@@ -647,10 +647,9 @@ defmodule Compendium.Providers.SourceTest do
                })
 
       assert {:ok, _} = registered(m)
-      # The registry's own answer to a last version that went: putting
-      # the manifest back restores none of its registrations, as after
-      # the Files page's delete.
-      assert %{schedule: "deleted", feed: :not_found, hook: false} = check.()
+      # A last version that went takes none of its registrations with it:
+      # with the manifest back, each stands as its person left it.
+      assert %{schedule: "active", feed: "active", hook: true} = check.()
     end
 
     # Every sentence of the two scrolls this change reworded, as Aqua

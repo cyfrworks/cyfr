@@ -75,16 +75,21 @@ defmodule Compendium.Registry do
   replaces the unit's filesystem rows, an unchanged one is kept, one whose
   derivation fails (a broken dependency, a missing artifact, an invalid
   manifest) keeps the existing row, and a unit with no manifest, or
-  deleted, loses its rows and runs the name-level cascade after the
-  replacement commits. A row that was published or pulled
+  deleted, loses its rows. A row that was published or pulled
   (`Compendium.Source.remote?/1`) is not derivable from the tree: a change
   of its unit keeps it while the unit stands and removes it when the unit
   is deleted, and its ingress writes it directly. Registering the unit by
   name (`register_from_arca/3`, a scan) derives it as any unit of the
   `local` namespace.
 
-  Hostname normalization uses `Compendium.RegistryHost`, archive handling
-  uses `Compendium.Archive`, and name-level removal uses `Compendium.Cascade`.
+  A row that goes, by deletion or by its unit, takes nothing of its
+  person's with it: the schedules, feeds and webhooks aimed at it stay as
+  their person left them, and each fire, read or call of a version that is
+  not registered is refused as the entry not found, until that version
+  registers again.
+
+  Hostname normalization uses `Compendium.RegistryHost`, and archive
+  handling uses `Compendium.Archive`.
   """
 
   require Logger
@@ -541,17 +546,10 @@ defmodule Compendium.Registry do
   end
 
   @doc false
-  # After an `entries` replacement committed: the name-level cascade for
-  # each name that lost a row, the install announcement for each row
-  # written, and this node's execution caches swept.
-  @spec projected(Context.t(), map(), [map()]) :: :ok
-  def projected(%Context{} = ctx, plan, removed) do
-    removed
-    |> Enum.uniq_by(
-      &{Map.get(&1, :kind), &1.name, EntryPath.normalize_publisher(Map.get(&1, :publisher))}
-    )
-    |> Enum.each(&Compendium.Cascade.name_removed(ctx, &1))
-
+  # After an `entries` replacement committed: the install announcement for
+  # each row written, and this node's execution caches swept.
+  @spec projected(Context.t(), map()) :: :ok
+  def projected(%Context{} = ctx, plan) do
     for {:registered, entry} <- Map.values(plan.outcomes) do
       :telemetry.execute(
         [:cyfr, :compendium, :entry, :install],
@@ -940,7 +938,6 @@ defmodule Compendium.Registry do
             kind
           )
 
-          Compendium.Cascade.name_removed(ctx, entry)
           invalidate_executor_caches(ctx)
 
           :telemetry.execute(

@@ -302,59 +302,6 @@ defmodule Sanctum.Webhook do
   end
 
   @doc """
-  Soft-disable every enabled webhook in the caller's athanor whose target
-  is the reagent `target_ref` names, at any version — what removing the
-  last version of a reagent does to the registrations that point at it.
-
-  The disable is one write: every targeted webhook is disabled, or — when
-  the store fails — none is, so an outage never leaves some of a
-  reagent's registrations live and others not. Answers the ids disabled;
-  one another caller disabled first is not among them. A ref that does not
-  parse names no target, so nothing is disabled.
-  """
-  @spec disable_for_entry(Context.t(), String.t()) ::
-          {:ok, %{disabled: [String.t()]}} | {:error, :unavailable | :no_athanor}
-  def disable_for_entry(%Context{} = ctx, target_ref) when is_binary(target_ref) do
-    actor = Context.actor(ctx)
-
-    with {:ok, name_ref} <- entry_name_ref(target_ref),
-         {:ok, rows} <- enabled_webhooks(actor) do
-      ids = for row <- rows, entry_name_ref(row.target_ref) == {:ok, name_ref}, do: row.id
-      disable_all(actor, ids)
-    else
-      {:error, :invalid_ref} -> {:ok, %{disabled: []}}
-      {:error, _reason} = refusal -> refusal
-    end
-  end
-
-  defp disable_all(_actor, []), do: {:ok, %{disabled: []}}
-
-  defp disable_all(actor, ids) do
-    case WebhookStorage.disable_all(actor, ids) do
-      {:ok, disabled} -> {:ok, %{disabled: disabled}}
-      {:error, :no_athanor} -> {:error, :no_athanor}
-      {:error, _unreadable} -> {:error, :unavailable}
-    end
-  end
-
-  defp entry_name_ref(ref) when is_binary(ref) do
-    case EntryRef.to_name_ref(ref) do
-      {:ok, name_ref} -> {:ok, name_ref}
-      {:error, _} -> {:error, :invalid_ref}
-    end
-  end
-
-  defp entry_name_ref(_ref), do: {:error, :invalid_ref}
-
-  defp enabled_webhooks(actor) do
-    case WebhookStorage.list_webhooks(actor) do
-      {:ok, rows} -> {:ok, rows}
-      {:error, :no_athanor} -> {:error, :no_athanor}
-      {:error, _unreadable} -> {:error, :unavailable}
-    end
-  end
-
-  @doc """
   The webhook a delivery's slug names, for the ingress plugs that
   rate-limit, verify and admit it.
 
@@ -752,11 +699,13 @@ defmodule Sanctum.Webhook do
   defp maybe_validate_function(%{function: function}), do: validate_function(function)
   defp maybe_validate_function(_attrs), do: :ok
 
-  # A webhook must never be registered against a ref that does not exist —
-  # otherwise it goes live the moment anyone publishes that name (delivery
-  # resolves the ref at request time). Mirrors the cron schedule gate.
-  # Existence only; the ref is stored as given and still resolves per
-  # delivery, matching update semantics for reagents.
+  # A webhook is made only against a ref that exists. Mirrors the cron
+  # schedule gate. Existence only; the ref is stored as given and resolves
+  # per delivery, matching update semantics for reagents. Once made,
+  # nothing disables a webhook but its person: while its entry is gone a
+  # delivery is refused as the entry not found, and whatever registers
+  # under its kind, publisher and name later (its version too, when the
+  # ref pins one) is what the webhook runs.
   #
   # The row is read through the entry-facts port
   # (`Sanctum.Consent.Entries`), which answers the exact version a
