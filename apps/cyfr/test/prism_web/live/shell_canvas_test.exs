@@ -2475,6 +2475,49 @@ defmodule PrismWeb.ShellCanvasTest do
       assert %{state: :live, visible: true, id: ^clock_id} = Frames.get(frames(view), clock_key)
     end
 
+    test "a visit whose frame another window's opening let go before the revocation's news " <>
+           "still says the words, once",
+         %{conn: conn, everyone: share, ada_person: ada_person} do
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      assert %{state: :live} = Frames.get(frames(view), {:full, share.id})
+
+      # The revocation committed and its announcement held back while the
+      # person opens their clock, which leaves the visit's frame.
+      test = self()
+      ref = make_ref()
+
+      :ok =
+        :telemetry.attach(
+          ref,
+          [:cyfr, :sanctum, :share, :revoked],
+          fn _event, _measures, %{share_id: id}, _config ->
+            if id == share.id do
+              send(test, {ref, self()})
+
+              receive do
+                {^ref, :go} -> :ok
+              after
+                5_000 -> :ok
+              end
+            end
+          end,
+          nil
+        )
+
+      on_exit(fn -> :telemetry.detach(ref) end)
+      revoking = Task.async(fn -> Sanctum.Shares.revoke(ada_person, share.id) end)
+      assert_receive {^ref, revoker}, 5_000
+      render_hook(view, "focus_named", %{"publisher" => "local", "name" => "clock"})
+      send(revoker, {ref, :go})
+      assert :ok = Task.await(revoking, 5_000)
+
+      render(view)
+      assert Frames.get(frames(view), {:full, share.id}) == nil
+      assert %{state: :live, share: nil} = Frames.active(frames(view))
+      assert flash(view) == "This tincture is no longer shared with you."
+    end
+
     test "the owner's own address opens their own window, no frame naming the share and no use",
          %{ada_conn: ada_conn, everyone: share} do
       view = shell!(ada_conn)

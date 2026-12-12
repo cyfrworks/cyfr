@@ -1038,7 +1038,9 @@ defmodule Prism.Frames do
   @doc """
   Bring every frame's credential in line with its visibility
   (`visibility/1`, `plan/1`): a frame to freeze is suspended, and
-  discarded when the suspension cannot be recorded; a frame to thaw is
+  discarded when the suspension cannot be recorded, but for a visit whose
+  credential was revoked elsewhere, held frozen until the news of its
+  revocation closes it (`PrismWeb.ShellLive`); a frame to thaw is
   resumed, and when that fails its credential is revoked and it shows
   its refusal.
   """
@@ -1048,9 +1050,20 @@ defmodule Prism.Frames do
 
     Enum.reduce(plan(t), t, fn
       {:freeze, key}, t ->
-        case TinctureAuth.suspend_frame(ctx, get(t, key).credential_id) do
-          {:ok, _row} -> freeze(t, key)
-          {:error, _reason} -> drop(ctx, t, key)
+        frame = get(t, key)
+
+        case TinctureAuth.suspend_frame(ctx, frame.credential_id) do
+          {:ok, _row} ->
+            freeze(t, key)
+
+          # A visit revoked elsewhere stays held, frozen, for the news of
+          # its revocation, which closes it and tells the person once
+          # (`PrismWeb.ShellLive`).
+          {:error, :revoked} when is_binary(frame.share) ->
+            freeze(t, key)
+
+          {:error, _reason} ->
+            drop(ctx, t, key)
         end
 
       {:thaw, key}, t ->
