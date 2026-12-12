@@ -132,6 +132,9 @@ defmodule Compendium.Cascade do
     end
   end
 
+  defp still_points(schedule, name_ref),
+    do: if(points_at?(schedule, name_ref), do: :ok, else: {:error, :moved})
+
   defp points_at?(schedule, name_ref) do
     targets?(schedule.resolved_reference, name_ref) or
       targets?(Map.get(schedule, :reference), name_ref)
@@ -170,7 +173,7 @@ defmodule Compendium.Cascade do
   defp remove_registration(ctx, schedule, name_ref) do
     actor = Sanctum.Context.actor(ctx)
 
-    case Arca.CronSchedule.soft_delete(actor, schedule.id, while: &points_at?(&1, name_ref)) do
+    case Arca.CronSchedule.soft_delete(actor, schedule.id, verify: &still_points(&1, name_ref)) do
       {:ok, removed} ->
         announce_removed(actor, removed)
         removed

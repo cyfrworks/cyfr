@@ -626,12 +626,12 @@ defmodule Arca.CronSchedule do
   row, whatever its kind, is written only under the server's live slot
   (`:not_owner` otherwise).
 
-  `while:`, a function of the row, holds the delete to a row it answers
-  true for, as that locked read found it: a row it refuses is left as it
-  is and answered `:moved` (a registration re-pointed at another
-  component since its caller listed it).
+  `verify:`, a function of the row as that locked read found it, holds
+  the delete to a row it answers `:ok` for: a row it refuses is left as
+  it is and its refusal answered (`:moved` for a registration re-pointed
+  at another component since its caller listed it).
   """
-  @spec soft_delete(Prima.Actor.t(), String.t(), [{:while, (map() -> boolean())}]) ::
+  @spec soft_delete(Prima.Actor.t(), String.t(), [{:verify, (map() -> :ok | {:error, term()})}]) ::
           {:ok, map()}
           | {:error,
              :not_found
@@ -641,11 +641,11 @@ defmodule Arca.CronSchedule do
              | :database_error
              | :instance_closed}
   def soft_delete(%Prima.Actor{} = actor, id, opts \\ []) do
-    still? = Keyword.get(opts, :while, fn _row -> true end)
+    verify = Keyword.get(opts, :verify, fn _row -> :ok end)
 
     Errors.on_file(actor, "CronSchedule.soft_delete", fn ->
       guarded(actor, id, :live, fn schedule ->
-        if still?.(schedule), do: delete_row(actor, schedule), else: {:error, :moved}
+        with :ok <- verify.(schedule), do: delete_row(actor, schedule)
       end)
     end)
     |> Arca.Data.project()
