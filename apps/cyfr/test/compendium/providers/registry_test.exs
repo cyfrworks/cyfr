@@ -81,6 +81,17 @@ defmodule Compendium.Providers.RegistryTest do
     refute tool["description"] =~ "cyfr.run"
   end
 
+  # whoami asks the registry nothing: the tool's description says what the
+  # action does, as the action's own does.
+  test "the registry tool's description says whoami lists the push tokens held here" do
+    {:ok, tool} = Sanctum.Catalog.get_tool("registry")
+
+    assert tool["description"] =~
+             "list the push tokens this CYFR holds, asking the registry nothing"
+
+    refute tool["description"] =~ "registry-side identity"
+  end
+
   # Valid mutation arguments reach the credential check.
   # A signed act with no effect of its own beside the registry's answer.
   @appeal %{
