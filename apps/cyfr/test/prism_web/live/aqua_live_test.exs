@@ -2486,8 +2486,8 @@ defmodule PrismWeb.AquaLiveTest do
     # context, where a line no answer covers asks them on their card. Its
     # models fill the row, and the crew form offers the key.
     test "a key never asked reads not asked yet, and its List its models runs the brain as " <>
-           "Aqua on the press, says a failure in CYFR's words with the press again, and " <>
-           "offers the key to the crew form once listed",
+           "Aqua on the press, says a failure in its answer's own words with the press again, " <>
+           "and offers the key to the crew form once listed",
          %{conn: conn, ctx: ctx} do
       ref = "r:local.openai"
 
@@ -2518,9 +2518,8 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(view, ~s([data-test="new-member-waits"]))
       assert runs(ctx, ref) == []
 
-      # A press whose run lists nothing reads as a listing that gave no
-      # answer, with the press again, and is never the catalogue's refused
-      # row.
+      # A press whose run lists nothing reads what the host answered, with
+      # the press again, and is never the catalogue's refused row.
       failed =
         with_refused_worker(fn ->
           view |> element(key <> ~s( [data-test="list-models"])) |> render_click()
@@ -2534,7 +2533,7 @@ defmodule PrismWeb.AquaLiveTest do
           words(view, state)
         end)
 
-      assert failed == ["No answer"]
+      assert failed == ["The execution engine is unavailable — retry shortly"]
       assert has_element?(view, key <> ~s( [data-test="list-models"]))
       refute has_element?(view, key <> ~s( [data-test="replace-key"]))
 
