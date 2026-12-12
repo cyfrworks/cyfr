@@ -366,17 +366,25 @@ fn each_model_reagent_passes_a_provider_s_error_on_as_the_provider_gave_it() {
         ),
     ];
     let (why, document) = a_chat();
+    let expected: Vec<(u16, Value)> = cases
+        .iter()
+        .map(|(status, _, _, answer)| (*status, answer.clone()))
+        .collect();
     for folder in [OPENAI, OPENROUTER] {
-        for (status, content_type, body, expected) in &cases {
-            let (output, requests) = answered_by(
-                folder,
-                &why,
-                &document,
-                refusing(*status, content_type, body),
-            );
-            assert_eq!(output, *expected, "{folder}: {status}");
-            assert_eq!(requests.len(), 1, "{folder}: {status}");
-        }
+        let answers: Vec<(u16, Value)> = cases
+            .iter()
+            .map(|(status, content_type, body, _)| {
+                let (output, requests) = answered_by(
+                    folder,
+                    &why,
+                    &document,
+                    refusing(*status, content_type, body),
+                );
+                assert_eq!(requests.len(), 1, "{folder}: {status}");
+                (*status, output)
+            })
+            .collect();
+        assert_eq!(answers, expected, "{folder}");
     }
 }
 
