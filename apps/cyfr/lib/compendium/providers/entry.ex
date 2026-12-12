@@ -212,20 +212,22 @@ defmodule Compendium.Providers.Entry do
             ),
             Arg.new(
               "shown",
-              {:array,
-               Arg.new(
-                 nil,
-                 {:record,
-                  [
-                    Arg.new("kind", :string, required: true),
-                    Arg.new("name", :string, required: true)
-                  ]}
-               )},
+              {:record,
+               [
+                 Arg.new("registrations", {:array, Arg.new(nil, :string)},
+                   required: true,
+                   description: "The ids of the schedules, feeds and webhooks it showed."
+                 ),
+                 Arg.new("answers", :boolean,
+                   required: true,
+                   description: "Whether it said the standing answers are forgotten."
+                 )
+               ]},
               description:
-                "What the person was shown goes with the entry's last version: its schedules, " <>
-                  "feeds and webhooks by kind and name. The delete goes ahead only while that " <>
-                  "is still what goes, and takes only those. Omit to delete and be answered " <>
-                  "what went."
+                "What the person's card showed goes with the entry: only those " <>
+                  "registrations are taken, and the standing answers are forgotten only " <>
+                  "when it said so and no version of the name remains. Omit to delete " <>
+                  "all that is related and be answered what went."
             )
           ],
           kind: :destructive,
@@ -625,13 +627,6 @@ defmodule Compendium.Providers.Entry do
 
           {:error, :not_found} ->
             {:error, {:not_found, "Entry", reference}}
-
-          # What goes with it is no longer what the caller was shown:
-          # nothing was removed.
-          {:error, {:related_changed, _related}} ->
-            {:error,
-             {:conflict,
-              "What goes with #{reference} changed since it was shown. Nothing was removed."}}
 
           {:error, :bundled} ->
             {:error,
@@ -1613,9 +1608,9 @@ defmodule Compendium.Providers.Entry do
     shape
   end
 
-  # The delete's `shown`, as the registry compares it.
+  # The delete's `shown`, as the registry takes it.
   defp shown(nil), do: nil
 
-  defp shown(list) when is_list(list),
-    do: Enum.map(list, &%{kind: &1["kind"] || &1[:kind], name: &1["name"] || &1[:name]})
+  defp shown(%{"registrations" => ids, "answers" => answers}),
+    do: %{registrations: ids, answers: answers}
 end

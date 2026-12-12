@@ -255,8 +255,8 @@ defmodule PrismWeb.CompendiumLive do
 
   # Before the person confirms, the confirmation says what goes with the
   # component, by the rule the uninstall itself applies
-  # (`Compendium.removal_preview/2`); what it showed is kept for the
-  # confirm, which takes only that.
+  # (`Compendium.removal_preview/2`); the card carries what it showed in
+  # its own params, and its confirm takes only that.
   def handle_event("ask_remove", %{"ref" => ref}, socket) do
     case Compendium.removal_preview(socket.assigns.context, ref) do
       {:ok, preview} -> {:noreply, ask_remove(socket, ref, preview)}
@@ -311,11 +311,10 @@ defmodule PrismWeb.CompendiumLive do
     end
   end
 
-  # The confirm sends what its card showed: the delete goes ahead only
-  # while that is still what goes. When it is not, nothing was removed,
-  # and the card shows the list as it now is and asks again.
-  def handle_event("remove", %{"ref" => ref}, socket) do
-    shown = Map.get(socket.assigns[:removal_shown] || %{}, ref, [])
+  # The confirm sends what its card showed, and the delete takes only
+  # that: whatever else is related by then stays under its own
+  # governance. A version already gone is said to be gone.
+  def handle_event("remove", %{"ref" => ref, "shown" => shown}, socket) do
     args = %{"action" => "delete", "reference" => ref, "shown" => shown}
 
     case call_tool(socket, "entry", args) do
@@ -326,8 +325,15 @@ defmodule PrismWeb.CompendiumLive do
          |> fetch_entries()
          |> put_flash(:info, "Deleted #{named(ref)}")}
 
+      {:error, {:not_found, _what, ^ref}} ->
+        {:noreply,
+         socket
+         |> collapse()
+         |> fetch_entries()
+         |> put_flash(:info, "#{named(ref)} was already removed.")}
+
       {:error, reason} ->
-        {:noreply, ask_again(socket, ref, shown, reason)}
+        {:noreply, removal_failed(socket, reason)}
     end
   end
 
@@ -714,32 +720,21 @@ defmodule PrismWeb.CompendiumLive do
   # An entry as a sentence names it for a person: its name, with its
   # version when the reference names one, never its kind or publisher.
   # The reference stays the listing's and the controls' value.
+  # The card says the answers are forgotten only for a last version, and
+  # its confirm forgets them only then.
   defp ask_remove(socket, ref, preview) do
-    shown = Enum.map(preview.related, &%{"kind" => &1.kind, "name" => &1.name})
+    shown = %{
+      "registrations" => Enum.map(preview.related, & &1.id),
+      "answers" => preview.last
+    }
 
-    socket
-    |> assign(:removal_shown, Map.put(socket.assigns[:removal_shown] || %{}, ref, shown))
-    |> SystemLayer.ask(%{
+    SystemLayer.ask(socket, %{
       title: "Remove #{named(ref)}?",
       sentence: removal_sentence(preview),
       label: "Remove entry",
       event: "remove",
-      params: %{"ref" => ref}
+      params: %{"ref" => ref, "shown" => shown}
     })
-  end
-
-  defp ask_again(socket, ref, shown, reason) do
-    case Compendium.removal_preview(socket.assigns.context, ref) do
-      {:ok, preview} ->
-        now = Enum.map(preview.related, &%{"kind" => &1.kind, "name" => &1.name})
-
-        if Enum.sort(now) == Enum.sort(shown),
-          do: removal_failed(socket, reason),
-          else: ask_remove(socket, ref, preview)
-
-      {:error, _unreadable} ->
-        removal_failed(socket, reason)
-    end
   end
 
   defp removal_failed(socket, reason),

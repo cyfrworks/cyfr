@@ -666,6 +666,16 @@ defmodule Cyfr.TransactionClosureScopeTest do
       """
     end
 
+    # An uninstall's two holds on what it removes, each run in the
+    # write's own transaction, are closures the scan reads.
+    test "includes the uninstall's checks of a schedule and of a webhook" do
+      options = arca_closure_options(arca_tree())
+      assert {"Arca.CronSchedule", :soft_delete, :verify} in options
+
+      assert Enum.filter(options, &match?({"Arca.WebhookStorage", :disable_all, _}, &1)) ==
+               [{"Arca.WebhookStorage", :disable_all, :verify}]
+    end
+
     test "is found under any name, however the function reaches it" do
       source = """
       defmodule Arca.Planted do

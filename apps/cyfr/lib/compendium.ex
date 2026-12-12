@@ -466,7 +466,7 @@ defmodule Compendium do
   with it, read before they confirm (`Compendium.Cascade.related/2`).
   """
   @spec removal_preview(Context.t(), String.t()) ::
-          {:ok, %{last: boolean(), related: [Compendium.Cascade.registration()]}}
+          {:ok, %{last: boolean(), related: [Compendium.Cascade.shown()]}}
           | {:error, term()}
   defdelegate removal_preview(ctx, reference), to: Compendium.Cascade, as: :related
 

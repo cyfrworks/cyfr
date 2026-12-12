@@ -29,15 +29,18 @@ defmodule Compendium.Cascade do
   @typedoc "A schedule, feed or webhook, by its kind and its name."
   @type registration :: %{kind: String.t(), name: String.t()}
 
+  @typedoc "A registration as the person is shown it: its id beside its kind and name."
+  @type shown :: %{id: String.t(), kind: String.t(), name: String.t()}
+
   @doc """
   What uninstalling the release `reference` names would take with it:
   nothing while another version of its kind, publisher and name remains
   (`last: false`); otherwise its name's schedules, feeds and enabled
-  webhooks, each by its kind and name, which `name_removed/2` removes once
-  the release is gone.
+  webhooks, each by its id, kind and name, which `name_removed/3` removes
+  once the release is gone.
   """
   @spec related(Context.t(), String.t()) ::
-          {:ok, %{last: boolean(), related: [registration()]}} | {:error, term()}
+          {:ok, %{last: boolean(), related: [shown()]}} | {:error, term()}
   def related(%Context{} = ctx, reference) when is_binary(reference) do
     actor = Sanctum.Context.actor(ctx)
 
@@ -57,7 +60,11 @@ defmodule Compendium.Cascade do
 
         with {:ok, schedules} <- schedules_of(ctx, name_ref),
              {:ok, hooks} <- Sanctum.Webhook.for_entry(ctx, name_ref) do
-          {:ok, %{last: true, related: Enum.map(schedules, &said/1) ++ Enum.map(hooks, &hook/1)}}
+          {:ok,
+           %{
+             last: true,
+             related: Enum.map(schedules, &with_id/1) ++ Enum.map(hooks, &with_id(&1, "webhook"))
+           }}
         end
       end
     else
@@ -72,10 +79,11 @@ defmodule Compendium.Cascade do
   while other versions of its kind and name remain; when none do, remove
   the name's schedules and feeds and disable its webhooks. Answers what it
   removed and disabled, by kind and name, each as the write found it.
-  `shown`, when given, is what the person was shown would go
-  (`related/2`): only those are taken; one made since stays.
+  `shown`, when given, is the ids of the registrations the person was
+  shown would go (`related/2`): only those are taken, whatever their names
+  by then; one made since stays.
   """
-  @spec name_removed(Context.t(), map(), [registration()] | nil) :: [registration()]
+  @spec name_removed(Context.t(), map(), [String.t()] | nil) :: [registration()]
   def name_removed(%Context{} = ctx, entry, shown \\ nil) do
     publisher = EntryPath.normalize_publisher(Map.get(entry, :publisher))
 
@@ -100,15 +108,12 @@ defmodule Compendium.Cascade do
     end
   end
 
-  # The webhooks are named before they are disabled; the ones another
-  # caller disabled in between are not said.
-  # A webhook's name does not change, so the one listed is the one
-  # disabled. With `shown`, only the webhooks shown may be disabled.
+  # What the disabling write did is what is said.
   defp disable_webhooks(ctx, name_ref, shown) do
-    with {:ok, hooks} <- Sanctum.Webhook.for_entry(ctx, name_ref),
-         {:ok, %{disabled: ids}} <- disable_shown(ctx, name_ref, hooks, shown) do
-      for hook <- hooks, hook.id in ids, do: hook(hook)
-    else
+    case Sanctum.Webhook.disable_for_entry(ctx, name_ref, shown) do
+      {:ok, %{disabled: hooks}} ->
+        Enum.map(hooks, &%{kind: "webhook", name: &1.name})
+
       {:error, reason} ->
         Logger.warning(
           "[Compendium.Cascade] webhook cascade skipped for #{name_ref}: #{inspect(reason)}"
@@ -116,11 +121,6 @@ defmodule Compendium.Cascade do
 
         []
     end
-  end
-
-  defp disable_shown(ctx, name_ref, _hooks, shown) do
-    only = if shown, do: for(%{kind: "webhook", name: name} <- shown, do: name)
-    Sanctum.Webhook.disable_for_entry(ctx, name_ref, only)
   end
 
   # Every schedule and feed of the athanor whose reference or pinned
@@ -141,13 +141,13 @@ defmodule Compendium.Cascade do
   end
 
   defp said(schedule), do: %{kind: schedule.kind, name: schedule.name}
-  defp hook(hook), do: %{kind: "webhook", name: hook.name}
+  defp with_id(row, kind \\ nil), do: %{id: row.id, kind: kind || row.kind, name: row.name}
 
   defp disable_schedules(ctx, name_ref, shown) do
     case schedules_of(ctx, name_ref) do
       {:ok, schedules} ->
         for schedule <- schedules,
-            shown == nil or said(schedule) in shown,
+            shown == nil or schedule.id in shown,
             removed = remove_registration(ctx, schedule, name_ref),
             do: said(removed)
 

@@ -251,7 +251,12 @@ defmodule Sanctum.WebhookEntriesTest do
       theirs = hook!(other, "theirs")
 
       assert {:ok, %{disabled: disabled}} = Webhook.disable_for_entry(ctx, @target)
-      assert Enum.sort(disabled) == Enum.sort([pinned.id, versionless.id])
+
+      assert Enum.sort(disabled) ==
+               Enum.sort([
+                 %{id: pinned.id, name: "pinned"},
+                 %{id: versionless.id, name: "versionless"}
+               ])
 
       assert {:ok, %{enabled: false}} = Webhook.resolve_ingress(instance(), pinned.slug)
       assert {:ok, %{enabled: false}} = Webhook.resolve_ingress(instance(), versionless.slug)

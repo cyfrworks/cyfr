@@ -181,10 +181,10 @@ defmodule PrismWeb.CompendiumLiveTest do
                  "goes with it."
     end
 
-    # What goes is what the person was shown: a registration made after
-    # the card opened is not taken by its confirm, which shows the list as
-    # it now is and asks again.
-    test "a schedule made after it opened is shown on a second ask, not deleted unseen",
+    # What goes is what the person was shown, by each registration's id
+    # in the card's own params: one made after the card opened stays
+    # under its own governance, and the confirm asks nothing again.
+    test "a schedule made after it opened stays, and the version goes",
          %{conn: conn, ctx: ctx} do
       own_tool!(ctx, "1.0.0")
       view = ask_remove!(conn, "1.0.0")
@@ -194,17 +194,95 @@ defmodule PrismWeb.CompendiumLiveTest do
       answer_ask(view)
       actor = Sanctum.Context.actor(ctx)
       assert {:ok, %{status: "active"}} = Arca.CronSchedule.get(actor, row.id)
-      assert {:ok, _} = Compendium.Registry.get(ctx, "own-tool", "1.0.0", "local", "r")
-
-      assert ask_card(view).sentence ==
-               "It is deleted from this athanor with its schedule late. " <>
-                 "The standing answers given for it in this athanor are forgotten."
-
-      answer_ask(view)
-      assert {:ok, %{status: "deleted"}} = Arca.CronSchedule.get(actor, row.id)
 
       assert {:error, :not_found} =
                Compendium.Registry.get(ctx, "own-tool", "1.0.0", "local", "r")
+
+      assert ask_card(view) == nil
+    end
+
+    # Each card carries what it showed: a second card queued behind the
+    # first, naming a schedule made between them, lends the first nothing.
+    test "the first of two cards removes only what it showed", %{conn: conn, ctx: ctx} do
+      own_tool!(ctx, "1.0.0")
+      view = ask_remove!(conn, "1.0.0")
+      assert ask_card(view).sentence =~ "Nothing else goes with it."
+      row = schedule!(ctx, "new", "r:local.own-tool")
+      press_remove!(view, "1.0.0")
+      assert ask_card(view).sentence =~ "Nothing else goes with it."
+
+      answer_ask(view)
+
+      assert {:ok, %{status: "active"}} =
+               Arca.CronSchedule.get(Sanctum.Context.actor(ctx), row.id)
+
+      assert {:error, :not_found} =
+               Compendium.Registry.get(ctx, "own-tool", "1.0.0", "local", "r")
+    end
+
+    # The registration shown is the one removed, by its id: another made
+    # under a shown one's name after the card opened is not it.
+    test "a schedule made under a shown one's name stays", %{conn: conn, ctx: ctx} do
+      actor = Sanctum.Context.actor(ctx)
+      own_tool!(ctx, "1.0.0")
+      old = schedule!(ctx, "nightly", "r:local.own-tool")
+      view = ask_remove!(conn, "1.0.0")
+      assert ask_card(view).sentence =~ "schedule nightly"
+      {:ok, _} = Arca.CronSchedule.soft_delete(actor, old.id)
+      new = schedule!(ctx, "nightly", "r:local.own-tool")
+      refute old.id == new.id
+
+      answer_ask(view)
+
+      assert {:ok, %{status: "active"}} = Arca.CronSchedule.get(actor, new.id)
+
+      assert {:error, :not_found} =
+               Compendium.Registry.get(ctx, "own-tool", "1.0.0", "local", "r")
+    end
+
+    # A card that said the other version stays forgets nothing and takes
+    # nothing, even when that other version went meanwhile: the component
+    # then no longer registers, its registrations and answers left as a
+    # component that stops registering leaves them.
+    test "two cards on two versions take nothing unshown and forget no answer",
+         %{conn: conn, ctx: ctx} do
+      actor = Sanctum.Context.actor(ctx)
+      own_tool!(ctx, "1.0.0")
+      own_tool!(ctx, "2.0.0")
+      row = schedule!(ctx, "nightly", "r:local.own-tool")
+      remember!(actor, "own-tool")
+      left = ask_remove!(conn, "1.0.0")
+      right = ask_remove!(conn, "2.0.0")
+      for tab <- [left, right], do: assert(ask_card(tab).sentence =~ "Its other versions stay")
+
+      answer_ask(left)
+      answer_ask(right)
+
+      for version <- ["1.0.0", "2.0.0"] do
+        assert {:error, :not_found} =
+                 Compendium.Registry.get(ctx, "own-tool", version, "local", "r")
+      end
+
+      assert {:ok, %{status: "active"}} = Arca.CronSchedule.get(actor, row.id)
+      assert kept(actor, "own-tool") == ["allow"]
+      assert ask_card(right) == nil
+    end
+
+    # A version another tab already removed is answered as gone, with no
+    # second offer to remove it.
+    test "a version already removed is said to be gone", %{conn: conn, ctx: ctx} do
+      own_tool!(ctx, "1.0.0")
+      schedule!(ctx, "nightly", "r:local.own-tool")
+      left = ask_remove!(conn, "1.0.0")
+      right = ask_remove!(conn, "1.0.0")
+      for tab <- [left, right], do: assert(ask_card(tab).sentence =~ "schedule nightly")
+      answer_ask(left)
+
+      html = answer_ask(right)
+
+      assert ask_card(right) == nil
+      assert html =~ "own-tool 1.0.0 was already removed."
+      refute html =~ "Failed to remove"
     end
 
     # The card reads the registry as the removal will: another version's
@@ -265,12 +343,42 @@ defmodule PrismWeb.CompendiumLiveTest do
   defp ask_remove!(conn, version) do
     {view, _html} = mount_athanor(conn, "/compendium")
     render_click(view, "toggle_expand", %{"ref" => "r:local.own-tool"})
+    press_remove!(view, version)
+  end
 
+  defp press_remove!(view, version) do
     view
     |> element(~s(button[phx-click="ask_remove"][phx-value-ref="r:local.own-tool:#{version}"]))
     |> render_click()
 
     view
+  end
+
+  # A standing answer of the person's for `name`'s line.
+  defp remember!(actor, name) do
+    {:ok, _} =
+      Arca.Questions.put_standing(
+        actor,
+        %{
+          publisher: "local",
+          kind: "r",
+          name: name,
+          line: "ask delete_table",
+          declaration_digest:
+            Prima.Manifest.Asks.digest(%{name: "delete_table", title: "delete a table"}),
+          caller: "any",
+          effect: "allow",
+          until: nil
+        },
+        verify: fn -> :ok end
+      )
+
+    assert kept(actor, name) == ["allow"]
+  end
+
+  defp kept(actor, name) do
+    {:ok, rows} = Arca.Questions.standing(actor, actor.user_id, "local", "r", name)
+    Enum.map(rows, & &1.effect)
   end
 
   test "a bundled copy wears its badge, offers Reset and no Remove", %{conn: conn} do

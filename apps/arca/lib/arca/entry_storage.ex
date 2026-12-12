@@ -400,16 +400,22 @@ defmodule Arca.EntryStorage do
   once no release of them is installed (`Arca.Questions.delete_entry!/4`),
   whether or not the row was still there: the reconciler may have removed
   it with its unit between the uninstall's deletion of the files and
-  this call, and an uninstall never keeps the answers.
+  this call. `forget_answers: false` keeps them: the person was told
+  another version stays and nothing else goes.
   """
+  def delete_entry(actor, name, version, publisher, kind, opts \\ [])
+
   def delete_entry(
         %Prima.Actor{athanor_id: athanor_id} = actor,
         name,
         version,
         publisher,
-        kind
+        kind,
+        opts
       )
       when is_binary(athanor_id) and athanor_id != "" and is_binary(name) and is_binary(version) do
+    forget? = Keyword.get(opts, :forget_answers, true)
+
     query =
       from(c in Entry, where: c.name == ^name and c.version == ^version)
       |> where_tenant(actor)
@@ -424,7 +430,14 @@ defmodule Arca.EntryStorage do
           removing = query |> where([c], c.publisher in ^locked) |> Arca.Repo.all()
           ids = Enum.map(removing, & &1.id)
           Arca.Repo.delete_all(from(c in Entry, where: c.id in ^ids) |> where_tenant(actor))
-          forget_answers!(actor, for(p <- locked, do: %{publisher: p, kind: kind, name: name}))
+
+          if forget?,
+            do:
+              forget_answers!(
+                actor,
+                for(p <- locked, do: %{publisher: p, kind: kind, name: name})
+              )
+
           :ok
         end)
 
@@ -432,7 +445,7 @@ defmodule Arca.EntryStorage do
     end)
   end
 
-  def delete_entry(%Prima.Actor{}, _name, _version, _publisher, _kind),
+  def delete_entry(%Prima.Actor{}, _name, _version, _publisher, _kind, _opts),
     do: {:error, :no_athanor}
 
   @doc """

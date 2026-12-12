@@ -201,7 +201,7 @@ defmodule Arca.WebhookStorageTest do
     end
   end
 
-  describe "disable_all/2" do
+  describe "disable_all/3" do
     test "disables the actor's enabled hooks among the ids, and answers them", %{
       athanor_id: athanor_id
     } do
@@ -237,6 +237,30 @@ defmodule Arca.WebhookStorageTest do
 
       assert {:ok, %{enabled: true}} =
                WebhookStorage.get_by_slug(Arca.Test.SuiteBoot.instance(), theirs.slug)
+    end
+
+    test "leaves enabled a hook its verify: refuses as the transaction reads it", %{
+      athanor_id: athanor_id
+    } do
+      actor = Arca.Test.Actor.in_athanor(athanor_id)
+      taken = wh_attrs("verify-taken", athanor_id)
+      moved = wh_attrs("verify-moved", athanor_id)
+
+      ids =
+        for attrs <- [taken, moved] do
+          :ok = WebhookStorage.create_webhook(Arca.Test.SuiteBoot.instance(), attrs)
+          {:ok, row} = WebhookStorage.get_by_slug(Arca.Test.SuiteBoot.instance(), attrs.slug)
+          row.id
+        end
+
+      verify = fn row -> if row.name == "verify-moved", do: {:error, :moved}, else: :ok end
+      assert {:ok, [hd(ids)]} == WebhookStorage.disable_all(actor, ids, verify: verify)
+
+      assert {:ok, %{enabled: false}} =
+               WebhookStorage.get_by_slug(Arca.Test.SuiteBoot.instance(), taken.slug)
+
+      assert {:ok, %{enabled: true}} =
+               WebhookStorage.get_by_slug(Arca.Test.SuiteBoot.instance(), moved.slug)
     end
 
     test "an actor with no athanor is refused before any query" do
