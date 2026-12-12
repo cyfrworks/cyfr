@@ -354,29 +354,47 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "beside a room the box starts ticked, another room ticks it again, and the same room keeps it as the person left it",
+  test "beside a room the box starts unticked, only the person's tick ticks it, another room and a remount start it unticked, and the same room keeps it as the person left it",
        %{conn: conn, athanor: athanor, thread: thread} do
     plans = room("sthr_beside", "Plans")
     other = room("sthr_other", "Other")
     pane = open_pane(conn, athanor, thread, %{"room" => plans, "paste_to" => [plans]})
 
-    assert has_element?(pane, "#{@read_box}[checked]")
+    assert has_element?(pane, @read_box)
+    refute has_element?(pane, "#{@read_box}[checked]")
 
     pane |> element(@read_box) |> render_click()
-    refute has_element?(pane, "#{@read_box}[checked]")
+    assert has_element?(pane, "#{@read_box}[checked]")
 
     send(pane.pid, {:room, other, [other, plans]})
     assert has_element?(pane, ~s(label[id$="-read-room"]), "Read Other with each message")
-    assert has_element?(pane, "#{@read_box}[checked]")
+    refute has_element?(pane, "#{@read_box}[checked]")
 
     pane |> element(@read_box) |> render_click()
     send(pane.pid, {:room, room("sthr_other", "Other renamed"), [other, plans]})
     assert has_element?(pane, ~s(label[id$="-read-room"]), "Read Other renamed with each message")
-    refute has_element?(pane, "#{@read_box}[checked]")
+    assert has_element?(pane, "#{@read_box}[checked]")
 
     # With no room there is no box.
     send(pane.pid, {:room, nil, [other, plans]})
     refute has_element?(pane, @read_box)
+
+    # The tick is that mount's: the pane mounted again beside the same
+    # room starts unticked.
+    again = open_pane(conn, athanor, thread, %{"room" => other, "paste_to" => [other]})
+    assert has_element?(again, @read_box)
+    refute has_element?(again, "#{@read_box}[checked]")
+  end
+
+  # The browser keeps a draft under the thread the box names
+  # (`AquaChat`), so the panel closing loses no words.
+  test "Aqua's box names the thread it writes to", %{conn: conn, athanor: athanor, thread: thread} do
+    pane = open_pane(conn, athanor, thread)
+
+    assert has_element?(
+             pane,
+             ~s(textarea[id$="-textarea"][phx-hook="AquaChat"][data-thread="#{thread.id}"])
+           )
   end
 
   test "the pane's notice fades as Prism's notices do, and goes when the shared thread beside it or the thread it shows changes",

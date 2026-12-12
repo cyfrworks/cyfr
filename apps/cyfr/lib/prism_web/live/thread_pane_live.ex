@@ -76,9 +76,10 @@ defmodule PrismWeb.ThreadPaneLive do
   Ticked, its box reads the room into each send as the turn's context
   (`Aqua.RoomExcerpt`: under the person's own seat, kept by no row of
   CYFR's, and by a program brain's session as that module says). It
-  starts ticked, and again whenever another room comes; the same room
-  keeps the box as the person left it. With no room there is no box and
-  a send reads nothing. Each line the person may say aloud offers to
+  starts unticked, at each mount and whenever another room comes, and only
+  the person's tick ticks it: Aqua reads a chat when its person asks or
+  ticks. The same room keeps the box as the person left it. With no room
+  there is no box and a send reads nothing. Each line the person may say aloud offers to
   paste it onto a chat (`thread.aloud`), naming the first of `paste_to`
   with a way to choose another, whenever `paste_to` names one. Until the
   person dismisses it, a line says that what Aqua reads in a shared
@@ -196,7 +197,7 @@ defmodule PrismWeb.ThreadPaneLive do
     socket
     |> assign(:room, room)
     |> assign(:paste_to, List.wrap(session["paste_to"]))
-    |> assign(:read_room?, reads_room?(room))
+    |> assign(:read_room?, false)
     |> assign(:in_sight, session["in_sight"] != false)
     |> assign(:reads_notice?, not reads_notice_seen?(socket.assigns.context))
   end
@@ -1109,7 +1110,7 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   # The panel picked another External thread, or none, or the chats a line
-  # may be pasted onto changed. Another room comes ticked, a notice about
+  # may be pasted onto changed. Another room comes unticked, a notice about
   # the last goes with it; the same one keeps the box as the person left
   # it. Each line's paste names the first of `paste_to` again, where a
   # press now posts it.
@@ -1125,7 +1126,7 @@ defmodule PrismWeb.ThreadPaneLive do
     socket =
       if same?,
         do: socket,
-        else: socket |> assign(:read_room?, reads_room?(room)) |> clear_flash()
+        else: socket |> assign(:read_room?, false) |> clear_flash()
 
     {:noreply, if(moved?, do: redraw_rows(socket), else: socket)}
   end
@@ -2321,6 +2322,7 @@ defmodule PrismWeb.ThreadPaneLive do
           <textarea
             id={@dom <> "-textarea"}
             phx-hook="AquaChat"
+            data-thread={@thread && @thread.id}
             name="message"
             phx-change="update_input"
             rows="1"
