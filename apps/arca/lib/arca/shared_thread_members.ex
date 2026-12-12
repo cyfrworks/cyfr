@@ -407,9 +407,7 @@ defmodule Arca.SharedThreadMembers do
           {:error, :not_found}
 
         %Thread{kind: "pair"} ->
-          if Arca.Repo.exists?(seat_of(thread_id, user_id)),
-            do: {:error, :pair},
-            else: {:error, :not_found}
+          if seated?(thread_id, user_id), do: {:error, :pair}, else: {:error, :not_found}
 
         %Thread{} = thread ->
           with {:ok, seat} <- drop(seat_of(thread_id, user_id)) do
