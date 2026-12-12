@@ -296,7 +296,7 @@ defmodule PrismWeb.SharedThreadLive do
      ask(socket, %{
        title: "Archive this thread for you?",
        sentence:
-         "It leaves your list and goes on for the others, who are not told. Bring it back from All threads, behind Archived.",
+         "It leaves your list and goes on for the others, who are not told. Bring it back from All threads, where it is marked Archived.",
        label: "Archive thread",
        event: "archive"
      })}

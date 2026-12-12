@@ -1496,13 +1496,14 @@ defmodule PrismWeb.AquaPanelLive do
 
   # Every change, the person's own mark moving included, reads the
   # External rows again, which tells the floating layer the chats whose
-  # lines may float (`keep_chats/2`). A line posted to the chat in sight is
+  # lines may float (`keep_chats/2`), and All threads again while it is
+  # shown, where a chat the person archived is counted. A line posted to the chat in sight is
   # read as it lands, and one posted to the chat on screen while the panel
   # is closed floats (`float_chat/2`). Any other change of the chat picked
   # reads it again under the person's seat: renamed, archived, or no
   # longer theirs.
   def handle_info(%Cyfr.Bus.SharedThreadChanged{kind: kind, thread_id: id}, socket) do
-    socket = read_external(socket)
+    socket = socket |> read_external() |> read_all()
 
     socket =
       case {kind, socket.assigns} do

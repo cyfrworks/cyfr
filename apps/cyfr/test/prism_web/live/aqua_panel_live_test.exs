@@ -3284,6 +3284,43 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "a chat the person archived is in All threads marked Archived, its new lines counted as they arrive, and brought back from its chat",
+         %{conn: conn, user: user, other: other, team: team} do
+      {:ok, _} = Sanctum.SharedThreads.archive(instance(), user.user_id, team.id)
+      {:ok, _} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "one")
+      unread = listed_row(user, team).unread
+      assert unread > 0
+      {panel, _html} = open_panel(settled_desktop!(conn))
+      refute has_element?(panel, "#shared-thread-#{team.id}")
+
+      panel |> element("#aqua-panel-all-threads") |> render_click()
+      row = "#aqua-panel-thread-#{team.id}"
+      assert has_element?(panel, row <> ~s([data-archived="true"]), "Archived")
+      assert has_element?(panel, row <> ~s( [aria-label="#{unread} new"]))
+
+      {:ok, _} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "two")
+      assert listed_row(user, team).unread == unread + 1
+
+      wait_until(
+        fn -> has_element?(panel, row <> ~s( [aria-label="#{unread + 1} new"])) end,
+        5_000,
+        "the second line counted in All threads"
+      )
+
+      panel |> element(row <> " button") |> render_click()
+      external!(panel, team)
+      chat = child!(panel, "chat-thread-" <> team.id)
+      chat |> element("#shared-unarchive", "Bring back") |> render_click()
+
+      wait_until(
+        fn -> has_element?(panel, "#shared-thread-#{team.id}") end,
+        5_000,
+        "brought back"
+      )
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "with the panel closed, a workspace thread made and a daily card raised on another screen reach the list",
          %{conn: conn, me: me} do
       panel = child!(settled_desktop!(conn), "aqua-panel")
