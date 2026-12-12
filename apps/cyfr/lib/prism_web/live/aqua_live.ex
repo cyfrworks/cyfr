@@ -1194,7 +1194,7 @@ defmodule PrismWeb.AquaLive do
               >
                 {key_words(key)}
               </span>
-              <span class="justify-self-end">
+              <span class="self-start justify-self-end">
                 <.key_button key={key} athanor={@athanor} pressing={@pressing} />
               </span>
             </div>
