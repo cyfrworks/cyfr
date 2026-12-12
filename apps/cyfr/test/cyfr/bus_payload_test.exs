@@ -328,6 +328,19 @@ defmodule Cyfr.BusPayloadTest do
       assert found == []
     end
 
+    test "the frame credentials topic's subscribers are exactly its rostered consumers" do
+      row = Enum.find(Bus.topics(), &(&1.key == :frame_credentials))
+
+      subscribers =
+        for path <- Path.wildcard(Path.expand("../../lib/**/*.ex", __DIR__)),
+            source = File.read!(path),
+            source =~ ~r/subscribe_global\([^\n]*frame_credentials\(/,
+            [_, module] <- [Regex.run(~r/defmodule ([\w.]+) do/, source)],
+            do: module
+
+      assert Enum.sort(subscribers) == Enum.sort(row.consumers)
+    end
+
     test "a module that never names the struct is reported" do
       refute names?("defmodule X do\n  def a, do: :ok\nend\n", Webhooks, :consumers)
       assert names?("def handle_info(%Cyfr.Bus.Webhooks{}, s), do: s", Webhooks, :consumers)
