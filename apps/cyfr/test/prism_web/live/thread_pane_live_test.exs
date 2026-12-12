@@ -375,51 +375,68 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     refute has_element?(pane, said)
   end
 
-  test "a send beside a chat carries that chat, and its answer's Paste names that chat after the panel shows another",
-       %{conn: conn, user: user, athanor: athanor, thread: thread} do
-    ctx = connected!(athanor, user)
-    instance = Arca.Test.SuiteBoot.instance()
-    {:ok, studio} = Sanctum.SharedThreads.create(instance, user.user_id, "Studio")
-    {:ok, dm} = Sanctum.SharedThreads.create(instance, user.user_id, "Pell")
-    beside = room(studio.id, "Studio")
-    elsewhere = room(dm.id, "Pell")
-    Cyfr.Test.ScriptedWorker.script([model_reply("Pell said the agenda is up.")])
-
-    pane =
-      open_pane(conn, athanor, thread, %{"room" => beside, "paste_to" => [beside, elsewhere]})
+  test "a send beside a chat carries that chat, with no box to tick",
+       %{conn: conn, user: user, athanor: athanor, here: here, thread: thread} do
+    connected!(athanor, user)
+    beside = room("sthr_studio", "Studio")
+    pane = open_pane(conn, athanor, thread, %{"room" => beside, "paste_to" => [beside]})
 
     pane |> form("form", %{"message" => "@aqua what did Pell last say?"}) |> render_submit()
 
-    actor = Sanctum.Context.actor(ctx)
+    # It joined today's daily thread, which the pane shows now.
+    actor = Sanctum.Context.actor(here)
+    today = :sys.get_state(pane.pid).socket.assigns.thread.id
 
-    Prima.Test.Wait.wait_until(
-      fn ->
-        Enum.any?(
-          Threads.messages(actor, thread.id),
-          &(&1.content == "Pell said the agenda is up.")
-        )
-      end,
-      60_000,
-      "Aqua's answer"
-    )
+    asked =
+      Enum.find(
+        Threads.messages(actor, today),
+        &(&1.content == "@aqua what did Pell last say?")
+      )
 
-    rows = Threads.messages(actor, thread.id)
-    asked = Enum.find(rows, &(&1.content == "@aqua what did Pell last say?"))
-    answer = Enum.find(rows, &(&1.content == "Pell said the agenda is up."))
-
-    {:ok, turn} = Aqua.Tape.turn(ctx, asked.turn_id)
+    assert asked, "the send was not accepted: #{render(pane)}"
+    {:ok, turn} = Aqua.Tape.turn(here, asked.turn_id)
     assert Jason.decode!(turn.options)["room"] == beside
-    assert answer.turn_id == asked.turn_id
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "a line's Paste names the chat its turn was asked beside, after the panel shows another",
+       %{conn: conn, athanor: athanor, here: here, thread: thread} do
+    studio = room("sthr_studio", "Studio")
+    pell = room("sthr_pell", "Pell")
+    ctx = %{here | origin: :interactive}
+
+    {:ok, %{message: asked, turn: turn}} =
+      Aqua.Tape.accept(ctx, thread.id, %{
+        message: %{author: ctx.user_id, sent_by: "person", content: "what did Pell last say?"},
+        turn: %{
+          agent: "aqua",
+          requested_by: ctx.user_id,
+          origin: :interactive,
+          options: %{"agent" => "aqua", "room" => studio}
+        }
+      })
+
+    {:ok, answer} =
+      Threads.append(Sanctum.Context.actor(here), thread.id, %{
+        author: Prima.Author.agent(),
+        sent_by: "aqua",
+        content: "Pell said the agenda is up.",
+        turn_id: turn.id
+      })
+
+    pane = open_pane(conn, athanor, thread, %{"room" => studio, "paste_to" => [studio, pell]})
 
     # The panel shows the other chat now: the answer, and the question,
     # still name the chat they were asked beside.
-    send(pane.pid, {:room, elsewhere, [beside, elsewhere]})
-    Prima.Test.Wait.wait_until(fn -> render(pane) =~ "Pell said the agenda is up." end)
+    # As the panel tells it after the person looked at Pell: Pell first.
+    send(pane.pid, {:room, pell, [pell, studio]})
+    assert render(pane) =~ "Pell said the agenda is up."
 
     for row <- [answer, asked] do
       assert has_element?(
                pane,
-               ~s(#{named_paste(row.id)}[phx-value-to="#{studio.id}"]),
+               ~s(#{named_paste(row.id)}[phx-value-to="sthr_studio"]),
                "Paste to Studio"
              )
 
@@ -427,12 +444,10 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       assert has_element?(
                pane,
-               ~s([id$="-m-#{row.id}"] details button[phx-value-to="#{dm.id}"]),
+               ~s([id$="-m-#{row.id}"] details button[phx-value-to="sthr_pell"]),
                "Paste to Pell"
              )
     end
-
-    Cyfr.Test.Sandbox.end_views()
   end
 
   # The browser keeps a draft under the writer and thread the box names
