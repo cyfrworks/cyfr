@@ -483,11 +483,21 @@ fn a_long_error_body_is_carried_once_and_one_past_the_answer_s_room_is_cut_and_s
     );
 }
 
+/// An error answer's status, the body that arrived, the transport's error
+/// that ended it (its type and message), and the message the caller is
+/// answered.
+type Broken = (
+    u16,
+    &'static [u8],
+    (&'static str, &'static str),
+    &'static str,
+);
+
 /// An error answer that breaks off after its head says its status, what of
 /// its body arrived and the transport's own reason it ended.
 #[test]
 fn an_error_answer_that_breaks_off_says_what_arrived_and_why() {
-    let cases: [(u16, &[u8], (&str, &str), &str); 3] = [
+    let cases: [Broken; 3] = [
         (
             502,
             b"prefix",
