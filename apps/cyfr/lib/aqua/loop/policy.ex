@@ -212,8 +212,8 @@ defmodule Aqua.Loop.Policy do
 
   # The families whose answers are CYFR's own words: its records of the
   # athanor's agents, notes, crew, threads, schedules, layout, shares and
-  # system, but for a shared thread's lines (`threads.read`) and a
-  # thread's state (`threads.state`), which `answer_of/1` names outside
+  # system, but for a shared thread's lines (`threads.read`,
+  # `threads.search`) and a thread's state (`threads.state`), which `answer_of/1` names outside
   # first. Every other family is outside
   # until it is named here.
   @own_families ~w(aqua notes crew thread threads workspace schedule layout share system)
@@ -224,7 +224,8 @@ defmodule Aqua.Loop.Policy do
   words, and the `ui` event; `:outside` for every
   other, an outside server's tool, a launch and a family not named among
   them, whose answer is what an outside source returned. A shared
-  thread's lines (`threads.read`) and a thread's state (`threads.state`)
+  thread's lines (`threads.read`, `threads.search`) and a thread's state
+  (`threads.state`)
   are outside too: what other people, or their pages, wrote, whatever it
   says; the list of threads (`threads.list`) stays CYFR's own.
   """
@@ -233,8 +234,9 @@ defmodule Aqua.Loop.Policy do
   def answer_of(%Call{kind: :ui}), do: :own
   def answer_of(%Call{tool: "aqua", action: "skill_get"}), do: :scroll
 
-  def answer_of(%Call{tool: "threads", action: action}) when action in ["read", "state"],
-    do: :outside
+  def answer_of(%Call{tool: "threads", action: action})
+      when action in ["read", "search", "state"],
+      do: :outside
 
   def answer_of(%Call{tool: tool}) when tool in @own_families, do: :own
   def answer_of(%Call{}), do: :outside

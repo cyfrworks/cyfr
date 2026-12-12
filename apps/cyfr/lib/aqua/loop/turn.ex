@@ -20,7 +20,8 @@ defmodule Aqua.Loop.Turn do
   surface (with the accounts its launches may name,
   read once here for every request the spec makes,
   `Aqua.Hands.launch_accounts/1`), its whole authority (`authority/2`)
-  and the room excerpt the sender attached.
+  and the shared thread its question was asked beside, as one sentence
+  apart from any message (`beside`, `Aqua.Tape.asked_beside/1`).
   A turn has no time limit of its own: each answer of its brain is held
   to the timeout its manifest asks for, each call to its own.
 
@@ -75,15 +76,17 @@ defmodule Aqua.Loop.Turn do
     :tools,
     :options,
     :brain_options,
-    :excerpt,
+    # "This question was asked beside …", or nil for a question asked
+    # outside any chat: a fact of the turn's send, handed beside its
+    # opening post (`Aqua.Loop.Request.beside_block/1`).
+    :beside,
     :attachments,
     soul?: true
   ]
 
   @doc """
   Build the spec for `turn` as `ctx` (the actor's external-plane context).
-  `opts`: `:excerpt?` (read the room excerpt the turn's options name) and
-  `:reading` (the list's servers as the turn's start read them,
+  `opts`: `:reading` (the list's servers as the turn's start read them,
   `read_servers/2`).
 
   The turn's authority is its whole one (`authority/2`), built from the
@@ -117,7 +120,7 @@ defmodule Aqua.Loop.Turn do
   not read ready (`{:crew_unready, title, state}`).
   """
   @spec build(Context.t(), Tape.turn(), keyword()) :: {:ok, t()} | {:error, term()}
-  def build(%Context{} = ctx, turn, opts) do
+  def build(%Context{} = ctx, turn, opts \\ []) do
     with {:ok, thread} <- Tape.thread(ctx, turn.thread_id),
          {:ok, roster} <- Aqua.AgentConfig.roster(ctx),
          {:ok, agent} <- agent(ctx, turn),
@@ -155,7 +158,7 @@ defmodule Aqua.Loop.Turn do
           |> elem(0),
         options: options,
         brain_options: brain_options,
-        excerpt: if(Keyword.get(opts, :excerpt?, true), do: excerpt(ctx, options), else: nil),
+        beside: beside(turn),
         attachments: attachments(ctx, turn, capabilities.media_types),
         soul?: soul?
       }
@@ -814,15 +817,20 @@ defmodule Aqua.Loop.Turn do
     end
   end
 
-  defp excerpt(ctx, %{"room" => %{"shared_thread_id" => thread_id} = room})
-       when is_binary(thread_id) do
-    case Aqua.RoomExcerpt.read(ctx, %{shared_thread_id: thread_id, title: room["title"]}) do
-      {:ok, text} -> text
-      {:error, _} -> nil
+  # The chat the question was asked beside, named once by CYFR: what the
+  # turn's `threads` reads address alone (`Aqua.Providers.Thread`).
+  defp beside(turn) do
+    case Tape.asked_beside(turn) do
+      %{"shared_thread_id" => id} = room ->
+        name = if is_binary(room["title"]), do: ~s("#{room["title"]}" ), else: ""
+
+        "CYFR: this question was asked beside the shared thread #{name}(#{id}); " <>
+          "threads reads only that thread for it."
+
+      nil ->
+        nil
     end
   end
-
-  defp excerpt(_ctx, _options), do: nil
 
   # The initiating message's attachments as blocks the brain takes, each
   # stored under that message's own row: a delivered request's were copied

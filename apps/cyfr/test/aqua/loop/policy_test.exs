@@ -400,6 +400,7 @@ defmodule Aqua.Loop.PolicyTest do
       {:own, "thread.post", %{"text" => "t"}},
       {:own, "threads.list", %{}},
       {:outside, "threads.read", %{"thread" => "thr_1"}},
+      {:outside, "threads.search", %{"thread" => "thr_1", "q" => "venue"}},
       {:own, "workspace.list", %{}},
       {:own, "schedule.list", %{}},
       {:own, "ui", %{"action" => "navigate"}},

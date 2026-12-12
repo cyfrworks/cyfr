@@ -445,7 +445,7 @@ defmodule Aqua.SeatTest do
     {:ok, pinned} = Tape.turn(ctx, first.id)
     :ok = aqua!(ctx, %{"member" => "explorer"})
 
-    {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned, excerpt?: false)
+    {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned)
     assert %{state: :held, name: ^holder} = spec.agent["holder"]
     assert String.starts_with?(spec.brain_ref, @model <> ":")
     assert spec.model == "claude-sonnet-5-5"

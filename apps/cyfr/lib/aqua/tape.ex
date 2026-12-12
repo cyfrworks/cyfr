@@ -845,17 +845,6 @@ defmodule Aqua.Tape do
         fence: turn.fence
       })
 
-  @doc "Record what a model request left out (`[\"room_excerpt\"]`) or its digest."
-  @spec mark_excluded(Context.t(), turn(), step(), map()) ::
-          {:ok, non_neg_integer()} | {:error, term()}
-  def mark_excluded(%Context{} = ctx, turn, step, attrs),
-    do:
-      TurnStorage.update_step(
-        Sanctum.Context.actor(ctx),
-        step.id,
-        Map.put(attrs, :fence, turn.fence)
-      )
-
   # ---------------------------------------------------------------------------
   # The crew
   # ---------------------------------------------------------------------------
@@ -1211,6 +1200,29 @@ defmodule Aqua.Tape do
   @doc "One turn, re-read."
   @spec turn(Context.t(), String.t()) :: {:ok, turn()} | {:error, term()}
   def turn(%Context{} = ctx, turn_id), do: TurnStorage.get(Sanctum.Context.actor(ctx), turn_id)
+
+  @doc """
+  The shared thread a turn's question was asked beside, as its send
+  bound it into the turn's options (`Aqua.Runner.send_message/4`'s
+  `:room`): `%{"shared_thread_id" => id, "title" => title}`, or nil for a
+  question asked outside any chat. The one reading of it: what the
+  turn's `threads` reads address (`Aqua.Providers.Thread`), what the
+  turn is told (`Aqua.Loop.Turn`), whether a send steers it
+  (`Aqua.Runner`) and the chat a line's Paste names
+  (`PrismWeb.ThreadPaneLive`).
+  """
+  @spec asked_beside(turn() | nil) :: %{String.t() => String.t()} | nil
+  def asked_beside(%{options: json}) when is_binary(json) do
+    case Jason.decode(json) do
+      {:ok, %{"room" => %{"shared_thread_id" => id} = room}} when is_binary(id) ->
+        Map.take(room, ["shared_thread_id", "title"])
+
+      _none ->
+        nil
+    end
+  end
+
+  def asked_beside(_turn), do: nil
 
   @doc "A turn's read threads as its row stands; a turn that cannot be read holds none."
   @spec turn_threads(Context.t(), String.t()) :: [String.t()]

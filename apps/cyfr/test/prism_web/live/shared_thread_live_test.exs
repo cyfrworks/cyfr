@@ -371,6 +371,14 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     assert has_element?(pane, "#shared-people", waiting)
 
+    # Before an add, the pane says what it gives: the tinctures shared with
+    # this chat are the added person's to open.
+    assert has_element?(
+             pane,
+             "#shared-add-note",
+             "Someone you add can open the tinctures shared with this chat."
+           )
+
     pane |> form("#shared-add", %{"person" => "@#{carol.namespace}"}) |> render_submit()
     render_async(pane, 5_000)
     assert seated(alice, thread) == Enum.sort([alice.user_id, bob.user_id, carol.user_id])
@@ -461,7 +469,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
              Sanctum.Tenancy.Users.display_name(instance, bob.user_id)
            )
 
-    for control <- ~w(#shared-rename #shared-invite #shared-leave #shared-add),
+    for control <- ~w(#shared-rename #shared-invite #shared-leave #shared-add #shared-add-note),
         do: refute(has_element?(pane, control), "a pair shows #{control}")
 
     refute has_element?(pane, "#shared-people button")
@@ -582,6 +590,14 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     assert length(Regex.scan(~r/role="switch"/, render(pane))) == 1
     refute render(pane) =~ "Other people's"
+
+    # It says what a state change is, and that what reaches Aqua is CYFR's
+    # note, not someone's words.
+    assert has_element?(
+             pane,
+             "#shared-tell-aqua-note",
+             "A state change is a card's or the canvas's data changing; Aqua gets CYFR's note, never anyone's words."
+           )
 
     pane |> element("#shared-tell-aqua") |> render_click()
     assert has_element?(pane, ~s(#shared-tell-aqua[aria-checked="true"]))

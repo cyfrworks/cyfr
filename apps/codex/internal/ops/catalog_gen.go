@@ -4608,7 +4608,7 @@ type ThreadSendArgs struct {
 	Id Field[string] `json:"id,omitzero"`
 	// send: a model override for this turn
 	Model Field[string] `json:"model,omitzero"`
-	// send: the shared thread the sender has open beside this thread (shared_thread_id, title); its newest lines are read under the sender's seat for this one turn, never stored
+	// send: the shared thread the question is asked beside (shared_thread_id, title), bound into the turn it opens: that turn's threads reads address that chat alone
 	Room Field[ThreadSendArgsRoom] `json:"room,omitzero"`
 }
 

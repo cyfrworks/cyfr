@@ -67,10 +67,9 @@ defmodule Aqua.Prompt do
   prompt is the two in that order, which keeps its prefix reusable. A
   program is handed the instructions alone at its start, and the facts
   with the first post of its process (`Aqua.Harness.Program`): a program handed
-  changed instructions rewrites its cache or keeps another copy of them. A
-  room excerpt is part of neither: an API request carries it as a
-  transient block (`Aqua.Loop.Request`), and a program is handed it with
-  the turn's opening post, which its native session keeps.
+  changed instructions rewrites its cache or keeps another copy of them.
+  The chat a question was asked beside is part of neither: it is handed
+  with the turn's opening post (`Aqua.Loop.Request.beside_block/1`).
 
   ## The pinned page's revision
 

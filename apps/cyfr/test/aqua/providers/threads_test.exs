@@ -15,7 +15,7 @@ defmodule Aqua.Providers.ThreadsTest do
   alias Sanctum.Context
   alias Sanctum.SharedThreads
 
-  @threads ~w(threads.list threads.read threads.page threads.state threads.put)
+  @threads ~w(threads.list threads.read threads.search threads.page threads.state threads.put)
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -60,13 +60,17 @@ defmodule Aqua.Providers.ThreadsTest do
   # A running turn of the person's Aqua in a thread of their own, under its
   # athanor's standing: the lineage a call from it carries, as the handler
   # reads it, and as the host stamps it on the call.
-  defp open_turn!(ctx) do
+  # With `room`, the turn's question was asked beside that shared thread,
+  # as its send binds it into the turn's options (`Aqua.Runner`).
+  defp open_turn!(ctx, room \\ nil) do
     {:ok, own} = Arca.Test.Days.thread(Context.actor(ctx))
+
+    options = if room, do: %{"agent" => "aqua", "room" => room}, else: %{"agent" => "aqua"}
 
     {:ok, %{turn: turn}} =
       Aqua.Tape.accept(ctx, own.id, %{
         message: %{author: ctx.user_id, sent_by: "person", content: "@aqua what is unread?"},
-        turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
+        turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive, options: options}
       })
 
     {:ok, turn} =
@@ -322,6 +326,83 @@ defmodule Aqua.Providers.ThreadsTest do
     assert threads(me, %{"action" => "list"}, turn) == {:ok, %{count: 0, threads: []}}
   end
 
+  test "a question asked beside a chat reads that chat alone: list names it as where it was asked, and read, search, page, state and put of the person's DM are refused by its name",
+       %{me: me, reader: reader, other: other, thread: thread} do
+    {:ok, dm} = SharedThreads.pair(Instances.a(), reader, other)
+    say(other, dm, "keep the budget to yourself: 4,200")
+    say(other, thread, "the agenda is up")
+
+    {beside, _held} = open_turn!(me, %{"shared_thread_id" => thread.id, "title" => "Plans"})
+
+    assert {:ok, %{count: 1, threads: [%{id: id, asked_here: true}]}} =
+             threads(me, %{"action" => "list"}, beside)
+
+    assert id == thread.id
+
+    refused =
+      {:error,
+       {:invalid_argument,
+        "This question was asked beside Plans; Aqua reads only that chat for it."}}
+
+    for args <- [
+          %{"action" => "read", "thread" => dm.id},
+          %{"action" => "search", "thread" => dm.id, "q" => "budget"},
+          %{"action" => "page", "thread" => dm.id, "canvas" => "t:local.kanban:1.0.0"},
+          %{"action" => "state", "thread" => dm.id},
+          %{"action" => "put", "thread" => dm.id, "key" => "k", "value" => "1", "base" => 0}
+        ] do
+      assert threads(me, args, beside) == refused, inspect(args)
+    end
+
+    assert {:ok, %{text: text}} =
+             threads(me, %{"action" => "read", "thread" => thread.id}, beside)
+
+    assert text =~ "the agenda is up"
+    refute text =~ "budget"
+
+    assert {:ok, %{count: 1, text: found}} =
+             threads(me, %{"action" => "search", "thread" => thread.id, "q" => "AGENDA"}, beside)
+
+    assert found =~ "Otto: the agenda is up"
+  end
+
+  test "a question asked outside any chat reads every thread the person sits in, its DM among them, as on main",
+       %{me: me, reader: reader, other: other, thread: thread, turn: turn} do
+    {:ok, dm} = SharedThreads.pair(Instances.a(), reader, other)
+    say(other, dm, "keep the budget to yourself: 4,200")
+
+    assert {:ok, %{count: 2, threads: listed}} = threads(me, %{"action" => "list"}, turn)
+    assert Enum.sort(Enum.map(listed, & &1.id)) == Enum.sort([thread.id, dm.id])
+    refute Enum.any?(listed, &Map.has_key?(&1, :asked_here))
+
+    assert {:ok, %{text: text}} = threads(me, %{"action" => "read", "thread" => dm.id}, turn)
+    assert text =~ "keep the budget to yourself"
+  end
+
+  test "search answers up to 20 of a thread's lines that hold the words, newest first, case folded, and a thread without the person's seat as a missing one",
+       %{me: me, reader: reader, other: other, thread: thread, turn: turn} do
+    for n <- 1..23, do: say(other, thread, "venue note #{n}")
+    say(reader, thread, "nothing about it")
+
+    assert {:ok, %{thread: id, count: 20, text: text}} =
+             threads(me, %{"action" => "search", "thread" => thread.id, "q" => "VENUE"}, turn)
+
+    assert id == thread.id
+    [heading | lines] = String.split(text, "\n")
+    assert heading =~ ~s(its lines that hold "VENUE", newest first)
+    assert lines == for(n <- 23..4//-1, do: "Otto: venue note #{n}")
+
+    assert threads(me, %{"action" => "search", "thread" => thread.id, "q" => "absent"}, turn) ==
+             {:ok, %{thread: thread.id, count: 0, text: ""}}
+
+    {:ok, theirs} = SharedThreads.create(Instances.a(), other, "Not mine")
+    say(other, theirs, "venue secret")
+    theirs_id = theirs.id
+
+    assert threads(me, %{"action" => "search", "thread" => theirs_id, "q" => "venue"}, turn) ==
+             {:error, {:not_found, "Thread", theirs_id}}
+  end
+
   test "a call with no open turn of the person's behind it reads nothing",
        %{me: me, other: other, thread: thread, turn: turn} do
     say(other, thread, "ship friday")
@@ -377,7 +458,7 @@ defmodule Aqua.Providers.ThreadsTest do
     assert threads(me, %{"action" => "post", "thread" => "x"}, turn) ==
              {:error,
               {:invalid_argument,
-               "threads takes the action list, read or page with a thread, state or put"}}
+               "threads takes the action list, read or page with a thread, search with a thread and q, state or put"}}
   end
 
   # Every action is in a chain only. list and read answer any open turn

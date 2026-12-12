@@ -63,7 +63,7 @@ defmodule Aqua.SeedContractTest do
     storage.delete storage.list storage.read
     system.status
     thread.events thread.post thread.search
-    threads.list threads.page threads.put threads.read threads.state
+    threads.list threads.page threads.put threads.read threads.search threads.state
     workspace.canvas workspace.list workspace.open workspace.report
   )
 

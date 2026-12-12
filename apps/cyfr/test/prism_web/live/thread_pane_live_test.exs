@@ -82,8 +82,9 @@ defmodule PrismWeb.ThreadPaneLiveTest do
   # among the chats a line may be pasted onto (`paste_to`).
   defp room(id, title), do: %{"shared_thread_id" => id, "title" => title}
 
-  # The box that reads the room into each send, ticked or not.
-  @read_box ~s(input[phx-click="toggle_read_room"])
+  # A line's Paste that names a chat, beside the way to choose another.
+  defp named_paste(msg_id),
+    do: ~s([id$="-m-#{msg_id}"] div.justify-end > button[phx-click="paste"])
 
   # A post's files stored where its refs name them, so the pane draws them
   # as kept: a file whose bytes are gone is drawn as removed.
@@ -287,28 +288,38 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     assert has_element?(pane, ~s(button[phx-click="paste"]), "Paste to Plans")
   end
 
-  test "each line's paste names the chat the panel offers first, where a press posts it, after the panel picks another and with none picked, and goes once no chat is offered",
-       %{conn: conn, athanor: athanor, thread: thread} do
+  test "a line asked beside no chat names none: every chat the panel offers is a press away behind Paste to…, whichever room it shows, and Paste goes once no chat is offered",
+       %{conn: conn, athanor: athanor, here: here, thread: thread} do
     plans = room("sthr_beside", "Plans")
     other = room("sthr_other", "Other")
     pane = open_pane(conn, athanor, thread, %{"room" => plans, "paste_to" => [plans]})
 
-    paste = ~s(button[phx-click="paste"])
-    assert has_element?(pane, paste, "Paste to Plans")
+    [hello] =
+      Enum.filter(
+        Threads.messages(Sanctum.Context.actor(here), thread.id),
+        &(&1.content == "hello")
+      )
 
-    send(pane.pid, {:room, other, [other]})
-    assert has_element?(pane, paste, "Paste to Other")
-    refute has_element?(pane, paste, "Paste to Plans")
+    offered = ~s([id$="-m-#{hello.id}"] details button[phx-click="paste"])
 
-    # No External thread picked, a chat to paste onto still offers Paste.
+    refute has_element?(pane, named_paste(hello.id))
+    assert has_element?(pane, ~s([id$="-m-#{hello.id}"] details summary), "Paste to…")
+    assert has_element?(pane, offered, "Paste to Plans")
+
+    send(pane.pid, {:room, other, [plans, other]})
+    refute has_element?(pane, named_paste(hello.id))
+    assert has_element?(pane, offered, "Paste to Plans")
+    assert has_element?(pane, offered, "Paste to Other")
+
     send(pane.pid, {:room, nil, [other]})
-    assert has_element?(pane, paste, "Paste to Other")
+    assert has_element?(pane, offered, "Paste to Other")
+    refute has_element?(pane, offered, "Paste to Plans")
 
     send(pane.pid, {:room, nil, []})
-    refute has_element?(pane, paste)
+    refute has_element?(pane, ~s(button[phx-click="paste"]))
   end
 
-  test "with no room and two chats offered, a line's paste names the first and offers the second, where a press posts it with its credit",
+  test "with no room and two chats offered, a line asked beside none names neither and offers both, where a press posts it with its credit",
        %{conn: conn, user: user, athanor: athanor, here: here, thread: thread} do
     instance = Arca.Test.SuiteBoot.instance()
     {:ok, first} = Sanctum.SharedThreads.create(instance, user.user_id, "First")
@@ -326,16 +337,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         "paste_to" => [room(first.id, "First"), room(second.id, "Second")]
       })
 
-    # The line's Paste names the first chat; the second is offered behind
-    # the way to choose another.
+    # The line was asked beside no chat: it names none, and both are
+    # offered behind the way to choose one.
     line = ~s([id$="-m-#{answer.id}"])
-    paste = ~s(#{line} button[phx-click="paste"])
     offered = ~s(#{line} details button[phx-click="paste"])
 
-    # With no room there is no box, and Paste stands all the same.
-    refute has_element?(pane, @read_box)
-    assert has_element?(pane, ~s(#{paste}[phx-value-to="#{first.id}"]), "Paste to First")
-    refute has_element?(pane, offered, "Paste to First")
+    refute has_element?(pane, named_paste(answer.id))
+    assert has_element?(pane, ~s(#{offered}[phx-value-to="#{first.id}"]), "Paste to First")
     assert has_element?(pane, ~s(#{offered}[phx-value-to="#{second.id}"]), "Paste to Second")
 
     html = pane |> element(offered, "Paste to Second") |> render_click()
@@ -354,36 +362,77 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "beside a room the box starts unticked, only the person's tick ticks it, another room and a remount start it unticked, and the same room keeps it as the person left it",
+  test "beside a room there is no box to tick: the pane says Aqua reads this chat when the question needs it, and with no room says nothing of it",
        %{conn: conn, athanor: athanor, thread: thread} do
     plans = room("sthr_beside", "Plans")
-    other = room("sthr_other", "Other")
     pane = open_pane(conn, athanor, thread, %{"room" => plans, "paste_to" => [plans]})
+    said = ~s(p[id$="-read-room"])
 
-    assert has_element?(pane, @read_box)
-    refute has_element?(pane, "#{@read_box}[checked]")
+    refute has_element?(pane, ~s(input[type="checkbox"]))
+    assert has_element?(pane, said, "Aqua reads this chat when your question needs it.")
 
-    pane |> element(@read_box) |> render_click()
-    assert has_element?(pane, "#{@read_box}[checked]")
+    send(pane.pid, {:room, nil, [plans]})
+    refute has_element?(pane, said)
+  end
 
-    send(pane.pid, {:room, other, [other, plans]})
-    assert has_element?(pane, ~s(label[id$="-read-room"]), "Read Other with each message")
-    refute has_element?(pane, "#{@read_box}[checked]")
+  test "a send beside a chat carries that chat, and its answer's Paste names that chat after the panel shows another",
+       %{conn: conn, user: user, athanor: athanor, thread: thread} do
+    ctx = connected!(athanor, user)
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, studio} = Sanctum.SharedThreads.create(instance, user.user_id, "Studio")
+    {:ok, dm} = Sanctum.SharedThreads.create(instance, user.user_id, "Pell")
+    beside = room(studio.id, "Studio")
+    elsewhere = room(dm.id, "Pell")
+    Cyfr.Test.ScriptedWorker.script([model_reply("Pell said the agenda is up.")])
 
-    pane |> element(@read_box) |> render_click()
-    send(pane.pid, {:room, room("sthr_other", "Other renamed"), [other, plans]})
-    assert has_element?(pane, ~s(label[id$="-read-room"]), "Read Other renamed with each message")
-    assert has_element?(pane, "#{@read_box}[checked]")
+    pane =
+      open_pane(conn, athanor, thread, %{"room" => beside, "paste_to" => [beside, elsewhere]})
 
-    # With no room there is no box.
-    send(pane.pid, {:room, nil, [other, plans]})
-    refute has_element?(pane, @read_box)
+    pane |> form("form", %{"message" => "@aqua what did Pell last say?"}) |> render_submit()
 
-    # The tick is that mount's: the pane mounted again beside the same
-    # room starts unticked.
-    again = open_pane(conn, athanor, thread, %{"room" => other, "paste_to" => [other]})
-    assert has_element?(again, @read_box)
-    refute has_element?(again, "#{@read_box}[checked]")
+    actor = Sanctum.Context.actor(ctx)
+
+    Prima.Test.Wait.wait_until(
+      fn ->
+        Enum.any?(
+          Threads.messages(actor, thread.id),
+          &(&1.content == "Pell said the agenda is up.")
+        )
+      end,
+      60_000,
+      "Aqua's answer"
+    )
+
+    rows = Threads.messages(actor, thread.id)
+    asked = Enum.find(rows, &(&1.content == "@aqua what did Pell last say?"))
+    answer = Enum.find(rows, &(&1.content == "Pell said the agenda is up."))
+
+    {:ok, turn} = Aqua.Tape.turn(ctx, asked.turn_id)
+    assert Jason.decode!(turn.options)["room"] == beside
+    assert answer.turn_id == asked.turn_id
+
+    # The panel shows the other chat now: the answer, and the question,
+    # still name the chat they were asked beside.
+    send(pane.pid, {:room, elsewhere, [beside, elsewhere]})
+    Prima.Test.Wait.wait_until(fn -> render(pane) =~ "Pell said the agenda is up." end)
+
+    for row <- [answer, asked] do
+      assert has_element?(
+               pane,
+               ~s(#{named_paste(row.id)}[phx-value-to="#{studio.id}"]),
+               "Paste to Studio"
+             )
+
+      refute has_element?(pane, named_paste(row.id), "Paste to Pell")
+
+      assert has_element?(
+               pane,
+               ~s([id$="-m-#{row.id}"] details button[phx-value-to="#{dm.id}"]),
+               "Paste to Pell"
+             )
+    end
+
+    Cyfr.Test.Sandbox.end_views()
   end
 
   # The browser keeps a draft under the writer and thread the box names
@@ -1647,14 +1696,14 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     assert html =~ "hello"
 
     # Every text class the pane draws is `text-xs` or larger, and its small
-    # targets carry `min-h-6`: the line's author, its paste onto the shared
-    # thread beside it, and the box that reads that thread. Nothing is
-    # sized inline.
+    # targets carry `min-h-6`: the line's author and its paste onto a
+    # shared thread; the line that says Aqua reads the thread beside it is
+    # `text-xs`. Nothing is sized inline.
     refute html =~ @under_12px
     refute html =~ @inline_style
     assert has_element?(pane, "span.text-xs", "You")
     assert has_element?(pane, "button.min-h-6.text-xs", "Paste to Plans")
-    assert has_element?(pane, ~s(label[id$="-read-room"].text-xs input.h-6.w-6))
+    assert has_element?(pane, ~s(p[id$="-read-room"].text-xs))
   end
 
   test "at 720×720 every state the pane draws holds the same size classes", %{
@@ -1678,8 +1727,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       assert source =~ ~r/phx-click="#{click}"[^>]*class="[^"]*min-h-6/,
              "the #{click} control is under 24 px"
     end
-
-    assert source =~ ~r/phx-click="toggle_read_room"[^>]*class="h-6 w-6/
 
     {:ok, two} =
       Threads.append(Sanctum.Context.actor(here), thread.id, %{

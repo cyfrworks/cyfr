@@ -758,7 +758,7 @@ defmodule PrismWeb.SharedThreadLive do
           </div>
         </div>
 
-        <%!-- One line at every width, not wrapping: the chat below
+        <%!-- One line each at every width, not wrapping: the chat below
       follows its newest post through a narrowing only while this
       header's height holds. --%>
         <button
@@ -778,6 +778,13 @@ defmodule PrismWeb.SharedThreadLive do
         >
           Tell my Aqua about state changes
         </button>
+        <p
+          :if={@thread != nil and is_nil(@gone)}
+          id="shared-tell-aqua-note"
+          class="truncate whitespace-nowrap text-xs text-gray-500"
+        >
+          A state change is a card's or the canvas's data changing; Aqua gets CYFR's note, never anyone's words.
+        </p>
 
         <form
           :if={@renaming? and @thread != nil and is_nil(@gone)}
@@ -925,6 +932,13 @@ defmodule PrismWeb.SharedThreadLive do
             {if @adding?, do: "Adding…", else: "Add"}
           </button>
         </form>
+        <p
+          :if={@thread != nil and is_nil(@gone) and not pair?(@thread)}
+          id="shared-add-note"
+          class="text-xs text-gray-500"
+        >
+          Someone you add can open the tinctures shared with this chat.
+        </p>
 
         <%!-- The chat is nested in the panel, whose page draws no flash of
            the chat's own: its messages are drawn here. --%>

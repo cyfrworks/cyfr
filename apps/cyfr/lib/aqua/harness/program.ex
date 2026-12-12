@@ -74,10 +74,10 @@ defmodule Aqua.Harness.Program do
   step (`carry/3`) whose id the command carries, so a delivery is attempted once whatever restarts
   follow. A post and a fresh session's context are in the words
   `Aqua.Reader` gives an API request, and what they bring in joins the
-  turn before it is read. The post that opened the turn carries the room
-  excerpt the sender attached after its text, in the outside frame, the
-  one block an API request carries (`Aqua.Loop.Request.excerpt_block/2`),
-  and no other post does. A post carries its files after its text as the
+  turn before it is read. The post that opened the turn carries, after
+  its text, the sentence naming the chat its question was asked beside,
+  the block an API request carries on that message
+  (`Aqua.Loop.Request.beside_block/1`), and no other post does. A post carries its files after its text as the
   API path words them (`Aqua.Loop.Turn.file_block/2`), an image or a PDF
   as itself where the wire carries its type; a file never refuses a
   post, and one past
@@ -170,9 +170,8 @@ defmodule Aqua.Harness.Program do
   @facts %{supersedes?: false, own_tools?: true, loader?: false}
   # The most bytes a fresh session's context takes on its post's line, as
   # the line's JSON measures them, escapes included: the newest posts that
-  # fit. A post a sender writes is at most 32 KiB and a room excerpt at
-  # most 16 KiB (`Aqua.RoomExcerpt`), each at most six times that escaped,
-  # so its line with this context and its files' notices stays within the
+  # fit. A post a sender writes is at most 32 KiB, at most six times that
+  # escaped, so its line with this context and its files' notices stays within the
   # wire's bound (`Opus.Brain.max_line_bytes/0`).
   @context_bytes 512 * 1024
   # How a fresh session's context opens, and what separates two posts.
@@ -1334,7 +1333,7 @@ defmodule Aqua.Harness.Program do
           "t" => "post",
           "id" => step.id,
           "work" => work.turn.id,
-          "content" => [%{"type" => "text", "text" => text} | excerpt(work, row)],
+          "content" => [%{"type" => "text", "text" => text} | beside(work, row)],
           "context" => context
         }
         |> reject_nil()
@@ -1357,17 +1356,15 @@ defmodule Aqua.Harness.Program do
     end
   end
 
-  # The room excerpt the sender attached, read when the turn was built
-  # (`Aqua.Loop.Turn`, `Aqua.RoomExcerpt.read/2`, under the person's own
-  # seat in that shared thread), goes after the text of the post that
-  # opened the turn, in the outside frame, as an API request carries it
-  # after that message (`Aqua.Loop.Request.excerpt_block/2`); no other
-  # post carries it.
-  defp excerpt(%{spec: %{excerpt: excerpt}, turn: %{message_id: id}} = work, %{id: id})
-       when is_binary(excerpt),
-       do: [Aqua.Loop.Request.excerpt_block(excerpt, Reader.token(work.ctx.instance))]
+  # The chat the turn's question was asked beside (`Aqua.Loop.Turn`'s
+  # `beside`) goes after the text of the post that opened the turn, as an
+  # API request carries it on that message
+  # (`Aqua.Loop.Request.beside_block/1`); no other post carries it.
+  defp beside(%{spec: %{beside: beside}, turn: %{message_id: id}}, %{id: id})
+       when is_binary(beside),
+       do: [Aqua.Loop.Request.beside_block(beside)]
 
-  defp excerpt(_work, _row), do: []
+  defp beside(_work, _row), do: []
 
   # What a resumed session was given (`Arca.TurnStorage.brain_given/2`),
   # read only for one.

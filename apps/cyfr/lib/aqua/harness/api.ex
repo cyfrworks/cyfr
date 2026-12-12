@@ -79,7 +79,6 @@ defmodule Aqua.Harness.Api do
     # was a count of.
     observed_seq: 0,
     sent_upto: 0,
-    excerpt_sent?: false,
     # An end other than done was said: the harness rests until it is
     # stopped.
     over?: false
@@ -222,33 +221,8 @@ defmodule Aqua.Harness.Api do
          files = later_files(state, rows),
          {:ok, planned, rows, reading} <- compact(state, rows, reading, files),
          {:ok, step, planned} <- open_model_step(planned, "chat") do
-      excerpt = if planned.excerpt_sent?, do: nil, else: planned.spec.excerpt
-      request = request(planned, rows, reading, excerpt, files)
-      planned = %{planned | sent_upto: highest_seq(rows)}
-
-      excluded =
-        if excerpt do
-          Tape.mark_excluded(guest(planned), planned.turn, step, %{
-            excluded: ["room_excerpt"],
-            request_digest: digest(request)
-          })
-        else
-          {:ok, :none}
-        end
-
-      case kept(excluded) do
-        :ok ->
-          ask_model(
-            %{planned | excerpt_sent?: true},
-            step,
-            request,
-            retained(request, excerpt),
-            0
-          )
-
-        {:lost, kind} ->
-          lost(state, kind)
-      end
+      request = request(planned, rows, reading, files)
+      ask_model(%{planned | sent_upto: highest_seq(rows)}, step, request, 0)
     else
       {:error, reason} -> unopened(state, reason)
     end
@@ -261,8 +235,8 @@ defmodule Aqua.Harness.Api do
   defp unopened(state, :superseded), do: lost(state, :ended)
   defp unopened(state, _reason), do: lost(state, :write_failed)
 
-  defp ask_model(%__MODULE__{} = state, step, request, retained, retries) do
-    case model_call(state, step, request, retained) do
+  defp ask_model(%__MODULE__{} = state, step, request, retries) do
+    case model_call(state, step, request) do
       {:ok, data} ->
         on_response(state, step, data)
 
@@ -280,7 +254,7 @@ defmodule Aqua.Harness.Api do
             case closed(state, step, kind) do
               :ok ->
                 pause(reopened, again, Enum.at(@retry_delays_ms, retries))
-                ask_model(reopened, again, request, retained, retries + 1)
+                ask_model(reopened, again, request, retries + 1)
 
               {:lost, lost_kind} ->
                 lost(reopened, lost_kind)
@@ -507,18 +481,20 @@ defmodule Aqua.Harness.Api do
   # renders text, and an image or a document exists only as these typed
   # blocks, so a round without them would not show the model what it was
   # asked about.
-  defp request(%__MODULE__{spec: spec} = state, rows, reading, excerpt, files) do
-    # The opening post's files were read as the turn was built: they go only
-    # while that post is still the turn's to read.
-    attachments =
-      if Enum.any?(rows, &(&1.id == state.turn.message_id)), do: spec.attachments, else: []
+  defp request(%__MODULE__{spec: spec} = state, rows, reading, files) do
+    # The opening post's files were read as the turn was built, and the chat
+    # its question was asked beside is the turn's: they go only while that
+    # post is still the turn's to read.
+    opening? = Enum.any?(rows, &(&1.id == state.turn.message_id))
+    attachments = if opening?, do: spec.attachments, else: []
+    beside = if opening?, do: spec.beside
 
     rows = Planner.prune(rows)
     authors = rows |> Enum.map(& &1.author) |> Enum.uniq() |> Enum.reject(&agent_or_system?/1)
 
     messages =
       Request.messages(rows, %{reading | named?: length(authors) > 1},
-        excerpt: excerpt,
+        beside: beside,
         attachments: attachments,
         task_message_id: state.turn.message_id,
         files: files
@@ -612,11 +588,10 @@ defmodule Aqua.Harness.Api do
   # mark, the engine's frames and rule then given it, as the `chat` call
   # (`Aqua.ModelChat.chat/1`). The one place a request of any purpose
   # passes before it leaves.
-  defp model_call(%__MODULE__{} = state, step, request, retained) do
+  defp model_call(%__MODULE__{} = state, step, request) do
     instance = ctx(state).instance
     mark = Reader.mark(instance, state.turn.thread_id)
     call = Aqua.ModelChat.chat(Reader.deliver(instance, request, mark))
-    retained_call = retained && Aqua.ModelChat.chat(Reader.deliver(instance, retained, mark))
 
     guest = guest(state)
     turn = state.turn
@@ -631,8 +606,7 @@ defmodule Aqua.Harness.Api do
         # The turn's read threads as its row stands now: a thread it joined
         # since the loop read the turn reaches this run too.
         read_threads: Tape.turn_threads(guest, turn.id),
-        retention_class: "chat_step",
-        retained_input: retained_call
+        retention_class: "chat_step"
       )
     end
 
@@ -775,8 +749,7 @@ defmodule Aqua.Harness.Api do
     # refuses it past the manifest's cap of the node being entered, which for
     # a model call is the brain, not the agent. Without this the turn
     # fails at admission on a request compaction could have made fit.
-    excerpt = if state.excerpt_sent?, do: nil, else: spec.excerpt
-    probe = request(state, rows, reading, excerpt, files)
+    probe = request(state, rows, reading, files)
 
     case Planner.plan(rows,
            capabilities: spec.capabilities,
@@ -859,12 +832,9 @@ defmodule Aqua.Harness.Api do
   # next chat request under the step cap.
   defp flush_room?(steps, restricted?), do: not restricted? and steps + 3 <= @max_steps
 
-  # The flush keeps notes of the rows a summary is about to replace, so it
-  # is sent without the room excerpt: nothing of the room reaches it, and
-  # the request the store keeps is the one sent.
-  defp flush_request(probe, offered) do
-    %{"messages" => messages} = Request.without_excerpt(probe)
-
+  # The flush keeps notes of the rows a summary is about to replace: the
+  # request the store keeps is the one sent.
+  defp flush_request(%{"messages" => messages} = probe, offered) do
     %{
       probe
       | "tools" => Request.catalog_tools(Map.take(offered, [@flush_key])),
@@ -877,7 +847,7 @@ defmodule Aqua.Harness.Api do
   # asks of the flush's step, which the loop decides and runs by the
   # flush's rule (`Aqua.Loop`), and the summary waits for them to close.
   defp keep_notes(%__MODULE__{} = state, step, request) do
-    case model_call(state, step, request, nil) do
+    case model_call(state, step, request) do
       {:ok, data} ->
         asks = resolve_calls(state, step, List.wrap(data["content"]))
 
@@ -946,7 +916,7 @@ defmodule Aqua.Harness.Api do
   end
 
   defp commit_summary(%__MODULE__{} = state, rows, reading, boundary, request, step) do
-    with {:ok, data} <- model_call(state, step, request, nil),
+    with {:ok, data} <- model_call(state, step, request),
          summary =
            data["content"]
            |> List.wrap()
@@ -1026,15 +996,5 @@ defmodule Aqua.Harness.Api do
     )
 
     {:ok, state, rows, reading}
-  end
-
-  defp retained(_request, nil), do: nil
-  defp retained(request, _excerpt), do: Request.without_excerpt(request)
-
-  defp digest(request) do
-    case Prima.JCS.hash(request) do
-      {:ok, digest} -> digest
-      _ -> nil
-    end
   end
 end

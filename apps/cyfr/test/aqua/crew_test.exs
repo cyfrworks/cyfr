@@ -1611,7 +1611,7 @@ defmodule Aqua.CrewTest do
     for {turn_id, agent} <- [{soul_turn, "aqua"}, {member_turn, "planner"}] do
       {:ok, pinned} = Tape.turn(ctx, turn_id)
       assert pinned.agent == agent
-      build = fn -> Aqua.Loop.Turn.build(ctx, pinned, excerpt?: false) end
+      build = fn -> Aqua.Loop.Turn.build(ctx, pinned) end
 
       assert {:ok, true} = Aqua.BrowserSetting.put(ctx, true)
       assert {:ok, built_on} = build.()
@@ -4281,7 +4281,7 @@ defmodule Aqua.CrewTest do
 
       assert message.content ==
                "The canvas of shared thread #{board.id} changed after row 4 and state " <>
-                 "revision 7. Read the changes with card.read and threads.state."
+                 "revision 7; card.read and threads.state show what changed."
 
       assert message.author == Prima.Author.system()
 
@@ -4534,8 +4534,8 @@ defmodule Aqua.CrewTest do
       assert [message] = nudges(ctx, thread)
 
       assert message.content ==
-               "The canvas of thread #{thread.id} changed after state revision 12. " <>
-                 "Read the changes with threads.state."
+               "The canvas of thread #{thread.id} changed after state revision 12; " <>
+                 "threads.state shows what changed."
 
       assert Tape.payload(message)["nudge"] == %{"scope" => thread.id, "revision" => 12}
 

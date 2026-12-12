@@ -75,8 +75,8 @@ defmodule PrismWeb.AquaPanelLive do
   The pane is told the External thread picked and the threads it can paste
   into, `{:room, room, paste_to}`, at mount in its session and whenever
   either changes: `room` is `%{"shared_thread_id", "title"}` or nil, and
-  `paste_to` every External thread of the person's in that shape, the last
-  picked first. It is told whether it is in sight, `{:in_sight, boolean}`:
+  `paste_to` every External thread of the person's in that shape, in the
+  list's order. It is told whether it is in sight, `{:in_sight, boolean}`:
   not while the chat tab, the Steps tab, the hand's list or a closed panel
   hides it. The chat's read mark (`Sanctum.SharedThreads.mark_read/3`)
   moves to its newest line when the chat comes into sight and as lines
@@ -232,12 +232,10 @@ defmodule PrismWeb.AquaPanelLive do
       |> assign(:externals, nil)
       |> assign(:people, [])
       # The External thread picked, `%{id, kind, label}`; the tab it shows,
-      # "chat" or "aqua"; a pick waiting on the shell, `{id, tab}`; and the
-      # one picked last, first among the pane's choices to paste into.
+      # "chat" or "aqua"; and a pick waiting on the shell, `{id, tab}`.
       |> assign(:external, nil)
       |> assign(:to, "aqua")
       |> assign(:pending, nil)
-      |> assign(:last_external, nil)
       # What the hand's sheet shows, the list or the pick.
       |> assign(:showing, "thread")
       |> assign(:with_people?, false)
@@ -906,7 +904,6 @@ defmodule PrismWeb.AquaPanelLive do
         |> assign(:pending, nil)
         |> assign(:showing, "thread")
         |> assign(:error, nil)
-        |> assign(:last_external, thread.id)
         |> show_today()
         |> mark_read()
 
@@ -972,11 +969,8 @@ defmodule PrismWeb.AquaPanelLive do
   defp room(%{id: id, label: label}), do: %{"shared_thread_id" => id, "title" => label}
   defp room(nil), do: nil
 
-  # Every External thread the pane can paste into, the last picked first.
-  defp paste_to(%{externals: rows, last_external: last}) do
-    {first, rest} = Enum.split_with(rows || [], &(&1.id == last))
-    Enum.map(first ++ rest, &room/1)
-  end
+  # Every External thread the pane can paste into, in the list's order.
+  defp paste_to(%{externals: rows}), do: Enum.map(rows || [], &room/1)
 
   # After each render: the pane is told the room and its choices, and
   # whether it is in sight, whenever either changed since it was last told.
@@ -1418,8 +1412,6 @@ defmodule PrismWeb.AquaPanelLive do
   def handle_info({:shown, subject}, socket) when is_binary(subject) do
     socket =
       socket |> assign(:screen, subject) |> drop_other_pick(subject) |> left_chat(subject)
-
-    socket = if shared?(subject), do: assign(socket, :last_external, subject), else: socket
 
     case socket.assigns do
       %{phase: :ready, open: true} = assigns ->

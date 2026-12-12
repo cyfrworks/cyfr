@@ -518,6 +518,38 @@ defmodule Aqua.RunnerTest do
     assert %{turn_id: ^first} = Enum.find(rows, &(&1.content == "steered"))
   end
 
+  test "a queued question keeps the chat it was asked beside when a send beside another chat arrives: each is a turn of its own",
+       %{ctx: ctx, thread: thread} do
+    script!([{:probe, self()}, reply("first"), reply("about a"), reply("about b")])
+    room_a = %{"shared_thread_id" => "sth_a", "title" => "A"}
+    room_b = %{"shared_thread_id" => "sth_b", "title" => "B"}
+
+    {:ok, %{turn_id: first}} = Runner.send_message(ctx, thread.id, "@aqua go")
+    assert_receive {:scripted_probe, worker, _}, 30_000
+
+    assert {:ok, %{admitted: :turn, turn_id: beside_a}} =
+             Runner.send_message(ctx, thread.id, "@aqua what did Pell say?", room: room_a)
+
+    assert {:ok, %{admitted: :turn, turn_id: beside_b}} =
+             Runner.send_message(ctx, thread.id, "@aqua and here?", room: room_b)
+
+    assert Enum.uniq([first, beside_a, beside_b]) == [first, beside_a, beside_b]
+    assert %{running: true, queued: 2} = Runner.state(Instances.a(), thread.id, ctx.athanor_id)
+
+    send(worker, :continue)
+
+    wait_until(fn ->
+      match?(%{running: false, queued: 0}, Runner.state(Instances.a(), thread.id, ctx.athanor_id))
+    end)
+
+    assert {:ok, %{status: "completed"} = a} = Tape.turn(ctx, beside_a)
+    assert {:ok, %{status: "completed"} = b} = Tape.turn(ctx, beside_b)
+    assert {:ok, none} = Tape.turn(ctx, first)
+    assert Jason.decode!(a.options)["room"] == room_a
+    assert Jason.decode!(b.options)["room"] == room_b
+    refute Map.has_key?(Jason.decode!(none.options), "room")
+  end
+
   test "the sender's line naming a crew member steers Aqua's running turn, and asks the member nothing",
        %{ctx: ctx, thread: thread} do
     member!(ctx, "planner")

@@ -45,16 +45,20 @@ defmodule Aqua.Providers.Thread do
 
   `crew` is the second tool this provider serves: `ask` and `list`, the
   soul's hand-off to a crew member from inside its turn (`Aqua.Crew`).
-  `threads` is the third: `list` and `read`, the person's shared threads
-  as their own Aqua reads them when a question needs it, under the
-  person's own seat (`Sanctum.SharedThreads.listed/1`,
+  `threads` is the third: `list`, `read` and `search`, the person's
+  shared threads as their own Aqua reads them when a question needs it,
+  under the person's own seat (`Sanctum.SharedThreads.listed/1`,
   `Aqua.RoomExcerpt`); `page`, which places one of the person's canvas
   versions as a shared thread's page (`Sanctum.SharedThreads.set_page/4`);
   and `state` and `put`, which read a thread's state and write one key of
   it (`Arca.FrameState`): the turn's own thread's without `thread`, the
   Daily shelf's from a daily thread, and with it a shared thread's alone,
-  under the person's seat. Every one is in a chain only. `list` and
-  `read` answer an open turn of that person's Aqua
+  under the person's seat. For a question asked beside a chat (the
+  `room` its send bound, `Aqua.Tape.asked_beside/1`), every one of them
+  that names a shared thread addresses that chat alone, `list` names only
+  it, and any other thread is refused by name; a question asked outside
+  any chat reaches every thread the person sits in. Every one is in a
+  chain only. `list`, `read` and `search` answer an open turn of that person's Aqua
   (`Aqua.Tape.calling_turn/2`, the rule `crew` keeps too): a reagent's
   run that holds the grant reads nothing, refused `:not_in_a_turn`.
   `page`, `state` and `put` answer only the soul's own step in such a
@@ -372,7 +376,7 @@ defmodule Aqua.Providers.Thread do
                  Arg.new("title", :string)
                ]},
               description:
-                "send: the shared thread the sender has open beside this thread (shared_thread_id, title); its newest lines are read under the sender's seat for this one turn, never stored"
+                "send: the shared thread the question is asked beside (shared_thread_id, title), bound into the turn it opens: that turn's threads reads address that chat alone"
             )
           ],
           kind: :write,
@@ -692,7 +696,7 @@ defmodule Aqua.Providers.Thread do
     thread =
       Arg.new("thread", :string,
         description:
-          "page, state, put: the id of a shared thread the person sits in, as threads.list names it; state and put without it act on this thread's own state, the Daily shelf's from a daily thread; any other thread named, this one among them, is not found"
+          "page, state, put: the id of a shared thread the person sits in, as threads.list names it, and for a question asked beside a chat that chat alone; state and put without it act on this thread's own state, the Daily shelf's from a daily thread; any other thread named, this one among them, is not found"
       )
 
     # In a chain only; page, state and put from the soul's own step alone.
@@ -711,6 +715,27 @@ defmodule Aqua.Providers.Thread do
             Arg.new("thread", :string,
               required: true,
               description: "read: the thread's id, as threads.list names it"
+            )
+          ],
+          kind: :read,
+          planes: [:in_chain],
+          recovery: :replay_safe
+        ),
+        Operation.new(
+          "threads",
+          "search",
+          "Search a thread",
+          [
+            Arg.new("thread", :string,
+              required: true,
+              description: "search: the thread's id, as threads.list names it"
+            ),
+            Arg.new("q", :string,
+              required: true,
+              min: 1,
+              max: 256,
+              description:
+                "search: the words a line holds, matched as they are written, case folded"
             )
           ],
           kind: :read,
@@ -771,7 +796,7 @@ defmodule Aqua.Providers.Thread do
         )
       ],
       description:
-        "The person's shared threads, the ones they sit in with other people: list names each with its people, when it last moved, how many of its messages the person has not seen and whether the person archived it; read gives a thread's newest lines, each by who said it, with those the person has not seen marked (unread). Reading marks nothing read and writes nothing. Read a thread only when the person's question needs it. page places one of the person's canvases as a shared thread's page; state reads a thread's state, newest first, each key with who set it, by a page or by an Aqua, as many as fit 16 KiB, an answer cut short naming in left_out how many keys it left out; put writes one key. Place a page, or put a shared thread's state, only when the person asks; nothing here writes a line.",
+        "The person's shared threads, the ones they sit in with other people: list names each with its people, when it last moved, how many of its messages the person has not seen and whether the person archived it; read gives a thread's newest lines, each by who said it, with those the person has not seen marked (unread); search gives up to 20 of its lines that hold the words asked, newest first. Reading marks nothing read and writes nothing. Read a thread only when the person's question needs it. A question asked beside a chat addresses that chat alone: list names only it, marked asked_here, and any other thread named is refused. page places one of the person's canvases as a shared thread's page; state reads a thread's state, newest first, each key with who set it, by a page or by an Aqua, as many as fit 16 KiB, an answer cut short naming in left_out how many keys it left out; put writes one key. Place a page, or put a shared thread's state, only when the person asks; nothing here writes a line.",
       title: "Shared threads"
     )
   end
@@ -799,6 +824,14 @@ defmodule Aqua.Providers.Thread do
       when is_binary(id),
       do: shared_thread(ctx, id, args)
 
+  def handle(
+        "threads",
+        %Context{} = ctx,
+        %{"action" => "search", "thread" => id, "q" => q} = args
+      )
+      when is_binary(id) and is_binary(q),
+      do: search_thread(ctx, id, q, args)
+
   def handle("threads", %Context{} = ctx, %{"action" => "page", "thread" => id} = args)
       when is_binary(id),
       do: place_page(ctx, id, args)
@@ -810,7 +843,7 @@ defmodule Aqua.Providers.Thread do
     do:
       {:error,
        {:invalid_argument,
-        "threads takes the action list, read or page with a thread, state or put"}}
+        "threads takes the action list, read or page with a thread, search with a thread and q, state or put"}}
 
   # ---------------------------------------------------------------------------
   # Actions
@@ -931,11 +964,11 @@ defmodule Aqua.Providers.Thread do
   end
 
   # The whole send envelope: the text, a pre-minted id and the refs
-  # attached under it, the model, the sender's client id, and
-  # the shared thread open beside it — read server-side under the
-  # sender's seat into the text the turn reads beside the task
-  # (`Aqua.Loop.Turn`), never stored. The gate has cast every argument against the
-  # declaration, and an empty send was refused before a thread was chosen.
+  # attached under it, the model, the sender's client id, and the shared
+  # thread the question is asked beside, bound into the turn's options
+  # (`Aqua.Tape.asked_beside/1`). The gate has cast every argument against
+  # the declaration, and an empty send was refused before a thread was
+  # chosen.
   defp act("send", ctx, id, args) do
     text = args["message"] || ""
     attachments = args["attachments"] || []
@@ -1677,14 +1710,18 @@ defmodule Aqua.Providers.Thread do
   # ---------------------------------------------------------------------------
 
   # From a turn of the person's own Aqua, and under their own seat: the
-  # threads they sit in, and only those. A chain with no open turn behind
-  # it, such as a reagent's run started by a key, a webhook or a
-  # schedule, reads none; the turn's person is the caller's.
+  # threads they sit in, and only those; for a question asked beside a
+  # chat (`asked_beside/2`), that chat alone, marked as where it was
+  # asked. A chain with no open turn behind it, such as a reagent's run
+  # started by a key, a webhook or a schedule, reads none; the turn's
+  # person is the caller's.
   defp shared_threads(ctx, args) do
-    with {:ok, user_id} <- reader(ctx, args),
-         {:ok, listed} <- Sanctum.SharedThreads.listed(ctx.instance, user_id) do
+    with {:ok, turn} <- reader(ctx, args),
+         {:ok, listed} <- Sanctum.SharedThreads.listed(ctx.instance, turn.requested_by) do
+      beside = Aqua.Tape.asked_beside(turn)
+
       threads =
-        for entry <- listed do
+        for entry <- listed, asked_beside(turn, entry.id) == :ok do
           %{
             id: entry.id,
             title: entry.title,
@@ -1693,6 +1730,7 @@ defmodule Aqua.Providers.Thread do
             unread: entry.unread,
             archived: entry.archived
           }
+          |> then(&if(beside, do: Map.put(&1, :asked_here, true), else: &1))
         end
 
       {:ok, %{threads: threads, count: length(threads)}}
@@ -1702,16 +1740,29 @@ defmodule Aqua.Providers.Thread do
   # A thread the person's list of threads does not name, one they hold no
   # seat in or one archived, answers as a missing one does.
   defp shared_thread(ctx, id, args) do
-    with {:ok, _user_id} <- reader(ctx, args),
+    with {:ok, turn} <- reader(ctx, args),
+         :ok <- asked_beside(turn, id),
          {:ok, %{text: text, unread: unread}} <-
            Aqua.RoomExcerpt.read_marked(ctx, %{shared_thread_id: id}) do
       {:ok, %{thread: id, unread: unread, text: text}}
     end
   end
 
+  # The thread's lines that hold `q`, newest first, read as `threads.read`
+  # reads (`Aqua.RoomExcerpt.find/3`), under the same seat and the same
+  # chat.
+  defp search_thread(ctx, id, q, args) do
+    with {:ok, turn} <- reader(ctx, args),
+         :ok <- asked_beside(turn, id),
+         {:ok, %{text: text, count: count}} <-
+           Aqua.RoomExcerpt.find(ctx, %{shared_thread_id: id}, q) do
+      {:ok, %{thread: id, count: count, text: text}}
+    end
+  end
+
   defp reader(%Context{user_id: user_id} = ctx, args) when is_binary(user_id) do
     case Aqua.Tape.calling_turn(ctx, args) do
-      {:ok, %{requested_by: ^user_id}} -> {:ok, user_id}
+      {:ok, %{requested_by: ^user_id} = turn} -> {:ok, turn}
       {:ok, _someone_else} -> {:error, :not_in_a_turn}
       {:error, :not_addressable} -> {:error, :not_in_a_turn}
       {:error, _} = refused -> refused
@@ -1720,11 +1771,31 @@ defmodule Aqua.Providers.Thread do
 
   defp reader(_ctx, _args), do: {:error, :not_in_a_turn}
 
+  # The one rule of a `threads` action that names a shared thread: in a
+  # turn whose question was asked beside a chat (`Aqua.Tape.asked_beside/1`,
+  # bound at its send), that chat alone; in any other turn, any thread the
+  # person sits in, as the seat checks after it decide.
+  defp asked_beside(turn, id) do
+    case Aqua.Tape.asked_beside(turn) do
+      nil ->
+        :ok
+
+      %{"shared_thread_id" => ^id} ->
+        :ok
+
+      %{"shared_thread_id" => beside} = room ->
+        {:error,
+         {:invalid_argument,
+          "This question was asked beside #{room["title"] || beside}; Aqua reads only that chat for it."}}
+    end
+  end
+
   # One of the person's canvas versions placed as a shared thread's page
   # (`Sanctum.SharedThreads.set_page/4`), which checks at its commit, under
   # the thread's lock, the turn held at its fence and the person's seat.
   defp place_page(ctx, id, %{"canvas" => canvas} = args) when is_binary(canvas) do
     with {:ok, turn} <- soul_turn(ctx, args),
+         :ok <- asked_beside(turn, id),
          :ok <- seated(ctx, turn, id),
          {:ok, version} <- page_version(ctx, canvas),
          {:ok, _thread} <-
@@ -1865,7 +1936,9 @@ defmodule Aqua.Providers.Thread do
   end
 
   defp state_scope(ctx, turn, id) when is_binary(id) do
-    with :ok <- seated(ctx, turn, id), do: {:ok, id, {:seat, turn.requested_by}}
+    with :ok <- asked_beside(turn, id),
+         :ok <- seated(ctx, turn, id),
+         do: {:ok, id, {:seat, turn.requested_by}}
   end
 
   defp state_scope(_ctx, _turn, _id),
