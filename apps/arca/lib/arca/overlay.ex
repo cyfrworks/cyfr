@@ -1319,7 +1319,10 @@ defmodule Arca.Overlay do
   the unit's draft and again by the commit's compare, and a unit the
   athanor holds — a registered version, an unbuilt draft, a damaged copy
   alike — refuses as `{:error, :exists}` with nothing written, so an
-  install never lands over the athanor's work. A restore (Reset, Aqua's
+  install never lands over the athanor's work. Only a committed pointer
+  holds a unit, and a pointer names a revision staged and read back whole
+  (`commit_unit/4`): a copy cut off before its commit holds nothing, and
+  the next install completes it. A restore (Reset, Aqua's
   reset) passes nothing and replaces whatever stands at the path.
 
   A unit the seed does not ship refuses as `{:error, :not_shipped}`; a

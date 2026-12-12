@@ -746,6 +746,35 @@ defmodule Arca.OverlayTest do
       assert {:ok, "MINE"} = Arca.get(actor, mine ++ ["reagent.wasm"])
     end
 
+    # A writer that dies mid-copy leaves a draft and staged objects and no
+    # pointer: nothing of the unit is held, so the next fill and the next
+    # install (the boot heal's) complete it.
+    test "a copy cut off by its writer's death is completed by the next fill and the next install",
+         %{actor: actor, seed_dir: seed} do
+      cut_off = fn copy ->
+        gate_staging!()
+        {writer, ref} = spawn_monitor(copy)
+        assert_receive {:staging, ^writer}, 10_000
+        Process.exit(writer, :kill)
+        assert_receive {:DOWN, ^ref, :process, ^writer, :killed}, 10_000
+        expire_drafts!()
+      end
+
+      cut_off.(fn -> Arca.Overlay.materialize_shipped(actor, "entries") end)
+      assert {:ok, :available} = Arca.Overlay.unit_status(actor, @version_dir)
+
+      assert {:ok, [@version_dir]} = Arca.Overlay.materialize_shipped(actor, "entries")
+      assert {:ok, :shipped} = Arca.Overlay.unit_status(actor, @version_dir)
+      assert {:ok, "WASM-BYTES"} = Arca.get(actor, @version_dir ++ ["reagent.wasm"])
+
+      v2 = ship_version!(seed, "bundled", "2.0.0", "V2")
+      cut_off.(fn -> Arca.Overlay.pull_shipped(actor, v2, if_absent: true) end)
+      assert {:ok, :available} = Arca.Overlay.unit_status(actor, v2)
+
+      assert :ok = Arca.Overlay.pull_shipped(actor, v2, if_absent: true)
+      assert {:ok, "V2"} = Arca.get(actor, v2 ++ ["reagent.wasm"])
+    end
+
     test "drop_unit/2 deletes the athanor's own work and refuses a shipped copy", %{
       actor: actor,
       seed_dir: seed
@@ -2142,7 +2171,7 @@ defmodule Arca.OverlayTest do
     end
 
     test "a fill whose member lost its slot and claim, then won a newer slot back, " <>
-           "writes nothing",
+           "never replaces its successor's unit",
          %{actor: actor} do
       original = claimant!("regain")
       node = original.node
@@ -2179,10 +2208,9 @@ defmodule Arca.OverlayTest do
       # draft yet.
       assert_receive {:listed, old_pid}, 10_000
 
-      # A successor boot takes the slot and the athanor. It writes nothing
-      # at the unit: a unit held there is never installed over whatever the
-      # claim (`if_absent:`), so the fence is shown where the old fill would
-      # otherwise write.
+      # A successor boot takes the slot and the athanor, and commits its
+      # own bytes at the unit: its writes are made in this BEAM, so it takes
+      # the row under the open activation, at a newer generation.
       :ok = lapse_slot!(original)
       {:ok, successor} = Arca.ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000)
       :ok = Arca.ControlPlane.declare_open(Arca.Test.SuiteBoot.instance())
@@ -2198,6 +2226,21 @@ defmodule Arca.OverlayTest do
 
       assert next.fence > claim.fence
 
+      assert {:ok, _} =
+               Arca.Overlay.commit_unit(
+                 actor,
+                 @version_dir,
+                 {:files,
+                  [
+                    {[@sentinel], ~s({"customized":true})},
+                    {["reagent.wasm"], "SUCCESSOR-BYTES"}
+                  ]},
+                 cap: :exempt
+               )
+
+      {root, key} = Arca.Storage.UnitLocator.unit_key(@version_dir)
+      {:ok, theirs} = Arca.StorageUnits.current(actor, root, key)
+
       # The old member wins its slot back, at a newer generation than both.
       :ok = lapse_slot!(successor)
       {:ok, regained} = Arca.ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000)
@@ -2206,17 +2249,20 @@ defmodule Arca.OverlayTest do
 
       send(old_pid, :proceed)
 
-      assert {:error, {:materialize_failed, @version_dir, :not_owner}} =
-               Task.await(old_fill, 30_000)
+      # The fill is an install: it asks, under the unit's draft, whether the
+      # athanor holds the unit before the commit verifies its claim, and the
+      # successor's unit is there, so the fill writes nothing and moves on.
+      assert {:ok, []} = Task.await(old_fill, 30_000)
 
-      assert {:ok, :available} = Arca.Overlay.unit_status(actor, @version_dir)
-      refute Arca.exists?(actor, @version_dir ++ ["reagent.wasm"])
+      assert {:ok, %{current_revision: revision}} = Arca.StorageUnits.current(actor, root, key)
+      assert revision == theirs.current_revision
+      assert {:ok, "SUCCESSOR-BYTES"} = Arca.get(actor, @version_dir ++ ["reagent.wasm"])
       assert {:ok, %{owner: owner}} = Arca.ProvisioningClaims.current(actor)
       assert owner == next.owner
     end
 
     test "an install whose member lost its slot and claim, then won a newer slot back, " <>
-           "writes nothing",
+           "never replaces its successor's unit",
          %{actor: actor} do
       original = claimant!("install")
       node = original.node
@@ -2252,10 +2298,9 @@ defmodule Arca.OverlayTest do
 
       {:ok, held} = Arca.ProvisioningClaims.current(claims_actor)
 
-      # A successor boot takes the slot and the athanor. It writes nothing
-      # at the unit: a unit held there is never installed over whatever the
-      # claim (`if_absent:`), so the fence is shown where the old install
-      # would otherwise write.
+      # A successor boot takes the slot and the athanor, and commits its own
+      # bytes at the unit: its writes are made in this BEAM, so it takes the
+      # row under the open activation, at a newer generation.
       :ok = lapse_slot!(original)
       {:ok, successor} = Arca.ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000)
       :ok = Arca.ControlPlane.declare_open(Arca.Test.SuiteBoot.instance())
@@ -2270,6 +2315,21 @@ defmodule Arca.OverlayTest do
 
       assert next.fence > held.fence
 
+      assert {:ok, _} =
+               Arca.Overlay.commit_unit(
+                 actor,
+                 @version_dir,
+                 {:files,
+                  [
+                    {[@sentinel], ~s({"customized":true})},
+                    {["reagent.wasm"], "SUCCESSOR-BYTES"}
+                  ]},
+                 cap: :exempt
+               )
+
+      {root, key} = Arca.Storage.UnitLocator.unit_key(@version_dir)
+      {:ok, theirs} = Arca.StorageUnits.current(actor, root, key)
+
       # The old member wins its slot back, at a newer generation than both.
       :ok = lapse_slot!(successor)
       {:ok, regained} = Arca.ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000)
@@ -2277,10 +2337,15 @@ defmodule Arca.OverlayTest do
       assert regained.generation > successor.generation
 
       :ok = :sys.resume(supervisor)
-      assert {:error, :not_owner} = Task.await(install, 30_000)
 
-      assert {:ok, :available} = Arca.Overlay.unit_status(actor, @version_dir)
-      refute Arca.exists?(actor, @version_dir ++ ["reagent.wasm"])
+      # The install asks, under the unit's draft, whether the athanor holds
+      # the unit before the commit verifies its claim: the successor's unit
+      # is there, so it is refused for that first.
+      assert {:error, :exists} = Task.await(install, 30_000)
+
+      assert {:ok, %{current_revision: revision}} = Arca.StorageUnits.current(actor, root, key)
+      assert revision == theirs.current_revision
+      assert {:ok, "SUCCESSOR-BYTES"} = Arca.get(actor, @version_dir ++ ["reagent.wasm"])
       assert {:ok, %{owner: owner, outcome: nil}} = Arca.ProvisioningClaims.current(claims_actor)
       assert owner == next.owner
     end
