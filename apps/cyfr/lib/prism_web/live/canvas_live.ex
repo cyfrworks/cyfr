@@ -108,10 +108,7 @@ defmodule PrismWeb.CanvasLive do
   (`PrismWeb.ShellLive`, `#shelf-end`). The hook
   reads a horizontal swipe on the shelf as a move to the next or the
   previous thread. The shelf lists the apps the shell holds and the ones
-  the thread's arrangement holds minimised; each chip of an app, the
-  person's own tincture, carries the drag's mark (`draggable` and
-  `data-share-tincture`, its reference), and Aqua's browser's and the
-  playground's chips do not.
+  the thread's arrangement holds minimised.
 
   The posture is the client's: the `Canvas` hook (`assets/js/canvas/`)
   reports `hand` or `desk` as the event `posture`, and any other value is
@@ -602,8 +599,6 @@ defmodule PrismWeb.CanvasLive do
               type="button"
               phx-click={app.push}
               data-canvas-shelf-app={app.ref}
-              draggable="true"
-              data-share-tincture={app.ref}
               data-canvas-active={to_string(app.active)}
               data-canvas-minimised={to_string(app.minimised)}
               aria-pressed={to_string(app.active)}

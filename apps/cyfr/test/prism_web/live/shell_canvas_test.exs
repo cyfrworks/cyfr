@@ -1987,15 +1987,19 @@ defmodule PrismWeb.ShellCanvasTest do
       assert dropped(view) == 0
     end
 
-    test "an app's chip on the shelf carries the drag's mark, its reference", %{conn: conn} do
+    test "an app's chip on the shelf carries no drag's mark", %{conn: conn} do
       view = shell!(conn)
       canvas_verb!(view, canvas(view).id, :open, %{"ref" => "t:local.loose-dash"})
       settle!(view, fn -> Frames.get(frames(view), {:app, "daily", "t:local.loose-dash"}) end)
 
       assert has_element?(
                view,
-               ~s(#canvas-shelf-apps [data-canvas-shelf-app="t:local.loose-dash"][draggable="true"]) <>
-                 ~s([data-share-tincture="t:local.loose-dash"])
+               ~s(#canvas-shelf-apps [data-canvas-shelf-app="t:local.loose-dash"])
+             )
+
+      refute has_element?(
+               view,
+               "#canvas-shelf-apps [draggable], #canvas-shelf-apps [data-share-tincture]"
              )
     end
 
@@ -2736,15 +2740,13 @@ defmodule PrismWeb.ShellCanvasTest do
     end
 
     test "the list names each tincture shared with the person, the owner's, and opens its " <>
-           "visit; the picker's own tincture carries the drag's mark",
+           "visit; the picker's own tincture carries no drag's mark",
          %{conn: conn, everyone: share} do
       view = shell!(conn)
       link = ~s(#shell-shared a[data-shared-visit="#{share.id}"])
 
-      assert has_element?(
-               view,
-               ~s(#shell-picker button[draggable="true"][data-share-tincture="t:local.clock"])
-             )
+      assert has_element?(view, ~s(#shell-picker button[phx-click="select_tincture"]))
+      refute has_element?(view, "#shell-picker [draggable], #shell-picker [data-share-tincture]")
 
       assert view |> element(link) |> render() =~ "keeper, Ada&#39;s"
       assert {:error, {:live_redirect, %{to: to}}} = view |> element(link) |> render_click()

@@ -310,10 +310,7 @@ defmodule PrismWeb.ShellLive do
 
   The view lists the tinctures shared with the person
   (`Sanctum.Shares.offered/1`, read at its connected mount), each
-  "‹tincture›, ‹owner›'s", a link to its visit's address. A tincture the
-  shell draws of the person's own, the picker's, carries the drag's mark
-  (`draggable` and `data-share-tincture`, its reference), as the shelf's
-  chips do (`PrismWeb.CanvasLive`).
+  "‹tincture›, ‹owner›'s", a link to its visit's address.
 
   A canvas frame bound to a shared thread (`sth_`) runs that thread's
   page, which no person's preferences or listing reach: its handshake
@@ -4760,8 +4757,6 @@ defmodule PrismWeb.ShellLive do
       <button
         phx-click="select_tincture"
         phx-value-tincture={@tincture.id}
-        draggable="true"
-        data-share-tincture={Frames.ref_of(@tincture)}
         class="group relative block aspect-video w-full overflow-hidden rounded-2xl bg-black/40 ring-1 ring-white/10 shadow-2xl transition-all hover:ring-accent-primary/60"
       >
         <%= if @preview_url do %>

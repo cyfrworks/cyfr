@@ -44,14 +44,12 @@ defmodule PrismWeb.SharedThreadLive do
 
   A line's links are drawn as links, whoever wrote the line (`line/1`):
   a visit of this CYFR as a live navigation to it, a web address in a new
-  tab; every other word stays text. A tincture of the person's own dragged
-  from the shell onto the chat (`ShareDrop`, which pushes it only for the
-  page's own drag) opens the sharing sheet on the panel's layer, preset
-  with that tincture and this thread, as the chat's asks open there: the
-  drop shares nothing, the person's confirm on the sheet does. Insert,
-  beside attach, lists the person's own tinctures, canvases left out
+  tab; every other word stays text. Insert, beside attach, lists the
+  person's own tinctures, canvases left out
   (`Prism.TinctureRegistry.list_tinctures/2`), and choosing one opens the
-  same sheet the same way; it writes nothing into the box.
+  sharing sheet on the panel's layer, preset with that tincture and this
+  thread, as the chat's asks open there; it writes nothing into the box,
+  and only the person's confirm on the sheet shares.
 
   The box carries Aqua's box's hook (`AquaChat`): Enter sends, Shift+Enter
   breaks the line, and what the box holds is kept in the browser as the
@@ -283,12 +281,10 @@ defmodule PrismWeb.SharedThreadLive do
     end)
   end
 
-  # A tincture dropped on the chat, which the hook pushes only for the
-  # page's own drag of it, or chosen from the insert's list: found among
-  # the person's own, it opens the sharing sheet preset with it and this
-  # thread. Anything else opens nothing.
-  def handle_event(event, %{"tincture" => reference}, socket)
-      when event in ["share_drop", "insert"] and is_binary(reference) do
+  # A tincture chosen from the insert's list: found among the person's
+  # own, it opens the sharing sheet preset with it and this thread.
+  # Anything else opens nothing.
+  def handle_event("insert", %{"tincture" => reference}, socket) when is_binary(reference) do
     socket = assign(socket, :inserts, nil)
 
     case own_tincture(socket, reference) do
@@ -297,8 +293,7 @@ defmodule PrismWeb.SharedThreadLive do
     end
   end
 
-  def handle_event(event, _params, socket) when event in ["share_drop", "insert"],
-    do: {:noreply, socket}
+  def handle_event("insert", _params, socket), do: {:noreply, socket}
 
   def handle_event("toggle_insert", _params, %{assigns: %{inserts: nil}} = socket) do
     inserts =
@@ -705,357 +700,352 @@ defmodule PrismWeb.SharedThreadLive do
   def render(assigns) do
     ~H"""
     <div id="shared-thread" phx-hook="LocalTimes" class="flex h-full min-h-0 flex-1 flex-col">
-      <%!-- A tincture dropped from the shell: its own element, since the
-           root carries LocalTimes and the list ScrollBottom; `contents`
-           leaves the layout as it is. --%>
-      <div id="shared-drop" phx-hook="ShareDrop" class="contents">
-        <header
-          id="shared-header"
-          class="space-y-2 border-b border-gray-800 px-4 py-2"
-          aria-label="Thread"
-        >
-          <div class="flex items-center gap-2">
-            <h2 id="shared-title" class="min-w-0 flex-1 truncate text-sm font-medium text-gray-200">
-              {if @thread, do: title(@thread), else: "Thread"}
-            </h2>
-            <div :if={@thread != nil and is_nil(@gone)} class="flex shrink-0 items-center gap-1">
-              <button
-                :if={not pair?(@thread)}
-                type="button"
-                id="shared-rename"
-                phx-click="toggle_rename"
-                class="rounded px-2 py-1 text-xs text-gray-400 hover:bg-gray-800 hover:text-gray-200"
-              >
-                Rename
-              </button>
-              <button
-                :if={not pair?(@thread)}
-                type="button"
-                id="shared-invite"
-                phx-click="toggle_invite"
-                class="rounded px-2 py-1 text-xs text-gray-400 hover:bg-gray-800 hover:text-gray-200"
-              >
-                Invitation link
-              </button>
-              <button
-                :if={not @thread.archived_by_you}
-                type="button"
-                id="shared-archive"
-                phx-click="ask_archive"
-                class="rounded px-2 py-1 text-xs text-gray-400 hover:bg-gray-800 hover:text-gray-200"
-              >
-                Archive
-              </button>
-              <button
-                :if={@thread.archived_by_you}
-                type="button"
-                id="shared-unarchive"
-                phx-click="unarchive"
-                class="rounded px-2 py-1 text-xs text-gray-400 hover:bg-gray-800 hover:text-gray-200"
-              >
-                Bring back
-              </button>
-              <button
-                :if={not pair?(@thread)}
-                type="button"
-                id="shared-leave"
-                phx-click="ask_leave"
-                class="rounded px-2 py-1 text-xs text-gray-400 hover:bg-gray-800 hover:text-red-300"
-              >
-                Leave
-              </button>
-            </div>
-          </div>
-
-          <%!-- One line at every width, not wrapping: the chat below
-        follows its newest post through a narrowing only while this
-        header's height holds. --%>
-          <button
-            :if={@thread != nil and is_nil(@gone)}
-            type="button"
-            id="shared-tell-aqua"
-            role="switch"
-            aria-checked={to_string(tell_aqua?(assigns))}
-            phx-click="tell_aqua"
-            class={[
-              "truncate whitespace-nowrap rounded px-2 py-0.5 text-xs",
-              if(tell_aqua?(assigns),
-                do: "bg-blue-600 text-white",
-                else: "border border-gray-700 text-gray-400 hover:bg-gray-800"
-              )
-            ]}
-          >
-            Tell my Aqua about state changes
-          </button>
-
-          <form
-            :if={@renaming? and @thread != nil and is_nil(@gone)}
-            id="shared-rename-form"
-            phx-submit="rename"
-            class="flex gap-2"
-          >
-            <input
-              type="text"
-              name="title"
-              value={@thread.title}
-              required
-              maxlength="200"
-              aria-label="Title"
-              class="flex-1 rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-white"
-            />
-            <button type="submit" class="rounded bg-blue-600 px-2 py-1 text-xs text-white">
-              Save
-            </button>
-          </form>
-
-          <form
-            :if={@inviting? and @thread != nil and is_nil(@gone)}
-            id="shared-invite-form"
-            phx-change="invite_form_changed"
-            phx-submit="invite_link"
-            class="flex gap-2"
-          >
-            <input
-              type="text"
-              name="name"
-              value={@invite_typed["name"]}
-              maxlength="39"
-              placeholder="Their name (optional)"
-              aria-label="Their name (optional)"
-              class="flex-1 rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-white"
-            />
-            <input
-              :if={@linkable?}
-              type="text"
-              name="request"
-              value={@invite_typed["request"]}
-              placeholder="Their CYFR app's request (optional)"
-              aria-label="Their CYFR app's request (optional)"
-              class="flex-1 rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-white"
-            />
-            <button type="submit" class="rounded bg-blue-600 px-2 py-1 text-xs text-white">
-              Make the link
-            </button>
-          </form>
-          <.request_check
-            :if={@inviting? and @thread != nil and is_nil(@gone)}
-            id="shared-invite-check"
-            request={@invite_typed["request"]}
-            class="text-xs text-gray-300"
-          />
-          <p
-            :if={@inviting? and @may_invite? and @thread != nil and is_nil(@gone) and not @linkable?}
-            id="shared-invite-no-link"
-            class="text-xs text-gray-400"
-          >
-            {no_link_words()}
-          </p>
-          <p
-            :if={@inviting? and @may_invite? and @thread != nil and is_nil(@gone) and @linkable?}
-            id="shared-invite-private"
-            class="text-xs text-gray-400"
-          >
-            For someone who will use the CYFR app rather than a browser: send them this CYFR's
-            link first<span :if={@server_link}>, <span
-              id="shared-invite-server-link"
-              class="select-all break-all text-gray-200"
-            >{@server_link}</span></span>. Their app shows a request; paste it above, and the
-            link you make admits that app alone.<span :if={!@server_link}> This CYFR's link is not connected yet.</span>
-          </p>
-
-          <p :if={@invite_made} id="shared-invite-link" class="text-xs text-gray-400">
-            Give this link to the person you invite; it admits one person, once, for seven days,
-            and Settings lists it until then, where you can revoke it:
-            <span class="select-all break-all text-gray-200">{@invite_made.link}</span><span :if={
-              @invite_made.app
-            }>. They paste it into their app's <strong>Connect</strong>.</span>
-          </p>
-          <p
-            :if={@invite_made && @invite_made.local}
-            id="shared-invite-local"
-            class="text-xs text-yellow-400"
-          >
-            This address opens only on this computer. To invite someone on another computer, make
-            CYFR reachable there first with <code>cyfr access</code>.
-          </p>
-
-          <ul :if={@people != []} id="shared-people" class="flex flex-wrap gap-1" aria-label="People">
-            <li
-              :for={person <- @people}
-              class="flex items-center gap-1 rounded bg-gray-800/70 px-2 py-0.5 text-xs text-gray-300"
-            >
-              <%= if person.status == "invited" do %>
-                <span class="truncate max-w-[14rem]">{person.identifier}</span>
-                <span class="text-gray-500">invited</span>
-                <button
-                  :if={not pair?(@thread)}
-                  type="button"
-                  phx-click="withdraw"
-                  phx-value-identifier={person.identifier}
-                  class="text-gray-500 hover:text-red-300"
-                >
-                  Withdraw
-                </button>
-              <% else %>
-                <span class="truncate max-w-[14rem]">
-                  {if person.user_id == @context.user_id, do: "You", else: person.name}
-                </span>
-                <button
-                  :if={not pair?(@thread) and person.user_id != @context.user_id}
-                  type="button"
-                  phx-click="ask_remove"
-                  phx-value-user-id={person.user_id}
-                  class="text-gray-500 hover:text-red-300"
-                >
-                  Remove
-                </button>
-              <% end %>
-            </li>
-          </ul>
-
-          <form
-            :if={@thread != nil and is_nil(@gone) and not pair?(@thread)}
-            id="shared-add"
-            phx-submit="add"
-            class="flex gap-2"
-          >
-            <input
-              type="text"
-              name="person"
-              placeholder="Add someone by name"
-              aria-label="Add someone by name"
-              class="flex-1 rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-white placeholder-gray-500"
-            />
+      <header
+        id="shared-header"
+        class="space-y-2 border-b border-gray-800 px-4 py-2"
+        aria-label="Thread"
+      >
+        <div class="flex items-center gap-2">
+          <h2 id="shared-title" class="min-w-0 flex-1 truncate text-sm font-medium text-gray-200">
+            {if @thread, do: title(@thread), else: "Thread"}
+          </h2>
+          <div :if={@thread != nil and is_nil(@gone)} class="flex shrink-0 items-center gap-1">
             <button
-              type="submit"
-              disabled={@adding?}
-              class="rounded bg-gray-700 px-2 py-1 text-xs text-gray-100 disabled:opacity-50"
+              :if={not pair?(@thread)}
+              type="button"
+              id="shared-rename"
+              phx-click="toggle_rename"
+              class="rounded px-2 py-1 text-xs text-gray-400 hover:bg-gray-800 hover:text-gray-200"
             >
-              {if @adding?, do: "Adding…", else: "Add"}
+              Rename
             </button>
-          </form>
-
-          <%!-- The chat is nested in the panel, whose page draws no flash of
-             the chat's own: its messages are drawn here. --%>
-          <.flash
-            :for={kind <- [:info, :error]}
-            :if={Phoenix.Flash.get(@flash, kind)}
-            id={"shared-flash-#{kind}"}
-            kind={kind}
-            message={Phoenix.Flash.get(@flash, kind)}
-          />
-        </header>
-
-        <p :if={@gone} id="shared-gone" class="px-4 py-3 text-sm text-gray-400">{@gone}</p>
-
-        <div
-          id="shared-messages"
-          phx-hook="ScrollBottom"
-          phx-update="stream"
-          class="flex-1 space-y-3 overflow-y-auto px-4 py-3"
-          aria-live="polite"
-        >
-          <div :for={{dom_id, msg} <- @streams.messages} id={dom_id} class="text-sm">
-            <.line
-              msg={msg}
-              name={author(msg, @names, @context.user_id)}
-              thread_id={@thread_id}
-              addresses={@addresses}
-            />
+            <button
+              :if={not pair?(@thread)}
+              type="button"
+              id="shared-invite"
+              phx-click="toggle_invite"
+              class="rounded px-2 py-1 text-xs text-gray-400 hover:bg-gray-800 hover:text-gray-200"
+            >
+              Invitation link
+            </button>
+            <button
+              :if={not @thread.archived_by_you}
+              type="button"
+              id="shared-archive"
+              phx-click="ask_archive"
+              class="rounded px-2 py-1 text-xs text-gray-400 hover:bg-gray-800 hover:text-gray-200"
+            >
+              Archive
+            </button>
+            <button
+              :if={@thread.archived_by_you}
+              type="button"
+              id="shared-unarchive"
+              phx-click="unarchive"
+              class="rounded px-2 py-1 text-xs text-gray-400 hover:bg-gray-800 hover:text-gray-200"
+            >
+              Bring back
+            </button>
+            <button
+              :if={not pair?(@thread)}
+              type="button"
+              id="shared-leave"
+              phx-click="ask_leave"
+              class="rounded px-2 py-1 text-xs text-gray-400 hover:bg-gray-800 hover:text-red-300"
+            >
+              Leave
+            </button>
           </div>
         </div>
 
-        <form
+        <%!-- One line at every width, not wrapping: the chat below
+      follows its newest post through a narrowing only while this
+      header's height holds. --%>
+        <button
           :if={@thread != nil and is_nil(@gone)}
-          id="shared-composer"
-          phx-submit="post"
-          phx-change="validate"
-          class="flex min-h-0 flex-col gap-2 border-t border-gray-800 p-3"
+          type="button"
+          id="shared-tell-aqua"
+          role="switch"
+          aria-checked={to_string(tell_aqua?(assigns))}
+          phx-click="tell_aqua"
+          class={[
+            "truncate whitespace-nowrap rounded px-2 py-0.5 text-xs",
+            if(tell_aqua?(assigns),
+              do: "bg-blue-600 text-white",
+              else: "border border-gray-700 text-gray-400 hover:bg-gray-800"
+            )
+          ]}
         >
-          <%!-- The waiting files and the insert's list scroll; attach, Insert,
-               the box and Send below them never leave the panel. --%>
-          <div
-            :if={@uploads.files.entries != [] or @inserts != nil}
-            id="shared-composer-above"
-            class="min-h-0 space-y-2 overflow-y-auto"
-          >
-            <div :if={@uploads.files.entries != []} class="flex flex-wrap gap-1">
-              <div
-                :for={entry <- @uploads.files.entries}
-                class="flex items-center gap-1 rounded bg-gray-800 px-2 py-0.5 text-xs"
-              >
-                <span class="max-w-[12rem] truncate text-gray-300">{entry.client_name}</span>
-                <.upload_refusal upload={@uploads.files} entry={entry} />
-                <button
-                  type="button"
-                  phx-click="cancel_upload"
-                  phx-value-ref={entry.ref}
-                  class="inline-flex min-h-6 min-w-6 items-center justify-center text-gray-500 hover:text-red-400"
-                  aria-label="Remove"
-                >
-                  ×
-                </button>
-              </div>
-              <.upload_refusal upload={@uploads.files} />
-            </div>
-            <ul
-              :if={@inserts}
-              id="shared-insert-list"
-              class="max-h-40 overflow-y-auto rounded-md border border-gray-700 bg-gray-900 py-1 text-sm"
-            >
-              <li :for={tincture <- @inserts}>
-                <button
-                  type="button"
-                  phx-click="insert"
-                  phx-value-tincture={tincture.reference}
-                  class="w-full px-3 py-1 text-left text-gray-200 hover:bg-gray-800"
-                >
-                  {tincture.name}
-                </button>
-              </li>
-              <li :if={@inserts == []} class="px-3 py-1 text-gray-500">
-                No tinctures of yours to share.
-              </li>
-            </ul>
-          </div>
-          <div class="flex shrink-0 items-end gap-2">
-            <label
-              class="cursor-pointer rounded-md border border-gray-700 bg-gray-800 px-2 py-2 text-sm text-gray-400 hover:bg-gray-700"
-              title="Attach files"
-            >
-              📎 <.live_file_input upload={@uploads.files} class="hidden" />
-            </label>
-            <button
-              type="button"
-              id="shared-insert"
-              phx-click="toggle_insert"
-              aria-expanded={to_string(@inserts != nil)}
-              title="Share a tincture in this chat"
-              class="rounded-md border border-gray-700 bg-gray-800 px-2 py-2 text-sm text-gray-400 hover:bg-gray-700"
-            >
-              Insert
-            </button>
-            <textarea
-              id="shared-input"
-              name="content"
-              phx-hook="AquaChat"
-              data-author={@context.user_id}
-              data-thread={@thread_id}
-              phx-change="update_input"
-              rows="1"
-              placeholder={"Write to " <> title(@thread)}
-              aria-label={"Write to " <> title(@thread)}
-              class="max-h-40 flex-1 resize-none overflow-y-auto rounded-md border border-gray-700 bg-gray-950 px-3 py-1.5 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:outline-none"
-            >{@input}</textarea>
-            <button
-              type="submit"
-              class="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500"
-            >
-              Send
-            </button>
-          </div>
+          Tell my Aqua about state changes
+        </button>
+
+        <form
+          :if={@renaming? and @thread != nil and is_nil(@gone)}
+          id="shared-rename-form"
+          phx-submit="rename"
+          class="flex gap-2"
+        >
+          <input
+            type="text"
+            name="title"
+            value={@thread.title}
+            required
+            maxlength="200"
+            aria-label="Title"
+            class="flex-1 rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-white"
+          />
+          <button type="submit" class="rounded bg-blue-600 px-2 py-1 text-xs text-white">
+            Save
+          </button>
         </form>
+
+        <form
+          :if={@inviting? and @thread != nil and is_nil(@gone)}
+          id="shared-invite-form"
+          phx-change="invite_form_changed"
+          phx-submit="invite_link"
+          class="flex gap-2"
+        >
+          <input
+            type="text"
+            name="name"
+            value={@invite_typed["name"]}
+            maxlength="39"
+            placeholder="Their name (optional)"
+            aria-label="Their name (optional)"
+            class="flex-1 rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-white"
+          />
+          <input
+            :if={@linkable?}
+            type="text"
+            name="request"
+            value={@invite_typed["request"]}
+            placeholder="Their CYFR app's request (optional)"
+            aria-label="Their CYFR app's request (optional)"
+            class="flex-1 rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-white"
+          />
+          <button type="submit" class="rounded bg-blue-600 px-2 py-1 text-xs text-white">
+            Make the link
+          </button>
+        </form>
+        <.request_check
+          :if={@inviting? and @thread != nil and is_nil(@gone)}
+          id="shared-invite-check"
+          request={@invite_typed["request"]}
+          class="text-xs text-gray-300"
+        />
+        <p
+          :if={@inviting? and @may_invite? and @thread != nil and is_nil(@gone) and not @linkable?}
+          id="shared-invite-no-link"
+          class="text-xs text-gray-400"
+        >
+          {no_link_words()}
+        </p>
+        <p
+          :if={@inviting? and @may_invite? and @thread != nil and is_nil(@gone) and @linkable?}
+          id="shared-invite-private"
+          class="text-xs text-gray-400"
+        >
+          For someone who will use the CYFR app rather than a browser: send them this CYFR's
+          link first<span :if={@server_link}>, <span
+            id="shared-invite-server-link"
+            class="select-all break-all text-gray-200"
+          >{@server_link}</span></span>. Their app shows a request; paste it above, and the
+          link you make admits that app alone.<span :if={!@server_link}> This CYFR's link is not connected yet.</span>
+        </p>
+
+        <p :if={@invite_made} id="shared-invite-link" class="text-xs text-gray-400">
+          Give this link to the person you invite; it admits one person, once, for seven days,
+          and Settings lists it until then, where you can revoke it:
+          <span class="select-all break-all text-gray-200">{@invite_made.link}</span><span :if={
+            @invite_made.app
+          }>. They paste it into their app's <strong>Connect</strong>.</span>
+        </p>
+        <p
+          :if={@invite_made && @invite_made.local}
+          id="shared-invite-local"
+          class="text-xs text-yellow-400"
+        >
+          This address opens only on this computer. To invite someone on another computer, make
+          CYFR reachable there first with <code>cyfr access</code>.
+        </p>
+
+        <ul :if={@people != []} id="shared-people" class="flex flex-wrap gap-1" aria-label="People">
+          <li
+            :for={person <- @people}
+            class="flex items-center gap-1 rounded bg-gray-800/70 px-2 py-0.5 text-xs text-gray-300"
+          >
+            <%= if person.status == "invited" do %>
+              <span class="truncate max-w-[14rem]">{person.identifier}</span>
+              <span class="text-gray-500">invited</span>
+              <button
+                :if={not pair?(@thread)}
+                type="button"
+                phx-click="withdraw"
+                phx-value-identifier={person.identifier}
+                class="text-gray-500 hover:text-red-300"
+              >
+                Withdraw
+              </button>
+            <% else %>
+              <span class="truncate max-w-[14rem]">
+                {if person.user_id == @context.user_id, do: "You", else: person.name}
+              </span>
+              <button
+                :if={not pair?(@thread) and person.user_id != @context.user_id}
+                type="button"
+                phx-click="ask_remove"
+                phx-value-user-id={person.user_id}
+                class="text-gray-500 hover:text-red-300"
+              >
+                Remove
+              </button>
+            <% end %>
+          </li>
+        </ul>
+
+        <form
+          :if={@thread != nil and is_nil(@gone) and not pair?(@thread)}
+          id="shared-add"
+          phx-submit="add"
+          class="flex gap-2"
+        >
+          <input
+            type="text"
+            name="person"
+            placeholder="Add someone by name"
+            aria-label="Add someone by name"
+            class="flex-1 rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-white placeholder-gray-500"
+          />
+          <button
+            type="submit"
+            disabled={@adding?}
+            class="rounded bg-gray-700 px-2 py-1 text-xs text-gray-100 disabled:opacity-50"
+          >
+            {if @adding?, do: "Adding…", else: "Add"}
+          </button>
+        </form>
+
+        <%!-- The chat is nested in the panel, whose page draws no flash of
+           the chat's own: its messages are drawn here. --%>
+        <.flash
+          :for={kind <- [:info, :error]}
+          :if={Phoenix.Flash.get(@flash, kind)}
+          id={"shared-flash-#{kind}"}
+          kind={kind}
+          message={Phoenix.Flash.get(@flash, kind)}
+        />
+      </header>
+
+      <p :if={@gone} id="shared-gone" class="px-4 py-3 text-sm text-gray-400">{@gone}</p>
+
+      <div
+        id="shared-messages"
+        phx-hook="ScrollBottom"
+        phx-update="stream"
+        class="flex-1 space-y-3 overflow-y-auto px-4 py-3"
+        aria-live="polite"
+      >
+        <div :for={{dom_id, msg} <- @streams.messages} id={dom_id} class="text-sm">
+          <.line
+            msg={msg}
+            name={author(msg, @names, @context.user_id)}
+            thread_id={@thread_id}
+            addresses={@addresses}
+          />
+        </div>
       </div>
+
+      <form
+        :if={@thread != nil and is_nil(@gone)}
+        id="shared-composer"
+        phx-submit="post"
+        phx-change="validate"
+        class="flex min-h-0 flex-col gap-2 border-t border-gray-800 p-3"
+      >
+        <%!-- The waiting files and the insert's list scroll; attach, Insert,
+             the box and Send below them never leave the panel. --%>
+        <div
+          :if={@uploads.files.entries != [] or @inserts != nil}
+          id="shared-composer-above"
+          class="min-h-0 space-y-2 overflow-y-auto"
+        >
+          <div :if={@uploads.files.entries != []} class="flex flex-wrap gap-1">
+            <div
+              :for={entry <- @uploads.files.entries}
+              class="flex items-center gap-1 rounded bg-gray-800 px-2 py-0.5 text-xs"
+            >
+              <span class="max-w-[12rem] truncate text-gray-300">{entry.client_name}</span>
+              <.upload_refusal upload={@uploads.files} entry={entry} />
+              <button
+                type="button"
+                phx-click="cancel_upload"
+                phx-value-ref={entry.ref}
+                class="inline-flex min-h-6 min-w-6 items-center justify-center text-gray-500 hover:text-red-400"
+                aria-label="Remove"
+              >
+                ×
+              </button>
+            </div>
+            <.upload_refusal upload={@uploads.files} />
+          </div>
+          <ul
+            :if={@inserts}
+            id="shared-insert-list"
+            class="max-h-40 overflow-y-auto rounded-md border border-gray-700 bg-gray-900 py-1 text-sm"
+          >
+            <li :for={tincture <- @inserts}>
+              <button
+                type="button"
+                phx-click="insert"
+                phx-value-tincture={tincture.reference}
+                class="w-full px-3 py-1 text-left text-gray-200 hover:bg-gray-800"
+              >
+                {tincture.name}
+              </button>
+            </li>
+            <li :if={@inserts == []} class="px-3 py-1 text-gray-500">
+              No tinctures of yours to share.
+            </li>
+          </ul>
+        </div>
+        <div class="flex shrink-0 items-end gap-2">
+          <label
+            class="cursor-pointer rounded-md border border-gray-700 bg-gray-800 px-2 py-2 text-sm text-gray-400 hover:bg-gray-700"
+            title="Attach files"
+          >
+            📎 <.live_file_input upload={@uploads.files} class="hidden" />
+          </label>
+          <button
+            type="button"
+            id="shared-insert"
+            phx-click="toggle_insert"
+            aria-expanded={to_string(@inserts != nil)}
+            title="Share a tincture in this chat"
+            class="rounded-md border border-gray-700 bg-gray-800 px-2 py-2 text-sm text-gray-400 hover:bg-gray-700"
+          >
+            Insert
+          </button>
+          <textarea
+            id="shared-input"
+            name="content"
+            phx-hook="AquaChat"
+            data-author={@context.user_id}
+            data-thread={@thread_id}
+            phx-change="update_input"
+            rows="1"
+            placeholder={"Write to " <> title(@thread)}
+            aria-label={"Write to " <> title(@thread)}
+            class="max-h-40 flex-1 resize-none overflow-y-auto rounded-md border border-gray-700 bg-gray-950 px-3 py-1.5 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:outline-none"
+          >{@input}</textarea>
+          <button
+            type="submit"
+            class="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500"
+          >
+            Send
+          </button>
+        </div>
+      </form>
     </div>
     """
   end
