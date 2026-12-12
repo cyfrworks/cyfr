@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"math"
 	"os"
@@ -100,6 +101,21 @@ func streamOf(t *testing.T, files []file) []byte {
 		bodies = append(bodies, f.data)
 	}
 	return stream(t, lines, hdrs, bodies)
+}
+
+// manifestEnds is the part of b that holds the manifest's last byte, where
+// a refusal read from the manifest is answered.
+func manifestEnds(t *testing.T, b []byte) int {
+	t.Helper()
+	r := bytes.NewReader(b)
+	tr := tar.NewReader(r)
+	if _, err := tr.Next(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(io.Discard, tr); err != nil {
+		t.Fatal(err)
+	}
+	return int(r.Size()-int64(r.Len())-1) / partBytes
 }
 
 func parts(b []byte) [][]byte {
@@ -341,6 +357,9 @@ func TestARefusedPutLeavesNothing(t *testing.T) {
 		_ = tw.Close()
 		refused(t, "first", buf.Bytes(), 0)
 	})
+	// Each bound's case is a complete stream, every declared file sent, so
+	// the bound is the one reason it is refused, at the part that ends the
+	// manifest.
 	t.Run("a pack past its files", func(t *testing.T) {
 		var lines []Line
 		for i := 0; i <= MaxPackFiles; i++ {
@@ -356,11 +375,15 @@ func TestARefusedPutLeavesNothing(t *testing.T) {
 		refused(t, "set files", stream(t, lines, nil, nil), -1)
 	})
 	t.Run("a set past its bytes", func(t *testing.T) {
-		var lines []Line
-		for i := int64(0); i*MaxFileBytes <= MaxSetBytes; i++ {
-			lines = append(lines, Line{Path: fmt.Sprintf("p%d/a", i), Size: MaxFileBytes, SHA256: digestOf("")})
+		var files []file
+		full := bytes.Repeat([]byte("s"), MaxFileBytes)
+		for left, i := int64(MaxSetBytes)+1, 0; left > 0; i++ {
+			n := min(left, MaxFileBytes)
+			files = append(files, file{path: fmt.Sprintf("p%d/a", i), data: full[:n]})
+			left -= n
 		}
-		refused(t, "set bytes", stream(t, lines, nil, nil), 0)
+		b := streamOf(t, files)
+		refused(t, "set bytes", b, manifestEnds(t, b))
 	})
 	t.Run("a pack's name past its bound", func(t *testing.T) {
 		refused(t, "name", streamOf(t, []file{{path: strings.Repeat("n", MaxNameBytes+1) + "/a", data: []byte("x")}}), 0)
