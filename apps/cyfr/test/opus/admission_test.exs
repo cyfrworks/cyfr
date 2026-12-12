@@ -97,7 +97,7 @@ defmodule Opus.AdmissionTest do
     key = Arca.Cache.Keys.entry_meta(Sanctum.Context.actor(ctx), reference)
     {:ok, held} = Arca.Cache.get(key)
 
-    assert {:ok, :deleted} =
+    assert {:ok, %{removed_with: []}} =
              Compendium.Registry.delete(
                Sanctum.TestContext.local(),
                "chain-root",
