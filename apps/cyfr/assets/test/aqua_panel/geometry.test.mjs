@@ -8,6 +8,7 @@ import {postureFor as canvasPosture} from "../../js/canvas/geometry.js"
 import {
   GAP,
   MIN,
+  REST_FLOOR,
   SIZE,
   afloat,
   area,
@@ -176,6 +177,19 @@ describe("the sheet in the hand", () => {
   test("rests at half the area from the bottom, and full is the whole area", () => {
     assert.deepEqual(sheet("rest", HAND), {x: 0, y: 844 - 398, w: 390, h: 398})
     assert.deepEqual(sheet("full", HAND), HAND)
+  })
+
+  test("rests tall enough on the smallest phone to show the newest post whole", () => {
+    // 320 by 480 under the bar: half the area leaves the message list 24
+    // pixels under the panel's header and composer (192), and clips the
+    // newest post, so the sheet rests at the floor instead.
+    const SMALL = area(320, 480, 48)
+    assert.deepEqual(sheet("rest", SMALL), {x: 0, y: 480 - REST_FLOOR, w: 320, h: REST_FLOOR})
+    assert.ok(REST_FLOOR - 192 >= 96)
+    // An area shorter than the floor is covered whole.
+    assert.deepEqual(sheet("rest", area(320, 300, 48)), area(320, 300, 48))
+    // A pull too small to close it leaves it at rest.
+    for (let dy = 1; dy <= 30; dy++) assert.equal(settled("rest", dy, SMALL), "rest")
   })
 
   test("follows its handle, between nothing and the area", () => {

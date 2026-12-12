@@ -25,6 +25,13 @@ export const GAP = 8
 // where a pull up takes it.
 export const SHEET = Object.freeze({rest: 0.5, full: 1})
 
+// The least the sheet rests at, in pixels: the panel's header and composer
+// (192 on a 320 by 480 phone) and a message list of 96 below them, so the
+// newest post shows whole where half the area is shorter. An area shorter
+// than this is covered whole. aqua_panel.css's phone rule says the same
+// (18rem).
+export const REST_FLOOR = 288
+
 // What the panel may cover: the viewport `width` by `height` below `top`,
 // the bottom of the top bar, so the bar stays reachable.
 export function area(width, height, top = 0) {
@@ -104,9 +111,11 @@ export function resized(rect, edge, dx, dy, space) {
 }
 
 // The sheet in the hand at `level` (rest or full): the area's width, from
-// the bottom up.
+// the bottom up. At rest, half the area but never under REST_FLOOR, and
+// never over the area.
 export function sheet(level, space) {
-  return sheetOf(Math.round(space.h * (SHEET[level] ?? SHEET.rest)), space)
+  if (level === "full") return sheetOf(Math.round(space.h * SHEET.full), space)
+  return sheetOf(Math.min(space.h, Math.max(REST_FLOOR, Math.round(space.h * SHEET.rest))), space)
 }
 
 // The sheet at `level` while its handle is pulled down by `dy` (up when
@@ -119,8 +128,9 @@ export function pulled(level, dy, space) {
 // rest and full, `closed` under half the rest height, `rest` between.
 export function settled(level, dy, space) {
   const h = pulled(level, dy, space).h
-  if (h >= space.h * ((SHEET.rest + SHEET.full) / 2)) return "full"
-  if (h < (space.h * SHEET.rest) / 2) return "closed"
+  const rest = sheet("rest", space).h
+  if (h >= (rest + space.h * SHEET.full) / 2) return "full"
+  if (h < rest / 2) return "closed"
   return "rest"
 }
 
