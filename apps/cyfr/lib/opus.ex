@@ -122,7 +122,7 @@ defmodule Opus do
   Root an execution chain at `reference` and run it with `input`, its call
   document, under the authority its manifest builds
   (`Opus.Admission.root/3`): no profile is named or read. A `:connection`
-  names the vault entry the run uses, one of the person's own live
+  names the vault entry the run uses, one of the person's own
   entries, else `{:error, :connection_not_granted}` with nothing run; it
   rides to the run's attempt, where a credential line applies it.
 
@@ -340,7 +340,7 @@ defmodule Opus do
   admitted under), `:declared_needs` and `:activation_digest` are
   host-threaded by the caller. `:connection`
   is the vault entry the child's run uses (`t:Prima.HostAPI.connection/0`),
-  by name: one that is none of the person's own live entries is refused
+  by name: one that is none of the person's own entries is refused
   `{:invoke_denied, :connection_not_granted}` at the step
   (`Opus.Admission.step_invoke/4`), and no other entry is used in its
   place.

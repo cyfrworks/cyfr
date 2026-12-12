@@ -329,7 +329,8 @@ defmodule Opus.Close do
   def stopped_at_line,
     do:
       "The run stopped at a question no answer covers: its card waits on your screens, " <>
-        "and \"always\" there lets the next run through."
+        "and \"always\" there lets through the next run that asks the same and uses the " <>
+        "entry chosen there, if any."
 
   @doc """
   What a visit's run that stopped at a line no answer covers says, on its
@@ -340,8 +341,8 @@ defmodule Opus.Close do
   @spec visit_stopped_at_line(String.t()) :: String.t()
   def visit_stopped_at_line(owner) when is_binary(owner),
     do:
-      "Waiting for #{owner}: the question went to them, and their \"always\" lets the " <>
-        "next visit through."
+      "Waiting for #{owner}: the question went to them, and their \"always\" lets through " <>
+        "the next visit that asks the same and uses the entry chosen there, if any."
 
   # The sentence a run that stopped at a line closes with: a visit's names
   # its owner, read once here; a root that cannot be read keeps the

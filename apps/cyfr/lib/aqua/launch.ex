@@ -36,7 +36,7 @@ defmodule Aqua.Launch do
 
   A launch naming an account (`connection`) names one of the person's
   own entries by its name, as the model wrote it; the run's admission
-  holds it to the person's live entries (`Opus.Admission.connection/2`),
+  holds it to the person's own entries (`Opus.Admission.connection/2`),
   and the reagent's credential line uses it when the person's answer
   allows it, else asks.
 

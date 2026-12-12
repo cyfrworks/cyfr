@@ -30,7 +30,7 @@ defmodule Opus.HostTest do
   sent in order by one reagent's attempt and answered as the vector answers
   them: a child naming no entry is admitted on its declared edge, its
   answer's input the bytes of its call document (`Prima.Call.encode/1`),
-  one naming one of the person's own live entries is admitted too, one
+  one naming one of the person's own entries is admitted too, one
   naming a name that is none of theirs is refused, and a child key
   repeated naming another connection than its child's is refused
   `invalid_request`. A completed run's result stands whatever it holds:

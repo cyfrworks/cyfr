@@ -84,7 +84,7 @@ cyfr -h
 
 Nobody watches a key's run, so this first one stops before `r:local.http` reaches `example.com`, its card left on your screens in Prism, and says:
 
-> The run stopped at a question no answer covers: its card waits on your screens, and "always" there lets the next run through.
+> The run stopped at a question no answer covers: its card waits on your screens, and "always" there lets through the next run that asks the same and uses the entry chosen there, if any.
 
 Answer the card **Always** and run it again. The **Compendium** page is one of the developer views, which the administrator starts with; anyone else sets **Mode** to `dev` under **Settings → Preferences**.
 

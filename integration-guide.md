@@ -772,7 +772,7 @@ Reading a run needs `storage_read` beside `execute`: the stream, `execution.logs
 
 **A run that asks.** A run waits on its person's card at each guarded call no answer of theirs covers ([Questions](#questions-question-tool)). One your app starts with a key is a run nobody watches: at such a line it ends there, failed, and its answer and its stream's terminal `execution.failed` carry one sentence:
 
-> The run stopped at a question no answer covers: its card waits on your screens, and "always" there lets the next run through.
+> The run stopped at a question no answer covers: its card waits on your screens, and "always" there lets through the next run that asks the same and uses the entry chosen there, if any.
 
 The card stays for the person. Once they answer it always for your key, the key's next runs go through that line with no card.
 

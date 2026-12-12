@@ -41,7 +41,7 @@ defmodule Opus.Host.Children do
   body without one, or with a malformed one, is refused as a guest error
   before anything is read, and so is a `connection` the vault's name rule
   refuses. The body's `connection` names the vault entry the child's run
-  uses: one that is none of the person's own live entries is refused
+  uses: one that is none of the person's own entries is refused
   `connection_not_granted`, with no other entry in its place, and any
   other rides to the child's attempt, where a credential line applies it.
   The child is admitted with that call document for the calling runner
@@ -411,7 +411,7 @@ defmodule Opus.Host.Children do
   defp child_refusal({:invoke_denied, {:need, _why} = reason}),
     do: guest_error(:invalid_request, "Invocation denied: " <> deny_message(reason))
 
-  # A connection that is none of the person's own live entries is answered
+  # A connection that is none of the person's own entries is answered
   # in `Prima.Refusal`'s own sentence.
   defp child_refusal({:invoke_denied, :connection_not_granted}),
     do: guest_error(:connection_not_granted, Prima.Refusal.message(:connection_not_granted))

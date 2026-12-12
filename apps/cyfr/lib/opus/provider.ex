@@ -350,7 +350,7 @@ defmodule Opus.Provider do
               ),
               Arg.new("connection", :string,
                 description:
-                  "The vault entry the run uses where a credential need it fits is asked for, by its name: one of your own live entries. A name that is none of them is refused `connection_not_granted`. Omitted names none."
+                  "The vault entry the run uses where a credential need it fits is asked for, by its name: one of your own entries. A name that is none of them is refused `connection_not_granted`; a revoked entry's name passes, and its credential line asks. Omitted names none."
               )
             ],
             kind: :execute,
@@ -812,7 +812,7 @@ defmodule Opus.Provider do
        when is_map(payload),
        do: refused
 
-  # A connection that is none of the person's own live entries stays
+  # A connection that is none of the person's own entries stays
   # typed, in its own sentence (`Prima.Refusal`).
   defp format_root_result({:error, :connection_not_granted} = refused), do: refused
 

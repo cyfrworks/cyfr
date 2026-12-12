@@ -155,7 +155,7 @@ defmodule Opus.Host do
   | `storage` | `ask_no`, `action`, `path`, optional `content` | the answer's members; nothing for a write, append or delete that may have landed |
   | `fetch_artifact` | `digest` | the artifact's bytes, base64 |
   | `record_denial` | `type`, `message` | `true` |
-  | `admit_child` | `reference`, optional `need`, `function` (a canonical name), `args` (object), `child_key`, optional `connection` (the name of one of the person's own live vault entries) | `assignment`, `attempt_keys` (sealed), `input` (the call document's JSON text) |
+  | `admit_child` | `reference`, optional `need`, `function` (a canonical name), `args` (object), `child_key`, optional `connection` (the name of one of the person's own vault entries) | `assignment`, `attempt_keys` (sealed), `input` (the call document's JSON text) |
   | `tool_call` | `name`, `args` (object) | the tool's result; nothing for a handler that stopped once it may have acted |
   | `egress_pin` | `ask_no`, `url`, `purpose` (`fetch`, `stream` or `redirect`), `from` for a redirect, `recheck` on the keeper's recheck | the pin (`Prima.PinnedTarget`) |
   | `attached_fetch` | `Prima.AttachedRequest`'s members | sealed frames |

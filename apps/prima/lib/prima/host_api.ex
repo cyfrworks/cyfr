@@ -147,8 +147,8 @@ defmodule Prima.HostAPI do
 
   @typedoc """
   The vault entry a child's run uses: nil for none, or the name of one of
-  the person's own live vault entries, a name unique among the athanor's
-  live entries and held to the vault's name rule. It crosses as the
+  the person's own vault entries, a name unique among the athanor's
+  entries and held to the vault's name rule. It crosses as the
   `connection` member of an `admit_child` body's args, absent for nil.
   """
   @type connection :: String.t() | nil
@@ -719,8 +719,8 @@ defmodule Prima.HostAPI do
   is refused as a guest error.
 
   `connection` is the vault entry the child's run uses
-  (`t:connection/0`), named by the person's own live entry, a self-call's
-  as any child's. A name that is none of the person's live entries is
+  (`t:connection/0`), named by the person's own entry, a self-call's
+  as any child's. A name that is none of the person's own entries is
   refused as the guest error `connection_not_granted`, and no other entry
   is used in its place; one the vault's name rule refuses is refused
   `invalid_request`. A key names the connection its child was admitted

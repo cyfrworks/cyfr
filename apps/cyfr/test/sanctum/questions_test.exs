@@ -960,6 +960,52 @@ defmodule Sanctum.QuestionsTest do
       assert [%{vault_entry_id: ^kept_id}] = standing(person.ctx, "local", "mailer")
     end
 
+    # A declared restore leaves every entry waiting to be authorized
+    # again: still listed, so its name passes the run's admission.
+    test "a run naming an entry waiting to be authorized again asks: another allowed entry " <>
+           "never answers its line",
+         person do
+      release = ship_needing!(person.ctx)
+      waiting = vault_entry!(person.ctx, "waiting")
+      instance = person.ctx.instance
+
+      {:ok, _} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system(instance), :none)
+      {:ok, restored} = Arca.SecurityTransitions.restore(instance, slot: :none)
+      assert waiting.id in restored.needs_reauth_vault_entry_ids
+
+      ctx = session_ctx(person.user, person.athanor)
+      person = %{person | ctx: ctx}
+      assert {:ok, [%{status: "needs_reauth"}]} = Sanctum.Vault.list(ctx)
+      assert :ok = Opus.Admission.connection(ctx, waiting.name)
+
+      kept = vault_entry!(ctx, "kept")
+      line = {:credential, {"key", "api.example.com"}}
+      text = Prima.Question.Line.encode(line)
+
+      assert {:ok, _} =
+               Questions.set(
+                 ctx,
+                 "local",
+                 "mailer",
+                 text,
+                 Questions.line_digest(text),
+                 %Prima.Question.Standing{effect: :allow, caller: :person},
+                 %{vault_entry_id: kept.id}
+               )
+
+      run = run!(person, reference: @mailer, release: release)
+
+      assert {:answer, {:allowed, %{vault_entry_id: kept_id}}} =
+               credential(person, run, 1, line, nil)
+
+      assert kept_id == kept.id
+
+      assert {:pending, ref} = credential(person, run, 2, line, waiting.name)
+
+      assert {:ok, [%{entries: [%{vault_entry_id: ^kept_id, named: false, allowed: true}]}]} =
+               Questions.pending(ctx, ref)
+    end
+
     # What a reader that must open no card asks before it runs a reagent
     # (`Aqua.Models`' listing): the first answer the host's ask would give.
     test "allows/4 says what an unnamed run's ask is decided at once: one allowed entry " <>
