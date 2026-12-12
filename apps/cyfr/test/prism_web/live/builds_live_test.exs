@@ -43,6 +43,24 @@ defmodule PrismWeb.BuildsLiveTest do
     assert {offered(view, @plain), offered(view, @built)} == {false, true}
   end
 
+  test "a tincture compile would refuse for its lockfile is not offered either", %{conn: conn} do
+    ctx =
+      Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
+        user_id: "_test",
+        athanor_id: seated_athanor().id,
+        scope: :athanor
+      )
+
+    {:ok, _} = Compendium.Scaffold.create(ctx, "manifest-only", "t", "0.1.0")
+    dir = Compendium.EntryPath.version_dir("t", "local", "manifest-only", "0.1.0")
+    :ok = Arca.put(Sanctum.Context.actor(ctx), dir ++ ["package.json"], ~s({"name":"m"}))
+    {view, _html} = mount_athanor(conn, "/builds")
+
+    # The facade answers as compile's own check does, and the picker asks it.
+    refute Compendium.compiles?(ctx, "t:local.manifest-only:0.1.0")
+    refute offered(view, "t:local.manifest-only:0.1.0")
+  end
+
   test "a refused compile says why in Output, and the entry stays chosen", %{conn: conn} do
     view = two_tinctures!(conn)
 
