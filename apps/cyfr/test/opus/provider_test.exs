@@ -254,7 +254,7 @@ defmodule Opus.ProviderTest do
              }) == {:error, {:not_found, {:entry, ref}}}
     end
 
-    test "a connection names one of the person's own live vault entries: any other name " <>
+    test "a connection names one of the person's own vault entries: any other name " <>
            "is refused at admission, whatever entry they hold, and nothing runs",
          %{ctx: ctx, ref: ref} do
       {:ok, _work} =

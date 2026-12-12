@@ -710,6 +710,96 @@ defmodule Cyfr.ReagentHostCallsTest do
 
       refute_received {:upstream, _request}
     end
+
+    # The owner's Always covers a visit whose run uses the entry chosen: a
+    # visit whose child names a revoked entry asks the owner each time, and
+    # the sentence the visitor reads promises nothing of what an answer does.
+    @tag timeout: 180_000
+    test "a visit whose child names a revoked entry stops at the owner's question: Always " <>
+           "for another entry leaves the next visit asking" do
+      _ = Sanctum.TestContext.owner!()
+
+      person =
+        Sanctum.TestContext.issuer!(%{
+          Sanctum.TestContext.local(:prism)
+          | user_id: Arca.Test.Actor.owner_id()
+        })
+
+      {visitor, _} =
+        Sanctum.TestContext.person!(%{
+          Sanctum.TestContext.local(:prism)
+          | user_id: "local|local|visitor"
+        })
+
+      port = upstream!()
+      "r:local." <> name = probe = publish_attached_probe!(person)
+      app = publish_app!(person, probe)
+      caller = {:tincture, "local.mail"}
+
+      opts = [
+        caller: {:tincture, %{publisher: "local", name: "mail"}},
+        visitor_id: visitor.user_id
+      ]
+
+      work = entry!(person, port, "Work", @entry_secrets["Work"])
+      home = entry!(person, port, "Home", @entry_secrets["Home"])
+      assert {:ok, _} = Sanctum.Vault.revoke(person, work.id)
+      line = "credential api_key 127.0.0.1"
+
+      assert {:ok, _} =
+               Sanctum.Questions.set(
+                 person,
+                 "local",
+                 name,
+                 line,
+                 Sanctum.Questions.line_digest(line),
+                 %Prima.Question.Standing{effect: :allow, caller: caller},
+                 %{vault_entry_id: home.id}
+               )
+
+      request = %{
+        "function" => @in_turn,
+        "args" => %{
+          "ops" => [
+            %{
+              "fetch" => %{
+                "method" => "get",
+                "url" => "http://127.0.0.1:#{port}/hello",
+                "headers" => [["accept", "text/plain"]],
+                "body" => "",
+                "fill" => 0,
+                "connection" => "api_key",
+                "end" => true
+              }
+            }
+          ]
+        }
+      }
+
+      steps =
+        Probe.steps([
+          %{"call" => Probe.run(request, reference: probe <> ":1.0.0", connection: work.name)}
+        ])
+
+      owner = Sanctum.Tenancy.Users.display_name(person.instance, person.user_id)
+      assert {:error, reason} = Opus.run_root(person, app <> ":1.0.0", steps, opts)
+      assert reason == Opus.Close.visit_stopped_at_line(owner)
+      refute reason =~ "always"
+      TwoServices.settled!()
+
+      assert {:ok, [%{ref: ref, state: "left", entries: [%{name: "Home", allowed: true}]}]} =
+               Sanctum.Questions.pending(person)
+
+      {:ok, always} = Prima.Question.Answer.decode(%{"effect" => "allow", "lasts" => "always"})
+      assert {:ok, _} = Sanctum.Questions.answer(person, ref, always, %{vault_entry_id: home.id})
+      assert {:ok, []} = Sanctum.Questions.pending(person)
+
+      assert {:error, ^reason} = Opus.run_root(person, app <> ":1.0.0", steps, opts)
+      TwoServices.settled!()
+      assert {:ok, [%{ref: again, state: "left"}]} = Sanctum.Questions.pending(person)
+      refute again == ref
+      refute_received {:upstream, _request}
+    end
   end
 
   # ============================================================================

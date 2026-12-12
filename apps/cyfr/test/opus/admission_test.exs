@@ -5,7 +5,7 @@ defmodule Opus.AdmissionTest do
   @moduledoc """
   The authority an execution would run under, decided without running it:
   a root stands on its manifest, naming no profile, and a connection that
-  is none of the person's own live entries is refused; a root edge roots
+  is none of the person's own entries is refused; a root edge roots
   at a tincture's manifest and steps the edge it declares; a child steps
   its caller's authority along an edge its manifest declares, charging
   the step and refusing an undeclared invoke, a connection that is not
@@ -227,7 +227,7 @@ defmodule Opus.AdmissionTest do
       assert {:ok, stamp.activation_digest} == Prima.JCS.hash(stamp.activation_graph)
     end
 
-    test "a connection names one of the person's own live entries: any other is refused " <>
+    test "a connection names one of the person's own entries: any other is refused " <>
            "before the reference is read, even beside an entry of theirs",
          %{ctx: ctx} do
       own = vault_entry!("admission-root-own")
@@ -296,7 +296,7 @@ defmodule Opus.AdmissionTest do
                Admission.step_invoke(auth, "#{@target_node}:0.1.0", "a|b", child_opts(ctx))
     end
 
-    test "a call's connection is one of the person's own live entries, carried on its " <>
+    test "a call's connection is one of the person's own entries, carried on its " <>
            "decision; any other is denied before the step, charging nothing",
          %{ctx: ctx} do
       own = vault_entry!("admission-child-own")

@@ -1778,6 +1778,43 @@ defmodule Opus.Host.AttachedFetchTest do
       end
     end
 
+    # Always covers a run that uses the entry chosen: one naming an entry
+    # that is gone asks each time, and the sentence it stops with promises
+    # nothing of what an answer does.
+    test "an unwatched run naming a revoked entry stops at its question: Always for " <>
+           "another entry leaves its next run asking",
+         %{ctx: ctx, port: port} do
+      scenario = scenario!(ctx, port)
+      target = other_entry!(ctx, scenario, port)
+      assert {:ok, _} = Sanctum.Vault.revoke(ctx, target.id)
+
+      repeat = fn ->
+        assert :ok = Opus.Admission.connection(ctx, target.name)
+        named = attempt!(%{ctx | origin: :programmatic}, scenario, connection: target.name)
+        assert {:error, :asked} = fetched(named, request("http://127.0.0.1:#{port}/left"))
+        assert {:error, message} = Cyfr.Test.AttemptWaiter.await(named.pid, named.close)
+        assert %{status: "failed"} = Arca.Repo.get!(Arca.Schemas.Execution, named.execution_id)
+
+        assert [%{state: "left", ref: ref, entries: [%{allowed: true, named: false}]}] =
+                 waiting(ctx)
+
+        refute_received {:upstream, _, _}
+        {message, ref}
+      end
+
+      {message, ref} = repeat.()
+      assert message == Opus.Close.stopped_at_line()
+      refute message =~ "always"
+
+      answer!(ctx, @line, %{"effect" => "allow", "lasts" => "always"}, %{
+        vault_entry_id: scenario.entry.id
+      })
+
+      assert [] = waiting(ctx)
+      assert {^message, next_ref} = repeat.()
+      refute ref == next_ref
+    end
+
     test "a run naming an entry its person has not allowed asks for it", %{ctx: ctx, port: port} do
       scenario = scenario!(ctx, port, answered: false)
       other = other_entry!(ctx, scenario, port)

@@ -202,7 +202,7 @@ defmodule Aqua.Loop.RequestTest do
 
       # Without the turn's list the declared description stands.
       declared = connection(Request.tool_definitions(%{"execution.run" => "offered"}))
-      assert declared =~ "one of your own live entries"
+      assert declared =~ "one of your own entries"
       refute declared =~ "Entries the person allowed for you"
     end
 

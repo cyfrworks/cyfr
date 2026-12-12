@@ -17,7 +17,7 @@ defmodule Opus.Host.ChildrenTest do
   its row decides a repeat: the same key answers the same child again and
   admits nothing more, a different key admits another child, and a key
   whose child ended is lost. A child's `connection` names one of the
-  person's own live vault entries, or it is refused `connection_not_granted`
+  person's own vault entries, or it is refused `connection_not_granted`
   and nothing is admitted; its key keeps the name, and no secret crosses
   with the answer. Nothing the runner sends stands in for the
   authority or the lineage: a widened authority in a body grants nothing,
@@ -407,7 +407,7 @@ defmodule Opus.Host.ChildrenTest do
       assert children_of(fixture) == []
     end
 
-    test "a connection that is none of the person's own live entries is refused " <>
+    test "a connection that is none of the person's own entries is refused " <>
            "connection_not_granted and admits nothing, even beside an entry of theirs",
          %{ctx: ctx} do
       _own = vault_entry!(ctx, "children-own")

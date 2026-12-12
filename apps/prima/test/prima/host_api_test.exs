@@ -22,8 +22,8 @@ defmodule Prima.HostAPITest do
   `function` and `args`, whose bytes its assignment's `input_digest` signs;
   a child's `connection` is an optional member of its
   `admit_child` args naming a vault entry, a name that is none of the
-  person's own live entries is refused `connection_not_granted` and one of
-  them admitted, and a key repeated naming another connection is refused
+  person's own entries is refused `connection_not_granted` and one of
+  them admitted, a revoked one's included, and a key repeated naming another connection is refused
   `invalid_request`; every `egress_pin` case's args and answer read through
   `Prima.PinnedTarget`, each naming its number; and a guarded call names
   one number on every decision, its retry and repeat and the keeper's
@@ -461,7 +461,7 @@ defmodule Prima.HostAPITest do
       assert Refusal.classify({:guest_error, "connection_not_granted", "x"}).class ==
                :setup_required
 
-      # One of the person's own live entries is admitted, under a key of its own.
+      # One of the person's own entries is admitted, under a key of its own.
       assert entry.args["connection"] == "Personal"
 
       assert Map.drop(entry.args, ["connection", "child_key"]) ==

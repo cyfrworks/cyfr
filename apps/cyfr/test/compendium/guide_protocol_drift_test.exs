@@ -132,6 +132,49 @@ defmodule Compendium.GuideProtocolDriftTest do
   # tool call it refuses (`Opus.Host.Children`), which the runner hands
   # on. The guide's table is the vectors' kinds, and exactly what the two
   # produce: no kind documented that nothing produces.
+  # What admission does with a run's `connection` (`Opus.Admission.connection/2`)
+  # and what a credential line does with a name whose entry is gone
+  # (`Sanctum.Questions`): a revoked entry's name passes and its line asks,
+  # each time, and an always covers only a run that uses the entry chosen.
+  test "reagent-guide says what a named entry that is gone does, at admission and at its line" do
+    guide = guide("reagent-guide.md")
+
+    paragraph = fn start ->
+      Enum.find(String.split(guide, "\n"), &String.starts_with?(&1, start))
+    end
+
+    card = paragraph.("**The card.**")
+    assert card =~ "on a credential line a call that uses the entry chosen there"
+
+    which = paragraph.("**Which entry a credential line uses.**")
+
+    assert which =~
+             "a name that is none of the person's own entries is refused before anything runs"
+
+    unless_denied = "unless the person's standing \"don't allow\" for that caller refuses it"
+
+    assert which =~
+             "a revoked entry is still one of them, so its name passes and its line asks, " <>
+               unless_denied
+
+    assert which =~
+             "A named entry that is gone by the line (revoked, deleted after the run began, " <>
+               "or waiting to be authorized again) raises the card as for a first use, " <>
+               unless_denied <>
+               ": no entry allowed before answers in its place, and an unwatched run stops there. " <>
+               "A revoked entry's name, or the name of one waiting to be authorized again, " <>
+               "passes the start of each run, and its line asks each time; a deleted entry's " <>
+               "name asks only in a run already started, and the next start refuses it, " <>
+               "`connection_not_granted`, with no card."
+
+    refute which =~ "again at each run until"
+
+    row = paragraph.("| `connection_not_granted` |")
+    assert row =~ "none of the person's own vault entries; no other entry is used in its place"
+    assert row =~ "A revoked entry's name passes, and its credential line asks, " <> unless_denied
+    refute guide =~ "own live vault entries"
+  end
+
   test "reagent-guide's invoke refusal table matches the invoke refusal vocabulary" do
     handler = File.read!(Path.join(@project_root, "apps/cyfr/lib/opus/host/children.ex"))
     runner_src = Path.join(@project_root, "apps/locus/runner/src")

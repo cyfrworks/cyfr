@@ -218,7 +218,7 @@ POST /mcp
   <── JSON-RPC response ────
 ```
 
-A run your key starts is one nobody watches: its first request to Stripe asks the person on a card and stops there ([A run that asks](#execution-event-streaming)). Once they answer it always for your key, naming the entry, the key's next runs go through with no card.
+A run your key starts is one nobody watches: its first request to Stripe asks the person on a card and stops there ([A run that asks](#execution-event-streaming)). Once they answer it always for your key, naming the entry, that always covers its later runs that ask the same and use the entry chosen there, if any, with no card; a run that names another entry, a gone one included, asks.
 
 ---
 
@@ -772,9 +772,9 @@ Reading a run needs `storage_read` beside `execute`: the stream, `execution.logs
 
 **A run that asks.** A run waits on its person's card at each guarded call no answer of theirs covers ([Questions](#questions-question-tool)). One your app starts with a key is a run nobody watches: at such a line it ends there, failed, and its answer and its stream's terminal `execution.failed` carry one sentence:
 
-> The run stopped at a question no answer covers: its card waits on your screens, and "always" there lets the next run through.
+> The run stopped at a question no answer covers: its card waits for your answer on your screens.
 
-The card stays for the person. Once they answer it always for your key, the key's next runs go through that line with no card.
+The card stays for the person. An always they give there for your key covers its later runs that ask the same and use the entry chosen there, if any, with no card; a run that names another entry, a gone one included, asks.
 
 ### Scheduling Recurring Executions
 
@@ -1444,7 +1444,7 @@ cyfr key create --name "my-app"
 
 The Prism console is served at the server's private address, `http://h-<16 characters>.localhost:4000` on its own machine (`cyfr up` prints it on the machine's own screen, `cyfr access status` anywhere), and at its browser address when it has one, the same endpoint as the API: the canvas at `/`, and each athanor's pages under `/a/<athanor>/…`, each opening over the canvas, among them its executions, activities, builds and the Compendium, each updating as a run progresses.
 
-From here, your app can POST to `/mcp` with the API key and run any reagent: a run the key starts asks you on a card at each line no answer covers and stops there, and an answer of always for the key lets its next runs through.
+From here, your app can POST to `/mcp` with the API key and run any reagent: a run the key starts asks you on a card at each line no answer covers and stops there, and an answer of always for the key covers its later runs that ask the same and use the entry chosen there, if any, with no card; a run that names another entry, a gone one included, asks.
 
 ### Development Workflow
 

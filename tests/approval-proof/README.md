@@ -8,7 +8,7 @@ only" admits the one call its number binds and the run's next call asks
 again, "Always" lets the same caller's next run through with its entry and
 another caller is asked again, "Don't allow" refuses the call, a run naming
 one of her entries is asked for that entry and a run naming none of her
-live entries is refused at admission (`connection_not_granted`), and a
+entries is refused at admission (`connection_not_granted`), and a
 revoked entry's next use is refused and its line asks again; and that an
 entry made with no label, under a field name of her own, is offered alone
 to a shipped reagent's need by its destination and used under the map from
@@ -273,7 +273,7 @@ proof does not run. Each test named here is in the tree.
 | A real run's allow and deny reach its reagent | `apps/cyfr/test/integration/runtime/question_test.exs` | "the person's allow and deny reach the reagent, each on its own card" | `Opus.Host.Question` |
 | Always covers the same caller's next run, another caller asks; a host outside the manifest is refused with no question | `apps/cyfr/test/opus/host_egress_test.exs` | "always covers the next run of the same caller unasked, and another caller's run asks"; "a host the edge does not declare is refused with no question" | `Opus.Host.Egress`, `Sanctum.Questions` |
 | A card's entries are ranked by the need's provider label, an unlabelled one listed by its kind and destination; a dismissed card is a no, once | `apps/cyfr/test/sanctum/questions_test.exs` | "a card ranks its entries by the need's provider label first, and lists an unlabelled one of the need's kind and destination, which an answer may allow"; "a dismissed card is don't allow, once" | `Sanctum.Questions` |
-| A run's connection names one of the person's own live entries, any other refused at admission | `apps/cyfr/test/opus/provider_test.exs` | "a connection names one of the person's own live vault entries: any other name is refused at admission, whatever entry they hold, and nothing runs" | `Opus.Admission` |
+| A run's connection names one of the person's own entries, any other refused at admission | `apps/cyfr/test/opus/provider_test.exs` | "a connection names one of the person's own vault entries: any other name is refused at admission, whatever entry they hold, and nothing runs" | `Opus.Admission` |
 | External definitions cannot redirect material | `apps/cyfr/test/emissary/external/provider_test.exs` | "an external definition cannot send an entry outside its destination" | `Emissary.External.Provider` |
 
 ## Declared coverage limit

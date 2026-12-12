@@ -14,10 +14,12 @@ defmodule Opus.Admission do
   relation and runs under the child authority that falls out
   (`step_invoke/4`): an invoke no edge declares is refused.
 
-  A run's `connection` names one of the person's own live vault entries
+  A run's `connection` names one of the person's own vault entries
   (`connection/2`): a root's admission and a child's step refuse any other
   name `:connection_not_granted`, and the name rides to the run's
-  attempt, where a credential line applies it.
+  attempt, where a credential line applies it. A revoked entry is still
+  one of them: its name passes, and its line asks (`Sanctum.Questions`),
+  unless the person's standing "don't allow" for that caller refuses it.
 
   Every resolver-supplied transition input — the target's activation
   digest, the calling node's declared needs — is derived here or passed in
@@ -89,7 +91,7 @@ defmodule Opus.Admission do
   Options: `:budget_id`, the reservation the authority's budget names (a
   turn resumed or taken over charges the one it was admitted with), and
   `:connection`, the vault entry the run uses, which must be one of the
-  person's own live entries (`connection/2`), refused
+  person's own entries (`connection/2`), refused
   `{:error, :connection_not_granted}` before anything else is read.
 
   A graph that cannot be read right now is `{:error, {:unavailable, "The
@@ -135,9 +137,12 @@ defmodule Opus.Admission do
   @doc """
   Whether `name`, a run's, a launch's or a child invoke's `connection`,
   may be the vault entry its run uses: nil names none, and any other name
-  must be one of the person's own live entries (`Sanctum.Vault.list/1`),
-  else `{:error, :connection_not_granted}`. A vault that cannot be read
-  is `{:error, {:unavailable, "Vault"}}`.
+  must be one of the person's own entries (`Sanctum.Vault.list/1`, every
+  entry but a deleted one), else `{:error, :connection_not_granted}`. A
+  revoked entry's name passes, and the credential line it applies at asks
+  (`Sanctum.Questions`), unless the person's standing "don't allow" for
+  that caller refuses it. A vault that cannot be read is
+  `{:error, {:unavailable, "Vault"}}`.
   """
   @spec connection(Context.t(), String.t() | nil) ::
           :ok | {:error, :connection_not_granted | {:unavailable, String.t()}}
@@ -189,7 +194,7 @@ defmodule Opus.Admission do
   is one async call its guest awaits or drops. An invoke no edge of the
   caller's manifest declares is denied (`Prima.Authority.Transition`).
   `:connection` is the vault entry the child's run uses, by name: one
-  that is none of the person's own live entries is refused
+  that is none of the person's own entries is refused
   `{:invoke_denied, :connection_not_granted}` before the step
   (`connection/2`), and any other rides on the decision. A step that
   starts a child charges the root's invoke budget
