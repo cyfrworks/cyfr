@@ -436,9 +436,9 @@ defmodule Arca.SharedThreadMembers do
   @doc """
   Remove the person `user_id`'s seat from the thread, as `by`, who sits
   there, with that person's frames bound to the thread revoked in the same
-  transaction, and answer the seat and those frames, `{user_id, id}` each:
-  the thread locked first, so a seat, an invitation or a message waiting
-  on the lock reads the removal.
+  transaction, and answer the seat as `by` reads it (`as_read_by/2`) and
+  those frames, `{user_id, id}` each: the thread locked first, so a seat,
+  an invitation or a message waiting on the lock reads the removal.
   """
   @spec remove(Prima.Actor.t(), String.t(), String.t(), String.t()) ::
           {:ok, %{seat: row(), revoked: [{String.t(), String.t()}]}}
@@ -449,7 +449,11 @@ defmodule Arca.SharedThreadMembers do
     Arca.Repo.owned(actor.instance, "Arca.SharedThreadMembers.remove", fn ->
       with :ok <- held_by(thread_id, by),
            {:ok, seat} <- drop(seat_of(thread_id, user_id)) do
-        {:ok, %{seat: seat, revoked: SharedThreads.revoke_frames!(thread_id, user_id: user_id)}}
+        {:ok,
+         %{
+           seat: as_read_by(seat, by),
+           revoked: SharedThreads.revoke_frames!(thread_id, user_id: user_id)
+         }}
       end
     end)
   end
@@ -669,7 +673,7 @@ defmodule Arca.SharedThreadMembers do
 
   @doc false
   # A seat as `reader` reads it: its archive is its own person's alone
-  # (`people/3`, `Arca.SharedThreads.list_for/2`).
+  # (`people/3`, `remove/4`, `Arca.SharedThreads.list_for/2`).
   @spec as_read_by(SharedThreadMember.t(), String.t()) :: SharedThreadMember.t()
   def as_read_by(%SharedThreadMember{user_id: reader} = seat, reader), do: seat
   def as_read_by(%SharedThreadMember{} = seat, _reader), do: %{seat | archived_at: nil}

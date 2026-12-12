@@ -329,6 +329,16 @@ defmodule Arca.SharedThreadMembersTest do
       assert {:ok, [%{user_id: ^by}]} = SharedThreadMembers.list(server(), thread.id)
     end
 
+    test "remove answers the removed seat as its remover reads it, never the removed person's archive",
+         %{by: by, thread: thread} do
+      who = person()
+      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, who, by)
+      {:ok, %{seat_archived_at: %DateTime{}}} = SharedThreads.archive(server(), thread.id, who)
+
+      assert {:ok, %{seat: %{user_id: ^who, archived_at: nil}}} =
+               SharedThreadMembers.remove(server(), thread.id, who, by)
+    end
+
     test "withdraw takes no seat and remove takes no invitation", %{by: by, thread: thread} do
       id = identifier()
       {:ok, invitation} = SharedThreadMembers.invite(server(), thread.id, id, by)
