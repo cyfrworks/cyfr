@@ -361,18 +361,20 @@ func TestARefusedPutLeavesNothing(t *testing.T) {
 	// the bound is the one reason it is refused, at the part that ends the
 	// manifest.
 	t.Run("a pack past its files", func(t *testing.T) {
-		var lines []Line
+		var files []file
 		for i := 0; i <= MaxPackFiles; i++ {
-			lines = append(lines, lineOf(file{path: fmt.Sprintf("p/f%d", i)}))
+			files = append(files, file{path: fmt.Sprintf("p/f%d", i)})
 		}
-		refused(t, "pack files", stream(t, lines, nil, nil), -1)
+		b := streamOf(t, files)
+		refused(t, "pack files", b, manifestEnds(t, b))
 	})
 	t.Run("a set past its files", func(t *testing.T) {
-		var lines []Line
+		var files []file
 		for i := 0; i <= MaxSetFiles; i++ {
-			lines = append(lines, lineOf(file{path: fmt.Sprintf("p%d/f%d", i/MaxPackFiles, i)}))
+			files = append(files, file{path: fmt.Sprintf("p%d/f%d", i/MaxPackFiles, i)})
 		}
-		refused(t, "set files", stream(t, lines, nil, nil), -1)
+		b := streamOf(t, files)
+		refused(t, "set files", b, manifestEnds(t, b))
 	})
 	t.Run("a set past its bytes", func(t *testing.T) {
 		var files []file
