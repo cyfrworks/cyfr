@@ -438,7 +438,7 @@ defmodule Cyfr.Boundaries do
         Sanctum Sanctum.Caller Sanctum.Catalog Sanctum.Consent Sanctum.Context Sanctum.Egress
         Sanctum.Network Sanctum.Namespace Sanctum.Provisioning Sanctum.Refusals
         Sanctum.RegistryCredentials Sanctum.SharedThreads Sanctum.SignIn Sanctum.Streams
-        Sanctum.TinctureAccess Sanctum.TinctureAuth Sanctum.Webhook
+        Sanctum.TinctureAccess Sanctum.TinctureAuth
       ),
       reason:
         "`Sanctum.Provisioning` is the first-need hook and the half of filling an " <>
