@@ -639,10 +639,11 @@ defmodule PrismWeb.SharedThreadLiveTest do
     assert has_element?(pane, ~s(#shared-input[aria-label="#{words}"][placeholder="#{words}"]))
 
     # The composer's hook, as Aqua's box has it: Enter sends, Shift+Enter
-    # breaks the line, and the draft is kept under this thread.
+    # breaks the line, and the draft is kept as this person's, for this
+    # thread.
     assert has_element?(
              pane,
-             ~s(#shared-composer[phx-submit="post"] #shared-input[phx-hook="AquaChat"][data-thread="#{thread.id}"])
+             ~s(#shared-composer[phx-submit="post"] #shared-input[phx-hook="AquaChat"][data-author="#{alice.user_id}"][data-thread="#{thread.id}"])
            )
 
     # Mounted on its own there is no panel to ask on: a press asks nothing

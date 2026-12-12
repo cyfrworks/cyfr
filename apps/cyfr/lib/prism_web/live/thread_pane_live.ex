@@ -2322,6 +2322,7 @@ defmodule PrismWeb.ThreadPaneLive do
           <textarea
             id={@dom <> "-textarea"}
             phx-hook="AquaChat"
+            data-author={@context.user_id}
             data-thread={@thread && @thread.id}
             name="message"
             phx-change="update_input"

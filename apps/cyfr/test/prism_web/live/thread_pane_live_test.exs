@@ -386,14 +386,15 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     refute has_element?(again, "#{@read_box}[checked]")
   end
 
-  # The browser keeps a draft under the thread the box names
+  # The browser keeps a draft under the writer and thread the box names
   # (`AquaChat`), so the panel closing loses no words.
-  test "Aqua's box names the thread it writes to", %{conn: conn, athanor: athanor, thread: thread} do
+  test "Aqua's box names its writer and the thread it writes to",
+       %{conn: conn, user: user, athanor: athanor, thread: thread} do
     pane = open_pane(conn, athanor, thread)
 
     assert has_element?(
              pane,
-             ~s(textarea[id$="-textarea"][phx-hook="AquaChat"][data-thread="#{thread.id}"])
+             ~s(textarea[id$="-textarea"][phx-hook="AquaChat"][data-author="#{user.user_id}"][data-thread="#{thread.id}"])
            )
   end
 

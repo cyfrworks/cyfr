@@ -54,8 +54,11 @@ defmodule PrismWeb.SharedThreadLive do
   same sheet the same way; it writes nothing into the box.
 
   The box carries Aqua's box's hook (`AquaChat`): Enter sends, Shift+Enter
-  breaks the line, and the draft is kept in the browser under this thread
-  (`data-thread`), so closing the panel loses no words.
+  breaks the line, and what the box holds is kept in the browser as the
+  person's draft for this thread (`data-author`, `data-thread`), so closing
+  the panel loses no words. Attach, Insert, the box and Send stay in the
+  panel however many files wait: the waiting files and the insert's list
+  scroll above them.
 
   The pane listens on the person's own `Cyfr.Bus.shared_threads/1`: a
   message posted reads the messages after the last one shown; any other
@@ -967,47 +970,55 @@ defmodule PrismWeb.SharedThreadLive do
           id="shared-composer"
           phx-submit="post"
           phx-change="validate"
-          class="space-y-2 border-t border-gray-800 p-3"
+          class="flex min-h-0 flex-col gap-2 border-t border-gray-800 p-3"
         >
-          <div :if={@uploads.files.entries != []} class="flex flex-wrap gap-1">
-            <div
-              :for={entry <- @uploads.files.entries}
-              class="flex items-center gap-1 rounded bg-gray-800 px-2 py-0.5 text-xs"
-            >
-              <span class="max-w-[12rem] truncate text-gray-300">{entry.client_name}</span>
-              <.upload_refusal upload={@uploads.files} entry={entry} />
-              <button
-                type="button"
-                phx-click="cancel_upload"
-                phx-value-ref={entry.ref}
-                class="inline-flex min-h-6 min-w-6 items-center justify-center text-gray-500 hover:text-red-400"
-                aria-label="Remove"
-              >
-                ×
-              </button>
-            </div>
-            <.upload_refusal upload={@uploads.files} />
-          </div>
-          <ul
-            :if={@inserts}
-            id="shared-insert-list"
-            class="max-h-40 overflow-y-auto rounded-md border border-gray-700 bg-gray-900 py-1 text-sm"
+          <%!-- The waiting files and the insert's list scroll; attach, Insert,
+               the box and Send below them never leave the panel. --%>
+          <div
+            :if={@uploads.files.entries != [] or @inserts != nil}
+            id="shared-composer-above"
+            class="min-h-0 space-y-2 overflow-y-auto"
           >
-            <li :for={tincture <- @inserts}>
-              <button
-                type="button"
-                phx-click="insert"
-                phx-value-tincture={tincture.reference}
-                class="w-full px-3 py-1 text-left text-gray-200 hover:bg-gray-800"
+            <div :if={@uploads.files.entries != []} class="flex flex-wrap gap-1">
+              <div
+                :for={entry <- @uploads.files.entries}
+                class="flex items-center gap-1 rounded bg-gray-800 px-2 py-0.5 text-xs"
               >
-                {tincture.name}
-              </button>
-            </li>
-            <li :if={@inserts == []} class="px-3 py-1 text-gray-500">
-              No tinctures of yours to share.
-            </li>
-          </ul>
-          <div class="flex items-end gap-2">
+                <span class="max-w-[12rem] truncate text-gray-300">{entry.client_name}</span>
+                <.upload_refusal upload={@uploads.files} entry={entry} />
+                <button
+                  type="button"
+                  phx-click="cancel_upload"
+                  phx-value-ref={entry.ref}
+                  class="inline-flex min-h-6 min-w-6 items-center justify-center text-gray-500 hover:text-red-400"
+                  aria-label="Remove"
+                >
+                  ×
+                </button>
+              </div>
+              <.upload_refusal upload={@uploads.files} />
+            </div>
+            <ul
+              :if={@inserts}
+              id="shared-insert-list"
+              class="max-h-40 overflow-y-auto rounded-md border border-gray-700 bg-gray-900 py-1 text-sm"
+            >
+              <li :for={tincture <- @inserts}>
+                <button
+                  type="button"
+                  phx-click="insert"
+                  phx-value-tincture={tincture.reference}
+                  class="w-full px-3 py-1 text-left text-gray-200 hover:bg-gray-800"
+                >
+                  {tincture.name}
+                </button>
+              </li>
+              <li :if={@inserts == []} class="px-3 py-1 text-gray-500">
+                No tinctures of yours to share.
+              </li>
+            </ul>
+          </div>
+          <div class="flex shrink-0 items-end gap-2">
             <label
               class="cursor-pointer rounded-md border border-gray-700 bg-gray-800 px-2 py-2 text-sm text-gray-400 hover:bg-gray-700"
               title="Attach files"
@@ -1028,6 +1039,7 @@ defmodule PrismWeb.SharedThreadLive do
               id="shared-input"
               name="content"
               phx-hook="AquaChat"
+              data-author={@context.user_id}
               data-thread={@thread_id}
               phx-change="update_input"
               rows="1"
