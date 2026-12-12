@@ -3813,6 +3813,37 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A proposal whose share sits beside a file's or a scroll's fields, its
+    # thread outside the share, is no offer: the tool makes none of that
+    # shape, so the pane draws no offer for it and no sheet opens from it.
+    for {kind, fields} <- [
+          file: %{"name" => "guide", "path" => "guide.md"},
+          scroll: %{"name" => "mine:guide", "description" => "A guide"}
+        ] do
+      test "a #{kind} proposal carrying a stray share draws no offer for everyone",
+           %{conn: conn, here: here, thread: thread, plans: plans} do
+        row =
+          proposed!(
+            here,
+            thread,
+            Map.merge(unquote(Macro.escape(fields)), %{
+              "share" => %{"tincture" => "t:local.atlas"},
+              "thread" => plans.id,
+              "content" => "instructions",
+              "against" => "none"
+            })
+          )
+
+        {_panel, pane} = panel_pane(conn, thread)
+        assert {:error, {:not_found, "Offer", _}} = Aqua.offered_share(here, row.id)
+        offer = has_element?(pane, card(row, "offer"))
+        everyone = render(pane) =~ "everyone on this CYFR"
+        Cyfr.Test.Sandbox.end_views()
+        refute offer
+        refute everyone
+      end
+    end
+
     # What the person reads when they confirm is what is shared: while a
     # share's proof waits, a change of the sheet's choice is refused and the
     # sheet goes on showing what was submitted, both ways round.

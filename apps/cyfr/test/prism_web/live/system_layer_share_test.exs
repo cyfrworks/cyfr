@@ -476,6 +476,70 @@ defmodule PrismWeb.SystemLayerShareTest do
       {:ok, conn: conn, ctx: ctx, view: view, plans: plans, market: market, threads: threads}
     end
 
+    @sheet "#system-layer-share"
+
+    defp card_of(ref),
+      do: ~s([data-test="confirmation"][data-ref="#{ref}"] [data-test="confirmation-preview"])
+
+    # The sheet of the person's tincture atlas, preset to everyone.
+    defp owner_sheet!(ctx, view, threads) do
+      prompt =
+        Share.prompt(%{tincture: tincture!(ctx, "atlas"), name: "atlas"}, threads, :everyone)
+
+      show!(view, prompt)
+      wait_until(fn -> has_element?(view, @sheet) end, 3_000, "the sheet")
+      prompt
+    end
+
+    defp change_to(plans),
+      do: %{
+        "audience" => "shared_thread:#{plans.id}",
+        "person_daily" => "7",
+        "total_daily" => "11"
+      }
+
+    test "while a share's proof waits, a change or a second submit sent to the layer replaces " <>
+           "nothing: the sheet shows what was sent and the proof shares it",
+         %{ctx: ctx, view: view, plans: plans, threads: threads} do
+      prompt = owner_sheet!(ctx, view, threads)
+      view |> form(@sheet) |> render_submit()
+      assert {:ok, [%{ref: ref}]} = pending(ctx)
+      target = with_target(view, "#system-layer")
+      event = Map.put(change_to(plans), "prompt_id", prompt.id)
+      render_change(target, "share_change", event)
+      assert has_element?(view, @sheet <> ~s( input[value="everyone"][checked]))
+      render_submit(target, "share_create", event)
+      assert {:ok, [%{ref: ^ref}]} = pending(ctx)
+      assert has_element?(view, @sheet <> ~s( input[value="everyone"][checked]))
+      assert facts(view, card_of(ref))["Shared with"] == "everyone on this CYFR"
+      assert shares(ctx) == []
+      Sanctum.TestContext.prove!(ctx, ref)
+      wait_until(fn -> shares(ctx) != [] end, 3_000, "the share confirmed")
+      assert [%{audience: "everyone", person_daily: nil, total_daily: nil}] = shares(ctx)
+      assert lines(ctx, plans) == []
+    end
+
+    test "while a share's proof waits, the audience and both caps cannot be changed",
+         %{ctx: ctx, view: view, threads: threads} do
+      owner_sheet!(ctx, view, threads)
+      view |> form(@sheet, %{"person_daily" => "8", "total_daily" => "19"}) |> render_submit()
+      assert {:ok, [%{ref: _ref}]} = pending(ctx)
+      assert has_element?(view, @sheet <> ~s( fieldset[data-test="share-caps"][disabled]))
+      assert has_element?(view, @sheet <> ~s( fieldset[data-test="share-audience"][disabled]))
+    end
+
+    test "what was submitted is the sheet's choice, though no change said it first",
+         %{ctx: ctx, view: view, threads: threads, plans: plans} do
+      owner_sheet!(ctx, view, threads)
+      view |> form(@sheet, change_to(plans)) |> render_submit()
+      assert {:ok, [%{ref: ref}]} = pending(ctx)
+      assert facts(view, card_of(ref))["The chat"] == "Plans, made #{day(plans)}"
+      assert has_element?(view, @sheet <> ~s( input[data-thread="#{plans.id}"][checked]))
+      assert has_element?(view, @sheet <> ~s( input[name="person_daily"][value="7"]))
+      assert has_element?(view, @sheet <> ~s( input[name="total_daily"][value="11"]))
+      refute has_element?(view, @sheet <> ~s( input[value="everyone"][checked]))
+    end
+
     test "a share with everyone names everyone on this CYFR in the confirmation's open part, " <>
            "before the passkey, on the screen that asked it and on another",
          %{conn: conn, ctx: ctx, view: view, threads: threads} do
