@@ -2298,7 +2298,7 @@ defmodule Aqua.ProgramTest do
       said = "#{@title} could not answer: "
       assert String.starts_with?(line, said <> "Invalid key [REDACTED]. xxx")
       refute String.contains?(line, key)
-      assert byte_size(line) <= byte_size(said) + Opus.Brain.max_detail_bytes() + 3
+      assert byte_size(line) <= byte_size(said) + Opus.Brain.Wire.max_detail_bytes() + 3
     end
 
     test "text and own tools of other work, or of none, are not shown",
