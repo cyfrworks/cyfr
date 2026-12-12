@@ -5444,9 +5444,12 @@ defmodule PrismWeb.AquaLiveTest do
 
     # The switches bind what reaches a brain through CYFR: a program
     # brain's own tools and setup are its program's, which its driver
-    # allows, so neither the header nor Manual's line claims them.
+    # allows, so the header does not claim them. Manual's line says what
+    # `Aqua.Loop.Policy` does: an offered call asks first unless a standing
+    # answer covers it, and a `ui` call, which only shows something, never
+    # asks.
     test "what Aqua may use says its switches bind CYFR's tools and servers, " <>
-           "and Manual asks before CYFR's tools",
+           "and Manual says which calls it asks before",
          %{conn: conn} do
       {view, _html} = mount_athanor(conn, "/aqua")
 
@@ -5462,7 +5465,8 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(
                view,
                "#aqua-tools-mode p",
-               "Manual: Aqua asks you before it uses any of CYFR's tools."
+               "Manual: Aqua asks you before each tool call, unless your answer for that " <>
+                 "tool stands or the call only shows you something."
              )
     end
 

@@ -2871,7 +2871,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         <p class="text-xs font-medium text-gray-200">Ask before each tool call</p>
         <p class="text-[11px] text-gray-400">
           {if @manual,
-            do: "Manual: Aqua asks you before it uses any of CYFR's tools.",
+            do:
+              "Manual: Aqua asks you before each tool call, unless your answer for that tool stands or the call only shows you something.",
             else: "Automatic: Aqua uses what is switched on below without asking."}
         </p>
       </div>
