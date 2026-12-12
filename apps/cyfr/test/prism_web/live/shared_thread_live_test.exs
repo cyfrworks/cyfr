@@ -621,7 +621,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
     allowed =
       MapSet.new(~w(toggle_rename toggle_invite invite_link ask_archive unarchive ask_leave
                     withdraw ask_remove cancel_upload post validate update_input add rename
-                    tell_aqua))
+                    tell_aqua toggle_insert))
 
     assert MapSet.subset?(events, allowed),
            "unexpected controls: #{inspect(MapSet.difference(events, allowed) |> MapSet.to_list())}"
@@ -637,6 +637,14 @@ defmodule PrismWeb.SharedThreadLiveTest do
     pane = open!(conn, alice, thread.id)
     words = "Write to " <> thread.title
     assert has_element?(pane, ~s(#shared-input[aria-label="#{words}"][placeholder="#{words}"]))
+
+    # The composer's hook, as Aqua's box has it: Enter sends, Shift+Enter
+    # breaks the line, and the draft is kept as this person's, for this
+    # thread.
+    assert has_element?(
+             pane,
+             ~s(#shared-composer[phx-submit="post"] #shared-input[phx-hook="AquaChat"][data-author="#{alice.user_id}"][data-thread="#{thread.id}"])
+           )
 
     # Mounted on its own there is no panel to ask on: a press asks nothing
     # and changes nothing.
@@ -839,6 +847,57 @@ defmodule PrismWeb.SharedThreadLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  # The insert beside attach lists the person's own tinctures, never a
+  # canvas; choosing one opens the same sheet the drop opens, preset with
+  # it and this thread, writes nothing into the box and shares nothing. A
+  # reference not among the person's own opens nothing.
+  test "the insert lists the person's own tinctures and no canvas, and choosing one opens " <>
+         "the sheet preset with it and the thread, sharing nothing",
+       %{conn: conn, alice: alice, bob: bob, thread: thread} do
+    own_tincture!(alice_ctx(alice), "atlas")
+    own_tincture!(alice_ctx(alice), "board", %{"entry" => "index.html", "canvas" => %{}})
+    {panel, chat} = panel!(conn, alice, thread.id)
+    sheet = ~s(#system-layer-panel-dialog [data-kind="share"] form#system-layer-panel-share)
+    choice = ~s(#shared-insert-list button[phx-click="insert"])
+
+    assert has_element?(chat, ~s(#shared-composer #shared-insert[type="button"]))
+    refute has_element?(chat, "#shared-insert-list")
+
+    for reference <- ["t:local.nothing", "r:local.atlas", "t:local.atlas:1.0.0", "atlas", 7] do
+      render_hook(chat, "insert", %{"tincture" => reference})
+      refute has_element?(panel, sheet), inspect(reference)
+    end
+
+    chat |> element("#shared-insert") |> render_click()
+    assert has_element?(chat, choice <> ~s([phx-value-tincture="t:local.atlas"]), "atlas")
+    refute has_element?(chat, choice <> ~s([phx-value-tincture="t:local.board"]))
+
+    chat |> element(choice <> ~s([phx-value-tincture="t:local.atlas"])) |> render_click()
+
+    wait_until(
+      fn ->
+        has_element?(
+          panel,
+          sheet <> ~s( input[name="audience"][value="shared_thread:#{thread.id}"][checked])
+        )
+      end,
+      2_000,
+      "the sheet preset with the thread"
+    )
+
+    assert has_element?(panel, "#system-layer-panel-title", "Share atlas")
+    refute has_element?(chat, "#shared-insert-list")
+    assert chat |> element("#shared-input") |> render() =~ ~r{></textarea>}
+    assert {:ok, []} = Sanctum.Shares.list(alice_ctx(alice))
+
+    # Bob has no tincture of his own: his insert says so.
+    {_panel, bobs} = panel!(conn, bob, thread.id)
+    bobs |> element("#shared-insert") |> render_click()
+    refute has_element?(bobs, choice)
+    assert has_element?(bobs, "#shared-insert-list", "No tinctures of yours to share.")
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   defp attribute(node, name) do
     case LazyHTML.attribute(node, name) do
       [value] -> value
@@ -847,8 +906,8 @@ defmodule PrismWeb.SharedThreadLiveTest do
   end
 
   # A tincture of `ctx`'s athanor, `t:local.<name>`, as the registry holds
-  # one installed.
-  defp own_tincture!(ctx, name) do
+  # one installed, `tincture` its manifest's block.
+  defp own_tincture!(ctx, name, tincture \\ %{"entry" => "index.html"}) do
     actor = Sanctum.Context.actor(ctx)
     now = DateTime.utc_now()
 
@@ -856,8 +915,13 @@ defmodule PrismWeb.SharedThreadLiveTest do
       "name" => name,
       "version" => "1.0.0",
       "publisher" => "local",
-      "tincture" => %{"entry" => "index.html"}
+      "tincture" => tincture
     }
+
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", name, "1.0.0",
+      manifest: manifest,
+      files: [{"index.html", "<html><body>#{name}</body></html>"}]
+    )
 
     {:ok, _row} =
       Arca.EntryStorage.put_entry(actor, %{
@@ -885,6 +949,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
     {:ok, :acknowledged} =
       Arca.StorageProjectionChanges.replace(actor, "entries", token, fn -> :acknowledged end)
 
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
     :ok
   end
 

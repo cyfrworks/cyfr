@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Chat composer textarea hook (ThreadPaneLive).
+// Chat composer textarea hook: Aqua's box (ThreadPaneLive) and a shared
+// chat's or a pair's box (SharedThreadLive's #shared-input).
 //
 // - Takes focus when it mounts — a pane opening, a thread switching, the
 //   person's own Aqua panel opening — unless focus already sits inside a
@@ -20,10 +21,46 @@
 //   draft. Prism draws no control for it, and the shipped app refuses the
 //   devices. One runs at a time, and a cancel, this hook's end, the page
 //   left and a live navigation each end it with nothing attached.
+// - A draft is its writer's, for one thread, and it is what the box holds.
+//   A box naming its writer (`data-author`, the person's id) and its
+//   thread (`data-thread`) keeps what it holds in sessionStorage under
+//   both, as the person types and whenever LiveView updates it: a send the
+//   server takes empties the box and so the draft, and a refused one leaves
+//   both. The box mounted again empty (the panel closed and reopened) puts
+//   the draft back; a box whose thread changes in place (Aqua's pane
+//   opening another thread), focused or not, takes that thread's draft or
+//   nothing, its words left kept under the thread they were typed in.
+//   Either way the server is told as an input event. A person never reads
+//   a draft kept under another.
 
 import {capture} from "../capture.js"
 
 const MAX_HEIGHT = 160 // px — keep in sync with the textarea's max-h-40 class
+
+// The box's writer and thread as one storage key, or null when it names
+// either not.
+function draftKey(el) {
+  const {author, thread} = el.dataset || {}
+  return author && thread ? `aqua:draft:${author}:${thread}` : null
+}
+
+// No storage (a private window, a full quota) keeps no draft.
+function readDraft(key) {
+  try {
+    return sessionStorage.getItem(key) || ""
+  } catch (_err) {
+    return ""
+  }
+}
+
+function writeDraft(key, words) {
+  try {
+    if (words) sessionStorage.setItem(key, words)
+    else sessionStorage.removeItem(key)
+  } catch (_err) {
+    // Kept nowhere: the box alone holds it.
+  }
+}
 
 function focusHeldByDialog() {
   const active = document.activeElement
@@ -80,9 +117,30 @@ const AquaChat = {
     this._capturing = null
   },
 
+  // What the box holds is the draft of the writer and thread it names now.
+  _keepDraft() {
+    const key = draftKey(this.el)
+    if (key) writeDraft(key, this.el.value)
+  },
+
+  // The box takes the draft of the writer and thread it names now, or
+  // nothing, and tells the server when that changed what it holds.
+  _takeDraft() {
+    const key = draftKey(this.el)
+    const draft = key ? readDraft(key) : ""
+    if (this.el.value === draft) return
+    this.el.value = draft
+    this.el.dispatchEvent(new Event("input", {bubbles: true}))
+  },
+
   mounted() {
     this._onInput = () => this._resize()
     this.el.addEventListener("input", this._onInput)
+    this._draftKey = draftKey(this.el)
+    this._onDraft = () => this._keepDraft()
+    this.el.addEventListener("input", this._onDraft)
+    if (this.el.value === "") this._takeDraft()
+    else this._keepDraft()
     this._resize()
     this._focus()
 
@@ -151,6 +209,13 @@ const AquaChat = {
 
   updated() {
     // Re-fit after LiveView re-renders the textarea (e.g. cleared after send).
+    const key = draftKey(this.el)
+    if (key !== this._draftKey) {
+      this._draftKey = key
+      this._takeDraft()
+    } else {
+      this._keepDraft()
+    }
     this._resize()
   },
 
@@ -160,6 +225,7 @@ const AquaChat = {
     if (this._onLeave) window.removeEventListener("pagehide", this._onLeave)
     if (this._onLoading) window.removeEventListener("phx:page-loading-start", this._onLoading)
     if (this._onInput) this.el.removeEventListener("input", this._onInput)
+    if (this._onDraft) this.el.removeEventListener("input", this._onDraft)
     if (this._onKeyDown) this.el.removeEventListener("keydown", this._onKeyDown)
     if (this._onPaste) this.el.removeEventListener("paste", this._onPaste)
   }
