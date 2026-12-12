@@ -326,10 +326,7 @@ defmodule Opus.Close do
   as they print any refusal.
   """
   @spec stopped_at_line() :: String.t()
-  def stopped_at_line,
-    do:
-      "The run stopped at a question no answer covers: its card waits for your answer " <>
-        "on your screens."
+  def stopped_at_line, do: "The run stopped at a question no answer covered."
 
   @doc """
   What a visit's run that stopped at a line no answer covers says, on its
