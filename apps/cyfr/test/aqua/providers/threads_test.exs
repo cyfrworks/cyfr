@@ -183,16 +183,15 @@ defmodule Aqua.Providers.ThreadsTest do
     {:ok, [%{unread: 2}]} = SharedThreads.listed(Instances.a(), reader)
   end
 
-  # Fires once, in the reading process, after its third read of a seat:
+  # Fires once, in the reading process, after its second read of a seat:
   # the first is the thread's title (`SharedThreads.get/3`), the second
-  # the reader's own archive (`SharedThreads.tail/4`'s), the third the
-  # read of the mark and the lines, one statement.
+  # the read of the mark and the lines (`SharedThreads.tail/4`).
   @doc false
   def arrive(_event, _measurements, metadata, %{test: test, act: act}) do
     with true <- self() == test,
          {:armed, seen} <- Process.get(:threads_race),
          "thread_members" <- metadata[:source] do
-      if seen == 2 do
+      if seen == 1 do
         Process.put(:threads_race, :fired)
         act.()
       else

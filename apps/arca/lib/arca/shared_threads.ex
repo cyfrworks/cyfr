@@ -269,7 +269,6 @@ defmodule Arca.SharedThreads do
     end
   end
 
-  # arca:unscoped-ok the making: a pair is no athanor's; the open one is found by its two people.
   # A pair found, as `by` sees it through their seat, read under the
   # people's locks.
   defp found_pair(%Thread{id: id} = pair, by) do
@@ -279,6 +278,7 @@ defmodule Arca.SharedThreads do
     end
   end
 
+  # arca:unscoped-ok the making: a pair is no athanor's; the open one is found by its two people.
   defp open_pair(pair_of) do
     from(t in by_kind("pair"), where: t.pair_of == ^pair_of and is_nil(t.archived_at))
     |> Arca.Repo.one()
