@@ -127,7 +127,8 @@ defmodule PrismWeb.AquaLive do
       |> assign(:models_loaded, false)
       # The last listing answered that the models could not be read.
       |> assign(:models_unread, false)
-      # A key's List its models, by provider: `{:asking, monitor}` while
+      # A key's List its models, by provider: `{:asking, monitor, ask}`
+      # (the page's ask it is, `asked/1`) while
       # its run is out, `{:failed, sentence}` once it listed nothing.
       |> assign(:key_asks, %{})
       # Programs and keys: the brains the page offers, how the roster's
@@ -396,10 +397,15 @@ defmodule PrismWeb.AquaLive do
     end)
   end
 
-  # A key's List its models lost before it answered: its row reads as a
-  # listing that gave no answer, and every key's press is offered again.
+  # A key's List its models lost before it answered: every key's press is
+  # offered again, and its row reads as a listing that gave no answer,
+  # unless a later ask was made since: a loss is its ask's, as an answer
+  # is, and one of an earlier ask ends its own Asking and nothing else.
   def handle_info({:DOWN, monitor, :process, _pid, _reason} = down, socket) do
-    case Enum.find(socket.assigns.key_asks, fn {_provider, ask} -> ask == {:asking, monitor} end) do
+    case Enum.find(socket.assigns.key_asks, &match?({_provider, {:asking, ^monitor, _ask}}, &1)) do
+      {provider, {:asking, _monitor, ask}} when ask < socket.assigns.asks ->
+        {:noreply, update(socket, :key_asks, &Map.delete(&1, provider))}
+
       {provider, _asking} ->
         {:noreply, update(socket, :key_asks, &Map.put(&1, provider, {:failed, @no_answer}))}
 
@@ -475,7 +481,7 @@ defmodule PrismWeb.AquaLive do
     listing = fn ctx, tag -> {:list_models, tag, provider, ref, ask, Aqua.models(ctx, ref)} end
 
     case watched(socket, listing) do
-      {:ok, monitor} -> put_key_ask(socket, provider, {:asking, monitor})
+      {:ok, monitor} -> put_key_ask(socket, provider, {:asking, monitor, ask})
       {:error, _refused} -> put_key_ask(socket, provider, {:failed, @no_answer})
     end
   end
@@ -501,16 +507,17 @@ defmodule PrismWeb.AquaLive do
     do: update(socket, :key_asks, &Map.put(&1, provider, ask))
 
   # The key whose List its models is out, and the page once it is back.
-  defp asking(assigns), do: for({provider, {:asking, _monitor}} <- assigns.key_asks, do: provider)
+  defp asking(assigns),
+    do: for({provider, {:asking, _monitor, _ask}} <- assigns.key_asks, do: provider)
 
   defp asked_out(socket) do
-    for {_provider, {:asking, monitor}} <- socket.assigns.key_asks,
+    for {_provider, {:asking, monitor, _ask}} <- socket.assigns.key_asks,
         do: Process.demonitor(monitor, [:flush])
 
     update(
       socket,
       :key_asks,
-      &Map.reject(&1, fn {_provider, ask} -> match?({:asking, _}, ask) end)
+      &Map.reject(&1, fn {_provider, ask} -> match?({:asking, _monitor, _ask}, ask) end)
     )
   end
 
@@ -1179,7 +1186,10 @@ defmodule PrismWeb.AquaLive do
               <span class="text-sm font-medium text-gray-100">{key_title(key)}</span>
               <span class="hidden truncate text-xs text-gray-400 sm:block">{row_line(key)}</span>
               <span
-                class={["order-last col-span-2 text-xs sm:order-none sm:col-span-1", key_class(key)]}
+                class={[
+                  "order-last col-span-2 min-w-0 text-xs wrap-anywhere sm:order-none sm:col-span-1",
+                  key_class(key)
+                ]}
                 data-test="key-state"
               >
                 {key_words(key)}
@@ -1192,7 +1202,7 @@ defmodule PrismWeb.AquaLive do
             <p
               :if={sentence = provider_said(key)}
               data-test="key-answer"
-              class="mt-1 text-xs text-amber-300"
+              class="mt-1 text-xs text-amber-300 wrap-anywhere"
             >
               {sentence}
             </p>
@@ -1292,7 +1302,7 @@ defmodule PrismWeb.AquaLive do
       role="status"
       data-test="row-said"
       class={[
-        "mt-1 text-xs",
+        "mt-1 text-xs wrap-anywhere",
         if(elem(@said, 0) == :error, do: "text-amber-300", else: "text-gray-400")
       ]}
     >
@@ -1301,11 +1311,13 @@ defmodule PrismWeb.AquaLive do
     """
   end
 
-  # A row's own notice, else why its program's list did not come.
+  # A row's own notice, else why its program's list did not come, or what
+  # the program said as it answered signed out.
   defp row_said(name, said, listings, known) do
     case {said[name], listings[name], get_in(known, [name, :account])} do
       {{_kind, _sentence} = notice, _listing, _account} -> notice
       {nil, {:error, sentence}, :not_checked} -> {:error, sentence}
+      {nil, {:signed_out, sentence}, :signed_out} -> {:error, sentence}
       _none -> nil
     end
   end
@@ -1391,7 +1403,7 @@ defmodule PrismWeb.AquaLive do
   defp answer(_brain, _assigns), do: nil
 
   # A key's press as its row reads it.
-  defp pressed({:asking, _monitor}), do: :asking
+  defp pressed({:asking, _monitor, _ask}), do: :asking
   defp pressed(failed), do: failed
 
   # How a brain whose key is saved stands: a key bound is not a key the

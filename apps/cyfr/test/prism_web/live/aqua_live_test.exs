@@ -2358,7 +2358,7 @@ defmodule PrismWeb.AquaLiveTest do
                  replace: []
                }
 
-      assert row.(%{key_asks: %{"openai" => {:asking, make_ref()}}}) ==
+      assert row.(%{key_asks: %{"openai" => {:asking, make_ref(), 1}}}) ==
                %{state: ["Asking…"], buttons: ["Change key"], replace: []}
 
       no = "The person answered no to this call"
@@ -2391,7 +2391,7 @@ defmodule PrismWeb.AquaLiveTest do
       other = %{brain | provider: "openrouter", ref: "r:local.openrouter"}
 
       disabled =
-        %{providers: {:ok, [brain, other]}, key_asks: %{"openrouter" => {:asking, make_ref()}}}
+        %{providers: {:ok, [brain, other]}, key_asks: %{"openrouter" => {:asking, make_ref(), 1}}}
         |> panel_html()
         |> LazyHTML.from_fragment()
         |> LazyHTML.query(~s(#aqua-key-openai [data-test="list-models"][disabled]))
