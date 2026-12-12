@@ -118,6 +118,69 @@ func TestListAndSearch_ByKind(t *testing.T) {
 	}
 }
 
+// cyfr search says what the registry's half answered: a failed search's
+// warning prints whatever the rows, and a registry that answered with
+// nothing says so after the local rows. An embeddable search never asks
+// the registry and says nothing of it.
+func TestSearch_SaysWhatTheRegistryAnswered(t *testing.T) {
+	const empty = "The registry lists nothing matching \"weather\"."
+	for _, tc := range []struct {
+		name, answer string
+		args         []string
+		want, never  []string
+	}{
+		{
+			name:   "the registry failed and nothing here matches",
+			answer: `{"entries":[],"total":0,"incomplete":true,"note":"INCOMPLETE RESULTS — 127.0.0.1:19 search failed: refused. Only local entries are shown."}`,
+			want:   []string{"Nothing found.", "Warning: INCOMPLETE RESULTS — 127.0.0.1:19 search failed: refused. Only local entries are shown."},
+			never:  []string{empty},
+		},
+		{
+			name:   "the registry answered nothing and nothing here matches",
+			answer: `{"entries":[],"total":0,"local_count":0,"remote_count":0}`,
+			want:   []string{"Nothing found.", empty},
+			never:  []string{"Warning:"},
+		},
+		{
+			name:   "the registry answered nothing beside a local row",
+			answer: `{"entries":[{"entry_ref":"r:local.weather:0.1.0","kind":"r","description":"Forecasts","local_version":"0.1.0","remote_latest":null}],"total":1}`,
+			want:   []string{"r:local.weather:0.1.0", empty},
+		},
+		{
+			name:   "the registry answered a row",
+			answer: `{"entries":[{"entry_ref":"r:alice.weather:1.0.0","kind":"r","description":"Forecasts","remote_latest":"1.0.0"}],"total":1}`,
+			want:   []string{"r:alice.weather:1.0.0"},
+			never:  []string{empty},
+		},
+		{
+			name:   "an embeddable search never asked the registry",
+			answer: `{"entries":[],"total":0}`,
+			args:   []string{"--embeddable"},
+			want:   []string{"Nothing found."},
+			never:  []string{empty},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			forgetFlags(t, "search")
+			srv := newCLIServer(t, "", tc.answer)
+			out, err := runCLI(t, srv, append([]string{"search", "weather"}, tc.args...)...)
+			if err != nil {
+				t.Fatalf("cyfr search weather: %v\n%s", err, out)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(out, w) {
+					t.Errorf("cyfr search weather does not print %q:\n%s", w, out)
+				}
+			}
+			for _, n := range tc.never {
+				if strings.Contains(out, n) {
+					t.Errorf("cyfr search weather prints %q:\n%s", n, out)
+				}
+			}
+		})
+	}
+}
+
 // TestListAndSearch_Embeddable: --embeddable asks the entry tool for the
 // reagents another may embed, and says nothing of it when not given.
 func TestListAndSearch_Embeddable(t *testing.T) {

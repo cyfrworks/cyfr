@@ -305,6 +305,65 @@ defmodule PrismWeb.CompendiumLiveTest do
     assert html =~ "distinctive-tag"
   end
 
+  describe "Search Registry" do
+    defp search!(view, query) do
+      view |> form(~s(form[phx-submit="search"]), %{"query" => query}) |> render_submit()
+      render(view)
+    end
+
+    @empty ~s(The registry lists nothing matching "shelf".)
+
+    test "a registry that answers nothing says so beside the local rows", %{conn: conn} do
+      stub = Cyfr.Test.HTTPStub.open()
+      Prima.Test.Env.put_app_env(:cyfr, :registry_url, "127.0.0.1:#{stub.port}")
+
+      Cyfr.Test.HTTPStub.expect_once(stub, "GET", "/v1/entries", fn conn ->
+        conn
+        |> Plug.Conn.put_resp_header("content-type", "application/json")
+        |> Plug.Conn.resp(200, Jason.encode!(%{"entries" => [], "total" => 0}))
+      end)
+
+      {view, _html} = mount_athanor(conn, "/compendium")
+      search!(view, "shelf")
+
+      assert has_element?(view, ~s([data-test="registry-empty"]), @empty)
+      assert has_element?(view, ~s(tr[phx-click="toggle_search_expand"]), "shelf-tool")
+    end
+
+    # config/test.exs points the registry at a port with no listener.
+    test "a registry that could not be searched shows its note and never says it lists nothing",
+         %{conn: conn} do
+      {view, _html} = mount_athanor(conn, "/compendium")
+      html = search!(view, "shelf")
+
+      assert html =~ "INCOMPLETE RESULTS"
+      refute has_element?(view, ~s([data-test="registry-empty"]))
+    end
+
+    test "a search that could not be run says why, and not that nothing was found", %{
+      conn: conn,
+      ctx: ctx
+    } do
+      {view, _html} = mount_athanor(conn, "/compendium")
+
+      # A change of an entry's unit still moving: the index answers
+      # unavailable, so the search is refused whole.
+      {:ok, _pending} =
+        Arca.StorageProjectionChanges.begin_edit(
+          Sanctum.Context.actor(ctx),
+          "entries",
+          "local/r/shelf-tool/1.0.0"
+        )
+
+      html = search!(view, "shelf")
+
+      reason = PrismWeb.Ops.error_message({:unavailable, "Entry index"})
+      assert has_element?(view, ~s([data-test="search-note"]), "Could not search: " <> reason)
+      refute html =~ "No results for"
+      refute has_element?(view, ~s([data-test="registry-empty"]))
+    end
+  end
+
   describe "the expanded row" do
     test "links the reagent's run page", %{conn: conn} do
       {view, _html} = expanded_html(conn)

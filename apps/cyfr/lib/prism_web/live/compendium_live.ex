@@ -43,6 +43,7 @@ defmodule PrismWeb.CompendiumLive do
       |> assign(:search_results, nil)
       |> assign(:search_searching, false)
       |> assign(:search_note, nil)
+      |> assign(:search_registry_empty, false)
       |> assign(:search_expanded, nil)
       |> assign(:pulling, MapSet.new())
       |> assign(:installed_refs, MapSet.new())
@@ -108,7 +109,8 @@ defmodule PrismWeb.CompendiumLive do
        socket
        |> assign(:search_query, "")
        |> assign(:search_results, nil)
-       |> assign(:search_note, nil)}
+       |> assign(:search_note, nil)
+       |> assign(:search_registry_empty, false)}
     else
       send(self(), {:do_search, query})
 
@@ -116,7 +118,8 @@ defmodule PrismWeb.CompendiumLive do
        socket
        |> assign(:search_query, query)
        |> assign(:search_searching, true)
-       |> assign(:search_note, nil)}
+       |> assign(:search_note, nil)
+       |> assign(:search_registry_empty, false)}
     end
   end
 
@@ -126,6 +129,7 @@ defmodule PrismWeb.CompendiumLive do
      |> assign(:search_query, "")
      |> assign(:search_results, nil)
      |> assign(:search_note, nil)
+     |> assign(:search_registry_empty, false)
      |> assign(:search_expanded, nil)
      |> assign(:pull_results, %{})}
   end
@@ -510,14 +514,22 @@ defmodule PrismWeb.CompendiumLive do
         note = result[:note]
         grouped = group_search_results(entries)
 
+        # The registry's half failed when the answer carries a note; with
+        # none and no row of the registry's (`remote_latest`), it answered
+        # nothing.
         socket
         |> assign(:search_results, grouped)
         |> assign(:search_note, note)
+        |> assign(
+          :search_registry_empty,
+          note == nil and not Enum.any?(entries, & &1[:remote_latest])
+        )
         |> assign(:search_searching, false)
 
-      _ ->
+      {:error, reason} ->
         socket
-        |> assign(:search_results, [])
+        |> assign(:search_results, nil)
+        |> assign(:search_note, "Could not search: " <> error_message(reason))
         |> assign(:search_searching, false)
     end
   end
@@ -818,13 +830,18 @@ defmodule PrismWeb.CompendiumLive do
         Searching registry...
       </div>
 
+      <div
+        :if={@search_note && !@search_searching}
+        data-test="search-note"
+        class="-mb-3 rounded-lg bg-yellow-900/30 border border-yellow-800/50 px-4 py-2 text-sm text-yellow-300"
+      >
+        {@search_note}
+      </div>
+
       <div :if={@search_results != nil && !@search_searching}>
-        <div
-          :if={@search_note}
-          class="mb-3 rounded-lg bg-yellow-900/30 border border-yellow-800/50 px-4 py-2 text-sm text-yellow-300"
-        >
-          {@search_note}
-        </div>
+        <p :if={@search_registry_empty} data-test="registry-empty" class="mb-3 text-sm text-gray-400">
+          The registry lists nothing matching "{@search_query}".
+        </p>
 
         <div :if={@search_results == []} class="py-6">
           <.empty_state message={"No results for \"#{@search_query}\""} />
