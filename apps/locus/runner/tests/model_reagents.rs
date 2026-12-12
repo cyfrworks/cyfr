@@ -547,6 +547,68 @@ fn a_provider_s_error_in_a_success_is_the_provider_s_error() {
     );
 }
 
+/// A member named `error` that is null is no error: a success that carries
+/// one beside its answer is that success, the listing listed and the chat
+/// answered.
+#[test]
+fn a_success_whose_error_member_is_null_is_a_success() {
+    let mut listing: Value = serde_json::from_slice(&listing()).expect("the listing");
+    listing["error"] = Value::Null;
+    let listing = listing.to_string().into_bytes();
+    let openrouter_stream = || {
+        let chunk = json!({
+            "model": LISTED,
+            "error": null,
+            "choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 3, "completion_tokens": 1}
+        });
+        format!("data: {chunk}\n\ndata: [DONE]\n\n").into_bytes()
+    };
+    let openai_stream = || {
+        let mut stream = String::from_utf8(openai_stream()).expect("text");
+        stream = stream.replace(
+            "\"type\":\"response.completed\"",
+            "\"error\":null,\"type\":\"response.completed\"",
+        );
+        stream.into_bytes()
+    };
+    each_build_answers(
+        &[CHAT, MODELS],
+        |folder| {
+            let listing = listing.clone();
+            let chat = if folder == OPENAI {
+                openai_stream()
+            } else {
+                openrouter_stream()
+            };
+            Box::new(move |fetch: &Value, job: &Job| {
+                let url = fetch["url"].as_str().expect("a URL");
+                let body = if url.ends_with("/models") {
+                    listing.clone()
+                } else {
+                    chat.clone()
+                };
+                let mut answer = scripted(Some(200), "application/json", body, None);
+                answer(fetch, job)
+            })
+        },
+        |folder, function| match function {
+            CHAT => chatted(),
+            _ if folder == OPENAI => json!({"ok": [
+                {"id": LISTED, "name": LISTED, "context-window": null, "max-output-tokens": null},
+                {"id": "gpt-5.2-mini", "name": "gpt-5.2-mini", "context-window": null,
+                 "max-output-tokens": null}
+            ]}),
+            _ => json!({"ok": [
+                {"id": LISTED, "name": LISTED, "context-window": 400_000,
+                 "max-output-tokens": 128_000},
+                {"id": "gpt-5.2-mini", "name": "gpt-5.2-mini", "context-window": null,
+                 "max-output-tokens": null}
+            ]}),
+        },
+    );
+}
+
 /// The beginning of a streamed answer: some text.
 fn streamed_text(folder: &str) -> &'static str {
     if folder == OPENAI {
