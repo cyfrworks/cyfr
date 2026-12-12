@@ -1329,8 +1329,9 @@ async function main() {
       security_generation: model.bea.user.security_generation + 1,
     };
     model.bea.shared = { refused: "denied" };
+    // A denial ends her seat in Traders, so its name no longer counts her.
     const linesDenied = byYouLines([
-      [ai.share, "active", `Company AI, shared with ${tradersName}, 4 today, at most 3 a person a day`],
+      [ai.share, "active", `Company AI, shared with Traders, made ${traders.made}, 4 today, at most 3 a person a day`],
       [mail.share, "revoked", "Company Mail, shared with everyone, revoked"],
     ]);
     const deniedState = await stateHolds();
