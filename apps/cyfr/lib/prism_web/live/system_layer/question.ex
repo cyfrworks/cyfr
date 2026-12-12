@@ -40,13 +40,13 @@ defmodule PrismWeb.SystemLayer.Question do
   like CYFR is seen for what it is, and until when it waits, in the
   person's own time. A question its run left (`left`) waits for no
   deadline: its card draws neither the time left nor until when, and
-  says instead that its run stopped there and the question waits for an
-  answer.
+  says instead that the attempt ended at the question, guessing no
+  reason and promising no next run.
 
   A visit's card (a shared tincture run as its owner's for another
   person, `Opus.Tincture`) starts its sentence with the person visiting,
   "Vera is using weather, which wants ...", names them in Details, and,
-  left, says they wait rather than that nobody watched. A card of a
+  left, says they wait. A card of a
   tincture shared now says that an answer that lasts serves everyone it
   is shared with.
 
@@ -57,7 +57,10 @@ defmodule PrismWeb.SystemLayer.Question do
   chosen as the card opens, the one the run named as its connection,
   else the first allowed, else the suggestion, else the first; a press
   chooses another. An allow names the chosen entry. A card with no
-  fitting entry says so and offers no allow.
+  fitting entry says so and offers no allow. The entries are read again
+  whenever the layer reads the question again (`reconcile/2`): an entry
+  chosen that no longer fits is cleared, said, and no allow is offered
+  until the person chooses one that fits.
 
   The choices (`offered/1`, each named for the answer it sends,
   `answer/1`), under "Allow this?", in a group named for the caller that
@@ -65,10 +68,9 @@ defmodule PrismWeb.SystemLayer.Question do
   lets this one call through and keeps nothing, and "Always", which
   covers this caller alone. No card offers an answer for every caller. A
   question its run left (`left`, nobody watching it) takes "Always"
-  alone, and its words say what each does: "Always" lets the next run
-  through (on a `credential` or `secret` line, the next that uses the
-  entry chosen), "Don't allow" puts the card away and keeps nothing, so
-  the next run asks again. A caller CYFR does not know cannot be named in an
+  alone, and its words say what each does: "Always" lets matching calls
+  through from now on, if any come, and "Don't allow" keeps nothing. A
+  caller CYFR does not know cannot be named in an
   answer that lasts, so its card offers "This time only" alone. Once an
   answer that lasts is refused because no installed version of the
   reagent stands for it, the card offers only "This time only"
@@ -90,6 +92,10 @@ defmodule PrismWeb.SystemLayer.Question do
 
   @once "allow_once"
   @always "allow_always_this_caller"
+
+  # A left card's words for its Always and its Don't allow (`left_words/2`).
+  @left_always "Always lets matching calls through from now on, if any come."
+  @left_no "Don't allow keeps nothing."
 
   # The lines whose allow names an entry: the need's material crosses.
   @with_entry [:credential, :secret]
@@ -114,6 +120,38 @@ defmodule PrismWeb.SystemLayer.Question do
   end
 
   defp first_entry(_subject), do: nil
+
+  @entry_gone "The entry you chose is no longer one this question can use."
+
+  @doc """
+  The card `held` as a fresh read of the same question (`read`, a prompt
+  of `PrismWeb.SystemLayer.Prompt.question/1`) draws it: the read's
+  contents, with what only the layer holds kept (its put-away mark, the
+  words said on it, its once-only state). An entry the person had chosen,
+  or the card had chosen for them, stays chosen while the read still
+  offers it; one the read no longer offers is cleared, and the card says
+  so, so the person chooses again. A card that had chosen no entry takes
+  the read's own first choice (`choice/1`).
+  """
+  @spec reconcile(map(), map()) :: map()
+  def reconcile(held, read) do
+    chosen = choice(held)
+    read = Map.merge(read, Map.take(held, [:away, :said]))
+
+    cond do
+      is_nil(chosen.entry) and not chosen.once_only ->
+        read
+
+      is_nil(chosen.entry) or offers?(read, chosen.entry) ->
+        Map.put(read, :choice, chosen)
+
+      true ->
+        read |> Map.put(:choice, %{chosen | entry: nil}) |> Map.put(:said, @entry_gone)
+    end
+  end
+
+  defp offers?(%{subject: subject}, entry),
+    do: Enum.any?(Map.get(subject, :entries, []), &(identity(&1) == entry))
 
   @doc "An offered entry's identity, as an allow names it."
   @spec identity(map()) :: %{vault_entry_id: String.t()} | %{share_id: String.t()}
@@ -146,6 +184,7 @@ defmodule PrismWeb.SystemLayer.Question do
   @spec offered(map()) :: [String.t()]
   def offered(%{subject: subject} = prompt) do
     cond do
+      Map.get(prompt, :unread, false) -> []
       entry_line?(subject) and choice(prompt).entry == nil -> []
       left?(subject) and (choice(prompt).once_only or not known_caller?(subject)) -> []
       left?(subject) -> [@always]
@@ -231,7 +270,9 @@ defmodule PrismWeb.SystemLayer.Question do
   def headline(assigns) do
     line = line(assigns.subject)
     visitor = visitor(assigns.subject)
-    {caller, verb} = said_by(name(assigns.subject.caller), line, visitor)
+
+    {caller, verb} =
+      said_by(name(assigns.subject.caller, caller_name(assigns.subject)), line, visitor)
 
     assigns =
       assign(assigns,
@@ -356,16 +397,17 @@ defmodule PrismWeb.SystemLayer.Question do
   @doc """
   Who started a run, by the name a person knows it by: `:you`; a tincture
   or an assistant by its own name alone (`{:named, "q-asker"}`), which
-  Details names in full (`caller_words/1`); and a caller with no name of
-  its own by the card's words for it (`{:words, "a schedule (…abc123)"}`).
+  Details names in full (`caller_words/2`); and any other caller by the
+  card's words for it, with the name read for it where there is one
+  (`{:words, "the schedule nightly"}`).
   """
-  @spec name(String.t()) :: :you | {:named, String.t()} | {:words, String.t()}
-  def name(text) do
+  @spec name(String.t(), String.t() | nil) :: :you | {:named, String.t()} | {:words, String.t()}
+  def name(text, caller_name \\ nil) do
     case Caller.decode(text) do
       {:ok, :person} -> :you
       {:ok, {:agent, name}} -> {:named, name}
       {:ok, {:tincture, ref}} -> {:named, app_name(ref)}
-      _other -> {:words, caller_words(text)}
+      _other -> {:words, caller_words(text, caller_name)}
     end
   end
 
@@ -389,20 +431,28 @@ defmodule PrismWeb.SystemLayer.Question do
   @doc """
   Who started a run, from its caller's text (`Prima.Question.Caller`), as
   a person reads it: "you", the assistant's name, the tincture's publisher
-  and name, or for a device, a key, a schedule and a webhook the kind and the
-  end of its id. `any`, a standing answer's caller, is anyone.
+  and name, a key, a schedule or a webhook by its kind and `caller_name`,
+  the name the person reads for it (`Sanctum.Questions.pending/2`), and
+  a device, or a key, schedule or webhook no name was read for, by its
+  kind and the end of its id. `any`, a standing answer's caller, is
+  anyone.
   """
-  @spec caller_words(String.t()) :: String.t()
-  def caller_words(text) do
+  @spec caller_words(String.t(), String.t() | nil) :: String.t()
+  def caller_words(text, caller_name \\ nil) do
     if text == Caller.any() do
       "anyone"
     else
       case Caller.decode(text) do
-        {:ok, caller} -> words(caller)
+        {:ok, caller} -> words(caller, caller_name)
         {:error, _unread} -> "someone CYFR does not know"
       end
     end
   end
+
+  defp words({:key, _id}, name) when is_binary(name), do: "the API key #{name}"
+  defp words({:schedule, _id}, name) when is_binary(name), do: "the schedule #{name}"
+  defp words({:webhook, _id}, name) when is_binary(name), do: "the webhook #{name}"
+  defp words(caller, _name), do: words(caller)
 
   defp words(:person), do: "you"
   defp words(:unknown), do: "someone CYFR does not know"
@@ -419,6 +469,8 @@ defmodule PrismWeb.SystemLayer.Question do
   end
 
   defp known_caller?(%{caller: caller}), do: caller != Caller.encode(:unknown)
+
+  defp caller_name(subject), do: Map.get(subject, :caller_name)
 
   # The person whose visit of a shared tincture ran, by their name; nil
   # for any other run.
@@ -440,7 +492,8 @@ defmodule PrismWeb.SystemLayer.Question do
       assign(assigns,
         subject: assigns.prompt.subject,
         line: line(assigns.prompt.subject),
-        always: @always in offered(assigns.prompt)
+        always: @always in offered(assigns.prompt),
+        unread: Map.get(assigns.prompt, :unread, false)
       )
 
     ~H"""
@@ -462,8 +515,13 @@ defmodule PrismWeb.SystemLayer.Question do
         reads the secret, this run starts no other reagent and calls no tool, and its output is
         masked of the value. Allow it only for a reagent you trust with this secret.
       </p>
+      <%!-- The card's last read of the question failed: it offers
+        nothing the store may no longer take, until a read answers. --%>
+      <p :if={@unread} class="mb-3 text-sm text-amber-200" data-test="question-unread">
+        CYFR could not read this question again, so it offers no answer until it can.
+      </p>
       <p :if={left?(@subject)} class="mb-3 text-sm text-gray-300" data-test="question-left">
-        {left_words(@always, visitor(@subject), entry_line?(@subject))}
+        {left_words(@always, visitor(@subject))}
       </p>
       <%!-- An answer that lasts on a shared tincture's line serves
         everyone it is shared with, so the card says so. --%>
@@ -520,7 +578,7 @@ defmodule PrismWeb.SystemLayer.Question do
             >
               <dt class="text-gray-400">Started by</dt>
               <dd class="[overflow-wrap:anywhere]" data-test="question-started-by">
-                {caller_words(@subject.caller)}
+                {caller_words(@subject.caller, caller_name(@subject))}
               </dd>
               <%= if visitor(@subject) do %>
                 <dt class="text-gray-400">Visited by</dt>
@@ -655,7 +713,10 @@ defmodule PrismWeb.SystemLayer.Question do
 
       <fieldset class="min-w-0 border-0 p-0" data-test="question-caller-row">
         <legend class="mb-2 text-sm text-gray-300 [overflow-wrap:anywhere]">
-          <.group_name caller={@prompt.subject.caller} />
+          <.group_name
+            caller={@prompt.subject.caller}
+            caller_name={caller_name(@prompt.subject)}
+          />
         </legend>
         <div class="grid grid-cols-2 gap-2 sm:flex sm:flex-nowrap">
           <.option
@@ -674,12 +735,13 @@ defmodule PrismWeb.SystemLayer.Question do
   end
 
   attr :caller, :string, required: true
+  attr :caller_name, :string, default: nil
 
   # The caller's group's name: "For you", or "For" and the caller's name in
   # italics, as the sentence draws it.
   defp group_name(assigns) do
     {name, you} =
-      case name(assigns.caller) do
+      case name(assigns.caller, assigns.caller_name) do
         :you -> {nil, "you"}
         {:named, name} -> {name, nil}
         {:words, words} -> {words, nil}
@@ -692,35 +754,19 @@ defmodule PrismWeb.SystemLayer.Question do
     """
   end
 
-  # What a left card says of itself: Always only where the card offers
-  # it, and Don't allow, which every left card offers, as no once.
-  defp left_words(true = _always_offered, nil, entry?),
-    do:
-      "Nobody was watching this run, so it stopped here. This waits for your answer: " <>
-        left_always("its next run", entry?) <> " " <> left_no("its next run")
+  # What a left card says of itself: that its attempt ended at the
+  # question, a visit's that its visitor waits; what Always does, only
+  # where the card offers it; and Don't allow, which every left card
+  # offers, as no once. It guesses no reason the attempt ended and
+  # promises no next run: a schedule that fires once has none.
+  defp left_words(always_offered, visitor) do
+    [ended(visitor), if(always_offered, do: @left_always), @left_no]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join(" ")
+  end
 
-  defp left_words(false, nil, _entry?),
-    do: "Nobody was watching this run, so it stopped here. " <> left_no("its next run")
-
-  # A visit's run was watched by its visitor, who waits for the answer.
-  defp left_words(true, visitor, entry?),
-    do:
-      "#{visitor} is waiting for you, so the visit stopped here. " <>
-        left_always("their next visit", entry?) <> " " <> left_no("their next visit")
-
-  defp left_words(false, visitor, _entry?),
-    do:
-      "#{visitor} is waiting for you, so the visit stopped here. " <> left_no("their next visit")
-
-  # On a line whose allow names an entry, Always allows the entry chosen
-  # and no more (`Sanctum.Questions`): a run that uses another, or names
-  # none while several are allowed, still asks.
-  defp left_always(next, false = _entry_line), do: "Always lets #{next} through."
-
-  defp left_always(next, true),
-    do: "Always lets through #{next} that uses the entry chosen here."
-
-  defp left_no(next), do: "Don't allow puts it away and keeps nothing: #{next} asks again."
+  defp ended(nil), do: "This attempt ended at a question."
+  defp ended(visitor), do: "#{visitor} is waiting for you, so the visit stopped here."
 
   defp label(@once), do: "This time only"
   defp label(@always), do: "Always"

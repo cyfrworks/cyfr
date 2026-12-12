@@ -315,6 +315,13 @@ defmodule Sanctum.QuestionsTest do
 
   defp execution(id), do: Arca.Repo.get!(Arca.Schemas.Execution, id)
 
+  defp hook_name(person, id) do
+    {:ok, %{name: name}} =
+      Arca.WebhookStorage.get_created_webhook(Context.actor(person.ctx), person.ctx.user_id, id)
+
+    name
+  end
+
   defp by_key(person, run, n),
     do: Arca.Questions.by_key(Context.actor(person.ctx), person.ctx.user_id, run.attempt_id, n)
 
@@ -1355,6 +1362,66 @@ defmodule Sanctum.QuestionsTest do
       assert {:ok, %{questions: [%{ref: ^ref}]}} = call(person.ctx, "pending", %{"ref" => ref})
       assert {:ok, %{questions: []}} = call(person.ctx, "pending", %{"ref" => "q_other"})
       _ = run
+    end
+
+    # A card names the schedule, webhook or key that started a run by the
+    # name the person reads for it, and nothing of another person's.
+    test "pending names a run's key, schedule or webhook as the person reads it, and no key " <>
+           "another person made",
+         person do
+      n = System.unique_integer([:positive])
+      other = person!("questions-key-maker")
+      actor = Context.actor(person.ctx)
+
+      key! = fn name, maker ->
+        :ok =
+          Arca.ApiKeyStorage.create_key(
+            person.ctx.instance,
+            %{
+              name: name,
+              key_hash: :crypto.hash(:sha256, name),
+              key_prefix: "cyfr_sk_",
+              scope: "[]",
+              ip_allowlist: nil,
+              created_by: maker,
+              athanor_id: person.ctx.athanor_id
+            },
+            Arca.Test.Actor.issuance(maker)
+          )
+
+        {:ok, %{id: id}} = Arca.ApiKeyStorage.get_key(actor, name)
+        id
+      end
+
+      {:ok, schedule} =
+        Arca.CronSchedule.create(actor, %{
+          user_id: person.ctx.user_id,
+          athanor_id: person.ctx.athanor_id,
+          name: "nightly-#{n}",
+          cron_expression: "0 3 * * *",
+          reference: "r:local.tables",
+          resolved_reference: @reagent,
+          next_run_at: DateTime.add(DateTime.utc_now(), 3_600, :second),
+          cap: 0
+        })
+
+      {:ok, %{id: hook}} = Arca.WebhookStorage.get_by_slug(person.ctx.instance, webhook!(person))
+
+      named = [
+        {"key:" <> key!.("mine-#{n}", person.ctx.user_id), "mine-#{n}"},
+        {"key:" <> key!.("theirs-#{n}", other.ctx.user_id), nil},
+        {"schedule:" <> schedule.id, "nightly-#{n}"},
+        {"webhook:" <> hook, hook_name(person, hook)},
+        {"key:key_gone", nil},
+        {"agent:aqua", nil}
+      ]
+
+      for {caller, expected} <- named do
+        {_run, ref} = open!(person, caller: caller)
+
+        assert {:ok, %{questions: [%{ref: ^ref, caller_name: ^expected}]}} =
+                 call(person.ctx, "pending", %{"ref" => ref})
+      end
     end
 
     test "allow once decides the question, writes no permission, announces once", person do

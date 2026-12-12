@@ -1380,6 +1380,219 @@ defmodule PrismWeb.SystemLayerQuestionTest do
   # Leaving
   # ---------------------------------------------------------------------------
 
+  describe "read again in place" do
+    # The store alone holds a question's state: the layer reads it again
+    # whenever it may have changed, and a card put away keeps its mark.
+    test "a card put away stays away when its run ends past its deadline, read again as left",
+         setup do
+      import Ecto.Query
+
+      view = screen!(setup)
+      {run, ref} = Q.open!(setup.ctx, setup.reagent)
+      id = Prompt.question_id(ref)
+      shows!(view, id)
+
+      view |> element(~s([data-test="prompt-close"])) |> render_click()
+      assert open_prompt(view) == nil
+
+      # The run's deadline passes and the run ends: its question is left,
+      # waiting for always or no, announced expired and then opened.
+      past = DateTime.add(DateTime.utc_now(), -1, :second)
+
+      {1, _} =
+        Arca.Repo.update_all(from(q in Arca.Schemas.Question, where: q.ref == ^ref),
+          set: [deadline: past]
+        )
+
+      {:ok, %{closed_questions: [%{state: "left"}] = closed}} =
+        Arca.Execution.record_end(
+          Prima.Actor.in_athanor(setup.ctx.instance, setup.ctx.athanor_id),
+          run.execution_id,
+          "failed",
+          %{completed_at: DateTime.utc_now(), duration_ms: 1},
+          run.attempt_id,
+          grant: :stored,
+          verify: fn _grant -> :ok end
+        )
+
+      :ok = Opus.Record.questions_ended(setup.ctx.instance, setup.ctx.athanor_id, closed)
+
+      wait_until(
+        fn ->
+          match?(
+            %{current: nil, queue: [%{id: ^id, away: true, subject: %{state: "left"}}]},
+            layer_assigns(view)
+          )
+        end,
+        2_000,
+        "the card read again as left, still away"
+      )
+
+      assert open_prompt(view) == nil
+
+      # The top bar's press draws it again, as the store holds it now.
+      view |> with_target("#system-layer") |> render_click("bring_back", %{})
+      shows!(view, id)
+      assert has_element?(view, ~s([data-test="question"][data-state="left"]))
+      end_views()
+    end
+
+    test "a held card whose chosen entry is deleted clears the choice and offers it no more; " <>
+           "Always with an entry still offered is kept",
+         setup do
+      reagent = mailer!(setup.ctx)
+      gone = key_entry!(setup.ctx, "gone")
+      kept = key_entry!(setup.ctx, "kept")
+      line = "credential key api.example.com"
+      view = screen!(setup)
+
+      {_run, ref} =
+        Q.open!(setup.ctx, reagent,
+          request: %{
+            line: {:credential, {"key", "api.example.com"}},
+            summary: line,
+            operation: line,
+            connection: "gone"
+          }
+        )
+
+      id = Prompt.question_id(ref)
+      shows!(view, id)
+
+      entries = fn ->
+        view
+        |> render()
+        |> find(~s([data-test="question-entry"]))
+        |> Enum.map(
+          &{hd(LazyHTML.attribute(&1, "data-entry")), LazyHTML.attribute(&1, "aria-checked")}
+        )
+      end
+
+      assert Enum.sort(entries.()) ==
+               Enum.sort([{entry_value(gone), ["true"]}, {entry_value(kept), ["false"]}])
+
+      # The entry the card chose is deleted on another page.
+      assert :ok = Sanctum.Vault.delete(setup.ctx, gone.id)
+
+      wait_until(
+        fn -> entries.() == [{entry_value(kept), ["false"]}] end,
+        2_000,
+        "the card read again without the deleted entry"
+      )
+
+      assert offered(view) == []
+
+      assert has_element?(
+               view,
+               ~s([data-test="question-said"]),
+               "The entry you chose is no longer one this question can use."
+             )
+
+      view
+      |> element(~s([data-test="question-entry"][data-entry="#{entry_value(kept)}"]))
+      |> render_click()
+
+      choose(view, "allow_always_this_caller")
+      assert_receive {:answered, ^ref}
+      assert [%{vault_entry_id: kept_id}] = Q.standing(setup.ctx, "mailer")
+      assert kept_id == kept.id
+      end_views()
+    end
+
+    test "a left card of a once schedule's run names the schedule and promises no next run",
+         setup do
+      import Ecto.Query
+
+      {:ok, schedule} =
+        Arca.CronSchedule.create(Context.actor(setup.ctx), %{
+          user_id: setup.ctx.user_id,
+          athanor_id: setup.ctx.athanor_id,
+          name: "morning-reminder",
+          cron_expression: "0 3 * * *",
+          once: true,
+          reference: "r:local.tables",
+          resolved_reference: "r:local.tables:1.0.0",
+          next_run_at: DateTime.add(DateTime.utc_now(), 3_600, :second),
+          cap: 0
+        })
+
+      # Its one fire is spent: the row is marked deleted, as a once
+      # schedule's is when its run ends.
+      {1, _} =
+        Arca.Repo.update_all(from(s in Arca.Schemas.CronSchedule, where: s.id == ^schedule.id),
+          set: [status: "deleted", next_run_at: nil]
+        )
+
+      view = screen!(setup)
+      run = Q.run!(setup.ctx, setup.reagent, caller: "schedule:" <> schedule.id)
+
+      assert {:answer, :asked} =
+               Sanctum.Questions.ask(%{setup.ctx | origin: :schedule}, run, 1, Q.request())
+
+      {:ok, [%{ref: ref, state: "left"}]} = Sanctum.Questions.pending(setup.ctx)
+      shows!(view, Prompt.question_id(ref))
+
+      assert heading(view) =~ "The schedule morning-reminder is trying to use tables"
+
+      assert has_element?(
+               view,
+               ~s([data-test="question-started-by"]),
+               "the schedule morning-reminder"
+             )
+
+      assert has_element?(
+               view,
+               ~s([data-test="question-group-caller"]),
+               "the schedule morning-reminder"
+             )
+
+      [left] = find(render(view), ~s([data-test="question-left"]))
+
+      assert left |> LazyHTML.text() |> String.split() |> Enum.join(" ") ==
+               "This attempt ended at a question. Always lets matching calls through from now " <>
+                 "on, if any come. Don't allow keeps nothing."
+
+      html = render(view)
+      refute html =~ "next run"
+      refute html =~ "Nobody was watching"
+      refute html =~ String.slice(schedule.id, -6, 6)
+      end_views()
+    end
+
+    test "a card whose read fails offers no answer until a read answers" do
+      {:ok, prompt} =
+        Prompt.question(%{
+          ref: "q_unread",
+          state: "open",
+          entries: [],
+          preview: %{
+            "publisher" => "local",
+            "name" => "mailer",
+            "line" => "http api.example.com",
+            "title" => "http api.example.com",
+            "summary" => "",
+            "operation" => "https://api.example.com:443",
+            "caller" => "person",
+            "deadline" => DateTime.to_iso8601(DateTime.add(DateTime.utc_now(), 60)),
+            "masked" => false,
+            "visitor" => nil,
+            "shared" => false
+          }
+        })
+
+      assert Question.offered(prompt) == ["allow_once", "allow_always_this_caller"]
+      unread = Map.put(prompt, :unread, true)
+      assert Question.offered(unread) == []
+
+      assert render_component(&Question.card/1, prompt: unread) =~
+               "CYFR could not read this question again, so it offers no answer until it can."
+
+      # A read that answers replaces the card, and it offers again.
+      assert Question.offered(Question.reconcile(unread, prompt)) ==
+               ["allow_once", "allow_always_this_caller"]
+    end
+  end
+
   describe "the card leaves" do
     test "when it is answered on another screen, and when its run ends, expired or withdrawn",
          setup do
@@ -1729,10 +1942,10 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
     # Always on a credential line allows the entry chosen and nothing
     # more: a run of the same caller that uses another entry, or names
-    # none while several are allowed, still asks, so a left card promises
-    # only the run that uses the entry chosen.
+    # none while several are allowed, still asks, so a left card's Always
+    # speaks of matching calls and promises no next run.
     for named <- [nil, "spare"] do
-      test "a left credential card's Always promises the next run that uses the entry chosen, " <>
+      test "a left credential card's Always lets matching calls through, " <>
              "the run naming #{inspect(named)}",
            setup do
         reagent = mailer!(setup.ctx)
@@ -1781,7 +1994,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         assert has_element?(
                  view,
                  ~s([data-test="question-left"]),
-                 "Always lets through its next run that uses the entry chosen here."
+                 "Always lets matching calls through from now on, if any come."
                )
 
         # The person chooses main, already allowed, and answers Always.
@@ -1982,9 +2195,8 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       assert has_element?(
                view,
                ~s([data-test="question-left"]),
-               "Nobody was watching this run, so it stopped here. This waits for your answer: " <>
-                 "Always lets its next run through. Don't allow puts it away and keeps nothing: " <>
-                 "its next run asks again."
+               "This attempt ended at a question. Always lets matching calls through from now " <>
+                 "on, if any come. Don't allow keeps nothing."
              )
 
       end_views()
@@ -2062,7 +2274,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
           ] do
         assert Question.offered(prompt) == []
         html = render_component(&Question.card/1, prompt: prompt)
-        assert html =~ "Nobody was watching this run, so it stopped here."
+        assert html =~ "This attempt ended at a question."
         refute html =~ "Always lets"
       end
 
@@ -2108,24 +2320,23 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         |> Enum.join(" ")
       end
 
-      run_no = "Don't allow puts it away and keeps nothing: its next run asks again."
-      visit_no = "Don't allow puts it away and keeps nothing: their next visit asks again."
+      no = "Don't allow keeps nothing."
 
       # A credential line no entry fits offers no Always.
       assert words.(left.("credential api_key api.example.com", nil)) ==
-               "Nobody was watching this run, so it stopped here. " <> run_no
+               "This attempt ended at a question. " <> no
 
       assert words.(left.("credential api_key api.example.com", "Vera Visitor")) ==
-               "Vera Visitor is waiting for you, so the visit stopped here. " <> visit_no
+               "Vera Visitor is waiting for you, so the visit stopped here. " <> no
 
       assert words.(left.("http api.example.com", "Vera Visitor")) ==
-               "Vera Visitor is waiting for you, so the visit stopped here. Always lets their " <>
-                 "next visit through. " <> visit_no
+               "Vera Visitor is waiting for you, so the visit stopped here. Always lets " <>
+                 "matching calls through from now on, if any come. " <> no
     end
 
-    # A visit's secret card with an entry to choose: Always holds only for
-    # the visit that uses the entry chosen, as a credential line's does.
-    test "a visit's left secret card promises their next visit that uses the entry chosen" do
+    # A visit's secret card with an entry to choose: its words keep the
+    # visitor and promise no next visit.
+    test "a visit's left secret card keeps the visitor and promises no next visit" do
       {:ok, prompt} =
         Prompt.question(%{
           ref: "q_left_visit_secret",
@@ -2165,9 +2376,8 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         |> Enum.join(" ")
 
       assert words ==
-               "Vera Visitor is waiting for you, so the visit stopped here. Always lets through " <>
-                 "their next visit that uses the entry chosen here. Don't allow puts it away and " <>
-                 "keeps nothing: their next visit asks again."
+               "Vera Visitor is waiting for you, so the visit stopped here. Always lets matching " <>
+                 "calls through from now on, if any come. Don't allow keeps nothing."
     end
   end
 end
