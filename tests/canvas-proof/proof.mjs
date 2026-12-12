@@ -22,9 +22,9 @@
 // A browser that cannot launch fails its steps and is recorded absent, never
 // as a pass.
 //
-// The measurement (Chromium) times 20 frame opens (the chord that moves to
+// The measurement (Chromium) times 60 frame opens (the chord that moves to
 // a thread to the shell's receipt of its live canvas frame's `ready`) and
-// 20 validations (the chord to the shell's receipt of the validation
+// 60 validations (the chord to the shell's receipt of the validation
 // frame's `ready`) on `performance.now()` in the shell's document, read
 // through an init script (INSTRUMENT) that records the chord and wraps the
 // shell's port handlers.
@@ -128,7 +128,10 @@ const VIEWPORTS = {
 };
 
 const CLOCK = "performance.now() in the shell's document, Chromium";
-const SAMPLES = 20;
+// Sixty of each, so a p95 by nearest rank is the fourth-largest sample: a
+// stray slow sample or three on a shared runner moves it not, where of
+// twenty the second-largest was the p95.
+const SAMPLES = 60;
 // The p95 each number must not exceed, in milliseconds, at either viewport,
 // by host class: `reference` is the host the budget was stated on, and
 // `github-hosted` uses 200 ms to catch gross regressions across runner CPU

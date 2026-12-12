@@ -362,12 +362,12 @@ thread and archives it.
 - A **frame open** runs from the chord's mark to the shell's receipt of
   that thread's canvas frame's `ready`: the chord's mark, then `ready` of a
   live canvas frame never seen before, drawing the sample's thread, with
-  no validation frame's `ready` between. Each of the 20 samples shows a
+  no validation frame's `ready` between. Each of the 60 samples shows a
   thread whose canvas has its working version already activated
   (`measure`), so the move opens it live at once.
 - A **validation** runs from the chord's mark to the shell's receipt of
   the validation frame's `ready`, and the sample's thread then shows live.
-  Before each of the 20 samples a new version of `measure` is written, so
+  Before each of the 60 samples a new version of `measure` is written, so
   the move validates it first.
 
 Before the samples count, the instrument is checked on one validation and
@@ -379,7 +379,7 @@ Prism (the versions document's working version) and the canvas answers and
 opens. A sample with no `ready` within 10 s fails the run, and no sample is
 dropped from the counts. The record carries, per viewport, the date, the
 host (its name, CPU model, core count and host class), Chromium's version,
-the viewport, the sample counts (20 and 20), every sample, and the p50 and
+the viewport, the sample counts (60 and 60), every sample, and the p50 and
 p95 in milliseconds of each number, labelled with its clock.
 
 **The budget.** Each number's p95 is bound to its canvas budget
@@ -387,7 +387,9 @@ p95 in milliseconds of each number, labelled with its clock.
 viewports: on the `reference` class, the host the budget was stated on, a
 frame open within 100 ms and a validation within 100 ms; on the
 `github-hosted` class, the GitHub-hosted runner, each within 200 ms to catch
-gross regressions across CPU models outside our control. A run
+gross regressions across CPU models outside our control. Each p95 is
+taken by nearest rank over sixty samples, the fourth-largest, so one to
+three stray slow samples on a shared runner do not fail a run. A run
 names its class with `CANVAS_PROOF_HOST_CLASS` (`reference` when unset),
 which `run.sh` hands the proof, and the record carries it as `host.class`.
 A p95 over its class's budget, or a measurement with no p95 to hold to it,
