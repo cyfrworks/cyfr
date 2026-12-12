@@ -871,6 +871,14 @@ defmodule Sanctum.QuestionsTest do
       assert {:ok, [%{entries: [%{vault_entry_id: ^first_id, allowed: true} | _]}]} =
                Questions.pending(person.ctx, named)
 
+      # The entry the run named is marked so, after the allowed one; a
+      # question whose run named none marks none.
+      assert {:ok, [%{entries: [%{named: false}, %{vault_entry_id: named_id, named: true}]}]} =
+               Questions.pending(person.ctx, named)
+
+      assert named_id == second.id
+      assert Enum.map(offered, & &1.named) == [false, false]
+
       assert {:ok, %{state: "allowed"}} =
                Questions.answer(person.ctx, named, always("allow"), %{vault_entry_id: second.id})
 
@@ -1032,6 +1040,26 @@ defmodule Sanctum.QuestionsTest do
 
       assert {:answer, :allowed} =
                Questions.ask(asking(person.ctx, :schedule), run!(person), 1, request())
+    end
+
+    test "a no on a left card keeps nothing: it waits no more and the next unwatched run " <>
+           "asks again",
+         person do
+      run = run!(person)
+
+      assert {:answer, :asked} = Questions.ask(asking(person.ctx, :schedule), run, 1, request())
+      assert {:ok, %{state: "left", ref: ref}} = by_key(person, run, 1)
+
+      assert {:ok, %{state: "denied"}} = Questions.answer(person.ctx, ref, once("deny"))
+      assert %{state: "denied", standing_answer_id: nil} = row(person.ctx, ref)
+      assert standing(person.ctx) == []
+      assert {:ok, []} = Questions.pending(person.ctx)
+
+      next = run!(person)
+      assert {:answer, :asked} = Questions.ask(asking(person.ctx, :schedule), next, 1, request())
+      assert {:ok, %{state: "left", ref: again}} = by_key(person, next, 1)
+      assert again != ref
+      assert {:ok, [%{ref: ^again, state: "left"}]} = Questions.pending(person.ctx)
     end
 
     test "an always on a left card closes the other left cards of its line it covers, one " <>

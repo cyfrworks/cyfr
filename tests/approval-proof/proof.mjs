@@ -24,7 +24,8 @@
 //                      allow" refuses the call and keeps nothing
 //   named_entry        a run naming none of her entries is refused at
 //                      admission; a run naming OpenAI Home is asked for it,
-//                      though an answer allows OpenAI Work
+//                      though an answer allows OpenAI Work, its card
+//                      checking OpenAI Home as it opens
 //   revocation         OpenAI Work revoked on the Vault page: its next use
 //                      is refused, and the next run's card offers OpenAI
 //                      Home alone
@@ -1080,16 +1081,16 @@ async function main() {
     const askedD1 = await lineAsked(d1, HOME.name);
     const refD1 = askedD1.row && askedD1.row.ref;
     const cardD1 = await cardOf(page, refD1, "root D's card");
-    // As the card opens it checks the first allowed entry, else the
-    // suggested one, else the first (`PrismWeb.SystemLayer.Question`).
+    // As the card opens it checks the entry the run named, else the first
+    // allowed, else the suggested one, else the first
+    // (`PrismWeb.SystemLayer.Question`).
     const checkedOnOpen = cardD1 && cardD1.open ? cardD1.entries.filter((e) => e.checked).map((e) => e.name) : null;
-    const homeCheckedD1 = await checkEntry(page, HOME);
     const answeredD1 = await answerCard(page, refD1, CARD.once);
     const decidedD1 = await decisionOf(d1);
     setQuestion("d1", questionRow(d1, askedD1, answeredBy("allowed", HOME)));
     const namedState = await stateHolds();
     record.named_entry = {
-      unnamed, named, asked: askedD1, card: cardD1, checked_on_open: checkedOnOpen, home_checked: homeCheckedD1,
+      unnamed, named, asked: askedD1, card: cardD1, checked_on_open: checkedOnOpen,
       answered: answeredD1, decided: decidedD1, state: namedState.compared,
     };
     if (!row("named_entry",
@@ -1097,12 +1098,12 @@ async function main() {
         same(named, { admitted: true, needs: OPENAI_NEEDS }) &&
         askedAs(askedD1, d1, "pending", { state: "open", vault_entry_id: ids[HOME.name] }) &&
         same(cardD1, cardExpected(refD1, "openai", NAME, [
-          offered(WORK, { checked: true, allowed: true, suggested: true }), offered(HOME),
+          offered(WORK, { allowed: true, suggested: true }), offered(HOME, { checked: true }),
         ])) &&
-        homeCheckedD1 && answeredD1 && same(decidedD1, allowedWith(HOME)) && namedState.held,
+        answeredD1 && same(decidedD1, allowedWith(HOME)) && namedState.held,
       `a run naming "${ACCOUNT}", none of her entries, is refused at admission (connection_not_granted); the ` +
-        "tincture's run naming OpenAI Home is asked for it though OpenAI Work is allowed, and \"This time only\" " +
-        "with OpenAI Home allows that call; the whole state is the model",
+        "tincture's run naming OpenAI Home is asked for it though OpenAI Work is allowed, its card checking " +
+        "OpenAI Home as it opens, and \"This time only\" allows that call; the whole state is the model",
       { unnamed, named, asked: askedD1, card: cardD1, checked_on_open: checkedOnOpen, decided: decidedD1,
         state: namedState.compared })) return;
 

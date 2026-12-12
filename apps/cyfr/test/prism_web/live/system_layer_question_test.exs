@@ -1684,27 +1684,45 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       assert LazyHTML.attribute(first, "data-suggested") == []
       assert LazyHTML.attribute(second, "data-allowed") == []
       assert LazyHTML.attribute(second, "data-suggested") != []
-      # The allowed one is chosen as the card opens.
-      assert LazyHTML.attribute(first, "aria-checked") == ["true"]
-      assert LazyHTML.attribute(second, "aria-checked") == ["false"]
+      # The entry the run named is chosen as the card opens.
+      assert LazyHTML.attribute(first, "aria-checked") == ["false"]
+      assert LazyHTML.attribute(second, "aria-checked") == ["true"]
 
-      # The person chooses the default, then answers always: the answer
-      # names it.
-      view
-      |> element(~s([data-test="question-entry"][data-entry="#{entry_value(default)}"]))
-      |> render_click()
+      # A press chooses another, and another press the named one again.
+      for chosen <- [allowed, default] do
+        view
+        |> element(~s([data-test="question-entry"][data-entry="#{entry_value(chosen)}"]))
+        |> render_click()
 
-      assert has_element?(
-               view,
-               ~s([data-test="question-entry"][data-entry="#{entry_value(default)}"][aria-checked="true"])
-             )
+        assert has_element?(
+                 view,
+                 ~s([data-test="question-entry"][data-entry="#{entry_value(chosen)}"][aria-checked="true"])
+               )
+      end
 
+      # Always names the entry chosen, so the next run naming it passes
+      # unasked.
       choose(view, "allow_always_this_caller")
       assert_receive {:answered, ^ref}
       assert Q.row(setup.ctx, ref).state == "allowed"
 
       assert Enum.sort(Enum.map(Q.standing(setup.ctx, "mailer"), & &1.vault_entry_id)) ==
                Enum.sort([allowed.id, default.id])
+
+      assert {:answer, {:allowed, %{vault_entry_id: used}}} =
+               Sanctum.Questions.ask(
+                 %{setup.ctx | origin: :interactive},
+                 Q.run!(setup.ctx, reagent),
+                 1,
+                 Q.request(
+                   line: {:credential, {"key", "api.example.com"}},
+                   summary: line,
+                   operation: line,
+                   connection: "first"
+                 )
+               )
+
+      assert used == default.id
 
       end_views()
     end
@@ -1833,6 +1851,45 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       end_views()
     end
 
+    test "Don't allow on a left card keeps nothing: a new screen draws no card, and the next " <>
+           "unwatched run leaves a new one",
+         setup do
+      view = screen!(setup)
+
+      left! = fn ->
+        run = Q.run!(setup.ctx, setup.reagent)
+
+        assert {:answer, :asked} =
+                 Sanctum.Questions.ask(%{setup.ctx | origin: :schedule}, run, 1, Q.request())
+
+        {:ok, %{ref: ref, state: "left"}} =
+          Arca.Questions.by_key(Context.actor(setup.ctx), setup.user.user_id, run.attempt_id, 1)
+
+        ref
+      end
+
+      ref = left!.()
+      id = Prompt.question_id(ref)
+      shows!(view, id)
+
+      view |> element(~s([data-test="prompt-dismiss"])) |> render_click()
+      assert_receive {:answered, ^ref}
+      assert %{state: "denied", standing_answer_id: nil} = Q.row(setup.ctx, ref)
+      assert Q.standing(setup.ctx) == []
+      assert open_prompt(view) == nil
+
+      # It waits no more: a screen opened now draws no card.
+      again = screen!(setup)
+      assert open_prompt(again) == nil
+
+      # The next run that meets the line asks again, on a new card.
+      next = left!.()
+      assert next != ref
+      shows!(again, Prompt.question_id(next))
+      assert has_element?(again, ~s([data-test="question"][data-state="left"]))
+      end_views()
+    end
+
     # A left question waits past its run's deadline, for its answer alone.
     test "a question its run left counts down to nothing and says it waits for an answer",
          setup do
@@ -1853,7 +1910,8 @@ defmodule PrismWeb.SystemLayerQuestionTest do
                view,
                ~s([data-test="question-left"]),
                "Nobody was watching this run, so it stopped here. This waits for your answer: " <>
-                 "Always lets its next run through."
+                 "Always lets its next run through. Don't allow puts it away and keeps nothing: " <>
+                 "its next run asks again."
              )
 
       end_views()
