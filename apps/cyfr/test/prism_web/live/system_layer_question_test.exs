@@ -1998,5 +1998,56 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       assert Question.offered(offering) == ["allow_always_this_caller"]
       assert render_component(&Question.card/1, prompt: offering) =~ "Always lets"
     end
+
+    # Every left card says what its Don't allow does, a visit's in its own
+    # words, and Always only where the card offers it.
+    test "a left card says what Don't allow does, with or without Always, for a run or a visit" do
+      left = fn line, visitor ->
+        {:ok, prompt} =
+          Prompt.question(%{
+            ref: "q_left_no",
+            state: "left",
+            entries: [],
+            preview: %{
+              "publisher" => "local",
+              "name" => "mailer",
+              "line" => line,
+              "title" => line,
+              "summary" => "",
+              "operation" => "GET https://api.example.com/",
+              "caller" => "person",
+              "deadline" => DateTime.to_iso8601(DateTime.utc_now()),
+              "masked" => false,
+              "visitor" => visitor,
+              "shared" => false
+            }
+          })
+
+        prompt
+      end
+
+      words = fn prompt ->
+        render_component(&Question.card/1, prompt: prompt)
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(~s([data-test="question-left"]))
+        |> LazyHTML.text()
+        |> String.split()
+        |> Enum.join(" ")
+      end
+
+      run_no = "Don't allow puts it away and keeps nothing: its next run asks again."
+      visit_no = "Don't allow puts it away and keeps nothing: their next visit asks again."
+
+      # A credential line no entry fits offers no Always.
+      assert words.(left.("credential api_key api.example.com", nil)) ==
+               "Nobody was watching this run, so it stopped here. " <> run_no
+
+      assert words.(left.("credential api_key api.example.com", "Vera Visitor")) ==
+               "Vera Visitor is waiting for you, so the visit stopped here. " <> visit_no
+
+      assert words.(left.("http api.example.com", "Vera Visitor")) ==
+               "Vera Visitor is waiting for you, so the visit stopped here. Always lets their " <>
+                 "next visit through. " <> visit_no
+    end
   end
 end
