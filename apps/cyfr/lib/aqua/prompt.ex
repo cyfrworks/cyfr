@@ -285,6 +285,9 @@ defmodule Aqua.Prompt do
                    "room as Aqua's turn, which hands the job back to whoever set it. In a daily " <>
                    "thread a wake due another day fires in that day's thread, so its line carries " <>
                    "what the job needs.\n" <>
+                   "- An app you make to be shared keeps its data in its own state, never in a " <>
+                   "chat's: a visitor reads the owner's state, and a chat's state is its " <>
+                   "canvas's alone.\n" <>
                    "- A call that fails: read why, adjust and try once more, never the same failing " <>
                    "call twice. A run that stopped at a question waits for its person's answer " <>
                    "on their screen; `authorization_required` is answered by one retry, then by saying the reagent is " <>
