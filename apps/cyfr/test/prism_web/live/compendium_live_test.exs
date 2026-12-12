@@ -155,7 +155,10 @@ defmodule PrismWeb.CompendiumLiveTest do
              }
 
       answer_ask(view)
-      assert {:error, :not_found} = Compendium.Registry.get(ctx, "own-tool", "1.0.0", "local", "r")
+
+      assert {:error, :not_found} =
+               Compendium.Registry.get(ctx, "own-tool", "1.0.0", "local", "r")
+
       assert {:ok, %{status: "deleted"}} = Arca.CronSchedule.get(actor, schedule.id)
       assert {:ok, []} = Arca.WebhookStorage.list_webhooks(actor)
     end
