@@ -320,7 +320,7 @@ func handleToolError(err error, prefix ...string) error {
 // Execute prints them verbatim as the command's final line.
 func forAPerson(err error) error {
 	if unreachable := (*mcp.UnreachableError)(nil); errors.As(err, &unreachable) {
-		return fmt.Errorf("CYFR could not be reached at %s (%s). Check that it is running there, or name the CYFR this command line uses: cyfr context add <name> <address> (or --url for one command).", unreachable.Address, unreachable.Cause())
+		return fmt.Errorf("CYFR could not be reached at %s (%s). Check that it is running there, or name the CYFR this command line uses: cyfr context add <name> <address>, then cyfr context set <name> (or --url for one command).", unreachable.Address, unreachable.Cause())
 	}
 	if errors.Is(err, mcp.ErrAuthRequired) {
 		return errors.New("This command needs an API key: make one on CYFR's API Keys page and pass it with --token or CYFR_TOKEN.")
