@@ -257,7 +257,7 @@ in the tree.
 The unchanged shipped model artifact → production
 `Opus.Host.AttachedFetch` → local provider stand-in composition is
 **uncovered**. The shipped artifacts hard-code provider HTTPS origins
-(`BASE_URL` in `seed/entries/local/r/openai/2.0.2/src/src/openai.rs`
+(`BASE_URL` in `seed/entries/local/r/openai/2.0.3/src/src/openai.rs`
 and in `openrouter.rs` beside it, the crate's other build);
 `Opus.Host.Egress.pin/2` resolves through `:inet` in a release whatever
 its configuration says, and through a scripted resolver in a test build

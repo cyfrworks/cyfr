@@ -342,23 +342,37 @@ pub fn unknown_model(model: &str) -> Declined {
     )
 }
 
-/// The provider's refusal, its kind read from its status, with the
-/// provider's own body kept beside the message.
+/// The provider's refusal, its kind read from its status and its message
+/// the provider's own: the message of a body in the provider's error shape
+/// (`{"error": "…"}` or `{"error": {"message": "…"}}`), any other body
+/// whole after its status, or that the status came with no body. The
+/// provider's body is kept beside the message.
 pub fn refusal(status: u16, body: &str) -> Declined {
     let provider: Value = serde_json::from_str(body).unwrap_or(Value::String(body.to_string()));
     let message = match provider.get("error") {
-        Some(Value::String(s)) => s.clone(),
-        Some(err) => err
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or("the provider refused the request")
-            .to_string(),
-        None => "the provider refused the request".to_string(),
+        Some(error) if error.is_string() || error.get("message").is_some_and(Value::is_string) => {
+            error_message(error)
+        }
+        _ if body.is_empty() => format!("the provider answered {status} with no body"),
+        _ => format!("the provider answered {status}: {body}"),
     };
     Declined {
         kind: status_kind(status),
         message,
         provider: (!body.is_empty()).then(|| provider.to_string()),
+    }
+}
+
+/// The message of an error a provider reported in its answer or its
+/// stream: its own message, or the error's JSON text whole when it gives
+/// none.
+pub fn error_message(error: &Value) -> String {
+    match error {
+        Value::String(message) => message.clone(),
+        error => match error.get("message").and_then(Value::as_str) {
+            Some(message) => message.to_string(),
+            None => error.to_string(),
+        },
     }
 }
 
@@ -574,11 +588,40 @@ mod tests {
 
         let rejected = refusal(400, "not json");
         assert_eq!(rejected.kind, DeclineKind::InvalidRequest);
+        assert_eq!(rejected.message, "the provider answered 400: not json");
         assert_eq!(rejected.provider.as_deref(), Some("\"not json\""));
 
         assert_eq!(refusal(529, "").kind, DeclineKind::Overloaded);
+        assert_eq!(refusal(529, "").message, "the provider answered 529 with no body");
         assert_eq!(refusal(529, "").provider, None);
         assert_eq!(refusal(500, "{}").kind, DeclineKind::ProviderError);
+        assert_eq!(refusal(500, "{}").message, "the provider answered 500: {}");
+    }
+
+    #[test]
+    fn a_provider_body_outside_its_error_shape_is_the_message_whole_after_its_status() {
+        let gateway = "<html><body><h1>502 Bad Gateway</h1></body></html>\n";
+        for (status, body) in [
+            (500, "Internal Server Error"),
+            (502, gateway),
+            (500, "{\"detail\":\"upstream timed out\"}"),
+            (500, "{\"error\":{\"code\":\"server_error\"}}"),
+            (500, "{\"error\":7}"),
+            (500, "[1,2]"),
+            (503, " "),
+        ] {
+            assert_eq!(refusal(status, body).message, format!("the provider answered {status}: {body}"));
+        }
+        assert_eq!(refusal(503, "").message, "the provider answered 503 with no body");
+    }
+
+    #[test]
+    fn a_reported_error_is_its_own_message_or_its_json_text_whole() {
+        assert_eq!(error_message(&json!({"message": "busy", "code": 503})), "busy");
+        assert_eq!(error_message(&json!("upstream died")), "upstream died");
+        assert_eq!(error_message(&json!({"code": "server_error"})), "{\"code\":\"server_error\"}");
+        assert_eq!(error_message(&json!({"message": 7})), "{\"message\":7}");
+        assert_eq!(error_message(&Value::Null), "null");
     }
 
     #[test]

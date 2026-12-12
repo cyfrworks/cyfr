@@ -395,10 +395,7 @@ fn stream_refusal(error: &Value) -> Declined {
         .unwrap_or(502);
     Declined {
         kind: status_kind(status as u16),
-        message: error["message"]
-            .as_str()
-            .unwrap_or("the provider stopped the stream")
-            .to_string(),
+        message: chat::error_message(error),
         provider: Some(error.to_string()),
     }
 }
@@ -693,6 +690,11 @@ mod tests {
 
         let busy = format!("data: {}\n\n", json!({"error": {"code": 503, "message": "busy"}}));
         assert_eq!(streamed(&busy).0.unwrap_err().kind, DeclineKind::Overloaded);
+
+        // An error with no message of its own is its JSON text whole.
+        let bare = format!("data: {}\n\n", json!({"error": {"code": 502}}));
+        let bare = streamed(&bare).0.unwrap_err();
+        assert_eq!((bare.kind, bare.message.as_str()), (DeclineKind::ProviderError, "{\"code\":502}"));
 
         assert_eq!(streamed("").0.unwrap_err().kind, DeclineKind::IncompleteStream);
     }

@@ -7311,7 +7311,7 @@ defmodule PrismWeb.AquaLiveTest do
   # test's provider on loopback: the base address is swapped in place, so
   # the release is the shipped one but for where it calls.
   defp loopback_brain!(ctx, port, name, deadline) do
-    seed = Path.expand("../../../../../seed/entries/local/r/openai/2.0.2", __DIR__)
+    seed = Path.expand("../../../../../seed/entries/local/r/openai/2.0.3", __DIR__)
     base = "http://127.0.0.1:#{port}"
     assert byte_size(base) == byte_size("https://api.openai.com")
 

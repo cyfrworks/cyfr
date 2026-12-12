@@ -281,7 +281,7 @@ proof does not run. Each test named here is in the tree.
 The unchanged shipped model artifact → production
 `Opus.Host.AttachedFetch` → local provider stand-in composition is
 **uncovered**. The shipped artifacts hard-code provider HTTPS origins
-(`BASE_URL` in `seed/entries/local/r/openai/2.0.2/src/src/openai.rs` and
+(`BASE_URL` in `seed/entries/local/r/openai/2.0.3/src/src/openai.rs` and
 `openrouter.rs` beside it); `Opus.Host.Egress.pin/2` resolves through
 `:inet` in a release, and through a scripted resolver in a test build
 alone. The
