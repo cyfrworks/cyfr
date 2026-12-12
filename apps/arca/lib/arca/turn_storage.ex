@@ -1437,7 +1437,7 @@ defmodule Arca.TurnStorage do
   defp paused?(athanor_id, %Thread{} = room, except) do
     statuses =
       from(t in room_work(athanor_id, room, room_threads(athanor_id, room.id), except),
-        where: t.status in ["paused", "running"],
+        where: t.athanor_id == ^athanor_id and t.status in ["paused", "running"],
         distinct: true,
         select: t.status
       )

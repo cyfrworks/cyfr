@@ -265,7 +265,7 @@ defmodule Arca.SeatSeamTest do
       {:athanor_side,
        "the one message message_row/2 read under the actor's athanor, written by its id",
        [messages: []]},
-    "Arca.TurnStorage.open_turn!/5" =>
+    "Arca.TurnStorage.open_turn!/6" =>
       {:athanor_side,
        "the one thread the turn opens on, read under the actor's athanor, written by its id",
        [threads: []]},
