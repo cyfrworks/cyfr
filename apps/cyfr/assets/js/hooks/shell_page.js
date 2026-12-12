@@ -19,8 +19,13 @@
 // thread's address, `/a/<athanor>/workspace/<id>`, a workspace thread's or
 // a shared thread's, is a desktop address too, handed to the shell as
 // `switch_canvas` naming that thread, marked `first` when it is the address
-// the shell itself begins at. A visit's address, `/visit/<share>`, is
-// handed to the shell as `open_visit` naming the share.
+// the shell itself begins at, and otherwise each time the page's address
+// changes (`phx:navigate`) to one that names a thread other than the one
+// the shell last said it shows (`thread_shown`): the address the shell
+// sent the page to follows its own move and is no news to it, so a move of
+// the shell's is never undone by the address of a move before it. A
+// visit's address, `/visit/<share>`, is handed to the shell as
+// `open_visit` naming the share.
 // Each is read when the hook mounts and after each move of the page.
 //
 // The shell's `download` (a thread's canvas showing a file that is no
@@ -188,9 +193,12 @@ const ShellPage = {
     // reconnect, a reload or Back does not open the app again.
     // `first`: the address the shell itself begins at, at this hook's
     // mount or the shell's rejoin, whose thread is the screen's first and
-    // no move. A page's join, whatever its kind, is no beginning of the
-    // shell's: the hook sits on the shell's own element, so a page replaced
-    // under a shell that stays mounted neither mounts nor reconnects it.
+    // no move, and is handed only then: a thread's address the page moves
+    // to later is handed as the address changes (`_onNavigate`), once,
+    // never at a stop. A page's join, whatever its kind, is no beginning of
+    // the shell's: the hook sits on the shell's own element, so a page
+    // replaced under a shell that stays mounted neither mounts nor
+    // reconnects it.
     const focus = (href, first) => {
       const asked = focusOf(href, window.location.origin)
       if (asked)
@@ -201,8 +209,8 @@ const ShellPage = {
         })
       const ask = shellAsk(href, window.location.origin)
       if (ask) this.pushEvent("shell_key", ask)
-      const thread = threadOf(href, window.location.origin)
-      if (thread) this.pushEvent("switch_canvas", first ? {canvas: thread, first: true} : {canvas: thread})
+      const thread = first && threadOf(href, window.location.origin)
+      if (thread) this.pushEvent("switch_canvas", {canvas: thread, first: true})
       // A navigation stops twice at its address (the move's stop, then the
       // new page's join's), so a visit is handed once per address reached.
       const share = visitOf(href, window.location.origin)
@@ -249,6 +257,19 @@ const ShellPage = {
       focus(href, false)
     }
     window.addEventListener("phx:page-loading-stop", this._onMoved)
+
+    // The page's address changed: a navigation committed, or Back or
+    // Forward, LiveView's `phx:navigate` naming the address (`href`). A
+    // navigation superseded before it committed changes no address. The
+    // shell's own `navigate` push reaches the window under the same name,
+    // naming where to go (`to`), not where the page is: it is no address.
+    this._onNavigate = (event) => {
+      const href = event.detail && event.detail.href
+      if (typeof href !== "string") return
+      const thread = threadOf(href, window.location.origin)
+      if (thread && thread !== this._canvas) this.pushEvent("switch_canvas", {canvas: thread})
+    }
+    window.addEventListener("phx:navigate", this._onNavigate)
     shown(window.location.href)
     focus(window.location.href, true)
     this._handBack(held)
@@ -285,6 +306,7 @@ const ShellPage = {
 
   destroyed() {
     if (this._onMoved) window.removeEventListener("phx:page-loading-stop", this._onMoved)
+    if (this._onNavigate) window.removeEventListener("phx:navigate", this._onNavigate)
     if (this._onKey) window.removeEventListener("keydown", this._onKey)
   }
 }

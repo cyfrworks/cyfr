@@ -146,7 +146,10 @@ defmodule PrismWeb.ShellLive do
   handing them to the page's chord (the frame's `key` verb, which reaches
   no view). A thread's address (`/a/<athanor>/workspace/<id>`,
   `PrismWeb.DesktopLive`), a shared thread's as a workspace thread's,
-  names its thread, which the shell's page hook sends as `switch_canvas`,
+  names its thread, which the shell's page hook sends as `switch_canvas`
+  where the shell begins and when the page's address comes to name a
+  thread other than the one this view last told it it shows (Back,
+  Forward, a link), never for the address this view sent the page to,
   and Aqua's panel picks the thread a press in it reaches, or one a
   turn of Aqua's shows (`{:show_thread, subject}`); Aqua may name
   `previous`, the pick before the one shown, a shared thread too,
