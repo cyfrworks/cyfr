@@ -34,6 +34,20 @@ defmodule PrismWeb.VaultLiveTest do
     |> Enum.map(&(&1 |> LazyHTML.text() |> String.replace(~r/\s+/, " ") |> String.trim()))
   end
 
+  # The create form's name, fields and hosts placeholders, by field name.
+  defp placeholders(view) do
+    view
+    |> element("#vault-create-form")
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query(~s([name="name"], [name="fields"], [name="destination_hosts"]))
+    |> Map.new(fn field ->
+      [name] = LazyHTML.attribute(field, "name")
+      [placeholder] = LazyHTML.attribute(field, "placeholder")
+      {name, placeholder}
+    end)
+  end
+
   # The create form's kinds, as `{value, words}` per option.
   defp kind_options(view) do
     view
@@ -270,6 +284,13 @@ defmodule PrismWeb.VaultLiveTest do
                ~r/value="[^"]+"/
     end
 
+    # The placeholders are the need's, never the generic examples.
+    assert placeholders(view) == %{
+             "destination_hosts" => "openrouter.ai",
+             "fields" => "OPENROUTER_API_KEY=…",
+             "name" => "My hinted key"
+           }
+
     assert texts(view, ~s(#vault-create-form textarea[name="fields"])) == [""]
     refute has_element?(view, ~s(#vault-create-form input[name="disclose"][checked]))
 
@@ -277,6 +298,108 @@ defmodule PrismWeb.VaultLiveTest do
     {plain, _html} = mount_athanor(conn, "/vault?need=r:local.nothing-here:1.0.0")
     assert has_element?(plain, "#vault-create-form")
     refute has_element?(plain, ~s([data-test="need-hint"]))
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  # A reagent of `version` whose one need asks for `field` at `host`.
+  defp hinted!(ctx, version, field, host) do
+    {:ok, _} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:chat_fixture),
+        %{
+          name: "hinted",
+          version: version,
+          description: "A model reagent",
+          manifest:
+            Jason.encode!(%{
+              "needs" => %{
+                "api_key" => %{
+                  "type" => "api_key:#{host}",
+                  "reason" => "to call it with your key",
+                  "fields" => [field],
+                  "hosts" => [host],
+                  "attach" => %{
+                    "in" => "header",
+                    "name" => "Authorization",
+                    "template" => "Bearer {value}"
+                  }
+                }
+              },
+              "caps" => %{"egress" => %{"domains" => [host]}}
+            })
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:chat_fixture)
+      )
+
+    :ok
+  end
+
+  test "a reference with no version hints the need of the newest version installed, the one " <>
+         "a run by that name uses",
+       %{conn: conn} do
+    user = test_user()
+    conn = log_in_user(conn, user)
+    :ok = hinted!(seated_ctx(user), "2.0.4", "OLD_API_KEY", "old.example")
+    :ok = hinted!(seated_ctx(user), "2.0.5", "NEW_API_KEY", "new.example")
+
+    {view, _html} = mount_athanor(conn, "/vault?need=r:local.hinted")
+
+    assert texts(view, ~s(#vault-create-form [data-test="need-hint"])) == [
+             "r:local.hinted:2.0.5 asks for a key: to call it with your key",
+             "It reads the field NEW_API_KEY.",
+             "It sends the key to new.example."
+           ]
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "a tincture's reference hints nothing: the form opens plain", %{conn: conn} do
+    user = test_user()
+    conn = log_in_user(conn, user)
+
+    manifest =
+      Jason.encode!(%{
+        "name" => "poster",
+        "version" => "1.0.0",
+        "publisher" => "acme",
+        "tincture" => %{"entry" => "index.html"},
+        "needs" => %{
+          "api_key" => %{
+            "type" => "api_key:poster.example",
+            "reason" => "to post",
+            "fields" => ["POSTER_KEY"],
+            "hosts" => ["poster.example"]
+          }
+        },
+        "caps" => %{"egress" => %{"domains" => ["poster.example"]}}
+      })
+
+    tar = Path.join(System.tmp_dir!(), "vault-poster-#{System.unique_integer([:positive])}.tar")
+    on_exit(fn -> File.rm(tar) end)
+
+    :ok =
+      :erl_tar.create(String.to_charlist(tar), [
+        {~c"cyfr-manifest.json", manifest},
+        {~c"index.html", "<html></html>"}
+      ])
+
+    {:ok, _} =
+      Compendium.Registry.publish_tincture_archive(
+        seated_ctx(user),
+        :zlib.gzip(File.read!(tar)),
+        %{
+          name: "poster",
+          version: "1.0.0",
+          publisher: "acme",
+          manifest: manifest
+        }
+      )
+
+    {view, _html} = mount_athanor(conn, "/vault?need=t:acme.poster:1.0.0")
+    assert has_element?(view, "#vault-create-form")
+    assert texts(view, ~s([data-test="need-hint"])) == []
+    refute render(view) =~ "POSTER_KEY"
     Cyfr.Test.Sandbox.end_views()
   end
 
@@ -1833,7 +1956,16 @@ defmodule PrismWeb.VaultLiveTest do
       row = ~s(table td [data-test="entry-name"][data-id="#{market.id}"])
       rotate = "#vault-rotate-form-" <> market.id
       assert has_element?(view, row <> " " <> rotate)
-      assert has_element?(view, rotate <> " textarea[phx-mounted]")
+      # Focus lands on the form's own field: a focus with no target is the
+      # element it is mounted on.
+      [mounted] =
+        view
+        |> element(rotate <> " textarea")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.attribute("phx-mounted")
+
+      assert Jason.decode!(mounted) == [["focus", %{}]]
       assert texts(view, rotate <> " label") |> hd() =~ "(MARKET_KEY)"
 
       html = view |> form(rotate, %{"fields" => "API key=mk-renamed"}) |> render_submit()

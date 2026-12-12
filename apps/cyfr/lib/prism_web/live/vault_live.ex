@@ -23,7 +23,7 @@ defmodule PrismWeb.VaultLive do
   the reagent declares it needs (`Prima.Manifest.Needs.required_credential/1`)
   as plain hints beside the empty fields: its reason, field names and hosts.
   Nothing is filled in from it and nothing of it is stored; a reference
-  that does not resolve opens the plain form.
+  that names no reagent, or does not resolve, opens the plain form.
 
   The create form makes an entry of whatever the person names, whether
   or not an entry is installed: a name, its kind (`API key` or `Bundle
@@ -183,9 +183,12 @@ defmodule PrismWeb.VaultLive do
   # fields: its reference, reason, fields and hosts. A hint is no value
   # and no permission: nothing of it is filled in or stored, and the
   # vault learns no kind of API from it. A reference that does not
-  # resolve hints nothing.
+  # resolve, or names no reagent, hints nothing. A reference with no
+  # version resolves to the newest version installed, as a run by that
+  # name resolves it (`Compendium.inspect_entry/2`).
   defp need_hint(ctx, reference) do
-    with {:ok, %{"manifest" => stored, "entry_ref" => canonical}} <-
+    with {:ok, %{kind: "r"}} <- Prima.EntryRef.parse(reference),
+         {:ok, %{"manifest" => stored, "entry_ref" => canonical}} <-
            Compendium.inspect_entry(ctx, reference),
          {:ok, %{name: name}} <- Prima.EntryRef.parse(canonical),
          {:ok, manifest} <- Prima.Manifest.decode_strict(stored),
