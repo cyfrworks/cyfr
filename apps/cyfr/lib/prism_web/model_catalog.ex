@@ -54,8 +54,9 @@ defmodule PrismWeb.ModelCatalog do
 
   A caller that may have two loads out at once passes `ask`, its own
   number for this one, and is sent `{:list_models_result, tag, ask,
-  result}`: the answers arrive in any order, and the number says which
-  was asked last.
+  result}` and the deadline `{:task_timeout, :models, ask}`: the answers
+  and deadlines arrive in any order, and the number says which was asked
+  last.
   """
   @spec load(Sanctum.Context.t(), term()) :: :ok | :unavailable
   def load(ctx, ask \\ nil)
@@ -81,6 +82,9 @@ defmodule PrismWeb.ModelCatalog do
 
   defp answer(tag, nil, result), do: {:list_models_result, tag, result}
   defp answer(tag, ask, result), do: {:list_models_result, tag, ask, result}
+
+  defp deadline(nil), do: {:task_timeout, :models}
+  defp deadline(ask), do: {:task_timeout, :models, ask}
 
   defp run(%Sanctum.Context{instance: instance, athanor_id: athanor_id} = ctx, tag, ask) do
     lv = self()
@@ -109,7 +113,7 @@ defmodule PrismWeb.ModelCatalog do
       end
     end)
 
-    Process.send_after(lv, {:task_timeout, :models}, @timeout_ms)
+    Process.send_after(lv, deadline(ask), @timeout_ms)
     :ok
   end
 

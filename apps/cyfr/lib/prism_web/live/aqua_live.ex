@@ -358,8 +358,11 @@ defmodule PrismWeb.AquaLive do
   def handle_info({:list_models_result, tag, ask, result}, socket),
     do: CyfrWeb.ContextGuard.deliver(socket, tag, &models_loaded(&1, ask, result))
 
-  def handle_info({:task_timeout, :models}, socket) do
-    {:noreply, assign(socket, :models_loaded, true)}
+  # A deadline is its ask's: one of an earlier ask says nothing.
+  def handle_info({:task_timeout, :models, ask}, socket) do
+    if ask < socket.assigns.asks,
+      do: {:noreply, socket},
+      else: {:noreply, assign(socket, :models_loaded, true)}
   end
 
   def handle_info(msg, socket) do
@@ -400,6 +403,11 @@ defmodule PrismWeb.AquaLive do
   # held answer came from that ask or a later one keeps it, so of two
   # catalogues out at once the one asked last stands whichever arrives
   # last.
+  # Only the page's latest ask decides what it says: an answer of an
+  # earlier one changes nothing.
+  defp models_loaded(%{assigns: %{asks: asks}} = socket, ask, _result) when ask < asks,
+    do: {:noreply, socket}
+
   defp models_loaded(socket, ask, {:ok, result}) do
     parsed = PrismWeb.ModelCatalog.parse(result)
     at = socket.assigns.answered_at
