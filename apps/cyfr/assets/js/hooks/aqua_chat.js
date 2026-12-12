@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Chat composer textarea hook (ThreadPaneLive).
+// Chat composer textarea hook: Aqua's box (ThreadPaneLive) and a shared
+// chat's or a pair's box (SharedThreadLive's #shared-input).
 //
 // - Takes focus when it mounts — a pane opening, a thread switching, the
 //   person's own Aqua panel opening — unless focus already sits inside a
@@ -20,10 +21,37 @@
 //   draft. Prism draws no control for it, and the shipped app refuses the
 //   devices. One runs at a time, and a cancel, this hook's end, the page
 //   left and a live navigation each end it with nothing attached.
+// - A box naming its thread (`data-thread`) keeps its draft in
+//   sessionStorage under that thread: closing the panel unmounts the box,
+//   and the box mounted again empty under the same thread puts the words
+//   back and tells the server of them as an input event. The form's submit
+//   clears it.
 
 import {capture} from "../capture.js"
 
 const MAX_HEIGHT = 160 // px — keep in sync with the textarea's max-h-40 class
+
+function draftKey(thread) {
+  return `aqua:draft:${thread}`
+}
+
+// No storage (a private window, a full quota) keeps no draft.
+function readDraft(thread) {
+  try {
+    return sessionStorage.getItem(draftKey(thread)) || ""
+  } catch (_err) {
+    return ""
+  }
+}
+
+function writeDraft(thread, words) {
+  try {
+    if (words) sessionStorage.setItem(draftKey(thread), words)
+    else sessionStorage.removeItem(draftKey(thread))
+  } catch (_err) {
+    // Kept nowhere: the box alone holds it.
+  }
+}
 
 function focusHeldByDialog() {
   const active = document.activeElement
@@ -80,9 +108,28 @@ const AquaChat = {
     this._capturing = null
   },
 
+  _keepDraft() {
+    const thread = this.el.dataset?.thread
+    const form = this.el.form || this.el.closest("form")
+    if (!thread || !form) return
+
+    this._onDraft = () => writeDraft(thread, this.el.value)
+    this.el.addEventListener("input", this._onDraft)
+    this._draftForm = form
+    this._onSent = () => writeDraft(thread, "")
+    form.addEventListener("submit", this._onSent)
+
+    const draft = readDraft(thread)
+    if (draft && this.el.value === "") {
+      this.el.value = draft
+      this.el.dispatchEvent(new Event("input", {bubbles: true}))
+    }
+  },
+
   mounted() {
     this._onInput = () => this._resize()
     this.el.addEventListener("input", this._onInput)
+    this._keepDraft()
     this._resize()
     this._focus()
 
@@ -160,6 +207,8 @@ const AquaChat = {
     if (this._onLeave) window.removeEventListener("pagehide", this._onLeave)
     if (this._onLoading) window.removeEventListener("phx:page-loading-start", this._onLoading)
     if (this._onInput) this.el.removeEventListener("input", this._onInput)
+    if (this._onDraft) this.el.removeEventListener("input", this._onDraft)
+    if (this._onSent) this._draftForm.removeEventListener("submit", this._onSent)
     if (this._onKeyDown) this.el.removeEventListener("keydown", this._onKeyDown)
     if (this._onPaste) this.el.removeEventListener("paste", this._onPaste)
   }

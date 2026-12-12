@@ -48,7 +48,14 @@ defmodule PrismWeb.SharedThreadLive do
   from the shell onto the chat (`ShareDrop`, which pushes it only for the
   page's own drag) opens the sharing sheet on the panel's layer, preset
   with that tincture and this thread, as the chat's asks open there: the
-  drop shares nothing, the person's confirm on the sheet does.
+  drop shares nothing, the person's confirm on the sheet does. Insert,
+  beside attach, lists the person's own tinctures, canvases left out
+  (`Prism.TinctureRegistry.list_tinctures/2`), and choosing one opens the
+  same sheet the same way; it writes nothing into the box.
+
+  The box carries Aqua's box's hook (`AquaChat`): Enter sends, Shift+Enter
+  breaks the line, and the draft is kept in the browser under this thread
+  (`data-thread`), so closing the panel loses no words.
 
   The pane listens on the person's own `Cyfr.Bus.shared_threads/1`: a
   message posted reads the messages after the last one shown; any other
@@ -66,6 +73,7 @@ defmodule PrismWeb.SharedThreadLive do
 
   require Logger
 
+  alias Prism.Frames
   alias PrismWeb.People
   alias PrismWeb.SystemLayer.Share
 
@@ -96,6 +104,9 @@ defmodule PrismWeb.SharedThreadLive do
       |> assign(:names, %{})
       |> assign(:last_seq, 0)
       |> assign(:input, "")
+      # The insert's list of the person's own tinctures while it is open,
+      # read when it opens.
+      |> assign(:inserts, nil)
       |> assign(:renaming?, false)
       # Someone being added by name, until the answer comes.
       |> assign(:adding?, false)
@@ -270,17 +281,33 @@ defmodule PrismWeb.SharedThreadLive do
   end
 
   # A tincture dropped on the chat, which the hook pushes only for the
-  # page's own drag of it: found among the person's own, it opens the
-  # sharing sheet preset with it and this thread. Anything else opens
-  # nothing.
-  def handle_event("share_drop", %{"tincture" => reference}, socket) when is_binary(reference) do
+  # page's own drag of it, or chosen from the insert's list: found among
+  # the person's own, it opens the sharing sheet preset with it and this
+  # thread. Anything else opens nothing.
+  def handle_event(event, %{"tincture" => reference}, socket)
+      when event in ["share_drop", "insert"] and is_binary(reference) do
+    socket = assign(socket, :inserts, nil)
+
     case own_tincture(socket, reference) do
       {:ok, name} -> {:noreply, share_sheet(socket, reference, name)}
       :error -> {:noreply, socket}
     end
   end
 
-  def handle_event("share_drop", _params, socket), do: {:noreply, socket}
+  def handle_event(event, _params, socket) when event in ["share_drop", "insert"],
+    do: {:noreply, socket}
+
+  def handle_event("toggle_insert", _params, %{assigns: %{inserts: nil}} = socket) do
+    inserts =
+      for tincture <- Prism.TinctureRegistry.list_tinctures(socket.assigns.context),
+          not Frames.canvas?(tincture),
+          do: %{reference: Frames.ref_of(tincture), name: tincture.name}
+
+    {:noreply, assign(socket, :inserts, Enum.sort_by(inserts, & &1.name))}
+  end
+
+  def handle_event("toggle_insert", _params, socket),
+    do: {:noreply, assign(socket, :inserts, nil)}
 
   def handle_event("toggle_rename", _params, socket),
     do: {:noreply, update(socket, :renaming?, &(not &1))}
@@ -961,6 +988,25 @@ defmodule PrismWeb.SharedThreadLive do
             </div>
             <.upload_refusal upload={@uploads.files} />
           </div>
+          <ul
+            :if={@inserts}
+            id="shared-insert-list"
+            class="max-h-40 overflow-y-auto rounded-md border border-gray-700 bg-gray-900 py-1 text-sm"
+          >
+            <li :for={tincture <- @inserts}>
+              <button
+                type="button"
+                phx-click="insert"
+                phx-value-tincture={tincture.reference}
+                class="w-full px-3 py-1 text-left text-gray-200 hover:bg-gray-800"
+              >
+                {tincture.name}
+              </button>
+            </li>
+            <li :if={@inserts == []} class="px-3 py-1 text-gray-500">
+              No tinctures of yours to share.
+            </li>
+          </ul>
           <div class="flex items-end gap-2">
             <label
               class="cursor-pointer rounded-md border border-gray-700 bg-gray-800 px-2 py-2 text-sm text-gray-400 hover:bg-gray-700"
@@ -968,9 +1014,21 @@ defmodule PrismWeb.SharedThreadLive do
             >
               📎 <.live_file_input upload={@uploads.files} class="hidden" />
             </label>
+            <button
+              type="button"
+              id="shared-insert"
+              phx-click="toggle_insert"
+              aria-expanded={to_string(@inserts != nil)}
+              title="Share a tincture in this chat"
+              class="rounded-md border border-gray-700 bg-gray-800 px-2 py-2 text-sm text-gray-400 hover:bg-gray-700"
+            >
+              Insert
+            </button>
             <textarea
               id="shared-input"
               name="content"
+              phx-hook="AquaChat"
+              data-thread={@thread_id}
               phx-change="update_input"
               rows="1"
               placeholder={"Write to " <> title(@thread)}
