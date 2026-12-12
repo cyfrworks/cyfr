@@ -4,7 +4,9 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	neturl "net/url"
 	"os"
@@ -100,17 +102,33 @@ var contextAddCmd = &cobra.Command{
 			return fmt.Errorf("Invalid server URL: %w", err)
 		}
 
-		cfg, err := config.Load()
+		path, err := config.DefaultConfigPath()
+		if err != nil {
+			return fmt.Errorf("Failed to load config: %w", err)
+		}
+		// With no saved config, the active context is the default's local,
+		// which nobody chose: the first context a person adds is then the
+		// one later commands use, as it is when the saved one names none.
+		_, statErr := os.Stat(path)
+		unchosen := errors.Is(statErr, fs.ErrNotExist)
+		cfg, err := config.LoadFrom(path)
 		if err != nil {
 			return fmt.Errorf("Failed to load config: %w", err)
 		}
 
 		cfg.Contexts[name] = &config.Context{URL: url}
-		if err := cfg.Save(); err != nil {
+		if unchosen || cfg.Current() == nil {
+			cfg.CurrentContext = name
+		}
+		if err := cfg.SaveTo(path); err != nil {
 			return fmt.Errorf("Failed to save config: %w", err)
 		}
 
-		fmt.Printf("Added context '%s' (%s)\n", name, url)
+		if cfg.CurrentContext == name {
+			fmt.Printf("Added context '%s' (%s), the one commands now use\n", name, url)
+		} else {
+			fmt.Printf("Added context '%s' (%s); %s makes it the one commands use\n", name, url, commandSaid([]string{"context", "set", name}))
+		}
 		return nil
 	},
 }
