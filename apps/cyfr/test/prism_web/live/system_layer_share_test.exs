@@ -546,14 +546,26 @@ defmodule PrismWeb.SystemLayerShareTest do
 
       wait_until(fn -> has_element?(view, preview) end, 2_000, "the share's card")
       card = details(view, preview)
+      open = facts(view, preview)
 
       assert card["Shared with"] == "thread"
-      assert card["The chat"] == plans.title
       assert card["Reagents it runs"] == "r:acme.weather"
       assert length(String.split(card["Addresses it may reach"], ", ")) == 64
       assert card["More addresses"] == "1 more"
       assert card["Keys it may use"] == "weather_key for api.weather.example: " <> key.name
-      assert card["Before you share"] =~ "An always you give later serves every visitor too."
+
+      # Read before the passkey, with Details closed: the chat and every
+      # "Before you share" line, its state's among them.
+      assert Map.take(card, ["The chat", "Before you share"]) == %{}
+      assert open["The chat"] == "Plans, made #{day(plans)}"
+
+      assert open["Before you share"] == [
+               "Whoever visits it runs it as you, in your athanor, on your answers, keys and budget.",
+               "An always you give later serves every visitor too.",
+               "Its state, used by your window alone until now, opens to its visitors: they see it, change it and see who wrote each key.",
+               "You can revoke the share at any time."
+             ]
+
       refute render(view) =~ @secret
 
       Sanctum.TestContext.prove!(ctx, ref)
@@ -605,6 +617,68 @@ defmodule PrismWeb.SystemLayerShareTest do
       for thread <- [plans, market] do
         assert [line] = lines(ctx, thread)
         assert line =~ "atlas is shared with this chat: "
+      end
+    end
+
+    # Two chats of one title read apart where the chat is picked and
+    # where the share is confirmed, each by the same name.
+    test "two chats of one title with different people read apart on the sheet and on the " <>
+           "card, each by one name",
+         %{ctx: ctx, view: view} do
+      reference = tincture!(ctx, "atlas")
+      mira = test_user(%{name: "Mira"})
+      pell = test_user(%{name: "Pell"})
+
+      studios =
+        for person <- [mira, pell] do
+          {:ok, studio} = Sanctum.SharedThreads.create(ctx.instance, ctx.user_id, "Studio")
+
+          {:ok, :added} =
+            Sanctum.SharedThreads.add(ctx.instance, ctx.user_id, studio.id,
+              user_id: person.user_id
+            )
+
+          studio
+        end
+
+      names = ["Studio, with Mira, made ", "Studio, with Pell, made "]
+
+      threads = Share.threads(%Phoenix.LiveView.Socket{assigns: %{context: ctx}})
+      named = Map.new(threads, &{&1.id, &1.name})
+
+      for {studio, name} <- Enum.zip(studios, names),
+          do: assert(named[studio.id] == name <> day(studio))
+
+      sheet = ~s(#system-layer-dialog [data-kind="share"] form#system-layer-share)
+
+      for studio <- studios do
+        prompt =
+          Share.prompt(%{tincture: reference, name: "atlas"}, threads, {:thread, studio.id})
+
+        show!(view, prompt)
+
+        wait_until(
+          fn ->
+            has_element?(view, sheet <> ~s( input[name="prompt_id"][value="#{prompt.id}"]))
+          end,
+          2_000,
+          "the sheet for #{studio.id}"
+        )
+
+        picked = ~s(#{sheet} input[name="audience"][value="shared_thread:#{studio.id}"])
+        assert label_of(view, picked) == named[studio.id]
+
+        view |> form(sheet) |> render_submit()
+        assert {:ok, [%{ref: ref}]} = pending(ctx)
+
+        preview =
+          ~s([data-test="confirmation"][data-ref="#{ref}"] [data-test="confirmation-preview"])
+
+        wait_until(fn -> has_element?(view, preview) end, 2_000, "the share's card")
+        assert facts(view, preview)["The chat"] == named[studio.id]
+
+        Sanctum.TestContext.prove!(ctx, ref)
+        assert_receive {:host, {:system_layer, _id, :confirmed}}, 2_000
       end
     end
   end
@@ -763,6 +837,33 @@ defmodule PrismWeb.SystemLayerShareTest do
   defp lines(ctx, thread) do
     {:ok, lines} = Sanctum.SharedThreads.messages(ctx.instance, ctx.user_id, thread.id)
     for %{content: content} <- lines, content =~ "is shared with this chat", do: content
+  end
+
+  # The day a chat was made, as its name says it.
+  defp day(thread), do: Calendar.strftime(thread.created_at, "%-d %B")
+
+  # The words of the label holding the input `selector`.
+  defp label_of(view, selector),
+    do:
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(selector)
+      |> LazyHTML.parent_node()
+      |> clean()
+
+  # A card's facts drawn open, outside Details, each by its label: a list
+  # by its lines.
+  defp facts(view, selector) do
+    nodes = view |> element(selector) |> render() |> LazyHTML.from_fragment()
+    rows = LazyHTML.query(nodes, ~s([data-test="confirmation-facts"] > *))
+
+    rows
+    |> Enum.chunk_every(2)
+    |> Map.new(fn [dt, dd] ->
+      lines = dd |> LazyHTML.query("span") |> Enum.map(&clean/1)
+      {clean(dt), if(length(lines) > 1, do: lines, else: clean(dd))}
+    end)
   end
 
   # A card's details, each by its label, as the layer draws them.

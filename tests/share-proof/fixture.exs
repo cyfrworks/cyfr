@@ -57,7 +57,8 @@
 #       The administrator, by their session, makes the shared thread titled
 #       NAME (`Sanctum.SharedThreads.create/3`, which seats them) and seats
 #       the person MEMBER_USER_ID in it (`Sanctum.SharedThreads.add/4`).
-#       Answers the thread's id.
+#       Answers the thread's id and the day it was made, as its name on
+#       the sharing sheet and Shared by you says it (`Sanctum.Shares`).
 #
 #   admit SESSION_TOKEN
 #       The root a run of r:local.openai stands on under the person's
@@ -407,7 +408,7 @@ fn args ->
         admin = person_ctx.(token)
         {:ok, thread} = Sanctum.SharedThreads.create(instance, admin.user_id, name)
         {:ok, :added} = Sanctum.SharedThreads.add(instance, admin.user_id, thread.id, user_id: member_id)
-        answer.(%{thread_id: thread.id})
+        answer.(%{thread_id: thread.id, made: Calendar.strftime(thread.created_at, "%-d %B")})
 
       ["admit", token] ->
         case admitted.(person_ctx.(token)) do

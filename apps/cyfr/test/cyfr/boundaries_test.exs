@@ -821,9 +821,11 @@ defmodule Cyfr.BoundariesTest do
     # and for an opening's announcement of the shares a declared restore
     # revoked.
     test "the host reaches the shares for the usage sweep, the restore's announcement, the " <>
-           "shell's list of the tinctures shared with the person and a card's visit link alone" do
+           "shell's list of the tinctures shared with the person, a card's visit link and the " <>
+           "sharing sheet's chats alone" do
       assert Boundaries.sanctum_exports()["Sanctum.Shares"] == [
                announce_each: 4,
+               chats: 1,
                offered: 1,
                sweep_usage: 1,
                visit_in: 3
@@ -840,7 +842,8 @@ defmodule Cyfr.BoundariesTest do
                {"Cyfr.Instances.Owner", :announce_each, 4},
                {"Cyfr.RetentionScheduler", :sweep_usage, 1},
                {"PrismWeb.ShellLive", :offered, 1},
-               {"PrismWeb.ShellLive", :visit_in, 3}
+               {"PrismWeb.ShellLive", :visit_in, 3},
+               {"PrismWeb.SystemLayer.Share", :chats, 1}
              ]
 
       assert [cyfr, console] =
@@ -867,6 +870,9 @@ defmodule Cyfr.BoundariesTest do
 
       assert console.reason =~
                "visit link with the person's seat in the card's thread (`visit_in/3`)"
+
+      assert console.reason =~
+               "the sharing sheet's chats by the names a share's card gives them (`chats/1`)"
 
       access =
         for path <- beams(:cyfr),

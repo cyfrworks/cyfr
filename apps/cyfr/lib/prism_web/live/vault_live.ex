@@ -64,8 +64,8 @@ defmodule PrismWeb.VaultLive do
   methods and paths, which the create form asks for as what sharing
   needs), opens the system layer's sharing sheet
   (`PrismWeb.SystemLayer.Share`) for it, offering everyone and the
-  shared threads the person sits in (`shared_thread.list`, each named by
-  its title, a pair as the other person), which makes the
+  shared threads the person sits in (`Sanctum.Shares.chats/1`, each by
+  the name a share's card gives it), which makes the
   share through `share.create` under its fresh confirmation. "Shared by
   you" lists the person's shares (`share.list`), each in one line: the
   entry, its audience, today's use and its caps, or that it is revoked;

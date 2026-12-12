@@ -311,24 +311,21 @@ defmodule PrismWeb.SystemLayer.Share do
 
   @doc """
   The person's active shared threads as the sheet offers them, each
-  `%{id, name}`, a pair under the other person's name. A read that fails
-  offers none, said in the log.
+  `%{id, name}` by the name the share's card gives it
+  (`Sanctum.Shares.chats/1`), so two chats of one title read apart. A
+  read that fails offers none, said in the log.
   """
   @spec threads(Phoenix.LiveView.Socket.t()) :: [%{id: String.t(), name: String.t()}]
   def threads(socket) do
-    case PrismWeb.Ops.fetch_list(socket, "shared_thread/list", :threads) do
-      {:ok, threads} ->
-        for %{status: "active"} = thread <- threads,
-            do: %{id: thread.id, name: thread_name(thread)}
+    case Sanctum.Shares.chats(socket.assigns.context) do
+      {:ok, chats} ->
+        chats
 
-      {:error, message} ->
-        Logger.warning("[PrismWeb.SystemLayer.Share] shared_thread/list failed: #{message}")
+      {:error, reason} ->
+        Logger.warning("[PrismWeb.SystemLayer.Share] the chats failed: #{inspect(reason)}")
         []
     end
   end
-
-  defp thread_name(%{kind: "pair", with: %{name: name}}), do: name
-  defp thread_name(%{title: title}), do: title
 
   @typedoc "Where a sheet's choice starts (`drawn/1`)."
   @type preset :: :setup | {:thread, String.t()}

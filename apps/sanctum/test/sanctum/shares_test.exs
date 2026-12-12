@@ -142,6 +142,33 @@ defmodule Sanctum.SharesTest do
     )
   end
 
+  # A chat titled Studio `owner` made, with `people` seated in it in order.
+  defp studio!(owner, people) do
+    {:ok, chat} = SharedThreads.create(owner.instance, owner.user_id, "Studio")
+
+    for person <- people do
+      {:ok, :added} =
+        SharedThreads.add(owner.instance, owner.user_id, chat.id, user_id: person.user_id)
+    end
+
+    chat
+  end
+
+  # The chat a share's card into `chat` names, read from its preview.
+  defp chat_card!(owner, chat) do
+    assert {:error, {:confirmation_required, %{id: id}}} =
+             Shares.create(owner, %{
+               tincture: tincture!(owner),
+               audience: "thread",
+               thread_id: chat.id
+             })
+
+    Jason.decode!(confirmation!(owner, id).preview)["details"]["chat"]
+  end
+
+  # The day a chat was made, as its name on a share's card says it.
+  defp day(thread), do: Calendar.strftime(thread.created_at, "%-d %B")
+
   # A shared thread `creator` made, with `members` seated in it by them.
   defp thread!(creator, members \\ []) do
     {:ok, thread} = SharedThreads.create(creator.instance, creator.user_id, "Traders #{uniq()}")
@@ -1086,7 +1113,7 @@ defmodule Sanctum.SharesTest do
     # never a value: the entry it offers or the share it moves, the
     # audience it becomes and the caps it sets.
     test "a credential_sharing confirmation's preview names the sharing it confirms, never a " <>
-           "value or a person",
+           "value or a person's id",
          %{terry: terry, alice: alice} do
       traders = thread!(terry, [alice])
       entry = key!(terry)
@@ -1110,7 +1137,7 @@ defmodule Sanctum.SharesTest do
             {created, "share.create", entry.name,
              %{
                "audience" => "thread",
-               "chat" => traders.title,
+               "chat" => "#{traders.title}, with Alice, made #{day(traders)}",
                "person_daily" => "5",
                "total_daily" => "no limit",
                "warnings" => [
@@ -1646,7 +1673,7 @@ defmodule Sanctum.SharesTest do
             {created, "share.create",
              Map.merge(card, %{
                "audience" => "thread",
-               "chat" => traders.title,
+               "chat" => "#{traders.title}, with Alice, made #{day(traders)}",
                "person_daily" => "5",
                "total_daily" => "no limit"
              })},
@@ -1697,15 +1724,82 @@ defmodule Sanctum.SharesTest do
       assert details["addresses_more"] == "6 more"
     end
 
+    # A chat of any size is named within the preview's bound, and never
+    # drops its people silently: the latest seated by name, then how many
+    # more, so two chats that differ in a late member read apart.
+    test "a large chat's name gives its latest people and how many more, within the " <>
+           "preview's bound, so two that differ in a late member read apart",
+         %{terry: terry} do
+      long = String.duplicate("a long name of a member ", 6)
+      common = for n <- 1..42, do: person!("#{n} #{long}")
+      [mira, pell] = for name <- ["Mira", "Pell"], do: studio!(terry, common ++ [person!(name)])
+
+      [named_mira, named_pell] =
+        for chat <- [mira, pell] do
+          name = chat_card!(terry, chat)
+          assert byte_size(name) <= Prima.Confirmation.Preview.max_text()
+          assert name =~ ~r/ and 35 more, made #{day(chat)}$/
+          name
+        end
+
+      assert named_mira =~ ~r/^Studio, with Mira, 42 /
+      assert named_pell =~ ~r/^Studio, with Pell, 42 /
+
+      assert {:ok, chats} = Shares.chats(terry)
+      named = Map.new(chats, &{&1.id, &1.name})
+      assert {named[mira.id], named[pell.id]} == {named_mira, named_pell}
+    end
+
+    # The card is what the owner agrees to: a person seated while it is
+    # open changes what it reads, so the proof asks again, in a chat of any
+    # size.
+    test "a person seated while a share's card is open makes it ask again, in a large chat " <>
+           "and in a small one",
+         %{terry: terry, alice: alice} do
+      reference = tincture!(terry)
+      large = for n <- 1..42, do: person!("member #{n} of a large community of people")
+
+      for people <- [large, [alice]] do
+        chat = studio!(terry, people)
+        args = %{tincture: reference, audience: "thread", thread_id: chat.id}
+        assert {:error, {:confirmation_required, %{id: open}}} = Shares.create(terry, args)
+        newcomer = person!("Pell")
+
+        {:ok, :added} =
+          SharedThreads.add(terry.instance, terry.user_id, chat.id, user_id: newcomer.user_id)
+
+        TestContext.prove!(terry, open)
+
+        assert {:error, {:confirmation_required, %{id: again}}} =
+                 Shares.create(%{terry | confirmation_id: open}, args)
+
+        assert "Studio, with Pell" <> _ =
+                 Jason.decode!(confirmation!(terry, again).preview)["details"]["chat"]
+
+        assert {:ok, []} = Shares.list(terry)
+      end
+    end
+
     # The owner's confirm on the card is the share: one into a chat names
-    # the chat as its owner reads it, a pair by its other person, so two
-    # chats never show one card.
+    # the chat as its owner reads it, a pair by its other person, a chat
+    # with people by its title, its other people and the day it was made,
+    # so two chats of one title never show one card; the sharing sheet
+    # offers each chat by the same name.
     test "a share into a chat names the chat on its card as its owner reads it, a pair by " <>
-           "its other person; a move names the chat it moves to",
+           "its other person, a chat with people by its title, its people and its day, as " <>
+           "the sheet offers it; a move names the chat it moves to",
          %{terry: terry, alice: alice} do
       reference = tincture!(terry)
       traders = thread!(terry, [alice])
-      bakers = thread!(terry, [person!("Bob")])
+      bob = person!("Bob")
+      {:ok, bakers} = SharedThreads.create(terry.instance, terry.user_id, traders.title)
+
+      {:ok, :added} =
+        SharedThreads.add(terry.instance, terry.user_id, bakers.id, user_id: bob.user_id)
+
+      {:ok, :added} =
+        SharedThreads.add(terry.instance, terry.user_id, bakers.id, user_id: alice.user_id)
+
       {:ok, pair} = SharedThreads.pair(terry.instance, terry.user_id, alice.user_id)
 
       card = fn thread ->
@@ -1719,11 +1813,20 @@ defmodule Sanctum.SharesTest do
         Jason.decode!(confirmation!(terry, id).preview)["details"]
       end
 
+      named = %{
+        traders.id => "#{traders.title}, with Alice, made #{day(traders)}",
+        bakers.id => "#{traders.title}, with Alice and Bob, made #{day(bakers)}",
+        pair.id => "Alice"
+      }
+
       assert %{"audience" => "thread", "chat" => chat} = card.(traders)
-      assert chat == traders.title
-      assert card.(bakers)["chat"] == bakers.title
+      assert chat == named[traders.id]
+      assert card.(bakers)["chat"] == named[bakers.id]
       assert card.(pair)["chat"] == "Alice"
       refute card.(traders) == card.(bakers)
+
+      assert {:ok, chats} = Shares.chats(terry)
+      assert Map.new(chats, &{&1.id, &1.name}) == named
 
       to_traders = %{audience: "thread", thread_id: traders.id}
       share = tincture_share!(terry, reference, to_traders)
@@ -1736,7 +1839,8 @@ defmodule Sanctum.SharesTest do
                  expected: to_traders
                })
 
-      assert Jason.decode!(confirmation!(terry, moved).preview)["details"]["chat"] == bakers.title
+      assert Jason.decode!(confirmation!(terry, moved).preview)["details"]["chat"] ==
+               named[bakers.id]
     end
 
     # No answer the owner could give prevents a share: an item past the

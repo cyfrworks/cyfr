@@ -680,8 +680,9 @@ defmodule Cyfr.Boundaries do
           "`Sanctum.TinctureAccess` is the shell's read of a visit as the person may " <>
           "make it now (`get_shared/3` at `:active`, `PrismWeb.ShellLive`), at a visit's " <>
           "address, and `Sanctum.Shares` the shell's list of " <>
-          "the tinctures shared with the person (`offered/1`) and its read of a card's " <>
-          "visit link with the person's seat in the card's thread (`visit_in/3`); " <>
+          "the tinctures shared with the person (`offered/1`), its read of a card's " <>
+          "visit link with the person's seat in the card's thread (`visit_in/3`) and " <>
+          "the sharing sheet's chats by the names a share's card gives them (`chats/1`); " <>
           "each reads and grants " <>
           "nothing more: the visit's frame is minted by `Prism.Frames`. " <>
           "`Sanctum.Pairing` is the system layer's reading of the action table and of " <>
@@ -2162,7 +2163,7 @@ defmodule Cyfr.Boundaries do
       retire_elsewhere: 1,
       token_hash: 1
     ],
-    "Sanctum.Shares" => [announce_each: 4, offered: 1, sweep_usage: 1, visit_in: 3],
+    "Sanctum.Shares" => [announce_each: 4, chats: 1, offered: 1, sweep_usage: 1, visit_in: 3],
     "Sanctum.SharedThreads" => [
       attachment: 5,
       get: 3,
