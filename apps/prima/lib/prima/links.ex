@@ -30,10 +30,13 @@ defmodule Prima.Links do
   """
 
   # A word: a run of characters outside Unicode's White_Space property,
-  # every character of which is named here, and other than a backslash;
-  # U+FEFF, the byte order mark, is not one.
-  @word ~r/[^\x{0009}-\x{000D}\x{0020}\x{0085}\x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\\]+/u
+  # every character of which is named here; U+FEFF, the byte order mark,
+  # is not one.
+  @word ~r/[^\x{0009}-\x{000D}\x{0020}\x{0085}\x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}]+/u
   @leading ~r/\A[(\[<"']+/
+  # A backslash ends a link and never starts one: a word is cut at its
+  # first, after its leading punctuation is stripped.
+  @after_backslash ~r/\\.*\z/s
   @trailing ~r/[.,;:!?)\]>"']+\z/
   @scheme ~r/\Ahttps?:\/\//i
   # A host and port, after any userinfo, that read one way: a host,
@@ -89,7 +92,7 @@ defmodule Prima.Links do
         |> Enum.reduce({[], 0, 0}, fn [{at, length}], {places, byte, unit} ->
           word = binary_part(text, at, length)
           rest = Regex.replace(@leading, word, "")
-          link = Regex.replace(@trailing, rest, "")
+          link = Regex.replace(@trailing, Regex.replace(@after_backslash, rest, ""), "")
           start = at + byte_size(word) - byte_size(rest)
           unit = unit + units(binary_part(text, byte, start - byte))
 
@@ -113,8 +116,7 @@ defmodule Prima.Links do
   end
 
   defp link?(word) do
-    Regex.match?(@scheme, word) and address?(word) and not String.contains?(word, "\\") and
-      URI.parse(word).userinfo == nil
+    Regex.match?(@scheme, word) and address?(word) and URI.parse(word).userinfo == nil
   end
 
   @doc """
