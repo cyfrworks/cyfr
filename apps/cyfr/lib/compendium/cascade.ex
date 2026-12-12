@@ -3,15 +3,19 @@
 
 defmodule Compendium.Cascade do
   @moduledoc """
-  Disables webhook and cron registrations (schedules and feeds) when the
-  last version of an entry's name is removed: its kind, publisher and
-  name, so removing `t:alice.weather` leaves `r:alice.weather`'s
-  registrations alone. A webhook targets a reagent (`r:`), so a
-  tincture's removal disables none. Vault entries remain. A registration
-  whose removal is refused is logged by its id and the reason, and the
-  uninstall still completes. Called by
-  registry deletion and pruning; the registry owns removal of the entry's
-  bytes and row.
+  What a person's uninstall of an entry's last version takes with it: the
+  schedules and feeds of its kind, publisher and name are removed and its
+  webhooks disabled, so removing `t:alice.weather` leaves
+  `r:alice.weather`'s registrations alone. A webhook targets a reagent
+  (`r:`), so a tincture's removal disables none. Vault entries remain. A
+  registration whose removal is refused is logged by its id and the
+  reason, and the uninstall still completes.
+
+  Called by the registry's delete alone (`Compendium.Registry.delete/5`),
+  which owns removal of the entry's bytes and row; `related/2`, the same
+  rule read before the person confirms, names what it would take. An
+  entry that stops registering without its person uninstalling it (its
+  manifest deleted or broken, its unit pruned) takes nothing with it.
   """
 
   require Logger
@@ -20,95 +24,172 @@ defmodule Compendium.Cascade do
   alias Cyfr.Bus.Schedules
   alias Sanctum.Context
 
+  @root hd(Prima.EntryPath.base_prefix())
+
+  @typedoc "A schedule, feed or webhook, by its kind and its name."
+  @type registration :: %{kind: String.t(), name: String.t()}
+
+  @typedoc "A registration as the person is shown it: its id beside its kind and name."
+  @type shown :: %{id: String.t(), kind: String.t(), name: String.t()}
+
+  @doc """
+  What uninstalling the release `reference` names would take with it:
+  nothing while another version of its kind, publisher and name remains
+  (`last: false`); otherwise its name's schedules, feeds and enabled
+  webhooks, each by its id, kind and name, which `name_removed/3` removes
+  once the release is gone.
+  """
+  @spec related(Context.t(), String.t()) ::
+          {:ok, %{last: boolean(), related: [shown()]}} | {:error, term()}
+  def related(%Context{} = ctx, reference) when is_binary(reference) do
+    actor = Sanctum.Context.actor(ctx)
+
+    # The registry as the removal will read it: every pending change of
+    # the tree reconciled first (`Compendium.Registry.delete/6` awaits it
+    # too).
+    with :ok <- Compendium.ProjectionReconciler.await(ctx, @root),
+         {:ok, %{version: version} = ref} when is_binary(version) <-
+           Prima.EntryRef.parse(reference),
+         publisher = EntryPath.normalize_publisher(ref.namespace),
+         {:ok, rows} <-
+           Arca.EntryStorage.list_entries(actor, name: ref.name, kind: ref.kind, limit: :none) do
+      if Enum.any?(rows, &(&1.publisher == publisher and &1.version != version)) do
+        {:ok, %{last: false, related: []}}
+      else
+        name_ref = Prima.EntryRef.build(ref.kind, publisher, ref.name)
+
+        with {:ok, schedules} <- schedules_of(ctx, name_ref),
+             {:ok, hooks} <- Sanctum.Webhook.for_entry(ctx, name_ref) do
+          {:ok,
+           %{
+             last: true,
+             related: Enum.map(schedules, &with_id/1) ++ Enum.map(hooks, &with_id(&1, "webhook"))
+           }}
+        end
+      end
+    else
+      {:ok, %{version: nil}} -> {:error, {:invalid_argument, "a version is required"}}
+      {:error, reason} when is_binary(reason) -> {:error, {:invalid_argument, reason}}
+      {:error, _reason} = error -> error
+    end
+  end
+
   @doc """
   Run the name-level cascade for a just-deleted entry row: a no-op
-  while other versions of its kind and name remain; when none do, disable
-  the name's registrations.
+  while other versions of its kind and name remain; when none do, remove
+  the name's schedules and feeds and disable its webhooks. Answers what it
+  removed and disabled, by kind and name, each as the write found it.
+  `shown`, when given, is the ids of the registrations the person was
+  shown would go (`related/2`): only those are taken, whatever their names
+  by then; one made since stays.
   """
-  @spec name_removed(Context.t(), map()) :: :ok
-  def name_removed(%Context{} = ctx, entry) do
+  @spec name_removed(Context.t(), map(), [String.t()] | nil) :: [registration()]
+  def name_removed(%Context{} = ctx, entry, shown \\ nil) do
     publisher = EntryPath.normalize_publisher(Map.get(entry, :publisher))
 
-    unless Arca.EntryStorage.has_remaining_versions?(
-             Sanctum.Context.actor(ctx),
-             entry.name,
-             publisher,
-             entry.kind
-           ) do
+    if Arca.EntryStorage.has_remaining_versions?(
+         Sanctum.Context.actor(ctx),
+         entry.name,
+         publisher,
+         entry.kind
+       ) do
+      []
+    else
       name_ref = Prima.EntryRef.build(entry.kind, publisher, entry.name)
 
-      disable_registrations(ctx, name_ref)
+      removed =
+        disable_schedules(ctx, name_ref, shown) ++ disable_webhooks(ctx, name_ref, shown)
 
       Logger.debug(
         "[Compendium.Cascade] Cleaned up name-level state for #{name_ref} (last version removed)"
       )
+
+      removed
     end
-
-    :ok
   end
 
-  defp disable_registrations(ctx, name_ref) do
-    disable_webhooks(ctx, name_ref)
-    disable_schedules(ctx, name_ref)
-  end
-
-  defp disable_webhooks(ctx, name_ref) do
-    case Sanctum.Webhook.disable_for_entry(ctx, name_ref) do
-      {:ok, _disabled} ->
-        :ok
+  # What the disabling write did is what is said.
+  defp disable_webhooks(ctx, name_ref, shown) do
+    case Sanctum.Webhook.disable_for_entry(ctx, name_ref, shown) do
+      {:ok, %{disabled: hooks}} ->
+        Enum.map(hooks, &%{kind: "webhook", name: &1.name})
 
       {:error, reason} ->
         Logger.warning(
           "[Compendium.Cascade] webhook cascade skipped for #{name_ref}: #{inspect(reason)}"
         )
+
+        []
     end
   end
 
-  defp disable_schedules(ctx, name_ref) do
-    case Arca.CronSchedule.list(Sanctum.Context.actor(ctx), limit: 1000) do
+  # Every schedule and feed of the athanor whose reference or pinned
+  # release names the entry's name, its kind included.
+  defp schedules_of(ctx, name_ref) do
+    with {:ok, schedules} <-
+           Arca.CronSchedule.list(Sanctum.Context.actor(ctx), limit: :infinity) do
+      {:ok, Enum.filter(schedules, &points_at?(&1, name_ref))}
+    end
+  end
+
+  defp still_points(schedule, name_ref),
+    do: if(points_at?(schedule, name_ref), do: :ok, else: {:error, :moved})
+
+  defp points_at?(schedule, name_ref) do
+    targets?(schedule.resolved_reference, name_ref) or
+      targets?(Map.get(schedule, :reference), name_ref)
+  end
+
+  defp said(schedule), do: %{kind: schedule.kind, name: schedule.name}
+  defp with_id(row, kind \\ nil), do: %{id: row.id, kind: kind || row.kind, name: row.name}
+
+  defp disable_schedules(ctx, name_ref, shown) do
+    case schedules_of(ctx, name_ref) do
       {:ok, schedules} ->
-        schedules
-        |> Enum.filter(fn schedule ->
-          targets?(schedule.resolved_reference, name_ref) or
-            targets?(Map.get(schedule, :reference), name_ref)
-        end)
-        |> Enum.each(&remove_registration(ctx, &1))
+        for schedule <- schedules,
+            shown == nil or schedule.id in shown,
+            removed = remove_registration(ctx, schedule, name_ref),
+            do: said(removed)
 
       {:error, reason} ->
         Logger.warning("[Compendium.Cascade] schedule sweep skipped: #{inspect(reason)}")
+        []
     end
-
-    :ok
   rescue
     error ->
       Logger.warning(
         "[Compendium.Cascade] schedule cascade failed for #{name_ref}: #{Prima.LogFilter.exception_message(error)}"
       )
 
-      :ok
+      []
   end
 
   # A schedule or feed of the removed entry. A refused removal (a feed's
   # on a member that lost its slot answers `:not_owner`) leaves the row
   # behind, so it is said by the row's id and the reason, never its
-  # content, and the uninstall goes on.
-  defp remove_registration(ctx, schedule) do
+  # content, and the uninstall goes on. The delete holds only while the
+  # row, as the delete's own locked read finds it, still points at the
+  # entry; answers that row, or nil when nothing was removed.
+  defp remove_registration(ctx, schedule, name_ref) do
     actor = Sanctum.Context.actor(ctx)
 
-    case Arca.CronSchedule.soft_delete(actor, schedule.id) do
+    case Arca.CronSchedule.soft_delete(actor, schedule.id, verify: &still_points(&1, name_ref)) do
       {:ok, removed} ->
         announce_removed(actor, removed)
+        removed
 
-      # Removed by another delete since the sweep listed it: that delete
-      # removed it and announced it.
-      {:error, :not_found} ->
-        :ok
+      # Removed by another delete since the sweep listed it (that delete
+      # removed it and announced it), or re-pointed at another entry.
+      {:error, reason} when reason in [:not_found, :moved] ->
+        nil
 
       {:error, reason} ->
         Logger.warning(
           "[Compendium.Cascade] registration #{schedule.id} was not removed: " <>
             refusal_word(reason)
         )
+
+        nil
     end
   end
 

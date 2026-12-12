@@ -280,7 +280,7 @@ defmodule Compendium.ProjectionReconciler do
              put: plan.put,
              delete: plan.delete
            }) do
-      Compendium.Registry.projected(ctx, plan, removed)
+      Compendium.Registry.projected(ctx, plan)
       if tinctures?(token, plan), do: announce_tinctures(ctx)
       {:ok, %{outcomes: plan.outcomes, removed: removed}}
     end

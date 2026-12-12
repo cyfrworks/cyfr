@@ -209,6 +209,25 @@ defmodule Compendium.Providers.Entry do
             Arg.new("reference", :string,
               required: true,
               description: @reference_doc
+            ),
+            Arg.new(
+              "shown",
+              {:record,
+               [
+                 Arg.new("registrations", {:array, Arg.new(nil, :string)},
+                   required: true,
+                   description: "The ids of the schedules, feeds and webhooks it showed."
+                 ),
+                 Arg.new("answers", :boolean,
+                   required: true,
+                   description: "Whether it said the standing answers are forgotten."
+                 )
+               ]},
+              description:
+                "What the person's card showed goes with the entry: only those " <>
+                  "registrations are taken, and the standing answers are forgotten only " <>
+                  "when it said so and no version of the name remains. Omit to delete " <>
+                  "all that is related and be answered what went."
             )
           ],
           kind: :destructive,
@@ -581,7 +600,7 @@ defmodule Compendium.Providers.Entry do
 
   # Delete action - delete an entry from the registry, of the reference's
   # kind alone
-  def handle(%Context{} = ctx, %{"action" => "delete", "reference" => reference}) do
+  def handle(%Context{} = ctx, %{"action" => "delete", "reference" => reference} = args) do
     case Prima.EntryRef.parse(reference) do
       {:ok, %{version: nil} = cref} ->
         # Check if name is even valid before giving version error
@@ -595,10 +614,16 @@ defmodule Compendium.Providers.Entry do
         end
 
       {:ok, cref} ->
-        case Registry.delete(ctx, cref.name, cref.version, cref.namespace, cref.kind) do
-          {:ok, :deleted} ->
+        shown = shown(args["shown"])
+
+        case Registry.delete(ctx, cref.name, cref.version, cref.namespace, cref.kind,
+               shown: shown
+             ) do
+          # A name's last version takes its schedules, feeds and webhooks
+          # with it, and the answer names each (`Compendium.Cascade`).
+          {:ok, %{removed_with: removed_with}} ->
             broadcast_entries_changed(ctx)
-            {:ok, %{status: "deleted", reference: reference}}
+            {:ok, %{status: "deleted", reference: reference, removed_with: removed_with}}
 
           {:error, :not_found} ->
             {:error, {:not_found, "Entry", reference}}
@@ -1582,4 +1607,10 @@ defmodule Compendium.Providers.Entry do
 
     shape
   end
+
+  # The delete's `shown`, as the registry takes it.
+  defp shown(nil), do: nil
+
+  defp shown(%{"registrations" => ids, "answers" => answers}),
+    do: %{registrations: ids, answers: answers}
 end

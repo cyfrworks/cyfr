@@ -60,8 +60,10 @@ defmodule Arca.Questions do
   read, match and deletion of answers names it. A new answer with the
   same identity replaces the old one; a deny for any caller also deletes
   that line's allows for single callers, in the same transaction. An entry's answers
-  go in the transaction that removes its last installed release of its
-  kind (`Arca.EntryStorage`). Every write and deletion of an entry's
+  go in the transaction of its person's uninstall of its last installed
+  release of its kind (`Arca.EntryStorage.delete_entry/5`); an entry that
+  only stops registering (its manifest or folder deleted, its unit pruned)
+  keeps them, so the same entry back is covered again. Every write and deletion of an entry's
   answers, and every removal of its releases, runs under the lock of its
   publisher and name (`lock_entry!/3`), one lock for every kind.
   """

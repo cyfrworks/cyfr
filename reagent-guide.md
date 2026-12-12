@@ -899,7 +899,7 @@ interface ask {
 
 **How to try it.** From your reagent's page, as a person: run it and the card appears. A run started with a key is one nobody watches, and a key cannot set a permission.
 
-**Versions.** A new version that keeps an action's name and title keeps the person's answers. A reworded title makes every allow ask again, while a deny stays; a renamed action loses its answers. When the reagent's last installed version is removed, its answers go with it: installed again, it asks again.
+**Versions.** A new version that keeps an action's name and title keeps the person's answers. A reworded title makes every allow ask again, while a deny stays; a renamed action loses its answers. When the person uninstalls the reagent's last installed version, its answers go with it: installed again, it asks again. A reagent that only stops registering, its manifest or folder deleted or its unit pruned, keeps them, so the same reagent back is covered again.
 
 **Who can ask.** Any reagent that declares the action under `asks`.
 

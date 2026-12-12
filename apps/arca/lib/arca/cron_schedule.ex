@@ -625,34 +625,46 @@ defmodule Arca.CronSchedule do
   its transaction, as a pause does (`update/4`). Every
   row, whatever its kind, is written only under the server's live slot
   (`:not_owner` otherwise).
+
+  `verify:`, a function of the row as that locked read found it, holds
+  the delete to a row it answers `:ok` for: a row it refuses is left as
+  it is and its refusal answered (`:moved` for a registration re-pointed
+  at another component since its caller listed it).
   """
-  @spec soft_delete(Prima.Actor.t(), String.t()) ::
+  @spec soft_delete(Prima.Actor.t(), String.t(), [{:verify, (map() -> :ok | {:error, term()})}]) ::
           {:ok, map()}
           | {:error,
              :not_found
+             | :moved
              | :not_owner
              | {:validation, %{atom() => [String.t()]}}
              | :database_error
              | :instance_closed}
-  # arca:unscoped-ok the row was read and locked tenant-scoped by `guarded/4`'s locked_tenant/3.
-  def soft_delete(%Prima.Actor{} = actor, id) do
+  def soft_delete(%Prima.Actor{} = actor, id, opts \\ []) do
+    verify = Keyword.get(opts, :verify, fn _row -> :ok end)
+
     Errors.on_file(actor, "CronSchedule.soft_delete", fn ->
       guarded(actor, id, :live, fn schedule ->
-        schedule
-        |> Row.delete_changeset(DateTime.utc_now())
-        |> Arca.Repo.update()
-        |> mapped_validation()
-        |> case do
-          {:ok, deleted} ->
-            _ = stopped(actor, schedule.status, deleted)
-            {:ok, schedule}
-
-          refused ->
-            refused
-        end
+        with :ok <- verify.(schedule), do: delete_row(actor, schedule)
       end)
     end)
     |> Arca.Data.project()
+  end
+
+  # arca:unscoped-ok the row was read and locked tenant-scoped by `guarded/4`'s locked_tenant/3.
+  defp delete_row(actor, schedule) do
+    schedule
+    |> Row.delete_changeset(DateTime.utc_now())
+    |> Arca.Repo.update()
+    |> mapped_validation()
+    |> case do
+      {:ok, deleted} ->
+        _ = stopped(actor, schedule.status, deleted)
+        {:ok, schedule}
+
+      refused ->
+        refused
+    end
   end
 
   # ---- Aqua lines -------------------------------------------------------------

@@ -461,6 +461,15 @@ defmodule Compendium do
   @spec inspect_entry(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
   defdelegate inspect_entry(ctx, reference), to: Entry
 
+  @doc """
+  What a person's uninstall of the release `reference` names would take
+  with it, read before they confirm (`Compendium.Cascade.related/2`).
+  """
+  @spec removal_preview(Context.t(), String.t()) ::
+          {:ok, %{last: boolean(), related: [Compendium.Cascade.shown()]}}
+          | {:error, term()}
+  defdelegate removal_preview(ctx, reference), to: Compendium.Cascade, as: :related
+
   @doc "The concrete reference a flexible one resolves to (`Compendium.Resolver.resolve/2`)."
   @spec resolve(Context.t(), String.t()) ::
           {:ok, String.t(), Compendium.Resolver.resolution_metadata()} | {:error, term()}

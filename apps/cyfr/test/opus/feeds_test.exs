@@ -222,6 +222,51 @@ defmodule Opus.FeedsTest do
       refute match?({:invalid_argument, "feed result refused" <> _}, reason)
     end
 
+    test "of a reagent whose last version stopped registering fails naming the version, and fires well once it is back",
+         %{ctx: ctx, actor: actor} do
+      script!([%{"price" => 7.0}])
+      watch_outcomes(actor)
+      {:ok, feed} = bind(actor, feed_binding("btc"))
+
+      # Its version's folder deleted, as the Files page deletes one: the
+      # reagent stops registering, and nothing of its person's goes with it.
+      unit = Compendium.EntryPath.version_dir("r", "local", "markets", "1.0.0")
+      :ok = Arca.delete_tree(Sanctum.Context.actor(ctx), unit)
+      assert {:error, :not_found} = Compendium.Registry.get(ctx, "markets", "1.0.0", "local", "r")
+      assert {:ok, %{status: "active"}} = CronSchedule.get_feed(actor, feed.id)
+
+      scheduler = scheduler!()
+
+      capture_log(fn ->
+        wait_until(fn -> match?([%{state: "failed"}], occurrences(actor, feed.id)) end)
+      end)
+
+      assert_receive {:schedule_outcome, [:cyfr, :schedules, :failed], %{reason: reason}},
+                     10_000
+
+      assert Sanctum.Refusals.render(reason) == "Entry not found: #{@pinned}"
+      assert {:ok, %{status: "active", feed_result: nil}} = CronSchedule.get_feed(actor, feed.id)
+
+      # The same version registered again: the next fire runs it, with
+      # nothing done to the feed.
+      published!(ctx)
+      due = DateTime.add(DateTime.utc_now(), -5, :second)
+
+      {1, _} =
+        Arca.Repo.update_all(from(s in ScheduleRow, where: s.id == ^feed.id),
+          set: [next_run_at: due]
+        )
+
+      send(scheduler, {:fire, SuiteBoot.instance(), feed.id})
+
+      wait_until(fn ->
+        match?({:ok, %{feed_result_seq: seq}} when seq > 0, CronSchedule.get_feed(actor, feed.id))
+      end)
+
+      assert {:ok, %{status: "active"} = row} = CronSchedule.get_feed(actor, feed.id)
+      assert {:ok, %{"price" => 7.0}} == Prima.Json.decode(row.feed_result)
+    end
+
     test "an earlier-started result never replaces a later one", %{ctx: ctx, actor: actor} do
       script!([{:probe, self()}, %{"price" => 1.0}])
       {:ok, feed} = bind(actor, feed_binding("btc"))

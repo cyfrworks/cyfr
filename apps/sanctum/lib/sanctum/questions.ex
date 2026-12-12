@@ -106,7 +106,10 @@ defmodule Sanctum.Questions do
   marked so.
 
   A person removes one (`forget/2`); a reagent's go in the transaction
-  that removes its last installed release (`Arca.EntryStorage`). A
+  of its person's uninstall of its last installed release
+  (`Arca.EntryStorage.delete_entry/5`), while a reagent that only stops
+  registering (its manifest or folder deleted, its unit pruned) keeps
+  them, so the same reagent back is covered again. A
   permission answers its asker's lines and nothing else: it adds no reach
   beyond the manifest and satisfies no fresh confirmation.
 

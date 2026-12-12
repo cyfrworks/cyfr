@@ -356,7 +356,7 @@ defmodule Opus.Schedules.StreamsTest do
       assert_receive %Schedules{kind: :removed}
 
       send(worker, :continue)
-      assert :ok = Task.await(late, 10_000)
+      assert [] = Task.await(late, 10_000)
       assert {:ok, %{status: "deleted"}} = Arca.CronSchedule.get(actor, row.id)
       refute_received %Schedules{}
     end

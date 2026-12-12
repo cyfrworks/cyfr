@@ -1474,6 +1474,8 @@ func (args EntryCreateArgs) MarshalJSON() ([]byte, error) {
 type EntryDeleteArgs struct {
 	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
 	Reference string `json:"reference"`
+	// What the person's card showed goes with the entry: only those registrations are taken, and the standing answers are forgotten only when it said so and no version of the name remains. Omit to delete all that is related and be answered what went.
+	Shown Field[EntryDeleteArgsShown] `json:"shown,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -1483,6 +1485,24 @@ func (args EntryDeleteArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: EntryDelete, fields: fields(args)})
+}
+
+type EntryDeleteArgsShown struct {
+	// The ids of the schedules, feeds and webhooks it showed.
+	Registrations []string `json:"registrations"`
+	// Whether it said the standing answers are forgotten.
+	Answers bool `json:"answers"`
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *EntryDeleteArgsShown) UnmarshalJSON(data []byte) error {
+	type fields EntryDeleteArgsShown
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = EntryDeleteArgsShown(value)
+	return nil
 }
 
 // EntryDeprecateArgs carries arguments for entry.deprecate.

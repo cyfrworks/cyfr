@@ -266,10 +266,10 @@ defmodule Arca.EntryStorage do
   `token`, that root's snapshot (`Arca.StorageProjectionChanges.snapshot/3`):
   in one transaction the rows each `delete:` removal names go, each
   `put:` row is written (an upsert on its identity, as `put_entry/3`),
-  the standing answers of each entry left with no installed release of
-  its kind go, as `delete_entry/5`'s do, and every unit the token
-  names that is ready is acknowledged — the root's epoch too, when all of
-  them are.
+  and every unit the token names that is ready is acknowledged — the
+  root's epoch too, when all of them are. A row removed here went with
+  its unit, not by its person's uninstall, so the standing answers given
+  for its entry stay (`delete_entry/5` forgets them).
   Removals are made before puts.
 
   The transaction holds the root's row and the token's unit rows first
@@ -311,7 +311,6 @@ defmodule Arca.EntryStorage do
         Arca.Questions.lock_entries!(actor, Enum.map(removals, &{&1.publisher, &1.name}))
         deleted = Enum.flat_map(removals, &remove_matching!(actor, &1))
         Enum.each(puts, &do_put_entry/1)
-        forget_answers!(actor, deleted)
         %{put: puts, deleted: deleted}
       end)
     end)
@@ -396,18 +395,27 @@ defmodule Arca.EntryStorage do
 
   @doc """
   Delete an entry of `kind` by name and version, of `publisher` when one
-  is given (nil for any publisher), in one transaction with the standing
-  answers of each entry whose last installed release of its kind it
-  removes (`Arca.Questions.delete_entry!/4`).
+  is given (nil for any publisher): a person's uninstall. In the same
+  transaction the standing answers of its publisher, kind and name go
+  once no release of them is installed (`Arca.Questions.delete_entry!/4`),
+  whether or not the row was still there: the reconciler may have removed
+  it with its unit between the uninstall's deletion of the files and
+  this call. `forget_answers: false` keeps them: the person was told
+  another version stays and nothing else goes.
   """
+  def delete_entry(actor, name, version, publisher, kind, opts \\ [])
+
   def delete_entry(
         %Prima.Actor{athanor_id: athanor_id} = actor,
         name,
         version,
         publisher,
-        kind
+        kind,
+        opts
       )
       when is_binary(athanor_id) and athanor_id != "" and is_binary(name) and is_binary(version) do
+    forget? = Keyword.get(opts, :forget_answers, true)
+
     query =
       from(c in Entry, where: c.name == ^name and c.version == ^version)
       |> where_tenant(actor)
@@ -422,7 +430,14 @@ defmodule Arca.EntryStorage do
           removing = query |> where([c], c.publisher in ^locked) |> Arca.Repo.all()
           ids = Enum.map(removing, & &1.id)
           Arca.Repo.delete_all(from(c in Entry, where: c.id in ^ids) |> where_tenant(actor))
-          forget_answers!(actor, removing)
+
+          if forget?,
+            do:
+              forget_answers!(
+                actor,
+                for(p <- locked, do: %{publisher: p, kind: kind, name: name})
+              )
+
           :ok
         end)
 
@@ -430,7 +445,7 @@ defmodule Arca.EntryStorage do
     end)
   end
 
-  def delete_entry(%Prima.Actor{}, _name, _version, _publisher, _kind),
+  def delete_entry(%Prima.Actor{}, _name, _version, _publisher, _kind, _opts),
     do: {:error, :no_athanor}
 
   @doc """
@@ -480,13 +495,12 @@ defmodule Arca.EntryStorage do
     publishers
   end
 
-  # A removal's last step, under the names' locks, once its removals and
-  # the puts of the same transaction are applied: an entry's standing
-  # answers go when no release of its publisher, kind and name is
-  # installed, so an entry of another kind and the same name keeps its
-  # own, and a release replaced in the same transaction by another keeps
-  # them. Nothing commits between the removal and this read, so a release
-  # published again after it finds no answer of the one removed.
+  # An uninstall's last step, under the name's lock, once its removal is
+  # applied: an entry's standing answers go when no release of its
+  # publisher, kind and name is installed, so an entry of another kind and
+  # the same name keeps its own. Nothing commits between the removal and
+  # this read, so a release published again after it finds no answer of
+  # the one removed.
   # arca:db-raise-ok inside the caller's transaction
   defp forget_answers!(actor, removed) do
     removed

@@ -151,9 +151,14 @@ defmodule Cyfr.QuestionTest do
   end
 
   # The probe, published as the person's own reagent declaring its two
-  # actions; `needs` and `caps` as `opts` name them.
+  # actions; `needs` and `caps` as `opts` name them, `extra` bytes after
+  # its artifact make another artifact of it, and `exact: true` publishes
+  # it under `name` itself.
   defp publish!(ctx, name, opts \\ []) do
-    name = "#{name}-#{System.unique_integer([:positive])}"
+    name =
+      if Keyword.get(opts, :exact),
+        do: name,
+        else: "#{name}-#{System.unique_integer([:positive])}"
 
     manifest =
       %{
@@ -172,7 +177,7 @@ defmodule Cyfr.QuestionTest do
     {:ok, _entry} =
       Compendium.Registry.publish_bytes(
         ctx,
-        File.read!(@probe),
+        File.read!(@probe) <> Keyword.get(opts, :extra, ""),
         %{name: name, version: "1.0.0", manifest: Jason.encode!(manifest)},
         unit_files: Probe.wit_unit_files(@probe_wit)
       )
@@ -433,6 +438,95 @@ defmodule Cyfr.QuestionTest do
     # The next fire passes the line its always covers.
     {next, task} = fire!(ctx, schedule, ["DROP TABLE users"])
     assert answers!(next, task) == ~w(allowed)
+  end
+
+  # A reagent that stops registering without its person uninstalling it
+  # (its version's folder deleted, as the Files page deletes one) takes
+  # neither its schedule nor its person's standing answers
+  # (`Compendium.Registry`): the same bytes back, a line an Always covered
+  # runs with no card.
+  test "a schedule and its creator's always outlive their reagent's folder deleted: " <>
+         "the same bytes back, its next fire runs covered",
+       %{ctx: ctx, ref: ref} do
+    "r:local." <> name = ref
+    schedule = schedule!(ctx, ref)
+    {id, task} = fire!(ctx, schedule, ["DROP TABLE users"])
+    stopped!(id, task)
+    assert [%{state: "left"} = left] = questions(id)
+    assert {:ok, _} = answer(ctx, left.ref, "allow", "always")
+
+    {covered, task} = fire!(ctx, schedule, ["DROP TABLE users"])
+    assert answers!(covered, task) == ~w(allowed)
+
+    unit = Compendium.EntryPath.version_dir("r", "local", name, "1.0.0")
+    :ok = Arca.delete_tree(Sanctum.Context.actor(ctx), unit)
+
+    assert {:error, :not_found} =
+             Compendium.Registry.get(ctx, name, "1.0.0", "local", "r")
+
+    assert ^ref = publish!(ctx, name, exact: true)
+
+    {again, task} = fire!(ctx, schedule, ["DROP TABLE users"])
+    assert answers!(again, task) == ~w(allowed)
+    assert Enum.map(questions(again), & &1.state) == ~w(allowed)
+  end
+
+  # A standing answer matches its line by the action's name and title alone, so a reagent
+  # changed in place under them keeps it; making such a change ask again is a decision.
+  for {what, opts} <- [
+        {"another artifact", [extra: <<0, 9, 3, "s3x", "v2new">>]},
+        {"other capabilities", [limits: %{"timeout" => "45s"}]}
+      ] do
+    test "a reagent back with #{what} after its folder went is still covered by the Always " <>
+           "given before (matching is by the line's words)",
+         %{ctx: ctx, ref: ref} do
+      "r:local." <> name = ref
+      schedule = schedule!(ctx, ref)
+      {id, task} = fire!(ctx, schedule, ["DROP TABLE users"])
+      stopped!(id, task)
+      assert [%{state: "left"} = left] = questions(id)
+      assert {:ok, _} = answer(ctx, left.ref, "allow", "always")
+
+      unit = Compendium.EntryPath.version_dir("r", "local", name, "1.0.0")
+      :ok = Arca.delete_tree(Sanctum.Context.actor(ctx), unit)
+
+      assert {:error, :not_found} =
+               Compendium.Registry.get(ctx, name, "1.0.0", "local", "r")
+
+      assert ^ref = publish!(ctx, name, [exact: true] ++ unquote(Macro.escape(opts)))
+      assert {:ok, back} = Compendium.Registry.get(ctx, name, "1.0.0", "local", "r")
+      refute back.release_digest == left.release_digest
+
+      {again, task} = fire!(ctx, schedule, ["DROP TABLE users"])
+      assert answers!(again, task) == ~w(allowed)
+      assert Enum.map(questions(again), & &1.state) == ~w(allowed)
+    end
+  end
+
+  # A standing answer stands for the words it was given for, so a reagent changed in place
+  # under another title for its action is asked again; changing that is a decision.
+  test "a reagent back with another title for its action after its folder went is asked " <>
+         "again: the Always given before covers the words it was given for",
+       %{ctx: ctx, ref: ref} do
+    "r:local." <> name = ref
+    schedule = schedule!(ctx, ref)
+    {id, task} = fire!(ctx, schedule, ["DROP TABLE users"])
+    stopped!(id, task)
+    assert [%{state: "left"} = left] = questions(id)
+    assert {:ok, _} = answer(ctx, left.ref, "allow", "always")
+
+    unit = Compendium.EntryPath.version_dir("r", "local", name, "1.0.0")
+    :ok = Arca.delete_tree(Sanctum.Context.actor(ctx), unit)
+
+    assert {:error, :not_found} =
+             Compendium.Registry.get(ctx, name, "1.0.0", "local", "r")
+
+    retitled = [Map.put(hd(@asks), "title", "remove this table") | tl(@asks)]
+    assert ^ref = publish!(ctx, name, exact: true, asks: retitled)
+
+    {again, task} = fire!(ctx, schedule, ["DROP TABLE users"])
+    stopped!(again, task)
+    assert [%{state: "left"}] = questions(again)
   end
 
   test "a webhook's run stops at its ask, its question its creator's and its run the webhook's",

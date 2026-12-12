@@ -73,6 +73,9 @@ defmodule Compendium.FacadeTest do
     plain_entry: 1,
     put_desktop_prefs: 5,
     release_integrity: 1,
+    # What a person's uninstall would take with it, read by the Compendium
+    # page before its confirmation (`Compendium.Cascade.related/2`).
+    removal_preview: 2,
     resolve: 2,
     resolve_activation: 2,
     resolve_verified_activation: 2,

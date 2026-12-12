@@ -2,7 +2,11 @@
 # Copyright 2026 CYFR Works Inc.
 
 defmodule Compendium.RegistryRemoveCascadeTest do
-  # Removal disables the name's registrations while retaining vault entries.
+  # A person's uninstall of a name's last version (`Compendium.Registry.delete/5`)
+  # removes its schedules and feeds and disables its webhooks, while
+  # retaining vault entries; what it takes is read before the confirm and
+  # answered after it. An entry that only stops registering is
+  # `Compendium.RegistryRemoveTest`'s.
   use ExUnit.Case, async: false
 
   @wasm Cyfr.Test.Guests.wasm(:reagent)
@@ -104,12 +108,72 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     refute_received %Cyfr.Bus.Schedules{schedule_id: ^id}
   end
 
-  test "removing one of several versions cascades nothing", %{ctx: ctx} do
+  test "what the uninstall takes is named before it, and the entry tool's delete answers it",
+       %{ctx: ctx} do
+    publish!(ctx, "cascade-told", "1.0.0")
+    publish!(ctx, "cascade-other", "1.0.0")
+    actor = Sanctum.Context.actor(ctx)
+
+    {:ok, schedule} =
+      Arca.CronSchedule.create(actor, %{
+        user_id: ctx.user_id,
+        athanor_id: ctx.athanor_id,
+        name: "told-nightly",
+        cron_expression: "0 3 * * *",
+        reference: "r:local.cascade-told",
+        resolved_reference: "r:local.cascade-told:1.0.0",
+        next_run_at: DateTime.add(DateTime.utc_now(), 3_600, :second),
+        cap: 0
+      })
+
+    feed = feed!(ctx, "cascade-told")
+    hook!(ctx, "told-hook", "r:local.cascade-told")
+    hook!(ctx, "elsewhere-hook", "r:local.cascade-other")
+
+    related = [
+      %{kind: "feed", name: "cascade-told"},
+      %{kind: "schedule", name: "told-nightly"},
+      %{kind: "webhook", name: "told-hook"}
+    ]
+
+    ref = "r:local.cascade-told:1.0.0"
+    assert {:ok, %{last: true, related: before}} = Compendium.removal_preview(ctx, ref)
+    assert before |> Enum.map(&Map.delete(&1, :id)) |> Enum.sort() == related
+
+    assert Enum.sort(Enum.map(before, & &1.id)) ==
+             Enum.sort([schedule.id, feed.id, hook_id(ctx, "told-hook")])
+
+    assert {:ok, %{status: "deleted", reference: ^ref, removed_with: removed}} =
+             Compendium.Providers.Entry.handle(ctx, %{"action" => "delete", "reference" => ref})
+
+    assert Enum.sort(removed) == related
+    assert {:ok, %{status: "deleted"}} = Arca.CronSchedule.get(actor, schedule.id)
+    assert {:error, :not_found} = Arca.CronSchedule.get_feed(actor, feed.id)
+    {:ok, live} = Arca.WebhookStorage.list_webhooks(actor)
+    assert Enum.map(live, & &1.name) == ["elsewhere-hook"]
+  end
+
+  test "an uninstall with nothing of its name's is told so, and answers nothing", %{ctx: ctx} do
+    publish!(ctx, "cascade-alone", "1.0.0")
+    ref = "r:local.cascade-alone:1.0.0"
+
+    assert {:ok, %{last: true, related: []}} = Compendium.removal_preview(ctx, ref)
+
+    assert {:ok, %{removed_with: []}} =
+             Compendium.Providers.Entry.handle(ctx, %{"action" => "delete", "reference" => ref})
+  end
+
+  test "removing one of several versions is named as taking nothing, and takes nothing",
+       %{ctx: ctx} do
     publish!(ctx, "cascade-multi", "1.0.0")
     publish!(ctx, "cascade-multi", "1.0.1")
     hook!(ctx, "cascade-multi-hook", "r:local.cascade-multi:1.0.1")
 
-    {:ok, _} = Compendium.Registry.delete(ctx, "cascade-multi", "1.0.0", "local", "r")
+    assert {:ok, %{last: false, related: []}} =
+             Compendium.removal_preview(ctx, "r:local.cascade-multi:1.0.0")
+
+    assert {:ok, %{removed_with: []}} =
+             Compendium.Registry.delete(ctx, "cascade-multi", "1.0.0", "local", "r")
 
     {:ok, live} = Arca.WebhookStorage.list_webhooks(Sanctum.Context.actor(ctx))
     assert Enum.any?(live, &(&1.name == "cascade-multi-hook"))
@@ -244,6 +308,11 @@ defmodule Compendium.RegistryRemoveCascadeTest do
   end
 
   # A webhook `name` aimed at `target_ref`, as its creator makes it.
+  defp hook_id(ctx, name) do
+    {:ok, hooks} = Arca.WebhookStorage.list_webhooks(Sanctum.Context.actor(ctx))
+    Enum.find(hooks, &(&1.name == name)).id
+  end
+
   defp hook!(ctx, name, target_ref) do
     {:ok, _} =
       Sanctum.TestContext.create_webhook(ctx, %{
@@ -276,5 +345,292 @@ defmodule Compendium.RegistryRemoveCascadeTest do
              Compendium.Registry.get(ctx, "cascade-twin", "1.0.0", "local", "t")
 
     assert Arca.Test.UnitFixtures.unit_exists?(ctx, tincture, "index.html")
+  end
+
+  # The uninstall reaches every registration of its component, however
+  # many the athanor holds.
+  test "a feed behind a thousand other schedules is named and removed too", %{ctx: ctx} do
+    publish!(ctx, "early", "1.0.0")
+    publish!(ctx, "later", "1.0.0")
+    actor = Sanctum.Context.actor(ctx)
+    first = feed!(ctx, "early")
+    for i <- 1..1000, do: schedule!(ctx, "s-#{i}", "r:local.later")
+    {:ok, all} = Arca.CronSchedule.list(actor, limit: :infinity)
+    assert List.last(all).id == first.id
+    ref = "r:local.early:1.0.0"
+    expected = [%{kind: "feed", name: "early"}]
+
+    assert {:ok, %{last: true, related: [%{id: id, kind: "feed", name: "early"}]}} =
+             Compendium.removal_preview(ctx, ref)
+
+    assert id == first.id
+
+    assert {:ok, %{removed_with: ^expected}} =
+             Compendium.Providers.Entry.handle(ctx, %{"action" => "delete", "reference" => ref})
+
+    assert {:error, :not_found} = Arca.CronSchedule.get_feed(actor, first.id)
+  end
+
+  # Each removal holds only while its registration still points at the
+  # component, read in the write's own transaction; the answer names what
+  # the write did.
+  for change <- [:rename, :retarget] do
+    test "a schedule's #{change} while the uninstall runs is what it answers", %{ctx: ctx} do
+      publish!(ctx, "first", "1.0.0")
+      publish!(ctx, "second", "1.0.0")
+      row = schedule!(ctx, "before", "r:local.first")
+
+      {late, worker} =
+        held_at_first_read("cron_schedules", fn ->
+          Compendium.Providers.Entry.handle(ctx, %{
+            "action" => "delete",
+            "reference" => "r:local.first:1.0.0"
+          })
+        end)
+
+      attrs =
+        case unquote(change) do
+          :rename ->
+            %{"name" => "after"}
+
+          :retarget ->
+            %{
+              "reference" => "r:local.second:1.0.0",
+              "input" => %{"function" => "api#run", "args" => %{}}
+            }
+        end
+
+      assert {:ok, _} =
+               Opus.Schedules.Provider.handle(
+                 "schedule",
+                 ctx,
+                 Map.merge(%{"action" => "update", "schedule_id" => row.id}, attrs)
+               )
+
+      send(worker, :continue)
+      assert {:ok, %{removed_with: said}} = Task.await(late, 10_000)
+      {:ok, now} = Arca.CronSchedule.get(Sanctum.Context.actor(ctx), row.id)
+
+      case unquote(change) do
+        :rename ->
+          assert {now.name, now.status, said} ==
+                   {"after", "deleted", [%{kind: "schedule", name: "after"}]}
+
+        :retarget ->
+          assert {now.resolved_reference, now.status, said} ==
+                   {"r:local.second:1.0.0", "active", []}
+      end
+    end
+  end
+
+  test "a webhook aimed at another component while the uninstall runs stays on",
+       %{ctx: ctx} do
+    publish!(ctx, "first", "1.0.0")
+    publish!(ctx, "second", "1.0.0")
+    hook!(ctx, "moving", "r:local.first")
+
+    {late, worker} =
+      held_at_first_read("webhooks", fn ->
+        Compendium.Providers.Entry.handle(ctx, %{
+          "action" => "delete",
+          "reference" => "r:local.first:1.0.0"
+        })
+      end)
+
+    assert {:ok, %{target_ref: "r:local.second"}} =
+             Sanctum.Webhook.update(ctx, "moving", %{target_ref: "r:local.second"})
+
+    send(worker, :continue)
+    assert {:ok, %{removed_with: []}} = Task.await(late, 10_000)
+    {:ok, enabled} = Arca.WebhookStorage.list_webhooks(Sanctum.Context.actor(ctx))
+    assert Enum.map(enabled, & &1.name) == ["moving"]
+  end
+
+  # What the person's card showed, as its confirm sends it: each related
+  # registration by its id, and whether the answers are forgotten.
+  defp shown(ctx, ref) do
+    {:ok, %{last: last, related: related}} = Compendium.removal_preview(ctx, ref)
+    %{"registrations" => Enum.map(related, & &1.id), "answers" => last}
+  end
+
+  defp delete(ctx, ref, shown) do
+    Compendium.Providers.Entry.handle(ctx, %{
+      "action" => "delete",
+      "reference" => ref,
+      "shown" => shown
+    })
+  end
+
+  # A confirm takes only the registrations its card showed: one made
+  # between the card and the confirm stays.
+  test "a schedule, feed and webhook made after the card are not taken", %{ctx: ctx} do
+    publish!(ctx, "first", "1.0.0")
+    actor = Sanctum.Context.actor(ctx)
+    ref = "r:local.first:1.0.0"
+    card = shown(ctx, ref)
+    assert card["registrations"] == []
+
+    late = schedule!(ctx, "late", "r:local.first")
+    feed = feed!(ctx, "first")
+    hook!(ctx, "push", "r:local.first")
+
+    assert {:ok, %{removed_with: []}} = delete(ctx, ref, card)
+    assert {:error, :not_found} = Compendium.Registry.get(ctx, "first", "1.0.0", "local", "r")
+
+    for row <- [late, feed],
+        do: assert({:ok, %{status: "active"}} = Arca.CronSchedule.get(actor, row.id))
+
+    assert {:ok, [%{name: "push"}]} = Arca.WebhookStorage.list_webhooks(actor)
+  end
+
+  # An id the card could not have shown (another component's
+  # registration, or another athanor's) takes nothing.
+  test "ids of another component's or another athanor's registrations take nothing",
+       %{ctx: ctx} do
+    publish!(ctx, "first", "1.0.0")
+    publish!(ctx, "second", "1.0.0")
+    actor = Sanctum.Context.actor(ctx)
+    {other, person} = Sanctum.TestContext.person!(ctx, %{id: "elsewhere-cascade"})
+    home = Sanctum.Test.People.athanor!(person)
+    Sanctum.TestContext.ready!(home.id)
+    other = %{other | athanor_id: home.id}
+    publish!(other, "first", "1.0.0")
+
+    mine = schedule!(ctx, "mine", "r:local.first")
+    unrelated = schedule!(ctx, "unrelated", "r:local.second")
+    foreign = schedule!(other, "theirs", "r:local.first")
+    ref = "r:local.first:1.0.0"
+
+    card = %{
+      "registrations" => [mine.id, unrelated.id, foreign.id],
+      "answers" => true
+    }
+
+    assert {:ok, %{removed_with: [%{kind: "schedule", name: "mine"}]}} = delete(ctx, ref, card)
+    assert {:ok, %{status: "deleted"}} = Arca.CronSchedule.get(actor, mine.id)
+    assert {:ok, %{status: "active"}} = Arca.CronSchedule.get(actor, unrelated.id)
+
+    assert {:ok, %{status: "active"}} =
+             Arca.CronSchedule.get(Sanctum.Context.actor(other), foreign.id)
+  end
+
+  # The registration shown is the one removed, whatever its name by the
+  # write, and the answer names it as the write found it.
+  test "a shown schedule renamed while the uninstall runs is removed by its new name",
+       %{ctx: ctx} do
+    publish!(ctx, "first", "1.0.0")
+    row = schedule!(ctx, "before", "r:local.first")
+    ref = "r:local.first:1.0.0"
+    card = shown(ctx, ref)
+    assert card["registrations"] == [row.id]
+
+    {late, worker} = held_at_first_read("cron_schedules", fn -> delete(ctx, ref, card) end)
+
+    assert {:ok, _} =
+             Opus.Schedules.Provider.handle("schedule", ctx, %{
+               "action" => "update",
+               "schedule_id" => row.id,
+               "name" => "after"
+             })
+
+    send(worker, :continue)
+    assert {:ok, %{removed_with: said}} = Task.await(late, 10_000)
+    {:ok, now} = Arca.CronSchedule.get(Sanctum.Context.actor(ctx), row.id)
+
+    assert {now.name, now.status, said} ==
+             {"after", "deleted", [%{kind: "schedule", name: "after"}]}
+  end
+
+  # The webhooks are read once: one aimed at the component after that
+  # read stays on, and the answer names what the write turned off.
+  test "a webhook moved onto the component after the uninstall read them is neither taken nor said",
+       %{ctx: ctx} do
+    publish!(ctx, "first", "1.0.0")
+    publish!(ctx, "second", "1.0.0")
+    actor = Sanctum.Context.actor(ctx)
+    hook!(ctx, "late", "r:local.second")
+
+    {moving, writer} =
+      held_at_first_read(~s(FROM "entries"), fn ->
+        Sanctum.Webhook.update(ctx, "late", %{target_ref: "r:local.first:1.0.0"})
+      end)
+
+    {deletion, worker} =
+      held_at_first_read("webhooks", fn ->
+        Compendium.Providers.Entry.handle(ctx, %{
+          "action" => "delete",
+          "reference" => "r:local.first:1.0.0"
+        })
+      end)
+
+    assert {:error, :not_found} = Compendium.Registry.get(ctx, "first", "1.0.0", "local", "r")
+    send(writer, :continue)
+    assert {:ok, %{target_ref: "r:local.first:1.0.0"}} = Task.await(moving, 10_000)
+    send(worker, :continue)
+    assert {:ok, %{removed_with: said}} = Task.await(deletion, 10_000)
+    assert {:ok, [%{name: "late"}]} = Arca.WebhookStorage.list_webhooks(actor)
+    assert said == []
+  end
+
+  # `fun` in a task, held at its `nth` read of `table` until the case
+  # sends `:continue` to the answered worker; another held task's reads
+  # are its own.
+  defp held_at_first_read(table, nth \\ 1, fun) do
+    parent = self()
+    handler = {__MODULE__, make_ref()}
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:arca, :repo, :query],
+        fn _event, _measured, meta, _config ->
+          seen = Process.get(:held_reads)
+
+          if seen && Process.get(:holding_handler) == handler &&
+               String.starts_with?(meta.query, "SELECT") &&
+               String.contains?(meta.query, table) do
+            Process.put(:held_reads, seen + 1)
+
+            if seen + 1 == nth do
+              Process.delete(:held_reads)
+              send(parent, {:held, self()})
+
+              receive do
+                :continue -> :ok
+              after
+                10_000 -> raise "the held read was never released"
+              end
+            end
+          end
+        end,
+        nil
+      )
+
+    task =
+      Task.async(fn ->
+        Process.put(:holding_handler, handler)
+        Process.put(:held_reads, 0)
+        fun.()
+      end)
+
+    assert_receive {:held, worker}, 5_000
+    {task, worker}
+  end
+
+  defp schedule!(ctx, name, reference) do
+    {:ok, row} =
+      Arca.CronSchedule.create(Sanctum.Context.actor(ctx), %{
+        user_id: ctx.user_id,
+        athanor_id: ctx.athanor_id,
+        name: name,
+        cron_expression: "0 3 * * *",
+        reference: reference,
+        resolved_reference: reference <> ":1.0.0",
+        next_run_at: DateTime.add(DateTime.utc_now(), 3_600, :second),
+        cap: 0
+      })
+
+    row
   end
 end

@@ -303,39 +303,75 @@ defmodule Sanctum.Webhook do
 
   @doc """
   Soft-disable every enabled webhook in the caller's athanor whose target
-  is the reagent `target_ref` names, at any version — what removing the
-  last version of a reagent does to the registrations that point at it.
+  is the reagent `target_ref` names, at any version — what a person's
+  uninstall of the last version of a reagent does to the registrations
+  that point at it.
 
-  The disable is one write: every targeted webhook is disabled, or — when
-  the store fails — none is, so an outage never leaves some of a
-  reagent's registrations live and others not. Answers the ids disabled;
-  one another caller disabled first is not among them. A ref that does not
-  parse names no target, so nothing is disabled.
+  The webhooks are read once, and the disable is one write: every targeted
+  webhook is disabled, or — when the store fails — none is, so an outage
+  never leaves some of a reagent's registrations live and others not.
+  Answers each webhook the write disabled, by its id and name (a
+  webhook's name does not change); one another caller disabled first, or
+  re-pointed at another reagent since the read, is not among them, and
+  one aimed at the reagent after the read is not disabled. `only`, when
+  given, names by id the webhooks that may be disabled (those a person
+  was shown); any other is left on. A ref that does not parse names no
+  target, so nothing is disabled.
   """
-  @spec disable_for_entry(Context.t(), String.t()) ::
-          {:ok, %{disabled: [String.t()]}} | {:error, :unavailable | :no_athanor}
-  def disable_for_entry(%Context{} = ctx, target_ref) when is_binary(target_ref) do
-    actor = Context.actor(ctx)
+  @spec disable_for_entry(Context.t(), String.t(), [String.t()] | nil) ::
+          {:ok, %{disabled: [%{id: String.t(), name: String.t()}]}}
+          | {:error, :unavailable | :no_athanor}
+  def disable_for_entry(%Context{} = ctx, target_ref, only \\ nil) when is_binary(target_ref) do
+    with {:ok, rows} <- entry_webhooks(ctx, target_ref) do
+      rows = if only, do: Enum.filter(rows, &(&1.id in only)), else: rows
+      disable_all(Context.actor(ctx), rows, entry_name_ref(target_ref))
+    end
+  end
 
+  @doc """
+  The enabled webhooks in the caller's athanor whose target is the reagent
+  `target_ref` names, at any version, each by its id and name: the ones
+  `disable_for_entry/3` disables, read before a person's uninstall so its
+  confirmation can name them. A ref that does not parse names none.
+  """
+  @spec for_entry(Context.t(), String.t()) ::
+          {:ok, [%{id: String.t(), name: String.t()}]} | {:error, :unavailable | :no_athanor}
+  def for_entry(%Context{} = ctx, target_ref) when is_binary(target_ref) do
+    with {:ok, rows} <- entry_webhooks(ctx, target_ref),
+         do: {:ok, Enum.map(rows, &%{id: &1.id, name: &1.name})}
+  end
+
+  defp entry_webhooks(ctx, target_ref) do
     with {:ok, name_ref} <- entry_name_ref(target_ref),
-         {:ok, rows} <- enabled_webhooks(actor) do
-      ids = for row <- rows, entry_name_ref(row.target_ref) == {:ok, name_ref}, do: row.id
-      disable_all(actor, ids)
+         {:ok, rows} <- enabled_webhooks(Context.actor(ctx)) do
+      {:ok, for(row <- rows, entry_name_ref(row.target_ref) == {:ok, name_ref}, do: row)}
     else
-      {:error, :invalid_ref} -> {:ok, %{disabled: []}}
+      {:error, :invalid_ref} -> {:ok, []}
       {:error, _reason} = refusal -> refusal
     end
   end
 
-  defp disable_all(_actor, []), do: {:ok, %{disabled: []}}
+  defp disable_all(_actor, [], _named), do: {:ok, %{disabled: []}}
 
-  defp disable_all(actor, ids) do
-    case WebhookStorage.disable_all(actor, ids) do
-      {:ok, disabled} -> {:ok, %{disabled: disabled}}
-      {:error, :no_athanor} -> {:error, :no_athanor}
-      {:error, _unreadable} -> {:error, :unavailable}
+  # Each is disabled only while its target still names the reagent, as the
+  # disabling transaction reads it.
+  defp disable_all(actor, rows, named) do
+    case WebhookStorage.disable_all(actor, Enum.map(rows, & &1.id),
+           verify: &still_named(&1, named)
+         ) do
+      {:ok, ids} ->
+        {:ok, %{disabled: for(row <- rows, row.id in ids, do: %{id: row.id, name: row.name})}}
+
+      {:error, :no_athanor} ->
+        {:error, :no_athanor}
+
+      {:error, _unreadable} ->
+        {:error, :unavailable}
     end
   end
+
+  defp still_named(%{target_ref: target}, named),
+    do: if(entry_name_ref(target) == named, do: :ok, else: {:error, :moved})
 
   defp entry_name_ref(ref) when is_binary(ref) do
     case EntryRef.to_name_ref(ref) do
@@ -752,11 +788,15 @@ defmodule Sanctum.Webhook do
   defp maybe_validate_function(%{function: function}), do: validate_function(function)
   defp maybe_validate_function(_attrs), do: :ok
 
-  # A webhook must never be registered against a ref that does not exist —
-  # otherwise it goes live the moment anyone publishes that name (delivery
-  # resolves the ref at request time). Mirrors the cron schedule gate.
-  # Existence only; the ref is stored as given and still resolves per
-  # delivery, matching update semantics for reagents.
+  # A webhook is made only against a ref that exists. Mirrors the cron
+  # schedule gate. Existence only; the ref is stored as given and resolves
+  # per delivery, matching update semantics for reagents. A person's
+  # uninstall of the reagent's last version disables it
+  # (`disable_for_entry/3`); a reagent that only stops registering (its
+  # manifest gone or broken) leaves it on: a delivery is then refused as
+  # the entry not found, and whatever registers under its kind, publisher
+  # and name later (its version too, when the ref pins one) is what the
+  # webhook runs.
   #
   # The row is read through the entry-facts port
   # (`Sanctum.Consent.Entries`), which answers the exact version a

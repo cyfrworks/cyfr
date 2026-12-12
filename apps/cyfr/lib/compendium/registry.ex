@@ -75,16 +75,25 @@ defmodule Compendium.Registry do
   replaces the unit's filesystem rows, an unchanged one is kept, one whose
   derivation fails (a broken dependency, a missing artifact, an invalid
   manifest) keeps the existing row, and a unit with no manifest, or
-  deleted, loses its rows and runs the name-level cascade after the
-  replacement commits. A row that was published or pulled
+  deleted, loses its rows. A row that was published or pulled
   (`Compendium.Source.remote?/1`) is not derivable from the tree: a change
   of its unit keeps it while the unit stands and removes it when the unit
   is deleted, and its ingress writes it directly. Registering the unit by
   name (`register_from_arca/3`, a scan) derives it as any unit of the
   `local` namespace.
 
-  Hostname normalization uses `Compendium.RegistryHost`, archive handling
-  uses `Compendium.Archive`, and name-level removal uses `Compendium.Cascade`.
+  A row that goes with its unit (its manifest deleted, its unit's files
+  deleted or pruned) takes nothing of its person's with it: the schedules,
+  feeds and webhooks aimed at it stay, each fire, read or call of a version
+  that is not registered refused as the entry not found, and the person's
+  standing answers for it stay, so the same version registering again
+  works with nothing done. A person's uninstall (`delete/5`) of a name's
+  last version takes them with it: its schedules and feeds removed, its
+  webhooks disabled (`Compendium.Cascade`), and the standing answers given
+  for it in the athanor forgotten (`Arca.EntryStorage`).
+
+  Hostname normalization uses `Compendium.RegistryHost`, and archive
+  handling uses `Compendium.Archive`.
   """
 
   require Logger
@@ -541,17 +550,10 @@ defmodule Compendium.Registry do
   end
 
   @doc false
-  # After an `entries` replacement committed: the name-level cascade for
-  # each name that lost a row, the install announcement for each row
-  # written, and this node's execution caches swept.
-  @spec projected(Context.t(), map(), [map()]) :: :ok
-  def projected(%Context{} = ctx, plan, removed) do
-    removed
-    |> Enum.uniq_by(
-      &{Map.get(&1, :kind), &1.name, EntryPath.normalize_publisher(Map.get(&1, :publisher))}
-    )
-    |> Enum.each(&Compendium.Cascade.name_removed(ctx, &1))
-
+  # After an `entries` replacement committed: the install announcement for
+  # each row written, and this node's execution caches swept.
+  @spec projected(Context.t(), map()) :: :ok
+  def projected(%Context{} = ctx, plan) do
     for {:registered, entry} <- Map.values(plan.outcomes) do
       :telemetry.execute(
         [:cyfr, :compendium, :entry, :install],
@@ -909,17 +911,31 @@ defmodule Compendium.Registry do
   storage before their rows and associations; storage failure retains the
   row. A member whose slot is not live removes nothing and is answered
   the ownership refusal itself, `{:error, :not_owner}`, never a storage
-  failure. Returns `{:ok, :deleted}`.
+  failure. The uninstall of a name's last version takes its schedules,
+  feeds and webhooks with it (`Compendium.Cascade.name_removed/3`) and
+  answers them, by kind and name, as `removed_with`; a version removed
+  while another remains takes nothing.
+
+  `shown:`, what the person's card showed (`Compendium.Cascade.related/2`
+  read before they confirmed), `%{registrations: ids, answers: boolean}`:
+  only those registrations are taken, each only while it still points at
+  the component, and the standing answers are forgotten only when the card
+  said so and no release of the name remains. Whatever else is related by
+  then stays, under its own governance. A caller that shows nothing sends
+  none: all that is related goes, and is answered.
   """
-  @spec delete(Context.t(), String.t(), String.t(), String.t() | nil, String.t()) ::
-          {:ok, :deleted} | {:error, :not_found | :bundled | :not_owner | term()}
-  def delete(%Context{} = ctx, name, version, publisher, kind)
+  @spec delete(Context.t(), String.t(), String.t(), String.t() | nil, String.t(), keyword()) ::
+          {:ok, %{removed_with: [Compendium.Cascade.registration()]}}
+          | {:error, :not_found | :bundled | :not_owner | term()}
+  def delete(%Context{} = ctx, name, version, publisher, kind, opts \\ [])
       when is_binary(name) and is_binary(version) and is_binary(kind) do
+    publisher = EntryPath.normalize_publisher(publisher)
+
     with :ok <- ProjectionReconciler.await(ctx, @root),
-         do: delete_row(ctx, name, version, EntryPath.normalize_publisher(publisher), kind)
+         do: delete_row(ctx, name, version, publisher, kind, Keyword.get(opts, :shown))
   end
 
-  defp delete_row(ctx, name, version, publisher, kind) do
+  defp delete_row(ctx, name, version, publisher, kind, shown) do
     case Arca.EntryStorage.get_entry(
            Sanctum.Context.actor(ctx),
            name,
@@ -928,7 +944,7 @@ defmodule Compendium.Registry do
            kind
          ) do
       {:ok, entry} ->
-        with {:ok, disposition} <- delete_disposition(ctx, entry),
+        with :ok <- delete_disposition(ctx, entry),
              :ok <- cleanup_entry_associations(ctx, entry) do
           # Delete exactly the row that was dispositioned and whose bytes
           # were just removed: its whole key, kind included.
@@ -937,10 +953,13 @@ defmodule Compendium.Registry do
             name,
             version,
             publisher,
-            kind
+            kind,
+            forget_answers: shown == nil or shown.answers
           )
 
-          Compendium.Cascade.name_removed(ctx, entry)
+          removed_with =
+            Compendium.Cascade.name_removed(ctx, entry, shown && shown.registrations)
+
           invalidate_executor_caches(ctx)
 
           :telemetry.execute(
@@ -957,7 +976,7 @@ defmodule Compendium.Registry do
             }
           )
 
-          {:ok, disposition}
+          {:ok, %{removed_with: removed_with}}
         end
 
       {:error, :not_found} ->
@@ -974,7 +993,7 @@ defmodule Compendium.Registry do
   defp delete_disposition(ctx, entry) do
     case Compendium.Provenance.of(ctx, entry) do
       {:ok, :bundled} -> {:error, :bundled}
-      {:ok, own_or_remote} when own_or_remote in [:user, :remote] -> {:ok, :deleted}
+      {:ok, own_or_remote} when own_or_remote in [:user, :remote] -> :ok
       {:error, _} = error -> error
     end
   end

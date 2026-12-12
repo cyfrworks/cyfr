@@ -2053,7 +2053,7 @@ defmodule Sanctum.QuestionsTest do
 
       assert_receive {:question, :opened, %{ref: ^ref}, false}
 
-      assert {:ok, :deleted} =
+      assert {:ok, %{removed_with: []}} =
                Compendium.Registry.delete(person.ctx, "archive", "1.0.0", "local", "r")
 
       assert {:error, %Prima.Refusal{reason: :removed, message: message}} =
@@ -2112,7 +2112,7 @@ defmodule Sanctum.QuestionsTest do
           nil
         )
 
-      assert {:ok, :deleted} =
+      assert {:ok, %{removed_with: []}} =
                Compendium.Registry.delete(person.ctx, "archive", "1.0.0", "local", "r")
 
       assert_received {:reinstalled, release}
@@ -2129,7 +2129,7 @@ defmodule Sanctum.QuestionsTest do
       assert {:pending, ref} =
                Questions.ask(asking(person.ctx), archive_run!(person, release), 1, request())
 
-      assert {:ok, :deleted} =
+      assert {:ok, %{removed_with: []}} =
                Compendium.Registry.delete(person.ctx, "archive", "1.0.0", "local", "r")
 
       assert {:ok, %{state: "allowed"}} =
@@ -2158,7 +2158,7 @@ defmodule Sanctum.QuestionsTest do
             if self() == test and meta[:source] == "entries" do
               :telemetry.detach(handler)
 
-              {:ok, :deleted} =
+              {:ok, %{removed_with: []}} =
                 Compendium.Registry.delete(person.ctx, "archive", "1.0.0", "local", "r")
 
               send(test, {:republished, publish_archive!(person.ctx, "delete every table")})
@@ -2180,6 +2180,55 @@ defmodule Sanctum.QuestionsTest do
       assert inspect(manifest) =~ "delete every table"
       assert {:error, %Prima.Refusal{reason: :undeclared}} = result
       assert standing(person.ctx, "local", "archive") == []
+    end
+
+    # The mailer at 1.0.0 under `manifest`, laid in the person's tree and
+    # registered from it: its release digest.
+    defp lay_mailer!(ctx, manifest) do
+      unit =
+        Arca.Test.UnitFixtures.tenant_entry!(ctx, "r", "local", "mailer", "1.0.0",
+          manifest: manifest
+        )
+
+      {:ok, entry} = Compendium.Registry.register_from_arca(ctx, unit, force: true)
+      entry.release_digest
+    end
+
+    # A credential line's standing answer matches by the line's words, the need's key and host,
+    # so a reagent changed in place under them keeps it; making that ask again is a decision.
+    for {what, path, value} <- [
+          {"attachment header", ["needs", "key", "attach", "name"], "x-service-key"},
+          {"field", ["needs", "key", "fields"], ["different"]}
+        ] do
+      test "a reagent back with another #{what} in its need after its folder went is still " <>
+             "covered by the Always given before (matching is by the line's words)",
+           %{ctx: ctx} = person do
+        old = lay_mailer!(ctx, mailer_manifest())
+        entry = vault_entry!(ctx, "kept")
+        line = {:credential, {"key", "api.example.com"}}
+
+        ask = fn release ->
+          run = run!(person, reference: @mailer, release: release)
+          credential(person, run, 1, line, nil)
+        end
+
+        assert {:pending, ref} = ask.(old)
+
+        assert {:ok, %{state: "allowed"}} =
+                 Questions.answer(ctx, ref, always("allow"), %{vault_entry_id: entry.id})
+
+        unit = Compendium.EntryPath.version_dir("r", "local", "mailer", "1.0.0")
+        :ok = Arca.delete_tree(Context.actor(ctx), unit)
+
+        assert {:error, :not_found} =
+                 Compendium.Registry.get(ctx, "mailer", "1.0.0", "local", "r")
+
+        assert [_kept] = standing(ctx, "local", "mailer")
+
+        back = lay_mailer!(ctx, put_in(mailer_manifest(), unquote(path), unquote(value)))
+        refute back == old
+        assert {:answer, {:allowed, _entry}} = ask.(back)
+      end
     end
   end
 
@@ -2541,7 +2590,8 @@ defmodule Sanctum.QuestionsTest do
     defp delete!(ctx, version),
       do:
         assert(
-          {:ok, :deleted} = Compendium.Registry.delete(ctx, "archive", version, "local", "r")
+          {:ok, %{removed_with: _}} =
+            Compendium.Registry.delete(ctx, "archive", version, "local", "r")
         )
 
     defp answers(ctx), do: standing(ctx, "local", "archive")
@@ -2644,7 +2694,9 @@ defmodule Sanctum.QuestionsTest do
       refute_received {:consent, _}
     end
 
-    test "of the last release by the projection's reconcile deletes its answers", person do
+    # A release that goes with its unit, not by its person's uninstall:
+    # the answers stay, so the same release back is covered as before.
+    test "of the last release by the projection's reconcile keeps its answers", person do
       publish!(person.ctx, "1.0.0")
       archive_answer!(person.ctx)
 
@@ -2653,6 +2705,26 @@ defmodule Sanctum.QuestionsTest do
       assert {:error, :not_found} =
                Compendium.Registry.get(person.ctx, "archive", "1.0.0", "local", "r")
 
+      assert [_kept] = answers(person.ctx)
+    end
+
+    # The uninstall deletes the files before the row: the reconcile may
+    # remove the row in between, and the uninstall's row deletion then
+    # finds none. It forgets the answers all the same.
+    test "of the last release by an uninstall whose row the reconcile removed first deletes " <>
+           "its answers",
+         person do
+      publish!(person.ctx, "1.0.0")
+      archive_answer!(person.ctx)
+      actor = Context.actor(person.ctx)
+
+      :ok = Arca.delete_tree(actor, unit("1.0.0"))
+
+      assert {:error, :not_found} =
+               Compendium.Registry.get(person.ctx, "archive", "1.0.0", "local", "r")
+
+      assert [_kept] = answers(person.ctx)
+      :ok = Arca.EntryStorage.delete_entry(actor, "archive", "1.0.0", "local", "r")
       assert answers(person.ctx) == []
     end
 

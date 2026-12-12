@@ -28,7 +28,7 @@ defmodule Compendium.AutoIndexer do
   one transaction, with every other pending change of the root. A row
   whose version directory no longer holds a manifest — a unit gone from
   the athanor's tree, a shipped copy or its own — is removed, and the
-  name-level cascade runs after the replacement commits.
+  schedules, feeds and webhooks aimed at it stay (`Compendium.Registry`).
 
   ## Stale Entry Pruning
 
