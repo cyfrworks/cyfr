@@ -10,6 +10,7 @@ apps/cyfr/test/compendium/provenance_test.exs	1	pending
 apps/cyfr/test/compendium/provider_test.exs	11	pending
 apps/cyfr/test/compendium/providers/registry_test.exs	3	pending
 apps/cyfr/test/compendium/registry/client_sync_test.exs	5	pending
+apps/cyfr/test/compendium/registry_remove_cascade_test.exs	1	pending
 apps/cyfr/test/compendium/registry_test.exs	1	pending
 apps/cyfr/test/compendium/scaffold_test.exs	1	pending
 apps/cyfr/test/compendium/tincture_validator_test.exs	1	pending

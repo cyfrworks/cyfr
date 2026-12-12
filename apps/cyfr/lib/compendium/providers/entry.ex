@@ -596,9 +596,11 @@ defmodule Compendium.Providers.Entry do
 
       {:ok, cref} ->
         case Registry.delete(ctx, cref.name, cref.version, cref.namespace, cref.kind) do
-          {:ok, :deleted} ->
+          # A name's last version takes its schedules, feeds and webhooks
+          # with it, and the answer names each (`Compendium.Cascade`).
+          {:ok, %{removed_with: removed_with}} ->
             broadcast_entries_changed(ctx)
-            {:ok, %{status: "deleted", reference: reference}}
+            {:ok, %{status: "deleted", reference: reference, removed_with: removed_with}}
 
           {:error, :not_found} ->
             {:error, {:not_found, "Entry", reference}}

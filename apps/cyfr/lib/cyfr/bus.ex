@@ -274,7 +274,7 @@ defmodule Cyfr.Bus do
       struct: Schedules,
       match: {:exact, "bus:schedules"},
       template: "tenant:<athanor_id>:bus:schedules",
-      producers: ["Opus.Schedules.Changes"],
+      producers: ["Opus.Schedules.Changes", "Compendium.Cascade"],
       consumers: ["PrismWeb.SchedulesLive", "stream:schedules.changes"],
       reason: "a schedule row of the athanor changed or was removed, after the write committed"
     },

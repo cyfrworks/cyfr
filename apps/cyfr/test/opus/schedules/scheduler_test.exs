@@ -948,13 +948,17 @@ defmodule Opus.Schedules.SchedulerTest do
     end
   end
 
-  describe "a schedule whose reagent's last version was removed" do
+  describe "a schedule whose reagent's last version stopped registering" do
     test "stays, each fire refused naming the version, and fires well once that version is back",
          %{ctx: ctx} do
       script!([%{"ran" => true}])
       schedule = due!(create_schedule(ctx, %{cron_expression: hourly_away()}))
 
-      {:ok, _} = Compendium.Registry.delete(ctx, "test", "1.0.0", "local", "r")
+      # Its version's folder deleted, as the Files page deletes one: the
+      # reagent stops registering, and nothing of its person's goes with it.
+      unit = Compendium.EntryPath.version_dir("r", "local", "test", "1.0.0")
+      :ok = Arca.delete_tree(Sanctum.Context.actor(ctx), unit)
+      assert {:error, :not_found} = Compendium.Registry.get(ctx, "test", "1.0.0", "local", "r")
       assert {:ok, %{status: "active"}} = CronSchedule.get_for_daemon(instance(), schedule.id)
 
       pid = scheduler!()

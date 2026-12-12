@@ -113,29 +113,89 @@ defmodule PrismWeb.CompendiumLiveTest do
     refute has_element?(view, ~s(section[data-kind="t"]))
   end
 
-  # A component's removal leaves the schedules, feeds and webhooks that
-  # run it (`Compendium.Registry`): its confirmation says so before the
-  # person confirms.
-  test "Remove's confirmation says what stays and where it is removed", %{conn: conn, ctx: ctx} do
+  # A person's uninstall of a component's last version takes its
+  # schedules and feeds, turns its webhooks off and forgets the standing
+  # answers given for it (`Compendium.Cascade`): its confirmation names
+  # each before the person confirms, and the confirm takes them.
+  describe "Remove's confirmation" do
+    test "names what goes with the last version, and the confirm takes it",
+         %{conn: conn, ctx: ctx} do
+      own_tool!(ctx, "1.0.0")
+      actor = Sanctum.Context.actor(ctx)
+
+      {:ok, schedule} =
+        Arca.CronSchedule.create(actor, %{
+          user_id: ctx.user_id,
+          athanor_id: ctx.athanor_id,
+          name: "nightly",
+          cron_expression: "0 3 * * *",
+          reference: "r:local.own-tool",
+          resolved_reference: "r:local.own-tool:1.0.0",
+          next_run_at: DateTime.add(DateTime.utc_now(), 3_600, :second),
+          cap: 0
+        })
+
+      {:ok, _} =
+        Sanctum.TestContext.create_webhook(ctx, %{
+          name: "on-push",
+          replay_protection: "none",
+          target_ref: "r:local.own-tool",
+          function: "api#run"
+        })
+
+      view = ask_remove!(conn, "1.0.0")
+
+      assert ask_card(view) == %{
+               title: "Remove own-tool 1.0.0?",
+               sentence:
+                 "It is deleted from this athanor with its schedule nightly. " <>
+                   "Its webhook on-push is turned off. " <>
+                   "The standing answers given for it in this athanor are forgotten.",
+               label: "Remove entry"
+             }
+
+      answer_ask(view)
+      assert {:error, :not_found} = Compendium.Registry.get(ctx, "own-tool", "1.0.0", "local", "r")
+      assert {:ok, %{status: "deleted"}} = Arca.CronSchedule.get(actor, schedule.id)
+      assert {:ok, []} = Arca.WebhookStorage.list_webhooks(actor)
+    end
+
+    test "says when nothing else goes with it", %{conn: conn, ctx: ctx} do
+      own_tool!(ctx, "1.0.0")
+
+      assert ask_card(ask_remove!(conn, "1.0.0")).sentence ==
+               "It is deleted from this athanor. Nothing else goes with it. " <>
+                 "The standing answers given for it in this athanor are forgotten."
+    end
+
+    test "of one of two versions says the other stays and nothing goes with it",
+         %{conn: conn, ctx: ctx} do
+      own_tool!(ctx, "1.0.0")
+      own_tool!(ctx, "1.1.0")
+
+      assert ask_card(ask_remove!(conn, "1.0.0")).sentence ==
+               "It is deleted from this athanor. Its other versions stay, and nothing else " <>
+                 "goes with it."
+    end
+  end
+
+  defp own_tool!(ctx, version) do
     {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, @valid_wasm, %{name: "own-tool", version: "1.0.0"},
+      Compendium.Registry.publish_bytes(ctx, @valid_wasm, %{name: "own-tool", version: version},
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
+  end
 
+  # The page open on own-tool's versions, its Remove of `version` pressed.
+  defp ask_remove!(conn, version) do
     {view, _html} = mount_athanor(conn, "/compendium")
     render_click(view, "toggle_expand", %{"ref" => "r:local.own-tool"})
 
     view
-    |> element(~s(button[phx-click="ask_remove"][phx-value-ref="r:local.own-tool:1.0.0"]))
+    |> element(~s(button[phx-click="ask_remove"][phx-value-ref="r:local.own-tool:#{version}"]))
     |> render_click()
 
-    assert ask_card(view) == %{
-             title: "Remove own-tool 1.0.0?",
-             sentence:
-               "It is deleted from this athanor. Its schedules, feeds and webhooks stay " <>
-                 "as they are and fail until it is back; remove them where you manage them.",
-             label: "Remove entry"
-           }
+    view
   end
 
   test "a bundled copy wears its badge, offers Reset and no Remove", %{conn: conn} do

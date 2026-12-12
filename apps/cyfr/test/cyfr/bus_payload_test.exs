@@ -670,7 +670,7 @@ defmodule Cyfr.BusPayloadTest do
 
       assert {row.scope, row.template, row.struct, row.producers, row.consumers} ==
                {:tenant, "tenant:<athanor_id>:bus:schedules", Schedules,
-                ["Opus.Schedules.Changes"],
+                ["Opus.Schedules.Changes", "Compendium.Cascade"],
                 ["PrismWeb.SchedulesLive", "stream:schedules.changes"]}
     end
 

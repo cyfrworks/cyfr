@@ -2,13 +2,15 @@
 # Copyright 2026 CYFR Works Inc.
 
 defmodule Compendium.RegistryRemoveTest do
-  # An entry that goes away takes nothing of its person's with it: its
-  # schedules, feeds and webhooks stay as they were, each under its own
-  # governance. While the entry is missing, the version each of them names
-  # reads as the entry not found, which is what its fire, read or call is
-  # refused with; when that version registers again they work, with nothing
-  # done to them. A schedule and a feed keep the version they were pinned
-  # to: a new version moves them only when their person moves them.
+  # An entry that stops registering without its person uninstalling it
+  # (its unit pruned, its manifest deleted) takes nothing of its person's
+  # with it: its schedules, feeds and webhooks stay as they were, each
+  # under its own governance. While the entry is missing, the version each
+  # of them names reads as the entry not found, which is what its fire,
+  # read or call is refused with; when that version registers again they
+  # work, with nothing done to them. A schedule and a feed keep the version
+  # they were pinned to: a new version moves them only when their person
+  # moves them. A person's uninstall is `Compendium.RegistryRemoveCascadeTest`'s.
   use ExUnit.Case, async: false
 
   alias Arca.Test.UnitFixtures
@@ -30,11 +32,10 @@ defmodule Compendium.RegistryRemoveTest do
     {:ok, ctx: ctx, actor: Sanctum.Context.actor(ctx)}
   end
 
-  # The three ways an entry's last version goes: removed by the registry,
-  # pruned by a scan that no longer finds its folder, and unregistered
-  # because its manifest was deleted. Each answers how to bring the same
-  # version back.
-  @removals [deleted: "deleted", pruned: "pruned", manifest_deleted: "unregistered"]
+  # The two ways an entry's last version stops registering: pruned by a
+  # scan that no longer finds its folder, and unregistered because its
+  # manifest was deleted. Each answers how to bring the same version back.
+  @removals [pruned: "pruned", manifest_deleted: "unregistered"]
 
   for {removal, said} <- @removals do
     describe "an entry whose last version is #{said}" do
@@ -73,7 +74,7 @@ defmodule Compendium.RegistryRemoveTest do
     name = "gone-new-#{System.unique_integer([:positive])}"
     laid!(ctx, name, @version)
     held = registrations!(m, name)
-    _restore = remove!(ctx, name, :deleted)
+    _restore = remove!(ctx, name, :manifest_deleted)
 
     laid!(ctx, name, "2.0.0")
 
@@ -96,46 +97,6 @@ defmodule Compendium.RegistryRemoveTest do
     assert {:ok, %{resolved_reference: ^moved}} = Arca.CronSchedule.get(m.actor, held.schedule)
   end
 
-  test "removing the last version keeps the person's vault entries", %{ctx: ctx} do
-    laid!(ctx, "gone-vault", @version)
-
-    {:ok, entry} =
-      Sanctum.TestContext.create_vault(ctx, %{
-        name: "survivor",
-        kind: "api_key",
-        fields: %{"k" => "v"},
-        destination: %{"hosts" => ["api.example.com"]}
-      })
-
-    {:ok, _} = Compendium.Registry.delete(ctx, "gone-vault", @version, "local", "r")
-
-    # Vault entries are the operator's and outlive the reagent.
-    assert {:ok, %{status: "active"}} =
-             Arca.VaultStorage.get(Sanctum.Context.actor(ctx), entry.id)
-  end
-
-  test "deleting a reagent leaves the tincture of its name and version", %{ctx: ctx} do
-    laid!(ctx, "gone-twin", @version)
-
-    tincture =
-      UnitFixtures.tenant_entry!(ctx, "t", "local", "gone-twin", @version,
-        manifest: %{"name" => "gone-twin", "version" => @version, "tincture" => %{}},
-        files: [{"index.html", "<p>twin</p>"}]
-      )
-
-    {:ok, _} = Compendium.Registry.register_from_arca(ctx, tincture)
-
-    {:ok, _} = Compendium.Registry.delete(ctx, "gone-twin", @version, "local", "r")
-
-    assert {:error, :not_found} =
-             Compendium.Registry.get(ctx, "gone-twin", @version, "local", "r")
-
-    assert {:ok, %{kind: "t"}} =
-             Compendium.Registry.get(ctx, "gone-twin", @version, "local", "t")
-
-    assert UnitFixtures.unit_exists?(ctx, tincture, "index.html")
-  end
-
   # A local reagent laid in the tree and registered: the test guest.
   defp laid!(ctx, name, version) do
     unit =
@@ -149,11 +110,6 @@ defmodule Compendium.RegistryRemoveTest do
 
   # The entry's last version goes as `removal` says; answers the function
   # that brings the same version back.
-  defp remove!(ctx, name, :deleted) do
-    {:ok, _} = Compendium.Registry.delete(ctx, name, @version, "local", "r")
-    fn -> laid!(ctx, name, @version) end
-  end
-
   defp remove!(ctx, name, :pruned) do
     unit = Compendium.EntryPath.version_dir("r", "local", name, @version)
     :ok = Arca.delete_tree(Sanctum.Context.actor(ctx), unit)

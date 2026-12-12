@@ -3,8 +3,10 @@
 
 defmodule Cyfr.Integration.RemovedComponentTest do
   @moduledoc """
-  A component that goes away leaves its schedules, feeds and webhooks as
-  their person left them (`Compendium.Registry`), and each is held here
+  A component that stops registering without its person uninstalling it
+  (here its version's folder deleted, as the Files page deletes one)
+  leaves its schedules, feeds and webhooks as their person left them
+  (`Compendium.Registry`), and each is held here
   where the person meets it: a signed delivery to a webhook, and a real
   fire of a schedule and of a feed. While the version each names is not
   registered, it is refused as the entry not found and runs nothing; a
@@ -177,8 +179,12 @@ defmodule Cyfr.Integration.RemovedComponentTest do
              )
   end
 
+  # The version's folder deleted from the person's files: the registry
+  # stops registering it.
   defp remove(m, version) do
-    assert {:ok, _} = Registry.delete(m.ctx, m.name, version, "local", "r")
+    unit = Compendium.EntryPath.version_dir("r", "local", m.name, version)
+    :ok = Arca.delete_tree(m.actor, unit)
+    assert {:error, :not_found} = Registry.get(m.ctx, m.name, version, "local", "r")
   end
 
   defp hook(m, target, name, limit) do

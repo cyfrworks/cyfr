@@ -222,13 +222,17 @@ defmodule Opus.FeedsTest do
       refute match?({:invalid_argument, "feed result refused" <> _}, reason)
     end
 
-    test "of a reagent whose last version was removed fails naming the version, and fires well once it is back",
+    test "of a reagent whose last version stopped registering fails naming the version, and fires well once it is back",
          %{ctx: ctx, actor: actor} do
       script!([%{"price" => 7.0}])
       watch_outcomes(actor)
       {:ok, feed} = bind(actor, feed_binding("btc"))
 
-      {:ok, _} = Compendium.Registry.delete(ctx, "markets", "1.0.0", "local", "r")
+      # Its version's folder deleted, as the Files page deletes one: the
+      # reagent stops registering, and nothing of its person's goes with it.
+      unit = Compendium.EntryPath.version_dir("r", "local", "markets", "1.0.0")
+      :ok = Arca.delete_tree(Sanctum.Context.actor(ctx), unit)
+      assert {:error, :not_found} = Compendium.Registry.get(ctx, "markets", "1.0.0", "local", "r")
       assert {:ok, %{status: "active"}} = CronSchedule.get_feed(actor, feed.id)
 
       scheduler = scheduler!()

@@ -82,11 +82,15 @@ defmodule Compendium.Registry do
   name (`register_from_arca/3`, a scan) derives it as any unit of the
   `local` namespace.
 
-  A row that goes, by deletion or by its unit, leaves the schedules, feeds
-  and webhooks aimed at it as their person left them: each fire, read or
-  call of a version that is not registered is refused as the entry not
-  found, until that version registers again. The person's standing
-  answers for the entry go with its last release (`Arca.EntryStorage`).
+  A row that goes with its unit (its manifest deleted, its unit's files
+  deleted or pruned) takes nothing of its person's with it: the schedules,
+  feeds and webhooks aimed at it stay, each fire, read or call of a version
+  that is not registered refused as the entry not found, and the person's
+  standing answers for it stay, so the same version registering again
+  works with nothing done. A person's uninstall (`delete/5`) of a name's
+  last version takes them with it: its schedules and feeds removed, its
+  webhooks disabled (`Compendium.Cascade`), and the standing answers given
+  for it in the athanor forgotten (`Arca.EntryStorage`).
 
   Hostname normalization uses `Compendium.RegistryHost`, and archive
   handling uses `Compendium.Archive`.
@@ -907,10 +911,14 @@ defmodule Compendium.Registry do
   storage before their rows and associations; storage failure retains the
   row. A member whose slot is not live removes nothing and is answered
   the ownership refusal itself, `{:error, :not_owner}`, never a storage
-  failure. Returns `{:ok, :deleted}`.
+  failure. The uninstall of a name's last version takes its schedules,
+  feeds and webhooks with it (`Compendium.Cascade.name_removed/2`) and
+  answers them, by kind and name, as `removed_with`; a version removed
+  while another remains takes nothing.
   """
   @spec delete(Context.t(), String.t(), String.t(), String.t() | nil, String.t()) ::
-          {:ok, :deleted} | {:error, :not_found | :bundled | :not_owner | term()}
+          {:ok, %{removed_with: [Compendium.Cascade.registration()]}}
+          | {:error, :not_found | :bundled | :not_owner | term()}
   def delete(%Context{} = ctx, name, version, publisher, kind)
       when is_binary(name) and is_binary(version) and is_binary(kind) do
     with :ok <- ProjectionReconciler.await(ctx, @root),
@@ -926,7 +934,7 @@ defmodule Compendium.Registry do
            kind
          ) do
       {:ok, entry} ->
-        with {:ok, disposition} <- delete_disposition(ctx, entry),
+        with :ok <- delete_disposition(ctx, entry),
              :ok <- cleanup_entry_associations(ctx, entry) do
           # Delete exactly the row that was dispositioned and whose bytes
           # were just removed: its whole key, kind included.
@@ -938,6 +946,7 @@ defmodule Compendium.Registry do
             kind
           )
 
+          removed_with = Compendium.Cascade.name_removed(ctx, entry)
           invalidate_executor_caches(ctx)
 
           :telemetry.execute(
@@ -954,7 +963,7 @@ defmodule Compendium.Registry do
             }
           )
 
-          {:ok, disposition}
+          {:ok, %{removed_with: removed_with}}
         end
 
       {:error, :not_found} ->
@@ -971,7 +980,7 @@ defmodule Compendium.Registry do
   defp delete_disposition(ctx, entry) do
     case Compendium.Provenance.of(ctx, entry) do
       {:ok, :bundled} -> {:error, :bundled}
-      {:ok, own_or_remote} when own_or_remote in [:user, :remote] -> {:ok, :deleted}
+      {:ok, own_or_remote} when own_or_remote in [:user, :remote] -> :ok
       {:error, _} = error -> error
     end
   end

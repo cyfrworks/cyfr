@@ -312,6 +312,38 @@ defmodule Arca.WebhookStorage do
   def set_disabled(%Prima.Actor{}, _name), do: {:error, :no_athanor}
 
   @doc """
+  Soft-disable the enabled webhooks among `ids` in the actor's athanor, in
+  one transaction: every one of them is disabled, or — when the store
+  fails — none is. Answers the ids it disabled; an id already disabled, or
+  not the athanor's, is skipped.
+  """
+  @spec disable_all(Prima.Actor.t(), [String.t()]) ::
+          {:ok, [String.t()]} | {:error, :no_athanor | :database_error | :instance_closed}
+  def disable_all(%Prima.Actor{athanor_id: athanor_id} = actor, ids)
+      when is_binary(athanor_id) and athanor_id != "" and is_list(ids) do
+    Arca.Repo.Errors.on_file(actor, "WebhookStorage.disable_all", fn ->
+      Arca.Repo.transaction(fn ->
+        now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
+
+        enabled =
+          from(w in Webhook, where: w.id in ^ids and w.enabled == ^true, order_by: w.id)
+          |> where_athanor(athanor_id)
+
+        disabled = Arca.Repo.all(from(w in enabled, select: w.id))
+
+        from(w in Webhook, where: w.id in ^disabled)
+        |> where_athanor(athanor_id)
+        |> Arca.Repo.update_all(set: [enabled: false, updated_at: now])
+
+        disabled
+      end)
+    end)
+    |> Arca.Data.project()
+  end
+
+  def disable_all(%Prima.Actor{}, _ids), do: {:error, :no_athanor}
+
+  @doc """
   Replace the encrypted secret for an existing webhook.
 
   The outgoing secret is retained as `previous_secret_encrypted` until

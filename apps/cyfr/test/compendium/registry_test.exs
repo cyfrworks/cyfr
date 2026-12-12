@@ -514,7 +514,7 @@ defmodule Compendium.RegistryTest do
       # the row it dispositioned, bytes and all.
       lay_weather!(ctx)
 
-      assert {:ok, :deleted} = Registry.delete(ctx, "weather", "1.0.0", nil, "r")
+      assert {:ok, %{removed_with: []}} = Registry.delete(ctx, "weather", "1.0.0", nil, "r")
 
       assert {:error, :not_found} = Registry.get(ctx, "weather", "1.0.0", nil, "r")
       assert {:ok, %{kind: "t"}} = Registry.get(ctx, "weather", "1.0.0", nil, "t")
