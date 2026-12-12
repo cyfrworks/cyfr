@@ -363,7 +363,6 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:newest, nil)
       |> assign(:any_messages, false)
       |> assign(:cards, %{})
-      |> assign(:proposals, %{})
       |> assign(:works, %{})
       |> assign(:at_work, false)
       |> reset_live()
@@ -424,9 +423,9 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp redraw_rows(socket), do: socket
 
-  # The scrolls the thread's turns proposed (`proposal?/1`), read as such
+  # The offers the thread's turns made (`proposal?/1`), read as such
   # (`proposed`), each from where the posts drawn begin, and drawn in its
-  # place among them: a proposal has its card while its row can be seen.
+  # place among them: an offer has its card while its row can be seen.
   defp with_proposals(rows, ctx, thread_id) do
     from = if length(rows) >= @window, do: rows |> Enum.map(& &1.seq) |> Enum.min(), else: 0
 
@@ -927,75 +926,6 @@ defmodule PrismWeb.ThreadPaneLive do
 
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, offer_gone(reason))}
-    end
-  end
-
-  # A scroll a turn proposed, saved from the person's own session through
-  # the action the Scrolls editor saves with: exactly the name, description
-  # and body the card shows, read again from the row, and what the
-  # proposal was made against, which the action holds the write to.
-  def handle_event("save_scroll", %{"id" => id}, socket) do
-    with %{id: thread_id} <- socket.assigns.thread,
-         ctx = socket.assigns.context,
-         {:ok, %{thread_id: ^thread_id} = row} <-
-           Threads.get_message(Sanctum.Context.actor(ctx), id),
-         %{"description" => _} = proposal <- proposal(row) do
-      {action, against} = save_action(ctx, proposal)
-
-      args = %{
-        "action" => action,
-        "name" => proposal["name"],
-        "description" => proposal["description"],
-        "content" => proposal["content"],
-        "against" => against
-      }
-
-      # A proposal that makes a new pack is saved create-only, as the
-      # Scrolls page's New pack is: refused when the pack is there.
-      args = if proposal["new_pack"] == true, do: Map.put(args, "new_pack", true), else: args
-
-      status =
-        case call_tool(ctx, "aqua", args) do
-          {:ok, _saved} -> :saved
-          {:error, reason} -> {:refused, error_message(reason)}
-        end
-
-      {:noreply,
-       socket
-       |> assign(:proposals, Map.put(socket.assigns.proposals, id, status))
-       |> stream_insert(:messages, row)}
-    else
-      _not_a_proposal -> {:noreply, socket}
-    end
-  end
-
-  # A file a turn proposed beside a scroll, saved from the person's own
-  # session: keep the proposal on this row as its card showed it. The page
-  # sends the row and the digest it rendered, and the action writes the
-  # row's bytes only while they are that digest, so a row changed after
-  # the card was drawn is not saved by the old card.
-  def handle_event("save_file", %{"id" => id, "sha256" => sha256}, socket) do
-    with %{id: thread_id} <- socket.assigns.thread,
-         ctx = socket.assigns.context,
-         {:ok, %{thread_id: ^thread_id} = row} <-
-           Threads.get_message(Sanctum.Context.actor(ctx), id),
-         true <- file_proposal?(row) do
-      status =
-        case call_tool(ctx, "aqua", %{
-               "action" => "skill_file",
-               "proposal" => id,
-               "sha256" => sha256
-             }) do
-          {:ok, _saved} -> :saved
-          {:error, reason} -> {:refused, error_message(reason)}
-        end
-
-      {:noreply,
-       socket
-       |> assign(:proposals, Map.put(socket.assigns.proposals, id, status))
-       |> stream_insert(:messages, row)}
-    else
-      _not_a_file_proposal -> {:noreply, socket}
     end
   end
 
@@ -2151,7 +2081,6 @@ defmodule PrismWeb.ThreadPaneLive do
               athanor_route={@athanor_route}
               children={@children}
               works={@works}
-              proposals={@proposals}
               paste_to={@paste_to}
               own?={@own?}
             />
@@ -2363,7 +2292,6 @@ defmodule PrismWeb.ThreadPaneLive do
   attr :athanor_route, :string, default: nil
   attr :children, :list, default: []
   attr :works, :map, default: %{}
-  attr :proposals, :map, default: %{}
   attr :paste_to, :list, default: []
   attr :own?, :boolean, default: false
 
@@ -2371,8 +2299,8 @@ defmodule PrismWeb.ThreadPaneLive do
   A row as the pane draws it, the one rule for every row it draws
   (`drawn?/1`): a canvas's acts, a request to a crew member with the
   replies filed under it (`replies`, and the `outcome` of the one that
-  resolved it), a reply, a pack, file or scroll a turn proposed with what
-  saving it came to (`proposals`), a workspace thread's pointer or report
+  resolved it), a reply, a pack or a share a turn offered, a workspace
+  thread's pointer or report
   as its card with the thread as it is now (`works`), and any other row a
   line, with its paste onto the chats `paste_to` names. Every DOM id
   carries `dom`. The panel's floating lines (`PrismWeb.AquaPanelLive`) draw
@@ -2431,18 +2359,6 @@ defmodule PrismWeb.ThreadPaneLive do
           id={@dom <> "-proposal-" <> @msg.id}
           msg={@msg}
           athanor_route={@athanor_route}
-        />
-      <% file_proposal?(@msg) -> %>
-        <.file_proposal
-          id={@dom <> "-proposal-" <> @msg.id}
-          msg={@msg}
-          status={@proposals[@msg.id]}
-        />
-      <% proposal?(@msg) -> %>
-        <.scroll_proposal
-          id={@dom <> "-proposal-" <> @msg.id}
-          msg={@msg}
-          status={@proposals[@msg.id]}
         />
       <% card?(@msg) -> %>
         <.work_card
@@ -2590,77 +2506,6 @@ defmodule PrismWeb.ThreadPaneLive do
 
   attr :id, :string, required: true
   attr :msg, :map, required: true
-  attr :status, :any, default: nil
-
-  # A file a turn proposed beside a scroll: its path, its size and the
-  # digest of the text shown, what it replaces, the text whole, and the two
-  # things true of a script, each by its one rule: the file will be
-  # executable when it begins with `#!` (the own-pack rule), and a program
-  # may run it when it is a script as the pack sheet counts one, said with
-  # the sheet's sentence. Save file sends the digest of what it shows.
-  defp file_proposal(assigns) do
-    proposal = proposal(assigns.msg)
-
-    assigns =
-      assigns
-      |> assign(:proposal, proposal)
-      |> assign(:sha256, Prima.Digest.sha256(proposal["content"]))
-      |> assign(:trust, PrismWeb.AquaLive.ScrollsComponent.trust())
-
-    ~H"""
-    <div id={@id} class="rounded border border-gray-800 bg-gray-950 p-3 space-y-1 text-xs">
-      <p class="text-gray-400">
-        {if @proposal["against"] == "none",
-          do:
-            "Aqua proposes a new file beside the scroll #{@proposal["name"]}. Nothing is kept until you save it.",
-          else:
-            "Aqua proposes a change to a file beside the scroll #{@proposal["name"]}. Nothing changes until you save it."}
-      </p>
-      <p id={@id <> "-path"} class="font-mono text-gray-200">{@proposal["path"]}</p>
-      <p id={@id <> "-size"} class="text-gray-400">
-        {byte_size(@proposal["content"])} bytes, {@sha256}
-      </p>
-      <p :if={@proposal["against"] != "none"} id={@id <> "-replaces"} class="text-gray-400">
-        It replaces the file as Aqua read it: {@proposal["against_size"]} bytes, {@proposal[
-          "against"
-        ]}.
-      </p>
-      <p :if={@proposal["runs"] == true} id={@id <> "-executable"} class="text-amber-200">
-        It begins with #!, so it will be executable.
-      </p>
-      <div :if={@proposal["script"] == true} id={@id <> "-script"} class="space-y-1 text-amber-200">
-        <p>It is among the scroll's scripts: your programs may run it in their sessions.</p>
-        <p>{@trust}</p>
-      </div>
-      <pre
-        id={@id <> "-content"}
-        class="whitespace-pre-wrap font-mono text-gray-300 max-h-64 overflow-y-auto"
-      >{@proposal["content"]}</pre>
-      <div class="flex flex-wrap items-center justify-end gap-2">
-        <span :if={@status == :saved} id={@id <> "-saved"} class="text-green-400">
-          Saved beside the scroll.
-        </span>
-        <span :if={match?({:refused, _}, @status)} id={@id <> "-refused"} class="text-red-300">
-          {elem(@status, 1)}
-        </span>
-        <button
-          :if={@status != :saved}
-          id={@id <> "-save"}
-          type="button"
-          phx-click="save_file"
-          phx-value-id={@msg.id}
-          phx-value-sha256={@sha256}
-          class="min-h-6 rounded bg-blue-600 hover:bg-blue-500 px-3 py-1 font-medium text-white"
-        >
-          Save file
-        </button>
-      </div>
-    </div>
-    """
-  end
-
-  attr :id, :string, required: true
-  attr :msg, :map, required: true
   attr :athanor_route, :string, default: nil
 
   # A pack a turn offered from a GitHub repository: its name, its folder
@@ -2745,54 +2590,6 @@ defmodule PrismWeb.ThreadPaneLive do
       nil -> "a chat of yours"
       chat -> label(chat)
     end
-  end
-
-  # A scroll a turn proposed: exactly the name, description and body that
-  # Save as scroll writes, and what came of a save.
-  defp scroll_proposal(assigns) do
-    assigns = assign(assigns, :proposal, proposal(assigns.msg))
-
-    ~H"""
-    <div id={@id} class="rounded border border-gray-800 bg-gray-950 p-3 space-y-1 text-xs">
-      <p class="text-gray-400">
-        {cond do
-          @proposal["new_pack"] == true ->
-            "Aqua proposes a new pack with this scroll as its first. Nothing is kept until you save it."
-
-          @proposal["against"] == "none" ->
-            "Aqua proposes a new scroll. Nothing is kept until you save it."
-
-          true ->
-            "Aqua proposes a change to a scroll. Nothing changes until you save it."
-        end}
-      </p>
-      <p data-glossary="scroll" class="text-gray-500">{Prima.Glossary.sentence(:scroll)}</p>
-      <p id={@id <> "-name"} class="font-mono text-gray-200">{@proposal["name"]}</p>
-      <p id={@id <> "-description"} class="text-gray-300">{@proposal["description"]}</p>
-      <pre
-        id={@id <> "-content"}
-        class="whitespace-pre-wrap font-mono text-gray-300 max-h-64 overflow-y-auto"
-      >{@proposal["content"]}</pre>
-      <div class="flex flex-wrap items-center justify-end gap-2">
-        <span :if={@status == :saved} id={@id <> "-saved"} class="text-green-400">
-          Saved as a scroll.
-        </span>
-        <span :if={match?({:refused, _}, @status)} id={@id <> "-refused"} class="text-red-300">
-          {elem(@status, 1)}
-        </span>
-        <button
-          :if={@status != :saved}
-          id={@id <> "-save"}
-          type="button"
-          phx-click="save_scroll"
-          phx-value-id={@msg.id}
-          class="min-h-6 rounded bg-blue-600 hover:bg-blue-500 px-3 py-1 font-medium text-white"
-        >
-          Save as scroll
-        </button>
-      </div>
-    </div>
-    """
   end
 
   attr :id, :string, required: true
@@ -3340,21 +3137,18 @@ defmodule PrismWeb.ThreadPaneLive do
   The one rule of what the pane draws, as a row lands and when the thread
   is opened: a post, a line of the server's to the thread's Aqua
   (`Aqua.Nudge`), which is drawn as the server's and is no post, the line
-  a stopped turn leaves (`turn_aborted`), and a scroll, a file or a pack a
-  turn proposed, drawn as a card under its turn. What else a turn writes
+  a stopped turn leaves (`turn_aborted`), and a pack or a share a turn
+  offered, drawn as a card under its turn. What else a turn writes
   for itself, its calls, their results and its compaction, is none.
   """
   @spec drawn?(map()) :: boolean()
   def drawn?(row), do: row.kind in drawn_kinds() or proposal?(row)
 
-  # A model's call's result that proposes a scroll or a file beside one
-  # (`Aqua.Loop`): what Save would write and what it was made against; one
-  # that offers a pack from a GitHub repository, which holds `repo`; or
-  # one that offers a tincture's share, with a chat or with everyone.
-  # A page proposes nothing: only a turn's own call does.
+  # A model's call's result that offers a pack from a GitHub repository,
+  # which holds `repo`, or a tincture's share, with a chat or with
+  # everyone (`Aqua.Loop`). A page offers nothing: only a turn's own call
+  # does.
   defp proposal?(row), do: proposal(row) != nil
-
-  defp file_proposal?(row), do: match?(%{"path" => _}, proposal(row))
 
   defp pack_offer?(row), do: match?(%{"repo" => _}, proposal(row))
 
@@ -3373,46 +3167,12 @@ defmodule PrismWeb.ThreadPaneLive do
              is_binary(folder) ->
         proposal
 
-      {:error, %{"name" => name, "path" => path, "content" => content, "against" => _}}
-      when is_binary(name) and is_binary(path) and is_binary(content) ->
-        proposal
-
-      {:error, %{"name" => name, "description" => _, "content" => _, "against" => _}} ->
-        proposal
-        |> Map.put("name", full_scroll_name(name))
-        |> Map.put("bare", is_binary(name) and not String.contains?(name, ":"))
-
       _none ->
         nil
     end
   end
 
   defp proposal(_row), do: nil
-
-  # What Save writes. A card made against none creates its scroll. A card
-  # made before scrolls had packs, an update of a scroll the release did
-  # not move into `mine` (an unedited shipped one, which `cyfr` holds),
-  # carries the whole scroll as it would be stored, so Save makes it in
-  # `mine`, new. Any other updates the scroll it was made against.
-  defp save_action(_ctx, %{"against" => "none"}), do: {"skill_create", "none"}
-
-  defp save_action(ctx, %{"bare" => true, "name" => name, "against" => against}) do
-    case Aqua.skill(ctx, name) do
-      {:error, :not_found} -> {"skill_create", "none"}
-      _held -> {"skill_update", against}
-    end
-  end
-
-  defp save_action(_ctx, %{"against" => against}), do: {"skill_update", against}
-
-  # A card proposed before scrolls had packs names its scroll bare: such a
-  # scroll is the person's first pack's, `mine`, where the release moved
-  # every scroll an athanor made.
-  defp full_scroll_name(name) when is_binary(name) do
-    if String.contains?(name, ":"), do: name, else: Aqua.first_pack() <> ":" <> name
-  end
-
-  defp full_scroll_name(name), do: name
 
   defp drawn_kinds, do: Threads.post_kinds() ++ ["nudge", "turn_aborted"]
 

@@ -32,8 +32,8 @@ defmodule Aqua.Files.Packs do
   with its record minted. What an ordinary write cannot say, since it
   writes the record or a tree in one commit, is this module's: bringing a
   pack in or updating it, the switch and copying a scroll. Download reads
-  the folder. No turn reaches any of it: a turn proposes a scroll, and the
-  person's Save writes it (`Aqua.Providers.Aqua`).
+  the folder. No turn reaches any of it: Aqua's `aqua.skill_*` writes a
+  scroll as the Scrolls page does (`Aqua.Providers.Aqua`).
 
   ## The record
 
@@ -83,8 +83,6 @@ defmodule Aqua.Files.Packs do
 
   @cyfr "cyfr"
   @mine "mine"
-  # What a proposal of a file not there yet is made against.
-  @against_none "none"
   # The first entry of a view's `archive`, named as the keeper reads it
   # (its `internal/packview`).
   @archive_manifest ".cyfr-packs.json"
@@ -1834,8 +1832,8 @@ defmodule Aqua.Files.Packs do
 
   @doc """
   The scroll's manifest bytes and the scroll's folder as the store holds
-  them, for a pack of any origin, switched on or off: what an editor and
-  a proposal's digest read.
+  them, for a pack of any origin, switched on or off: what an editor
+  reads.
   """
   @spec manifest(Context.t(), String.t()) ::
           {:ok, %{bytes: binary(), folder: String.t(), origin: String.t() | nil}}
@@ -1963,72 +1961,25 @@ defmodule Aqua.Files.Packs do
   end
 
   # ---------------------------------------------------------------------------
-  # A scroll's file a turn proposes, and the person's Save of it
+  # A file beside a scroll
   # ---------------------------------------------------------------------------
 
   @doc """
-  What a turn's proposal of one text file beside a scroll is made against,
-  or why it cannot be proposed. `name` is the scroll, `<pack>:<scroll>`, in
-  a pack of the person's own or one its scroll's Save would make (never
-  `cyfr` or a brought pack). `path` is the file's path inside the pack,
-  under the scroll's folder (`skills/<folder>/…`), so no manifest, hook or
-  record at the pack's root can be named; it is no file named `SKILL.md`,
-  which only a scroll's own writes make, and no path the pack's manifest
+  Writes one text file beside a scroll, as one revision of its pack
+  (`Arca.Overlay.edit_unit/4`, under `admit_edit/4`), the write
+  `aqua.skill_file` makes. `name` is the scroll, `<pack>:<scroll>`, in a
+  pack of the person's own (never `cyfr` or a brought pack), and its
+  `SKILL.md` is stored. `path` is the file's path inside the pack, under
+  the scroll's folder (`skills/<folder>/…`), so no manifest, hook or record
+  at the pack's root can be named; it is no file named `SKILL.md`, which
+  only a scroll's own writes make, and no path the pack's manifest
   declares for a part its programs load (`parts_of/2`'s `paths`). The
-  bytes are text, UTF-8 with no NUL, since the card shows what Save
-  writes, and hold at most `max_bytes/0`, the most a proposal's row
-  carries; with them the pack and the packs switched on stay within their
-  bounds, the early notice of what the Save asks again under the lock.
-
-  Answers `against`, the file's SHA-256 as it is now or `none`, with
-  `against_size`, its size or `nil`; `runs`, whether the file will be
-  executable (`executable?/3`, by the pack's own record); and `script`,
-  whether a program may run it, as the pack sheet counts a script.
+  bytes are text, UTF-8 with no NUL, of at most `max_bytes/0`. Each rule
+  is asked under the pack's draft, over the pack as it is at the write.
   """
-  @spec file_proposal(Context.t(), String.t(), String.t(), binary()) ::
-          {:ok,
-           %{
-             against: String.t(),
-             against_size: non_neg_integer() | nil,
-             runs: boolean(),
-             script: boolean()
-           }}
-          | {:error, term()}
-  def file_proposal(%Context{} = ctx, name, path, bytes)
+  @spec put_file(Context.t(), String.t(), String.t(), binary()) :: :ok | {:error, term()}
+  def put_file(%Context{} = ctx, name, path, bytes)
       when is_binary(path) and is_binary(bytes) do
-    actor = Context.actor(ctx)
-
-    with {:ok, pack, scroll} <- scroll_named(actor, name),
-         {:ok, record, current} <- own_pairs(actor, pack),
-         {:ok, rel, next} <- file_admitted(pack, scroll, current, path, bytes, :proposal),
-         :ok <- bounded(pack, next),
-         :ok <- set_bounded(actor, pack, record, next) do
-      runs = executable?(record, path, bytes)
-
-      {:ok,
-       %{
-         against: file_against(current, rel),
-         against_size: file_size(current, rel),
-         runs: runs,
-         script: script?(%{path: path, executable: runs})
-       }}
-    end
-  end
-
-  @doc """
-  The person's Save of a file a turn proposed: one revision of the pack,
-  written as every write into it is (`Arca.Overlay.edit_unit/4`, under
-  `admit_edit/4`), and only while, under the pack's draft, the scroll's
-  `SKILL.md` is stored and the file is as the proposal read it
-  (`against`: its SHA-256, or `none` for one not there), so two
-  proposals for one path saved in turn never let the second replace the
-  first unseen. Every rule `file_proposal/4` holds is asked again over the
-  pack as it is at the write.
-  """
-  @spec put_file(Context.t(), String.t(), String.t(), binary(), String.t()) ::
-          :ok | {:error, term()}
-  def put_file(%Context{} = ctx, name, path, bytes, against)
-      when is_binary(path) and is_binary(bytes) and is_binary(against) do
     actor = Context.actor(ctx)
 
     with {:ok, pack, scroll} <- scroll_named(actor, name) do
@@ -2043,8 +1994,7 @@ defmodule Aqua.Files.Packs do
 
         current ->
           with {:ok, _record} <- own_record_of(pack, current),
-               {:ok, rel, next} <- file_admitted(pack, scroll, current, path, bytes, :save),
-               :ok <- file_unchanged(current, rel, against, path),
+               {:ok, next} <- file_admitted(pack, scroll, current, path, bytes),
                do: admit_edit(actor, unit, current, next)
       end)
     end
@@ -2058,29 +2008,6 @@ defmodule Aqua.Files.Packs do
     end
   end
 
-  # The pack's record and its files as stored, from a pack of the person's
-  # own; for a pack not here yet, which its scroll's Save would make, the
-  # record it would be made with and no file, but never under `cyfr`'s
-  # name.
-  defp own_pairs(actor, pack) do
-    case Arca.read_subtree(actor, AquaPath.pack_dir(pack)) do
-      {:ok, [_ | _] = pairs} ->
-        with {:ok, record} <- own_record_of(pack, pairs), do: {:ok, record, pairs}
-
-      {:ok, []} ->
-        absent_pack(pack)
-
-      {:error, :not_found} ->
-        absent_pack(pack)
-
-      {:error, _} = error ->
-        error
-    end
-  end
-
-  defp absent_pack(@cyfr), do: {:error, sealed(@cyfr, "cyfr")}
-  defp absent_pack(_pack), do: {:ok, own_record(), []}
-
   defp own_record_of(pack, pairs) do
     case record_of(pairs) do
       {:ok, %{origin: "own"} = record} -> {:ok, record}
@@ -2089,24 +2016,21 @@ defmodule Aqua.Files.Packs do
     end
   end
 
-  # The rules a proposed file meets, at the proposal and again at its
-  # Save, each refusal a sentence: the proposal's bound, text alone, the
-  # store's path rule, the scroll stored (at the Save; at the proposal a
-  # scroll not stored yet is named by its folder, as CYFR's own writes
-  # keep it), the scroll's folder alone, no `SKILL.md`, no path the pack's
-  # manifest declares, and no file and folder sharing a name, by the rule
-  # an ordinary write into the pack meets (`Arca.Overlay.put_object/3`).
-  # Answers the file's place and the pack's files with it.
-  defp file_admitted(pack, scroll, pairs, path, bytes, stage) do
+  # The rules a file beside a scroll meets, each refusal a sentence: text
+  # within the bound, the store's path rule, the scroll stored, the
+  # scroll's folder alone, no `SKILL.md`, no path the pack's manifest
+  # declares, and no file and folder sharing a name, by the rule an
+  # ordinary write into the pack meets (`Arca.Overlay.put_object/3`).
+  # Answers the pack's files with it.
+  defp file_admitted(pack, scroll, pairs, path, bytes) do
     name = full_name(pack, scroll)
 
-    with :ok <- proposable(path, bytes),
+    with :ok <- bounded_text(path, bytes),
          :ok <- pack_path(path),
-         {:ok, folder} <- folder_at(pairs, scroll, name, stage),
+         {:ok, folder} <- stored_folder(pairs, scroll, name),
          {:ok, rel} <- beside(path, folder, name),
          :ok <- undeclared(pack, pairs, path),
-         {:ok, next} <- placed(pairs, rel, path, bytes),
-         do: {:ok, rel, next}
+         do: placed(pairs, rel, path, bytes)
   end
 
   defp placed(pairs, rel, path, bytes) do
@@ -2116,18 +2040,17 @@ defmodule Aqua.Files.Packs do
     end
   end
 
-  defp proposable(path, bytes) do
+  defp bounded_text(path, bytes) do
     cond do
       byte_size(bytes) > @max_bytes ->
         refuse(
-          "A file Aqua proposes holds at most #{@max_bytes} bytes and `#{path}` holds " <>
-            "#{byte_size(bytes)}: put it in through Files"
+          "A file written beside a scroll holds at most #{@max_bytes} bytes and `#{path}` " <>
+            "holds #{byte_size(bytes)}: put it in through Files"
         )
 
       not text?(bytes) ->
         refuse(
-          "A file Aqua proposes is text, which its card shows whole, and `#{path}` is not: " <>
-            "put it in through Files"
+          "A file written beside a scroll is text, and `#{path}` is not: put it in through Files"
         )
 
       true ->
@@ -2135,15 +2058,12 @@ defmodule Aqua.Files.Packs do
     end
   end
 
-  defp folder_at(pairs, scroll, name, :save) do
+  defp stored_folder(pairs, scroll, name) do
     case scroll_folder(pairs, scroll) do
       nil -> refuse(scroll_first(name))
       folder -> {:ok, folder}
     end
   end
-
-  defp folder_at(pairs, scroll, _name, :proposal),
-    do: {:ok, scroll_folder(pairs, scroll) || scroll}
 
   defp beside(path, folder, name) do
     skills = AquaPath.skills_dirname()
@@ -2161,14 +2081,14 @@ defmodule Aqua.Files.Packs do
       _outside ->
         refuse(
           "`#{path}` is outside the folder of the scroll `#{name}`, `#{skills}/#{folder}/`: " <>
-            "a file Aqua proposes stays beside its scroll"
+            "a file written with `aqua.skill_file` stays beside its scroll"
         )
     end
   end
 
   # A path the pack's manifest declares for a part its programs load, as
   # the pack reader reads it (`parts_of/2`), or under one; a manifest the
-  # reader cannot read refuses every proposal, since what it declares is
+  # reader cannot read refuses every such file, since what it declares is
   # not known.
   defp undeclared(pack, pairs, path) do
     record = [AquaPath.record_name()]
@@ -2225,31 +2145,7 @@ defmodule Aqua.Files.Packs do
   end
 
   defp scroll_first(name),
-    do: "Save the scroll `#{name}` first: this file belongs to it"
-
-  defp file_against(pairs, rel) do
-    case List.keyfind(pairs, rel, 0) do
-      {^rel, bytes} -> Prima.Digest.sha256(bytes)
-      nil -> @against_none
-    end
-  end
-
-  defp file_size(pairs, rel) do
-    case List.keyfind(pairs, rel, 0) do
-      {^rel, bytes} -> byte_size(bytes)
-      nil -> nil
-    end
-  end
-
-  defp file_unchanged(pairs, rel, against, path) do
-    if file_against(pairs, rel) == against,
-      do: :ok,
-      else:
-        {:error,
-         {:conflict,
-          "The file `#{path}` changed since Aqua proposed this, so nothing was saved: " <>
-            "open it in Files to see it as it is now"}}
-  end
+    do: "Write the scroll `#{name}` first: this file belongs to it"
 
   # ---------------------------------------------------------------------------
   # Bringing a pack in, and updating it
@@ -2799,8 +2695,7 @@ defmodule Aqua.Files.Packs do
 
   @doc """
   The sheet of the pack an Aqua's offer names, for the person who opens
-  it. The row `id` is read under the person's own actor, as a proposed
-  file's Save reads it (`Aqua.Providers.Aqua`): anything but a proposed
+  it. The row `id` is read under the person's own actor: anything but a
   pack offer of their own athanor is not found. Its archive is fetched
   from `archive_address/1` by `fetch` (`fetch/2`, which a test replaces);
   every entry of GitHub's archive sits in one top folder, `<repo>-<ref>/`,

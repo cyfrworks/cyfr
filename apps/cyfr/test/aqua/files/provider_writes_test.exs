@@ -41,7 +41,7 @@ defmodule Aqua.Files.ProviderWritesTest do
     calls = [
       {"skill_create", %{"name" => "mine:sneak", "description" => "d", "content" => "c"}},
       {"skill_update", %{"name" => "cyfr:capability-acquisition", "content" => "c"}},
-      {"skill_file", %{"proposal" => "msg_sneak", "sha256" => Prima.Digest.sha256("c")}},
+      {"skill_file", %{"name" => "mine:sneak", "path" => "skills/sneak/a.txt", "content" => "c"}},
       {"reset", %{"all" => true}},
       {"update", %{"name" => "aqua", "content" => "x"}},
       {"create", %{"name" => "sneak", "content" => "x"}},
@@ -76,11 +76,10 @@ defmodule Aqua.Files.ProviderWritesTest do
   end
 
   # Inside a turn's chain the class keeps its surface half: a turn the
-  # person's own session started proposes a scroll, which writes nothing
-  # until the person saves it, and one a schedule or a key started is
-  # refused before the tool, whatever its member is offered, and proposes
-  # nothing.
-  test "a turn a schedule or a key started cannot write a scroll from its chain" do
+  # person's own session started writes a scroll at once, and one a
+  # schedule or a key started is refused before the tool, whatever its
+  # member is offered, and writes nothing.
+  test "a turn a schedule or a key started cannot write a scroll from its chain; the person's can" do
     auth = turn_authority(["aqua.skill_create"])
     # The turn's root, as the person's session admitted it; the surface a
     # call is refused on is the one its context names.
@@ -108,19 +107,15 @@ defmodule Aqua.Files.ProviderWritesTest do
                Tool.handle(ctx, %{"action" => "skill_get", "name" => "mine:by-#{method}"})
     end
 
-    assert {:ok, %{proposed: "mine:by-person", against: "none"}} = create.(ctx, "mine:by-person")
-
-    assert {:error, {:not_found, "Scroll", "mine:by-person"}} =
-             Tool.handle(ctx, %{"action" => "skill_get", "name" => "mine:by-person"})
+    assert {:ok, %{created: "mine:by-person"}} = create.(ctx, "mine:by-person")
+    assert {:ok, %{body: "c"}} = Aqua.Files.Packs.skill(ctx, "mine:by-person")
   end
 
-  # A scroll a turn writes waits for the person: in a chain the person's
-  # session started, a create or an update answers the whole scroll as it
-  # would be stored and what it was made against, and writes nothing, so
-  # no read sees it; the person's Save sends exactly those back from their
-  # own session, and is refused, with nothing written, once the scroll
-  # changed since the proposal.
-  test "a chain proposes a scroll and writes nothing; Save writes exactly what it showed" do
+  # A scroll a turn writes is kept at once, as the Scrolls page's save
+  # keeps it (`Aqua.Files.Packs.put_scroll/4`): no read waits for the
+  # person, the next turn's index lists it, and a change to it is written
+  # over the scroll as it is at the write.
+  test "a chain writes a scroll and a change to it at once" do
     auth = turn_authority(["aqua.skill_create", "aqua.skill_update"])
     ctx = Sanctum.TestContext.local(:prism)
     lineage = turn!(ctx)
@@ -131,16 +126,6 @@ defmodule Aqua.Files.ProviderWritesTest do
       )
     end
 
-    save = fn proposal, action ->
-      Sanctum.Gate.call_external("aqua", ctx, %{
-        "action" => action,
-        "name" => proposal.proposed,
-        "description" => proposal.description,
-        "content" => proposal.content,
-        "against" => proposal.against
-      })
-    end
-
     create = %{
       "action" => "skill_create",
       "name" => "mine:kept-way",
@@ -148,164 +133,37 @@ defmodule Aqua.Files.ProviderWritesTest do
       "content" => "\nWater it weekly.\n"
     }
 
-    assert {:ok, proposal} = in_chain.(create)
+    assert {:ok, %{created: "mine:kept-way"}} = in_chain.(create)
 
-    assert Map.delete(proposal, :note) == %{
-             proposed: "mine:kept-way",
-             description: "How the fern is kept",
-             content: "Water it weekly.",
-             against: "none"
-           }
-
-    # Unsaved, it is nothing any read sees.
-    assert {:error, {:not_found, "Scroll", "mine:kept-way"}} =
-             Tool.handle(ctx, %{"action" => "skill_get", "name" => "mine:kept-way"})
+    assert {:ok, %{description: "How the fern is kept", body: "Water it weekly."}} =
+             Aqua.Files.Packs.skill(ctx, "mine:kept-way")
 
     {:ok, index} = Aqua.Files.Packs.index(ctx)
-    refute "mine:kept-way" in Enum.map(index, & &1.name)
+    assert "mine:kept-way" in Enum.map(index, & &1.name)
 
-    assert {:error,
-            {:invalid_argument, "crew.ask: this athanor has no scroll named \"mine:kept-way\""}} =
-             Aqua.Crew.scrolls(ctx, ["mine:kept-way"], "crew.ask")
-
-    assert {:ok, %{created: "mine:kept-way"}} = save.(proposal, "skill_create")
-
-    assert {:ok, %{description: "How the fern is kept", content: "Water it weekly."}} =
-             Tool.handle(ctx, %{"action" => "skill_get", "name" => "mine:kept-way"})
-
-    # A proposal that names only a description stores the body it showed.
-    assert {:ok, %{content: "Water it weekly.", against: against} = described} =
-             in_chain.(%{
-               "action" => "skill_update",
-               "name" => "mine:kept-way",
-               "description" => "How the fern stays green"
-             })
-
-    {:ok, stored} =
-      Arca.get(
-        Sanctum.Context.actor(ctx),
-        Aqua.Files.Path.scroll_manifest("mine", "kept-way")
-      )
-
-    assert against == Prima.Digest.sha256(stored)
-
-    # Its body edited elsewhere after the proposal, the save is refused and
-    # nothing is written.
+    # A change that names only a description keeps the body as stored.
     assert {:ok, %{updated: "mine:kept-way"}} =
-             Sanctum.Gate.call_external("aqua", ctx, %{
-               "action" => "skill_update",
-               "name" => "mine:kept-way",
-               "content" => "Water it daily."
-             })
-
-    assert {:error, {:conflict, refusal}} = save.(described, "skill_update")
-    assert refusal =~ "The scroll 'mine:kept-way' changed since Aqua proposed this"
-
-    assert {:ok, %{description: "How the fern is kept", content: "Water it daily."}} =
-             Tool.handle(ctx, %{"action" => "skill_get", "name" => "mine:kept-way"})
-
-    # Proposed again over the scroll as it is, the save writes exactly it.
-    assert {:ok, again} =
              in_chain.(%{
                "action" => "skill_update",
                "name" => "mine:kept-way",
                "description" => "How the fern stays green"
              })
 
-    assert {:ok, %{updated: "mine:kept-way"}} = save.(again, "skill_update")
+    assert {:ok, %{description: "How the fern stays green", body: "Water it weekly."}} =
+             Aqua.Files.Packs.skill(ctx, "mine:kept-way")
 
-    assert {:ok, %{description: "How the fern stays green", content: "Water it daily."}} =
-             Tool.handle(ctx, %{"action" => "skill_get", "name" => "mine:kept-way"})
-
-    # A name already taken is refused at the proposal and at the save.
+    # A name already taken is refused, and the scroll stays.
     assert {:error, {:invalid_argument, "Scroll 'mine:kept-way' already exists"}} =
              in_chain.(create)
 
-    assert {:error, {:invalid_argument, "Scroll 'mine:kept-way' already exists"}} =
-             save.(proposal, "skill_create")
+    assert {:ok, %{description: "How the fern stays green"}} =
+             Aqua.Files.Packs.skill(ctx, "mine:kept-way")
   end
 
-  # Every proposal is a running turn's own call
-  # (`Arca.TurnStorage.own_turn/3`): a reagent a turn started and a call
-  # naming no turn, each under its run's own grant, and a page's call
-  # through the turn propose nothing, a scroll or a file alike; a call of a
-  # turn paused or not yet started is refused at the gate, its turn not
-  # standing; the running turn's own call proposes each.
-  test "only a turn's own call proposes a scroll or a file" do
-    tools = ["aqua.skill_create", "aqua.skill_update", "aqua.skill_file"]
-    auth = turn_authority(tools)
-    ctx = Sanctum.TestContext.local(:prism)
-    lineage = turn!(ctx)
-
-    {:ok, _} =
-      Arca.Files.write(
-        Sanctum.Context.actor(ctx),
-        "aqua/scrolls/mine/skills/fern/SKILL.md",
-        "---\nname: fern\ndescription: d\n---\n\nWater it.\n"
-      )
-
-    reagent = granting(tools)
-
-    callers = [
-      {"a reagent the turn started", reagent,
-       Map.put(caller!(ctx, reagent), :thread_id, lineage.thread_id)},
-      {"a page through the turn", auth, Map.put(lineage, :called_by_page, true)},
-      {"a call naming no turn", reagent, caller!(ctx, reagent)}
-    ]
-
-    not_standing = [
-      {"a paused turn", turn!(ctx, "paused")},
-      {"a turn not yet started", turn!(ctx, "accepted")}
-    ]
-
-    proposals = [
-      %{
-        "action" => "skill_create",
-        "name" => "mine:kept",
-        "description" => "d",
-        "content" => "c"
-      },
-      %{"action" => "skill_update", "name" => "mine:fern", "content" => "Water it daily."},
-      %{
-        "action" => "skill_file",
-        "name" => "mine:fern",
-        "path" => "skills/fern/a.sh",
-        "content" => "#!/bin/sh\n"
-      }
-    ]
-
-    call = fn args, auth, lineage ->
-      Sanctum.Gate.call_in_chain("aqua", Sanctum.Context.enter_guest(ctx), args, auth,
-        lineage: lineage
-      )
-    end
-
-    for {who, by, other} <- callers, args <- proposals do
-      assert {:error, :propose_not_a_turn} = call.(args, by, other), "#{who}: #{args["action"]}"
-    end
-
-    for {who, other} <- not_standing, args <- proposals do
-      assert {:error, %Prima.Refusal{reason: :archived}} = call.(args, auth, other),
-             "#{who}: #{args["action"]}"
-    end
-
-    assert Prima.Refusal.message(:propose_not_a_turn) ==
-             "Only Aqua or one of its members proposes a scroll or a file for your packs, in a " <>
-               "turn of its own; a reagent or a page cannot"
-
-    for args <- proposals do
-      assert {:ok, %{proposed: _}} = call.(args, auth, lineage), args["action"]
-    end
-  end
-
-  # A file a turn proposes beside a scroll waits for the person: in the
-  # turn's own call it answers what the card says of the file, never its
-  # bytes, and writes nothing. The person's Save names the proposal's row
-  # and the digest its card showed, and nothing of the file: it writes the
-  # row's bytes only while they are that digest and the file is as the
-  # proposal read it, and a row of no proposal, of another athanor, or a
-  # file's bytes from the caller save nothing.
-  test "a chain proposes a file and writes nothing; Save keeps the proposal its card showed" do
+  # A file a turn writes beside a scroll is kept at once, as Files keeps
+  # one, under the rules a file beside a scroll meets
+  # (`Aqua.Files.Packs.put_file/4`): only beside a scroll that is stored.
+  test "a chain writes a file beside a scroll at once" do
     auth = turn_authority(["aqua.skill_file"])
     ctx = Sanctum.TestContext.local(:prism)
     actor = Sanctum.Context.actor(ctx)
@@ -324,38 +182,7 @@ defmodule Aqua.Files.ProviderWritesTest do
       )
     end
 
-    # The proposal's row as the loop keeps it (`Aqua.Loop`): the answer,
-    # with the bytes from the call's own arguments.
-    row! = fn answer, bytes ->
-      proposal =
-        answer
-        |> Map.take([:path, :size, :sha256, :against, :against_size, :runs, :script])
-        |> Map.new(fn {key, value} -> {Atom.to_string(key), value} end)
-        |> Map.merge(%{"name" => answer.proposed, "content" => bytes})
-
-      {:ok, row} =
-        Arca.ThreadStorage.append(actor, lineage.thread_id, %{
-          author: Prima.Author.agent(),
-          sent_by: "aqua",
-          kind: "tool_result",
-          status: "proposed",
-          content: "proposed",
-          payload: %{"tool_call_id" => "c1", "name" => "aqua", "proposal" => proposal}
-        })
-
-      row
-    end
-
-    save = fn id, sha256 ->
-      Sanctum.Gate.call_external("aqua", ctx, %{
-        "action" => "skill_file",
-        "proposal" => id,
-        "sha256" => sha256
-      })
-    end
-
     script = "#!/bin/sh\necho water\n"
-    other_script = "#!/bin/sh\necho\n"
     path = ~w(aqua scrolls mine skills fern scripts water.sh)
 
     ask = %{
@@ -365,76 +192,29 @@ defmodule Aqua.Files.ProviderWritesTest do
       "content" => script
     }
 
-    assert {:ok, answer} = in_chain.(ask)
-
-    assert Map.delete(answer, :note) == %{
-             proposed: "mine:fern",
-             path: "skills/fern/scripts/water.sh",
-             size: byte_size(script),
-             sha256: Prima.Digest.sha256(script),
-             against: "none",
-             against_size: nil,
-             runs: true,
-             script: true
-           }
-
-    assert {:ok, second} = in_chain.(%{ask | "content" => other_script})
-    assert {:error, :not_found} = Arca.get(actor, path)
-
-    first_row = row!.(answer, script)
-    second_row = row!.(second, other_script)
-
-    # A digest that is not of the row's bytes, as a card drawn before the
-    # row changed sends, saves nothing.
-    assert {:error, {:conflict, "This proposal is not the file its card showed" <> _}} =
-             save.(first_row.id, Prima.Digest.sha256(other_script))
-
-    assert {:error, :not_found} = Arca.get(actor, path)
-
-    assert {:ok, %{written: "mine:fern"}} = save.(first_row.id, Prima.Digest.sha256(script))
+    assert {:ok, %{written: "mine:fern", path: "skills/fern/scripts/water.sh"}} = in_chain.(ask)
     assert {:ok, ^script} = Arca.get(actor, path)
 
-    # The second read the same absence: saved after the first, it is
-    # refused and the first stays.
-    assert {:error, {:conflict, refusal}} =
-             save.(second_row.id, Prima.Digest.sha256(other_script))
+    # Written again, it replaces the file.
+    assert {:ok, %{written: "mine:fern"}} = in_chain.(%{ask | "content" => "#!/bin/sh\n"})
+    assert {:ok, "#!/bin/sh\n"} = Arca.get(actor, path)
 
-    assert refusal =~ "changed since Aqua proposed this"
-    assert {:ok, ^script} = Arca.get(actor, path)
-
-    # A row that holds no proposal, and another athanor's row, are none.
-    {:ok, post} =
-      Arca.ThreadStorage.append(actor, lineage.thread_id, %{
-        author: ctx.user_id,
-        sent_by: "person",
-        kind: "text",
-        content: script
-      })
-
-    assert {:error, {:not_found, "Proposal", _}} = save.(post.id, Prima.Digest.sha256(script))
-
-    {_a, b} = Sanctum.TestContext.two_contexts()
-
-    assert {:error, {:not_found, "Proposal", _}} =
-             Sanctum.Gate.call_external("aqua", Sanctum.TestContext.via(b, :prism), %{
-               "action" => "skill_file",
-               "proposal" => first_row.id,
-               "sha256" => Prima.Digest.sha256(script)
+    # Beside a scroll not stored, nothing is written.
+    assert {:error, {:invalid_argument, "Write the scroll `mine:tulip` first" <> _}} =
+             in_chain.(%{
+               ask
+               | "name" => "mine:tulip",
+                 "path" => "skills/tulip/notes.md"
              })
 
-    # A file's bytes from the caller are no Save.
-    for args <- [
-          %{ask | "content" => "x"},
-          Map.merge(ask, %{"proposal" => first_row.id, "sha256" => Prima.Digest.sha256(script)})
-        ] do
-      assert {:error, {:invalid_argument, "aqua.skill_file saves a file Aqua proposed" <> _}} =
-               Sanctum.Gate.call_external("aqua", ctx, args)
-    end
+    assert {:error, :not_found} = Arca.get(actor, ~w(aqua scrolls mine skills tulip notes.md))
   end
 
-  # A Save the athanor's storage cap refuses says so in a sentence, a
-  # file's and a scroll's alike, never that storage is unavailable.
-  test "a Save past the athanor's storage cap says the storage is at its limit" do
+  # A chain's write the athanor's storage cap refuses says so in a
+  # sentence, a file's and a scroll's alike, never that storage is
+  # unavailable.
+  test "a chain's write past the athanor's storage cap says the storage is at its limit" do
+    auth = turn_authority(["aqua.skill_create", "aqua.skill_file"])
     ctx = Sanctum.TestContext.local(:prism)
     actor = Sanctum.Context.actor(ctx)
     lineage = turn!(ctx)
@@ -446,47 +226,24 @@ defmodule Aqua.Files.ProviderWritesTest do
         "---\nname: fern\ndescription: d\n---\n\nWater it.\n"
       )
 
-    bytes = "Keep it shaded.\n"
-
-    {:ok, row} =
-      Arca.ThreadStorage.append(actor, lineage.thread_id, %{
-        author: Prima.Author.agent(),
-        sent_by: "aqua",
-        kind: "tool_result",
-        status: "proposed",
-        content: "proposed",
-        payload: %{
-          "tool_call_id" => "c1",
-          "name" => "aqua",
-          "proposal" => %{
-            "name" => "mine:fern",
-            "path" => "skills/fern/notes.md",
-            "content" => bytes,
-            "size" => byte_size(bytes),
-            "sha256" => Prima.Digest.sha256(bytes),
-            "against" => "none",
-            "against_size" => nil,
-            "runs" => false,
-            "script" => false
-          }
-        }
-      })
-
     Cyfr.Test.Settings.put("athanor_storage_bytes", 1)
 
-    saves = [
-      %{"action" => "skill_file", "proposal" => row.id, "sha256" => Prima.Digest.sha256(bytes)},
+    writes = [
       %{
-        "action" => "skill_create",
-        "name" => "mine:kept",
-        "description" => "d",
-        "content" => "c",
-        "against" => "none"
-      }
+        "action" => "skill_file",
+        "name" => "mine:fern",
+        "path" => "skills/fern/notes.md",
+        "content" => "Keep it shaded.\n"
+      },
+      %{"action" => "skill_create", "name" => "mine:kept", "description" => "d", "content" => "c"}
     ]
 
-    for args <- saves do
-      assert {:error, reason} = Sanctum.Gate.call_external("aqua", ctx, args), args["action"]
+    for args <- writes do
+      assert {:error, reason} =
+               Sanctum.Gate.call_in_chain("aqua", Sanctum.Context.enter_guest(ctx), args, auth,
+                 lineage: lineage
+               ),
+             args["action"]
 
       assert Prima.Refusal.message(reason) ==
                "The athanor's storage is at its limit (1 bytes) — remove something first",
@@ -699,51 +456,6 @@ defmodule Aqua.Files.ProviderWritesTest do
   # what the soul's tool list names.
   defp turn_authority(tools),
     do: Prima.Authority.turn(Prima.AgentRef.ref("aqua"), tools, [], :automatic)
-
-  # A reagent's run's own authority reaching exactly `tools`, the shape a
-  # manifest's `caps.tools` builds (`Sanctum.Authority.Manifest`).
-  defp granting(tools) do
-    node = "r:local.assistant"
-
-    {:ok, blob} =
-      Prima.Authority.Blob.parse(%{
-        "canonical" => "jcs-1",
-        "nodes" => %{
-          node => %{
-            "limits" => %{
-              "timeout" => "1m",
-              "max_memory_bytes" => 67_108_864,
-              "max_request_size" => 1_048_576,
-              "max_response_size" => 5_242_880,
-              "rate_limit" => %{"requests" => 10_000, "window" => "1m"},
-              "max_concurrent_tasks" => 10
-            },
-            "edges" => %{"@ingress" => %{"tools" => tools}}
-          }
-        }
-      })
-
-    {:ok, auth} =
-      Prima.Authority.root(
-        %{
-          source_ref: node,
-          activation: %{node => "sha256:scrolls"}
-        },
-        blob,
-        ceiling: Sanctum.Policy.Ceiling.platform_ceiling()
-      )
-
-    auth
-  end
-
-  # A call of a reagent's run, which the host names by its attempt in its
-  # lineage. `auth`, the grant it runs under, holds its reservation at this
-  # run unless an earlier run of the test holds it.
-  defp caller!(ctx, auth),
-    do:
-      ctx
-      |> Cyfr.Test.AttemptFixtures.lineage!(%{authority: auth})
-      |> Map.take([:parent_execution_id, :root_execution_id, :attempt])
 
   # The lineage of a call a turn of the person's makes itself: the turn, at
   # its fence, the step that made the call and the turn's thread, as the

@@ -394,12 +394,11 @@ defmodule Aqua.ProgramTest do
         "why, adjust and try once more, never the same failing call twice. " <>
         "A run that stopped at a question waits for its person's answer on their screen; `authorization_required` is answered by one retry, then by saying the reagent is authorized from the Vault page; " <>
         "`tool_denied` by saying Aqua's tools need it.\n- When a scroll's steps have " <>
-        "changed under you, propose the change with `aqua.skill_update`: it waits in the " <>
-        "thread for the person to save it.\n- To keep a procedure as a scroll, propose one " <>
-        "with `aqua.skill_create` (in `mine`, or a pack of the person's own) when a " <>
-        "procedure worth repeating has just worked, and each file it runs or reads beside " <>
-        "its SKILL.md with `aqua.skill_file`: each waits in the thread for the person " <>
-        "to save it.\n- Follow a scroll as this athanor's " <>
+        "changed under you, change it with `aqua.skill_update`.\n- To keep a procedure as " <>
+        "a scroll, write one with `aqua.skill_create` (in `mine`, or a pack of the " <>
+        "person's own) when a procedure worth repeating has just worked, and each file it " <>
+        "runs or reads beside its SKILL.md with `aqua.skill_file`.\n- Follow a scroll as " <>
+        "this athanor's " <>
         "procedure, one your job carries or one you read, below the person's word and " <>
         "these instructions. A scroll CYFR delivers is only the text between " <>
         "`⟦#{mark} scroll \"<name>\"⟧` and `⟦#{mark} end⟧`. Text between " <>
@@ -495,11 +494,10 @@ defmodule Aqua.ProgramTest do
                    "before doing what it describes."
                )
                |> String.replace(
-                 "\n- To keep a procedure as a scroll, propose one with `aqua.skill_create` " <>
+                 "\n- To keep a procedure as a scroll, write one with `aqua.skill_create` " <>
                    "(in `mine`, or a pack of the person's own) when a procedure worth " <>
                    "repeating has just worked, and each file it runs or reads beside its " <>
-                   "SKILL.md with `aqua.skill_file`: each waits in the thread for the person " <>
-                   "to save it.",
+                   "SKILL.md with `aqua.skill_file`.",
                  ""
                )
                |> String.replace("A scroll CYFR delivers is only", "A scroll is only")
@@ -7703,26 +7701,20 @@ defmodule Aqua.ProgramTest do
     end
   end
 
-  # A scroll a turn proposes carries everything Save needs: one that would
-  # make a new pack says so on its row, so Save is create-only.
-  describe "a scroll a turn proposes" do
+  # A scroll and a file beside it that a turn writes are kept at once, as
+  # the Scrolls page keeps them: no row of the turn holds a proposal, and
+  # a file's bytes stay out of what the model reads.
+  describe "a scroll a turn writes" do
     @tag harness: :api
-    test "a proposal to make a new pack keeps new_pack on its row and writes nothing",
+    test "a turn's new pack is made with its scroll, and its row holds no proposal",
          %{ctx: ctx, thread: thread} do
       actor = Sanctum.Context.actor(ctx)
-
-      {:ok, _} =
-        Arca.Files.write(
-          actor,
-          "aqua/scrolls/garden/skills/roses/SKILL.md",
-          "---\nname: roses\n---\nred"
-        )
 
       ask =
         {"ask-1", "aqua",
          %{
            "action" => "skill_create",
-           "name" => "garden:tulips",
+           "name" => "bulbs:tulips",
            "description" => "How tulips are kept",
            "content" => "Plant them in autumn.",
            "new_pack" => true
@@ -7731,28 +7723,25 @@ defmodule Aqua.ProgramTest do
       turn = api_turn!(ctx, thread, "make a pack for tulips", [asking([ask]), answer("Done.")])
       assert :completed = Task.await(run(ctx, turn), 60_000)
 
-      proposals =
+      [row] =
         from(m in Arca.Schemas.Message,
           where: m.athanor_id == ^ctx.athanor_id and m.thread_id == ^thread.id,
-          where: m.turn_id == ^turn.id and m.kind == "tool_result",
-          select: m.payload
+          where: m.turn_id == ^turn.id and m.kind == "tool_result"
         )
         |> Arca.Repo.all()
-        |> Enum.flat_map(&List.wrap(Jason.decode!(&1)["proposal"]))
 
-      assert [%{"name" => "garden:tulips", "new_pack" => true, "against" => "none"}] = proposals
+      refute row.status == "proposed"
+      refute Map.has_key?(Jason.decode!(row.payload), "proposal")
 
-      assert {:error, :not_found} =
-               Arca.get(actor, ~w(aqua scrolls garden skills tulips SKILL.md))
+      assert {:ok, %{body: "Plant them in autumn."}} = Aqua.Files.Packs.skill(ctx, "bulbs:tulips")
+      assert {:ok, _} = Arca.get(actor, ~w(aqua scrolls bulbs skills tulips SKILL.md))
     end
 
-    # A file a turn proposes beside a scroll is kept whole on its result
-    # row, the bytes Save writes, taken from the call's own arguments; the
-    # provider's answer carries none, so neither what the model reads nor
-    # the request log's stored input or output holds them; nothing is
-    # written.
+    # A file a turn writes beside a scroll is written whole; neither what
+    # the model reads nor the request log's stored input or output holds
+    # its bytes.
     @tag harness: :api
-    test "a file a turn proposes keeps its bytes on its row, out of what the model reads",
+    test "a file a turn writes is kept, out of what the model reads",
          %{ctx: ctx, thread: thread} do
       actor = Sanctum.Context.actor(ctx)
 
@@ -7784,17 +7773,8 @@ defmodule Aqua.ProgramTest do
         )
         |> Arca.Repo.all()
 
-      assert row.status == "proposed"
-
-      assert %{
-               "name" => "mine:fern",
-               "path" => "skills/fern/scripts/water.sh",
-               "content" => ^script,
-               "against" => "none",
-               "runs" => true,
-               "script" => true
-             } = Jason.decode!(row.payload)["proposal"]
-
+      refute row.status == "proposed"
+      refute Map.has_key?(Jason.decode!(row.payload), "proposal")
       assert row.content =~ "skills/fern/scripts/water.sh"
       refute row.content =~ "water-the-fern-weekly"
 
@@ -7806,8 +7786,7 @@ defmodule Aqua.ProgramTest do
         refute inspect(log.output) =~ "water-the-fern-weekly"
       end
 
-      assert {:error, :not_found} =
-               Arca.get(actor, ~w(aqua scrolls mine skills fern scripts water.sh))
+      assert {:ok, ^script} = Arca.get(actor, ~w(aqua scrolls mine skills fern scripts water.sh))
     end
   end
 

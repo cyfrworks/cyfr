@@ -2073,8 +2073,8 @@ defmodule Aqua.Loop do
   # its result row is the answer the page is handed. A page is no model:
   # its answer holds no frame, and no thread's mark. A model's result row
   # keeps the answer as it came and the frame it reads in (`frame/3`),
-  # which the reader draws (`Aqua.Reader.result/2`), and a scroll a chain
-  # proposed keeps the proposal its thread shows the person to save.
+  # which the reader draws (`Aqua.Reader.result/2`), and a pack or a share
+  # a chain offered keeps the offer its thread shows the person.
   defp result_row(state, %{purpose: "page"}, _call, outcome, result, text, payload) do
     {status, body} = Aqua.PageCalls.answer(outcome, result, text)
     mark = Reader.mark(ctx(state).instance, state.turn.thread_id)
@@ -2096,8 +2096,8 @@ defmodule Aqua.Loop do
     with_status(row)
   end
 
-  # A result that proposes a scroll is `proposed`, the status the thread
-  # finds its card by.
+  # A result that offers a pack or a share is `proposed`, the status the
+  # thread finds its card by.
   defp with_status(%{payload: %{"proposal" => %{}}} = row),
     do: Map.put(row, :status, "proposed")
 
@@ -2146,58 +2146,6 @@ defmodule Aqua.Loop do
       body: answer["content"] || "",
       files: List.wrap(answer["resources"])
     }
-  end
-
-  # The scroll a chain's `aqua.skill_create` or `aqua.skill_update`
-  # proposed in place of a write, kept on its result row: its name,
-  # description and body as they would be stored, and what it was made
-  # against, which the thread shows the person to save.
-  defp proposed(%Call{kind: :catalog, tool: "aqua", action: action}, {:ok, %{} = answer}, payload)
-       when action in ["skill_create", "skill_update"] do
-    case answer |> Jason.encode!() |> Jason.decode!() do
-      %{"proposed" => name, "description" => d, "content" => c, "against" => against} = kept
-      when is_binary(name) and is_binary(d) and is_binary(c) and is_binary(against) ->
-        proposal = %{"name" => name, "description" => d, "content" => c, "against" => against}
-
-        Map.put(
-          payload,
-          "proposal",
-          if(kept["new_pack"] == true, do: Map.put(proposal, "new_pack", true), else: proposal)
-        )
-
-      _written ->
-        payload
-    end
-  end
-
-  # A file a chain's `aqua.skill_file` proposed beside a scroll, kept on
-  # its result row whole: what the answer says of it, and the bytes Save
-  # writes and the card shows, taken from the call's own arguments and held
-  # to the answer's digest, so the provider's answer, and the request log
-  # that keeps it, carry none.
-  defp proposed(
-         %Call{kind: :catalog, tool: "aqua", action: "skill_file", args: %{"content" => bytes}},
-         {:ok, %{} = answer},
-         payload
-       )
-       when is_binary(bytes) do
-    case answer |> Jason.encode!() |> Jason.decode!() do
-      %{"proposed" => name, "path" => path, "sha256" => sha256, "against" => against} = kept
-      when is_binary(name) and is_binary(path) and is_binary(against) ->
-        if Prima.Digest.sha256(bytes) == sha256,
-          do:
-            Map.put(
-              payload,
-              "proposal",
-              kept
-              |> Map.take(~w(path size sha256 against against_size runs script))
-              |> Map.merge(%{"name" => name, "content" => bytes})
-            ),
-          else: payload
-
-      _written ->
-        payload
-    end
   end
 
   # A pack a chain's `aqua.skill_pack` offered from a GitHub repository,

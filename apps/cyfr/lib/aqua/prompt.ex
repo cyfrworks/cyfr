@@ -292,8 +292,8 @@ defmodule Aqua.Prompt do
                    "call twice. A run that stopped at a question waits for its person's answer " <>
                    "on their screen; `authorization_required` is answered by one retry, then by saying the reagent is " <>
                    "authorized from the Vault page; `tool_denied` by saying Aqua's tools need it.\n" <>
-                   "- When a scroll's steps have changed under you, propose the change with " <>
-                   "`aqua.skill_update`: it waits in the thread for the person to save it."
+                   "- When a scroll's steps have changed under you, change it with " <>
+                   "`aqua.skill_update`."
 
   @own_folder "\n- Your own tools work in your folder, the program's folder this athanor " <>
                 "keeps for you: read, edit and run there as you would anywhere.\n" <>
@@ -324,14 +324,13 @@ defmodule Aqua.Prompt do
 
   @search_briefing "\n- You have native search: use it when a job needs the web searched."
 
-  # How a turn proposes a new scroll and the files beside it: said in the
+  # How a turn writes a new scroll and the files beside it: said in the
   # scroll index, and to a program that loads the packs itself, which has
-  # no index, beside the sentence on proposing a change.
-  @propose_scroll "propose one with `aqua.skill_create` (in `mine`, or a pack of the " <>
-                    "person's own) when a procedure worth repeating has just worked, and each " <>
-                    "file it runs or reads beside its SKILL.md with `aqua.skill_file`: each " <>
-                    "waits in the thread for the person to save it."
-  @loader_propose "\n- To keep a procedure as a scroll, " <> @propose_scroll
+  # no index, beside the sentence on changing one.
+  @write_scroll "write one with `aqua.skill_create` (in `mine`, or a pack of the " <>
+                  "person's own) when a procedure worth repeating has just worked, and each " <>
+                  "file it runs or reads beside its SKILL.md with `aqua.skill_file`."
+  @loader_write "\n- To keep a procedure as a scroll, " <> @write_scroll
 
   # What a crew member is told before CYFR's part, in place of the prompt
   # Aqua's file gives Aqua; a member whose program loads the packs is not
@@ -381,7 +380,7 @@ defmodule Aqua.Prompt do
   requests offer its provider's own search (`search?`) is told it has it.
   A model's brain is told nothing of a folder. A program that loads the
   athanor's packs itself (`loader?`), which has no scroll index, is told
-  how to propose a scroll beside how to propose a change, and its rule
+  how to write a scroll beside how to change one, and its rule
   speaks of the scrolls CYFR delivers. A soul offered `card.put`
   (`cards?`) asks the person with a card (the Cards section), so it is not
   told to ask in its reply.
@@ -395,7 +394,7 @@ defmodule Aqua.Prompt do
       @standing,
       if(cards?, do: [], else: @ask_in_reply),
       @standing_rest,
-      if(loader?, do: @loader_propose, else: []),
+      if(loader?, do: @loader_write, else: []),
       frames_rule(Reader.token(instance), loader?),
       if(own_tools?,
         do: [@own_folder, if(writes?, do: @workbench_write, else: []), @own_tools_briefing],
@@ -674,7 +673,7 @@ defmodule Aqua.Prompt do
         [
           "\n\n---\n\n## Scrolls\n\nProcedures this athanor keeps, each named by its pack " <>
             "and its name. Read one with `aqua.skill_get` before doing what it describes; " <>
-            @propose_scroll <> "\n",
+            @write_scroll <> "\n",
           Enum.map(skills, fn %{name: name, description: description} ->
             ["- ", name, if(description == "", do: [], else: [" — ", description]), "\n"]
           end),

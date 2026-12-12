@@ -778,13 +778,13 @@ defmodule Prima.Refusal do
       {:forbidden,
        "Only Aqua or one of its members waits, in a turn of its own; a reagent or a page cannot"}
 
-  # A scroll or a file a chain proposes for the person's packs is a
-  # turn's own call: a reagent's, a page's or a call of no open turn of
-  # the person's proposes nothing (`Aqua.Providers.Aqua`).
+  # A pack or a share a chain offers the person is a turn's own call: a
+  # reagent's, a page's or a call of no open turn of the person's offers
+  # nothing (`Aqua.Providers.Aqua`).
   defp row(:propose_not_a_turn),
     do:
       {:forbidden,
-       "Only Aqua or one of its members proposes a scroll or a file for your packs, in a turn of its own; a reagent or a page cannot"}
+       "Only Aqua or one of its members offers you a pack or a share, in a turn of its own; a reagent or a page cannot"}
 
   # A thread's cards are written and read from a turn of Aqua's own
   # (`Aqua.Providers.Card`): a crew member's turn, a reagent's call, a
