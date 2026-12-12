@@ -368,7 +368,9 @@ defmodule PrismWeb.CompendiumLiveTest do
               Jason.encode!(%{"name" => "desk", "version" => version, "publisher" => "alice"})
           },
           origin: :remote,
-          unit_files: [{["src", "src", "lib.rs"], "// desk"} | Cyfr.Test.Guests.unit_files(:reagent)]
+          unit_files: [
+            {["src", "src", "lib.rs"], "// desk"} | Cyfr.Test.Guests.unit_files(:reagent)
+          ]
         )
     end
 
@@ -403,12 +405,17 @@ defmodule PrismWeb.CompendiumLiveTest do
       render_click(view, "toggle_expand", %{"ref" => "r:local.lamp"})
 
       view
-      |> element(~s(button[phx-click="pull"][phx-value-ref="r:local.lamp:1.0.0"]), "Update to 1.0.0")
+      |> element(
+        ~s(button[phx-click="pull"][phx-value-ref="r:local.lamp:1.0.0"]),
+        "Update to 1.0.0"
+      )
       |> render_click()
 
       Prima.Test.Wait.wait_until(fn -> render(view) =~ "Pulled lamp 1.0.0" end)
       assert {:ok, ^before} = Arca.read_subtree(actor, dir)
-      assert {:ok, %{version: "1.0.0"}} = Compendium.Registry.get_latest(ctx, "lamp", "local", "r")
+
+      assert {:ok, %{version: "1.0.0"}} =
+               Compendium.Registry.get_latest(ctx, "lamp", "local", "r")
     end
   end
 

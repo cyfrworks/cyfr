@@ -1079,9 +1079,7 @@ defmodule PrismWeb.CompendiumLive do
                             {group.version_count}v
                           </span>
                           <span
-                            :if={
-                              Enum.any?(group.versions, &newer_shipped_ref/1)
-                            }
+                            :if={Enum.any?(group.versions, &newer_shipped_ref/1)}
                             class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-900/50 text-emerald-300"
                             title="a newer shipped version exists"
                           >
