@@ -229,7 +229,7 @@ func TestALateUpdateReleasesNoHeldFailure(t *testing.T) {
 	if err := d.Line([]byte(`{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}`)); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(wire.String(), `"type":"overloaded"`) || strings.Contains(wire.String(), "agent executor error") ||
+	if !strings.Contains(wire.String(), `"type":"overloaded"`) || !strings.Contains(wire.String(), "Error 503, Message: The model is overloaded.") ||
 		strings.Contains(wire.String(), `"t":"own"`) {
 		t.Fatalf("the late update changed nothing, and the turn ends overloaded: %s", wire.String())
 	}

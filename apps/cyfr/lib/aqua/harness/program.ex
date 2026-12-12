@@ -1085,11 +1085,15 @@ defmodule Aqua.Harness.Program do
     end)
   end
 
-  # An error the harness reported ends the turn, saying it.
+  # An error the harness reported ends the turn, saying it in the program's
+  # own words, held to the wire's detail bound whatever the driver sent;
+  # `Prima.Refusal` masks them as it renders them.
   defp on_errors(state, %{errors: []}), do: state
 
-  defp on_errors(%{work: work} = state, %{errors: [error | _]}),
-    do: fail(state, lost(work, {:provider, error["type"], error["message"]}))
+  defp on_errors(%{work: work} = state, %{errors: [error | _]}) do
+    words = Aqua.Text.cut(error["message"], Opus.Brain.max_detail_bytes())
+    fail(state, lost(work, {:provider, error["type"], words}))
+  end
 
   # The native turn ended, which the loop was told in the order of the
   # lines (`own/2`), and the loop finds whether its turn is done. Only the

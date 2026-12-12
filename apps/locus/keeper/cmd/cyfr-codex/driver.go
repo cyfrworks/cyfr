@@ -785,13 +785,19 @@ func (d *driver) completed(n notice) error {
 	if n.Turn.Status != "completed" {
 		stop = stopError
 		kind := "provider_error"
+		var failure struct {
+			Message string `json:"message"`
+		}
 		if n.Turn.Status == "failed" {
 			kind = errorKind(n.Turn.Error)
+			_ = json.Unmarshal(n.Turn.Error, &failure)
 		}
-		message := errorSentence(kind)
+		said := errorSentence(kind)
 		if kind == "rate_limited" {
-			message = limitSentence(d.reached)
+			said = limitSentence(d.reached)
 		}
+		// The turn's error in Codex's own words follows the driver's kind.
+		message := brainwire.Reason(said, []byte(failure.Message))
 		if err := d.c.Emit(brainwire.NewEvent("error").Set("gen", d.gen).SetOptional("work", work).Set("type", kind).Set("message", message)); err != nil {
 			return err
 		}

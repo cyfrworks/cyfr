@@ -395,10 +395,13 @@ const unsendableWords = "diagnostics.previous_message_id"
 // request of the person's was invalid, so it is said as what it is.
 const refusalSentence = "Claude Code's model declined to answer this; rephrase the request, or choose another model."
 
-// limitSentence says a rate limit, and when it lifts when the harness said
-// (rejectedUntil).
+// limitSentence is the driver's kind for a rate limit, with when it lifts
+// when the harness said (rejectedUntil).
 func limitSentence(resets int64) string {
-	return "Claude Code reported a rate limit; " + brainwire.UntilWords(resets) + "."
+	if resets <= 0 {
+		return "Claude Code reported a rate limit"
+	}
+	return "Claude Code reported a rate limit; " + brainwire.UntilWords(resets)
 }
 
 // rejectedUntil is when a limit lifts by a `rate_limit_event`'s
@@ -418,25 +421,25 @@ func rejectedUntil(info json.RawMessage) int64 {
 	return int64(limit.Resets)
 }
 
-// errorSentence is the driver's own words for an error of the harness's:
-// the harness's words (a sign-in prompt among them) never leave the box.
-// An account's error says only what the type tells: the account or key
-// the program ran with was refused, its sign-in or a key in its
-// environment, never which one; the Codex driver says it alike.
+// errorSentence is the driver's one-line kind of an error of the
+// harness's, which the harness's own words follow (failure). An account's
+// error says only what the type tells: the account or key the program ran
+// with was refused, its sign-in or a key in its environment; the Codex
+// driver says it alike.
 func errorSentence(kind string) string {
 	switch kind {
 	case "authentication":
-		return "The account or key Claude Code used was refused; check its sign-in on the program's terminal, or a key in its settings."
+		return "The account or key Claude Code used was refused; check its sign-in on the program's terminal, or a key in its settings"
 	case "rate_limited":
 		return limitSentence(0)
 	case "overloaded":
-		return "Claude Code reported its provider overloaded; ask again later."
+		return "Claude Code reported its provider overloaded"
 	case "invalid_request":
-		return "Claude Code refused the request as invalid."
+		return "Claude Code refused the request as invalid"
 	case "unknown_model":
-		return "Claude Code does not know the model asked for."
+		return "Claude Code does not know the model asked for"
 	}
-	return "Claude Code reported an error of its provider."
+	return "Claude Code reported an error of its provider"
 }
 
 // harnessLine is one line of the harness's output, as far as the driver

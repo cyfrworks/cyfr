@@ -340,37 +340,40 @@ func promptUsage(raw json.RawMessage, model string, p *profile) (string, []brain
 
 // errorKind is the wire's type for a prompt's JSON-RPC error: the
 // profile's signed-out code is the account's; a message naming an
-// exhausted resource, a quota or a rate limit, or OpenCode's spent free
-// allowance (FreeUsageLimitError, "Free usage limit reached"), is a
-// limit's; any other is the provider's. Only the failed prompt's own
-// error is read so.
+// exhausted resource, a quota or a rate limit, or one of the profile's own
+// limit words, is a limit's; any other is the provider's. Only the failed
+// prompt's own error is read so.
 func errorKind(p *profile, e *rpcError) string {
 	lower := strings.ToLower(e.Message)
 	switch {
 	case e.Code == p.signedOut:
 		return "authentication"
-	case strings.Contains(lower, "resource_exhausted") || strings.Contains(lower, "quota") || strings.Contains(lower, "rate limit") || strings.Contains(lower, "freeusagelimiterror") || strings.Contains(lower, "free usage limit reached"):
+	case strings.Contains(lower, "resource_exhausted") || strings.Contains(lower, "quota") || strings.Contains(lower, "rate limit"):
 		return "rate_limited"
+	}
+	for _, words := range p.limitWords {
+		if strings.Contains(lower, words) {
+			return "rate_limited"
+		}
 	}
 	return "provider_error"
 }
 
-// errorSentence is the driver's own words for an error of the program's:
-// its words may name its account or its endpoint, so they never leave the
-// box.
+// errorSentence is the driver's one-line kind of an error of the
+// program's, which the program's own words follow (brainwire.Reason).
 func errorSentence(p *profile, kind string) string {
 	switch kind {
 	case "authentication":
 		if p.refusedSentence != "" {
 			return p.refusedSentence
 		}
-		return p.title + "'s sign-in was refused; sign it in again on the program's terminal."
+		return p.title + "'s sign-in was refused; sign it in again on the program's terminal"
 	case "rate_limited":
-		return p.title + " reported a usage or rate limit; " + brainwire.UntilWords(0) + "."
+		return p.title + " reported a usage or rate limit"
 	case "invalid_request":
-		return p.title + " refused to go on with the request."
+		return p.title + " refused to go on with the request"
 	}
-	return p.title + " reported an error of its provider."
+	return p.title + " reported an error of its provider"
 }
 
 // strayStopSentence says a turn ended in a way CYFR did not ask for: a

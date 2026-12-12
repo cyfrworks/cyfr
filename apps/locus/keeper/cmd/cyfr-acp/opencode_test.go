@@ -210,6 +210,19 @@ func TestOpenCodeSpentAllowanceIsALimit(t *testing.T) {
 	}
 }
 
+// OpenCode's own words at its spent free allowance reach the person after
+// the driver's one line, as OpenCode 2.5.1 answered a prompt at the cap.
+func TestOpenCodeSpentAllowanceSaysItsOwnWords(t *testing.T) {
+	s := startOpenCode(t, "")
+	freshOpenCode(s, map[string]any{})
+	postText(s, "stp_1", "trn_1", "rpcerr:-32603:Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.")
+	errs := ofType(s.until("idle"), "error")
+	if len(errs) != 1 || errs[0]["type"] != "rate_limited" ||
+		errs[0]["message"] != "OpenCode reported a usage or rate limit: HARNESS-WORDS Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models." {
+		t.Fatalf("the limit in OpenCode's own words: %v", errs)
+	}
+}
+
 // Each model is listed with the efforts OpenCode offers once it is
 // selected, read in a listing session of the driver's own, also while a
 // session runs, whose model the listing leaves; the listing session is
@@ -489,7 +502,7 @@ func TestOpenCodeProvidersRefusalNamesItsReconnection(t *testing.T) {
 	postText(s, "stp_1", "trn_1", "rpcerr:-32000:Authentication required: provider authentication required")
 	errs := ofType(s.until("idle"), "error")
 	if len(errs) != 1 || errs[0]["type"] != "authentication" ||
-		errs[0]["message"] != "OpenCode's provider refused the credential OpenCode holds for it; connect that provider again in OpenCode, on the program's terminal opened with the words `auth login`." {
+		errs[0]["message"] != "OpenCode's provider refused the credential OpenCode holds for it; connect that provider again in OpenCode, on the program's terminal opened with the words `auth login`: HARNESS-WORDS Authentication required: provider authentication required" {
 		t.Fatalf("the provider's refusal and its fix: %v", errs)
 	}
 }

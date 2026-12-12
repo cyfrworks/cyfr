@@ -340,6 +340,24 @@ func TestACallIsTheHarnesssIdOrOneDerivedFromIt(t *testing.T) {
 	}
 }
 
+// A reason is the driver's kind and the program's own words after it, the
+// whole at most the detail bound, the words kept from their end, where a
+// program says why it stopped; a program that said nothing leaves the kind
+// alone, ended.
+func TestAReasonIsTheKindAndTheProgramsLastWordsWithinTheBound(t *testing.T) {
+	if got := Reason("Stand-in did not answer CYFR's check", []byte("  \n")); got != "Stand-in did not answer CYFR's check." {
+		t.Fatalf("no words, the kind alone: %q", got)
+	}
+	if got := Reason("Stand-in did not answer CYFR's check", []byte("starting\nquota exhausted\n")); got != "Stand-in did not answer CYFR's check: starting\nquota exhausted" {
+		t.Fatalf("the kind, then the words: %q", got)
+	}
+	long := Reason("Stand-in reported a limit", []byte(strings.Repeat("é", MaxDetailBytes)+" Resets at 12:35 AM"))
+	if len(long) > MaxDetailBytes || !utf8.ValidString(long) || !strings.HasPrefix(long, "Stand-in reported a limit: é") ||
+		!strings.HasSuffix(long, "Resets at 12:35 AM") {
+		t.Fatalf("cut between characters to the bound, its end kept: %d %q", len(long), long[len(long)-40:])
+	}
+}
+
 func TestADetailSaysWhatARunDoesOrDid(t *testing.T) {
 	if got := InputDetail(json.RawMessage(`{"CommandLine":"ls -l","Path":"/w","toolSummary":"List"}`), "CommandLine", "Path"); got != "ls -l" {
 		t.Fatalf("an input naming a command where the program puts one is its command: %q", got)

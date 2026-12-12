@@ -16,16 +16,16 @@ import (
 )
 
 // A failed turn's error is typed by its `codexErrorInfo`, a variant by
-// name or one carrying an HTTP status, and said in the driver's own words,
-// whatever Codex's were.
+// name or one carrying an HTTP status, and its kind is the driver's one
+// line, whatever Codex's words were.
 func TestATurnsErrorIsTypedByItsInfoInTheDriversWords(t *testing.T) {
 	sentences := map[string]string{
-		"authentication":  "The account or key OpenAI Codex used was refused; check its sign-in on the program's terminal, or a key in its settings.",
-		"rate_limited":    "OpenAI Codex reported a usage or rate limit; ask again later.",
-		"overloaded":      "OpenAI Codex reported its provider overloaded; ask again later.",
-		"invalid_request": "OpenAI Codex refused the request as invalid, or its context is full.",
-		"unknown_model":   "OpenAI Codex does not know the model asked for.",
-		"provider_error":  "OpenAI Codex reported an error of its provider.",
+		"authentication":  "The account or key OpenAI Codex used was refused; check its sign-in on the program's terminal, or a key in its settings",
+		"rate_limited":    "OpenAI Codex reported a usage or rate limit",
+		"overloaded":      "OpenAI Codex reported its provider overloaded",
+		"invalid_request": "OpenAI Codex refused the request as invalid, or its context is full",
+		"unknown_model":   "OpenAI Codex does not know the model asked for",
+		"provider_error":  "OpenAI Codex reported an error of its provider",
 	}
 	info := func(info string) string {
 		return `{"message":"HARNESS-WORDS unexpected status, sign in at https://example.invalid","codexErrorInfo":` + info + `}`

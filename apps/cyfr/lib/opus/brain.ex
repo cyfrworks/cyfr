@@ -369,6 +369,10 @@ defmodule Opus.Brain do
   @spec max_line_bytes() :: pos_integer()
   def max_line_bytes, do: Wire.max_line_bytes()
 
+  @doc "The most bytes a program's own words hold in a refusal or a turn's error (`Opus.Brain.Wire`)."
+  @spec max_detail_bytes() :: pos_integer()
+  def max_detail_bytes, do: Wire.max_detail_bytes()
+
   @doc "Whether `name` is as long as the wire holds a tool's name to (`Opus.Brain.Wire`)."
   @spec tool_name?(term()) :: boolean()
   def tool_name?(name), do: Wire.tool_name?(name)
@@ -596,7 +600,7 @@ defmodule Opus.Brain do
           :forgot
 
         {:ok, %{"t" => "refused", "reason" => reason}} ->
-          {:error, {:refused, reason}}
+          {:error, {:refused, detail(reason)}}
 
         {:ok, _another_answer} ->
           {:error, :unreadable}
@@ -688,10 +692,10 @@ defmodule Opus.Brain do
           {:ok, Map.put(listing, :account, if(answer["account"] == "signed_in", do: :signed_in))}
 
         {:ok, %{"t" => "refused", "reason" => text, "account" => "signed_out"}} ->
-          {:error, {:signed_out, text}}
+          {:error, {:signed_out, detail(text)}}
 
         {:ok, %{"t" => "refused", "reason" => reason}} ->
-          {:error, {:refused, reason}}
+          {:error, {:refused, detail(reason)}}
 
         {:ok, _another_answer} ->
           {:error, :unreadable}
@@ -874,7 +878,8 @@ defmodule Opus.Brain do
   Check that the program of the brain's row `row_id` at `epoch` answers:
   one short message by its own words, for a person at a screen. `:ok`
   once it answered, `{:error, {:refused, reason}}` when it did not,
-  `reason` the driver's own sentence, each remembered as
+  `reason` the driver's kind and the program's own words, masked and
+  bounded, each remembered as
   what is known of the program (moduledoc, "What is known of a
   program"); `{:error, :busy}` while another check of the row runs,
   since a row has one check at a time; the rest as `update/3`. It says
@@ -1005,10 +1010,13 @@ defmodule Opus.Brain do
   # The holder's way out: its process's close and the owner's release.
   defp way_out, do: Programs.Box.close_timeout_ms() + Programs.Box.release_timeout_ms()
 
-  # An update's refusal carries the updater's words, which go on to the
-  # person's page and the logs: held to the wire's detail bound here,
-  # whatever the box sent, cut between two characters.
+  # A refusal carries the program's own words, which go on to the person's
+  # page and the logs: masked of credential shapes as a reagent's failure
+  # is, and held to the wire's detail bound here, whatever the box sent, cut
+  # between two characters.
   defp detail(text) do
+    text = Prima.Sanitizer.sanitize(text)
+
     if byte_size(text) <= Wire.max_detail_bytes(),
       do: text,
       else: whole(binary_part(text, 0, Wire.max_detail_bytes()))

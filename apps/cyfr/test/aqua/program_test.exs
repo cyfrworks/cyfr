@@ -2275,6 +2275,32 @@ defmodule Aqua.ProgramTest do
       refute_received %Cyfr.Bus.ThreadEvent{kind: :delta_abandoned}
     end
 
+    test "a program's error is shown in its own words, masked and cut to the wire's bound",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      key = Prima.CredentialShape.mint(:api_key)
+      turn = accept!(ctx, thread, row, "work on it")
+      loop = run(ctx, turn)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, turn)
+      say(fake, row, accepted(input))
+      words = "Invalid key #{key}. " <> String.duplicate("x", 10 * 1024)
+
+      say(fake, row, %{
+        "t" => "error",
+        "gen" => 0,
+        "work" => turn.id,
+        "type" => "authentication",
+        "message" => words
+      })
+
+      assert {:failed, line} = Task.await(loop, 30_000)
+      said = "#{@title} could not answer: "
+      assert String.starts_with?(line, said <> "Invalid key [REDACTED]. xxx")
+      refute String.contains?(line, key)
+      assert byte_size(line) <= byte_size(said) + Opus.Brain.max_detail_bytes() + 3
+    end
+
     test "text and own tools of other work, or of none, are not shown",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       watch!(ctx, thread)

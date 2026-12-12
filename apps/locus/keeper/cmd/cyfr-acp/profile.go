@@ -148,14 +148,24 @@ type profile struct {
 	// tool, shown for its call where it is a bounded plain name.
 	namesTools bool
 	// signedOutSentence refuses a post and a listing while signed out, and
-	// refusedSentence, where it is set, says a prompt's authentication
-	// error in the program's own terms.
+	// refusedSentence, where it is set, is the kind of a prompt's
+	// authentication error in the program's own terms, which the error's
+	// words follow.
 	signedOutSentence, refusedSentence string
+	// limitWords, where it is set, are words (lower case) that type a
+	// prompt's JSON-RPC error a limit's in this program's own terms, beside
+	// those every ACP program's errors are read for (errorKind).
+	limitWords []string
+	// childMeta, where it is set, is the `_meta` member by which the
+	// program marks a session update as a sub-agent's: such an update is
+	// none of the turn's (driver.go's update).
+	childMeta string
 	// failure reads text that is a whole native turn's output, one message
 	// chunk and nothing else said or called, as the program's own report of
 	// a turn that failed, where the program ends such a turn as if it had
-	// answered: the wire's error type and CYFR's own sentence for it, or ""
-	// for text of any other form (driver.go's update and ended).
+	// answered: the wire's error type and the driver's kind for it, which
+	// the text follows, or "" for text of any other form (driver.go's
+	// update and ended).
 	failure func(text string) (kind, words string)
 	// access is the choices the driver lists, each with its native mode.
 	access []brainwire.Access[nativeAccess]
@@ -340,13 +350,13 @@ func agyFailure(text string) (string, string) {
 	case m == nil:
 		return "", ""
 	case m[1] == "RESOURCE_EXHAUSTED":
-		return "rate_limited", "Antigravity reported a usage or rate limit; " + brainwire.UntilWords(0) + "."
+		return "rate_limited", "Antigravity reported a usage or rate limit"
 	case m[1] == "UNAVAILABLE":
-		return "overloaded", "Antigravity reported its model service overloaded; ask again later."
+		return "overloaded", "Antigravity reported its model service overloaded"
 	case m[1] == "UNAUTHENTICATED" || m[1] == "PERMISSION_DENIED":
-		return "authentication", "The account or key Antigravity used was refused; check its sign-in on the program's terminal, or its key."
+		return "authentication", "The account or key Antigravity used was refused; check its sign-in on the program's terminal, or its key"
 	}
-	return "provider_error", "Antigravity reported an error of its provider."
+	return "provider_error", "Antigravity reported an error of its provider"
 }
 
 // geminiPath is a way down Antigravity's folder: from GEMINI_HOME when it
@@ -444,7 +454,12 @@ var opencode = &profile{
 	signedOutSentence: "OpenCode has no provider it can use; connect one on the program's terminal, opened with the words `auth login`.",
 	// A provider's 401 is that provider refusing the credential OpenCode
 	// holds for it.
-	refusedSentence: "OpenCode's provider refused the credential OpenCode holds for it; connect that provider again in OpenCode, on the program's terminal opened with the words `auth login`.",
+	refusedSentence: "OpenCode's provider refused the credential OpenCode holds for it; connect that provider again in OpenCode, on the program's terminal opened with the words `auth login`",
+	// Its spent free allowance (FreeUsageLimitError, "Free usage limit
+	// reached", as 2.5.1 answered a prompt at the cap).
+	limitWords: []string{"freeusagelimiterror", "free usage limit reached"},
+	// It marks each frame of a sub-agent's it passes on.
+	childMeta: "opencode/child-session",
 	access: []brainwire.Access[nativeAccess]{
 		{Choice: brainwire.Choice{ID: "full-access", Name: "Full access, no approvals"}, Native: nativeAccess{mode: "build"}},
 	},
@@ -741,12 +756,12 @@ func cursorFailure(text string) (string, string) {
 	case m == nil:
 		return "", ""
 	case m[1] == "unauthenticated" || m[2] == "Please sign in to continue":
-		return "authentication", "Cursor's sign-in was refused; sign it in again on the program's terminal, opened with the word `login`."
+		return "authentication", "Cursor's sign-in was refused; sign it in again on the program's terminal, opened with the word `login`"
 	case m[1] == "unavailable":
-		return "provider_error", "Cursor could not reach its service; ask again once the network is back."
+		return "provider_error", "Cursor could not reach its service; ask again once the network is back"
 	case m[1] == "resource_exhausted" || m[2] == "Upgrade your plan to continue":
 		// Cursor names no time the limit lifts.
-		return "rate_limited", "Cursor reported a usage or rate limit; " + brainwire.UntilWords(0) + "."
+		return "rate_limited", "Cursor reported a usage or rate limit"
 	}
-	return "provider_error", "Cursor reported that its turn failed."
+	return "provider_error", "Cursor reported that its turn failed"
 }

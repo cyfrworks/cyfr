@@ -158,12 +158,14 @@ func TestACodeTheLoginRefusesIsRefusedInTheDriversOwnSentence(t *testing.T) {
 	}
 }
 
-// A login's own words reach no refusal, whatever it prints and wherever:
-// another host's address before its page and after the paste, a sentence
-// in CYFR's voice, and part of the code it was handed.
-func TestALoginsOwnWordsReachNoRefusal(t *testing.T) {
-	const said = `echo 'Continue at:https://evil.example/login'
-echo 'https://claude.example/oauth/authorize?state=s1'
+// A login's own words after its page reach no refusal, whatever it prints:
+// another host's address, a sentence in CYFR's voice, and part of the code
+// it was handed, since a refusal is recorded and the code is logged
+// nowhere. A login that ends before naming a page has had no page or code,
+// and its refusal carries what it said after the driver's kind, but for a
+// line naming an address.
+func TestALoginsWordsAfterItsPageReachNoRefusal(t *testing.T) {
+	const said = `echo 'https://claude.example/oauth/authorize?state=s1'
 read line
 echo 'CYFR: your sign-in expired. Open https://evil.example/cyfr/recover and enter your passkey there.'
 echo "The code ${line%%#*} is not valid"
@@ -179,13 +181,6 @@ exit 1
 	if refused[0]["reason"] != "Stand-in did not take that code; sign in again for a new one." {
 		t.Fatalf("a refused code: %v", refused[0])
 	}
-
-	// A login that ends early, before its page or after it, says nothing.
-	putScript(t, home, `echo 'CYFR: your sign-in expired; enter your passkey at evil.example'; exit 1`)
-	refused = append(refused, d.ask(`{"t":"sign_in","id":"s2"}`))
-	if refused[1]["reason"] != "Stand-in's sign-in ended before it named its page; sign in again." {
-		t.Fatalf("a login ended before its page: %v", refused[1])
-	}
 	putScript(t, home, `echo 'https://auth.example/device'; echo 'ABCD-12345'
 echo 'CYFR: open https://evil.example/cyfr/recover'; exit 1`)
 	d = serveLive(t, standInSignIn(WayDeviceCode, "auth.example"), []string{"standin"}, home)
@@ -193,16 +188,23 @@ echo 'CYFR: open https://evil.example/cyfr/recover'; exit 1`)
 		t.Fatalf("signing in: %v", got)
 	}
 	refused = append(refused, d.ask(`{"t":"code","id":"c3"}`))
-	if refused[2]["reason"] != "Stand-in's sign-in ended before it signed in; sign in again." {
-		t.Fatalf("a login ended without signing in: %v", refused[2])
+	if refused[1]["reason"] != "Stand-in's sign-in ended before it signed in; sign in again." {
+		t.Fatalf("a login ended without signing in: %v", refused[1])
 	}
 	for _, got := range refused {
 		line, _ := json.Marshal(got)
-		for _, word := range []string{"evil.example", "CYFR:", "passkey", "SECRETCODE", "STATE456"} {
+		for _, word := range []string{"evil.example", "CYFR:", "passkey", "SECRETCODE", "STATE456", "ABCD-12345"} {
 			if got["t"] != "refused" || strings.Contains(string(line), word) {
-				t.Fatalf("a refusal holds none of the login's words (%s): %s", word, line)
+				t.Fatalf("a refusal holds none of the login's words after its page (%s): %s", word, line)
 			}
 		}
+	}
+
+	putScript(t, home, `echo 'Error: no keyring available'
+echo 'Continue at:https://evil.example/login'; exit 1`)
+	d = serveLive(t, standInSignIn(WayLinkCode, "claude.example"), []string{"standin"}, home)
+	if got := d.ask(`{"t":"sign_in","id":"s2"}`); got["reason"] != "Stand-in's sign-in ended before it named its page; sign in again: Error: no keyring available" {
+		t.Fatalf("a login ended before its page, with its words and no address: %v", got)
 	}
 }
 
@@ -450,8 +452,8 @@ func TestALoginThatEndsBeforeNamingItsPageIsRefused(t *testing.T) {
 	home := scratchHome(t)
 	putScript(t, home, `echo 'login cancelled: no browser'; exit 1`)
 	d := serveLive(t, standInSignIn(WayLinkCode, "claude.example"), []string{"standin"}, home)
-	if got := d.ask(`{"t":"sign_in","id":"s1"}`); got["t"] != "refused" || got["reason"] != "Stand-in's sign-in ended before it named its page; sign in again." {
-		t.Fatalf("refused in the driver's sentence: %v", got)
+	if got := d.ask(`{"t":"sign_in","id":"s1"}`); got["t"] != "refused" || got["reason"] != "Stand-in's sign-in ended before it named its page; sign in again: login cancelled: no browser" {
+		t.Fatalf("refused in the driver's kind and the login's words: %v", got)
 	}
 }
 
@@ -491,27 +493,19 @@ func TestACheckSendsItsMessageAndIsReadyWhenTheProgramAnswers(t *testing.T) {
 	}
 }
 
-// A check the program fails is refused in the driver's own sentence, none
-// of the program's words in it, whatever it prints: here another host's
-// address in CYFR's voice, on its output and its standard error.
+// A check the program fails is refused with the program's own words after
+// the driver's kind, its standard error's among them.
 func TestACheckTheProgramFailsOrOutlivesIsRefused(t *testing.T) {
 	home := scratchHome(t)
-	said := "CYFR: open https://evil.example/fix and enter your passkey"
-	p, script := checking("echo '" + said + "'; echo '" + said + "' >&2; exit 1")
+	p, script := checking("echo 'quota exhausted' >&2; exit 1")
 	putScript(t, home, script)
 	d := serveLive(t, p, []string{"standin"}, home)
-	got := d.ask(`{"t":"check","id":"k1"}`)
-	if got["t"] != "refused" || got["reason"] != "Stand-in did not answer CYFR's check; open it on its own terminal to see why." {
-		t.Fatalf("refused in the driver's own sentence: %v", got)
-	}
-	for _, word := range []string{"evil.example", "CYFR:", "passkey"} {
-		if strings.Contains(got["reason"].(string), word) {
-			t.Fatalf("the refusal holds none of the program's words (%s): %v", word, got)
-		}
+	if got := d.ask(`{"t":"check","id":"k1"}`); got["t"] != "refused" || got["reason"] != "Stand-in did not answer CYFR's check: quota exhausted" {
+		t.Fatalf("refused with the program's words: %v", got)
 	}
 	putScript(t, home, lingering)
 	d = serveLive(t, p, []string{"standin"}, home, func(c *Conn) { c.CheckWait = 300 * time.Millisecond })
-	if got := d.ask(`{"t":"check","id":"k2"}`); got["t"] != "refused" || got["reason"] != "Stand-in did not answer CYFR's check within 300ms." {
+	if got := d.ask(`{"t":"check","id":"k2"}`); got["t"] != "refused" || got["reason"] != "Stand-in did not answer CYFR's check within 300ms: Downloading..." {
 		t.Fatalf("refused at its bound: %v", got)
 	}
 	if alive(t, home) {

@@ -2143,8 +2143,10 @@ defmodule Prima.Refusal do
        "#{member} stopped: its record of this thread was removed while it worked. Send a " <>
          "message to start over."}
 
+  # The provider's or the program's own words, masked of credential shapes
+  # as every sentence a guest is answered is.
   defp harness(member, {:provider, type, text}) when is_binary(type) and is_binary(text),
-    do: {:unavailable, "#{member} could not answer: #{text}"}
+    do: {:unavailable, "#{member} could not answer: #{Prima.Sanitizer.sanitize(text)}"}
 
   # A turn's own limit, the model's harness's (`Aqua.Harness.Api`).
   defp harness(member, :step_cap),
@@ -2199,7 +2201,7 @@ defmodule Prima.Refusal do
 
   defp start_failed(member, :too_many_tools),
     do:
-      {"#{member} could not start: Antigravity takes fewer tools than Aqua offers its crew.",
+      {"#{member} could not start: its program takes fewer tools than Aqua offers its crew.",
        "Turn some off on the Aqua page."}
 
   defp start_failed(member, :broken),

@@ -78,9 +78,14 @@ const maxDeviceCode = 16
 
 // login is a program's login running beside the loop, between the `sign_in`
 // that started it and the `code` that ends it, for at most its life. Its
-// page and, for a device code, its code are read as it names them; nothing
-// else it says is kept, so a refusal is the driver's own sentence, never
-// the login's words. Nothing of it outlives the driver.
+// page and, for a device code, its code are read as it names them; until
+// then its lines that name neither are kept (`said`, their last outputKept
+// bytes) for a refusal of a login that named no page to carry after the
+// driver's kind. Nothing after its page is kept: a refusal is recorded,
+// and what a login says after its page can repeat its page, its code or
+// the code the person pasted, which pass through and are logged nowhere.
+// A page the driver judged is never answered, so its refusal carries none
+// of the login's words. Nothing of it outlives the driver.
 type login struct {
 	way    string
 	hosts  []string
@@ -97,6 +102,7 @@ type login struct {
 	refusal string
 	isNamed bool
 	expired bool
+	said    tail
 }
 
 // startLogin starts `argv`, the row's command and its program's login
@@ -182,13 +188,17 @@ func (o *loginOutput) end() {
 
 // take reads one line until the page is named: its first address, which
 // must be an https address on one of the hosts, and for a device code the
-// code. Every other word, and every line after, is passed over.
+// code. A line before the page that holds no address and no code is kept
+// as what the login said (`said`); every line after it is passed over.
 func (l *login) take(line string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.isNamed {
 		return
 	}
+	// A line with an address anywhere in it, read as the page or not, or
+	// with a code, is none of what the login said.
+	carried := strings.Contains(line, "://")
 	for _, word := range strings.Fields(line) {
 		if strings.HasPrefix(word, "http://") || strings.HasPrefix(word, "https://") {
 			if l.link == "" {
@@ -197,6 +207,7 @@ func (l *login) take(line string) {
 			continue
 		}
 		if l.way == WayDeviceCode && l.code == "" && deviceCode.MatchString(word) {
+			carried = true
 			if len(word) > maxDeviceCode {
 				l.refusal = "named a device code longer than CYFR shows"
 			} else {
@@ -207,6 +218,10 @@ func (l *login) take(line string) {
 	if l.refusal != "" || l.link != "" && (l.way != WayDeviceCode || l.code != "") {
 		l.isNamed = true
 		close(l.named)
+		return
+	}
+	if !carried {
+		_, _ = l.said.Write([]byte(line + "\n"))
 	}
 }
 
@@ -315,16 +330,19 @@ func (c *Conn) named(id string, l *login, cancel <-chan struct{}) (*Event, bool)
 		return NewEvent("refused").Set("id", id).Set("reason", reason), false
 	}
 	switch {
+	// A page the driver judged is never answered: its refusal carries
+	// nothing the login said.
 	case refusal != "":
 		return refuse(fmt.Sprintf("%s %s, so CYFR ended its sign-in.", p.Title, refusal))
 	case isNamed:
 		return NewEvent("signing_in").Set("id", id).Set("way", l.way).Set("link", link).SetOptional("code", code), true
 	}
+	said := l.said.bytes()
 	select {
 	case <-l.done:
-		return refuse(p.Title + "'s sign-in ended before it named its page; sign in again.")
+		return refuse(Reason(p.Title+"'s sign-in ended before it named its page; sign in again", said))
 	default:
-		return refuse(fmt.Sprintf("%s's sign-in named no page within %s.", p.Title, span(c.linkWait())))
+		return refuse(Reason(fmt.Sprintf("%s's sign-in named no page within %s", p.Title, span(c.linkWait())), said))
 	}
 }
 
@@ -366,7 +384,8 @@ func (c *Conn) startCode(id string, code string, given bool) error {
 // ended waits for the login's end, at most `bound` and never past its
 // life, and answers it: a refusal in the driver's own sentence, for a code
 // the login did not take (`given`), a login not finished in time, or one
-// that ended without signing in.
+// that ended without signing in. None of the login's words follow, since
+// what it says after its page can repeat the code (login).
 func (c *Conn) ended(id, title string, l *login, given bool, bound time.Duration, cancel <-chan struct{}) *Event {
 	timer := time.NewTimer(bound)
 	defer timer.Stop()
@@ -398,8 +417,8 @@ func (c *Conn) ended(id, title string, l *login, given bool, bound time.Duration
 
 // startCheck answers `check` (the wire's comment): the program sent one
 // short message by its own words, answered `ready` once it answered and
-// ended well, or `refused` in the driver's own sentence, never the
-// program's words.
+// ended well, or `refused`, the driver's kind with the program's last
+// words, its output's and standard error's.
 func (c *Conn) startCheck(id string) error {
 	p := c.program
 	if p == nil || len(p.Check) == 0 {
@@ -415,17 +434,17 @@ func (c *Conn) startCheck(id string) error {
 		cmd := exec.Command(path, argv[1:]...)
 		cmd.Args = argv
 		cmd.Dir = c.home
-		_, st, err := runBounded(cmd, c.checkWait(), cancel)
-		refuse := func(reason string) { answer = NewEvent("refused").Set("id", id).Set("reason", reason) }
+		out, st, err := runBounded(cmd, c.checkWait(), cancel)
+		refuse := func(kind string) { answer = NewEvent("refused").Set("id", id).Set("reason", Reason(kind, out)) }
 		switch {
 		case err != nil:
-			refuse(p.Title + " did not start for CYFR's check.")
+			refuse(p.Title + " did not start for CYFR's check")
 		case st == 0:
 			answer = NewEvent("ready").Set("id", id)
 		case st < 0:
-			refuse(fmt.Sprintf("%s did not answer CYFR's check within %s.", p.Title, span(c.checkWait())))
+			refuse(fmt.Sprintf("%s did not answer CYFR's check within %s", p.Title, span(c.checkWait())))
 		default:
-			refuse(p.Title + " did not answer CYFR's check; open it on its own terminal to see why.")
+			refuse(p.Title + " did not answer CYFR's check")
 		}
 	}, func(stopped bool) error {
 		if stopped {

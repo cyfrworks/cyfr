@@ -2814,6 +2814,27 @@ defmodule Opus.BrainTest do
       assert String.valid?(cut) and String.starts_with?(words, cut)
     end
 
+    test "a check's and a listing's refusal in the program's words are masked and cut to the " <>
+           "wire's detail bound",
+         %{fake: fake, ctx: ctx, row: row} do
+      key = Prima.CredentialShape.mint(:api_key)
+      words = "Claude Code did not answer CYFR's check: Invalid key #{key}"
+      said = "Claude Code did not answer CYFR's check: Invalid key [REDACTED]"
+      task = Task.async(fn -> Brain.check(ctx, row.id, row.epoch) end)
+      %{"t" => "check", "id" => id} = once_driver!(fake, row)
+      say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
+      assert Task.await(task, 10_000) == {:error, {:refused, said}}
+
+      long = words <> " " <> String.duplicate("x", Wire.max_detail_bytes())
+      task = Task.async(fn -> Brain.models(ctx, row.id) end)
+      %{"id" => id} = once_driver!(fake, row)
+      say(fake, row, %{"t" => "refused", "id" => id, "reason" => long})
+      assert {:error, {:refused, cut}} = Task.await(task, 10_000)
+
+      assert byte_size(cut) == Wire.max_detail_bytes() and
+               String.starts_with?(cut, said <> " xxx")
+    end
+
     test "an update sets its deadline, a version read, the updater and a version read, and an answer after it " <>
            "is lost, the version known staying the one before",
          %{fake: fake, ctx: ctx, row: row} do
@@ -3128,7 +3149,7 @@ defmodule Opus.BrainTest do
 
       task = Task.async(fn -> Brain.check(ctx, row.id, row.epoch) end)
       %{"t" => "check", "id" => id} = once_driver!(fake, row)
-      words = "Claude Code did not answer CYFR's check; open it on its own terminal to see why."
+      words = "Claude Code did not answer CYFR's check: Error: 401 Unauthorized"
       say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
       assert Task.await(task, 10_000) == {:error, {:refused, words}}
       known = Brain.known(ctx, row.id, row.epoch)

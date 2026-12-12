@@ -252,20 +252,6 @@ func (t *tail) bytes() []byte {
 	return append([]byte{}, t.b...)
 }
 
-// lastWords are an output's last lines, cut between two characters to at
-// most `room` bytes.
-func lastWords(output []byte, room int) string {
-	text := strings.TrimSpace(strings.ToValidUTF8(string(output), "�"))
-	if len(text) <= room {
-		return text
-	}
-	cut := len(text) - room
-	for cut < len(text) && !utf8.RuneStart(text[cut]) {
-		cut++
-	}
-	return text[cut:]
-}
-
 // aside is what the driver runs of its program apart from the loop, the
 // version read or the updater, while the loop goes on reading the wire:
 // `ended` closes once it has ended, the close of `cancel` kills its
@@ -342,15 +328,13 @@ func (c *Conn) update(id string, cancel <-chan struct{}) *Event {
 	cmd.Dir = c.home
 	out, st, err := runBounded(cmd, c.updateWait(), cancel)
 	if err != nil || st != 0 {
-		failed := p.Title + "'s updater failed: "
 		if err != nil {
-			return refuse(failed + "it did not start.")
+			return refuse(p.Title + "'s updater failed: it did not start.")
 		}
-		words := lastWords(out, MaxDetailBytes-len(failed))
 		if st < 0 {
-			words = lastWords([]byte(strings.TrimSpace(string(out))+"\n[CYFR stopped it before it ended.]"), MaxDetailBytes-len(failed))
+			out = []byte(strings.TrimSpace(string(out)) + "\n[CYFR stopped it before it ended.]")
 		}
-		return refuse(failed + words)
+		return refuse(Reason(p.Title+"'s updater failed", out))
 	}
 	after, _ := c.readVersion(cancel)
 	if after == "" {
@@ -369,14 +353,13 @@ func (c *Conn) installAside(id string, cancel <-chan struct{}) *Event {
 	cmd.Dir = c.home
 	out, st, err := runBounded(cmd, c.updateWait(), cancel)
 	if err != nil || st != 0 {
-		failed := p.Title + "'s installer failed: "
 		if err != nil {
-			return NewEvent("refused").Set("id", id).Set("reason", failed+"it did not start.")
+			return NewEvent("refused").Set("id", id).Set("reason", p.Title+"'s installer failed: it did not start.")
 		}
 		if st < 0 {
 			out = []byte(strings.TrimSpace(string(out)) + "\n[CYFR stopped it before it ended.]")
 		}
-		return NewEvent("refused").Set("id", id).Set("reason", failed+lastWords(out, MaxDetailBytes-len(failed)))
+		return NewEvent("refused").Set("id", id).Set("reason", Reason(p.Title+"'s installer failed", out))
 	}
 	after, _ := c.readVersion(cancel)
 	if after == "" {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package brainwire is the brain wire, version 11, a driver's side, for
+// Package brainwire is the brain wire, version 12, a driver's side, for
 // every brain driver (cmd/cyfr-claude-code, cmd/cyfr-codex, cmd/cyfr-acp):
 // tests/fixtures/brain_wire.json defines it (its "comment") and binds this
 // package and the holder (Opus.Brain.Wire) to the same lines. Commands come
@@ -31,7 +31,7 @@ import (
 )
 
 const (
-	Version      = 11
+	Version      = 12
 	MaxLineBytes = 1 << 20
 	MaxIDBytes   = 256
 	MaxList      = 1000
@@ -238,16 +238,35 @@ func StrictUnmarshal(data []byte, v any) error {
 	return nil
 }
 
-// UntilWords say when a limit a program reported lifts, `resets` its Unix
-// time in seconds: "it lifts at 11:16 UTC on 24 November 2026", or "ask
-// again later" when the program named none (0). The drivers' own words:
-// the person reads them in a turn's error, and their time zone is not the
-// box's to know, so the time is UTC.
+// UntilWords say when a limit lifts by a reset the program gave as a
+// field, `resets` its Unix time in seconds: "it lifts at 11:16 UTC on 24
+// November 2026". The person's time zone is not the box's to know, so the
+// time is UTC. A driver asks it only of a reset the program named.
 func UntilWords(resets int64) string {
-	if resets <= 0 {
-		return "ask again later"
-	}
 	return "it lifts at " + time.Unix(resets, 0).UTC().Format("15:04 UTC on 2 January 2006")
+}
+
+// Reason is the text of a refusal or a turn's error: the driver's one-line
+// `kind`, then the program's own words, its output's last lines, after a
+// colon; the kind alone, ended, when the program said nothing. The words
+// are kept from their end, where a program says why it stopped, and the
+// whole is cut between two characters to at most MaxDetailBytes bytes.
+// Text that is not UTF-8 reads with each stray byte as U+FFFD.
+func Reason(kind string, words []byte) string {
+	text := strings.TrimSpace(strings.ToValidUTF8(string(words), "\uFFFD"))
+	if text == "" {
+		return kind + "."
+	}
+	lead := kind + ": "
+	room := MaxDetailBytes - len(lead)
+	if len(text) > room {
+		cut := len(text) - room
+		for cut < len(text) && !utf8.RuneStart(text[cut]) {
+			cut++
+		}
+		text = text[cut:]
+	}
+	return lead + text
 }
 
 // Str is a member a read message holds as a string, or "".

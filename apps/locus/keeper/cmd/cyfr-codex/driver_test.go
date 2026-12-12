@@ -392,8 +392,8 @@ func TestAPostWhoseSteerMayHaveBeenTakenIsNeverWrittenAgain(t *testing.T) {
 
 // A usage limit's error says when it lifts, by the reset of the limit
 // Codex reported reached (`account/rateLimits/updated`, which names no
-// thread, before the failed turn, as 0.169.0 sent it), in UTC; a limit
-// not reached names no time.
+// thread, before the failed turn, as 0.169.0 sent it), in UTC, and Codex's
+// own words follow; a limit not reached names no time.
 func TestAUsageLimitSaysWhenItLifts(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
@@ -405,7 +405,7 @@ func TestAUsageLimitSaysWhenItLifts(t *testing.T) {
 			errs = append(errs, e)
 		}
 	}
-	want := "OpenAI Codex reported a usage or rate limit; it lifts at 11:16 UTC on 24 November 2026."
+	want := "OpenAI Codex reported a usage or rate limit; it lifts at 11:16 UTC on 24 November 2026: HARNESS-WORDS You've hit your usage limit. Try again at 11:16 AM."
 	if len(errs) != 1 || errs[0]["type"] != "rate_limited" || errs[0]["message"] != want {
 		t.Fatalf("one error, a rate limit's, saying when it lifts: %v", errs)
 	}
@@ -545,7 +545,7 @@ func TestTheHarnessesOwnToolRunsInItsBoxShownByNameOnly(t *testing.T) {
 	}
 }
 
-func TestAFailedTurnIsTypedInTheDriversWords(t *testing.T) {
+func TestAFailedTurnIsTypedAndSaysCodexsWords(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
 	work(s, "stp_work", "trn_1")
@@ -555,13 +555,14 @@ func TestAFailedTurnIsTypedInTheDriversWords(t *testing.T) {
 	for _, e := range got {
 		if e["t"] == "error" {
 			errorsSeen++
-			if e["type"] != "authentication" || e["message"] != errorSentence("authentication") || e["work"] != "trn_1" {
-				t.Fatalf("a failed turn is its type in the driver's words: %v", e)
+			if e["type"] != "authentication" || e["work"] != "trn_1" ||
+				e["message"] != errorSentence("authentication")+": HARNESS-WORDS unexpected status 401 Unauthorized, sign in at https://example.invalid" {
+				t.Fatalf("a failed turn is its type, the driver's kind and Codex's words: %v", e)
 			}
 		}
 	}
-	if errorsSeen != 1 || got[len(got)-1]["stop"] != "error" || strings.Contains(s.output(), "HARNESS-WORDS") {
-		t.Fatalf("one error, the turn ended in error, and none of the harness's words: %v", got)
+	if errorsSeen != 1 || got[len(got)-1]["stop"] != "error" {
+		t.Fatalf("one error, the turn ended in error: %v", got)
 	}
 }
 
@@ -570,7 +571,7 @@ func TestAFailedTurnIsTypedInTheDriversWords(t *testing.T) {
 // sign-in that is gone, and is worded as the Claude Code driver words it;
 // a post with neither says that instead.
 func TestAnAccountsErrorNamesTheSignInAndAKey(t *testing.T) {
-	if errorSentence("authentication") != "The account or key OpenAI Codex used was refused; check its sign-in on the program's terminal, or a key in its settings." {
+	if errorSentence("authentication") != "The account or key OpenAI Codex used was refused; check its sign-in on the program's terminal, or a key in its settings" {
 		t.Fatalf("an account's error is said in the driver's words: %q", errorSentence("authentication"))
 	}
 	if signedOutSentence != "OpenAI Codex has no sign-in it can use; sign it in on the program's terminal, with your plan or a key." {

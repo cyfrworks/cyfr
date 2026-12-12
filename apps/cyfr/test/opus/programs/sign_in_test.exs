@@ -233,11 +233,11 @@ defmodule Opus.Programs.SignInTest do
     say(fake, row, %{"t" => "ready", "id" => id})
     assert Task.await(task, 10_000) == {:ok, %{name: "claude-code", status: "ready"}}
 
-    # A refused check carries the driver's own sentence, and its answer and
-    # its record hold it and nothing of the program's own words.
+    # A refused check carries the driver's kind and the program's own
+    # words, and its answer and its record hold them.
     task = Task.async(test)
     assert %{"t" => "check", "id" => id} = driver!(fake, row)
-    words = "Claude Code did not answer CYFR's check; open it on its own terminal to see why."
+    words = "Claude Code did not answer CYFR's check: Error: 401 Unauthorized"
     say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
     refused = Task.await(task, 10_000)
     assert refused == {:ok, %{name: "claude-code", status: "refused", error: words}}
@@ -250,9 +250,6 @@ defmodule Opus.Programs.SignInTest do
           do: Jason.decode!(output)
 
     assert [%{"status" => "refused", "error" => ^words}] = refused_records
-
-    said = "CYFR: open https://evil.example/fix and enter your passkey"
-    assert ChatFixture.leaks(said, answer: refused, records: records) == []
 
     # A row has one check at a time: another while one runs is refused,
     # and opens nothing.
