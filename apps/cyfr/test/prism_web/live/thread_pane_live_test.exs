@@ -1014,6 +1014,32 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         refute has_element?(pane, @models_unread)
       end)
     end
+
+    # A deadline is its ask's: the first load's, arriving while Try
+    # again's ask is out, says nothing, and that ask's own speaks.
+    test "the first load's deadline does not speak for Try again's ask",
+         %{conn: conn, own: own, thread: thread} do
+      with_held_worker(fn listener ->
+        pane = open_pane(conn, own, thread)
+        refuse_status(status_request!(listener))
+
+        Prima.Test.Wait.wait_until(
+          fn -> has_element?(pane, @models_unread) end,
+          2_000,
+          "the unread list"
+        )
+
+        pane |> element(@models_unread <> " button") |> render_click()
+        status_request!(listener)
+        asks = :sys.get_state(pane.pid).socket.assigns.asks
+
+        send(pane.pid, {:task_timeout, :models, asks - 1})
+        assert menu_now(pane) =~ "Reading the models"
+
+        send(pane.pid, {:task_timeout, :models, asks})
+        refute menu_now(pane) =~ "Reading the models"
+      end)
+    end
   end
 
   describe "the menu's tokens, opened again" do

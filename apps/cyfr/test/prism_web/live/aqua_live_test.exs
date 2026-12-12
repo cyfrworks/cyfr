@@ -872,31 +872,23 @@ defmodule PrismWeb.AquaLiveTest do
       end)
     end
 
-    # A deadline is its ask's: Try again pressed just before the first
-    # load's deadline still says "Asking…" when that deadline passes, and
-    # then its own answer.
-    @tag timeout: 90_000
+    # A deadline is its ask's: the first load's, arriving while Try
+    # again's ask is out, says nothing, and that ask's own speaks.
     test "the first load's deadline does not speak for Try again's ask", %{conn: conn} do
       with_held_worker(fn listener ->
         {view, _html} = mount_athanor(conn, "/aqua")
         refuse_status(status_request!(listener))
         settled(fn -> has_element?(view, @models_unread) end, "the unread list")
 
-        # sleep-ok: the first load's 60 s deadline must fall inside the retry's 10 s wait
-        Process.sleep(54_000)
         view |> element(@models_unread <> " button") |> render_click()
         status_request!(listener)
+        asks = :sys.get_state(view.pid).socket.assigns.asks
+
+        send(view.pid, {:task_timeout, :models, asks - 1})
         assert words(view, @key_state) == ["Asking…"]
 
-        status_request!(listener, 7_000)
-
-        Prima.Test.Wait.wait_until(
-          fn -> words(view, @key_state) != ["Asking…"] end,
-          7_000,
-          "the retry's answer"
-        )
-
-        assert words(view, @key_state) == ["Not read"]
+        send(view.pid, {:task_timeout, :models, asks})
+        assert words(view, @key_state) == ["Ready"]
       end)
     end
   end
