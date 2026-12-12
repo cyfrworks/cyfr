@@ -218,6 +218,19 @@ defmodule Sanctum.SharedThreadsTest do
       assert {:ok, %{id: ^same}} = SharedThreads.pair(instance(), alice, bob)
     end
 
+    test "found again, it answers each one's own archive as get/3 does", %{alice: alice, bob: bob} do
+      thread!(alice) |> seated!(alice, [bob])
+      {:ok, %{id: id}} = SharedThreads.pair(instance(), alice, bob)
+      {:ok, %{archived_by_you: true}} = SharedThreads.archive(instance(), alice, id)
+
+      assert {:ok, %{id: ^id, archived_by_you: true}} = SharedThreads.pair(instance(), alice, bob)
+
+      assert {:ok, %{id: ^id, archived_by_you: false}} =
+               SharedThreads.pair(instance(), bob, alice)
+
+      assert {:ok, %{archived_by_you: true}} = SharedThreads.get(instance(), alice, id)
+    end
+
     test "is refused for oneself and for two who share no active thread",
          %{alice: alice, bob: bob, carol: carol} do
       thread = thread!(alice) |> seated!(alice, [bob])
@@ -1192,6 +1205,19 @@ defmodule Sanctum.SharedThreadsTest do
       assert {:ok, %{version_digest: @digest}} = SharedThreads.page(instance(), carol, id)
 
       assert {:error, {:not_found, "Thread", ^id}} = SharedThreads.page(instance(), bob, id)
+    end
+
+    test "a placement answers the placer's own archive as get/3 does", %{alice: alice, bob: bob} do
+      %{id: id} = thread!(alice) |> seated!(alice, [bob])
+      {:ok, _} = SharedThreads.archive(instance(), alice, id)
+
+      assert {:ok, %{id: ^id, archived_by_you: true}} =
+               SharedThreads.set_page(id, ctx!(alice), version!(alice), turn!(alice))
+
+      assert {:ok, %{id: ^id, archived_by_you: false}} =
+               SharedThreads.set_page(id, ctx!(bob), version!(bob), turn!(bob))
+
+      assert {:ok, %{archived_by_you: true}} = SharedThreads.get(instance(), alice, id)
     end
 
     test "a placement is refused outside a turn, in a closed thread, to someone not seated and for a version that is no canvas, writing nothing",

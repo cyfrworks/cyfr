@@ -113,7 +113,8 @@ defmodule Arca.SharedThreads do
 
   @doc """
   Make a thread of people: `attrs` names its `:title` and the person it is
-  `:created_by`, who is seated in it in the same transaction.
+  `:created_by`, who is seated in it in the same transaction. Answers the
+  thread as `get/3` reads it for its maker.
   """
   @spec create(Prima.Actor.t(), map()) :: {:ok, row()} | {:error, {:invalid, map()}} | refusal()
   # arca:unscoped-ok the making: a shared thread is no athanor's; it is written with its first seat.
@@ -142,7 +143,7 @@ defmodule Arca.SharedThreads do
             ])
 
           with :ok <- SharedThreadMembers.seat!(id, [by], by, now),
-               do: {:ok, Arca.Repo.one!(by_id(id))}
+               do: {:ok, as_seen(Arca.Repo.one!(by_id(id)), nil)}
         end
       end)
     end
@@ -160,7 +161,7 @@ defmodule Arca.SharedThreads do
   asking at once, one writes the pair and the other answers it, because
   the baseline lets one open pair hold its `pair_of`. Answers `{:made,
   row}` for the call that wrote the pair and `{:found, row}` for one that
-  found it.
+  found it, each the thread as `get/3` reads it for `by`.
   """
   @spec pair(Prima.Actor.t(), String.t(), String.t()) ::
           {:ok, {:made | :found, row()}} | {:error, :not_together | {:invalid, map()}} | refusal()
@@ -186,7 +187,7 @@ defmodule Arca.SharedThreads do
   defp found_or_made(actor, pair_of, by, other) do
     case open_pair(pair_of) do
       %Thread{} = found ->
-        {:ok, {:found, found}}
+        found_pair(found, by)
 
       nil ->
         with :ok <- pairs_cap(actor, by),
@@ -256,19 +257,28 @@ defmodule Arca.SharedThreads do
          ) do
       {1, _} ->
         with :ok <- SharedThreadMembers.seat!(id, [by, other], by, now),
-             do: {:ok, {:made, Arca.Repo.one!(by_id(id))}}
+             do: {:ok, {:made, as_seen(Arca.Repo.one!(by_id(id)), nil)}}
 
       {0, _} ->
         # The pair another transaction committed first, unless it was
         # closed since: then this one is made after all.
         case open_pair(pair_of) do
-          %Thread{} = found -> {:ok, {:found, found}}
+          %Thread{} = found -> found_pair(found, by)
           nil -> make_pair(pair_of, by, other)
         end
     end
   end
 
   # arca:unscoped-ok the making: a pair is no athanor's; the open one is found by its two people.
+  # A pair found, as `by` sees it through their seat, read under the
+  # people's locks.
+  defp found_pair(%Thread{id: id} = pair, by) do
+    case own_seat(id, by) do
+      {archived_at} -> {:ok, {:found, as_seen(pair, archived_at)}}
+      nil -> {:error, :not_together}
+    end
+  end
+
   defp open_pair(pair_of) do
     from(t in by_kind("pair"), where: t.pair_of == ^pair_of and is_nil(t.archived_at))
     |> Arca.Repo.one()
@@ -604,7 +614,12 @@ defmodule Arca.SharedThreads do
                      do: revoke_frames!(id, digest: thread.page_digest),
                      else: []
 
-                 {:ok, %{thread: Arca.Repo.one!(by_id(id)), revoked: revoked, placed: true}}
+                 {:ok,
+                  %{
+                    thread: as_seen(Arca.Repo.one!(by_id(id)), thread.seat_archived_at),
+                    revoked: revoked,
+                    placed: true
+                  }}
                end
              end
            end) do
@@ -677,11 +692,13 @@ defmodule Arca.SharedThreads do
     end
   end
 
+  # The thread as the placer sees it, their own archive read through
+  # their seat under the thread's lock.
   defp placeable(thread, id, by) do
-    cond do
-      not SharedThreadMembers.seated?(id, by) -> {:error, :not_member}
-      not is_nil(thread.archived_at) -> {:error, :archived}
-      true -> {:ok, thread}
+    case own_seat(id, by) do
+      nil -> {:error, :not_member}
+      {_archived_at} when not is_nil(thread.archived_at) -> {:error, :archived}
+      {archived_at} -> {:ok, as_seen(thread, archived_at)}
     end
   end
 

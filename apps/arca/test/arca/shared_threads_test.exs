@@ -58,11 +58,12 @@ defmodule Arca.SharedThreadsTest do
                athanor_id: nil,
                created_by: ^by,
                archived_at: nil,
+               seat_archived_at: nil,
                last_message_at: nil
              } = thread
 
       assert "sth_" <> _ = thread.id
-      assert {:ok, ^thread} = SharedThreads.get(server(), thread.id)
+      assert {:ok, ^thread} = SharedThreads.get(server(), thread.id, by)
 
       assert {:ok, [%{user_id: ^by, status: "active", added_by: ^by}]} =
                SharedThreadMembers.list(server(), thread.id)
@@ -94,9 +95,8 @@ defmodule Arca.SharedThreadsTest do
       {:ok, _} = SharedThreadMembers.seat(server(), thread.id, removed, by)
       {:ok, _} = SharedThreadMembers.remove(server(), thread.id, removed, by)
 
-      assert {:ok, seen} = SharedThreads.get(server(), thread.id, by)
-      assert Map.delete(seen, :seat_archived_at) == thread
-      assert seen.seat_archived_at == nil
+      assert {:ok, ^thread} = SharedThreads.get(server(), thread.id, by)
+      assert thread.seat_archived_at == nil
 
       for who <- [person(), removed] do
         assert {:error, :not_found} = SharedThreads.get(server(), thread.id, who)
@@ -327,7 +327,7 @@ defmodule Arca.SharedThreadsTest do
       assert {:error, :cross_tenant} = call.()
     end
 
-    assert {:ok, ^thread} = SharedThreads.get(server(), thread.id)
+    assert {:ok, ^thread} = SharedThreads.get(server(), thread.id, by)
   end
 
   describe "the one acting" do

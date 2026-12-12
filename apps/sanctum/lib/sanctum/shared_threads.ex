@@ -1321,8 +1321,10 @@ defmodule Sanctum.SharedThreads do
 
   # A thread as every operation answers it: closed (`archived_at` set) is
   # its `"archived"` status, open its `"active"`; whether the reader
-  # archived it for themselves is `archived_by_you`.
-  defp view(instance, thread, user_id) do
+  # archived it for themselves is `archived_by_you`, their own seat's mark
+  # as the store read it with the thread (`seat_archived_at`), which every
+  # answer of the store's to a seated person carries.
+  defp view(instance, %{seat_archived_at: seat_archived_at} = thread, user_id) do
     base = %{
       id: thread.id,
       kind: thread.kind,
@@ -1331,7 +1333,7 @@ defmodule Sanctum.SharedThreads do
       created_by: thread.created_by,
       created_at: thread.inserted_at,
       archived_at: thread.archived_at,
-      archived_by_you: not is_nil(Map.get(thread, :seat_archived_at)),
+      archived_by_you: not is_nil(seat_archived_at),
       last_message_at: thread.last_message_at
     }
 
