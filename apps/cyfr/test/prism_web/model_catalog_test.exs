@@ -5,7 +5,10 @@ defmodule PrismWeb.ModelCatalogTest do
   # The loader's answer for a context that names no athanor: there is no
   # catalogue to run or to keep, so the caller hears `:unavailable` at
   # once — not a task that raises on the keep and a deadline waited out.
-  use ExUnit.Case, async: true
+  # Not async: a test points the worker services at a listener of its own.
+  use ExUnit.Case, async: false
+
+  alias Cyfr.Test.ScriptedWorker
 
   setup do
     Arca.Cache.init()
@@ -49,5 +52,28 @@ defmodule PrismWeb.ModelCatalogTest do
     began = PrismWeb.ModelCatalog.began(a, id)
     :ok = PrismWeb.ModelCatalog.remember(a, id, %{"models" => %{"m" => ["new key's"]}}, began)
     assert kept.() == {:ok, %{"models" => %{"m" => ["new key's"]}}}
+  end
+
+  # A page mounts while the reagent worker hangs: the load returns at
+  # once, so the page's join is not held past its limit, and the worker's
+  # silence arrives later as the listing's error, which is not kept.
+  test "a hung worker service holds no load: it answers at once and the listing carries the error" do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}])
+    {:ok, port} = :inet.port(listener)
+    hung = %{ScriptedWorker.endpoint() | url: "http://127.0.0.1:#{port}"}
+    Prima.Test.Env.put_app_env(:cyfr, :locus_runtime_workers, [hung])
+
+    id = athanor()
+    ctx = %{Sanctum.TestContext.local() | athanor_id: id}
+
+    {micros, answer} = :timer.tc(fn -> PrismWeb.ModelCatalog.load(ctx) end)
+    assert answer == :ok
+    assert micros < 1_000_000
+
+    # Closing the listener drops the status request it holds unanswered,
+    # so the run's answer comes now rather than after its two 5 s tries.
+    :gen_tcp.close(listener)
+    assert_receive {:list_models_result, _tag, {:error, :execution_unavailable}}, 15_000
+    assert Arca.Cache.get({ctx.instance.id, {:model_catalog, id}}) == :miss
   end
 end
