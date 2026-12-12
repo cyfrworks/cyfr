@@ -526,7 +526,7 @@ defmodule Opus.Attempt do
   attached: the runner that claimed it gives it back
   (`c:Prima.HostAPI.release_child/2`), which `Opus.Host` verifies before
   calling, or a child's stop ends its root with the class it stopped with
-  (`Opus.Close.fail/3`). Answers `:closed`.
+  (`Opus.Close.fail/4`). Answers `:closed`.
   """
   @spec release(pid(), String.t(), Prima.Refusal.class()) :: :closed
   def release(pid, sentence, class) when is_pid(pid) and is_binary(sentence) and is_atom(class) do
