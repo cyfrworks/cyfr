@@ -73,7 +73,7 @@ defmodule CyfrWeb.ContextGuard do
 
   require Prima.TestSeam
 
-  alias Cyfr.Bus.{AthanorArchived, CallerInvalidated, FrameCredential, Session}
+  alias Cyfr.Bus.{AthanorArchived, CallerInvalidated, Session}
   alias Phoenix.LiveView
   alias Phoenix.LiveView.Socket
   alias Sanctum.{Caller, Context}
@@ -305,19 +305,6 @@ defmodule CyfrWeb.ContextGuard do
 
   defp on_info({__MODULE__, :say, sentence}, socket),
     do: {:halt, LiveView.put_flash(socket, :error, sentence)}
-
-  # The news that a frame credential was revoked only takes a window away,
-  # which needs no fresh right: after a refusal that leaves the person on
-  # the page (a paused identity, a store that cannot answer) it still
-  # reaches the view, which takes the window away and checks the context
-  # again (`check/1`) before anything else; after one that sends the
-  # person away it does not.
-  defp on_info(%FrameCredential{kind: :revoked}, socket) do
-    case proceed(socket) do
-      {:halt, %Socket{redirected: nil} = paused} -> {:cont, paused}
-      decided -> decided
-    end
-  end
 
   defp on_info(_message, socket), do: proceed(socket)
 

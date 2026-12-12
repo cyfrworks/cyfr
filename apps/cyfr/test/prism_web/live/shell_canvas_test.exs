@@ -2518,34 +2518,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert flash(view) == "This tincture is no longer shared with you."
     end
 
-    test "a visit revoked while the person's identity is paused closes at once and says the " <>
-           "words; the window behind it is not resumed until the identity is fresh",
-         %{conn: conn, user: user, everyone: share, ada_person: ada_person} do
-      stale_identity = pausable_identity!(ada_person.instance, user)
-      view = shell!(conn)
-      render_hook(view, "focus_named", %{"publisher" => "local", "name" => "clock"})
-      %{id: clock_id, key: clock_key} = Frames.active(frames(view))
-      render_hook(view, "open_visit", %{"share" => share.id})
-      %{id: visit_id, state: :live} = Frames.get(frames(view), {:full, share.id})
-
-      stale_identity.(true)
-      :ok = Sanctum.Shares.revoke(ada_person, share.id)
-      render(view)
-
-      assert Frames.get(frames(view), {:full, share.id}) == nil
-      refute has_element?(view, ~s(iframe[data-frame-id="#{visit_id}"]))
-      assert flash(view) == "This tincture is no longer shared with you."
-      assert %{state: :frozen, id: ^clock_id} = Frames.get(frames(view), clock_key)
-      assert row(clock_id).state == "suspended"
-
-      # Opened again once the identity is fresh, the address is refused.
-      stale_identity.(false)
-      render_hook(view, "open_visit", %{"share" => share.id})
-      assert Frames.get(frames(view), {:full, share.id}) == nil
-      assert flash(view) == "This tincture is no longer shared with you."
-    end
-
-    test "a paused identity's shell is still given nothing but a revoked visit's end",
+    test "a paused identity's shell is given nothing, its own visit's revocation included",
          %{conn: conn, user: user, everyone: share, ada_person: ada_person} do
       stale_identity = pausable_identity!(ada_person.instance, user)
       view = shell!(conn)
@@ -2556,7 +2529,8 @@ defmodule PrismWeb.ShellCanvasTest do
 
       for held <- [
             {:open_page, "/settings"},
-            Cyfr.Bus.FrameCredential.new(:suspended, user.user_id, credential)
+            Cyfr.Bus.FrameCredential.new(:suspended, user.user_id, credential),
+            Cyfr.Bus.FrameCredential.new(:revoked, user.user_id, credential)
           ] do
         send(view.pid, held)
         render(view)
@@ -2564,6 +2538,54 @@ defmodule PrismWeb.ShellCanvasTest do
         assert flash(view) == Prima.Refusal.message(:identity_stale)
         assert %{state: :live} = Frames.get(frames(view), {:full, share.id})
       end
+    end
+
+    test "a paused page holds a revoked frame's notice, another person's on the shell and its " <>
+           "own on Settings",
+         %{conn: conn, user: user, athanor: athanor, everyone: share, ada_person: ada_person} do
+      other = test_user()
+      theirs = shell!(log_in_user(Phoenix.ConnTest.build_conn(), other))
+      render_hook(theirs, "open_visit", %{"share" => share.id})
+      %{credential_id: their_credential} = Frames.active(frames(theirs))
+
+      stale_identity = pausable_identity!(ada_person.instance, user)
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{credential_id: credential} = Frames.active(frames(view))
+      {settings, _html} = mount_athanor(conn, "/settings", athanor)
+      render(settings)
+      stale_identity.(true)
+
+      for {page, notice} <- [
+            {view, Cyfr.Bus.FrameCredential.new(:revoked, other.user_id, their_credential)},
+            {settings, Cyfr.Bus.FrameCredential.new(:revoked, user.user_id, credential)}
+          ] do
+        socket = :sys.get_state(page.pid).socket
+        assert {:halt, _held} = Phoenix.LiveView.Lifecycle.handle_info(notice, socket)
+      end
+    end
+
+    test "two paused tabs visiting one share are told alike when the owner revokes it",
+         %{conn: conn, user: user, everyone: share, ada_person: ada_person} do
+      stale_identity = pausable_identity!(ada_person.instance, user)
+
+      views =
+        for _tab <- 1..2 do
+          view = shell!(conn)
+          render_hook(view, "open_visit", %{"share" => share.id})
+          view
+        end
+
+      stale_identity.(true)
+      :ok = Sanctum.Shares.revoke(ada_person, share.id)
+
+      told =
+        for view <- views do
+          render(view)
+          {Frames.get(frames(view), {:full, share.id}) != nil, flash(view)}
+        end
+
+      assert told == List.duplicate({true, Prima.Refusal.message(:identity_stale)}, 2)
     end
 
     test "the owner's own address opens their own window, no frame naming the share and no use",
