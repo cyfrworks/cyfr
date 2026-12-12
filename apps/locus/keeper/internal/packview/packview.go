@@ -23,7 +23,7 @@
 // lands and from each file as it lands: a first entry that is not the
 // manifest, a manifest past MaxManifestBytes or that does not read or
 // names a path twice, a set past MaxSetFiles or MaxSetBytes, a pack past
-// MaxPackFiles or MaxPackBytes, a file past MaxFileBytes (each size checked
+// MaxPackFiles, a file past MaxFileBytes (each size checked
 // before it is added: a negative one, or one that would carry a sum past
 // its bound, is refused), a pack's name past MaxNameBytes, a path inside
 // its pack past MaxPathBytes, as the store counts it, or with an empty, "."
@@ -97,7 +97,6 @@ const (
 	MaxSetFiles  = 8192
 	MaxSetBytes  = 128 << 20
 	MaxPackFiles = 2048
-	MaxPackBytes = 32 << 20
 	// MaxFileBytes bounds one file, the store's bound on a write.
 	MaxFileBytes = 20_000_000
 	// MaxNameBytes bounds a pack's name, a segment of the store's path.
@@ -899,7 +898,6 @@ func readManifest(r io.Reader, size int64) (map[string]Line, error) {
 	}
 	lines := make(map[string]Line, len(m.Files))
 	packFiles := map[string]int{}
-	packBytes := map[string]int64{}
 	var setBytes int64
 	for _, l := range m.Files {
 		pack, err := checkPath(l.Path)
@@ -921,14 +919,11 @@ func readManifest(r io.Reader, size int64) (map[string]Line, error) {
 			return nil, fmt.Errorf("the file %q is past %d bytes", l.Path, MaxFileBytes)
 		case packFiles[pack] >= MaxPackFiles:
 			return nil, fmt.Errorf("pack %q holds more than %d files", pack, MaxPackFiles)
-		case l.Size > MaxPackBytes-packBytes[pack]:
-			return nil, fmt.Errorf("pack %q holds more than %d bytes", pack, MaxPackBytes)
 		case l.Size > MaxSetBytes-setBytes:
 			return nil, fmt.Errorf("the set holds more than %d bytes", MaxSetBytes)
 		}
 		lines[l.Path] = l
 		packFiles[pack]++
-		packBytes[pack] += l.Size
 		setBytes += l.Size
 	}
 	return lines, nil

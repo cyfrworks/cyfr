@@ -348,10 +348,6 @@ func TestARefusedPutLeavesNothing(t *testing.T) {
 		}
 		refused(t, "pack files", stream(t, lines, nil, nil), -1)
 	})
-	t.Run("a pack past its bytes", func(t *testing.T) {
-		lines := []Line{{Path: "p/a", Size: MaxPackBytes, SHA256: digestOf("")}, {Path: "p/b", Size: 1, SHA256: digestOf("")}}
-		refused(t, "pack bytes", stream(t, lines, nil, nil), 0)
-	})
 	t.Run("a set past its files", func(t *testing.T) {
 		var lines []Line
 		for i := 0; i <= MaxSetFiles; i++ {
@@ -361,8 +357,8 @@ func TestARefusedPutLeavesNothing(t *testing.T) {
 	})
 	t.Run("a set past its bytes", func(t *testing.T) {
 		var lines []Line
-		for i := 0; i < 5; i++ {
-			lines = append(lines, Line{Path: fmt.Sprintf("p%d/a", i), Size: MaxPackBytes, SHA256: digestOf("")})
+		for i := int64(0); i*MaxFileBytes <= MaxSetBytes; i++ {
+			lines = append(lines, Line{Path: fmt.Sprintf("p%d/a", i), Size: MaxFileBytes, SHA256: digestOf("")})
 		}
 		refused(t, "set bytes", stream(t, lines, nil, nil), 0)
 	})
@@ -424,6 +420,21 @@ func TestTheLegalWorstCasesGoThroughWhole(t *testing.T) {
 			if err != nil || !bytes.Equal(data, f.data) {
 				t.Fatalf("%s: %d bytes %v", f.path, len(data), err)
 			}
+		}
+	})
+	// A pack has no bound of its own on its bytes: one pack may hold the
+	// whole set's budget, each file within a file's bound.
+	t.Run("one pack of 128 MiB", func(t *testing.T) {
+		s := newStore(t)
+		var files []file
+		for left, i := int64(MaxSetBytes), 0; left > 0; i++ {
+			n := min(left, MaxFileBytes)
+			files = append(files, file{path: fmt.Sprintf("p/f%d", i), data: bytes.Repeat([]byte{byte(i)}, int(n))})
+			left -= n
+		}
+		d := digestOf("one pack")
+		if state, _, err := putAll(s, role, "ath_1", "lt_1", d, streamOf(t, files)); err != nil || state != Held {
+			t.Fatalf("%q %v", state, err)
 		}
 	})
 	// The largest manifest a legal set makes: every file at the longest
@@ -989,7 +1000,7 @@ func TestTheBoundsAreTheSharedOnes(t *testing.T) {
 	}
 	want := map[string]any{
 		"set_files": float64(MaxSetFiles), "set_bytes": float64(MaxSetBytes),
-		"pack_files": float64(MaxPackFiles), "pack_bytes": float64(MaxPackBytes),
+		"pack_files": float64(MaxPackFiles),
 		"file_bytes": float64(MaxFileBytes), "name_bytes": float64(MaxNameBytes),
 		"path_bytes": float64(MaxPathBytes), "manifest": ManifestName,
 	}
@@ -1032,12 +1043,28 @@ func TestAManifestsSizesAreCheckedBeforeTheyAreAdded(t *testing.T) {
 		l.Size = size
 		return l
 	}
+	// The set's budget plus extra in files at a file's bound, each in a
+	// pack of its own or all in one pack: a pack has no bytes of its own.
+	setOf := func(extra int64, onePack bool) []Line {
+		var lines []Line
+		left := int64(MaxSetBytes) + extra
+		for i := 0; left > 0; i++ {
+			n := min(left, MaxFileBytes)
+			path := fmt.Sprintf("p%d/a", i)
+			if onePack {
+				path = fmt.Sprintf("p/f%d", i)
+			}
+			lines = append(lines, at(path, n))
+			left -= n
+		}
+		return lines
+	}
 	for name, lines := range map[string][]Line{
 		"the reviewer's manifest": {small, at("mine/b", math.MaxInt64)},
 		"a negative size":         {small, at("mine/b", -1)},
 		"a file past its bound":   {at("mine/b", MaxFileBytes+1)},
-		"a pack's sum past it":    {at("mine/b", MaxPackBytes), at("mine/c", 1)},
-		"a set's sum past it":     {at("p0/a", MaxPackBytes), at("p1/a", MaxPackBytes), at("p2/a", MaxPackBytes), at("p3/a", MaxPackBytes), at("p4/a", 1)},
+		"a set's sum past it":     setOf(1, false),
+		"one pack past the set's": setOf(1, true),
 		"two that wrap together":  {at("p0/a", math.MaxInt64/2+1), at("p1/a", math.MaxInt64/2+1)},
 	} {
 		body, err := json.Marshal(Manifest{Files: lines})
@@ -1048,13 +1075,11 @@ func TestAManifestsSizesAreCheckedBeforeTheyAreAdded(t *testing.T) {
 			t.Errorf("%s was taken", name)
 		}
 	}
-	var full []Line
-	for p := 0; p < 4; p++ {
-		full = append(full, at(fmt.Sprintf("p%d/a", p), MaxPackBytes/2), at(fmt.Sprintf("p%d/b", p), MaxPackBytes/2))
-	}
-	body, _ := json.Marshal(Manifest{Files: full})
-	if _, err := readManifest(bytes.NewReader(body), int64(len(body))); err != nil {
-		t.Errorf("a set at its budget: %v", err)
+	for _, onePack := range []bool{false, true} {
+		body, _ := json.Marshal(Manifest{Files: setOf(0, onePack)})
+		if _, err := readManifest(bytes.NewReader(body), int64(len(body))); err != nil {
+			t.Errorf("a set at its budget, in one pack %v: %v", onePack, err)
+		}
 	}
 }
 
