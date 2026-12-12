@@ -2662,6 +2662,45 @@ defmodule PrismWeb.ShellCanvasTest do
       assert flash(view) == "This tincture is no longer shared with you."
     end
 
+    test "Escape pressed on a visit and reaching the shell after its revocation closes no " <>
+           "other window",
+         %{conn: conn, everyone: share, ada_person: ada_person} do
+      view = shell!(conn)
+      render_hook(view, "focus_named", %{"publisher" => "local", "name" => "clock"})
+      %{id: clock_id} = Frames.active(frames(view))
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{id: visit_id} = Frames.active(frames(view))
+
+      # The key as the page's hook sends it: the frame the page names.
+      assert shown_frame(view) == visit_id
+
+      :ok = Sanctum.Shares.revoke(ada_person, share.id)
+      render(view)
+      assert shown_frame(view) == clock_id
+      render_hook(view, "keynav", %{"key" => "Escape", "frame" => visit_id})
+      assert %{id: ^clock_id, state: :live} = Frames.active(frames(view))
+      assert row(clock_id).state == "active"
+
+      render_hook(view, "keynav", %{"key" => "Escape", "frame" => shown_frame(view)})
+      assert Frames.active(frames(view)) == nil
+    end
+
+    test "the menu's Close names the window it was opened on", %{conn: conn, everyone: share} do
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{id: visit_id} = Frames.active(frames(view))
+
+      [js] =
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(~s(#capsule-#{visit_id} button[data-canvas-menu="close"]))
+        |> LazyHTML.attribute("phx-click")
+
+      assert [["push", %{"event" => "close_active_tincture", "value" => %{"frame" => ^visit_id}}]] =
+               js |> Jason.decode!() |> Enum.filter(&match?(["push", _], &1))
+    end
+
     test "the owner's own address opens their own window, no frame naming the share and no use",
          %{ada_conn: ada_conn, everyone: share} do
       view = shell!(ada_conn)
@@ -2726,6 +2765,19 @@ defmodule PrismWeb.ShellCanvasTest do
   end
 
   defp flash(view), do: Phoenix.Flash.get(assigns(view).flash, :error)
+
+  # The frame the page names to its hook (`#shell-page`'s `data-frame`),
+  # which its Escape carries.
+  defp shown_frame(view) do
+    case view
+         |> render()
+         |> LazyHTML.from_fragment()
+         |> LazyHTML.query("#shell-page")
+         |> LazyHTML.attribute("data-frame") do
+      [frame] -> frame
+      _none -> nil
+    end
+  end
 
   # A remote person's identity that can be paused: the CYFR is public, so
   # its sessions read the directory's head, and the answered function

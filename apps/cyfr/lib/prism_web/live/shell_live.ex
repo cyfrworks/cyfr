@@ -485,7 +485,8 @@ defmodule PrismWeb.ShellLive do
   bring back a frame the layer discarded: the shell's keys (`keynav`) are
   heard by the shell's own hook (`ShellPage`, on `#shell-page`, an empty
   element of its own), which hands this view a key typed on the desktop as
-  `keynav` and keeps every key typed into a field or inside what stands
+  `keynav`, Escape naming the window shown (the element's `data-frame`) as
+  a Close press does, and keeps every key typed into a field or inside what stands
   over the desktop (a Dashboard page, the top bar, Aqua's panel) for
   that, so no key typed there launches or closes an app. The system layer
   (`PrismWeb.SystemLayer`) is mounted above them.
@@ -754,21 +755,15 @@ defmodule PrismWeb.ShellLive do
 
   # A key typed into a prompt the shell opened, or over its large view,
   # is that one's: it moves no picker and closes no frame.
-  def handle_event("keynav", %{"key" => key}, socket) do
+  def handle_event("keynav", %{"key" => key} = params, socket) do
     if prompting?(socket.assigns) or socket.assigns.large_view,
       do: {:noreply, socket},
-      else: {:noreply, handle_keynav(socket, key)}
+      else: {:noreply, handle_keynav(socket, key, params["frame"])}
   end
 
-  # A Close press names the window it was made on (`PrismWeb.CanvasLive`):
-  # it closes that window while it is the one shown and nothing else, so a
-  # press on its way when a revocation took that window away closes none.
-  def handle_event("close_active_tincture", %{"frame" => frame_id}, socket) do
-    case Frames.active(socket.assigns.frames) do
-      %{id: ^frame_id} -> {:noreply, close_active_tincture(socket)}
-      _gone -> {:noreply, socket}
-    end
-  end
+  # A Close press names the window it was made on (`PrismWeb.CanvasLive`).
+  def handle_event("close_active_tincture", %{"frame" => frame_id}, socket),
+    do: {:noreply, close_named(socket, frame_id)}
 
   # Shell events
 
@@ -1096,9 +1091,22 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
-  defp handle_keynav(socket, "Escape"), do: close_active_tincture(socket)
-
   defp handle_keynav(socket, _key), do: socket
+
+  # Escape is a Close press: it names the window the page showed as it was
+  # typed (`#shell-page`'s `data-frame`).
+  defp handle_keynav(socket, "Escape", frame_id), do: close_named(socket, frame_id)
+  defp handle_keynav(socket, key, _frame_id), do: handle_keynav(socket, key)
+
+  # A press naming a window closes that window while it is the one shown
+  # and nothing else, so a press on its way when a revocation took that
+  # window away closes none.
+  defp close_named(socket, frame_id) do
+    case Frames.active(socket.assigns.frames) do
+      %{id: ^frame_id} when is_binary(frame_id) -> close_active_tincture(socket)
+      _gone -> socket
+    end
+  end
 
   defp focus_tincture(socket, idx) do
     case length(socket.assigns.tinctures) do
@@ -1132,6 +1140,14 @@ defmodule PrismWeb.ShellLive do
     case Enum.find(socket.assigns.tinctures, &(&1.id == tincture_id)) do
       nil -> socket
       card -> frames(socket, &Frames.launch(socket.assigns.context, &1, card))
+    end
+  end
+
+  # The window shown, which a press of Escape names.
+  defp shown_frame_id(frames) do
+    case Frames.active(frames) do
+      %{id: id} -> id
+      nil -> nil
     end
   end
 
@@ -4612,7 +4628,7 @@ defmodule PrismWeb.ShellLive do
            `settings` verb names, hands this view the tincture a desktop
            address names (`focus_named`) and the keys typed on the desktop
            (`keynav`). --%>
-      <div id="shell-page" phx-hook="ShellPage" hidden></div>
+      <div id="shell-page" phx-hook="ShellPage" data-frame={shown_frame_id(@frames)} hidden></div>
 
       <.flash_group flash={@flash} />
 
