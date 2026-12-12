@@ -377,8 +377,11 @@ defmodule Compendium.Providers.Entry do
 
     local_result = if source != "remote", do: Registry.search(ctx, filters), else: nil
 
+    # The store's own refusal (`:database_error`) leaves as it is, in the
+    # closed table's words; only an answer is merged with the registry's.
     case local_result do
       {:error, :projection_unavailable} -> index_unavailable()
+      {:error, _} = refused -> refused
       _answered -> search_with(ctx, filters, source, local_result)
     end
   end

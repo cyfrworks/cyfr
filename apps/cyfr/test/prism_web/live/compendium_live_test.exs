@@ -362,6 +362,21 @@ defmodule PrismWeb.CompendiumLiveTest do
       refute has_element?(view, ~s([data-test="registry-empty"]))
     end
 
+    test "a search the store cannot answer shows the store's refusal", %{conn: conn} do
+      {view, _html} = mount_athanor(conn, "/compendium")
+
+      try do
+        Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
+        search!(view, "shelf")
+      after
+        Arca.Repo.query!("ALTER TABLE entries_unavailable RENAME TO entries")
+      end
+
+      line = view |> element(~s([data-test="search-note"])) |> render()
+      assert line =~ "Could not search: " <> PrismWeb.Ops.error_message(:database_error)
+      refute line =~ "crashed"
+    end
+
     test "a search that could not be run says why, and can still be cleared", %{
       conn: conn,
       ctx: ctx
