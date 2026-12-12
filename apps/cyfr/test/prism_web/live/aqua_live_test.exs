@@ -5442,6 +5442,34 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(fresh, mode <> ~s( [role="switch"][aria-checked="true"]), "Manual")
     end
 
+    # The switches bind what reaches a brain through CYFR: a program
+    # brain's own tools and setup are its program's, which its driver
+    # allows, so the header does not claim them. Manual's line says what
+    # `Aqua.Loop.Policy` does: an offered call asks first unless a standing
+    # answer covers it, and a `ui` call, which only shows something, never
+    # asks.
+    test "what Aqua may use says its switches bind CYFR's tools and servers, " <>
+           "and Manual says which calls it asks before",
+         %{conn: conn} do
+      {view, _html} = mount_athanor(conn, "/aqua")
+
+      assert has_element?(
+               view,
+               "#aqua-may-use p",
+               "Offered to Aqua and every crew member. These switches bind CYFR's tools " <>
+                 "and your MCP servers, not a program's own tools or setup."
+             )
+
+      view |> element("#aqua-tools-mode-switch") |> render_click()
+
+      assert has_element?(
+               view,
+               "#aqua-tools-mode p",
+               "Manual: Aqua asks you before each tool call, unless your answer for that " <>
+                 "tool stands or the call only shows you something."
+             )
+    end
+
     # A switch writes only a key this page lists for the athanor, and
     # means what the person chose: a press in a tab that still shows the
     # old state is the same choice, not its undoing.

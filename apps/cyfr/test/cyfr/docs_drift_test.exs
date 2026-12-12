@@ -36,6 +36,47 @@ defmodule Cyfr.DocsDriftTest do
     refute sentence =~ "+ New crew member"
   end
 
+  # README's opening says what the switches bind, as the Aqua page's
+  # header does, and that a key is attached to the request that uses it and
+  # never handed to the model, as `Opus.Host.AttachedFetch` attaches it;
+  # no switch sends a key anywhere.
+  test "README says the switches bind tools and servers, and a key is attached, never given to the model" do
+    [sentence] =
+      Regex.run(
+        ~r/CYFR controls what reaches a model through CYFR[^\n]*/,
+        SourceTree.read(@readme)
+      )
+
+    page =
+      SourceTree.read(
+        Path.join(@repo_root, "apps/cyfr/lib/prism_web/live/aqua_live/agents_component.ex")
+      )
+
+    attach = SourceTree.read(Path.join(@repo_root, "apps/cyfr/lib/opus/host/attached_fetch.ex"))
+
+    assert sentence =~ "the tools and servers you switch on."
+    assert page =~ "These switches bind CYFR's tools and your MCP servers"
+    assert sentence =~ "attaches it to the request that uses it and never gives it to the model."
+    assert attach =~ "CYFR attaches the credential the connection's"
+    refute sentence =~ "keys you switch on"
+  end
+
+  # A card a run left keeps no no: its Don't allow answers deny, once, so
+  # the next run asks again.
+  test "README says a no on a left card decides that run only, as Don't allow answers it" do
+    doc = SourceTree.read(@readme)
+
+    card =
+      SourceTree.read(
+        Path.join(@repo_root, "apps/cyfr/lib/prism_web/live/system_layer/question.ex")
+      )
+
+    assert doc =~
+             "A no on a card a run left decides that run only, and the next run asks again."
+
+    assert card =~ ~s(def dismissal, do: %{"effect" => "deny", "lasts" => "once"})
+  end
+
   # The MCP servers page adds a row from a name and one field, a URL or a
   # command, so README's outside server is a URL there and its headers go in
   # through Edit, never a JSON definition pasted into that field; Edit's

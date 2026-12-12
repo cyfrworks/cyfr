@@ -402,6 +402,11 @@ defmodule Aqua.PromptTest do
                "- The athanor's files, entries and stored state are reached through " <>
                "CYFR's tools only. A call CYFR refuses comes back with a sentence that says " <>
                "so; carry on with what does not depend on it.\n" <>
+               "- To be woken later or to do a job at a time, make a schedule with " <>
+               "`schedule.create`, which the person sees on the Schedules page, rather " <>
+               "than with your program's own automation.\n" <>
+               "- Use the tools CYFR offers you; a tool server the person wants is added " <>
+               "on the MCP servers page, rather than through your program's own setup.\n" <>
                "- What you leave running ends when you answer. Wait for it before you answer, " <>
                "and never say you will report on it later."
 

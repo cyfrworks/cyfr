@@ -2745,7 +2745,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           What Aqua may use
         </h3>
         <p class="mt-0.5 text-xs text-gray-400">
-          Offered to Aqua and every crew member.
+          Offered to Aqua and every crew member. These switches bind CYFR's tools and your MCP servers, not a program's own tools or setup.
         </p>
         <.notice said={@said} />
       </div>
@@ -2871,7 +2871,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         <p class="text-xs font-medium text-gray-200">Ask before each tool call</p>
         <p class="text-[11px] text-gray-400">
           {if @manual,
-            do: "Manual: Aqua asks you before it uses any tool.",
+            do:
+              "Manual: Aqua asks you before each tool call, unless your answer for that tool stands or the call only shows you something.",
             else: "Automatic: Aqua uses what is switched on below without asking."}
         </p>
       </div>
