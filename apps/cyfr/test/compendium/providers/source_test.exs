@@ -653,8 +653,23 @@ defmodule Compendium.Providers.SourceTest do
       assert %{schedule: "deleted", feed: :not_found, hook: false} = check.()
     end
 
-    for skill <- ~w(builder artisan) do
+    # Every sentence of the two scrolls this change reworded, as Aqua
+    # reads it.
+    for {skill, sentences} <- [
+          {"builder",
+           [
+             "`cyfr-manifest.json` is written like any other file of the entry",
+             "- Write what a manifest needs (dependencies, reach, keys)\n",
+             "Read and write it with `source`; its next run asks its person for what is new."
+           ]},
+          {"artisan",
+           [
+             "`cyfr-manifest.json` is written like any other file of the entry",
+             "6. Add to `cyfr-manifest.json` with `source` what the tincture uses"
+           ]}
+        ] do
       @skill skill
+      @sentences sentences
       test "the shipped #{skill} scroll tells Aqua to change the manifest with source", m do
         :ok = Sanctum.TestContext.shipped!(m.ctx.athanor_id)
 
@@ -665,7 +680,8 @@ defmodule Compendium.Providers.SourceTest do
                  })
 
         refute words =~ "on the Files page"
-        assert words =~ "`cyfr-manifest.json` is written like any other file of the entry"
+        refute words =~ "for the person to add"
+        for sentence <- @sentences, do: assert(words =~ sentence, sentence)
       end
     end
   end
