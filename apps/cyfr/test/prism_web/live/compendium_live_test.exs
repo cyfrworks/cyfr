@@ -305,6 +305,108 @@ defmodule PrismWeb.CompendiumLiveTest do
     assert html =~ "distinctive-tag"
   end
 
+  describe "Search Registry" do
+    defp search!(view, query) do
+      view |> form(~s(form[phx-submit="search"]), %{"query" => query}) |> render_submit()
+      render(view)
+    end
+
+    @empty ~s(The registry lists nothing matching "shelf".)
+
+    test "a registry that answers nothing says so beside the local rows", %{conn: conn} do
+      stub = Cyfr.Test.HTTPStub.open()
+      Prima.Test.Env.put_app_env(:cyfr, :registry_url, "127.0.0.1:#{stub.port}")
+
+      Cyfr.Test.HTTPStub.expect_once(stub, "GET", "/v1/entries", fn conn ->
+        conn
+        |> Plug.Conn.put_resp_header("content-type", "application/json")
+        |> Plug.Conn.resp(200, Jason.encode!(%{"entries" => [], "total" => 0}))
+      end)
+
+      {view, _html} = mount_athanor(conn, "/compendium")
+      search!(view, "shelf")
+
+      assert has_element?(view, ~s([data-test="registry-empty"]), @empty)
+      assert has_element?(view, ~s(tr[phx-click="toggle_search_expand"]), "shelf-tool")
+    end
+
+    test "a registry row with no version is shown, and the line says nothing of it", %{
+      conn: conn
+    } do
+      stub = Cyfr.Test.HTTPStub.open()
+      Prima.Test.Env.put_app_env(:cyfr, :registry_url, "127.0.0.1:#{stub.port}")
+
+      Cyfr.Test.HTTPStub.expect_once(stub, "GET", "/v1/entries", fn conn ->
+        row = %{"name" => "weather", "kind" => "r", "namespace_slug" => "alice"}
+
+        conn
+        |> Plug.Conn.put_resp_header("content-type", "application/json")
+        |> Plug.Conn.resp(200, Jason.encode!(%{"entries" => [row], "total" => 1}))
+      end)
+
+      {view, _html} = mount_athanor(conn, "/compendium")
+      search!(view, "weather")
+
+      assert has_element?(view, ~s(tr[phx-click="toggle_search_expand"]), "weather")
+      assert has_element?(view, ~s(button[phx-click="pull"][phx-value-ref="r:alice.weather"]))
+      refute has_element?(view, ~s([data-test="registry-empty"]))
+    end
+
+    # config/test.exs points the registry at a port with no listener.
+    test "a registry that could not be searched shows its note and never says it lists nothing",
+         %{conn: conn} do
+      {view, _html} = mount_athanor(conn, "/compendium")
+      html = search!(view, "shelf")
+
+      assert html =~ "INCOMPLETE RESULTS"
+      refute has_element?(view, ~s([data-test="registry-empty"]))
+    end
+
+    test "a search the store cannot answer shows the store's refusal", %{conn: conn} do
+      {view, _html} = mount_athanor(conn, "/compendium")
+
+      try do
+        Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
+        search!(view, "shelf")
+      after
+        Arca.Repo.query!("ALTER TABLE entries_unavailable RENAME TO entries")
+      end
+
+      line = view |> element(~s([data-test="search-note"])) |> render()
+      assert line =~ "Could not search: " <> PrismWeb.Ops.error_message(:database_error)
+      refute line =~ "crashed"
+    end
+
+    test "a search that could not be run says why, and can still be cleared", %{
+      conn: conn,
+      ctx: ctx
+    } do
+      {view, _html} = mount_athanor(conn, "/compendium")
+
+      # A change of an entry's unit still moving: the index answers
+      # unavailable, so the search is refused whole.
+      {:ok, _pending} =
+        Arca.StorageProjectionChanges.begin_edit(
+          Sanctum.Context.actor(ctx),
+          "entries",
+          "local/r/shelf-tool/1.0.0"
+        )
+
+      html = search!(view, "shelf")
+
+      reason = PrismWeb.Ops.error_message({:unavailable, "Entry index"})
+      assert has_element?(view, ~s([data-test="search-note"]), "Could not search: " <> reason)
+      refute html =~ "No results for"
+      refute has_element?(view, ~s([data-test="registry-empty"]))
+
+      # The box keeps the query, and Clear still empties it.
+      assert has_element?(view, ~s(input[name="query"][value="shelf"]))
+      view |> element(~s(button[phx-click="clear_search"]), "Clear") |> render_click()
+      refute has_element?(view, ~s(input[name="query"][value="shelf"]))
+      refute has_element?(view, ~s([data-test="search-note"]))
+    end
+  end
+
   describe "the expanded row" do
     test "links the reagent's run page", %{conn: conn} do
       {view, _html} = expanded_html(conn)

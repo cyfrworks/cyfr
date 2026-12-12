@@ -395,6 +395,19 @@ defmodule Compendium.ProviderTest do
       assert result.entries == []
       assert result.total == 0
     end
+
+    # The local store failing is the store's refusal, in the closed table's
+    # words, never a crash of the tool.
+    test "a search the store cannot answer is refused as the store's", %{ctx: ctx} do
+      try do
+        Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
+
+        assert {:error, :database_error} =
+                 Provider.handle("entry", ctx, %{"action" => "search", "query" => "weather"})
+      after
+        Arca.Repo.query!("ALTER TABLE entries_unavailable RENAME TO entries")
+      end
+    end
   end
 
   # ============================================================================

@@ -26,13 +26,17 @@ func TestRegistry_HasNoProbeAndNoClaim(t *testing.T) {
 }
 
 // `cyfr registry discover <namespace>` asks entry.discover for that
-// publisher's namespace alone.
+// publisher's namespace alone, and a registry that lists nothing there
+// says so in one line.
 func TestRegistryDiscover_AsksByNamespace(t *testing.T) {
-	srv := newCLIServer(t, "", `{"entries":[],"total":0}`)
+	srv := newCLIServer(t, "", `{"registry":"registry.cyfr.run","entries":[],"total":0}`)
 
 	out, err := runCLI(t, srv, "registry", "discover", "alice")
 	if err != nil {
 		t.Fatalf("cyfr registry discover failed: %v\n%s", err, out)
+	}
+	if want := "registry.cyfr.run lists nothing under alice.\n"; out != want {
+		t.Errorf("cyfr registry discover alice printed %q, want %q", out, want)
 	}
 
 	want := map[string]any{"action": "discover", "namespace": "alice"}

@@ -49,11 +49,13 @@ var searchCmd = &cobra.Command{
 	Args: cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
-		searchArgs := ops.EntrySearchArgs{Query: ops.Value(strings.Join(args, " "))}
+		query := strings.Join(args, " ")
+		searchArgs := ops.EntrySearchArgs{Query: ops.Value(query)}
 		if kind, _ := cmd.Flags().GetString("kind"); kind != "" {
 			searchArgs.Kind = ops.Value(kind)
 		}
-		if embeddable, _ := cmd.Flags().GetBool("embeddable"); embeddable {
+		embeddable, _ := cmd.Flags().GetBool("embeddable")
+		if embeddable {
 			searchArgs.Embeddable = ops.Value(true)
 		}
 		result, err := client.CallTool(cmd.Context(), ops.Entry, searchArgs)
@@ -65,10 +67,9 @@ var searchCmd = &cobra.Command{
 			return nil
 		}
 
-		entries, ok := result["entries"].([]any)
-		if !ok || len(entries) == 0 {
+		entries, _ := result["entries"].([]any)
+		if len(entries) == 0 {
 			fmt.Println("Nothing found.")
-			return nil
 		}
 
 		// Server handles deduplication and version merging.
@@ -115,18 +116,20 @@ var searchCmd = &cobra.Command{
 			})
 		}
 
-		headers := []string{"REFERENCE", "KIND", "VERSION", "DESCRIPTION"}
-		tableRows := make([]map[string]string, 0, len(rows))
-		for _, r := range rows {
-			tableRows = append(tableRows, map[string]string{
-				"REFERENCE":   r.reference,
-				"KIND":        r.kind,
-				"VERSION":     r.version,
-				"DESCRIPTION": r.description,
-			})
+		if len(rows) > 0 {
+			headers := []string{"REFERENCE", "KIND", "VERSION", "DESCRIPTION"}
+			tableRows := make([]map[string]string, 0, len(rows))
+			for _, r := range rows {
+				tableRows = append(tableRows, map[string]string{
+					"REFERENCE":   r.reference,
+					"KIND":        r.kind,
+					"VERSION":     r.version,
+					"DESCRIPTION": r.description,
+				})
+			}
+			output.Table(headers, tableRows)
+			fmt.Fprintf(cmd.ErrOrStderr(), "\n%d result(s)\n", len(rows))
 		}
-		output.Table(headers, tableRows)
-		fmt.Fprintf(cmd.ErrOrStderr(), "\n%d result(s)\n", len(rows))
 
 		// Show all available versions per entry when --versions flag is set
 		if flagVersions {
@@ -154,9 +157,13 @@ var searchCmd = &cobra.Command{
 			}
 		}
 
-		// Show incomplete warning if remote search failed
+		// The registry's half: its failure is the answer's note; an answer
+		// with no note and no drawn row of the registry's is a registry that
+		// listed nothing. An embeddable search never asks it.
 		if note, ok := result["note"].(string); ok && note != "" {
 			fmt.Fprintf(os.Stderr, "\nWarning: %s\n", note)
+		} else if !embeddable && !anyFromRegistry(entries) {
+			fmt.Printf("The registry lists nothing matching %q.\n", query)
 		}
 		return nil
 	},
@@ -397,8 +404,24 @@ var registryDiscoverCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err, "Discover failed")
 		}
+		if entries, _ := result["entries"].([]any); !flagJSON && len(entries) == 0 {
+			fmt.Printf("%s lists nothing under %s.\n", str(result["registry"]), args[0])
+			return nil
+		}
 		return renderResult(result)
 	},
+}
+
+// anyFromRegistry is whether a drawn search row is the registry's: one
+// this athanor holds no version of, or one naming the registry's latest.
+func anyFromRegistry(entries []any) bool {
+	for _, e := range entries {
+		if entry, ok := e.(map[string]any); ok &&
+			(strVal(entry, "local_version") == "" || strVal(entry, "remote_latest") != "") {
+			return true
+		}
+	}
+	return false
 }
 
 // printDependencyInfo displays auto-pulled dependencies and warnings after a pull.
