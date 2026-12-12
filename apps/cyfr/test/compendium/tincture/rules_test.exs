@@ -241,7 +241,8 @@ defmodule Compendium.Tincture.RulesTest do
       pointer = manifest(%{"frame" => %{"capabilities" => ["pointer_lock"]}})
 
       assert Rules.frame_policy(pointer, opts) ==
-               Rules.csp(pointer, opts) <> "; sandbox allow-scripts allow-forms allow-pointer-lock"
+               Rules.csp(pointer, opts) <>
+                 "; sandbox allow-scripts allow-forms allow-pointer-lock"
 
       assert Compendium.tincture_frame_policy(pointer, opts) == Rules.frame_policy(pointer, opts)
 
@@ -310,7 +311,9 @@ defmodule Compendium.Tincture.RulesTest do
       assert record =~ "`script-src` lacks `'wasm-unsafe-eval'`"
       # A form runs, its submit handler included, and its send is refused
       # by `form-action 'none'` alone, before any request leaves.
-      assert record =~ ~s(violates the following Content Security Policy directive: "form-action 'none'")
+      assert record =~
+               ~s(violates the following Content Security Policy directive: "form-action 'none'")
+
       assert record =~ "its submit handler calling `preventDefault()` | allowed: the handler ran"
 
       d = directives(Rules.csp(manifest(%{}), @opts))
