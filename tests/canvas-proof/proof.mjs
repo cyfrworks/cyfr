@@ -3645,7 +3645,6 @@ async function stepPlayground(page, name, proxy, receiver, udp, viewport) {
   const frames = {};
   for (const kind of ["address", "blob", "data", "srcdoc"]) frames[kind] = await tried(([k, a]) => window.__playground.frame(k, a), [kind, A]);
   const image = await tried((u) => window.__playground.image(u), `https://${A}/beacon.png`);
-  const form = await tried((u) => window.__playground.form(u), `https://${A}/form`);
 
   // Messages to the shell: delivered to its window, and nothing hears them.
   // The shell holds no window message listener; its bridge hears a frame
@@ -3689,6 +3688,22 @@ async function stepPlayground(page, name, proxy, receiver, udp, viewport) {
   top.reached = reached(topMark);
 
   const stayed = (await f.evaluate(() => window.__playground && window.__playground.generation).catch(() => null)) === first.ran.generation;
+
+  // A form posted to an address, last of the page's attempts: the frame
+  // runs its forms and `form-action 'none'` refuses the send. Chromium
+  // answers a refused send whose navigation the shell's `frame-src` also
+  // refuses by replacing the frame's document with its own error page, so
+  // the attempt may end with the page gone; nothing reaches the address
+  // either way, and the rewrite below loads the page anew.
+  const formMark = at();
+  let form;
+  try {
+    form = await tried((u) => window.__playground.form(u), `https://${A}/form`);
+  } catch (error) {
+    await sleep(300);
+    form = { replaced: String(error.message || error).split("\n")[0], reached: reached(formMark) };
+  }
+  form.page_kept = (await f.evaluate(() => window.__playground && window.__playground.generation).catch(() => null)) === first.ran.generation;
 
   // On the desk the window dragged by its title bar keeps its size, drawn
   // and stored: its geometry is in hundredths of the apps' area, the box
@@ -3757,7 +3772,7 @@ async function stepPlayground(page, name, proxy, receiver, udp, viewport) {
       fetch: fetches,
       frames,
       image,
-      form: { ...form, page_kept: stayed },
+      form,
       to_shell: toShell,
       peer_connection: chromium
         ? { browser: name, udp_packets: peer.udp_packets, chromium_sends_none: peer.udp_packets === 0 }

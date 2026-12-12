@@ -299,9 +299,12 @@ reached the network is read at the proxy and the recording endpoint.
   opaque origin (`null`).
 - **Refused.** A fetch to `attacker.test` and to the CYFR's own invoke
   route; a child frame of an address, a `blob:` and a `data:` document,
-  whose script never runs; an image of an address; a form posted to an
-  address, the page staying; a popup; and a navigation of the top window,
-  the shell staying at its address. None reaches `attacker.test`.
+  whose script never runs; an image of an address; a popup; a navigation of the top window,
+  the shell staying at its address; and, last, a form posted to an
+  address, whose send `form-action 'none'` refuses (Chromium then
+  replaces the frame's page with its own error page, since the shell's
+  `frame-src` refuses that navigation too; Firefox and WebKit keep the
+  page). None reaches `attacker.test`.
 - **A srcdoc frame** loads under the page's policy and sandbox: its inline
   script runs, and its fetch and its image of `attacker.test` are refused.
 - **The shell ignores it.** Messages shaped as a canvas's `open` and the

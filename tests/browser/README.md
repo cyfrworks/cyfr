@@ -344,7 +344,7 @@ written by each run, holds every request, message, CSP report and console
 line behind a row. Each column names the browser version the facts were
 observed in.
 
-| Attempt | Chromium 156 | Firefox 157 | WebKit 27.2 |
+| Attempt | Chromium 159.0.8154.6 | Firefox 159.0 | WebKit 27.2 |
 |---|---|---|---|
 | self-navigation (`location.assign` to its own page) | allowed: the frame loaded its page again | allowed | allowed |
 | fetch of its own asset (`asset.json`) | allowed: sent with `Origin: null`, answered 200, readable (`type: cors`) | allowed, as Chromium | allowed, as Chromium (`connect-src` names its files on the site origin) |
