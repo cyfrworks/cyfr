@@ -309,7 +309,7 @@ defmodule Cyfr.Platform.Settings.Roster do
     "max_pairs_per_person" =>
       "Pairs one person may hold open, a pair being a shared thread of two; a pair is made for two, so either person at the cap refuses it, and an ended pair frees its place. Unset, no ceiling, and 0 is the same.",
     "max_shared_threads_per_person" =>
-      "Shared threads one person may create, an archived one not counted (they may sit in more); unset, no ceiling, and 0 is the same.",
+      "Open shared threads one person has made, each counted while anyone sits in it, whether they archived it or left it (they may sit in more); unset, no ceiling, and 0 is the same.",
     "max_people_per_thread" =>
       "People in one shared thread, invitations included; unset, no ceiling, and 0 is the same.",
     "max_schedules_per_athanor" =>

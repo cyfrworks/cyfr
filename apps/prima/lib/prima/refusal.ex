@@ -1001,10 +1001,11 @@ defmodule Prima.Refusal do
   defp row({:shared_thread, :not_together}),
     do: {:invalid_argument, "You can only pair with someone you already share a thread with"}
 
-  defp row({:limit_reached, :max_shared_threads_per_person, limit}),
+  defp row({:limit_reached, :max_shared_threads_per_person, _limit}),
     do:
       {:rate_limited,
-       "#{limit} of the threads you made are still open, as many as this CYFR allows"}
+       "You have made as many open threads as this CYFR allows — " <>
+         "one you archived still counts while anyone sits in it"}
 
   defp row({:limit_reached, :max_people_per_thread, _limit}),
     do: {:rate_limited, "This thread holds as many people as this CYFR allows"}

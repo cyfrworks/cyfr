@@ -195,6 +195,21 @@ defmodule Sanctum.SharedThreadsTest do
       assert {:ok, %{title: "Three"}} = SharedThreads.create(instance(), alice, "Three")
     end
 
+    test "a person past a lowered max_shared_threads_per_person is told a thread they archived counts, and no count it is not",
+         %{alice: alice} do
+      one = thread!(alice, "One")
+      _two = thread!(alice, "Two")
+      {:ok, _} = SharedThreads.archive(instance(), alice, one.id)
+      Settings.put("max_shared_threads_per_person", 1)
+
+      assert {:error, {:limit_reached, :max_shared_threads_per_person, 1} = reason} =
+               SharedThreads.create(instance(), alice, "Three")
+
+      assert Prima.Refusal.classify(reason).message ==
+               "You have made as many open threads as this CYFR allows — " <>
+                 "one you archived still counts while anyone sits in it"
+    end
+
     test "with the cap absent, a person makes as many as they like", %{alice: alice} do
       for n <- 1..5, do: assert({:ok, _} = SharedThreads.create(instance(), alice, "T#{n}"))
       assert {:ok, threads} = SharedThreads.list(instance(), alice)
