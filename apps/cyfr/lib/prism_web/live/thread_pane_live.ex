@@ -270,6 +270,11 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:model_override, nil)
       |> assign(:models_by_provider, %{})
       |> assign(:models_loaded, false)
+      # The last listing answered that the models could not be read.
+      |> assign(:models_unread, false)
+      # The number of the pane's latest ask of the catalogue: only its
+      # answer and its deadline speak.
+      |> assign(:asks, 0)
       |> stream_configure(:messages, dom_id: &(dom <> "-m-" <> &1.id))
       |> stream(:messages, [])
       |> allow_upload(:attachments,
@@ -703,7 +708,9 @@ defmodule PrismWeb.ThreadPaneLive do
   # ---------------------------------------------------------------------------
 
   defp load_models(socket) do
-    case PrismWeb.ModelCatalog.load(socket.assigns.context) do
+    socket = update(socket, :asks, &(&1 + 1))
+
+    case PrismWeb.ModelCatalog.load(socket.assigns.context, socket.assigns.asks) do
       :ok -> socket
       :unavailable -> assign(socket, :models_loaded, true)
     end
@@ -742,6 +749,15 @@ defmodule PrismWeb.ThreadPaneLive do
     do: deliver(socket, held)
 
   def handle_event("retry_send", _params, socket), do: {:noreply, socket}
+
+  # The person asks for the model list again after it could not be read.
+  def handle_event("read_models", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:models_loaded, false)
+     |> assign(:models_unread, false)
+     |> load_models()}
+  end
 
   def handle_event("discard_send", _params, %{assigns: %{held_send: %{} = held}} = socket) do
     {:noreply, socket |> discard_stored(held) |> assign(:held_send, nil) |> mirror(nil)}
@@ -1071,11 +1087,14 @@ defmodule PrismWeb.ThreadPaneLive do
     do: handle_event(event, params, socket)
 
   # The catalogue, for the focus it was read under.
-  def handle_info({:list_models_result, tag, result}, socket),
-    do: CyfrWeb.ContextGuard.deliver(socket, tag, &models_loaded(&1, result))
+  def handle_info({:list_models_result, tag, ask, result}, socket),
+    do: CyfrWeb.ContextGuard.deliver(socket, tag, &models_loaded(&1, ask, result))
 
-  def handle_info({:task_timeout, :models}, socket) do
-    {:noreply, assign(socket, :models_loaded, true)}
+  # A deadline is its ask's: one of an earlier ask says nothing.
+  def handle_info({:task_timeout, :models, ask}, socket) do
+    if ask < socket.assigns.asks,
+      do: {:noreply, socket},
+      else: {:noreply, assign(socket, :models_loaded, true)}
   end
 
   # The host turned this pane to another thread — or to the blank slate.
@@ -1155,16 +1174,23 @@ defmodule PrismWeb.ThreadPaneLive do
     {:noreply, socket}
   end
 
-  defp models_loaded(socket, {:ok, result}) do
+  # Only the pane's latest ask decides what it says: an answer of an
+  # earlier one changes nothing.
+  defp models_loaded(%{assigns: %{asks: asks}} = socket, ask, _result) when ask < asks,
+    do: {:noreply, socket}
+
+  defp models_loaded(socket, _ask, {:ok, result}) do
     %{models: models} = PrismWeb.ModelCatalog.parse(result)
 
     {:noreply,
      socket
      |> assign(:models_by_provider, models)
-     |> assign(:models_loaded, true)}
+     |> assign(:models_loaded, true)
+     |> assign(:models_unread, false)}
   end
 
-  defp models_loaded(socket, {:error, _}), do: {:noreply, assign(socket, :models_loaded, true)}
+  defp models_loaded(socket, _ask, {:error, _}),
+    do: {:noreply, socket |> assign(:models_loaded, true) |> assign(:models_unread, true)}
 
   # ---------------------------------------------------------------------------
   # Runner events
@@ -1936,6 +1962,12 @@ defmodule PrismWeb.ThreadPaneLive do
               <span>Reading the models…</span>
           <% end %>
         </div>
+        <%!-- Not a menu row: a row's first child keeps its width, and the
+              sentence must wrap so its button stays inside the menu. --%>
+        <p :if={@models_unread} data-test="models-unread" class="px-1.5 py-1">
+          The list of models cannot be read right now.
+          <button type="button" phx-click="read_models" class="underline">Try again</button>
+        </p>
         <div class="aqua-panel-menu-row" title="Aqua or the crew member this thread is on">
           <span>Aqua or crew member</span>
           <span class="truncate">

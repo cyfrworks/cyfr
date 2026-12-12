@@ -20,9 +20,9 @@ defmodule PrismWeb.ModelCatalogTest do
   test "a context with no athanor has no catalogue: unavailable, nothing sent, no deadline" do
     ctx = %{Sanctum.TestContext.local() | athanor_id: nil}
 
-    assert :unavailable = PrismWeb.ModelCatalog.load(ctx)
-    refute_received {:list_models_result, _tag, _result}
-    refute_received {:task_timeout, :models}
+    assert :unavailable = PrismWeb.ModelCatalog.load(ctx, 1)
+    refute_received {:list_models_result, _tag, _ask, _result}
+    refute_received {:task_timeout, :models, _ask}
   end
 
   defp athanor, do: "ath_catalog_#{System.unique_integer([:positive])}"
@@ -34,9 +34,6 @@ defmodule PrismWeb.ModelCatalogTest do
 
     assert :ok = PrismWeb.ModelCatalog.load(ctx, 7)
     assert_received {:list_models_result, _tag, 7, {:ok, %{"models" => %{"m" => ["one"]}}}}
-
-    assert :ok = PrismWeb.ModelCatalog.load(ctx)
-    assert_received {:list_models_result, _tag, {:ok, %{"models" => %{"m" => ["one"]}}}}
   end
 
   # A asked under the working key, the key rotated, A's list arriving
@@ -86,7 +83,7 @@ defmodule PrismWeb.ModelCatalogTest do
     test = self()
 
     spawn(fn ->
-      send(test, {:loaded, self(), PrismWeb.ModelCatalog.load(ctx)})
+      send(test, {:loaded, self(), PrismWeb.ModelCatalog.load(ctx, 1)})
 
       receive do
         :never -> :ok
@@ -116,14 +113,14 @@ defmodule PrismWeb.ModelCatalogTest do
     listener = hung_worker()
     ctx = catalogue_ctx()
 
-    {micros, answer} = :timer.tc(fn -> PrismWeb.ModelCatalog.load(ctx) end)
+    {micros, answer} = :timer.tc(fn -> PrismWeb.ModelCatalog.load(ctx, 1) end)
     assert answer == :ok
     assert micros < 1_000_000
 
     # Closing the listener drops the status request it holds unanswered,
     # so the run's answer comes now rather than after its two 5 s tries.
     :gen_tcp.close(listener)
-    assert_receive {:list_models_result, _tag, {:error, :execution_unavailable}}, 15_000
+    assert_receive {:list_models_result, _tag, 1, {:error, :execution_unavailable}}, 15_000
     assert kept(ctx) == :miss
   end
 
@@ -133,13 +130,13 @@ defmodule PrismWeb.ModelCatalogTest do
     listener = hung_worker()
     ctx = catalogue_ctx()
 
-    {micros, answer} = :timer.tc(fn -> PrismWeb.ModelCatalog.load(ctx) end)
+    {micros, answer} = :timer.tc(fn -> PrismWeb.ModelCatalog.load(ctx, 1) end)
     assert answer == :ok
     assert micros < 1_000_000
 
     first = status_request!(listener, 2_000)
     retry = status_request!(listener, 7_000)
-    assert_receive {:list_models_result, _tag, {:error, :execution_unavailable}}, 7_000
+    assert_receive {:list_models_result, _tag, 1, {:error, :execution_unavailable}}, 7_000
     assert kept(ctx) == :miss
 
     for socket <- [first, retry], do: :gen_tcp.close(socket)
