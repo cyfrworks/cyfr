@@ -37,11 +37,14 @@
 #       the gate).
 #
 #   settle USER_ID...
-#       Each person's own athanor once its first fill has completed: the
-#       fill, announced at sign-in, writes into its tree, and the storage
-#       counts are read from the whole tree. Waits, at most two minutes in
-#       all, until each reads `ready` or `failed`, then answers each
-#       athanor's state.
+#       Each person's own athanor once its first fill has completed and
+#       Aqua's seed is in it: the fill, announced at sign-in, writes into
+#       its tree, the seed is written there by the first read of Aqua's
+#       agents, which a page's mount makes (`Aqua.Files.Seed.ensure/1`), and
+#       the storage counts are read from the whole tree. Waits, at most two
+#       minutes in all, until each reads `ready` or `failed`, seeds each
+#       `ready` one as that first read does, then answers each athanor's
+#       state and its seed's answer.
 #
 #   facts SENDER_ID RECIPIENT_ID OUTSIDER_ID
 #       What the three people's own athanors hold, each read under that
@@ -219,7 +222,16 @@ fn args ->
       ["settle" | user_ids] ->
         deadline = System.monotonic_time(:millisecond) + 120_000
 
-        states =
+        wait = fn last ->
+          if System.monotonic_time(:millisecond) > deadline do
+            {:halt, last}
+          else
+            Process.sleep(250)
+            {:cont, last}
+          end
+        end
+
+        settled =
           Map.new(user_ids, fn user_id ->
             ctx = person_ctx.(user_id)
 
@@ -227,26 +239,35 @@ fn args ->
             # reads `:unfilled`, and a store that cannot answer `:unavailable`:
             # both are waited past, as `:filling` is. `:ready` is the fill
             # completed; `:failed` is a fill that ended without completing.
-            state =
+            # Aqua's seed is no part of the fill, so a filled athanor is
+            # seeded here before any page opens, or a page's first read of
+            # Aqua's agents would write it while the proof counts; a seed
+            # another attempt's claim holds back is waited past.
+            state_and_seed =
               Enum.reduce_while(Stream.repeatedly(fn -> :tick end), nil, fn :tick, _ ->
                 case Sanctum.Provisioning.status(ctx) do
-                  settled when settled in [:ready, :failed] ->
-                    {:halt, settled}
+                  :ready ->
+                    case Aqua.Files.Seed.ensure(ctx) do
+                      :ok -> {:halt, {:ready, "ok"}}
+                      {:error, :provisioning_busy} = busy -> wait.({:ready, inspect(busy)})
+                      refused -> {:halt, {:ready, inspect(refused)}}
+                    end
+
+                  :failed ->
+                    {:halt, {:failed, nil}}
 
                   waiting ->
-                    if System.monotonic_time(:millisecond) > deadline do
-                      {:halt, waiting}
-                    else
-                      Process.sleep(250)
-                      {:cont, waiting}
-                    end
+                    wait.({waiting, nil})
                 end
               end)
 
-            {user_id, state}
+            {user_id, state_and_seed}
           end)
 
-        answer.(%{states: states})
+        answer.(%{
+          states: Map.new(settled, fn {user_id, {state, _}} -> {user_id, state} end),
+          seeds: Map.new(settled, fn {user_id, {_, seed}} -> {user_id, seed} end)
+        })
 
       ["facts", sender_id, recipient_id, outsider_id] ->
         sender = actor.(sender_id)

@@ -14,8 +14,9 @@ shared thread the sender makes (`shared_thread.create`, `shared_thread.add`);
 and the outsider, who sits in no thread with them. It writes the sender's
 three files under `data/reports/` (`file.write`), each call through the
 gate under the person's own session, and waits until each person's own
-athanor is filled, since its fill writes into the tree the counts are read
-from.
+athanor is filled and holds Aqua's seed (`Aqua.Files.Seed.ensure`, which it
+calls as a page's first read of Aqua's agents would), since the fill and
+the seed each write into the tree the counts are read from.
 
 `proof.mjs` drives the three people in Chromium, each in a browser context
 of their own, on the Files page and its topbar, as each sees them: picking

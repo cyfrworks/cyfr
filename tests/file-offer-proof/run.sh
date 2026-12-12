@@ -152,10 +152,11 @@ for role in sender recipient outsider; do
   cookie[$role]="$(browser_cookie "$CELL" "$(field "${!role}" token)")"
 done
 # The counts are read from each whole tree, which a fill still running, or
-# one retried after a failure, would write into while the proof counts.
+# one retried after a failure, would write into while the proof counts, as
+# would Aqua's seed, made by a page's first read of Aqua's agents.
 settled="$(offer_fixture settle "$sender_id" "$recipient_id" "$outsider_id")"
-python3 -c "import json, sys; sys.exit(set(json.loads(sys.argv[1])['states'].values()) != {'ready'})" "$settled" ||
-  fail "an athanor is not filled: $settled"
+python3 -c "import json, sys; s = json.loads(sys.argv[1]); sys.exit(set(s['states'].values()) != {'ready'} or set(s['seeds'].values()) != {'ok'})" "$settled" ||
+  fail "an athanor is not filled and seeded: $settled"
 
 # What the proof is told of the run: the people without their session
 # tokens, the thread, the viewport and the cases shown elsewhere.
