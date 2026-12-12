@@ -5,9 +5,9 @@ defmodule Compendium.Providers.SourceTest do
   @moduledoc """
   The `source` tool: an agent's `files(path: "entries/…")` call routes
   here, host-side, and reads and edits a local entry version's own
-  source — never its version directory whole, its manifest, or what a
-  build writes (a reagent's `reagent.wasm` and `wit/`, a tincture's
-  `dist/`), at any spelling of their paths — and nothing the layout's one
+  source — never its version directory whole or what a build writes
+  (a reagent's `reagent.wasm` and `wit/`, a tincture's `dist/`), at any
+  spelling of their paths — and nothing the layout's one
   grammar (`Compendium.EntryPath.parse/1`) does not read as a local
   entry version. What that grammar refuses, every door refuses and the
   launch rule counts as no entry; a pulled entry is fork-to-modify at
@@ -263,16 +263,75 @@ defmodule Compendium.Providers.SourceTest do
       assert {:ok, _} = Arca.get(Sanctum.Context.actor(ctx), @manifest_segments)
     end
 
-    test "the manifest is read here and never written, edited or deleted, at any spelling",
+    test "the manifest is written and edited at its own spelling, validated as the Files page's save is",
+         %{ctx: ctx} do
+      actor = Sanctum.Context.actor(ctx)
+      path = "#{@dir}/cyfr-manifest.json"
+      valid = ~s({"name":"widget","description":"greets"})
+
+      assert {:ok, _} =
+               Source.handle("source", ctx, %{
+                 "action" => "write",
+                 "path" => path,
+                 "content" => valid
+               })
+
+      assert {:ok, ^valid} = Arca.get(actor, @manifest_segments)
+
+      assert {:ok, _} =
+               Source.handle("source", ctx, %{
+                 "action" => "edit",
+                 "path" => path,
+                 "edits" => [
+                   %{
+                     "action" => "replace",
+                     "start" => 1,
+                     "end" => 1,
+                     "content" => ~s({"name":"widget","description":"waves"})
+                   }
+                 ]
+               })
+
+      edited = ~s({"name":"widget","description":"waves"})
+      assert {:ok, ^edited} = Arca.get(actor, @manifest_segments)
+
+      for content <- ["not json", ~s({"name":"widget","bogus":1})] do
+        assert {:error, {:invalid_argument, "cyfr-manifest.json: " <> _}} =
+                 Source.handle("source", ctx, %{
+                   "action" => "write",
+                   "path" => path,
+                   "content" => content
+                 })
+      end
+
+      assert {:error, {:invalid_argument, "cyfr-manifest.json: " <> _}} =
+               Source.handle(
+                 "source",
+                 ctx,
+                 mutation("edit", path)
+                 |> Map.put("edits", [
+                   %{"action" => "replace", "start" => 1, "end" => 1, "content" => "[]"}
+                 ])
+               )
+
+      assert {:ok, ^edited} = Arca.get(actor, @manifest_segments)
+
+      assert {:ok, %{content: ^edited}} =
+               Source.handle("source", ctx, %{"action" => "read", "path" => path})
+
+      assert {:ok, %{files: files}} =
+               Source.handle("source", ctx, %{"action" => "tree", "path" => @dir})
+
+      assert "cyfr-manifest.json" in files
+    end
+
+    test "another spelling of the manifest's name is refused, so nothing lands on it unvalidated",
          %{ctx: ctx} do
       spellings = [
-        "#{@dir}/cyfr-manifest.json",
         "#{@dir}/CYFR-MANIFEST.JSON",
         "#{@dir}/Cyfr-Manifest.Json",
         # Fullwidth letters: the same name after compatibility normalisation.
-        "#{@dir}/ｃｙｆｒ-ｍａｎｉｆｅｓｔ.ｊｓｏｎ",
-        "/#{@dir}/cyfr-manifest.json",
-        "#{String.replace(@dir, "/", "//")}//cyfr-manifest.json"
+        "#{@dir}/ｃｙｆｒ-ｍａｎｉｆｅｓｔ.ｊｓｏｎ"
       ]
 
       for path <- spellings, action <- ["write", "edit", "delete"] do
@@ -280,22 +339,11 @@ defmodule Compendium.Providers.SourceTest do
                  Source.handle("source", ctx, mutation(action, path)),
                "#{action} #{path} was not refused"
 
-        assert msg =~ "Files page"
+        assert msg =~ "write it as cyfr-manifest.json"
       end
 
       assert {:ok, ~s({"name":"widget"})} =
                Arca.get(Sanctum.Context.actor(ctx), @manifest_segments)
-
-      assert {:ok, %{content: ~s({"name":"widget"})}} =
-               Source.handle("source", ctx, %{
-                 "action" => "read",
-                 "path" => "#{@dir}/cyfr-manifest.json"
-               })
-
-      assert {:ok, %{files: files}} =
-               Source.handle("source", ctx, %{"action" => "tree", "path" => @dir})
-
-      assert "cyfr-manifest.json" in files
     end
 
     test "a dot or encoded segment refuses before any name is compared", %{ctx: ctx} do
@@ -549,6 +597,152 @@ defmodule Compendium.Providers.SourceTest do
       end
 
       assert {:ok, "fn theirs() {}"} = Arca.get(actor, String.split(file, "/"))
+    end
+  end
+
+  Code.require_file("../../integration/runtime/support/nested_execution_helper.exs", __DIR__)
+  alias Cyfr.Test.NestedExecution, as: Probe
+
+  # A person's own local reagent, with a schedule, a feed and a webhook on
+  # it: what a delete of its manifest is measured against.
+  describe "a person's entry" do
+    setup do
+      {ctx, user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
+      ctx = %{ctx | origin: :interactive, athanor_id: Sanctum.Test.People.athanor!(user).id}
+      Sanctum.TestContext.ready!(ctx.athanor_id)
+      actor = Sanctum.Context.actor(ctx)
+      :ok = Arca.ensure_roots(actor)
+      name = "manifest-#{System.unique_integer([:positive])}"
+      unit = Arca.Test.UnitFixtures.tenant_entry!(ctx, "r", "local", name, "0.1.0")
+
+      {:ok,
+       ctx: ctx,
+       actor: actor,
+       name: name,
+       ref: "r:local.#{name}:0.1.0",
+       unit: unit,
+       path: Enum.join(unit ++ ["cyfr-manifest.json"], "/")}
+    end
+
+    test "a holder of source.delete deletes the manifest as the Files page's delete does", m do
+      assert {:ok, _} = registered(m)
+      bytes = Arca.Test.UnitFixtures.unit_file!(m.ctx, m.unit, "cyfr-manifest.json")
+      :ok = Probe.publish_probe!(m.ctx, allowed_tools: ["source.delete"])
+      check = registrations(m)
+      assert %{schedule: "active", feed: "active", hook: true} = check.()
+
+      run = Probe.steps([%{"call" => Probe.tool("source", "delete", %{"path" => m.path})}])
+
+      assert {:ok, [%{"ok" => deleted}], %{status: :completed}} =
+               Probe.run_probe(m.ctx, run, execution_id: Prima.UUID7.execution_id())
+
+      assert Jason.decode!(deleted)["deleted"] == m.path
+      assert {:error, :not_found} = registered(m)
+
+      assert {:ok, _} =
+               Source.handle("source", m.ctx, %{
+                 "action" => "write",
+                 "path" => m.path,
+                 "content" => bytes
+               })
+
+      assert {:ok, _} = registered(m)
+      # The registry's own answer to a last version that went: putting
+      # the manifest back restores none of its registrations, as after
+      # the Files page's delete.
+      assert %{schedule: "deleted", feed: :not_found, hook: false} = check.()
+    end
+
+    # Every sentence of the two scrolls this change reworded, as Aqua
+    # reads it.
+    for {skill, sentences} <- [
+          {"builder",
+           [
+             "`cyfr-manifest.json` is written like any other file of the entry",
+             "- Write what a manifest needs (dependencies, reach, keys)\n",
+             "Read and write it with `source`; its next run asks its person for what is new."
+           ]},
+          {"artisan",
+           [
+             "`cyfr-manifest.json` is written like any other file of the entry",
+             "6. Add to `cyfr-manifest.json` with `source` what the tincture uses"
+           ]}
+        ] do
+      @skill skill
+      @sentences sentences
+      test "the shipped #{skill} scroll tells Aqua to change the manifest with source", m do
+        :ok = Sanctum.TestContext.shipped!(m.ctx.athanor_id)
+
+        assert {:ok, %{content: words}} =
+                 Aqua.Providers.Aqua.handle("aqua", m.ctx, %{
+                   "action" => "skill_get",
+                   "name" => "cyfr:" <> @skill
+                 })
+
+        refute words =~ "on the Files page"
+        refute words =~ "for the person to add"
+        for sentence <- @sentences, do: assert(words =~ sentence, sentence)
+      end
+    end
+  end
+
+  defp registered(m), do: Compendium.Registry.get(m.ctx, m.name, "0.1.0", "local", "r")
+
+  defp registrations(m) do
+    {:ok, schedule} =
+      Arca.CronSchedule.create(m.actor, %{
+        user_id: m.ctx.user_id,
+        athanor_id: m.ctx.athanor_id,
+        name: "manifest-nightly",
+        cron_expression: "0 3 * * *",
+        reference: "r:local." <> m.name,
+        resolved_reference: m.ref,
+        next_run_at: DateTime.add(DateTime.utc_now(), 3600, :second),
+        cap: 0
+      })
+
+    {:ok, binding} =
+      Prima.Feed.Binding.validate(%{
+        "name" => m.name,
+        "label" => "Manifest feed",
+        "reference" => "r:local." <> m.name,
+        "function" => "api#run",
+        "args" => %{},
+        "interval_minutes" => 60,
+        "result_shape" => %{"type" => "json"},
+        "actions" => []
+      })
+
+    {:ok, feed} =
+      Arca.CronSchedule.create_feed(m.actor, %{
+        binding: binding,
+        resolved_reference: m.ref,
+        cap: 1000
+      })
+
+    {:ok, _} =
+      Sanctum.TestContext.create_webhook(m.ctx, %{
+        name: "manifest-hook",
+        replay_protection: "none",
+        target_ref: m.ref,
+        function: "api#run"
+      })
+
+    fn ->
+      {:ok, cron} = Arca.CronSchedule.get(m.actor, schedule.id)
+      {:ok, hooks} = Arca.WebhookStorage.list_webhooks(m.actor)
+
+      feed_status =
+        case Arca.CronSchedule.get_feed(m.actor, feed.id) do
+          {:ok, row} -> row.status
+          {:error, :not_found} -> :not_found
+        end
+
+      %{
+        schedule: cron.status,
+        feed: feed_status,
+        hook: Enum.any?(hooks, &(&1.name == "manifest-hook"))
+      }
     end
   end
 end

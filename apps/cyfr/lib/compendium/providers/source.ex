@@ -16,9 +16,10 @@ defmodule Compendium.Providers.Source do
     * writing, editing or deleting the version directory itself — an
       entry's version is made and removed whole by the entry verbs
       (`tree` lists it);
-    * writing, editing or deleting `cyfr-manifest.json` — it declares what
-      the entry may reach and depend on, and a person changes it on the
-      Files page (`read`, `grep` and `tree` show it);
+    * writing, editing or deleting the manifest at any spelling but
+      `cyfr-manifest.json` — `Arca.Files` validates a manifest written
+      at its own name, and another spelling would reach it unvalidated
+      on a case-insensitive filesystem;
     * what a build writes: a reagent's compiled `reagent.wasm` and the
       `wit/` folder beside it, which registration compares with it (the
       crate's own WIT is under `src/wit/`), and a tincture's `dist/`.
@@ -230,7 +231,7 @@ defmodule Compendium.Providers.Source do
   # being handed a storage error.
   defp scoped(path, action) when is_binary(path) do
     with {:ok, segments, parts} <- admit(path, action),
-         :ok <- source_file(parts.kind, Enum.map(parts.rest, &fold/1), action) do
+         :ok <- source_file(parts.kind, parts.rest, action) do
       {:ok, Enum.join(segments, "/")}
     end
   end
@@ -291,7 +292,8 @@ defmodule Compendium.Providers.Source do
           "'#{publisher}' is another publisher's entry — its source is not yours to edit"}}
   end
 
-  # `rest` is folded (`fold/1`): every name below compares folded.
+  # Every name below compares folded (`fold/1`); the manifest's own
+  # spelling is told from its other spellings by `named`, as given.
   defp source_file(_kind, [], action) when action in @mutations,
     do:
       {:error,
@@ -299,8 +301,9 @@ defmodule Compendium.Providers.Source do
         "an entry's version is created and deleted whole, not through its source — " <>
           "name a file inside it"}}
 
-  defp source_file(kind, rest, action) do
+  defp source_file(kind, named, action) do
     artifact = Compendium.EntryPath.wasm_name()
+    rest = Enum.map(named, &fold/1)
 
     cond do
       kind == "r" and rest == [artifact] ->
@@ -317,11 +320,11 @@ defmodule Compendium.Providers.Source do
         {:error,
          {:invalid_argument, "dist/ holds a build's output — edit the source it is built from"}}
 
-      rest == [@manifest] and action in @mutations ->
+      rest == [@manifest] and named != [@manifest] and action in @mutations ->
         {:error,
          {:invalid_argument,
-          "#{@manifest} declares what this entry may reach and depend on, so a person " <>
-            "changes it on the Files page — read it here, and ask for the change it needs"}}
+          "'#{Enum.join(named, "/")}' is the entry's manifest by another spelling — " <>
+            "write it as #{@manifest}"}}
 
       true ->
         :ok
