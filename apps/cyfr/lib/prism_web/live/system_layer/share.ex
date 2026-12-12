@@ -34,8 +34,7 @@ defmodule PrismWeb.SystemLayer.Share do
   `threads/1` reads. The administrator's setup opens it preset `:setup`:
   everyone, with a daily cap per person filled in. Aqua's offer and a
   tincture dropped on a chat open it preset `{:thread, id}`: that chat,
-  when the sheet offers it; Aqua's offer that names no chat opens it
-  preset `:everyone`, with the caps empty. A preset only starts the sheet's choice, held
+  when the sheet offers it. A preset only starts the sheet's choice, held
   to the form like any change (`choice/2`), and what is made is what the
   sheet shows when it is confirmed (`args/2`). A prompt's id names its
   source and a preset thread (`prompt/3`), so sheets of one tincture for
@@ -336,9 +335,10 @@ defmodule PrismWeb.SystemLayer.Share do
   `name`) or a tincture (`tincture`, its reference `t:<publisher>.<name>`,
   and `name`), with everyone or one of `threads`. `preset` `:setup` starts
   the sheet at the administrator's setup's choice, `:everyone` at
-  everyone, and `{:thread, id}` at that thread. The prompt's id is `share-` and a digest of the source and
-  the preset thread, if any: one id for one source and thread, whatever
-  their length.
+  everyone with the caps empty, and `{:thread, id}` at that thread. The
+  prompt's id is `share-` and a digest of the source and the preset
+  thread, if any: one id for one source and thread, whatever their
+  length.
   """
   @spec prompt(map(), [map()], preset() | nil) :: map()
   def prompt(source, threads, preset \\ nil) do
