@@ -67,6 +67,15 @@ defmodule Aqua.SeedContractTest do
     workspace.canvas workspace.list workspace.open workspace.report
   )
 
+  test "the shipped soul leaves the chat out of a share's offer only when its person asks to " <>
+         "share with everyone" do
+    text = String.replace(soul_body(), ~r/\s+/, " ")
+
+    assert text =~
+             "Only when the person asks to share it with everyone, leave the thread out: " <>
+               "the offer is then a share with everyone on this CYFR."
+  end
+
   test "the shipped soul is offered exactly its shipped list" do
     {:ok, soul} = Aqua.Files.Agent.parse("aqua", File.read!(soul_file()))
 

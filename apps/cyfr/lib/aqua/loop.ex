@@ -2231,10 +2231,11 @@ defmodule Aqua.Loop do
     })
   end
 
-  # A share of one of the person's tinctures with a shared thread, which a
-  # chain's `aqua.share_offer` offered, kept on its result row from the
-  # provider's answer: the tincture by its publisher and name, and the
-  # thread, which the person's own sheet shares it with on their confirm.
+  # A share of one of the person's tinctures with a shared thread, or with
+  # everyone on this CYFR when the answer names no thread, which a chain's
+  # `aqua.share_offer` offered, kept on its result row from the provider's
+  # answer: the tincture by its publisher and name, and the thread, if
+  # any, which the person's own sheet shares it with on their confirm.
   defp proposed(
          %Call{kind: :catalog, tool: "aqua", action: "share_offer"},
          {:ok, %{} = answer},
@@ -2244,6 +2245,10 @@ defmodule Aqua.Loop do
       %{"offered" => tincture, "thread" => thread}
       when is_binary(tincture) and is_binary(thread) ->
         Map.put(payload, "proposal", %{"share" => %{"tincture" => tincture, "thread" => thread}})
+
+      %{"offered" => tincture} = everyone
+      when is_binary(tincture) and not is_map_key(everyone, "thread") ->
+        Map.put(payload, "proposal", %{"share" => %{"tincture" => tincture}})
 
       _not_offered ->
         payload

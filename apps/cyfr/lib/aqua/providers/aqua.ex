@@ -28,6 +28,10 @@ defmodule Aqua.Providers.Aqua do
 
   # What a save of a proposed new scroll names it made against.
   @against_none "none"
+  # What a share offer's answer tells the turn: the offer waits for its
+  # person.
+  @share_offered "This waits in the thread: the person's Open the sheet shows the share, " <>
+                   "and their confirm makes it."
 
   # An offered pack's repository: its owner's and its name's characters,
   # and a ref's, which adds `/`, at most `@ref_bytes` bytes.
@@ -462,13 +466,13 @@ defmodule Aqua.Providers.Aqua do
           permission: :entry_manage
         ),
         # A turn's offer to share one of the person's tinctures with a
-        # shared thread they sit in: a chain's alone, and it shares,
-        # confirms and writes nothing. The person's own sheet makes the
-        # share, on their confirm.
+        # shared thread they sit in, or with everyone on this CYFR when it
+        # names none: a chain's alone, and it shares, confirms and writes
+        # nothing. The person's own sheet makes the share, on their confirm.
         Operation.new(
           "aqua",
           "share_offer",
-          "Offer to share a tincture with a chat",
+          "Offer to share a tincture",
           [
             Arg.new("tincture", :string,
               required: true,
@@ -476,8 +480,8 @@ defmodule Aqua.Providers.Aqua do
                 "share_offer: one of the person's tinctures by its reference, like 't:local.kanban'"
             ),
             Arg.new("thread", :string,
-              required: true,
-              description: "share_offer: the id of a shared thread the person sits in"
+              description:
+                "share_offer: the id of a shared thread the person sits in; left out, the offer is a share with everyone on this CYFR"
             )
           ],
           kind: :write,
@@ -507,7 +511,7 @@ defmodule Aqua.Providers.Aqua do
         )
       ],
       description:
-        "The athanor's Aqua: one soul (the assistant, reserved name 'aqua', which runs on the brain of the crew member its member names), the crew it hands jobs to through crew.ask (each a brain with what it is good at and what to avoid, offered the soul's tools), the scrolls it has learned, and the documentation guides. Use 'list' to see the soul, crew and guides, 'get' to read one (the soul by name 'aqua'), 'create'/'update'/'delete' to manage crew members ('aqua' cannot be created or deleted — edit it, or reset), 'status' for per-file provenance, 'skill_list'/'skill_get' to read scrolls (Agent Skills kept in packs under aqua/scrolls/<pack>/, each named '<pack>:<scroll>'), 'skill_create'/'skill_update' to write one in a pack of the person's own, 'skill_file' to write a file beside one there (a script or a reference), 'skill_delete' to remove one there, 'wait' to wait in a turn until a time (a message from the person ends the wait early), or 'reset' to restore edited copies of shipped files (one agent with name, else every one; crew members the athanor made are kept unless all=true; packs are not reset). 'skill_pack' offers a pack of scrolls from a GitHub repository the person names, which waits in the thread for the person to read on its sheet and bring in: read the scroll cyfr:packs first, which says how to choose the pack's folder and name it. When cyfr:packs cannot be read, since the person switched the cyfr pack off, say so and offer nothing. 'share_offer' offers to share one of the person's tinctures with a shared thread they sit in, which waits in the thread for the person to open its sheet and share it; it shares nothing itself.",
+        "The athanor's Aqua: one soul (the assistant, reserved name 'aqua', which runs on the brain of the crew member its member names), the crew it hands jobs to through crew.ask (each a brain with what it is good at and what to avoid, offered the soul's tools), the scrolls it has learned, and the documentation guides. Use 'list' to see the soul, crew and guides, 'get' to read one (the soul by name 'aqua'), 'create'/'update'/'delete' to manage crew members ('aqua' cannot be created or deleted — edit it, or reset), 'status' for per-file provenance, 'skill_list'/'skill_get' to read scrolls (Agent Skills kept in packs under aqua/scrolls/<pack>/, each named '<pack>:<scroll>'), 'skill_create'/'skill_update' to write one in a pack of the person's own, 'skill_file' to write a file beside one there (a script or a reference), 'skill_delete' to remove one there, 'wait' to wait in a turn until a time (a message from the person ends the wait early), or 'reset' to restore edited copies of shipped files (one agent with name, else every one; crew members the athanor made are kept unless all=true; packs are not reset). 'skill_pack' offers a pack of scrolls from a GitHub repository the person names, which waits in the thread for the person to read on its sheet and bring in: read the scroll cyfr:packs first, which says how to choose the pack's folder and name it. When cyfr:packs cannot be read, since the person switched the cyfr pack off, say so and offer nothing. 'share_offer' offers to share one of the person's tinctures with a shared thread they sit in, or with everyone on this CYFR when no thread is named, which waits in the thread for the person to open its sheet and share it; it shares nothing itself.",
       title: "Aqua Agent System"
     )
   end
@@ -1138,12 +1142,14 @@ defmodule Aqua.Providers.Aqua do
   # --- a tincture's share offered ---
 
   # A turn's offer to share one of the person's tinctures with a shared
-  # thread makes, confirms and writes nothing: the loop keeps the answer's
-  # tincture and thread on its result row (`Aqua.Loop`), and the person's
-  # own sheet makes the share on their confirm. Only a turn's own call
-  # offers (`proposing_turn/2`), of a tincture installed in the person's
-  # athanor (`own_tincture/2`) to a thread the turn's person sits in
-  # (`Aqua.Providers.Thread.seated/3`); any other is not found.
+  # thread, or with everyone on this CYFR when it names no thread, makes,
+  # confirms and writes nothing: the loop keeps the answer's tincture and
+  # thread, if any, on its result row (`Aqua.Loop`), and the person's own
+  # sheet makes the share on their confirm. Only a turn's own call offers
+  # (`proposing_turn/2`), of a tincture installed in the person's athanor
+  # (`own_tincture/2`), to a thread the turn's person sits in
+  # (`Aqua.Providers.Thread.seated/3`) when it names one; any other is not
+  # found.
   def handle(
         %Context{plane: :guest} = ctx,
         %{"action" => "share_offer", "tincture" => reference, "thread" => thread} = args
@@ -1152,14 +1158,18 @@ defmodule Aqua.Providers.Aqua do
     with {:ok, turn} <- proposing_turn(ctx, args),
          {:ok, tincture} <- own_tincture(ctx, reference),
          :ok <- Aqua.Providers.Thread.seated(ctx, turn, thread) do
-      {:ok,
-       %{
-         offered: tincture,
-         thread: thread,
-         note:
-           "This waits in the thread: the person's Open the sheet shows the share, " <>
-             "and their confirm makes it."
-       }}
+      {:ok, %{offered: tincture, thread: thread, note: @share_offered}}
+    end
+  end
+
+  def handle(
+        %Context{plane: :guest} = ctx,
+        %{"action" => "share_offer", "tincture" => reference} = args
+      )
+      when is_binary(reference) and not is_map_key(args, "thread") do
+    with {:ok, _turn} <- proposing_turn(ctx, args),
+         {:ok, tincture} <- own_tincture(ctx, reference) do
+      {:ok, %{offered: tincture, note: @share_offered}}
     end
   end
 
@@ -1167,7 +1177,8 @@ defmodule Aqua.Providers.Aqua do
     do:
       {:error,
        {:invalid_argument,
-        "aqua.share_offer offers a tincture by its reference and a shared thread by its id"}}
+        "aqua.share_offer offers a tincture by its reference, and a shared thread by its id " <>
+          "or none for everyone on this CYFR"}}
 
   def handle(%Context{}, %{"action" => "share_offer"}), do: {:error, :propose_not_a_turn}
 

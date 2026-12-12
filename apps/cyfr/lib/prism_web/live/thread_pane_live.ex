@@ -908,18 +908,18 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   # A share a turn offered opens the person's sharing sheet on the host's
-  # layer, preset with the tincture and the chat, each read again from the
-  # row under the person's own actor (`Aqua.offered_share/2`): one gone
-  # since opens nothing and says so. Nothing is shared until the person
-  # confirms the sheet.
+  # layer, preset with the tincture and the chat, or everyone when the
+  # offer names no chat, each read again from the row under the person's
+  # own actor (`Aqua.offered_share/2`): one gone since opens nothing and
+  # says so. Nothing is shared until the person confirms the sheet.
   def handle_event("open_share_sheet", %{"id" => id}, socket) do
     case Aqua.offered_share(socket.assigns.context, id) do
-      {:ok, %{tincture: tincture, name: name, thread: thread}} ->
+      {:ok, %{tincture: tincture, name: name, audience: audience}} ->
         prompt =
           PrismWeb.SystemLayer.Share.prompt(
             %{tincture: tincture, name: name},
             PrismWeb.SystemLayer.Share.threads(socket),
-            {:thread, thread}
+            audience
           )
 
         tell_host(socket, {:prompt, self(), prompt})
@@ -2698,17 +2698,18 @@ defmodule PrismWeb.ThreadPaneLive do
   attr :msg, :map, required: true
   attr :chats, :list, required: true
 
-  # A share of the person's tincture a turn offered for a chat: the
-  # tincture by its name, the chat by the name the person reads it under
-  # (`chats`, the person's External threads), and one act, Open the sheet.
-  # The offer shares nothing; the person's confirm on the sheet does.
+  # A share of the person's tincture a turn offered for a chat, or for
+  # everyone on this CYFR when it names none: the tincture by its name,
+  # the chat by the name the person reads it under (`chats`, the person's
+  # External threads), and one act, Open the sheet. The offer shares
+  # nothing; the person's confirm on the sheet does.
   defp share_offer(assigns) do
-    %{"share" => %{"tincture" => tincture, "thread" => thread}} = proposal(assigns.msg)
+    %{"share" => %{"tincture" => tincture} = offer} = proposal(assigns.msg)
 
     assigns =
       assigns
       |> assign(:tincture, tincture_name(tincture))
-      |> assign(:chat, chat_name(assigns.chats, thread))
+      |> assign(:chat, chat_name(assigns.chats, offer["thread"]))
 
     ~H"""
     <div id={@id} class="rounded border border-gray-800 bg-gray-950 p-3 space-y-1 text-xs">
@@ -2736,6 +2737,8 @@ defmodule PrismWeb.ThreadPaneLive do
       {:error, _unread} -> reference
     end
   end
+
+  defp chat_name(_chats, nil), do: "everyone on this CYFR"
 
   defp chat_name(chats, thread) do
     case Enum.find(chats, &(shared_id(&1) == thread)) do
@@ -3345,8 +3348,9 @@ defmodule PrismWeb.ThreadPaneLive do
   def drawn?(row), do: row.kind in drawn_kinds() or proposal?(row)
 
   # A model's call's result that proposes a scroll or a file beside one
-  # (`Aqua.Loop`): what Save would write and what it was made against; or
-  # one that offers a pack from a GitHub repository, which holds `repo`.
+  # (`Aqua.Loop`): what Save would write and what it was made against; one
+  # that offers a pack from a GitHub repository, which holds `repo`; or
+  # one that offers a tincture's share, with a chat or with everyone.
   # A page proposes nothing: only a turn's own call does.
   defp proposal?(row), do: proposal(row) != nil
 
@@ -3354,25 +3358,26 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp pack_offer?(row), do: match?(%{"repo" => _}, proposal(row))
 
-  defp share_offer?(row), do: match?(%{"share" => _}, proposal(row))
+  defp share_offer?(row), do: match?({:ok, _offer}, Aqua.share_offer(proposal(row)))
 
   defp proposal(%{kind: "tool_result"} = row) do
-    case Threads.payload(row)["proposal"] do
-      %{"share" => %{"tincture" => tincture, "thread" => thread}} = offer
-      when is_binary(tincture) and is_binary(thread) ->
+    proposal = Threads.payload(row)["proposal"]
+
+    case {Aqua.share_offer(proposal), proposal} do
+      {{:ok, _offer}, offer} ->
         offer
 
-      %{"pack" => pack, "owner" => owner, "repo" => repo, "ref" => ref, "folder" => folder} =
-          offer
+      {:error,
+       %{"pack" => pack, "owner" => owner, "repo" => repo, "ref" => ref, "folder" => folder}}
       when is_binary(pack) and is_binary(owner) and is_binary(repo) and is_binary(ref) and
              is_binary(folder) ->
-        offer
+        proposal
 
-      %{"name" => name, "path" => path, "content" => content, "against" => _} = proposal
+      {:error, %{"name" => name, "path" => path, "content" => content, "against" => _}}
       when is_binary(name) and is_binary(path) and is_binary(content) ->
         proposal
 
-      %{"name" => name, "description" => _, "content" => _, "against" => _} = proposal ->
+      {:error, %{"name" => name, "description" => _, "content" => _, "against" => _}} ->
         proposal
         |> Map.put("name", full_scroll_name(name))
         |> Map.put("bare", is_binary(name) and not String.contains?(name, ":"))

@@ -54,6 +54,7 @@ defmodule Aqua.FacadeTest do
     room_excerpt: 2,
     roster: 1,
     scroll_view: 3,
+    share_offer: 1,
     skill: 2,
     skill_bound: 0,
     steps: 2,
@@ -143,7 +144,7 @@ defmodule Aqua.FacadeTest do
              "skill_file" => "Write a file beside a scroll",
              "skill_delete" => "Remove a scroll",
              "skill_pack" => "Offer a pack from a GitHub repository",
-             "share_offer" => "Offer to share a tincture with a chat",
+             "share_offer" => "Offer to share a tincture",
              "wait" => "Wait until a time"
            }
   end

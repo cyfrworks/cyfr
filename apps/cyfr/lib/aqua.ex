@@ -449,37 +449,56 @@ defmodule Aqua do
   The share an Aqua's offer names (`aqua.share_offer`), by the offer's
   row, which the loop marked `proposed`, read under the person's own
   actor: the tincture's reference (`t:<publisher>.<name>`) and `name`,
-  and the shared `thread`, each read again, the tincture among the
-  person's own (`Compendium.inspect_entry/2`, the read the offer made) and
-  the thread by the person's seat (`Sanctum.SharedThreads.get/3`). It
-  shares nothing: the person's own sheet does, on their confirm. A row
-  that holds no share offer is `{:not_found, "Offer", id}`, a tincture
-  gone since `{:not_found, "Tincture", reference}` and a seat gone
-  `{:not_found, "Thread", id}`.
+  and its `audience`, `{:thread, id}` for the shared thread the offer
+  names or `:everyone` when it names none, the sheet's preset
+  (`PrismWeb.SystemLayer.Share.prompt/3`). Each is read again, the
+  tincture among the person's own (`Compendium.inspect_entry/2`, the read
+  the offer made) and a thread by the person's seat
+  (`Sanctum.SharedThreads.get/3`). It shares nothing: the person's own
+  sheet does, on their confirm. A row that holds no share offer is
+  `{:not_found, "Offer", id}`, a tincture gone since `{:not_found,
+  "Tincture", reference}` and a seat gone `{:not_found, "Thread", id}`.
   """
   @spec offered_share(Context.t(), String.t()) ::
-          {:ok, %{tincture: String.t(), name: String.t(), thread: String.t()}}
+          {:ok,
+           %{tincture: String.t(), name: String.t(), audience: :everyone | {:thread, String.t()}}}
           | {:error, term()}
   def offered_share(%Context{} = ctx, id) when is_binary(id) do
-    with {:ok, %{"tincture" => reference, "thread" => thread}} <- share_offer(ctx, id),
+    with {:ok, %{"tincture" => reference} = offer} <- offer_on_row(ctx, id),
          {:ok, name} <- own_tincture(ctx, reference),
-         :ok <- seated(ctx, thread) do
-      {:ok, %{tincture: reference, name: name, thread: thread}}
+         {:ok, audience} <- audience(ctx, offer) do
+      {:ok, %{tincture: reference, name: name, audience: audience}}
     end
   end
 
-  # The offer on a model's result row the loop marked `proposed`: a
-  # proposal that holds `share` is a share offer.
-  defp share_offer(ctx, id) do
+  @doc """
+  The share offer a proposal holds, in the one shape the loop writes for
+  `aqua.share_offer` and nothing beside it: `%{"share" => %{"tincture" =>
+  reference}}`, a share with everyone on this CYFR, or with `"thread"`
+  beside the tincture, a share with that chat. Any other proposal holds
+  none: the one reading of an offer's shape, the thread pane's and
+  `offered_share/2`'s alike.
+  """
+  @spec share_offer(term()) :: {:ok, %{required(String.t()) => String.t()}} | :error
+  def share_offer(%{"share" => %{"tincture" => reference, "thread" => thread} = offer} = proposal)
+      when is_binary(reference) and is_binary(thread) and map_size(offer) == 2 and
+             map_size(proposal) == 1,
+      do: {:ok, offer}
+
+  def share_offer(%{"share" => %{"tincture" => reference} = offer} = proposal)
+      when is_binary(reference) and map_size(offer) == 1 and map_size(proposal) == 1,
+      do: {:ok, offer}
+
+  def share_offer(_proposal), do: :error
+
+  # The offer on a model's result row the loop marked `proposed`
+  # (`share_offer/1`).
+  defp offer_on_row(ctx, id) do
     case Arca.ThreadStorage.get_message(Context.actor(ctx), id) do
       {:ok, %{kind: "tool_result", status: "proposed"} = row} ->
-        case Arca.ThreadStorage.payload(row)["proposal"] do
-          %{"share" => %{"tincture" => reference, "thread" => thread} = offer}
-          when is_binary(reference) and is_binary(thread) ->
-            {:ok, offer}
-
-          _not_a_share_offer ->
-            offer_not_found(id)
+        case share_offer(Arca.ThreadStorage.payload(row)["proposal"]) do
+          {:ok, offer} -> {:ok, offer}
+          :error -> offer_not_found(id)
         end
 
       {:ok, _not_proposed} ->
@@ -508,13 +527,15 @@ defmodule Aqua do
     end
   end
 
-  defp seated(ctx, thread) do
+  defp audience(ctx, %{"thread" => thread}) do
     case Sanctum.SharedThreads.get(ctx.instance, ctx.user_id, thread) do
-      {:ok, _thread} -> :ok
+      {:ok, _thread} -> {:ok, {:thread, thread}}
       {:error, {:not_found, _what, _id}} -> {:error, {:not_found, "Thread", thread}}
       {:error, _reason} = unread -> unread
     end
   end
+
+  defp audience(_ctx, _everyone), do: {:ok, :everyone}
 
   @doc """
   One scroll by its full name, `<pack>:<scroll>`, read under the caller's

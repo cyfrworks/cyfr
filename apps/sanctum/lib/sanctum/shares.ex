@@ -1211,16 +1211,18 @@ defmodule Sanctum.Shares do
   # (`audience_shown/2`) and its caps, never a value.
   defp sharing_details(to, caps), do: Map.merge(to, cap_details(caps))
 
-  # Who a share is offered to, as its owner reads it: everyone, or a chat
-  # by its name (`chat_name/2`), which the preview's bound holds whole; the
+  # Who a share is offered to, as its owner reads it before the passkey:
+  # `audience`, everyone on this CYFR, or `chat`, a chat by its name
+  # (`chat_name/2`), which the preview's bound holds whole; the
   # confirmation's arguments bind the chat's id. A chat the owner holds no
   # seat in is refused as the store refuses it.
-  defp audience_shown(_ctx, %{audience: "everyone"}), do: {:ok, %{"audience" => "everyone"}}
+  defp audience_shown(_ctx, %{audience: "everyone"}),
+    do: {:ok, %{"audience" => "everyone on this CYFR"}}
 
   defp audience_shown(ctx, %{audience: "thread", thread_id: thread_id}) do
     with {:ok, thread} <- Sanctum.SharedThreads.get(ctx.instance, ctx.user_id, thread_id),
          {:ok, name} <- chat_name(ctx, thread) do
-      {:ok, %{"audience" => "thread", "chat" => name}}
+      {:ok, %{"chat" => name}}
     else
       {:error, {:not_found, _what, _id}} -> {:error, :not_member}
       {:error, _unanswered} -> {:error, :unavailable}

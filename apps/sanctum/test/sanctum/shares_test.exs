@@ -1136,7 +1136,6 @@ defmodule Sanctum.SharesTest do
       for {secret, operation, resource, details} <- [
             {created, "share.create", entry.name,
              %{
-               "audience" => "thread",
                "chat" => "#{traders.title}, with Alice, made #{day(traders)}",
                "person_daily" => "5",
                "total_daily" => "no limit",
@@ -1147,7 +1146,7 @@ defmodule Sanctum.SharesTest do
                ]
              }},
             # A widening names the shared entry as its person sees it.
-            {widened, "share.set_audience", shared.name, %{"audience" => "everyone"}}
+            {widened, "share.set_audience", shared.name, %{"audience" => "everyone on this CYFR"}}
           ] do
         record = confirmation!(terry, secret)
         assert record.action == "credential_sharing"
@@ -1181,7 +1180,7 @@ defmodule Sanctum.SharesTest do
 
       assert Jason.decode!(confirmation!(terry, widened).preview) ==
                Map.put(preview_frame(terry, "share.set_audience"), "details", %{
-                 "audience" => "everyone"
+                 "audience" => "everyone on this CYFR"
                })
     end
 
@@ -1207,7 +1206,7 @@ defmodule Sanctum.SharesTest do
 
       assert Jason.decode!(confirmation!(terry, widened).preview) ==
                Map.put(preview_frame(terry, "share.set_audience"), "details", %{
-                 "audience" => "everyone"
+                 "audience" => "everyone on this CYFR"
                })
     end
 
@@ -1672,14 +1671,13 @@ defmodule Sanctum.SharesTest do
       for {id, operation, details} <- [
             {created, "share.create",
              Map.merge(card, %{
-               "audience" => "thread",
                "chat" => "#{traders.title}, with Alice, made #{day(traders)}",
                "person_daily" => "5",
                "total_daily" => "no limit"
              })},
             {widened, "share.set_audience",
              Map.merge(card, %{
-               "audience" => "everyone",
+               "audience" => "everyone on this CYFR",
                "secrets" => ["key: " <> disclosed.name],
                # Its share was made: a visit may have used its state since.
                "warnings" =>
@@ -1819,7 +1817,8 @@ defmodule Sanctum.SharesTest do
         pair.id => "Alice"
       }
 
-      assert %{"audience" => "thread", "chat" => chat} = card.(traders)
+      assert %{"chat" => chat} = card.(traders)
+      refute Map.has_key?(card.(traders), "audience")
       assert chat == named[traders.id]
       assert card.(bakers)["chat"] == named[bakers.id]
       assert card.(pair)["chat"] == "Alice"
