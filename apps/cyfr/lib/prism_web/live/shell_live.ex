@@ -302,8 +302,9 @@ defmodule PrismWeb.ShellLive do
   their list opens it (`focus_named/3`), with no frame naming the share
   and no use of it; and every refusal, whatever its cause, opens nothing
   and says "This tincture is no longer shared with you.". A held visit
-  whose right ends, its frame credential revoked
-  (`Cyfr.Bus.FrameCredential`), closes at once and says the same. A
+  whose frame credential is revoked ends and says the same, once: at the
+  news (`Cyfr.Bus.FrameCredential`), or when a suspend, a resume or a
+  renewal finds it revoked (`Prism.Frames.end_visit/3`). A
   visit's frame asks the person nothing: its `request` and `credential`
   are dropped as a hidden frame's are (`app_ask/3`).
 
@@ -1164,6 +1165,11 @@ defmodule PrismWeb.ShellLive do
     # A rotated bearer reaches its frame ahead of the signal that makes the
     # frame live, and is never kept in the assigns.
     {replacements, later} = Frames.take_replacements(later)
+    # A visit ended because its credential was found revoked
+    # (`Prism.Frames.end_visit/3`), however the shell found it, says the
+    # one sentence, once.
+    {ended, later} = Frames.take_ended(later)
+    socket = if ended == [], do: socket, else: put_flash(socket, :error, @no_longer_shared)
 
     socket =
       replacements
@@ -4336,25 +4342,13 @@ defmodule PrismWeb.ShellLive do
 
   # A visit's frame credential revoked by the end of its right (the
   # share's revocation or audience, the seat or the thread it names, a
-  # denial): its window closes at once and says the one sentence. The
-  # credential is already revoked, so the frame is only forgotten; the
-  # windows left are settled only on a context that checks good now, since
-  # the news reaches a paused person too (`CyfrWeb.ContextGuard`), whose
-  # shell then resumes nothing until their next act. The shell's own
-  # revokes and suspends match no held visit and change nothing.
+  # denial): its window ends at once, as any finding of that revocation
+  # ends it (`Prism.Frames.end_visit/3`). News of a frame no longer held,
+  # the shell's own revokes among it, changes nothing.
   def handle_info(%Cyfr.Bus.FrameCredential{kind: :revoked, id: id}, socket) do
     case Enum.find(Frames.list(socket.assigns.frames), &(&1.share && &1.credential_id == id)) do
       %{key: key} ->
-        settle =
-          case CyfrWeb.ContextGuard.check(socket.assigns.context) do
-            {:ok, ctx} -> &Frames.settle(ctx, &1)
-            {:error, _paused} -> & &1
-          end
-
-        {:noreply,
-         socket
-         |> frames(&(&1 |> Frames.forget(key) |> settle.()))
-         |> put_flash(:error, @no_longer_shared)}
+        {:noreply, frames(socket, &Frames.end_visit(socket.assigns.context, &1, key))}
 
       nil ->
         {:noreply, socket}

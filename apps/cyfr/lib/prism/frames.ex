@@ -308,7 +308,8 @@ defmodule Prism.Frames do
           dropped: non_neg_integer(),
           canvas: String.t() | nil,
           posture: Prima.Layout.posture_name(),
-          replacements: [replacement()]
+          replacements: [replacement()],
+          ended: [key()]
         }
 
   # The picture types (`picture?/1`).
@@ -321,7 +322,8 @@ defmodule Prism.Frames do
             dropped: 0,
             canvas: nil,
             posture: "desk",
-            replacements: []
+            replacements: [],
+            ended: []
 
   # ============================================================================
   # Pure: reading
@@ -385,6 +387,14 @@ defmodule Prism.Frames do
   @spec take_replacements(t()) :: {[replacement()], t()}
   def take_replacements(%__MODULE__{replacements: replacements} = t),
     do: {replacements, %{t | replacements: []}}
+
+  @doc """
+  The visits ended because their credential was found revoked
+  (`end_visit/3`), and the value without them: the view tells the person
+  once and keeps none.
+  """
+  @spec take_ended(t()) :: {[key()], t()}
+  def take_ended(%__MODULE__{ended: ended} = t), do: {ended, %{t | ended: []}}
 
   @doc """
   Whether the frame is one the view renews: live, holding a deadline, and
@@ -1038,48 +1048,63 @@ defmodule Prism.Frames do
   @doc """
   Bring every frame's credential in line with its visibility
   (`visibility/1`, `plan/1`): a frame to freeze is suspended, and
-  discarded when the suspension cannot be recorded, but for a visit whose
-  credential was revoked elsewhere, held frozen until the news of its
-  revocation closes it (`PrismWeb.ShellLive`); a frame to thaw is
+  discarded when the suspension cannot be recorded; a frame to thaw is
   resumed, and when that fails its credential is revoked and it shows
-  its refusal.
+  its refusal. A visit whose credential either finds revoked ends
+  (`end_visit/3`), and what it covered is settled in its place.
   """
   @spec settle(Context.t(), t()) :: t()
   def settle(%Context{} = ctx, %__MODULE__{} = t) do
     t = visibility(t)
 
-    Enum.reduce(plan(t), t, fn
-      {:freeze, key}, t ->
-        frame = get(t, key)
+    settled =
+      Enum.reduce(plan(t), t, fn
+        {:freeze, key}, t ->
+          frame = get(t, key)
 
-        case TinctureAuth.suspend_frame(ctx, frame.credential_id) do
-          {:ok, _row} ->
-            freeze(t, key)
+          case TinctureAuth.suspend_frame(ctx, frame.credential_id) do
+            {:ok, _row} -> freeze(t, key)
+            {:error, :revoked} when is_binary(frame.share) -> ended(t, key)
+            {:error, _reason} -> drop(ctx, t, key)
+          end
 
-          # A visit revoked elsewhere stays held, frozen, for the news of
-          # its revocation, which closes it and tells the person once
-          # (`PrismWeb.ShellLive`).
-          {:error, :revoked} when is_binary(frame.share) ->
-            freeze(t, key)
+        {:thaw, key}, t ->
+          {_resumed, t} = resume(ctx, t, key)
+          t
+      end)
 
-          {:error, _reason} ->
-            drop(ctx, t, key)
-        end
-
-      {:thaw, key}, t ->
-        {_resumed, t} = resume(ctx, t, key)
-        t
-    end)
+    if length(settled.ended) > length(t.ended), do: settle(ctx, settled), else: settled
   end
 
+  @doc """
+  End the visit under `key`, whose credential was found revoked: the
+  frame is forgotten, its credential left as the revocation left it, and
+  the visit is kept for `take_ended/1`, by which the view tells the person
+  once. Visibility then settles. A frame no longer held, or one that is
+  no visit, changes nothing.
+  """
+  @spec end_visit(Context.t(), t(), key()) :: t()
+  def end_visit(%Context{} = ctx, %__MODULE__{} = t, key) do
+    case get(t, key) do
+      %{share: share} when is_binary(share) -> settle(ctx, ended(t, key))
+      _none -> t
+    end
+  end
+
+  defp ended(t, key), do: %{forget(t, key) | ended: [key | t.ended]}
+
   # The frozen frame under `key` resumed: live with its bearer rotated, or,
-  # refused, its credential revoked and the frame showing the refusal.
+  # refused, its credential revoked and the frame showing the refusal; a
+  # visit whose credential was revoked ends (`end_visit/3`).
   defp resume(ctx, t, key) do
     frame = get(t, key)
 
     case TinctureAuth.resume_frame(ctx, frame.credential_id) do
       {:ok, minted} ->
         {:ok, t |> thaw(key) |> rotated(key, minted)}
+
+      {:error, :revoked} when is_binary(frame.share) ->
+        {:error, ended(t, key)}
 
       {:error, reason} ->
         revoke(ctx, frame.credential_id)
@@ -1098,6 +1123,7 @@ defmodule Prism.Frames do
   | `:unavailable`, `:not_owner`, `:identity_stale` | `:retry` |
   | `:suspended` | `:stale` |
   | `:expired` | `:expired`, left to expire |
+  | `:revoked`, for a visit | `:refused`: the visit ends (`end_visit/3`) |
   | any standing or identity refusal | `:refused`: revoked, showing it |
   """
   @spec renew(Context.t(), t(), String.t(), DateTime.t()) :: {renewal(), t()}
@@ -1132,6 +1158,9 @@ defmodule Prism.Frames do
 
       {:error, :expired} ->
         {:expired, t}
+
+      {:error, :revoked} when is_binary(frame.share) ->
+        {:refused, end_visit(ctx, t, key)}
 
       {:error, reason} ->
         revoke(ctx, frame.credential_id)

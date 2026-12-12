@@ -2588,6 +2588,80 @@ defmodule PrismWeb.ShellCanvasTest do
       assert told == List.duplicate({true, Prima.Refusal.message(:identity_stale)}, 2)
     end
 
+    test "a visit revoked while the person's identity is paused ends at their next act once " <>
+           "the identity is fresh, and says the words",
+         %{conn: conn, user: user, everyone: share, ada_person: ada_person} do
+      stale_identity = pausable_identity!(ada_person.instance, user)
+      view = shell!(conn)
+      render_hook(view, "focus_named", %{"publisher" => "local", "name" => "clock"})
+      %{id: clock_id, key: clock_key} = Frames.active(frames(view))
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{state: :live} = Frames.get(frames(view), {:full, share.id})
+
+      stale_identity.(true)
+      :ok = Sanctum.Shares.revoke(ada_person, share.id)
+      render(view)
+      assert %{state: :live} = Frames.get(frames(view), {:full, share.id})
+      assert flash(view) == Prima.Refusal.message(:identity_stale)
+
+      stale_identity.(false)
+      render_hook(view, "focus_named", %{"publisher" => "local", "name" => "clock"})
+      assert Frames.get(frames(view), {:full, share.id}) == nil
+      assert flash(view) == "This tincture is no longer shared with you."
+      assert %{state: :live, id: ^clock_id} = Frames.get(frames(view), clock_key)
+    end
+
+    test "a visit whose credential was revoked unannounced ends, and says the words once, when " <>
+           "another window's opening hides it",
+         %{conn: conn, user: user, everyone: share} do
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{id: visit_id, credential_id: credential} = Frames.active(frames(view))
+
+      revoke!(visit_id)
+      render_hook(view, "focus_named", %{"publisher" => "local", "name" => "clock"})
+      assert Frames.get(frames(view), {:full, share.id}) == nil
+      refute Map.has_key?(assigns(view).renewals, visit_id)
+      assert flash(view) == "This tincture is no longer shared with you."
+      assert %{state: :live, share: nil} = Frames.active(frames(view))
+
+      # Its news, late, says nothing more.
+      render_click(view, "lv:clear-flash", %{"key" => "error"})
+      send(view.pid, Cyfr.Bus.FrameCredential.new(:revoked, user.user_id, credential))
+      render(view)
+      assert flash(view) == nil
+    end
+
+    test "a hidden visit whose credential was revoked unannounced ends, and says the words, " <>
+           "when it is shown again",
+         %{conn: conn, everyone: share} do
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{id: visit_id} = Frames.active(frames(view))
+      render_hook(view, "focus_named", %{"publisher" => "local", "name" => "clock"})
+      assert %{state: :frozen} = Frames.get(frames(view), {:full, share.id})
+
+      revoke!(visit_id)
+      close_active!(view)
+      assert Frames.get(frames(view), {:full, share.id}) == nil
+      assert flash(view) == "This tincture is no longer shared with you."
+    end
+
+    test "a visit whose credential was revoked unannounced ends, and says the words, when its " <>
+           "renewal is refused",
+         %{conn: conn, everyone: share} do
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{id: visit_id, deadline: deadline} = Frames.active(frames(view))
+      {_timer, token} = assigns(view).renewals[visit_id]
+
+      revoke!(visit_id)
+      send(view.pid, {:frame_renewal, visit_id, deadline, token})
+      render(view)
+      assert Frames.get(frames(view), {:full, share.id}) == nil
+      assert flash(view) == "This tincture is no longer shared with you."
+    end
+
     test "the owner's own address opens their own window, no frame naming the share and no use",
          %{ada_conn: ada_conn, everyone: share} do
       view = shell!(ada_conn)
