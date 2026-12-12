@@ -15,6 +15,11 @@ defmodule PrismWeb.CompendiumLive do
   # nil-collapses-to-local policy question.
   @local_publisher Prima.EntryPath.default_publisher()
 
+  # What a pull does to what the person holds, said before Update is
+  # pressed and after any pull: it lands beside, never over.
+  @kept_words "Your copies and their edits stay in the versions you hold; " <>
+                "runs that name no version use the newest installed copy."
+
   @impl true
   def mount(_params, _session, socket) do
     if connected?(socket) do
@@ -414,7 +419,7 @@ defmodule PrismWeb.CompendiumLive do
      |> assign(:progress_id, nil)
      |> assign(:progress_log, [])
      |> fetch_entries()
-     |> put_flash(:info, "Pulled #{named(ref)}")}
+     |> put_flash(:info, "Pulled #{named(ref)}. " <> @kept_words)}
   end
 
   def handle_info({:pull_complete, ref, {:error, reason}}, socket) do
@@ -737,23 +742,21 @@ defmodule PrismWeb.CompendiumLive do
   defp entry_field(_, _), do: nil
 
   # The ref of the newest shipped version of a row's line that the
-  # athanor does not hold yet — what Update pulls, and what the line's
-  # update badge says waits — or nil. It asks nothing of the row's
-  # provenance: a copy of a version the bundle has since retired reads as
-  # the athanor's own, and Update copies the newer version in beside it,
-  # never over it, so an edited copy keeps its edits. A remote row's line
-  # ships nothing, and a line whose newest shipped version is already
-  # held has nothing to update to.
-  defp newer_shipped_ref(ver, versions) do
-    with [newest | _] <- entry_field(ver, :shipped_versions) || [],
-         true <- Prima.Semver.strictly_newer?(newest, entry_field(ver, :version)),
-         false <- Enum.any?(versions, &(entry_field(&1, :version) == newest)),
+  # athanor does not hold — what Update pulls — or nil. The row's
+  # `superseded` (`Compendium.Provenance.annotate/2`) is the one
+  # definition: the line's update badge and the button both read it here,
+  # so neither shows without the other.
+  defp newer_shipped_ref(ver) do
+    with true <- entry_field(ver, :superseded),
+         [newest | _] <- entry_field(ver, :shipped_versions),
          {:ok, cref} <- Prima.EntryRef.parse(entry_ref(ver)) do
       Prima.EntryRef.to_string(%Prima.EntryRef{cref | version: newest})
     else
       _ -> nil
     end
   end
+
+  defp kept_words, do: @kept_words
 
   defp shipped_version(ref) do
     case Prima.EntryRef.parse(ref) do
@@ -1077,11 +1080,7 @@ defmodule PrismWeb.CompendiumLive do
                           </span>
                           <span
                             :if={
-                              Enum.any?(
-                                group.versions,
-                                &(newer_shipped_ref(&1, group.versions) ||
-                                    entry_field(&1, :upstream_superseded))
-                              )
+                              Enum.any?(group.versions, &newer_shipped_ref/1)
                             }
                             class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-900/50 text-emerald-300"
                             title="a newer shipped version exists"
@@ -1199,7 +1198,7 @@ defmodule PrismWeb.CompendiumLive do
                                       </td>
                                       <td class="px-3 py-2 text-right">
                                         <div class="flex items-center justify-end gap-1">
-                                          <% newer_ref = newer_shipped_ref(ver, @expanded_versions) %>
+                                          <% newer_ref = newer_shipped_ref(ver) %>
                                           <span
                                             :if={newer_ref && MapSet.member?(@pulling, newer_ref)}
                                             class="text-xs text-emerald-400 animate-pulse"
@@ -1263,6 +1262,13 @@ defmodule PrismWeb.CompendiumLive do
                                 </tbody>
                               </table>
                             </div>
+                            <p
+                              :if={Enum.any?(@expanded_versions, &newer_shipped_ref/1)}
+                              data-test="update-note"
+                              class="mt-2 text-xs text-gray-400"
+                            >
+                              Update copies the newer version in beside the one you hold. {kept_words()}
+                            </p>
                             <!-- Progress log for push/pull -->
                             <div
                               :if={@progress_log != []}

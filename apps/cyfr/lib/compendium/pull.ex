@@ -69,6 +69,12 @@ defmodule Compendium.Pull do
   version. Its baseline consent is `Compendium.Provisioning.install_shipped/2`'s
   to mint, as the first fill did for what shipped then.
 
+  The copy lands beside what the athanor holds, never over it: a version
+  the athanor already holds anything of — registered, an unbuilt draft,
+  edited or not — is refused `{:error, :exists}` by the write itself
+  (`Arca.Overlay.pull_shipped/3`'s `if_absent: true`), with nothing
+  written. Reset is the one way back to the shipped bytes.
+
   `{:error, :not_shipped}` when the seed carries no such version;
   `{:error, :not_local}` for a ref outside the `local` namespace.
 
@@ -92,7 +98,7 @@ defmodule Compendium.Pull do
            Arca.Overlay.pull_shipped(
              Sanctum.Context.actor(ctx),
              unit,
-             Keyword.take(opts, [:claim])
+             [if_absent: true] ++ Keyword.take(opts, [:claim])
            ),
          {:ok, _} <- Compendium.Registry.register_from_arca(ctx, unit) do
       pulled = %Prima.EntryRef{cref | version: version}

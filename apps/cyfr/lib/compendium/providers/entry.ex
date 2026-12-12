@@ -1101,6 +1101,13 @@ defmodule Compendium.Providers.Entry do
       "#{reference} is not a version the server ships — a local entry comes from " <>
         "your tree, never pulled; only shipped versions are pulled from the seed"
 
+  # The athanor holds something of that version already — the person's
+  # copy, a draft of it, edited or not: a pull never lands over it.
+  defp shipped_pull_error(reference, :exists),
+    do:
+      "#{reference} was not copied: a copy of that version is already yours here, " <>
+        "and nothing was written over it."
+
   # The athanor is being filled by a background attempt, a sign-in retry or a
   # boot sync. The copy mints consent, so it waits for none of them — and a
   # person can simply ask again.

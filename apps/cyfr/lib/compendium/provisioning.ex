@@ -456,7 +456,9 @@ defmodule Compendium.Provisioning do
   # What the athanor already chose, restored: a shipped version its rows
   # name but its tree lacks. A newer shipped version with no row is left
   # available.
-  # Each copy is the sync's, published only under its claim and slot.
+  # Each copy is the sync's, published only under its claim and slot, and
+  # an install: a unit the athanor holds anything of by the time the copy
+  # lands — a damaged copy included — is left as it stands.
   defp heal_shipped(ctx, athanor_id, claim) do
     actor = Context.actor(ctx)
 
@@ -473,7 +475,7 @@ defmodule Compendium.Provisioning do
         end)
 
       for {unit, :available} <- statuses, MapSet.member?(registered, unit) do
-        case Arca.Overlay.pull_shipped(actor, unit, claim: fence(claim)) do
+        case Arca.Overlay.pull_shipped(actor, unit, claim: fence(claim), if_absent: true) do
           :ok ->
             Logger.info("[Provisioning] #{athanor_id}: restored shipped #{Enum.join(unit, "/")}")
 
