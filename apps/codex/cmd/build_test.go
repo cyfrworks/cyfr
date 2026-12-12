@@ -19,10 +19,21 @@ func TestBuildValidate_ExitsNonZeroWhenNotValid(t *testing.T) {
 
 	invalid := newCLIServer(t, "", `{"valid":false,"reason":"invalid_wasm"}`)
 	out, err := runCLI(t, invalid, "build", "validate", "AAAA")
-	if err == nil || ExitStatus(err) != exitFailure || err.Error() != "The binary is not valid WASM: invalid_wasm" {
+	if err == nil || ExitStatus(err) != exitFailure || err.Error() != "invalid_wasm" {
 		t.Fatalf("a binary that is not valid answered %v, want exit 1 with its reason:\n%s", err, out)
 	}
 	if !strings.Contains(out, "valid:") {
 		t.Errorf("the answer was not shown before the failure:\n%s", out)
+	}
+}
+
+// The refusal the server gave is the failure's whole line: a core module is
+// not called "not valid WASM" before its own sentence says what it is.
+func TestBuildValidate_PrintsTheRefusalAsGiven(t *testing.T) {
+	refusal := "The binary is a core WebAssembly module, not a component; CYFR registers and runs WebAssembly components only."
+	srv := newCLIServer(t, "", `{"valid":false,"reason":"core_module","message":"`+refusal+`"}`)
+	_, err := runCLI(t, srv, "build", "validate", "AGFzbQEAAAA=")
+	if err == nil || err.Error() != refusal {
+		t.Fatalf("a core module answered %v, want %q", err, refusal)
 	}
 }
