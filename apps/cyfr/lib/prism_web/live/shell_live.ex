@@ -759,8 +759,14 @@ defmodule PrismWeb.ShellLive do
       else: {:noreply, handle_keynav(socket, key)}
   end
 
-  def handle_event("close_active_tincture", _params, socket) do
-    {:noreply, close_active_tincture(socket)}
+  # A Close press names the window it was made on (`PrismWeb.CanvasLive`):
+  # it closes that window while it is the one shown and nothing else, so a
+  # press on its way when a revocation took that window away closes none.
+  def handle_event("close_active_tincture", %{"frame" => frame_id}, socket) do
+    case Frames.active(socket.assigns.frames) do
+      %{id: ^frame_id} -> {:noreply, close_active_tincture(socket)}
+      _gone -> {:noreply, socket}
+    end
   end
 
   # Shell events

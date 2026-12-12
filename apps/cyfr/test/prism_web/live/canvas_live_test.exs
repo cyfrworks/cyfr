@@ -194,6 +194,13 @@ defmodule PrismWeb.CanvasLiveTest do
 
   defp frames(view), do: :sys.get_state(view.pid).socket.assigns.frames
 
+  # A press of the shown window's Close, which names that window.
+  defp close_active!(view),
+    do:
+      render_click(view, "close_active_tincture", %{
+        "frame" => Prism.Frames.active(frames(view)).id
+      })
+
   # The opening tag of the wrapper around frame `frame_id`.
   defp wrapper_tag(html, frame_id) do
     [tag] = Regex.run(~r/<div[^>]*data-canvas-frame="#{frame_id}"[^>]*>/, html)
@@ -551,7 +558,7 @@ defmodule PrismWeb.CanvasLiveTest do
     column_id = column.id
     assert_push_event(view, "frame_state", %{frame: ^column_id, state: "frozen"})
 
-    render_click(view, "close_active_tincture", %{})
+    close_active!(view)
     assert %{state: :live, visible: true} = by_key(view, column.key)
 
     assert {:ok, _} =

@@ -130,6 +130,13 @@ defmodule PrismWeb.ShellFrameTest do
   end
 
   defp opened(view), do: view |> assigns() |> Map.fetch!(:frames) |> Prism.Frames.list()
+
+  # A press of the shown window's Close, which names that window.
+  defp close_active!(view) do
+    %{id: id} = view |> assigns() |> Map.fetch!(:frames) |> Prism.Frames.active()
+    render_click(view, "close_active_tincture", %{"frame" => id})
+  end
+
   defp dropped(view), do: view |> assigns() |> Map.fetch!(:frames) |> Prism.Frames.dropped()
 
   # The card id of the active frame's tincture, or nil.
@@ -410,7 +417,7 @@ defmodule PrismWeb.ShellFrameTest do
 
       open!(view, "again-dash")
       first = frame_id(view, "again-dash")
-      render_click(view, "close_active_tincture", %{})
+      close_active!(view)
       assert row(first).state == "revoked"
 
       open!(view, "again-dash")
@@ -742,7 +749,7 @@ defmodule PrismWeb.ShellFrameTest do
 
       # Within thirty seconds of its deadline: nothing more is armed, and
       # the credential expires at its deadline.
-      render_click(view, "close_active_tincture", %{})
+      close_active!(view)
       deadline_setting!(2)
       open!(view, "near-dash")
       near = frame_id(view, "near-dash")

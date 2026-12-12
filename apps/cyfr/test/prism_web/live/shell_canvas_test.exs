@@ -334,6 +334,11 @@ defmodule PrismWeb.ShellCanvasTest do
 
   defp assigns(%Phoenix.LiveViewTest.View{pid: pid}), do: :sys.get_state(pid).socket.assigns
   defp frames(view), do: assigns(view).frames
+
+  # A press of the shown window's Close, which names that window.
+  defp close_active!(view),
+    do: render_click(view, "close_active_tincture", %{"frame" => Frames.active(frames(view)).id})
+
   defp canvas(view, id \\ "daily"), do: Frames.get(frames(view), {:canvas, id})
   defp validation(view, id \\ "daily"), do: Frames.get(frames(view), {:validation, id})
   defp opened(view), do: Frames.list(frames(view))
@@ -644,7 +649,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
   # The hidden daily canvas shown again as `hidden_canvas!/5` hid it.
   defp show_again!(view, :switch), do: render_hook(view, "switch_canvas", %{"canvas" => "daily"})
-  defp show_again!(view, :full_frame), do: render_click(view, "close_active_tincture", %{})
+  defp show_again!(view, :full_frame), do: close_active!(view)
 
   # A shell whose daily canvas opened hidden: a full frame its own open
   # put over it is shown when the layout gives the daily thread another
@@ -930,7 +935,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert %{state: :live, visible: true, placement: :full} =
                Frames.get(frames(view), {:app, "daily", "t:local.app-dash"})
 
-      render_click(view, "close_active_tincture", %{})
+      close_active!(view)
       assert %{id: ^id, state: :live, visible: true} = canvas(view)
       assert row(id).state == "active"
     end
@@ -968,7 +973,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
       refute has_element?(view, "#chat-overlay")
 
-      render_click(view, "close_active_tincture", %{})
+      close_active!(view)
       refute has_element?(view, ~s([data-canvas-place="canvas"][inert]))
     end
 
@@ -1946,7 +1951,7 @@ defmodule PrismWeb.ShellCanvasTest do
                Frames.get(frames(view), {:app, "daily", "t:local.full-dash"})
 
       # Closing it closes the app on the layout too.
-      render_click(view, "close_active_tincture", %{})
+      close_active!(view)
       assert Frames.get(frames(view), {:app, "daily", "t:local.full-dash"}) == nil
 
       canvas_verb!(view, id, :open, %{"ref" => "t:local.loose-dash"})
@@ -2369,7 +2374,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert assigns(view).credential_prompts == %{}
       assert assigns(view).requests == %{}
 
-      render_click(view, "close_active_tincture", %{})
+      close_active!(view)
 
       assert %{state: :live, visible: true} = Frames.get(frames(view), {:full, share_id})
       refute_push_event(view, "frame_credential", %{}, 50)
@@ -2439,6 +2444,35 @@ defmodule PrismWeb.ShellCanvasTest do
       assert Frames.get(frames(view), {:full, share.id}) == nil
       refute Enum.any?(opened(view), &(&1.share != nil))
       assert flash(view) == "This tincture is no longer shared with you."
+    end
+
+    test "a Close pressed on a visit and reaching the shell after its revocation closes no " <>
+           "other window",
+         %{conn: conn, everyone: share, ada_person: ada_person} do
+      view = shell!(conn)
+      render_hook(view, "focus_named", %{"publisher" => "local", "name" => "clock"})
+      %{id: clock_id, key: clock_key} = Frames.active(frames(view))
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{id: visit_id} = Frames.active(frames(view))
+
+      # The press as the visit's capsule makes it, sent before the
+      # revocation's patch reached the browser.
+      [button] =
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(~s(#capsule-#{visit_id} button[aria-label="Close tincture"]))
+        |> Enum.to_list()
+
+      [event] = LazyHTML.attribute(button, "phx-click")
+      [attributes] = LazyHTML.attributes(button)
+      params = for {"phx-value-" <> key, value} <- attributes, into: %{}, do: {key, value}
+
+      :ok = Sanctum.Shares.revoke(ada_person, share.id)
+      render_click(view, event, params)
+
+      assert Frames.get(frames(view), {:full, share.id}) == nil
+      assert %{state: :live, visible: true, id: ^clock_id} = Frames.get(frames(view), clock_key)
     end
 
     test "the owner's own address opens their own window, no frame naming the share and no use",
@@ -3415,7 +3449,7 @@ defmodule PrismWeb.ShellCanvasTest do
       # Shown, however near the end of a period counted from its open that
       # is: the whole period runs from its showing.
       shown_at = System.monotonic_time(:millisecond)
-      render_click(view, "close_active_tincture", %{})
+      close_active!(view)
       assert %{id: ^id, state: :live, visible: true} = canvas(view)
       assert %{^id => {timer, token}} = assigns(view).canvas_deadlines
       assert map_size(assigns(view).canvas_deadlines) == 1
