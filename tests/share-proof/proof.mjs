@@ -1164,6 +1164,9 @@ async function main() {
     // thread, Traders, which the narrowing names.
     bea = await ask({ op: "sign_in", name: "bea" });
     const traders = await ask({ op: "thread", member: bea.user_id, name: "Traders" });
+    // Traders as the administrator's sheet and Shared by you name it: its
+    // title, its other people and the day it was made.
+    const tradersName = `Traders, with @share-proof-bea, made ${traders.made}`;
     await open(admin, vault);
     const audience = admin.locator(`${byYouRow(ai.share)} form[data-test="share-audience-form"]`);
     const offeredTraders = await audience.locator(`option[value="shared_thread:${traders.thread_id}"]`)
@@ -1232,7 +1235,7 @@ async function main() {
     ];
     const notOffered = [{ admitted: false, refusal: "not_offered" }];
     const linesNarrowed = byYouLines([
-      [ai.share, "active", "Company AI, shared with Traders, 3 today, at most 3 a person a day"],
+      [ai.share, "active", `Company AI, shared with ${tradersName}, 3 today, at most 3 a person a day`],
       [mail.share, "active", "Company Mail, shared with everyone, 0 today, no cap"],
     ]);
     const narrowedState = await stateHolds();
@@ -1279,7 +1282,7 @@ async function main() {
     model.ana.shared = [];
     model.bea.shared = [ai.share];
     const linesRevoked = byYouLines([
-      [ai.share, "active", "Company AI, shared with Traders, 3 today, at most 3 a person a day"],
+      [ai.share, "active", `Company AI, shared with ${tradersName}, 3 today, at most 3 a person a day`],
       [mail.share, "revoked", "Company Mail, shared with everyone, revoked"],
     ]);
     const revokedState = await stateHolds();
@@ -1327,7 +1330,7 @@ async function main() {
     };
     model.bea.shared = { refused: "denied" };
     const linesDenied = byYouLines([
-      [ai.share, "active", "Company AI, shared with Traders, 4 today, at most 3 a person a day"],
+      [ai.share, "active", `Company AI, shared with ${tradersName}, 4 today, at most 3 a person a day`],
       [mail.share, "revoked", "Company Mail, shared with everyone, revoked"],
     ]);
     const deniedState = await stateHolds();

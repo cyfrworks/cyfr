@@ -3073,6 +3073,11 @@ defmodule PrismWeb.SystemLayer do
 
   defp body(assigns), do: ~H""
 
+  # The details a card draws open, never under Details: a share's chat and
+  # its "Before you share" lines, which only a share's preview carries
+  # (`Sanctum.Shares`).
+  @open_details ~w(chat warnings)
+
   attr :preview, :map, required: true
   attr :words, :map, default: nil
   attr :consequence, :string, default: nil
@@ -3081,27 +3086,38 @@ defmodule PrismWeb.SystemLayer do
   attr :test, :string, required: true
 
   # A change as CYFR stored or built it: the facts its approval binds
-  # open (what it concerns, where, and a program's consequence), and under
-  # Details each detail by the label its operation's words give it, the
-  # operation's name only when it declares no words, and the frame that
-  # asked. Details is closed as each card opens and left as the person
-  # sets it.
+  # open (what it concerns, where, a share's chat and its warnings, and a
+  # program's consequence), and under Details each other detail by the
+  # label its operation's words give it, the operation's name only when it
+  # declares no words, and the frame that asked. Details is closed as each
+  # card opens and left as the person sets it: a share's confirm is the
+  # share, so its chat and its warnings are read before the passkey.
   defp facts(assigns) do
+    {open, closed} =
+      (assigns.preview["details"] || %{})
+      |> Enum.sort()
+      |> Enum.map(fn {name, value} -> {name, label(assigns.words, name), value} end)
+      |> Enum.split_with(fn {name, _label, _value} -> name in @open_details end)
+
     assigns =
       assign(assigns,
-        details:
-          for {name, value} <- Enum.sort(assigns.preview["details"] || %{}) do
-            {label(assigns.words, name), value}
-          end
+        open: open,
+        details: for({_name, label, value} <- closed, do: {label, value})
       )
 
     ~H"""
     <div class="space-y-2" data-test={@test}>
-      <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+      <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm" data-test="confirmation-facts">
         <dt :if={@preview["resource"]} class="text-gray-400">Concerning</dt>
         <dd :if={@preview["resource"]} class="[overflow-wrap:anywhere]">{@preview["resource"]}</dd>
         <dt class="text-gray-400">In</dt>
         <dd class="[overflow-wrap:anywhere]">{@preview["athanor"]} at {@preview["home"]}</dd>
+        <%= for {_name, label, value} <- @open do %>
+          <dt class="text-gray-400">{label}</dt>
+          <dd class="[overflow-wrap:anywhere]">
+            <span :for={line <- List.wrap(value)} class="block">{line}</span>
+          </dd>
+        <% end %>
       </dl>
       <p :if={@consequence} class="text-sm" data-test="confirmation-consequence">
         {@consequence}

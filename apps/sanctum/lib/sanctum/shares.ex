@@ -356,6 +356,24 @@ defmodule Sanctum.Shares do
   end
 
   @doc """
+  The open chats the context's person sits in, each `%{id, name}` by the
+  name a share's card gives it (a pair by its other person, a chat with
+  people by its title, its other people and the day it was made), the
+  latest message first: what the sharing sheet offers. A store that
+  cannot answer is `{:error, :unavailable}`, never a shorter list.
+  """
+  @spec chats(Context.t()) :: {:ok, [%{id: String.t(), name: String.t()}]} | {:error, term()}
+  def chats(%Context{} = ctx) do
+    with :ok <- person(ctx),
+         {:ok, threads} <- unavailable(Sanctum.SharedThreads.list(ctx.instance, ctx.user_id)) do
+      collect(for(%{status: "active"} = thread <- threads, do: thread), fn thread ->
+        with {:ok, name} <- unavailable(chat_name(ctx, thread)),
+             do: {:ok, %{id: thread.id, name: name}}
+      end)
+    end
+  end
+
+  @doc """
   Every tincture share offered to the context's person now, newest
   first, each `%{id, publisher, name, owner_name, audience, thread_id}`:
   active, to an audience holding the person, not their own, and its owner
@@ -1189,22 +1207,42 @@ defmodule Sanctum.Shares do
   defp sharing_details(to, caps), do: Map.merge(to, cap_details(caps))
 
   # Who a share is offered to, as its owner reads it: everyone, or a chat
-  # by the name the owner's own seat there reads (a pair by its other
-  # person), so two chats never show one card; the confirmation's
-  # arguments bind the chat's id. A chat the owner holds no seat in is
-  # refused as the store refuses it.
+  # by its name (`chat_name/2`), cut to the preview's bound; the
+  # confirmation's arguments bind the chat's id. A chat the owner holds no
+  # seat in is refused as the store refuses it.
   defp audience_shown(_ctx, %{audience: "everyone"}), do: {:ok, %{"audience" => "everyone"}}
 
   defp audience_shown(ctx, %{audience: "thread", thread_id: thread_id}) do
-    case Sanctum.SharedThreads.get(ctx.instance, ctx.user_id, thread_id) do
-      {:ok, thread} -> {:ok, %{"audience" => "thread", "chat" => chat_name(thread)}}
+    with {:ok, thread} <- Sanctum.SharedThreads.get(ctx.instance, ctx.user_id, thread_id),
+         {:ok, name} <- chat_name(ctx, thread) do
+      {:ok, %{"audience" => "thread", "chat" => fitted(name)}}
+    else
       {:error, {:not_found, _what, _id}} -> {:error, :not_member}
       {:error, _unanswered} -> {:error, :unavailable}
     end
   end
 
-  defp chat_name(%{kind: "pair", with: %{name: name}}), do: name
-  defp chat_name(%{title: title}), do: title
+  # A chat as the person sharing into it reads it, on the sharing sheet
+  # and on the share's card alike, so two chats of one title read apart:
+  # a pair by its other person; a chat with people by its title, the
+  # others seated in it now, oldest seat first, and the day it was made
+  # (UTC), "studio, with Mira, Pell and Oren, made 11 December".
+  defp chat_name(_ctx, %{kind: "pair", with: %{name: name}}), do: {:ok, name}
+
+  defp chat_name(ctx, %{id: id, title: title, created_at: made}) do
+    with {:ok, people} <- Sanctum.SharedThreads.people(ctx.instance, ctx.user_id, id) do
+      others =
+        for %{status: "active", user_id: user, name: name} <- people,
+            user != ctx.user_id,
+            do: name
+
+      with_them = if others == [], do: "", else: ", with " <> and_list(others)
+      {:ok, "#{title}#{with_them}, made #{Calendar.strftime(made, "%-d %B")}"}
+    end
+  end
+
+  defp and_list([one]), do: one
+  defp and_list(names), do: Enum.join(Enum.drop(names, -1), ", ") <> " and " <> List.last(names)
 
   defp cap_details(caps) when map_size(caps) == 0, do: %{}
 

@@ -142,6 +142,9 @@ defmodule Sanctum.SharesTest do
     )
   end
 
+  # The day a chat was made, as its name on a share's card says it.
+  defp day(thread), do: Calendar.strftime(thread.created_at, "%-d %B")
+
   # A shared thread `creator` made, with `members` seated in it by them.
   defp thread!(creator, members \\ []) do
     {:ok, thread} = SharedThreads.create(creator.instance, creator.user_id, "Traders #{uniq()}")
@@ -1086,7 +1089,7 @@ defmodule Sanctum.SharesTest do
     # never a value: the entry it offers or the share it moves, the
     # audience it becomes and the caps it sets.
     test "a credential_sharing confirmation's preview names the sharing it confirms, never a " <>
-           "value or a person",
+           "value or a person's id",
          %{terry: terry, alice: alice} do
       traders = thread!(terry, [alice])
       entry = key!(terry)
@@ -1110,7 +1113,7 @@ defmodule Sanctum.SharesTest do
             {created, "share.create", entry.name,
              %{
                "audience" => "thread",
-               "chat" => traders.title,
+               "chat" => "#{traders.title}, with Alice, made #{day(traders)}",
                "person_daily" => "5",
                "total_daily" => "no limit",
                "warnings" => [
@@ -1646,7 +1649,7 @@ defmodule Sanctum.SharesTest do
             {created, "share.create",
              Map.merge(card, %{
                "audience" => "thread",
-               "chat" => traders.title,
+               "chat" => "#{traders.title}, with Alice, made #{day(traders)}",
                "person_daily" => "5",
                "total_daily" => "no limit"
              })},
@@ -1698,14 +1701,25 @@ defmodule Sanctum.SharesTest do
     end
 
     # The owner's confirm on the card is the share: one into a chat names
-    # the chat as its owner reads it, a pair by its other person, so two
-    # chats never show one card.
+    # the chat as its owner reads it, a pair by its other person, a chat
+    # with people by its title, its other people and the day it was made,
+    # so two chats of one title never show one card; the sharing sheet
+    # offers each chat by the same name.
     test "a share into a chat names the chat on its card as its owner reads it, a pair by " <>
-           "its other person; a move names the chat it moves to",
+           "its other person, a chat with people by its title, its people and its day, as " <>
+           "the sheet offers it; a move names the chat it moves to",
          %{terry: terry, alice: alice} do
       reference = tincture!(terry)
       traders = thread!(terry, [alice])
-      bakers = thread!(terry, [person!("Bob")])
+      bob = person!("Bob")
+      {:ok, bakers} = SharedThreads.create(terry.instance, terry.user_id, traders.title)
+
+      {:ok, :added} =
+        SharedThreads.add(terry.instance, terry.user_id, bakers.id, user_id: bob.user_id)
+
+      {:ok, :added} =
+        SharedThreads.add(terry.instance, terry.user_id, bakers.id, user_id: alice.user_id)
+
       {:ok, pair} = SharedThreads.pair(terry.instance, terry.user_id, alice.user_id)
 
       card = fn thread ->
@@ -1719,11 +1733,20 @@ defmodule Sanctum.SharesTest do
         Jason.decode!(confirmation!(terry, id).preview)["details"]
       end
 
+      named = %{
+        traders.id => "#{traders.title}, with Alice, made #{day(traders)}",
+        bakers.id => "#{traders.title}, with Bob and Alice, made #{day(bakers)}",
+        pair.id => "Alice"
+      }
+
       assert %{"audience" => "thread", "chat" => chat} = card.(traders)
-      assert chat == traders.title
-      assert card.(bakers)["chat"] == bakers.title
+      assert chat == named[traders.id]
+      assert card.(bakers)["chat"] == named[bakers.id]
       assert card.(pair)["chat"] == "Alice"
       refute card.(traders) == card.(bakers)
+
+      assert {:ok, chats} = Shares.chats(terry)
+      assert Map.new(chats, &{&1.id, &1.name}) == named
 
       to_traders = %{audience: "thread", thread_id: traders.id}
       share = tincture_share!(terry, reference, to_traders)
@@ -1736,7 +1759,8 @@ defmodule Sanctum.SharesTest do
                  expected: to_traders
                })
 
-      assert Jason.decode!(confirmation!(terry, moved).preview)["details"]["chat"] == bakers.title
+      assert Jason.decode!(confirmation!(terry, moved).preview)["details"]["chat"] ==
+               named[bakers.id]
     end
 
     # No answer the owner could give prevents a share: an item past the

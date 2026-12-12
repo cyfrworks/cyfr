@@ -956,6 +956,12 @@ defmodule PrismWeb.VaultLiveTest do
       %{user: user, conn: conn, own: own, ctx: Sanctum.TestContext.via(ctx, :prism)}
     end
 
+    # Traders as Terry's sharing sheet and Shared by you name it.
+    defp traders_name(traders), do: "Traders, with Alice, made #{day(traders)}"
+
+    # The day a chat was made, as its name says it.
+    defp day(thread), do: Calendar.strftime(thread.created_at, "%-d %B")
+
     # Terry and Alice, each in their own athanor, seated together in the
     # shared thread Traders.
     defp traders! do
@@ -1057,7 +1063,7 @@ defmodule PrismWeb.VaultLiveTest do
              )
 
       assert texts(view, sheet <> " fieldset[data-test=share-audience] label") ==
-               ["Everyone on this CYFR", "Traders"]
+               ["Everyone on this CYFR", traders_name(traders)]
 
       # The caps start empty, and the sheet says what empty, 0 and a number
       # mean; what a share to everyone means it says once everyone is chosen,
@@ -1131,7 +1137,7 @@ defmodule PrismWeb.VaultLiveTest do
       wait_until(fn -> has_element?(view, by_you(share)) end, 2_000, "the row")
 
       assert texts(view, by_you(share) <> ~s( [data-test="share-line"])) ==
-               ["market key, shared with Traders, 0 today, no cap"]
+               ["market key, shared with #{traders_name(traders)}, 0 today, no cap"]
 
       refute has_element?(view, "#system-layer-dialog [data-kind=share]")
       refute render(view) =~ "mk-sentinel"
@@ -1307,7 +1313,7 @@ defmodule PrismWeb.VaultLiveTest do
       offered = [
         {"everyone", "Everyone on this CYFR"},
         {"shared_thread:#{pair.id}", "Alice"},
-        {"shared_thread:#{traders.id}", "Traders"}
+        {"shared_thread:#{traders.id}", traders_name(traders)}
       ]
 
       view |> element(share_button(market)) |> render_click()
@@ -1328,7 +1334,10 @@ defmodule PrismWeb.VaultLiveTest do
           user_id: terry.user.user_id
         )
 
-      joined = [hd(offered), {"shared_thread:#{desk.id}", "Desk"} | tl(offered)]
+      joined = [
+        hd(offered),
+        {"shared_thread:#{desk.id}", "Desk, with Bob, made #{day(desk)}"} | tl(offered)
+      ]
 
       wait_until(
         fn -> audiences(view, picker, &LazyHTML.text/1) == joined end,
@@ -1447,7 +1456,9 @@ defmodule PrismWeb.VaultLiveTest do
       wait_until(
         fn ->
           texts(terry_view, by_you(share) <> ~s( [data-test="share-line"])) ==
-            ["market key, shared with Traders, 0 today, at most 3 a person a day"]
+            [
+              "market key, shared with #{traders_name(traders)}, 0 today, at most 3 a person a day"
+            ]
         end,
         2_000,
         "the caps read again"
@@ -1470,7 +1481,7 @@ defmodule PrismWeb.VaultLiveTest do
       assert has_element?(terry_view, by_you(share) <> ~s([data-status="revoked"]))
 
       assert texts(terry_view, by_you(share) <> ~s( [data-test="share-line"])) ==
-               ["market key, shared with Traders, revoked"]
+               ["market key, shared with #{traders_name(traders)}, revoked"]
 
       refute has_element?(terry_view, revoke)
       wait_until(fn -> not has_element?(alice_view, with_you(share)) end, 2_000, "gone")
@@ -1490,7 +1501,7 @@ defmodule PrismWeb.VaultLiveTest do
 
       assert texts(view, by_you(share) <> ~s( [data-test="share-line"])) ==
                [
-                 "market key, shared with Traders, 0 today, no use a person, at most 10 in all a day"
+                 "market key, shared with #{traders_name(traders)}, 0 today, no use a person, at most 10 in all a day"
                ]
 
       view
@@ -1574,7 +1585,10 @@ defmodule PrismWeb.VaultLiveTest do
 
       {view, _} = vault!(terry)
       line = by_you(share) <> ~s( [data-test="share-line"])
-      assert texts(view, line) == ["the tincture atlas, shared with Traders, 0 today, no cap"]
+
+      assert texts(view, line) == [
+               "the tincture atlas, shared with #{traders_name(traders)}, 0 today, no cap"
+             ]
 
       view
       |> element(by_you(share) <> ~s( form[data-test="share-audience-form"]))
@@ -1592,7 +1606,10 @@ defmodule PrismWeb.VaultLiveTest do
       wait_until(fn -> has_element?(view, preview) end, 2_000, "the widening's card")
       assert has_element?(view, preview, "atlas")
       assert has_element?(view, preview, "Whoever visits it runs it as you")
-      assert texts(view, line) == ["the tincture atlas, shared with Traders, 0 today, no cap"]
+
+      assert texts(view, line) == [
+               "the tincture atlas, shared with #{traders_name(traders)}, 0 today, no cap"
+             ]
 
       Sanctum.TestContext.prove!(terry.ctx, ref)
 
@@ -2203,7 +2220,7 @@ defmodule PrismWeb.VaultLiveTest do
       {view, _} = vault!(terry)
 
       assert texts(view, by_you(share) <> ~s( [data-test="share-line"])) ==
-               ["market key, shared with Traders, revoked"]
+               ["market key, shared with #{traders_name(traders)}, revoked"]
 
       refute has_element?(view, share_button(market))
 
