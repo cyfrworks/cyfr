@@ -1362,17 +1362,11 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       Prima.Test.Env.with_app_env(:cyfr, :locus_runtime_workers, [refused], fn ->
         pane = open_pane(conn, athanor, thread)
 
-        Prima.Test.Wait.wait_until(
-          fn -> not (menu_words(pane) =~ "Reading the models") end,
-          2_000,
-          "the listing's answer"
-        )
+        assert menu_text(pane) =~
+                 "Model default The list of models cannot be read right now. Try again"
 
         pane
       end)
-
-    assert menu_words(pane) =~
-             "Model default The list of models cannot be read right now. Try again"
 
     assert has_element?(pane, "textarea[name=message]")
 
@@ -1386,16 +1380,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     pane |> element(~s([data-test="models-unread"] button)) |> render_click()
     assert has_element?(pane, ~s(select[name="model"] option[value="kept-model-1"]))
     refute has_element?(pane, ~s([data-test="models-unread"]))
-  end
-
-  defp menu_words(pane) do
-    pane
-    |> element(~s([id$="-menu"]))
-    |> render()
-    |> LazyHTML.from_fragment()
-    |> LazyHTML.text()
-    |> String.split()
-    |> Enum.join(" ")
   end
 
   test "a kept model catalogue is read on mount without a run", %{
