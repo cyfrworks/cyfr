@@ -599,4 +599,134 @@ defmodule Compendium.Providers.SourceTest do
       assert {:ok, "fn theirs() {}"} = Arca.get(actor, String.split(file, "/"))
     end
   end
+
+  Code.require_file("../../integration/runtime/support/nested_execution_helper.exs", __DIR__)
+  alias Cyfr.Test.NestedExecution, as: Probe
+
+  # A person's own local reagent, with a schedule, a feed and a webhook on
+  # it: what a delete of its manifest is measured against.
+  describe "a person's entry" do
+    setup do
+      {ctx, user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
+      ctx = %{ctx | origin: :interactive, athanor_id: Sanctum.Test.People.athanor!(user).id}
+      Sanctum.TestContext.ready!(ctx.athanor_id)
+      actor = Sanctum.Context.actor(ctx)
+      :ok = Arca.ensure_roots(actor)
+      name = "manifest-#{System.unique_integer([:positive])}"
+      unit = Arca.Test.UnitFixtures.tenant_entry!(ctx, "r", "local", name, "0.1.0")
+
+      {:ok,
+       ctx: ctx,
+       actor: actor,
+       name: name,
+       ref: "r:local.#{name}:0.1.0",
+       unit: unit,
+       path: Enum.join(unit ++ ["cyfr-manifest.json"], "/")}
+    end
+
+    test "a holder of source.delete deletes the manifest as the Files page's delete does", m do
+      assert {:ok, _} = registered(m)
+      bytes = Arca.Test.UnitFixtures.unit_file!(m.ctx, m.unit, "cyfr-manifest.json")
+      :ok = Probe.publish_probe!(m.ctx, allowed_tools: ["source.delete"])
+      check = registrations(m)
+      assert %{schedule: "active", feed: "active", hook: true} = check.()
+
+      run = Probe.steps([%{"call" => Probe.tool("source", "delete", %{"path" => m.path})}])
+
+      assert {:ok, [%{"ok" => deleted}], %{status: :completed}} =
+               Probe.run_probe(m.ctx, run, execution_id: Prima.UUID7.execution_id())
+
+      assert Jason.decode!(deleted)["deleted"] == m.path
+      assert {:error, :not_found} = registered(m)
+
+      assert {:ok, _} =
+               Source.handle("source", m.ctx, %{
+                 "action" => "write",
+                 "path" => m.path,
+                 "content" => bytes
+               })
+
+      assert {:ok, _} = registered(m)
+      # The registry's own answer to a last version that went: putting
+      # the manifest back restores none of its registrations, as after
+      # the Files page's delete.
+      assert %{schedule: "deleted", feed: :not_found, hook: false} = check.()
+    end
+
+    for skill <- ~w(builder artisan) do
+      @skill skill
+      test "the shipped #{skill} scroll tells Aqua to change the manifest with source", m do
+        :ok = Sanctum.TestContext.shipped!(m.ctx.athanor_id)
+
+        assert {:ok, %{content: words}} =
+                 Aqua.Providers.Aqua.handle("aqua", m.ctx, %{
+                   "action" => "skill_get",
+                   "name" => "cyfr:" <> @skill
+                 })
+
+        refute words =~ "on the Files page"
+        assert words =~ "`cyfr-manifest.json` is written like any other file of the entry"
+      end
+    end
+  end
+
+  defp registered(m), do: Compendium.Registry.get(m.ctx, m.name, "0.1.0", "local", "r")
+
+  defp registrations(m) do
+    {:ok, schedule} =
+      Arca.CronSchedule.create(m.actor, %{
+        user_id: m.ctx.user_id,
+        athanor_id: m.ctx.athanor_id,
+        name: "manifest-nightly",
+        cron_expression: "0 3 * * *",
+        reference: "r:local." <> m.name,
+        resolved_reference: m.ref,
+        next_run_at: DateTime.add(DateTime.utc_now(), 3600, :second),
+        cap: 0
+      })
+
+    {:ok, binding} =
+      Prima.Feed.Binding.validate(%{
+        "name" => m.name,
+        "label" => "Manifest feed",
+        "reference" => "r:local." <> m.name,
+        "function" => "api#run",
+        "args" => %{},
+        "interval_minutes" => 60,
+        "result_shape" => %{"type" => "json"},
+        "actions" => []
+      })
+
+    {:ok, feed} =
+      Arca.CronSchedule.create_feed(m.actor, %{
+        binding: binding,
+        resolved_reference: m.ref,
+        cap: 1000
+      })
+
+    {:ok, _} =
+      Sanctum.TestContext.create_webhook(m.ctx, %{
+        name: "manifest-hook",
+        replay_protection: "none",
+        target_ref: m.ref,
+        function: "api#run"
+      })
+
+    fn ->
+      {:ok, cron} = Arca.CronSchedule.get(m.actor, schedule.id)
+      {:ok, hooks} = Arca.WebhookStorage.list_webhooks(m.actor)
+
+      feed_status =
+        case Arca.CronSchedule.get_feed(m.actor, feed.id) do
+          {:ok, row} -> row.status
+          {:error, :not_found} -> :not_found
+        end
+
+      %{
+        schedule: cron.status,
+        feed: feed_status,
+        hook: Enum.any?(hooks, &(&1.name == "manifest-hook"))
+      }
+    end
+  end
 end

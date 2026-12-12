@@ -160,12 +160,38 @@ defmodule Compendium.ScaffoldTest do
   # ============================================================================
 
   describe "scaffold for a reagent" do
+    test "entry.create's answer tells Aqua it writes the new reagent's manifest with source",
+         %{ctx: ctx} do
+      args = %{"kind" => "r", "name" => "weather-api"}
+      assert {:ok, call} = Aqua.Loop.Binding.resolve("entry.create", args)
+      result = Compendium.Provider.handle("entry", ctx, Map.put(args, "action", "create"))
+      assert {:ok, %{files: files}} = result
+      path = Enum.find(files, &String.ends_with?(&1, "cyfr-manifest.json"))
+
+      assert {:ok, _} =
+               Compendium.Providers.Source.handle("source", ctx, %{
+                 "action" => "write",
+                 "path" => path,
+                 "content" => ~s({"description":"landed"})
+               })
+
+      assert %{text: text, is_error: false} = Aqua.Loop.Binding.render(call, result)
+      refute text =~ "never changes it"
+      assert text =~ "written like any other file of the entry with source"
+    end
+
     test "creates the one reagent template", %{ctx: ctx} do
       assert {:ok, result} = Scaffold.create(ctx, "weather-api", "r", "0.1.0")
       assert result.status == "created"
       assert result.reference == "r:local.weather-api:0.1.0"
       assert is_list(result.files)
-      assert Enum.any?(result.next_steps, &(&1 =~ "cyfr-manifest.json through Files"))
+
+      assert Enum.any?(
+               result.next_steps,
+               &(&1 =~ "cyfr-manifest.json, written like any other file of the entry with source")
+             )
+
+      refute Enum.any?(result.next_steps, &(&1 =~ "never changes it"))
       refute Enum.any?(result.next_steps, &(&1 =~ "Edit cyfr-manifest.json"))
 
       base = ["entries", "local", "r", "weather-api", "0.1.0"]
