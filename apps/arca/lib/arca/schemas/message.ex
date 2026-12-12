@@ -35,9 +35,8 @@ defmodule Arca.Schemas.Message do
   does: a `text` row sent by `system` on a daily thread, its payload's
   `waits_since` the wait it names (`Aqua.Nudge`).
 
-  A call's result, a `tool_result` or a `page_result`, is `proposed`
-  when it offers the person a pack or a share, which the thread shows
-  them as a card.
+  A model's call's result, a `tool_result`, is `proposed` when it offers
+  the person a pack or a share, which the thread shows them as a card.
 
   A `nudge` is the server's line to a quiet workspace thread's Aqua
   (`Aqua.Nudge`), sent by `system` and written in the server's voice:

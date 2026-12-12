@@ -13,6 +13,8 @@ defmodule Aqua.Files.ProviderWritesTest do
   alias Aqua.Providers.Aqua, as: Tool
   alias Sanctum.Visibility
 
+  # The reagent a reagent's run in these tests starts.
+  @child "r:local.child"
   @writes ~w(create update delete reset skill_create skill_update skill_file skill_delete)
   @reads ~w(list get status skill_list skill_get)
 
@@ -212,13 +214,14 @@ defmodule Aqua.Files.ProviderWritesTest do
 
   # One rule for every holder of the tool in a chain the person's session
   # started: a reagent's run under its own grant writes, and so does a run
-  # that reagent started, under the same grant.
+  # that reagent starts, admitted over the edge its grant declares and
+  # writing under the authority its admission returned.
   test "a reagent in a chain the person's session started writes, and so does its child" do
     ctx = Sanctum.TestContext.local(:prism)
     auth = granting(["aqua.skill_create", "aqua.skill_update", "aqua.skill_file"])
     lineage = caller!(ctx, auth)
 
-    in_chain = fn lineage ->
+    in_chain = fn auth, lineage ->
       fn args ->
         Sanctum.Gate.call_in_chain("aqua", Sanctum.Context.enter_guest(ctx), args, auth,
           lineage: lineage
@@ -226,24 +229,38 @@ defmodule Aqua.Files.ProviderWritesTest do
       end
     end
 
-    writes!(ctx, in_chain.(lineage), "root")
+    writes!(ctx, in_chain.(auth, lineage), "root")
 
-    {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
+    {:ok, decision} = Opus.Admission.step_invoke(auth, @child <> ":0.1.0", nil, ctx: ctx)
 
-    child =
-      Opus.Record.new(ctx, "r:local.child:0.1.0", %{"function" => "api#run", "args" => %{}},
-        parent_execution_id: lineage.parent_execution_id,
-        root_execution_id: lineage.root_execution_id,
-        function: "api#run"
+    try do
+      assert decision.authority.depth == 1
+      assert Prima.Authority.current_node(decision.authority) == {:ok, @child}
+
+      {:ok, standing} =
+        Opus.Record.inherited_grant(ctx.instance, ctx.athanor_id, lineage.parent_execution_id)
+
+      child =
+        Opus.Record.new(ctx, @child <> ":0.1.0", %{"function" => "api#run", "args" => %{}},
+          parent_execution_id: lineage.parent_execution_id,
+          root_execution_id: lineage.root_execution_id,
+          function: "api#run"
+        )
+
+      :ok = Opus.Record.write_started(ctx, child, grant: standing)
+
+      writes!(
+        ctx,
+        in_chain.(decision.authority, %{
+          lineage
+          | parent_execution_id: child.id,
+            attempt: child.attempt
+        }),
+        "child"
       )
-
-    :ok = Opus.Record.write_started(ctx, child, grant: grant)
-
-    writes!(
-      ctx,
-      in_chain.(%{lineage | parent_execution_id: child.id, attempt: child.attempt}),
-      "child"
-    )
+    after
+      Sanctum.Authority.release_invoke(ctx.instance, auth.budget.id, decision.slot)
+    end
   end
 
   # The person's own session writes as a chain does: a scroll, a change to
@@ -501,25 +518,19 @@ defmodule Aqua.Files.ProviderWritesTest do
     do: Prima.Authority.turn(Prima.AgentRef.ref("aqua"), tools, [], :automatic)
 
   # A reagent's run's own authority reaching exactly `tools`, the shape a
-  # manifest's `caps.tools` builds (`Sanctum.Authority.Manifest`).
+  # manifest's `caps.tools` builds (`Sanctum.Authority.Manifest`), with an
+  # edge to `@child` granting it the same tools.
   defp granting(tools) do
-    node = "r:local.assistant"
+    node = "r:local.lineage-fixture"
+    grant = %{"tools" => tools}
+    limits = Prima.Test.AuthorityFixtures.limits_map()
 
     {:ok, blob} =
       Prima.Authority.Blob.parse(%{
         "canonical" => "jcs-1",
         "nodes" => %{
-          node => %{
-            "limits" => %{
-              "timeout" => "1m",
-              "max_memory_bytes" => 67_108_864,
-              "max_request_size" => 1_048_576,
-              "max_response_size" => 5_242_880,
-              "rate_limit" => %{"requests" => 10_000, "window" => "1m"},
-              "max_concurrent_tasks" => 10
-            },
-            "edges" => %{"@ingress" => %{"tools" => tools}}
-          }
+          node => %{"limits" => limits, "edges" => %{"@ingress" => grant, @child => grant}},
+          @child => %{"limits" => limits, "edges" => %{}}
         }
       })
 
@@ -527,7 +538,7 @@ defmodule Aqua.Files.ProviderWritesTest do
       Prima.Authority.root(
         %{
           source_ref: node,
-          activation: %{node => "sha256:scrolls"}
+          activation: %{node => "sha256:scrolls", @child => "sha256:child"}
         },
         blob,
         ceiling: Sanctum.Policy.Ceiling.platform_ceiling()
