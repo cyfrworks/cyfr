@@ -307,9 +307,9 @@ defmodule Aqua.Prompt do
                         "- To be woken later or to do a job at a time, make a schedule with " <>
                         "`schedule.create`, which the person sees on the Schedules page, " <>
                         "rather than with your program's own automation.\n" <>
-                        "- A tool server the person wants is added on the MCP servers page and " <>
-                        "reaches you once they switch it on, rather than through your " <>
-                        "program's own setup.\n" <>
+                        "- Use the tools CYFR offers you; a tool server the person wants is " <>
+                        "added on the MCP servers page, rather than through your program's " <>
+                        "own setup.\n" <>
                         "- What you leave running ends when you answer. Wait for it before you " <>
                         "answer, and never say you will report on it later."
 
@@ -371,8 +371,9 @@ defmodule Aqua.Prompt do
   (`writes?`), that what the person should see is written under `data/`
   with CYFR's files tool; that the athanor is reached through CYFR's
   tools, which CYFR decides; that a wake or a timed job is a CYFR
-  schedule and a tool server comes from the MCP servers page, rather
-  than the program's own automation or setup, which CYFR does not limit;
+  schedule, that it uses the tools CYFR offers it and that a tool server
+  is added on the MCP servers page, rather than the program's own
+  automation or setup, which CYFR does not limit;
   and that what it leaves running ends as it answers; a brain whose
   requests offer its provider's own search (`search?`) is told it has it.
   A model's brain is told nothing of a folder. A program that loads the
