@@ -277,6 +277,27 @@ defmodule Arca.SharedThreadsTest do
       assert {:error, :not_found} = SharedThreads.archive(server(), "sth_nobody", person())
       assert {:error, :not_found} = SharedThreads.unarchive(server(), "sth_nobody", person())
     end
+
+    test "a seat's archive is read by its own person alone, never through another's people or list" do
+      {thread, by} = thread!()
+      other = person()
+      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, other, by)
+      {:ok, %{seat_archived_at: at}} = SharedThreads.archive(server(), thread.id, by)
+
+      {:ok, people} = SharedThreadMembers.people(server(), thread.id, other)
+      {:ok, [%{people: listed}]} = SharedThreads.list_for(server(), other)
+
+      for rows <- [people, listed] do
+        assert [%{user_id: ^by, archived_at: nil}, %{user_id: ^other, archived_at: nil}] = rows
+      end
+
+      {:ok, people} = SharedThreadMembers.people(server(), thread.id, by)
+      {:ok, [%{people: listed}]} = SharedThreads.list_for(server(), by)
+
+      for rows <- [people, listed] do
+        assert [%{user_id: ^by, archived_at: ^at}, %{user_id: ^other, archived_at: nil}] = rows
+      end
+    end
   end
 
   # A seat's own archive, as the store holds it.

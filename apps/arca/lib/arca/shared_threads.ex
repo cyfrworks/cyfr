@@ -323,7 +323,8 @@ defmodule Arca.SharedThreads do
   or birth first, each read in the same statement as the reader's seat
   with its seats and invitations, oldest first (`people`), how many of
   its lines someone else wrote past the reader's mark (`unread`) and the
-  reader's own archive (`seat_archived_at`): one snapshot, so a seat
+  reader's own archive (`seat_archived_at`; no one else's is answered):
+  one snapshot, so a seat
   removed or added meanwhile is in all of it or none.
   """
   @spec list_for(Prima.Actor.t(), String.t()) ::
@@ -360,7 +361,10 @@ defmodule Arca.SharedThreads do
         thread
         |> Arca.Data.project()
         |> Map.merge(%{
-          people: Enum.map(rows, fn {_, member, _, _} -> Arca.Data.project(member) end),
+          people:
+            Enum.map(rows, fn {_, member, _, _} ->
+              member |> SharedThreadMembers.as_read_by(user_id) |> Arca.Data.project()
+            end),
           unread: unread,
           seat_archived_at: archived_at
         })

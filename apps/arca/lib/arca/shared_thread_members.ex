@@ -640,6 +640,8 @@ defmodule Arca.SharedThreadMembers do
   The thread's seats and invitations, oldest first, read through
   `user_id`'s active seat in it in the same statement: `{:ok, []}` when
   they hold none, so a removal that committed first shows them no one.
+  A seat's archive is its own person's: every other row answers
+  `archived_at: nil`.
   """
   @spec people(Prima.Actor.t(), String.t(), String.t()) ::
           {:ok, [row()]} | {:error, :cross_tenant | :database_error | :instance_closed}
@@ -657,12 +659,20 @@ defmodule Arca.SharedThreadMembers do
            where: m.thread_id == ^thread_id,
            order_by: [asc: m.created_at, asc: m.id]
          )
-       )}
+       )
+       |> Enum.map(&as_read_by(&1, user_id))}
     end)
     |> Arca.Data.project()
   end
 
   def people(%Prima.Actor{}, _thread_id, _user_id), do: {:error, :cross_tenant}
+
+  @doc false
+  # A seat as `reader` reads it: its archive is its own person's alone
+  # (`people/3`, `Arca.SharedThreads.list_for/2`).
+  @spec as_read_by(SharedThreadMember.t(), String.t()) :: SharedThreadMember.t()
+  def as_read_by(%SharedThreadMember{user_id: reader} = seat, reader), do: seat
+  def as_read_by(%SharedThreadMember{} = seat, _reader), do: %{seat | archived_at: nil}
 
   @doc """
   The thread's seats and invitations, oldest first, by its id alone: an
