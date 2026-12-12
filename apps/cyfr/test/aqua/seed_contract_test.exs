@@ -76,6 +76,17 @@ defmodule Aqua.SeedContractTest do
                "the offer is then a share with everyone on this CYFR."
   end
 
+  # A scroll Aqua writes is kept at once: the soul promises no Save and
+  # no wait for one.
+  test "the shipped soul says a scroll it writes is kept at once, with no Save" do
+    text = String.replace(soul_body(), ~r/\s+/, " ")
+
+    assert text =~ "a note names you as its keeper, and a scroll you wrote is kept at once."
+    refute text =~ "Save as scroll"
+    refute text =~ "until the person saves it"
+    refute text =~ "which waits the same way"
+  end
+
   test "the shipped soul is offered exactly its shipped list" do
     {:ok, soul} = Aqua.Files.Agent.parse("aqua", File.read!(soul_file()))
 

@@ -672,6 +672,15 @@ defmodule Prima.RefusalTest do
                Refusal.classify(:not_in_a_turn)
     end
 
+    test "only a turn's own call offers a pack or a share, in words that name only those" do
+      assert %Refusal{
+               class: :forbidden,
+               message:
+                 "Only Aqua or one of its members offers you a pack or a share, in a turn of " <>
+                   "its own; a reagent or a page cannot"
+             } = Refusal.classify(:propose_not_a_turn)
+    end
+
     test "every access and setup row reads as its class and its words" do
       for {reason, class, sentence} <- @access_rows do
         assert %Refusal{class: ^class, message: ^sentence} = Refusal.classify(reason),

@@ -647,6 +647,50 @@ defmodule Aqua.PageCallsTest do
     assert app_runs() == 1
   end
 
+  # A page's call is Aqua's own call under its tool list and its mode, as
+  # every action a page calls is: a page in Aqua's window writes a scroll,
+  # a change to it and a file beside it, each in work of its own after the
+  # turn that put the page ended.
+  test "a page in Aqua's window writes a scroll, a change to it and a file beside it",
+       %{ctx: ctx, driver: driver} do
+    worker!([])
+    room = workspace!(ctx)
+    put = put!(ctx, room, @html)
+    name = "mine:fern"
+
+    calls = [
+      {"aqua.skill_create", %{"name" => name, "description" => "Water", "content" => "First."}},
+      {"aqua.skill_update", %{"name" => name, "content" => "Second."}},
+      {"aqua.skill_file",
+       %{"name" => name, "path" => "skills/fern/extra.md", "content" => "Third."}}
+    ]
+
+    for {{operation, args}, id} <- Enum.with_index(calls, 1) do
+      action(driver, room, id, operation, args)
+      assert {200, %{"ok" => true}} = answered!(id), operation
+      settled!(ctx, room)
+    end
+
+    [create, update, file] = requests(ctx, room)
+
+    assert [{%{id: first}, _}, {%{id: second}, _}, {%{id: third}, _}] =
+             turns_after(ctx, room, put)
+
+    assert [steps!(ctx, first), steps!(ctx, second), steps!(ctx, third)] == [
+             [page_step(1, first, create, "aqua.skill_create", "ok")],
+             [page_step(1, second, update, "aqua.skill_update", "ok")],
+             [page_step(1, third, file, "aqua.skill_file", "ok")]
+           ]
+
+    assert {:ok, %{body: "Second."}} = Aqua.Files.Packs.skill(ctx, name)
+
+    assert {:ok, "Third."} =
+             Arca.get(
+               Sanctum.Context.actor(ctx),
+               ~w(aqua scrolls mine skills fern extra.md)
+             )
+  end
+
   # A page is no model: what its call is answered holds no frame and no
   # thread's mark, a reread of a job that carries a scroll among it.
   test "a page's call is answered with no frame and no mark", %{ctx: ctx, driver: driver} do

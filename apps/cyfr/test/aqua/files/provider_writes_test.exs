@@ -210,6 +210,49 @@ defmodule Aqua.Files.ProviderWritesTest do
     assert {:error, :not_found} = Arca.get(actor, ~w(aqua scrolls mine skills tulip notes.md))
   end
 
+  # One rule for every holder of the tool in a chain the person's session
+  # started: a reagent's run under its own grant writes, and so does a run
+  # that reagent started, under the same grant.
+  test "a reagent in a chain the person's session started writes, and so does its child" do
+    ctx = Sanctum.TestContext.local(:prism)
+    auth = granting(["aqua.skill_create", "aqua.skill_update", "aqua.skill_file"])
+    lineage = caller!(ctx, auth)
+
+    in_chain = fn lineage ->
+      fn args ->
+        Sanctum.Gate.call_in_chain("aqua", Sanctum.Context.enter_guest(ctx), args, auth,
+          lineage: lineage
+        )
+      end
+    end
+
+    writes!(ctx, in_chain.(lineage), "root")
+
+    {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
+
+    child =
+      Opus.Record.new(ctx, "r:local.child:0.1.0", %{"function" => "api#run", "args" => %{}},
+        parent_execution_id: lineage.parent_execution_id,
+        root_execution_id: lineage.root_execution_id,
+        function: "api#run"
+      )
+
+    :ok = Opus.Record.write_started(ctx, child, grant: grant)
+
+    writes!(
+      ctx,
+      in_chain.(%{lineage | parent_execution_id: child.id, attempt: child.attempt}),
+      "child"
+    )
+  end
+
+  # The person's own session writes as a chain does: a scroll, a change to
+  # it and a file beside it, through the same three actions.
+  test "the person's own session writes a scroll, a change to it and a file beside it" do
+    ctx = Sanctum.TestContext.local(:prism)
+    writes!(ctx, &Sanctum.Gate.call_external("aqua", ctx, &1), "mine")
+  end
+
   # A chain's write the athanor's storage cap refuses says so in a
   # sentence, a file's and a scroll's alike, never that storage is
   # unavailable.
@@ -456,6 +499,87 @@ defmodule Aqua.Files.ProviderWritesTest do
   # what the soul's tool list names.
   defp turn_authority(tools),
     do: Prima.Authority.turn(Prima.AgentRef.ref("aqua"), tools, [], :automatic)
+
+  # A reagent's run's own authority reaching exactly `tools`, the shape a
+  # manifest's `caps.tools` builds (`Sanctum.Authority.Manifest`).
+  defp granting(tools) do
+    node = "r:local.assistant"
+
+    {:ok, blob} =
+      Prima.Authority.Blob.parse(%{
+        "canonical" => "jcs-1",
+        "nodes" => %{
+          node => %{
+            "limits" => %{
+              "timeout" => "1m",
+              "max_memory_bytes" => 67_108_864,
+              "max_request_size" => 1_048_576,
+              "max_response_size" => 5_242_880,
+              "rate_limit" => %{"requests" => 10_000, "window" => "1m"},
+              "max_concurrent_tasks" => 10
+            },
+            "edges" => %{"@ingress" => %{"tools" => tools}}
+          }
+        }
+      })
+
+    {:ok, auth} =
+      Prima.Authority.root(
+        %{
+          source_ref: node,
+          activation: %{node => "sha256:scrolls"}
+        },
+        blob,
+        ceiling: Sanctum.Policy.Ceiling.platform_ceiling()
+      )
+
+    auth
+  end
+
+  # A call of a reagent's run, which the host names by its attempt in its
+  # lineage. `auth`, the grant it runs under, holds its reservation at this
+  # run unless an earlier run of the test holds it.
+  defp caller!(ctx, auth),
+    do:
+      ctx
+      |> Cyfr.Test.AttemptFixtures.lineage!(%{authority: auth})
+      |> Map.take([:parent_execution_id, :root_execution_id, :attempt])
+
+  # A scroll in `pack`, a change to it and a file beside it, each written
+  # by `call` at once: the scroll and the file read back, and the next
+  # turn's index lists the scroll.
+  defp writes!(ctx, call, pack) do
+    name = pack <> ":fern"
+
+    assert {:ok, %{created: ^name}} =
+             call.(%{
+               "action" => "skill_create",
+               "name" => name,
+               "description" => "A guide",
+               "content" => "First."
+             })
+
+    assert {:ok, %{updated: ^name}} =
+             call.(%{"action" => "skill_update", "name" => name, "content" => "Second."})
+
+    assert {:ok, %{written: ^name}} =
+             call.(%{
+               "action" => "skill_file",
+               "name" => name,
+               "path" => "skills/fern/notes.md",
+               "content" => "Notes."
+             })
+
+    assert {:ok, %{body: "Second.", description: "A guide"}} = Aqua.Files.Packs.skill(ctx, name)
+
+    assert {:ok, "Notes."} =
+             Arca.get(
+               Sanctum.Context.actor(ctx),
+               ~w(aqua scrolls) ++ [pack] ++ ~w(skills fern notes.md)
+             )
+
+    assert Aqua.Prompt.compose(ctx, agent: %{"prompt" => ""}).text =~ "- #{name} — A guide"
+  end
 
   # The lineage of a call a turn of the person's makes itself: the turn, at
   # its fence, the step that made the call and the turn's thread, as the
