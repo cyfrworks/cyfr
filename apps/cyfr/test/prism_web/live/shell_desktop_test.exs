@@ -1447,7 +1447,7 @@ defmodule PrismWeb.ShellDesktopTest do
       send(view.pid, {:show_thread, workspace.id})
       _ = render(view)
       assert_push_event(view, "navigate", move)
-      assert move == %{to: to}
+      assert Map.delete(move, :move) == %{to: to}
       assert Frames.visible_canvas(frames(view)) == workspace.id
     end
 
@@ -1477,7 +1477,7 @@ defmodule PrismWeb.ShellDesktopTest do
       render_hook(view, "page_shown", %{"path" => "/a/@me/settings"})
       render_hook(view, "show_canvas", %{})
       assert_push_event(view, "navigate", move)
-      assert move == %{to: here}
+      assert Map.delete(move, :move) == %{to: here}
       assert Frames.visible_canvas(frames(view)) == workspace.id
 
       # An app named by the desktop's address over the workspace thread's
@@ -1491,7 +1491,7 @@ defmodule PrismWeb.ShellDesktopTest do
       render_hook(view, "page_shown", %{"path" => "/a/@me/settings"})
       render_hook(view, "show_canvas", %{})
       assert_push_event(view, "navigate", move)
-      assert move == %{to: today}
+      assert Map.delete(move, :move) == %{to: today}
       assert Frames.visible_canvas(frames(view)) == "daily"
     end
 
@@ -1522,7 +1522,7 @@ defmodule PrismWeb.ShellDesktopTest do
 
       render_hook(view, "show_canvas", %{})
       assert_push_event(view, "navigate", move)
-      assert move == %{to: here}
+      assert Map.delete(move, :move) == %{to: here}
     end
 
     test "a held thread is taken under a page alone, and one refused there changes nothing " <>

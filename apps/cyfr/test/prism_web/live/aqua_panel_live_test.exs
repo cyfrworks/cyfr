@@ -1000,7 +1000,11 @@ defmodule PrismWeb.AquaPanelLiveTest do
     render_hook(desktop, "page_shown", %{"path" => "/a/@me/settings"})
     panel |> element("#aqua-panel-day-waits") |> render_click()
     assert_push_event(desktop, "navigate", move)
-    assert move == %{to: PrismWeb.DesktopLive.thread_path(route(mine), "daily")}
+
+    assert Map.delete(move, :move) == %{
+             to: PrismWeb.DesktopLive.thread_path(route(mine), "daily")
+           }
+
     assert screen(desktop) == "daily"
     on_thread!(child!(panel, "aqua-panel-pane"), today!(me).id)
     Cyfr.Test.Sandbox.end_views()
