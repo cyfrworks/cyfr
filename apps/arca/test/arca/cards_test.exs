@@ -2217,7 +2217,7 @@ defmodule Arca.CardsTest do
     end
 
     test "a read is through the seat and the thread open: no jobs, no files, its own thread alone",
-         %{actor: actor, thread: thread, mine: mine} do
+         %{actor: actor, thread: thread} do
       [%{id: id}] = shared_aqua!(actor, thread, [%{"title" => "Trip"}])
 
       assert {:ok, %{cards: [entry], jobs: [], jobs_more: 0, thread: %{id: thread_id}}} =
