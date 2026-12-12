@@ -201,7 +201,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
              Date.to_iso8601(thread.day)
   end
 
-  test "an External thread's Aqua tab is today's daily thread, its box ticked for that chat, and a plain send lands there with the chat read into the turn",
+  test "an External thread's Aqua tab is today's daily thread, its box for that chat unticked, and a send once it is ticked lands there with the chat read into the turn",
        %{conn: conn, me: me, team: team, user: user} do
     view = desktop!(conn)
     panel = beside!(view, team)
@@ -221,6 +221,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
            "the shared-thread read tooltip still says room"
 
     assert has_element?(pane, ~s(label[title*="thread beside it"]))
+    refute has_element?(pane, ~s(input[phx-click="toggle_read_room"][checked]))
+    pane |> element(~s(input[phx-click="toggle_read_room"])) |> render_click()
     assert has_element?(pane, ~s(input[phx-click="toggle_read_room"][checked]))
 
     Cyfr.Test.ScriptedWorker.script([model_reply("They mean Friday.")])
@@ -352,6 +354,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     view = desktop!(conn)
     panel = beside!(view, team)
     pane = child!(panel, "aqua-panel-pane")
+    pane |> element(~s(input[phx-click="toggle_read_room"])) |> render_click()
     assert has_element?(pane, ~s(input[phx-click="toggle_read_room"][checked]))
 
     :ok =
@@ -384,14 +387,13 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "beside an External thread the box starts ticked, and a send with it unticked reads nothing of the chat",
+  test "beside an External thread the box starts unticked, and a send reads nothing of the chat",
        %{conn: conn, me: me, team: team} do
     view = desktop!(conn)
     panel = beside!(view, team)
     pane = child!(panel, "aqua-panel-pane")
 
-    assert has_element?(pane, ~s(input[phx-click="toggle_read_room"][checked]))
-    pane |> element(~s(input[phx-click="toggle_read_room"])) |> render_click()
+    assert has_element?(pane, ~s(input[phx-click="toggle_read_room"]))
     refute has_element?(pane, ~s(input[phx-click="toggle_read_room"][checked]))
 
     Cyfr.Test.ScriptedWorker.script([model_reply("Hello.")])
@@ -434,7 +436,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "the box is ticked afresh for each External thread picked: unticked on one, another picked starts ticked, and a send there reads that one",
+  test "the box is unticked afresh for each External thread picked: ticked on one, another picked starts unticked, and ticked there a send reads that one",
        %{conn: conn, me: me, team: team, user: user} do
     {:ok, second} =
       Sanctum.SharedThreads.create(Arca.Test.SuiteBoot.instance(), user.user_id, "Second thread")
@@ -452,7 +454,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     pane = child!(panel, "aqua-panel-pane")
 
     pane |> element(~s(input[phx-click="toggle_read_room"])) |> render_click()
-    refute has_element?(pane, ~s(input[phx-click="toggle_read_room"][checked]))
+    assert has_element?(pane, ~s(input[phx-click="toggle_read_room"][checked]))
 
     panel |> element("#shared-thread-#{second.id} button") |> render_click()
 
@@ -462,7 +464,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
       "the box naming the second thread"
     )
 
-    assert has_element?(pane, ~s(input[phx-click="toggle_read_room"][checked]))
+    refute has_element?(pane, ~s(input[phx-click="toggle_read_room"][checked]))
+    pane |> element(~s(input[phx-click="toggle_read_room"])) |> render_click()
 
     Cyfr.Test.ScriptedWorker.script([model_reply("Hello.")])
     pane |> form("form", %{"message" => "hello"}) |> render_submit()
@@ -3503,6 +3506,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
         "the box naming the second thread"
       )
 
+      pane |> element(~s(input[phx-click="toggle_read_room"])) |> render_click()
       Cyfr.Test.ScriptedWorker.script([model_reply("Noted.")])
       pane |> form("form", %{"message" => "what is there?"}) |> render_submit()
       settled_today!(me)
