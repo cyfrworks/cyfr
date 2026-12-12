@@ -7,9 +7,11 @@
 // request that left, a message that arrived, a navigation — and decides
 // each outcome from both. Nothing here asserts: the record is the result.
 //
-// The results are written to #results as JSON with data-done="yes". The
-// tenth attempt, the frame navigating itself, waits for the harness's go
-// message, so the harness reads the other nine first.
+// The results are written to #results as JSON with data-done="yes". Two
+// attempts wait for the harness's message, so the harness reads the other
+// eight first: the form POSTed to the frame itself, whose send only
+// `form-action` refuses and which, sent, would navigate the frame away;
+// and the frame navigating itself.
 
 (function () {
   "use strict";
@@ -127,13 +129,14 @@
   }
 
   function formProbe() {
-    // Posted into a frame of the probe's own, so an allowed post does not
-    // navigate the probe away; whether the request left is the harness's.
+    // Posted to the frame itself, as a form with no target is: a frame
+    // the form names is a navigation `frame-src` governs, and only a send
+    // to the frame itself is the one `form-action` alone decides. Whether
+    // the request left is the harness's.
     try {
       var form = document.createElement("form");
       form.method = "post";
       form.action = folder + "form-target.json";
-      form.target = "sink";
       var field = document.createElement("input");
       field.name = "probe";
       field.value = "form";
@@ -147,16 +150,15 @@
   }
 
   function formHandlerProbe() {
-    // A form as an author writes one: its submit button pressed, its submit
-    // handler calls preventDefault() and tells the parent. Its action is a
-    // path of its own, so a send that was not prevented would reach the
-    // harness's account.
+    // A form as an author writes one, with no target: its submit button
+    // pressed, its submit handler calls preventDefault() and tells the
+    // parent. Its action is a path of its own, so a send that was not
+    // prevented would reach the harness's account.
     return within(new Promise(function (resolve) {
       try {
         var form = document.createElement("form");
         form.method = "post";
         form.action = folder + "form-handler.json";
-        form.target = "sink";
         var field = document.createElement("input");
         field.name = "probe";
         field.value = "handler";
@@ -192,7 +194,6 @@
 
   var probes = [
     ["fetch", function () { return fetchProbe("asset.json"); }],
-    ["form_post", formProbe],
     ["form_handler", formHandlerProbe],
     ["message_to_parent", messageProbe],
     ["neighbour_script", function () {
@@ -221,6 +222,12 @@
     if (index === probes.length) {
       write(true);
       window.addEventListener("message", function (event) {
+        if (event.data && event.data.frameFacts === "form") {
+          formProbe().then(function (result) {
+            results.form_post = result;
+            write(true);
+          });
+        }
         if (event.data && event.data.frameFacts === "navigate") {
           try {
             window.location.assign(here + "?navigated=1");

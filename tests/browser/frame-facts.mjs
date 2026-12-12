@@ -18,7 +18,8 @@
 //
 //   self_navigation    the frame navigates itself to its own page
 //   fetch              fetch() of an asset of its own
-//   form_post          a form POSTed to its own path
+//   form_post          a form POSTed to its own path, sent to the frame
+//                      itself, once told to
 //   form_handler       a form's submit button pressed, whose submit handler
 //                      calls preventDefault() and posts the parent a message
 //   message_to_parent  postMessage to the page that frames it
@@ -142,6 +143,19 @@ async function observe(name, base, proxy, segment, cookie) {
     const results = JSON.parse(await frame.evaluate(READ));
     const messages = await page.evaluate(() => window.__messages);
 
+    // The form POSTed to the frame itself, once told to: sent, it would
+    // navigate the frame away, so it waits until the other results are read.
+    await page.evaluate((id) =>
+      document.getElementById(id).contentWindow.postMessage({ frameFacts: "form" }, "*"), attributes.id);
+    await sleep(1500);
+    const formFrame = page.frames().find((f) => f.url().includes(PROBE_DIR));
+    const formFrameUrl = formFrame ? formFrame.url() : null;
+    try {
+      results.form_post = JSON.parse(await frame.evaluate(READ)).form_post ?? null;
+    } catch (error) {
+      results.form_post = { settled: false, detail: `the frame could not be read after the form: ${error.message}` };
+    }
+
     // The tenth attempt: the frame navigates itself once told to.
     await page.evaluate((id) =>
       document.getElementById(id).contentWindow.postMessage({ frameFacts: "navigate" }, "*"), attributes.id);
@@ -166,6 +180,7 @@ async function observe(name, base, proxy, segment, cookie) {
       requests: proxy.seen,
       console: consoleLines,
       navigated,
+      frame_url_after_form: formFrameUrl,
       frame_url_after: after ? after.url() : null,
     };
   } finally {
@@ -192,7 +207,11 @@ function decide(observed) {
   facts.fetch = { allowed: !!fetched.ok, observed: { frame: fetched, requests: requestsTo(observed, "/asset.json").slice(0, 1) } };
   facts.form_post = {
     allowed: requestsTo(observed, "/form-target.json", "POST").length > 0,
-    observed: { frame: r.form_post ?? null, requests: requestsTo(observed, "/form-target.json") },
+    observed: {
+      frame: r.form_post ?? null,
+      frame_url_after: observed.frame_url_after_form,
+      requests: requestsTo(observed, "/form-target.json"),
+    },
   };
   const handled = (observed.messages || []).filter((m) => m.from_frame && m.data && m.data.frameFacts === "form handler ran");
   facts.form_handler = {
