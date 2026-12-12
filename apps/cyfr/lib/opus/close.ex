@@ -330,14 +330,15 @@ defmodule Opus.Close do
 
   @doc """
   What a visit's run that stopped at a line no answer covers says, on its
-  row and to the visitor whose page called it: its question went to the
-  owner, named `owner` as people are named
-  (`Sanctum.Tenancy.Users.display_name/2`), never "your screens".
+  row and to the visitor whose page called it: the run has ended, and its
+  question, which went to the owner, named `owner` as people are named
+  (`Sanctum.Tenancy.Users.display_name/2`), waits there, never on "your
+  screens".
   """
   @spec visit_stopped_at_line(String.t()) :: String.t()
   def visit_stopped_at_line(owner) when is_binary(owner),
     do:
-      "Waiting for #{owner}: the question went to them, and it waits for their answer " <>
+      "Stopped at a question for #{owner}: it went to them and waits for their answer " <>
         "on their screens."
 
   # The sentence a run that stopped at a line closes with: a visit's names
