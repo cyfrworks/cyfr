@@ -111,6 +111,8 @@ defmodule PrismWeb.AquaLive do
       |> assign(:asks, 0)
       |> assign(:answered_at, %{})
       |> assign(:models_loaded, false)
+      # The last listing answered that the models could not be read.
+      |> assign(:models_unread, false)
       # Programs and keys: the brains the page offers, how the roster's
       # brains stand, the program brains, each one's listing once a press
       # asked for it, the programs waiting, in the order they run
@@ -214,6 +216,15 @@ defmodule PrismWeb.AquaLive do
   end
 
   def handle_event("check_all", _params, socket), do: {:noreply, socket}
+
+  # The person asks for the model list again after it could not be read.
+  def handle_event("read_models", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:models_loaded, false)
+     |> assign(:models_unread, false)
+     |> load_models()}
+  end
 
   # What a row says beside its button, by the row's name.
   defp said(socket, row, kind, sentence),
@@ -413,11 +424,12 @@ defmodule PrismWeb.AquaLive do
     {:noreply,
      socket
      |> update(:answered_at, &Map.merge(&1, applied))
-     |> assign(:models_loaded, true)}
+     |> assign(:models_loaded, true)
+     |> assign(:models_unread, false)}
   end
 
   defp models_loaded(socket, _ask, {:error, _reason}),
-    do: {:noreply, assign(socket, :models_loaded, true)}
+    do: {:noreply, socket |> assign(:models_loaded, true) |> assign(:models_unread, true)}
 
   defp installed(socket, ref, result) do
     said =
@@ -877,6 +889,7 @@ defmodule PrismWeb.AquaLive do
   attr :model_errors, :map, required: true
   attr :model_refused, :map, required: true
   attr :models_loaded, :boolean, required: true
+  attr :models_unread, :boolean, required: true
   attr :models_by_provider, :map, required: true
 
   def programs_panel(assigns) do
@@ -966,6 +979,16 @@ defmodule PrismWeb.AquaLive do
         </div>
 
         <div id="aqua-keys" class="divide-y divide-gray-800/70">
+          <p
+            :if={@models_unread and @keys != []}
+            data-test="models-unread"
+            class="px-4 py-2 text-xs text-amber-300"
+          >
+            The models these keys list cannot be read right now.
+            <button type="button" phx-click="read_models" class="text-indigo-300 hover:underline">
+              Try again
+            </button>
+          </p>
           <p :if={@providers == {:ok, []}} data-test="no-keys" class="px-4 py-3 text-xs text-gray-400">
             No key here yet ·
             <.link
@@ -1118,6 +1141,7 @@ defmodule PrismWeb.AquaLive do
     case brain_state(key) do
       :connected -> "Connected · " <> count(elem(key.answer, 1))
       :asking -> "Asking…"
+      :unread -> "Not read"
       _other -> standing_line(key) || "Key saved"
     end
   end
@@ -1157,13 +1181,15 @@ defmodule PrismWeb.AquaLive do
 
   # What the provider of a brain whose key is saved answered its `models`
   # call: its models, what it said instead (refusing the key, or for any
-  # other reason), `:asking` while the page's first listing is out, and
-  # nil when the listing came back with nothing for it.
+  # other reason), `:unread` when the last listing as a whole could not
+  # be read, `:asking` while the page's first listing is out, and nil
+  # when the listing came back with nothing for it.
   defp answer(%{state: :ready, provider: provider}, assigns) do
     cond do
       ids = assigns.models_by_provider[provider] -> {:ok, ids}
       sentence = assigns.model_refused[provider] -> {:refused, sentence}
       sentence = assigns.model_errors[provider] -> {:error, sentence}
+      assigns.models_unread -> :unread
       not assigns.models_loaded -> :asking
       true -> nil
     end
@@ -1178,6 +1204,7 @@ defmodule PrismWeb.AquaLive do
   defp brain_state(%{answer: {:refused, _sentence}}), do: :not_connected
   defp brain_state(%{answer: {:error, _sentence}}), do: :no_answer
   defp brain_state(%{answer: :asking}), do: :asking
+  defp brain_state(%{answer: :unread}), do: :unread
   defp brain_state(_unasked), do: :unasked
 
   # The states no crew member can work on.
@@ -1263,6 +1290,7 @@ defmodule PrismWeb.AquaLive do
           model_errors={@model_errors}
           model_refused={@model_refused}
           models_loaded={@models_loaded}
+          models_unread={@models_unread}
           models_by_provider={@models_by_provider}
         />
 

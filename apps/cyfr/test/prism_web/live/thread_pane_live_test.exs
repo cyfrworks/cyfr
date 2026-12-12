@@ -1348,6 +1348,56 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     refute_push_event(pane, "aqua:intents", %{intents: _})
   end
 
+  # The worker cannot be reached, so the listing answers its error: the
+  # menu says the models cannot be read where the list would be, the box
+  # still sends on the thread's model, and Try again reads the list again.
+  test "a model list that cannot be read is said so in the menu, and Try again reads it again",
+       %{conn: conn, athanor: athanor, thread: thread, here: here} do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}])
+    {:ok, port} = :inet.port(listener)
+    :ok = :gen_tcp.close(listener)
+    refused = %{Cyfr.Test.ScriptedWorker.endpoint() | url: "http://127.0.0.1:#{port}"}
+
+    pane =
+      Prima.Test.Env.with_app_env(:cyfr, :locus_runtime_workers, [refused], fn ->
+        pane = open_pane(conn, athanor, thread)
+
+        Prima.Test.Wait.wait_until(
+          fn -> not (menu_words(pane) =~ "Reading the models") end,
+          2_000,
+          "the listing's answer"
+        )
+
+        pane
+      end)
+
+    assert menu_words(pane) =~
+             "Model default The list of models cannot be read right now. Try again"
+
+    assert has_element?(pane, "textarea[name=message]")
+
+    :ok =
+      PrismWeb.ModelCatalog.remember(here.instance, athanor.id, %{
+        "models" => %{"kept" => ["kept-model-1"]}
+      })
+
+    on_exit(fn -> PrismWeb.ModelCatalog.forget(here.instance, athanor.id) end)
+
+    pane |> element(~s([data-test="models-unread"] button)) |> render_click()
+    assert has_element?(pane, ~s(select[name="model"] option[value="kept-model-1"]))
+    refute has_element?(pane, ~s([data-test="models-unread"]))
+  end
+
+  defp menu_words(pane) do
+    pane
+    |> element(~s([id$="-menu"]))
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.text()
+    |> String.split()
+    |> Enum.join(" ")
+  end
+
   test "a kept model catalogue is read on mount without a run", %{
     conn: conn,
     athanor: athanor,

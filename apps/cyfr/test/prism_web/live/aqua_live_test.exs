@@ -579,6 +579,15 @@ defmodule PrismWeb.AquaLiveTest do
 
   # The catalogue this athanor's pages read, as a load left it, forgotten
   # when the test ends.
+  # The worker service refuses every request while `fun` runs.
+  defp with_refused_worker(fun) do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}])
+    {:ok, port} = :inet.port(listener)
+    :ok = :gen_tcp.close(listener)
+    refused = %{Cyfr.Test.ScriptedWorker.endpoint() | url: "http://127.0.0.1:#{port}"}
+    Prima.Test.Env.with_app_env(:cyfr, :locus_runtime_workers, [refused], fun)
+  end
+
   defp remember_catalogue!(models, refs) do
     athanor = seated_athanor()
 
@@ -617,6 +626,7 @@ defmodule PrismWeb.AquaLiveTest do
           model_errors: %{},
           model_refused: %{},
           models_loaded: true,
+          models_unread: false,
           models_by_provider: %{}
         },
         assigns
@@ -2105,6 +2115,35 @@ defmodule PrismWeb.AquaLiveTest do
       state = ~s(#aqua-key-openai [data-test="key-state"])
       settled(fn -> words(view, state) == ["No models"] end, "the empty list")
       assert has_element?(view, ~s([data-test="new-member-waits"]))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # The worker cannot be reached, so the listing answers its error: the
+    # page says the models cannot be read where they would be, and calls
+    # no brain ready; Try again asks again, and a list read stands.
+    test "a model list that cannot be read is said so, and Try again reads it again",
+         %{conn: conn, ctx: ctx} do
+      ref = "r:local.openai"
+      publish_brain!(ctx, "openai", %{})
+      state = ~s(#aqua-key-openai [data-test="key-state"])
+
+      view =
+        with_refused_worker(fn ->
+          {view, _html} = mount_athanor(conn, "/aqua")
+          settled(fn -> words(view, state) != ["Asking…"] end, "the listing's answer")
+          view
+        end)
+
+      assert words(view, state) == ["Not read"]
+
+      assert words(view, ~s([data-test="models-unread"])) == [
+               "The models these keys list cannot be read right now. Try again"
+             ]
+
+      remember_catalogue!(%{"openai" => ["m-1"]}, %{"openai" => ref})
+      view |> element(~s([data-test="models-unread"] button)) |> render_click()
+      settled(fn -> words(view, state) == ["Connected · one model"] end, "the list read again")
+      refute has_element?(view, ~s([data-test="models-unread"]))
       Cyfr.Test.Sandbox.end_views()
     end
 

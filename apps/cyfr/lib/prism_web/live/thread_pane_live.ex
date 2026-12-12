@@ -270,6 +270,8 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:model_override, nil)
       |> assign(:models_by_provider, %{})
       |> assign(:models_loaded, false)
+      # The last listing answered that the models could not be read.
+      |> assign(:models_unread, false)
       |> stream_configure(:messages, dom_id: &(dom <> "-m-" <> &1.id))
       |> stream(:messages, [])
       |> allow_upload(:attachments,
@@ -743,6 +745,15 @@ defmodule PrismWeb.ThreadPaneLive do
 
   def handle_event("retry_send", _params, socket), do: {:noreply, socket}
 
+  # The person asks for the model list again after it could not be read.
+  def handle_event("read_models", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:models_loaded, false)
+     |> assign(:models_unread, false)
+     |> load_models()}
+  end
+
   def handle_event("discard_send", _params, %{assigns: %{held_send: %{} = held}} = socket) do
     {:noreply, socket |> discard_stored(held) |> assign(:held_send, nil) |> mirror(nil)}
   end
@@ -1161,10 +1172,12 @@ defmodule PrismWeb.ThreadPaneLive do
     {:noreply,
      socket
      |> assign(:models_by_provider, models)
-     |> assign(:models_loaded, true)}
+     |> assign(:models_loaded, true)
+     |> assign(:models_unread, false)}
   end
 
-  defp models_loaded(socket, {:error, _}), do: {:noreply, assign(socket, :models_loaded, true)}
+  defp models_loaded(socket, {:error, _}),
+    do: {:noreply, socket |> assign(:models_loaded, true) |> assign(:models_unread, true)}
 
   # ---------------------------------------------------------------------------
   # Runner events
@@ -1936,6 +1949,12 @@ defmodule PrismWeb.ThreadPaneLive do
               <span>Reading the models…</span>
           <% end %>
         </div>
+        <p :if={@models_unread} data-test="models-unread" class="aqua-panel-menu-row">
+          <span>
+            The list of models cannot be read right now.
+            <button type="button" phx-click="read_models" class="underline">Try again</button>
+          </span>
+        </p>
         <div class="aqua-panel-menu-row" title="Aqua or the crew member this thread is on">
           <span>Aqua or crew member</span>
           <span class="truncate">
