@@ -44,12 +44,17 @@ defmodule PrismWeb.AquaLive do
   nothing for it, and its List its models asks its brain for its models
   once, as Aqua (`Aqua.models/2`), so its line asks the person on their
   ordinary card. Its models stand as the row's answer here, as the
-  page's listing would set them; a press that lists nothing reads CYFR's
-  own words for its class of answer, with the press again, never a
-  provider's sentence and never the catalogue's refused row.
+  page's listing would set them; a press that lists nothing reads its
+  answer's own sentence, as the provider or the host gave it (the
+  person's no in the host's words), with the press again, never the
+  catalogue's refused row. A row the catalogue read refused or
+  unanswered says what its provider said beside its own words.
   Check again checks
-  every installed program once (`programs.test`), and the panel says
-  when the last check was. Which crew member Aqua runs on is a mark on
+  every installed program once (`programs.test`), off the page and
+  watched as a key's press is, and the panel says
+  when the last check was: a check that failed says the program's or the
+  host's sentence on its row, and a run lost before it answered says no
+  answer on each. Which crew member Aqua runs on is a mark on
   that member's row, and each other member's row offers Run Aqua on it
   (`AgentsComponent`), which asks nothing. A notice is said beside the
   button that caused it.
@@ -98,6 +103,10 @@ defmodule PrismWeb.AquaLive do
   # roster, a crew member renamed does not re-index the scrolls.
   @sections [:agents, :about, :notes, :skills, :setup]
 
+  # What a listing or a check that gave no answer reads: the catalogue's,
+  # a press's, or Check again's.
+  @no_answer "No answer"
+
   @impl true
   def mount(_params, _session, socket) do
     socket =
@@ -118,9 +127,9 @@ defmodule PrismWeb.AquaLive do
       |> assign(:models_loaded, false)
       # The last listing answered that the models could not be read.
       |> assign(:models_unread, false)
-      # A key's List its models, by provider: `{:asking, monitor}` while
-      # its run is out, `{:failed, :refused | :no_answer}` once it listed
-      # nothing.
+      # A key's List its models, by provider: `{:asking, monitor, ask}`
+      # (the page's ask it is, `asked/1`) while
+      # its run is out, `{:failed, sentence}` once it listed nothing.
       |> assign(:key_asks, %{})
       # Programs and keys: the brains the page offers, how the roster's
       # brains stand, the program brains, each one's listing once a press
@@ -146,7 +155,8 @@ defmodule PrismWeb.AquaLive do
       |> assign(:set_up_start, nil)
       |> assign(:terminal_refused, nil)
       |> assign(:said, %{})
-      |> assign(:checking_all, false)
+      # Check again's run while it is out: its monitor.
+      |> assign(:checking_all, nil)
       |> assign(:admin_next, admin_next?(socket.assigns[:context]))
 
     # Subscribe before the load asks whether the athanor is ready: a fill
@@ -206,22 +216,23 @@ defmodule PrismWeb.AquaLive do
   end
 
   # Check again: every installed program checked once, one after another,
-  # off the page's process; each check is known with its time
-  # (`Opus.Brain.check/3`), and a refusal is said on its row.
-  def handle_event("check_all", _params, %{assigns: %{checking_all: false}} = socket) do
-    ctx = socket.assigns.context
-    tag = CyfrWeb.ContextGuard.capture(ctx)
-    names = for %{state: :ready, name: name} <- socket.assigns.programs || [], do: name
+  # off the page's process and watched, as a key's press is (`watched/2`);
+  # each check is known with its time (`Opus.Brain.check/3`), and a
+  # refusal is said on its row.
+  def handle_event("check_all", _params, %{assigns: %{checking_all: nil}} = socket) do
+    names = checked_programs(socket.assigns)
 
-    {:noreply,
-     socket
-     |> assign(:checking_all, true)
-     |> start_async(:check_all, fn ->
-       {tag,
-        for name <- names do
-          {name, PrismWeb.Ops.call_tool(ctx, "programs/test", %{"name" => name})}
-        end}
-     end)}
+    checks = fn ctx, tag ->
+      {:check_all, tag,
+       for name <- names do
+         {name, PrismWeb.Ops.call_tool(ctx, "programs/test", %{"name" => name})}
+       end}
+    end
+
+    case watched(socket, checks) do
+      {:ok, monitor} -> {:noreply, assign(socket, :checking_all, monitor)}
+      {:error, _refused} -> {:noreply, unchecked(socket)}
+    end
   end
 
   def handle_event("check_all", _params, socket), do: {:noreply, socket}
@@ -250,26 +261,22 @@ defmodule PrismWeb.AquaLive do
   defp said(socket, row, kind, sentence),
     do: update(socket, :said, &Map.put(&1, row, {kind, sentence}))
 
-  @impl true
-  def handle_async(:check_all, {:ok, {tag, results}}, socket) do
-    socket = assign(socket, :checking_all, false)
+  # The programs Check again checks: each installed.
+  defp checked_programs(assigns),
+    do: for(%{state: :ready, name: name} <- assigns.programs || [], do: name)
 
-    CyfrWeb.ContextGuard.deliver(socket, tag, fn socket ->
-      {:noreply,
-       Enum.reduce(results, socket, fn
-         {name, {:ok, %{status: "ready"}}}, acc ->
-           update(acc, :said, &Map.delete(&1, name))
+  # Check again's run gave no answer: each row it checks says so.
+  defp unchecked(socket),
+    do: Enum.reduce(checked_programs(socket.assigns), socket, &said(&2, &1, :error, @no_answer))
 
-         {name, {:ok, %{error: sentence}}}, acc when is_binary(sentence) ->
-           said(acc, name, :error, sentence)
+  defp checked(socket, {name, {:ok, %{status: "ready"}}}),
+    do: update(socket, :said, &Map.delete(&1, name))
 
-         {name, {:error, reason}}, acc ->
-           said(acc, name, :error, error_message(reason))
-       end)}
-    end)
-  end
+  defp checked(socket, {name, {:ok, %{error: sentence}}}) when is_binary(sentence),
+    do: said(socket, name, :error, sentence)
 
-  def handle_async(:check_all, {:exit, _reason}, socket), do: {:noreply, socket}
+  defp checked(socket, {name, {:error, reason}}),
+    do: said(socket, name, :error, error_message(reason))
 
   # ============================================================================
   # Loads and refreshes
@@ -347,6 +354,27 @@ defmodule PrismWeb.AquaLive do
   def handle_info({:set_up_terminal, tag, result}, socket),
     do: CyfrWeb.ContextGuard.deliver(socket, tag, &{:noreply, terminal_opened(&1, result)})
 
+  # What Check again's run answered, taken only under the focus it was
+  # asked under; it is no longer out either way.
+  def handle_info({:check_all, tag, results}, socket) do
+    Process.demonitor(socket.assigns.checking_all, [:flush])
+    socket = assign(socket, :checking_all, nil)
+
+    CyfrWeb.ContextGuard.deliver(
+      socket,
+      tag,
+      &{:noreply, Enum.reduce(results, &1, fn result, acc -> checked(acc, result) end)}
+    )
+  end
+
+  # Check again's run lost before it answered: Checking… ends, and each
+  # row it checks says no answer.
+  def handle_info(
+        {:DOWN, monitor, :process, _pid, _reason},
+        %{assigns: %{checking_all: monitor}} = socket
+      ),
+      do: {:noreply, socket |> assign(:checking_all, nil) |> unchecked()}
+
   # The task out ended with no answer taken (it was lost, or answered
   # under another focus): what it was doing failed.
   def handle_info(
@@ -369,12 +397,17 @@ defmodule PrismWeb.AquaLive do
     end)
   end
 
-  # A key's List its models lost before it answered: its row reads as a
-  # listing that gave no answer, and every key's press is offered again.
+  # A key's List its models lost before it answered: every key's press is
+  # offered again, and its row reads as a listing that gave no answer,
+  # unless a later ask was made since: a loss is its ask's, as an answer
+  # is, and one of an earlier ask ends its own Asking and nothing else.
   def handle_info({:DOWN, monitor, :process, _pid, _reason} = down, socket) do
-    case Enum.find(socket.assigns.key_asks, fn {_provider, ask} -> ask == {:asking, monitor} end) do
+    case Enum.find(socket.assigns.key_asks, &match?({_provider, {:asking, ^monitor, _ask}}, &1)) do
+      {provider, {:asking, _monitor, ask}} when ask < socket.assigns.asks ->
+        {:noreply, update(socket, :key_asks, &Map.delete(&1, provider))}
+
       {provider, _asking} ->
-        {:noreply, update(socket, :key_asks, &Map.put(&1, provider, {:failed, :no_answer}))}
+        {:noreply, update(socket, :key_asks, &Map.put(&1, provider, {:failed, @no_answer}))}
 
       nil ->
         unexpected(down, socket)
@@ -434,27 +467,39 @@ defmodule PrismWeb.AquaLive do
     end
   end
 
-  # The press's run, off the page's process and watched: it ends with the
-  # page (`while_shown/2`), and its loss ends Asking on its row. It is one
-  # of the page's asks, numbered as a listing is (`asked/1`), so only the
-  # latest ask speaks. The kept catalogue is dropped as it starts, so no
-  # catalogue read before an answer given on its card outlives the press.
-  # The run answers the page the class of its answer alone: a provider's
-  # words never leave it.
+  # The press's run, off the page's process and watched (`watched/2`):
+  # its loss ends Asking on its row. It is one of the page's asks,
+  # numbered as a listing is (`asked/1`), so only the latest ask speaks.
+  # The kept catalogue is dropped as it starts, so no catalogue read
+  # before an answer given on its card outlives the press.
   defp list_models(socket, provider, ref) do
     socket = asked(socket)
     ask = socket.assigns.asks
     ctx = socket.assigns.context
-    tag = CyfrWeb.ContextGuard.capture(ctx)
-    page = self()
     PrismWeb.ModelCatalog.forget(ctx.instance, ctx.athanor_id)
 
+    listing = fn ctx, tag -> {:list_models, tag, provider, ref, ask, Aqua.models(ctx, ref)} end
+
+    case watched(socket, listing) do
+      {:ok, monitor} -> put_key_ask(socket, provider, {:asking, monitor, ask})
+      {:error, _refused} -> put_key_ask(socket, provider, {:failed, @no_answer})
+    end
+  end
+
+  # `work` off the page's process, given the page's context and its focus
+  # captured: ended with the page (`while_shown/2`), the message it makes
+  # sent to the page, and watched, so its loss is the page's to say by the
+  # monitor this answers.
+  defp watched(socket, work) do
+    ctx = socket.assigns.context
+    tag = CyfrWeb.ContextGuard.capture(ctx)
+    page = self()
+
     case Task.Supervisor.start_child(Prism.TaskSupervisor, fn ->
-           answer = while_shown(page, fn -> listed_class(Aqua.models(ctx, ref)) end)
-           send(page, {:list_models, tag, provider, ref, ask, answer})
+           send(page, while_shown(page, fn -> work.(ctx, tag) end))
          end) do
-      {:ok, task} -> put_key_ask(socket, provider, {:asking, Process.monitor(task)})
-      {:error, _refused} -> put_key_ask(socket, provider, {:failed, :no_answer})
+      {:ok, task} -> {:ok, Process.monitor(task)}
+      {:error, _refused} = refused -> refused
     end
   end
 
@@ -462,28 +507,22 @@ defmodule PrismWeb.AquaLive do
     do: update(socket, :key_asks, &Map.put(&1, provider, ask))
 
   # The key whose List its models is out, and the page once it is back.
-  defp asking(assigns), do: for({provider, {:asking, _monitor}} <- assigns.key_asks, do: provider)
+  defp asking(assigns),
+    do: for({provider, {:asking, _monitor, _ask}} <- assigns.key_asks, do: provider)
 
   defp asked_out(socket) do
-    for {_provider, {:asking, monitor}} <- socket.assigns.key_asks,
+    for {_provider, {:asking, monitor, _ask}} <- socket.assigns.key_asks,
         do: Process.demonitor(monitor, [:flush])
 
     update(
       socket,
       :key_asks,
-      &Map.reject(&1, fn {_provider, ask} -> match?({:asking, _}, ask) end)
+      &Map.reject(&1, fn {_provider, ask} -> match?({:asking, _monitor, _ask}, ask) end)
     )
   end
 
   defp listable?(key),
     do: key.state == :ready and key.need != nil and brain_state(key) in [:unasked, :failed]
-
-  # A press's answer, its sentence left behind: a provider's words may
-  # carry part of a key, and a shared key's is never the recipient's to
-  # see. The person's no and a key the provider refused are one class.
-  defp listed_class({:ok, ids}), do: {:ok, ids}
-  defp listed_class({:refused, _sentence}), do: :refused
-  defp listed_class({:error, _sentence}), do: :no_answer
 
   # An answer of an earlier ask changes nothing: its row reads what the
   # page's latest listing says of the key.
@@ -508,9 +547,10 @@ defmodule PrismWeb.AquaLive do
     })
   end
 
-  # A press that listed nothing: its row reads its class.
-  defp key_listed(socket, provider, _ref, _ask, class),
-    do: put_key_ask(socket, provider, {:failed, class})
+  # A press that listed nothing: its row reads the answer's own sentence,
+  # the provider's or the host's, the person's no among them.
+  defp key_listed(socket, provider, _ref, _ask, {_failed, sentence}),
+    do: put_key_ask(socket, provider, {:failed, sentence})
 
   # A listing on the page: the catalogue's whole (`models_loaded/3`), or a
   # key's press over the rest (`key_listed/5`).
@@ -1010,7 +1050,9 @@ defmodule PrismWeb.AquaLive do
   Add key; a saved key as its provider answered its `models` call
   (`brain_state/1`), with Change key for the person's own, each leading
   to the Vault page, or, never asked or its last press answering no list, with List
-  its models. What a row's button caused is said under that row. The
+  its models, its row reading that answer's own sentence. A row its
+  provider refused or left unanswered says what it said under its words.
+  What a row's button caused is said under that row. The
   heading says when the programs were last checked, with Check again.
   """
   attr :programs, :any, required: true
@@ -1018,7 +1060,7 @@ defmodule PrismWeb.AquaLive do
   attr :known, :map, required: true
   attr :listings, :map, required: true
   attr :said, :map, required: true
-  attr :checking_all, :boolean, required: true
+  attr :checking_all, :any, required: true
   attr :athanor, :any, required: true
   attr :model_errors, :map, required: true
   attr :model_refused, :map, required: true
@@ -1068,7 +1110,7 @@ defmodule PrismWeb.AquaLive do
           <button
             type="button"
             phx-click="check_all"
-            disabled={@checking_all}
+            disabled={@checking_all != nil}
             data-test="check-all"
             class="text-indigo-300 hover:underline disabled:text-gray-500 disabled:no-underline"
           >
@@ -1144,16 +1186,26 @@ defmodule PrismWeb.AquaLive do
               <span class="text-sm font-medium text-gray-100">{key_title(key)}</span>
               <span class="hidden truncate text-xs text-gray-400 sm:block">{row_line(key)}</span>
               <span
-                class={["order-last col-span-2 text-xs sm:order-none sm:col-span-1", key_class(key)]}
+                class={[
+                  "order-last col-span-2 min-w-0 text-xs wrap-anywhere sm:order-none sm:col-span-1",
+                  key_class(key)
+                ]}
                 data-test="key-state"
               >
                 {key_words(key)}
               </span>
-              <span class="justify-self-end">
+              <span class="self-start justify-self-end">
                 <.key_button key={key} athanor={@athanor} pressing={@pressing} />
               </span>
             </div>
             <.row_said :if={said = @said[key.provider]} said={said} />
+            <p
+              :if={sentence = provider_said(key)}
+              data-test="key-answer"
+              class="mt-1 text-xs text-amber-300 wrap-anywhere"
+            >
+              {sentence}
+            </p>
             <p
               :if={(brain_state(key) == :not_connected and key.need) && !key.shared}
               data-test="replace-key"
@@ -1250,7 +1302,7 @@ defmodule PrismWeb.AquaLive do
       role="status"
       data-test="row-said"
       class={[
-        "mt-1 text-xs",
+        "mt-1 text-xs wrap-anywhere",
         if(elem(@said, 0) == :error, do: "text-amber-300", else: "text-gray-400")
       ]}
     >
@@ -1259,11 +1311,13 @@ defmodule PrismWeb.AquaLive do
     """
   end
 
-  # A row's own notice, else why its program's list did not come.
+  # A row's own notice, else why its program's list did not come, or what
+  # the program said as it answered signed out.
   defp row_said(name, said, listings, known) do
     case {said[name], listings[name], get_in(known, [name, :account])} do
       {{_kind, _sentence} = notice, _listing, _account} -> notice
       {nil, {:error, sentence}, :not_checked} -> {:error, sentence}
+      {nil, {:signed_out, sentence}, :signed_out} -> {:error, sentence}
       _none -> nil
     end
   end
@@ -1291,7 +1345,7 @@ defmodule PrismWeb.AquaLive do
       :connected -> "Connected · " <> count(elem(key.answer, 1))
       :asking -> "Asking…"
       :unread -> "Not read"
-      :failed -> failed_line(key)
+      :failed -> elem(key.answer, 1)
       _other -> standing_line(key)
     end
   end
@@ -1349,7 +1403,7 @@ defmodule PrismWeb.AquaLive do
   defp answer(_brain, _assigns), do: nil
 
   # A key's press as its row reads it.
-  defp pressed({:asking, _monitor}), do: :asking
+  defp pressed({:asking, _monitor, _ask}), do: :asking
   defp pressed(failed), do: failed
 
   # How a brain whose key is saved stands: a key bound is not a key the
@@ -1366,15 +1420,12 @@ defmodule PrismWeb.AquaLive do
   # The states no crew member can work on.
   defp down?(state), do: state in [:no_models, :not_connected, :no_answer, :failed]
 
-  # What a listing that gave no answer reads, the catalogue's or a press's.
-  @no_answer "No answer"
+  # What the provider of a row the catalogue read refused or unanswered
+  # said, as it gave it.
+  defp provider_said(%{answer: {kind, sentence}}) when kind in [:refused, :error],
+    do: sentence
 
-  # A press that listed nothing, in CYFR's words for its class: a refusal,
-  # or what a listing that gave no answer reads.
-  defp failed_line(%{provider: provider, answer: {:failed, :refused}}),
-    do: "Not listed: the call was not allowed, or #{provider} refused the key."
-
-  defp failed_line(_no_answer), do: @no_answer
+  defp provider_said(_key), do: nil
 
   defp standing_line(brain) do
     case {brain_state(brain), brain} do
