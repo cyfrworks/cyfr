@@ -232,7 +232,11 @@ defmodule Compendium.Providers.Registry do
           planes: [:external],
           permission: :entry_manage
         ),
-        Operation.new("registry", "whoami", "Whoami registry", [],
+        Operation.new(
+          "registry",
+          "whoami",
+          "List the push tokens this CYFR holds at the registry",
+          [],
           kind: :read,
           planes: [:external, :in_chain]
         ),
@@ -375,8 +379,8 @@ defmodule Compendium.Providers.Registry do
     handle_gated(ctx, args)
   end
 
-  # The identity names the registry it is held at, this deployment's
-  # configured one, so a client says which registry the name is at.
+  # What this CYFR holds names the registry it is held for, this
+  # deployment's configured one, so a client says which registry it is.
   def handle(%Context{} = ctx, %{"action" => "whoami"}) do
     case Compendium.Registry.Identity.identity(ctx) do
       {:error, _unavailable} = refusal ->

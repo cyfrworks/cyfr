@@ -66,9 +66,9 @@ defmodule PrismWeb.RegistryLiveTest do
     registry
   end
 
-  # `registry.whoami` names the person's publisher namespaces, and the page
-  # lists each beside the personal one. The test registry is a closed
-  # port, so the namespace is kept unconfirmed and its listing is refused.
+  # `registry.whoami` names the namespaces whose push tokens this CYFR
+  # holds, and the page lists each beside the personal one, asking the
+  # registry nothing about the token.
   test "a publisher namespace the person holds a push token for is one the page reads",
        %{conn: conn, user: user} do
     ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: seated_athanor().id}
@@ -87,6 +87,48 @@ defmodule PrismWeb.RegistryLiveTest do
 
     render_async(view, 5_000)
     assert "acme.dev" in :sys.get_state(view.pid).socket.assigns.namespaces
+  end
+
+  # A stored row that does not open is named by its id; nothing it held
+  # can be read, so no namespace is listed for it.
+  test "a push token stored here that does not open is named on the page",
+       %{conn: conn, user: user} do
+    registry = Compendium.RegistryHost.canonical_host()
+    aad = Sanctum.CipherAAD.registry_token(user.user_id, registry, "acme.dev")
+    {:ok, ciphertext} = Sanctum.Cipher.encrypt(Arca.Test.SuiteBoot.instance(), "not json", aad)
+
+    :ok =
+      Arca.RegistryTokenStorage.put(Arca.Test.SuiteBoot.instance(), %{
+        user_id: user.user_id,
+        registry: registry,
+        namespace_slug: "acme.dev",
+        credential_ciphertext: ciphertext
+      })
+
+    {:ok, [%{id: id}]} =
+      Arca.RegistryTokenStorage.list(Arca.Test.SuiteBoot.instance(), user.user_id, registry)
+
+    {view, _html} = mount_athanor(conn, "/registry")
+    render_async(view, 5_000)
+
+    assert view |> element("#registry-damaged") |> render() =~
+             "A push token stored here does not open: #{id}."
+
+    refute "acme.dev" in :sys.get_state(view.pid).socket.assigns.namespaces
+  end
+
+  # The page's read of what this CYFR holds is refused when the store
+  # cannot be read: the page says so, rather than that no namespace is held.
+  @tag :capture_log
+  test "a credential store that cannot be read is the page's error", %{conn: conn} do
+    Arca.Repo.query!("ALTER TABLE registry_tokens RENAME TO registry_tokens_unavailable")
+
+    {view, _html} = mount_athanor(conn, "/registry")
+    render_async(view, 5_000)
+    html = render(view)
+
+    assert html =~ PrismWeb.Ops.error_message({:unavailable, "Registry credentials"})
+    refute html =~ "You haven&#39;t claimed a namespace"
   end
 
   # cyfr.run filters a listing by `namespace`: asked by any other key it

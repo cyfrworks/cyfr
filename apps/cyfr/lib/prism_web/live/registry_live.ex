@@ -10,7 +10,8 @@ defmodule PrismWeb.RegistryLive do
 
   Sources:
     * Personal namespace — from `@personal_namespace_slug` (set by `PrismWeb.Focus`).
-    * Publisher memberships — fetched via `registry.whoami` MCP action.
+    * The namespaces whose push tokens this CYFR holds — `registry.whoami`,
+      which also names a stored token that does not open.
 
   For each owned namespace we call `entry.discover` (which hits
   `/v1/entries?namespace=<slug>` on cyfr.run) and merge results into a
@@ -67,6 +68,7 @@ defmodule PrismWeb.RegistryLive do
       |> assign(:page_title, "My Registry")
       |> assign(:active_nav, "registry")
       |> assign(:namespaces, [])
+      |> assign(:damaged, [])
       |> assign(:entries, [])
       |> assign(:loading, true)
       |> assign(:error, nil)
@@ -578,16 +580,37 @@ defmodule PrismWeb.RegistryLive do
 
   defp managed(socket, _slug, _managed), do: socket
 
+  # The namespaces read are the personal one and those whose push tokens
+  # this CYFR holds (`registry.whoami`); a refusal of that read is the
+  # page's error.
   defp read_registry(ctx, personal) do
-    namespaces = owned_namespaces(ctx, personal)
-    %{terms: terms(ctx), namespaces: namespaces, entries: fetch_entries(ctx, namespaces)}
+    case call_tool(ctx, "registry/whoami", %{}) do
+      {:ok, %{push_tokens: held, damaged_credentials: damaged}} ->
+        namespaces = owned_namespaces(personal, held)
+
+        %{
+          terms: terms(ctx),
+          namespaces: namespaces,
+          damaged: Enum.map(damaged, & &1.id),
+          entries: fetch_entries(ctx, namespaces)
+        }
+
+      {:error, reason} ->
+        %{
+          terms: terms(ctx),
+          namespaces: owned_namespaces(personal, []),
+          damaged: [],
+          entries: {:error, reason}
+        }
+    end
   end
 
-  defp loaded(socket, %{terms: terms, namespaces: namespaces, entries: entries}) do
+  defp loaded(socket, %{terms: terms, namespaces: namespaces, damaged: damaged, entries: entries}) do
     socket =
       socket
       |> assign(:terms, terms)
       |> assign(:namespaces, namespaces)
+      |> assign(:damaged, damaged)
       |> assign(:loading, false)
 
     case entries do
@@ -596,26 +619,11 @@ defmodule PrismWeb.RegistryLive do
     end
   end
 
-  # Personal-namespace slug is already computed by `PrismWeb.Focus`; publisher
-  # memberships come from `registry.whoami`. Both are strings, and a slug
-  # that is both is listed once.
-  defp owned_namespaces(ctx, personal) do
-    memberships =
-      case call_tool(ctx, "registry/whoami", %{}) do
-        {:ok, %{memberships: ms}} when is_list(ms) ->
-          Enum.flat_map(ms, fn m ->
-            case m.slug do
-              s when is_binary(s) and s != "" -> [s]
-              _ -> []
-            end
-          end)
-
-        _ ->
-          []
-      end
-
-    [personal | memberships]
-    |> Enum.reject(&(is_nil(&1) or &1 == ""))
+  # Personal-namespace slug is already computed by `PrismWeb.Focus`; a slug
+  # that is also held is listed once.
+  defp owned_namespaces(personal, held) do
+    [personal | Enum.map(held, & &1.namespace)]
+    |> Enum.reject(&(not is_binary(&1) or &1 == ""))
     |> Enum.uniq()
     |> Enum.sort()
   end
@@ -746,7 +754,7 @@ defmodule PrismWeb.RegistryLive do
       </div>
 
       <div :if={!@loading}>
-        <div :if={@namespaces == []}>
+        <div :if={@namespaces == [] && !@error}>
           <.empty_state message="You haven't claimed a namespace on the registry yet." />
         </div>
 
@@ -756,6 +764,10 @@ defmodule PrismWeb.RegistryLive do
         >
           {@error}
         </div>
+
+        <p :if={@damaged != []} id="registry-damaged" class="mt-3 text-sm text-amber-300">
+          A push token stored here does not open: {Enum.join(@damaged, ", ")}.
+        </p>
 
         <div :if={@entries == [] && @namespaces != [] && !@error}>
           <.empty_state message="No entries published to your namespace(s) yet." />

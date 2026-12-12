@@ -202,12 +202,12 @@ defmodule Compendium.Providers.RegistryTest do
     end
   end
 
-  # The identity names the registry it is held at, so a client never
-  # assumes cyfr.run.
+  # What this CYFR holds names the registry it is held for, so a client
+  # never assumes cyfr.run.
   test "whoami names the registry this CYFR is configured with", %{ctx: ctx} do
     Prima.Test.Env.put_app_env(:cyfr, :registry_url, "dir.test")
 
-    assert {:ok, %{registry: "dir.test", authenticated: false}} =
+    assert {:ok, %{registry: "dir.test", push_tokens: [], damaged_credentials: []}} ==
              RegistryProvider.handle(ctx, %{"action" => "whoami"})
   end
 

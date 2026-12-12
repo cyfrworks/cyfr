@@ -27,29 +27,29 @@ defmodule Compendium.Registry.ClientTest do
   # Registry.Client — Error Handling
   # ============================================================================
 
-  describe "search/2 - error handling" do
-    test "returns %Errors{} naming the configured registry when it is unreachable", %{ctx: ctx} do
-      {:error, %Errors{} = err} = Client.search(ctx, %{query: "test"})
+  describe "search/1 - error handling" do
+    test "returns %Errors{} naming the configured registry when it is unreachable" do
+      {:error, %Errors{} = err} = Client.search(%{query: "test"})
       assert err.registry == @registry
       assert err.reason == :registry_unavailable
       assert err.message == "Failed to connect to #{@registry}"
     end
 
-    test "accepts empty params", %{ctx: ctx} do
-      {:error, %Errors{} = err} = Client.search(ctx, %{})
+    test "accepts empty params" do
+      {:error, %Errors{} = err} = Client.search(%{})
       assert err.registry == @registry
     end
   end
 
-  describe "discover/2 - error handling" do
-    test "returns %Errors{} naming the configured registry when it is unreachable", %{ctx: ctx} do
-      {:error, %Errors{} = err} = Client.discover(ctx, %{namespace: "cyfr"})
+  describe "discover/1 - error handling" do
+    test "returns %Errors{} naming the configured registry when it is unreachable" do
+      {:error, %Errors{} = err} = Client.discover(%{namespace: "cyfr"})
       assert err.registry == @registry
       assert err.reason == :registry_unavailable
     end
 
-    test "accepts empty params", %{ctx: ctx} do
-      {:error, %Errors{} = err} = Client.discover(ctx, %{})
+    test "accepts empty params" do
+      {:error, %Errors{} = err} = Client.discover(%{})
       assert err.registry == @registry
     end
   end
