@@ -1405,8 +1405,8 @@ async function pressInList(page, selector) {
 // canvas's page; the line is gone 8 seconds after it came. A shared pick
 // draws the daily thread's canvas, the shipped one, which would act on the
 // press: the frame's window takes the press first, records it and keeps it
-// from the page. Archived, the chat is let go and the shell shows the
-// daily thread again.
+// from the page. Archived, the chat leaves the person's list and its page
+// stays shown, and the person goes back to the daily thread's address.
 async function chatAfloat(page, viewport) {
   const made = await ask({ op: "shared", action: "create", arguments: { title: "Floating chat" } });
   if (!OK(made)) throw new Error(`the chat was not made: ${JSON.stringify(made)}`);
@@ -1480,9 +1480,7 @@ async function chatAfloat(page, viewport) {
     }
   }).catch(() => null);
 
-  const archived = await ask({ op: "shared", action: "archive", arguments: { thread: chat } });
-  if (!OK(archived)) throw new Error(`the chat was not archived: ${JSON.stringify(archived)}`);
-  await showCanvas(page, "start");
+  await endShared(page, chat);
 
   // The server writes the time in UTC, `2026-12-11 09:30 UTC`; the page's
   // own form of it (`localTimes`) is another.
@@ -1578,18 +1576,14 @@ async function memberShell(page, name, viewport) {
   return { ctx, member };
 }
 
-// The person archives the shared thread, and their shell shows the daily
-// thread again. The archive's answer comes back before the shell hears of
-// it, so the shell is first seen to leave the archived thread's page: a
-// move asked for while it still shows that page would start from a thread
-// the proof does not know.
+// The person archives the shared thread, which puts it away from their
+// own list alone: the page they are looking at stays open, as it does for
+// everyone else seated there. They then go to their own address, the
+// daily thread's, which the chord cannot reach from a shared thread.
 async function endShared(page, thread) {
   const archived = await ask({ op: "shared", action: "archive", arguments: { thread } });
   if (!OK(archived)) throw new Error(`the shared thread was not archived: ${JSON.stringify(archived)}`);
-  await lib.waitFor(async () => {
-    const s = await shownThread(page);
-    return s && s.subject !== thread ? true : null;
-  }, { timeoutMs: 15_000, stepMs: 50, what: "the shell off the archived shared thread" });
+  await openShell(page);
   await showCanvas(page, "start");
 }
 

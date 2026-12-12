@@ -1119,7 +1119,8 @@ export function createClient({
      * as the page read it, 0 for a key never there: the SDK never fills it
      * in. `send: true` makes the put a canvas change Aqua is told about: the
      * person's own Aqua in their own thread, and in a shared thread each
-     * member's whose "Tell my Aqua about canvas changes" covers it.
+     * member's whose "Tell my Aqua about state changes" is on, whoever
+     * made the change.
      * Answers `{outcome: "saved", revision}`; `{outcome: "refused", reason}`,
      * a `stale` one with the key's `revision` and, when the key stands, its
      * `value`, to edit again from; or `{outcome: "unknown"}` when the

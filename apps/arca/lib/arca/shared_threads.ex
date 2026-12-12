@@ -10,7 +10,9 @@ defmodule Arca.SharedThreads do
   and named by `pair_of`, the two user ids sorted and joined with `:`,
   which no other open pair holds. A thread is closed while its
   `archived_at` is set: it takes no line and no seat, and a pair's close
-  frees its `pair_of`. Who may make, rename, close or reopen one is
+  frees its `pair_of`. Only the last leave and a denial close one
+  (`closed!/1`); a person's archive is their seat's alone
+  (`archive/3`). Who may make, rename or archive one is
   `Sanctum.SharedThreads`'.
 
   ## The first argument
@@ -41,10 +43,6 @@ defmodule Arca.SharedThreads do
       they still sit in them or not, and each of a pair's two people's
       open pairs by that person's own seats, which may be pairs the caller
       never joined.
-    * A reopening's read of its creator, to lock them before the thread,
-      so its count and a creation's serialize. It answers the caller
-      nothing; the reopening then reads the caller's seat under the
-      thread's lock.
     * `get/2`, the thread by its id alone, for the announcements made
       after a change already committed under its caller's seat
       (`Sanctum.SharedThreads`); nothing it reads reaches a caller.
@@ -55,17 +53,17 @@ defmodule Arca.SharedThreads do
   write runs under this server's slot (`Arca.Repo.owned/3`; `:not_owner`
   once a successor holds it). The people a write seats are locked first
   and the thread after them, the order a person's standing transitions
-  take (`Arca.SecurityTransitions`). A rename, an archive and a reopening
-  take the caller and read their seat after the thread's lock, in the
-  transaction that writes, so a removal that committed first refuses them.
-  A creation and a reopening count the threads its
-  creator made that stand open against `max_shared_threads_per_person`,
-  and a new pair the open pairs each of its two sits in against
+  take (`Arca.SecurityTransitions`). A rename, an archive and a bringing
+  back take the caller and read their seat after the thread's lock, in
+  the transaction that writes, so a removal that committed first refuses
+  them. A creation counts the threads its creator made that stand open
+  against `max_shared_threads_per_person`, whether they still sit in them
+  or not, and a new pair the open pairs each of its two sits in against
   `max_pairs_per_person`, under those people's locks
-  (`Prima.Caps.check_counted/3`); a pair found is not counted. Renaming,
-  closing and reopening each lock the thread, then make one write
-  conditional on its kind and `archived_at`, whose row count is its
-  answer.
+  (`Prima.Caps.check_counted/3`); a pair found is not counted. A rename
+  locks the thread, then makes one write conditional on its kind, whose
+  row count is its answer; an archive and a bringing back write the
+  caller's own seat alone.
 
   ## The page
 
@@ -83,7 +81,7 @@ defmodule Arca.SharedThreads do
 
   A row crosses as a plain map (`Arca.Data`). A refusal is `:not_found`,
   `:archived` (a placement in a closed thread),
-  `:pair` (a pair has no title and stays ended once archived),
+  `:pair` (a pair has no title),
   `:not_starter` and `:page_named` (a first page placed by anyone but the
   thread's maker, or once it names one),
   `:not_member` (the caller sits nowhere in the thread), `:not_together`,
@@ -115,7 +113,8 @@ defmodule Arca.SharedThreads do
 
   @doc """
   Make a thread of people: `attrs` names its `:title` and the person it is
-  `:created_by`, who is seated in it in the same transaction.
+  `:created_by`, who is seated in it in the same transaction. Answers the
+  thread as `get/3` reads it for its maker.
   """
   @spec create(Prima.Actor.t(), map()) :: {:ok, row()} | {:error, {:invalid, map()}} | refusal()
   # arca:unscoped-ok the making: a shared thread is no athanor's; it is written with its first seat.
@@ -144,7 +143,7 @@ defmodule Arca.SharedThreads do
             ])
 
           with :ok <- SharedThreadMembers.seat!(id, [by], by, now),
-               do: {:ok, Arca.Repo.one!(by_id(id))}
+               do: {:ok, as_seen(Arca.Repo.one!(by_id(id)), nil)}
         end
       end)
     end
@@ -162,7 +161,7 @@ defmodule Arca.SharedThreads do
   asking at once, one writes the pair and the other answers it, because
   the baseline lets one open pair hold its `pair_of`. Answers `{:made,
   row}` for the call that wrote the pair and `{:found, row}` for one that
-  found it.
+  found it, each the thread as `get/3` reads it for `by`.
   """
   @spec pair(Prima.Actor.t(), String.t(), String.t()) ::
           {:ok, {:made | :found, row()}} | {:error, :not_together | {:invalid, map()}} | refusal()
@@ -188,7 +187,7 @@ defmodule Arca.SharedThreads do
   defp found_or_made(actor, pair_of, by, other) do
     case open_pair(pair_of) do
       %Thread{} = found ->
-        {:ok, {:found, found}}
+        found_pair(found, by)
 
       nil ->
         with :ok <- pairs_cap(actor, by),
@@ -258,15 +257,24 @@ defmodule Arca.SharedThreads do
          ) do
       {1, _} ->
         with :ok <- SharedThreadMembers.seat!(id, [by, other], by, now),
-             do: {:ok, {:made, Arca.Repo.one!(by_id(id))}}
+             do: {:ok, {:made, as_seen(Arca.Repo.one!(by_id(id)), nil)}}
 
       {0, _} ->
         # The pair another transaction committed first, unless it was
         # closed since: then this one is made after all.
         case open_pair(pair_of) do
-          %Thread{} = found -> {:ok, {:found, found}}
+          %Thread{} = found -> found_pair(found, by)
           nil -> make_pair(pair_of, by, other)
         end
+    end
+  end
+
+  # A pair found, as `by` sees it through their seat, read under the
+  # people's locks.
+  defp found_pair(%Thread{id: id} = pair, by) do
+    case own_seat(id, by) do
+      {archived_at} -> {:ok, {:found, as_seen(pair, archived_at)}}
+      nil -> {:error, :not_together}
     end
   end
 
@@ -296,8 +304,10 @@ defmodule Arca.SharedThreads do
 
   @doc """
   The thread `id` names, for `user_id`, through their active seat in it,
-  in one statement: `:not_found` when they hold none, so an athanor's own
-  thread, a thread they left and one that is gone answer alike.
+  in one statement, with that seat's own archive (`seat_archived_at`, nil
+  while the thread is in their list): `:not_found` when they hold none,
+  so an athanor's own thread, a thread they left and one that is gone
+  answer alike.
   """
   @spec get(Prima.Actor.t(), String.t(), String.t()) ::
           {:ok, row()} | {:error, :not_found | :cross_tenant | :database_error | :instance_closed}
@@ -309,12 +319,11 @@ defmodule Arca.SharedThreads do
         join: t in Thread,
         on: t.id == m.thread_id,
         where: m.thread_id == ^id and m.user_id == ^user_id and m.status == "active",
-        select: t
+        select: {t, m.archived_at}
       )
       |> Arca.Repo.one()
-      |> found()
+      |> seen()
     end)
-    |> Arca.Data.project()
   end
 
   def get(%Prima.Actor{}, _id, _user_id), do: {:error, :cross_tenant}
@@ -322,9 +331,12 @@ defmodule Arca.SharedThreads do
   @doc """
   The threads `user_id` is seated in, open and closed, the latest message
   or birth first, each read in the same statement as the reader's seat
-  with its seats and invitations, oldest first (`people`), and how many of
-  its lines someone else wrote past the reader's mark (`unread`): one
-  snapshot, so a seat removed or added meanwhile is in all of it or none.
+  with its seats and invitations, oldest first (`people`), how many of
+  its lines someone else wrote past the reader's mark (`unread`) and the
+  reader's own archive (`seat_archived_at`), each seat as the reader
+  reads it (`Arca.SharedThreadMembers.as_read_by/2`):
+  one snapshot, so a seat
+  removed or added meanwhile is in all of it or none.
   """
   @spec list_for(Prima.Actor.t(), String.t()) ::
           {:ok, [listed_row()]} | {:error, :cross_tenant | :database_error | :instance_closed}
@@ -345,6 +357,7 @@ defmodule Arca.SharedThreads do
         select: {
           t,
           m,
+          mine.archived_at,
           fragment(
             "(SELECT count(*) FROM messages AS u WHERE u.thread_id = ? AND u.kind = 'text' AND u.seq > ? AND u.author <> ?)",
             t.id,
@@ -354,13 +367,17 @@ defmodule Arca.SharedThreads do
         }
       )
       |> Arca.Repo.all()
-      |> Enum.chunk_by(fn {thread, _member, _unread} -> thread.id end)
-      |> Enum.map(fn [{thread, _, unread} | _] = rows ->
+      |> Enum.chunk_by(fn {thread, _member, _archived_at, _unread} -> thread.id end)
+      |> Enum.map(fn [{thread, _, archived_at, unread} | _] = rows ->
         thread
         |> Arca.Data.project()
         |> Map.merge(%{
-          people: Enum.map(rows, fn {_, member, _} -> Arca.Data.project(member) end),
-          unread: unread
+          people:
+            Enum.map(rows, fn {_, member, _, _} ->
+              member |> SharedThreadMembers.as_read_by(user_id) |> Arca.Data.project()
+            end),
+          unread: unread,
+          seat_archived_at: archived_at
         })
       end)
       |> then(&{:ok, &1})
@@ -390,76 +407,69 @@ defmodule Arca.SharedThreads do
   def rename(%Prima.Actor{}, _id, _by, _title), do: {:error, :cross_tenant}
 
   @doc """
-  Close the thread `id`, as `by`, who sits in it: its `archived_at`, and
-  in the same transaction every frame bound to the thread revoked and
-  every seat's marks dropped, its members left seated, so the thread
-  reopens with no frame and no pending nudge of before.
-  Answers the thread and the frames it revoked, `{user_id, id}` each. One
-  closed already answers as it stands, revoking nothing.
+  Archive the thread `id` for `by` alone: their own seat's `archived_at`,
+  written through that active seat under the thread's lock. The thread
+  goes on for everyone else, open or closed as it stands, and nothing of
+  theirs changes: no mark, frame or visit. One archived already keeps the
+  time it was archived at. Answers the thread as `get/3` reads it for
+  `by`.
   """
   @spec archive(Prima.Actor.t(), String.t(), String.t()) ::
-          {:ok, %{thread: row(), revoked: [{String.t(), String.t()}]}}
-          | {:error, :not_found | :not_member}
-          | refusal()
+          {:ok, row()} | {:error, :not_found | :not_member} | refusal()
   def archive(%Prima.Actor{scope: :platform} = actor, id, by) when is_binary(id) do
-    with :ok <- valid([{:by, Prima.PersonId.person?(by)}]) do
-      Arca.Repo.owned(actor.instance, "Arca.SharedThreads.archive", fn ->
-        changes = [set: [archived_at: Arca.ServerMetaStorage.now!()]]
-
-        case transition(id, by, dynamic([t], is_nil(t.archived_at)), changes, fn
-               %Thread{archived_at: %DateTime{}} = thread -> {:ok, {:stood, thread}}
-             end) do
-          {:ok, {:stood, thread}} -> {:ok, %{thread: thread, revoked: []}}
-          {:ok, thread} -> {:ok, %{thread: thread, revoked: closed!(id)}}
-          refused -> refused
-        end
-      end)
-    end
+    own_archive(actor, "Arca.SharedThreads.archive", id, by, true)
   end
 
   def archive(%Prima.Actor{}, _id, _by), do: {:error, :cross_tenant}
 
   @doc """
-  Reopen the closed thread `id`, as `by`, who still sits in it, while its
-  creator stays under `max_shared_threads_per_person`, counted as a
-  creation counts it, under the creator's lock and then the thread's. One
-  open already answers as it stands; a pair, once ended, stays ended.
+  Bring the thread `id` back into `by`'s list: their own seat's
+  `archived_at` cleared, as `archive/3` set it. One in their list already
+  answers as it stands.
   """
   @spec unarchive(Prima.Actor.t(), String.t(), String.t()) ::
-          {:ok, row()} | {:error, :not_found | :not_member | :pair} | refusal()
+          {:ok, row()} | {:error, :not_found | :not_member} | refusal()
   def unarchive(%Prima.Actor{scope: :platform} = actor, id, by) when is_binary(id) do
+    own_archive(actor, "Arca.SharedThreads.unarchive", id, by, false)
+  end
+
+  def unarchive(%Prima.Actor{}, _id, _by), do: {:error, :cross_tenant}
+
+  # The caller's own seat archived or brought back, under the thread's
+  # lock, in one update of that active seat whose row count is the answer:
+  # a removal that committed first leaves none, `:not_member`.
+  # arca:unscoped-ok a shared thread is no athanor's; a person's own archive is written through their own seat.
+  defp own_archive(actor, name, id, by, archive?) do
     with :ok <- valid([{:by, Prima.PersonId.person?(by)}]) do
-      Arca.Repo.owned(actor.instance, "Arca.SharedThreads.unarchive", fn ->
-        case creator(id) do
-          nil ->
-            {:error, :not_found}
-
-          creator ->
-            SharedThreadMembers.hold_people!(Enum.uniq([creator, by]))
-            changes = [set: [archived_at: nil]]
-            reopenable = dynamic([t], t.kind == "shared" and not is_nil(t.archived_at))
-
-            counted = fn ->
-              Prima.Caps.check_counted(actor, :max_shared_threads_per_person, created(creator))
-            end
-
-            transition(
-              id,
-              by,
-              reopenable,
-              changes,
-              fn
-                %Thread{kind: "pair"} -> {:error, :pair}
-                %Thread{archived_at: nil} = thread -> {:ok, thread}
-              end,
-              counted
+      Arca.Repo.owned(actor.instance, name, fn ->
+        with %Thread{} = thread <- lock!(id) || {:error, :not_found} do
+          seat =
+            from(m in SharedThreadMember,
+              where: m.thread_id == ^id and m.user_id == ^by and m.status == "active"
             )
+
+          stands =
+            if archive?, do: where(seat, [m], is_nil(m.archived_at)), else: seat
+
+          at = if archive?, do: Arca.ServerMetaStorage.now!()
+
+          case Arca.Repo.update_all(stands, set: [archived_at: at]) do
+            {1, _} -> {:ok, as_seen(thread, at)}
+            {0, _} -> standing(thread, seat)
+          end
         end
       end)
     end
   end
 
-  def unarchive(%Prima.Actor{}, _id, _by), do: {:error, :cross_tenant}
+  # The seat archived already, read under the same lock: the thread as it
+  # stands for them; no seat at all, `:not_member`.
+  defp standing(thread, seat) do
+    case Arca.Repo.one(select(seat, [m], m.archived_at)) do
+      %DateTime{} = at -> {:ok, as_seen(thread, at)}
+      nil -> {:error, :not_member}
+    end
+  end
 
   @typedoc """
   A canvas version to place as a thread's page: its reference
@@ -605,7 +615,12 @@ defmodule Arca.SharedThreads do
                      do: revoke_frames!(id, digest: thread.page_digest),
                      else: []
 
-                 {:ok, %{thread: Arca.Repo.one!(by_id(id)), revoked: revoked, placed: true}}
+                 {:ok,
+                  %{
+                    thread: as_seen(Arca.Repo.one!(by_id(id)), thread.seat_archived_at),
+                    revoked: revoked,
+                    placed: true
+                  }}
                end
              end
            end) do
@@ -678,11 +693,13 @@ defmodule Arca.SharedThreads do
     end
   end
 
+  # The thread as the placer sees it, their own archive read through
+  # their seat under the thread's lock.
   defp placeable(thread, id, by) do
-    cond do
-      not SharedThreadMembers.seated?(id, by) -> {:error, :not_member}
-      not is_nil(thread.archived_at) -> {:error, :archived}
-      true -> {:ok, thread}
+    case own_seat(id, by) do
+      nil -> {:error, :not_member}
+      {_archived_at} when not is_nil(thread.archived_at) -> {:error, :archived}
+      {archived_at} -> {:ok, as_seen(thread, archived_at)}
     end
   end
 
@@ -744,13 +761,22 @@ defmodule Arca.SharedThreads do
   end
 
   @doc false
-  # A close of the thread `thread_id`, inside the caller's transaction
-  # under the thread's lock: every seat's marks go, so a closed thread is
-  # no pending work for the crew and a reopened one begins with none, and
-  # every frame bound to it is revoked; answers the frames' owners.
+  # The close of the thread `thread_id` for everyone in it, inside the
+  # caller's transaction under the thread's lock: its `archived_at` set,
+  # unless a close set it first; every seat's marks gone, so a closed
+  # thread is no pending work for the crew; and every frame bound to it,
+  # and every visit through a share to it, revoked. Answers the frames'
+  # owners. The last leave and a denial close a thread; a person's archive
+  # never does.
   @spec closed!(String.t()) :: [{String.t(), String.t()}]
+  # arca:unscoped-ok a close: the one thread the caller locked, closed by its id.
   # arca:db-raise-ok a step inside the caller's transaction.
   def closed!(thread_id) when is_binary(thread_id) do
+    Arca.Repo.update_all(
+      where(by_id(thread_id), [t], is_nil(t.archived_at)),
+      set: [archived_at: Arca.ServerMetaStorage.now!()]
+    )
+
     :ok = SharedThreadMembers.unmark!(thread_id)
     revoke_frames!(thread_id, [])
   end
@@ -795,38 +821,33 @@ defmodule Arca.SharedThreads do
     from(f in FrameCredential, where: f.thread == ^thread_id or f.share_id in subquery(shares))
   end
 
-  # Whose thread it is, which no write changes: the lock a reopening takes
-  # before the thread's, so its count and a creation's serialize. It
-  # answers the caller nothing; the reopening reads their seat under the
-  # thread's lock.
-  # arca:unscoped-ok a reopening's read of its creator: a shared thread is no athanor's; read by its id.
-  defp creator(id), do: Arca.Repo.one(from(t in by_id(id), select: t.created_by))
-
   # The thread locked, `by`'s seat in it read under that lock, then one
   # write conditional on `condition`, whose row count is the answer: the
   # row it changed, or, when the locked row did not match, `unchanged`'s
-  # answer for that row. `counted` is asked, under the same lock, only of
-  # a row the write would change. No row is `:not_found`; `by` seated
-  # nowhere in it is `:not_member`. The lock holds the row as it was read
-  # until the transaction ends, so the reads and the write agree on it,
-  # and a removal of `by` that committed first is read here.
+  # answer for that row. No row is `:not_found`; `by` seated nowhere in
+  # it is `:not_member`. The lock holds the row as it was read until the
+  # transaction ends, so the reads and the write agree on it, and a
+  # removal of `by` that committed first is read here.
   # arca:unscoped-ok a shared thread is no athanor's; it is changed by its id.
-  defp transition(id, by, condition, changes, unchanged, counted \\ fn -> :ok end) do
+  defp transition(id, by, condition, changes, unchanged) do
     with %Thread{} = thread <- lock!(id) || {:error, :not_found},
-         true <- SharedThreadMembers.seated?(id, by) || {:error, :not_member} do
-      changing = from(t in by_id(id), where: ^condition)
-
-      if Arca.Repo.exists?(changing) do
-        with :ok <- counted.() do
-          case Arca.Repo.update_all(changing, changes) do
-            {1, _} -> {:ok, Arca.Repo.one!(by_id(id))}
-            {0, _} -> unchanged.(thread)
-          end
-        end
-      else
-        unchanged.(thread)
+         {archived_at} <- own_seat(id, by) || {:error, :not_member} do
+      case Arca.Repo.update_all(from(t in by_id(id), where: ^condition), changes) do
+        {1, _} -> {:ok, as_seen(Arca.Repo.one!(by_id(id)), archived_at)}
+        {0, _} -> unchanged.(thread)
       end
     end
+  end
+
+  # `by`'s active seat in the thread, as its own archive, or nil.
+  # arca:unscoped-ok a shared thread is no athanor's; a person's own seat is read by its thread and person.
+  defp own_seat(id, by) do
+    Arca.Repo.one(
+      from(m in SharedThreadMember,
+        where: m.thread_id == ^id and m.user_id == ^by and m.status == "active",
+        select: {m.archived_at}
+      )
+    )
   end
 
   @doc false
@@ -858,4 +879,12 @@ defmodule Arca.SharedThreads do
 
   defp found(nil), do: {:error, :not_found}
   defp found(%Thread{} = thread), do: {:ok, thread}
+
+  defp seen(nil), do: {:error, :not_found}
+  defp seen({%Thread{} = thread, archived_at}), do: {:ok, as_seen(thread, archived_at)}
+
+  # A thread as one of its people sees it: its row, with their own
+  # archive.
+  defp as_seen(%Thread{} = thread, archived_at),
+    do: thread |> Arca.Data.project() |> Map.put(:seat_archived_at, archived_at)
 end

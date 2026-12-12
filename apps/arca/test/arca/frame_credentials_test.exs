@@ -185,7 +185,7 @@ defmodule Arca.FrameCredentialsTest do
       paged!(thread, "sha256:" <> String.duplicate("b", 64))
       assert {:error, :not_found} = FrameCredentials.mint(a.actor, for_thread.(a))
 
-      {:ok, _} = Arca.SharedThreads.archive(server, thread.id, a.user.id)
+      Arca.Test.SharedThreads.close!(thread.id)
 
       assert {:error, :not_found} =
                FrameCredentials.mint(

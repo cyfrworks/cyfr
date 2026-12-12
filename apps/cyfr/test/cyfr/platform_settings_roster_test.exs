@@ -372,6 +372,14 @@ defmodule Cyfr.PlatformSettingsRosterTest do
       end
     end
 
+    # The shared threads a person makes count while anyone sits in them,
+    # one its maker archived or left too: what the cap's sentence tells a
+    # maker who wonders why an archived thread still holds a place.
+    test "the shared threads ceiling counts a thread its maker archived or left while anyone sits in it" do
+      {:ok, entry} = Roster.fetch("max_shared_threads_per_person")
+      assert entry.doc =~ "counted while anyone sits in it, whether they archived it or left it"
+    end
+
     # A domain's capacity ceilings: read by the domain that counts the rows
     # at the write, refused stale, 1,000 unset, and 0 removes the ceiling,
     # as the other `max_*` caps read it.

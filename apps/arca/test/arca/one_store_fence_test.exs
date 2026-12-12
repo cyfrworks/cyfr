@@ -1252,10 +1252,10 @@ defmodule Arca.OneStoreFenceTest do
           {"rename/4", &SharedThreads.rename(server(), &1, ann, "Renamed"), {:error, :not_found},
            &match?({:ok, %{title: "Renamed"}}, &1)},
           {"archive/3", &SharedThreads.archive(server(), &1, ann), {:error, :not_found},
-           &match?({:ok, %{thread: %{archived_at: %DateTime{}}}}, &1)},
-          # Reopens what archive/3's control closed.
+           &match?({:ok, %{seat_archived_at: %DateTime{}}}, &1)},
+          # Brings back what archive/3's control archived.
           {"unarchive/3", &SharedThreads.unarchive(server(), &1, ann), {:error, :not_found},
-           &match?({:ok, %{archived_at: nil}}, &1)},
+           &match?({:ok, %{seat_archived_at: nil}}, &1)},
           {"lock!/1", fn id -> in_transaction(fn -> SharedThreads.lock!(id) end) end, {:ok, nil},
            &match?({:ok, %Thread{kind: "shared"}}, &1)}
         ],

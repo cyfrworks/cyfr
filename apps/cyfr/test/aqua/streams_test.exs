@@ -324,8 +324,9 @@ defmodule Aqua.StreamsTest do
       assert id == thread.id
       assert %{"kind" => "shared", "people" => ["Ada"]} = heard(ada, thread.id)
 
+      # Ada's own archive keeps it in her list, behind its Archived filter.
       {:ok, _} = SharedThreads.archive(Instances.a(), ada.user.id, thread.id)
-      assert %{"kind" => "removed"} = heard(ada, thread.id)
+      assert %{"kind" => "shared", "archived" => true} = heard(ada, thread.id)
       refute_received %ThreadListed{}
     end
 
@@ -395,6 +396,16 @@ defmodule Aqua.StreamsTest do
       assert is_integer(shared) and shared > 0
       assert is_integer(daily) and daily >= 0
 
+      # A shared thread's `archived` is what a person's own listing of one
+      # they sit in and have not archived answers, never the vector's own.
+      {:ok, %{id: made}} = SharedThreads.create(Instances.a(), ada.user.id, "Listed")
+      {:ok, rows} = SharedThreads.listed(Instances.a(), ada.user.id)
+      %{archived: listed} = Enum.find(rows, &(&1.id == made))
+
+      archived = fn %{"kind" => kind} = event ->
+        if kind == "shared", do: listed, else: event["archived"]
+      end
+
       actor = Prima.Actor.in_athanor(Instances.a(), ada.athanor.id)
 
       for event <- events do
@@ -410,7 +421,7 @@ defmodule Aqua.StreamsTest do
             last_activity: last_activity,
             unread: event["unread"],
             waits_on_you: event["waits_on_you"],
-            archived: event["archived"],
+            archived: archived.(event),
             revision: event["revision"],
             at: at
           )
@@ -464,7 +475,7 @@ defmodule Aqua.StreamsTest do
       {:ok, _} = SharedThreads.post(Instances.a(), bob.user.id, trip.id, @said)
 
       {:ok, old} = SharedThreads.create(Instances.a(), ada.user.id, "Old")
-      {:ok, _} = SharedThreads.archive(Instances.a(), ada.user.id, old.id)
+      Arca.Test.SharedThreads.close!(old.id, Instances.a())
 
       {:ok, %{id: bobs}} = call(bob.ctx, %{"action" => "today"})
 

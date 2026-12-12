@@ -2110,7 +2110,7 @@ defmodule Arca.CardsTest do
                shared_act(other, thread, [change(id, %{"text" => "x"}, 1)], credential)
 
       credential = credential!(actor, thread)
-      {:ok, _} = Arca.SharedThreads.archive(platform, thread.id, mine)
+      Arca.Test.SharedThreads.close!(thread.id)
 
       assert {:error, :archived} =
                shared_act(actor, thread, [change(id, %{"text" => "x"}, 1)], credential)
@@ -2168,31 +2168,36 @@ defmodule Arca.CardsTest do
       assert {:ok, _} = act(actor, day, change(own, %{"text" => "x"}, 1))
     end
 
-    test "a told act marks each seat its toggles cover and stamps the state's send, recording nothing; params alone mark nothing",
+    test "a told act marks every seat whose switch is on, whoever acted, and stamps the state's send, recording nothing; params alone mark nothing",
          %{actor: actor, other: other, thread: thread, mine: mine, theirs: theirs} do
       [%{id: id}] = shared_aqua!(actor, thread, [%{"title" => "Trip"}])
-      toggles!(thread, mine, send_others: true)
-      toggles!(thread, theirs, send_others: true)
+      switch!(thread, mine, true)
 
       {:ok, _} = shared_act(actor, thread, [change(id, %{"params" => %{"column" => "next"}}, 1)])
       assert marks(thread) == %{mine => {nil, nil}, theirs => {nil, nil}}
       assert is_nil(sent_at(thread))
 
+      # The sender's own act, their switch on and the other's off, marks
+      # the sender's seat alone.
       newest = Enum.max(Enum.map(rows(thread.id), & &1.seq))
-      {:ok, _} = shared_act(other, thread, [change(id, %{"title" => "Trip!"}, 2)])
-
-      # The other member's toggle covers others' sends; the sender's own
-      # covers none of theirs.
+      {:ok, _} = shared_act(actor, thread, [change(id, %{"title" => "Trip!"}, 2)])
       assert marks(thread) == %{mine => {newest, 0}, theirs => {nil, nil}}
       assert %DateTime{} = sent_at(thread)
+
+      # Another member's act marks every seat whose switch is on: the
+      # first sender's, and not the actor's own, whose switch is off.
+      unmark!(thread)
+      newest = Enum.max(Enum.map(rows(thread.id), & &1.seq))
+      {:ok, _} = shared_act(other, thread, [change(id, %{"title" => "Trip!!"}, 3)])
+      assert marks(thread) == %{mine => {newest, 0}, theirs => {nil, nil}}
       assert records(actor, %{id: thread.id}) == []
       assert records(other, %{id: thread.id}) == []
     end
 
-    test "an Aqua's card put marks no seat and stamps no send, every toggle on",
+    test "an Aqua's card put marks no seat and stamps no send, every switch on",
          %{actor: actor, other: other, thread: thread, mine: mine, theirs: theirs} do
-      toggles!(thread, mine, send_mine: true, send_others: true)
-      toggles!(thread, theirs, send_mine: true, send_others: true)
+      switch!(thread, mine, true)
+      switch!(thread, theirs, true)
 
       # One member's Aqua makes a card and the other's edits it: an Aqua's
       # own write tells nobody's Aqua.
@@ -2212,7 +2217,7 @@ defmodule Arca.CardsTest do
     end
 
     test "a read is through the seat and the thread open: no jobs, no files, its own thread alone",
-         %{actor: actor, thread: thread, mine: mine} do
+         %{actor: actor, thread: thread} do
       [%{id: id}] = shared_aqua!(actor, thread, [%{"title" => "Trip"}])
 
       assert {:ok, %{cards: [entry], jobs: [], jobs_more: 0, thread: %{id: thread_id}}} =
@@ -2228,7 +2233,7 @@ defmodule Arca.CardsTest do
       # An athanor's own side answers the thread as one it may not see.
       assert {:error, :not_found} = Cards.read(actor, thread.id)
 
-      {:ok, _} = Arca.SharedThreads.archive(Arca.Test.Actor.platform(), thread.id, mine)
+      Arca.Test.SharedThreads.close!(thread.id)
       assert {:error, :not_found} = shared_read(actor, thread)
     end
 
@@ -2366,12 +2371,18 @@ defmodule Arca.CardsTest do
     Enum.find_value(cards, fn %{card: card} -> card.id == id && card end)
   end
 
-  defp toggles!(thread, user_id, set) do
+  defp switch!(thread, user_id, on) do
     {1, _} =
       from(m in Arca.Schemas.SharedThreadMember,
         where: m.thread_id == ^thread.id and m.user_id == ^user_id
       )
-      |> Arca.Repo.update_all(set: set)
+      |> Arca.Repo.update_all(set: [tell_aqua: on])
+  end
+
+  # Every seat's marks cleared, as the crew's nudge takes them.
+  defp unmark!(thread) do
+    from(m in Arca.Schemas.SharedThreadMember, where: m.thread_id == ^thread.id)
+    |> Arca.Repo.update_all(set: [told_seq: nil, told_revision: nil])
   end
 
   defp marks(thread) do

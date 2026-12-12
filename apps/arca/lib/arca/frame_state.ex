@@ -76,8 +76,8 @@ defmodule Arca.FrameState do
 
   A put with `send: true` at a thread's scope or the shelf is a send. In
   a shared thread it reads the thread's newest line's `seq` and the head
-  revision before its write and marks the seats its toggles cover
-  (`Arca.SharedThreadMembers.mark!/3`); in an own thread or on the shelf
+  revision before its write and marks every seat whose switch is on,
+  the writer's own among them (`Arca.SharedThreadMembers.mark!/2`); in an own thread or on the shelf
   it writes one `canvas_send` record (`Prima.OutboxRecord.canvas_send/1`)
   unless one of the scope and person is pending. Every send stamps the
   head's `sent_at`. At a tincture's scope it is `:invalid_argument`.
@@ -360,13 +360,13 @@ defmodule Arca.FrameState do
   defp stood!(%{revision: revision, value: json}, _base),
     do: Repo.rollback({:stale, revision, decoded(json)})
 
-  # A shared thread's send marks the seats its toggles cover; an own
+  # A shared thread's send marks every seat whose switch is on; an own
   # thread's or the shelf's writes one record a scope and person while
   # one is pending. Each stamps the head's sent_at.
   # arca:db-raise-ok inside the caller's transaction
-  defp send!(_actor, %{kind: :shared, by: by}, scope, before, now) do
+  defp send!(_actor, %{kind: :shared}, scope, before, now) do
     seq = at(nil, :seq, scope, nil)
-    :ok = Arca.SharedThreadMembers.mark!(scope, by, %{seq: seq, revision: before})
+    :ok = Arca.SharedThreadMembers.mark!(scope, %{seq: seq, revision: before})
     at(nil, :stamp, scope, now)
   end
 

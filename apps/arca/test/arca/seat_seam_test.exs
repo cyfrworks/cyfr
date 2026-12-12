@@ -84,7 +84,6 @@ defmodule Arca.SeatSeamTest do
     announcement:
       "an announcement's read, after a change committed under its caller's seat; " <>
         "nothing it reads reaches a caller",
-    creator: "a reopening's read of its creator, to lock them before the thread",
     sign_in: "a person's invitations at sign-in, by their own identifier",
     sweep: "the platform's sweep of directory heads",
     after_seat:
@@ -137,9 +136,12 @@ defmodule Arca.SeatSeamTest do
        [threads: [:kind, :archived_at, :athanor_id, :user_id, :status]]},
     "Arca.SharedThreadMembers.ended/1" =>
       {:cleanup,
-       "the one thread the leave locked, read for any seat left and closed when none is " <>
-         "or when it is a pair; bound: that thread's id",
-       [thread_members: [:thread_id, :status], threads: [:id, :athanor_id, :archived_at]]},
+       "the one thread the leave locked, read for any seat left; bound: that thread's id",
+       [thread_members: [:thread_id, :status]]},
+    "Arca.SharedThreads.closed!/1" =>
+      {:cleanup,
+       "the close of the one thread the last leave or a denial locked, its archived_at " <>
+         "set by its id; bound: that thread", [threads: [:id, :athanor_id, :archived_at]]},
     "Arca.SecurityTransitions.lock_shared_threads/1" =>
       {:cleanup, "the denied person's threads, locked by their own seats; bound: the one person",
        [threads: [:id, :athanor_id]]},
@@ -167,9 +169,6 @@ defmodule Arca.SeatSeamTest do
       {:announcement,
        "what each seat of the thread has unread, to tell them; bound: the one thread the " <>
          "change named", [thread_members: [:thread_id, :status]]},
-    "Arca.SharedThreads.creator/1" =>
-      {:creator, "the thread's creator by its id; bound: the one thread, its creator alone",
-       [threads: [:id, :athanor_id]]},
     "Arca.SharedThreadMembers.activate/3" =>
       {:sign_in,
        "the person's invitations in the open threads made their seats; bound: their own " <>
@@ -201,11 +200,11 @@ defmodule Arca.SeatSeamTest do
       {:after_seat,
        "a thread share's thread, locked before the creator's seat in it is read " <>
          "(active_member?/2); bound: the one thread by its id", [threads: [:id, :athanor_id]]},
-    "Arca.SharedThreads.transition/6" =>
+    "Arca.SharedThreads.transition/5" =>
       {:after_seat,
-       "after lock!/1 and the caller's seat read under it (seated?/2): the one thread " <>
-         "by its id, checked, changed and read back",
-       [threads: [:id, :athanor_id], threads: [:id, :athanor_id], threads: [:id, :athanor_id]]},
+       "after lock!/1 and the caller's seat read under it (own_seat/2): the one thread " <>
+         "by its id, changed and read back",
+       [threads: [:id, :athanor_id], threads: [:id, :athanor_id]]},
     "Arca.SharedThreadMembers.add/5" =>
       {:after_seat,
        "after the thread's lock and the adder's seat read under it (seated/2): the row " <>
@@ -297,11 +296,11 @@ defmodule Arca.SeatSeamTest do
          "place_starter_page/4, the making's, only while the thread names no page and " <>
          "for its maker); bound: that one thread",
        [threads: [:athanor_id, :id], threads: [:athanor_id, :id]]},
-    "Arca.SharedThreadMembers.mark!/3" =>
+    "Arca.SharedThreadMembers.mark!/2" =>
       {:after_seat,
-       "a send's marks on the seats its toggles cover, in the sender's transaction after " <>
+       "a send's marks on the seats whose switch is on, in the sender's transaction after " <>
          "its seat was read under the thread's lock; bound: that one thread's seats",
-       [thread_members: [:send_mine, :send_others, :status, :thread_id, :told_seq, :user_id]]},
+       [thread_members: [:status, :tell_aqua, :thread_id, :told_seq]]},
     "Arca.SharedThreadMembers.unmark!/1" =>
       {:after_seat,
        "a close's dropping of every seat's marks, in the closing transaction after the " <>
@@ -369,17 +368,17 @@ defmodule Arca.SeatSeamTest do
     assert [problem] = problems(statements, unread)
     assert problem =~ "Arca.SharedThreads.valid/1"
 
-    blank = Map.update!(@roster, "Arca.SharedThreads.creator/1", &put_elem(&1, 1, " "))
+    blank = Map.update!(@roster, "Arca.SharedThreads.open_pair/1", &put_elem(&1, 1, " "))
     assert [problem] = problems(statements, blank)
-    assert problem =~ "Arca.SharedThreads.creator/1" and problem =~ "no reason"
+    assert problem =~ "Arca.SharedThreads.open_pair/1" and problem =~ "no reason"
 
     extra =
-      Map.update!(@roster, "Arca.SharedThreads.creator/1", fn {class, reason, entries} ->
+      Map.update!(@roster, "Arca.SharedThreads.open_pair/1", fn {class, reason, entries} ->
         {class, reason, entries ++ [threads: [:id]]}
       end)
 
     assert [problem] = problems(statements, extra)
-    assert problem =~ "Arca.SharedThreads.creator/1"
+    assert problem =~ "Arca.SharedThreads.open_pair/1"
   end
 
   # Planted: a statement over thread_members that holds no seat, in a seat

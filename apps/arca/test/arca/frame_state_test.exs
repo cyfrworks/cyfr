@@ -479,7 +479,7 @@ defmodule Arca.FrameStateTest do
       assert [_head, _key] = rows(kept.id)
     end
 
-    test "a shared thread's close keeps its state, and a reopening shows it" do
+    test "a shared thread's close keeps its state, which no one reads; one person's archive reads on" do
       [a, b] = [Arca.Test.Shares.owner!(), Arca.Test.Shares.owner!()]
       thread = group!([a, b])
       frame = frame!(a.actor, thread.id)
@@ -487,13 +487,13 @@ defmodule Arca.FrameStateTest do
       {:ok, _} = frame_put(a.actor, frame, thread.id, "k", "v", 0)
       {:ok, _} = Arca.SharedThreads.archive(server(), thread.id, a.user.id)
 
-      assert [_head, %{key: "k", athanor_id: nil}] = Enum.sort_by(rows(thread.id), & &1.key)
-      assert {:error, :not_found} = FrameState.read(b.actor, {:seat, b.user.id}, thread.id, :all)
-
-      {:ok, _} = Arca.SharedThreads.unarchive(server(), thread.id, a.user.id)
-
       assert [%{key: "k", value: "v"}] =
                read!(b.actor, {:seat, b.user.id}, thread.id).items
+
+      Arca.Test.SharedThreads.close!(thread.id)
+
+      assert [_head, %{key: "k", athanor_id: nil}] = Enum.sort_by(rows(thread.id), & &1.key)
+      assert {:error, :not_found} = FrameState.read(b.actor, {:seat, b.user.id}, thread.id, :all)
     end
 
     test "an athanor's erase removes its scopes and leaves a shared thread's" do
@@ -647,7 +647,7 @@ defmodule Arca.FrameStateTest do
       other_page = frame!(a.actor, thread.id, %{version_digest: @other_digest})
       assert {:error, :not_found} = frame_put(a.actor, other_page, thread.id, "k", 1, 0)
 
-      {:ok, _} = Arca.SharedThreads.archive(server(), thread.id, a.user.id)
+      Arca.Test.SharedThreads.close!(thread.id)
       # A credential minted after the close still finds the thread closed.
       late = frame!(a.actor, thread.id)
       assert {:error, :archived} = frame_put(a.actor, late, thread.id, "k", 1, 0)
@@ -669,7 +669,7 @@ defmodule Arca.FrameStateTest do
       {3, _} =
         Arca.Repo.update_all(
           from(m in Arca.Schemas.SharedThreadMember, where: m.thread_id == ^thread.id),
-          set: [send_mine: true, send_others: true]
+          set: [tell_aqua: true]
         )
 
       # A seat's end.
@@ -711,7 +711,7 @@ defmodule Arca.FrameStateTest do
 
       # The close, of a frame of the new page.
       closed = frame!(c.actor, thread.id, %{version_digest: @other_digest})
-      {:ok, _} = Arca.SharedThreads.archive(server(), thread.id, a.user.id)
+      Arca.Test.SharedThreads.close!(thread.id)
       assert %FrameCredential{state: "revoked"} = Arca.Repo.get!(FrameCredential, closed.id)
       assert {:error, :not_found} = frame_put(c.actor, closed, thread.id, "k", 1, 0, true)
 
@@ -1107,14 +1107,14 @@ defmodule Arca.FrameStateTest do
                put(actor, aqua(turn), shelf(actor), "k", 1, 0, true)
     end
 
-    test "in a shared thread marks no seat and stamps no send, every toggle on" do
+    test "in a shared thread marks no seat and stamps no send, every switch on" do
       [a, b] = [Arca.Test.Shares.owner!(), Arca.Test.Shares.owner!()]
       thread = group!([a, b])
 
       {2, _} =
         Arca.Repo.update_all(
           from(m in Arca.Schemas.SharedThreadMember, where: m.thread_id == ^thread.id),
-          set: [send_mine: true, send_others: true]
+          set: [tell_aqua: true]
         )
 
       for {owner, base} <- [{a, 0}, {b, 1}] do
@@ -1148,7 +1148,7 @@ defmodule Arca.FrameStateTest do
       assert {:ok, %{revision: 1}} = put(a.actor, aqua, thread.id, "k", "v", 0)
       assert [%{by_kind: "agent"}] = read!(a.actor, {:seat, a.user.id}, thread.id).items
 
-      {:ok, _} = Arca.SharedThreads.archive(server(), thread.id, b.user.id)
+      Arca.Test.SharedThreads.close!(thread.id)
 
       assert {:error, :not_found} = FrameState.read(a.actor, {:seat, a.user.id}, thread.id, :all)
       assert {:error, :archived} = put(a.actor, aqua, thread.id, "k", "w", 1)
@@ -1196,14 +1196,16 @@ defmodule Arca.FrameStateTest do
                frame_put(actor, frame, "t:" <> actor.athanor_id <> ":abc", "k", 1, 0, true)
     end
 
-    test "in a shared thread marks the covered seats once and stamps sent_at" do
+    test "in a shared thread marks every seat whose switch is on once, whoever sent, and stamps sent_at" do
       [a, b] = [Arca.Test.Shares.owner!(), Arca.Test.Shares.owner!()]
       thread = group!([a, b])
 
-      {2, _} =
+      {1, _} =
         Arca.Repo.update_all(
-          from(m in Arca.Schemas.SharedThreadMember, where: m.thread_id == ^thread.id),
-          set: [send_mine: true, send_others: true]
+          from(m in Arca.Schemas.SharedThreadMember,
+            where: m.thread_id == ^thread.id and m.user_id == ^a.user.id
+          ),
+          set: [tell_aqua: true]
         )
 
       frame = frame!(a.actor, thread.id)
@@ -1211,21 +1213,36 @@ defmodule Arca.FrameStateTest do
       {:ok, _} = frame_put(a.actor, frame, thread.id, "k", 2, 1, true)
       {:ok, _} = frame_put(a.actor, frame, thread.id, "k", 3, 2, true)
 
-      marks =
-        Arca.Repo.all(
-          from(m in Arca.Schemas.SharedThreadMember,
-            where: m.thread_id == ^thread.id,
-            select: {m.told_seq, m.told_revision}
-          )
-        )
-
-      # Marked once, by the first send: the thread's newest line and the
-      # head revision before its write.
-      assert [{seq, 1}, {seq, 1}] = marks
+      # The sender's own send, their switch on and the other's off, marks
+      # the sender's seat alone, once, by the first send: the thread's
+      # newest line and the head revision before its write.
+      marked = marks(thread)
+      assert {seq, 1} = marked[a.user.id]
+      assert marked[b.user.id] == {nil, nil}
       assert is_integer(seq)
       assert {:ok, []} = Arca.Outbox.pending(a.actor, @consumer, "canvas_send")
       assert %{sent_at: %DateTime{}} = read!(a.actor, {:seat, a.user.id}, thread.id, :head)
+
+      # The other member's send marks every seat whose switch is on: the
+      # first sender's, not their own.
+      Arca.Repo.update_all(
+        from(m in Arca.Schemas.SharedThreadMember, where: m.thread_id == ^thread.id),
+        set: [told_seq: nil, told_revision: nil]
+      )
+
+      theirs = frame!(b.actor, thread.id)
+      {:ok, _} = frame_put(b.actor, theirs, thread.id, "k", 4, 3, true)
+      assert %{a.user.id => {seq, 3}, b.user.id => {nil, nil}} == marks(thread)
     end
+  end
+
+  defp marks(thread) do
+    from(m in Arca.Schemas.SharedThreadMember,
+      where: m.thread_id == ^thread.id,
+      select: {m.user_id, {m.told_seq, m.told_revision}}
+    )
+    |> Arca.Repo.all()
+    |> Map.new()
   end
 
   # ---- one publisher ----------------------------------------------------------

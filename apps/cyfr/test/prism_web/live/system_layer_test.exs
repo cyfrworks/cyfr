@@ -1303,8 +1303,7 @@ defmodule PrismWeb.SystemLayerTest do
 
       # The thread is closed between the ask and its proof: the card named
       # it, and the store no longer admits a share there.
-      server = Prima.Actor.system(Arca.Test.SuiteBoot.instance())
-      {:ok, _closed} = Arca.SharedThreads.archive(server, second.id, ctx.user_id)
+      Arca.Test.SharedThreads.close!(second.id)
       Sanctum.TestContext.prove!(ctx, ref)
 
       # The proof is spent by the widening, which the store then refuses:

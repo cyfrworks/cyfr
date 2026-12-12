@@ -328,7 +328,7 @@ defmodule Arca.SchemaBaselineTest do
     assert insert_row("threads", Map.put(thread_row(), :canvas, canvas)) == :refused
   end
 
-  test "a frame's state is one row a scope and key, found by athanor and scope; a shared thread's page and a seat's toggles and marks have their columns" do
+  test "a frame's state is one row a scope and key, found by athanor and scope; a shared thread's page and a seat's switch, archive and marks have their columns" do
     state = Map.new(columns("frame_state"), &{&1.name, &1})
 
     for name <- ~w(scope key revision updated_at), do: assert(state[name].not_null?, name)
@@ -350,12 +350,12 @@ defmodule Arca.SchemaBaselineTest do
 
     seat = Map.new(columns("thread_members"), &{&1.name, &1})
 
-    for name <- ~w(send_mine send_others) do
-      assert seat[name].not_null?, "thread_members.#{name} is NOT NULL"
-      assert seat[name].default in ["false", "0"], "thread_members.#{name} defaults off"
-    end
+    assert seat["tell_aqua"].not_null?, "thread_members.tell_aqua is NOT NULL"
+    assert seat["tell_aqua"].default in ["false", "0"], "thread_members.tell_aqua defaults off"
+    refute Map.has_key?(seat, "send_mine") or Map.has_key?(seat, "send_others")
 
-    for name <- ~w(told_seq told_revision), do: refute(seat[name].not_null?, name)
+    for name <- ~w(told_seq told_revision archived_at),
+        do: refute(seat[name].not_null?, name)
   end
 
   test "a program row is talked to one of four ways, and a connection row has a url" do

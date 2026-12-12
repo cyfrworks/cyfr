@@ -1345,14 +1345,14 @@ defmodule PrismWeb.VaultLiveTest do
         "the joined thread offered"
       )
 
-      # An archived thread is no audience.
-      {:ok, _archived} =
-        Sanctum.SharedThreads.archive(Arca.Test.SuiteBoot.instance(), bob_id, desk.id)
+      # A closed thread is no audience: closed, and told to its people as
+      # a close tells them.
+      Cyfr.Test.ShareFixtures.close!(desk.id)
 
       wait_until(
         fn -> audiences(view, picker, &LazyHTML.text/1) == offered end,
         2_000,
-        "the archived thread no longer offered"
+        "the closed thread no longer offered"
       )
 
       Cyfr.Test.Sandbox.end_views()

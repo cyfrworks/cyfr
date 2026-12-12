@@ -639,8 +639,8 @@ defmodule Arca.SecurityTransitionsTest do
       {:ok, {:made, pair}} = Arca.SharedThreads.pair(server(), user.id, peer.id)
       ended = shared_thread!(user.id, [peer.id])
 
-      {:ok, %{thread: %{archived_at: %DateTime{} = closed_at}}} =
-        Arca.SharedThreads.archive(server(), ended.id, ended.created_by)
+      Arca.Test.SharedThreads.close!(ended.id)
+      {:ok, %{archived_at: %DateTime{} = closed_at}} = Arca.SharedThreads.get(server(), ended.id)
 
       invited = shared_thread!(host.id)
       {:ok, _} = Arca.SharedThreadMembers.invite(server(), invited.id, identifier, host.id)
@@ -1132,16 +1132,12 @@ defmodule Arca.SecurityTransitionsTest do
       peer_pair = bound.(frame!(theirs.id, peer.id), pair.id)
       peer_kept = bound.(frame!(theirs.id, peer.id), kept.id)
 
-      {:ok, _} =
-        Arca.SharedThreadMembers.toggles(server(), kept.id, user.id, %{
-          send_mine: true,
-          send_others: true
-        })
+      {:ok, _} = Arca.SharedThreadMembers.tell_aqua(server(), kept.id, user.id, true)
 
       {:ok, :ok} =
         Arca.Repo.locking_transaction(fn ->
           Arca.SharedThreads.lock!(kept.id)
-          Arca.SharedThreadMembers.mark!(kept.id, peer.id, %{seq: 1, revision: 1})
+          Arca.SharedThreadMembers.mark!(kept.id, %{seq: 1, revision: 1})
         end)
 
       denied_actor = Arca.Test.Actor.in_athanor(own.id)

@@ -883,7 +883,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       show!(view, team.id)
       assert_receive {:shown, id} when id == team.id
 
-      {:ok, _closed} = Sanctum.SharedThreads.archive(instance, person.user_id, team.id)
+      Cyfr.Test.ShareFixtures.close!(team.id, instance)
 
       settle!(view, fn -> picked(view) == open.id end)
       assert assigns(view).previous == nil
@@ -895,7 +895,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       show!(view, other.id)
       show!(view, "daily")
       assert assigns(view).previous == other.id
-      {:ok, _closed} = Sanctum.SharedThreads.archive(instance, person.user_id, other.id)
+      Cyfr.Test.ShareFixtures.close!(other.id, instance)
       settle!(view, fn -> assigns(view).previous == nil end)
       assert picked(view) == "daily"
     end

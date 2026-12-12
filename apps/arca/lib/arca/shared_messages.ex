@@ -232,8 +232,9 @@ defmodule Arca.SharedMessages do
 
   @doc """
   What `user_id` reads of the thread from their seat in it, in one
-  statement: when it was closed (`archived_at`, nil while open), their
-  read mark, how many of the thread's lines someone else wrote past that
+  statement: when it was closed (`archived_at`, nil while open), when
+  they put it away from their own list (`seat_archived_at`, nil while
+  they have not), their read mark, how many of the thread's lines someone else wrote past that
   mark, and the thread's newest `count` lines, oldest first, at most
   `max_page/0`. Being one statement, it reads one snapshot on either
   database, so the mark, the count and the lines agree whatever is
@@ -244,6 +245,7 @@ defmodule Arca.SharedMessages do
           {:ok,
            %{
              archived_at: DateTime.t() | nil,
+             seat_archived_at: DateTime.t() | nil,
              read_seq: non_neg_integer(),
              unread: non_neg_integer(),
              messages: [row()]
@@ -270,7 +272,7 @@ defmodule Arca.SharedMessages do
         where: m.thread_id == ^thread_id and m.user_id == ^user_id and m.status == "active",
         order_by: [asc: s.seq],
         select: {
-          t.archived_at,
+          {t.archived_at, m.archived_at},
           m.read_seq,
           fragment(
             "(SELECT count(*) FROM messages AS u WHERE u.thread_id = ? AND u.kind = 'text' AND u.seq > ? AND u.author <> ?)",
@@ -286,10 +288,11 @@ defmodule Arca.SharedMessages do
         [] ->
           {:error, :not_found}
 
-        [{archived_at, read_seq, unread, _} | _] = rows ->
+        [{{archived_at, seat_archived_at}, read_seq, unread, _} | _] = rows ->
           {:ok,
            %{
              archived_at: archived_at,
+             seat_archived_at: seat_archived_at,
              read_seq: read_seq,
              unread: unread,
              messages: for({_, _, _, %Message{} = row} <- rows, do: decode(row))

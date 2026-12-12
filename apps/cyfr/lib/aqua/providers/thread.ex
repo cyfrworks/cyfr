@@ -771,7 +771,7 @@ defmodule Aqua.Providers.Thread do
         )
       ],
       description:
-        "The person's shared threads, the ones they sit in with other people: list names each with its people, when it last moved and how many of its messages the person has not seen; read gives a thread's newest lines, each by who said it, with those the person has not seen marked (unread). Reading marks nothing read and writes nothing. Read a thread only when the person's question needs it. page places one of the person's canvases as a shared thread's page; state reads a thread's state, newest first, each key with who set it, by a page or by an Aqua, as many as fit 16 KiB, an answer cut short naming in left_out how many keys it left out; put writes one key. Place a page, or put a shared thread's state, only when the person asks; nothing here writes a line.",
+        "The person's shared threads, the ones they sit in with other people: list names each with its people, when it last moved, how many of its messages the person has not seen and whether the person archived it; read gives a thread's newest lines, each by who said it, with those the person has not seen marked (unread). Reading marks nothing read and writes nothing. Read a thread only when the person's question needs it. page places one of the person's canvases as a shared thread's page; state reads a thread's state, newest first, each key with who set it, by a page or by an Aqua, as many as fit 16 KiB, an answer cut short naming in left_out how many keys it left out; put writes one key. Place a page, or put a shared thread's state, only when the person asks; nothing here writes a line.",
       title: "Shared threads"
     )
   end
@@ -1690,7 +1690,8 @@ defmodule Aqua.Providers.Thread do
             title: entry.title,
             people: entry.people,
             last_activity: entry.last_activity,
-            unread: entry.unread
+            unread: entry.unread,
+            archived: entry.archived
           }
         end
 

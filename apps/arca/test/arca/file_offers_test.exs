@@ -365,7 +365,7 @@ defmodule Arca.FileOffersTest do
 
       assert {:ok, [%{offer_id: ^offer_id}]} = FileOffers.inbox(stranger)
 
-      {:ok, _} = Arca.SharedThreads.archive(server, thread.id, sender.user_id)
+      Arca.Test.SharedThreads.close!(thread.id)
 
       assert {:error, :not_shared} =
                FileOffers.offer(sender, stranger.user_id, ["data/docs/a.txt"])

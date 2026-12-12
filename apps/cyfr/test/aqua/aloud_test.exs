@@ -257,13 +257,13 @@ defmodule Aqua.AloudTest do
     assert {:ok, [_]} = Aloud.post(admin, private.id, [row.id], trip.id)
   end
 
-  test "an archived shared thread refuses the copy", %{
+  test "a closed shared thread refuses the copy", %{
     ctx: ctx,
     private: private,
     trip: trip
   } do
     m = said(ctx, private, "too late")
-    {:ok, _} = SharedThreads.archive(Instances.a(), ctx.user_id, trip.id)
+    Arca.Test.SharedThreads.close!(trip.id, Instances.a())
 
     assert {:error, {:shared_thread, :archived}} = Aloud.post(ctx, private.id, [m.id], trip.id)
     assert contents(ctx.user_id, trip) == []

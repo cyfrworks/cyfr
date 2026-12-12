@@ -2162,8 +2162,7 @@ defmodule Emissary.Web.FrameSocketTest do
       group = group!([source], digest)
       mine = screen!(state_frame!(source, digest, group.id), ["frame.state"])
 
-      {:ok, _} =
-        Sanctum.SharedThreads.archive(Arca.Test.SuiteBoot.instance(), source.user_id, group.id)
+      Cyfr.Test.ShareFixtures.close!(group.id)
 
       assert %{"type" => "ended"} = answer(mine, 1)
       assert %{"reason" => "not_found"} = put!(mine, 1, "plan", "porto", 0)

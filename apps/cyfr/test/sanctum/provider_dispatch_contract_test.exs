@@ -39,7 +39,7 @@ defmodule Sanctum.ProviderDispatchContractTest do
       "unarchive",
       "leave",
       "people",
-      "toggles",
+      "tell_aqua",
       "add",
       "remove",
       "withdraw",

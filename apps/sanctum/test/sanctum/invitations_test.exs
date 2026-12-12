@@ -292,13 +292,13 @@ defmodule Sanctum.InvitationsTest do
       assert {:ok, _} = Invitations.create(ctx(admin), thread.id)
     end
 
-    test "a pair, an archived thread and a person's own athanor take none" do
+    test "a pair, a closed thread and a person's own athanor take none" do
       alice = person!()
       bob = person!()
       shared = thread!(alice, [bob])
       {:ok, pair} = SharedThreads.pair(instance(), alice.id, bob.id)
       archived = thread!(alice, [bob])
-      {:ok, _} = SharedThreads.archive(instance(), alice.id, archived.id)
+      Arca.Test.SharedThreads.close!(archived.id, instance())
       own = Sanctum.Test.People.athanor!(alice)
 
       assert {:error, {:shared_thread, :pair}} = Invitations.create(ctx(alice), pair.id)
@@ -505,14 +505,14 @@ defmodule Sanctum.InvitationsTest do
       end
     end
 
-    test "a thread archived since, and an issuer of one naming no thread who no longer administers, admit no one" do
+    test "a thread closed since, and an issuer of one naming no thread who no longer administers, admit no one" do
       admin = admin!()
       alice = person!()
       thread = thread!(alice, [person!()])
       {:ok, %{code: archived}} = Invitations.create(ctx(alice), thread.id)
       {:ok, %{code: platform}} = Invitations.create(ctx(admin), nil)
 
-      {:ok, _} = SharedThreads.archive(instance(), alice.id, thread.id)
+      Arca.Test.SharedThreads.close!(thread.id, instance())
 
       {1, _} =
         Arca.Repo.update_all(from(u in Arca.Schemas.User, where: u.id == ^admin.id),

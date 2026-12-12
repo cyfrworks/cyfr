@@ -153,7 +153,8 @@ defmodule Aqua.Providers.ThreadsTest do
                     title: "Plans",
                     people: listing.people,
                     last_activity: listing.last_activity,
-                    unread: 1
+                    unread: 1,
+                    archived: false
                   }
                 ]
               }}
@@ -284,13 +285,14 @@ defmodule Aqua.Providers.ThreadsTest do
     assert String.ends_with?(text, "(unread) Otto: line #{unread}")
   end
 
-  test "read takes exactly the threads list names: an archived one is missing",
+  test "list names a thread the person archived as archived, and read answers it missing",
        %{me: me, reader: reader, other: other, thread: thread, turn: turn} do
     say(other, thread, "before the archive")
     {:ok, _} = SharedThreads.archive(Instances.a(), reader, thread.id)
     thread_id = thread.id
 
-    assert threads(me, %{"action" => "list"}, turn) == {:ok, %{count: 0, threads: []}}
+    assert {:ok, %{count: 1, threads: [%{id: ^thread_id, archived: true}]}} =
+             threads(me, %{"action" => "list"}, turn)
 
     assert threads(me, %{"action" => "read", "thread" => thread_id}, turn) ==
              {:error, {:not_found, "Thread", thread_id}}
@@ -513,7 +515,8 @@ defmodule Aqua.Providers.ThreadsTest do
   test "the card tool says what Aqua is told of a canvas's change in each kind of thread: in a shared one only under the person's switch" do
     %{description: words} = Aqua.Providers.Card.definition()
     assert words =~ "in a shared thread"
-    assert words =~ "Tell my Aqua about canvas changes"
+    assert words =~ "Tell my Aqua about state changes"
+    refute words =~ "Other people's"
   end
 
   test "a member's values reach the model inside the outside frame: threads.state and card.read are outside words" do
@@ -1063,7 +1066,7 @@ defmodule Aqua.Providers.ThreadsTest do
   end
 
   test "in a closed group a standing turn's card.put is refused and its second card.read finds nothing",
-       %{me: me, reader: reader, thread: thread, turn: turn} do
+       %{me: me, thread: thread, turn: turn} do
     {:ok, %{cards: [_]}} =
       card(
         me,
@@ -1072,7 +1075,7 @@ defmodule Aqua.Providers.ThreadsTest do
       )
 
     assert {:ok, %{cards: [_]}} = card(me, %{"action" => "read", "thread" => thread.id}, turn)
-    {:ok, _} = SharedThreads.archive(Instances.a(), reader, thread.id)
+    Arca.Test.SharedThreads.close!(thread.id, Instances.a())
     missing = {:error, {:not_found, "thread", thread.id}}
 
     assert card(

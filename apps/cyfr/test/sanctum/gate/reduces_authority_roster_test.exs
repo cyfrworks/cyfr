@@ -33,7 +33,6 @@ defmodule Sanctum.Gate.ReducesAuthorityRosterTest do
     session.lock
     session.logout
     share.revoke
-    shared_thread.archive
     shared_thread.leave
     shared_thread.remove
     shared_thread.withdraw
