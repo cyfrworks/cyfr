@@ -86,7 +86,7 @@ defmodule Arca.SharedMessagesTest do
       assert {:error, :not_found} =
                SharedMessages.append(server(), "sth_nobody", %{author: by, content: "x"})
 
-      {:ok, _} = SharedThreads.archive(server(), thread.id, thread.created_by)
+      Arca.Test.SharedThreads.close!(thread.id)
 
       assert {:error, :archived} =
                SharedMessages.append(server(), thread.id, %{author: by, content: "x"})

@@ -562,14 +562,14 @@ defmodule Sanctum.LinkRosterChangesTest do
       ended!(hex(key), socket)
     end
 
-    test "a thread archived ends the private invitations its people issued for it",
+    test "a thread closed by its last leave ends the private invitations its people issued for it",
          %{first: first, ctx: ctx} do
       {:ok, thread} = Sanctum.SharedThreads.create(instance(), first.id, "Link roster")
       key = key()
       _private = private!(ctx, key, thread.id)
       socket = connected!(hex(key), {:standing, nil})
 
-      assert {:ok, _archived} = Sanctum.SharedThreads.archive(instance(), first.id, thread.id)
+      assert {:ok, %{ended: true}} = Sanctum.SharedThreads.leave(instance(), first.id, thread.id)
 
       ended!(hex(key), socket)
     end

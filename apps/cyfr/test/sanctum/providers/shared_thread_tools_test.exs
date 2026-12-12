@@ -13,7 +13,7 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
   alias Sanctum.Context
   alias Sanctum.Refusals
 
-  @actions ~w(create pair get list rename archive unarchive leave people toggles add remove withdraw post messages attach)
+  @actions ~w(create pair get list rename archive unarchive leave people tell_aqua add remove withdraw post messages attach)
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -57,11 +57,11 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
     thread
   end
 
-  test "toggles is the person's own act: refused from a frame's context and from an in-chain caller, writing nothing",
+  test "tell_aqua is the person's own act: refused from a frame's context and from an in-chain caller, writing nothing",
        %{alice: alice} do
     a = ctx(alice)
     thread = thread!(a)
-    args = %{"action" => "toggles", "thread" => thread.id, "mine" => true, "others" => true}
+    args = %{"action" => "tell_aqua", "thread" => thread.id, "on" => true}
 
     framed =
       Context.build(
@@ -82,35 +82,19 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
     assert {:error, _refused} =
              Sanctum.Gate.call_in_chain("shared_thread", a, args, %Prima.Authority{}, [])
 
-    toggles = fn ->
+    switch = fn ->
       {:ok, %{people: people}} = call(a, %{"action" => "people", "thread" => thread.id})
-      for %{user_id: ^alice} = me <- people, do: Map.take(me, [:send_mine, :send_others])
+      for %{user_id: ^alice} = me <- people, do: me.tell_aqua
     end
 
-    assert toggles.() == [%{send_mine: false, send_others: false}]
+    assert switch.() == [false]
+    assert {:ok, %{tell_aqua: true}} = call(a, args)
+    assert switch.() == [true]
+    assert {:ok, %{tell_aqua: false}} = call(a, %{args | "on" => false})
+    assert switch.() == [false]
 
-    assert {:ok, %{send_mine: true, send_others: false}} =
-             call(a, %{args | "others" => false})
-
-    assert toggles.() == [%{send_mine: true, send_others: false}]
-  end
-
-  test "toggles writes only the toggles it is given: two writes from two stale views leave the opt-out standing",
-       %{alice: alice} do
-    a = ctx(alice)
-    thread = thread!(a)
-    toggles = %{"action" => "toggles", "thread" => thread.id}
-
-    {:ok, _} = call(a, Map.merge(toggles, %{"mine" => false, "others" => true}))
-
-    # Both views read "other people's" on: one turns it off, the other
-    # then turns "mine" on.
-    assert {:ok, %{send_mine: false, send_others: false}} =
-             call(a, Map.put(toggles, "others", false))
-
-    assert {:ok, %{send_mine: true, send_others: false}} = call(a, Map.put(toggles, "mine", true))
-
-    assert {:error, {:invalid_argument, _}} = call(a, toggles)
+    assert {:error, %Prima.Refusal{class: :invalid_argument}} =
+             call(a, %{"action" => "tell_aqua", "thread" => thread.id})
   end
 
   test "an API key is refused for every action", %{alice: alice, bob: bob} do
@@ -131,7 +115,7 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
       "unarchive" => t,
       "leave" => t,
       "people" => t,
-      "toggles" => Map.merge(t, %{"mine" => true, "others" => true}),
+      "tell_aqua" => Map.put(t, "on", true),
       "add" => Map.put(t, "user_id", bob),
       "remove" => Map.put(t, "user_id", alice),
       "withdraw" => Map.put(t, "identifier", identifier()),
@@ -163,7 +147,7 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
     assert {:ok, %{count: 1}} = call(a, %{"action" => "list"})
   end
 
-  test "create, get, list, rename, archive, unarchive, people, add, remove, withdraw and leave round-trip",
+  test "create, get, list, rename, archive, unarchive, people, add, remove, withdraw and leave round-trip; an archive is its archiver's alone",
        %{alice: alice, bob: bob, carol: carol} do
     a = ctx(alice)
     b = ctx(bob)
@@ -205,11 +189,17 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
     assert {:ok, %{thread: ^id, person: %{user_id: ^carol}, state: "removed"}} =
              call(a, %{"action" => "remove", "thread" => id, "user_id" => carol})
 
-    assert {:ok, %{id: ^id, status: "archived"}} =
+    assert {:ok, %{id: ^id, status: "active", archived_by_you: true}} =
              call(a, %{"action" => "archive", "thread" => id})
 
-    assert {:ok, %{id: ^id, status: "active"}} =
-             call(b, %{"action" => "unarchive", "thread" => id})
+    assert {:ok, %{id: ^id, status: "active", archived_by_you: false}} =
+             call(b, %{"action" => "get", "thread" => id})
+
+    assert {:ok, %{threads: [%{id: ^id, archived_by_you: true}]}} =
+             call(a, %{"action" => "list"})
+
+    assert {:ok, %{id: ^id, status: "active", archived_by_you: false}} =
+             call(a, %{"action" => "unarchive", "thread" => id})
 
     assert {:ok, %{thread: ^id, state: "left", ended: false}} =
              call(a, %{"action" => "leave", "thread" => id})
@@ -326,13 +316,16 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
 
     assert Refusals.render(reason) =~ "A pair's two people were set when it opened"
 
-    # An archived thread takes no message.
+    # A person's own archive still takes their message; a closed thread
+    # takes none.
     {:ok, _} = call(a, %{"action" => "archive", "thread" => id})
+    assert {:ok, _} = call(a, %{"action" => "post", "thread" => id, "content" => "still"})
+    Arca.Test.SharedThreads.close!(id)
 
     assert {:error, {:shared_thread, :archived} = reason} =
              call(a, %{"action" => "post", "thread" => id, "content" => "late"})
 
     assert Refusals.render(reason) ==
-             "This thread is archived — reopen it to talk or add people"
+             "This thread has been archived — no one can talk or add people in it"
   end
 end

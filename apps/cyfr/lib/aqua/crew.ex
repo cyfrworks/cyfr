@@ -120,8 +120,8 @@ defmodule Aqua.Crew do
   key, sender or value: Aqua reads them with `card.read` and
   `threads.state`, each with its true writer. A page's put marked a send
   in an own thread or on the shelf leaves a `canvas_send` record in the
-  person's athanor; a send in a shared thread marks each seat its toggles
-  cover, which this consumer finds by its tick
+  person's athanor; a send in a shared thread marks each seat whose
+  "Tell my Aqua about state changes" is on, which this consumer finds by its tick
   (`Sanctum.SharedThreads.marked_athanors/1`, then `marked/2` in the
   drain): no wake reaches another person's athanor at a send. Once
   the scope's sends pause, five seconds after its state head's `sent_at`

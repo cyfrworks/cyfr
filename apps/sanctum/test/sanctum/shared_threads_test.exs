@@ -82,6 +82,10 @@ defmodule Sanctum.SharedThreadsTest do
   defp seated_ids(by, thread),
     do: for(%{status: "active", user_id: id} <- people!(by, thread), do: id)
 
+  # Closed for everyone through the store's close, as the last leave and a
+  # denial close one: no person's act closes a thread others still sit in.
+  defp close!(thread_id), do: Arca.Test.SharedThreads.close!(thread_id, instance())
+
   defp status!(thread_id) do
     {:ok, %{archived_at: archived_at}} =
       Arca.SharedThreads.get(Prima.Actor.system(instance()), thread_id)
@@ -170,7 +174,7 @@ defmodule Sanctum.SharedThreadsTest do
       assert {:ok, []} = SharedThreads.list(instance(), alice)
     end
 
-    test "max_shared_threads_per_person refuses past its cap, and an archived thread frees its place",
+    test "max_shared_threads_per_person refuses past its cap; the maker's own archive frees no place, and a close does",
          %{alice: alice, bob: bob} do
       Settings.put("max_shared_threads_per_person", 2)
       first = thread!(alice, "One")
@@ -183,6 +187,11 @@ defmodule Sanctum.SharedThreadsTest do
       assert {:ok, _} = SharedThreads.create(instance(), bob, "Bob's")
 
       {:ok, _} = SharedThreads.archive(instance(), alice, first.id)
+
+      assert {:error, {:limit_reached, :max_shared_threads_per_person, 2}} =
+               SharedThreads.create(instance(), alice, "Three")
+
+      close!(first.id)
       assert {:ok, %{title: "Three"}} = SharedThreads.create(instance(), alice, "Three")
     end
 
@@ -226,8 +235,8 @@ defmodule Sanctum.SharedThreadsTest do
                  Prima.UUID7.generate_id(Prima.PersonId.prefix())
                )
 
-      # An archived thread brings no one together.
-      {:ok, _} = SharedThreads.archive(instance(), alice, thread.id)
+      # A closed thread brings no one together.
+      close!(thread.id)
 
       assert {:error, {:shared_thread, :not_together}} =
                SharedThreads.pair(instance(), alice, bob)
@@ -250,12 +259,12 @@ defmodule Sanctum.SharedThreadsTest do
       assert {:ok, %{id: same}} = SharedThreads.pair(instance(), bob, alice)
       assert same == pair.id
 
-      # An ended pair frees its place.
-      {:ok, %{ended: true}} = SharedThreads.leave(instance(), alice, pair.id)
+      # A closed pair frees its place.
+      close!(pair.id)
       assert {:ok, %{kind: "pair"}} = SharedThreads.pair(instance(), alice, carol)
     end
 
-    test "takes no add or remove, no rename, and never reopens",
+    test "takes no add or remove, no rename and no leave",
          %{alice: alice, bob: bob, carol: carol} do
       thread!(alice) |> seated!(alice, [bob, carol])
       {:ok, pair} = SharedThreads.pair(instance(), alice, bob)
@@ -275,26 +284,31 @@ defmodule Sanctum.SharedThreadsTest do
       assert {:ok, %{title: nil}} = SharedThreads.get(instance(), alice, pair.id)
       assert Enum.sort(seated_ids(alice, pair)) == Enum.sort([alice, bob])
 
-      {:ok, %{status: "archived"}} = SharedThreads.archive(instance(), bob, pair.id)
-
-      assert {:error, {:shared_thread, :pair}} =
-               SharedThreads.unarchive(instance(), alice, pair.id)
-
-      assert status!(pair.id) == "archived"
+      assert {:error, {:shared_thread, :pair}} = SharedThreads.leave(instance(), alice, pair.id)
+      assert {:error, {:shared_thread, :pair}} = SharedThreads.leave(instance(), bob, pair.id)
+      assert status!(pair.id) == "active"
+      assert Enum.sort(seated_ids(alice, pair)) == Enum.sort([alice, bob])
     end
 
-    test "leaving a pair ends it, and the next pair call makes a new one",
+    test "one of its two archives a pair for themselves alone; the other keeps it, and either finds it again",
          %{alice: alice, bob: bob} do
       thread!(alice) |> seated!(alice, [bob])
       {:ok, pair} = SharedThreads.pair(instance(), alice, bob)
 
-      assert {:ok, %{ended: true}} = SharedThreads.leave(instance(), alice, pair.id)
-      assert {:ok, %{status: "archived"}} = SharedThreads.get(instance(), bob, pair.id)
-      assert {:error, {:shared_thread, :pair}} = SharedThreads.unarchive(instance(), bob, pair.id)
+      assert {:ok, %{status: "active", archived_by_you: true}} =
+               SharedThreads.archive(instance(), alice, pair.id)
 
-      assert {:ok, again} = SharedThreads.pair(instance(), bob, alice)
-      refute again.id == pair.id
-      assert again.status == "active"
+      assert {:ok, %{status: "active", archived_by_you: false}} =
+               SharedThreads.get(instance(), bob, pair.id)
+
+      id = pair.id
+      assert {:ok, listed} = SharedThreads.listed(instance(), bob)
+      assert %{archived: false} = Enum.find(listed, &(&1.id == id))
+      assert {:ok, %{id: ^id}} = SharedThreads.pair(instance(), bob, alice)
+      assert {:ok, %{id: ^id}} = SharedThreads.pair(instance(), alice, bob)
+
+      assert {:ok, %{archived_by_you: false}} =
+               SharedThreads.unarchive(instance(), alice, pair.id)
     end
   end
 
@@ -321,8 +335,8 @@ defmodule Sanctum.SharedThreadsTest do
         assert {:ok, []} = SharedThreads.list(instance(), who)
       end
 
-      # Archived, it answers the same to them, and its members still read it.
-      {:ok, _} = SharedThreads.archive(instance(), alice, id)
+      # Closed, it answers the same to them, and its members still read it.
+      close!(id)
       assert {:error, {:not_found, "Thread", ^id}} = SharedThreads.get(instance(), carol, id)
       assert {:ok, %{status: "archived"}} = SharedThreads.get(instance(), bob, id)
 
@@ -332,11 +346,11 @@ defmodule Sanctum.SharedThreadsTest do
                SharedThreads.get(instance(), alice, missing)
     end
 
-    test "list answers the person's threads, active and archived, and a pair names the other person",
+    test "list answers the person's threads, active and closed, and a pair names the other person",
          %{alice: alice, bob: bob} do
       plans = thread!(alice, "Plans") |> seated!(alice, [bob])
       old = thread!(alice, "Old")
-      {:ok, _} = SharedThreads.archive(instance(), alice, old.id)
+      close!(old.id)
       {:ok, pair} = SharedThreads.pair(instance(), alice, bob)
 
       assert {:ok, threads} = SharedThreads.list(instance(), alice)
@@ -393,12 +407,12 @@ defmodule Sanctum.SharedThreadsTest do
   end
 
   describe "listed/2 and listings/3" do
-    test "listed names the active threads by what their people are called, never an address, " <>
+    test "listed names the open threads by what their people are called, never an address, " <>
            "and a pair's other person as list does",
          %{alice: alice, bob: bob} do
       plans = thread!(alice, "Plans") |> seated!(alice, [bob])
       old = thread!(alice, "Old")
-      {:ok, _} = SharedThreads.archive(instance(), alice, old.id)
+      close!(old.id)
       {:ok, pair} = SharedThreads.pair(instance(), alice, bob)
 
       # A person with no display name is never called by their address.
@@ -466,7 +480,7 @@ defmodule Sanctum.SharedThreadsTest do
             SharedThreads.listings(instance(), thread.id, [alice]) ++
               SharedThreads.listings(instance(), pair.id, [alice, bob]) do
         assert Enum.sort(Map.keys(listing)) ==
-                 Enum.sort(~w(id title tags people last_activity waits_on_you unread)a)
+                 Enum.sort(~w(id title tags people last_activity waits_on_you unread archived)a)
       end
 
       {:ok, _} = SharedThreads.leave(instance(), bob, thread.id)
@@ -474,9 +488,39 @@ defmodule Sanctum.SharedThreadsTest do
       assert [{^alice, _, %{people: [_]}}, {^bob, _, :removed}] =
                SharedThreads.listings(instance(), thread.id, [alice, bob])
 
-      {:ok, _} = SharedThreads.archive(instance(), alice, thread.id)
+      close!(thread.id)
       assert [{^alice, _, :removed}] = SharedThreads.listings(instance(), thread.id, [alice])
       assert [{^alice, _, :removed}] = SharedThreads.listings(instance(), "sth_gone", [alice])
+    end
+
+    test "a chat one person archived leaves their list for its Archived filter and their lines, " <>
+           "and stays in the others' lists",
+         %{alice: alice, bob: bob} do
+      thread = thread!(alice, "Plans") |> seated!(alice, [bob])
+      id = thread.id
+      {:ok, _} = SharedThreads.post(instance(), alice, id, "said")
+
+      assert {:ok, %{archived_by_you: true, status: "active"}} =
+               SharedThreads.archive(instance(), bob, id)
+
+      assert {:ok, [%{id: ^id, archived: true, unread: 1}]} =
+               SharedThreads.listed(instance(), bob)
+
+      assert {:ok, [%{id: ^id, archived: false}]} = SharedThreads.listed(instance(), alice)
+
+      assert [{^alice, _, %{archived: false}}, {^bob, _, %{archived: true}}] =
+               SharedThreads.listings(instance(), id, [alice, bob])
+
+      assert {:error, {:not_found, "Thread", ^id}} = SharedThreads.tail(instance(), bob, id, 2)
+      assert {:ok, %{messages: [_]}} = SharedThreads.tail(instance(), alice, id, 2)
+
+      # It goes on for the others, and stays archived for its archiver.
+      assert {:ok, _} = SharedThreads.post(instance(), alice, id, "still here")
+      assert {:ok, [%{archived: true, unread: 2}]} = SharedThreads.listed(instance(), bob)
+
+      assert {:ok, %{archived_by_you: false}} = SharedThreads.unarchive(instance(), bob, id)
+      assert {:ok, [%{archived: false}]} = SharedThreads.listed(instance(), bob)
+      assert {:ok, %{messages: [_, _]}} = SharedThreads.tail(instance(), bob, id, 2)
     end
   end
 
@@ -548,8 +592,8 @@ defmodule Sanctum.SharedThreadsTest do
 
       assert {:error, {:not_found, "Thread", ^id}} = SharedThreads.tail(instance(), carol, id, 2)
 
-      # An archived thread is not on the list, so not read either.
-      {:ok, _} = SharedThreads.archive(instance(), alice, id)
+      # A closed thread is not on the list, so not read either.
+      close!(id)
       assert {:ok, []} = SharedThreads.listed(instance(), bob)
       assert {:error, {:not_found, "Thread", ^id}} = SharedThreads.tail(instance(), bob, id, 2)
     end
@@ -560,10 +604,10 @@ defmodule Sanctum.SharedThreadsTest do
       aaron = person!("aaron-#{System.unique_integer([:positive])}")
       one = thread!(alice) |> seated!(alice, [dave, aaron])
       thread!(alice, "Again") |> seated!(alice, [dave])
-      # An invitation is no seat, and an archived thread no place to share.
+      # An invitation is no seat, and a closed thread no place to share.
       {:ok, :added} = SharedThreads.add(instance(), alice, one.id, identifier: identifier())
       closed = thread!(alice, "Closed") |> seated!(alice, [carol])
-      {:ok, _} = SharedThreads.archive(instance(), alice, closed.id)
+      close!(closed.id)
       thread!(bob, "Theirs") |> seated!(bob, [carol])
 
       assert {:ok, people} = SharedThreads.people_in_threads_with(instance(), alice)
@@ -679,9 +723,9 @@ defmodule Sanctum.SharedThreadsTest do
       assert length(people!(alice, thread)) == 3
     end
 
-    test "an archived thread takes no one", %{alice: alice, bob: bob} do
+    test "a closed thread takes no one", %{alice: alice, bob: bob} do
       thread = thread!(alice)
-      {:ok, _} = SharedThreads.archive(instance(), alice, thread.id)
+      close!(thread.id)
 
       assert {:error, {:shared_thread, :archived}} =
                SharedThreads.add(instance(), alice, thread.id, user_id: bob)
@@ -727,7 +771,7 @@ defmodule Sanctum.SharedThreadsTest do
       assert user.id in seated_ids(alice, thread)
     end
 
-    test "removing oneself is a leave, and the last leave archives the thread",
+    test "removing oneself is a leave, and the last leave closes the thread",
          %{alice: alice, bob: bob} do
       thread = thread!(alice) |> seated!(alice, [bob])
 
@@ -741,13 +785,26 @@ defmodule Sanctum.SharedThreadsTest do
       assert {:error, {:not_found, "Thread", _}} = SharedThreads.leave(instance(), bob, thread.id)
     end
 
-    test "a member who still sits there reopens an archived thread", %{alice: alice, bob: bob} do
+    test "an archive is its archiver's alone: the thread goes on for the others, and only they bring it back",
+         %{alice: alice, bob: bob} do
       thread = thread!(alice) |> seated!(alice, [bob])
-      {:ok, %{status: "archived"}} = SharedThreads.archive(instance(), alice, thread.id)
 
-      assert {:ok, %{status: "active"}} = SharedThreads.unarchive(instance(), bob, thread.id)
+      assert {:ok, %{status: "active", archived_by_you: true}} =
+               SharedThreads.archive(instance(), alice, thread.id)
+
       assert status!(thread.id) == "active"
+      assert {:ok, %{archived_by_you: false}} = SharedThreads.get(instance(), bob, thread.id)
       assert {:ok, %{title: "Again"}} = SharedThreads.rename(instance(), bob, thread.id, "Again")
+      assert {:ok, _} = SharedThreads.post(instance(), bob, thread.id, "on")
+
+      # Bob's bringing back is Bob's alone: Alice's archive stands.
+      assert {:ok, %{archived_by_you: false}} =
+               SharedThreads.unarchive(instance(), bob, thread.id)
+
+      assert {:ok, %{archived_by_you: true}} = SharedThreads.get(instance(), alice, thread.id)
+
+      assert {:ok, %{archived_by_you: false}} =
+               SharedThreads.unarchive(instance(), alice, thread.id)
     end
   end
 
@@ -890,9 +947,9 @@ defmodule Sanctum.SharedThreadsTest do
       assert {:ok, [%{content: ^at}]} = SharedThreads.messages(instance(), alice, thread.id)
     end
 
-    test "a post to an archived thread is refused and leaves no file", %{alice: alice} do
+    test "a post to a closed thread is refused and leaves no file", %{alice: alice} do
       thread = thread!(alice)
-      {:ok, _} = SharedThreads.archive(instance(), alice, thread.id)
+      close!(thread.id)
       file = [%{filename: "late.txt", media_type: "text/plain", bytes: "late"}]
 
       assert {:error, {:shared_thread, :archived}} =
@@ -986,9 +1043,26 @@ defmodule Sanctum.SharedThreadsTest do
       assert :ok = SharedThreads.mark_read(instance(), alice, id)
       refute_received {_kind, %{thread_id: ^id}}
     end
+
+    test "a person's own archive and its bringing back are told to that person alone",
+         %{alice: alice, bob: bob} do
+      {:ok, thread} = SharedThreads.create(instance(), alice, "Plans")
+      id = thread.id
+      {:ok, :added} = SharedThreads.add(instance(), alice, id, user_id: bob)
+      told(:changed, id)
+      told(:changed, id)
+
+      {:ok, _} = SharedThreads.archive(instance(), bob, id)
+      assert told(:changed, id) == [bob]
+
+      {:ok, _} = SharedThreads.unarchive(instance(), bob, id)
+      assert told(:changed, id) == [bob]
+
+      refute_received {_kind, %{thread_id: ^id}}
+    end
   end
 
-  describe "the page and the seat's toggles" do
+  describe "the page and the seat's switch" do
     @digest "sha256:" <> String.duplicate("f", 64)
 
     defp ctx!(user_id) do
@@ -1141,7 +1215,7 @@ defmodule Sanctum.SharedThreadsTest do
                  turn!(alice)
                )
 
-      {:ok, _} = SharedThreads.archive(instance(), alice, id)
+      close!(id)
 
       assert {:error, {:shared_thread, :archived}} =
                SharedThreads.set_page(id, ctx!(alice), version!(alice), turn!(alice))
@@ -1150,7 +1224,7 @@ defmodule Sanctum.SharedThreadsTest do
       assert stored(id) == []
     end
 
-    test "a close, a removal and a page replaced each tell every revoked frame's owner",
+    test "a close by the last leave, a removal and a page replaced each tell every revoked frame's owner",
          %{alice: alice, bob: bob, carol: carol} do
       told_revocations()
       thread = thread!(alice) |> seated!(alice, [bob, carol])
@@ -1166,29 +1240,31 @@ defmodule Sanctum.SharedThreadsTest do
       assert_received {:revoked, ^bob, ^bobs}
 
       alices = frame!(alice, thread.id, other.version_digest)
-      {:ok, _} = SharedThreads.archive(instance(), alice, thread.id)
+      {:ok, %{ended: false}} = SharedThreads.leave(instance(), bob, thread.id)
+      {:ok, %{ended: true}} = SharedThreads.leave(instance(), alice, thread.id)
       assert_received {:revoked, ^alice, ^alices}
       refute_received {:revoked, _, _}
     end
 
-    test "toggles/5 sets the person's own toggles, which their own entry among the people carries alone",
+    test "tell_aqua/4 sets the person's own switch, which their own entry among the people carries alone",
          %{alice: alice, bob: bob, carol: carol} do
       thread = thread!(alice) |> seated!(alice, [bob])
 
-      assert {:ok, %{send_mine: true, send_others: false}} =
-               SharedThreads.toggles(instance(), bob, thread.id, true, false)
+      assert {:ok, %{tell_aqua: true}} = SharedThreads.tell_aqua(instance(), bob, thread.id, true)
 
       people = people!(bob, thread)
-      assert [%{send_mine: true, send_others: false}] = for(%{user_id: ^bob} = p <- people, do: p)
-      refute Enum.any?(people, &match?(%{user_id: ^alice, send_mine: _}, &1))
+      assert [%{tell_aqua: true}] = for(%{user_id: ^bob} = p <- people, do: p)
+      refute Enum.any?(people, &match?(%{user_id: ^alice, tell_aqua: _}, &1))
 
-      assert [%{send_mine: false, send_others: false}] =
-               for(%{user_id: ^alice} = p <- people!(alice, thread), do: p)
+      assert [%{tell_aqua: false}] = for(%{user_id: ^alice} = p <- people!(alice, thread), do: p)
 
       id = thread.id
 
       assert {:error, {:not_found, "Thread", ^id}} =
-               SharedThreads.toggles(instance(), carol, id, true, true)
+               SharedThreads.tell_aqua(instance(), carol, id, true)
+
+      assert {:error, {:invalid_argument, _}} =
+               SharedThreads.tell_aqua(instance(), bob, id, "yes")
     end
   end
 
@@ -1429,7 +1505,7 @@ defmodule Sanctum.SharedThreadsReadThenWriteTest do
 
   defp instance, do: Arca.Test.SuiteBoot.instance()
 
-  test "a member removed after the first read renames, archives, reopens, removes and withdraws nothing",
+  test "a member removed after the first read renames, removes and withdraws nothing",
        %{alice: alice, bob: bob, carol: carol, thread: thread} do
     {:ok, :added} =
       SharedThreads.add(instance(), alice, thread.id,
@@ -1438,7 +1514,6 @@ defmodule Sanctum.SharedThreadsReadThenWriteTest do
 
     acts = [
       fn -> SharedThreads.rename(instance(), bob, thread.id, "Theirs") end,
-      fn -> SharedThreads.archive(instance(), bob, thread.id) end,
       fn -> SharedThreads.remove(instance(), bob, thread.id, user_id: carol) end,
       fn ->
         SharedThreads.withdraw(instance(), bob, thread.id, "per_" <> String.duplicate("a", 64))
@@ -1456,12 +1531,6 @@ defmodule Sanctum.SharedThreadsReadThenWriteTest do
 
     assert {:ok, %{title: "Review", status: "active"}} =
              SharedThreads.get(instance(), alice, thread.id)
-
-    {:ok, :added} = SharedThreads.add(instance(), alice, thread.id, user_id: bob)
-    {:ok, _} = SharedThreads.archive(instance(), alice, thread.id)
-    reopen = fn -> SharedThreads.unarchive(instance(), bob, thread.id) end
-    assert {:error, {:not_found, "Thread", _}} = removed_meanwhile(reopen, alice, thread, bob)
-    assert {:ok, %{status: "archived"}} = SharedThreads.get(instance(), alice, thread.id)
   end
 
   test "a pair is not made once its two no longer share a thread",
@@ -1512,13 +1581,11 @@ defmodule Sanctum.SharedThreadsReadThenWriteTest do
     assert {{:error, {:not_found, "Thread", _}}, _} =
              read.(fn _ -> SharedThreads.mark_read(instance(), bob, thread.id) end)
 
-    # One statement: its pause follows its only read, so it answers the
-    # thread as it stood before the removal.
-    assert {{:ok, %{messages: tail}}, late} =
+    # Its pause follows its read of the reader's own archive through their
+    # seat; its lines are then read through that seat again, which the
+    # removal took.
+    assert {{:error, {:not_found, "Thread", _}}, _late} =
              read.(fn _ -> SharedThreads.tail(instance(), bob, thread.id, 50) end)
-
-    assert "EARLY" in Enum.map(tail, & &1.content)
-    refute late in Enum.map(tail, & &1.id)
   end
 
   test "listed, paused after its one read, shows neither a newcomer nor a later count",

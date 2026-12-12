@@ -114,7 +114,7 @@ defmodule Aqua.ThreadListTest do
     {:ok, trip} = SharedThreads.create(Instances.a(), ada.user.id, "Trip")
     {:ok, :added} = SharedThreads.add(Instances.a(), ada.user.id, trip.id, user_id: bob.user.id)
     {:ok, old} = SharedThreads.create(Instances.a(), ada.user.id, "Old")
-    {:ok, _} = SharedThreads.archive(Instances.a(), ada.user.id, old.id)
+    Arca.Test.SharedThreads.close!(old.id, Instances.a())
     {:ok, bobs} = Arca.Test.Days.thread(bob.actor)
 
     assert {:ok, listed} = Aqua.threads(ada.ctx, title: nil)
@@ -166,6 +166,26 @@ defmodule Aqua.ThreadListTest do
     # The stream's refresh is the same list.
     assert {:ok, refreshed} = Aqua.ThreadList.listed(ada.ctx, ada.user.id)
     assert ids(refreshed) == ids(listed)
+  end
+
+  test "a shared thread the person archived is listed archived, as their own archived thread " <>
+         "is, and left out of the list of those not archived; the others list it as ever",
+       %{ada: ada, bob: bob} do
+    {:ok, trip} = SharedThreads.create(Instances.a(), ada.user.id, "Trip")
+    {:ok, :added} = SharedThreads.add(Instances.a(), ada.user.id, trip.id, user_id: bob.user.id)
+    {:ok, _} = SharedThreads.archive(Instances.a(), ada.user.id, trip.id)
+
+    assert {:ok, listed} = Aqua.threads(ada.ctx, title: nil)
+    assert %{kind: :shared, archived: true} = Enum.find(listed, &(&1.id == trip.id))
+
+    assert {:ok, open} = Aqua.threads(ada.ctx, archived: false)
+    refute Enum.any?(open, &(&1.id == trip.id))
+
+    assert {:ok, refreshed} = Aqua.ThreadList.listed(ada.ctx, ada.user.id)
+    assert %{kind: :shared, archived: true} = Enum.find(refreshed, &(&1.id == trip.id))
+
+    assert {:ok, bobs} = Aqua.threads(bob.ctx, title: nil)
+    assert %{archived: false} = Enum.find(bobs, &(&1.id == trip.id))
   end
 
   test "a pair is found by the other person's name, its entry naming them, and has no title; " <>
@@ -526,17 +546,13 @@ defmodule Aqua.ThreadListMarksTwoCyfrsTest do
     system = Prima.Actor.system(instance)
     {:ok, thread} = Arca.SharedThreads.create(system, %{title: "Board", created_by: user})
 
-    {:ok, _} =
-      Arca.SharedThreadMembers.toggles(system, thread.id, user, %{
-        send_mine: true,
-        send_others: true
-      })
+    {:ok, _} = Arca.SharedThreadMembers.tell_aqua(system, thread.id, user, true)
 
     {:ok, :ok} =
       Arca.Instance.bind(instance, fn ->
         Arca.Repo.locking_transaction(fn ->
           Arca.SharedThreads.lock!(thread.id)
-          Arca.SharedThreadMembers.mark!(thread.id, user, %{seq: 1, revision: 2})
+          Arca.SharedThreadMembers.mark!(thread.id, %{seq: 1, revision: 2})
         end)
       end)
 

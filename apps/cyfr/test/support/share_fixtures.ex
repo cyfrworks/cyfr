@@ -138,4 +138,22 @@ defmodule Cyfr.Test.ShareFixtures do
 
     :ok
   end
+
+  @doc """
+  Close the thread `thread_id` of `instance`'s CYFR for everyone in it,
+  through the store's close (`Arca.Test.SharedThreads.close!/2`), and
+  tell what a close tells once it committed: each revoked frame's owner,
+  and the people still seated in it.
+  """
+  @spec close!(String.t(), Prima.Instance.t()) :: :ok
+  def close!(thread_id, instance \\ Arca.Test.SuiteBoot.instance()) do
+    revoked = Arca.Test.SharedThreads.close!(thread_id, instance)
+
+    for {owner, id} <- revoked,
+        do: Sanctum.Telemetry.frame_credential_changed(instance, owner, id, :revoked)
+
+    {:ok, rows} = Arca.SharedThreadMembers.list(Prima.Actor.system(instance), thread_id)
+    seated = for %{status: "active", user_id: id} <- rows, do: id
+    Sanctum.Telemetry.shared_thread(instance, :changed, thread_id, seated)
+  end
 end

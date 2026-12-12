@@ -28,15 +28,19 @@ defmodule PrismWeb.SharedThreadLive do
   invitation link admits that app alone; a request refused stays in its
   field beside the refusal; on a CYFR with no private address, which can
   have no link, the form says it has none and offers no app's request.
-  It archives it or leaves it, each asked on the panel's layer too; a
-  chat mounted with no host asks nothing. A pair is a thread of two that
-  gains and loses no one, so its only control is leave. The composer's
-  words, "Write to" the thread, are its box's label too.
+  It leaves it, asked on the panel's layer too; a chat mounted with no
+  host asks nothing. Archive, asked there too, takes the thread out of
+  the person's own list alone: it goes on for the others and no one is
+  told, and Bring back, which shows in its place while it is archived,
+  returns it. A pair is a thread of two that gains and loses no one, so
+  its only control is Archive: it has no leave. The composer's words,
+  "Write to" the thread, are its box's label too.
 
-  Under the title, two switches answer "Tell my Aqua about canvas
-  changes": "Mine" and "Other people's", the person's own two toggles
-  (`shared_thread.toggles`), drawn from their own entry among the people.
-  They stay out of `line/1`, which the panel's floating lines draw too.
+  Under the title, one switch, "Tell my Aqua about state changes", the
+  person's own (`shared_thread.tell_aqua`), drawn from their own entry
+  among the people: on, any member's change to the thread's state, the
+  person's own among them, reaches their Aqua. It stays out of `line/1`,
+  which the panel's floating lines draw too.
 
   A line's links are drawn as links, whoever wrote the line (`line/1`):
   a visit of this CYFR as a live navigation to it, a web address in a new
@@ -255,13 +259,14 @@ defmodule PrismWeb.SharedThreadLive do
   def handle_event("invite_form_changed", params, socket),
     do: {:noreply, assign(socket, :invite_typed, Map.take(params, ["name", "request"]))}
 
-  # The person's own two toggles: a switch sends its own toggle alone, so
-  # the other stays as stored, whatever this view last read of it.
-  def handle_event("canvas_changes", %{"which" => which}, socket)
-      when which in ["mine", "others"] do
-    %{send_mine: mine, send_others: others} = own_toggles(socket.assigns)
-    set = if which == "mine", do: %{"mine" => not mine}, else: %{"others" => not others}
-    tool(socket, "shared_thread/toggles", set, fn socket, _set -> load_people(socket) end)
+  # The person's own switch, turned to the other side of what this view
+  # last read of it.
+  def handle_event("tell_aqua", _params, socket) do
+    on = not tell_aqua?(socket.assigns)
+
+    tool(socket, "shared_thread/tell_aqua", %{"on" => on}, fn socket, _set ->
+      load_people(socket)
+    end)
   end
 
   # A tincture dropped on the chat, which the hook pushes only for the
@@ -289,27 +294,34 @@ defmodule PrismWeb.SharedThreadLive do
   def handle_event("ask_archive", _params, socket) do
     {:noreply,
      ask(socket, %{
-       title: "Archive this thread for everyone in it?",
-       sentence: "It is archived for every person in it, not only for you.",
+       title: "Archive this thread for you?",
+       sentence:
+         "It leaves your list and goes on for the others, who are not told. Bring it back from All threads, behind Archived.",
        label: "Archive thread",
        event: "archive"
      })}
   end
 
   def handle_event("ask_leave", _params, socket) do
-    {title, sentence} =
-      if pair?(socket.assigns.thread),
-        do:
-          {"Leave the thread of you two?",
-           "It ends, and your messages stay with the other person."},
-        else: {"Leave this thread?", "Your messages stay in it for the people who remain."}
-
     {:noreply,
-     ask(socket, %{title: title, sentence: sentence, label: "Leave thread", event: "leave"})}
+     ask(socket, %{
+       title: "Leave this thread?",
+       sentence: "Your messages stay in it for the people who remain.",
+       label: "Leave thread",
+       event: "leave"
+     })}
   end
 
   def handle_event("archive", _params, socket) do
-    tool(socket, "shared_thread/archive", %{}, fn socket, _archived -> socket end)
+    tool(socket, "shared_thread/archive", %{}, fn socket, thread ->
+      assign(socket, :thread, thread)
+    end)
+  end
+
+  def handle_event("unarchive", _params, socket) do
+    tool(socket, "shared_thread/unarchive", %{}, fn socket, thread ->
+      assign(socket, :thread, thread)
+    end)
   end
 
   def handle_event("leave", _params, socket) do
@@ -560,13 +572,9 @@ defmodule PrismWeb.SharedThreadLive do
   # Render
   # ============================================================================
 
-  # The reader's own toggles, as their entry among the people carries them.
-  defp own_toggles(%{people: people, context: %{user_id: user_id}}) do
-    case Enum.find(people, &match?(%{user_id: ^user_id, send_mine: _}, &1)) do
-      %{send_mine: mine, send_others: others} -> %{send_mine: mine, send_others: others}
-      nil -> %{send_mine: false, send_others: false}
-    end
-  end
+  # The reader's own switch, as their entry among the people carries it.
+  defp tell_aqua?(%{people: people, context: %{user_id: user_id}}),
+    do: match?(%{tell_aqua: true}, Enum.find(people, &match?(%{user_id: ^user_id}, &1)))
 
   @doc """
   The title a shared thread is shown under, as its header reads it: a
@@ -700,15 +708,25 @@ defmodule PrismWeb.SharedThreadLive do
                 Invitation link
               </button>
               <button
-                :if={not pair?(@thread)}
+                :if={not @thread.archived_by_you}
                 type="button"
                 id="shared-archive"
                 phx-click="ask_archive"
-                class="rounded px-2 py-1 text-xs text-gray-400 hover:bg-gray-800 hover:text-red-300"
+                class="rounded px-2 py-1 text-xs text-gray-400 hover:bg-gray-800 hover:text-gray-200"
               >
                 Archive
               </button>
               <button
+                :if={@thread.archived_by_you}
+                type="button"
+                id="shared-unarchive"
+                phx-click="unarchive"
+                class="rounded px-2 py-1 text-xs text-gray-400 hover:bg-gray-800 hover:text-gray-200"
+              >
+                Bring back
+              </button>
+              <button
+                :if={not pair?(@thread)}
                 type="button"
                 id="shared-leave"
                 phx-click="ask_leave"
@@ -719,41 +737,26 @@ defmodule PrismWeb.SharedThreadLive do
             </div>
           </div>
 
-          <%!-- Two lines at every width, neither wrapping: the chat below
+          <%!-- One line at every width, not wrapping: the chat below
         follows its newest post through a narrowing only while this
         header's height holds. --%>
-          <fieldset
+          <button
             :if={@thread != nil and is_nil(@gone)}
-            id="shared-canvas-changes"
-            class="text-xs text-gray-400"
+            type="button"
+            id="shared-tell-aqua"
+            role="switch"
+            aria-checked={to_string(tell_aqua?(assigns))}
+            phx-click="tell_aqua"
+            class={[
+              "truncate whitespace-nowrap rounded px-2 py-0.5 text-xs",
+              if(tell_aqua?(assigns),
+                do: "bg-blue-600 text-white",
+                else: "border border-gray-700 text-gray-400 hover:bg-gray-800"
+              )
+            ]}
           >
-            <legend class="truncate">Tell my Aqua about canvas changes</legend>
-            <div class="mt-1 flex gap-2 whitespace-nowrap">
-              <button
-                :for={
-                  {which, label, on} <- [
-                    {"mine", "Mine", own_toggles(assigns).send_mine},
-                    {"others", "Other people's", own_toggles(assigns).send_others}
-                  ]
-                }
-                type="button"
-                id={"shared-canvas-changes-" <> which}
-                role="switch"
-                aria-checked={to_string(on)}
-                phx-click="canvas_changes"
-                phx-value-which={which}
-                class={[
-                  "rounded px-2 py-0.5",
-                  if(on,
-                    do: "bg-blue-600 text-white",
-                    else: "border border-gray-700 text-gray-400 hover:bg-gray-800"
-                  )
-                ]}
-              >
-                {label}
-              </button>
-            </div>
-          </fieldset>
+            Tell my Aqua about state changes
+          </button>
 
           <form
             :if={@renaming? and @thread != nil and is_nil(@gone)}

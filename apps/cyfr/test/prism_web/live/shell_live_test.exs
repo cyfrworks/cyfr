@@ -348,7 +348,7 @@ defmodule PrismWeb.ShellLiveTest.DesktopTest do
     test "is refused for a thread closed, in Chat's words", %{conn: conn, user: user} do
       instance = Arca.Test.SuiteBoot.instance()
       team = seated!(user, user, "Team")
-      {:ok, _closed} = Sanctum.SharedThreads.archive(instance, user.user_id, team.id)
+      Arca.Test.SharedThreads.close!(team.id, instance)
 
       view = shell!(conn)
       render_hook(view, "switch_canvas", %{"canvas" => team.id})

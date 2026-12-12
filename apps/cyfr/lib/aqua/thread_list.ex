@@ -14,8 +14,9 @@ defmodule Aqua.ThreadList do
   `workspace`; a crew member's child thread is the room's, never listed),
   each as `Cyfr.Providers.Threads` derives its item, an archived one
   among them, which a canvas shows behind its Archived filter, and the
-  active shared threads the person sits in (`shared`, as
-  `Sanctum.SharedThreads.listed/2` names them); a shared thread's
+  open shared threads the person sits in (`shared`, as
+  `Sanctum.SharedThreads.listed/2` names them), one the person archived
+  marked `archived` as their own archived thread is; a shared thread's
   `unread` counts the messages unread to the person. A title asked for
   is matched as `thread.search` folds text (`Arca.ThreadStorage.list/2`'s
   `:title`), over every thread of the athanor before the list's window,
@@ -118,7 +119,8 @@ defmodule Aqua.ThreadList do
   workspace threads, the latest of those not archived and the latest of
   those archived, as many of each as `Arca.ThreadStorage.list/2` reads by
   default (so an older one is found by its title, not here), and the
-  active shared threads the caller sits in, the latest activity first,
+  open shared threads the caller sits in, those they archived marked so,
+  the latest activity first,
   each as its live payload reads. The subject is the caller's own id,
   which the gate binds.
   """
@@ -241,6 +243,7 @@ defmodule Aqua.ThreadList do
       shared =
         for %{with: other} = listing <- shared,
             titled?(listing, title),
+            not listing.archived or true in windows,
             do: {ThreadListed.new(actor, :shared, Map.delete(listing, :with)), nil, other}
 
       {:ok, Enum.sort_by(items ++ shared, &elem(&1, 0).last_activity, {:desc, DateTime})}

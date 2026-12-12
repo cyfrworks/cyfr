@@ -11,11 +11,13 @@ defmodule Arca.Schemas.SharedThreadMember do
   the `seq` (`Arca.Schemas.Message`) of the thread's newest message they
   have had open, 0 before any.
 
-  A seat's two toggles, `send_mine` and `send_others`, say whether the
-  person's own sends there, and the others', reach their own Aqua, both
-  off by default; `told_seq` and `told_revision` are the marks a pending
-  nudge opened at, null together while none is pending
-  (`Arca.SharedThreadMembers.mark!/3`).
+  A seat's switch, `tell_aqua`, says whether any member's send there,
+  the person's own among them, reaches the person's own Aqua, off by
+  default; `told_seq` and `told_revision` are the marks a pending nudge
+  opened at, null together while none is pending
+  (`Arca.SharedThreadMembers.mark!/2`). A seat's `archived_at` is its
+  person's own archive of the thread: set, it leaves their list alone
+  (`Arca.SharedThreads.archive/3`).
   """
 
   use Ecto.Schema
@@ -38,8 +40,8 @@ defmodule Arca.Schemas.SharedThreadMember do
     field :added_by, :string
     field :created_at, :utc_datetime_usec
     field :read_seq, :integer, default: 0
-    field :send_mine, :boolean, default: false
-    field :send_others, :boolean, default: false
+    field :tell_aqua, :boolean, default: false
+    field :archived_at, :utc_datetime_usec
     field :told_seq, :integer
     field :told_revision, :integer
   end

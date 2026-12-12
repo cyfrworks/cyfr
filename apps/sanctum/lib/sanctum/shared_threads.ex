@@ -17,9 +17,12 @@ defmodule Sanctum.SharedThreads do
   one; its two people are written at its birth and it never gains or
   loses one before it ends. Any member renames a thread, adds someone by
   user id, person identifier or handle, removes a member, withdraws an
-  invitation, archives it, or leaves it; the last leave archives the
-  thread, and a pair ends when either of its two leaves. A member
-  reopens an archived thread, never a pair. Adding an identifier no
+  invitation, or leaves it; the last leave closes the thread. A pair has
+  no leave: only a denial of one of its two ends it. Any person in a
+  thread or a pair archives it for themselves alone (`archive/3`): it
+  leaves their own list, goes on for everyone else, tells no one, and
+  stays archived until they bring it back (`unarchive/3`). Nothing a
+  person does closes a thread for the others. Adding an identifier no
   person here holds leaves an invitation that becomes their seat at
   their sign-in here (`activate_invited/2`) and, when the door would not
   admit that identifier, a request for the platform administrator; a
@@ -57,7 +60,7 @@ defmodule Sanctum.SharedThreads do
   someone else wrote past it is unread to them (`listed/2`); their own
   messages never are.
 
-  ## The page and the seat's toggles
+  ## The page and the seat's switch
 
   A thread's page is one canvas version of a member's, copied whole into
   the thread (`set_page/4`), the thread's own whatever its placer later
@@ -70,8 +73,8 @@ defmodule Sanctum.SharedThreads do
   whose copy fails leaves the thread made with no page.
   Every end of a frame's right to the thread (a seat's end, a close, a
   page replaced, a denial) revokes those frames in its own transaction,
-  and each is told to its owner once it committed. Each person's toggles
-  (`toggles/5`) are their seat's, set by them alone.
+  and each is told to its owner once it committed. Each person's switch
+  (`tell_aqua/4`) is their seat's, set by them alone.
 
   ## Answers
 
@@ -84,7 +87,8 @@ defmodule Sanctum.SharedThreads do
   `{:unavailable, "Storage"}`.
 
   Every change is told to each person it names, its people and anyone it
-  took from the thread, and a read mark that moved to its person alone
+  took from the thread, and a person's own archive, its bringing back and
+  a read mark that moved to that person alone
   (`Sanctum.Telemetry.shared_thread/4`).
   """
 
@@ -121,7 +125,8 @@ defmodule Sanctum.SharedThreads do
           people: [String.t()],
           last_activity: DateTime.t(),
           waits_on_you: false,
-          unread: non_neg_integer()
+          unread: non_neg_integer(),
+          archived: boolean()
         }
 
   @typedoc "Who a person adds, removes or withdraws."
@@ -144,8 +149,9 @@ defmodule Sanctum.SharedThreads do
   # ---- reading ---------------------------------------------------------------
 
   @doc """
-  The threads `user_id` sits in, active and archived, the latest message
-  first; a pair names the other person (`with`).
+  The threads `user_id` sits in, active and closed, the latest message
+  first, each with whether they archived it (`archived_by_you`); a pair
+  names the other person (`with`).
   """
   @spec list(Prima.Instance.t(), String.t()) :: {:ok, [thread()]} | {:error, term()}
   def list(instance, user_id) when is_binary(user_id) do
@@ -166,31 +172,33 @@ defmodule Sanctum.SharedThreads do
   The thread's people and invitations, oldest first, for a person seated
   in it: `%{user_id, name, handle, status: "active", since}` for a person
   and `%{identifier, status: "invited", since}` for an invitation. The
-  reader's own entry carries their two toggles too (`send_mine`,
-  `send_others`, `toggles/5`), which no one else reads.
+  reader's own entry carries their switch too (`tell_aqua`,
+  `tell_aqua/4`), which no one else reads.
   """
   @spec people(Prima.Instance.t(), String.t(), String.t()) :: {:ok, [map()]} | {:error, term()}
   def people(instance, user_id, thread_id) when is_binary(user_id) and is_binary(thread_id) do
     with {:ok, _thread} <- seated(instance, user_id, thread_id) do
       case Arca.SharedThreadMembers.people(server(instance), thread_id, user_id) do
-        {:ok, rows} -> {:ok, Enum.map(rows, &own_toggles(person(instance, &1), &1, user_id))}
+        {:ok, rows} -> {:ok, Enum.map(rows, &own_switch(person(instance, &1), &1, user_id))}
         {:error, reason} -> unavailable(reason)
       end
     end
   end
 
   @doc """
-  The active threads `user_id` sits in as their list of threads names
+  The open threads `user_id` sits in as their list of threads names
   them, the latest first: each one's id, its title (a pair has none),
   what its people are called (`Sanctum.Tenancy.Users.public_name/2`,
   never an address or an id), oldest seat first, when it last moved,
   that it waits on no one, since nothing in a shared thread asks one
   person to decide, how many of its messages are unread to the person
-  (`unread`), and, for a pair, the other person as `list/2` names them
-  (`with`, nil for every other thread), which a reader CYFR does not run
-  is never handed (`listings/3` carries none). The threads, their people
-  and the counts are one read of the store, so a seat removed or added
-  meanwhile shows in all of it or none.
+  (`unread`), whether the person archived it (`archived`: their list
+  shows it behind its Archived filter and nowhere else), and, for a
+  pair, the other person as `list/2` names them (`with`, nil for every
+  other thread), which a reader CYFR does not run is never handed
+  (`listings/3` carries none). The threads, their people and the counts
+  are one read of the store, so a seat removed or added meanwhile shows
+  in all of it or none.
   """
   @spec listed(Prima.Instance.t(), String.t()) :: {:ok, [listing()]} | {:error, term()}
   def listed(instance, user_id) when is_binary(user_id) do
@@ -198,11 +206,10 @@ defmodule Sanctum.SharedThreads do
       {:ok, rows} ->
         {:ok,
          for(
-           thread <- rows,
-           listed?(thread),
+           %{archived_at: nil} = thread <- rows,
            do:
              instance
-             |> listing(thread, seated(thread.people), thread.unread)
+             |> listing(thread, seated(thread.people), thread.unread, thread.seat_archived_at)
              |> Map.put(:with, pair_with(instance, thread, user_id))
          )}
 
@@ -214,10 +221,10 @@ defmodule Sanctum.SharedThreads do
   @doc """
   What each of `user_ids` now lists of `thread_id`, and the athanor whose
   person they are, where that list lives: `{user_id, athanor_id,
-  listing}` (`listed/2`'s) for a person seated in the thread while it is
-  active, and `{user_id, athanor_id, :removed}` for anyone else, so a
-  person who left or was removed, and everyone once it is archived or
-  gone, drops it. A person with no active athanor of their own keeps no
+  listing}` (`listed/2`'s, `archived` among it) for a person seated in
+  the thread while it is open, and `{user_id, athanor_id, :removed}` for
+  anyone else, so a person who left or was removed, and everyone once it
+  is closed or gone, drops it. A person with no active athanor of their own keeps no
   list and is left out, and a store that does not answer answers `[]`.
   """
   @spec listings(Prima.Instance.t(), String.t(), [String.t()]) ::
@@ -227,13 +234,16 @@ defmodule Sanctum.SharedThreads do
          {:ok, rows} <- rows(instance, thread_id),
          {:ok, unread} <- unread(instance, thread_id) do
       seated = seated(rows)
-      listed? = match?(%{archived_at: nil}, thread)
+      open? = match?(%{archived_at: nil}, thread)
+
+      archived =
+        for %{status: "active", user_id: id, archived_at: at} <- rows, into: %{}, do: {id, at}
 
       for user_id <- Enum.uniq(user_ids),
           {:ok, %{id: athanor_id, status: "active"}} <- [Athanors.get_by_owner(instance, user_id)] do
         {user_id, athanor_id,
-         if(listed? and user_id in seated,
-           do: listing(instance, thread, seated, Map.get(unread, user_id, 0)),
+         if(open? and user_id in seated,
+           do: listing(instance, thread, seated, Map.get(unread, user_id, 0), archived[user_id]),
            else: :removed
          )}
       end
@@ -261,31 +271,36 @@ defmodule Sanctum.SharedThreads do
 
   @doc """
   What a person's own Aqua reads of a thread their list of threads names
-  (`listed/2`'s, by the same rule: an active thread they hold an active
-  seat in): their read mark (`read_seq`), how many of the thread's
+  (`listed/2`'s, by the same rule: an open thread they hold an active
+  seat in and have not archived): their read mark (`read_seq`), how many of the thread's
   messages someone else wrote past it (`unread`), and its newest `count`
   messages, oldest first (`Aqua.RoomExcerpt`); the person's closed panel
   reads the newest lines it floats here too (`PrismWeb.AquaPanelLive`).
   All three come from one read of the store
   (`Arca.SharedMessages.read_tail/4`), so they agree however the thread
-  moves meanwhile. Any other thread answers as a missing one.
+  moves meanwhile; whether they archived it is read through their seat
+  just before. Any other thread answers as a missing one.
   """
   @spec tail(Prima.Instance.t(), String.t(), String.t(), pos_integer()) ::
           {:ok, %{read_seq: non_neg_integer(), unread: non_neg_integer(), messages: [map()]}}
           | {:error, term()}
   def tail(instance, user_id, thread_id, count)
       when is_binary(user_id) and is_binary(thread_id) and is_integer(count) and count > 0 do
-    case Arca.SharedMessages.read_tail(server(instance), thread_id, user_id, count) do
-      {:ok, %{archived_at: archived_at, read_seq: read_seq, unread: unread, messages: rows}} ->
-        if listed?(%{archived_at: archived_at}),
-          do: {:ok, %{read_seq: read_seq, unread: unread, messages: Enum.map(rows, &message/1)}},
-          else: missing(thread_id)
+    with {:ok, thread} <- seated(instance, user_id, thread_id),
+         true <- listed?(thread) || missing(thread_id) do
+      case Arca.SharedMessages.read_tail(server(instance), thread_id, user_id, count) do
+        {:ok, %{archived_at: nil, read_seq: read_seq, unread: unread, messages: rows}} ->
+          {:ok, %{read_seq: read_seq, unread: unread, messages: Enum.map(rows, &message/1)}}
 
-      {:error, :not_found} ->
-        missing(thread_id)
+        {:ok, %{archived_at: %DateTime{}}} ->
+          missing(thread_id)
 
-      {:error, reason} ->
-        unavailable(reason)
+        {:error, :not_found} ->
+          missing(thread_id)
+
+        {:error, reason} ->
+          unavailable(reason)
+      end
     end
   end
 
@@ -396,39 +411,46 @@ defmodule Sanctum.SharedThreads do
     end
   end
 
-  @doc "Archive the thread; archiving a pair ends it."
+  @doc """
+  Archive the thread, or the pair, for `user_id` alone
+  (`Arca.SharedThreads.archive/3`): it leaves their own list and their
+  floating lines, goes on for everyone else, and stays archived until
+  they bring it back. Only their own list is told.
+  """
   @spec archive(Prima.Instance.t(), String.t(), String.t()) :: {:ok, thread()} | {:error, term()}
   def archive(instance, user_id, thread_id) when is_binary(user_id) and is_binary(thread_id) do
-    with {:ok, _thread} <- seated(instance, user_id, thread_id) do
-      case Arca.SharedThreads.archive(server(instance), thread_id, user_id) do
-        {:ok, %{thread: thread, revoked: revoked}} ->
-          frames_revoked(instance, revoked)
-          changed(instance, {:ok, thread}, user_id, thread_id)
-
-        refused ->
-          changed(instance, refused, user_id, thread_id)
-      end
-    end
+    own(
+      instance,
+      Arca.SharedThreads.archive(server(instance), thread_id, user_id),
+      user_id,
+      thread_id
+    )
   end
 
-  @doc "Reopen an archived thread; a pair, once ended, stays ended."
+  @doc "Bring back a thread `user_id` archived, into their own list alone."
   @spec unarchive(Prima.Instance.t(), String.t(), String.t()) ::
           {:ok, thread()} | {:error, term()}
   def unarchive(instance, user_id, thread_id) when is_binary(user_id) and is_binary(thread_id) do
-    with {:ok, _thread} <- seated(instance, user_id, thread_id) do
-      changed(
-        instance,
-        Arca.SharedThreads.unarchive(server(instance), thread_id, user_id),
-        user_id,
-        thread_id
-      )
-    end
+    own(
+      instance,
+      Arca.SharedThreads.unarchive(server(instance), thread_id, user_id),
+      user_id,
+      thread_id
+    )
   end
+
+  # A person's own archive, or its undoing, told to that person alone.
+  defp own(instance, {:ok, thread}, user_id, thread_id) do
+    Sanctum.Telemetry.shared_thread(instance, :changed, thread_id, [user_id])
+    {:ok, view(instance, thread, user_id)}
+  end
+
+  defp own(_instance, {:error, reason}, _user_id, thread_id), do: refused(reason, thread_id)
 
   @doc """
   `user_id` leaves the thread: their seat, nothing else. The last leave
-  archives the thread, and a pair ends when either leaves. Answers
-  whether the thread ended.
+  closes the thread for everyone. A pair has no leave (`:pair`): one of
+  its two archives it. Answers whether the thread ended.
   """
   @spec leave(Prima.Instance.t(), String.t(), String.t()) ::
           {:ok, %{ended: boolean()}} | {:error, term()}
@@ -1116,34 +1138,24 @@ defmodule Sanctum.SharedThreads do
   end
 
   @doc """
-  Set the person's own toggles in the thread, whether their Aqua is told
-  of a change to the thread's canvas: their own changes (`mine`,
-  `send_mine`) and other people's (`others`, `send_others`), under the
-  thread's lock and through their seat. Each toggle given is written and
-  one given as nil stays as stored, so a press of one switch never undoes
-  the other; at least one is given. A write that leaves both off clears
-  the seat's marks. Answers the two as they stand.
+  Set the person's own switch in the thread, whether their Aqua is told
+  of a change to the thread's state, whoever made it, their own among
+  them (`tell_aqua`), under the thread's lock and through their seat.
+  Turning it off clears the seat's marks. Answers the switch as it
+  stands.
   """
-  @spec toggles(Prima.Instance.t(), String.t(), String.t(), boolean() | nil, boolean() | nil) ::
-          {:ok, %{send_mine: boolean(), send_others: boolean()}} | {:error, term()}
-  def toggles(instance, user_id, thread_id, mine, others)
-      when is_binary(user_id) and is_binary(thread_id) and
-             (is_boolean(mine) or is_nil(mine)) and (is_boolean(others) or is_nil(others)) and
-             not (is_nil(mine) and is_nil(others)) do
-    given =
-      for {key, value} <- [send_mine: mine, send_others: others],
-          is_boolean(value),
-          into: %{},
-          do: {key, value}
-
-    case Arca.SharedThreadMembers.toggles(server(instance), thread_id, user_id, given) do
-      {:ok, seat} -> {:ok, Map.take(seat, [:send_mine, :send_others])}
+  @spec tell_aqua(Prima.Instance.t(), String.t(), String.t(), boolean()) ::
+          {:ok, %{tell_aqua: boolean()}} | {:error, term()}
+  def tell_aqua(instance, user_id, thread_id, on)
+      when is_binary(user_id) and is_binary(thread_id) and is_boolean(on) do
+    case Arca.SharedThreadMembers.tell_aqua(server(instance), thread_id, user_id, on) do
+      {:ok, seat} -> {:ok, Map.take(seat, [:tell_aqua])}
       {:error, reason} -> refused(reason, thread_id)
     end
   end
 
-  def toggles(_instance, _user_id, _thread_id, _mine, _others),
-    do: {:error, {:invalid_argument, "Give mine, others or both, each true or false"}}
+  def tell_aqua(_instance, _user_id, _thread_id, _on),
+    do: {:error, {:invalid_argument, "Give on, true or false"}}
 
   @doc """
   The athanors of `instance`'s CYFR whose owner holds a marked seat, in
@@ -1210,9 +1222,9 @@ defmodule Sanctum.SharedThreads do
     end
   end
 
-  # A thread a person's list names, among those they hold a seat in: an
-  # open one (`listed/2`, `tail/4`).
-  defp listed?(%{archived_at: nil}), do: true
+  # A thread a person's list shows, among those they hold a seat in: an
+  # open one they did not archive (`tail/4`).
+  defp listed?(%{archived_at: nil, seat_archived_at: nil}), do: true
   defp listed?(_thread), do: false
 
   # A thread gone is no one's to list: `nil`, which every person drops.
@@ -1227,7 +1239,7 @@ defmodule Sanctum.SharedThreads do
   # The people seated in a thread, oldest seat first; an invitation is no seat.
   defp seated(rows), do: for(%{status: "active", user_id: id} <- rows, do: id)
 
-  defp listing(instance, thread, seated, unread) do
+  defp listing(instance, thread, seated, unread, archived_at) do
     %{
       id: thread.id,
       title: thread.title,
@@ -1235,7 +1247,8 @@ defmodule Sanctum.SharedThreads do
       people: Enum.map(seated, &Users.public_name(instance, &1)),
       last_activity: thread.last_message_at || thread.inserted_at,
       waits_on_you: false,
-      unread: unread
+      unread: unread,
+      archived: not is_nil(archived_at)
     }
   end
 
@@ -1309,7 +1322,8 @@ defmodule Sanctum.SharedThreads do
   end
 
   # A thread as every operation answers it: closed (`archived_at` set) is
-  # its `"archived"` status, open its `"active"`.
+  # its `"archived"` status, open its `"active"`; whether the reader
+  # archived it for themselves is `archived_by_you`.
   defp view(instance, thread, user_id) do
     base = %{
       id: thread.id,
@@ -1319,6 +1333,7 @@ defmodule Sanctum.SharedThreads do
       created_by: thread.created_by,
       created_at: thread.inserted_at,
       archived_at: thread.archived_at,
+      archived_by_you: not is_nil(Map.get(thread, :seat_archived_at)),
       last_message_at: thread.last_message_at
     }
 
@@ -1356,11 +1371,11 @@ defmodule Sanctum.SharedThreads do
   defp person(_instance, %{status: "invited", person_identifier: identifier} = row),
     do: %{identifier: identifier, status: "invited", since: row.created_at}
 
-  # The reader's own seat answers its toggles; another's are its person's.
-  defp own_toggles(person, %{status: "active", user_id: reader} = row, reader),
-    do: Map.merge(person, %{send_mine: row.send_mine, send_others: row.send_others})
+  # The reader's own seat answers its switch; another's is its person's.
+  defp own_switch(person, %{status: "active", user_id: reader} = row, reader),
+    do: Map.put(person, :tell_aqua, row.tell_aqua)
 
-  defp own_toggles(person, _row, _reader), do: person
+  defp own_switch(person, _row, _reader), do: person
 
   defp message(row) do
     %{

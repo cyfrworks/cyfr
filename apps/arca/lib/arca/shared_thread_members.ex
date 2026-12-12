@@ -39,21 +39,23 @@ defmodule Arca.SharedThreadMembers do
   predicate that names its row, whose row count is its answer: a
   withdrawal finds no invitation an activation already made a seat, and of
   two removals of one seat one answers it and the other `:not_found`. A
-  pair gains and loses no one: its two seats are written at its birth,
-  and it ends by a leave.
+  pair gains and loses no one: its two seats are written at its birth, it
+  has no leave (`:pair`), and only a denial of one of its two ends it.
 
   A seat carries its person's read mark (`read_seq`), which `mark_read/4`
   only raises, and `unread/2` counts the lines past it.
 
-  A seat also carries its person's two toggles (`send_mine`,
-  `send_others`, `toggles/4`) and the marks a send leaves on each seat a
-  toggle covers (`told_seq`, `told_revision`, `mark!/3`), which the
-  crew's nudge takes (`take_marks!/2`) and a seat's end deletes with its
-  row. Every end of a seat revokes its person's frames bound to the
-  thread, and their visits through a share to it, in its own transaction
-  (`Arca.SharedThreads.revoke_frames!/2`), and a thread a leave closes
-  drops every seat's marks and revokes every frame bound to it and every
-  visit through a share to it (`Arca.SharedThreads.closed!/1`).
+  A seat also carries its person's switch (`tell_aqua`, `tell_aqua/4`)
+  and the marks a send leaves on each seat whose switch is on
+  (`told_seq`, `told_revision`, `mark!/2`), which the crew's nudge takes
+  (`take_marks!/2`) and a seat's end deletes with its row, and its
+  person's own archive of the thread (`archived_at`,
+  `Arca.SharedThreads.archive/3`). Every end of a seat revokes its
+  person's frames bound to the thread, and their visits through a share
+  to it, in its own transaction (`Arca.SharedThreads.revoke_frames!/2`),
+  and a thread the last leave closes drops every seat's marks and revokes
+  every frame bound to it and every visit through a share to it
+  (`Arca.SharedThreads.closed!/1`).
 
   ## Reads before a seat
 
@@ -70,7 +72,7 @@ defmodule Arca.SharedThreadMembers do
       thread, read under its lock, must be a shared thread or a pair, open
       and holding no row here. Only that transaction sees such a thread.
     * A leave's cleanup: the one thread the leave locked, read for any
-      seat left, and closed when none is or when it is a pair.
+      seat left, and closed when none is.
     * The announcements' reads, after a change already committed under
       its caller's seat: `list/2` (who is seated, to tell them) and
       `unread/2` by `thread_id:`. Nothing they read reaches a caller.
@@ -386,15 +388,16 @@ defmodule Arca.SharedThreadMembers do
   @doc """
   The person `user_id` leaves the thread: their seat removed under the
   thread's lock, with their frames bound to the thread revoked, then the
-  thread closed when it is a pair or no one is left seated in it, every
-  frame bound to it revoked with it. Answers the seat, whether the thread
+  thread closed when no one is left seated in it (`Arca.SharedThreads.closed!/1`).
+  Answers the seat, whether the thread
   ended and the frames it revoked, `{user_id, id}` each, read before the
   revocation (`Arca.FrameCredentials.owners/1`); `:not_found` when they
-  sit there no longer, writing nothing.
+  sit there no longer, and `:pair` for a pair, which has no leave: one of
+  its two puts it away by their own archive. Either writes nothing.
   """
   @spec leave(Prima.Actor.t(), String.t(), String.t()) ::
           {:ok, %{seat: row(), ended: boolean(), revoked: [{String.t(), String.t()}]}}
-          | {:error, :not_found}
+          | {:error, :not_found | :pair}
           | refusal()
   def leave(%Prima.Actor{scope: :platform} = actor, thread_id, user_id)
       when is_binary(thread_id) and is_binary(user_id) do
@@ -402,6 +405,11 @@ defmodule Arca.SharedThreadMembers do
       case SharedThreads.lock!(thread_id) do
         nil ->
           {:error, :not_found}
+
+        %Thread{kind: "pair"} ->
+          if Arca.Repo.exists?(seat_of(thread_id, user_id)),
+            do: {:error, :pair},
+            else: {:error, :not_found}
 
         %Thread{} = thread ->
           with {:ok, seat} <- drop(seat_of(thread_id, user_id)) do
@@ -416,27 +424,13 @@ defmodule Arca.SharedThreadMembers do
 
   def leave(%Prima.Actor{}, _thread_id, _user_id), do: {:error, :cross_tenant}
 
-  # The thread the leave holds, closed when it is an open pair or no one
-  # is seated in it any longer: a leave's cleanup, bounded by the one
-  # thread it locked.
-  # arca:unscoped-ok a leave's cleanup: the one thread it locked, closed by its id.
-  defp ended(%Thread{archived_at: nil, id: id} = thread) do
-    if thread.kind == "pair" or
-         not Arca.Repo.exists?(
-           from(m in SharedThreadMember, where: m.thread_id == ^id and m.status == "active")
-         ) do
-      case Arca.Repo.update_all(
-             from(t in Thread,
-               where: t.id == ^id and is_nil(t.athanor_id) and is_nil(t.archived_at)
-             ),
-             set: [archived_at: Arca.ServerMetaStorage.now!()]
-           ) do
-        {1, _} -> true
-        {0, _} -> false
-      end
-    else
-      false
-    end
+  # The thread the leave holds, ended when no one is seated in it any
+  # longer: a leave's cleanup, bounded by the one thread it locked.
+  # arca:unscoped-ok a leave's cleanup: the one thread it locked, read by its id.
+  defp ended(%Thread{archived_at: nil, id: id}) do
+    not Arca.Repo.exists?(
+      from(m in SharedThreadMember, where: m.thread_id == ^id and m.status == "active")
+    )
   end
 
   defp ended(%Thread{}), do: false
@@ -763,73 +757,52 @@ defmodule Arca.SharedThreadMembers do
   end
 
   @doc """
-  Set the person `user_id`'s own toggles in the thread, under its lock
-  and through their active seat: whether their Aqua is told of a change
-  to the thread's canvas that they made (`send_mine`) or that other
-  people made (`send_others`). Each toggle `toggles` names is written and
-  the other stays as stored, so a press of one switch never writes back
-  the other as a caller last read it. A write that leaves both off clears
-  the seat's marks. Answers the seat; `:not_found` with no seat there,
-  writing nothing.
+  Set the person `user_id`'s own switch in the thread, under its lock and
+  through their active seat: whether their Aqua is told of a change to
+  the thread's state, whoever made it, their own among them
+  (`tell_aqua`). Turning it off clears the seat's marks. Answers the
+  seat; `:not_found` with no seat there, writing nothing.
   """
-  @spec toggles(Prima.Actor.t(), String.t(), String.t(), %{
-          optional(:send_mine) => boolean(),
-          optional(:send_others) => boolean()
-        }) ::
+  @spec tell_aqua(Prima.Actor.t(), String.t(), String.t(), boolean()) ::
           {:ok, row()} | {:error, :not_found | {:invalid, map()}} | refusal()
-  # arca:unscoped-ok a shared thread is no athanor's; a seat's toggles are written through its own seat.
-  def toggles(%Prima.Actor{scope: :platform} = actor, thread_id, user_id, toggles)
-      when is_binary(thread_id) and is_binary(user_id) and is_map(toggles) do
-    set =
-      for key <- [:send_mine, :send_others], Map.has_key?(toggles, key), do: {key, toggles[key]}
-
-    given? =
-      set != [] and map_size(toggles) == length(set) and Enum.all?(set, &is_boolean(elem(&1, 1)))
-
-    with :ok <- valid(toggles: given?) do
-      Arca.Repo.owned(actor.instance, "Arca.SharedThreadMembers.toggles", fn ->
+  # arca:unscoped-ok a shared thread is no athanor's; a seat's switch is written through its own seat.
+  def tell_aqua(%Prima.Actor{scope: :platform} = actor, thread_id, user_id, on)
+      when is_binary(thread_id) and is_binary(user_id) do
+    with :ok <- valid(on: is_boolean(on)) do
+      Arca.Repo.owned(actor.instance, "Arca.SharedThreadMembers.tell_aqua", fn ->
         SharedThreads.lock!(thread_id)
+        marks = if on, do: [], else: [told_seq: nil, told_revision: nil]
 
-        case Arca.Repo.update_all(select(seat_of(thread_id, user_id), [m], m), set: set) do
-          {1, [%{send_mine: false, send_others: false}]} ->
-            {1, [seat]} =
-              Arca.Repo.update_all(select(seat_of(thread_id, user_id), [m], m),
-                set: [told_seq: nil, told_revision: nil]
-              )
-
-            {:ok, seat}
-
-          {1, [seat]} ->
-            {:ok, seat}
-
-          {0, _} ->
-            {:error, :not_found}
+        case Arca.Repo.update_all(select(seat_of(thread_id, user_id), [m], m),
+               set: [tell_aqua: on] ++ marks
+             ) do
+          {1, [seat]} -> {:ok, seat}
+          {0, _} -> {:error, :not_found}
         end
       end)
     end
   end
 
-  def toggles(%Prima.Actor{}, _thread_id, _user_id, _toggles), do: {:error, :cross_tenant}
+  def tell_aqua(%Prima.Actor{}, _thread_id, _user_id, _on), do: {:error, :cross_tenant}
 
   @doc false
   # A send's marks (decisions.md §20), inside the caller's transaction
-  # under the thread's lock: each active seat a toggle covers whose marks
-  # are null takes `seq` and `revision` (the sender's own seat when its
-  # `send_mine` is on, every other seat whose `send_others` is on). A seat
-  # marked already keeps the marks its pending nudge opened at.
-  @spec mark!(String.t(), String.t(), %{seq: non_neg_integer(), revision: non_neg_integer()}) ::
-          :ok
+  # under the thread's lock: each active seat whose `tell_aqua` is on and
+  # whose marks are null takes `seq` and `revision`, whoever sent, the
+  # sender's own seat among them. A seat marked already keeps the marks
+  # its pending nudge opened at.
+  @spec mark!(String.t(), %{seq: non_neg_integer(), revision: non_neg_integer()}) :: :ok
   # arca:unscoped-ok a send's marks: the seats of the one thread the caller locked.
   # arca:db-raise-ok a step inside the caller's transaction.
-  def mark!(thread_id, sender, %{seq: seq, revision: revision})
-      when is_binary(thread_id) and is_binary(sender) and is_integer(seq) and seq >= 0 and
+  def mark!(thread_id, %{seq: seq, revision: revision})
+      when is_binary(thread_id) and is_integer(seq) and seq >= 0 and
              is_integer(revision) and revision >= 0 do
     Arca.Repo.Errors.bound!()
 
     from(m in SharedThreadMember,
       where:
         m.thread_id == ^thread_id and m.status == "active" and is_nil(m.told_seq) and
-          ((m.user_id == ^sender and m.send_mine) or (m.user_id != ^sender and m.send_others))
+          m.tell_aqua
     )
     |> Arca.Repo.update_all(set: [told_seq: seq, told_revision: revision])
 
@@ -915,12 +888,11 @@ defmodule Arca.SharedThreadMembers do
   @doc false
   # The marks of the seat the actor's athanor's owner holds in the thread,
   # taken inside the caller's transaction under the thread's lock: its
-  # toggles and marks answered and the marks cleared, or `:none` when no
+  # switch and marks answered and the marks cleared, or `:none` when no
   # active seat stands, writing nothing.
   @spec take_marks!(Prima.Actor.t(), String.t()) ::
           %{
-            send_mine: boolean(),
-            send_others: boolean(),
+            tell_aqua: boolean(),
             told_seq: non_neg_integer() | nil,
             told_revision: non_neg_integer() | nil
           }
@@ -947,7 +919,7 @@ defmodule Arca.SharedThreadMembers do
         from(m in SharedThreadMember, where: m.id == ^id)
         |> Arca.Repo.update_all(set: [told_seq: nil, told_revision: nil])
 
-        Map.take(seat, [:send_mine, :send_others, :told_seq, :told_revision])
+        Map.take(seat, [:tell_aqua, :told_seq, :told_revision])
     end
   end
 

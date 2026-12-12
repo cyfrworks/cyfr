@@ -4,8 +4,9 @@
 defmodule Sanctum.Providers.SharedThread do
   @moduledoc """
   The `shared_thread` tool: threads people talk in, which no athanor
-  holds — make one or a pair, read and list them, rename, archive,
-  reopen and leave one, see, add, remove and withdraw its people, and
+  holds — make one or a pair, read and list them, rename one, archive
+  one for yourself and bring it back, leave one, see, add, remove and
+  withdraw its people, switch your Aqua's telling of its changes, and
   post, read and attach to what is said there. The rules are
   `Sanctum.SharedThreads`'; this module reads the call and answers.
 
@@ -43,22 +44,19 @@ defmodule Sanctum.Providers.SharedThread do
         op("get", "Get shared thread", [thread()], :read),
         op("list", "List shared thread", [], :read),
         op("rename", "Rename shared thread", [thread(), title(true)], :write),
-        op("archive", "Archive shared thread", [thread()], :destructive, reduces_authority: true),
-        op("unarchive", "Unarchive shared thread", [thread()], :write),
+        op("archive", "Archive shared thread", [thread()], :write),
+        op("unarchive", "Bring back shared thread", [thread()], :write),
         op("leave", "Leave shared thread", [thread()], :write, reduces_authority: true),
         op("people", "People of shared thread", [thread()], :read),
         op(
-          "toggles",
-          "Tell my Aqua about canvas changes",
+          "tell_aqua",
+          "Tell my Aqua about state changes",
           [
             thread(),
-            Arg.new("mine", :boolean,
+            Arg.new("on", :boolean,
+              required: true,
               description:
-                "toggles: tell your Aqua when you change this thread's canvas; left out, it stays as it is"
-            ),
-            Arg.new("others", :boolean,
-              description:
-                "toggles: tell your Aqua when other people change this thread's canvas; left out, it stays as it is"
+                "tell_aqua: true to tell your Aqua when anyone, you among them, changes this thread's state; false to stop"
             )
           ],
           :write
@@ -159,7 +157,7 @@ defmodule Sanctum.Providers.SharedThread do
         )
       ],
       description:
-        "Threads people talk in, which no athanor holds. Every person in one is equal: any of them may rename it, add someone by user id, identifier or handle, remove someone, archive it or leave it. A pair is a thread of two, made with someone you already share a thread with; it never gains or loses anyone.",
+        "Threads people talk in, which no athanor holds. Every person in one is equal: any of them may rename it, add someone by user id, identifier or handle, remove someone or leave it. Archive takes a thread or a pair out of your own list alone: it goes on for the others, no one is told, and unarchive brings it back. A pair is a thread of two, made with someone you already share a thread with; it never gains or loses anyone, and has no leave.",
       title: "Shared threads"
     )
   end
@@ -194,13 +192,13 @@ defmodule Sanctum.Providers.SharedThread do
       "shared_thread.#{action} is a person's act — sign in; an API key cannot do it"}}
   end
 
-  # The toggles are the person's own act: a frame's context, which a
+  # The switch is the person's own act: a frame's context, which a
   # page's call carries, and an in-chain caller are refused.
   def handle(%Context{frame: frame, frame_credential: credential, plane: plane}, %{
-        "action" => "toggles"
+        "action" => "tell_aqua"
       })
       when not is_nil(frame) or not is_nil(credential) or plane != :external,
-      do: {:error, {:invalid_argument, "shared_thread.toggles is a person's own act"}}
+      do: {:error, {:invalid_argument, "shared_thread.tell_aqua is a person's own act"}}
 
   def handle(%Context{user_id: user_id} = ctx, args) when is_binary(user_id),
     do: act(ctx, args)
@@ -238,8 +236,8 @@ defmodule Sanctum.Providers.SharedThread do
          do: {:ok, %{thread: id, state: "left", ended: ended}}
   end
 
-  defp act(ctx, %{"action" => "toggles", "thread" => id} = args),
-    do: SharedThreads.toggles(ctx.instance, ctx.user_id, id, args["mine"], args["others"])
+  defp act(ctx, %{"action" => "tell_aqua", "thread" => id, "on" => on}),
+    do: SharedThreads.tell_aqua(ctx.instance, ctx.user_id, id, on)
 
   defp act(ctx, %{"action" => "people", "thread" => id}) do
     with {:ok, people} <- SharedThreads.people(ctx.instance, ctx.user_id, id),
@@ -279,7 +277,7 @@ defmodule Sanctum.Providers.SharedThread do
   end
 
   defp act(_ctx, %{"action" => action})
-       when action in ~w(create pair get rename archive unarchive leave people add remove withdraw post messages attach),
+       when action in ~w(create pair get rename archive unarchive leave people tell_aqua add remove withdraw post messages attach),
        do: {:error, {:invalid_argument, "shared_thread.#{action} is missing a required argument"}}
 
   defp act(_ctx, %{"action" => action}),

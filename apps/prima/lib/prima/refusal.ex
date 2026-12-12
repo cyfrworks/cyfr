@@ -988,7 +988,7 @@ defmodule Prima.Refusal do
 
   # A shared thread's rules (`Sanctum.SharedThreads`).
   defp row({:shared_thread, :archived}),
-    do: {:forbidden, "This thread is archived — reopen it to talk or add people"}
+    do: {:forbidden, "This thread has been archived — no one can talk or add people in it"}
 
   defp row({:shared_thread, :pair}),
     do:
@@ -1001,8 +1001,10 @@ defmodule Prima.Refusal do
   defp row({:shared_thread, :not_together}),
     do: {:invalid_argument, "You can only pair with someone you already share a thread with"}
 
-  defp row({:limit_reached, :max_shared_threads_per_person, _limit}),
-    do: {:rate_limited, "You have made as many threads as this CYFR allows — archive one first"}
+  defp row({:limit_reached, :max_shared_threads_per_person, limit}),
+    do:
+      {:rate_limited,
+       "#{limit} of the threads you made are still open, as many as this CYFR allows"}
 
   defp row({:limit_reached, :max_people_per_thread, _limit}),
     do: {:rate_limited, "This thread holds as many people as this CYFR allows"}

@@ -14,7 +14,7 @@ defmodule PrismWeb.AquaPanelLive do
   (`Aqua.threads/2` with `kind: :workspace` and `archived: false`, which
   no window cuts): each by its title, its state
   (`PrismWeb.DisplayHelpers.work_state/1`) and how many posts are new.
-  External holds the threads they share with people
+  External holds the threads they share with people and did not archive
   (`Sanctum.SharedThreads.listed/2`): each pair by the other person's
   name, marked DM, then the rest by title, each with its unread count; the
   people they share a thread with, a click on whom finds or makes the pair
@@ -586,8 +586,9 @@ defmodule PrismWeb.AquaPanelLive do
   # (`PrismWeb.SharedThreadLive.line/1`) under the name the person's list
   # knows its writer by, and marked with its chat. Its newest lines are
   # read once, through the person's own seat
-  # (`Sanctum.SharedThreads.tail/4`): a thread they no longer sit in, or
-  # one archived, answers as a missing one and nothing of it floats. The
+  # (`Sanctum.SharedThreads.tail/4`): a thread they no longer sit in, one
+  # closed, or one they archived answers as a missing one and nothing of
+  # it floats. The
   # first line heard since the panel closed, or since the screen turned to
   # the chat, floats alone; each later read floats what landed after the
   # newest that floated. Nothing is marked.
@@ -810,8 +811,9 @@ defmodule PrismWeb.AquaPanelLive do
   # A shared thread's id: what the shell shows for one.
   defp shared?(id), do: is_binary(id) and String.starts_with?(id, "sth_")
 
-  # The active shared threads the person sits in, pairs first by the other
-  # person's name, then the rest by title, each with how many lines were
+  # The open shared threads the person sits in and did not archive, pairs
+  # first by the other person's name, then the rest by title, each with
+  # how many lines were
   # posted after the person's read mark; and the people they share a
   # thread with. A list that cannot be read is said and the rows stay as
   # they were; a reading that succeeds leaves what was said standing until
@@ -823,7 +825,7 @@ defmodule PrismWeb.AquaPanelLive do
       case Sanctum.SharedThreads.listed(ctx.instance, ctx.user_id) do
         {:ok, listings} ->
           rows =
-            for listing <- listings do
+            for %{archived: false} = listing <- listings do
               %{
                 id: listing.id,
                 pair?: listing.with != nil,

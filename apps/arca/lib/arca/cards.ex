@@ -112,8 +112,8 @@ defmodule Arca.Cards do
   credential was revoked that commits after writes nothing. Each act
   there takes one request of its seat's allowance before its transaction
   (`{:frame_seat, instance, thread, person}`, at the frame's invocation
-  rate). An act Aqua is told of there marks the seats a toggle covers
-  (`Arca.SharedThreadMembers.mark!/3`) and stamps the state's `sent_at`
+  rate). An act Aqua is told of there marks every seat whose switch is on
+  (`Arca.SharedThreadMembers.mark!/2`) and stamps the state's `sent_at`
   (`Arca.FrameState.sent!/2`), and records no `card_send`.
 
   ## A change names its base
@@ -699,7 +699,7 @@ defmodule Arca.Cards do
   lands through
   their seat (`{:error, :thread_not_found}` otherwise) in the open thread
   (`{:error, :archived}`), each row naming them in `by`, and records
-  nothing: an act Aqua is told of marks the seats its toggles cover and
+  nothing: an act Aqua is told of marks every seat whose switch is on and
   stamps the state's `sent_at` (`recorded: false` always).
   """
   @spec send(Prima.Actor.t(), String.t(), map()) ::
@@ -784,7 +784,7 @@ defmodule Arca.Cards do
       end)
 
     if marks do
-      Arca.SharedThreadMembers.mark!(thread.id, person, marks)
+      Arca.SharedThreadMembers.mark!(thread.id, marks)
       Arca.FrameState.sent!(actor, thread.id)
     end
 

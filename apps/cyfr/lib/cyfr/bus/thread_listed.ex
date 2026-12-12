@@ -9,9 +9,11 @@ defmodule Cyfr.Bus.ThreadListed do
   person's athanor, or `shared`, with the thread's `title`, its `tags`
   (a workspace thread's; an empty list for a daily or a shared one), the display
   names of its `people`, its `last_activity`, whether it `waits_on_you`,
-  how many of its posts are `unread` to the person and, for a thread of
-  the athanor, whether it is `archived` (behind the list's Archived
-  filter), or `removed` with its `id` once it leaves the list. Never a
+  how many of its posts are `unread` to the person and whether it is
+  `archived` (behind the list's Archived filter): a thread of the
+  athanor archived, or a shared thread the person archived for
+  themselves; or `removed` with its `id` once it leaves the list (a
+  delete, a leave, a removal, a close). Never a
   message, a person's id or an address.
 
   `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`

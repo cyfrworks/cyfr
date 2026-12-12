@@ -875,8 +875,7 @@ defmodule Emissary.Web.CanvasControllerTest do
          %{source: alice, asset: asset, frame: frame, thread: thread} do
       assert served(asset, "page-canvas", "app.js").status == 200
 
-      {:ok, _} =
-        Sanctum.SharedThreads.archive(Arca.Test.SuiteBoot.instance(), alice.user_id, thread.id)
+      Arca.Test.SharedThreads.close!(thread.id)
 
       file = served(asset, "page-canvas", "app.js")
       assert file.status == 404

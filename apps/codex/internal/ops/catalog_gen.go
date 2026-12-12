@@ -271,7 +271,7 @@ const (
 	SharedThreadPost        = "post"
 	SharedThreadRemove      = "remove"
 	SharedThreadRename      = "rename"
-	SharedThreadToggles     = "toggles"
+	SharedThreadTellAqua    = "tell_aqua"
 	SharedThreadUnarchive   = "unarchive"
 	SharedThreadWithdraw    = "withdraw"
 	StatePut                = "put"
@@ -347,7 +347,7 @@ var Actions = map[string][]string{
 	"session":       {"end", "list", "lock", "logout", "name", "read_resource", "unlock", "whoami"},
 	"settings":      {"list", "reset", "set"},
 	"share":         {"create", "list", "offered", "revoke", "set_audience", "set_caps", "usage"},
-	"shared_thread": {"add", "archive", "attach", "create", "get", "leave", "list", "messages", "pair", "people", "post", "remove", "rename", "toggles", "unarchive", "withdraw"},
+	"shared_thread": {"add", "archive", "attach", "create", "get", "leave", "list", "messages", "pair", "people", "post", "remove", "rename", "tell_aqua", "unarchive", "withdraw"},
 	"state":         {"put"},
 	"system":        {"notify", "status"},
 	"thread":        {"aloud", "archive", "attach", "delete", "discard", "events", "get", "list", "search", "send", "stop", "tags", "today"},
@@ -4310,23 +4310,21 @@ func (args SharedThreadRenameArgs) MarshalJSON() ([]byte, error) {
 	}{Action: SharedThreadRename, fields: fields(args)})
 }
 
-// SharedThreadTogglesArgs carries arguments for shared_thread.toggles.
-type SharedThreadTogglesArgs struct {
+// SharedThreadTellAquaArgs carries arguments for shared_thread.tell_aqua.
+type SharedThreadTellAquaArgs struct {
 	// The shared thread's id (sth_…)
 	Thread string `json:"thread"`
-	// toggles: tell your Aqua when you change this thread's canvas; left out, it stays as it is
-	Mine Field[bool] `json:"mine,omitzero"`
-	// toggles: tell your Aqua when other people change this thread's canvas; left out, it stays as it is
-	Others Field[bool] `json:"others,omitzero"`
+	// tell_aqua: true to tell your Aqua when anyone, you among them, changes this thread's state; false to stop
+	On bool `json:"on"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
-func (args SharedThreadTogglesArgs) MarshalJSON() ([]byte, error) {
-	type fields SharedThreadTogglesArgs
+func (args SharedThreadTellAquaArgs) MarshalJSON() ([]byte, error) {
+	type fields SharedThreadTellAquaArgs
 	return json.Marshal(struct {
 		Action string `json:"action"`
 		fields
-	}{Action: SharedThreadToggles, fields: fields(args)})
+	}{Action: SharedThreadTellAqua, fields: fields(args)})
 }
 
 // SharedThreadUnarchiveArgs carries arguments for shared_thread.unarchive.

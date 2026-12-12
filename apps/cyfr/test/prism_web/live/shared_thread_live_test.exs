@@ -449,17 +449,19 @@ defmodule PrismWeb.SharedThreadLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "a pair offers leave alone, and leaving ends it", %{conn: conn, alice: alice, bob: bob} do
-    {:ok, pair} = SharedThreads.pair(Arca.Test.SuiteBoot.instance(), alice.user_id, bob.user_id)
+  test "a pair offers Archive and no Leave, and archiving it leaves it to the other",
+       %{conn: conn, alice: alice, bob: bob} do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pair} = SharedThreads.pair(instance, alice.user_id, bob.user_id)
     {panel, pane} = panel!(conn, alice, pair.id)
 
     assert has_element?(
              pane,
              "#shared-title",
-             Sanctum.Tenancy.Users.display_name(Arca.Test.SuiteBoot.instance(), bob.user_id)
+             Sanctum.Tenancy.Users.display_name(instance, bob.user_id)
            )
 
-    for control <- ~w(#shared-rename #shared-invite #shared-archive #shared-add),
+    for control <- ~w(#shared-rename #shared-invite #shared-leave #shared-add),
         do: refute(has_element?(pane, control), "a pair shows #{control}")
 
     refute has_element?(pane, "#shared-people button")
@@ -467,48 +469,38 @@ defmodule PrismWeb.SharedThreadLiveTest do
     listen!(alice)
     alice_id = alice.user_id
     pair_id = pair.id
-    pane |> element("#shared-leave") |> render_click()
+    pane |> element("#shared-archive") |> render_click()
     render(panel)
-
-    assert ask_card(panel, "system-layer-panel") == %{
-             title: "Leave the thread of you two?",
-             sentence: "It ends, and your messages stay with the other person.",
-             label: "Leave thread"
-           }
-
-    assert {:ok, _} = SharedThreads.get(Arca.Test.SuiteBoot.instance(), alice.user_id, pair.id)
+    assert %{title: "Archive this thread for you?"} = ask_card(panel, "system-layer-panel")
     answer_ask(panel, "system-layer-panel")
 
-    # The yes runs once the card has closed; the person's list hears it.
     assert_receive %SharedThreadChanged{kind: :changed, user_id: ^alice_id, thread_id: ^pair_id},
                    5_000
 
-    assert {:error, {:not_found, "Thread", _}} =
-             SharedThreads.get(Arca.Test.SuiteBoot.instance(), alice.user_id, pair.id)
-
-    assert {:ok, %{status: "archived"}} =
-             SharedThreads.get(Arca.Test.SuiteBoot.instance(), bob.user_id, pair.id)
-
     wait_until(
-      fn -> render(panel) =~ "You are no longer in that thread." end,
+      fn -> not has_element?(panel, row(pair.id)) end,
       5_000,
-      "the panel letting the pair go"
+      "the pair leaving alice's list"
     )
 
-    refute find_live_child(panel, chat_id(pair.id))
+    assert {:ok, %{status: "active", archived_by_you: true}} =
+             SharedThreads.get(instance, alice.user_id, pair.id)
+
+    assert {:ok, %{status: "active", archived_by_you: false}} =
+             SharedThreads.get(instance, bob.user_id, pair.id)
 
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "archiving a thread closes it for everyone in it", %{
-    conn: conn,
-    alice: alice,
-    bob: bob,
-    thread: thread
-  } do
+  test "archiving a thread is for you alone: it leaves your list, goes on for the others, " <>
+         "and Bring back returns it",
+       %{conn: conn, alice: alice, bob: bob, thread: thread} do
+    instance = Arca.Test.SuiteBoot.instance()
     {alice_panel, alice_pane} = panel!(conn, alice, thread.id)
-    {bob_panel, _bob_pane} = panel!(build_conn(), bob, thread.id)
+    {bob_panel, bob_pane} = panel!(build_conn(), bob, thread.id)
+    listen!(alice)
     listen!(bob)
+    alice_id = alice.user_id
     bob_id = bob.user_id
     thread_id = thread.id
 
@@ -516,91 +508,93 @@ defmodule PrismWeb.SharedThreadLiveTest do
     render(alice_panel)
 
     assert ask_card(alice_panel, "system-layer-panel") == %{
-             title: "Archive this thread for everyone in it?",
-             sentence: "It is archived for every person in it, not only for you.",
+             title: "Archive this thread for you?",
+             sentence:
+               "It leaves your list and goes on for the others, who are not told. " <>
+                 "Bring it back from All threads, behind Archived.",
              label: "Archive thread"
            }
 
-    refute match?(
-             {:ok, %{status: "archived"}},
-             SharedThreads.get(Arca.Test.SuiteBoot.instance(), bob.user_id, thread.id)
-           )
-
     answer_ask(alice_panel, "system-layer-panel")
 
-    # The yes runs once the card has closed; bob's list hears it.
-    assert_receive %SharedThreadChanged{kind: :changed, user_id: ^bob_id, thread_id: ^thread_id},
+    # The yes runs once the card has closed; alice's own list hears it, and
+    # no one else.
+    assert_receive %SharedThreadChanged{
+                     kind: :changed,
+                     user_id: ^alice_id,
+                     thread_id: ^thread_id
+                   },
                    5_000
 
-    assert {:ok, %{status: "archived"}} =
-             SharedThreads.get(Arca.Test.SuiteBoot.instance(), bob.user_id, thread.id)
+    refute_receive %SharedThreadChanged{user_id: ^bob_id, thread_id: ^thread_id}, 200
 
     wait_until(
-      fn -> render(bob_panel) =~ "That thread has been archived." end,
+      fn -> not has_element?(alice_panel, row(thread.id)) end,
       5_000,
-      "bob's panel letting the thread go"
+      "the thread leaving alice's list"
     )
 
-    refute has_element?(bob_panel, row(thread.id))
-    refute find_live_child(bob_panel, chat_id(thread.id))
+    wait_until(
+      fn -> has_element?(alice_pane, "#shared-unarchive", "Bring back") end,
+      5_000,
+      "Bring back in place of Archive"
+    )
+
+    refute has_element?(alice_pane, "#shared-archive")
+
+    # It goes on for bob, whose screen still posts and still lists it.
+    assert {:ok, %{status: "active", archived_by_you: false}} =
+             SharedThreads.get(instance, bob.user_id, thread.id)
+
+    html = bob_pane |> form("#shared-composer", %{"content" => "still here"}) |> render_submit()
+    assert html =~ "still here"
+    assert has_element?(bob_panel, row(thread.id))
+    refute render(bob_panel) =~ "That thread has been archived."
+
+    alice_pane |> element("#shared-unarchive") |> render_click()
+
+    wait_until(
+      fn -> has_element?(alice_panel, row(thread.id)) end,
+      5_000,
+      "the thread back in alice's list"
+    )
+
+    assert has_element?(alice_pane, "#shared-archive")
+
+    assert {:ok, %{archived_by_you: false}} =
+             SharedThreads.get(instance, alice.user_id, thread.id)
 
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "a press sets its own switch alone: a view that read an earlier opt-out does not undo it",
-       %{conn: conn, bob: bob, thread: thread} do
-    instance = Arca.Test.SuiteBoot.instance()
-    bob_id = bob.user_id
-    {:ok, _} = SharedThreads.toggles(instance, bob_id, thread.id, false, true)
-
-    # The chat open twice, each view reading "Other people's" on.
-    tab_a = open!(conn, bob, thread.id)
-    tab_b = open!(conn, bob, thread.id)
-    assert has_element?(tab_b, ~s(#shared-canvas-changes-others[aria-checked="true"]))
-
-    tab_a |> element("#shared-canvas-changes-others") |> render_click()
-    tab_b |> element("#shared-canvas-changes-mine") |> render_click()
-
-    {:ok, people} = SharedThreads.people(instance, bob_id, thread.id)
-
-    assert [%{send_mine: true, send_others: false}] =
-             for(%{user_id: ^bob_id} = p <- people, do: p)
-
-    Cyfr.Test.Sandbox.end_views()
-  end
-
-  test "the two switches set the person's own toggles for canvas changes, each its one",
+  test "one switch, Tell my Aqua about state changes, sets the person's own, off at first",
        %{conn: conn, alice: alice, bob: bob, thread: thread} do
     instance = Arca.Test.SuiteBoot.instance()
     bob_id = bob.user_id
     alice_id = alice.user_id
     pane = open!(conn, bob, thread.id)
 
-    assert render(pane) =~ "Tell my Aqua about canvas changes"
-    assert has_element?(pane, ~s(#shared-canvas-changes-mine[aria-checked="false"]), "Mine")
-
     assert has_element?(
              pane,
-             ~s(#shared-canvas-changes-others[aria-checked="false"]),
-             "Other people's"
+             ~s(#shared-tell-aqua[role="switch"][aria-checked="false"]),
+             "Tell my Aqua about state changes"
            )
 
-    pane |> element("#shared-canvas-changes-others") |> render_click()
-    assert has_element?(pane, ~s(#shared-canvas-changes-others[aria-checked="true"]))
-    assert has_element?(pane, ~s(#shared-canvas-changes-mine[aria-checked="false"]))
+    assert length(Regex.scan(~r/role="switch"/, render(pane))) == 1
+    refute render(pane) =~ "Other people's"
 
-    pane |> element("#shared-canvas-changes-mine") |> render_click()
-    assert has_element?(pane, ~s(#shared-canvas-changes-mine[aria-checked="true"]))
-    assert has_element?(pane, ~s(#shared-canvas-changes-others[aria-checked="true"]))
+    pane |> element("#shared-tell-aqua") |> render_click()
+    assert has_element?(pane, ~s(#shared-tell-aqua[aria-checked="true"]))
 
     {:ok, people} = SharedThreads.people(instance, bob_id, thread.id)
-    assert [%{send_mine: true, send_others: true}] = for(%{user_id: ^bob_id} = p <- people, do: p)
+    assert [%{tell_aqua: true}] = for(%{user_id: ^bob_id} = p <- people, do: p)
 
-    # Another member's stay as they were.
+    # Another member's stays as it was.
     {:ok, people} = SharedThreads.people(instance, alice_id, thread.id)
+    assert [%{tell_aqua: false}] = for(%{user_id: ^alice_id} = p <- people, do: p)
 
-    assert [%{send_mine: false, send_others: false}] =
-             for(%{user_id: ^alice_id} = p <- people, do: p)
+    pane |> element("#shared-tell-aqua") |> render_click()
+    assert has_element?(pane, ~s(#shared-tell-aqua[aria-checked="false"]))
 
     Cyfr.Test.Sandbox.end_views()
   end
@@ -625,9 +619,9 @@ defmodule PrismWeb.SharedThreadLiveTest do
       |> MapSet.new()
 
     allowed =
-      MapSet.new(~w(toggle_rename toggle_invite invite_link ask_archive ask_leave withdraw
-                    ask_remove cancel_upload post validate update_input add rename
-                    canvas_changes))
+      MapSet.new(~w(toggle_rename toggle_invite invite_link ask_archive unarchive ask_leave
+                    withdraw ask_remove cancel_upload post validate update_input add rename
+                    tell_aqua))
 
     assert MapSet.subset?(events, allowed),
            "unexpected controls: #{inspect(MapSet.difference(events, allowed) |> MapSet.to_list())}"

@@ -704,19 +704,19 @@ defmodule Arca.SchemaVocabularyTest do
       end
     end
 
-    test "a seat's toggles start off, and its marks are set together or not at all" do
+    test "a seat's switch starts off and its archive unset, and its marks are set together or not at all" do
       thread = shared_thread("shared", "Plans", nil)
       assert {1, _} = insert!("threads", thread)
 
-      assert {1, [%{send_mine: mine, send_others: others, told_seq: nil, told_revision: nil}]} =
+      assert {1, [%{tell_aqua: on, archived_at: nil, told_seq: nil, told_revision: nil}]} =
                Arca.Repo.insert_all(
                  "thread_members",
                  [seat(thread.id, "active", id("usr"), nil)],
-                 returning: [:send_mine, :send_others, :told_seq, :told_revision]
+                 returning: [:tell_aqua, :archived_at, :told_seq, :told_revision]
                )
 
       # SQLite answers a boolean column read with no schema as 0 or 1.
-      assert mine in [false, 0] and others in [false, 0]
+      assert on in [false, 0]
 
       marked =
         Map.merge(seat(thread.id, "active", id("usr"), nil), %{told_seq: 4, told_revision: 2})

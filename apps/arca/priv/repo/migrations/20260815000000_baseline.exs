@@ -2877,14 +2877,17 @@ defmodule Arca.Repo.Migrations.Baseline do
       # The person's read mark: the `seq` of the thread's newest message
       # they have had open, 0 before any.
       add :read_seq, :integer, null: false, default: 0
-      # The person's two toggles: whether their own sends there, and the
-      # others', reach their own Aqua. Off until they turn one on.
-      add :send_mine, :boolean, null: false, default: false
-      add :send_others, :boolean, null: false, default: false
+      # The person's switch: whether any member's send there, their own
+      # among them, reaches their own Aqua. Off until they turn it on.
+      add :tell_aqua, :boolean, null: false, default: false
+      # The person's own archive of the thread: set, it leaves their list
+      # alone and the thread goes on for the others; cleared when they
+      # bring it back.
+      add :archived_at, :utc_datetime_usec
       # The marks a pending nudge opened at, the thread's newest row `seq`
-      # and its state's head revision that the first send its toggles cover
+      # and its state's head revision that the first send its switch covers
       # read; null together while none is pending, and gone with the seat
-      # (`Arca.SharedThreadMembers.mark!/3`).
+      # (`Arca.SharedThreadMembers.mark!/2`).
       add :told_seq, :integer
       add :told_revision, :integer
     end

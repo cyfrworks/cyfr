@@ -324,8 +324,9 @@ defmodule Aqua.StreamsTest do
       assert id == thread.id
       assert %{"kind" => "shared", "people" => ["Ada"]} = heard(ada, thread.id)
 
+      # Ada's own archive keeps it in her list, behind its Archived filter.
       {:ok, _} = SharedThreads.archive(Instances.a(), ada.user.id, thread.id)
-      assert %{"kind" => "removed"} = heard(ada, thread.id)
+      assert %{"kind" => "shared", "archived" => true} = heard(ada, thread.id)
       refute_received %ThreadListed{}
     end
 
@@ -464,7 +465,7 @@ defmodule Aqua.StreamsTest do
       {:ok, _} = SharedThreads.post(Instances.a(), bob.user.id, trip.id, @said)
 
       {:ok, old} = SharedThreads.create(Instances.a(), ada.user.id, "Old")
-      {:ok, _} = SharedThreads.archive(Instances.a(), ada.user.id, old.id)
+      Arca.Test.SharedThreads.close!(old.id, Instances.a())
 
       {:ok, %{id: bobs}} = call(bob.ctx, %{"action" => "today"})
 

@@ -12,7 +12,8 @@ defmodule Arca.SharedThreadMembersTest do
   an invitation withdrawn and a seat removed,
   whatever the thread's status, and neither once an activation or another
   removal changed the row first (`Arca.SharedThreadMembersRaceTest`); a
-  person leaving, which ends a pair or a thread left empty; whether two
+  person leaving, which closes a thread left empty and is refused on a
+  pair, which has no leave; whether two
   people sit in one active thread, and whom a person sits with in one; a
   seat's read mark, which only rises, and what is unread past it, never a
   person's own message. The people cap is
@@ -38,7 +39,7 @@ defmodule Arca.SharedThreadMembersTest do
   defp identifier, do: "per_#{System.unique_integer([:positive])}"
 
   defp archived!(thread) do
-    {:ok, _} = SharedThreads.archive(server(), thread.id, thread.created_by)
+    Arca.Test.SharedThreads.close!(thread.id)
     :ok
   end
 
@@ -370,17 +371,18 @@ defmodule Arca.SharedThreadMembersTest do
       assert people(thread) == [invitation]
     end
 
-    test "ends a pair when either of its two leaves", %{by: by, thread: thread} do
+    test "refuses either of a pair's two, which has no leave, writing nothing",
+         %{by: by, thread: thread} do
       other = person()
       {:ok, _} = SharedThreadMembers.seat(server(), thread.id, other, by)
       {:ok, {:made, pair}} = SharedThreads.pair(server(), by, other)
 
-      assert {:ok, %{seat: %{user_id: ^other}, ended: true}} =
-               SharedThreadMembers.leave(server(), pair.id, other)
+      assert {:error, :pair} = SharedThreadMembers.leave(server(), pair.id, other)
+      assert {:error, :pair} = SharedThreadMembers.leave(server(), pair.id, by)
+      assert {:error, :not_found} = SharedThreadMembers.leave(server(), pair.id, person())
 
-      assert {:ok, %{archived_at: %DateTime{}}} = SharedThreads.get(server(), pair.id)
-
-      assert [%{user_id: ^by}] = people(pair)
+      assert {:ok, %{archived_at: nil}} = SharedThreads.get(server(), pair.id)
+      assert Enum.sort(Enum.map(people(pair), & &1.user_id)) == Enum.sort([by, other])
     end
 
     test "leaves a closed thread closed as it was", %{by: by, thread: thread} do
@@ -427,7 +429,7 @@ defmodule Arca.SharedThreadMembersTest do
       :ok = archived!(thread)
       assert {:ok, true} = SharedThreadMembers.together?(server(), who, by)
 
-      {:ok, _} = SharedThreads.archive(server(), pair.id, by)
+      :ok = archived!(pair)
       assert {:ok, false} = SharedThreadMembers.together?(server(), by, who)
     end
   end
@@ -577,7 +579,7 @@ defmodule Arca.SharedThreadMembersTest do
     assert {:ok, [%{user_id: ^by, read_seq: 0}]} = SharedThreadMembers.list(server(), thread.id)
   end
 
-  describe "the ends of a seat, its toggles and its marks" do
+  describe "the ends of a seat, its switch and its marks" do
     # A frame of `user_id`'s, in an athanor of their own, bound to `thread`.
     # A shared thread that names no page is given one first, since a frame
     # is minted only for its page.
@@ -651,11 +653,11 @@ defmodule Arca.SharedThreadMembersTest do
       seq
     end
 
-    defp marks!(thread_id, sender, marks) do
+    defp marks!(thread_id, marks) do
       {:ok, :ok} =
         Arca.Repo.locking_transaction(fn ->
           SharedThreads.lock!(thread_id)
-          SharedThreadMembers.mark!(thread_id, sender, marks)
+          SharedThreadMembers.mark!(thread_id, marks)
         end)
     end
 
@@ -794,7 +796,7 @@ defmodule Arca.SharedThreadMembersTest do
       assert mark!(thread, who) == 0
     end
 
-    test "toggles are the person's own, mark!/3 marks the seats they cover once, take_marks!/2 answers and clears, and a seat's end leaves no mark",
+    test "the switch is the person's own, mark!/2 marks every seat with it on whoever sent, once, take_marks!/2 answers and clears, and a seat's end leaves no mark",
          %{by: by, thread: thread} do
       who = person()
       third = person()
@@ -804,35 +806,23 @@ defmodule Arca.SharedThreadMembersTest do
       who_athanor = owned_athanor!(who)
       third_athanor = owned_athanor!(third)
 
-      assert {:ok, %{send_mine: true, send_others: false}} =
-               SharedThreadMembers.toggles(server(), thread.id, by, %{
-                 send_mine: true,
-                 send_others: false
-               })
+      assert {:ok, %{tell_aqua: true}} =
+               SharedThreadMembers.tell_aqua(server(), thread.id, by, true)
 
-      assert {:ok, %{send_mine: false, send_others: true}} =
-               SharedThreadMembers.toggles(server(), thread.id, who, %{
-                 send_mine: false,
-                 send_others: true
-               })
+      assert {:ok, %{tell_aqua: true}} =
+               SharedThreadMembers.tell_aqua(server(), thread.id, who, true)
 
       assert {:error, :not_found} =
-               SharedThreadMembers.toggles(server(), thread.id, person(), %{
-                 send_mine: true,
-                 send_others: true
-               })
+               SharedThreadMembers.tell_aqua(server(), thread.id, person(), true)
 
       assert {:error, {:invalid, _}} =
-               SharedThreadMembers.toggles(server(), thread.id, by, %{
-                 send_mine: "yes",
-                 send_others: true
-               })
+               SharedThreadMembers.tell_aqua(server(), thread.id, by, "yes")
 
-      # `by` sends: their own seat (send_mine) and `who`'s (send_others)
-      # are marked; `third`, with both off, is not.
-      marks!(thread.id, by, %{seq: 4, revision: 7})
+      # A send, whoever made it: `by`'s and `who`'s seats, each with its
+      # switch on, are marked; `third`, with it off, is not.
+      marks!(thread.id, %{seq: 4, revision: 7})
       # A second send keeps the marks the pending nudge opened at.
-      marks!(thread.id, by, %{seq: 9, revision: 8})
+      marks!(thread.id, %{seq: 9, revision: 8})
 
       assert {:ok, athanors} = SharedThreadMembers.marked_athanors(Arca.Test.SuiteBoot.instance())
       assert Enum.sort([by_athanor.athanor_id, who_athanor.athanor_id]) -- athanors == []
@@ -843,7 +833,7 @@ defmodule Arca.SharedThreadMembersTest do
 
       assert id == thread.id
 
-      assert {:ok, %{send_mine: true, send_others: false, told_seq: 4, told_revision: 7}} =
+      assert {:ok, %{tell_aqua: true, told_seq: 4, told_revision: 7}} =
                Arca.Repo.locking_transaction(fn ->
                  SharedThreadMembers.take_marks!(by_athanor, thread.id)
                end)
@@ -855,23 +845,8 @@ defmodule Arca.SharedThreadMembersTest do
                  SharedThreadMembers.take_marks!(owned_athanor!(person()), thread.id)
                end)
 
-      # Both off clears the seat's marks.
-      {:ok, _} =
-        SharedThreadMembers.toggles(server(), thread.id, who, %{
-          send_mine: false,
-          send_others: false
-        })
-
-      assert {:ok, []} = SharedThreadMembers.marked(who_athanor)
-
       # A seat's end takes its marks with it.
-      {:ok, _} =
-        SharedThreadMembers.toggles(server(), thread.id, who, %{
-          send_mine: true,
-          send_others: true
-        })
-
-      marks!(thread.id, by, %{seq: 10, revision: 9})
+      marks!(thread.id, %{seq: 10, revision: 9})
       assert {:ok, [_]} = SharedThreadMembers.marked(who_athanor)
       {:ok, _} = SharedThreadMembers.remove(server(), thread.id, who, by)
       assert {:ok, []} = SharedThreadMembers.marked(who_athanor)
@@ -879,34 +854,23 @@ defmodule Arca.SharedThreadMembersTest do
       refute who_athanor.athanor_id in athanors
     end
 
-    test "a write of one toggle leaves the other as stored, so a second stale view does not undo an opt-out; one leaving both off clears the marks",
+    test "turning the switch off clears the seat's marks, and a seat with it off is never marked",
          %{by: by, thread: thread} do
       who = person()
       who_athanor = owned_athanor!(who)
       {:ok, _} = SharedThreadMembers.seat(server(), thread.id, who, by)
 
-      {:ok, _} =
-        SharedThreadMembers.toggles(server(), thread.id, who, %{
-          send_mine: false,
-          send_others: true
-        })
-
-      # Two views read "other people's" on; one turns it off, the other
-      # then turns "mine" on.
-      {:ok, _} = SharedThreadMembers.toggles(server(), thread.id, who, %{send_others: false})
-
-      assert {:ok, %{send_mine: true, send_others: false}} =
-               SharedThreadMembers.toggles(server(), thread.id, who, %{send_mine: true})
-
-      marks!(thread.id, who, %{seq: 10, revision: 9})
-      assert {:ok, [_]} = SharedThreadMembers.marked(who_athanor)
-
-      assert {:ok, %{send_mine: false, send_others: false, told_seq: nil}} =
-               SharedThreadMembers.toggles(server(), thread.id, who, %{send_mine: false})
-
+      marks!(thread.id, %{seq: 3, revision: 2})
       assert {:ok, []} = SharedThreadMembers.marked(who_athanor)
 
-      assert {:error, {:invalid, _}} = SharedThreadMembers.toggles(server(), thread.id, who, %{})
+      {:ok, _} = SharedThreadMembers.tell_aqua(server(), thread.id, who, true)
+      marks!(thread.id, %{seq: 10, revision: 9})
+      assert {:ok, [_]} = SharedThreadMembers.marked(who_athanor)
+
+      assert {:ok, %{tell_aqua: false, told_seq: nil, told_revision: nil}} =
+               SharedThreadMembers.tell_aqua(server(), thread.id, who, false)
+
+      assert {:ok, []} = SharedThreadMembers.marked(who_athanor)
     end
   end
 end

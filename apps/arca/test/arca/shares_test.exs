@@ -123,8 +123,7 @@ defmodule Arca.SharesTest do
       outsiders = thread!([stranger.user.id])
       archived = thread!([terry.user.id])
 
-      {:ok, _} =
-        Arca.SharedThreads.archive(Arca.Test.Actor.platform(), archived.id, archived.created_by)
+      Arca.Test.SharedThreads.close!(archived.id)
 
       disclosed = entry!(terry.actor, %{attach_only: false})
       oauth = entry!(terry.actor, %{kind: "oauth"})
@@ -449,8 +448,7 @@ defmodule Arca.SharesTest do
 
       assert share.id in offered_ids(dora.user.id)
 
-      {:ok, _} =
-        Arca.SharedThreads.archive(Arca.Test.Actor.platform(), traders.id, traders.created_by)
+      Arca.Test.SharedThreads.close!(traders.id)
 
       assert offered_ids(dora.user.id) == []
       assert {:ok, false} = Shares.member?(dora.actor, traders.id, dora.user.id)
@@ -631,7 +629,7 @@ defmodule Arca.SharesConcurrencyTest do
     assert unboxed(fn -> Arca.Shares.list(terry.actor) end) == {:ok, []}
   end
 
-  test "an audience moved onto a thread an archive holds waits, then sees the thread archived",
+  test "an audience moved onto a thread a close holds waits, then sees the thread closed",
        %{made: made} do
     terry = owned!(made)
     thread = threaded!(made, [terry.user.id])
@@ -640,9 +638,7 @@ defmodule Arca.SharesConcurrencyTest do
       unboxed(fn -> Fixture.share!(terry.actor, Fixture.entry!(terry.actor).id) end)
 
     held =
-      holding(fn ->
-        Arca.SharedThreads.archive(Arca.Test.Actor.platform(), thread.id, thread.created_by)
-      end)
+      holding(fn -> Arca.Test.SharedThreads.close!(thread.id) end)
 
     move =
       waiting(fn ->
@@ -652,7 +648,7 @@ defmodule Arca.SharesConcurrencyTest do
         })
       end)
 
-    assert {:ok, {:ok, %{thread: %{archived_at: %DateTime{}}}}} = release(held)
+    assert {:ok, []} = release(held)
     assert Task.await(move, 15_000) == {:error, :not_member}
 
     assert {:ok, %{audience: "everyone", thread_id: nil}} =
