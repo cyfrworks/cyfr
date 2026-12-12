@@ -600,10 +600,7 @@ defmodule PrismWeb.TopbarLive do
           type="button"
           id="open-drawer"
           phx-click={Phoenix.LiveView.JS.show(to: "#drawer")}
-          class={[
-            "rounded-md p-1.5 text-gray-400 hover:bg-gray-800 hover:text-gray-200",
-            if(@ui_mode == "dev", do: "lg:hidden", else: "")
-          ]}
+          class="rounded-md p-1.5 text-gray-400 hover:bg-gray-800 hover:text-gray-200"
           aria-label="Open menu"
           title="Menu"
         >
