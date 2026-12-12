@@ -50,7 +50,7 @@ Every library is bundled; nothing is imported from a remote URL.
 
 ## Workflow — New Tincture
 
-A tincture exists only when CYFR's `entry(action: "create")` made it and CYFR's `source` wrote its files. A file your program's own tools wrote in its own folder is not a component: CYFR never reads it as one. Call a tincture built or fixed only after `entry(action: "inspect")` names it.
+A tincture exists only when CYFR's `entry(action: "create")` made it and CYFR's `source` wrote its files. A file your program's own tools wrote in its own folder is not a tincture: CYFR never reads it as one. Call a tincture built or fixed only after `entry(action: "inspect")` names it.
 
 1. Scaffold: `entry(action: "create", name: "my-viewer", kind: "t", template: "vite")` (or `vanilla`, `react`)
 2. Look: `source(action: "tree", path: "entries/local/t/my-viewer/")`

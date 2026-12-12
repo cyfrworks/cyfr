@@ -460,7 +460,7 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert scroll =~
              "A tincture exists only when CYFR's `entry(action: \"create\")` made it and " <>
                "CYFR's `source` wrote its files. A file your program's own tools wrote in its " <>
-               "own folder is not a component: CYFR never reads it as one. Call a tincture " <>
+               "own folder is not a tincture: CYFR never reads it as one. Call a tincture " <>
                "built or fixed only after `entry(action: \"inspect\")` names it."
 
     assert scroll =~

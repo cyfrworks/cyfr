@@ -400,8 +400,8 @@ defmodule Aqua.PromptTest do
     @program "\n- Your own tools work in your folder, the program's folder this athanor " <>
                "keeps for you: read, edit and run there as you would anywhere.\n" <>
                "- A reagent or tincture exists only when CYFR's `entry.create` made it and " <>
-               "CYFR's `source` tool wrote its files: a file in your folder is not a " <>
-               "component, and CYFR never reads it as one. Call one built only after " <>
+               "CYFR's `source` tool wrote its files: a file in your folder is neither, and " <>
+               "CYFR never reads it as one. Call one built only after " <>
                "`entry.inspect` names it.\n" <>
                "- Your folder is your workbench, and the person does not see it.\n" <>
                "- The athanor's files, entries and stored state are reached through " <>
@@ -456,21 +456,21 @@ defmodule Aqua.PromptTest do
     end
 
     # A program's own tools write in its own folder, which CYFR never reads
-    # as a component: one exists only when CYFR's entry tool made it, and
+    # as a reagent or a tincture: one exists only when CYFR's entry tool made it, and
     # it is called built only once `entry.inspect` names it.
-    test "a program is told a component is only what CYFR's entry and source tools made",
+    test "a program is told a reagent or tincture is only what CYFR's entry and source tools made",
          %{ctx: ctx} do
       for agent <- [agent(), member("coder")] do
         held = opening(ctx, agent: agent, own_tools?: true, authority: nil)
 
         assert held =~
                  "- A reagent or tincture exists only when CYFR's `entry.create` made it and " <>
-                   "CYFR's `source` tool wrote its files: a file in your folder is not a " <>
-                   "component, and CYFR never reads it as one. Call one built only after " <>
+                   "CYFR's `source` tool wrote its files: a file in your folder is neither, and " <>
+                   "CYFR never reads it as one. Call one built only after " <>
                    "`entry.inspect` names it."
 
         refute without_scrolls(Prompt.compose(ctx, agent: agent, authority: nil).text) =~
-                 "not a component"
+                 "a file in your folder is neither"
       end
     end
 
