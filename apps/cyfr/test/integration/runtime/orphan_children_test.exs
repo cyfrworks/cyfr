@@ -56,7 +56,9 @@ defmodule Cyfr.OrphanChildrenTest do
     previous = Map.new(keys, &{&1, Application.get_env(:arca, &1)})
     Application.put_env(:arca, :test_storage, {:local, test_path})
 
-    ctx = Sanctum.TestContext.local(:api)
+    # An athanor of its own: the kills counted against it are this test's.
+    ctx = %{Sanctum.TestContext.local(:api) | athanor_id: Prima.UUID7.generate_id("ath")}
+    Arca.Test.Actor.athanor!(ctx.athanor_id)
 
     on_exit(fn ->
       Prima.Test.Slots.clear_unreaped(
