@@ -804,53 +804,11 @@ defmodule PrismWeb.SharedThreadLiveTest do
     assert drawn == [{:text, before}, {:link, address}]
   end
 
-  # A tincture of the person's own dropped on the chat, as the page's own
-  # drag pushes it (`ShareDrop`): the sharing sheet opens on the panel's
-  # layer preset with it and this thread, and shares nothing. A reference
-  # not among the person's own tinctures opens nothing; a person's own
-  # thread's pane takes no drop.
-  test "a tincture dropped on the chat opens the sheet preset with it and the thread; a " <>
-         "reference not among the person's own opens nothing",
-       %{conn: conn, alice: alice, thread: thread} do
-    own_tincture!(alice_ctx(alice), "atlas")
-    {panel, chat} = panel!(conn, alice, thread.id)
-    sheet = ~s(#system-layer-panel-dialog [data-kind="share"] form#system-layer-panel-share)
-
-    assert has_element?(
-             chat,
-             ~s(#shared-thread[phx-hook="LocalTimes"] #shared-drop[phx-hook="ShareDrop"])
-           )
-
-    assert has_element?(chat, ~s(#shared-drop #shared-messages[phx-hook="ScrollBottom"]))
-    refute has_element?(child!(panel, "aqua-panel-pane"), ~s([phx-hook="ShareDrop"]))
-
-    for reference <- ["t:local.nothing", "r:local.atlas", "t:local.atlas:1.0.0", "atlas", 7] do
-      render_hook(chat, "share_drop", %{"tincture" => reference})
-      refute has_element?(panel, sheet), inspect(reference)
-    end
-
-    render_hook(chat, "share_drop", %{"tincture" => "t:local.atlas"})
-
-    wait_until(
-      fn ->
-        has_element?(
-          panel,
-          sheet <> ~s( input[name="audience"][value="shared_thread:#{thread.id}"][checked])
-        )
-      end,
-      2_000,
-      "the sheet preset with the thread"
-    )
-
-    assert has_element?(panel, "#system-layer-panel-title", "Share atlas")
-    assert {:ok, []} = Sanctum.Shares.list(alice_ctx(alice))
-    Cyfr.Test.Sandbox.end_views()
-  end
-
   # The insert beside attach lists the person's own tinctures, never a
-  # canvas; choosing one opens the same sheet the drop opens, preset with
-  # it and this thread, writes nothing into the box and shares nothing. A
-  # reference not among the person's own opens nothing.
+  # canvas; choosing one opens the sharing sheet on the panel's layer,
+  # preset with it and this thread, writes nothing into the box and shares
+  # nothing. A reference not among the person's own opens nothing. Nothing
+  # is dropped on the chat: it carries no drop's hook.
   test "the insert lists the person's own tinctures and no canvas, and choosing one opens " <>
          "the sheet preset with it and the thread, sharing nothing",
        %{conn: conn, alice: alice, bob: bob, thread: thread} do
@@ -862,6 +820,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     assert has_element?(chat, ~s(#shared-composer #shared-insert[type="button"]))
     refute has_element?(chat, "#shared-insert-list")
+    refute has_element?(chat, ~s([phx-hook="ShareDrop"]))
 
     for reference <- ["t:local.nothing", "r:local.atlas", "t:local.atlas:1.0.0", "atlas", 7] do
       render_hook(chat, "insert", %{"tincture" => reference})

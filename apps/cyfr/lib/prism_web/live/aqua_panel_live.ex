@@ -156,7 +156,7 @@ defmodule PrismWeb.AquaPanelLive do
 
   The asks of both views, the pane's grants and yes-or-no, the chat's
   Remove, Archive and Leave, and the sharing sheet either opens (Aqua's
-  offer, a tincture dropped on the chat), are placed on the panel's own
+  offer, the chat's insert), are placed on the panel's own
   system layer (`PrismWeb.SystemLayer`, DOM id `system-layer-panel`),
   under the panel's context, each answer reaching the view that asked.
   That layer hears the facts of its own changes' records alone

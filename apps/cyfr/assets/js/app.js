@@ -16,7 +16,6 @@ import MarkdownContent from "./hooks/markdown_content"
 import FlashAutoHide from "./hooks/flash_auto_hide"
 import Terminal from "./hooks/terminal"
 import WorkspaceStream from "./hooks/workspace_stream"
-import {ShareDrop, markDrags} from "./hooks/share_drop"
 import Canvas from "./canvas/index"
 import SystemLayer, {LocalTimes} from "./system_layer/index"
 import {completeUnlock} from "./device_unlock"
@@ -51,11 +50,6 @@ Hooks.LocalTimes = LocalTimes
 Hooks.FlashAutoHide = FlashAutoHide
 Hooks.Terminal = Terminal
 Hooks.WorkspaceStream = WorkspaceStream
-Hooks.ShareDrop = ShareDrop
-
-// A tincture the shell draws is dragged onto a chat by this page's own
-// drag alone (`ShareDrop`).
-markDrags(document)
 
 // A tape that follows its newest line — but only while the person is
 // reading the end of it. Someone scrolled up into the history stays where

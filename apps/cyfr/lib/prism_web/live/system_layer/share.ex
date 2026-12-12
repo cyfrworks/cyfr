@@ -33,7 +33,7 @@ defmodule PrismWeb.SystemLayer.Share do
   admits or a tincture of the person's own, offering the threads
   `threads/1` reads. The administrator's setup opens it preset `:setup`:
   everyone, with a daily cap per person filled in. Aqua's offer and a
-  tincture dropped on a chat open it preset `{:thread, id}`: that chat,
+  chat's insert open it preset `{:thread, id}`: that chat,
   when the sheet offers it. A preset only starts the sheet's choice, held
   to the form like any change (`choice/2`), and what is made is what the
   sheet shows when it is confirmed (`args/2`). A prompt's id names its
