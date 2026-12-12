@@ -2122,5 +2122,52 @@ defmodule PrismWeb.SystemLayerQuestionTest do
                "Vera Visitor is waiting for you, so the visit stopped here. Always lets their " <>
                  "next visit through. " <> visit_no
     end
+
+    # A visit's secret card with an entry to choose: Always holds only for
+    # the visit that uses the entry chosen, as a credential line's does.
+    test "a visit's left secret card promises their next visit that uses the entry chosen" do
+      {:ok, prompt} =
+        Prompt.question(%{
+          ref: "q_left_visit_secret",
+          state: "left",
+          entries: [
+            %{
+              name: "main",
+              vault_entry_id: "vlt_main",
+              allowed: false,
+              suggested: false,
+              named: false
+            }
+          ],
+          preview: %{
+            "publisher" => "local",
+            "name" => "mailer",
+            "line" => "secret key",
+            "title" => "secret key",
+            "summary" => "",
+            "operation" => "secret key",
+            "caller" => "person",
+            "deadline" => DateTime.to_iso8601(DateTime.utc_now()),
+            "masked" => false,
+            "visitor" => "Vera Visitor",
+            "shared" => false
+          }
+        })
+
+      assert Question.offered(prompt) == ["allow_always_this_caller"]
+
+      words =
+        render_component(&Question.card/1, prompt: prompt)
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(~s([data-test="question-left"]))
+        |> LazyHTML.text()
+        |> String.split()
+        |> Enum.join(" ")
+
+      assert words ==
+               "Vera Visitor is waiting for you, so the visit stopped here. Always lets through " <>
+                 "their next visit that uses the entry chosen here. Don't allow puts it away and " <>
+                 "keeps nothing: their next visit asks again."
+    end
   end
 end
