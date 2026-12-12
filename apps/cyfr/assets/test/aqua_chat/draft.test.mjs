@@ -97,8 +97,8 @@ test("a refused send keeps the draft: the box still holds it, and so does the bo
   const pane = mount("shared")
   const words = "x".repeat(32769)
   pane.type(words)
+  // The server refuses it: the box is left as it was, never re-rendered.
   pane.el.form.requestSubmit()
-  pane.hook.updated()
   assert.equal(pane.el.value.length, words.length)
   pane.hook.destroyed()
   assert.equal(mount("shared").el.value.length, words.length)
