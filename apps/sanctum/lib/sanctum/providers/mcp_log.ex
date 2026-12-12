@@ -21,7 +21,8 @@ defmodule Sanctum.Providers.McpLog do
   `correlate` answers what a request left behind: its request-log rows,
   the executions it started and its policy logs (`correlation/2`, which
   the `decision` tool's `correlate` joins its own decisions to), beside
-  its decisions, rendered by `Sanctum.Providers.Decision`.
+  its decisions, rendered by `Sanctum.Providers.Decision`; an id that
+  none of them carries is answered as not found.
   """
 
   @behaviour Prima.Provider
@@ -175,7 +176,10 @@ defmodule Sanctum.Providers.McpLog do
           {:error, _} -> []
         end
 
-      {:ok, Map.put(correlation(actor, request_id), :decisions, decisions)}
+      actor
+      |> correlation(request_id)
+      |> Map.put(:decisions, decisions)
+      |> matched(request_id)
     end
   end
 
@@ -253,6 +257,13 @@ defmodule Sanctum.Providers.McpLog do
       policy_logs: policy_logs
     }
   end
+
+  # An id no leg carries, a row's call id passed for its request id among
+  # them, is answered as matching nothing rather than as four empty lists.
+  defp matched(%{mcp_logs: [], executions: [], policy_logs: [], decisions: []}, request_id),
+    do: {:error, {:not_found, "Request", request_id}}
+
+  defp matched(correlation, _request_id), do: {:ok, correlation}
 
   @doc false
   # A `since` argument as the stores filter on it: an ISO8601 timestamp,

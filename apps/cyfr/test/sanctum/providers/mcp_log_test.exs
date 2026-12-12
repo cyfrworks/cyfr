@@ -166,12 +166,16 @@ defmodule Sanctum.Providers.McpLogTest do
                })
     end
 
-    test "correlate succeeds for a :storage_read context", %{ctx: ctx} do
-      assert {:ok, %{request_id: "req_none"}} =
+    # A row's call id passed where a request id belongs matches nothing,
+    # and the answer says so rather than four empty lists.
+    test "correlate of an id nothing carries says it matched nothing", %{ctx: ctx} do
+      assert {:error, reason} =
                MCP.handle("mcp_log", actor(ctx), %{
                  "action" => "correlate",
-                 "request_id" => "req_none"
+                 "request_id" => "call_none"
                })
+
+      assert err_msg(reason) == "Request not found: call_none"
     end
   end
 
