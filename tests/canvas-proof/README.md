@@ -131,17 +131,17 @@ no push.
   grouped by cause, the recent runs, a launcher for each installed
   tincture under the heading Tinctures (`LAUNCHERS`; `button.app` with the
   name in `.label`) and the schedules, from the bus.
-- **The shipped kanban** `t:local.kanban` (1.1.0), the `kanban` thread's,
+- **The shipped kanban** `t:local.kanban` (1.2.0), the `kanban` thread's,
   which `kanban_layout` and `kanban_move` open and archive: its React page
   draws the thread's cards in the columns New, Next, Doing and To check
   and the finished ones in Done, and moves a card by a change of its
   params.
-- **The shipped overview** `t:local.overview` (1.1.0), the `overview`
+- **The shipped overview** `t:local.overview` (1.2.0), the `overview`
   thread's, which `overview_layout` and `overview_answer` open and
   archive: its React page draws six figures, the questions that wait
   answered in place, the open cards, the crew seen in the thread's jobs,
   today's lanes and the finished cards folded.
-- **The shipped village** `t:local.village` (1.1.0), the `village`
+- **The shipped village** `t:local.village` (1.2.0), the `village`
   thread's, which `village_layout` and `village_act` open and archive:
   its React page draws the thread's cards as a village of pixel art,
   each card a thing with its key on a label and a button over it whose

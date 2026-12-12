@@ -2332,10 +2332,9 @@ defmodule Sanctum.QuestionsTest do
       visitor = person!("questions-visitor")
       owner = Sanctum.Tenancy.Users.display_name(person.ctx.instance, person.ctx.user_id)
       sentence = Opus.Close.visit_stopped_at_line(owner)
-      # The run has ended: only its question, on the owner's screens, waits.
-      assert sentence ==
-               "Stopped at a question for #{owner}: it went to them and waits for their " <>
-                 "answer on their screens."
+      # The sentence is stored with the run for good: it says what happened,
+      # never that anything still waits.
+      assert sentence == "Stopped at a question for #{owner}: the question went to their screens."
 
       refute sentence =~ "your screens"
 

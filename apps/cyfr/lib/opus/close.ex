@@ -194,12 +194,12 @@ defmodule Opus.Close do
   """
   @spec fail(t(), [String.t()], term()) :: {:error, term()}
   def fail(%__MODULE__{} = close, secrets, reason) when is_binary(reason) do
-    close_failed(close, secrets, reason)
+    fail(close, secrets, reason, :internal)
   end
 
   def fail(%__MODULE__{} = close, secrets, :asked) do
     sentence = stopped_sentence(close.record)
-    answer = close_failed(close, secrets, sentence, :confirmation_required)
+    answer = fail(close, secrets, sentence, :confirmation_required)
     end_root(close.record, sentence)
     answer
   end
@@ -208,6 +208,17 @@ defmodule Opus.Close do
     %Prima.Refusal{class: class, message: message} = Sanctum.Refusals.classify(reason)
     close_failed(close, secrets, "Execution failed: #{message}", class)
   end
+
+  @doc """
+  Close the run failed with `sentence`, kept under the refusal class
+  `class`: a run whose stop is told by another (a child's stop ending its
+  root, `Opus.Attempt.release/3`) is kept under the class it stopped with,
+  never one guessed from its sentence.
+  """
+  @spec fail(t(), [String.t()], String.t(), Prima.Refusal.class()) :: {:error, term()}
+  def fail(%__MODULE__{} = close, secrets, sentence, class)
+      when is_binary(sentence) and is_atom(class),
+      do: close_failed(close, secrets, sentence, class)
 
   @doc """
   Close a run whose attempt ended before it closed the run itself: its
@@ -330,16 +341,16 @@ defmodule Opus.Close do
 
   @doc """
   What a visit's run that stopped at a line no answer covers says, on its
-  row and to the visitor whose page called it: the run has ended, and its
-  question, which went to the owner, named `owner` as people are named
-  (`Sanctum.Tenancy.Users.display_name/2`), waits there, never on "your
-  screens".
+  row and to the visitor whose page called it: its question went to the
+  owner, named `owner` as people are named
+  (`Sanctum.Tenancy.Users.display_name/2`), never "your screens". It is
+  stored with the run for good, so it says what happened and never that
+  anything still waits: whether the question waits is the store's pending
+  question, read where it is shown.
   """
   @spec visit_stopped_at_line(String.t()) :: String.t()
   def visit_stopped_at_line(owner) when is_binary(owner),
-    do:
-      "Stopped at a question for #{owner}: it went to them and waits for their answer " <>
-        "on their screens."
+    do: "Stopped at a question for #{owner}: the question went to their screens."
 
   # The sentence a run that stopped at a line closes with: a visit's names
   # its owner, read once here; a root that cannot be read keeps the
@@ -355,7 +366,7 @@ defmodule Opus.Close do
   end
 
   # A child of the run's root, its own row closed, ends the root with the
-  # sentence its own row closed with. The root's attempt is released by
+  # sentence and the class its own row closed with. The root's attempt is released by
   # its id in this CYFR; one no longer open (it ended, or the root is this
   # run) has nothing to end.
   defp end_root(%Record{parent_execution_id: nil}, _sentence), do: :ok
@@ -364,7 +375,7 @@ defmodule Opus.Close do
        when is_binary(root) do
     case Attempt.whereis(instance, root) do
       nil -> :ok
-      pid -> _closed = Attempt.release(pid, sentence)
+      pid -> _closed = Attempt.release(pid, sentence, :confirmation_required)
     end
 
     :ok
