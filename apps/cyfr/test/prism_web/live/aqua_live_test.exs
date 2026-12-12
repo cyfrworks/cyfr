@@ -2091,7 +2091,7 @@ defmodule PrismWeb.AquaLiveTest do
     # hold for it (`PrismWeb.AquaLive.programs_panel/1`): only a provider
     # that listed models reads connected, and only a refused key of the
     # person's own is theirs to replace.
-    test "a saved key reads one state at a time: asked, not asked yet, not allowed, connected, " <>
+    test "a saved key reads one state at a time: asked, not asked yet, connected, " <>
            "no models, no answer, or not connected with the way to replace it" do
       brain = %{
         provider: "openai",
@@ -2128,12 +2128,9 @@ defmodule PrismWeb.AquaLiveTest do
       # person's covers its line yet, and only their press asks it.
       assert row.(%{}) == %{state: ["Not asked yet"], replace: [], list: ["List its models"]}
 
-      # Its press is out, and then the person answered its card no.
+      # Its press is out.
       assert row.(%{key_asks: %{"openai" => :asking}}) ==
                %{state: ["Asking…"], replace: [], list: []}
-
-      assert row.(%{key_asks: %{"openai" => :denied}}) ==
-               %{state: ["Not allowed"], replace: [], list: ["List its models"]}
 
       assert row.(%{models_by_provider: %{"openai" => ["m-1", "m-2"]}}) ==
                %{state: ["Connected · 2 models"], replace: [], list: []}

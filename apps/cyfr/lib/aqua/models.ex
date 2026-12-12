@@ -292,8 +292,8 @@ defmodule Aqua.Models do
   # with `:aqua`), the caller a turn's model call has, so one standing
   # answer covers both: `{:ok, output}` when its run completed, else
   # CYFR's error.
-  defp run_as_aqua(ctx, resolved, call, opts \\ []) do
-    case Opus.run_root(ctx, resolved, call, [aqua: true] ++ opts) do
+  defp run_as_aqua(ctx, resolved, call) do
+    case Opus.run_root(ctx, resolved, call, aqua: true) do
       {:ok, %{output: output}} -> {:ok, output}
       {:error, _reason} = error -> error
     end
@@ -574,37 +574,21 @@ defmodule Aqua.Models do
   Aqua whether or not a standing answer covers its line, so a line no
   answer covers asks the person, and in a person's own context (origin
   `interactive`) its card waits on their screen until the run's deadline.
-  `{:ok, ids}`; `:denied` when the person answered its line no;
-  `{:refused, sentence}` with the provider's own words when it declined,
-  as a key it does not take declines; or `{:error, sentence}` when it
+  `{:ok, ids}`; `{:refused, sentence}` with the provider's own words
+  when it declined, as a key it does not take declines and as the shipped
+  brains answer the person's no to its line; or `{:error, sentence}` when it
   listed nothing and declined nothing: a caller that may not read the
   athanor's entries, a brain not installed, a run that broke or was never
   made, or an answer that is no list. The Aqua page's List its models.
   """
   @spec models(Context.t(), String.t()) ::
-          {:ok, [String.t()]} | :denied | {:refused, String.t()} | {:error, String.t()}
+          {:ok, [String.t()]} | {:refused, String.t()} | {:error, String.t()}
   def models(%Context{} = ctx, ref) when is_binary(ref) do
-    execution_id = Prima.UUID7.execution_id()
-
     with :ok <- reader(ctx),
          {:ok, resolved} <- release(ctx, ref) do
-      ctx
-      |> run_as_aqua(resolved, Aqua.ModelChat.models(), execution_id: execution_id)
-      |> listed()
-      |> denied(ctx, execution_id)
+      listed(run_as_aqua(ctx, resolved, Aqua.ModelChat.models()))
     else
       {:error, reason} -> {:error, refusal_text(reason)}
-    end
-  end
-
-  # A brain's refusal of a line the person said no to is the provider's
-  # own words of it: the person's no is read from the run's questions.
-  defp denied({:ok, _ids} = listed, _ctx, _execution_id), do: listed
-
-  defp denied(listed, ctx, execution_id) do
-    case Sanctum.Questions.denied?(ctx, execution_id) do
-      {:ok, true} -> :denied
-      _not_said -> listed
     end
   end
 

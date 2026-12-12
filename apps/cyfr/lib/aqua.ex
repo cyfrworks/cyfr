@@ -86,7 +86,7 @@ defmodule Aqua do
 
   @doc "One brain asked for its models on the person's demand. See `Aqua.Models.models/2`."
   @spec models(Context.t(), String.t()) ::
-          {:ok, [String.t()]} | :denied | {:refused, String.t()} | {:error, String.t()}
+          {:ok, [String.t()]} | {:refused, String.t()} | {:error, String.t()}
   defdelegate models(ctx, ref), to: Models
 
   @doc "Every brain the athanor can connect. See `Aqua.Models.providers/1`."

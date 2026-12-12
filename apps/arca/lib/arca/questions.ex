@@ -330,30 +330,6 @@ defmodule Arca.Questions do
   def get(%Prima.Actor{}, _ref), do: {:error, :no_athanor}
 
   @doc """
-  Whether a question of the run rooted at `root_execution_id` in the
-  actor's athanor was answered no for the actor's person: `{:ok,
-  boolean}`. Another person's no is not theirs, and reads false.
-  """
-  @spec denied_in_run?(Prima.Actor.t(), String.t()) :: {:ok, boolean()} | {:error, term()}
-  def denied_in_run?(actor, root_execution_id)
-      when person(actor) and is_binary(root_execution_id) do
-    Arca.Repo.Errors.on_file(actor, "Arca.Questions.denied_in_run?", fn ->
-      {:ok,
-       Question
-       |> QueryHelpers.where_tenant(actor)
-       |> where(
-         [q],
-         q.user_id == ^actor.user_id and q.root_execution_id == ^root_execution_id and
-           q.state == "denied"
-       )
-       |> Arca.Repo.exists?()}
-    end)
-  end
-
-  def denied_in_run?(actor, _root_execution_id) when athanor(actor), do: {:error, :no_person}
-  def denied_in_run?(%Prima.Actor{}, _root_execution_id), do: {:error, :no_athanor}
-
-  @doc """
   The person's questions that wait, `open` and `left`, in the actor's
   athanor, soonest deadline first.
   """

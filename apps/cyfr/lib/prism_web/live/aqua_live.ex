@@ -43,8 +43,8 @@ defmodule PrismWeb.AquaLive do
   of the person's covers yet reads Not asked yet: the page's listing runs
   nothing for it, and its List its models asks its brain for its models
   once, as Aqua (`Aqua.models/2`), so its line asks the person on their
-  ordinary card; what that run answered stands as the row's answer here,
-  and a no reads Not allowed, with the press again. Check again checks
+  ordinary card; what that run answered stands as the row's answer here.
+  Check again checks
   every installed program once (`programs.test`), and the panel says
   when the last check was. Which crew member Aqua runs on is a mark on
   that member's row, and each other member's row offers Run Aqua on it
@@ -116,7 +116,7 @@ defmodule PrismWeb.AquaLive do
       # The last listing answered that the models could not be read.
       |> assign(:models_unread, false)
       # A key's List its models, by provider: `:asking` while its run is
-      # out, `:denied` once the person answered its line no.
+      # out.
       |> assign(:key_asks, %{})
       # Programs and keys: the brains the page offers, how the roster's
       # brains stand, the program brains, each one's listing once a press
@@ -415,7 +415,7 @@ defmodule PrismWeb.AquaLive do
   defp asked(socket), do: update(socket, :asks, &(&1 + 1))
 
   # The key a List its models names: a saved key no answer has listed
-  # yet, or one whose line the person answered no.
+  # yet.
   defp listable(assigns, provider) do
     with [] <- asking(assigns),
          {:ok, keys} <- assigns.providers,
@@ -434,10 +434,7 @@ defmodule PrismWeb.AquaLive do
     do: update(socket, :key_asks, &Map.reject(&1, fn {_provider, ask} -> ask == :asking end))
 
   defp listable?(key),
-    do: key.state == :ready and key.need != nil and brain_state(key) in [:unasked, :denied]
-
-  defp key_listed(socket, provider, :denied),
-    do: update(socket, :key_asks, &Map.put(&1, provider, :denied))
+    do: key.state == :ready and key.need != nil and brain_state(key) == :unasked
 
   defp key_listed(socket, provider, {:ok, ids}),
     do: update(socket, :models_by_provider, &Map.put(&1, provider, ids))
@@ -940,8 +937,7 @@ defmodule PrismWeb.AquaLive do
   in; Checking while it is asked. Then a row for each key: no key, with
   Add key; a saved key as its provider answered its `models` call
   (`brain_state/1`), with Change key for the person's own, each leading
-  to the Vault page, or, never asked or answered no, with List its
-  models. What a row's button caused is said under that row. The
+  to the Vault page, or, never asked, with List its models. What a row's button caused is said under that row. The
   heading says when the programs were last checked, with Check again.
   """
   attr :programs, :any, required: true
@@ -1282,7 +1278,6 @@ defmodule PrismWeb.AquaLive do
   defp brain_state(%{answer: {:error, _sentence}}), do: :no_answer
   defp brain_state(%{answer: :asking}), do: :asking
   defp brain_state(%{answer: :unread}), do: :unread
-  defp brain_state(%{answer: :denied}), do: :denied
   defp brain_state(_unasked), do: :unasked
 
   # The states no crew member can work on.
@@ -1293,7 +1288,6 @@ defmodule PrismWeb.AquaLive do
       {:no_models, _brain} -> "No models"
       {:not_connected, _brain} -> "Not connected"
       {:no_answer, _brain} -> "No answer"
-      {:denied, _brain} -> "Not allowed"
       {:unasked, %{need: nil}} -> "Ready"
       {:unasked, _brain} -> "Not asked yet"
     end

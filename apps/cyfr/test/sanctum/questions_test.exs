@@ -2923,27 +2923,6 @@ defmodule Sanctum.QuestionsTest do
       assert [%{caller: "agent:owner"}] = standing(person.ctx)
     end
 
-    # The read the Aqua page's List its models makes after its run: the
-    # person's own no to a line of that run, and nobody else's.
-    test "a run's no is read as the person's alone", person do
-      {run, ref} = open!(person)
-      assert {:ok, false} = Questions.denied?(person.ctx, run.root_execution_id)
-      assert {:ok, %{state: "denied"}} = Questions.answer(person.ctx, ref, once("deny"))
-      assert {:ok, true} = Questions.denied?(person.ctx, run.root_execution_id)
-
-      other = person!("questions-denied-same-athanor")
-      in_mine = %{other.ctx | athanor_id: person.ctx.athanor_id}
-      assert {:ok, false} = Questions.denied?(in_mine, run.root_execution_id)
-
-      elsewhere = %{person.ctx | athanor_id: other.ctx.athanor_id}
-      assert {:ok, false} = Questions.denied?(elsewhere, run.root_execution_id)
-
-      # A run the person allowed is no no.
-      {allowed, ref} = open!(person)
-      assert {:ok, %{state: "allowed"}} = Questions.answer(person.ctx, ref, once("allow"))
-      assert {:ok, false} = Questions.denied?(person.ctx, allowed.root_execution_id)
-    end
-
     test "the same person in another athanor reaches none of their rows here", person do
       other = person!("questions-other-athanor")
       ship!(other.ctx, "tables", "1.0.0", @asks)
