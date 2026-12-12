@@ -1259,6 +1259,27 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       refute_push_event(view, "navigate", %{to: _, replace: true}, 100)
     end
 
+    test "a move of the page names its number, the number an address is compared with: one " <>
+           "naming the move before it is stale, one naming it is taken",
+         %{conn: conn, athanor: athanor, person: person} do
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      workspaces!(athanor.id, ["One", "Two", "Three"], 1)
+      view = shell!(conn)
+      [_daily, one, two, three] = subjects(view)
+      route = Sanctum.Tenancy.Athanors.route_slug(athanor)
+
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => two})
+      render_hook(view, "switch_canvas", %{"direction" => "next"})
+      to = PrismWeb.DesktopLive.thread_path(route, three)
+      assert_push_event(view, "navigate", %{to: ^to, replace: true, move: move})
+
+      render_hook(view, "switch_canvas", %{"canvas" => one, "seen" => move - 1})
+      assert shown(view) == three
+
+      render_hook(view, "switch_canvas", %{"canvas" => one, "seen" => move})
+      assert shown(view) == one
+    end
+
     test "two Backs within one round trip each move the screen, which ends on the last address",
          %{conn: conn, athanor: athanor, person: person} do
       edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})

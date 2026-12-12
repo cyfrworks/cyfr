@@ -22,12 +22,12 @@
 // the shell itself begins at, and otherwise each time the person moves the
 // page there (`phx:navigate`: Back, Forward, a link), never when the page
 // arrives where the shell's own `navigate` sent it, which is no news to the
-// shell. Each names how many of the shell's `navigate`s the hook had taken
-// when the page got there (`seen`, counted from the hook's mount and again
-// from the shell's rejoin, as the shell counts its own): the shell takes
-// one reached before its latest move of the page as stale, so whatever
-// crosses within a round trip, the address and the shell end on one
-// thread. A visit's address, `/visit/<share>`, is handed to the shell as
+// shell. Each names the number of the shell's last `navigate` the hook had
+// taken when the page got there (`seen`: the push's `move`, 0 before any
+// and again from the shell's rejoin, whose new view numbers afresh): the
+// shell takes one reached before its latest move of the page as stale, so
+// whatever crosses within a round trip, the address and the shell end on
+// one thread. A visit's address, `/visit/<share>`, is handed to the shell as
 // `open_visit` naming the share.
 // Each is read when the hook mounts and after each move of the page.
 //
@@ -178,17 +178,17 @@ const ShellPage = {
   mounted() {
     const held = heldOf(history.state)
 
-    // Every `navigate` of the shell's is counted, one it does not follow
-    // too: the shell counts each it sends. A hook's handler hears every
+    // Each `navigate` of the shell's names its number (`move`), which the
+    // hook keeps, one it does not follow too, and hands back with each
+    // address it reports (`seen`). A hook's handler hears every
     // `phx:navigate` on the window, LiveView's own report of an address
-    // (`href`, no `to`) too, which is no push of the shell's. The address
-    // the shell sends the page to is kept until the page's address next
-    // changes (`_going`).
+    // (`href`, no `to`) too, which moves nothing. The address the shell
+    // sends the page to is kept until the page's address next changes
+    // (`_going`).
     this._seen = 0
-    this.handleEvent("navigate", ({to, replace}) => {
-      if (typeof to !== "string") return
-      this._seen++
-      if (to.startsWith("/") && !to.startsWith("//")) {
+    this.handleEvent("navigate", ({to, replace, move}) => {
+      if (Number.isInteger(move)) this._seen = move
+      if (typeof to === "string" && to.startsWith("/") && !to.startsWith("//")) {
         this._going = new URL(to, window.location.origin).href
         this.js().navigate(to, {replace: replace === true})
       }

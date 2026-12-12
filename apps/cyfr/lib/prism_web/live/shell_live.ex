@@ -983,8 +983,9 @@ defmodule PrismWeb.ShellLive do
   # thread refused while a page covers the canvas changes nothing and says
   # nothing: the page stays over the canvas shown.
   #
-  # Each address the hook hands names how many of this view's moves of the
-  # page it had taken when the page reached it (`seen`, of `moves`). One
+  # Each address the hook hands names the number of this view's last move
+  # of the page it had taken when the page reached it (`seen`, the
+  # `navigate` push's `move`, of `moves`). One
   # reached before the latest of them is stale and changes nothing: the
   # page is on its way to the address of that move, which this view shows,
   # so a person's Back or Forward crossing a move of the shell's within
@@ -2987,15 +2988,18 @@ defmodule PrismWeb.ShellLive do
 
   # The page's LiveView moved to `to` by this view's hook (`navigate`), as
   # a new entry of the history or, with `replace`, in the current one's
-  # place: every move of the page this view makes goes through here and is
-  # counted (`moves`), so an address the page reports is known for one it
-  # reached before it took this view's latest move (`switch_canvas`'s
-  # `seen`).
+  # place: every move of the page this view makes goes through here,
+  # numbered (`moves`) and named by its number (`move`), which the hook
+  # keeps and hands back with each address the page reports
+  # (`switch_canvas`'s `seen`), so one reached before this view's latest
+  # move is known.
   defp move_page(socket, to, opts \\ []) do
-    payload = if opts[:replace], do: %{to: to, replace: true}, else: %{to: to}
+    move = socket.assigns.moves + 1
+    payload = %{to: to, move: move}
+    payload = if opts[:replace], do: Map.put(payload, :replace, true), else: payload
 
     socket
-    |> update(:moves, &(&1 + 1))
+    |> assign(:moves, move)
     |> push_event("navigate", payload)
   end
 

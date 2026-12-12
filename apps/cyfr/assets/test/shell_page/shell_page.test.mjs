@@ -399,7 +399,7 @@ describe("an address the person moves to, in order with the shell's moves", () =
     pushed.length = 0
     arrive(thread("one"), "pop")
     told(handlers, "thread_shown", {canvas: "three"})
-    told(handlers, "navigate", {to: thread("three"), replace: true})
+    told(handlers, "navigate", {to: thread("three"), replace: true, move: 1})
     arrive(thread("three"))
     assert.deepEqual(reports(pushed), [["one", 0]])
   })
@@ -409,7 +409,7 @@ describe("an address the person moves to, in order with the shell's moves", () =
     const {handlers, pushed} = mount()
     pushed.length = 0
     told(handlers, "thread_shown", {canvas: "three"})
-    told(handlers, "navigate", {to: thread("three"), replace: true})
+    told(handlers, "navigate", {to: thread("three"), replace: true, move: 1})
     arrive(thread("three"))
     arrive(thread("one"), "pop")
     arrive(thread("three"), "pop")
@@ -425,20 +425,44 @@ describe("an address the person moves to, in order with the shell's moves", () =
     assert.deepEqual(reports(pushed), [["two", 0], ["one", 0]])
   })
 
-  test("every navigate of the shell's is counted, a page's address and one not followed too", () => {
+  test("the number of the shell's last navigate is kept, a page's address and one not followed too", () => {
     const {handlers, pushed} = mount()
     pushed.length = 0
-    told(handlers, "navigate", {to: "/a/@alice/settings"})
-    told(handlers, "navigate", {to: "https://example.com/elsewhere"})
+    told(handlers, "navigate", {to: "/a/@alice/settings", move: 1})
+    told(handlers, "navigate", {to: "https://example.com/elsewhere", move: 2})
     arrive("/a/@alice/settings")
     arrive(thread("one"), "pop")
     assert.deepEqual(reports(pushed), [["one", 2]])
   })
 
-  test("the count starts again when the shell joins again", () => {
+  // The page keeps the number it was told, never a count of its own: a
+  // push it missed or heard twice leaves it behind no longer than the
+  // shell's next move.
+  test("a navigate the hook never heard, then the next: the address after it names the next", () => {
+    at(thread("one"))
+    const {handlers, pushed} = mount()
+    pushed.length = 0
+    told(handlers, "navigate", {to: thread("three"), replace: true, move: 2})
+    arrive(thread("three"))
+    arrive(thread("one"), "pop")
+    assert.deepEqual(reports(pushed), [["one", 2]])
+  })
+
+  test("a navigate heard twice names its own number once", () => {
+    at(thread("one"))
+    const {handlers, pushed} = mount()
+    pushed.length = 0
+    told(handlers, "navigate", {to: thread("two"), replace: true, move: 1})
+    told(handlers, "navigate", {to: thread("two"), replace: true, move: 1})
+    arrive(thread("two"))
+    arrive(thread("one"), "pop")
+    assert.deepEqual(reports(pushed), [["one", 1]])
+  })
+
+  test("the number starts again when the shell joins again", () => {
     at(thread("one"))
     const {hook, handlers, pushed} = mount()
-    told(handlers, "navigate", {to: thread("two"), replace: true})
+    told(handlers, "navigate", {to: thread("two"), replace: true, move: 1})
     hook.disconnected()
     hook.reconnected()
     arrive(thread("three"), "pop")
