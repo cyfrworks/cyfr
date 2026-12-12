@@ -20,8 +20,8 @@ defmodule PrismWeb.VaultLive do
   endpoints.
 
   `/vault?need=<reagent reference>` opens the create form with the key
-  the reagent declares it needs (its first required credential need) as
-  plain hints beside the empty fields: its reason, field names and hosts.
+  the reagent declares it needs (`Prima.Manifest.Needs.required_credential/1`)
+  as plain hints beside the empty fields: its reason, field names and hosts.
   Nothing is filled in from it and nothing of it is stored; a reference
   that does not resolve opens the plain form.
 
@@ -178,8 +178,8 @@ defmodule PrismWeb.VaultLive do
     end
   end
 
-  # The key a reagent declares it needs (its first required credential
-  # need, as a brain's is read), shown beside the create form's empty
+  # The key a reagent declares it needs
+  # (`Prima.Manifest.Needs.required_credential/1`), shown beside the create form's empty
   # fields: its reference, reason, fields and hosts. A hint is no value
   # and no permission: nothing of it is filled in or stored, and the
   # vault learns no kind of API from it. A reference that does not
@@ -189,12 +189,10 @@ defmodule PrismWeb.VaultLive do
            Compendium.inspect_entry(ctx, reference),
          {:ok, %{name: name}} <- Prima.EntryRef.parse(canonical),
          {:ok, manifest} <- Prima.Manifest.decode_strict(stored),
-         [_ | _] = needs <- Prima.Manifest.Needs.from_manifest(manifest),
          %{} = need <-
-           Enum.find(
-             needs,
-             &(&1.required != false and &1.kind in Prima.Manifest.Needs.binding_kinds())
-           ) do
+           manifest
+           |> Prima.Manifest.Needs.from_manifest()
+           |> Prima.Manifest.Needs.required_credential() do
       %{
         reference: canonical,
         name: name,
