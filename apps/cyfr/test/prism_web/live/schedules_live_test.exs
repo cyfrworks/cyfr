@@ -1051,4 +1051,44 @@ defmodule PrismWeb.SchedulesLiveTest do
     |> String.split()
     |> Enum.join(" ")
   end
+
+  test "the new schedule's examples name a shipped reagent, an operation it has, and its arguments",
+       %{conn: conn} do
+    {view, _html} = mount_athanor(conn, "/schedules")
+    render_click(view, "toggle_create")
+    doc = view |> render() |> LazyHTML.from_fragment()
+
+    placeholder = fn name ->
+      doc
+      |> LazyHTML.query(~s(input[name="#{name}"]))
+      |> LazyHTML.attribute("placeholder")
+      |> hd()
+    end
+
+    # The reference is typed only where no reagent is registered, which a
+    # suite's athanor always has: its example is read from the page's source.
+    source =
+      File.read!(Path.expand("../../../lib/prism_web/live/schedules_live.ex", __DIR__))
+
+    [reference] =
+      Regex.run(~r/name="reference"[^>]*?placeholder="([^"]+)"/s, source, capture: :all_but_first)
+
+    {:ok, ref} = Prima.EntryRef.parse(reference)
+
+    manifest =
+      Path.expand(
+        "../../../../../seed/entries/#{ref.namespace}/#{ref.kind}/#{ref.name}/#{ref.version}/cyfr-manifest.json",
+        __DIR__
+      )
+      |> File.read!()
+      |> Jason.decode!()
+
+    function = placeholder.("function")
+    assert Map.has_key?(manifest["examples"], function)
+
+    [example | _] = manifest["examples"][function]
+    args = Jason.decode!(placeholder.("args"))
+    assert args != %{}
+    assert Map.keys(args) -- Map.keys(example["args"]) == []
+  end
 end

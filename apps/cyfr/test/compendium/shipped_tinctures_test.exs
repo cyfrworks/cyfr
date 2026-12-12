@@ -110,6 +110,26 @@ defmodule Compendium.ShippedTincturesTest do
 
     assert heading == "lastCity"
     assert page =~ "wttr.in matched ${matched}"
+
+    # The match is the service's nearest area and its country, as it answers them.
+    assert [match] = Regex.run(~r/const matched\s*=\s*([^;\n]+)/, page, capture: :all_but_first)
+    assert match =~ "area?.areaName?.[0]?.value"
+    assert match =~ "area?.country?.[0]?.value"
+  end
+
+  # On a phone's card the city's box gives way and the button keeps its
+  # width, so Search stays inside the card.
+  test "weather-lookup's Search button fits a phone's card" do
+    css = File.read!(Path.join([@repo_tinctures, "weather-lookup", "0.4.0", "style.css"]))
+
+    rule = fn selector ->
+      Regex.run(~r/#{selector}\s*\{([^}]*)\}/, css, capture: :all_but_first)
+    end
+
+    assert [input] = rule.("#city-input")
+    assert input =~ ~r/(^|;|\s)min-width:\s*0;/
+    assert [button] = rule.("#search-btn")
+    assert button =~ ~r/(^|;|\s)flex-shrink:\s*0;/
   end
 
   test "the vault tincture says where entries change in the product's words" do
