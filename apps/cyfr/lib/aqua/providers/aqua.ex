@@ -494,7 +494,7 @@ defmodule Aqua.Providers.Aqua do
         )
       ],
       description:
-        "The athanor's Aqua: one soul (the assistant, reserved name 'aqua', which runs on the brain of the crew member its member names), the crew it hands jobs to through crew.ask (each a brain with what it is good at and what to avoid, offered the soul's tools), the scrolls it has learned, and the documentation guides. Use 'list' to see the soul, crew and guides, 'get' to read one (the soul by name 'aqua'), 'create'/'update'/'delete' to manage crew members ('aqua' cannot be created or deleted — edit it, or reset), 'status' for per-file provenance, 'skill_list'/'skill_get' to read scrolls (Agent Skills kept in packs under aqua/scrolls/<pack>/, each named '<pack>:<scroll>'), 'skill_create'/'skill_update' to write one in a pack of the person's own, 'skill_file' to write a file beside one there (a script or a reference), 'skill_delete' to remove one there, 'wait' to wait in a turn until a time (a message from the person ends the wait early), or 'reset' to restore edited copies of shipped files (one agent with name, else every one; crew members the athanor made are kept unless all=true; packs are not reset). 'skill_pack' offers a pack of scrolls from a GitHub repository the person names, which waits in the thread for the person to read on its sheet and bring in: read the scroll cyfr:packs first, which says how to choose the pack's folder and name it. When cyfr:packs cannot be read, since the person switched the cyfr pack off, say so and offer nothing. 'share_offer' offers to share one of the person's tinctures with a shared thread they sit in, or with everyone on this CYFR when no thread is named, which waits in the thread for the person to open its sheet and share it; it shares nothing itself.",
+        "The athanor's Aqua: one soul (the assistant, reserved name 'aqua', which runs on the brain of the crew member its member names), the crew it hands jobs to through crew.ask (each a brain with what it is good at and what to avoid, offered the soul's tools), the scrolls it has learned, and the documentation guides. Use 'list' to see the soul, crew and guides, 'get' to read one (the soul by name 'aqua'), 'create'/'update'/'delete' to manage crew members ('aqua' cannot be created or deleted — edit it, or reset), 'status' for per-file provenance, 'skill_list'/'skill_get' to read scrolls (Agent Skills kept in packs, each named '<pack>:<scroll>' and written at aqua/scrolls/<pack>/skills/<scroll>/SKILL.md), 'skill_create'/'skill_update' to write one in a pack of the person's own, 'skill_file' to write a file beside one there (a script or a reference), 'skill_delete' to remove one there, 'wait' to wait in a turn until a time (a message from the person ends the wait early), or 'reset' to restore edited copies of shipped files (one agent with name, else every one; crew members the athanor made are kept unless all=true; packs are not reset). 'skill_pack' offers a pack of scrolls from a GitHub repository the person names, which waits in the thread for the person to read on its sheet and bring in: read the scroll cyfr:packs first, which says how to choose the pack's folder and name it. When cyfr:packs cannot be read, since the person switched the cyfr pack off, say so and offer nothing. 'share_offer' offers to share one of the person's tinctures with a shared thread they sit in, or with everyone on this CYFR when no thread is named, which waits in the thread for the person to open its sheet and share it; it shares nothing itself.",
       title: "Aqua Agent System"
     )
   end
@@ -909,13 +909,14 @@ defmodule Aqua.Providers.Aqua do
   # creators of one name cannot both land. A chain's create writes as the
   # Scrolls page's does.
   def handle(%Context{} = ctx, %{"action" => "skill_create", "name" => name} = args) do
-    with {:ok, _pack, scroll} <- scroll_name(ctx, name),
+    with {:ok, pack, scroll} <- scroll_name(ctx, name),
          {:ok, manifest} <- skill_manifest_bytes(scroll, args["description"], args["content"]) do
       mode = if args["new_pack"] == true, do: :new_pack, else: :create
 
       case Aqua.Files.Packs.put_scroll(ctx, name, manifest, mode) do
         :ok ->
-          {:ok, %{created: name}}
+          {:ok,
+           %{created: name, path: Enum.join(Aqua.Files.Path.scroll_manifest(pack, scroll), "/")}}
 
         {:error, {:invalid_argument, _} = refusal} ->
           {:error, refusal}

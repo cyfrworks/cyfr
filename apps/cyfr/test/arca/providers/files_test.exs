@@ -253,6 +253,33 @@ defmodule Arca.Providers.FilesTest do
              Sanctum.Gate.call_external("file", ctx, %{"action" => "list", "path" => "payloads"})
   end
 
+  # The listing reads the store's own disposition: an entry it marks
+  # shipped is one the delete refuses, and one it does not is deleted.
+  test "a listing marks the units the server ships, which a delete refuses", %{ctx: ctx} do
+    actor = Sanctum.Context.actor(ctx)
+    :ok = Arca.ensure_roots(actor)
+    :ok = Aqua.Files.Seed.ensure(ctx)
+    :ok = Arca.put(actor, ["data", "own.txt"], "mine")
+
+    list = fn path ->
+      {:ok, %{entries: entries}} =
+        Sanctum.Gate.call_external("file", ctx, %{"action" => "list", "path" => path})
+
+      Map.new(entries, &{&1.name, &1.shipped})
+    end
+
+    delete = &Sanctum.Gate.call_external("file", ctx, %{"action" => "delete", "path" => &1})
+
+    assert %{"aqua.md" => true} = list.("aqua")
+
+    assert {:error,
+            {:invalid_argument, "'aqua/aqua.md' ships with the server and cannot be deleted"}} =
+             delete.("aqua/aqua.md")
+
+    assert list.("data") == %{"own.txt" => false}
+    assert {:ok, %{deleted: "data/own.txt"}} = delete.("data/own.txt")
+  end
+
   test "a missing argument and an unknown action answer in words", %{ctx: ctx} do
     actor = Sanctum.Context.actor(ctx)
 

@@ -2542,12 +2542,33 @@ defmodule Arca.Overlay do
       :ok
     else
       with :ok <- reserved(path) do
-        case Arca.Storage.locate(path) do
-          {:file, unit} = loc when unit == path -> refuse_shipped(actor, loc)
-          {:dir, unit, _sentinel} = loc when unit == path -> refuse_shipped(actor, loc)
-          _inside_above_or_outside -> :ok
+        case unit_loc_at(path) do
+          nil -> :ok
+          loc -> if seed_unit_present?(actor, loc), do: {:error, :bundled}, else: :ok
         end
       end
+    end
+  end
+
+  @doc """
+  Whether a delete AT `path` refuses as `{:error, :bundled}`: `path` is a
+  unit the seed ships, read as the delete reads it, so a surface can say
+  so before it offers the delete. A path inside, above or outside a unit
+  is not shipped.
+  """
+  @spec shipped?(Prima.Actor.t(), Arca.Storage.path()) :: boolean()
+  def shipped?(%Prima.Actor{} = actor, path) do
+    case unit_loc_at(path) do
+      nil -> false
+      loc -> Arca.Instance.bind(actor.instance, fn -> seed_unit_present?(actor, loc) end)
+    end
+  end
+
+  defp unit_loc_at(path) do
+    case Arca.Storage.locate(path) do
+      {:file, unit} = loc when unit == path -> loc
+      {:dir, unit, _sentinel} = loc when unit == path -> loc
+      _inside_above_or_outside -> nil
     end
   end
 
@@ -2569,10 +2590,6 @@ defmodule Arca.Overlay do
     if UnitLocator.staging?(path) and not internal_writes?(),
       do: {:error, {:reserved_path, path}},
       else: :ok
-  end
-
-  defp refuse_shipped(actor, loc) do
-    if seed_unit_present?(actor, loc), do: {:error, :bundled}, else: :ok
   end
 
   # ---------------------------------------------------------------------------

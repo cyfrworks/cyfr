@@ -342,7 +342,8 @@ defmodule PrismWeb.FilesLiveTest do
     assert response.resp_body == "Not found"
   end
 
-  test "a shaped folder says so, and a shipped unit refuses to go in words", %{conn: conn} do
+  test "a shaped folder says so, and a shipped unit offers no delete and says why",
+       %{conn: conn, ctx: ctx} do
     {view, html} = mount_athanor(conn, "/files?p=entries")
     assert html =~ ~r/>\s*shaped\s*</
 
@@ -360,20 +361,9 @@ defmodule PrismWeb.FilesLiveTest do
     assert html =~ "scrolls/"
     assert html =~ "aqua.md"
 
-    view
-    |> element("#files-entries button[phx-value-path='aqua/aqua.md']", "Delete")
-    |> render_click()
-
-    assert ask_card(view) == %{
-             title: "Delete aqua/aqua.md?",
-             sentence:
-               "The file is removed for everyone in this athanor. It cannot be brought back.",
-             label: "Delete file"
-           }
-
-    answer_ask(view)
-    assert render(view) =~ "ships with the server"
-    assert has_element?(view, "#files-entries button", "aqua.md")
+    # A unit the server ships is never offered a delete the store refuses:
+    # its row says why in Delete's place.
+    assert shipped_row(view, "aqua/aqua.md") == {false, "Shipped with CYFR; it cannot be deleted"}
 
     # The packs are folders of aqua/scrolls/; CYFR's own ships and refuses to go.
     {view, html} = mount_athanor(conn, "/files?p=aqua/scrolls")
@@ -386,21 +376,20 @@ defmodule PrismWeb.FilesLiveTest do
     assert html =~ "skills/"
     refute html =~ ".cyfr-pack.json"
 
-    view
-    |> element("#files-entries button[phx-value-path='aqua/scrolls/cyfr']", "Delete")
-    |> render_click()
+    assert shipped_row(view, "aqua/scrolls/cyfr") ==
+             {false, "Shipped with CYFR; it cannot be deleted"}
 
-    assert ask_card(view) == %{
-             title: "Delete aqua/scrolls/cyfr?",
-             sentence:
-               "The folder and everything in it are removed for everyone in this athanor. " <>
-                 "It cannot be brought back.",
-             label: "Delete folder"
-           }
+    # A pack of the person's own beside it is theirs to delete.
+    {:ok, _} =
+      Aqua.Providers.Aqua.handle(ctx, %{
+        "action" => "skill_create",
+        "name" => "mine:how",
+        "description" => "d",
+        "content" => "c"
+      })
 
-    answer_ask(view)
-    assert render(view) =~ "ships with the server"
-    assert has_element?(view, "#files-entries button", "cyfr/")
+    {view, _html} = mount_athanor(conn, "/files?p=aqua/scrolls")
+    assert shipped_row(view, "aqua/scrolls/mine") == {true, nil}
 
     {_view, html} = mount_athanor(conn, "/files?p=notes")
     assert html =~ ~r/>\s*read-only\s*</
@@ -1054,4 +1043,22 @@ defmodule PrismWeb.FilesLiveTest do
   end
 
   defp assigns(view), do: :sys.get_state(view.pid).socket.assigns
+
+  # Whether a row offers Delete, and what it says in its place.
+  defp shipped_row(view, path) do
+    said = ~s([data-shipped="#{path}"])
+
+    {has_element?(
+       view,
+       ~s(#files-entries button[phx-click="ask_delete"][phx-value-path="#{path}"])
+     ),
+     if has_element?(view, said) do
+       view
+       |> element(said)
+       |> render()
+       |> LazyHTML.from_fragment()
+       |> LazyHTML.text()
+       |> String.trim()
+     end}
+  end
 end

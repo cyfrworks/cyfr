@@ -1023,7 +1023,10 @@ defmodule PrismWeb.FilesLive do
                     Move
                   </button>
                   <button
-                    :if={@path != "" and deletable?(@listing) and not Map.get(entry, :held, false)}
+                    :if={
+                      @path != "" and deletable?(@listing) and not Map.get(entry, :held, false) and
+                        not Map.get(entry, :shipped, false)
+                    }
                     type="button"
                     phx-click="ask_delete"
                     phx-value-path={child(@path, entry.name)}
@@ -1031,6 +1034,13 @@ defmodule PrismWeb.FilesLive do
                   >
                     Delete
                   </button>
+                  <span
+                    :if={Map.get(entry, :shipped, false)}
+                    data-shipped={child(@path, entry.name)}
+                    class="text-xs text-gray-500"
+                  >
+                    Shipped with CYFR; it cannot be deleted
+                  </span>
                   <button
                     :if={Map.get(entry, :held, false)}
                     type="button"

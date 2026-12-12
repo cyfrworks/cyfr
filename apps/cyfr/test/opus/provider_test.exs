@@ -1185,6 +1185,29 @@ defmodule Opus.ProviderTest do
       assert Enum.sort(for(%{execution_id: id} <- listed, do: id)) == Enum.sort(mine)
     end
 
+    # The model reads the answer as the world: an empty turn says it is
+    # the turn that holds no runs, not the athanor.
+    test "list in a turn that started no run says no run is in this turn",
+         %{ctx: ctx, lineage: lineage} do
+      assert {:ok, %{executions: [], count: 0, note: "No runs in this turn"}} =
+               Provider.handle(
+                 "execution",
+                 ctx,
+                 Map.merge(lineage, %{"action" => "list", "turn_id" => "turn_without_runs"})
+               )
+
+      assert {:ok, %{count: 3} = listed} =
+               Provider.handle("execution", ctx, Map.put(lineage, "action", "list"))
+
+      refute Map.has_key?(listed, :note)
+    end
+
+    test "list's description says a turn sees only its own runs" do
+      tool = Enum.find(Provider.tools(), &(&1.name == "execution"))
+      %{description: description} = Enum.find(tool.operations, &(&1.action == "list"))
+      assert description =~ "A call from a turn lists only that turn's runs"
+    end
+
     test "an in-chain call carrying no lineage is refused, never shown the athanor's runs",
          %{ctx: ctx, mine: mine, others: others} do
       guest = Context.enter_guest(ctx)

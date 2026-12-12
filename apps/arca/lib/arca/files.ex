@@ -67,7 +67,12 @@ defmodule Arca.Files do
   # The entry tree's root, as the contracts lay it out.
   @entries_root hd(Prima.EntryPath.base_prefix())
 
-  @type entry :: %{name: String.t(), kind: :dir | :file, size: non_neg_integer() | nil}
+  @type entry :: %{
+          name: String.t(),
+          kind: :dir | :file,
+          size: non_neg_integer() | nil,
+          shipped: boolean()
+        }
   @type folder :: %{name: String.t(), tier: tier()}
 
   @doc "The bytes a `read/2` answers inline; a larger file is downloaded."
@@ -94,8 +99,10 @@ defmodule Arca.Files do
 
   @doc """
   The entries under a folder path — directories first, then files, each
-  by name; files carry their size. The empty path lists the folders
-  themselves. `truncated` says the listing was cut at its ceiling.
+  by name; files carry their size, and `shipped` says the entry is a unit
+  the server ships, which a delete refuses (`Arca.Overlay.shipped?/2`).
+  The empty path lists the folders themselves. `truncated` says the
+  listing was cut at its ceiling.
   """
   @spec list(Prima.Actor.t(), String.t()) ::
           {:ok, %{path: String.t(), tier: tier() | nil, entries: [entry()], truncated: boolean()}}
@@ -104,7 +111,10 @@ defmodule Arca.Files do
     with :ok <- tenant(actor) do
       case split(path) do
         [] ->
-          entries = for %{name: name} <- folders(), do: %{name: name, kind: :dir, size: nil}
+          entries =
+            for %{name: name} <- folders(),
+                do: %{name: name, kind: :dir, size: nil, shipped: false}
+
           {:ok, %{path: "", tier: nil, entries: entries, truncated: false}}
 
         segments ->
@@ -120,7 +130,14 @@ defmodule Arca.Files do
 
       entries =
         shown
-        |> Enum.map(fn {name, kind, size} -> %{name: name, kind: kind, size: size.()} end)
+        |> Enum.map(fn {name, kind, size} ->
+          %{
+            name: name,
+            kind: kind,
+            size: size.(),
+            shipped: Arca.Overlay.shipped?(actor, physical ++ [name])
+          }
+        end)
         |> Enum.sort_by(&{&1.kind != :dir, &1.name})
 
       {:ok, %{path: join(segments), tier: tier, entries: entries, truncated: truncated != []}}

@@ -259,6 +259,11 @@ defmodule Opus.Provider do
     end
   end
 
+  # A turn's empty listing says whose runs it holds: the model reading it
+  # otherwise reports that no run exists anywhere.
+  defp turn_note({:turn, _turn}, [], result), do: Map.put(result, :note, "No runs in this turn")
+  defp turn_note(_chain, _executions, result), do: result
+
   # A run with no duration yet, one still open, reads "-" as the
   # Executions list's column does, never "0ms".
   defp duration(ms) when is_integer(ms), do: "#{ms}ms"
@@ -388,7 +393,8 @@ defmodule Opus.Provider do
           Operation.new(
             "execution",
             "list",
-            "List execution",
+            "List runs. A call from a turn lists only that turn's runs and what they started; " <>
+              "a call from a reagent run, only its own chain's; any other call, the athanor's",
             [
               Arg.new("limit", :integer,
                 description: "Maximum results to return (list action)",
@@ -636,7 +642,12 @@ defmodule Opus.Provider do
           }
         end)
 
-      {:ok, %{executions: executions, count: length(executions), user_id: ctx.user_id}}
+      {:ok,
+       turn_note(chain, executions, %{
+         executions: executions,
+         count: length(executions),
+         user_id: ctx.user_id
+       })}
     end
   end
 
