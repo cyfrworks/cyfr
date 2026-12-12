@@ -734,7 +734,7 @@ defmodule PrismWeb.AquaLiveTest do
           known: %{},
           listings: %{},
           said: %{},
-          checking_all: false,
+          checking_all: nil,
           athanor: "home",
           model_errors: %{},
           model_refused: %{},
@@ -1168,6 +1168,43 @@ defmodule PrismWeb.AquaLiveTest do
       {view, _html} = mount_athanor(conn, "/aqua")
       lists!(fake, row, fn -> has_element?(view, state, "Ready") end)
       assert has_element?(view, brain <> ~s([data-state="signed_in"]), "Ready")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Check again's checks run off the page and are watched: their task
+    # lost before it answered ends Checking…, says so on each program's
+    # row, offers Check again, and leaves the page standing.
+    test "a Check again whose task is lost ends Checking… and says no answer on its rows",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "claude-code")
+      brain = "#aqua-program-claude-code"
+      check_all = ~s([data-test="check-all"])
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      lists!(fake, row, fn -> has_element?(view, check_all, "Check again") and idle?(view) end)
+
+      view |> element(check_all) |> render_click()
+      assert has_element?(view, check_all, "Checking…")
+      [task] = watched_tasks(view)
+      Process.exit(task, :kill)
+
+      Prima.Test.Wait.wait_until(
+        fn -> not Process.alive?(task) end,
+        5_000,
+        "the lost check"
+      )
+
+      assert Process.alive?(view.pid)
+
+      Prima.Test.Wait.wait_until(
+        fn -> has_element?(view, check_all, "Check again") end,
+        5_000,
+        "Check again offered"
+      )
+
+      assert has_element?(view, check_all <> ":not([disabled])")
+      assert has_element?(view, brain <> ~s( [data-test="row-said"]), "No answer")
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -2223,15 +2260,36 @@ defmodule PrismWeb.AquaLiveTest do
 
       assert row.(Map.put(refused, :providers, {:ok, [keyless]})) ==
                %{state: ["Not connected"], replace: []}
+
+      # Beside a refused or unanswered row's words, what its provider said,
+      # as text, the Rotate line kept; no other row says one.
+      said = fn assigns ->
+        %{providers: {:ok, [brain]}}
+        |> Map.merge(assigns)
+        |> panel_html()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(~s(#aqua-key-openai [data-test="key-answer"]))
+        |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
+      end
+
+      assert said.(refused) == ["invalid x-api-key"]
+      assert said.(Map.put(refused, :providers, {:ok, [shared]})) == ["invalid x-api-key"]
+
+      assert said.(%{model_errors: %{"openai" => "500 <i>Internal</i> Server Error"}}) ==
+               ["500 <i>Internal</i> Server Error"]
+
+      assert said.(%{}) == []
+      assert said.(%{models_by_provider: %{"openai" => ["m-1"]}}) == []
     end
 
     # A key's List its models (`PrismWeb.AquaLive.programs_panel/1`): offered
     # where no answer of the person's covers the key yet, gone while it is
-    # out and disabled on every other key, and offered again beside CYFR's
-    # words for its class of answer when its run listed nothing; the
-    # catalogue's refused row is the catalogue's alone, with no press.
+    # out and disabled on every other key, and offered again beside the
+    # answer's own sentence when its run listed nothing, the person's no
+    # among them; the catalogue's refused row is the catalogue's alone, with
+    # no press.
     test "a key's List its models: offered never asked, out while asking, and again beside " <>
-           "CYFR's words for what its run answered" do
+           "the sentence its run answered" do
       brain = %{
         provider: "openai",
         ref: "r:local.openai",
@@ -2273,18 +2331,30 @@ defmodule PrismWeb.AquaLiveTest do
       assert row.(%{key_asks: %{"openai" => {:asking, make_ref()}}}) ==
                %{state: ["Asking…"], buttons: ["Change key"], replace: []}
 
-      no = "Not listed: the call was not allowed, or openai refused the key."
+      no = "The person answered no to this call"
 
-      assert row.(%{key_asks: %{"openai" => {:failed, :refused}}}) ==
+      assert row.(%{key_asks: %{"openai" => {:failed, no}}}) ==
                %{state: [no], buttons: ["List its models", "Change key"], replace: []}
 
-      assert row.(%{key_asks: %{"openai" => {:failed, :no_answer}}}) ==
-               %{state: ["No answer"], buttons: ["List its models", "Change key"], replace: []}
+      assert row.(%{key_asks: %{"openai" => {:failed, "invalid x-api-key"}}}) ==
+               %{
+                 state: ["invalid x-api-key"],
+                 buttons: ["List its models", "Change key"],
+                 replace: []
+               }
+
+      # A sentence is text, never markup.
+      assert row.(%{key_asks: %{"openai" => {:failed, "<b>500</b> Internal Server Error"}}}) ==
+               %{
+                 state: ["<b>500</b> Internal Server Error"],
+                 buttons: ["List its models", "Change key"],
+                 replace: []
+               }
 
       # A shared key has no Change key; its press is the same.
       shared = %{brain | shared: %{owner: "Mira", person_daily: nil}}
 
-      assert row.(%{providers: {:ok, [shared]}, key_asks: %{"openai" => {:failed, :refused}}}) ==
+      assert row.(%{providers: {:ok, [shared]}, key_asks: %{"openai" => {:failed, no}}}) ==
                %{state: [no], buttons: ["List its models"], replace: []}
 
       # Another key's press out: this one's is shown, disabled.
@@ -7009,7 +7079,7 @@ defmodule PrismWeb.AquaLiveTest do
   @list_models ~s(#aqua-key-openai [data-test="list-models"])
   @other_list_models ~s(#aqua-key-openrouter [data-test="list-models"])
   @one_model "Connected · one model"
-  @not_listed "Not listed: the call was not allowed, or openai refused the key."
+  @answered_no "The person answered no to this call"
 
   describe "a key's List its models, against its provider" do
     # The shipped OpenAI brain, its calls sent to a provider of the test's
@@ -7074,52 +7144,37 @@ defmodule PrismWeb.AquaLiveTest do
       %{conn: conn, ctx: ctx}
     end
 
-    # A shared key's provider that echoes part of the key as it refuses it,
-    # and the person's own no: one class, said in CYFR's words, never the
-    # provider's sentence, and the press again.
+    # A shared key's provider that refuses it in words of its own, which
+    # name the key's last four characters: the row says the provider's
+    # sentence as it gave it, with the press again.
     @tag mode: :hint, shared: true
-    test "a press its provider refused reads CYFR's own words, with no part of a shared key",
+    test "a press its provider refused reads the provider's own sentence, a shared key's too",
          %{conn: conn, ctx: ctx} do
       view = key_page(conn)
       key_press!(view, ctx)
       key_choose(view, "allow_once")
       assert_receive {:upstream, "/v1/models", @loopback_key}, 10_000
-      assert key_answered(view) == @not_listed
-      refute render(view) =~ String.slice(@loopback_key, -4, 4)
+      words = key_answered(view)
+
+      assert String.contains?(
+               words,
+               "Invalid key ending in " <> String.slice(@loopback_key, -4, 4)
+             )
+
       assert has_element?(view, @list_models)
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "the person's no reads the same words as a refused key, with the press again",
+    # The person's own no reads as the host answered it, with the press
+    # again.
+    test "the person's no reads the host's own words for it, with the press again",
          %{conn: conn, ctx: ctx} do
       view = key_page(conn)
       key_press!(view, ctx)
       view |> element(~s([data-test="prompt-dismiss"])) |> render_click()
-      assert key_answered(view) == @not_listed
+      assert key_answered(view) == @answered_no
       refute_received {:upstream, _path, _key}
       assert has_element?(view, @list_models)
-      Cyfr.Test.Sandbox.end_views()
-    end
-
-    # The press's run keeps the provider's sentence to itself: the page's
-    # process is sent the class of its answer and nothing of the words.
-    @tag mode: :echo
-    test "a press's run sends the page no word of the provider's refusal",
-         %{conn: conn, ctx: ctx} do
-      view = key_page(conn)
-      key_press!(view, ctx)
-      assert :erlang.trace(view.pid, true, [:receive]) == 1
-      key_choose(view, "allow_once")
-      assert key_answered(view) == @not_listed
-      assert :erlang.trace(view.pid, false, [:receive]) == 1
-      received = received_by(view.pid)
-      assert received != []
-
-      refute Enum.any?(received, fn message ->
-               inspect(message, limit: :infinity, printable_limit: :infinity) =~
-                 ~r/echo-marker|#{String.slice(@loopback_key, -4, 4)}/
-             end)
-
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -7186,14 +7241,14 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # Any other press that lists nothing reads as a listing that gave no
-    # answer: here the brain's own deadline, its card left open.
+    # Any other press that lists nothing reads what its run answered: here
+    # the brain's own deadline, its card left open.
     @tag deadline: "3s"
-    test "a press that runs out its deadline reads No answer, with the press again",
+    test "a press that runs out its deadline reads the host's words for it, with the press again",
          %{conn: conn, ctx: ctx} do
       view = key_page(conn)
       key_press!(view, ctx)
-      assert key_answered(view) == "No answer"
+      assert key_answered(view) =~ ~r/^Execution timeout after \d+ms$/
       refute_received {:upstream, _path, _key}
       assert has_element?(view, @list_models)
       Cyfr.Test.Sandbox.end_views()
@@ -7302,7 +7357,7 @@ defmodule PrismWeb.AquaLiveTest do
         "the second key's answer"
       )
 
-      assert has_element?(view, other, "or openrouter refused the key.")
+      assert has_element?(view, other, @answered_no)
       Cyfr.Test.Sandbox.end_views()
     end
   end
@@ -7423,13 +7478,4 @@ defmodule PrismWeb.AquaLiveTest do
   end
 
   defp terminal?(run), do: Prima.ExecutionState.terminal?(run.status)
-
-  # What `pid`'s receives traced to this test carried, oldest first.
-  defp received_by(pid) do
-    receive do
-      {:trace, ^pid, :receive, message} -> [message | received_by(pid)]
-    after
-      0 -> []
-    end
-  end
 end
