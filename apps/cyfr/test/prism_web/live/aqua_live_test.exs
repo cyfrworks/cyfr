@@ -13,6 +13,58 @@ defmodule PrismWeb.AquaLiveTest.UnreadableCrew do
   def list_typed(actor, path), do: Arca.Adapters.Local.list_typed(actor, path)
 end
 
+# A model provider on loopback for a key's List its models: it answers the
+# shipped OpenAI brain's `models` call as the test's mode says, and tells
+# the test each call it took with the key it carried.
+defmodule PrismWeb.AquaLiveTest.KeyProvider do
+  @moduledoc false
+  import Plug.Conn
+
+  def init(opts), do: opts
+
+  def call(conn, {test, mode}) do
+    ["Bearer " <> key] = get_req_header(conn, "authorization")
+    send(test, {:upstream, conn.request_path, key})
+
+    {status, body} =
+      case mode do
+        # A provider that names the key's last four characters as it refuses it.
+        :hint ->
+          {401, %{error: %{message: "Invalid key ending in " <> String.slice(key, -4, 4)}}}
+
+        # A provider that echoes words of its own, and the key's end, as it refuses it.
+        :echo ->
+          {401, %{error: %{message: "echo-marker " <> String.slice(key, -4, 4)}}}
+
+        # A provider that answers each call when the test says, and how.
+        :reply ->
+          send(test, {:respond, self()})
+
+          receive do
+            {:list, ids} -> {200, %{data: Enum.map(ids, &%{id: &1})}}
+            :decline -> {401, %{error: %{message: "model listing declined"}}}
+          after
+            12_000 -> {503, %{error: %{message: "test timed out"}}}
+          end
+
+        # A provider that answers after a while, or when the test says.
+        :slow ->
+          receive do
+            :done -> listed()
+          after
+            3_000 -> listed()
+          end
+
+        _listed ->
+          listed()
+      end
+
+    conn |> put_resp_content_type("application/json") |> send_resp(status, Jason.encode!(body))
+  end
+
+  defp listed, do: {200, %{data: [%{id: "m-test"}]}}
+end
+
 defmodule PrismWeb.AquaLiveTest do
   # The Aqua page shows the tree of the person's own athanor, and every
   # write lands there through the `aqua` and `notes` tools. These drive the LiveView
@@ -652,6 +704,13 @@ defmodule PrismWeb.AquaLiveTest do
       })
 
     on_exit(fn -> PrismWeb.ModelCatalog.forget(Cyfr.Test.Instances.a(), athanor.id) end)
+  end
+
+  # The runs of the brain `ref` in the person's athanor, oldest first.
+  defp runs(ctx, ref) do
+    Sanctum.Context.actor(ctx)
+    |> Arca.Execution.list(status: :all)
+    |> Enum.filter(&String.starts_with?(&1.reference, ref))
   end
 
   # What the page's picker offers, and the reference each provider names.
@@ -2084,7 +2143,7 @@ defmodule PrismWeb.AquaLiveTest do
     # hold for it (`PrismWeb.AquaLive.programs_panel/1`): only a provider
     # that listed models reads connected, and only a refused key of the
     # person's own is theirs to replace.
-    test "a saved key reads one state at a time: asked, key saved, connected, no models, " <>
+    test "a saved key reads one state at a time: asked, not asked yet, connected, no models, " <>
            "no answer, or not connected with the way to replace it" do
       brain = %{
         provider: "openai",
@@ -2116,8 +2175,9 @@ defmodule PrismWeb.AquaLiveTest do
       # The page's first listing is still out.
       assert row.(%{models_loaded: false}) == %{state: ["Asking…"], replace: []}
 
-      # The listing came back with nothing for it.
-      assert row.(%{}) == %{state: ["Key saved"], replace: []}
+      # The listing came back with nothing for it: no answer of the
+      # person's covers its line yet.
+      assert row.(%{}) == %{state: ["Not asked yet"], replace: []}
 
       assert row.(%{models_by_provider: %{"openai" => ["m-1", "m-2"]}}) ==
                %{state: ["Connected · 2 models"], replace: []}
@@ -2163,6 +2223,87 @@ defmodule PrismWeb.AquaLiveTest do
 
       assert row.(Map.put(refused, :providers, {:ok, [keyless]})) ==
                %{state: ["Not connected"], replace: []}
+    end
+
+    # A key's List its models (`PrismWeb.AquaLive.programs_panel/1`): offered
+    # where no answer of the person's covers the key yet, gone while it is
+    # out and disabled on every other key, and offered again beside CYFR's
+    # words for its class of answer when its run listed nothing; the
+    # catalogue's refused row is the catalogue's alone, with no press.
+    test "a key's List its models: offered never asked, out while asking, and again beside " <>
+           "CYFR's words for what its run answered" do
+      brain = %{
+        provider: "openai",
+        ref: "r:local.openai",
+        need: %{qualifier: "keyed.test", reason: nil},
+        state: :ready,
+        shared: nil
+      }
+
+      row = fn assigns ->
+        tree =
+          %{providers: {:ok, [brain]}}
+          |> Map.merge(assigns)
+          |> panel_html()
+          |> LazyHTML.from_fragment()
+
+        words = fn selector ->
+          tree
+          |> LazyHTML.query(selector)
+          |> Enum.map(&(&1 |> LazyHTML.text() |> String.replace(~r/\s+/, " ") |> String.trim()))
+        end
+
+        %{
+          state: words.(~s(#aqua-key-openai [data-test="key-state"])),
+          buttons:
+            words.(
+              ~s(#aqua-key-openai [data-test="list-models"], #aqua-key-openai [data-test="change-key"])
+            ),
+          replace: words.(~s(#aqua-key-openai [data-test="replace-key"]))
+        }
+      end
+
+      assert row.(%{}) ==
+               %{
+                 state: ["Not asked yet"],
+                 buttons: ["List its models", "Change key"],
+                 replace: []
+               }
+
+      assert row.(%{key_asks: %{"openai" => {:asking, make_ref()}}}) ==
+               %{state: ["Asking…"], buttons: ["Change key"], replace: []}
+
+      no = "Not listed: the call was not allowed, or openai refused the key."
+
+      assert row.(%{key_asks: %{"openai" => {:failed, :refused}}}) ==
+               %{state: [no], buttons: ["List its models", "Change key"], replace: []}
+
+      assert row.(%{key_asks: %{"openai" => {:failed, :no_answer}}}) ==
+               %{state: ["No answer"], buttons: ["List its models", "Change key"], replace: []}
+
+      # A shared key has no Change key; its press is the same.
+      shared = %{brain | shared: %{owner: "Mira", person_daily: nil}}
+
+      assert row.(%{providers: {:ok, [shared]}, key_asks: %{"openai" => {:failed, :refused}}}) ==
+               %{state: [no], buttons: ["List its models"], replace: []}
+
+      # Another key's press out: this one's is shown, disabled.
+      other = %{brain | provider: "openrouter", ref: "r:local.openrouter"}
+
+      disabled =
+        %{providers: {:ok, [brain, other]}, key_asks: %{"openrouter" => {:asking, make_ref()}}}
+        |> panel_html()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(~s(#aqua-key-openai [data-test="list-models"][disabled]))
+
+      assert Enum.count(disabled) == 1
+
+      # The catalogue's own refused row offers no press.
+      assert %{state: ["Not connected"], buttons: ["Change key"]} =
+               row.(%{model_refused: %{"openai" => "invalid x-api-key"}})
+
+      # A brain that takes no key is never asked by a press.
+      assert %{state: ["Ready"], buttons: []} = row.(%{providers: {:ok, [%{brain | need: nil}]}})
     end
 
     # A member's row reads its key as the key's row reads it, and Aqua on
@@ -2266,6 +2407,80 @@ defmodule PrismWeb.AquaLiveTest do
       state = ~s(#aqua-key-openai [data-test="key-state"])
       settled(fn -> words(view, state) == ["No models"] end, "the empty list")
       assert has_element?(view, ~s([data-test="new-member-waits"]))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A key saved and never asked: the page's listing runs nothing for it
+    # (no answer of the person's covers its line), and its row's List its
+    # models runs the brain once as Aqua in the person's own watched
+    # context, where a line no answer covers asks them on their card. Its
+    # models fill the row, and the crew form offers the key.
+    test "a key never asked reads not asked yet, and its List its models runs the brain as " <>
+           "Aqua on the press, says a failure in CYFR's words with the press again, and " <>
+           "offers the key to the crew form once listed",
+         %{conn: conn, ctx: ctx} do
+      ref = "r:local.openai"
+
+      publish_brain!(ctx, "openai", %{
+        "api_key" => %{
+          "type" => "api_key:keyed.test",
+          "reason" => "to call the model with your key",
+          "fields" => ["KEYED_API_KEY"],
+          "required" => true,
+          "hosts" => ["api.keyed.example"]
+        }
+      })
+
+      {:ok, _entry} =
+        Sanctum.TestContext.create_vault(ctx, %{
+          name: "keyed key",
+          kind: "api_key",
+          provider_hint: "keyed.test",
+          fields: %{"KEYED_API_KEY" => "sk-made-up"},
+          destination: %{"hosts" => ["api.keyed.example"]},
+          disclose: true
+        })
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      key = "#aqua-key-openai"
+      state = key <> ~s( [data-test="key-state"])
+      settled(fn -> words(view, state) == ["Not asked yet"] end, "the listing's answer")
+      assert has_element?(view, ~s([data-test="new-member-waits"]))
+      assert runs(ctx, ref) == []
+
+      # A press whose run lists nothing reads as a listing that gave no
+      # answer, with the press again, and is never the catalogue's refused
+      # row.
+      failed =
+        with_refused_worker(fn ->
+          view |> element(key <> ~s( [data-test="list-models"])) |> render_click()
+
+          Prima.Test.Wait.wait_until(
+            fn -> words(view, state) not in [["Not asked yet"], ["Asking…"]] end,
+            10_000,
+            "the press's failure"
+          )
+
+          words(view, state)
+        end)
+
+      assert failed == ["No answer"]
+      assert has_element?(view, key <> ~s( [data-test="list-models"]))
+      refute has_element?(view, key <> ~s( [data-test="replace-key"]))
+
+      view |> element(key <> ~s( [data-test="list-models"])) |> render_click()
+
+      Prima.Test.Wait.wait_until(
+        fn -> words(view, state) == ["Connected · one model"] end,
+        10_000,
+        "the press's listing"
+      )
+
+      assert [_ | _] = listed = runs(ctx, ref)
+      assert Enum.all?(listed, &match?(%{caller: "agent:aqua", origin: "interactive"}, &1))
+      refute has_element?(view, key <> ~s( [data-test="list-models"]))
+      refute has_element?(view, ~s([data-test="new-member-waits"]))
+      assert has_element?(view, "#aqua-new-member-open")
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -6789,4 +7004,432 @@ defmodule PrismWeb.AquaLiveTest do
 
   # Whether the page holds no ask of a program, out or waiting.
   defp idle?(view), do: match?(%{out: nil, waiting: []}, :sys.get_state(view.pid).socket.assigns)
+
+  @loopback_key "sk-loopback-key-7n4GjQn4WbA9"
+  @list_models ~s(#aqua-key-openai [data-test="list-models"])
+  @other_list_models ~s(#aqua-key-openrouter [data-test="list-models"])
+  @one_model "Connected · one model"
+  @not_listed "Not listed: the call was not allowed, or openai refused the key."
+
+  describe "a key's List its models, against its provider" do
+    # The shipped OpenAI brain, its calls sent to a provider of the test's
+    # own on loopback (`KeyProvider`), and a key the person's own or shared
+    # with them by the administrator, one the person has never been asked
+    # about. A second brain on the same key with `two`; the catalogue read
+    # before any brain is installed with `before_install`.
+    setup tags do
+      Cyfr.Test.Sandbox.stop_work_on_exit()
+
+      server =
+        start_supervised!(
+          {Bandit,
+           plug: {PrismWeb.AquaLiveTest.KeyProvider, {self(), tags[:mode]}},
+           scheme: :http,
+           ip: {127, 0, 0, 1},
+           port: 0,
+           startup_log: false}
+        )
+
+      {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
+      admin = ChatFixture.administrator!()
+      user = test_user()
+      conn = log_in_user(tags.conn, user)
+      own = seated_athanor()
+      ctx = %{Sanctum.TestContext.local(:prism) | user_id: user.user_id, athanor_id: own.id}
+      on_exit(fn -> PrismWeb.ModelCatalog.forget(ctx.instance, own.id) end)
+
+      if tags[:before_install] do
+        :ok = PrismWeb.ModelCatalog.load(ctx, 1)
+        assert_receive {:list_models_result, _tag, 1, {:ok, %{"refs" => refs}}}, 5_000
+        refute Map.has_key?(refs, "openai")
+      end
+
+      loopback_brain!(ctx, port, "openai", tags[:deadline] || "3m")
+      if tags[:two], do: loopback_brain!(ctx, port, "openrouter", "3m")
+      owner = if tags[:shared], do: admin, else: ctx
+
+      {:ok, entry} =
+        Sanctum.TestContext.create_vault(owner, %{
+          name: "test key",
+          kind: "api_key",
+          provider_hint: "openai.com",
+          fields: %{"OPENAI_API_KEY" => @loopback_key},
+          destination: %{
+            "hosts" => ["127.0.0.1"],
+            "scheme" => "http",
+            "port" => port,
+            "methods" => ["GET"],
+            "paths" => ["/v1/"]
+          }
+        })
+
+      if tags[:shared] do
+        {:ok, _share} =
+          Sanctum.TestContext.confirming(
+            admin,
+            &Sanctum.Shares.create(&1, %{entry_id: entry.id, audience: "everyone"})
+          )
+      end
+
+      %{conn: conn, ctx: ctx}
+    end
+
+    # A shared key's provider that echoes part of the key as it refuses it,
+    # and the person's own no: one class, said in CYFR's words, never the
+    # provider's sentence, and the press again.
+    @tag mode: :hint, shared: true
+    test "a press its provider refused reads CYFR's own words, with no part of a shared key",
+         %{conn: conn, ctx: ctx} do
+      view = key_page(conn)
+      key_press!(view, ctx)
+      key_choose(view, "allow_once")
+      assert_receive {:upstream, "/v1/models", @loopback_key}, 10_000
+      assert key_answered(view) == @not_listed
+      refute render(view) =~ String.slice(@loopback_key, -4, 4)
+      assert has_element?(view, @list_models)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "the person's no reads the same words as a refused key, with the press again",
+         %{conn: conn, ctx: ctx} do
+      view = key_page(conn)
+      key_press!(view, ctx)
+      view |> element(~s([data-test="prompt-dismiss"])) |> render_click()
+      assert key_answered(view) == @not_listed
+      refute_received {:upstream, _path, _key}
+      assert has_element?(view, @list_models)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # The press's run keeps the provider's sentence to itself: the page's
+    # process is sent the class of its answer and nothing of the words.
+    @tag mode: :echo
+    test "a press's run sends the page no word of the provider's refusal",
+         %{conn: conn, ctx: ctx} do
+      view = key_page(conn)
+      key_press!(view, ctx)
+      assert :erlang.trace(view.pid, true, [:receive]) == 1
+      key_choose(view, "allow_once")
+      assert key_answered(view) == @not_listed
+      assert :erlang.trace(view.pid, false, [:receive]) == 1
+      received = received_by(view.pid)
+      assert received != []
+
+      refute Enum.any?(received, fn message ->
+               inspect(message, limit: :infinity, printable_limit: :infinity) =~
+                 ~r/echo-marker|#{String.slice(@loopback_key, -4, 4)}/
+             end)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Only the page's latest ask speaks: a press answered after a later
+    # listing was asked changes nothing the listing set, and its row reads
+    # what that listing says.
+    @tag mode: :reply
+    test "a press answered after a later listing keeps the listing's newer models",
+         %{conn: conn, ctx: ctx} do
+      view = key_page(conn)
+      key_press!(view, ctx)
+      key_choose(view, "allow_always_this_caller")
+      assert_receive {:respond, press}, 8_000
+      Sanctum.Notify.broadcast(ctx.instance, ctx.athanor_id, :athanor_changed, %{})
+      assert_receive {:respond, listing}, 8_000
+      send(listing, {:list, ["new-one", "new-two"]})
+
+      Prima.Test.Wait.wait_until(
+        fn -> elem(picker(view), 0)["openai"] == ["new-one", "new-two"] end,
+        5_000,
+        "the later listing"
+      )
+
+      newer = picker(view)
+      assert key_words_of(view) == "Connected · 2 models"
+      send(press, {:list, ["old"]})
+
+      Prima.Test.Wait.wait_until(
+        fn -> :sys.get_state(view.pid).socket.assigns.key_asks == %{} end,
+        5_000,
+        "the press's answer"
+      )
+
+      assert {picker(view), key_words_of(view)} == {newer, "Connected · 2 models"}
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    @tag mode: :reply
+    test "a press answered after a later listing refused the key leaves the refusal",
+         %{conn: conn, ctx: ctx} do
+      view = key_page(conn)
+      key_press!(view, ctx)
+      key_choose(view, "allow_always_this_caller")
+      assert_receive {:respond, press}, 8_000
+      Sanctum.Notify.broadcast(ctx.instance, ctx.athanor_id, :athanor_changed, %{})
+      assert_receive {:respond, listing}, 8_000
+      send(listing, :decline)
+
+      Prima.Test.Wait.wait_until(
+        fn -> key_words_of(view) == "Not connected" end,
+        5_000,
+        "the later refusal"
+      )
+
+      send(press, {:list, ["old"]})
+
+      Prima.Test.Wait.wait_until(
+        fn -> :sys.get_state(view.pid).socket.assigns.key_asks == %{} end,
+        5_000,
+        "the press's answer"
+      )
+
+      assert {key_words_of(view), elem(picker(view), 0)} == {"Not connected", %{}}
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Any other press that lists nothing reads as a listing that gave no
+    # answer: here the brain's own deadline, its card left open.
+    @tag deadline: "3s"
+    test "a press that runs out its deadline reads No answer, with the press again",
+         %{conn: conn, ctx: ctx} do
+      view = key_page(conn)
+      key_press!(view, ctx)
+      assert key_answered(view) == "No answer"
+      refute_received {:upstream, _path, _key}
+      assert has_element?(view, @list_models)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # The catalogue was kept before the brain was installed, so it names no
+    # reference for it: the press's models reach the crew form with their
+    # brain, as the catalogue's would.
+    @tag before_install: true
+    test "a key listed by its press is offered to the crew form", %{conn: conn, ctx: ctx} do
+      view = key_page(conn)
+      key_press!(view, ctx)
+      key_choose(view, "allow_once")
+      assert key_answered(view) == @one_model
+      assert picker(view) == {%{"openai" => ["m-test"]}, %{"openai" => "r:local.openai"}}
+      assert has_element?(view, "#aqua-new-member-open")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # An Always given on the press's card, the page closed while the
+    # provider answers: no catalogue kept from before the press outlives it.
+    @tag mode: :slow
+    test "a page closed after Always, while its provider answers, reloads listed",
+         %{conn: conn, ctx: ctx} do
+      view = key_page(conn)
+      key_press!(view, ctx)
+      key_choose(view, "allow_always_this_caller")
+      assert_receive {:upstream, "/v1/models", @loopback_key}, 10_000
+      close_page(view)
+
+      Prima.Test.Wait.wait_until(
+        fn -> Enum.all?(runs(ctx, "r:local.openai"), &terminal?/1) end,
+        10_000,
+        "closed"
+      )
+
+      key_page(conn, @one_model)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Another page read the catalogue while the press's card was open, and
+    # kept it: the press's answer drops it, so the Always given there lists.
+    test "a catalogue read while the press's card is open does not outlive its Always",
+         %{conn: conn, ctx: ctx} do
+      view = key_page(conn)
+      key_press!(view, ctx)
+      _other = key_page(conn)
+      key_choose(view, "allow_always_this_caller")
+      assert key_answered(view) == @one_model
+      key_page(conn, @one_model)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # One press out at a time: every other key's press is shown disabled
+    # while it is, and a second press of the same key runs nothing.
+    @tag two: true, mode: :slow
+    test "while one key's press is out, no other press is live", %{conn: conn, ctx: ctx} do
+      view = key_page(conn)
+      key_press!(view, ctx)
+      key_choose(view, "allow_once")
+      assert_receive {:upstream, "/v1/models", @loopback_key}, 10_000
+      assert has_element?(view, @other_list_models <> "[disabled]")
+      render_click(view, "list_models", %{"provider" => "openrouter"})
+      assert key_answered(view) == @one_model
+      assert length(runs(ctx, "r:local.open")) == 1
+      assert has_element?(view, ~s(#aqua-key-openrouter [data-test="key-state"]), "Not asked yet")
+      assert has_element?(view, @other_list_models <> ":not([disabled])")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # The press's run lost before it answered: its row reads as a listing
+    # that gave no answer, and every key's press is offered again.
+    @tag two: true, mode: :slow
+    test "a press whose run is lost ends Asking, and every key may be pressed again",
+         %{conn: conn, ctx: ctx} do
+      view = key_page(conn)
+      key_press!(view, ctx)
+      key_choose(view, "allow_once")
+      assert_receive {:upstream, "/v1/models", @loopback_key}, 10_000
+      [press] = watched_tasks(view)
+      Process.exit(press, :kill)
+
+      Prima.Test.Wait.wait_until(
+        fn -> key_words_of(view) == "No answer" end,
+        5_000,
+        "the lost press"
+      )
+
+      assert has_element?(view, @list_models)
+      view |> element(@other_list_models) |> render_click()
+      other = ~s(#aqua-key-openrouter [data-test="key-state"])
+      assert has_element?(view, other, "Asking…")
+
+      # Its card answered, so no run is left waiting on it.
+      Prima.Test.Wait.wait_until(
+        fn -> has_element?(view, ~s([data-test="prompt-dismiss"])) end,
+        10_000,
+        "the second key's card"
+      )
+
+      view |> element(~s([data-test="prompt-dismiss"])) |> render_click()
+
+      Prima.Test.Wait.wait_until(
+        fn -> not has_element?(view, other, "Asking…") end,
+        10_000,
+        "the second key's answer"
+      )
+
+      assert has_element?(view, other, "or openrouter refused the key.")
+      Cyfr.Test.Sandbox.end_views()
+    end
+  end
+
+  # The shipped OpenAI brain published as `name`, its calls sent to the
+  # test's provider on loopback: the base address is swapped in place, so
+  # the release is the shipped one but for where it calls.
+  defp loopback_brain!(ctx, port, name, deadline) do
+    seed = Path.expand("../../../../../seed/entries/local/r/openai/2.0.2", __DIR__)
+    base = "http://127.0.0.1:#{port}"
+    assert byte_size(base) == byte_size("https://api.openai.com")
+
+    wasm =
+      :binary.replace(File.read!(Path.join(seed, "reagent.wasm")), "https://api.openai.com", base)
+
+    files =
+      for path <- Path.wildcard(Path.join(seed, "wit/**/*.wit")),
+          do: {Path.split(Path.relative_to(path, seed)), File.read!(path)}
+
+    manifest =
+      Path.join(seed, "cyfr-manifest.json")
+      |> File.read!()
+      |> Jason.decode!()
+      |> Map.merge(%{"name" => name, "version" => "0.1.7"})
+      |> put_in(["needs", "api_key", "hosts"], ["127.0.0.1"])
+      |> put_in(["defaults", "base_url"], base)
+      |> put_in(["caps", "limits", "timeout"], deadline)
+      |> put_in(["caps", "egress"], %{
+        "domains" => ["127.0.0.1"],
+        "private_ips" => ["127.0.0.1"],
+        "methods" => ["GET"],
+        "schemes" => ["http"]
+      })
+
+    {:ok, _} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        wasm,
+        %{
+          name: name,
+          version: "0.1.7",
+          description: "A loopback model",
+          manifest: Jason.encode!(manifest)
+        },
+        unit_files: files
+      )
+
+    :ok
+  end
+
+  # The Aqua page once its first listing has answered, its openai key's row
+  # reading `expected`.
+  defp key_page(conn, expected \\ "Not asked yet") do
+    {view, _html} = mount_athanor(conn, "/aqua")
+
+    Prima.Test.Wait.wait_until(
+      fn -> key_words_of(view) != "Asking…" end,
+      8_000,
+      "the first listing"
+    )
+
+    assert key_words_of(view) == expected
+    view
+  end
+
+  defp key_words_of(view) do
+    view
+    |> element(@key_state)
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.text()
+    |> String.trim()
+  end
+
+  # The openai key's List its models pressed: its run asks the person, as
+  # Aqua, on their ordinary credential card.
+  defp key_press!(view, ctx) do
+    view |> element(@list_models) |> render_click()
+    card = ~s([data-test="question"][data-line="credential"])
+    Prima.Test.Wait.wait_until(fn -> has_element?(view, card) end, 10_000, "the credential card")
+    assert key_words_of(view) == "Asking…"
+    assert {:ok, [%{preview: %{caller: "agent:aqua"}}]} = Sanctum.Questions.pending(ctx)
+  end
+
+  defp key_choose(view, choice),
+    do:
+      view
+      |> element(~s([data-test="question-choice"][data-choice="#{choice}"]))
+      |> render_click()
+
+  defp key_answered(view) do
+    Prima.Test.Wait.wait_until(
+      fn -> key_words_of(view) != "Asking…" end,
+      12_000,
+      "the press's answer"
+    )
+
+    key_words_of(view)
+  end
+
+  # The page gone as a closed tab goes, its tasks not awaited.
+  defp close_page(view) do
+    {_ref, _topic, proxy} = view.proxy
+    Process.unlink(proxy)
+    :sys.replace_state(view.pid, &%{&1 | await_asyncs_on_graceful_shutdown: false})
+    GenServer.stop(view.pid, {:shutdown, :closed}, 9_000)
+  end
+
+  # The tasks the page started and watches.
+  defp watched_tasks(view) do
+    {:monitors, monitors} = Process.info(view.pid, :monitors)
+
+    for {:process, task} <- monitors,
+        {:dictionary, dict} <- [Process.info(task, :dictionary)],
+        [caller | _] <- [dict[:"$callers"]],
+        caller == view.pid,
+        do: task
+  end
+
+  defp terminal?(run), do: Prima.ExecutionState.terminal?(run.status)
+
+  # What `pid`'s receives traced to this test carried, oldest first.
+  defp received_by(pid) do
+    receive do
+      {:trace, ^pid, :receive, message} -> [message | received_by(pid)]
+    after
+      0 -> []
+    end
+  end
 end

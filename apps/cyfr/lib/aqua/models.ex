@@ -304,7 +304,8 @@ defmodule Aqua.Models do
   # caller (`console_lines/2`), as the host will decide each of them
   # (`Sanctum.Questions.allows/4`): so it opens no card and waits on
   # nobody, and a brain no answer covers yet is not asked until the
-  # person's first turn on it has asked and been answered.
+  # person asks it: their first turn on it, or its List its models
+  # (`models/2`).
   defp answered(ctx, resolved) do
     caller = Prima.Question.Caller.encode({:agent, Prima.AgentRef.soul_name()})
 
@@ -473,7 +474,8 @@ defmodule Aqua.Models do
   answers already cover the line that run raises: it opens no card and
   waits on nobody. A brain no answer covers yet is not run, and no run is
   recorded for it: it is listed in `refs` alone, with no models, until
-  the person's first turn on it has asked and been answered. A brain
+  the person asks it and answers: their first turn on it, or its List
+  its models (`models/2`). A brain
   whose release or need could not be read is listed under `errors` with
   its sentence; a run's own refusal is the brain's row.
 
@@ -568,16 +570,27 @@ defmodule Aqua.Models do
   @doc """
   The brain `ref` (one of `brains/0`, by name or at an installed
   release) asked for its models once, at its newest installed release
-  for a name, as `catalogue/1` asks it: `{:ok, ids}`; `:unasked` when no
-  standing answer covers its line yet, and nothing ran;
-  `{:refused, sentence}` with the provider's own words when it declined,
-  as a key it does not take declines; or `{:error, sentence}` when it
-  listed nothing and declined nothing: a brain not installed, a run that
-  broke or was never made, or an answer that is no list.
+  for a name, as `catalogue/1` asks it but on the person's demand: run as
+  Aqua whether or not a standing answer covers its line, so a line no
+  answer covers asks the person, and in a person's own context (origin
+  `interactive`) its card waits on their screen until the run's deadline.
+  `{:ok, ids}`; `{:refused, sentence}` with the provider's own words
+  when it declined, as a key it does not take declines and as the shipped
+  brains answer the person's no to its line; or `{:error, sentence}` when it
+  listed nothing and declined nothing: a caller that may not read the
+  athanor's entries, a brain not installed, a run that broke or was never
+  made, or an answer that is no list. The Aqua page's List its models.
   """
   @spec models(Context.t(), String.t()) ::
-          {:ok, [String.t()]} | :unasked | {:refused, String.t()} | {:error, String.t()}
-  def models(%Context{} = ctx, ref) when is_binary(ref), do: list_models(ctx, ref)
+          {:ok, [String.t()]} | {:refused, String.t()} | {:error, String.t()}
+  def models(%Context{} = ctx, ref) when is_binary(ref) do
+    with :ok <- reader(ctx),
+         {:ok, resolved} <- release(ctx, ref) do
+      listed(run_as_aqua(ctx, resolved, Aqua.ModelChat.models()))
+    else
+      {:error, reason} -> {:error, refusal_text(reason)}
+    end
+  end
 
   @typedoc """
   A brain the athanor can connect (`providers/1`): its `provider` (as

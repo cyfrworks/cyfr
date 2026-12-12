@@ -39,7 +39,15 @@ defmodule PrismWeb.AquaLive do
   and checks that it answers, the program's row made first where none
   stands, which the person confirms in the page's system layer
   (`PrismWeb.SystemLayer`); a key's Add key or Change key leads to the
-  Vault page, where the key is made or replaced. Check again checks
+  Vault page, where the key is made or replaced. A saved key no answer
+  of the person's covers yet reads Not asked yet: the page's listing runs
+  nothing for it, and its List its models asks its brain for its models
+  once, as Aqua (`Aqua.models/2`), so its line asks the person on their
+  ordinary card. Its models stand as the row's answer here, as the
+  page's listing would set them; a press that lists nothing reads CYFR's
+  own words for its class of answer, with the press again, never a
+  provider's sentence and never the catalogue's refused row.
+  Check again checks
   every installed program once (`programs.test`), and the panel says
   when the last check was. Which crew member Aqua runs on is a mark on
   that member's row, and each other member's row offers Run Aqua on it
@@ -110,6 +118,10 @@ defmodule PrismWeb.AquaLive do
       |> assign(:models_loaded, false)
       # The last listing answered that the models could not be read.
       |> assign(:models_unread, false)
+      # A key's List its models, by provider: `{:asking, monitor}` while
+      # its run is out, `{:failed, :refused | :no_answer}` once it listed
+      # nothing.
+      |> assign(:key_asks, %{})
       # Programs and keys: the brains the page offers, how the roster's
       # brains stand, the program brains, each one's listing once a press
       # asked for it, the programs waiting, in the order they run
@@ -223,6 +235,17 @@ defmodule PrismWeb.AquaLive do
      |> load_models()}
   end
 
+  # List its models: the key's brain asked for its models once, as Aqua,
+  # on this press alone (`Aqua.models/2`), its line asking the person on
+  # their card when no answer of theirs covers it yet. One key is asked at
+  # a time.
+  def handle_event("list_models", %{"provider" => provider}, socket) when is_binary(provider) do
+    case listable(socket.assigns, provider) do
+      %{ref: ref} -> {:noreply, list_models(socket, provider, ref)}
+      nil -> {:noreply, socket}
+    end
+  end
+
   # What a row says beside its button, by the row's name.
   defp said(socket, row, kind, sentence),
     do: update(socket, :said, &Map.put(&1, row, {kind, sentence}))
@@ -332,6 +355,32 @@ defmodule PrismWeb.AquaLive do
       ),
       do: {:noreply, socket |> assign(:out, nil) |> lost(doing)}
 
+  # What a key's List its models answered stands as its row's answer on
+  # this page, unless a later ask was made since. The kept catalogue is
+  # dropped again, so a catalogue read while its card was open does not
+  # outlive an always given there.
+  def handle_info({:list_models, tag, provider, ref, ask, answer}, socket) do
+    socket = asked_out(socket)
+
+    CyfrWeb.ContextGuard.deliver(socket, tag, fn socket ->
+      ctx = socket.assigns.context
+      PrismWeb.ModelCatalog.forget(ctx.instance, ctx.athanor_id)
+      {:noreply, key_listed(socket, provider, ref, ask, answer)}
+    end)
+  end
+
+  # A key's List its models lost before it answered: its row reads as a
+  # listing that gave no answer, and every key's press is offered again.
+  def handle_info({:DOWN, monitor, :process, _pid, _reason} = down, socket) do
+    case Enum.find(socket.assigns.key_asks, fn {_provider, ask} -> ask == {:asking, monitor} end) do
+      {provider, _asking} ->
+        {:noreply, update(socket, :key_asks, &Map.put(&1, provider, {:failed, :no_answer}))}
+
+      nil ->
+        unexpected(down, socket)
+    end
+  end
+
   def handle_info(%Cyfr.Bus.Program{}, socket), do: {:noreply, socket}
 
   # A model reagent arrived (or did not): the agents section reads its
@@ -362,13 +411,116 @@ defmodule PrismWeb.AquaLive do
       else: {:noreply, assign(socket, :models_loaded, true)}
   end
 
-  def handle_info(msg, socket) do
+  def handle_info(msg, socket), do: unexpected(msg, socket)
+
+  defp unexpected(msg, socket) do
     Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)
     {:noreply, socket}
   end
 
   # One more ask of this page.
   defp asked(socket), do: update(socket, :asks, &(&1 + 1))
+
+  # The key a List its models names: a saved key no answer has listed
+  # yet, or one its last press listed nothing for.
+  defp listable(assigns, provider) do
+    with [] <- asking(assigns),
+         {:ok, keys} <- assigns.providers,
+         %{} = key <- Enum.find(keys, &(&1.provider == provider)),
+         true <- listable?(Map.put(key, :answer, answer(key, assigns))) do
+      key
+    else
+      _none -> nil
+    end
+  end
+
+  # The press's run, off the page's process and watched: it ends with the
+  # page (`while_shown/2`), and its loss ends Asking on its row. It is one
+  # of the page's asks, numbered as a listing is (`asked/1`), so only the
+  # latest ask speaks. The kept catalogue is dropped as it starts, so no
+  # catalogue read before an answer given on its card outlives the press.
+  # The run answers the page the class of its answer alone: a provider's
+  # words never leave it.
+  defp list_models(socket, provider, ref) do
+    socket = asked(socket)
+    ask = socket.assigns.asks
+    ctx = socket.assigns.context
+    tag = CyfrWeb.ContextGuard.capture(ctx)
+    page = self()
+    PrismWeb.ModelCatalog.forget(ctx.instance, ctx.athanor_id)
+
+    case Task.Supervisor.start_child(Prism.TaskSupervisor, fn ->
+           answer = while_shown(page, fn -> listed_class(Aqua.models(ctx, ref)) end)
+           send(page, {:list_models, tag, provider, ref, ask, answer})
+         end) do
+      {:ok, task} -> put_key_ask(socket, provider, {:asking, Process.monitor(task)})
+      {:error, _refused} -> put_key_ask(socket, provider, {:failed, :no_answer})
+    end
+  end
+
+  defp put_key_ask(socket, provider, ask),
+    do: update(socket, :key_asks, &Map.put(&1, provider, ask))
+
+  # The key whose List its models is out, and the page once it is back.
+  defp asking(assigns), do: for({provider, {:asking, _monitor}} <- assigns.key_asks, do: provider)
+
+  defp asked_out(socket) do
+    for {_provider, {:asking, monitor}} <- socket.assigns.key_asks,
+        do: Process.demonitor(monitor, [:flush])
+
+    update(
+      socket,
+      :key_asks,
+      &Map.reject(&1, fn {_provider, ask} -> match?({:asking, _}, ask) end)
+    )
+  end
+
+  defp listable?(key),
+    do: key.state == :ready and key.need != nil and brain_state(key) in [:unasked, :failed]
+
+  # A press's answer, its sentence left behind: a provider's words may
+  # carry part of a key, and a shared key's is never the recipient's to
+  # see. The person's no and a key the provider refused are one class.
+  defp listed_class({:ok, ids}), do: {:ok, ids}
+  defp listed_class({:refused, _sentence}), do: :refused
+  defp listed_class({:error, _sentence}), do: :no_answer
+
+  # An answer of an earlier ask changes nothing: its row reads what the
+  # page's latest listing says of the key.
+  defp key_listed(%{assigns: %{asks: asks}} = socket, _provider, _ref, ask, _answer)
+       when ask < asks,
+       do: socket
+
+  # A press's models, applied as the page's listing applies the
+  # catalogue's (`put_listing/2`): with the brain they name, over every other
+  # provider's.
+  defp key_listed(socket, provider, ref, _ask, {:ok, ids}) do
+    one =
+      PrismWeb.ModelCatalog.parse(%{"models" => %{provider => ids}, "refs" => %{provider => ref}})
+
+    held = socket.assigns
+
+    put_listing(socket, %{
+      models: Map.merge(held.models_by_provider, one.models),
+      refs: Map.merge(held.brain_refs, one.refs),
+      errors: Map.delete(held.model_errors, provider),
+      refused: Map.delete(held.model_refused, provider)
+    })
+  end
+
+  # A press that listed nothing: its row reads its class.
+  defp key_listed(socket, provider, _ref, _ask, class),
+    do: put_key_ask(socket, provider, {:failed, class})
+
+  # A listing on the page: the catalogue's whole (`models_loaded/3`), or a
+  # key's press over the rest (`key_listed/5`).
+  defp put_listing(socket, parsed) do
+    socket
+    |> assign(:models_by_provider, parsed.models)
+    |> assign(:brain_refs, parsed.refs)
+    |> assign(:model_errors, parsed.errors)
+    |> assign(:model_refused, parsed.refused)
+  end
 
   # An entry's identity: its reference without a version.
   defp identity(ref) when is_binary(ref) do
@@ -402,14 +554,9 @@ defmodule PrismWeb.AquaLive do
     do: {:noreply, socket}
 
   defp models_loaded(socket, _ask, {:ok, result}) do
-    parsed = PrismWeb.ModelCatalog.parse(result)
-
     {:noreply,
      socket
-     |> assign(:models_by_provider, parsed.models)
-     |> assign(:brain_refs, parsed.refs)
-     |> assign(:model_errors, parsed.errors)
-     |> assign(:model_refused, parsed.refused)
+     |> put_listing(PrismWeb.ModelCatalog.parse(result))
      |> assign(:models_loaded, true)
      |> assign(:models_unread, false)}
   end
@@ -862,7 +1009,8 @@ defmodule PrismWeb.AquaLive do
   in; Checking while it is asked. Then a row for each key: no key, with
   Add key; a saved key as its provider answered its `models` call
   (`brain_state/1`), with Change key for the person's own, each leading
-  to the Vault page. What a row's button caused is said under that row. The
+  to the Vault page, or, never asked or its last press answering no list, with List
+  its models. What a row's button caused is said under that row. The
   heading says when the programs were last checked, with Check again.
   """
   attr :programs, :any, required: true
@@ -877,6 +1025,7 @@ defmodule PrismWeb.AquaLive do
   attr :models_loaded, :boolean, required: true
   attr :models_unread, :boolean, required: true
   attr :models_by_provider, :map, required: true
+  attr :key_asks, :map, default: %{}
 
   def programs_panel(assigns) do
     keys =
@@ -897,6 +1046,7 @@ defmodule PrismWeb.AquaLive do
     assigns =
       assigns
       |> assign(:keys, keys)
+      |> assign(:pressing, asking(assigns) != [])
       |> assign(:rows, programs)
       |> assign(:installed, installed)
       |> assign(:checked, checked)
@@ -1000,7 +1150,7 @@ defmodule PrismWeb.AquaLive do
                 {key_words(key)}
               </span>
               <span class="justify-self-end">
-                <.key_button key={key} athanor={@athanor} />
+                <.key_button key={key} athanor={@athanor} pressing={@pressing} />
               </span>
             </div>
             <.row_said :if={said = @said[key.provider]} said={said} />
@@ -1049,12 +1199,25 @@ defmodule PrismWeb.AquaLive do
   end
 
   attr :key, :map, required: true
+  attr :pressing, :boolean, default: false
   attr :athanor, :any, required: true
 
-  # A key row's one button, leading to the Vault page: Add key, or Change
-  # key for the person's own saved key.
+  # A key row's buttons: List its models where a press may ask it, shown
+  # disabled while another key's is out, and the way to the Vault page,
+  # Add key, or Change key for the person's own saved key.
   defp key_button(assigns) do
     ~H"""
+    <button
+      :if={listable?(@key)}
+      type="button"
+      disabled={@pressing}
+      phx-click="list_models"
+      phx-value-provider={@key.provider}
+      data-test="list-models"
+      class="rounded border border-gray-700 hover:bg-gray-800 px-3 py-1 text-xs font-medium text-gray-100"
+    >
+      List its models
+    </button>
     <%= cond do %>
       <% @key.shared -> %>
       <% @key.state == :needs_key -> %>
@@ -1128,7 +1291,8 @@ defmodule PrismWeb.AquaLive do
       :connected -> "Connected · " <> count(elem(key.answer, 1))
       :asking -> "Asking…"
       :unread -> "Not read"
-      _other -> standing_line(key) || "Key saved"
+      :failed -> failed_line(key)
+      _other -> standing_line(key)
     end
   end
 
@@ -1177,11 +1341,16 @@ defmodule PrismWeb.AquaLive do
       sentence = assigns.model_errors[provider] -> {:error, sentence}
       assigns.models_unread -> :unread
       not assigns.models_loaded -> :asking
+      asked = assigns.key_asks[provider] -> pressed(asked)
       true -> nil
     end
   end
 
   defp answer(_brain, _assigns), do: nil
+
+  # A key's press as its row reads it.
+  defp pressed({:asking, _monitor}), do: :asking
+  defp pressed(failed), do: failed
 
   # How a brain whose key is saved stands: a key bound is not a key the
   # provider takes, and only models to choose from say connected.
@@ -1191,19 +1360,29 @@ defmodule PrismWeb.AquaLive do
   defp brain_state(%{answer: {:error, _sentence}}), do: :no_answer
   defp brain_state(%{answer: :asking}), do: :asking
   defp brain_state(%{answer: :unread}), do: :unread
+  defp brain_state(%{answer: {:failed, _class}}), do: :failed
   defp brain_state(_unasked), do: :unasked
 
   # The states no crew member can work on.
-  defp down?(state), do: state in [:no_models, :not_connected, :no_answer]
+  defp down?(state), do: state in [:no_models, :not_connected, :no_answer, :failed]
+
+  # What a listing that gave no answer reads, the catalogue's or a press's.
+  @no_answer "No answer"
+
+  # A press that listed nothing, in CYFR's words for its class: a refusal,
+  # or what a listing that gave no answer reads.
+  defp failed_line(%{provider: provider, answer: {:failed, :refused}}),
+    do: "Not listed: the call was not allowed, or #{provider} refused the key."
+
+  defp failed_line(_no_answer), do: @no_answer
 
   defp standing_line(brain) do
     case {brain_state(brain), brain} do
       {:no_models, _brain} -> "No models"
       {:not_connected, _brain} -> "Not connected"
-      {:no_answer, _brain} -> "No answer"
-      {:unasked, %{shared: shared}} when not is_nil(shared) -> "Not asked yet"
+      {:no_answer, _brain} -> @no_answer
       {:unasked, %{need: nil}} -> "Ready"
-      _saved -> nil
+      {:unasked, _brain} -> "Not asked yet"
     end
   end
 
@@ -1278,6 +1457,7 @@ defmodule PrismWeb.AquaLive do
           models_loaded={@models_loaded}
           models_unread={@models_unread}
           models_by_provider={@models_by_provider}
+          key_asks={@key_asks}
         />
 
         <.live_component

@@ -77,6 +77,32 @@ defmodule Aqua.ModelsListingTest do
     assert length(executions(ctx)) == listed + 1
   end
 
+  # The Aqua page's List its models: the catalogue runs nothing for a key
+  # no answer covers, and the person's press runs the brain once as Aqua,
+  # in their own watched context, so its line asks them on their card.
+  test "on the person's demand one brain is run as Aqua with no answer standing, where the " <>
+         "catalogue runs none",
+       %{ctx: ctx} do
+    install!(ctx)
+    key!(ctx, "openai-key", "sk-test-one")
+    start_supervised!({ScriptedWorker, ref: "r:local.openai", script: []})
+
+    assert {:ok, %{"models" => models, "refs" => %{"openai" => "r:local.openai"}}} =
+             Aqua.models(ctx)
+
+    assert models == %{}
+    assert executions(ctx) == []
+
+    assert {:ok, []} = Aqua.models(%{ctx | origin: :interactive}, "r:local.openai")
+    assert [run] = executions(ctx)
+    assert {run.caller, run.origin} == {"agent:aqua", "interactive"}
+    assert run.reference =~ "r:local.openai"
+
+    # A caller that may not read the athanor's entries runs nothing.
+    assert {:error, _sentence} = Aqua.models(%{ctx | authenticated: false}, "r:local.openai")
+    assert length(executions(ctx)) == 1
+  end
+
   defp always!(ctx, entry) do
     {:ok, standing} =
       Sanctum.Questions.set(
