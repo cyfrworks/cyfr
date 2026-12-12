@@ -2079,6 +2079,55 @@ defmodule Sanctum.QuestionsTest do
       assert {:error, %Prima.Refusal{reason: :undeclared}} = result
       assert standing(person.ctx, "local", "archive") == []
     end
+
+    # The mailer at 1.0.0 under `manifest`, laid in the person's tree and
+    # registered from it: its release digest.
+    defp lay_mailer!(ctx, manifest) do
+      unit =
+        Arca.Test.UnitFixtures.tenant_entry!(ctx, "r", "local", "mailer", "1.0.0",
+          manifest: manifest
+        )
+
+      {:ok, entry} = Compendium.Registry.register_from_arca(ctx, unit, force: true)
+      entry.release_digest
+    end
+
+    # A credential line's standing answer matches by the line's words, the need's key and host,
+    # so a reagent changed in place under them keeps it; making that ask again is a decision.
+    for {what, path, value} <- [
+          {"attachment header", ["needs", "key", "attach", "name"], "x-service-key"},
+          {"field", ["needs", "key", "fields"], ["different"]}
+        ] do
+      test "a reagent back with another #{what} in its need after its folder went is still " <>
+             "covered by the Always given before (matching is by the line's words)",
+           %{ctx: ctx} = person do
+        old = lay_mailer!(ctx, mailer_manifest())
+        entry = vault_entry!(ctx, "kept")
+        line = {:credential, {"key", "api.example.com"}}
+
+        ask = fn release ->
+          run = run!(person, reference: @mailer, release: release)
+          credential(person, run, 1, line, nil)
+        end
+
+        assert {:pending, ref} = ask.(old)
+
+        assert {:ok, %{state: "allowed"}} =
+                 Questions.answer(ctx, ref, always("allow"), %{vault_entry_id: entry.id})
+
+        unit = Compendium.EntryPath.version_dir("r", "local", "mailer", "1.0.0")
+        :ok = Arca.delete_tree(Context.actor(ctx), unit)
+
+        assert {:error, :not_found} =
+                 Compendium.Registry.get(ctx, "mailer", "1.0.0", "local", "r")
+
+        assert [_kept] = standing(ctx, "local", "mailer")
+
+        back = lay_mailer!(ctx, put_in(mailer_manifest(), unquote(path), unquote(value)))
+        refute back == old
+        assert {:answer, {:allowed, _entry}} = ask.(back)
+      end
+    end
   end
 
   describe "below the storage reserve's mark" do
