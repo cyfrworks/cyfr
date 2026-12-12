@@ -80,8 +80,8 @@ defmodule Aqua.Providers.Aqua do
     # needs a `:session`-rooted chain: a schedule- or key-started turn
     # writes nothing. Deleting stays a member's act alone.
     # Reset restores shipped units — one agent by name, else every
-    # edited copy. With all=true it also deletes the crew members and
-    # scrolls the athanor made.
+    # edited copy. With all=true it also deletes the crew members the
+    # athanor made. It never touches a pack of scrolls.
     Operation.tool(
       [
         Operation.new(

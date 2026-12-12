@@ -36,8 +36,8 @@ defmodule Arca.Schemas.Message do
   `waits_since` the wait it names (`Aqua.Nudge`).
 
   A call's result, a `tool_result` or a `page_result`, is `proposed`
-  when it proposes what the person saves, a scroll a turn's call answered
-  in place of writing it, which the thread shows them as a card.
+  when it offers the person a pack or a share, which the thread shows
+  them as a card.
 
   A `nudge` is the server's line to a quiet workspace thread's Aqua
   (`Aqua.Nudge`), sent by `system` and written in the server's voice:
