@@ -99,7 +99,9 @@ defmodule Sanctum.Questions do
   and its provider label for an OAuth need or a `secret` line), the
   allowed first, then ranked as the grant sheet ranked them: the need's
   provider label, the fit, own before shared, the name and the id; the
-  athanor's default for the provider is marked as a suggestion.
+  athanor's default for the provider is marked as a suggestion, and the
+  entry the run named as its connection (`named`), allowed or not, is
+  marked so.
 
   A person removes one (`forget/2`); a reagent's go in the transaction
   that removes its last installed release (`Arca.EntryStorage`). A
@@ -1546,8 +1548,9 @@ defmodule Sanctum.Questions do
 
   # The entries a waiting question's card offers: for a `credential` or
   # `secret` line, every one fitting the need the asking release
-  # declares, ranked, the ones this caller's answers allow first; none
-  # when the release can no longer be read.
+  # declares, ranked, the ones this caller's answers allow first, the
+  # one its run named marked; none when the release can no longer be
+  # read. A waiting row names an entry only as its run's connection.
   defp offered(ctx, row) do
     with {:ok, {kind, _subject} = line} when kind in @with_entry <- line(row),
          {:ok, reagent} <- reagent(row.reagent_ref),
@@ -1562,7 +1565,8 @@ defmodule Sanctum.Questions do
             entry = allowed_identity(r),
             do: entry
 
-      {:ok, Enum.map(ranked(sources, need, kind, allowed), &card_entry/1)}
+      named = allowed_identity(row)
+      {:ok, Enum.map(ranked(sources, need, kind, allowed), &card_entry(&1, named))}
     else
       {:error, :unavailable} -> {:error, :unavailable}
       _no_entries -> {:ok, []}
@@ -1573,7 +1577,7 @@ defmodule Sanctum.Questions do
   defp allowed_identity(%{share_id: id}) when is_binary(id), do: %{share_id: id}
   defp allowed_identity(_row), do: nil
 
-  defp card_entry(candidate) do
+  defp card_entry(candidate, named) do
     candidate
     |> Map.take([
       :source,
@@ -1587,6 +1591,7 @@ defmodule Sanctum.Questions do
       :suggested
     ])
     |> Map.merge(identity(candidate))
+    |> Map.put(:named, identity(candidate) == named)
   end
 
   # The entry a person's answer names: a `credential` or `secret` line's

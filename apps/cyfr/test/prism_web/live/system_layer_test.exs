@@ -2792,6 +2792,48 @@ defmodule PrismWeb.SystemLayerTest do
       end
     end
 
+    test "a question card's entry says, each as a boolean, whether it is allowed, suggested " <>
+           "and the one its run named" do
+      question = fn entry ->
+        Prompt.question(%{
+          ref: "q_entry",
+          state: "open",
+          entries: [entry],
+          preview: %{
+            "publisher" => "local",
+            "name" => "mailer",
+            "line" => "credential key api.example.com",
+            "title" => "credential",
+            "summary" => "",
+            "operation" => "GET https://api.example.com/",
+            "caller" => "person",
+            "deadline" => DateTime.to_iso8601(DateTime.add(DateTime.utc_now(), 300)),
+            "masked" => false,
+            "visitor" => nil,
+            "shared" => false
+          }
+        })
+      end
+
+      valid = %{
+        name: "first",
+        vault_entry_id: "vlt_first",
+        allowed: false,
+        suggested: true,
+        named: true
+      }
+
+      assert {:ok, %{subject: %{entries: [^valid]}}} = question.(valid)
+
+      for field <- [:allowed, :suggested, :named],
+          {why, broken} <- [
+            {"not a boolean", Map.put(valid, field, "true")},
+            {"missing", Map.delete(valid, field)}
+          ] do
+        assert question.(broken) == {:error, :invalid_prompt}, "#{field} #{why}"
+      end
+    end
+
     test "every prompt kind's description begins with the prompt's own text", %{view: view} do
       prompts = every_kind()
       assert Enum.sort(Map.keys(prompts)) == Enum.sort(Prompt.kinds())

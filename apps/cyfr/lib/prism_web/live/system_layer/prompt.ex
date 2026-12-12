@@ -62,8 +62,9 @@ defmodule PrismWeb.SystemLayer.Prompt do
       `:approval`, as `question.pending` lists it: its `ref`, its `state`
       (`open`, or `left` by a run nobody watched), the `entries` its card
       offers (`Sanctum.Questions.pending/2`: for a `credential` or
-      `secret` line each its `name`, `allowed` and `suggested`, and its
-      `vault_entry_id` or `share_id`; none for any other line), and its
+      `secret` line each its `name`, `allowed`, `suggested` and `named`
+      (the entry its run named), and its `vault_entry_id` or `share_id`;
+      none for any other line), and its
       preview (`Prima.Question.Preview`) read under the reader's own
       session: the asker's `publisher` and `name`, the `line` it asks to
       cross (`Prima.Question.Line`'s text) and its `title`, the reagent's
@@ -411,10 +412,10 @@ defmodule PrismWeb.SystemLayer.Prompt do
   defp text?(text), do: is_binary(text) and String.valid?(text)
 
   # An entry a question's card offers: its name, whether an answer allows
-  # it and whether it is the athanor's default, and one own entry's or
-  # share's id.
-  defp offered_entry?(%{name: name, allowed: allowed, suggested: suggested} = entry)
-       when is_boolean(allowed) and is_boolean(suggested) do
+  # it, whether it is the athanor's default and whether its run named it,
+  # and one own entry's or share's id.
+  defp offered_entry?(%{name: name, allowed: allowed, suggested: suggested, named: named} = entry)
+       when is_boolean(allowed) and is_boolean(suggested) and is_boolean(named) do
     text?(name) and
       case entry do
         %{vault_entry_id: id} when not is_map_key(entry, :share_id) -> ref?(id)

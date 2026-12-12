@@ -54,9 +54,10 @@ defmodule PrismWeb.SystemLayer.Question do
   need as the question's owner ranks them (`Sanctum.Questions`): the ones
   this caller's answers already allow first, each marked, and the
   athanor's default for the provider marked as a suggestion. One is
-  chosen as the card opens, the first allowed, else the suggestion, else
-  the first; a press chooses another. An allow names the chosen entry. A
-  card with no fitting entry says so and offers no allow.
+  chosen as the card opens, the one the run named as its connection,
+  else the first allowed, else the suggestion, else the first; a press
+  chooses another. An allow names the chosen entry. A card with no
+  fitting entry says so and offers no allow.
 
   The choices (`offered/1`, each named for the answer it sends,
   `answer/1`), under "Allow this?", in a group named for the caller that
@@ -64,14 +65,17 @@ defmodule PrismWeb.SystemLayer.Question do
   lets this one call through and keeps nothing, and "Always", which
   covers this caller alone. No card offers an answer for every caller. A
   question its run left (`left`, nobody watching it) takes "Always"
-  alone. A caller CYFR does not know cannot be named in an answer that
-  lasts, so its card offers "This time only" alone. Once an answer that
-  lasts is refused because no installed version of the reagent stands
-  for it, the card offers only "This time only" (`once_only`, kept on
-  the shown prompt by the layer, so it ends with the prompt) and says so
-  (`once_only_words/1`). The card's "Don't allow" is no, once
-  (`dismissal/0`); its × or Escape puts it away, deciding nothing
-  (`PrismWeb.SystemLayer`).
+  alone, and its words say what each does: "Always" lets the next run
+  through (on a `credential` or `secret` line, the next that uses the
+  entry chosen), "Don't allow" puts the card away and keeps nothing, so
+  the next run asks again. A caller CYFR does not know cannot be named in an
+  answer that lasts, so its card offers "This time only" alone. Once an
+  answer that lasts is refused because no installed version of the
+  reagent stands for it, the card offers only "This time only"
+  (`once_only`, kept on the shown prompt by the layer, so it ends with
+  the prompt) and says so (`once_only_words/1`). The card's "Don't
+  allow" is no, once (`dismissal/0`); its × or Escape puts it away,
+  deciding nothing (`PrismWeb.SystemLayer`).
 
   No button is drawn filled, so no answer, the one that lasts least of
   all, looks like the card's default.
@@ -94,7 +98,8 @@ defmodule PrismWeb.SystemLayer.Question do
   The card's kept choice: whether only an answer given once is left
   (`once_only`), and the entry an allow names (`entry`, an own entry's
   or a share's identity, nil on a line that names none). As the card
-  opens, the first allowed entry, else the suggested one, else the first.
+  opens, the entry the run named, else the first allowed, else the
+  suggested one, else the first.
   """
   @spec choice(map()) :: %{once_only: boolean(), entry: map() | nil}
   def choice(%{choice: choice}), do: choice
@@ -102,7 +107,8 @@ defmodule PrismWeb.SystemLayer.Question do
 
   defp first_entry(%{entries: [_ | _] = entries}) do
     chosen =
-      Enum.find(entries, & &1.allowed) || Enum.find(entries, & &1.suggested) || hd(entries)
+      Enum.find(entries, & &1.named) || Enum.find(entries, & &1.allowed) ||
+        Enum.find(entries, & &1.suggested) || hd(entries)
 
     identity(chosen)
   end
@@ -457,7 +463,7 @@ defmodule PrismWeb.SystemLayer.Question do
         masked of the value. Allow it only for a reagent you trust with this secret.
       </p>
       <p :if={left?(@subject)} class="mb-3 text-sm text-gray-300" data-test="question-left">
-        {left_words(@always, visitor(@subject))}
+        {left_words(@always, visitor(@subject), entry_line?(@subject))}
       </p>
       <%!-- An answer that lasts on a shared tincture's line serves
         everyone it is shared with, so the card says so. --%>
@@ -686,21 +692,35 @@ defmodule PrismWeb.SystemLayer.Question do
     """
   end
 
-  # What a left card says of itself: Always only where the card offers it.
-  defp left_words(true = _always_offered, nil),
+  # What a left card says of itself: Always only where the card offers
+  # it, and Don't allow, which every left card offers, as no once.
+  defp left_words(true = _always_offered, nil, entry?),
     do:
       "Nobody was watching this run, so it stopped here. This waits for your answer: " <>
-        "Always lets its next run through."
+        left_always("its next run", entry?) <> " " <> left_no("its next run")
 
-  defp left_words(false, nil), do: "Nobody was watching this run, so it stopped here."
+  defp left_words(false, nil, _entry?),
+    do: "Nobody was watching this run, so it stopped here. " <> left_no("its next run")
 
   # A visit's run was watched by its visitor, who waits for the answer.
-  defp left_words(true, visitor),
+  defp left_words(true, visitor, entry?),
     do:
-      "#{visitor} is waiting for you, so the visit stopped here. Always lets their next " <>
-        "visit through."
+      "#{visitor} is waiting for you, so the visit stopped here. " <>
+        left_always("their next visit", entry?) <> " " <> left_no("their next visit")
 
-  defp left_words(false, visitor), do: "#{visitor} is waiting for you, so the visit stopped here."
+  defp left_words(false, visitor, _entry?),
+    do:
+      "#{visitor} is waiting for you, so the visit stopped here. " <> left_no("their next visit")
+
+  # On a line whose allow names an entry, Always allows the entry chosen
+  # and no more (`Sanctum.Questions`): a run that uses another, or names
+  # none while several are allowed, still asks.
+  defp left_always(next, false = _entry_line), do: "Always lets #{next} through."
+
+  defp left_always(next, true),
+    do: "Always lets through #{next} that uses the entry chosen here."
+
+  defp left_no(next), do: "Don't allow puts it away and keeps nothing: #{next} asks again."
 
   defp label(@once), do: "This time only"
   defp label(@always), do: "Always"

@@ -1684,21 +1684,24 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       assert LazyHTML.attribute(first, "data-suggested") == []
       assert LazyHTML.attribute(second, "data-allowed") == []
       assert LazyHTML.attribute(second, "data-suggested") != []
-      # The allowed one is chosen as the card opens.
-      assert LazyHTML.attribute(first, "aria-checked") == ["true"]
-      assert LazyHTML.attribute(second, "aria-checked") == ["false"]
+      # The entry the run named is chosen as the card opens.
+      assert LazyHTML.attribute(first, "aria-checked") == ["false"]
+      assert LazyHTML.attribute(second, "aria-checked") == ["true"]
 
-      # The person chooses the default, then answers always: the answer
-      # names it.
-      view
-      |> element(~s([data-test="question-entry"][data-entry="#{entry_value(default)}"]))
-      |> render_click()
+      # A press chooses another, and another press the named one again.
+      for chosen <- [allowed, default] do
+        view
+        |> element(~s([data-test="question-entry"][data-entry="#{entry_value(chosen)}"]))
+        |> render_click()
 
-      assert has_element?(
-               view,
-               ~s([data-test="question-entry"][data-entry="#{entry_value(default)}"][aria-checked="true"])
-             )
+        assert has_element?(
+                 view,
+                 ~s([data-test="question-entry"][data-entry="#{entry_value(chosen)}"][aria-checked="true"])
+               )
+      end
 
+      # Always names the entry chosen, so the next run naming it passes
+      # unasked.
       choose(view, "allow_always_this_caller")
       assert_receive {:answered, ^ref}
       assert Q.row(setup.ctx, ref).state == "allowed"
@@ -1706,7 +1709,95 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       assert Enum.sort(Enum.map(Q.standing(setup.ctx, "mailer"), & &1.vault_entry_id)) ==
                Enum.sort([allowed.id, default.id])
 
+      assert {:answer, {:allowed, %{vault_entry_id: used}}} =
+               Sanctum.Questions.ask(
+                 %{setup.ctx | origin: :interactive},
+                 Q.run!(setup.ctx, reagent),
+                 1,
+                 Q.request(
+                   line: {:credential, {"key", "api.example.com"}},
+                   summary: line,
+                   operation: line,
+                   connection: "first"
+                 )
+               )
+
+      assert used == default.id
+
       end_views()
+    end
+
+    # Always on a credential line allows the entry chosen and nothing
+    # more: a run of the same caller that uses another entry, or names
+    # none while several are allowed, still asks, so a left card promises
+    # only the run that uses the entry chosen.
+    for named <- [nil, "spare"] do
+      test "a left credential card's Always promises the next run that uses the entry chosen, " <>
+             "the run naming #{inspect(named)}",
+           setup do
+        reagent = mailer!(setup.ctx)
+        main = key_entry!(setup.ctx, "main")
+        spare = key_entry!(setup.ctx, "spare")
+        line = "credential key api.example.com"
+
+        allow = fn entry ->
+          {:ok, _standing} =
+            Sanctum.Questions.set(
+              setup.ctx,
+              "local",
+              "mailer",
+              line,
+              Sanctum.Questions.line_digest(line),
+              %Prima.Question.Standing{effect: :allow, caller: :person},
+              %{vault_entry_id: entry.id}
+            )
+        end
+
+        allow.(main)
+        if is_nil(unquote(named)), do: allow.(spare)
+
+        ask = fn connection ->
+          request =
+            Q.request(
+              line: {:credential, {"key", "api.example.com"}},
+              summary: line,
+              operation: line,
+              connection: connection
+            )
+
+          Sanctum.Questions.ask(
+            %{setup.ctx | origin: :schedule},
+            Q.run!(setup.ctx, reagent),
+            1,
+            request
+          )
+        end
+
+        view = screen!(setup)
+        assert {:answer, :asked} = ask.(unquote(named))
+        {:ok, [%{ref: ref, state: "left"}]} = Sanctum.Questions.pending(setup.ctx)
+        shows!(view, Prompt.question_id(ref))
+
+        assert has_element?(
+                 view,
+                 ~s([data-test="question-left"]),
+                 "Always lets through its next run that uses the entry chosen here."
+               )
+
+        # The person chooses main, already allowed, and answers Always.
+        view
+        |> element(~s([data-test="question-entry"][data-entry="#{entry_value(main)}"]))
+        |> render_click()
+
+        choose(view, "allow_always_this_caller")
+        assert_receive {:answered, ^ref}
+
+        # A run that uses main passes; the same run as before asks again.
+        assert {:answer, {:allowed, %{vault_entry_id: used}}} = ask.("main")
+        assert used == main.id
+        assert {:answer, :asked} = ask.(unquote(named))
+        end_views()
+      end
     end
 
     test "an entry the card does not offer is never chosen", setup do
@@ -1833,6 +1924,45 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       end_views()
     end
 
+    test "Don't allow on a left card keeps nothing: a new screen draws no card, and the next " <>
+           "unwatched run leaves a new one",
+         setup do
+      view = screen!(setup)
+
+      left! = fn ->
+        run = Q.run!(setup.ctx, setup.reagent)
+
+        assert {:answer, :asked} =
+                 Sanctum.Questions.ask(%{setup.ctx | origin: :schedule}, run, 1, Q.request())
+
+        {:ok, %{ref: ref, state: "left"}} =
+          Arca.Questions.by_key(Context.actor(setup.ctx), setup.user.user_id, run.attempt_id, 1)
+
+        ref
+      end
+
+      ref = left!.()
+      id = Prompt.question_id(ref)
+      shows!(view, id)
+
+      view |> element(~s([data-test="prompt-dismiss"])) |> render_click()
+      assert_receive {:answered, ^ref}
+      assert %{state: "denied", standing_answer_id: nil} = Q.row(setup.ctx, ref)
+      assert Q.standing(setup.ctx) == []
+      assert open_prompt(view) == nil
+
+      # It waits no more: a screen opened now draws no card.
+      again = screen!(setup)
+      assert open_prompt(again) == nil
+
+      # The next run that meets the line asks again, on a new card.
+      next = left!.()
+      assert next != ref
+      shows!(again, Prompt.question_id(next))
+      assert has_element?(again, ~s([data-test="question"][data-state="left"]))
+      end_views()
+    end
+
     # A left question waits past its run's deadline, for its answer alone.
     test "a question its run left counts down to nothing and says it waits for an answer",
          setup do
@@ -1853,7 +1983,8 @@ defmodule PrismWeb.SystemLayerQuestionTest do
                view,
                ~s([data-test="question-left"]),
                "Nobody was watching this run, so it stopped here. This waits for your answer: " <>
-                 "Always lets its next run through."
+                 "Always lets its next run through. Don't allow puts it away and keeps nothing: " <>
+                 "its next run asks again."
              )
 
       end_views()
@@ -1939,6 +2070,104 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       offering = left.("http api.example.com", "person")
       assert Question.offered(offering) == ["allow_always_this_caller"]
       assert render_component(&Question.card/1, prompt: offering) =~ "Always lets"
+    end
+
+    # Every left card says what its Don't allow does, a visit's in its own
+    # words, and Always only where the card offers it.
+    test "a left card says what Don't allow does, with or without Always, for a run or a visit" do
+      left = fn line, visitor ->
+        {:ok, prompt} =
+          Prompt.question(%{
+            ref: "q_left_no",
+            state: "left",
+            entries: [],
+            preview: %{
+              "publisher" => "local",
+              "name" => "mailer",
+              "line" => line,
+              "title" => line,
+              "summary" => "",
+              "operation" => "GET https://api.example.com/",
+              "caller" => "person",
+              "deadline" => DateTime.to_iso8601(DateTime.utc_now()),
+              "masked" => false,
+              "visitor" => visitor,
+              "shared" => false
+            }
+          })
+
+        prompt
+      end
+
+      words = fn prompt ->
+        render_component(&Question.card/1, prompt: prompt)
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(~s([data-test="question-left"]))
+        |> LazyHTML.text()
+        |> String.split()
+        |> Enum.join(" ")
+      end
+
+      run_no = "Don't allow puts it away and keeps nothing: its next run asks again."
+      visit_no = "Don't allow puts it away and keeps nothing: their next visit asks again."
+
+      # A credential line no entry fits offers no Always.
+      assert words.(left.("credential api_key api.example.com", nil)) ==
+               "Nobody was watching this run, so it stopped here. " <> run_no
+
+      assert words.(left.("credential api_key api.example.com", "Vera Visitor")) ==
+               "Vera Visitor is waiting for you, so the visit stopped here. " <> visit_no
+
+      assert words.(left.("http api.example.com", "Vera Visitor")) ==
+               "Vera Visitor is waiting for you, so the visit stopped here. Always lets their " <>
+                 "next visit through. " <> visit_no
+    end
+
+    # A visit's secret card with an entry to choose: Always holds only for
+    # the visit that uses the entry chosen, as a credential line's does.
+    test "a visit's left secret card promises their next visit that uses the entry chosen" do
+      {:ok, prompt} =
+        Prompt.question(%{
+          ref: "q_left_visit_secret",
+          state: "left",
+          entries: [
+            %{
+              name: "main",
+              vault_entry_id: "vlt_main",
+              allowed: false,
+              suggested: false,
+              named: false
+            }
+          ],
+          preview: %{
+            "publisher" => "local",
+            "name" => "mailer",
+            "line" => "secret key",
+            "title" => "secret key",
+            "summary" => "",
+            "operation" => "secret key",
+            "caller" => "person",
+            "deadline" => DateTime.to_iso8601(DateTime.utc_now()),
+            "masked" => false,
+            "visitor" => "Vera Visitor",
+            "shared" => false
+          }
+        })
+
+      assert Question.offered(prompt) == ["allow_always_this_caller"]
+
+      words =
+        render_component(&Question.card/1, prompt: prompt)
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(~s([data-test="question-left"]))
+        |> LazyHTML.text()
+        |> String.split()
+        |> Enum.join(" ")
+
+      assert words ==
+               "Vera Visitor is waiting for you, so the visit stopped here. Always lets through " <>
+                 "their next visit that uses the entry chosen here. Don't allow puts it away and " <>
+                 "keeps nothing: their next visit asks again."
     end
   end
 end
