@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use support::{Call, Job, Reply, Service, Upstream, standard};
+use support::{Call, Fetches, Job, Reply, Service, Upstream, standard};
 
 const SOON: Duration = Duration::from_secs(60);
 
@@ -146,13 +146,19 @@ fn listing() -> Vec<u8> {
 /// JSON boundary, and the requests it asked CYFR to make for it, each by
 /// its connection, method, URL and headers.
 fn answered(folder: &str, why: &str, document: &Value) -> (Value, Vec<Value>) {
+    answered_by(folder, why, document, Box::new(provider))
+}
+
+/// What the build at `folder` answered `document` with `fetches` answering
+/// its requests, as `answered` reads it.
+fn answered_by(folder: &str, why: &str, document: &Value, fetches: Fetches) -> (Value, Vec<Value>) {
     let manifest: Value =
         serde_json::from_slice(&support::bytes(&format!("{folder}/cyfr-manifest.json")))
             .expect("a manifest");
     let job = Job::new(&format!("{folder}/reagent.wasm"), &document.to_string())
         .bound(manifest["caps"]["limits"].clone());
     let mut service = Service::start();
-    service.assign_fetching(&job, Box::new(cyfr), Box::new(provider));
+    service.assign_fetching(&job, Box::new(cyfr), fetches);
     assert_eq!(
         service.frame(SOON),
         json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": true}),
@@ -277,5 +283,134 @@ fn the_openrouter_reagent_answers_every_call_aqua_makes_through_the_json_boundar
             other => panic!("{why}: no answer is expected here of {other:?}"),
         };
         assert_eq!(answered(OPENROUTER, &why, &document), expected, "{why}");
+    }
+}
+
+/// A provider that answers every request with `status` and `body`, sent as
+/// `content_type`; an empty body is no chunk at all.
+fn refusing(status: u16, content_type: &'static str, body: &'static [u8]) -> Fetches {
+    Box::new(move |fetch, job| {
+        let call_id = fetch["call_id"].as_str().expect("a call id");
+        let head = json!({"status": status, "headers": [["content-type", content_type]]});
+        let mut frames = vec![support::seal_frame(
+            job,
+            call_id,
+            0,
+            "head",
+            head.to_string().as_bytes(),
+        )];
+        if !body.is_empty() {
+            frames.push(support::seal_frame(job, call_id, 1, "chunk", body));
+        }
+        let end = frames.len() as u64;
+        frames.push(support::seal_frame(job, call_id, end, "end", b""));
+        let mut upstream: Vec<Upstream> = frames.into_iter().map(Upstream::Frame).collect();
+        upstream.push(Upstream::End(None));
+        upstream
+    })
+}
+
+/// A chat the build is asked: the first chat call of the vector.
+fn a_chat() -> (String, Value) {
+    calls()
+        .into_iter()
+        .find(|(_, document)| document["function"] == CHAT)
+        .expect("a chat call")
+}
+
+/// A provider's error reaches the caller as the provider gave it: a body in
+/// the provider's error shape by its message, any other body whole after
+/// its status, and no body as just that, with its status. The body rides
+/// beside as the provider's account.
+#[test]
+fn each_model_reagent_passes_a_provider_s_error_on_as_the_provider_gave_it() {
+    const STRUCTURED: &[u8] = br#"{"error":{"message":"Incorrect API key provided: sk-...abcd.","type":"invalid_request_error","code":"invalid_api_key"}}"#;
+    const HTML: &[u8] =
+        b"<html>\r\n<head><title>502 Bad Gateway</title></head>\r\n<body>\r\n<center><h1>502 Bad Gateway</h1></center>\r\n</body>\r\n</html>\r\n";
+    let cases: [(u16, &str, &[u8], Value); 4] = [
+        (
+            500,
+            "text/plain",
+            b"Internal Server Error",
+            json!({"err": {"kind": "provider-error",
+                           "message": "the provider answered 500: Internal Server Error",
+                           "provider": "\"Internal Server Error\""}}),
+        ),
+        (
+            502,
+            "text/html",
+            HTML,
+            json!({"err": {"kind": "provider-error",
+                           "message": format!("the provider answered 502: {}",
+                                              String::from_utf8_lossy(HTML)),
+                           "provider": Value::String(String::from_utf8_lossy(HTML).into_owned())
+                                           .to_string()}}),
+        ),
+        (
+            503,
+            "text/plain",
+            b"",
+            json!({"err": {"kind": "overloaded",
+                           "message": "the provider answered 503 with no body",
+                           "provider": null}}),
+        ),
+        (
+            401,
+            "application/json",
+            STRUCTURED,
+            json!({"err": {"kind": "authentication",
+                           "message": "Incorrect API key provided: sk-...abcd.",
+                           // The provider's JSON, read and written again.
+                           "provider": serde_json::from_slice::<Value>(STRUCTURED)
+                                           .expect("JSON").to_string()}}),
+        ),
+    ];
+    let (why, document) = a_chat();
+    for folder in [OPENAI, OPENROUTER] {
+        for (status, content_type, body, expected) in &cases {
+            let (output, requests) = answered_by(
+                folder,
+                &why,
+                &document,
+                refusing(*status, content_type, body),
+            );
+            assert_eq!(output, *expected, "{folder}: {status}");
+            assert_eq!(requests.len(), 1, "{folder}: {status}");
+        }
+    }
+}
+
+/// CYFR's own refusal of the request, the person's no among them, reaches
+/// the caller in CYFR's own words.
+#[test]
+fn each_model_reagent_passes_cyfr_s_refusal_on_in_cyfr_s_own_words() {
+    let (why, document) = a_chat();
+    for folder in [OPENAI, OPENROUTER] {
+        for (kind, message, declined) in [
+            (
+                "connection_not_granted",
+                "Connect a key for api_key first.",
+                "secret-denied",
+            ),
+            (
+                "destination_mismatch",
+                "Not this key's destination.",
+                "provider-error",
+            ),
+        ] {
+            let fetches: Fetches = Box::new(move |fetch, job| {
+                let call_id = fetch["call_id"].as_str().expect("a call id");
+                vec![
+                    support::attached_refusal(job, call_id, kind, message),
+                    Upstream::End(Some("refused")),
+                ]
+            });
+            let (output, _) = answered_by(folder, &why, &document, fetches);
+            assert_eq!(
+                output,
+                json!({"err": {"kind": declined, "message": message, "provider": null}}),
+                "{folder}: {kind}"
+            );
+        }
     }
 }
