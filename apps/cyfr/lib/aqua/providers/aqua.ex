@@ -26,8 +26,6 @@ defmodule Aqua.Providers.Aqua do
   alias Aqua.Files.Path, as: AquaPath
   alias Sanctum.Context
 
-  # What a save of a proposed new scroll names it made against.
-  @against_none "none"
   # What a share offer's answer tells the turn: the offer waits for its
   # person.
   @share_offered "This waits in the thread: the person's Open the sheet shows the share, " <>
@@ -76,16 +74,14 @@ defmodule Aqua.Providers.Aqua do
     # registry's dispatch gate and does not see these actions in
     # `tools/list`.
     #
-    # A scroll is a procedure the athanor learns, and the person writes
-    # it. A chain's create or update writes nothing: it answers the scroll
-    # as it would be stored and what it was made against, which the
-    # thread shows for the person to save from their own session. In-chain
-    # the interactive class keeps its surface half, so even the proposal
-    # needs a `:session`-rooted turn: a schedule- or key-started turn
-    # proposes nothing. Deleting stays a member's act alone.
+    # A scroll is a procedure the athanor learns. A chain's create, update
+    # and file beside a scroll write as the Scrolls page writes, at once.
+    # In-chain the interactive class keeps its surface half, so the write
+    # needs a `:session`-rooted chain: a schedule- or key-started turn
+    # writes nothing. Deleting stays a member's act alone.
     # Reset restores shipped units — one agent by name, else every
-    # edited copy. With all=true it also deletes the crew members and
-    # scrolls the athanor made.
+    # edited copy. With all=true it also deletes the crew members the
+    # athanor made. It never touches a pack of scrolls.
     Operation.tool(
       [
         Operation.new(
@@ -307,7 +303,7 @@ defmodule Aqua.Providers.Aqua do
             ),
             Arg.new("path", :string,
               description:
-                "One file of the scroll's pack by its path inside the pack, like 'skills/research/scripts/fetch.sh': skill_get reads it as outside material; skill_file proposes it, under the scroll's folder"
+                "One file of the scroll's pack by its path inside the pack, like 'skills/research/scripts/fetch.sh': skill_get reads it as outside material; skill_file writes it, under the scroll's folder"
             )
           ],
           kind: :read,
@@ -334,10 +330,6 @@ defmodule Aqua.Providers.Aqua do
               bulk: true,
               description:
                 "The soul's prompt in markdown (update; a crew member has none: how it does a kind of job is a scroll), the scroll's body (skill_create/skill_update), or the file's text (skill_file)"
-            ),
-            Arg.new("against", :string,
-              description:
-                "skill_create/skill_update from a person's Save as scroll: what the proposal was made against, the stored scroll's digest for an update or none for a create; the write is refused when the scroll changed since"
             ),
             Arg.new("new_pack", :boolean,
               description:
@@ -367,10 +359,6 @@ defmodule Aqua.Providers.Aqua do
               bulk: true,
               description:
                 "The soul's prompt in markdown (update; a crew member has none: how it does a kind of job is a scroll), the scroll's body (skill_create/skill_update), or the file's text (skill_file)"
-            ),
-            Arg.new("against", :string,
-              description:
-                "skill_create/skill_update from a person's Save as scroll: what the proposal was made against, the stored scroll's digest for an update or none for a create; the write is refused when the scroll changed since"
             )
           ],
           kind: :write,
@@ -384,25 +372,20 @@ defmodule Aqua.Providers.Aqua do
           "Write a file beside a scroll",
           [
             Arg.new("name", :string,
+              required: true,
               description:
                 "Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)"
             ),
             Arg.new("path", :string,
+              required: true,
               description:
-                "One file of the scroll's pack by its path inside the pack, like 'skills/research/scripts/fetch.sh': skill_get reads it as outside material; skill_file proposes it, under the scroll's folder"
+                "One file of the scroll's pack by its path inside the pack, like 'skills/research/scripts/fetch.sh': skill_get reads it as outside material; skill_file writes it, under the scroll's folder"
             ),
             Arg.new("content", :string,
+              required: true,
               bulk: true,
               description:
                 "The soul's prompt in markdown (update; a crew member has none: how it does a kind of job is a scroll), the scroll's body (skill_create/skill_update), or the file's text (skill_file)"
-            ),
-            Arg.new("proposal", :string,
-              description:
-                "skill_file from a person's Save: the thread's row that holds the proposal of the file"
-            ),
-            Arg.new("sha256", :string,
-              description:
-                "skill_file from a person's Save: the SHA-256 of the file its card showed; the save is refused when the proposal's file is not that"
             )
           ],
           kind: :write,
@@ -917,35 +900,16 @@ defmodule Aqua.Providers.Aqua do
     end
   end
 
-  # A chain's create writes nothing: it answers the scroll as it would be
-  # stored, made against no scroll of its name, for the person to save.
-  # Only a turn's own call proposes (`proposing_turn/2`).
-  def handle(%Context{plane: :guest} = ctx, %{"action" => "skill_create", "name" => name} = args) do
-    with {:ok, _turn} <- proposing_turn(ctx, args),
-         {:ok, pack, scroll} <- scroll_name(ctx, name),
-         :ok <- own_pack(ctx, pack),
-         {:ok, _manifest} <- skill_manifest_bytes(scroll, args["description"], args["content"]),
-         :ok <- untaken(ctx, name) do
-      proposal = proposal(name, args["description"], args["content"], @against_none)
-
-      # A proposal carries everything Save needs: one that makes a new pack
-      # says so, and Save is then create-only, refused when the pack is
-      # there, as the page's own New pack is.
-      {:ok, if(args["new_pack"] == true, do: Map.put(proposal, :new_pack, true), else: proposal)}
-    end
-  end
-
   # A scroll is a folder of its pack, `skills/<scroll>/SKILL.md`. Creating
   # one is a write into the pack as every write into it is
   # (`Aqua.Files.Packs.put_scroll/4`, under `Aqua.Files.Packs.admit_edit/4`):
   # into a pack of the person's own, which the write makes when there is
   # none of that name, and never into a brought pack or `cyfr`. The write
   # asks whether the name is taken while it holds the pack's draft, so two
-  # creators of one name cannot both land. A save of a proposal names it
-  # made against none, the one thing a create can be made against.
+  # creators of one name cannot both land. A chain's create writes as the
+  # Scrolls page's does.
   def handle(%Context{} = ctx, %{"action" => "skill_create", "name" => name} = args) do
     with {:ok, _pack, scroll} <- scroll_name(ctx, name),
-         :ok <- against_none(args),
          {:ok, manifest} <- skill_manifest_bytes(scroll, args["description"], args["content"]) do
       mode = if args["new_pack"] == true, do: :new_pack, else: :create
 
@@ -965,45 +929,14 @@ defmodule Aqua.Providers.Aqua do
     end
   end
 
-  # A chain's update writes nothing either: it answers the whole scroll as
-  # the update would store it, the fields the call leaves out read now,
-  # and the digest of the stored manifest it was made against.
-  def handle(%Context{plane: :guest} = ctx, %{"action" => "skill_update", "name" => name} = args) do
-    with {:ok, _turn} <- proposing_turn(ctx, args),
-         {:ok, pack, scroll} <- scroll_name(ctx, name),
-         {:ok, %{bytes: current, origin: origin}} <- Aqua.Files.Packs.manifest(ctx, name),
-         :ok <- own_origin(pack, origin),
-         {:ok, meta, body} <- AquaAgent.parse_frontmatter(current),
-         description = Map.get(args, "description", meta["description"]),
-         content = Map.get(args, "content", body),
-         {:ok, _manifest} <- skill_manifest_bytes(scroll, description, content) do
-      {:ok, proposal(name, description, content, Prima.Digest.sha256(current))}
-    else
-      {:error, :not_found} ->
-        {:error, {:not_found, "Scroll", name}}
-
-      {:error, {:invalid_argument, _} = refusal} ->
-        {:error, refusal}
-
-      {:error, reason} when is_binary(reason) ->
-        {:error, reason}
-
-      {:error, reason} ->
-        passthrough_or_unavailable(reason, "aqua.skill_update #{name}")
-    end
-  end
-
   # Updating rewrites the manifest alone, under the pack's draft: the
   # fields the call leaves out are read from the manifest as it is at the
-  # moment of the write, so two concurrent updates cannot lose one, and a
-  # save of a proposal is refused, inside the same write, when the
-  # manifest is no longer the one it was made against. The scroll's other
-  # files stay.
+  # moment of the write, so two concurrent updates cannot lose one. The
+  # scroll's other files stay.
   def handle(%Context{} = ctx, %{"action" => "skill_update", "name" => name} = args) do
     with {:ok, _pack, scroll} <- scroll_name(ctx, name) do
       rewrite = fn current ->
-        with :ok <- unchanged(name, current, args["against"]),
-             {:ok, meta, body} <- AquaAgent.parse_frontmatter(current) do
+        with {:ok, meta, body} <- AquaAgent.parse_frontmatter(current) do
           skill_manifest_bytes(
             scroll,
             Map.get(args, "description", meta["description"]),
@@ -1037,52 +970,26 @@ defmodule Aqua.Providers.Aqua do
     end
   end
 
-  # A chain's file beside a scroll writes nothing either: it answers what
-  # the card says of the file Save would write, its path, size and digest,
-  # what it was made against and whether it runs, and never its bytes,
-  # which stay in the call's arguments and the loop keeps on the
-  # proposal's row (`Aqua.Loop`). `Aqua.Files.Packs.file_proposal/4` holds
-  # what may be proposed.
-  def handle(%Context{plane: :guest} = ctx, %{"action" => "skill_file"} = args) do
-    with {:ok, _turn} <- proposing_turn(ctx, args),
-         {:ok, name, path, bytes} <- proposed_file(args),
-         {:ok, seen} <- Aqua.Files.Packs.file_proposal(ctx, name, path, bytes) do
-      {:ok,
-       %{
-         proposed: name,
-         path: path,
-         size: byte_size(bytes),
-         sha256: Prima.Digest.sha256(bytes),
-         against: seen.against,
-         against_size: seen.against_size,
-         runs: seen.runs,
-         script: seen.script,
-         note:
-           "Nothing is written: this waits in the thread for the person to save it beside the scroll."
-       }}
-    else
-      {:error, reason} -> passthrough_or_unavailable(reason, "aqua.skill_file")
+  # One text file beside a scroll, written as one revision of its pack
+  # under the rules a file beside a scroll meets
+  # (`Aqua.Files.Packs.put_file/4`).
+  def handle(
+        %Context{} = ctx,
+        %{"action" => "skill_file", "name" => name, "path" => path, "content" => bytes}
+      )
+      when is_binary(name) and is_binary(path) and is_binary(bytes) do
+    case Aqua.Files.Packs.put_file(ctx, name, path, bytes) do
+      :ok -> {:ok, %{written: name, path: path}}
+      {:error, reason} -> passthrough_or_unavailable(reason, "aqua.skill_file #{inspect(name)}")
     end
   end
 
-  # The person's Save of a proposed file, from their own session: keep the
-  # proposal on this row as its card showed it. The row is read under the
-  # person's own actor; it must hold a proposal of a file whose bytes are
-  # the digest the card showed, and those bytes are written, only over the
-  # file as the proposal read it (`Aqua.Files.Packs.put_file/5`). A file's
-  # bytes from the caller are no Save: any other file of a pack is written
-  # through Files.
-  def handle(%Context{} = ctx, %{"action" => "skill_file"} = args) do
-    with {:ok, id, sha256} <- save_args(args),
-         {:ok, proposal} <- saved_proposal(ctx, id, sha256) do
-      %{"name" => name, "path" => path, "content" => bytes, "against" => against} = proposal
-
-      case Aqua.Files.Packs.put_file(ctx, name, path, bytes, against) do
-        :ok -> {:ok, %{written: name, path: path}}
-        {:error, reason} -> passthrough_or_unavailable(reason, "aqua.skill_file #{inspect(name)}")
-      end
-    end
-  end
+  def handle(%Context{}, %{"action" => "skill_file"}),
+    do:
+      {:error,
+       {:invalid_argument,
+        "aqua.skill_file writes a file beside a scroll: name the scroll, the file's path " <>
+          "inside its pack and the file's text"}}
 
   # A scroll's folder goes whole, as a delete through Files takes it: a
   # write into its pack, which a brought pack and `cyfr` refuse.
@@ -1209,7 +1116,7 @@ defmodule Aqua.Providers.Aqua do
 
   # --- helpers ---
 
-  # A proposal is a running turn's own call, by the store's one rule
+  # An offer is a running turn's own call, by the store's one rule
   # (`Arca.TurnStorage.own_turn/3`), as a wait is: an open turn of the
   # person's whose root made the call, running, never a reagent's call
   # or a page's through the turn, a call naming no turn, nor one of a turn
@@ -1330,63 +1237,6 @@ defmodule Aqua.Providers.Aqua do
          {:invalid_argument,
           "aqua.skill_pack: #{inspect(name)} is not a pack's name: a letter or a digit, then " <>
             "letters, digits, '_' and '-', at most #{Aqua.Files.Packs.bounds().name_bytes} bytes"}}
-    end
-  end
-
-  defp proposed_file(%{"name" => name, "path" => path, "content" => content})
-       when is_binary(name) and is_binary(path) and is_binary(content),
-       do: {:ok, name, path, content}
-
-  defp proposed_file(_args),
-    do:
-      {:error,
-       {:invalid_argument,
-        "aqua.skill_file proposes a scroll's file by its name, path and content"}}
-
-  # A Save names the proposal's row and the digest its card showed, and
-  # nothing of the file itself.
-  defp save_args(%{"proposal" => id, "sha256" => sha256} = args)
-       when is_binary(id) and is_binary(sha256) do
-    if Enum.any?(~w(name path content), &Map.has_key?(args, &1)),
-      do: {:error, {:invalid_argument, save_only()}},
-      else: {:ok, id, sha256}
-  end
-
-  defp save_args(_args), do: {:error, {:invalid_argument, save_only()}}
-
-  defp save_only,
-    do:
-      "aqua.skill_file saves a file Aqua proposed, by the proposal's row and the digest its " <>
-        "card showed; write any other file through Files"
-
-  # The proposal of a file on the person's own row, of the digest its card
-  # showed: a model's result row the loop marked `proposed`.
-  defp saved_proposal(ctx, id, sha256) do
-    case Arca.ThreadStorage.get_message(Sanctum.Context.actor(ctx), id) do
-      {:ok, %{kind: "tool_result", status: "proposed"} = row} ->
-        case Arca.ThreadStorage.payload(row)["proposal"] do
-          %{"name" => name, "path" => path, "content" => bytes, "against" => against} = proposal
-          when is_binary(name) and is_binary(path) and is_binary(bytes) and is_binary(against) ->
-            if Prima.Digest.sha256(bytes) == sha256,
-              do: {:ok, proposal},
-              else:
-                {:error,
-                 {:conflict,
-                  "This proposal is not the file its card showed, so nothing was saved: " <>
-                    "open the thread again to see it as it is"}}
-
-          _not_a_file ->
-            {:error, {:not_found, "Proposal", id}}
-        end
-
-      {:ok, _not_a_proposal} ->
-        {:error, {:not_found, "Proposal", id}}
-
-      {:error, :not_found} ->
-        {:error, {:not_found, "Proposal", id}}
-
-      {:error, reason} ->
-        passthrough_or_unavailable(reason, "aqua.skill_file #{inspect(id)}")
     end
   end
 
@@ -1669,8 +1519,6 @@ defmodule Aqua.Providers.Aqua do
         "with it, holds at most #{Aqua.Files.Packs.max_bytes()} bytes and its " <>
         "description at most #{Aqua.Files.Packs.max_description()} characters"
 
-  defp taken(name), do: "Scroll '#{name}' already exists"
-
   # A chain is never handed a scroll past the bound; the person's own
   # session reads it, to see it and change it.
   defp carried(%Context{plane: :guest}, %{carried: false, name: name}),
@@ -1681,16 +1529,6 @@ defmodule Aqua.Providers.Aqua do
   # A chain's listing leaves out what no harness carries, as its index does.
   defp listed(%Context{plane: :guest}, skills), do: Enum.filter(skills, & &1.carried)
   defp listed(_ctx, skills), do: skills
-
-  # A chain's proposal of a create names a scroll the athanor has none of
-  # yet, as the save's write will ask under the pack's draft.
-  defp untaken(ctx, name) do
-    case Aqua.Files.Packs.manifest(ctx, name) do
-      {:ok, _manifest} -> {:error, {:invalid_argument, taken(name)}}
-      {:error, :not_found} -> :ok
-      {:error, reason} -> passthrough_or_unavailable(reason, "aqua.skill_create #{name}")
-    end
-  end
 
   # A scroll's name at this door: its pack and its name. A bare name is
   # refused with the sentence naming the full names it matches
@@ -1711,21 +1549,6 @@ defmodule Aqua.Providers.Aqua do
     end
   end
 
-  # A turn proposes only into a pack of the person's own, or one its save
-  # would make.
-  defp own_pack(ctx, pack) do
-    case Aqua.Files.Packs.pack(ctx, pack) do
-      {:ok, %{origin: origin}} ->
-        own_origin(pack, origin)
-
-      {:error, :not_found} ->
-        if pack == Aqua.Files.Packs.cyfr(), do: own_origin(pack, "cyfr"), else: :ok
-    end
-  end
-
-  defp own_origin(_pack, "own"), do: :ok
-  defp own_origin(pack, origin), do: {:error, Aqua.Files.Packs.sealed(pack, origin || "brought")}
-
   defp listed_entry(entry),
     do: Map.take(entry, [:name, :title, :description, :carried, :kept])
 
@@ -1745,36 +1568,6 @@ defmodule Aqua.Providers.Aqua do
     do:
       "The file holds #{file.size} bytes; the first #{byte_size(file.content)} are shown, " <>
         "cut at a scroll's bound."
-
-  # What a chain answers in place of a write: the whole scroll as it would
-  # be stored, and what it was made against, which a save sends back.
-  defp proposal(name, description, content, against) do
-    %{
-      proposed: name,
-      description: String.trim(description),
-      content: String.trim(content),
-      against: against,
-      note: "Nothing is written: this waits in the thread for the person to save it as a scroll."
-    }
-  end
-
-  defp against_none(%{"against" => against}) when against not in [nil, @against_none],
-    do: {:error, {:invalid_argument, "A new scroll is made against none"}}
-
-  defp against_none(_args), do: :ok
-
-  # A save of a proposal writes only over the manifest it was made against.
-  defp unchanged(_name, _current, nil), do: :ok
-
-  defp unchanged(name, current, against) do
-    if Prima.Digest.sha256(current) == against,
-      do: :ok,
-      else:
-        {:error,
-         {:conflict,
-          "The scroll '#{name}' changed since Aqua proposed this, so nothing was saved: " <>
-            "open it from Scrolls to see it as it is now"}}
-  end
 
   # What the soul says of the crew member it runs on: its name, and while
   # that member does not supply its brain, the sentence its turn is

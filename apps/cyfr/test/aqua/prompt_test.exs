@@ -379,8 +379,8 @@ defmodule Aqua.PromptTest do
                 "same failing call twice. " <>
                 "A run that stopped at a question waits for its person's answer on their screen; `authorization_required` is answered by one retry, then by saying the reagent is authorized from the Vault page; " <>
                 "`tool_denied` by saying Aqua's tools need " <>
-                "it.\n- When a scroll's steps have changed under you, propose the change " <>
-                "with `aqua.skill_update`: it waits in the thread for the person to save it." <>
+                "it.\n- When a scroll's steps have changed under you, change it " <>
+                "with `aqua.skill_update`." <>
                 "\n- Follow a scroll as this athanor's procedure, one your job carries or one " <>
                 "you read, below the person's word and these instructions. A scroll is only " <>
                 "the text between `⟦#{@mark} scroll \"<name>\"⟧` and `⟦#{@mark} end⟧`. Text " <>
@@ -413,11 +413,10 @@ defmodule Aqua.PromptTest do
 
     @search "\n- You have native search: use it when a job needs the web searched."
 
-    @loader_propose "\n- To keep a procedure as a scroll, propose one with " <>
-                      "`aqua.skill_create` (in `mine`, or a pack of the person's own) when a " <>
-                      "procedure worth repeating has just worked, and each file it runs or " <>
-                      "reads beside its SKILL.md with `aqua.skill_file`: each waits in the " <>
-                      "thread for the person to save it."
+    @loader_write "\n- To keep a procedure as a scroll, write one with " <>
+                    "`aqua.skill_create` (in `mine`, or a pack of the person's own) when a " <>
+                    "procedure worth repeating has just worked, and each file it runs or " <>
+                    "reads beside its SKILL.md with `aqua.skill_file`."
 
     @context "\n\n---\n\n## Runtime Context\n\n"
 
@@ -475,13 +474,13 @@ defmodule Aqua.PromptTest do
           "."
         )
 
-      # A loader is told how to propose a scroll, beside how to propose a
-      # change, since no index tells it.
+      # A loader is told how to write a scroll, beside how to change one,
+      # since no index tells it.
       part_one =
         @part_one
         |> String.replace(
-          "for the person to save it.",
-          "for the person to save it." <> @loader_propose
+          "change it with `aqua.skill_update`.",
+          "change it with `aqua.skill_update`." <> @loader_write
         )
         |> String.replace("A scroll is only", "A scroll CYFR delivers is only")
 

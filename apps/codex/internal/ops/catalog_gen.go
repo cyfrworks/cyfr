@@ -487,8 +487,6 @@ type AquaSkillCreateArgs struct {
 	Description string `json:"description"`
 	// The soul's prompt in markdown (update; a crew member has none: how it does a kind of job is a scroll), the scroll's body (skill_create/skill_update), or the file's text (skill_file)
 	Content string `json:"content"`
-	// skill_create/skill_update from a person's Save as scroll: what the proposal was made against, the stored scroll's digest for an update or none for a create; the write is refused when the scroll changed since
-	Against Field[string] `json:"against,omitzero"`
 	// skill_create from a person's New pack: the scroll is its pack's first, and the write is refused when a pack of that name is already here (default false writes into the pack, making it when there is none)
 	NewPack Field[bool] `json:"new_pack,omitzero"`
 }
@@ -520,15 +518,11 @@ func (args AquaSkillDeleteArgs) MarshalJSON() ([]byte, error) {
 // AquaSkillFileArgs carries arguments for aqua.skill_file.
 type AquaSkillFileArgs struct {
 	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
-	Name Field[string] `json:"name,omitzero"`
-	// One file of the scroll's pack by its path inside the pack, like 'skills/research/scripts/fetch.sh': skill_get reads it as outside material; skill_file proposes it, under the scroll's folder
-	Path Field[string] `json:"path,omitzero"`
+	Name string `json:"name"`
+	// One file of the scroll's pack by its path inside the pack, like 'skills/research/scripts/fetch.sh': skill_get reads it as outside material; skill_file writes it, under the scroll's folder
+	Path string `json:"path"`
 	// The soul's prompt in markdown (update; a crew member has none: how it does a kind of job is a scroll), the scroll's body (skill_create/skill_update), or the file's text (skill_file)
-	Content Field[string] `json:"content,omitzero"`
-	// skill_file from a person's Save: the thread's row that holds the proposal of the file
-	Proposal Field[string] `json:"proposal,omitzero"`
-	// skill_file from a person's Save: the SHA-256 of the file its card showed; the save is refused when the proposal's file is not that
-	Sha256 Field[string] `json:"sha256,omitzero"`
+	Content string `json:"content"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -544,7 +538,7 @@ func (args AquaSkillFileArgs) MarshalJSON() ([]byte, error) {
 type AquaSkillGetArgs struct {
 	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
 	Name string `json:"name"`
-	// One file of the scroll's pack by its path inside the pack, like 'skills/research/scripts/fetch.sh': skill_get reads it as outside material; skill_file proposes it, under the scroll's folder
+	// One file of the scroll's pack by its path inside the pack, like 'skills/research/scripts/fetch.sh': skill_get reads it as outside material; skill_file writes it, under the scroll's folder
 	Path Field[string] `json:"path,omitzero"`
 }
 
@@ -578,8 +572,6 @@ type AquaSkillUpdateArgs struct {
 	Description Field[string] `json:"description,omitzero"`
 	// The soul's prompt in markdown (update; a crew member has none: how it does a kind of job is a scroll), the scroll's body (skill_create/skill_update), or the file's text (skill_file)
 	Content Field[string] `json:"content,omitzero"`
-	// skill_create/skill_update from a person's Save as scroll: what the proposal was made against, the stored scroll's digest for an update or none for a create; the write is refused when the scroll changed since
-	Against Field[string] `json:"against,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.

@@ -11,8 +11,8 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
   card for each pack, `cyfr`, the packs brought in and the person's own.
   Its buttons make the writes Files makes there and nothing of their own:
   a new pack is the write of its first scroll, a scroll is written with
-  the `aqua` tool's `skill_create` and `skill_update` as a proposal's Save
-  writes it, and a scroll or a pack is removed with the `file` tool's
+  the `aqua` tool's `skill_create` and `skill_update` as Aqua writes it,
+  and a scroll or a pack is removed with the `file` tool's
   `delete`. What Files cannot say is the facade's, under the person's
   actor: the sheet a pack is brought in after, the switch, copying a
   scroll into a pack of the person's own, and Download. It reads itself
@@ -35,10 +35,6 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
            "folder's files, and its network, this CYFR's approved private hosts among it. " <>
            "Switching the pack off takes it out of your programs at their next start, and " <>
            "undoes nothing it already did. Bring in only packs you trust."
-
-  @doc "The sheet's sentence on what a pack's scripts reach, which a proposed script's card says too."
-  @spec trust() :: String.t()
-  def trust, do: @trust
 
   @impl true
   def mount(socket) do

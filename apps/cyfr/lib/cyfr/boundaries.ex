@@ -1643,7 +1643,7 @@ defmodule Cyfr.Boundaries do
         :post_kinds
       ],
       reason:
-        "the pane opens a thread, its latest messages, the scrolls its turns proposed from " <>
+        "the pane opens a thread, its latest messages, the packs and shares its turns offered from " <>
           "where those begin, read as such by their status, and a room's crew threads under " <>
           "the pane's actor, and decodes a message's stored payload, and the kinds of row " <>
           "that are posts, with the store's own projections, which read no row; the " <>

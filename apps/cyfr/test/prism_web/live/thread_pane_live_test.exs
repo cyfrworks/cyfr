@@ -3458,209 +3458,29 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     end
   end
 
-  # A scroll a turn proposed waits for the person: the pane draws its
-  # result row as a card under its turn, showing the name, description and
-  # body a save writes, and Save as scroll writes exactly those from the
-  # person's own session, or says why it did not.
-  describe "a scroll a turn proposed" do
-    # A proposal's result row as the loop writes it (`Aqua.Loop`): a model's
-    # `tool_result`, `proposed`. (`kind` writes a page's `page_result` row
-    # holding one, which no page's call makes: a page proposes nothing.)
-    defp proposed!(here, thread, proposal, kind \\ "tool_result") do
-      {:ok, row} =
-        Threads.append(Sanctum.Context.actor(here), thread.id, %{
-          author: Prima.Author.agent(),
-          sent_by: "aqua",
-          kind: kind,
-          status: "proposed",
-          content: Jason.encode!(proposal),
-          payload: %{
-            "tool_call_id" => "c1",
-            "name" => "aqua",
-            "is_error" => false,
-            "proposal" => proposal
-          }
-        })
-
-      row
-    end
-
-    defp card(row, part), do: ~s([id$="-proposal-#{row.id}-#{part}"])
-
-    test "a pending update to the unchanged shipped planner can still be saved", %{
-      conn: conn,
-      athanor: athanor,
-      here: here,
-      thread: thread
-    } do
-      assert :ok = Aqua.Files.Packs.settle(here)
-      {:ok, %{bytes: original}} = Aqua.Files.Packs.manifest(here, "cyfr:planner")
-
-      row =
-        proposed!(here, thread, %{
-          "name" => "planner",
-          "description" => "custom",
-          "content" => "my edit",
-          "against" => Prima.Digest.sha256(original)
-        })
-
-      pane = open_pane(conn, athanor, thread)
-      assert pane |> element(card(row, "name")) |> render() =~ "mine:planner"
-      pane |> element(card(row, "save")) |> render_click()
-      assert has_element?(pane, card(row, "saved"))
-    end
-
-    test "a proposal to make a new pack says so, and its Save is refused when the pack is there",
-         %{conn: conn, athanor: athanor, here: here, thread: thread} do
-      actor = Sanctum.Context.actor(here)
-
-      {:ok, _} =
-        Arca.Files.write(
-          actor,
-          "aqua/scrolls/garden/skills/roses/SKILL.md",
-          "---\nname: roses\n---\nred"
-        )
-
-      row =
-        proposed!(here, thread, %{
-          "name" => "garden:tulips",
-          "description" => "How tulips are kept",
-          "content" => "Plant them in autumn.",
-          "against" => "none",
-          "new_pack" => true
-        })
-
-      pane = open_pane(conn, athanor, thread)
-
-      assert render(pane) =~
-               "Aqua proposes a new pack with this scroll as its first. Nothing is kept until you save it."
-
-      pane |> element(card(row, "save")) |> render_click()
-      assert has_element?(pane, card(row, "refused"))
-      refute has_element?(pane, card(row, "saved"))
-
-      assert {:error, :not_found} =
-               Arca.get(actor, ~w(aqua scrolls garden skills tulips SKILL.md))
-    end
-
-    # A card proposed before scrolls had packs names its scroll bare; it is
-    # the first pack's, `mine`, where the release moved every made scroll.
-    test "its card shows what Save as scroll writes, and a save writes exactly that",
-         %{conn: conn, athanor: athanor, here: here, thread: thread} do
-      proposal = %{
-        "name" => "fern-care",
-        "description" => "How the fern is kept",
-        "content" => "Water it weekly.\nTurn it monthly.",
-        "against" => "none"
-      }
-
-      row = proposed!(here, thread, proposal)
-      pane = open_pane(conn, athanor, thread)
-
-      assert pane |> element(card(row, "name")) |> render() =~ "mine:fern-care"
-      assert pane |> element(card(row, "description")) |> render() =~ "How the fern is kept"
-
-      # The card meets the word with its plain sentence.
-      assert has_element?(
-               pane,
-               ~s([id$="-proposal-#{row.id}"] [data-glossary="scroll"]),
-               Prima.Glossary.sentence(:scroll)
-             )
-
-      assert pane |> element(card(row, "content")) |> render() =~
-               "Water it weekly.\nTurn it monthly."
-
-      assert {:error, {:not_found, "Scroll", "mine:fern-care"}} =
-               Aqua.Providers.Aqua.handle(here, %{
-                 "action" => "skill_get",
-                 "name" => "mine:fern-care"
-               })
-
-      pane |> element(card(row, "save")) |> render_click()
-
-      assert pane |> element(card(row, "saved")) |> render() =~ "Saved as a scroll."
-      refute has_element?(pane, card(row, "save"))
-
-      assert {:ok,
-              %{
-                description: "How the fern is kept",
-                content: "Water it weekly.\nTurn it monthly."
-              }} =
-               Aqua.Providers.Aqua.handle(here, %{
-                 "action" => "skill_get",
-                 "name" => "mine:fern-care"
-               })
-
-      # A change proposed over a scroll that changed since is refused, in
-      # the sentence the card shows, and nothing is written.
-      stale =
-        proposed!(here, thread, %{
-          "name" => "mine:fern-care",
-          "description" => "How the fern stays green",
-          "content" => "Water it weekly.\nTurn it monthly.",
-          "against" => Prima.Digest.sha256("an older manifest")
-        })
-
-      send(pane.pid, %Cyfr.Bus.ThreadEvent{
-        thread_id: thread.id,
-        athanor_id: athanor.id,
-        kind: :message,
-        data: stale
+  # An offer's result row as the loop writes it (`Aqua.Loop`): a model's
+  # `tool_result`, `proposed`. (`kind` writes a page's `page_result` row
+  # holding one, which no page's call makes: a page offers nothing.)
+  defp proposed!(here, thread, proposal, kind \\ "tool_result") do
+    {:ok, row} =
+      Threads.append(Sanctum.Context.actor(here), thread.id, %{
+        author: Prima.Author.agent(),
+        sent_by: "aqua",
+        kind: kind,
+        status: "proposed",
+        content: Jason.encode!(proposal),
+        payload: %{
+          "tool_call_id" => "c1",
+          "name" => "aqua",
+          "is_error" => false,
+          "proposal" => proposal
+        }
       })
 
-      pane |> element(card(stale, "save")) |> render_click()
-
-      assert pane |> element(card(stale, "refused")) |> render() =~
-               "changed since Aqua proposed this"
-
-      assert {:ok, %{description: "How the fern is kept"}} =
-               Aqua.Providers.Aqua.handle(here, %{
-                 "action" => "skill_get",
-                 "name" => "mine:fern-care"
-               })
-    end
-
-    # The pane reads the thread's proposals as such: one behind more than
-    # the pane's window of newer results has its card while its row can be
-    # seen. A page proposes nothing (`Arca.TurnStorage.own_turn/3`), so a
-    # page's result row is drawn as no card, whatever it holds.
-    test "a proposal has its card behind many newer results, and a page's result is no proposal",
-         %{conn: conn, athanor: athanor, here: here, thread: thread} do
-      actor = Sanctum.Context.actor(here)
-
-      older =
-        proposed!(here, thread, %{
-          "name" => "older-way",
-          "description" => "d",
-          "content" => "c",
-          "against" => "none"
-        })
-
-      for n <- 1..501 do
-        {:ok, _result} =
-          Threads.append(actor, thread.id, %{
-            author: Prima.Author.agent(),
-            sent_by: "aqua",
-            kind: "tool_result",
-            content: "result #{n}",
-            payload: %{"tool_call_id" => "c#{n}", "name" => "files", "is_error" => false}
-          })
-      end
-
-      paged =
-        proposed!(
-          here,
-          thread,
-          %{"name" => "paged-way", "description" => "d", "content" => "c", "against" => "none"},
-          "page_result"
-        )
-
-      pane = open_pane(conn, athanor, thread)
-
-      assert pane |> element(card(older, "name")) |> render() =~ "older-way"
-      refute has_element?(pane, card(paged, "name"))
-    end
+    row
   end
+
+  defp card(row, part), do: ~s([id$="-proposal-#{row.id}-#{part}"])
 
   # A pack a turn offered from a GitHub repository waits for the person:
   # its card names the pack, its folder, "its top" for the repository's,
@@ -3702,6 +3522,54 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         assert pane |> element(card(row, "sheet")) |> render() =~ "Read its sheet"
         refute has_element?(pane, card(row, "save"))
       end
+    end
+
+    # The pane reads the thread's offers as such: one behind more than the
+    # pane's window of newer results has its card while its row can be
+    # seen. A page offers nothing (`Arca.TurnStorage.own_turn/3`), so a
+    # page's result row is drawn as no card, whatever it holds, and so is
+    # a row whose proposal is no pack's or share's offer, a scroll's or a
+    # file's among them.
+    test "an offer has its card behind many newer results; a page's result and a scroll are none",
+         %{conn: conn, athanor: athanor, here: here, thread: thread} do
+      actor = Sanctum.Context.actor(here)
+      offer = %{"owner" => "obra", "repo" => "superpowers", "ref" => "main", "folder" => ""}
+      older = proposed!(here, thread, Map.put(offer, "pack", "older"))
+
+      for n <- 1..501 do
+        {:ok, _result} =
+          Threads.append(actor, thread.id, %{
+            author: Prima.Author.agent(),
+            sent_by: "aqua",
+            kind: "tool_result",
+            content: "result #{n}",
+            payload: %{"tool_call_id" => "c#{n}", "name" => "files", "is_error" => false}
+          })
+      end
+
+      paged = proposed!(here, thread, Map.put(offer, "pack", "paged"), "page_result")
+
+      scrolls = [
+        proposed!(here, thread, %{
+          "name" => "mine:fern",
+          "description" => "d",
+          "content" => "c",
+          "against" => "none"
+        }),
+        proposed!(here, thread, %{
+          "name" => "mine:fern",
+          "path" => "skills/fern/notes.md",
+          "content" => "shade",
+          "against" => "none"
+        })
+      ]
+
+      pane = open_pane(conn, athanor, thread)
+
+      assert pane |> element(card(older, "offer")) |> render() =~ "Aqua offers the pack older"
+      refute has_element?(pane, card(paged, "offer"))
+
+      for row <- scrolls, do: refute(has_element?(pane, ~s([id$="-proposal-#{row.id}"])))
     end
   end
 
@@ -4063,186 +3931,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       Arca.StorageProjectionChanges.replace(actor, "entries", token, fn -> :acknowledged end)
 
     :ok
-  end
-
-  # A file a turn proposed beside a scroll waits for the person: its card
-  # shows its path, its size and digest, what it replaces, the whole text,
-  # and the two things true of a script, each by its rule; Save file keeps
-  # the proposal on that row as the card showed it, from the person's own
-  # session, or says why it did not.
-  describe "a file a turn proposed" do
-    defp file_proposed!(here, thread, proposal) do
-      {:ok, row} =
-        Threads.append(Sanctum.Context.actor(here), thread.id, %{
-          author: Prima.Author.agent(),
-          sent_by: "aqua",
-          kind: "tool_result",
-          status: "proposed",
-          content: "proposed",
-          payload: %{
-            "tool_call_id" => "c1",
-            "name" => "aqua",
-            "is_error" => false,
-            "proposal" => proposal
-          }
-        })
-
-      row
-    end
-
-    defp file_card(row, part), do: ~s([id$="-proposal-#{row.id}-#{part}"])
-
-    # A proposal as the loop keeps it on its row (`Aqua.Loop`).
-    defp a_file(path, bytes, extra \\ %{}) do
-      runs = match?(<<"#!", _::binary>>, bytes)
-
-      Map.merge(
-        %{
-          "name" => "mine:fern",
-          "path" => path,
-          "content" => bytes,
-          "size" => byte_size(bytes),
-          "sha256" => Prima.Digest.sha256(bytes),
-          "against" => "none",
-          "against_size" => nil,
-          "runs" => runs,
-          "script" => runs or String.contains?(path, "/scripts/")
-        },
-        extra
-      )
-    end
-
-    defp fern!(here) do
-      {:ok, _} =
-        Arca.Files.write(
-          Sanctum.Context.actor(here),
-          "aqua/scrolls/mine/skills/fern/SKILL.md",
-          "---\nname: fern\ndescription: d\n---\n\nWater it.\n"
-        )
-    end
-
-    test "a script's card shows all of it and what is true of it, and Save file writes exactly it",
-         %{conn: conn, athanor: athanor, here: here, thread: thread} do
-      fern!(here)
-      actor = Sanctum.Context.actor(here)
-      lines = for n <- 1..3_000, do: "echo line #{n}\n"
-      script = IO.iodata_to_binary(["#!/bin/sh\n" | lines])
-      path = "skills/fern/scripts/water.sh"
-      row = file_proposed!(here, thread, a_file(path, script))
-      pane = open_pane(conn, athanor, thread)
-
-      assert pane |> element(file_card(row, "path")) |> render() =~ path
-      size = pane |> element(file_card(row, "size")) |> render()
-      assert size =~ "#{byte_size(script)} bytes"
-      assert size =~ Prima.Digest.sha256(script)
-      refute has_element?(pane, file_card(row, "replaces"))
-
-      assert pane |> element(file_card(row, "executable")) |> render() =~
-               "It begins with #!, so it will be executable."
-
-      may = pane |> element(file_card(row, "script")) |> render()
-      assert may =~ "your programs may run it in their sessions."
-      assert may =~ "Bring in only packs you trust."
-
-      # The whole script, its last line among it, never a cut view.
-      shown = pane |> element(file_card(row, "content")) |> render()
-      assert shown =~ "echo line 1\n"
-      assert shown =~ "echo line 3000\n"
-
-      assert {:error, :not_found} =
-               Arca.get(actor, ~w(aqua scrolls mine skills fern scripts water.sh))
-
-      pane |> element(file_card(row, "save")) |> render_click()
-      assert pane |> element(file_card(row, "saved")) |> render() =~ "Saved beside the scroll."
-      assert {:ok, ^script} = Arca.get(actor, ~w(aqua scrolls mine skills fern scripts water.sh))
-
-      # A second proposal that read the same absence is refused once the
-      # first is saved, and the first stays.
-      again = file_proposed!(here, thread, a_file(path, "#!/bin/sh\necho other\n"))
-
-      send(pane.pid, %Cyfr.Bus.ThreadEvent{
-        thread_id: thread.id,
-        athanor_id: athanor.id,
-        kind: :message,
-        data: again
-      })
-
-      pane |> element(file_card(again, "save")) |> render_click()
-
-      assert pane |> element(file_card(again, "refused")) |> render() =~
-               "changed since Aqua proposed this"
-
-      assert {:ok, ^script} = Arca.get(actor, ~w(aqua scrolls mine skills fern scripts water.sh))
-    end
-
-    # Each line is said by its own rule: a reference under scripts/ that
-    # does not begin with `#!` is no executable file, while a program may
-    # still run it; a file beside the scroll is neither. A replacement says
-    # what it replaces, by the old file's size and digest.
-    test "a card says only what is true of its file, and what a replacement replaces",
-         %{conn: conn, athanor: athanor, here: here, thread: thread} do
-      fern!(here)
-      readme = file_proposed!(here, thread, a_file("skills/fern/scripts/README.txt", "Notes.\n"))
-
-      notes =
-        file_proposed!(
-          here,
-          thread,
-          a_file("skills/fern/notes.md", "Shade.\n", %{
-            "against" => Prima.Digest.sha256("Sun.\n"),
-            "against_size" => 5
-          })
-        )
-
-      pane = open_pane(conn, athanor, thread)
-
-      refute has_element?(pane, file_card(readme, "executable"))
-      assert has_element?(pane, file_card(readme, "script"))
-      refute has_element?(pane, file_card(notes, "executable"))
-      refute has_element?(pane, file_card(notes, "script"))
-
-      assert pane |> element(file_card(notes, "replaces")) |> render() =~
-               "It replaces the file as Aqua read it: 5 bytes, #{Prima.Digest.sha256("Sun.\n")}."
-    end
-
-    # Save keeps the proposal as the card showed it: a row changed after the
-    # card was drawn is not saved by the old card.
-    test "a card whose row changed after it was drawn saves nothing",
-         %{conn: conn, athanor: athanor, here: here, thread: thread} do
-      fern!(here)
-      actor = Sanctum.Context.actor(here)
-      path = "skills/fern/notes.txt"
-      row = file_proposed!(here, thread, a_file(path, "version one"))
-      pane = open_pane(conn, athanor, thread)
-      assert pane |> element(file_card(row, "content")) |> render() =~ "version one"
-
-      next = Map.put(Threads.payload(row), "proposal", a_file(path, "version two"))
-      {:ok, _} = Threads.update_message(actor, row.id, %{payload: next})
-
-      pane |> element(file_card(row, "save")) |> render_click()
-
-      assert pane |> element(file_card(row, "refused")) |> render() =~
-               "This proposal is not the file its card showed"
-
-      assert {:error, :not_found} = Arca.get(actor, ~w(aqua scrolls mine skills fern notes.txt))
-    end
-
-    test "a file whose scroll is not saved yet is refused, saying to save the scroll first",
-         %{conn: conn, athanor: athanor, here: here, thread: thread} do
-      row =
-        file_proposed!(
-          here,
-          thread,
-          a_file("skills/tulip/notes.md", "Plant in autumn.\n", %{"name" => "mine:tulip"})
-        )
-
-      pane = open_pane(conn, athanor, thread)
-      assert pane |> element(file_card(row, "content")) |> render() =~ "Plant in autumn."
-      pane |> element(file_card(row, "save")) |> render_click()
-
-      assert pane |> element(file_card(row, "refused")) |> render() =~
-               "Save the scroll `mine:tulip` first: this file belongs to it"
-    end
   end
 
   describe "a reply that ends with a block of choices" do

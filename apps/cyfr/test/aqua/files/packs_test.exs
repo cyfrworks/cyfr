@@ -1313,15 +1313,13 @@ defmodule Aqua.Files.PacksTest do
   end
 
   # ---------------------------------------------------------------------------
-  # A file a turn proposes beside a scroll
+  # A file beside a scroll
   # ---------------------------------------------------------------------------
 
-  # A turn proposes one file beside a scroll of a pack of the person's own,
-  # made against the file as it read it; the person's Save writes it as one
-  # revision of the pack, only while the scroll is stored and the file is
-  # as the proposal read it, and every rule of what may be proposed holds
-  # again at the Save.
-  describe "a file a turn proposes beside a scroll" do
+  # One file beside a scroll of a pack of the person's own, written as one
+  # revision of the pack, only while the scroll is stored, under every rule
+  # of what may stand beside a scroll.
+  describe "a file written beside a scroll" do
     setup %{actor: actor} do
       {:ok, _} =
         Files.write(
@@ -1333,67 +1331,29 @@ defmodule Aqua.Files.PacksTest do
       :ok
     end
 
-    test "a proposal is made against the file as it is, and Save writes one revision over exactly that",
+    test "a file is written as one revision of its pack, and written again replaces it",
          %{ctx: ctx, actor: actor} do
       path = "skills/fern/scripts/water.sh"
       first = "#!/bin/sh\necho water\n"
       second = "#!/bin/sh\necho more water\n"
       before = revision(ctx, "mine")
 
-      assert {:ok, %{against: "none", against_size: nil, runs: true, script: true}} =
-               Packs.file_proposal(ctx, "mine:fern", path, first)
-
-      assert {:ok, %{against: "none"}} = Packs.file_proposal(ctx, "mine:fern", path, second)
-
-      # A proposal writes nothing.
-      assert {:error, :not_found} =
-               Arca.get(actor, ~w(aqua scrolls mine skills fern scripts water.sh))
-
-      assert revision(ctx, "mine").revision == before.revision
-
-      assert :ok = Packs.put_file(ctx, "mine:fern", path, first, "none")
-      saved = revision(ctx, "mine")
-      refute saved.revision == before.revision
-      assert %{executable: true} = Enum.find(saved.files, &(&1.path == path))
-
-      # The second proposal read the same absence: saved after the first, it
-      # is refused and the first stays.
-      assert {:error, {:conflict, refusal}} =
-               Packs.put_file(ctx, "mine:fern", path, second, "none")
-
-      assert refusal ==
-               "The file `skills/fern/scripts/water.sh` changed since Aqua proposed this, so " <>
-                 "nothing was saved: open it in Files to see it as it is now"
-
+      assert :ok = Packs.put_file(ctx, "mine:fern", path, first)
+      written = revision(ctx, "mine")
+      refute written.revision == before.revision
+      assert %{executable: true} = Enum.find(written.files, &(&1.path == path))
       assert {:ok, ^first} = Arca.get(actor, ~w(aqua scrolls mine skills fern scripts water.sh))
 
-      # Proposed again over the file as it is now, the Save replaces it.
-      against = Prima.Digest.sha256(first)
-
-      size = byte_size(first)
-
-      assert {:ok, %{against: ^against, against_size: ^size}} =
-               Packs.file_proposal(ctx, "mine:fern", path, second)
-
-      # The file's digest is what a replacement was read against: changed
-      # and changed back through Files, it is the file the person saw.
-      full = "aqua/scrolls/mine/" <> path
-      {:ok, _} = Files.write(actor, full, "#!/bin/sh\necho meanwhile\n")
-      {:ok, _} = Files.write(actor, full, first)
-
-      assert :ok = Packs.put_file(ctx, "mine:fern", path, second, against)
+      assert :ok = Packs.put_file(ctx, "mine:fern", path, second)
       assert {:ok, ^second} = Arca.get(actor, ~w(aqua scrolls mine skills fern scripts water.sh))
 
-      # A reference is no script; a file under scripts/ is one as the sheet
-      # counts it, and will be executable only with `#!`.
-      assert {:ok, %{runs: false, script: false}} =
-               Packs.file_proposal(ctx, "mine:fern", "skills/fern/notes.md", "Keep it shaded.\n")
-
-      assert {:ok, %{runs: false, script: true}} =
-               Packs.file_proposal(ctx, "mine:fern", "skills/fern/scripts/README.txt", "Notes.\n")
+      # A file that does not begin with `#!` is not executable.
+      assert :ok = Packs.put_file(ctx, "mine:fern", "skills/fern/notes.md", "Keep it shaded.\n")
+      notes = Enum.find(revision(ctx, "mine").files, &(&1.path == "skills/fern/notes.md"))
+      assert %{executable: false} = notes
     end
 
-    test "only a path beside a stored scroll of a pack of the person's own is proposed and saved",
+    test "only a path beside a stored scroll of a pack of the person's own is written",
          %{ctx: ctx, actor: actor} do
       {:ok, _} =
         Files.write(
@@ -1436,7 +1396,7 @@ defmodule Aqua.Files.PacksTest do
 
       outside = fn path ->
         "`#{path}` is outside the folder of the scroll `mine:fern`, `skills/fern/`: a file " <>
-          "Aqua proposes stays beside its scroll"
+          "written with `aqua.skill_file` stays beside its scroll"
       end
 
       declared = fn path ->
@@ -1466,15 +1426,15 @@ defmodule Aqua.Files.PacksTest do
          "The pack `garden`'s `.claude-plugin/plugin.json` cannot be read, so what it " <>
            "declares is not known: mend it through Files"},
         {"mine:fern", "skills/fern/leaf.png", <<137, 80, 0, 1>>,
-         "A file Aqua proposes is text, which its card shows whole, and " <>
-           "`skills/fern/leaf.png` is not: put it in through Files"},
+         "A file written beside a scroll is text, and `skills/fern/leaf.png` is not: put it " <>
+           "in through Files"},
         {"mine:fern", "skills/fern/../x", "x",
          "`skills/fern/../x` is not a path a pack may hold: letters, digits, `_`, `-`, `.` " <>
            "and `/`, with no `..`"},
         {"mine:fern", long, "x", "`#{long}` is a path past a pack's 255 bytes"},
         {"mine:fern", "skills/fern/big.txt", String.duplicate("a", Packs.max_bytes() + 1),
-         "A file Aqua proposes holds at most 131072 bytes and `skills/fern/big.txt` holds " <>
-           "131073: put it in through Files"},
+         "A file written beside a scroll holds at most 131072 bytes and " <>
+           "`skills/fern/big.txt` holds 131073: put it in through Files"},
         {"#{brought}:x", "skills/x/run.sh", "x",
          "`tools` was brought in and is kept as its author published it: copy the scroll " <>
            "into a pack of your own"},
@@ -1484,32 +1444,23 @@ defmodule Aqua.Files.PacksTest do
       ]
 
       for {name, path, bytes, sentence} <- refused do
-        assert {:error, {:invalid_argument, ^sentence}} =
-                 Packs.file_proposal(ctx, name, path, bytes),
-               path
-
-        assert {:error, {:invalid_argument, ^sentence}} =
-                 Packs.put_file(ctx, name, path, bytes, "none"),
+        assert {:error, {:invalid_argument, ^sentence}} = Packs.put_file(ctx, name, path, bytes),
                path
       end
 
       # The default `skills/` declares nothing beyond the scrolls' folder, a
       # path the manifest's prose mentions is an ordinary file, and a hook
       # that names a file as a program's argument declares no path (a
-      # stated limit): each is proposed and saved.
+      # stated limit): each is written.
       for path <- ["skills/fern/notes.md", "skills/fern/scripts/guard.sh"] do
-        assert {:ok, %{against: "none"}} = Packs.file_proposal(ctx, "mine:fern", path, "n\n"),
-               path
-
-        assert :ok = Packs.put_file(ctx, "mine:fern", path, "n\n", "none"), path
+        assert :ok = Packs.put_file(ctx, "mine:fern", path, "n\n"), path
       end
 
       assert length(revision(ctx, "mine").files) == 5
     end
 
-    # The Save would refuse a file the pack or the packs switched on have
-    # no room for; the proposal says so first, as its early notice.
-    test "a proposal the pack or the set has no room for is refused at the proposal",
+    # A file the pack or the packs switched on have no room for is refused.
+    test "a file the pack or the set has no room for is refused",
          %{ctx: ctx, actor: actor} do
       fill = fn pack, count ->
         :ok =
@@ -1523,11 +1474,7 @@ defmodule Aqua.Files.PacksTest do
       path = "skills/fern/extra.txt"
       full = "The pack `mine` would hold 2049 files, past a pack's 2048"
 
-      assert {:error, {:invalid_argument, ^full}} =
-               Packs.file_proposal(ctx, "mine:fern", path, "x")
-
-      assert {:error, {:invalid_argument, ^full}} =
-               Packs.put_file(ctx, "mine:fern", path, "x", "none")
+      assert {:error, {:invalid_argument, ^full}} = Packs.put_file(ctx, "mine:fern", path, "x")
 
       # A pack with room, while the packs switched on together have none:
       # with `zz`'s scroll they hold 8,192 files, the most they may.
@@ -1542,12 +1489,12 @@ defmodule Aqua.Files.PacksTest do
         "The packs switched on would hold 8193 files together, past the 8192 they may " <>
           "hold: switch one off first"
 
-      assert {:error, {:invalid_argument, ^set}} = Packs.file_proposal(ctx, "zz:fern", path, "x")
+      assert {:error, {:invalid_argument, ^set}} = Packs.put_file(ctx, "zz:fern", path, "x")
     end
 
     # A file and a folder never share a name, as Files refuses: a file
-    # under a file, or a file where a folder is, is refused at the proposal
-    # and at the Save, in Files' own words, never as storage unavailable.
+    # under a file, or a file where a folder is, is refused in Files' own
+    # words, never as storage unavailable.
     test "a file and a folder that would share a name are refused, in Files' words",
          %{ctx: ctx, actor: actor} do
       {:ok, _} = Files.write(actor, "aqua/scrolls/mine/skills/fern/notes.md", "n\n")
@@ -1558,12 +1505,7 @@ defmodule Aqua.Files.PacksTest do
       for path <- ["skills/fern/notes.md/x.txt", "skills/fern/scripts"] do
         sentence = "'#{path}' cannot go there: a file and a folder would share a name"
 
-        assert {:error, {:conflict, ^sentence}} =
-                 Packs.file_proposal(ctx, "mine:fern", path, "x\n"),
-               path
-
-        assert {:error, {:conflict, ^sentence}} =
-                 Packs.put_file(ctx, "mine:fern", path, "x\n", "none"),
+        assert {:error, {:conflict, ^sentence}} = Packs.put_file(ctx, "mine:fern", path, "x\n"),
                path
 
         # Files refuses the same place in the same words.
@@ -1573,26 +1515,20 @@ defmodule Aqua.Files.PacksTest do
       end
     end
 
-    test "a file for a scroll not stored yet is proposed, and its Save waits for the scroll",
+    test "a file for a scroll not stored yet is refused until the scroll is",
          %{ctx: ctx, actor: actor} do
-      first = "Save the scroll `mine:tulip` first: this file belongs to it"
-      in_new_pack = "Save the scroll `garden:roses` first: this file belongs to it"
-
-      assert {:ok, %{against: "none"}} =
-               Packs.file_proposal(ctx, "mine:tulip", "skills/tulip/run.sh", "#!/bin/sh\n")
+      first = "Write the scroll `mine:tulip` first: this file belongs to it"
+      in_new_pack = "Write the scroll `garden:roses` first: this file belongs to it"
 
       assert {:error, {:invalid_argument, ^first}} =
-               Packs.put_file(ctx, "mine:tulip", "skills/tulip/run.sh", "#!/bin/sh\n", "none")
-
-      assert {:ok, %{against: "none"}} =
-               Packs.file_proposal(ctx, "garden:roses", "skills/roses/a.txt", "a\n")
+               Packs.put_file(ctx, "mine:tulip", "skills/tulip/run.sh", "#!/bin/sh\n")
 
       assert {:error, {:invalid_argument, ^in_new_pack}} =
-               Packs.put_file(ctx, "garden:roses", "skills/roses/a.txt", "a\n", "none")
+               Packs.put_file(ctx, "garden:roses", "skills/roses/a.txt", "a\n")
 
       assert {:error, :not_found} = Packs.pack(ctx, "garden")
 
-      # Once the scroll is stored, its file is saved beside it.
+      # Once the scroll is stored, its file is written beside it.
       {:ok, _} =
         Files.write(
           actor,
@@ -1600,7 +1536,7 @@ defmodule Aqua.Files.PacksTest do
           "---\nname: tulip\n---\n\nb\n"
         )
 
-      assert :ok = Packs.put_file(ctx, "mine:tulip", "skills/tulip/run.sh", "#!/bin/sh\n", "none")
+      assert :ok = Packs.put_file(ctx, "mine:tulip", "skills/tulip/run.sh", "#!/bin/sh\n")
     end
   end
 end
