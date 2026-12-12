@@ -13,6 +13,23 @@ defmodule PrismWeb.FlashDismissTest do
 
   use PrismWeb.ConnCase, async: true
 
+  defmodule BothView do
+    @moduledoc false
+    use PrismWeb, :live_view
+
+    @impl true
+    def mount(_params, _session, socket),
+      do: {:ok, Phoenix.LiveView.put_flash(socket, :error, "A failed"), layout: false}
+
+    # The desktop's group and a page's, as one document shows them both.
+    @impl true
+    def render(assigns),
+      do: ~H"""
+      <.flash_group flash={@flash} place={:desk} />
+      <.flash_group flash={@flash} />
+      """
+  end
+
   defmodule FlashView do
     @moduledoc false
     use PrismWeb, :live_view
@@ -83,6 +100,32 @@ defmodule PrismWeb.FlashDismissTest do
 
     view |> element("#flash-error") |> render_click()
     assert shown(view) == []
+  end
+
+  test "an error is dismissed by a button the keyboard reaches", %{conn: conn} do
+    {:ok, view, _html} = live_isolated(conn, FlashView)
+    render_click(view, "put", %{"message" => "A failed"})
+
+    assert has_element?(view, ~s(#flash-error button[type="button"][aria-label="Dismiss"]))
+    view |> element("#flash-error button") |> render_click()
+    assert shown(view) == []
+  end
+
+  test "the desktop's error and a page's have their own ids and places, clear of the top bar",
+       %{conn: conn} do
+    {:ok, view, _html} = live_isolated(conn, BothView)
+    doc = view |> render() |> LazyHTML.from_fragment()
+
+    assert doc |> LazyHTML.query("#desk-flash-error") |> Enum.count() == 1
+    assert doc |> LazyHTML.query("#flash-error") |> Enum.count() == 1
+
+    [desk] = doc |> LazyHTML.query("#desk-flashes") |> LazyHTML.attribute("class")
+    [page] = doc |> LazyHTML.query("#page-flashes") |> LazyHTML.attribute("class")
+    # The page's under the bar (3rem), the desktop's above the shelf: one
+    # beneath the other, never on each other, neither over the bar's Search.
+    assert page =~ "top-14"
+    assert desk =~ "bottom-[calc(var(--canvas-shelf-height)+1rem)]"
+    refute desk =~ "top-"
   end
 
   test "a dismissal of an unknown kind or with no message clears nothing", %{conn: conn} do

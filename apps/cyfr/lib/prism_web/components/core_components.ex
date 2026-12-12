@@ -33,7 +33,7 @@ defmodule PrismWeb.CoreComponents do
       id={@id || "flash-#{@kind}"}
       phx-hook="FlashAutoHide"
       data-kind={@kind}
-      phx-click={JS.push("flash:dismiss", value: %{key: @kind, shown: flash_token(@message)})}
+      phx-click={dismiss(@kind, @message)}
       class={[
         "rounded-lg px-4 py-3 text-sm flex items-center justify-between cursor-pointer transition-opacity duration-500 shadow-lg",
         @kind == :info && "bg-blue-900/80 text-blue-300 border border-blue-800",
@@ -43,7 +43,16 @@ defmodule PrismWeb.CoreComponents do
       role="alert"
     >
       <span>{@message}</span>
-      <span class="text-xs opacity-60 ml-3">&times;</span>
+      <%!-- The keyboard's way to the dismissal, which the flash's own
+           click sends too. --%>
+      <button
+        type="button"
+        aria-label="Dismiss"
+        phx-click={dismiss(@kind, @message)}
+        class="text-xs opacity-60 ml-3 rounded px-1"
+      >
+        &times;
+      </button>
     </div>
     """
   end
@@ -56,12 +65,25 @@ defmodule PrismWeb.CoreComponents do
   connection drops or never opens, which LiveView's client signals on the
   element itself (`phx-disconnected`), and hidden again once it connects
   (`phx-connected`), since a page without it draws and does nothing else.
+
+  `place` says whose group it is, as one document shows both: a page's
+  (`:page`, its flashes `flash-<kind>`) stands under the top bar, the
+  desktop's (`:desk`, `desk-flash-<kind>`) above the shelf, so an error of
+  each is read one beneath the other and neither covers the bar.
   """
   attr :flash, :map, required: true
+  attr :place, :atom, default: :page, values: [:page, :desk]
 
   def flash_group(assigns) do
     ~H"""
-    <div class="fixed top-4 left-1/2 -translate-x-1/2 z-[99999] w-auto max-w-md space-y-2 pointer-events-auto">
+    <div
+      id={"#{@place}-flashes"}
+      class={[
+        "fixed left-1/2 -translate-x-1/2 z-[99999] w-auto max-w-md space-y-2 pointer-events-auto",
+        @place == :page && "top-14",
+        @place == :desk && "bottom-[calc(var(--canvas-shelf-height)+1rem)]"
+      ]}
+    >
       <div
         hidden
         phx-disconnected={JS.remove_attribute("hidden")}
@@ -74,22 +96,31 @@ defmodule PrismWeb.CoreComponents do
       </div>
       <.flash
         :if={Phoenix.Flash.get(@flash, :info)}
+        id={flash_id(@place, :info)}
         kind={:info}
         message={Phoenix.Flash.get(@flash, :info)}
       />
       <.flash
         :if={Phoenix.Flash.get(@flash, :warning)}
+        id={flash_id(@place, :warning)}
         kind={:warning}
         message={Phoenix.Flash.get(@flash, :warning)}
       />
       <.flash
         :if={Phoenix.Flash.get(@flash, :error)}
+        id={flash_id(@place, :error)}
         kind={:error}
         message={Phoenix.Flash.get(@flash, :error)}
       />
     </div>
     """
   end
+
+  defp dismiss(kind, message),
+    do: JS.push("flash:dismiss", value: %{key: kind, shown: flash_token(message)})
+
+  defp flash_id(:page, kind), do: "flash-#{kind}"
+  defp flash_id(:desk, kind), do: "desk-flash-#{kind}"
 
   @doc """
   What names a flash message in its dismissal: a digest, so the message
