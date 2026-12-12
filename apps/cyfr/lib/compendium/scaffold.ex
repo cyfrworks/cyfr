@@ -315,7 +315,7 @@ defmodule Compendium.Scaffold do
   # ============================================================================
 
   # A reagent that asks for nothing: what it reaches is declared in its
-  # needs and caps blocks, which a person writes through Files.
+  # needs and caps blocks, written later like any other file of the entry.
   defp reagent_manifest(name, version) do
     safe_encode_pretty(%{
       name: name,
@@ -417,9 +417,8 @@ defmodule Compendium.Scaffold do
     [
       "Describe what the reagent exports in src/wit/world.wit — each function's doc " <>
         "comment is the description its callers read — and implement it in src/src/lib.rs",
-      "Declare the needs and caps blocks in #{Compendium.EntryPath.manifest_name()} " <>
-        "through Files — the console's Files page or the files tool; a chain's source tool " <>
-        "reads the manifest but never changes it (storage defaults to none; 'data/' " <>
+      "Declare the needs and caps blocks in #{Compendium.EntryPath.manifest_name()}, " <>
+        "written like any other file of the entry with source (storage defaults to none; 'data/' " <>
         "is the reagent's private scope — declare 'entries/' only when the reagent genuinely " <>
         "manages entry trees)",
       "For an authenticated API, declare a need with type api_key:<provider>, fields, " <>
