@@ -8,7 +8,9 @@ defmodule PrismWeb.ModelCatalogTest do
   # Not async: a test points the worker services at a listener of its own.
   use ExUnit.Case, async: false
 
-  alias Cyfr.Test.ScriptedWorker
+  import Prima.Test.Wait
+
+  alias Cyfr.Test.{RuntimeService, ScriptedWorker}
 
   setup do
     Arca.Cache.init()
@@ -78,6 +80,35 @@ defmodule PrismWeb.ModelCatalogTest do
 
   defp catalogue_ctx, do: %{Sanctum.TestContext.local() | athanor_id: athanor()}
 
+  # A page stands in as a process that asks and waits; it goes away as a
+  # LiveView does, with a shutdown.
+  defp open_page(ctx) do
+    test = self()
+
+    spawn(fn ->
+      send(test, {:loaded, self(), PrismWeb.ModelCatalog.load(ctx)})
+
+      receive do
+        :never -> :ok
+      end
+    end)
+  end
+
+  defp close_page(page) do
+    ref = Process.monitor(page)
+    Process.exit(page, {:shutdown, :closed})
+    assert_receive {:DOWN, ^ref, :process, ^page, _}, 1_000
+  end
+
+  # The listing runs of `pages` still under the console's task supervisor.
+  defp runs_of(pages) do
+    for run <- Task.Supervisor.children(Prism.TaskSupervisor),
+        {:dictionary, meta} <- [Process.info(run, :dictionary)],
+        [page | _] <- [meta[:"$callers"]],
+        page in pages,
+        do: run
+  end
+
   # A page mounts while the reagent worker hangs: the load returns at
   # once, so the page's join is not held past its limit, and the worker's
   # silence arrives later as the listing's error, which is not kept.
@@ -113,5 +144,51 @@ defmodule PrismWeb.ModelCatalogTest do
 
     for socket <- [first, retry], do: :gen_tcp.close(socket)
     :gen_tcp.close(listener)
+  end
+
+  # A listing run is its page's: a page that goes away mid-listing takes
+  # its run with it, and no retry is left asking for nobody.
+  test "ten pages closed during a status check leave no listing run" do
+    listener = hung_worker()
+
+    pages =
+      for _ <- 1..10 do
+        page = open_page(catalogue_ctx())
+        assert_receive {:loaded, ^page, :ok}, 1_000
+        status_request!(listener, 2_000)
+        close_page(page)
+        page
+      end
+
+    wait_until(fn -> runs_of(pages) == [] end, 1_000, "the closed pages' listing runs end")
+    :gen_tcp.close(listener)
+  end
+
+  # A worker that comes back after the page closed finds no run waiting on
+  # it: nothing is listed and nothing is kept for a page no one has open.
+  test "a worker resumed after its page closed lists nothing and keeps nothing" do
+    Cyfr.Test.Sandbox.setup!()
+    pid = RuntimeService.os_pid()
+    assert [RuntimeService.endpoint()] == Application.fetch_env!(:cyfr, :locus_runtime_workers)
+    assert Opus.available?()
+    ctx = catalogue_ctx()
+
+    # kill runs with none of this environment.
+    bare = for {name, _} <- System.get_env(), do: {name, nil}
+    signal = fn sig -> {_, 0} = System.cmd("kill", [sig, Integer.to_string(pid)], env: bare) end
+    resume = fn -> signal.("-CONT") end
+    on_exit(resume)
+    signal.("-STOP")
+
+    page = open_page(ctx)
+    assert_receive {:loaded, ^page, :ok}, 1_000
+    wait_until(fn -> length(runs_of([page])) == 1 end, 2_000, "the listing in flight")
+    [run] = runs_of([page])
+    watch = Process.monitor(run)
+    close_page(page)
+    resume.()
+
+    assert_receive {:DOWN, ^watch, :process, ^run, _}, 15_000
+    assert kept(ctx) == :miss
   end
 end

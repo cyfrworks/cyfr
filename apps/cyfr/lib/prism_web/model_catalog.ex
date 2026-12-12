@@ -43,7 +43,9 @@ defmodule PrismWeb.ModelCatalog do
   The load never waits on the worker service: whether one answers is
   asked inside the run, so a worker that hangs holds no page's mount, and
   one that is down or silent answers `{:error, :execution_unavailable}`
-  there, which is not kept. A context with no athanor has nothing to
+  there, which is not kept. The run belongs to the page that asked: when
+  the page goes away the run ends, starts nothing and keeps nothing; two
+  pages asking at once run one each. A context with no athanor has nothing to
   load, and the caller's `:models_loaded` should be set — signalled by
   `:unavailable`. `tag` is the focus the catalogue was read for
   (`CyfrWeb.ContextGuard.capture/1`); the caller takes the result through
@@ -86,10 +88,25 @@ defmodule PrismWeb.ModelCatalog do
     began = began(instance, athanor_id)
 
     Task.Supervisor.start_child(Prism.TaskSupervisor, fn ->
-      Prima.LoggerContext.restore(logger_metadata)
-      result = if Opus.available?(), do: Aqua.models(ctx), else: {:error, :execution_unavailable}
-      with {:ok, catalogue} <- result, do: remember(instance, athanor_id, catalogue, began)
-      send(lv, answer(tag, ask, result))
+      # The run is the asking page's: linked to it, it ends when the page
+      # does (a LiveView ends on a shutdown), with nothing started or kept
+      # past that; a page already gone ends it here. Its own failure is
+      # unlinked first, so a raise ends the run and never the page.
+      Process.link(lv)
+
+      try do
+        Prima.LoggerContext.restore(logger_metadata)
+
+        result =
+          if Opus.available?(), do: Aqua.models(ctx), else: {:error, :execution_unavailable}
+
+        with {:ok, catalogue} <- result, do: remember(instance, athanor_id, catalogue, began)
+        send(lv, answer(tag, ask, result))
+      catch
+        kind, reason ->
+          Process.unlink(lv)
+          :erlang.raise(kind, reason, __STACKTRACE__)
+      end
     end)
 
     Process.send_after(lv, {:task_timeout, :models}, @timeout_ms)
