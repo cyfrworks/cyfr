@@ -179,12 +179,16 @@ const ShellPage = {
     const held = heldOf(history.state)
 
     // Every `navigate` of the shell's is counted, one it does not follow
-    // too: the shell counts each it sends. The address it sends the page to
-    // is kept until the page's address next changes (`_going`).
+    // too: the shell counts each it sends. A hook's handler hears every
+    // `phx:navigate` on the window, LiveView's own report of an address
+    // (`href`, no `to`) too, which is no push of the shell's. The address
+    // the shell sends the page to is kept until the page's address next
+    // changes (`_going`).
     this._seen = 0
     this.handleEvent("navigate", ({to, replace}) => {
+      if (typeof to !== "string") return
       this._seen++
-      if (typeof to === "string" && to.startsWith("/") && !to.startsWith("//")) {
+      if (to.startsWith("/") && !to.startsWith("//")) {
         this._going = new URL(to, window.location.origin).href
         this.js().navigate(to, {replace: replace === true})
       }

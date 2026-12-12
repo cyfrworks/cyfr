@@ -7,14 +7,23 @@ import {afterEach, beforeEach, describe, test} from "node:test"
 import ShellPage, {desktopKey, focusOf, heldOf, shellKeyOf, threadOf, visitOf} from "../../js/hooks/shell_page.js"
 
 const ORIGIN = "https://cyfr.example"
+// The window's listeners by event type, each type's one function calling
+// every listener of that type.
 let windowListeners
 function at(href) {
   windowListeners = {}
   globalThis.window = {
     location: {origin: ORIGIN, href: ORIGIN + href},
-    addEventListener: (type, fn) => (windowListeners[type] = fn),
+    addEventListener: (type, fn) => {
+      if (!windowListeners[type]) {
+        const heard = new Set()
+        windowListeners[type] = Object.assign((event) => [...heard].forEach((each) => each(event)), {heard})
+      }
+      windowListeners[type].heard.add(fn)
+    },
     removeEventListener: (type, fn) => {
-      if (windowListeners[type] === fn) delete windowListeners[type]
+      const listeners = windowListeners[type]
+      if (listeners && listeners.heard.delete(fn) && listeners.heard.size === 0) delete windowListeners[type]
     }
   }
 }
@@ -51,18 +60,19 @@ function arrive(path, how = "redirect") {
   for (const kind of stops) windowListeners["phx:page-loading-stop"]({detail: {kind, to: href}})
 }
 
-// A push of the shell's as LiveView delivers it: to the hook's handler,
-// and on the window as `phx:<event>`, the shell's `navigate` thus a
-// `phx:navigate` naming where to go.
+// A push of the shell's as LiveView delivers it: on the window as
+// `phx:<event>`, which the hook's handler listens to as every listener of
+// that name does, the shell's `navigate` thus a `phx:navigate` naming
+// where to go.
 function told(handlers, event, payload) {
-  handlers[event](payload)
-  const heard = windowListeners["phx:" + event]
-  if (heard) heard({detail: payload})
+  windowListeners["phx:" + event]({detail: payload})
 }
 
-// The hook as LiveView mounts it: the shell's pushes it handles, the
-// events it pushes (`page_shown` apart, which `shown` reads), and the page
-// moves it asks for.
+// The hook as LiveView mounts it: the shell's pushes it handles, each a
+// listener of the window's `phx:<event>` as LiveView's `handleEvent`
+// makes it (so LiveView's own `phx:navigate` reaches the `navigate`
+// handler too), the events it pushes (`page_shown` apart, which `shown`
+// reads), and the page moves it asks for.
 function mount() {
   const handlers = {}
   const pushed = []
@@ -72,7 +82,10 @@ function mount() {
   const hook = Object.create(ShellPage)
   Object.assign(hook, {
     el: {},
-    handleEvent: (event, fn) => (handlers[event] = fn),
+    handleEvent: (event, fn) => {
+      handlers[event] = fn
+      window.addEventListener("phx:" + event, (heard) => fn(heard.detail))
+    },
     pushEvent: (event, payload, onReply) => {
       if (event === "page_shown") return shown.push(payload)
       pushed.push({event, payload})
