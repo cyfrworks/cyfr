@@ -1779,8 +1779,9 @@ defmodule Opus.Host.AttachedFetchTest do
     end
 
     # Always covers a run that uses the entry chosen: one naming an entry
-    # that is gone asks each time, and the sentence it stops with says so.
-    test "an unwatched run naming a revoked entry stops with words Always keeps: Always for " <>
+    # that is gone asks each time, and the sentence it stops with promises
+    # nothing of what an answer does.
+    test "an unwatched run naming a revoked entry stops at its question: Always for " <>
            "another entry leaves its next run asking",
          %{ctx: ctx, port: port} do
       scenario = scenario!(ctx, port)
@@ -1803,7 +1804,7 @@ defmodule Opus.Host.AttachedFetchTest do
 
       {message, ref} = repeat.()
       assert message == Opus.Close.stopped_at_line()
-      assert message =~ "uses the entry chosen there"
+      refute message =~ "always"
 
       answer!(ctx, @line, %{"effect" => "allow", "lasts" => "always"}, %{
         vault_entry_id: scenario.entry.id

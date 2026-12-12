@@ -1811,7 +1811,7 @@ type ExecutionRunArgs struct {
 	Args Field[map[string]any] `json:"args,omitzero"`
 	// Optional signature verification requirements (run action)
 	Verify Field[ExecutionRunArgsVerify] `json:"verify,omitzero"`
-	// The vault entry the run uses where a credential need it fits is asked for, by its name: one of your own entries. A name that is none of them is refused `connection_not_granted`; a revoked entry's name passes, and its credential line asks. Omitted names none.
+	// The vault entry the run uses where a credential need it fits is asked for, by its name: one of your own entries. A name that is none of them is refused `connection_not_granted`; a revoked entry's name passes, and its credential line asks, unless your standing "don't allow" for that caller refuses it. Omitted names none.
 	Connection Field[string] `json:"connection,omitzero"`
 }
 

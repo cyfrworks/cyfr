@@ -1616,6 +1616,19 @@ defmodule Opus.HostTest do
       {:ok, child} = Prima.Authority.from_wire(named.authority)
       assert child.cursor == {:bound, target}
       assert Enum.sort(children_of(fixture)) == Enum.sort([id, named.execution_id])
+
+      # A revoked entry is still one of the person's entries: its name is
+      # admitted, and the credential line it applies at asks.
+      revoked = entry!(ctx, "Revoked")
+      assert {:ok, _} = Sanctum.Vault.revoke(%{ctx | origin: :interactive}, revoked.id)
+      %{"args" => entry_args} = Jason.decode!(cases["entry"]["body"])
+
+      assert %{"v" => 4, "ok" => %{"assignment" => _, "input" => ^input}} =
+               AttemptFixtures.call(
+                 fixture,
+                 "admit_child",
+                 %{entry_args | "connection" => "Revoked", "child_key" => "ck_revoked_entry"}
+               )
     end
 
     @tag :capture_log

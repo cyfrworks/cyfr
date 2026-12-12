@@ -18,7 +18,8 @@ defmodule Opus.Admission do
   (`connection/2`): a root's admission and a child's step refuse any other
   name `:connection_not_granted`, and the name rides to the run's
   attempt, where a credential line applies it. A revoked entry is still
-  one of them: its name passes, and its line asks (`Sanctum.Questions`).
+  one of them: its name passes, and its line asks (`Sanctum.Questions`),
+  unless the person's standing "don't allow" for that caller refuses it.
 
   Every resolver-supplied transition input — the target's activation
   digest, the calling node's declared needs — is derived here or passed in
@@ -139,7 +140,8 @@ defmodule Opus.Admission do
   must be one of the person's own entries (`Sanctum.Vault.list/1`, every
   entry but a deleted one), else `{:error, :connection_not_granted}`. A
   revoked entry's name passes, and the credential line it applies at asks
-  (`Sanctum.Questions`). A vault that cannot be read is
+  (`Sanctum.Questions`), unless the person's standing "don't allow" for
+  that caller refuses it. A vault that cannot be read is
   `{:error, {:unavailable, "Vault"}}`.
   """
   @spec connection(Context.t(), String.t() | nil) ::

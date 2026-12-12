@@ -713,10 +713,10 @@ defmodule Cyfr.ReagentHostCallsTest do
 
     # The owner's Always covers a visit whose run uses the entry chosen: a
     # visit whose child names a revoked entry asks the owner each time, and
-    # the sentence the visitor reads says so.
+    # the sentence the visitor reads promises nothing of what an answer does.
     @tag timeout: 180_000
-    test "a visit whose child names a revoked entry stops with words the owner's Always " <>
-           "keeps: Always for another entry leaves the next visit asking" do
+    test "a visit whose child names a revoked entry stops at the owner's question: Always " <>
+           "for another entry leaves the next visit asking" do
       _ = Sanctum.TestContext.owner!()
 
       person =
@@ -784,7 +784,7 @@ defmodule Cyfr.ReagentHostCallsTest do
       owner = Sanctum.Tenancy.Users.display_name(person.instance, person.user_id)
       assert {:error, reason} = Opus.run_root(person, app <> ":1.0.0", steps, opts)
       assert reason == Opus.Close.visit_stopped_at_line(owner)
-      assert reason =~ "uses the entry chosen there"
+      refute reason =~ "always"
       TwoServices.settled!()
 
       assert {:ok, [%{ref: ref, state: "left", entries: [%{name: "Home", allowed: true}]}]} =

@@ -151,17 +151,27 @@ defmodule Compendium.GuideProtocolDriftTest do
     assert which =~
              "a name that is none of the person's own entries is refused before anything runs"
 
-    assert which =~ "a revoked entry is still one of them, so its name passes and its line asks"
+    unless_denied = "unless the person's standing \"don't allow\" for that caller refuses it"
+
+    assert which =~
+             "a revoked entry is still one of them, so its name passes and its line asks, " <>
+               unless_denied
 
     assert which =~
              "A named entry that is gone by the line (revoked, deleted after the run began, " <>
-               "or waiting to be authorized again) raises the card as for a first use, and again " <>
-               "at each run until an entry the person can use holds that name: no entry allowed " <>
-               "before answers in its place, and an unwatched run stops there."
+               "or waiting to be authorized again) raises the card as for a first use, " <>
+               unless_denied <>
+               ": no entry allowed before answers in its place, and an unwatched run stops there. " <>
+               "A revoked entry's name, or the name of one waiting to be authorized again, " <>
+               "passes the start of each run, and its line asks each time; a deleted entry's " <>
+               "name asks only in a run already started, and the next start refuses it, " <>
+               "`connection_not_granted`, with no card."
+
+    refute which =~ "again at each run until"
 
     row = paragraph.("| `connection_not_granted` |")
     assert row =~ "none of the person's own vault entries; no other entry is used in its place"
-    assert row =~ "A revoked entry's name passes, and its credential line asks"
+    assert row =~ "A revoked entry's name passes, and its credential line asks, " <> unless_denied
     refute guide =~ "own live vault entries"
   end
 
