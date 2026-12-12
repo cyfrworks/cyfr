@@ -171,7 +171,7 @@ defmodule Sanctum.Shares do
            {:ok, share} <-
              Store.create(Context.actor(ctx), Map.put(attrs, :id, id),
                verify: fn -> Authz.consume(ctx, {:credential_sharing, change}) end,
-               line: line_words(ctx.instance, source, id)
+               line: line_words(ctx, source, id)
              ) do
         Authz.consumed(ctx)
         announce(ctx.instance, ctx, :created, share.id)
@@ -279,7 +279,7 @@ defmodule Sanctum.Shares do
   defp write_audience(ctx, share, expected, audience) do
     with {:ok, moved} <-
            Store.set_audience(Context.actor(ctx), share.id, expected, audience,
-             line: line_words(ctx.instance, share_source(share), share.id)
+             line: line_words(ctx, share_source(share), share.id)
            ) do
       announce(ctx.instance, ctx, :audience, share.id)
       frames_revoked(ctx.instance, moved.frames)
@@ -1130,12 +1130,16 @@ defmodule Sanctum.Shares do
     }
   end
 
-  # The words of a tincture share's line in a chat, naming the share by its
-  # visit address; a key's share writes none.
-  defp line_words(instance, {:tincture, _publisher, name}, share_id),
-    do: name <> " is shared with this chat: " <> link(instance, share_id)
+  # The words of a tincture share's line in a chat, naming its owner and the
+  # share by its visit address, worded as what happened then, so a revoke,
+  # which writes no line, leaves none that says it is shared now; a key's
+  # share writes none.
+  defp line_words(ctx, {:tincture, _publisher, name}, share_id),
+    do:
+      display_name(ctx.instance, ctx.user_id) <>
+        " shared " <> name <> " here: " <> link(ctx.instance, share_id)
 
-  defp line_words(_instance, {:entry, _id}, _share_id), do: nil
+  defp line_words(_ctx, {:entry, _id}, _share_id), do: nil
 
   @doc """
   The visit address of the share `share_id`: the CYFR's shared address

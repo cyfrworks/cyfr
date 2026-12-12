@@ -248,6 +248,18 @@ defmodule Sanctum.VaultTest do
       assert {:ok, %{"key" => "before"}} = read(person, view.id)
     end
 
+    test "a rotation that renames a field is refused before anything is asked",
+         %{person: person} do
+      view = create!(person, %{fields: %{"key" => "before"}})
+      params = %{id: view.id, fields: %{"other" => "after"}, expected_payload_rev: 0}
+
+      # A change the write would refuse is not worth a passkey: nothing
+      # waits on a confirmation, and the refusal names no rebind.
+      assert {:error, :field_names_changed} = Vault.rotate(person, params)
+      assert {:ok, []} = Arca.PendingConfirmations.list_open(actor(person), person.user_id)
+      assert {:ok, %{"key" => "before"}} = read(person, view.id)
+    end
+
     test "a grant started, or client credentials stored, from a session with no proof ask first; " <>
            "a grant for a provider with no client is refused for it before anything is asked",
          %{person: person} do
@@ -769,7 +781,7 @@ defmodule Sanctum.VaultTest do
     test "a schema change is not a rotation", %{ctx: ctx} do
       view = create!(ctx, %{fields: %{"key" => "v"}})
 
-      assert {:error, :schema_change_requires_rebind} =
+      assert {:error, :field_names_changed} =
                rotate(ctx, %{
                  id: view.id,
                  fields: %{"other" => "v"},

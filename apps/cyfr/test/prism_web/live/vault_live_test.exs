@@ -220,6 +220,66 @@ defmodule PrismWeb.VaultLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  test "a need's reference opens the create form with its field, host and reason as hints, " <>
+         "nothing filled in",
+       %{conn: conn} do
+    user = test_user()
+    conn = log_in_user(conn, user)
+
+    {:ok, _} =
+      Compendium.Registry.publish_bytes(
+        seated_ctx(user),
+        Cyfr.Test.Guests.wasm(:chat_fixture),
+        %{
+          name: "hinted",
+          version: "2.0.4",
+          description: "A model reagent",
+          manifest:
+            Jason.encode!(%{
+              "needs" => %{
+                "api_key" => %{
+                  "type" => "api_key:openrouter.ai",
+                  "reason" => "to call the OpenRouter API with your key",
+                  "fields" => ["OPENROUTER_API_KEY"],
+                  "hosts" => ["openrouter.ai"],
+                  "attach" => %{
+                    "in" => "header",
+                    "name" => "Authorization",
+                    "template" => "Bearer {value}"
+                  }
+                }
+              },
+              "caps" => %{"egress" => %{"domains" => ["openrouter.ai"]}}
+            })
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:chat_fixture)
+      )
+
+    {view, _html} = mount_athanor(conn, "/vault?need=r:local.hinted:2.0.4")
+
+    assert texts(view, ~s(#vault-create-form [data-test="need-hint"])) == [
+             "r:local.hinted:2.0.4 asks for a key: to call the OpenRouter API with your key",
+             "It reads the field OPENROUTER_API_KEY.",
+             "It sends the key to openrouter.ai."
+           ]
+
+    # A hint is no value: every field is empty, and disclosure is off.
+    for field <- ~w(name provider_hint destination_hosts destination_port destination_methods
+                    destination_paths) do
+      refute view |> element(~s(#vault-create-form input[name="#{field}"])) |> render() =~
+               ~r/value="[^"]+"/
+    end
+
+    assert texts(view, ~s(#vault-create-form textarea[name="fields"])) == [""]
+    refute has_element?(view, ~s(#vault-create-form input[name="disclose"][checked]))
+
+    # A reference that does not resolve opens the plain form.
+    {plain, _html} = mount_athanor(conn, "/vault?need=r:local.nothing-here:1.0.0")
+    assert has_element?(plain, "#vault-create-form")
+    refute has_element?(plain, ~s([data-test="need-hint"]))
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   describe "the create form" do
     test "the form creates an entry with no reagent installed", %{conn: conn} do
       Cyfr.Test.SeedBundle.isolate!()
@@ -1038,13 +1098,25 @@ defmodule PrismWeb.VaultLiveTest do
       assert has_element?(view, share_button(market), "Share")
       refute has_element?(view, share_button(disclosed))
       refute has_element?(view, share_button(open_ended))
-      assert has_element?(view, ~s([data-test="shared-by-you-none"]), "You share no key.")
 
-      # True whatever a recipient uses the key in: no kind is named.
+      assert has_element?(
+               view,
+               ~s([data-test="shared-by-you-none"]),
+               "You share no key or tincture."
+             )
+
+      # Keys and tinctures are both shared here, and the machine's
+      # operator is the one who can read a key (`legal_live.ex`).
       assert has_element?(
                view,
                ~s([data-test="shared-by-you"] p),
-               "Keys of yours that others on this CYFR may use in what they run."
+               "Keys and tinctures of yours that others on this CYFR may use."
+             )
+
+      assert has_element?(
+               view,
+               ~s([data-test="shared-by-you"] p),
+               "No one sees a key but whoever runs the machine this CYFR runs on"
              )
 
       view |> element(share_button(market)) |> render_click()
@@ -1469,7 +1541,7 @@ defmodule PrismWeb.VaultLiveTest do
       terry_view |> element(revoke) |> render_click()
 
       assert ask_card(terry_view) == %{
-               title: "Revoke this share?",
+               title: "Revoke the share of market key, shared with #{traders_name(traders)}?",
                sentence:
                  "The next request through it is refused, and what was allowed to use it asks " <>
                    "again.",
@@ -1739,19 +1811,39 @@ defmodule PrismWeb.VaultLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "the entries' Name column stays in view while the table scrolls sideways" do
+    test "no column stays over a row's status and actions while the table scrolls sideways" do
       %{terry: terry} = traders!()
       _market = key!(terry, "market key", @market)
       {view, _} = vault!(terry)
 
-      assert texts(view, "table th.sticky") == ["Name"]
+      assert texts(view, "table th") ==
+               ["Name", "Kind", "Holds", "Goes to", "Status", "Actions"]
 
-      assert view
-             |> render()
-             |> LazyHTML.from_fragment()
-             |> LazyHTML.query("table td.sticky [data-test=entry-name] span.font-medium")
-             |> Enum.map(&LazyHTML.text/1) == ["market key"]
+      assert texts(view, "table .sticky") == []
+      Cyfr.Test.Sandbox.end_views()
+    end
 
+    test "Rotate opens its form in the entry's row, focused, and a renamed field is refused " <>
+           "before anything is asked" do
+      %{terry: terry} = traders!()
+      market = key!(terry, "market key", @market)
+      {view, _} = vault!(terry)
+
+      render_click(view, "show_rotate", %{"id" => market.id})
+      row = ~s(table td [data-test="entry-name"][data-id="#{market.id}"])
+      rotate = "#vault-rotate-form-" <> market.id
+      assert has_element?(view, row <> " " <> rotate)
+      assert has_element?(view, rotate <> " textarea[phx-mounted]")
+      assert texts(view, rotate <> " label") |> hd() =~ "(MARKET_KEY)"
+
+      html = view |> form(rotate, %{"fields" => "API key=mk-renamed"}) |> render_submit()
+
+      assert html =~
+               "Rotate failed: field_names_changed: a rotation replaces values only; each " <>
+                 "field keeps its name"
+
+      refute html =~ "use rebind"
+      assert open_records(terry.ctx) == []
       Cyfr.Test.Sandbox.end_views()
     end
 

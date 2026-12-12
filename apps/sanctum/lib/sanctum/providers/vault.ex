@@ -626,8 +626,8 @@ defmodule Sanctum.Providers.Vault do
   defp fmt(:payload_conflict),
     do: "payload_conflict: re-read the entry and retry with its revision"
 
-  defp fmt(:schema_change_requires_rebind),
-    do: "schema_change_requires_rebind: rotate keeps the field schema; use rebind to change it"
+  defp fmt(:field_names_changed),
+    do: "field_names_changed: a rotation replaces values only; each field keeps its name"
 
   defp fmt(:not_found), do: "not_found"
 

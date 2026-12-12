@@ -19,6 +19,12 @@ defmodule PrismWeb.VaultLive do
   beside the stored clients; an entry for any other provider names its
   endpoints.
 
+  `/vault?need=<reagent reference>` opens the create form with the key
+  the reagent declares it needs (its first required credential need) as
+  plain hints beside the empty fields: its reason, field names and hosts.
+  Nothing is filled in from it and nothing of it is stored; a reference
+  that does not resolve opens the plain form.
+
   The create form makes an entry of whatever the person names, whether
   or not an entry is installed: a name, its kind (`API key` or `Bundle
   of fields`; an OAuth entry is made through the OAuth form), an optional
@@ -100,6 +106,7 @@ defmodule PrismWeb.VaultLive do
   @behaviour PrismWeb.SystemLayer.Hook
   on_mount PrismWeb.SystemLayer.Hook
 
+  alias Phoenix.LiveView.JS
   alias PrismWeb.SystemLayer
   alias PrismWeb.SystemLayer.Share
   require Logger
@@ -147,16 +154,57 @@ defmodule PrismWeb.VaultLive do
       |> assign(:show_add, nil)
       |> assign(:pending_grant, nil)
       |> assign(:rotating, nil)
+      |> assign(:need_hint, nil)
       |> assign(:loading, true)
 
     {:ok, socket}
   end
 
   @impl true
-  def handle_params(_params, _uri, socket) do
+  def handle_params(params, _uri, socket) do
     # Paint the frame first; the three fetches land in :load.
     if connected?(socket), do: send(self(), :load)
-    {:noreply, socket}
+
+    case params do
+      %{"need" => reference} when is_binary(reference) ->
+        {:noreply,
+         assign(socket,
+           show_add: "fields",
+           need_hint: need_hint(socket.assigns[:context], reference)
+         )}
+
+      _none ->
+        {:noreply, socket}
+    end
+  end
+
+  # The key a reagent declares it needs (its first required credential
+  # need, as a brain's is read), shown beside the create form's empty
+  # fields: its reference, reason, fields and hosts. A hint is no value
+  # and no permission: nothing of it is filled in or stored, and the
+  # vault learns no kind of API from it. A reference that does not
+  # resolve hints nothing.
+  defp need_hint(ctx, reference) do
+    with {:ok, %{"manifest" => stored, "entry_ref" => canonical}} <-
+           Compendium.inspect_entry(ctx, reference),
+         {:ok, %{name: name}} <- Prima.EntryRef.parse(canonical),
+         {:ok, manifest} <- Prima.Manifest.decode_strict(stored),
+         [_ | _] = needs <- Prima.Manifest.Needs.from_manifest(manifest),
+         %{} = need <-
+           Enum.find(
+             needs,
+             &(&1.required != false and &1.kind in Prima.Manifest.Needs.binding_kinds())
+           ) do
+      %{
+        reference: canonical,
+        name: name,
+        reason: need.reason,
+        fields: need.fields,
+        hosts: need.hosts
+      }
+    else
+      _unresolved -> nil
+    end
   end
 
   # ---------------------------------------------------------------------------
@@ -507,15 +555,25 @@ defmodule PrismWeb.VaultLive do
   end
 
   def handle_event("ask_share_revoke", %{"id" => id}, socket) do
-    {:noreply,
-     SystemLayer.ask(socket, %{
-       title: "Revoke this share?",
-       sentence:
-         "The next request through it is refused, and what was allowed to use it asks again.",
-       label: "Revoke share",
-       event: "share_revoke",
-       params: %{"id" => id}
-     })}
+    case Enum.find(socket.assigns.shares, &(&1.id == id)) do
+      nil ->
+        {:noreply, socket}
+
+      share ->
+        named =
+          "#{source_words(share, socket.assigns.entries)}, " <>
+            audience_words(share, socket.assigns.threads)
+
+        {:noreply,
+         SystemLayer.ask(socket, %{
+           title: "Revoke the share of #{named}?",
+           sentence:
+             "The next request through it is refused, and what was allowed to use it asks again.",
+           label: "Revoke share",
+           event: "share_revoke",
+           params: %{"id" => id}
+         })}
+    end
   end
 
   def handle_event("share_revoke", %{"id" => id}, socket),
@@ -667,6 +725,9 @@ defmodule PrismWeb.VaultLive do
   # confirmation is given.
   defp rotate_form(entry_id), do: "vault-rotate-form-" <> entry_id
   defp create_form, do: "vault-create-form"
+
+  defp fields_placeholder(%{fields: [field | _]}), do: field <> "=…"
+  defp fields_placeholder(_no_hint), do: "API key=…"
 
   # A form this page sends again once its change is confirmed, arriving
   # with values that no longer read, dispatches nothing: the proof held for
@@ -1085,10 +1146,17 @@ defmodule PrismWeb.VaultLive do
           phx-submit="create"
           class="space-y-4"
         >
+          <p :if={@need_hint} class="text-sm text-gray-300" data-test="need-hint">
+            {@need_hint.reference} asks for a key{if @need_hint.reason, do: ": " <> @need_hint.reason}
+          </p>
           <div class="grid grid-cols-2 gap-4">
             <div>
               <label class="block text-xs text-gray-500 uppercase mb-1">Name</label>
-              <.input name="name" required placeholder="My xAI key" />
+              <.input
+                name="name"
+                required
+                placeholder={if @need_hint, do: "My #{@need_hint.name} key", else: "My xAI key"}
+              />
             </div>
             <div>
               <label class="block text-xs text-gray-500 uppercase mb-1">Kind</label>
@@ -1118,11 +1186,21 @@ defmodule PrismWeb.VaultLive do
               name="fields"
               rows="4"
               required
-              placeholder="API key=…"
+              placeholder={fields_placeholder(@need_hint)}
               class="w-full rounded-md border-gray-600 bg-transparent font-mono text-sm"
             ></textarea>
+            <p
+              :if={@need_hint && @need_hint.fields != []}
+              class="mt-1 text-xs text-gray-400"
+              data-test="need-hint"
+            >
+              It reads the {if match?([_], @need_hint.fields), do: "field", else: "fields"} {Enum.join(
+                @need_hint.fields,
+                ", "
+              )}.
+            </p>
           </div>
-          <.destination_inputs prefix="create" share />
+          <.destination_inputs prefix="create" share hosts={@need_hint && @need_hint.hosts} />
           <.button type="submit">Create entry</.button>
         </form>
       </.card>
@@ -1192,7 +1270,7 @@ defmodule PrismWeb.VaultLive do
           What uses these entries could not be read right now.
         </p>
         <.table :if={!@loading && @entries != []} id="vault-entries" rows={@entries}>
-          <:col :let={entry} label="Name" sticky>
+          <:col :let={entry} label="Name">
             <div class="space-y-1" data-test="entry-name" data-id={entry.id}>
               <span :if={!renaming?(@renaming, entry)} class="font-medium">{entry.name}</span>
               <form
@@ -1229,6 +1307,31 @@ defmodule PrismWeb.VaultLive do
               >
                 {readers_unread()}
               </div>
+              <form
+                :if={@rotating == entry.id}
+                id={rotate_form(entry.id)}
+                phx-update="ignore"
+                phx-submit="rotate"
+                class="space-y-2 whitespace-normal pt-1"
+              >
+                <input type="hidden" name="entry_id" value={entry.id} />
+                <input type="hidden" name="payload_rev" value={entry.payload_rev} />
+                <label class="block text-xs text-gray-500 mb-1">
+                  New material for {entry.name} — every field, one FIELD=value per line
+                  ({Enum.join(entry.field_names || [], ", ")})
+                </label>
+                <textarea
+                  name="fields"
+                  rows="3"
+                  required
+                  phx-mounted={JS.focus()}
+                  class="w-full min-w-64 rounded-md border-gray-600 bg-transparent font-mono text-sm"
+                ></textarea>
+                <p class="text-xs text-gray-500">
+                  Rotation replaces material only — what uses this entry goes on using it.
+                </p>
+                <.button type="submit">Rotate material</.button>
+              </form>
               <div class="text-xs text-gray-500 font-mono">{entry.id}</div>
               <div
                 :for={use <- entry.used_by || []}
@@ -1379,10 +1482,10 @@ defmodule PrismWeb.VaultLive do
         <section data-test="shared-by-you" class="space-y-2">
           <h3 class="text-sm font-medium text-gray-400">Shared by you</h3>
           <p class="text-xs text-gray-500">
-            Keys of yours that others on this CYFR may use in what they run. No one sees a
-            key: CYFR attaches it to their requests bound for its destination. Today's use counts
-            everyone's requests; a day ends at midnight UTC. An empty cap is no limit, and 0 admits
-            no use.
+            Keys and tinctures of yours that others on this CYFR may use. No one sees a key but
+            whoever runs the machine this CYFR runs on: CYFR attaches it to their requests bound
+            for its destination. Today's use counts everyone's requests; a day ends at midnight
+            UTC. An empty cap is no limit, and 0 admits no use.
           </p>
           <p
             :if={@shares_error}
@@ -1397,7 +1500,7 @@ defmodule PrismWeb.VaultLive do
             class="text-xs text-gray-500"
             data-test="shared-by-you-none"
           >
-            You share no key.
+            You share no key or tincture.
           </div>
           <ul :if={@shares != []} class="divide-y divide-gray-800">
             <li
@@ -1538,37 +1641,6 @@ defmodule PrismWeb.VaultLive do
         </section>
       </.card>
 
-      <!-- Rotate form -->
-      <.card :if={@rotating}>
-        <% entry = Enum.find(@entries, &(&1.id == @rotating)) %>
-        <form
-          :if={entry}
-          id={rotate_form(entry.id)}
-          phx-update="ignore"
-          phx-submit="rotate"
-          class="space-y-4"
-        >
-          <input type="hidden" name="entry_id" value={entry.id} />
-          <input type="hidden" name="payload_rev" value={entry.payload_rev} />
-          <div>
-            <label class="block text-xs text-gray-500 uppercase mb-1">
-              New material for {entry.name} — every field, one FIELD=value per line
-              ({Enum.join(entry.field_names || [], ", ")})
-            </label>
-            <textarea
-              name="fields"
-              rows="4"
-              required
-              class="w-full rounded-md border-gray-600 bg-transparent font-mono text-sm"
-            ></textarea>
-          </div>
-          <p class="text-xs text-gray-500">
-            Rotation replaces material only — what uses this entry goes on using it.
-          </p>
-          <.button type="submit">Rotate material</.button>
-        </form>
-      </.card>
-
       <!-- Rebind form: where an entry may go, and whether reagents read it -->
       <.card :if={@rebinding}>
         <% entry = Enum.find(@entries, &(&1.id == @rebinding)) %>
@@ -1681,6 +1753,8 @@ defmodule PrismWeb.VaultLive do
   attr :share, :boolean, default: false
   attr :destination, :map, default: %{}
   attr :disclosed, :boolean, default: false
+  # A need's hosts, hinted beside the empty hosts field (`need_hint/2`).
+  attr :hosts, :list, default: nil
 
   defp destination_inputs(assigns) do
     assigns =
@@ -1699,9 +1773,12 @@ defmodule PrismWeb.VaultLive do
         <.input
           name="destination_hosts"
           required
-          placeholder="api.example.com"
+          placeholder={if @hosts in [nil, []], do: "api.example.com", else: Enum.join(@hosts, " ")}
           value={Enum.join(Map.get(@to, "hosts", []), " ")}
         />
+        <p :if={@hosts not in [nil, []]} class="mt-1 text-xs text-gray-400" data-test="need-hint">
+          It sends the key to {Enum.join(@hosts, ", ")}.
+        </p>
       </div>
       <div class="grid grid-cols-2 gap-4">
         <div>

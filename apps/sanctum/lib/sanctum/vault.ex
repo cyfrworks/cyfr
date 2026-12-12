@@ -419,16 +419,19 @@ defmodule Sanctum.Vault do
   # ---------------------------------------------------------------------------
 
   @doc """
-  Replace the secret material under CAS. The field schema must match the
-  entry's `field_names` — changing the schema is a rebind, and silently
-  accepting a different shape here would smuggle a binding change past
-  rebind's checks.
+  Replace the secret material under CAS. The fields sent must be the
+  entry's `field_names`, each under the name it holds: a rotation replaces
+  values only, and accepting a different shape here would smuggle a
+  binding change past rebind's checks. A rotation whose fields differ is
+  refused `:field_names_changed` before the fresh confirmation is asked,
+  since no proof would let it through.
   """
   @spec rotate(Context.t(), map()) :: {:ok, non_neg_integer()} | {:error, term()}
   def rotate(%Context{} = ctx, %{id: id, fields: fields, expected_payload_rev: expected} = params)
       when is_map(fields) and is_integer(expected) do
     with {:ok, :interactive} <- Authz.authorize_interactive(ctx),
          {:ok, entry} <- get_rotatable(ctx, id),
+         :ok <- check_field_names(entry, fields),
          {:ok, hold} <- Sanctum.Issuance.device_hold(ctx),
          :ok <-
            Authz.confirm(ctx, :credential_entry, %{
@@ -436,7 +439,6 @@ defmodule Sanctum.Vault do
              arguments: params,
              resource: entry.name
            }),
-         :ok <- check_schema(entry, fields),
          {:ok, current} <- unseal(ctx, entry),
          {:ok, oauth} <- rotation_oauth(current, Map.get(params, :oauth)),
          {:ok, json} <- Payload.encode_material(fields, oauth),
@@ -928,14 +930,14 @@ defmodule Sanctum.Vault do
     end
   end
 
-  defp check_schema(entry, fields) do
+  defp check_field_names(entry, fields) do
     declared = decode_list(entry.field_names, "field_names")
     provided = Enum.sort(Map.keys(fields))
 
     if provided == declared do
       :ok
     else
-      {:error, :schema_change_requires_rebind}
+      {:error, :field_names_changed}
     end
   end
 

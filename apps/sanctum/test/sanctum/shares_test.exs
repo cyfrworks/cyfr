@@ -1440,9 +1440,13 @@ defmodule Sanctum.SharesTest do
     admits
   end
 
+  # Worded as what happened then, by its owner: a revoke writes no line,
+  # so none stays saying the tincture is shared now.
   defp line_words(ctx, reference, share) do
     "t:local." <> name = reference
-    name <> " is shared with this chat: " <> Shares.link(ctx.instance, share.id)
+
+    Sanctum.Tenancy.Users.display_name(ctx.instance, ctx.user_id) <>
+      " shared " <> name <> " here: " <> Shares.link(ctx.instance, share.id)
   end
 
   # Closes the thread inside the transaction that inserts its line, at

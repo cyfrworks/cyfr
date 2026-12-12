@@ -3606,7 +3606,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
     defp share_lines(here, chat) do
       {:ok, lines} = Sanctum.SharedThreads.messages(here.instance, here.user_id, chat.id)
-      for %{content: content} <- lines, content =~ "is shared with this chat", do: content
+      for %{content: content} <- lines, content =~ ~r/ shared \S+ here: /, do: content
     end
 
     # The shell and the panel each mount a layer that hears its own
