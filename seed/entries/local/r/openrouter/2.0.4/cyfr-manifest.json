@@ -1,8 +1,8 @@
 {
   "name": "openrouter",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "publisher": "local",
-  "description": "OpenRouter's models through the interface model:chat/chat@1.0.0: chat, answered whole and streamed on the run's events; describe, what this reagent can do and a model's limits; and models, the models your key reaches",
+  "description": "OpenRouter's models through the interface model:chat/chat@1.0.0: chat, answered whole and streamed on the run's events; describe, what this reagent can do and a model's limits; and models, OpenRouter's models, a listing that needs no key",
   "needs": {
     "api_key": {
       "type": "api_key:openrouter.ai",
@@ -77,7 +77,7 @@
       },
       {
         "name": "Describe a model",
-        "description": "One model's context window and output ceiling, from OpenRouter's model listing, which takes the key",
+        "description": "One model's context window and output ceiling, from OpenRouter's model listing, which needs no key",
         "args": {
           "model": "openai/gpt-5.2"
         }
@@ -86,7 +86,7 @@
     "model:chat/chat@1.0.0#models": [
       {
         "name": "Models",
-        "description": "The models the bound key reaches",
+        "description": "OpenRouter's models, from its listing, which needs no key: it lists them to any key, so a listing proves nothing of the key",
         "args": {}
       }
     ]

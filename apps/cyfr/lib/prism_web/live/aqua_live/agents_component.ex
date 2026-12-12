@@ -1319,7 +1319,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   # How a brain stands on its card: a program found signed out, whatever
   # else it waits on, since what is known is a
-  # standing row's alone; a ready key, connected; a ready program as the
+  # standing row's alone; a ready key, saved; a ready program as the
   # page's ask was answered (`known/3`), and when it said neither,
   # needing no sign-in for a program that answers unsigned, else
   # installed.
@@ -1330,7 +1330,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     cond do
       signed_out?(known, program) -> :signed_out
       not ready? -> nil
-      is_nil(program) -> :connected
+      is_nil(program) -> :key_saved
       true -> get_in(known, [program, :account]) || unsigned(program)
     end
   end
@@ -2154,11 +2154,13 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     do: Enum.find_value(crew, name, &(&1["name"] == name && (&1["title"] || &1["name"])))
 
   # How a crew member, or Aqua through the member it runs on, stands, in
-  # the words its row or the page's header shows: Ready only for a key
-  # whose models answered or a program whose own ask said signed in.
+  # the words its row or the page's header shows: Ready only for a program
+  # whose own ask said signed in; a member on a key says only that its key
+  # is saved, since a provider may list its models to any key.
   defp member_words(agent, status, known, down) do
     case member_state(agent, status, known, down) do
       :ready -> "Ready"
+      :key_saved -> "Key saved"
       :signed_out -> "Needs sign-in"
       :no_sign_in -> "No sign-in needed"
       :installed -> "Installed"
@@ -2178,7 +2180,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     end
   end
 
-  defp standing_state(standing) when standing in [:connected, :signed_in], do: :ready
+  defp standing_state(:signed_in), do: :ready
   defp standing_state(nil), do: :not_ready
   defp standing_state(standing), do: standing
 

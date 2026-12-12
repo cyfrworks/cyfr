@@ -39,12 +39,16 @@ defmodule PrismWeb.AquaLive do
   and checks that it answers, the program's row made first where none
   stands, which the person confirms in the page's system layer
   (`PrismWeb.SystemLayer`); a key's Add key or Change key leads to the
-  Vault page, where the key is made or replaced. A saved key no answer
-  of the person's covers yet reads Not asked yet: the page's listing runs
-  nothing for it, and its List its models asks its brain for its models
-  once, as Aqua (`Aqua.models/2`), so its line asks the person on their
-  ordinary card. Its models stand as the row's answer here, as the
-  page's listing would set them; a press that lists nothing reads its
+  Vault page at `?need=<the brain's reference>`, whose form reads the
+  need the brain declares, where the key is made or replaced. A key's row
+  says what was shown, never that the key works: a provider may list its
+  models to any key (OpenRouter does), so a listing reads as the number of
+  models listed. A saved key no listing in this view answered reads Not
+  listed yet: the page's listing runs nothing for it, and its List its
+  models asks its brain for its models once, as Aqua (`Aqua.models/2`), so
+  its line asks the person on their ordinary card. Its models stand as the
+  row's answer here, as the page's listing would set them; a press that
+  lists nothing reads its
   answer's own sentence, as the provider or the host gave it (the
   person's no in the host's words), with the press again, never the
   catalogue's refused row. A row the catalogue read refused or
@@ -1184,7 +1188,9 @@ defmodule PrismWeb.AquaLive do
           >
             <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[9rem_minmax(0,1fr)_minmax(0,11rem)_auto]">
               <span class="text-sm font-medium text-gray-100">{key_title(key)}</span>
-              <span class="hidden truncate text-xs text-gray-400 sm:block">{row_line(key)}</span>
+              <span data-test="key-need" class="hidden text-xs text-gray-400 wrap-anywhere sm:block">
+                {row_line(key)}
+              </span>
               <span
                 class={[
                   "order-last col-span-2 min-w-0 text-xs wrap-anywhere sm:order-none sm:col-span-1",
@@ -1274,7 +1280,7 @@ defmodule PrismWeb.AquaLive do
       <% @key.shared -> %>
       <% @key.state == :needs_key -> %>
         <.link
-          navigate={PrismWeb.Focus.path(@athanor, "/vault")}
+          navigate={vault_path(@athanor, @key)}
           data-test="add-key"
           class="rounded border border-gray-700 hover:bg-gray-800 px-3 py-1 text-xs font-medium text-gray-100"
         >
@@ -1282,7 +1288,7 @@ defmodule PrismWeb.AquaLive do
         </.link>
       <% @key.state == :ready and @key.need != nil -> %>
         <.link
-          navigate={PrismWeb.Focus.path(@athanor, "/vault")}
+          navigate={vault_path(@athanor, @key)}
           data-test="change-key"
           class="rounded px-3 py-1 text-xs text-gray-300 hover:bg-gray-800"
         >
@@ -1292,6 +1298,11 @@ defmodule PrismWeb.AquaLive do
     <% end %>
     """
   end
+
+  # The Vault page's form for a key's brain: it reads the need the brain
+  # declares from its reference, as plain hints.
+  defp vault_path(athanor, key),
+    do: PrismWeb.Focus.path(athanor, "/vault?" <> URI.encode_query(%{"need" => key.ref}))
 
   attr :said, :any, required: true
 
@@ -1342,7 +1353,7 @@ defmodule PrismWeb.AquaLive do
 
   defp key_words(key) do
     case brain_state(key) do
-      :connected -> "Connected · " <> count(elem(key.answer, 1))
+      :listed -> count(elem(key.answer, 1)) <> " listed"
       :asking -> "Asking…"
       :unread -> "Not read"
       :failed -> elem(key.answer, 1)
@@ -1353,7 +1364,7 @@ defmodule PrismWeb.AquaLive do
   defp key_class(key) do
     cond do
       key.state != :ready -> "text-amber-300"
-      brain_state(key) == :connected -> "text-emerald-400"
+      brain_state(key) == :listed -> "text-gray-300"
       down?(brain_state(key)) -> "text-amber-300"
       true -> "text-gray-400"
     end
@@ -1407,8 +1418,9 @@ defmodule PrismWeb.AquaLive do
   defp pressed(failed), do: failed
 
   # How a brain whose key is saved stands: a key bound is not a key the
-  # provider takes, and only models to choose from say connected.
-  defp brain_state(%{answer: {:ok, [_ | _]}}), do: :connected
+  # provider takes, and a listing is what the provider showed, not a
+  # verdict on the key (OpenRouter lists its models to any key).
+  defp brain_state(%{answer: {:ok, [_ | _]}}), do: :listed
   defp brain_state(%{answer: {:ok, []}}), do: :no_models
   defp brain_state(%{answer: {:refused, _sentence}}), do: :not_connected
   defp brain_state(%{answer: {:error, _sentence}}), do: :no_answer
@@ -1433,7 +1445,7 @@ defmodule PrismWeb.AquaLive do
       {:not_connected, _brain} -> "Not connected"
       {:no_answer, _brain} -> @no_answer
       {:unasked, %{need: nil}} -> "Ready"
-      {:unasked, _brain} -> "Not asked yet"
+      {:unasked, _brain} -> "Not listed yet"
     end
   end
 

@@ -90,6 +90,74 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
     assert {:ok, %{name: "mine:look"}} = Aqua.skill(ctx, "mine:look")
   end
 
+  # Bring in is pressed on the sheet, so its refusal is drawn there, beside
+  # the button, never at the top of the section above the sheet.
+  test "a refused Bring in says why inside the sheet where it was pressed",
+       %{conn: conn, actor: actor} do
+    {view, _html} = mount_athanor(conn, "/aqua")
+    upload!(view, "srv.tar.gz", servers_pack())
+
+    # Another writer holds the unit the pack lands in.
+    {:ok, _held} = Arca.StorageUnits.register_draft(actor, "aqua", "scrolls/srv", "wrt_other")
+
+    view |> element("#aqua-sheet-confirm") |> render_click()
+
+    said = ~s(#aqua-pack-sheet [data-test="bring-said"][role="alert"])
+    settled(fn -> has_element?(view, said) end, "the refusal in the sheet")
+
+    assert view |> element(said) |> render() =~
+             "Could not bring it in: Another write to this unit holds it"
+
+    # Said once, there: the section's own notice above the sheet is empty.
+    refute has_element?(view, ~s(#aqua-scrolls-section > div[role="alert"]))
+  end
+
+  # The sheet takes focus once drawn, which also scrolls it into view: an
+  # offer's Read its sheet lands with the sheet in sight.
+  test "the sheet takes focus when it is drawn", %{conn: conn} do
+    {view, _html} = mount_athanor(conn, "/aqua")
+    upload!(view, "srv.tar.gz", servers_pack())
+
+    [mounted] =
+      view
+      |> element("#aqua-pack-sheet")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#aqua-pack-sheet")
+      |> LazyHTML.attribute("phx-mounted")
+
+    assert mounted =~ "focus"
+
+    assert view
+           |> element("#aqua-pack-sheet")
+           |> render()
+           |> LazyHTML.from_fragment()
+           |> LazyHTML.query("#aqua-pack-sheet")
+           |> LazyHTML.attribute("tabindex") == ["-1"]
+  end
+
+  test "a brought pack's update is a newer file, and a long name wraps beside its switch",
+       %{conn: conn} do
+    {view, _html} = mount_athanor(conn, "/aqua")
+    upload!(view, "srv.tar.gz", servers_pack())
+    view |> element("#aqua-sheet-confirm") |> render_click()
+    settled(fn -> has_element?(view, "#aqua-pack-srv") end, "the brought pack's card")
+
+    menu = view |> element("#aqua-pack-menu-srv") |> render()
+    assert menu =~ "Add a newer file"
+    refute menu =~ "Check for an update"
+
+    [class] =
+      view
+      |> element("#aqua-pack-srv")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(~s([data-test="pack-name"]))
+      |> LazyHTML.attribute("class")
+
+    assert "wrap-anywhere" in String.split(class)
+  end
+
   test "a name taken while the New pack form was open is refused at Save", %{
     conn: conn,
     ctx: ctx,

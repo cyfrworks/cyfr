@@ -449,12 +449,13 @@ defmodule PrismWeb.SetUpComponent do
   A program row's state in the words every page gives it, nil for a row
   that stands as none of these (turned off, unfit, unread): Ready only
   once the account answer said signed in, its plan a label; a program
-  whose last check was not answered says that instead.
+  whose last check failed says Check failed instead, beside the reason
+  the window draws.
   """
   @spec state_words(map(), map()) :: String.t() | nil
   def state_words(program, known) do
     case {state(program, known), check_failed?(program, known)} do
-      {state, true} when state in ["signed_in", "installed"] -> "Did not answer"
+      {state, true} when state in ["signed_in", "installed"] -> "Check failed"
       {"signed_in", _check} -> ready(get_in(known, [program.name, :listing, :plan]))
       {"signed_out", _check} -> "Needs sign-in"
       {"installed", _check} when program.sign_in == :optional -> "No sign-in needed"
@@ -812,12 +813,15 @@ defmodule PrismWeb.SetUpComponent do
 
         <div :if={@shown == :terminal} class="flex flex-col min-h-0" data-test="set-up-own-terminal">
           <div class="border-b border-gray-800 px-5 py-4">
-            <h3 class="text-base font-medium text-gray-100">
+            <h3 :if={@program.sign_in != :optional} class="text-base font-medium text-gray-100">
               Sign in to {@program.title}, in its own terminal
             </h3>
-            <p class="mt-1 text-xs text-gray-400">
+            <p :if={@program.sign_in != :optional} class="mt-1 text-xs text-gray-400">
               The other way: {@program.title}'s own sign-in, running on your CYFR. Follow its steps with your plan.
             </p>
+            <h3 :if={@program.sign_in == :optional} class="text-base font-medium text-gray-100">
+              Its own terminal
+            </h3>
           </div>
           <div class="px-5 py-4">
             <TerminalComponent.frame :if={@own_terminal} terminal={@terminal} />
@@ -830,7 +834,11 @@ defmodule PrismWeb.SetUpComponent do
               class={if @signed_in?, do: "text-emerald-400", else: "text-amber-300"}
               data-test="set-up-terminal-state"
             >
-              {if @signed_in?, do: "Signed in", else: "Not signed in yet"}
+              {cond do
+                @signed_in? -> "Signed in"
+                @program.sign_in == :optional -> "No sign-in needed"
+                true -> "Not signed in yet"
+              end}
             </span>
             <div class="flex items-center gap-3">
               <button
@@ -845,9 +853,10 @@ defmodule PrismWeb.SetUpComponent do
                 type="button"
                 phx-click="close"
                 phx-target={@myself}
+                data-test="set-up-terminal-close"
                 class="rounded border border-gray-700 hover:bg-gray-800 px-3 py-1.5 font-medium text-gray-100"
               >
-                Close, sign in later
+                Close; its terminal keeps running on the shelf
               </button>
             </div>
           </div>

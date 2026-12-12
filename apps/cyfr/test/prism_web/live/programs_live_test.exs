@@ -1329,7 +1329,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       known!(athanor, row, :checked, %{at: DateTime.utc_now(), ready: false})
       {view, _html} = mount_athanor(conn, "/programs", athanor)
 
-      assert cell(view, "claude-code", "state") == "Did not answer"
+      assert cell(view, "claude-code", "state") == "Check failed"
 
       assert has_element?(
                view,
@@ -1729,6 +1729,36 @@ defmodule PrismWeb.ProgramsLiveTest do
     assert row.home_max_bytes == 2 * 1024 * 1_048_576
     assert open_confirmations(user, athanor) == []
     refute_received {:session, "open", _message, _fields}
+  end
+
+  # The Aqua page's Add it lands on the browser's prepared form, with focus
+  # in it rather than on the first program's Set up, and the form says what
+  # it adds in a person's words, its definition carried, not typed.
+  test "Add it for Aqua's browser lands focused on its form, which asks for no developer field",
+       %{conn: conn, athanor: athanor} do
+    controller!()
+    {view, _html} = mount_athanor(conn, "/programs?add=browser&from=aqua", athanor)
+    render(view)
+
+    [mounted] =
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#add-a-program")
+      |> LazyHTML.attribute("phx-mounted")
+
+    assert mounted =~ "#add-program"
+
+    form = view |> element("form#add-program") |> render()
+    refute form =~ "github"
+    refute form =~ "npx"
+
+    assert form
+           |> LazyHTML.from_fragment()
+           |> LazyHTML.query(~s{input:not([type="hidden"]), select, textarea})
+           |> Enum.count() == 0
+
+    assert has_element?(view, ~s(form#add-program button[type="submit"]), "Add Aqua's browser")
   end
 
   test "Aqua's second browser is added as the first is, under its own name and in a folder of its own",

@@ -331,13 +331,12 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
            )}
 
         {:error, {:changed, sheet}} ->
-          {:noreply,
-           socket
-           |> assign(:bring, %{bring | sheet: sheet})
-           |> put_flash(:error, "The pack changed since the sheet was shown: read it again.")}
+          said = "The pack changed since the sheet was shown: read it again."
+          {:noreply, assign(socket, :bring, Map.merge(bring, %{sheet: sheet, said: said}))}
 
         {:error, reason} ->
-          {:noreply, put_flash(socket, :error, "Could not bring it in: #{error_message(reason)}")}
+          said = "Could not bring it in: #{error_message(reason)}"
+          {:noreply, assign(socket, :bring, Map.put(bring, :said, said))}
       end
     end)
   end
@@ -527,7 +526,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
           for={@upload}
           class="block w-full cursor-pointer rounded px-2 py-1 text-left text-[11px] text-blue-400 hover:bg-gray-800"
         >
-          Check for an update
+          Add a newer file
         </label>
         <a
           href={download_href(@athanor, @pack.name)}
@@ -611,11 +610,15 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
             Fetching the offered pack from GitHub…
           </p>
 
-          <%!-- The sheet: once for each pack, at bringing it in and at each update. --%>
+          <%!-- The sheet: once for each pack, at bringing it in and at each update.
+               Drawn, it takes focus, which brings it into view: an offer's
+               Read its sheet lands on it. --%>
           <div
             :if={@bring}
             id="aqua-pack-sheet"
-            class="space-y-2 rounded border border-amber-800/60 bg-gray-950 p-3"
+            tabindex="-1"
+            phx-mounted={Phoenix.LiveView.JS.focus()}
+            class="space-y-2 rounded border border-amber-800/60 bg-gray-950 p-3 focus:outline-none"
           >
             <% sheet = @bring.sheet %>
             <form
@@ -693,6 +696,15 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
             <p id="aqua-sheet-trust" class="text-xs text-amber-200">{@trust}</p>
             <p :if={sheet.refusal} id="aqua-sheet-refusal" class="text-xs text-red-300">
               {sheet.refusal}
+            </p>
+            <%!-- A press's refusal, said where the press was. --%>
+            <p
+              :if={@bring[:said]}
+              role="alert"
+              data-test="bring-said"
+              class="text-xs text-red-300 wrap-anywhere"
+            >
+              {@bring.said}
             </p>
             <div class="flex items-center justify-end gap-2">
               <button
@@ -799,7 +811,9 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                   phx-value-pack={pack.name}
                   class="min-w-0 text-left"
                 >
-                  <span class="font-mono text-xs text-gray-200">{pack.name}</span>
+                  <span data-test="pack-name" class="font-mono text-xs text-gray-200 wrap-anywhere">
+                    {pack.name}
+                  </span>
                   <span class="block text-[11px] text-gray-500">
                     {origin_words(pack)}<span :if={pack.version}> · version {pack.version}</span>
                     · {count(length(pack.scrolls), "scroll", "scrolls")}
