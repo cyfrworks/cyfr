@@ -722,6 +722,8 @@ defmodule PrismWeb.AquaLiveTest do
   # What a program with no sign-in answers its listing with.
   @signed_out "Claude Code is not signed in: sign it in on its terminal."
 
+  @check_all ~s([data-test="check-all"])
+
   # The page's panel of programs and keys rendered alone
   # (`PrismWeb.AquaLive.programs_panel/1`), with what the page holds for it.
   defp panel_html(assigns) do
@@ -1129,7 +1131,8 @@ defmodule PrismWeb.AquaLiveTest do
     # the program's row say what that ask was answered and nothing else,
     # whatever the account cache holds: Not checked, with Try again, when
     # it was refused; Checking… while it runs; signed out or signed in as
-    # the program said.
+    # the program said, the program's row saying a signed-out program's
+    # own sentence under it.
     test "a load asks each installed program and says signed in or out as it answered",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
@@ -1163,6 +1166,7 @@ defmodule PrismWeb.AquaLiveTest do
       )
 
       assert has_element?(view, brain <> ~s([data-state="signed_out"]), "Needs sign-in")
+      assert texts(view, brain <> ~s( [data-test="row-said"])) == [@signed_out]
       Cyfr.Test.Sandbox.end_views()
 
       {view, _html} = mount_athanor(conn, "/aqua")
@@ -1205,6 +1209,32 @@ defmodule PrismWeb.AquaLiveTest do
 
       assert has_element?(view, check_all <> ":not([disabled])")
       assert has_element?(view, brain <> ~s( [data-test="row-said"]), "No answer")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A second Check again while one is out starts no other check, and the
+    # program's row says what its check refused with, as the program said
+    # it, until a later check answers ready.
+    test "a Check again while one is out starts nothing, and a ready answer takes back a refusal",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "claude-code")
+      said = ~s(#aqua-program-claude-code [data-test="row-said"])
+      refusal = "The driver turned the check down."
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      lists!(fake, row, fn -> has_element?(view, @check_all, "Check again") and idle?(view) end)
+
+      check_all!(view)
+      [task] = watched_tasks(view)
+      render_click(view, "check_all", %{})
+      assert watched_tasks(view) == [task]
+      checked!(view, fake, row, %{"t" => "refused", "reason" => refusal})
+      assert texts(view, said) == [refusal]
+
+      check_all!(view)
+      checked!(view, fake, row, %{"t" => "ready"})
+      assert texts(view, said) == []
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -7074,6 +7104,23 @@ defmodule PrismWeb.AquaLiveTest do
   # Whether the page holds no ask of a program, out or waiting.
   defp idle?(view), do: match?(%{out: nil, waiting: []}, :sys.get_state(view.pid).socket.assigns)
 
+  # Check again pressed: it reads Checking… and takes no press meanwhile.
+  defp check_all!(view) do
+    view |> element(@check_all) |> render_click()
+    assert has_element?(view, @check_all <> "[disabled]", "Checking…")
+  end
+
+  # Check again's check answered as the program's driver answers it,
+  # with `said`, until Check again is offered again.
+  defp checked!(view, fake, row, said) do
+    drives!(
+      fake,
+      row,
+      fn -> has_element?(view, @check_all <> ":not([disabled])", "Check again") end,
+      %{"check" => &Map.put(said, "id", &1["id"])}
+    )
+  end
+
   @loopback_key "sk-loopback-key-7n4GjQn4WbA9"
   @list_models ~s(#aqua-key-openai [data-test="list-models"])
   @other_list_models ~s(#aqua-key-openrouter [data-test="list-models"])
@@ -7153,13 +7200,7 @@ defmodule PrismWeb.AquaLiveTest do
       key_press!(view, ctx)
       key_choose(view, "allow_once")
       assert_receive {:upstream, "/v1/models", @loopback_key}, 10_000
-      words = key_answered(view)
-
-      assert String.contains?(
-               words,
-               "Invalid key ending in " <> String.slice(@loopback_key, -4, 4)
-             )
-
+      assert key_answered(view) == "Invalid key ending in " <> String.slice(@loopback_key, -4, 4)
       assert has_element?(view, @list_models)
       Cyfr.Test.Sandbox.end_views()
     end
@@ -7241,13 +7282,20 @@ defmodule PrismWeb.AquaLiveTest do
     end
 
     # Any other press that lists nothing reads what its run answered: here
-    # the brain's own deadline, its card left open.
+    # the brain's own deadline, its card left open, in the milliseconds the
+    # run's own record says it ran out of.
     @tag deadline: "3s"
     test "a press that runs out its deadline reads the host's words for it, with the press again",
          %{conn: conn, ctx: ctx} do
       view = key_page(conn)
       key_press!(view, ctx)
-      assert key_answered(view) =~ ~r/^Execution timeout after \d+ms$/
+      words = key_answered(view)
+      [run] = runs(ctx, "r:local.openai")
+
+      assert [_sentence, budget] =
+               Regex.run(~r/^Execution timeout after (\d+)ms$/, run.error_message)
+
+      assert words == "Execution timeout after #{budget}ms"
       refute_received {:upstream, _path, _key}
       assert has_element?(view, @list_models)
       Cyfr.Test.Sandbox.end_views()
@@ -7356,7 +7404,75 @@ defmodule PrismWeb.AquaLiveTest do
         "the second key's answer"
       )
 
-      assert has_element?(view, other, @answered_no)
+      assert texts(view, other) == [@answered_no]
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Only the page's latest ask speaks, its loss too: a press lost after a
+    # later catalogue that named the key but listed nothing for it leaves
+    # the row as that catalogue left it.
+    @tag mode: :reply
+    test "a press lost after a later catalogue passed over its key leaves the catalogue's word",
+         %{conn: conn, ctx: ctx} do
+      view = key_page(conn)
+      key_press!(view, ctx)
+      key_choose(view, "allow_once")
+      assert_receive {:respond, provider}, 8_000
+      [press] = watched_tasks(view)
+
+      later =
+        catalogue_after!(view, fn ->
+          Sanctum.Notify.broadcast(ctx.instance, ctx.athanor_id, :athanor_changed, %{})
+        end)
+
+      assert later["refs"]["openai"]
+      refute later["models"]["openai"] || later["errors"]["openai"] || later["refused"]["openai"]
+      assert key_words_of(view) == "Asking…"
+
+      Process.exit(press, :kill)
+      Prima.Test.Wait.wait_until(fn -> has_element?(view, @list_models) end, 5_000, "the press")
+      send(provider, {:list, ["old"]})
+      assert key_words_of(view) == "Not asked yet"
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # The page closed while the press's card waits on the person: the
+    # press ends with the page, and its provider is never called.
+    @tag mode: :reply
+    test "a page closed while its press's card is open ends the press, which calls nothing",
+         %{conn: conn, ctx: ctx} do
+      view = key_page(conn)
+      key_press!(view, ctx)
+      close_with_press!(view)
+
+      Prima.Test.Wait.wait_until(
+        fn -> Enum.all?(runs(ctx, "r:local.openai"), &terminal?/1) end,
+        10_000,
+        "the press's run"
+      )
+
+      refute_received {:upstream, _path, _key}
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # The page closed while its provider holds the press's answer: the
+    # press ends with the page, not with the provider's answer.
+    @tag mode: :reply
+    test "a page closed while its provider answers the press ends the press with it",
+         %{conn: conn, ctx: ctx} do
+      view = key_page(conn)
+      key_press!(view, ctx)
+      key_choose(view, "allow_once")
+      assert_receive {:respond, provider}, 8_000
+      close_with_press!(view)
+      send(provider, {:list, ["late"]})
+
+      Prima.Test.Wait.wait_until(
+        fn -> Enum.all?(runs(ctx, "r:local.openai"), &terminal?/1) end,
+        10_000,
+        "the press's run"
+      )
+
       Cyfr.Test.Sandbox.end_views()
     end
   end
@@ -7474,6 +7590,28 @@ defmodule PrismWeb.AquaLiveTest do
         [caller | _] <- [dict[:"$callers"]],
         caller == view.pid,
         do: task
+  end
+
+  # The page closed with its one press out: the press's task ends with it,
+  # its provider's answer not awaited.
+  defp close_with_press!(view) do
+    [press] = watched_tasks(view)
+    watch = Process.monitor(press)
+    close_page(view)
+    assert_receive {:DOWN, ^watch, :process, ^press, _reason}, 5_000
+  end
+
+  # The catalogue the page's next load answered once `ask` asked it, taken
+  # as the page received it: a read of the page after reads what it left.
+  defp catalogue_after!(view, ask) do
+    1 = :erlang.trace(view.pid, true, [:receive])
+    ask.()
+
+    assert_receive {:trace, _page, :receive, {:list_models_result, _tag, _ask, {:ok, catalogue}}},
+                   8_000
+
+    1 = :erlang.trace(view.pid, false, [:receive])
+    catalogue
   end
 
   defp terminal?(run), do: Prima.ExecutionState.terminal?(run.status)
