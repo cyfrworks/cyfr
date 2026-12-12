@@ -12,7 +12,7 @@ Status: alpha. CYFR works end to end and is tested hard, but between releases a 
 
 # Prompts aren't permissions
 
-A prompt can tell a model what not to do, but you can only hope it obeys. CYFR controls what reaches a model through CYFR: the tools, servers and keys you switch on. A program brain also has its program's own tools, which CYFR does not limit.
+A prompt can tell a model what not to do, but you can only hope it obeys. CYFR controls what reaches a model through CYFR: the tools and servers you switch on. A key stays with CYFR, which attaches it to the request that uses it and never gives it to the model. A program brain also has its program's own tools, which CYFR does not limit.
 
 # What is CYFR
 
