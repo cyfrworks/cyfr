@@ -86,7 +86,10 @@ function mount() {
     disabled: false,
     focus() {},
     closest: () => null,
-    form: {querySelector: () => input, requestSubmit: () => submitted.push(true)}
+    form: Object.assign(new EventTarget(), {
+      querySelector: () => input,
+      requestSubmit: () => submitted.push(true)
+    })
   })
   const hook = Object.create(AquaChat)
   Object.assign(hook, {el, handleEvent() {}})

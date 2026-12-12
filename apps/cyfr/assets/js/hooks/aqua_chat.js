@@ -22,10 +22,11 @@
 //   devices. One runs at a time, and a cancel, this hook's end, the page
 //   left and a live navigation each end it with nothing attached.
 // - A box naming its thread (`data-thread`) keeps its draft in
-//   sessionStorage under that thread: closing the panel unmounts the box,
-//   and the box mounted again empty under the same thread puts the words
-//   back and tells the server of them as an input event. The form's submit
-//   clears it.
+//   sessionStorage under the thread it names as the person types: closing
+//   the panel unmounts the box, and the box mounted again empty under the
+//   same thread, or an empty box whose thread changed in place (Aqua's pane
+//   opening another thread), puts that thread's words back and tells the
+//   server of them as an input event. The form's submit clears it.
 
 import {capture} from "../capture.js"
 
@@ -109,21 +110,26 @@ const AquaChat = {
   },
 
   _keepDraft() {
-    const thread = this.el.dataset?.thread
-    const form = this.el.form || this.el.closest("form")
-    if (!thread || !form) return
-
-    this._onDraft = () => writeDraft(thread, this.el.value)
-    this.el.addEventListener("input", this._onDraft)
-    this._draftForm = form
-    this._onSent = () => writeDraft(thread, "")
-    form.addEventListener("submit", this._onSent)
-
-    const draft = readDraft(thread)
-    if (draft && this.el.value === "") {
-      this.el.value = draft
-      this.el.dispatchEvent(new Event("input", {bubbles: true}))
+    const keep = (words) => {
+      const thread = this.el.dataset?.thread
+      if (thread) writeDraft(thread, words)
     }
+    this._onDraft = () => keep(this.el.value)
+    this.el.addEventListener("input", this._onDraft)
+    this._draftForm = this.el.form || this.el.closest("form")
+    this._onSent = () => keep("")
+    this._draftForm?.addEventListener("submit", this._onSent)
+    this._restoreDraft()
+  },
+
+  _restoreDraft() {
+    const thread = this.el.dataset?.thread
+    this._draftThread = thread
+    if (!thread || this.el.value !== "") return
+    const draft = readDraft(thread)
+    if (!draft) return
+    this.el.value = draft
+    this.el.dispatchEvent(new Event("input", {bubbles: true}))
   },
 
   mounted() {
@@ -198,6 +204,7 @@ const AquaChat = {
 
   updated() {
     // Re-fit after LiveView re-renders the textarea (e.g. cleared after send).
+    if (this.el.dataset?.thread !== this._draftThread) this._restoreDraft()
     this._resize()
   },
 
@@ -208,7 +215,7 @@ const AquaChat = {
     if (this._onLoading) window.removeEventListener("phx:page-loading-start", this._onLoading)
     if (this._onInput) this.el.removeEventListener("input", this._onInput)
     if (this._onDraft) this.el.removeEventListener("input", this._onDraft)
-    if (this._onSent) this._draftForm.removeEventListener("submit", this._onSent)
+    if (this._onSent) this._draftForm?.removeEventListener("submit", this._onSent)
     if (this._onKeyDown) this.el.removeEventListener("keydown", this._onKeyDown)
     if (this._onPaste) this.el.removeEventListener("paste", this._onPaste)
   }

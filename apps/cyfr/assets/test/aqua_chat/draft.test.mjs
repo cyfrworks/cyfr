@@ -96,3 +96,22 @@ test("another thread's box starts empty, and a box naming no thread keeps nothin
   unnamed.hook.destroyed()
   assert.deepEqual([mount(undefined).el.value, mount("thread-a").el.value], ["", "for a alone"])
 })
+
+test("a box whose thread changes in place keeps each thread's draft and puts back the one it now names", () => {
+  const pane = mount("thread-a")
+  pane.type("for a")
+
+  // The pane opens another thread: the server empties the box.
+  pane.el.dataset.thread = "thread-b"
+  pane.el.value = ""
+  pane.hook.updated()
+  assert.equal(pane.el.value, "")
+  pane.type("for b")
+
+  pane.el.dataset.thread = "thread-a"
+  pane.el.value = ""
+  pane.hook.updated()
+  assert.deepEqual([pane.el.value, pane.told.at(-1)], ["for a", "for a"])
+  pane.hook.destroyed()
+  assert.equal(mount("thread-b").el.value, "for b")
+})
