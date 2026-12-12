@@ -77,8 +77,8 @@ defmodule Cyfr.ModelsCatalogueTest do
     install!(ctx)
     key!(ctx)
 
-    :ok = PrismWeb.ModelCatalog.load(ctx)
-    assert_receive {:list_models_result, _tag, {:ok, catalogue}}, 30_000
+    :ok = PrismWeb.ModelCatalog.load(ctx, 1)
+    assert_receive {:list_models_result, _tag, 1, {:ok, catalogue}}, 30_000
     assert %{"models" => %{}, "errors" => %{}, "refused" => %{}} = catalogue
     assert catalogue["refs"]["openai"] == "r:local.openai"
 

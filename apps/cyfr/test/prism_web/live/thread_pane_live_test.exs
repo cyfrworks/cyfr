@@ -21,6 +21,9 @@ defmodule PrismWeb.ThreadPaneLiveTest do
   # person's own athanor.
   use PrismWeb.ConnCase, async: false
 
+  @recovered ~s(select[name="model"] option[value="recovered"])
+  @models_unread ~s([data-test="models-unread"])
+
   import Ecto.Query, only: [from: 2]
 
   alias Arca.ThreadStorage, as: Threads
@@ -115,6 +118,57 @@ defmodule PrismWeb.ThreadPaneLiveTest do
   # What an empty thread shows in place of posts, whichever words its
   # model's state gives it.
   @empty_state ~s([phx-hook="ScrollBottom"] > div.justify-center)
+
+  # A worker service of the test's own: it takes each status request and
+  # answers it only when the test says, with `refuse_status/1`.
+  defp with_held_worker(fun) do
+    {:ok, listener} =
+      :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}, backlog: 32])
+
+    {:ok, port} = :inet.port(listener)
+    held = %{Cyfr.Test.ScriptedWorker.endpoint() | url: "http://127.0.0.1:#{port}"}
+    Prima.Test.Env.with_app_env(:cyfr, :locus_runtime_workers, [held], fn -> fun.(listener) end)
+  end
+
+  defp status_request!(listener, limit \\ 2_000) do
+    {:ok, socket} = :gen_tcp.accept(listener, limit)
+    {:ok, request} = :gen_tcp.recv(socket, 0, 1_000)
+    assert String.starts_with?(request, "POST " <> Prima.WorkerWire.worker_route(:status) <> " ")
+    socket
+  end
+
+  defp refuse_status(socket) do
+    body = Jason.encode!(Prima.WorkerWire.error(:malformed, %{"message" => "refused"}))
+
+    :ok =
+      :gen_tcp.send(
+        socket,
+        "HTTP/1.1 200 OK\r\nContent-Length: #{byte_size(body)}\r\nConnection: close\r\n\r\n" <>
+          body
+      )
+
+    :ok = :gen_tcp.close(socket)
+  end
+
+  # The listing runs a page has out: each is linked to the page that
+  # asked (`PrismWeb.ModelCatalog.load/2`).
+  defp listing_runs(view) do
+    for run <- Task.Supervisor.children(Prism.TaskSupervisor),
+        {:dictionary, dict} <- [Process.info(run, :dictionary)],
+        [caller | _] <- [dict[:"$callers"]],
+        caller == view.pid,
+        {:links, links} <- [Process.info(run, :links)],
+        view.pid in links,
+        do: run
+  end
+
+  defp catalogue!(ctx, own, models) do
+    :ok =
+      PrismWeb.ModelCatalog.remember(ctx.instance, own.id, %{
+        "models" => models,
+        "refs" => %{"openai" => "r:local.openai"}
+      })
+  end
 
   defp open_pane(conn, athanor, thread, session \\ %{}) do
     {:ok, pane, _} =
@@ -867,6 +921,127 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     assert has_element?(open_pane(conn, athanor, thread), @empty_state)
   end
 
+  describe "a model list that cannot be read" do
+    # An athanor of the test's own, still filling when the test says so:
+    # its fill's end loads the catalogue again, with no press.
+    setup %{conn: conn} = tags do
+      user = test_user()
+      own = Sanctum.Test.People.athanor!(user.user_id)
+      conn = log_in_user(conn, user, athanor_id: own.id)
+      ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: own.id}
+
+      if tags[:filling] do
+        {:ok, _} =
+          Arca.ProvisioningClaims.claim(
+            Sanctum.Context.actor(ctx),
+            "boot_elsewhere/own_held",
+            "first_need",
+            60_000,
+            :none
+          )
+      else
+        {:ok, _} = Sanctum.TestContext.mark_provisioned(own)
+      end
+
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:chat_fixture),
+          %{
+            name: "openai",
+            version: "0.1.0",
+            description: "A model reagent",
+            manifest:
+              Jason.encode!(%{"needs" => %{}, "caps" => %{"egress" => %{"domains" => []}}})
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:chat_fixture)
+        )
+
+      on_exit(fn -> PrismWeb.ModelCatalog.forget(ctx.instance, own.id) end)
+      {:ok, thread} = Aqua.Day.current(ctx)
+      {:ok, conn: conn, ctx: ctx, own: own, thread: thread}
+    end
+
+    # Only the latest ask's answer speaks: the mount's ask, held, fails
+    # after the fill's own ask has read the list, and changes nothing.
+    @tag filling: true
+    test "an earlier ask that fails after a later one read the list changes nothing",
+         %{conn: conn, ctx: ctx, own: own, thread: thread} do
+      with_held_worker(fn listener ->
+        pane = open_pane(conn, own, thread)
+        first = status_request!(listener)
+        [run] = listing_runs(pane)
+        watch = Process.monitor(run)
+        catalogue!(ctx, own, %{"openai" => ["recovered"]})
+        {:ok, _} = Sanctum.TestContext.mark_provisioned(own)
+
+        Prima.Test.Wait.wait_until(
+          fn -> has_element?(pane, @recovered) end,
+          3_000,
+          "the fill's list"
+        )
+
+        refuse_status(first)
+        assert_receive {:DOWN, ^watch, :process, ^run, _}, 2_000
+        assert has_element?(pane, @recovered)
+        refute has_element?(pane, @models_unread)
+      end)
+    end
+
+    # A list read at the next load clears the sentence, with no press.
+    @tag filling: true
+    test "a list read at the next load clears the sentence without a press",
+         %{conn: conn, ctx: ctx, own: own, thread: thread} do
+      with_held_worker(fn listener ->
+        pane = open_pane(conn, own, thread)
+        refuse_status(status_request!(listener))
+
+        Prima.Test.Wait.wait_until(
+          fn -> has_element?(pane, @models_unread) end,
+          2_000,
+          "the unread list"
+        )
+
+        catalogue!(ctx, own, %{"openai" => ["recovered"]})
+        {:ok, _} = Sanctum.TestContext.mark_provisioned(own)
+
+        Prima.Test.Wait.wait_until(
+          fn -> has_element?(pane, @recovered) end,
+          3_000,
+          "the fill's list"
+        )
+
+        refute has_element?(pane, @models_unread)
+      end)
+    end
+
+    # A deadline is its ask's: the first load's, arriving while Try
+    # again's ask is out, says nothing, and that ask's own speaks.
+    test "the first load's deadline does not speak for Try again's ask",
+         %{conn: conn, own: own, thread: thread} do
+      with_held_worker(fn listener ->
+        pane = open_pane(conn, own, thread)
+        refuse_status(status_request!(listener))
+
+        Prima.Test.Wait.wait_until(
+          fn -> has_element?(pane, @models_unread) end,
+          2_000,
+          "the unread list"
+        )
+
+        pane |> element(@models_unread <> " button") |> render_click()
+        status_request!(listener)
+        asks = :sys.get_state(pane.pid).socket.assigns.asks
+
+        send(pane.pid, {:task_timeout, :models, asks - 1})
+        assert menu_now(pane) =~ "Reading the models"
+
+        send(pane.pid, {:task_timeout, :models, asks})
+        refute menu_now(pane) =~ "Reading the models"
+      end)
+    end
+  end
+
   describe "the menu's tokens, opened again" do
     # A turn of the thread, over, whose model step told `usage`: no runner
     # holds what it counted.
@@ -1348,6 +1523,40 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     refute_push_event(pane, "aqua:intents", %{intents: _})
   end
 
+  # The worker cannot be reached, so the listing answers its error: the
+  # menu says the models cannot be read where the list would be, the box
+  # still sends on the thread's model, and Try again reads the list again.
+  test "a model list that cannot be read is said so in the menu, and Try again reads it again",
+       %{conn: conn, athanor: athanor, thread: thread, here: here} do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}])
+    {:ok, port} = :inet.port(listener)
+    :ok = :gen_tcp.close(listener)
+    refused = %{Cyfr.Test.ScriptedWorker.endpoint() | url: "http://127.0.0.1:#{port}"}
+
+    pane =
+      Prima.Test.Env.with_app_env(:cyfr, :locus_runtime_workers, [refused], fn ->
+        pane = open_pane(conn, athanor, thread)
+
+        assert menu_text(pane) =~
+                 "Model default The list of models cannot be read right now. Try again"
+
+        pane
+      end)
+
+    assert has_element?(pane, "textarea[name=message]")
+
+    :ok =
+      PrismWeb.ModelCatalog.remember(here.instance, athanor.id, %{
+        "models" => %{"kept" => ["kept-model-1"]}
+      })
+
+    on_exit(fn -> PrismWeb.ModelCatalog.forget(here.instance, athanor.id) end)
+
+    pane |> element(~s([data-test="models-unread"] button)) |> render_click()
+    assert has_element?(pane, ~s(select[name="model"] option[value="kept-model-1"]))
+    refute has_element?(pane, ~s([data-test="models-unread"]))
+  end
+
   test "a kept model catalogue is read on mount without a run", %{
     conn: conn,
     athanor: athanor,
@@ -1362,11 +1571,11 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     on_exit(fn -> PrismWeb.ModelCatalog.forget(here.instance, athanor.id) end)
 
     # A hit answers the caller at once — the result is in the mailbox before
-    # `load/1` returns, so no run was spawned and no deadline armed — with
+    # `load/2` returns, so no run was spawned and no deadline armed — with
     # or without an engine on the box.
-    assert :ok = PrismWeb.ModelCatalog.load(here)
+    assert :ok = PrismWeb.ModelCatalog.load(here, 1)
 
-    assert_received {:list_models_result, _tag,
+    assert_received {:list_models_result, _tag, 1,
                      {:ok, %{"models" => %{"kept" => ["kept-model-1"]}}}}
 
     pane = open_pane(conn, athanor, thread)
