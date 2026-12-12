@@ -113,6 +113,31 @@ defmodule PrismWeb.CompendiumLiveTest do
     refute has_element?(view, ~s(section[data-kind="t"]))
   end
 
+  # A component's removal leaves the schedules, feeds and webhooks that
+  # run it (`Compendium.Registry`): its confirmation says so before the
+  # person confirms.
+  test "Remove's confirmation says what stays and where it is removed", %{conn: conn, ctx: ctx} do
+    {:ok, _} =
+      Compendium.Registry.publish_bytes(ctx, @valid_wasm, %{name: "own-tool", version: "1.0.0"},
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
+
+    {view, _html} = mount_athanor(conn, "/compendium")
+    render_click(view, "toggle_expand", %{"ref" => "r:local.own-tool"})
+
+    view
+    |> element(~s(button[phx-click="ask_remove"][phx-value-ref="r:local.own-tool:1.0.0"]))
+    |> render_click()
+
+    assert ask_card(view) == %{
+             title: "Remove own-tool 1.0.0?",
+             sentence:
+               "It is deleted from this athanor. Its schedules, feeds and webhooks stay " <>
+                 "as they are and fail until it is back; remove them where you manage them.",
+             label: "Remove entry"
+           }
+  end
+
   test "a bundled copy wears its badge, offers Reset and no Remove", %{conn: conn} do
     {view, html} = expanded_html(conn)
 

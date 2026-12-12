@@ -82,11 +82,11 @@ defmodule Compendium.Registry do
   name (`register_from_arca/3`, a scan) derives it as any unit of the
   `local` namespace.
 
-  A row that goes, by deletion or by its unit, takes nothing of its
-  person's with it: the schedules, feeds and webhooks aimed at it stay as
-  their person left them, and each fire, read or call of a version that is
-  not registered is refused as the entry not found, until that version
-  registers again.
+  A row that goes, by deletion or by its unit, leaves the schedules, feeds
+  and webhooks aimed at it as their person left them: each fire, read or
+  call of a version that is not registered is refused as the entry not
+  found, until that version registers again. The person's standing
+  answers for the entry go with its last release (`Arca.EntryStorage`).
 
   Hostname normalization uses `Compendium.RegistryHost`, and archive
   handling uses `Compendium.Archive`.

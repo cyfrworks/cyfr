@@ -257,7 +257,9 @@ defmodule PrismWeb.CompendiumLive do
     {:noreply,
      SystemLayer.ask(socket, %{
        title: "Remove #{named(ref)}?",
-       sentence: "It is deleted from this athanor.",
+       sentence:
+         "It is deleted from this athanor. Its schedules, feeds and webhooks stay " <>
+           "as they are and fail until it is back; remove them where you manage them.",
        label: "Remove entry",
        event: "remove",
        params: %{"ref" => ref}

@@ -151,9 +151,13 @@ defmodule Cyfr.QuestionTest do
   end
 
   # The probe, published as the person's own reagent declaring its two
-  # actions; `needs` and `caps` as `opts` name them.
+  # actions; `needs` and `caps` as `opts` name them, and `exact: true`
+  # publishes it under `name` itself.
   defp publish!(ctx, name, opts \\ []) do
-    name = "#{name}-#{System.unique_integer([:positive])}"
+    name =
+      if Keyword.get(opts, :exact),
+        do: name,
+        else: "#{name}-#{System.unique_integer([:positive])}"
 
     manifest =
       %{
@@ -433,6 +437,31 @@ defmodule Cyfr.QuestionTest do
     # The next fire passes the line its always covers.
     {next, task} = fire!(ctx, schedule, ["DROP TABLE users"])
     assert answers!(next, task) == ~w(allowed)
+  end
+
+  # What holds today: a release's removal leaves the schedule
+  # (`Compendium.Registry`) and takes its person's standing answers for the
+  # entry (`Arca.EntryStorage`), so the same bytes back ask again.
+  test "a schedule outlives its reagent's removal, and the creator's always does not: " <>
+         "the same bytes back, its next fire asks again",
+       %{ctx: ctx, ref: ref} do
+    "r:local." <> name = ref
+    schedule = schedule!(ctx, ref)
+    {id, task} = fire!(ctx, schedule, ["DROP TABLE users"])
+    stopped!(id, task)
+    assert [%{state: "left"} = left] = questions(id)
+    assert {:ok, _} = answer(ctx, left.ref, "allow", "always")
+
+    {covered, task} = fire!(ctx, schedule, ["DROP TABLE users"])
+    assert answers!(covered, task) == ~w(allowed)
+
+    {:ok, :deleted} = Compendium.Registry.delete(ctx, name, "1.0.0", "local", "r")
+    assert ^ref = publish!(ctx, name, exact: true)
+
+    {again, task} = fire!(ctx, schedule, ["DROP TABLE users"])
+    stopped!(again, task)
+    assert [%{state: "left", caller: caller}] = questions(again)
+    assert caller == "schedule:" <> schedule.id
   end
 
   test "a webhook's run stops at its ask, its question its creator's and its run the webhook's",
