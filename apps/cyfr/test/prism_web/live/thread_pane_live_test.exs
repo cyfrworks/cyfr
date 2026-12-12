@@ -434,6 +434,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         opening: %{
           id: Prima.UUID7.generate_id("msg"),
           author: here.user_id,
+          sent_by: "person",
           content: "write the moon report",
           payload: %{"ask" => "write the moon report"}
         },
@@ -576,6 +577,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         opening: %{
           id: Prima.UUID7.generate_id("msg"),
           author: here.user_id,
+          sent_by: "person",
           content: "write the moon report",
           payload: %{"ask" => "write the moon report"}
         },
@@ -680,6 +682,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         opening: %{
           id: Prima.UUID7.generate_id("msg"),
           author: here.user_id,
+          sent_by: "person",
           content: "write the moon report",
           payload: %{"ask" => "write the moon report"}
         },
@@ -1464,6 +1467,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         opening: %{
           id: Prima.UUID7.generate_id("msg"),
           author: here.user_id,
+          sent_by: "person",
           content: "write the moon report",
           payload: %{"ask" => "write the moon report"}
         },
@@ -2042,6 +2046,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         opening: %{
           id: Prima.UUID7.generate_id("msg"),
           author: here.user_id,
+          sent_by: "person",
           content: "write the moon report",
           payload: %{"ask" => "write the moon report"}
         },
@@ -2868,6 +2873,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           opening: %{
             id: Prima.UUID7.generate_id("msg"),
             author: here.user_id,
+            sent_by: "person",
             content: "review",
             payload: %{"ask" => "review"}
           },

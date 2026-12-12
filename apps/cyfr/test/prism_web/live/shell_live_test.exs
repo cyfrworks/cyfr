@@ -196,6 +196,7 @@ defmodule PrismWeb.ShellLiveTest.DesktopTest do
         opening: %{
           id: Prima.UUID7.generate_id("msg"),
           author: user.user_id,
+          sent_by: "person",
           content: title,
           payload: %{"ask" => title}
         },

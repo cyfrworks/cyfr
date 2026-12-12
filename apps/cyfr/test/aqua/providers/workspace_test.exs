@@ -357,10 +357,11 @@ defmodule Aqua.Providers.WorkspaceTest do
 
       assert %{title: "Moon report", workspace_state: "open", opened_from: ^asked} = workspace
 
-      assert [%{kind: "opening", sent_by: "person", author: author} = opening] =
+      # The soul wrote the opening: it reads as Aqua's line, never the
+      # person's, and names the person as who asked.
+      assert [%{kind: "opening", sent_by: "aqua", author: "aqua"} = opening] =
                rows(ctx, workspace.id)
 
-      assert author == ctx.user_id
       daily_id = daily.id
 
       assert %{
@@ -387,8 +388,18 @@ defmodule Aqua.Providers.WorkspaceTest do
       %{turn_id: turn_id} = Enum.find(rows(ctx, workspace.id), &(&1.id == opening.id))
       await_status(ctx, turn_id, "completed")
 
-      assert {:ok, %{message_id: ^opening_id, agent: "aqua", options: options}} =
-               Tape.turn(ctx, turn_id)
+      # The turn is sent by the person who asked, whose next line goes on
+      # with it.
+      assert {:ok,
+              %{
+                message_id: ^opening_id,
+                agent: "aqua",
+                sent_by: "person",
+                requested_by: requested_by,
+                options: options
+              }} = Tape.turn(ctx, turn_id)
+
+      assert requested_by == ctx.user_id
 
       refute Map.has_key?(Jason.decode!(options), "tools")
 
