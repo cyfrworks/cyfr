@@ -32,7 +32,7 @@ function record(hostClass) {
     }])),
     measurement: {
       date: "2026-11-12T00:00:00Z", host, viewport: "desktop", clock: "performance.now()",
-      counts: { open: 60, validation: 60 },
+      counts: { open: 20, validation: 20 },
       frame_open_ms: { p50: 50, p95: 50 }, validation_ms: { p50: 50, p95: 50 },
     },
   };
