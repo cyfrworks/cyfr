@@ -1308,11 +1308,22 @@ defmodule Arca.Overlay do
 
   @doc """
   Copy one shipped unit into the athanor, whole — the seed's bytes,
-  droppings excluded, committed as any unit is (`commit_unit/4`) —
-  replacing whatever stands at the path. What provisioning does for every
-  shipped unit, what a pull of a shipped version does for one, and what a
-  restore does over an edited copy. Shipped media is not capped: an athanor
-  must always be able to hold what the server ships.
+  droppings excluded, committed as any unit is (`commit_unit/4`). Shipped
+  media is not capped: an athanor must always be able to hold what the
+  server ships.
+
+  Two uses, told apart by `if_absent:` in `opts`, `commit_unit/4`'s. An
+  install — provisioning's fill and heal, a person's pull or Update of a
+  shipped version — passes `if_absent: true`: the copy lands only where
+  the athanor holds nothing of the unit, asked by the write itself under
+  the unit's draft and again by the commit's compare, and a unit the
+  athanor holds — a registered version, an unbuilt draft, a damaged copy
+  alike — refuses as `{:error, :exists}` with nothing written, so an
+  install never lands over the athanor's work. Only a committed pointer
+  holds a unit, and a pointer names a revision staged and read back whole
+  (`commit_unit/4`): a copy cut off before its commit holds nothing, and
+  the next install completes it. A restore (Reset, Aqua's
+  reset) passes nothing and replaces whatever stands at the path.
 
   A unit the seed does not ship refuses as `{:error, :not_shipped}`; a
   path that is not a unit as `{:error, :not_a_unit}`.
@@ -1322,7 +1333,7 @@ defmodule Arca.Overlay do
   the slot it was taken under.
   """
   @spec pull_shipped(Prima.Actor.t(), Arca.Storage.path(), keyword()) ::
-          :ok | {:error, :not_shipped | :not_a_unit | :not_overlaid | term()}
+          :ok | {:error, :not_shipped | :not_a_unit | :not_overlaid | :exists | term()}
   def pull_shipped(%Prima.Actor{} = actor, unit, opts \\ []) when is_list(opts) do
     Arca.Instance.bind(actor.instance, fn ->
       case Arca.Storage.locate(unit) do
@@ -1333,13 +1344,13 @@ defmodule Arca.Overlay do
           cond do
             unit_of(loc) != unit -> {:error, :not_a_unit}
             not seed_unit_present?(actor, loc) -> {:error, :not_shipped}
-            true -> do_pull_shipped(actor, loc, Keyword.take(opts, [:claim]))
+            true -> do_pull_shipped(actor, loc, Keyword.take(opts, [:claim, :if_absent]))
           end
       end
     end)
   end
 
-  defp do_pull_shipped(actor, {:dir, unit, sentinel}, claim) do
+  defp do_pull_shipped(actor, {:dir, unit, sentinel}, commit_opts) do
     seed_dir = seed(unit)
 
     with :ok <- seed_sentinel_present(actor, seed_dir, sentinel),
@@ -1348,17 +1359,17 @@ defmodule Arca.Overlay do
              actor,
              unit,
              {:tree, seed_dir, exclude: &excluded?/1},
-             [cap: :exempt] ++ claim
+             [cap: :exempt] ++ commit_opts
            ) do
       Logger.info("[Arca.Overlay] copied shipped #{Enum.join(unit, "/")} for #{actor.athanor_id}")
       :ok
     end
   end
 
-  defp do_pull_shipped(actor, {:file, unit}, claim) do
+  defp do_pull_shipped(actor, {:file, unit}, commit_opts) do
     with {:ok, bytes} <- seed_get(actor, unit),
          {:ok, _written} <-
-           commit_unit(actor, unit, {:files, [{[], bytes}]}, [cap: :exempt] ++ claim) do
+           commit_unit(actor, unit, {:files, [{[], bytes}]}, [cap: :exempt] ++ commit_opts) do
       Logger.info("[Arca.Overlay] copied shipped #{Enum.join(unit, "/")} for #{actor.athanor_id}")
       :ok
     end
@@ -1368,8 +1379,10 @@ defmodule Arca.Overlay do
   Copy every shipped unit under `root` the athanor does not hold — the
   `:available` ones — leaving what it holds alone, edited or not. What
   fills a fresh athanor at provisioning and what heals an athanor whose
-  tree lost a copy. Answers the units copied; stops at the first unit
-  that cannot be copied.
+  tree lost a copy. Each copy is an install (`pull_shipped/3`'s
+  `if_absent: true`): a unit the athanor came to hold since the listing,
+  or holds damaged, is left as it stands and not counted. Answers the
+  units copied; stops at the first unit that cannot be copied.
 
   `claim:` in `opts` makes every copy a provisioning attempt's
   (`pull_shipped/3`): a unit the athanor's next attempt committed after
@@ -1386,8 +1399,9 @@ defmodule Arca.Overlay do
       |> Enum.map(fn {unit, _status} -> unit end)
       |> Enum.sort()
       |> Enum.reduce_while({:ok, []}, fn unit, {:ok, copied} ->
-        case pull_shipped(actor, unit, opts) do
+        case pull_shipped(actor, unit, Keyword.put(opts, :if_absent, true)) do
           :ok -> {:cont, {:ok, [unit | copied]}}
+          {:error, :exists} -> {:cont, {:ok, copied}}
           {:error, reason} -> {:halt, {:error, {:materialize_failed, unit, reason}}}
         end
       end)

@@ -720,6 +720,61 @@ defmodule Arca.OverlayTest do
       assert {:ok, "V2"} = Arca.get(actor, v2 ++ ["reagent.wasm"])
     end
 
+    test "an install of a shipped unit lands only where the athanor holds nothing of it", %{
+      actor: actor,
+      seed_dir: seed
+    } do
+      # Held and edited: the install writes nothing, and says so.
+      :ok = Arca.Overlay.pull_shipped(actor, @version_dir, if_absent: true)
+      :ok = Arca.put(actor, @version_dir ++ ["notes.txt"], "my edit")
+
+      assert {:error, :exists} = Arca.Overlay.pull_shipped(actor, @version_dir, if_absent: true)
+      assert {:ok, "my edit"} = Arca.get(actor, @version_dir ++ ["notes.txt"])
+
+      # A unit the athanor wrote before the seed shipped that version: the
+      # same.
+      mine = ["entries", "local", "r", "bundled", "3.0.0"]
+      :ok = own_unit!(actor, mine, ~s({"mine":true}), [{["reagent.wasm"], "MINE"}])
+      _ = ship_version!(seed, "bundled", "3.0.0", "SHIPPED")
+
+      assert {:error, :exists} = Arca.Overlay.pull_shipped(actor, mine, if_absent: true)
+      assert {:ok, "MINE"} = Arca.get(actor, mine ++ ["reagent.wasm"])
+
+      # And the fill leaves both as they stand.
+      assert {:ok, []} = Arca.Overlay.materialize_shipped(actor, "entries")
+      assert {:ok, "my edit"} = Arca.get(actor, @version_dir ++ ["notes.txt"])
+      assert {:ok, "MINE"} = Arca.get(actor, mine ++ ["reagent.wasm"])
+    end
+
+    # A writer that dies mid-copy leaves a draft and staged objects and no
+    # pointer: nothing of the unit is held, so the next fill and the next
+    # install (the boot heal's) complete it.
+    test "a copy cut off by its writer's death is completed by the next fill and the next install",
+         %{actor: actor, seed_dir: seed} do
+      cut_off = fn copy ->
+        gate_staging!()
+        {writer, ref} = spawn_monitor(copy)
+        assert_receive {:staging, ^writer}, 10_000
+        Process.exit(writer, :kill)
+        assert_receive {:DOWN, ^ref, :process, ^writer, :killed}, 10_000
+        expire_drafts!()
+      end
+
+      cut_off.(fn -> Arca.Overlay.materialize_shipped(actor, "entries") end)
+      assert {:ok, :available} = Arca.Overlay.unit_status(actor, @version_dir)
+
+      assert {:ok, [@version_dir]} = Arca.Overlay.materialize_shipped(actor, "entries")
+      assert {:ok, :shipped} = Arca.Overlay.unit_status(actor, @version_dir)
+      assert {:ok, "WASM-BYTES"} = Arca.get(actor, @version_dir ++ ["reagent.wasm"])
+
+      v2 = ship_version!(seed, "bundled", "2.0.0", "V2")
+      cut_off.(fn -> Arca.Overlay.pull_shipped(actor, v2, if_absent: true) end)
+      assert {:ok, :available} = Arca.Overlay.unit_status(actor, v2)
+
+      assert :ok = Arca.Overlay.pull_shipped(actor, v2, if_absent: true)
+      assert {:ok, "V2"} = Arca.get(actor, v2 ++ ["reagent.wasm"])
+    end
+
     test "drop_unit/2 deletes the athanor's own work and refuses a shipped copy", %{
       actor: actor,
       seed_dir: seed
@@ -2194,8 +2249,10 @@ defmodule Arca.OverlayTest do
 
       send(old_pid, :proceed)
 
-      assert {:error, {:materialize_failed, @version_dir, :not_owner}} =
-               Task.await(old_fill, 30_000)
+      # The fill is an install: it asks, under the unit's draft, whether the
+      # athanor holds the unit before the commit verifies its claim, and the
+      # successor's unit is there, so the fill writes nothing and moves on.
+      assert {:ok, []} = Task.await(old_fill, 30_000)
 
       assert {:ok, %{current_revision: revision}} = Arca.StorageUnits.current(actor, root, key)
       assert revision == theirs.current_revision
@@ -2280,7 +2337,11 @@ defmodule Arca.OverlayTest do
       assert regained.generation > successor.generation
 
       :ok = :sys.resume(supervisor)
-      assert {:error, :not_owner} = Task.await(install, 30_000)
+
+      # The install asks, under the unit's draft, whether the athanor holds
+      # the unit before the commit verifies its claim: the successor's unit
+      # is there, so it is refused for that first.
+      assert {:error, :exists} = Task.await(install, 30_000)
 
       assert {:ok, %{current_revision: revision}} = Arca.StorageUnits.current(actor, root, key)
       assert revision == theirs.current_revision

@@ -95,13 +95,15 @@ defmodule Compendium.ShippedCanvasTest do
 
     assert canvases!(ctx) == for({name, version} <- @shipped, do: {name, version, true})
 
+    # Once the athanor holds the newer version, nothing waits to be taken
+    # for either.
     fill!(ctx)
 
     assert canvases!(ctx) ==
              for(
                {name, version} <- @shipped,
                shipped <- [version, next(version)],
-               do: {name, shipped, shipped == version}
+               do: {name, shipped, false}
              )
   end
 end

@@ -79,6 +79,22 @@ defmodule Sanctum.ProvisioningTest do
     :ok
   end
 
+  # A later release's bundle: foo 1.1.0 beside 1.0.0, which an athanor
+  # filled before it does not hold.
+  defp ship_newer!(bundle_dir) do
+    src = Path.join([bundle_dir, "local", "r", "foo", "1.1.0"])
+    Cyfr.Test.Guests.lay!(src, :reagent)
+
+    File.write!(
+      Path.join(src, "cyfr-manifest.json"),
+      Jason.encode!(%{
+        "name" => "foo",
+        "version" => "1.1.0",
+        "caps" => %{"egress" => %{"domains" => []}}
+      })
+    )
+  end
+
   defp maybe_deps(manifest, nil), do: manifest
   defp maybe_deps(manifest, deps), do: Map.put(manifest, "dependencies", %{"static" => deps})
 
@@ -446,19 +462,24 @@ defmodule Sanctum.ProvisioningTest do
     assert [%{manifest: ^old}] = Enum.filter(rows, &(&1.kind == "t"))
   end
 
-  test "installing a shipped entry twice succeeds", %{bundle_dir: bundle_dir} do
+  test "installing a shipped entry twice writes nothing over the first copy",
+       %{bundle_dir: bundle_dir} do
     write_bundle!(bundle_dir)
     n = System.unique_integer([:positive])
     ctx = %{Sanctum.TestContext.local() | user_id: "github|https://github.com|twice-#{n}"}
     athanor = unfilled!(ctx.user_id, "Twice #{n}")
     in_athanor = %{ctx | athanor_id: athanor.id}
     {:ok, _filled} = Provisioning.provision(instance(), athanor, in_athanor)
+    ship_newer!(bundle_dir)
 
-    assert {:ok, %{entry_ref: ref}} =
+    assert {:ok, %{entry_ref: "r:local.foo:1.1.0"}} =
              Filler.install_shipped(in_athanor, "r:local.foo")
 
-    assert {:ok, %{entry_ref: ^ref}} =
-             Filler.install_shipped(in_athanor, "r:local.foo")
+    edit = ["entries", "local", "r", "foo", "1.1.0", "notes.txt"]
+    :ok = Arca.put(Sanctum.Context.actor(in_athanor), edit, "mine")
+
+    assert {:error, :exists} = Filler.install_shipped(in_athanor, "r:local.foo")
+    assert {:ok, "mine"} = Arca.get(Sanctum.Context.actor(in_athanor), edit)
   end
 
   test "an install refuses at once while another filler holds the claim, rather than queueing",
@@ -485,6 +506,7 @@ defmodule Sanctum.ProvisioningTest do
     assert {:ok, %{outcome: nil, fence: fence}} = Claims.current(actor)
     assert fence == held.fence
     :ok = Claims.release(actor, held.owner, held.fence)
+    ship_newer!(bundle_dir)
 
     assert {:ok, _} = Filler.install_shipped(in_athanor, "r:local.foo")
 
@@ -946,6 +968,7 @@ defmodule Sanctum.ProvisioningTest do
 
     # What follows on the claim — an install released, a sync released, a
     # claim settled failed — moves neither the mark nor the athanor's standing.
+    ship_newer!(bundle_dir)
     assert {:ok, _} = Filler.install_shipped(in_athanor, "r:local.foo")
     assert :ok = Filler.sync_seeds(instance())
     {:ok, later} = Claims.claim(actor, "boot_elsewhere/own_later", "provision", 60_000, :none)

@@ -67,6 +67,16 @@ defmodule Compendium.Provenance do
   defp superseded?([], _version), do: false
   defp superseded?([newest | _], version), do: Compendium.Semver.strictly_newer?(newest, version)
 
+  # The row's line has a newer shipped version to take: it supersedes the
+  # row's, and the athanor's tree holds no copy of it (`statuses`, the
+  # overlay's answer for the whole root: a held copy reads `:shipped`).
+  defp update_waits?(statuses, row, [newest | _] = shipped) do
+    superseded?(shipped, row.version) and
+      Map.get(statuses, version_dir(%{row | version: newest})) not in [:shipped, :own]
+  end
+
+  defp update_waits?(_statuses, _row, []), do: false
+
   @doc """
   One entry's whole answer: its provenance, and its drift from the
   shipped bytes — `:pristine` for an unedited copy, `{:modified, diff}`
@@ -109,7 +119,11 @@ defmodule Compendium.Provenance do
   @doc """
   Annotate registry rows with everything the update surfaces speak, in
   one pass: `provenance`, the `shipped_versions` this release carries for
-  the name, `superseded` (a strictly newer shipped version exists), and
+  the name, `superseded` (the newest shipped version is strictly newer
+  than the row's and the athanor holds nothing of it: what Update takes,
+  read from the athanor's tree, so it never depends on which rows a
+  listing carried, and whatever the row's provenance — a copy of a
+  version the bundle has since retired is offered it too), and
   fork lineage — `forked_from` (read from the row's manifest, where
   the fork stamped it) with `upstream_superseded` (a newer version of the
   fork's upstream line is known locally — the fork-side symmetry of
@@ -146,7 +160,7 @@ defmodule Compendium.Provenance do
               %{
                 provenance: of_status(unit_status),
                 shipped_versions: shipped,
-                superseded: superseded?(shipped, row.version)
+                superseded: update_waits?(statuses, row, shipped)
               }
             end
 

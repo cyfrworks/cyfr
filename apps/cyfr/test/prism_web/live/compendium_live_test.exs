@@ -19,6 +19,53 @@ defmodule PrismWeb.CompendiumLiveTest do
   # The shipped copy's Reset, offered once its row is open on its versions.
   @reset ~s(button[phx-click="ask_reset"][phx-value-ref="r:local.shelf-tool:1.0.0"])
 
+  # The line's badge saying a newer shipped version waits to be taken.
+  @update_badge ~s(span[title="a newer shipped version exists"])
+
+  # The words before Update is pressed and after any pull: what the
+  # person holds stays, and which copy runs by name.
+  @kept "Your copies and their edits stay in the versions you hold; " <>
+          "runs that name no version use the newest installed copy."
+
+  # The seed ships `version` of `name` beside what it already ships.
+  defp ship_version!(seed, version, name \\ "shelf-tool") do
+    dir = Path.join([seed, "entries", "local", "r", name, version])
+    File.mkdir_p!(dir)
+
+    File.write!(
+      Path.join(dir, "cyfr-manifest.json"),
+      Jason.encode!(%{"version" => version, "description" => "shipped"})
+    )
+
+    File.write!(Path.join(dir, "reagent.wasm"), @valid_wasm)
+    lay_wit!(dir)
+  end
+
+  # A reagent the person made themselves, scaffolded, built and
+  # registered: its version folder.
+  defp own_reagent!(ctx, name, version) do
+    {:ok, _} = Compendium.Scaffold.create(ctx, name, "r", version)
+    dir = ["entries", "local", "r", name, version]
+    actor = Sanctum.Context.actor(ctx)
+    :ok = Arca.put(actor, dir ++ ["reagent.wasm"], @valid_wasm)
+
+    for {segments, bytes} <- Cyfr.Test.Guests.unit_files(:reagent),
+        do: :ok = Arca.put(actor, dir ++ segments, bytes)
+
+    {:ok, _} = Compendium.Registry.register_from_arca(ctx, dir)
+    dir
+  end
+
+  # A pull pressed on a page read before the athanor came to hold the
+  # version, refused with nothing written.
+  defp refused_pull(view, ref) do
+    render_click(view, "pull", %{"ref" => ref})
+
+    Prima.Test.Wait.wait_until(fn ->
+      render(view) =~ "a copy of that version is already yours here"
+    end)
+  end
+
   # The guest's WIT folder, written into the unit folder `dir` as a
   # unit's files are laid: each file's segments under the unit.
   defp lay_wit!(dir) do
@@ -453,6 +500,191 @@ defmodule PrismWeb.CompendiumLiveTest do
 
     assert {:ok, %{version: "1.1.0"}} =
              Compendium.Registry.get_latest(ctx, "shelf-tool", "local", "r")
+  end
+
+  # A release that ships 1.1.0 and retires 1.0.0 from the bundle: the
+  # athanor's copy of 1.0.0, unchanged or edited, is still offered 1.1.0,
+  # which lands beside it and leaves the copy as it was. Once it is held,
+  # neither the button nor the line's update badge remains.
+  test "a copy of a version retired from the bundle is offered the newer shipped version", %{
+    conn: conn,
+    ctx: ctx,
+    seed: seed
+  } do
+    ship_version!(seed, "1.1.0")
+    File.rm_rf!(Path.join([seed | @version_dir]))
+    actor = Sanctum.Context.actor(ctx)
+    :ok = Arca.put(actor, @version_dir ++ ["notes.txt"], "edited")
+
+    {view, _html} = expanded_html(conn)
+    assert has_element?(view, @update_badge)
+    assert has_element?(view, ~s(button[phx-click="pull"]), "Update to 1.1.0")
+
+    view
+    |> element(~s(button[phx-click="pull"][phx-value-ref="r:local.shelf-tool:1.1.0"]))
+    |> render_click()
+
+    Prima.Test.Wait.wait_until(fn -> render(view) =~ "Pulled shelf-tool 1.1.0" end)
+
+    refute has_element?(view, ~s(button[phx-click="pull"]))
+    refute has_element?(view, @update_badge)
+    assert {:ok, "edited"} = Arca.get(actor, @version_dir ++ ["notes.txt"])
+
+    assert {:ok, %{version: "1.1.0"}} =
+             Compendium.Registry.get_latest(ctx, "shelf-tool", "local", "r")
+  end
+
+  # Before the press and after it, the person reads what happens to the
+  # copy they hold and which copy runs by name.
+  test "Update says the held copy keeps its edits and which copy runs by name", %{
+    conn: conn,
+    seed: seed
+  } do
+    ship_version!(seed, "1.1.0")
+
+    {view, _html} = expanded_html(conn)
+    assert has_element?(view, ~s([data-test="update-note"]), @kept)
+
+    view
+    |> element(~s(button[phx-click="pull"][phx-value-ref="r:local.shelf-tool:1.1.0"]))
+    |> render_click()
+
+    Prima.Test.Wait.wait_until(fn -> render(view) =~ "Pulled shelf-tool 1.1.0" end)
+    assert render(view) =~ "Pulled shelf-tool 1.1.0. " <> @kept
+  end
+
+  # A draft of the newer version the person scaffolded and edited, never
+  # built and so never listed: the page offers nothing, and a pull pressed
+  # anyway writes nothing over it.
+  test "Update never lands over an unbuilt draft of the newer version", %{
+    conn: conn,
+    ctx: ctx,
+    seed: seed
+  } do
+    {:ok, _} = Compendium.Scaffold.create(ctx, "shelf-tool", "r", "1.1.0")
+    file = ["entries", "local", "r", "shelf-tool", "1.1.0", "src", "lib.rs"]
+    actor = Sanctum.Context.actor(ctx)
+    :ok = Arca.put(actor, file, "// my draft, never built")
+    ship_version!(seed, "1.1.0")
+
+    {view, _html} = expanded_html(conn)
+    refute has_element?(view, ~s(button[phx-click="pull"]))
+    refute has_element?(view, @update_badge)
+
+    refused_pull(view, "r:local.shelf-tool:1.1.0")
+    assert {:ok, "// my draft, never built"} = Arca.get(actor, file)
+  end
+
+  # The listing carries a thousand rows; the held, edited newer version
+  # is not among them. The page reads what is held from the athanor, not
+  # from the listing, and the write refuses all the same.
+  @tag timeout: 300_000
+  test "Update never lands over a held copy the listing did not carry", %{
+    conn: conn,
+    ctx: ctx,
+    seed: seed
+  } do
+    ship_version!(seed, "1.1.0")
+    {:ok, _} = Compendium.Pull.pull_shipped(ctx, "r:local.shelf-tool:1.1.0")
+    readme = ["entries", "local", "r", "shelf-tool", "1.1.0", "README.md"]
+    actor = Sanctum.Context.actor(ctx)
+    :ok = Arca.put(actor, readme, "my edited copy")
+
+    for n <- 1..999 do
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(
+          ctx,
+          @valid_wasm,
+          %{name: "spacer", publisher: "alice", version: "1.0.#{n}", manifest: "{}"},
+          origin: :remote,
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
+    end
+
+    own_reagent!(ctx, "shelf-tool", "0.1.0")
+
+    {:ok, %{entries: rows}} =
+      Compendium.Providers.Entry.handle(ctx, %{"action" => "list"})
+
+    assert length(rows) == 1000
+    assert ["0.1.0"] == for(row <- rows, row.name == "shelf-tool", do: row.version)
+
+    {view, _html} = mount_athanor(conn, "/compendium")
+    render_click(view, "toggle_expand", %{"ref" => "r:local.shelf-tool"})
+    refute has_element?(view, ~s(button[phx-click="pull"]))
+
+    refused_pull(view, "r:local.shelf-tool:1.1.0")
+    assert {:ok, "my edited copy"} = Arca.get(actor, readme)
+  end
+
+  # A fork whose upstream has a newer version wears its own "upstream
+  # updated" hint, and no update badge: nothing ships for it to take.
+  test "a fork's newer upstream is no shipped update: no badge, no button", %{
+    conn: conn,
+    ctx: ctx
+  } do
+    for version <- ~w(1.0.0 1.1.0) do
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(
+          ctx,
+          @valid_wasm,
+          %{
+            name: "desk",
+            publisher: "alice",
+            version: version,
+            manifest:
+              Jason.encode!(%{"name" => "desk", "version" => version, "publisher" => "alice"})
+          },
+          origin: :remote,
+          unit_files: [
+            {["src", "src", "lib.rs"], "// desk"} | Cyfr.Test.Guests.unit_files(:reagent)
+          ]
+        )
+    end
+
+    {:ok, ref} = Prima.EntryRef.parse("r:alice.desk:1.0.0")
+    {:ok, _} = Compendium.Fork.fork(ctx, ref)
+    {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
+
+    {view, _html} = mount_athanor(conn, "/compendium")
+    refute has_element?(view, @update_badge)
+    render_click(view, "toggle_expand", %{"ref" => "r:local.desk"})
+    assert render(view) =~ "upstream updated"
+    refute has_element?(view, ~s(button[phx-click="pull"]))
+  end
+
+  # A line is its kind, publisher and name, and CYFR keeps no record of
+  # where a copy came from: a reagent the person made under a name the
+  # bundle ships, before it shipped or after, IS that line, and is offered
+  # the shipped version. Taking it lands beside the person's copy and
+  # changes none of it.
+  for made <- [:before_it_ships, :after_it_ships] do
+    @tag made: made
+    test "the person's own reagent under a shipped name is offered the shipped version, #{made}, and keeps every file",
+         %{conn: conn, ctx: ctx, seed: seed, made: made} do
+      if made == :after_it_ships, do: ship_version!(seed, "1.0.0", "lamp")
+      dir = own_reagent!(ctx, "lamp", "0.1.0")
+      if made == :before_it_ships, do: ship_version!(seed, "1.0.0", "lamp")
+      actor = Sanctum.Context.actor(ctx)
+      {:ok, before} = Arca.read_subtree(actor, dir)
+
+      {view, _html} = mount_athanor(conn, "/compendium")
+      assert has_element?(view, @update_badge)
+      render_click(view, "toggle_expand", %{"ref" => "r:local.lamp"})
+
+      view
+      |> element(
+        ~s(button[phx-click="pull"][phx-value-ref="r:local.lamp:1.0.0"]),
+        "Update to 1.0.0"
+      )
+      |> render_click()
+
+      Prima.Test.Wait.wait_until(fn -> render(view) =~ "Pulled lamp 1.0.0" end)
+      assert {:ok, ^before} = Arca.read_subtree(actor, dir)
+
+      assert {:ok, %{version: "1.0.0"}} =
+               Compendium.Registry.get_latest(ctx, "lamp", "local", "r")
+    end
   end
 
   test "a pull asked while the CYFR is closing starts nothing and says so", %{
