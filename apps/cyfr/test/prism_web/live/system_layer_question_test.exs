@@ -1727,6 +1727,79 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       end_views()
     end
 
+    # Always on a credential line allows the entry chosen and nothing
+    # more: a run of the same caller that uses another entry, or names
+    # none while several are allowed, still asks, so a left card promises
+    # only the run that uses the entry chosen.
+    for named <- [nil, "spare"] do
+      test "a left credential card's Always promises the next run that uses the entry chosen, " <>
+             "the run naming #{inspect(named)}",
+           setup do
+        reagent = mailer!(setup.ctx)
+        main = key_entry!(setup.ctx, "main")
+        spare = key_entry!(setup.ctx, "spare")
+        line = "credential key api.example.com"
+
+        allow = fn entry ->
+          {:ok, _standing} =
+            Sanctum.Questions.set(
+              setup.ctx,
+              "local",
+              "mailer",
+              line,
+              Sanctum.Questions.line_digest(line),
+              %Prima.Question.Standing{effect: :allow, caller: :person},
+              %{vault_entry_id: entry.id}
+            )
+        end
+
+        allow.(main)
+        if is_nil(unquote(named)), do: allow.(spare)
+
+        ask = fn connection ->
+          request =
+            Q.request(
+              line: {:credential, {"key", "api.example.com"}},
+              summary: line,
+              operation: line,
+              connection: connection
+            )
+
+          Sanctum.Questions.ask(
+            %{setup.ctx | origin: :schedule},
+            Q.run!(setup.ctx, reagent),
+            1,
+            request
+          )
+        end
+
+        view = screen!(setup)
+        assert {:answer, :asked} = ask.(unquote(named))
+        {:ok, [%{ref: ref, state: "left"}]} = Sanctum.Questions.pending(setup.ctx)
+        shows!(view, Prompt.question_id(ref))
+
+        assert has_element?(
+                 view,
+                 ~s([data-test="question-left"]),
+                 "Always lets through its next run that uses the entry chosen here."
+               )
+
+        # The person chooses main, already allowed, and answers Always.
+        view
+        |> element(~s([data-test="question-entry"][data-entry="#{entry_value(main)}"]))
+        |> render_click()
+
+        choose(view, "allow_always_this_caller")
+        assert_receive {:answered, ^ref}
+
+        # A run that uses main passes; the same run as before asks again.
+        assert {:answer, {:allowed, %{vault_entry_id: used}}} = ask.("main")
+        assert used == main.id
+        assert {:answer, :asked} = ask.(unquote(named))
+        end_views()
+      end
+    end
+
     test "an entry the card does not offer is never chosen", setup do
       reagent = mailer!(setup.ctx)
       entry = key_entry!(setup.ctx, "only")
