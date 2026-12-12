@@ -455,7 +455,7 @@ defmodule Cyfr.Boundaries do
           "before the answer's tokens are stored. " <>
           "A person's uninstall of an entry's last version names its webhooks " <>
           "before they confirm (`Sanctum.Webhook.for_entry/2`) and disables them " <>
-          "(`Sanctum.Webhook.disable_for_entry/2`). " <>
+          "(`Sanctum.Webhook.disable_for_entry/3`). " <>
           "`Sanctum.TinctureAuth` is a canvas activation's spend of the validation " <>
           "credential its trial ran under (`consume_validation/3`, from " <>
           "`Compendium.Canvas`), and nothing else of the frame credentials: the shell " <>
@@ -2270,7 +2270,7 @@ defmodule Cyfr.Boundaries do
     "Sanctum.Visibility" => [external_tools: 1, filter_for_context: 2],
     "Sanctum.Webhook" => [
       decode_args_template: 1,
-      disable_for_entry: 2,
+      disable_for_entry: 3,
       for_entry: 2,
       resolve_ingress: 2,
       verify_with_grace: 5

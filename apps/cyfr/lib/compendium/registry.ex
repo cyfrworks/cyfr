@@ -915,17 +915,43 @@ defmodule Compendium.Registry do
   feeds and webhooks with it (`Compendium.Cascade.name_removed/2`) and
   answers them, by kind and name, as `removed_with`; a version removed
   while another remains takes nothing.
+
+  `shown:`, what the person was shown would go (`Compendium.Cascade.related/2`'s
+  list): the delete goes ahead only while what is related is the same,
+  and is otherwise refused with nothing removed,
+  `{:error, {:related_changed, related}}` naming the list as it now is;
+  and it takes only what was shown. A caller that shows nothing sends
+  none and is answered what went.
   """
-  @spec delete(Context.t(), String.t(), String.t(), String.t() | nil, String.t()) ::
+  @spec delete(Context.t(), String.t(), String.t(), String.t() | nil, String.t(), keyword()) ::
           {:ok, %{removed_with: [Compendium.Cascade.registration()]}}
-          | {:error, :not_found | :bundled | :not_owner | term()}
-  def delete(%Context{} = ctx, name, version, publisher, kind)
+          | {:error,
+             :not_found
+             | :bundled
+             | :not_owner
+             | {:related_changed, [Compendium.Cascade.registration()]}
+             | term()}
+  def delete(%Context{} = ctx, name, version, publisher, kind, opts \\ [])
       when is_binary(name) and is_binary(version) and is_binary(kind) do
+    publisher = EntryPath.normalize_publisher(publisher)
+    shown = Keyword.get(opts, :shown)
+
     with :ok <- ProjectionReconciler.await(ctx, @root),
-         do: delete_row(ctx, name, version, EntryPath.normalize_publisher(publisher), kind)
+         :ok <- as_shown(ctx, Prima.EntryRef.build(kind, publisher, name, version), shown),
+         do: delete_row(ctx, name, version, publisher, kind, shown)
   end
 
-  defp delete_row(ctx, name, version, publisher, kind) do
+  defp as_shown(_ctx, _reference, nil), do: :ok
+
+  defp as_shown(ctx, reference, shown) do
+    with {:ok, %{related: related}} <- Compendium.Cascade.related(ctx, reference) do
+      if Enum.sort(related) == Enum.sort(shown),
+        do: :ok,
+        else: {:error, {:related_changed, related}}
+    end
+  end
+
+  defp delete_row(ctx, name, version, publisher, kind, shown) do
     case Arca.EntryStorage.get_entry(
            Sanctum.Context.actor(ctx),
            name,
@@ -946,7 +972,7 @@ defmodule Compendium.Registry do
             kind
           )
 
-          removed_with = Compendium.Cascade.name_removed(ctx, entry)
+          removed_with = Compendium.Cascade.name_removed(ctx, entry, shown)
           invalidate_executor_caches(ctx)
 
           :telemetry.execute(

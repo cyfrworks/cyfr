@@ -180,6 +180,78 @@ defmodule PrismWeb.CompendiumLiveTest do
                "It is deleted from this athanor. Its other versions stay, and nothing else " <>
                  "goes with it."
     end
+
+    # What goes is what the person was shown: a registration made after
+    # the card opened is not taken by its confirm, which shows the list as
+    # it now is and asks again.
+    test "a schedule made after it opened is shown on a second ask, not deleted unseen",
+         %{conn: conn, ctx: ctx} do
+      own_tool!(ctx, "1.0.0")
+      view = ask_remove!(conn, "1.0.0")
+      assert ask_card(view).sentence =~ "Nothing else goes with it."
+      row = schedule!(ctx, "late", "r:local.own-tool")
+
+      answer_ask(view)
+      actor = Sanctum.Context.actor(ctx)
+      assert {:ok, %{status: "active"}} = Arca.CronSchedule.get(actor, row.id)
+      assert {:ok, _} = Compendium.Registry.get(ctx, "own-tool", "1.0.0", "local", "r")
+
+      assert ask_card(view).sentence ==
+               "It is deleted from this athanor with its schedule late. " <>
+                 "The standing answers given for it in this athanor are forgotten."
+
+      answer_ask(view)
+      assert {:ok, %{status: "deleted"}} = Arca.CronSchedule.get(actor, row.id)
+
+      assert {:error, :not_found} =
+               Compendium.Registry.get(ctx, "own-tool", "1.0.0", "local", "r")
+    end
+
+    # The card reads the registry as the removal will: another version's
+    # folder deleted just before is already gone from it.
+    test "reads past another version whose folder was just deleted", %{conn: conn, ctx: ctx} do
+      own_tool!(ctx, "1.0.0")
+      own_tool!(ctx, "2.0.0")
+      row = schedule!(ctx, "unseen", "r:local.own-tool")
+      {view, _html} = mount_athanor(conn, "/compendium")
+      render_click(view, "toggle_expand", %{"ref" => "r:local.own-tool"})
+      remove = ~s(button[phx-click="ask_remove"][phx-value-ref="r:local.own-tool:1.0.0"])
+      Prima.Test.Wait.wait_until(fn -> has_element?(view, remove) end, 3_000, "expanded")
+      actor = Sanctum.Context.actor(ctx)
+
+      :ok =
+        Arca.delete_tree(
+          actor,
+          Compendium.EntryPath.version_dir("r", "local", "own-tool", "2.0.0")
+        )
+
+      view
+      |> element(~s(button[phx-click="ask_remove"][phx-value-ref="r:local.own-tool:1.0.0"]))
+      |> render_click()
+
+      assert ask_card(view).sentence ==
+               "It is deleted from this athanor with its schedule unseen. " <>
+                 "The standing answers given for it in this athanor are forgotten."
+
+      answer_ask(view)
+      assert {:ok, %{status: "deleted"}} = Arca.CronSchedule.get(actor, row.id)
+    end
+  end
+
+  defp schedule!(ctx, name, reference) do
+    {:ok, row} =
+      Arca.CronSchedule.create(Sanctum.Context.actor(ctx), %{
+        user_id: ctx.user_id,
+        athanor_id: ctx.athanor_id,
+        name: name,
+        cron_expression: "0 3 * * *",
+        reference: reference,
+        resolved_reference: reference <> ":1.0.0",
+        next_run_at: DateTime.add(DateTime.utc_now(), 3_600, :second),
+        cap: 0
+      })
+
+    row
   end
 
   defp own_tool!(ctx, version) do

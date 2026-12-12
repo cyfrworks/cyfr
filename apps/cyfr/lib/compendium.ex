@@ -465,10 +465,10 @@ defmodule Compendium do
   What a person's uninstall of the release `reference` names would take
   with it, read before they confirm (`Compendium.Cascade.related/2`).
   """
-  @spec removed_with(Context.t(), String.t()) ::
+  @spec removal_preview(Context.t(), String.t()) ::
           {:ok, %{last: boolean(), related: [Compendium.Cascade.registration()]}}
           | {:error, term()}
-  defdelegate removed_with(ctx, reference), to: Compendium.Cascade, as: :related
+  defdelegate removal_preview(ctx, reference), to: Compendium.Cascade, as: :related
 
   @doc "The concrete reference a flexible one resolves to (`Compendium.Resolver.resolve/2`)."
   @spec resolve(Context.t(), String.t()) ::

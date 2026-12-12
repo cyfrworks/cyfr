@@ -209,6 +209,23 @@ defmodule Compendium.Providers.Entry do
             Arg.new("reference", :string,
               required: true,
               description: @reference_doc
+            ),
+            Arg.new(
+              "shown",
+              {:array,
+               Arg.new(
+                 nil,
+                 {:record,
+                  [
+                    Arg.new("kind", :string, required: true),
+                    Arg.new("name", :string, required: true)
+                  ]}
+               )},
+              description:
+                "What the person was shown goes with the entry's last version: its schedules, " <>
+                  "feeds and webhooks by kind and name. The delete goes ahead only while that " <>
+                  "is still what goes, and takes only those. Omit to delete and be answered " <>
+                  "what went."
             )
           ],
           kind: :destructive,
@@ -581,7 +598,7 @@ defmodule Compendium.Providers.Entry do
 
   # Delete action - delete an entry from the registry, of the reference's
   # kind alone
-  def handle(%Context{} = ctx, %{"action" => "delete", "reference" => reference}) do
+  def handle(%Context{} = ctx, %{"action" => "delete", "reference" => reference} = args) do
     case Prima.EntryRef.parse(reference) do
       {:ok, %{version: nil} = cref} ->
         # Check if name is even valid before giving version error
@@ -595,7 +612,11 @@ defmodule Compendium.Providers.Entry do
         end
 
       {:ok, cref} ->
-        case Registry.delete(ctx, cref.name, cref.version, cref.namespace, cref.kind) do
+        shown = shown(args["shown"])
+
+        case Registry.delete(ctx, cref.name, cref.version, cref.namespace, cref.kind,
+               shown: shown
+             ) do
           # A name's last version takes its schedules, feeds and webhooks
           # with it, and the answer names each (`Compendium.Cascade`).
           {:ok, %{removed_with: removed_with}} ->
@@ -604,6 +625,13 @@ defmodule Compendium.Providers.Entry do
 
           {:error, :not_found} ->
             {:error, {:not_found, "Entry", reference}}
+
+          # What goes with it is no longer what the caller was shown:
+          # nothing was removed.
+          {:error, {:related_changed, _related}} ->
+            {:error,
+             {:conflict,
+              "What goes with #{reference} changed since it was shown. Nothing was removed."}}
 
           {:error, :bundled} ->
             {:error,
@@ -1584,4 +1612,10 @@ defmodule Compendium.Providers.Entry do
 
     shape
   end
+
+  # The delete's `shown`, as the registry compares it.
+  defp shown(nil), do: nil
+
+  defp shown(list) when is_list(list),
+    do: Enum.map(list, &%{kind: &1["kind"] || &1[:kind], name: &1["name"] || &1[:name]})
 end

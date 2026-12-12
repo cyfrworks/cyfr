@@ -315,11 +315,15 @@ defmodule Arca.WebhookStorage do
   Soft-disable the enabled webhooks among `ids` in the actor's athanor, in
   one transaction: every one of them is disabled, or — when the store
   fails — none is. Answers the ids it disabled; an id already disabled, or
-  not the athanor's, is skipped.
+  not the athanor's, is skipped, and so is one whose target `still?`
+  refuses as the transaction reads it (a webhook re-pointed at another
+  component since its caller listed it).
   """
-  @spec disable_all(Prima.Actor.t(), [String.t()]) ::
+  @spec disable_all(Prima.Actor.t(), [String.t()], (String.t() | nil -> boolean())) ::
           {:ok, [String.t()]} | {:error, :no_athanor | :database_error | :instance_closed}
-  def disable_all(%Prima.Actor{athanor_id: athanor_id} = actor, ids)
+  def disable_all(actor, ids, still? \\ fn _target -> true end)
+
+  def disable_all(%Prima.Actor{athanor_id: athanor_id} = actor, ids, still?)
       when is_binary(athanor_id) and athanor_id != "" and is_list(ids) do
     Arca.Repo.Errors.on_file(actor, "WebhookStorage.disable_all", fn ->
       Arca.Repo.transaction(fn ->
@@ -329,7 +333,10 @@ defmodule Arca.WebhookStorage do
           from(w in Webhook, where: w.id in ^ids and w.enabled == ^true, order_by: w.id)
           |> where_athanor(athanor_id)
 
-        disabled = Arca.Repo.all(from(w in enabled, select: w.id))
+        disabled =
+          from(w in enabled, select: {w.id, w.target_ref})
+          |> Arca.Repo.all()
+          |> Enum.flat_map(fn {id, target} -> if still?.(target), do: [id], else: [] end)
 
         from(w in Webhook, where: w.id in ^disabled)
         |> where_athanor(athanor_id)
@@ -341,7 +348,7 @@ defmodule Arca.WebhookStorage do
     |> Arca.Data.project()
   end
 
-  def disable_all(%Prima.Actor{}, _ids), do: {:error, :no_athanor}
+  def disable_all(%Prima.Actor{}, _ids, _still?), do: {:error, :no_athanor}
 
   @doc """
   Replace the encrypted secret for an existing webhook.

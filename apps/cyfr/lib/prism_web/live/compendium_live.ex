@@ -255,21 +255,12 @@ defmodule PrismWeb.CompendiumLive do
 
   # Before the person confirms, the confirmation says what goes with the
   # component, by the rule the uninstall itself applies
-  # (`Compendium.removed_with/2`).
+  # (`Compendium.removal_preview/2`); what it showed is kept for the
+  # confirm, which takes only that.
   def handle_event("ask_remove", %{"ref" => ref}, socket) do
-    case Compendium.removed_with(socket.assigns.context, ref) do
-      {:ok, removed_with} ->
-        {:noreply,
-         SystemLayer.ask(socket, %{
-           title: "Remove #{named(ref)}?",
-           sentence: removal_sentence(removed_with),
-           label: "Remove entry",
-           event: "remove",
-           params: %{"ref" => ref}
-         })}
-
-      {:error, reason} ->
-        {:noreply, put_flash(socket, :error, "Failed to remove: " <> error_message(reason))}
+    case Compendium.removal_preview(socket.assigns.context, ref) do
+      {:ok, preview} -> {:noreply, ask_remove(socket, ref, preview)}
+      {:error, reason} -> {:noreply, removal_failed(socket, reason)}
     end
   end
 
@@ -320,8 +311,14 @@ defmodule PrismWeb.CompendiumLive do
     end
   end
 
+  # The confirm sends what its card showed: the delete goes ahead only
+  # while that is still what goes. When it is not, nothing was removed,
+  # and the card shows the list as it now is and asks again.
   def handle_event("remove", %{"ref" => ref}, socket) do
-    case call_tool(socket, "entry", %{"action" => "delete", "reference" => ref}) do
+    shown = Map.get(socket.assigns[:removal_shown] || %{}, ref, [])
+    args = %{"action" => "delete", "reference" => ref, "shown" => shown}
+
+    case call_tool(socket, "entry", args) do
       {:ok, _} ->
         {:noreply,
          socket
@@ -330,7 +327,7 @@ defmodule PrismWeb.CompendiumLive do
          |> put_flash(:info, "Deleted #{named(ref)}")}
 
       {:error, reason} ->
-        {:noreply, put_flash(socket, :error, "Failed to remove: " <> error_message(reason))}
+        {:noreply, ask_again(socket, ref, shown, reason)}
     end
   end
 
@@ -717,6 +714,37 @@ defmodule PrismWeb.CompendiumLive do
   # An entry as a sentence names it for a person: its name, with its
   # version when the reference names one, never its kind or publisher.
   # The reference stays the listing's and the controls' value.
+  defp ask_remove(socket, ref, preview) do
+    shown = Enum.map(preview.related, &%{"kind" => &1.kind, "name" => &1.name})
+
+    socket
+    |> assign(:removal_shown, Map.put(socket.assigns[:removal_shown] || %{}, ref, shown))
+    |> SystemLayer.ask(%{
+      title: "Remove #{named(ref)}?",
+      sentence: removal_sentence(preview),
+      label: "Remove entry",
+      event: "remove",
+      params: %{"ref" => ref}
+    })
+  end
+
+  defp ask_again(socket, ref, shown, reason) do
+    case Compendium.removal_preview(socket.assigns.context, ref) do
+      {:ok, preview} ->
+        now = Enum.map(preview.related, &%{"kind" => &1.kind, "name" => &1.name})
+
+        if Enum.sort(now) == Enum.sort(shown),
+          do: removal_failed(socket, reason),
+          else: ask_remove(socket, ref, preview)
+
+      {:error, _unreadable} ->
+        removal_failed(socket, reason)
+    end
+  end
+
+  defp removal_failed(socket, reason),
+    do: put_flash(socket, :error, "Failed to remove: " <> error_message(reason))
+
   # What an uninstall takes with it, said before its confirm: a version
   # removed while another remains takes nothing; a name's last version
   # takes its schedules and feeds, turns its webhooks off and forgets the
