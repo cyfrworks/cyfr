@@ -19,6 +19,23 @@ defmodule PrismWeb.CompendiumLiveTest do
   # The shipped copy's Reset, offered once its row is open on its versions.
   @reset ~s(button[phx-click="ask_reset"][phx-value-ref="r:local.shelf-tool:1.0.0"])
 
+  # The line's badge saying a newer shipped version waits to be taken.
+  @update_badge ~s(span[title="a newer shipped version exists"])
+
+  # The seed ships `version` of shelf-tool beside what it already ships.
+  defp ship_version!(seed, version) do
+    dir = Path.join([seed, "entries", "local", "r", "shelf-tool", version])
+    File.mkdir_p!(dir)
+
+    File.write!(
+      Path.join(dir, "cyfr-manifest.json"),
+      Jason.encode!(%{"version" => version, "description" => "shipped"})
+    )
+
+    File.write!(Path.join(dir, "reagent.wasm"), @valid_wasm)
+    lay_wit!(dir)
+  end
+
   # The guest's WIT folder, written into the unit folder `dir` as a
   # unit's files are laid: each file's segments under the unit.
   defp lay_wit!(dir) do
@@ -182,6 +199,38 @@ defmodule PrismWeb.CompendiumLiveTest do
     newer_dir = ["entries", "local", "r", "shelf-tool", "1.1.0"]
     assert Arca.Overlay.unit_status(Sanctum.Context.actor(ctx), newer_dir) == {:ok, :shipped}
     assert Arca.Overlay.unit_status(Sanctum.Context.actor(ctx), @version_dir) == {:ok, :shipped}
+
+    assert {:ok, %{version: "1.1.0"}} =
+             Compendium.Registry.get_latest(ctx, "shelf-tool", "local", "r")
+  end
+
+  # A release that ships 1.1.0 and retires 1.0.0 from the bundle: the
+  # athanor's copy of 1.0.0, unchanged or edited, is still offered 1.1.0,
+  # which lands beside it and leaves the copy as it was. Once it is held,
+  # neither the button nor the line's update badge remains.
+  test "a copy of a version retired from the bundle is offered the newer shipped version", %{
+    conn: conn,
+    ctx: ctx,
+    seed: seed
+  } do
+    ship_version!(seed, "1.1.0")
+    File.rm_rf!(Path.join([seed | @version_dir]))
+    actor = Sanctum.Context.actor(ctx)
+    :ok = Arca.put(actor, @version_dir ++ ["notes.txt"], "edited")
+
+    {view, _html} = expanded_html(conn)
+    assert has_element?(view, @update_badge)
+    assert has_element?(view, ~s(button[phx-click="pull"]), "Update to 1.1.0")
+
+    view
+    |> element(~s(button[phx-click="pull"][phx-value-ref="r:local.shelf-tool:1.1.0"]))
+    |> render_click()
+
+    Prima.Test.Wait.wait_until(fn -> render(view) =~ "Pulled shelf-tool 1.1.0" end)
+
+    refute has_element?(view, ~s(button[phx-click="pull"]))
+    refute has_element?(view, @update_badge)
+    assert {:ok, "edited"} = Arca.get(actor, @version_dir ++ ["notes.txt"])
 
     assert {:ok, %{version: "1.1.0"}} =
              Compendium.Registry.get_latest(ctx, "shelf-tool", "local", "r")

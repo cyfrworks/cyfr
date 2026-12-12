@@ -736,14 +736,16 @@ defmodule PrismWeb.CompendiumLive do
   defp entry_field(c, key) when is_map(c), do: c[key]
   defp entry_field(_, _), do: nil
 
-  # The ref of the newest shipped version of a bundled row's line that
-  # the athanor does not hold yet — what Update pulls — or nil: the
-  # athanor's own work and remote rows are never offered a shipped
-  # version, and a line whose newest shipped version is already held has
-  # nothing to update to.
+  # The ref of the newest shipped version of a row's line that the
+  # athanor does not hold yet — what Update pulls, and what the line's
+  # update badge says waits — or nil. It asks nothing of the row's
+  # provenance: a copy of a version the bundle has since retired reads as
+  # the athanor's own, and Update copies the newer version in beside it,
+  # never over it, so an edited copy keeps its edits. A remote row's line
+  # ships nothing, and a line whose newest shipped version is already
+  # held has nothing to update to.
   defp newer_shipped_ref(ver, versions) do
-    with true <- entry_field(ver, :provenance) == "bundled",
-         [newest | _] <- entry_field(ver, :shipped_versions) || [],
+    with [newest | _] <- entry_field(ver, :shipped_versions) || [],
          true <- Prima.Semver.strictly_newer?(newest, entry_field(ver, :version)),
          false <- Enum.any?(versions, &(entry_field(&1, :version) == newest)),
          {:ok, cref} <- Prima.EntryRef.parse(entry_ref(ver)) do
@@ -1077,7 +1079,7 @@ defmodule PrismWeb.CompendiumLive do
                             :if={
                               Enum.any?(
                                 group.versions,
-                                &(entry_field(&1, :superseded) ||
+                                &(newer_shipped_ref(&1, group.versions) ||
                                     entry_field(&1, :upstream_superseded))
                               )
                             }
