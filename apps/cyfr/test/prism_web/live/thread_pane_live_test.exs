@@ -1545,11 +1545,11 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     on_exit(fn -> PrismWeb.ModelCatalog.forget(here.instance, athanor.id) end)
 
     # A hit answers the caller at once — the result is in the mailbox before
-    # `load/1` returns, so no run was spawned and no deadline armed — with
+    # `load/2` returns, so no run was spawned and no deadline armed — with
     # or without an engine on the box.
-    assert :ok = PrismWeb.ModelCatalog.load(here)
+    assert :ok = PrismWeb.ModelCatalog.load(here, 1)
 
-    assert_received {:list_models_result, _tag,
+    assert_received {:list_models_result, _tag, 1,
                      {:ok, %{"models" => %{"kept" => ["kept-model-1"]}}}}
 
     pane = open_pane(conn, athanor, thread)

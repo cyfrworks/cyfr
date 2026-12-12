@@ -5,7 +5,7 @@ defmodule PrismWeb.ModelCatalog do
   @moduledoc """
   One loader for the model catalogue the pickers show.
 
-  Callers use `load/1` to request models and `parse/1` to decode the
+  Callers use `load/2` to request models and `parse/1` to decode the
   resulting message.
 
   The catalogue is `Aqua.models/1`: each of Aqua's brains, the model
@@ -37,9 +37,12 @@ defmodule PrismWeb.ModelCatalog do
   def ttl_ms, do: @ttl_ms
 
   @doc """
-  Load the catalogue for the calling LiveView. Sends
-  `{:list_models_result, tag, result}` — at once from the cache, else from
-  a supervised run that also arms a `{:task_timeout, :models}` deadline.
+  Load the catalogue for the calling LiveView under `ask`, the caller's
+  own number for this load. Sends `{:list_models_result, tag, ask,
+  result}` — at once from the cache, else from a supervised run that also
+  arms a `{:task_timeout, :models, ask}` deadline. A caller may have two
+  loads out at once: the answers and deadlines arrive in any order, and
+  the number says which was asked last.
   The load never waits on the worker service: whether one answers is
   asked inside the run, so a worker that hangs holds no page's mount, and
   one that is down or silent answers `{:error, :execution_unavailable}`
@@ -51,23 +54,15 @@ defmodule PrismWeb.ModelCatalog do
   (`CyfrWeb.ContextGuard.capture/1`); the caller takes the result through
   `CyfrWeb.ContextGuard.deliver/3`, so a catalogue read for one athanor is
   never shown under another.
-
-  A caller that may have two loads out at once passes `ask`, its own
-  number for this one, and is sent `{:list_models_result, tag, ask,
-  result}` and the deadline `{:task_timeout, :models, ask}`: the answers
-  and deadlines arrive in any order, and the number says which was asked
-  last.
   """
   @spec load(Sanctum.Context.t(), term()) :: :ok | :unavailable
-  def load(ctx, ask \\ nil)
-
   def load(%Sanctum.Context{instance: instance, athanor_id: athanor_id} = ctx, ask)
       when is_binary(athanor_id) do
     tag = CyfrWeb.ContextGuard.capture(ctx)
 
     case Arca.Cache.get(key(instance, athanor_id)) do
       {:ok, result} ->
-        send(self(), answer(tag, ask, {:ok, result}))
+        send(self(), {:list_models_result, tag, ask, {:ok, result}})
         :ok
 
       :miss ->
@@ -79,12 +74,6 @@ defmodule PrismWeb.ModelCatalog do
   # it — answered here rather than raised inside the task, which would
   # leave the caller waiting out the deadline.
   def load(%Sanctum.Context{}, _ask), do: :unavailable
-
-  defp answer(tag, nil, result), do: {:list_models_result, tag, result}
-  defp answer(tag, ask, result), do: {:list_models_result, tag, ask, result}
-
-  defp deadline(nil), do: {:task_timeout, :models}
-  defp deadline(ask), do: {:task_timeout, :models, ask}
 
   defp run(%Sanctum.Context{instance: instance, athanor_id: athanor_id} = ctx, tag, ask) do
     lv = self()
@@ -105,7 +94,7 @@ defmodule PrismWeb.ModelCatalog do
           if Opus.available?(), do: Aqua.models(ctx), else: {:error, :execution_unavailable}
 
         with {:ok, catalogue} <- result, do: remember(instance, athanor_id, catalogue, began)
-        send(lv, answer(tag, ask, result))
+        send(lv, {:list_models_result, tag, ask, result})
       catch
         kind, reason ->
           Process.unlink(lv)
@@ -113,7 +102,7 @@ defmodule PrismWeb.ModelCatalog do
       end
     end)
 
-    Process.send_after(lv, deadline(ask), @timeout_ms)
+    Process.send_after(lv, {:task_timeout, :models, ask}, @timeout_ms)
     :ok
   end
 
@@ -127,7 +116,7 @@ defmodule PrismWeb.ModelCatalog do
 
   @doc """
   Keep what a run answered for `instance`'s `athanor_id`, as the next
-  `load/1` will read it. With `began` (`began/2`, taken as the run
+  `load/2` will read it. With `began` (`began/2`, taken as the run
   began), it is kept only when no `forget/2` came since: a key bound or
   replaced while the run was out makes its listing the old key's.
   """
@@ -147,7 +136,7 @@ defmodule PrismWeb.ModelCatalog do
 
   @doc """
   Drop `instance`'s kept catalogue of `athanor_id` — a key was bound,
-  replaced or removed; the next `load/1` there runs, and a run already out
+  replaced or removed; the next `load/2` there runs, and a run already out
   does not keep what it lists (`remember/4`).
   """
   @spec forget(Prima.Instance.t(), String.t()) :: :ok
@@ -159,7 +148,7 @@ defmodule PrismWeb.ModelCatalog do
   end
 
   @doc """
-  Decode a `{:list_models_result, tag, {:ok, result}}` payload into
+  Decode a `{:list_models_result, tag, ask, {:ok, result}}` payload into
   `%{models: %{provider => [model_id]}, refs: %{provider => ref}, errors:
   %{provider => sentence}, refused: %{provider => sentence}}` — every
   part, so a page cannot silently drop one again. `refused` is what a

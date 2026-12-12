@@ -104,12 +104,9 @@ defmodule PrismWeb.AquaLive do
       # one that refused the key, and any other.
       |> assign(:model_refused, %{})
       |> assign(:model_errors, %{})
-      # The page's asks of the catalogue, numbered: each carries its
-      # number and its answer comes back with it; `answered_at` is the
-      # number of the ask whose answer the page last applied for a
-      # provider, and only an answer to a later ask replaces it.
+      # The number of the page's latest ask of the catalogue: only its
+      # answer and its deadline speak.
       |> assign(:asks, 0)
-      |> assign(:answered_at, %{})
       |> assign(:models_loaded, false)
       # The last listing answered that the models could not be read.
       |> assign(:models_unread, false)
@@ -398,40 +395,21 @@ defmodule PrismWeb.AquaLive do
 
   defp admin_next?(_ctx), do: false
 
-  # Shape: %{"models" => %{provider => [ids]}, "refs" => %{...}}. The
-  # catalogue asked at `ask` is applied provider by provider: one whose
-  # held answer came from that ask or a later one keeps it, so of two
-  # catalogues out at once the one asked last stands whichever arrives
-  # last.
-  # Only the page's latest ask decides what it says: an answer of an
-  # earlier one changes nothing.
+  # Shape: %{"models" => %{provider => [ids]}, "refs" => %{...}}. Only
+  # the page's latest ask decides what it says: an answer of an earlier
+  # one changes nothing.
   defp models_loaded(%{assigns: %{asks: asks}} = socket, ask, _result) when ask < asks,
     do: {:noreply, socket}
 
-  defp models_loaded(socket, ask, {:ok, result}) do
+  defp models_loaded(socket, _ask, {:ok, result}) do
     parsed = PrismWeb.ModelCatalog.parse(result)
-    at = socket.assigns.answered_at
-
-    parts =
-      [models_by_provider: parsed.models, brain_refs: parsed.refs] ++
-        [model_errors: parsed.errors, model_refused: parsed.refused]
-
-    named =
-      Enum.flat_map(parts, fn {key, read} -> Map.keys(read) ++ Map.keys(socket.assigns[key]) end)
-
-    later = for provider <- Enum.uniq(named), Map.get(at, provider, 0) >= ask, do: provider
-
-    socket =
-      Enum.reduce(parts, socket, fn {key, read}, socket ->
-        held = Map.take(socket.assigns[key], later)
-        assign(socket, key, read |> Map.drop(later) |> Map.merge(held))
-      end)
-
-    applied = Map.new(Enum.uniq(named) -- later, &{&1, ask})
 
     {:noreply,
      socket
-     |> update(:answered_at, &Map.merge(&1, applied))
+     |> assign(:models_by_provider, parsed.models)
+     |> assign(:brain_refs, parsed.refs)
+     |> assign(:model_errors, parsed.errors)
+     |> assign(:model_refused, parsed.refused)
      |> assign(:models_loaded, true)
      |> assign(:models_unread, false)}
   end
