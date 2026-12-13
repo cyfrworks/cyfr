@@ -36,8 +36,9 @@ defmodule Arca.Schemas.StorageUnit do
       revision is released.
     * `retiring` — a removal holds the unit under its own token while it
       deletes the retired revision's prefix; readers see no unit, and no commit,
-      draft or second removal lands until the token is cleared or has
-      outlived the draft's lifetime.
+      draft or second removal lands until the token is cleared, its writer
+      is gone or it has outlived the draft's lifetime
+      (`Arca.StorageUnits.register_draft/4`).
     * `retired` — the unit was dropped; the pointer keeps its last
       revision for the journal's sake and readers see no unit.
 

@@ -964,8 +964,13 @@ defmodule Arca.OverlayTest do
 
       assert_receive {:staging, first_pid}, 10_000
 
-      assert {:error, :stale_writer} =
+      # The first writer is running and holds the unit's lock: the second is
+      # told so, and promised no wait.
+      assert {:error, :unit_busy} =
                Arca.Overlay.commit_unit(actor, unit, source.("B"), cap: :exempt)
+
+      assert Prima.Refusal.message(:unit_busy) ==
+               "Another write to this unit is running now; try again when it finishes"
 
       send(first_pid, :proceed)
       assert {:ok, _written} = Task.await(first, 30_000)
@@ -1033,7 +1038,7 @@ defmodule Arca.OverlayTest do
       # The committer holds the unit's draft: the drop is another writer's
       # to make once the committer is done, and deletes nothing now.
       assert_receive {:staging, committer_pid}, 10_000
-      assert {:error, :stale_writer} = Arca.delete_tree(actor, dir)
+      assert {:error, :unit_busy} = Arca.delete_tree(actor, dir)
       send(committer_pid, :proceed)
 
       assert {:ok, _written} = Task.await(committer, 30_000)
@@ -1278,7 +1283,7 @@ defmodule Arca.OverlayTest do
 
         assert Enum.count(results, &match?({:ok, _}, &1)) == 1, inspect(results)
 
-        assert Enum.count(results, &(&1 in [{:error, :exists}, {:error, :stale_writer}])) == 7,
+        assert Enum.count(results, &(&1 in [{:error, :exists}, {:error, :unit_busy}])) == 7,
                inspect(results)
 
         assert [_the_one_commit] = unboxed(fn -> journal(actor, unit) end)
@@ -1704,7 +1709,7 @@ defmodule Arca.OverlayTest do
       # lifetime, since the replacement holds the unit's lock while it
       # stages. Another member takes the expired lease through the rows
       # alone and commits, and the replacement has lost the unit.
-      assert {:error, :stale_writer} =
+      assert {:error, :unit_busy} =
                Arca.Overlay.commit_unit(
                  actor,
                  @built,
@@ -1714,7 +1719,7 @@ defmodule Arca.OverlayTest do
 
       expire_drafts!()
 
-      assert {:error, :stale_writer} =
+      assert {:error, :unit_busy} =
                Arca.Overlay.commit_unit(
                  actor,
                  @built,
@@ -2070,7 +2075,7 @@ defmodule Arca.OverlayTest do
       # prefix, the sentinel never was, and no row is committed. A plain
       # write cannot lay the body at the unit's own path either.
       {root, key} = Arca.Storage.UnitLocator.unit_key(dir)
-      token = Arca.StorageUnits.new_writer_token()
+      {:ok, token} = Arca.StorageUnits.new_writer_token(actor, [])
       {:ok, _draft} = Arca.StorageUnits.register_draft(actor, root, key, token)
       revision = Arca.StorageUnits.new_revision()
 

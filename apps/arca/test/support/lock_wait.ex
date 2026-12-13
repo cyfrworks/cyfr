@@ -18,7 +18,7 @@ defmodule Arca.Test.LockWait do
   its next step. `:global` releases a dead holder's lock when the name
   server's own monitor of the holder fires, which can come after the
   test's `:DOWN`, and until then a take of the unit answers
-  `{:error, :stale_writer}` at once. The probe takes the lock under the
+  `{:error, :unit_busy}` at once. The probe takes the lock under the
   name `Arca.Overlay` gives it and gives it straight back. At
   `timeout_ms` it fails the test, naming the unit.
   """

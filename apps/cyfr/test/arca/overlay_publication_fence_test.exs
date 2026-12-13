@@ -188,9 +188,9 @@ defmodule Arca.OverlayPublicationFenceTest do
       # The pointer names revision 1 and its writer still holds the unit:
       # nothing else lands under the release, and the revision is read
       # already, since a reader resolves the row.
-      assert {:error, :stale_writer} = commit(actor, 2)
+      assert {:error, :unit_busy} = commit(actor, 2)
       assert {:error, :exists} = commit(actor, 2, if_absent: true)
-      assert {:error, :stale_writer} = Arca.delete_tree(actor, @unit)
+      assert {:error, :unit_busy} = Arca.delete_tree(actor, @unit)
       assert {:ok, %{current_revision: ^r1}} = pointer(actor)
       assert %StorageUnit{state: "committed", draft_writer_token: "wrt_" <> _} = row(actor)
       assert {:ok, "V1"} = Arca.get(actor, @wasm)
@@ -213,7 +213,7 @@ defmodule Arca.OverlayPublicationFenceTest do
     end
 
     test "a writer stalled past the lifetime keeps the unit against every taker on this node; " <>
-           "a lease another member takes refuses its release, and its revision is the collector's",
+           "a lease another member takes refuses its release, and its landed commit answers as landed",
          %{actor: actor} do
       {a, a_pid} = park_after_commit(actor, 1)
       {:ok, %{current_revision: r1}} = pointer(actor)
@@ -221,8 +221,8 @@ defmodule Arca.OverlayPublicationFenceTest do
 
       # On this node the stalled writer's lock keeps the unit however old
       # its token: a taker is refused at once and takes nothing.
-      assert {:error, :stale_writer} = commit(actor, 2)
-      assert {:error, :stale_writer} = Arca.delete_tree(actor, @unit)
+      assert {:error, :unit_busy} = commit(actor, 2)
+      assert {:error, :unit_busy} = Arca.delete_tree(actor, @unit)
       assert {:ok, %{current_revision: ^r1}} = pointer(actor)
       assert %StorageUnit{draft_writer_token: "wrt_" <> _ = held} = row(actor)
       assert held != "wrt_thief"
@@ -234,11 +234,11 @@ defmodule Arca.OverlayPublicationFenceTest do
                StorageUnits.register_draft(actor, root, key, "wrt_thief")
 
       send(a_pid, :proceed)
-      assert {:error, :stale_writer} = Task.await(a, 30_000)
+      assert {:ok, _written} = Task.await(a, 30_000)
 
-      # The stalled writer is told, moved nothing, and the row is the
-      # taker's; the revision it committed is still the pointer's, since
-      # the taker committed nothing.
+      # Its commit landed, so it answers as landed; its release moved
+      # nothing, and the row is the taker's; the revision it committed is
+      # still the pointer's, since the taker committed nothing.
       assert %StorageUnit{
                state: "committed",
                current_revision: ^r1,
@@ -309,9 +309,9 @@ defmodule Arca.OverlayPublicationFenceTest do
       # no unit; the delete names the retired revision's prefix alone.
       assert_receive {:deleting, a_pid, deleting}, 10_000
       assert deleting == UnitLocator.revision_prefix(@unit, r1)
-      assert {:error, :stale_writer} = commit(actor, 2)
-      assert {:error, :stale_writer} = commit(actor, 2, if_absent: true)
-      assert {:error, :stale_writer} = Arca.delete_tree(actor, @unit)
+      assert {:error, :unit_busy} = commit(actor, 2)
+      assert {:error, :unit_busy} = commit(actor, 2, if_absent: true)
+      assert {:error, :unit_busy} = Arca.delete_tree(actor, @unit)
       assert %StorageUnit{state: "retiring", draft_writer_token: "wrt_" <> _} = row(actor)
       assert {:error, :not_found} = pointer(actor)
       assert {:error, :not_found} = Arca.get(actor, @wasm)
@@ -373,7 +373,7 @@ defmodule Arca.OverlayPublicationFenceTest do
          %{actor: actor} do
       {a, a_pid} = park_after_commit(actor, 1)
 
-      assert {:error, :stale_writer} = Arca.delete_tree(actor, @unit)
+      assert {:error, :unit_busy} = Arca.delete_tree(actor, @unit)
 
       send(a_pid, :proceed)
       assert {:ok, _written} = Task.await(a, 30_000)
@@ -398,8 +398,8 @@ defmodule Arca.OverlayPublicationFenceTest do
       Arca.Test.LockWait.await_unit_lock_free!(actor, @unit)
     end
 
-    test "between its commit and its release: the revision is read already, the unit is held " <>
-           "for the draft's lifetime, then repair releases it and marks it ready",
+    test "between its commit and its release: the revision is read already, and repair " <>
+           "takes the dead writer's draft at once, releases it and marks it ready",
          %{actor: actor} do
       dies_after_commit(actor)
 
@@ -408,13 +408,10 @@ defmodule Arca.OverlayPublicationFenceTest do
       assert staged(actor) == [r1]
       assert %{ready: false, source_revision: ^r1} = change(actor)
 
-      # Within the lifetime the dead writer's draft still holds the unit:
-      # neither a repair nor a commit takes it.
-      assert {:error, :stale_writer} = Arca.Overlay.repair_unit(actor, @unit)
-      assert {:error, :stale_writer} = commit(actor, 2)
+      # Well within the lifetime the dead writer's draft holds nothing: it
+      # was this server's, and no live writer of it holds the draft while
+      # repair holds the unit's lock.
       assert %StorageUnit{state: "committed", draft_writer_token: "wrt_" <> _} = row(actor)
-
-      expire_drafts!()
       assert {:ok, :repaired} = Arca.Overlay.repair_unit(actor, @unit)
 
       assert {:ok, "V1"} = Arca.get(actor, @wasm)
@@ -427,13 +424,12 @@ defmodule Arca.OverlayPublicationFenceTest do
       assert {:ok, :nothing_pending} = Arca.Overlay.repair_unit(actor, @unit)
     end
 
-    test "a commit after the lifetime replaces the dead writer's unit whole, and the dead " <>
+    test "the next commit replaces the dead writer's unit whole at once, and the dead " <>
            "writer's revision is the collector's",
          %{actor: actor} do
       dies_after_commit(actor)
       {:ok, %{current_revision: r1}} = pointer(actor)
 
-      expire_drafts!()
       assert {:ok, _written} = commit(actor, 2)
       {:ok, %{current_revision: r2}} = pointer(actor)
       assert {:ok, "V2"} = Arca.get(actor, @wasm)
