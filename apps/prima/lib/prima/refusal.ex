@@ -90,6 +90,17 @@ defmodule Prima.Refusal do
 
   @unconfirmed "The outcome could not be confirmed."
 
+  # A program's driver on another brain wire than this CYFR's
+  # (`Opus.Brain`), and what brings the two to one release: CYFR's drivers
+  # ship in the image of the part that runs programs, and `cyfr update`
+  # brings CYFR to the newest release and pins that image to it.
+  @old_wire "driver speaks an older brain wire than this CYFR."
+  @old_wire_remedy "Run `cyfr update` on the machine CYFR runs on, which brings the part " <>
+                     "that runs programs to this CYFR's release."
+  @new_wire "driver speaks a newer brain wire than this CYFR, so this CYFR is the older."
+  @new_wire_remedy "Run `cyfr update` on the machine CYFR runs on, which brings CYFR and " <>
+                     "the part that runs programs to the newest release."
+
   # The consent signals' tags and shape, read from their owner rather
   # than spelled: this table, `is_consent_signal/2` and every surface that
   # keeps a signal typed through it recognise the same signals.
@@ -981,6 +992,11 @@ defmodule Prima.Refusal do
 
   defp row(:packs_moved),
     do: {:conflict, "Your packs changed while this program was starting; start it again."}
+
+  # A program's driver on another brain wire, as a one command of it
+  # answers; a turn says it as its start's failure (`start_failed/2`).
+  defp row(:old_driver), do: {:unavailable, "The program's #{@old_wire} #{@old_wire_remedy}"}
+  defp row(:new_driver), do: {:unavailable, "The program's #{@new_wire} #{@new_wire_remedy}"}
 
   # How a turn's work on a harness ends short of done (`Aqua.Harness.Program`): the
   # kind is a name, and carries what its sentence names.
@@ -2232,14 +2248,11 @@ defmodule Prima.Refusal do
   defp start_failed(member, :restarted),
     do: {"#{member} could not start because CYFR restarted the part that runs programs.", :again}
 
-  # CYFR's drivers ship in the image of the part that runs programs, which
-  # `cyfr update` pins to CYFR's own release beside it (`Opus.Brain`).
   defp start_failed(member, :old_driver),
-    do:
-      {"#{member} could not start: its program's driver speaks an older brain wire than this " <>
-         "CYFR.",
-       "Run `cyfr update` on the machine CYFR runs on, which brings the part that runs " <>
-         "programs to this CYFR's release."}
+    do: {"#{member} could not start: its program's #{@old_wire}", @old_wire_remedy}
+
+  defp start_failed(member, :new_driver),
+    do: {"#{member} could not start: its program's #{@new_wire}", @new_wire_remedy}
 
   defp start_failed(member, {:within, 1}),
     do: {"#{member} did not start within a minute.", :again}

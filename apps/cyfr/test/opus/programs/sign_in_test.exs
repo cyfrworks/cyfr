@@ -264,6 +264,36 @@ defmodule Opus.Programs.SignInTest do
     assert Task.await(task, 10_000) == {:ok, %{name: "claude-code", status: "ready"}}
   end
 
+  # The driver ships in the image of the part that runs programs, and
+  # `cyfr update` brings that part and CYFR to one release: a hello of
+  # another wire version says which side is behind and what brings it on.
+  test "a test of a brain's row whose driver speaks an older or a newer brain wire says " <>
+         "which is behind and that cyfr update brings it current",
+       %{fake: fake, ctx: ctx, row: row} do
+    test = fn ->
+      Sanctum.Gate.call_external("programs", ctx, %{"action" => "test", "name" => row.name})
+    end
+
+    for {v, said} <- [
+          {Wire.version() - 1,
+           "The program's driver speaks an older brain wire than this CYFR. Run `cyfr update` " <>
+             "on the machine CYFR runs on, which brings the part that runs programs to this " <>
+             "CYFR's release."},
+          {Wire.version() + 1,
+           "The program's driver speaks a newer brain wire than this CYFR, so this CYFR is the " <>
+             "older. Run `cyfr update` on the machine CYFR runs on, which brings CYFR and the " <>
+             "part that runs programs to the newest release."}
+        ] do
+      task = Task.async(test)
+      assert_receive {:session, "open", %{"mode" => "run"}, _fields}, 5_000
+      assert_receive {:session, "recv", %{"after" => 0}, _fields}, 5_000
+      say(fake, row, %{"t" => "hello", "v" => v, "driver" => "cyfr-claude-code", "boot" => "b"})
+      assert {:error, reason} = Task.await(task, 10_000)
+      assert Sanctum.Refusals.render(reason) == said
+      refute_received {:session, "send", _wire, _fields}
+    end
+  end
+
   test "a refused check whose program's words carry a header's, a cookie's or a link's " <>
          "credential answers and records them masked",
        %{fake: fake, ctx: ctx, row: row} do

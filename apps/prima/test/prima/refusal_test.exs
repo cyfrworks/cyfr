@@ -442,6 +442,14 @@ defmodule Prima.RefusalTest do
     {:packs_unready, :unavailable, "Your packs could not be made ready for this program."},
     {:packs_moved, :conflict,
      "Your packs changed while this program was starting; start it again."},
+    {:old_driver, :unavailable,
+     "The program's driver speaks an older brain wire than this CYFR. Run `cyfr update` on " <>
+       "the machine CYFR runs on, which brings the part that runs programs to this CYFR's " <>
+       "release."},
+    {:new_driver, :unavailable,
+     "The program's driver speaks a newer brain wire than this CYFR, so this CYFR is the " <>
+       "older. Run `cyfr update` on the machine CYFR runs on, which brings CYFR and the part " <>
+       "that runs programs to the newest release."},
     {{:crew_unready, "Aqua", :signed_out}, :setup_required,
      "Aqua's program is signed out. Sign it in, or choose another, on the Aqua page."},
     {{:program_full, "Aqua", nil, %{}}, :rate_limited,
@@ -545,6 +553,10 @@ defmodule Prima.RefusalTest do
      "Aqua could not start: its program's driver speaks an older brain wire than this CYFR. " <>
        "Run `cyfr update` on the machine CYFR runs on, which brings the part that runs " <>
        "programs to this CYFR's release."},
+    {{:harness, "Aqua", {:start_failed, :new_driver, :message}}, :unavailable,
+     "Aqua could not start: its program's driver speaks a newer brain wire than this CYFR, " <>
+       "so this CYFR is the older. Run `cyfr update` on the machine CYFR runs on, which " <>
+       "brings CYFR and the part that runs programs to the newest release."},
     {{:harness, "Aqua", {:start_failed, :restarted, :message}}, :unavailable,
      "Aqua could not start because CYFR restarted the part that runs programs. Send a " <>
        "message to try again."},

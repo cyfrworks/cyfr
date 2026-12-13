@@ -43,7 +43,7 @@ defmodule Opus.Brain do
   the first line of a session is its driver's `hello`. Every line is the
   program's word: the harness runs under the driver's uid and can write as
   it does, so a line that does not read, one past a bound, a `hello` of
-  another version, or a line lost unread ends the session.
+  another wire version, or a line lost unread ends the session.
 
   ## Writing
 
@@ -110,7 +110,9 @@ defmodule Opus.Brain do
   command after its `hello`, reads the one answer and ends; it starts no
   harness session and writes nothing else. It reads as a held session
   is read and watches its caller as an attendant is watched, and any
-  other call of it waits for its end.
+  other call of it waits for its end. A `hello` of another wire version
+  answers any of them as it ends a held session, `{:error, :old_driver}`
+  or `{:error, :new_driver}`, with nothing written.
 
     * **Cleanup** (`forget/2`) runs for the `brain_cleanup` consumer
       (`Opus.Brain.Cleanup`), for the session one `brain_forget` record
@@ -198,7 +200,8 @@ defmodule Opus.Brain do
   cleanup of its thread, `:forgotten`), on a line lost unread
   (`:dropped`), on a line that does
   not read or past a bound (`:unreadable`, `:too_large`), on a `hello` of
-  an older wire version than this CYFR's (`:old_driver`), on its row's
+  an older wire version than this CYFR's (`:old_driver`) or a newer one
+  (`:new_driver`), on its row's
   change (`:row_changed`, `Opus.Programs.end_mounts/3` or the box telling
   it to stand down), when the driver's process ends (`:exited`, or
   `{:exited, why}` when its last line, an `ending`, said why: one of
@@ -2004,7 +2007,8 @@ defmodule Opus.Brain do
   defp lines(%{once: %{}} = state, %{lines: [line | _rest]}) do
     case decode([line], state, []) do
       {:ok, [{seq, event}], state} -> exchanged(state, seq, event)
-      {:error, _unreadable, state} -> {:stop, :normal, answering(state, {:error, :unreadable})}
+      {:error, :too_large, state} -> {:stop, :normal, answering(state, {:error, :unreadable})}
+      {:error, reason, state} -> {:stop, :normal, answering(state, {:error, reason})}
     end
   end
 
@@ -2030,9 +2034,11 @@ defmodule Opus.Brain do
         do: {:ok, Enum.reverse([{seq, event} | events]), applied},
         else: decode(rest, applied, [{seq, event} | events])
     else
-      {:error, :too_large} -> {:error, :too_large, state}
-      {:error, :old_driver} -> {:error, :old_driver, state}
-      {:error, _unreadable_or_unknown} -> {:error, :unreadable, state}
+      {:error, reason} when reason in [:too_large, :old_driver, :new_driver] ->
+        {:error, reason, state}
+
+      {:error, _unreadable_or_unknown} ->
+        {:error, :unreadable, state}
     end
   end
 
@@ -2045,13 +2051,15 @@ defmodule Opus.Brain do
   # read again after the attendant asked for it again changes nothing.
   defp apply_event(state, seq, _event) when seq <= state.applied, do: {:ok, state}
 
-  # A driver on an older wire than this CYFR's is a runtime image left on an
-  # older release (`:old_driver`); any other version does not read.
+  # The one place the wire's version is decided, for a held session and a
+  # one command alike: a driver on an older wire than this CYFR's is a
+  # runtime image left on an older release (`:old_driver`), one on a newer
+  # wire runs beside an older CYFR (`:new_driver`).
   defp apply_event(%{boot: nil} = state, seq, %{"t" => "hello", "v" => v, "boot" => boot}) do
     cond do
       v == Wire.version() -> {:ok, %{state | boot: boot, applied: seq}}
       v < Wire.version() -> {:error, :old_driver}
-      true -> {:error, :unreadable}
+      true -> {:error, :new_driver}
     end
   end
 

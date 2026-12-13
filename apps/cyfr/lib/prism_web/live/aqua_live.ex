@@ -939,9 +939,11 @@ defmodule PrismWeb.AquaLive do
 
   # Why a list did not come, said as that (signed out is said by
   # `listed/3` itself): the program's sentence, no room, packs not made ready
-  # (the refusal's own sentence), or no answer.
-  defp unlisted_words(_socket, packs, _title) when packs in [:packs_unready, :packs_moved],
-    do: Prima.Refusal.message(packs)
+  # or a driver on another brain wire (the refusal's own sentence), or no
+  # answer.
+  defp unlisted_words(_socket, reason, _title)
+       when reason in [:packs_unready, :packs_moved, :old_driver, :new_driver],
+       do: Prima.Refusal.message(reason)
 
   defp unlisted_words(_socket, {:refused, sentence}, _title) when is_binary(sentence),
     do: sentence

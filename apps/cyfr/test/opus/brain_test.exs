@@ -2432,15 +2432,27 @@ defmodule Opus.BrainTest do
 
     test "a discovery whose driver's first line is no hello writes nothing and reads unreadable",
          %{fake: fake, ctx: ctx, row: row} do
-      for first <- [
-            %{"t" => "accepted", "id" => "stp_1"},
-            Map.put(hello(), "v", Wire.version() + 1)
+      task = Task.async(fn -> Brain.models(ctx, row.id) end)
+      assert_receive {:session, "open", _open, _fields}, 5_000
+      first_read!()
+      say(fake, row, %{"t" => "accepted", "id" => "stp_1"})
+      assert Task.await(task, 5_000) == {:error, :unreadable}
+      refute_sent()
+    end
+
+    test "a check or a discovery whose driver's hello names an older wire version answers as " <>
+           "an old driver, and a newer one as a new driver, with nothing written",
+         %{fake: fake, ctx: ctx, row: row} do
+      for {ask, v, said} <- [
+            {fn -> Brain.check(ctx, row.id, row.epoch) end, Wire.version() - 1, :old_driver},
+            {fn -> Brain.models(ctx, row.id) end, Wire.version() - 1, :old_driver},
+            {fn -> Brain.check(ctx, row.id, row.epoch) end, Wire.version() + 1, :new_driver}
           ] do
-        task = Task.async(fn -> Brain.models(ctx, row.id) end)
+        task = Task.async(ask)
         assert_receive {:session, "open", _open, _fields}, 5_000
         first_read!()
-        say(fake, row, first)
-        assert Task.await(task, 5_000) == {:error, :unreadable}
+        say(fake, row, %{hello() | "v" => v})
+        assert Task.await(task, 5_000) == {:error, said}
         refute_sent()
       end
     end
