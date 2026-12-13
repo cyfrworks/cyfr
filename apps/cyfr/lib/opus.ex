@@ -541,17 +541,23 @@ defmodule Opus do
   # instant (`Sanctum.Authority.step/5`). A child's row has no window: it
   # is given back with the slot, at the child's terminal write or when
   # its attempt stops, else reclaimed once its holder or attempt has
-  # ended.
+  # ended. A store that could not take the charge is answered classified:
+  # the bare `:unavailable` is the HostAPI's own refusal of the host call
+  # (`t:Prima.HostAPI.refusal/0`), and the child's guest reads the
+  # service's sentence a tool's reads (`Opus.Host.Children`).
   defp take_charge(%{slot: nil}, _ctx, _opts), do: :ok
 
   defp take_charge(decision, ctx, opts) do
-    Sanctum.Authority.take_charge(
-      Context.actor(ctx),
-      decision.authority,
-      Keyword.get(opts, :charge),
-      decision.slot,
-      nil
-    )
+    case Sanctum.Authority.take_charge(
+           Context.actor(ctx),
+           decision.authority,
+           Keyword.get(opts, :charge),
+           decision.slot,
+           nil
+         ) do
+      {:error, :unavailable} -> {:error, Sanctum.Refusals.classify(:unavailable)}
+      taken_or_refused -> taken_or_refused
+    end
   end
 
   defp dispatch_opts(decision, opts) do

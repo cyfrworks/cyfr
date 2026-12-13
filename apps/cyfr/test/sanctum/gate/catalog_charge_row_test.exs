@@ -407,4 +407,40 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
     assert msg =~ "Denied by chain authority"
     assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
   end
+
+  # A store that cannot take the charge answers the service's sentence,
+  # whoever is charged: a tool through the gate, and a child admitted for
+  # a reagent's guest, which the bare word of the host call
+  # (`t:Prima.HostAPI.refusal/0`) would leave with "The call failed".
+  test "the guest is told the store failed at the charge for a child as it is for a tool",
+       %{ctx: ctx, auth: auth, lineage: lineage} do
+    Cyfr.Test.Sandbox.stop_work_on_exit()
+    child_auth = Prima.Test.AuthorityFixtures.root!()
+
+    fixture =
+      Cyfr.Test.AttemptFixtures.attached!(
+        ctx: Sanctum.TestContext.local(:api),
+        authority: child_auth,
+        entry_ref: Prima.Test.AuthorityFixtures.caller_ref() <> ":1.0.0",
+        reservation: true
+      )
+
+    Cyfr.Test.StoreRefusal.refuse_insert!("budget_charges", [{"athanor_id", ctx.athanor_id}])
+    assert fixture.ctx.athanor_id == ctx.athanor_id
+    sentence = Prima.Refusal.message(:unavailable)
+
+    assert {:error, %Prima.Refusal{class: :unavailable, message: ^sentence}} =
+             call(ctx, auth, nil, lineage)
+
+    result =
+      Cyfr.Test.AttemptFixtures.call(fixture, "admit_child", %{
+        "reference" => "r:local.ta:1.0.0",
+        "function" => "api#run",
+        "args" => %{},
+        "child_key" => "ck_review"
+      })
+
+    assert Sanctum.TestContext.invoke_budget(child_auth).in_flight == 0
+    assert %{"error" => "guest_error", "message" => ^sentence} = result
+  end
 end
