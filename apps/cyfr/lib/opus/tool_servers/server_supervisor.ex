@@ -18,7 +18,7 @@ defmodule Opus.ToolServers.ServerSupervisor do
   use Prima.InstanceParticipant
 
   @doc """
-  Start an external server process if not already running, restarting it
+  Start a connection's process if not already running, restarting it
   when its stored configuration has changed.
 
   Registers each server under its opening and its configuration digest
@@ -118,7 +118,7 @@ defmodule Opus.ToolServers.ServerSupervisor do
   end
 
   @doc """
-  Every external server process of `instance`'s CYFR, whichever opening
+  Every connection's process of `instance`'s CYFR, whichever opening
   of it started the process, which its reconciler pass walks, as `{name,
   athanor_id, pid}`.
   """
@@ -130,7 +130,7 @@ defmodule Opus.ToolServers.ServerSupervisor do
   end
 
   @doc """
-  Stop every external server process serving `athanor_id` of `instance`'s
+  Stop every connection's process serving `athanor_id` of `instance`'s
   CYFR, whichever opening of it started the process.
   """
   @spec stop_athanor(Prima.Instance.t(), String.t()) :: :ok
@@ -151,7 +151,7 @@ defmodule Opus.ToolServers.ServerSupervisor do
   def quiesce(%Prima.Instance{} = instance), do: Opus.Programs.stop_holders(of_opening(instance))
 
   @doc """
-  The close of `instance`'s opening: every external server process that
+  The close of `instance`'s opening: every connection's process that
   opening started (its registration's activation, `registration/1`) is
   stopped; another opening's of the CYFR, and another CYFR's, run on.
   """
@@ -169,7 +169,7 @@ defmodule Opus.ToolServers.ServerSupervisor do
   end
 
   @doc """
-  Stop `instance`'s external server process `name` of `athanor_id`.
+  Stop `instance`'s connection process `name` of `athanor_id`.
   """
   @spec stop(Prima.Instance.t(), String.t(), String.t()) :: :ok | {:error, :not_found}
   def stop(instance, name, athanor_id) do
