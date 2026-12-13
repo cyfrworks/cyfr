@@ -42,27 +42,22 @@ defmodule Sanctum.Door.Store do
   @typedoc "A door row as this module hands it on: the eleven columns, as a plain map."
   @type entry :: Doors.entry()
 
-  @doc "Every entry, allowed and requested, newest first."
-  @spec list(Prima.Instance.t()) :: [entry()]
-  def list(instance) do
-    # Deliberate default: an admin display read — admission itself goes
-    # through find/2, whose outage answer is an error the door refuses on.
-    case Doors.list(actor(instance)) do
-      {:ok, entries} -> entries
-      {:error, _} -> []
-    end
-  end
+  @doc """
+  Every entry, allowed and requested, newest first; `{:error, :unavailable}`
+  when the store did not answer, never none.
+  """
+  @spec list(Prima.Instance.t()) :: {:ok, [entry()]} | {:error, :unavailable}
+  def list(instance), do: read(Doors.list(actor(instance)))
 
-  @doc "The pending requests, oldest first."
-  @spec requests(Prima.Instance.t()) :: [entry()]
-  def requests(instance) do
-    # Deliberate default: a display read for the operator's queue — a request
-    # a blinked read hides is still a row and shows on the next render.
-    case Doors.requests(actor(instance)) do
-      {:ok, entries} -> entries
-      {:error, _} -> []
-    end
-  end
+  @doc """
+  The pending requests, oldest first; `{:error, :unavailable}` when the
+  store did not answer, never none.
+  """
+  @spec requests(Prima.Instance.t()) :: {:ok, [entry()]} | {:error, :unavailable}
+  def requests(instance), do: read(Doors.requests(actor(instance)))
+
+  defp read({:ok, entries}), do: {:ok, entries}
+  defp read({:error, _unanswered}), do: {:error, :unavailable}
 
   @spec get(Prima.Instance.t(), String.t()) ::
           {:ok, entry()} | {:error, :not_found | :database_error}

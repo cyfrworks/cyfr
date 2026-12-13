@@ -283,6 +283,10 @@ defmodule Sanctum.Tenancy.Users do
   (`Sanctum.Link`), which ends what their installations hold open.
   Denying a person already
   denied re-runs the retirement and checks it.
+
+  Answers the person as the denial left them, with `ended`, how many of
+  their sessions and API keys this call ended: none for a person an
+  earlier denial already took them from.
   """
   @spec deny(Prima.Instance.t(), user()) :: {:ok, user()} | {:error, term()}
   def deny(instance, %{id: user_id} = user) do
@@ -304,7 +308,8 @@ defmodule Sanctum.Tenancy.Users do
         email: user.email
       })
 
-      {:ok, standing(user, change.user)}
+      ended = length(change.revoked_session_hashes) + length(change.revoked_api_key_ids)
+      {:ok, Map.put(standing(user, change.user), :ended, ended)}
     end
   end
 

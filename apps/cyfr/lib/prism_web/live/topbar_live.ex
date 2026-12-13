@@ -134,8 +134,14 @@ defmodule PrismWeb.TopbarLive do
   end
 
   # How many people wait at the door — an operator's number, nobody else's.
-  defp platform_requests(%{platform_admin: true, instance: instance}),
-    do: length(Sanctum.Door.Store.requests(instance))
+  # The chip is a cue to Settings, which says when the requests could not
+  # be read; a read that fails draws no chip.
+  defp platform_requests(%{platform_admin: true, instance: instance}) do
+    case Sanctum.Door.Store.requests(instance) do
+      {:ok, requests} -> length(requests)
+      {:error, :unavailable} -> 0
+    end
+  end
 
   defp platform_requests(_ctx), do: 0
 

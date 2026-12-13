@@ -200,7 +200,7 @@ defmodule PrismWeb.TopbarLiveTest do
     :sys.get_state(bar.pid)
     assert render(bar) =~ "1 request"
 
-    [%{id: id}] = Sanctum.Door.Store.requests(Arca.Test.SuiteBoot.instance())
+    [%{id: id}] = elem({:ok, _} = Sanctum.Door.Store.requests(Arca.Test.SuiteBoot.instance()), 1)
 
     ctx =
       Sanctum.Context.build(

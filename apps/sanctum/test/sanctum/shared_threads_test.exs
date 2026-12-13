@@ -943,7 +943,11 @@ defmodule Sanctum.SharedThreadsTest do
       assert {:ok, :added} = SharedThreads.add(instance(), alice, thread.id, identifier: held)
       assert seated_ids(alice, thread) == [alice, user.id]
       refute Enum.any?(people!(alice, thread), &(&1.status == "invited"))
-      refute Enum.any?(Sanctum.Door.Store.requests(instance()), &(&1.value == held))
+
+      refute Enum.any?(
+               elem({:ok, _} = Sanctum.Door.Store.requests(instance()), 1),
+               &(&1.value == held)
+             )
     end
 
     test "by an identifier no one here holds leaves an invitation and the door's request",
@@ -958,13 +962,21 @@ defmodule Sanctum.SharedThreadsTest do
                Enum.filter(people!(alice, thread), &(&1.status == "invited"))
 
       assert [%{kind: "identifier", status: "requested"}] =
-               Enum.filter(Sanctum.Door.Store.requests(instance()), &(&1.value == unknown))
+               Enum.filter(
+                 elem({:ok, _} = Sanctum.Door.Store.requests(instance()), 1),
+                 &(&1.value == unknown)
+               )
 
       # An identifier the door admits already queues nothing.
       admitted = identifier()
       {:ok, _} = Sanctum.Door.Store.allow(instance(), "identifier", admitted, "ops")
       assert {:ok, :added} = SharedThreads.add(instance(), alice, thread.id, identifier: admitted)
-      refute Enum.any?(Sanctum.Door.Store.requests(instance()), &(&1.value == admitted))
+
+      refute Enum.any?(
+               elem({:ok, _} = Sanctum.Door.Store.requests(instance()), 1),
+               &(&1.value == admitted)
+             )
+
       assert Enum.any?(people!(alice, thread), &(&1[:identifier] == admitted))
     end
 
@@ -977,7 +989,7 @@ defmodule Sanctum.SharedThreadsTest do
       end
 
       assert people!(alice, thread) |> length() == 1
-      assert Sanctum.Door.Store.requests(instance()) == []
+      assert elem({:ok, _} = Sanctum.Door.Store.requests(instance()), 1) == []
     end
 
     test "max_people_per_thread counts invitations and refuses past its cap",

@@ -78,7 +78,8 @@ defmodule CyfrWeb.ContextGuardTest do
   defp identifier(label),
     do: "per_" <> Prima.Digest.sha256_hex("#{label}-#{System.unique_integer([:positive])}")
 
-  defp door_has?(value), do: Enum.any?(Sanctum.Door.Store.list(instance()), &(&1.value == value))
+  defp door_has?(value),
+    do: Enum.any?(elem({:ok, _} = Sanctum.Door.Store.list(instance()), 1), &(&1.value == value))
 
   defp operator!(conn) do
     ops = test_user()

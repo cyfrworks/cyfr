@@ -598,7 +598,7 @@ defmodule PrismWeb.SettingsLiveTest do
       assert render(view) =~ "The registry could not be reached just now"
     end)
 
-    assert [_, _] = Sanctum.Door.Store.list(Arca.Test.SuiteBoot.instance())
+    assert [_, _] = elem({:ok, _} = Sanctum.Door.Store.list(Arca.Test.SuiteBoot.instance()), 1)
 
     # An entry made by no name: a person here shows their name, `*`
     # everyone, and an identifier nothing here names the identifier.
@@ -644,10 +644,11 @@ defmodule PrismWeb.SettingsLiveTest do
 
     {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
 
-    door_entry(view, "door_deny", person.user_id)
-    assert ask_card(view) == owner_ask("door.deny", person.user_id, "Deny")
+    # The deny and the allow name the same account, so the allow lets them in.
+    door_entry(view, "door_deny", identifier)
+    assert ask_card(view) == owner_ask("door.deny", identifier, "Deny")
     denied = answer_ask(view)
-    assert denied =~ "Sign-in is denied: 1 person signed out and 0 invitations withdrawn."
+    assert denied =~ "Sign-in is denied: 0 people signed out and 0 invitations withdrawn."
     refute denied =~ "Denied."
 
     door_entry(view, "door_allow", identifier)

@@ -113,7 +113,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     end
 
     # A deny names a person and ejects them, sticky against `*`.
-    assert {:ok, %{kind: "person", effect: "deny", ejected: 1, id: deny_id}} =
+    assert {:ok, %{kind: "person", effect: "deny", ejected: 0, id: deny_id}} =
              call(admin, "door", %{"action" => "deny", "value" => carol.id})
 
     assert {:error, :denied} = Sanctum.Door.admit_person(instance(), carol)
@@ -154,7 +154,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
 
     {:ok, identifier} = Users.identifier(instance(), carol.id)
 
-    assert {:ok, %{effect: "deny", ejected: 1, id: deny_id}} =
+    assert {:ok, %{effect: "deny", ejected: 0, id: deny_id}} =
              call(admin, "door", %{"action" => "deny", "value" => identifier})
 
     {:ok, count} = Athanors.count(instance())
@@ -179,7 +179,10 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     assert {:ok, %{status: "denied"}} = Users.get(instance(), carol.id)
 
     assert [%{effect: "allow"}] =
-             Enum.filter(Sanctum.Door.Store.list(instance()), &(&1.value == identifier))
+             Enum.filter(
+               elem({:ok, _} = Sanctum.Door.Store.list(instance()), 1),
+               &(&1.value == identifier)
+             )
   end
 
   test "door.remove of a deny answers a restore the athanor cap refuses, in its class, and the person stays denied",
@@ -192,7 +195,12 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
 
     assert message == not_restored("The entry is removed", carol.id)
     assert {:ok, %{status: "denied"}} = Users.get(instance(), carol.id)
-    assert [] = Enum.filter(Sanctum.Door.Store.list(instance()), &(&1.value == identifier))
+
+    assert [] =
+             Enum.filter(
+               elem({:ok, _} = Sanctum.Door.Store.list(instance()), 1),
+               &(&1.value == identifier)
+             )
   end
 
   test "door.deny on a member whose slot a successor took answers the ownership refusal, and writes and ejects nothing",
@@ -219,7 +227,13 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
              call(admin, "door", %{"action" => "deny", "value" => alice})
 
     assert message == "This server does not currently own its control plane — retry shortly"
-    assert [] = Enum.filter(Sanctum.Door.Store.list(instance()), &(&1.value == alice))
+
+    assert [] =
+             Enum.filter(
+               elem({:ok, _} = Sanctum.Door.Store.list(instance()), 1),
+               &(&1.value == alice)
+             )
+
     assert {:ok, %{status: "active"}} = Users.get(instance(), alice)
   end
 
@@ -416,7 +430,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     assert {:ok, _} = call(admin, "door", %{"action" => "allow", "value" => "*"})
     assert {:ok, :allowed} = Sanctum.Door.admit_person(instance(), user)
 
-    assert {:ok, %{effect: "deny", kind: "identifier", ejected: 1}} =
+    assert {:ok, %{effect: "deny", kind: "identifier", ejected: 0}} =
              call(admin, "door", %{"action" => "deny", "value" => identifier})
 
     assert {:error, :denied} = Sanctum.Door.admit_person(instance(), user)
@@ -513,7 +527,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
   test "a handle the registry does not resolve is refused through the gate in its own sentence, and nothing is written",
        %{ops: ops, ctx: ctx} do
     admin = ctx.(ops, Sanctum.TestContext.athanor_id(), platform_admin: true)
-    before = Sanctum.Door.Store.list(instance())
+    before = elem({:ok, _} = Sanctum.Door.Store.list(instance()), 1)
 
     RegistryStub.handles!(%{"alice" => :close})
 
@@ -533,7 +547,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
 
     assert message =~ "not a handle"
 
-    assert Sanctum.Door.Store.list(instance()) == before
+    assert elem({:ok, _} = Sanctum.Door.Store.list(instance()), 1) == before
   end
 
   test "athanor.get answers a caller not its person the same for an open, an archived and a missing athanor; its person hears archived",
@@ -622,11 +636,11 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     # close and reopen.
     operator = ctx.(ops, Sanctum.TestContext.athanor_id(), platform_admin: true)
 
-    assert {:ok, %{effect: "deny", ejected: 1, id: deny_id, message: denied}} =
+    assert {:ok, %{effect: "deny", ejected: 0, id: deny_id, message: denied}} =
              call(operator, "door", %{"action" => "deny", "value" => alice})
 
     # The owner says what the deny took, which every caller shows as it is.
-    assert denied == "Sign-in is denied: 1 person signed out and 0 invitations withdrawn."
+    assert denied == "Sign-in is denied: 0 people signed out and 0 invitations withdrawn."
 
     assert {:ok, %{status: "denied"}} = Users.get(instance(), alice)
     assert {:ok, %{status: "archived"}} = Athanors.get(instance(), personal.id)
@@ -773,7 +787,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
 
       assert {:error, :denied} = Sanctum.Door.admit_person(instance(), %{id: alice})
       refute message =~ "Sign-in is allowed"
-      assert message =~ "stays denied"
+      assert message =~ "stay denied"
       assert message =~ alice
       assert is_binary(deny_id)
     end

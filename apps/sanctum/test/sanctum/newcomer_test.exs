@@ -251,7 +251,7 @@ defmodule Sanctum.NewcomerTest do
     end
 
     defp entry(identifier) do
-      Enum.find(Store.list(instance()), &(&1.value == identifier))
+      Enum.find(elem({:ok, _} = Store.list(instance()), 1), &(&1.value == identifier))
     end
 
     test "is the person's namespace, their athanor's slug and name, and labels setup's allow",
@@ -297,7 +297,7 @@ defmodule Sanctum.NewcomerTest do
                  note: "refused at sign-in",
                  label: "wren"
                }
-             ] = Store.requests(instance())
+             ] = elem({:ok, _} = Store.requests(instance()), 1)
 
       assert value == refused.identifier
     end

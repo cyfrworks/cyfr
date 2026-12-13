@@ -154,47 +154,61 @@ defmodule Sanctum.Door do
   That is the difference between closing a door and denying a person
   (`Sanctum.Tenancy.Users.deny/2`, which does both).
 
-  Returns the number of people ejected. Rare and operator-triggered, so the
-  full walk is affordable; it is called from a task so a door verb answers
-  without waiting.
+  Answers `signed_out`, how many people this walk ended a session or key
+  of, a person it had nothing left to take from not among them, and
+  `failed`, each person whose sessions or keys could not be ended, by id,
+  with the refusal. Rare and operator-triggered, so the full walk is
+  affordable.
   """
-  @spec reconcile(Prima.Instance.t()) :: {:ok, non_neg_integer()}
+  @spec reconcile(Prima.Instance.t()) ::
+          {:ok, %{signed_out: non_neg_integer(), failed: [{String.t(), term()}]}}
   def reconcile(instance) do
-    {:ok, eject_refused(instance, nil, 0)}
+    {:ok, eject_refused(instance, nil, %{signed_out: 0, failed: []})}
   end
 
   # In id order, each page after the last person the previous one visited,
   # ejected or not: a sign-in during the walk changes no one's place in it.
-  defp eject_refused(instance, after_id, ejected) do
+  defp eject_refused(instance, after_id, walked) do
     case Sanctum.Tenancy.Users.list_by_id(instance, limit: @page, after: after_id) do
       {:ok, []} ->
-        ejected
+        walked
 
       {:ok, users} ->
-        ejected = ejected + Enum.count(users, &eject_if_refused(instance, &1))
+        walked = Enum.reduce(users, walked, &tally(&2, eject_if_refused(instance, &1)))
 
         # A page short of the limit is the last one; anything else and the
         # walk continues, because ejecting does not remove the rows.
         if length(users) < @page,
-          do: ejected,
-          else: eject_refused(instance, List.last(users).id, ejected)
+          do: walked,
+          else: eject_refused(instance, List.last(users).id, walked)
 
       # An outage is not a refusal: the people not yet asked about stay
-      # admitted, and the next reconcile asks again.
+      # admitted, the next reconcile asks again, and the answer says that
+      # they were not asked.
       {:error, _unanswered} ->
         Logger.warning(
           "[Sanctum.Door] the people after #{inspect(after_id)} could not be read " <>
             "(the store did not answer) — leaving them admitted"
         )
 
-        ejected
+        %{walked | failed: walked.failed ++ [{:unread, :unavailable}]}
     end
   end
 
+  defp tally(walked, :signed_out), do: %{walked | signed_out: walked.signed_out + 1}
+
+  defp tally(walked, {:failed, user_id, reason}),
+    do: %{walked | failed: walked.failed ++ [{user_id, reason}]}
+
+  defp tally(walked, :untouched), do: walked
+
+  # A person the door would refuse now loses what it issued them; they are
+  # signed out when this ended a session or key of theirs. A revocation the
+  # store refused is said, never counted.
   defp eject_if_refused(instance, user) do
     case admit_person(instance, user) do
       {:ok, :allowed} ->
-        false
+        :untouched
 
       # An outage is not a refusal. Ejecting on one would take every
       # session and key on the server the first time the store blinked,
@@ -206,13 +220,19 @@ defmodule Sanctum.Door do
             "answer) — leaving them admitted"
         )
 
-        false
+        :untouched
 
       {:error, reason} ->
         Logger.info("[Sanctum.Door] #{user.id} no longer admitted (#{reason}) — ejecting")
-        Sanctum.Session.revoke_all_for_user(instance, user.id)
-        Sanctum.ApiKey.revoke_all_created_by(instance, user.id)
-        true
+
+        with {:ok, sessions} <- Sanctum.Session.revoke_all_for_user(instance, user.id),
+             {:ok, keys} <- Sanctum.ApiKey.revoke_all_created_by(instance, user.id) do
+          if sessions + keys > 0, do: :signed_out, else: :untouched
+        else
+          {:error, refused} ->
+            Logger.error("[Sanctum.Door] #{user.id} could not be signed out: #{inspect(refused)}")
+            {:failed, user.id, refused}
+        end
     end
   end
 

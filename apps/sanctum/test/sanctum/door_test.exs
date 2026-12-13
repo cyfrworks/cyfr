@@ -136,7 +136,7 @@ defmodule Sanctum.DoorTest do
       alice = local!(1)
       bob = local!(2)
 
-      assert Store.list(instance()) == []
+      assert elem({:ok, _} = Store.list(instance()), 1) == []
       assert {:error, :not_allowed} = Door.admit_person(instance(), alice)
 
       # `*` admits accounts, and they name none.
@@ -151,7 +151,7 @@ defmodule Sanctum.DoorTest do
       # Refused at a sign-in, they leave no request: there is no identifier
       # an operator could allow.
       assert {:error, {:door, :not_allowed}} = Door.sign_in(instance(), bob)
-      assert Store.requests(instance()) == []
+      assert elem({:ok, _} = Store.requests(instance()), 1) == []
     end
 
     test "is refused by a deny of the identifier they enrolled under" do
@@ -167,7 +167,7 @@ defmodule Sanctum.DoorTest do
       {:ok, _} = Store.deny(instance(), "person", alice.id, "ops")
 
       assert {:error, {:door, :denied}} = Door.sign_in(instance(), alice)
-      assert Store.requests(instance()) == []
+      assert elem({:ok, _} = Store.requests(instance()), 1) == []
     end
   end
 
@@ -206,7 +206,7 @@ defmodule Sanctum.DoorTest do
       assert {:error, {:door, :not_allowed}} = Door.sign_in(instance(), carol)
 
       assert [%{kind: "identifier", status: "requested", label: "carol"} = request] =
-               Store.requests(instance())
+               elem({:ok, _} = Store.requests(instance()), 1)
 
       assert request.value == identifier(14)
       assert {:error, :not_allowed} = Door.admit_person(instance(), carol)
@@ -220,11 +220,11 @@ defmodule Sanctum.DoorTest do
       dave = remote!(16)
       {:ok, _} = Store.deny(instance(), "identifier", identifier(15), "ops")
       {:ok, _} = Store.allow(instance(), "identifier", identifier(16), "ops")
-      before = Store.list(instance())
+      before = elem({:ok, _} = Store.list(instance()), 1)
 
       assert {:error, {:door, :denied}} = Door.sign_in(instance(), carol)
       assert {:ok, :allowed} = Door.sign_in(instance(), dave)
-      assert Store.list(instance()) == before
+      assert elem({:ok, _} = Store.list(instance()), 1) == before
     end
   end
 
@@ -236,7 +236,7 @@ defmodule Sanctum.DoorTest do
       assert {:ok, :allowed} = Door.admit_person(instance(), person)
 
       {:ok, denied} = Sanctum.Tenancy.Users.deny(instance(), person)
-      assert [%{kind: "identifier", effect: "allow"}] = Store.list(instance())
+      assert [%{kind: "identifier", effect: "allow"}] = elem({:ok, _} = Store.list(instance()), 1)
       assert {:error, :not_allowed} = Door.admit_person(instance(), person)
 
       {:ok, _allowed} = Sanctum.Tenancy.Users.allow(instance(), denied)
@@ -281,7 +281,12 @@ defmodule Sanctum.DoorTest do
                  note: "invitation inv_43"
                )
 
-      assert [^deny] = Enum.filter(Store.list(instance()), &(&1.value == identifier(43)))
+      assert [^deny] =
+               Enum.filter(
+                 elem({:ok, _} = Store.list(instance()), 1),
+                 &(&1.value == identifier(43))
+               )
+
       assert {:error, :denied} = Door.admit_person(instance(), dave)
     end
   end
@@ -301,7 +306,8 @@ defmodule Sanctum.DoorTest do
                  label: "other"
                )
 
-      assert [%{label: "wren", status: "requested"}] = Store.requests(instance())
+      assert [%{label: "wren", status: "requested"}] =
+               elem({:ok, _} = Store.requests(instance()), 1)
 
       # An answered entry is never relabelled by an ask.
       {:ok, _} = Store.allow(instance(), "identifier", identifier(24), "ops")
@@ -345,7 +351,7 @@ defmodule Sanctum.DoorTest do
 
     :telemetry.detach(handler)
     assert Process.get(:answered)
-    assert [%{status: "allowed", label: "chosen"}] = Store.list(instance())
+    assert [%{status: "allowed", label: "chosen"}] = elem({:ok, _} = Store.list(instance()), 1)
   end
 
   describe "a remote newcomer" do
@@ -353,7 +359,9 @@ defmodule Sanctum.DoorTest do
       assert {:error, {:door, :not_allowed}} =
                Door.sign_in_identifier(instance(), identifier(20), "wren")
 
-      assert [%{kind: "identifier", label: "wren"} = request] = Store.requests(instance())
+      assert [%{kind: "identifier", label: "wren"} = request] =
+               elem({:ok, _} = Store.requests(instance()), 1)
+
       assert request.value == identifier(20)
       refute Door.identifier_admitted?(instance(), identifier(20))
 
@@ -387,7 +395,7 @@ defmodule Sanctum.DoorTest do
         apply(Store, :request, [instance(), "email", "a@example.com", "ops"])
       end
 
-      assert Store.list(instance()) == []
+      assert elem({:ok, _} = Store.list(instance()), 1) == []
     end
 
     test "a deny naming the platform administrator is refused, by person or by identifier" do
@@ -402,7 +410,7 @@ defmodule Sanctum.DoorTest do
       assert {:error, :platform_admin} =
                Store.deny(instance(), "identifier", identifier(31), "ops")
 
-      assert [%{effect: "allow"}] = Store.list(instance())
+      assert [%{effect: "allow"}] = elem({:ok, _} = Store.list(instance()), 1)
       assert {:ok, :allowed} = Door.admit_person(instance(), operator)
     end
 
@@ -417,7 +425,7 @@ defmodule Sanctum.DoorTest do
       assert {:ok, :allowed} = Door.admit_person(instance(), operator)
 
       assert {:ok, _} = Store.remove(instance(), other.id)
-      assert [%{id: id}] = Store.list(instance())
+      assert [%{id: id}] = elem({:ok, _} = Store.list(instance()), 1)
       assert id == own.id
     end
 
@@ -439,14 +447,14 @@ defmodule Sanctum.DoorTest do
                    Store.deny(instance(), "identifier", identifier(39), "ops")
                  end)
 
-        assert [%{id: id, effect: "allow"}] = Store.list(instance())
+        assert [%{id: id, effect: "allow"}] = elem({:ok, _} = Store.list(instance()), 1)
         assert id == own.id
       end
 
       assert {:error, :unavailable} =
                unreadable("users", fn -> Store.deny(instance(), "person", operator.id, "ops") end)
 
-      assert [%{effect: "allow"}] = Store.list(instance())
+      assert [%{effect: "allow"}] = elem({:ok, _} = Store.list(instance()), 1)
     end
 
     @tag :capture_log
@@ -491,7 +499,7 @@ defmodule Sanctum.DoorTest do
         |> Enum.map(fn {:ok, result} -> result end)
 
       assert Enum.all?(allows, &match?({:ok, %{status: "allowed"}}, &1))
-      entries = Store.list(instance())
+      entries = elem({:ok, _} = Store.list(instance()), 1)
       assert Enum.count(entries, &(&1.value in [identifier(32), identifier(33)])) == 2
     end
 
@@ -512,7 +520,7 @@ defmodule Sanctum.DoorTest do
     test "rejecting a request removes it" do
       {:ok, :created, request} = Store.request(instance(), "identifier", identifier(35), "ops")
       assert :ok = Store.resolve(instance(), request.id, :reject, "ops")
-      assert Store.list(instance()) == []
+      assert elem({:ok, _} = Store.list(instance()), 1) == []
     end
   end
 
@@ -566,7 +574,7 @@ defmodule Sanctum.DoorTest do
       assert {:ok, b} == Sanctum.Handle.identifier(instance(), "alice")
 
       assert [%{kind: "identifier", effect: "allow", label: "alice"} = entry] =
-               Store.list(instance())
+               elem({:ok, _} = Store.list(instance()), 1)
 
       assert entry.value == a
       assert {:ok, :allowed} = Door.admit_person(instance(), first)
@@ -582,11 +590,11 @@ defmodule Sanctum.DoorTest do
       {:ok, _} = Store.allow(instance(), "wildcard", "*", "ops")
 
       RegistryStub.handles!(%{"carol" => c, "ops" => o}, directory.url)
-      assert {:ok, %{effect: "deny", label: "carol", ejected: 1}} = door("deny", "@carol")
+      assert {:ok, %{effect: "deny", label: "carol", ejected: 0}} = door("deny", "@carol")
       assert {:error, :denied} = Door.admit_person(instance(), carol)
 
       assert {:error, {:invalid_argument, _}} = door("deny", "@ops")
-      refute Enum.any?(Store.list(instance()), &(&1.value == o))
+      refute Enum.any?(elem({:ok, _} = Store.list(instance()), 1), &(&1.value == o))
     end
 
     test "each write states the label anew: another handle relabels, the identifier clears it",
@@ -600,7 +608,7 @@ defmodule Sanctum.DoorTest do
 
       {:ok, entry} = Store.allow(instance(), "identifier", x, "ops", note: "back")
       assert %{effect: "allow", label: nil, note: "back"} = entry
-      assert [%{label: nil}] = Store.list(instance())
+      assert [%{label: nil}] = elem({:ok, _} = Store.list(instance()), 1)
 
       # Only an identifier entry is made from a handle, spelled as one.
       assert {:error, {:invalid, %{label: _}}} =
@@ -628,8 +636,8 @@ defmodule Sanctum.DoorTest do
       assert {:error, :handle_not_found} = door("allow", "@nobody")
       assert {:error, :handle_not_found} = door("deny", "@nobody")
 
-      assert Store.list(instance()) == []
-      assert Store.requests(instance()) == []
+      assert elem({:ok, _} = Store.list(instance()), 1) == []
+      assert elem({:ok, _} = Store.requests(instance()), 1) == []
     end
 
     test "a misspelled handle is an invalid argument, and the registry is not asked" do
@@ -641,7 +649,7 @@ defmodule Sanctum.DoorTest do
       end
 
       refute_received {:registry_request, _}
-      assert Store.list(instance()) == []
+      assert elem({:ok, _} = Store.list(instance()), 1) == []
     end
 
     test "the resolution writes nothing: no entry exists until the write", %{
@@ -652,11 +660,11 @@ defmodule Sanctum.DoorTest do
 
       assert {:ok, x} == Sanctum.Handle.identifier(instance(), "alice")
       assert_received {:registry_request, %{path: "/v1/handles/alice"}}
-      assert Store.list(instance()) == []
+      assert elem({:ok, _} = Store.list(instance()), 1) == []
       assert {:error, :not_allowed} = Door.admit_identifier(instance(), x)
 
       assert {:ok, _} = door("allow", "@alice")
-      assert [%{label: "alice"} = entry] = Store.list(instance())
+      assert [%{label: "alice"} = entry] = elem({:ok, _} = Store.list(instance()), 1)
       assert entry.value == x
     end
   end
@@ -693,7 +701,7 @@ defmodule Sanctum.DoorTest do
 
       # `*` names nobody, so there is no entry to read the ejected off —
       # the door is re-asked about everyone instead.
-      assert {:ok, 1} = Door.reconcile(instance())
+      assert {:ok, %{signed_out: 1, failed: []}} = Door.reconcile(instance())
 
       assert {:error, :invalid_session} =
                Sanctum.Session.load(instance(), stranger_session.token, :screen)
@@ -707,7 +715,7 @@ defmodule Sanctum.DoorTest do
       session = session_for(stranger)
 
       {:ok, _} = Store.remove(instance(), wildcard.id)
-      assert {:ok, 1} = Door.reconcile(instance())
+      assert {:ok, %{signed_out: 1, failed: []}} = Door.reconcile(instance())
       assert {:error, :invalid_session} = Sanctum.Session.load(instance(), session.token, :screen)
 
       {:ok, after_eject} = Sanctum.Tenancy.Users.get(instance(), stranger.id)
@@ -795,7 +803,7 @@ defmodule Sanctum.DoorTest do
 
       on_exit(fn -> :telemetry.detach(handler) end)
 
-      assert {:ok, 1} = Door.reconcile(instance())
+      assert {:ok, %{signed_out: 1, failed: []}} = Door.reconcile(instance())
       assert_received :signed_in_between_pages
 
       assert {:error, :invalid_session} = Sanctum.Session.load(instance(), session.token, :screen)
@@ -879,7 +887,7 @@ defmodule Sanctum.DoorTest do
       # refusal it sees is `:unavailable` — which is not a refusal. Ejecting
       # on it would take every session and key on the server the first time
       # the store blinked.
-      assert {:ok, 0} = Door.reconcile(instance())
+      assert {:ok, %{signed_out: 0, failed: []}} = Door.reconcile(instance())
     end
   end
 end
