@@ -278,7 +278,9 @@ defmodule PrismWeb.SharedThreadLiveTest do
     add = fn ->
       task =
         Task.async(fn ->
-          pane |> form("#shared-add", %{"person" => "@slow-name"}) |> render_submit()
+          # The add itself, once its ask is answered (mounted alone, the
+          # pane has no panel to ask on).
+          render_click(pane, "add_confirmed", %{"person" => "@slow-name"})
         end)
 
       case Task.yield(task, 1_000) do
@@ -335,7 +337,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
     on_exit(fn -> Cyfr.Instances.Gate.reopen(instance) end)
     assert {:ok, _out} = Cyfr.Instances.Gate.begin_close(instance)
 
-    pane |> form("#shared-add", %{"person" => "@resting-name"}) |> render_submit()
+    render_click(pane, "add_confirmed", %{"person" => "@resting-name"})
     render_async(pane, 5_000)
 
     assert has_element?(
