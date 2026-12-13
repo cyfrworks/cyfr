@@ -62,13 +62,15 @@ defmodule Arca.SharedMessages do
   and optionally its `:id` (a `shm_` id the caller drew, under which its
   attachments are already stored; drawn here otherwise), its `:content`
   (default `""`), `:payload`, a map, and `:client_id`, the poster's own
-  identity for the line: a line of theirs under that identity that landed
-  already is answered as it landed, read under the thread's lock, and
-  nothing is written.
+  identity for the line, kept with its author so that another poster's
+  equal id is another identity: a line of theirs under that identity that
+  landed already is answered as it landed, read under the thread's lock,
+  and nothing is written; one that landed with other words or from
+  another line is `:identity_used`, and nothing is written either.
   """
   @spec append(Prima.Actor.t(), String.t(), map()) ::
           {:ok, row()}
-          | {:error, :not_found | :archived | :not_member | {:invalid, map()}}
+          | {:error, :not_found | :archived | :not_member | :identity_used | {:invalid, map()}}
           | {:error, :cross_tenant | :not_owner | :database_error | :instance_closed}
   def append(%Prima.Actor{scope: :platform} = actor, thread_id, attrs)
       when is_binary(thread_id) and is_map(attrs) do
@@ -88,10 +90,38 @@ defmodule Arca.SharedMessages do
 
   # The author is seated in the thread, read under its lock.
   defp seated_write(thread_id, fields) do
-    cond do
-      not Arca.SharedThreadMembers.seated?(thread_id, fields.author) -> {:error, :not_member}
-      landed = landed(thread_id, fields) -> {:ok, landed}
-      true -> insert!(thread_id, line(fields), Arca.ServerMetaStorage.now!())
+    fields = own_identity(fields)
+
+    if Arca.SharedThreadMembers.seated?(thread_id, fields.author) do
+      case landed(thread_id, fields) do
+        nil -> insert!(thread_id, line(fields), Arca.ServerMetaStorage.now!())
+        row -> if same_line?(row, fields), do: {:ok, row}, else: {:error, :identity_used}
+      end
+    else
+      {:error, :not_member}
+    end
+  end
+
+  # A poster's identity is theirs alone: stored with its author, so two
+  # posters' equal ids never meet in the thread's one index of them.
+  defp own_identity(%{client_id: nil} = fields), do: fields
+
+  defp own_identity(%{client_id: client_id, author: author} = fields),
+    do: %{fields | client_id: "#{author}:#{client_id}"}
+
+  # The line that landed under an identity is the one asked again: the
+  # same words, said aloud from the same line when it was.
+  defp same_line?(%Message{content: content, payload: stored}, %{content: content} = fields),
+    do: from_line(stored) == from_line(fields.payload)
+
+  defp same_line?(%Message{}, _fields), do: false
+
+  defp from_line(nil), do: nil
+
+  defp from_line(json) when is_binary(json) do
+    case Prima.Json.decode_stored(json, %{}) do
+      {:ok, %{} = payload} -> payload["aloud_from"]
+      _not_a_map -> nil
     end
   end
 

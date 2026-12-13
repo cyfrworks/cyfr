@@ -85,8 +85,8 @@ defmodule Aqua.Aloud do
 
   @doc """
   What saying `message_ids` from the thread `source_id` onto the shared
-  thread `target_id` says, read by the rules `post/4` posts under and
-  refused as it refuses: the lines, their authors and files, and the
+  thread `target_id` says, read by the one resolve `post/5` makes and
+  refused as it refuses, every line's files and its size included: the lines, their authors and files, and the
   chat (`t:selection/0`). Every id must be a line of the source: one that
   is not refuses the whole selection (`:not_found`), never a smaller one.
   For the person's eyes alone, on CYFR's card: it carries their private
@@ -96,8 +96,8 @@ defmodule Aqua.Aloud do
           {:ok, selection()} | {:error, error()}
   def selection(%Context{} = ctx, source_id, message_ids, target_id)
       when is_binary(source_id) and is_list(message_ids) and is_binary(target_id) do
-    with {:ok, %{name: chat}, rows} <- checked(ctx, source_id, message_ids, target_id),
-         do: {:ok, %{lines: Enum.map(rows, &line(ctx, &1)), chat: chat}}
+    with {:ok, %{name: chat}, lines} <- resolved(ctx, source_id, message_ids, target_id),
+         do: {:ok, %{lines: Enum.map(lines, fn {row, _files} -> line(ctx, row) end), chat: chat}}
   end
 
   @doc """
@@ -127,9 +127,20 @@ defmodule Aqua.Aloud do
   def post(%Context{} = ctx, source_id, message_ids, target_id, client_id)
       when is_binary(source_id) and is_list(message_ids) and is_binary(target_id) and
              is_binary(client_id) and client_id != "" do
-    with {:ok, _thread, rows} <- checked(ctx, source_id, message_ids, target_id),
-         {:ok, lines} <- prepared(ctx, source_id, rows),
+    with {:ok, _thread, lines} <- resolved(ctx, source_id, message_ids, target_id),
          do: copy(ctx, source_id, target_id, lines, client_id)
+  end
+
+  # The one resolve of a paste, which its card (`selection/4`) and its act
+  # (`post/5`) both make, refusing in this order: the source is not the
+  # chat, the paste names a line, the source is the caller's own athanor,
+  # the caller sits in the chat and it is open, every id is a line of the
+  # source and the caller's to say, every file is still there, and every
+  # line is one the chat takes (`Sanctum.SharedThreads.postable/2`).
+  defp resolved(ctx, source_id, message_ids, target_id) do
+    with {:ok, thread, rows} <- checked(ctx, source_id, message_ids, target_id),
+         {:ok, lines} <- prepared(ctx, source_id, rows),
+         do: {:ok, thread, lines}
   end
 
   # Every line's files read and every line asked whether it may be posted,

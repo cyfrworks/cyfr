@@ -362,6 +362,8 @@ defmodule Aqua.Providers.Thread do
             Arg.new("client_id", :string,
               required: true,
               min: 1,
+              # An id of white space names nothing a retry could find.
+              pattern: "\\S",
               description:
                 "send: the sender's own id for this send, kept for every retry of it, so a retry answers the same message; a second message carries a new one"
             ),
@@ -523,6 +525,8 @@ defmodule Aqua.Providers.Thread do
             Arg.new("client_id", :string,
               required: true,
               min: 1,
+              # An id of white space names nothing a retry could find.
+              pattern: "\\S",
               description:
                 "aloud: the caller's own id for this paste, kept for every retry of it, so a retry posts no line twice; a new paste carries a new one"
             )
@@ -1303,6 +1307,10 @@ defmodule Aqua.Providers.Thread do
       :attachment_missing ->
         {:invalid_argument,
          "an attachment on the selected lines is missing — nothing was said aloud"}
+
+      :identity_used ->
+        {:conflict,
+         "this paste id was used for another paste — nothing was said aloud; a new paste carries a new id"}
 
       reason ->
         refusal(reason, id)

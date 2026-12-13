@@ -802,7 +802,8 @@ defmodule Sanctum.SharedThreads do
   What `postable/2` refuses is refused before any file is stored. A
   `client_id:` is the poster's own identity for the line: a line of theirs
   under it that landed already is answered as it landed, and the files
-  stored for the repeat are not kept.
+  stored for the repeat are not kept; one that landed with other words or
+  from another line is `:identity_used`, and nothing is posted.
   """
   @spec post(
           Prima.Instance.t(),
@@ -1637,6 +1638,7 @@ defmodule Sanctum.SharedThreads do
   defp refused({:limit_reached, _key, _cap} = reason, _thread_id), do: {:error, reason}
   defp refused({:cap_unverifiable, _key} = reason, _thread_id), do: {:error, reason}
   defp refused(:not_owner, _thread_id), do: {:error, :not_owner}
+  defp refused(:identity_used, _thread_id), do: {:error, :identity_used}
 
   defp refused({:invalid, _errors}, _thread_id),
     do: {:error, {:invalid_argument, "That is not a thread or a person"}}

@@ -663,6 +663,53 @@ defmodule Aqua.Providers.ThreadTest do
       refute msg =~ "member"
       assert {:ok, []} = Sanctum.SharedThreads.messages(Instances.a(), ctx.user_id, shared.id)
     end
+
+    # Two people seated in one chat each paste under the same paste id: the
+    # identity is each author's own, so both lines land, once each.
+    test "two seated people pasting under equal paste ids each post their line once" do
+      alice = Cyfr.Test.ShareFixtures.person!("Alice").ctx
+      bob = Cyfr.Test.ShareFixtures.person!("Bob").ctx
+      {:ok, chat} = Sanctum.SharedThreads.create(alice.instance, alice.user_id, "Study")
+      {:ok, :added} = Sanctum.SharedThreads.add(alice.instance, alice.user_id, chat.id, user_id: bob.user_id)
+
+      for {who, text} <- [{alice, "Alice line"}, {bob, "Bob line"}] do
+        args = own_paste(who, chat, text, "one")
+
+        for _press <- 1..2,
+            do: assert({:ok, %{said_aloud: 1}} = Sanctum.Gate.call_external("thread", who, args))
+      end
+
+      {:ok, rows} = Sanctum.SharedThreads.messages(alice.instance, alice.user_id, chat.id)
+      assert Enum.map(rows, & &1.content) == ["Alice line", "Bob line"]
+    end
+
+    # A paste id used once is that paste's: another approved selection under
+    # it is refused as the id's other use, and nothing is said to have landed.
+    test "a paste id used for one paste refuses another selection, claiming nothing" do
+      alice = Cyfr.Test.ShareFixtures.person!("Alice").ctx
+      {:ok, chat} = Sanctum.SharedThreads.create(alice.instance, alice.user_id, "Study")
+      first = own_paste(alice, chat, "first", "one")
+      second = own_paste(alice, chat, "second", "one")
+
+      assert {:ok, %{said_aloud: 1}} = Sanctum.Gate.call_external("thread", alice, first)
+      assert {:error, refused} = Sanctum.Gate.call_external("thread", alice, second)
+      assert Sanctum.Refusals.render(refused) =~ "used for another paste"
+
+      {:ok, rows} = Sanctum.SharedThreads.messages(alice.instance, alice.user_id, chat.id)
+      assert Enum.map(rows, & &1.content) == ["first"]
+    end
+
+    # What describe shows for approval is what the act would post: a line
+    # the act refuses is refused before the question, not after it.
+    test "a line too long to post is refused before the approval question" do
+      alice = Cyfr.Test.ShareFixtures.person!("Alice").ctx
+      {:ok, chat} = Sanctum.SharedThreads.create(alice.instance, alice.user_id, "Study")
+      args = own_paste(alice, chat, String.duplicate("x", 32_769), "one")
+
+      assert {:error, _refused} =
+               Compendium.desktop_request(alice, "thread.aloud", Map.delete(args, "action"))
+    end
+
   end
 
   describe "the send envelope and the thread's own verbs" do
@@ -1108,6 +1155,27 @@ defmodule Aqua.Providers.ThreadTest do
       assert length(under_thread(ctx, thread.id)) == 2
     end
 
+    # An id of white space names no send: refused at the gate for a send
+    # and a paste, so no retry under it makes a second message.
+    test "a client id of white space is refused for a send and for a paste",
+         %{ctx: ctx, thread: thread} do
+      send = %{"action" => "send", "thread" => thread.id, "message" => "hello", "client_id" => "  "}
+      assert {:refused, {:invalid_argument, blank}} = admission(ctx, "thread", send)
+      assert blank =~ "client_id"
+
+      paste = %{
+        "action" => "aloud",
+        "thread" => thread.id,
+        "message_ids" => ["msg_x"],
+        "target_thread" => "thread_x",
+        "client_id" => " \t"
+      }
+
+      assert {:refused, {:invalid_argument, blank}} = admission(ctx, "thread", paste)
+      assert blank =~ "client_id"
+      assert under_thread(ctx, thread.id) == []
+    end
+
     test "archiving a crew member's thread never ends its work: refused while it runs, " <>
            "retired once it ended",
          %{ctx: ctx, thread: room} do
@@ -1399,6 +1467,24 @@ defmodule Aqua.Providers.ThreadTest do
       )
 
     thread
+  end
+
+  # A paste of a line of `who`'s own, made in their daily thread, onto
+  # `chat` under the paste id `client_id`.
+  defp own_paste(who, chat, text, client_id) do
+    actor = Sanctum.Context.actor(who)
+    {:ok, room} = Arca.Test.Days.thread(actor)
+
+    {:ok, row} =
+      Threads.append(actor, room.id, %{author: who.user_id, sent_by: "person", kind: "text", content: text})
+
+    %{
+      "action" => "aloud",
+      "thread" => room.id,
+      "message_ids" => [row.id],
+      "target_thread" => chat.id,
+      "client_id" => client_id
+    }
   end
 
   # Aqua's turn on the person's line in `room`, accepted and not started.
