@@ -925,7 +925,8 @@ defmodule Aqua.StreamsTest do
 
   defp delivered(athanor_id, id) do
     receive do
-      %ThreadListed{athanor_id: ^athanor_id, id: ^id} = later -> [later | delivered(athanor_id, id)]
+      %ThreadListed{athanor_id: ^athanor_id, id: ^id} = later ->
+        [later | delivered(athanor_id, id)]
     after
       0 -> []
     end
