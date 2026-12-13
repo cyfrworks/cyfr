@@ -172,6 +172,8 @@ defmodule Arca.UnitHolderKilledTest do
   test "a write whose draft the collector cleared after its commit answers as landed", %{
     actor: actor
   } do
+    # A revision before it, which the collector examines and clears.
+    assert {:ok, _} = commit(actor, "V0")
     parent = self()
     {holder, monitor} = park_after_commit(actor, fn -> send(parent, {:answer, commit(actor)}) end)
     assert %StorageUnit{draft_writer_token: "wrt_" <> _} = row(actor)
