@@ -754,12 +754,12 @@ defmodule Opus.ToolServers.Server do
   end
 
   # The listing is the upstream's words as much as a result is, and is
-  # stored, answered and drawn: it is masked as a tool call's result is.
+  # stored, answered and drawn: each page is masked as a tool call's result
+  # is, as it is read (`http_list_page/3`), and the whole is then taken in as
+  # every server's is (`Opus.Programs.Mcp.list_tools/4`).
   defp send_tools_list(state) do
-    listing = {state.name, "tools/list", "tools"}
-
-    case Mcp.list_pages(state, listing, &http_list_page/3, state.timeout_ms) do
-      {:ok, tools, state} -> {:ok, mask_credentials(tools, state), state}
+    case Mcp.list_tools(state, state.name, &http_list_page/3, state.timeout_ms) do
+      {:ok, tools, state} -> {:ok, tools, state}
       {:error, sentence, _state} -> {:error, {:failed, sentence}}
       {:legacy, state} -> {:legacy, state}
       {:error, reason} -> {:error, reason}
@@ -767,16 +767,29 @@ defmodule Opus.ToolServers.Server do
   end
 
   # One page of the listing, its request waiting `wait_ms`, what is left of
-  # the listing's limit; the state it hands on keeps its own timeout.
+  # the listing's limit; the state it hands on keeps its own timeout. Its
+  # tools are masked before the intake reads them, so two names a mask makes
+  # one are one name to the intake's check, and listed once; its cursor is
+  # the server's own, handed back as it came.
   defp http_list_page(state, params, wait_ms) do
     {request_id, state} = next_request_id(state)
     request = Message.encode_request(request_id, "tools/list", params)
 
     case http_post(%{state | timeout_ms: wait_ms}, request) do
-      {:ok, %Message{type: :response, result: result}} -> {:ok, result, state}
-      {:ok, %Message{type: :error, error: error}} -> {:error, Mcp.server_error(error)}
-      {:legacy, _state} -> {:legacy, state}
-      {:error, reason} -> {:error, reason}
+      {:ok, %Message{type: :response, result: %{"tools" => tools} = page}} ->
+        {:ok, %{page | "tools" => mask_credentials(tools, state)}, state}
+
+      {:ok, %Message{type: :response, result: result}} ->
+        {:ok, result, state}
+
+      {:ok, %Message{type: :error, error: error}} ->
+        {:error, Mcp.server_error(error)}
+
+      {:legacy, _state} ->
+        {:legacy, state}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 

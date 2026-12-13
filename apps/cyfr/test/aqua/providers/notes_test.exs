@@ -750,7 +750,7 @@ defmodule Aqua.Providers.NotesTest do
         star
       )
 
-    refute Enum.any?(shown, &(&1["name"] == "notes"))
+    refute Enum.any?(shown, &(&1.name == "notes"))
   end
 
   test "a note name is held to a grammar", %{ctx: ctx} do

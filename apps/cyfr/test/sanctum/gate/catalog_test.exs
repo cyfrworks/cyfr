@@ -89,10 +89,9 @@ defmodule Sanctum.Gate.CatalogTest do
   alias Prima.Refusal
   alias Sanctum.Context
 
-  # The operation table's terms: its own three and the resource index's.
+  # The operation table's terms: its own two and the resource index's.
   @table_terms [
     {Sanctum.Gate, :operations},
-    {Sanctum.Gate, :tool_list},
     {Sanctum.Gate, :streams},
     {Sanctum.Gate, :resources}
   ]
@@ -108,19 +107,24 @@ defmodule Sanctum.Gate.CatalogTest do
       assert is_list(tools)
     end
 
-    test "tools have required MCP fields" do
+    test "tools are native declarations" do
       tools = Catalog.list_tools()
 
       for tool <- tools do
-        assert Map.has_key?(tool, "name")
-        assert Map.has_key?(tool, "description")
-        assert Map.has_key?(tool, "inputSchema")
+        assert %{name: name, description: description, operations: [_ | _]} = tool
+        assert is_binary(name) and is_binary(description)
+
+        assert tool ==
+                 Prima.Operation.tool(
+                   tool.operations,
+                   Map.to_list(Map.take(tool, ~w(description title icons output_schema)a))
+                 )
       end
     end
 
     test "tools are sorted by name" do
       tools = Catalog.list_tools()
-      names = Enum.map(tools, & &1["name"])
+      names = Enum.map(tools, & &1.name)
 
       assert names == Enum.sort(names)
     end
@@ -129,7 +133,7 @@ defmodule Sanctum.Gate.CatalogTest do
       tools = Catalog.list_tools()
 
       for tool <- tools do
-        schema = tool["inputSchema"]
+        schema = tool.input_schema
         assert is_map(schema)
         assert schema["type"] == "object"
       end
@@ -137,7 +141,7 @@ defmodule Sanctum.Gate.CatalogTest do
 
     test "includes system tool from Sanctum.Providers.System" do
       tools = Catalog.list_tools()
-      tool_names = Enum.map(tools, & &1["name"])
+      tool_names = Enum.map(tools, & &1.name)
 
       assert "system" in tool_names
     end
@@ -147,9 +151,9 @@ defmodule Sanctum.Gate.CatalogTest do
     test "returns tool definition for existing tool" do
       {:ok, tool} = Catalog.get_tool("system")
 
-      assert tool["name"] == "system"
-      assert is_binary(tool["description"])
-      assert is_map(tool["inputSchema"])
+      assert tool.name == "system"
+      assert is_binary(tool.description)
+      assert is_map(tool.input_schema)
     end
 
     test "returns error for non-existent tool" do
@@ -161,7 +165,7 @@ defmodule Sanctum.Gate.CatalogTest do
     test "tool definition matches list_tools format" do
       {:ok, tool} = Catalog.get_tool("system")
       tools = Catalog.list_tools()
-      system_from_list = Enum.find(tools, &(&1["name"] == "system"))
+      system_from_list = Enum.find(tools, &(&1.name == "system"))
 
       assert tool == system_from_list
     end
@@ -196,7 +200,7 @@ defmodule Sanctum.Gate.CatalogTest do
       assert {:error, %Refusal{stage: :admission, reason: {:unknown_tool, "directory"}}} =
                Sanctum.Gate.call_external("directory", ctx, args)
 
-      refute Enum.any?(Catalog.list_tools(), &(&1["name"] == "directory"))
+      refute Enum.any?(Catalog.list_tools(), &(&1.name == "directory"))
     end
 
     test "handles provider errors gracefully" do
@@ -303,11 +307,11 @@ defmodule Sanctum.Gate.CatalogTest do
 
       Catalog.with_providers([Probe.Crashing], fn ->
         assert {:ok, {Probe.Crashing, _}} = Catalog.lookup(Probe.Crashing.tool())
-        assert Enum.any?(Catalog.list_tools(), &(&1["name"] == Probe.Crashing.tool()))
+        assert Enum.any?(Catalog.list_tools(), &(&1.name == Probe.Crashing.tool()))
       end)
 
       assert Catalog.lookup(Probe.Crashing.tool()) == :miss
-      refute Enum.any?(Catalog.list_tools(), &(&1["name"] == Probe.Crashing.tool()))
+      refute Enum.any?(Catalog.list_tools(), &(&1.name == Probe.Crashing.tool()))
     end
 
     test "the table is put back when the block raises" do
@@ -500,7 +504,7 @@ defmodule Sanctum.Gate.CatalogTest do
     test "system tool has action enum" do
       {:ok, tool} = Catalog.get_tool("system")
 
-      action_prop = tool["inputSchema"]["properties"]["action"]
+      action_prop = tool.input_schema["properties"]["action"]
       assert action_prop["type"] == "string"
       assert "status" in action_prop["enum"]
       assert "notify" in action_prop["enum"]
@@ -509,7 +513,7 @@ defmodule Sanctum.Gate.CatalogTest do
     test "system tool has required action field" do
       {:ok, tool} = Catalog.get_tool("system")
 
-      assert "action" in tool["inputSchema"]["required"]
+      assert "action" in tool.input_schema["required"]
     end
   end
 
@@ -674,19 +678,15 @@ defmodule Sanctum.Gate.CatalogTest do
       {:ok, tool} = Catalog.get_tool("system")
 
       # Sanctum.Providers.System includes title
-      if Map.has_key?(tool, "title") do
-        assert is_binary(tool["title"])
-      end
+      assert is_binary(tool.title)
+      assert Prima.MCP.Message.tool(tool)["title"] == tool.title
     end
 
-    test "optional fields are excluded when nil" do
-      tools = Catalog.list_tools()
-
-      for tool <- tools do
-        # Verify nil values are not included in output
-        refute Map.has_key?(tool, "icons") and is_nil(tool["icons"])
-        refute Map.has_key?(tool, "outputSchema") and is_nil(tool["outputSchema"])
-        refute Map.has_key?(tool, "annotations") and is_nil(tool["annotations"])
+    test "optional fields are excluded from MCP's Tool object when nil" do
+      for tool <- Catalog.list_tools(), served = Prima.MCP.Message.tool(tool) do
+        refute Map.has_key?(served, "icons") and is_nil(served["icons"])
+        refute Map.has_key?(served, "outputSchema") and is_nil(served["outputSchema"])
+        refute Map.has_key?(served, "annotations") and is_nil(served["annotations"])
       end
     end
   end
@@ -1024,48 +1024,45 @@ defmodule Sanctum.Gate.CatalogTest do
   end
 
   describe "in_chain_view/1" do
-    defp tool_def(name, actions_with_planes) do
-      %{
-        "name" => name,
-        "inputSchema" => %{
-          "properties" => %{"action" => %{"enum" => Map.keys(actions_with_planes)}}
-        },
-        "annotations" => %{
-          actions:
-            Map.new(actions_with_planes, fn {action, planes} ->
-              {action, %{kind: :read, planes: planes}}
-            end)
-        }
-      }
+    defp declared(name, actions_with_planes) do
+      actions_with_planes
+      |> Enum.map(fn {action, planes} ->
+        Prima.Operation.new(name, action, "#{action} it", [], kind: :read, planes: planes)
+      end)
+      |> Prima.Operation.tool()
     end
 
-    test "prunes to actions whose planes include :in_chain" do
-      defs = [tool_def("mixed", %{"get" => [:external, :in_chain], "set" => [:external]})]
+    test "narrows to actions whose planes include :in_chain" do
+      defs = [declared("mixed", [{"get", [:external, :in_chain]}, {"set", [:external]}])]
 
       [pruned] = Sanctum.Catalog.in_chain_view(defs)
-      assert get_in(pruned, ["inputSchema", "properties", "action", "enum"]) == ["get"]
+      assert Enum.map(pruned.operations, & &1.action) == ["get"]
+      assert pruned.input_schema["properties"]["action"]["enum"] == ["get"]
+      assert Map.keys(pruned.annotations.actions) == ["get"]
     end
 
     test "drops a tool with no in-chain actions" do
-      defs = [tool_def("external_only", %{"plan" => [:external], "commit" => [:external]})]
+      defs = [declared("external_only", [{"plan", [:external]}, {"commit", [:external]}])]
 
       assert Sanctum.Catalog.in_chain_view(defs) == []
     end
 
     test "keeps a fully in-chain tool untouched" do
-      defs = [tool_def("chained", %{"run" => [:external, :in_chain]})]
+      defs = [declared("chained", [{"run", [:external, :in_chain]}])]
 
       assert Sanctum.Catalog.in_chain_view(defs) == defs
     end
 
     test "proxied server:tool entries pass through whole" do
-      defs = [%{"name" => "notion:create_page"}]
+      defs = [
+        %{name: "notion:create_page", description: "", input_schema: %{}, annotations: %{}}
+      ]
 
       assert Sanctum.Catalog.in_chain_view(defs) == defs
     end
 
-    test "a tool without annotations fails closed" do
-      defs = [%{"name" => "bare", "inputSchema" => %{}}]
+    test "a tool that declares no operation fails closed" do
+      defs = [%{name: "bare", description: "", input_schema: %{}, annotations: %{}}]
 
       assert Sanctum.Catalog.in_chain_view(defs) == []
     end

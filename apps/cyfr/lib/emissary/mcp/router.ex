@@ -159,13 +159,15 @@ defmodule Emissary.MCP.Router do
   # Tool Methods
   # ============================================================================
 
-  # The catalogue's tools this caller may see, then the outside servers'
-  # tools it can call now: the names a call is admitted for, no more and
-  # no fewer.
+  # The catalogue's tools narrowed to what this caller can use, then the
+  # outside servers' tools it can call now: the names a call is admitted
+  # for, no more and no fewer, each projected into MCP's Tool object once
+  # narrowed.
   defp dispatch_method(ctx, "tools/list", params, _id) do
     Sanctum.Catalog.list_tools()
     |> Sanctum.Visibility.filter_for_context(ctx)
     |> Kernel.++(Sanctum.Visibility.external_tools(ctx))
+    |> Enum.map(&Message.tool/1)
     |> paginate("tools", params)
   end
 
@@ -188,8 +190,8 @@ defmodule Emissary.MCP.Router do
       # resolves it (the server, the tool, its `console` setting) as part
       # of its admission and refuses one no server answers.
       case Sanctum.Catalog.get_tool(name) do
-        {:ok, tool_def} ->
-          call_tool(ctx, name, arguments, Map.has_key?(tool_def, "outputSchema"))
+        {:ok, declared} ->
+          call_tool(ctx, name, arguments, Map.has_key?(declared, :output_schema))
 
         {:error, :not_found} ->
           if String.contains?(name, ":") do

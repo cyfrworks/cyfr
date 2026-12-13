@@ -24,8 +24,8 @@ defmodule Sanctum.Visibility do
 
   Discovery also serves a caller outside a running chain only actions whose
   planes include `:external`, as dispatch does; a running chain's view is
-  pruned to its own plane by `Sanctum.Catalog`. Unannotated actions are
-  invisible and refused by dispatch.
+  narrowed to its own plane and its grant after the handler
+  (`Sanctum.Dispatch`).
 
   The completeness audit (`Sanctum.Catalog.audit_action_kinds/0`,
   asserted `:ok` in CI) guarantees every registered action carries a full
@@ -145,7 +145,7 @@ defmodule Sanctum.Visibility do
 
         ctx
         |> proxy.list_external_tools()
-        |> Enum.filter(fn %{"name" => name} ->
+        |> Enum.filter(fn %{name: name} ->
           Sanctum.Catalog.authorize_proxied(name, ctx, false) == :ok and
             match?({:ok, _}, proxy.resolve(name, ctx, :external, []))
         end)
@@ -158,41 +158,28 @@ defmodule Sanctum.Visibility do
   def external_tools(%Context{}), do: []
 
   @doc """
-  Filter tool definitions to only include tools/actions the caller can see.
-
-  - For each tool: prunes the action enum to actions `authorize/4` admits
-    this caller to, drops tools with none remaining.
-  - Tools with no action enum pass through unchanged for authenticated
-    callers and are hidden from anonymous ones. An outside server's tools
-    are not given here (`external_tools/1`).
+  CYFR's tools narrowed to what the caller can use: each tool to the
+  actions `authorize/4` admits this caller to on its plane, rebuilt from
+  their declarations (`Prima.Operation.restrict/2`), so it shows only
+  their arguments and their hints; a tool with none is dropped. `tools`
+  are native declarations (`Sanctum.Catalog.list_tools/0`); an outside
+  server's tools are not given here (`external_tools/1`).
   """
   @spec filter_for_context([map()], Context.t()) :: [map()]
   def filter_for_context(tools, %Context{} = ctx) do
     tools
-    |> Enum.map(&filter_tool(&1, ctx))
+    |> Enum.map(&narrow(&1, ctx))
     |> Enum.reject(&is_nil/1)
   end
 
-  defp filter_tool(tool_def, ctx) do
-    case extract_actions(tool_def) do
-      nil ->
-        if ctx.authenticated, do: tool_def, else: nil
+  defp narrow(%{name: name, operations: operations} = tool, ctx) do
+    visible =
+      for %{action: action} <- operations,
+          visible_action?(name, Annotations.annotation(tool, action), ctx),
+          do: action
 
-      actions when is_list(actions) ->
-        name = tool_def["name"]
-        annotations = Annotations.actions_of(tool_def)
-        visible = Enum.filter(actions, &visible_action?(name, Map.get(annotations, &1), ctx))
-
-        case visible do
-          [] -> nil
-          ^actions -> tool_def
-          filtered -> restrict_actions(tool_def, filtered)
-        end
-    end
+    Prima.Operation.restrict(tool, visible)
   end
-
-  # Unclassified action: invisible, matching the dispatch refusal.
-  defp visible_action?(_name, nil, _ctx), do: false
 
   # A context on the guest plane is a running chain's, which only
   # `Sanctum.Gate.call_in_chain/5` serves, so it is asked as that entry
@@ -207,55 +194,4 @@ defmodule Sanctum.Visibility do
     do: :external in Map.get(annotation, :planes, [])
 
   defp plane_visible?(_annotation, _guest_ctx), do: true
-
-  # One shape reaches here. `Sanctum.Catalog` emits the wire
-  # spelling for registered tools and `Opus.ToolServers.Proxy` maps a peer's
-  # "parameters" onto it at ingest, so this reads "inputSchema" and nothing
-  # else — a second accepted spelling only invites a third.
-  defp extract_actions(tool_def) do
-    case tool_def["inputSchema"] do
-      %{"properties" => %{"action" => %{"enum" => actions}}} when is_list(actions) ->
-        actions
-
-      _ ->
-        nil
-    end
-  end
-
-  @doc """
-  Restrict a discovery tool's schema and annotations to the selected actions.
-
-  Given the tool's operations, the schema is rebuilt from the kept
-  declarations, so a property only hidden actions declare disappears with
-  them; without them only the action enum narrows. A definition with no
-  `inputSchema` keeps its shape.
-  """
-  @spec restrict_actions(map(), [String.t()], [Prima.Operation.t()] | nil) :: map()
-  def restrict_actions(tool_def, actions, operations \\ nil)
-      when is_map(tool_def) and is_list(actions) do
-    tool_def =
-      case tool_def do
-        %{"inputSchema" => schema} ->
-          Map.put(tool_def, "inputSchema", restrict_schema(schema, actions, operations))
-
-        _ ->
-          tool_def
-      end
-
-    case tool_def["annotations"] do
-      %{actions: declared} = annotations ->
-        Map.put(tool_def, "annotations", %{annotations | actions: Map.take(declared, actions)})
-
-      _ ->
-        tool_def
-    end
-  end
-
-  defp restrict_schema(schema, actions, operations) when is_list(operations) do
-    kept = Enum.filter(operations, &(&1.action in actions))
-    Map.merge(schema, Prima.Operation.schema(kept))
-  end
-
-  defp restrict_schema(schema, actions, nil),
-    do: Prima.Operation.restrict_schema(schema, actions)
 end

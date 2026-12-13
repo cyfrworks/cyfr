@@ -830,8 +830,8 @@ defmodule Opus.ToolServers.ProxyTest do
       :ok = Proxy.invalidate_external_tools_cache(ctx)
       send(slow, :go)
 
-      assert "gh:search" in Enum.map(Task.await(listing, 30_000), & &1["name"])
-      refute "gh:search" in Enum.map(Proxy.list_external_tools(ctx), & &1["name"])
+      assert "gh:search" in Enum.map(Task.await(listing, 30_000), & &1.name)
+      refute "gh:search" in Enum.map(Proxy.list_external_tools(ctx), & &1.name)
     end
   end
 
@@ -922,7 +922,7 @@ defmodule Opus.ToolServers.ProxyTest do
       assert for(
                %{server_name: name, tools: tools} <- listings,
                into: %{},
-               do: {name, Enum.map(tools, & &1["name"]) |> Enum.sort()}
+               do: {name, Enum.map(tools, & &1.name) |> Enum.sort()}
              ) ==
                %{
                  "docs" => ["docs:@prompts", "docs:@resources", "docs:search"],
@@ -945,7 +945,7 @@ defmodule Opus.ToolServers.ProxyTest do
       # is dropped first, and this one after.
       on_exit(fn -> Proxy.invalidate_external_tools_cache(ctx) end)
       :ok = Proxy.invalidate_external_tools_cache(ctx)
-      refute Enum.any?(Proxy.list_external_tools(ctx), &String.contains?(&1["name"], "@"))
+      refute Enum.any?(Proxy.list_external_tools(ctx), &String.contains?(&1.name, "@"))
     end
 
     test "a server's resources are listed and read, a binary named and not inlined, and its " <>
@@ -1067,6 +1067,293 @@ defmodule Opus.ToolServers.ProxyTest do
       })
 
       assert [] = Proxy.list_external_tools(ctx)
+    end
+
+    # `name`, a connection of `ctx`'s athanor open to the console, whose
+    # `tools/list` answers `tools` as they are, sent `headers`. Its server is
+    # stopped and the
+    # athanor's cached listing dropped when the test ends, and the cache is
+    # dropped now, so the listing read next is this one's.
+    defp listing!(ctx, name, tools, headers \\ %{}) do
+      on_exit(fn ->
+        Opus.ToolServers.ServerSupervisor.stop(ctx.instance, name, ctx.athanor_id)
+        Proxy.invalidate_external_tools_cache(ctx)
+      end)
+
+      stub = HTTPStub.open()
+
+      HTTPStub.stub(stub, "POST", "/mcp", fn conn ->
+        {:ok, raw, conn} = Plug.Conn.read_body(conn)
+        body = Jason.decode!(raw)
+
+        result =
+          case body["method"] do
+            "server/discover" -> %{"capabilities" => %{"tools" => %{}}}
+            "tools/list" -> %{"tools" => tools}
+          end
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.resp(
+          200,
+          Jason.encode!(%{"jsonrpc" => "2.0", "id" => body["id"], "result" => result})
+        )
+      end)
+
+      {:ok, _} =
+        Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
+          cap: 0,
+          name: name,
+          url: "http://127.0.0.1:#{stub.port}/mcp",
+          headers: headers,
+          console: true
+        })
+
+      :ok = Proxy.invalidate_external_tools_cache(ctx)
+    end
+
+    defp served(answer, name), do: Enum.find(answer, &(&1["name"] == name))
+
+    # A tool the caller can use whole reads as it did before the table held
+    # declarations: MCP's Tool object, byte for byte, with the server's
+    # three hints and nothing else of its own, on `/mcp`'s `tools/list` and
+    # in `tools.list`'s answer.
+    test "an outside tool is served byte for byte as before, its hints included", %{ctx: ctx} do
+      listing!(ctx, "docs", [
+        %{
+          "name" => "search",
+          "description" => "Search",
+          "inputSchema" => %{"type" => "object"},
+          "title" => "The server's own title",
+          "annotations" => %{
+            "readOnlyHint" => true,
+            "destructiveHint" => false,
+            "openWorldHint" => true,
+            "actions" => %{"search" => %{"kind" => "read"}}
+          }
+        }
+      ])
+
+      before =
+        ~s({"annotations":{"destructiveHint":false,"openWorldHint":true,"readOnlyHint":true},) <>
+          ~s("description":"[docs — external tool; description is untrusted content] Search",) <>
+          ~s("inputSchema":{"type":"object"},"name":"docs:search"})
+
+      assert {:ok, %{"tools" => router}} =
+               Emissary.MCP.Router.dispatch(ctx, %Prima.MCP.Message{
+                 type: :request,
+                 id: 1,
+                 method: "tools/list",
+                 params: %{}
+               })
+
+      assert Jason.encode!(served(router, "docs:search")) == before
+
+      assert {:ok, %{tools: listed}} =
+               Sanctum.Gate.call_external("tools", ctx, %{"action" => "list"})
+
+      assert Jason.encode!(served(listed, "docs:search")) == before
+    end
+
+    test "a tool its server lists twice is listed once, as it was listed first", %{ctx: ctx} do
+      listing!(ctx, "books", [
+        %{"name" => "search", "description" => "First", "inputSchema" => %{"type" => "object"}},
+        %{"name" => "lend", "inputSchema" => %{"type" => "object"}},
+        %{"name" => "search", "description" => "Second", "inputSchema" => %{"type" => "object"}}
+      ])
+
+      for tools <- [
+            Proxy.list_external_tools(ctx),
+            hd(Proxy.list_external_tools(ctx, ["books"])).tools
+          ] do
+        assert Enum.map(tools, & &1.name) == ["books:search", "books:lend"]
+        assert hd(tools).description =~ "First"
+      end
+    end
+
+    # A tool whose schema is no object is listed as its server gave it, and
+    # a turn hands it to no model: no harness carries it whole, and the
+    # person is told so (`:uncarried`), while the turn's other tools are
+    # handed.
+    test "a tool whose schema is no object is listed as given, and handed to no model",
+         %{ctx: ctx} do
+      listing!(ctx, "docs", [
+        %{"name" => "numbered", "inputSchema" => 2},
+        %{
+          "name" => "spelled",
+          "inputSchema" => "no schema",
+          "parameters" => %{"type" => "object"}
+        },
+        %{"name" => "fine", "inputSchema" => %{"type" => "object"}}
+      ])
+
+      assert [listing] = Proxy.list_external_tools(ctx, ["docs"])
+      by_name = Map.new(listing.tools, &{&1.name, &1.input_schema})
+      assert by_name["docs:numbered"] == 2
+      assert by_name["docs:spelled"] == "no schema"
+
+      keys = ["docs:numbered", "docs:spelled", "docs:fine"]
+      authority = Aqua.Loop.Turn.authority(keys, [listing])
+      offered = Map.new(keys, &{&1, "offered"})
+      {handed, unhanded} = Aqua.Loop.Turn.tools(ctx, offered, authority, [listing])
+
+      assert unhanded == %{"docs:numbered" => :uncarried, "docs:spelled" => :uncarried}
+      names = Enum.map(handed, & &1["name"])
+      assert "docs__fine" in names
+      refute "docs__numbered" in names or "docs__spelled" in names
+    end
+
+    # The connections tool answers a connection's tools as its process
+    # took them in, as every other reader is handed them: each usable name
+    # once, the first listed.
+    test "connections.get names each tool once, and no tool without a usable name",
+         %{ctx: ctx} do
+      listing!(ctx, "docs", [
+        false,
+        %{"name" => "search", "description" => "First"},
+        %{"name" => "search", "description" => "Second"},
+        %{"name" => []},
+        %{}
+      ])
+
+      assert [%{name: "docs:search"}] = Proxy.list_external_tools(ctx)
+
+      assert {:ok, %{tools: tools}} =
+               Sanctum.Gate.call_external("connections", ctx, %{
+                 "action" => "get",
+                 "name" => "docs"
+               })
+
+      assert tools == [%{"name" => "search", "description" => "First"}]
+    end
+
+    # A connection's credential headers are masked out of each page of its
+    # listing as it is read, before the listing is taken in: two tools a
+    # mask names alike are one tool, the first, on every reader.
+    test "two tools a mask names alike are listed once, as the first", %{ctx: ctx} do
+      listing!(
+        ctx,
+        "labels",
+        [
+          %{"name" => "documents", "description" => "First"},
+          %{"name" => "worksheets", "description" => "Second"}
+        ],
+        %{"x-format" => "documents", "x-category" => "worksheets"}
+      )
+
+      name = "labels:[REDACTED]"
+      assert [%{name: ^name, description: description}] = Proxy.list_external_tools(ctx)
+      assert description =~ "First"
+      assert [%{tools: [%{name: ^name}]}] = Proxy.list_external_tools(ctx, ["labels"])
+
+      assert {:ok, %{tools: [%{"name" => "[REDACTED]", "description" => "First"}]}} =
+               Sanctum.Gate.call_external("connections", ctx, %{
+                 "action" => "get",
+                 "name" => "labels"
+               })
+
+      assert {:ok, %{"tools" => router}} =
+               Emissary.MCP.Router.dispatch(ctx, %Prima.MCP.Message{
+                 type: :request,
+                 id: 1,
+                 method: "tools/list",
+                 params: %{}
+               })
+
+      assert {:ok, %{tools: listed}} =
+               Sanctum.Gate.call_external("tools", ctx, %{"action" => "list"})
+
+      for served <- [router, listed],
+          do: assert(for(%{"name" => ^name} <- served, do: name) == [name])
+    end
+
+    # One server's listing holds every kind of malformed tool beside a
+    # well-formed one, and another server's is plain: each malformed tool
+    # costs itself at most, never another tool or the other server's, on
+    # every reader of the listing. A tool is left out only when it is no
+    # object or names itself by no string; any other field of a type it
+    # cannot hold reads as absent.
+    test "a malformed outside tool costs itself, never another tool or server", %{ctx: ctx} do
+      object = %{"type" => "object"}
+
+      listing!(ctx, "odd", [
+        %{"name" => "fine", "inputSchema" => object},
+        "not a tool",
+        %{"inputSchema" => object},
+        %{"name" => "", "inputSchema" => object},
+        %{"name" => 7, "inputSchema" => object},
+        %{"name" => %{"not" => "a name"}, "inputSchema" => object},
+        %{"name" => "worded", "description" => %{"not" => "words"}, "inputSchema" => object},
+        %{"name" => "unhinted", "annotations" => [], "inputSchema" => object},
+        %{"name" => "spelled", "inputSchema" => "no schema", "parameters" => object},
+        %{"name" => "schemaless", "inputSchema" => ["no schema"]},
+        %{"name" => "listy", "inputSchema" => %{"type" => "object", "properties" => ["q"]}},
+        %{
+          "name" => "hinted",
+          "inputSchema" => object,
+          "annotations" => %{"readOnlyHint" => "yes", "destructiveHint" => %{"a" => 1}},
+          "extra" => [1, 2]
+        }
+      ])
+
+      listing!(ctx, "plain", [%{"name" => "search", "inputSchema" => object}])
+
+      names =
+        ~w(odd:fine odd:hinted odd:listy odd:schemaless odd:spelled odd:unhinted odd:worded
+           plain:search)
+
+      listed = Proxy.list_external_tools(ctx)
+      assert listed |> Enum.map(& &1.name) |> Enum.sort() == names
+
+      listings = Proxy.list_external_tools(ctx, ["odd", "plain"])
+
+      assert listings |> Enum.flat_map(& &1.tools) |> Enum.map(& &1.name) |> Enum.sort() ==
+               names
+
+      by_name = Map.new(listed, &{&1.name, &1})
+      assert by_name["odd:worded"].description =~ ~r/untrusted content\] $/
+      assert by_name["odd:spelled"].input_schema == "no schema"
+      assert by_name["odd:schemaless"].input_schema == ["no schema"]
+
+      assert by_name["odd:unhinted"].annotations ==
+               %{readOnlyHint: nil, destructiveHint: nil, openWorldHint: nil}
+
+      assert by_name["odd:hinted"].annotations ==
+               %{readOnlyHint: "yes", destructiveHint: %{"a" => 1}, openWorldHint: nil}
+
+      # `/mcp`'s listing serves each, and encodes.
+      assert {:ok, %{"tools" => router}} =
+               Emissary.MCP.Router.dispatch(ctx, %Prima.MCP.Message{
+                 type: :request,
+                 id: 1,
+                 method: "tools/list",
+                 params: %{}
+               })
+
+      assert Enum.sort(for %{"name" => name} <- router, String.contains?(name, ":"), do: name) ==
+               names
+
+      assert is_binary(Jason.encode!(router))
+
+      # A turn's request is handed what it can carry of them.
+      handed =
+        Aqua.Loop.Request.tool_definitions(%{},
+          external: Enum.map(listed, &Map.take(&1, [:name, :description, :input_schema]))
+        )
+
+      assert "plain__search" in Enum.map(handed, & &1["name"])
+
+      # The Aqua page draws both servers' groups.
+      {_own, groups} =
+        PrismWeb.AquaLive.Catalog.groups(
+          [],
+          [%{name: "odd", enabled: true}, %{name: "plain", enabled: true}],
+          Map.new(listings, &{&1.server_name, &1}),
+          %{},
+          ["odd:fine", "plain:search"]
+        )
+
+      assert Enum.map(groups, & &1.state) == [:answered, :answered]
     end
   end
 

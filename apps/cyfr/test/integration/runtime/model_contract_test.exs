@@ -510,8 +510,8 @@ defmodule Cyfr.ModelContractTest do
     # A catalog tool's schema is the one the gate derives for the actions the
     # soul is offered, and nothing it is not offered is named.
     for {name, actions} <- [{"notes", ~w(keep list read search)}, {"system", ~w(status)}] do
-      {:ok, definition} = Sanctum.Catalog.get_tool(name)
-      derived = Sanctum.Catalog.restrict_tool(definition, actions)["inputSchema"]
+      {:ok, declared} = Sanctum.Catalog.get_tool(name)
+      derived = Prima.Operation.restrict(declared, actions).input_schema
       given = Jason.decode!(Enum.find(tools, &(&1["name"] == name))["parameters"])
 
       assert given == Jason.decode!(Jason.encode!(derived))
