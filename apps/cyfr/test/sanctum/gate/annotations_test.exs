@@ -18,11 +18,10 @@ defmodule Sanctum.Gate.AnnotationsTest do
 
   @provider_shape %{name: "thing", input_schema: %{}, annotations: %{actions: @actions}}
   @meta_shape %{annotations: %{actions: @actions}, description: "cached"}
-  @wire_shape %{"name" => "thing", "inputSchema" => %{}, "annotations" => %{actions: @actions}}
 
-  @sources [@provider_shape, @meta_shape, @wire_shape]
+  @sources [@provider_shape, @meta_shape]
 
-  test "every accessor answers the same across all three source shapes" do
+  test "every accessor answers the same across a declaration and the table's entry" do
     for source <- @sources do
       assert Annotations.actions_of(source) == @actions
       assert Annotations.annotation(source, "create") == @annotation
@@ -40,8 +39,10 @@ defmodule Sanctum.Gate.AnnotationsTest do
     end
 
     assert Annotations.actions_of(%{}) == %{}
-    assert Annotations.actions_of(%{"annotations" => nil}) == %{}
     assert Annotations.actions_of(%{annotations: nil}) == %{}
+    # MCP's spelling is no declaration's, and a proxied tool's hints are no actions.
+    assert Annotations.actions_of(%{"annotations" => %{actions: @actions}}) == %{}
+    assert Annotations.actions_of(%{annotations: %{readOnlyHint: true}}) == %{}
     assert Annotations.planes(%{}, "x") == []
   end
 

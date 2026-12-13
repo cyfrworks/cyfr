@@ -43,15 +43,14 @@ defmodule Sanctum.Gate.FacadeTest do
     assert exported() |> Keyword.keys() |> Enum.uniq() |> Enum.sort() == Enum.sort(sites)
   end
 
-  test "annotations read on Sanctum.Annotations in either spelling" do
-    for source <- [%{annotations: %{actions: @actions}}, %{"annotations" => %{actions: @actions}}] do
-      assert Sanctum.Annotations.actions_of(source) == @actions
-      assert Sanctum.Annotations.kind(source, "read") == :read
-      assert Sanctum.Annotations.kind(source, "nope") == nil
-      assert Sanctum.Annotations.recovery(source, "read") == :replay_safe
-      # A write annotated replay-safe is not.
-      assert Sanctum.Annotations.recovery(source, "write") == nil
-    end
+  test "annotations read on Sanctum.Annotations from a declaration" do
+    source = %{annotations: %{actions: @actions}}
+    assert Sanctum.Annotations.actions_of(source) == @actions
+    assert Sanctum.Annotations.kind(source, "read") == :read
+    assert Sanctum.Annotations.kind(source, "nope") == nil
+    assert Sanctum.Annotations.recovery(source, "read") == :replay_safe
+    # A write annotated replay-safe is not.
+    assert Sanctum.Annotations.recovery(source, "write") == nil
 
     assert Sanctum.Annotations.actions_of(%{}) == %{}
   end
@@ -74,19 +73,19 @@ defmodule Sanctum.Gate.FacadeTest do
     end
 
     test "a catalogued tool answers from its annotation and its action enum" do
-      {:ok, tool_def} = Sanctum.Catalog.get_tool("system")
+      {:ok, declared} = Sanctum.Catalog.get_tool("system")
 
       assert Sanctum.Catalog.tool_kind("system", "status") == :read
       assert Sanctum.Catalog.tool_kind("system", "notify") == :write
 
       assert Sanctum.Catalog.tool_kind("system", "status") ==
-               Sanctum.Annotations.kind(tool_def, "status")
+               Sanctum.Annotations.kind(declared, "status")
 
       # An action the tool does not declare has no kind, and no default.
       assert Sanctum.Catalog.tool_kind("system", "reboot") == nil
 
       assert Sanctum.Catalog.tool_actions("system") ==
-               get_in(tool_def, ["inputSchema", "properties", "action", "enum"])
+               get_in(declared.input_schema, ["properties", "action", "enum"])
 
       assert "status" in Sanctum.Catalog.tool_actions("system")
     end

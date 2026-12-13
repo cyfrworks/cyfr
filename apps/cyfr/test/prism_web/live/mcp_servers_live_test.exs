@@ -218,6 +218,70 @@ defmodule PrismWeb.McpServersLiveTest do
     refute has_element?(view, ~s([data-settings="fs"] [name="command"]))
   end
 
+  # A server whose listing holds a tool of a wrong shape: its Settings
+  # draw the rest of its tools, from the list its process took in, which
+  # every reader is handed.
+  test "Settings draw a server's tools though one of its listing is malformed",
+       %{conn: conn, athanor: athanor} do
+    stub = HTTPStub.open()
+
+    HTTPStub.stub(stub, "POST", "/mcp", fn conn ->
+      {:ok, body, conn} = Plug.Conn.read_body(conn)
+      request = Jason.decode!(body)
+
+      result =
+        case request["method"] do
+          "server/discover" ->
+            %{"capabilities" => %{"tools" => %{}}}
+
+          "tools/list" ->
+            %{
+              "tools" => [
+                nil,
+                %{"name" => "fine", "description" => "Fine words"},
+                %{"name" => "other", "description" => %{"bad" => true}}
+              ]
+            }
+        end
+
+      conn
+      |> Plug.Conn.put_resp_content_type("application/json")
+      |> Plug.Conn.resp(
+        200,
+        Jason.encode!(%{"jsonrpc" => "2.0", "id" => request["id"], "result" => result})
+      )
+    end)
+
+    stop_on_exit(athanor, ["docs"])
+
+    {:ok, _} =
+      Arca.ConnectionStorage.insert(ctx(athanor), %{
+        cap: 0,
+        name: "docs",
+        url: "http://127.0.0.1:#{stub.port}/mcp"
+      })
+
+    # The listing read once, which starts the server and waits for its tools.
+    reader =
+      Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
+        athanor_id: athanor.id,
+        scope: :athanor,
+        via: :system
+      )
+
+    on_exit(fn -> Opus.ToolServers.Proxy.invalidate_external_tools_cache(reader) end)
+    :ok = Opus.ToolServers.Proxy.invalidate_external_tools_cache(reader)
+
+    assert ["docs:fine", "docs:other"] ==
+             reader |> Opus.ToolServers.Proxy.list_external_tools() |> Enum.map(& &1.name)
+
+    {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+    html = settings!(view, "docs")
+
+    assert html =~ "Fine words"
+    assert has_element?(view, ~s([data-test="tools"]), "other")
+  end
+
   test "?name= opens that row's Settings", %{conn: conn, athanor: athanor} do
     {:ok, _} =
       Arca.ConnectionStorage.insert(ctx(athanor), %{

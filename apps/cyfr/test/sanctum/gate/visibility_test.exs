@@ -10,39 +10,11 @@ defmodule Sanctum.Gate.VisibilityTest do
   alias Sanctum.Visibility
   alias Sanctum.Context
 
-  # Derive fixtures from Catalog.list_tools/0 to check the definitions served at runtime.
+  # Derive fixtures from Catalog.list_tools/0, the declarations discovery narrows.
 
-  defp live_tools do
-    Catalog.list_tools()
-    |> Enum.reject(&String.contains?(&1["name"], ":"))
-  end
+  defp live_tools, do: Catalog.list_tools()
 
-  defp live_tool(name), do: Enum.find(live_tools(), &(&1["name"] == name))
-
-  defp make_tool(name, actions, annotations \\ nil) do
-    %{
-      "name" => name,
-      "description" => "Test tool: #{name}",
-      "inputSchema" => %{
-        "type" => "object",
-        "properties" => %{
-          "action" => %{"type" => "string", "enum" => actions}
-        },
-        "required" => ["action"]
-      }
-    }
-    |> then(fn tool ->
-      if annotations, do: Map.put(tool, "annotations", annotations), else: tool
-    end)
-  end
-
-  defp make_tool_no_actions(name) do
-    %{
-      "name" => name,
-      "description" => "External tool: #{name}",
-      "inputSchema" => %{"type" => "object", "properties" => %{}}
-    }
-  end
+  defp live_tool(name), do: Enum.find(live_tools(), &(&1.name == name))
 
   defp ctx_with(permissions, auth_method \\ :api_key) do
     Context.build(
@@ -92,15 +64,13 @@ defmodule Sanctum.Gate.VisibilityTest do
     match?(%{auth: :anonymous}, Annotations.annotation(meta, action))
   end
 
-  defp action_enum(tool_def) do
-    get_in(tool_def, ["inputSchema", "properties", "action", "enum"])
-  end
+  defp action_enum(tool), do: Enum.map(tool.operations, & &1.action)
 
   defp visible_actions(name, ctx), do: shown_actions(live_tool(name), ctx)
 
   defp shown_actions(tool_def, ctx) do
     case Visibility.filter_for_context([tool_def], ctx) do
-      [tool] -> action_enum(tool) || []
+      [tool] -> action_enum(tool)
       [] -> []
     end
   end
@@ -130,7 +100,7 @@ defmodule Sanctum.Gate.VisibilityTest do
       names =
         live_tools()
         |> Visibility.filter_for_context(ctx_with([:execute]))
-        |> Enum.map(& &1["name"])
+        |> Enum.map(& &1.name)
 
       refute "key" in names
       refute "record" in names
@@ -157,7 +127,7 @@ defmodule Sanctum.Gate.VisibilityTest do
   describe "no permissions context" do
     test "sees only open and anonymous actions" do
       ctx = ctx_with([])
-      names = live_tools() |> Visibility.filter_for_context(ctx) |> Enum.map(& &1["name"])
+      names = live_tools() |> Visibility.filter_for_context(ctx) |> Enum.map(& &1.name)
 
       assert "aqua" in names
       assert "system" in names
@@ -202,6 +172,35 @@ defmodule Sanctum.Gate.VisibilityTest do
       assert "cleanup" in visible_actions("retention", ctx_with([:admin]))
       assert "set" in visible_actions("retention", ctx_with([:storage_write]))
     end
+
+    # A key holding `retention.get` alone is shown what that one read
+    # takes: no argument of `set` or `cleanup`, and the hints of a read.
+    # Every retention action in reach, it is shown the tool whole.
+    test "a key holding one action of a tool is shown that action's arguments and hints alone" do
+      retention = live_tool("retention")
+
+      assert ["settings", "cleanup_type", "dry_run"] --
+               Map.keys(retention.input_schema["properties"]) == []
+
+      assert %{readOnlyHint: false, destructiveHint: true} = retention.annotations
+
+      [shown] = Visibility.filter_for_context([retention], ctx_with([:storage_read]))
+
+      assert shown.input_schema["properties"] == %{
+               "action" => %{"type" => "string", "enum" => ["get"]}
+             }
+
+      assert shown.input_schema["required"] == ["action"]
+      assert %{readOnlyHint: true, destructiveHint: false, actions: actions} = shown.annotations
+      assert Map.keys(actions) == ["get"]
+      assert Enum.map(shown.operations, & &1.action) == ["get"]
+
+      assert Map.drop(shown, [:input_schema, :annotations, :operations]) ==
+               Map.drop(retention, [:input_schema, :annotations, :operations])
+
+      whole = ctx_with([:storage_read, :storage_write, :admin])
+      assert Visibility.filter_for_context([retention], whole) == [retention]
+    end
   end
 
   # ============================================================================
@@ -212,7 +211,7 @@ defmodule Sanctum.Gate.VisibilityTest do
     test "a signed-in session sees the whole vault surface, and no profile tool" do
       ctx = ctx_with([], :session)
       assert length(visible_actions("vault", ctx)) == 10
-      assert visible_actions("profile", ctx) == []
+      assert live_tool("profile") == nil
 
       # Moving a provider's default needs the session and nothing more
       # (`consent: :interactive`, no fresh confirmation): a session sees it,
@@ -260,38 +259,6 @@ defmodule Sanctum.Gate.VisibilityTest do
 
       session_chain = Context.enter_guest(ctx_with([], :session))
       assert visible_actions("vault", session_chain) != []
-    end
-  end
-
-  # ============================================================================
-  # Structural behavior (hand fixtures)
-  # ============================================================================
-
-  describe "unclassified actions are invisible (default-deny pin)" do
-    test "a tool without annotations is hidden from everyone" do
-      tools = [make_tool("imaginary", ["made_up_action"])]
-      assert Visibility.filter_for_context(tools, anonymous_ctx()) == []
-      assert Visibility.filter_for_context(tools, ctx_with([:admin, :execute])) == []
-    end
-
-    test "an unannotated action is pruned from a tool that keeps its declared ones" do
-      annotations = %{actions: %{"status" => %{kind: :read, planes: [:external]}}}
-      tools = [make_tool("imaginary", ["status", "made_up_action"], annotations)]
-
-      [tool] = Visibility.filter_for_context(tools, ctx_with([]))
-      assert action_enum(tool) == ["status"]
-    end
-  end
-
-  describe "external tools" do
-    test "a tool with no action enum passes through for authenticated callers" do
-      ext = make_tool_no_actions("notion:create_page")
-      assert Visibility.filter_for_context([ext], ctx_with([])) == [ext]
-    end
-
-    test "a tool with no action enum is hidden from anonymous callers" do
-      ext = make_tool_no_actions("notion:create_page")
-      assert Visibility.filter_for_context([ext], anonymous_ctx()) == []
     end
   end
 
@@ -363,7 +330,7 @@ defmodule Sanctum.Gate.VisibilityTest do
 
       {disagreements, seen} =
         for tool_def <- live_tools(),
-            name = tool_def["name"],
+            name = tool_def.name,
             {:ok, {_module, meta}} = Catalog.lookup(name),
             ctx <- callers,
             reduce: {[], MapSet.new()} do
@@ -371,7 +338,7 @@ defmodule Sanctum.Gate.VisibilityTest do
             shown = shown_actions(tool_def, ctx)
             in_chain? = ctx.plane == :guest
 
-            for action <- action_enum(tool_def) || [],
+            for action <- action_enum(tool_def),
                 not in_chain? or Catalog.chain_reachable?(name, action),
                 reduce: acc do
               {disagreements, seen} ->
@@ -455,10 +422,17 @@ defmodule Sanctum.Gate.VisibilityTest do
     end
   end
 
-  # One action, `probe.act`, carrying `annotation`: its wire definition,
-  # which discovery reads, and its table entry, which the gate reads.
-  defp probe_tool(nil), do: make_tool("probe", ["act"])
-  defp probe_tool(annotation), do: make_tool("probe", ["act"], %{actions: %{"act" => annotation}})
+  # One action, `probe.act`, carrying `annotation`: its declaration, which
+  # discovery narrows, and its table entry, which the gate reads.
+  defp probe_tool(annotation) do
+    %{
+      name: "probe",
+      description: "Test tool: probe",
+      input_schema: %{"type" => "object"},
+      operations: [%{action: "act"}],
+      annotations: %{actions: %{"act" => annotation}}
+    }
+  end
 
   defp probe_meta(nil), do: %{}
   defp probe_meta(annotation), do: %{annotations: %{actions: %{"act" => annotation}}}
@@ -556,11 +530,16 @@ defmodule Sanctum.Gate.VisibilityTest do
              "the gate answers other than its checks name in " <> sample(differing)
     end
 
+    # A declaration's every action carries its annotation
+    # (`Prima.Operation.tool/2`), so discovery is asked of annotated ones.
     test "discovery shows exactly what the gate admits, over every annotation and caller" do
       callers = synthetic_callers()
 
       disagreements =
-        for annotation <- synthetic_annotations(), ctx <- callers, reduce: [] do
+        for annotation <- synthetic_annotations(),
+            annotation != nil,
+            ctx <- callers,
+            reduce: [] do
           acc ->
             shown = shown?(annotation, ctx)
             answer = gate(annotation, ctx)
@@ -578,8 +557,8 @@ defmodule Sanctum.Gate.VisibilityTest do
     test "the anonymous set is exactly session, the health check, a pairing's completion and a certificate's renewal" do
       anonymous =
         for tool_def <- live_tools(),
-            name = tool_def["name"],
-            action <- action_enum(tool_def) || [],
+            name = tool_def.name,
+            action <- action_enum(tool_def),
             anonymous?(name, action),
             into: MapSet.new() do
           "#{name}.#{action}"
@@ -596,13 +575,13 @@ defmodule Sanctum.Gate.VisibilityTest do
     test "an uncredentialed caller is shown only what it may call" do
       filtered = Visibility.filter_for_context(live_tools(), anonymous_ctx())
 
-      for tool <- filtered, action <- action_enum(tool) || [] do
-        assert anonymous?(tool["name"], action),
-               "discovery offered #{tool["name"]}.#{action} to an anonymous caller, " <>
+      for tool <- filtered, action <- action_enum(tool) do
+        assert anonymous?(tool.name, action),
+               "discovery offered #{tool.name}.#{action} to an anonymous caller, " <>
                  "which tools/call refuses"
       end
 
-      names = Enum.map(filtered, & &1["name"])
+      names = Enum.map(filtered, & &1.name)
       assert "session" in names
       assert "system" in names
       refute "aqua" in names
