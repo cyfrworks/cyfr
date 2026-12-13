@@ -318,7 +318,6 @@ defmodule Arca.SharedMessages do
   @spec search(Prima.Actor.t(), String.t(), String.t(), String.t(), pos_integer()) ::
           {:ok, [row()]}
           | {:error, :not_found | :cross_tenant | :database_error | :instance_closed}
-  # arca:unscoped-ok a shared thread is no athanor's; its lines are read through the reader's own seat.
   def search(%Prima.Actor{scope: :platform} = actor, thread_id, user_id, needle, limit)
       when is_binary(thread_id) and is_binary(user_id) and is_binary(needle) and needle != "" and
              is_integer(limit) and limit > 0 do
@@ -337,6 +336,7 @@ defmodule Arca.SharedMessages do
   # One page of the lines older than `before`, newest first, joined to the
   # reader's open seat: no row at all is no such seat, and a row with no
   # line is a seat with nothing older.
+  # arca:unscoped-ok a shared thread is no athanor's; its lines are read through the reader's own seat.
   # arca:db-raise-ok inside the caller's rescue.
   defp search_pages(thread_id, user_id, needle, limit, before, found) do
     line = dynamic([m, _t, s], s.thread_id == m.thread_id and s.kind == "text")
