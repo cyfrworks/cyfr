@@ -849,7 +849,7 @@ defmodule PrismWeb.SchedulesLive do
                     name="reference"
                     value={@form[:reference].value}
                     phx-debounce="blur"
-                    placeholder="r:local.weather:1.0.0"
+                    placeholder="r:local.http:2.0.4"
                     required
                     class="font-mono"
                   />
@@ -864,7 +864,7 @@ defmodule PrismWeb.SchedulesLive do
                   name="function"
                   value={@form[:function].value}
                   required
-                  placeholder="api#forecast"
+                  placeholder="api#read"
                   class="font-mono"
                 />
               </div>
@@ -875,7 +875,7 @@ defmodule PrismWeb.SchedulesLive do
                 <.input
                   name="args"
                   value={@form[:args].value}
-                  placeholder='{"city":"Lisbon"}'
+                  placeholder='{"url":"https://example.com"}'
                   class="font-mono"
                 />
               </div>
@@ -951,10 +951,10 @@ defmodule PrismWeb.SchedulesLive do
                   Next Run
                 </th>
                 <th class="w-[10%] px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                  Last Run
+                  Last Success
                 </th>
                 <th class="w-[6%] px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                  Runs
+                  Results
                 </th>
                 <th class="w-[10%] px-4 py-3 text-right text-xs font-medium uppercase tracking-wider text-gray-500">
                 </th>
@@ -1047,9 +1047,11 @@ defmodule PrismWeb.SchedulesLive do
                     </span>
                   </td>
                   <td class="px-4 py-3 text-sm text-gray-300">
-                    <span>{f(sched, :run_count) || 0}</span>
-                    <span :if={(f(sched, :error_count) || 0) > 0} class="text-red-400 ml-1">
-                      ({f(sched, :error_count)} err)
+                    <span data-test="schedule-results" class="whitespace-nowrap">
+                      Successes {f(sched, :run_count) || 0} ·
+                      <span class={(f(sched, :error_count) || 0) > 0 && "text-red-400"}>
+                        errors {f(sched, :error_count) || 0}
+                      </span>
                     </span>
                     <p :if={f(sched, :last_error)} class="mt-1 text-xs text-red-400 break-words">
                       <.said id={"said-#{f(sched, :schedule_id)}"} line={f(sched, :last_error)} />

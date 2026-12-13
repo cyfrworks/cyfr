@@ -180,7 +180,10 @@ defmodule Sanctum.Providers.Webhook do
           permission: :admin,
           words: %{
             title: "Replace the secret of the webhook",
-            sentence: "Deliveries signed with the old secret stop running now."
+            sentence:
+              "Deliveries signed with the old secret keep running for " <>
+                "#{Sanctum.Webhook.previous_secret_grace_hours()} hours. " <>
+                "To end them now, revoke the webhook."
           }
         ),
         Operation.new(

@@ -41,7 +41,11 @@ defmodule PrismWeb.TipsLiveTest do
     {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/tips")
 
     assert List.keyfind(TipsLive.show_me(), "aqua", 0) == {"aqua", "/aqua#aqua-programs"}
-    assert has_element?(view, "#tip-aqua strong", "Set up Aqua")
+    # The tip names the page's own controls, each one the page draws.
+    for control <- ["Programs and keys", "Set up", "New crew member", "Run Aqua on"],
+        do: assert(has_element?(view, "#tip-aqua strong", control))
+
+    refute render(view) =~ "Set up Aqua"
 
     [free] =
       for %{sign_in: :optional, title: title} <- Opus.Programs.Definition.brains(), do: title
@@ -49,7 +53,7 @@ defmodule PrismWeb.TipsLiveTest do
     assert has_element?(
              view,
              "#tip-aqua",
-             "tick #{free}: its own free models need no key and no sign-in"
+             "set up #{free}: its own free models need no key and no sign-in"
            )
   end
 

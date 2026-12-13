@@ -75,6 +75,14 @@ defmodule Sanctum.Webhook do
   # ============================================================================
 
   @doc """
+  The whole hours the outgoing secret keeps verifying after a rotation,
+  which the rotation's confirmation card says before it runs
+  (`Sanctum.Providers.Webhook`).
+  """
+  @spec previous_secret_grace_hours() :: pos_integer()
+  def previous_secret_grace_hours, do: div(@previous_secret_grace_seconds, 3600)
+
+  @doc """
   Create a new webhook. Returns the plaintext secret exactly once. Its
   secret outlives the session that mints it, so issuing one is a
   sensitive change (`credential_issuance`), decided here. From a paired

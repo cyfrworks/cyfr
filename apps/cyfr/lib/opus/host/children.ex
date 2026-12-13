@@ -345,7 +345,7 @@ defmodule Opus.Host.Children do
         {:error, :lost}
 
       pid ->
-        :closed = Attempt.release(pid, sentence)
+        :closed = Attempt.release(pid, sentence, :internal)
         {:ok, true}
     end
   end

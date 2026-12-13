@@ -909,11 +909,11 @@ defmodule PrismWeb.AquaLiveTest do
         watch = Process.monitor(run)
         catalogue!(ctx, own, %{"openai" => ["recovered"]})
         {:ok, _} = Sanctum.TestContext.mark_provisioned(own)
-        settled(fn -> words(view, @key_state) == ["Connected · one model"] end, "the fill's list")
+        settled(fn -> words(view, @key_state) == ["one model listed"] end, "the fill's list")
 
         refuse_status(first)
         assert_receive {:DOWN, ^watch, :process, ^run, _}, 2_000
-        assert words(view, @key_state) == ["Connected · one model"]
+        assert words(view, @key_state) == ["one model listed"]
         refute has_element?(view, @models_unread)
       end)
     end
@@ -928,7 +928,7 @@ defmodule PrismWeb.AquaLiveTest do
         settled(fn -> has_element?(view, @models_unread) end, "the unread list")
         catalogue!(ctx, own, %{"openai" => ["recovered"]})
         {:ok, _} = Sanctum.TestContext.mark_provisioned(own)
-        settled(fn -> words(view, @key_state) == ["Connected · one model"] end, "the fill's list")
+        settled(fn -> words(view, @key_state) == ["one model listed"] end, "the fill's list")
         refute has_element?(view, @models_unread)
       end)
     end
@@ -961,6 +961,65 @@ defmodule PrismWeb.AquaLiveTest do
       athanor = seated_athanor()
       ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
       {:ok, conn: conn, ctx: ctx, athanor: athanor}
+    end
+
+    # A member on a key says what the page read of its key: a brain that
+    # declares no need needs none, and nothing is called saved in an empty
+    # Vault.
+    test "a member on a brain that needs no key says so, never that a key is saved",
+         %{conn: conn, ctx: ctx} do
+      soul_on_open!(ctx)
+      assert {:ok, []} = Sanctum.Vault.list(ctx)
+      assert {:ok, [%{need: nil}]} = Aqua.providers(ctx)
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      member = ~s(#aqua-card-brain [data-test="member-state"])
+      header = ~s(#aqua-header [data-test="aqua-state"])
+      settled(fn -> words(view, member) == ["No key needed"] end, "the member's word")
+      assert words(view, header) == ["No key needed"]
+    end
+
+    # The Vault announces each change of an entry: a page already open reads
+    # the key again, and says what a page opened now says.
+    test "a key revoked or deleted in another view is read again on the open page",
+         %{conn: conn, ctx: ctx} do
+      aqua_shipped!(ctx)
+      entry = keyed_brain!(ctx)
+
+      {:ok, _} =
+        Cyfr.Test.AquaTool.call(ctx, %{
+          "action" => "create",
+          "name" => "Scout",
+          "title" => "Scout",
+          "brain_ref" => "r:local.openai",
+          "model" => "open-1"
+        })
+
+      {:ok, _} =
+        Cyfr.Test.AquaTool.call(ctx, %{
+          "action" => "update",
+          "name" => "aqua",
+          "member" => "Scout"
+        })
+
+      member = ~s(#aqua-card-Scout [data-test="member-state"])
+      header = ~s(#aqua-header [data-test="aqua-state"])
+      read = fn view -> {words(view, @key_state), words(view, member), words(view, header)} end
+      auth = %{ctx | origin: :interactive}
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      settled(fn -> words(view, member) == ["Key saved"] end, "the key saved")
+      assert {:ok, _} = Sanctum.Vault.revoke(auth, entry.id)
+
+      {fresh, _html} = mount_athanor(conn, "/aqua")
+      settled(fn -> words(fresh, @key_state) == ["No key"] end, "a fresh page")
+      gone = read.(fresh)
+      assert gone == {["No key"], ["Not ready"], ["Not ready"]}
+      settled(fn -> read.(view) == gone end, "the open page read again")
+
+      assert :ok = Sanctum.Vault.delete(auth, entry.id)
+      assert {:ok, []} = Sanctum.Vault.list(ctx)
+      settled(fn -> read.(view) == gone end, "after the delete")
     end
 
     # Aqua on a member whose program is not installed: Aqua's card says so
@@ -1299,6 +1358,28 @@ defmodule PrismWeb.AquaLiveTest do
       )
 
       refute has_element?(view, brain <> " button")
+
+      # Its own terminal asks for no sign-in it does not need, and, once
+      # its terminal runs, its Close says what it leaves running.
+      own_terminal!(view)
+      sign_in_terminal!(view)
+      pane = ~s(#set-up-window [data-test="set-up-own-terminal"])
+      assert has_element?(view, pane <> " h3", "Its own terminal")
+      refute has_element?(view, pane, "Sign in to OpenCode")
+      refute has_element?(view, pane, "Not signed in yet")
+
+      assert has_element?(
+               view,
+               pane <> ~s( [data-test="set-up-terminal-state"]),
+               "No sign-in needed"
+             )
+
+      assert has_element?(
+               view,
+               pane <> ~s( [data-test="set-up-terminal-close"]),
+               "Close; its terminal keeps running on the shelf"
+             )
+
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -1387,6 +1468,10 @@ defmodule PrismWeb.AquaLiveTest do
                "The program was closed."
              )
 
+      # Nothing runs on the shelf now, and Close says nothing of it.
+      close = ~s(#set-up-window [data-test="set-up-terminal-close"])
+      assert words(view, close) == ["Close"]
+
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -1427,6 +1512,9 @@ defmodule PrismWeb.AquaLiveTest do
 
       {:ok, decisions} = Arca.DecisionLog.list(Sanctum.Context.actor(ctx), tool: "programs")
       refute Enum.any?(decisions, &(&1.action == "open"))
+
+      # No terminal opened, so Close promises none on the shelf.
+      assert words(view, ~s(#set-up-window [data-test="set-up-terminal-close"])) == ["Close"]
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -2229,16 +2317,16 @@ defmodule PrismWeb.AquaLiveTest do
 
       assert has_element?(
                view,
-               ~s(#aqua-key-openai a[data-test="add-key"][href="/a/#{route}/vault"]),
+               ~s(#aqua-key-openai a[data-test="add-key"][href="/a/#{route}/vault?need=r%3Alocal.openai"]),
                "Add key"
              )
     end
 
     # The row of a brain whose key is saved, in each state the page can
     # hold for it (`PrismWeb.AquaLive.programs_panel/1`): only a provider
-    # that listed models reads connected, and only a refused key of the
+    # that listed models says how many, and only a refused key of the
     # person's own is theirs to replace.
-    test "a saved key reads one state at a time: asked, not asked yet, connected, no models, " <>
+    test "a saved key reads one state at a time: asked, not listed yet, models listed, no models, " <>
            "no answer, or not connected with the way to replace it" do
       brain = %{
         provider: "openai",
@@ -2272,10 +2360,10 @@ defmodule PrismWeb.AquaLiveTest do
 
       # The listing came back with nothing for it: no answer of the
       # person's covers its line yet.
-      assert row.(%{}) == %{state: ["Not asked yet"], replace: []}
+      assert row.(%{}) == %{state: ["Not listed yet"], replace: []}
 
       assert row.(%{models_by_provider: %{"openai" => ["m-1", "m-2"]}}) ==
-               %{state: ["Connected · 2 models"], replace: []}
+               %{state: ["2 models listed"], replace: []}
 
       # The key was taken and there is nothing to choose.
       assert row.(%{models_by_provider: %{"openai" => []}}) == %{
@@ -2310,7 +2398,7 @@ defmodule PrismWeb.AquaLiveTest do
                %{state: ["Not connected"], replace: []}
 
       assert %{state: ["Asking…"]} = row.(%{providers: {:ok, [shared]}, models_loaded: false})
-      assert %{state: ["Not asked yet"]} = row.(%{providers: {:ok, [shared]}})
+      assert %{state: ["Not listed yet"]} = row.(%{providers: {:ok, [shared]}})
 
       # A brain that takes no key has none saved and none to replace.
       keyless = %{brain | need: nil}
@@ -2338,6 +2426,87 @@ defmodule PrismWeb.AquaLiveTest do
 
       assert said.(%{}) == []
       assert said.(%{models_by_provider: %{"openai" => ["m-1"]}}) == []
+    end
+
+    # OpenRouter lists its models to any key, a made-up one included, so a
+    # listing proves nothing of the key: the row says what was shown and
+    # never that the key works. Add key and Change key carry the brain's
+    # reference to the Vault's form, which reads its declared need there,
+    # and the row's line about the key is shown whole.
+    test "a key's row says how many models were listed, never connected, and its way to the " <>
+           "Vault carries the brain's need" do
+      need = %{
+        qualifier: "openrouter.ai",
+        reason: "to call the OpenRouter API with your key (openrouter.ai/settings/keys)"
+      }
+
+      brain = %{
+        provider: "openrouter",
+        ref: "r:local.openrouter",
+        need: need,
+        state: :ready,
+        shared: nil
+      }
+
+      listed = for n <- 1..466, do: "vendor/model-#{n}"
+
+      html =
+        panel_html(%{providers: {:ok, [brain]}, models_by_provider: %{"openrouter" => listed}})
+
+      text = fn tree, selector ->
+        tree
+        |> LazyHTML.query(selector)
+        |> Enum.map(&(&1 |> LazyHTML.text() |> String.replace(~r/\s+/, " ") |> String.trim()))
+      end
+
+      state = ~s(#aqua-key-openrouter [data-test="key-state"])
+      listed_tree = LazyHTML.from_fragment(html)
+
+      assert text.(listed_tree, state) == ["466 models listed"]
+      refute html =~ "Connected"
+
+      vault = "/a/home/vault?" <> URI.encode_query(%{"need" => "r:local.openrouter"})
+
+      assert listed_tree
+             |> LazyHTML.query(~s(#aqua-key-openrouter a[data-test="change-key"]))
+             |> LazyHTML.attribute("href") == [vault]
+
+      # A key never listed in this view says so, not that it was never asked.
+      unlisted = %{providers: {:ok, [brain]}} |> panel_html() |> LazyHTML.from_fragment()
+      assert text.(unlisted, state) == ["Not listed yet"]
+
+      missing =
+        %{providers: {:ok, [%{brain | state: :needs_key}]}}
+        |> panel_html()
+        |> LazyHTML.from_fragment()
+
+      assert missing
+             |> LazyHTML.query(~s(#aqua-key-openrouter a[data-test="add-key"]))
+             |> LazyHTML.attribute("href") == [vault]
+
+      # The line about the key, whole, cut by nothing and hidden at no width.
+      line = ~s(#aqua-key-openrouter [data-test="key-need"])
+      assert text.(missing, line) == ["a key: " <> need.reason]
+      [class] = missing |> LazyHTML.query(line) |> LazyHTML.attribute("class")
+      classes = String.split(class)
+      refute "truncate" in classes
+      refute Enum.any?(classes, &(&1 == "hidden" or String.ends_with?(&1, ":hidden")))
+
+      # The words a person reads of OpenRouter's listing, as 2.0.4 ships them:
+      # it needs no key, and nothing says it lists what a key reaches.
+      seed = Path.expand("../../../../../seed/entries/local/r/openrouter/2.0.4", __DIR__)
+      manifest = seed |> Path.join("cyfr-manifest.json") |> File.read!() |> Jason.decode!()
+      readme = File.read!(Path.join(seed, "README.md"))
+      [models] = manifest["examples"]["model:chat/chat@1.0.0#models"]
+      [_, described] = manifest["examples"]["model:chat/chat@1.0.0#describe"]
+
+      for said <- [manifest["description"], models["description"], described["description"]] do
+        assert said =~ "needs no key"
+        refute said =~ ~r/key reaches|takes the key/
+      end
+
+      assert readme =~ "`models` lists OpenRouter's models"
+      refute readme =~ ~r/key reaches|takes the key/
     end
 
     # A key's List its models (`PrismWeb.AquaLive.programs_panel/1`): offered
@@ -2381,7 +2550,7 @@ defmodule PrismWeb.AquaLiveTest do
 
       assert row.(%{}) ==
                %{
-                 state: ["Not asked yet"],
+                 state: ["Not listed yet"],
                  buttons: ["List its models", "Change key"],
                  replace: []
                }
@@ -2482,11 +2651,11 @@ defmodule PrismWeb.AquaLiveTest do
       aqua = ~s(#aqua-header [data-test="aqua-state"])
 
       settled(
-        fn -> has_element?(view, row <> ~s( [data-test="member-state"]), "Ready") end,
+        fn -> has_element?(view, row <> ~s( [data-test="member-state"]), "No key needed") end,
         "ready"
       )
 
-      assert has_element?(view, aqua, "Ready")
+      assert has_element?(view, aqua, "No key needed")
       assert has_element?(view, row <> ~s( [data-test="aqua-runs-here"]))
       socket = :sys.get_state(view.pid).socket
       tag = CyfrWeb.ContextGuard.capture(socket.assigns.context)
@@ -2516,8 +2685,8 @@ defmodule PrismWeb.AquaLiveTest do
           assert has_element?(view, run_on <> "[disabled]")
         else
           settled(fn -> not has_element?(view, row <> ~s( [data-test="member-down"])) end, "up")
-          assert has_element?(view, row <> ~s( [data-test="member-state"]), "Ready")
-          assert has_element?(view, aqua, "Ready")
+          assert has_element?(view, row <> ~s( [data-test="member-state"]), "No key needed")
+          assert has_element?(view, aqua, "No key needed")
           assert has_element?(view, run_on <> ":not([disabled])")
         end
       end
@@ -2543,7 +2712,7 @@ defmodule PrismWeb.AquaLiveTest do
     # models runs the brain once as Aqua in the person's own watched
     # context, where a line no answer covers asks them on their card. Its
     # models fill the row, and the crew form offers the key.
-    test "a key never asked reads not asked yet, and its List its models runs the brain as " <>
+    test "a key never listed reads not listed yet, and its List its models runs the brain as " <>
            "Aqua on the press, says a failure in its answer's own words with the press again, " <>
            "and offers the key to the crew form once listed",
          %{conn: conn, ctx: ctx} do
@@ -2572,7 +2741,7 @@ defmodule PrismWeb.AquaLiveTest do
       {view, _html} = mount_athanor(conn, "/aqua")
       key = "#aqua-key-openai"
       state = key <> ~s( [data-test="key-state"])
-      settled(fn -> words(view, state) == ["Not asked yet"] end, "the listing's answer")
+      settled(fn -> words(view, state) == ["Not listed yet"] end, "the listing's answer")
       assert has_element?(view, ~s([data-test="new-member-waits"]))
       assert runs(ctx, ref) == []
 
@@ -2583,7 +2752,7 @@ defmodule PrismWeb.AquaLiveTest do
           view |> element(key <> ~s( [data-test="list-models"])) |> render_click()
 
           Prima.Test.Wait.wait_until(
-            fn -> words(view, state) not in [["Not asked yet"], ["Asking…"]] end,
+            fn -> words(view, state) not in [["Not listed yet"], ["Asking…"]] end,
             10_000,
             "the press's failure"
           )
@@ -2598,7 +2767,7 @@ defmodule PrismWeb.AquaLiveTest do
       view |> element(key <> ~s( [data-test="list-models"])) |> render_click()
 
       Prima.Test.Wait.wait_until(
-        fn -> words(view, state) == ["Connected · one model"] end,
+        fn -> words(view, state) == ["one model listed"] end,
         10_000,
         "the press's listing"
       )
@@ -2635,7 +2804,7 @@ defmodule PrismWeb.AquaLiveTest do
 
       remember_catalogue!(%{"openai" => ["m-1"]}, %{"openai" => ref})
       view |> element(~s([data-test="models-unread"] button)) |> render_click()
-      settled(fn -> words(view, state) == ["Connected · one model"] end, "the list read again")
+      settled(fn -> words(view, state) == ["one model listed"] end, "the list read again")
       refute has_element?(view, ~s([data-test="models-unread"]))
       Cyfr.Test.Sandbox.end_views()
     end
@@ -2650,7 +2819,7 @@ defmodule PrismWeb.AquaLiveTest do
       remember_catalogue!(%{"openai" => ["previous-model"]}, %{"openai" => ref})
       {view, _html} = mount_athanor(conn, "/aqua")
       standing = fn -> words(view, ~s(#aqua-key-openai [data-test="key-state"])) end
-      settled(fn -> standing.() == ["Connected · one model"] end, "the first catalogue")
+      settled(fn -> standing.() == ["one model listed"] end, "the first catalogue")
       socket = :sys.get_state(view.pid).socket
       tag = CyfrWeb.ContextGuard.capture(socket.assigns.context)
       latest = socket.assigns.asks
@@ -2674,7 +2843,7 @@ defmodule PrismWeb.AquaLiveTest do
 
       # The page's next ask replaces what it holds.
       render_click(view, "read_models")
-      assert standing.() == ["Connected · one model"]
+      assert standing.() == ["one model listed"]
       assert elem(picker(view), 0) == %{"openai" => ["previous-model"]}
 
       Cyfr.Test.Sandbox.end_views()
@@ -2742,7 +2911,7 @@ defmodule PrismWeb.AquaLiveTest do
 
       assert has_element?(
                view,
-               ~s(#aqua-key-openai a[data-test="add-key"][href="/a/#{route}/vault"]),
+               ~s(#aqua-key-openai a[data-test="add-key"][href="/a/#{route}/vault?need=r%3Alocal.openai"]),
                "Add key"
              )
 
@@ -2826,7 +2995,7 @@ defmodule PrismWeb.AquaLiveTest do
       refute has_element?(view, key <> ~s( [data-test="add-key"]))
 
       Prima.Test.Wait.wait_until(
-        fn -> words(view, state) == ["Connected · one model"] end,
+        fn -> words(view, state) == ["one model listed"] end,
         10_000,
         "the brain connected"
       )
@@ -3540,7 +3709,7 @@ defmodule PrismWeb.AquaLiveTest do
       assert {:ok, %{"model" => "open-2", "options" => left}} = get_agent(ctx, "Opus")
       assert left == %{}
 
-      settled(fn -> has_element?(view, state, "Ready") end, "ready again")
+      settled(fn -> has_element?(view, state, "No key needed") end, "ready again")
       refute has_element?(view, ~s(#aqua-card-Opus [data-test="needs-model"]))
       assert words(view, ~s(#aqua-card-Opus [data-test="runs-on"])) == ["openai · open-2"]
 
@@ -5543,7 +5712,7 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(
                view,
                program <> ~s( [data-test="program-state"].text-amber-300),
-               "Did not answer"
+               "Check failed"
              )
 
       assert has_element?(
@@ -5920,7 +6089,7 @@ defmodule PrismWeb.AquaLiveTest do
       group = "#aqua-group-family-schedule"
 
       settled(
-        fn -> has_element?(view, ~s(#aqua-header [data-test="aqua-state"]), "Ready") end,
+        fn -> has_element?(view, ~s(#aqua-header [data-test="aqua-state"]), "No key needed") end,
         "Aqua ready with no grant of its own"
       )
 
@@ -5938,7 +6107,7 @@ defmodule PrismWeb.AquaLiveTest do
 
       assert has_element?(
                view,
-               ~s(#aqua-key-openrouter a[data-test="add-key"][href="/a/#{route}/vault"]),
+               ~s(#aqua-key-openrouter a[data-test="add-key"][href="/a/#{route}/vault?need=r%3Alocal.openrouter"]),
                "Add key"
              )
 
@@ -7152,7 +7321,7 @@ defmodule PrismWeb.AquaLiveTest do
   @loopback_key "sk-loopback-key-7n4GjQn4WbA9"
   @list_models ~s(#aqua-key-openai [data-test="list-models"])
   @other_list_models ~s(#aqua-key-openrouter [data-test="list-models"])
-  @one_model "Connected · one model"
+  @one_model "one model listed"
   @answered_no "The person answered no to this call"
 
   describe "a key's List its models, against its provider" do
@@ -7267,7 +7436,7 @@ defmodule PrismWeb.AquaLiveTest do
       )
 
       newer = picker(view)
-      assert key_words_of(view) == "Connected · 2 models"
+      assert key_words_of(view) == "2 models listed"
       send(press, {:list, ["old"]})
 
       Prima.Test.Wait.wait_until(
@@ -7276,7 +7445,7 @@ defmodule PrismWeb.AquaLiveTest do
         "the press's answer"
       )
 
-      assert {picker(view), key_words_of(view)} == {newer, "Connected · 2 models"}
+      assert {picker(view), key_words_of(view)} == {newer, "2 models listed"}
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -7389,7 +7558,13 @@ defmodule PrismWeb.AquaLiveTest do
       render_click(view, "list_models", %{"provider" => "openrouter"})
       assert key_answered(view) == @one_model
       assert length(runs(ctx, "r:local.open")) == 1
-      assert has_element?(view, ~s(#aqua-key-openrouter [data-test="key-state"]), "Not asked yet")
+
+      assert has_element?(
+               view,
+               ~s(#aqua-key-openrouter [data-test="key-state"]),
+               "Not listed yet"
+             )
+
       assert has_element?(view, @other_list_models <> ":not([disabled])")
       Cyfr.Test.Sandbox.end_views()
     end
@@ -7460,7 +7635,7 @@ defmodule PrismWeb.AquaLiveTest do
       Process.exit(press, :kill)
       Prima.Test.Wait.wait_until(fn -> has_element?(view, @list_models) end, 5_000, "the press")
       send(provider, {:list, ["old"]})
-      assert key_words_of(view) == "Not asked yet"
+      assert key_words_of(view) == "Not listed yet"
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -7553,7 +7728,7 @@ defmodule PrismWeb.AquaLiveTest do
 
   # The Aqua page once its first listing has answered, its openai key's row
   # reading `expected`.
-  defp key_page(conn, expected \\ "Not asked yet") do
+  defp key_page(conn, expected \\ "Not listed yet") do
     {view, _html} = mount_athanor(conn, "/aqua")
 
     Prima.Test.Wait.wait_until(

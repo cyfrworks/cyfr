@@ -44,7 +44,7 @@ CYFR supports two authentication methods. Choose the one that fits your use case
 
 An API key is how a script, a backend or CI/CD acts as you in your athanor. There is one kind, `cyfr_sk_`: what it may do is fixed when you make it, its permissions ticked from a preset and, if you like, the only tools it may run. Left without tools, it runs any tool. Keep it out of browser code and out of source: anyone holding it acts as you within what it may do, until you revoke it.
 
-A key carries out what you approved and never approves anything itself. A person's interactive acts — vault writes, answering a reagent's questions, defining or changing an MCP server, pushing an entry, registering a name, minting push tokens, changing a registry namespace, its tokens or members, filing a report or an appeal — take a signed-in session instead. Of the registry's, claiming a name or a publisher namespace, verifying a publisher namespace, minting push tokens and filing an appeal are requests a key of the person's account signs; the registry's other requests, for a namespace's tokens, members and entries and for reports, go under the person's stored push token.
+A key carries out what you approved and never approves anything itself. A person's interactive acts — vault writes, answering a reagent's questions, defining or changing an MCP server, pushing an entry, registering a name, minting push tokens, changing a registry namespace, its tokens or members, filing a report or an appeal — take a signed-in session instead. Of the registry's, claiming a name or a publisher namespace, verifying a publisher namespace, minting push tokens and filing an appeal are requests a key of the person's account signs; the registry's other requests, for a namespace's tokens, members and entries and for reports, go under the person's stored push token, and its public reads, a search and an entry listing among them, under none. `registry.whoami` (`cyfr registry whoami`) lists the push tokens this CYFR holds for the person, by namespace, and names by its id a stored one that no longer opens; it asks the registry nothing, so a token revoked there is still listed, and the next request made under it answers the registry's refusal.
 
 API keys are generated as cryptographically random tokens. CYFR only stores a SHA-256 hash — the raw key is shown once at creation time and cannot be retrieved later.
 
@@ -772,7 +772,7 @@ Reading a run needs `storage_read` beside `execute`: the stream, `execution.logs
 
 **A run that asks.** A run waits on its person's card at each guarded call no answer of theirs covers ([Questions](#questions-question-tool)). One your app starts with a key is a run nobody watches: at such a line it ends there, failed, and its answer and its stream's terminal `execution.failed` carry one sentence:
 
-> The run stopped at a question no answer covers: its card waits for your answer on your screens.
+> The run stopped at a question no answer covered.
 
 The card stays for the person. An always they give there for your key covers its later runs that ask the same and use the entry chosen there, if any, with no card; a run that names another entry, a gone one included, asks.
 

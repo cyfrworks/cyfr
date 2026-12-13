@@ -42,6 +42,7 @@ defmodule PrismWeb.BuildsLive do
 
     socket =
       socket
+      |> assign(:reference, reference)
       |> assign(:building, true)
       |> assign(:build_id, build_id)
       |> assign(:build_log, [])
@@ -189,7 +190,9 @@ defmodule PrismWeb.BuildsLive do
     # the same manifest-bearing roster registration sees, so the picker
     # can never diverge from the scanner. Manifest-less version dirs
     # rightly vanish: a scaffold always writes the manifest, so a dir
-    # without one was never buildable.
+    # without one was never buildable. Of the rest, the picker offers
+    # only what a build compiles (`Compendium.compiles?/2`): a vanilla
+    # tincture is registered as it is written, and has nothing to compile.
     with {:ok, segment_lists} <- Compendium.discover_entries(ctx) do
       refs =
         segment_lists
@@ -209,6 +212,7 @@ defmodule PrismWeb.BuildsLive do
               []
           end
         end)
+        |> Enum.filter(&Compendium.compiles?(ctx, &1))
         |> Enum.sort()
 
       {:ok, refs}
@@ -295,6 +299,13 @@ defmodule PrismWeb.BuildsLive do
                 {entry.message}
               </span>
             </div>
+            <p
+              :if={match?(%{error: _}, @build_output)}
+              data-test="build-refusal"
+              class="text-xs font-mono text-red-400 break-words pt-1"
+            >
+              Build failed: {error_message(@build_output.error)}
+            </p>
             <div :if={@building} class="flex items-center gap-2 text-xs text-blue-400 pt-1">
               <span class="inline-block w-2 h-2 rounded-full bg-blue-400 animate-pulse" /> Building...
             </div>

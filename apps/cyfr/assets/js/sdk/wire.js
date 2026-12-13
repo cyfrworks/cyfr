@@ -414,13 +414,16 @@ export function answerLines(kind) {
 // place, each with its place in the text: `{url, start, end}`, the offsets
 // into the string given, so `text.slice(start, end)` is `url` and no two
 // overlap. A word is a run of the text between Unicode's White_Space
-// characters (U+FEFF is not one), stripped of a leading run of `( [ < " '`
-// and a trailing run of `. , ; : ! ? ) ] > " '`, and is a link when it
-// begins `http://` or `https://` in any case, names a host, and holds no
-// userinfo and no backslash. It is `Prima.Links.of/1`'s grammar for drawing
+// characters (U+FEFF is not one), stripped of a leading run of
+// `( [ < " '`, cut at its first backslash (which ends a link and never
+// starts one), and stripped of a trailing run of `. , ; : ! ? ) ] > " '`; it
+// is a link
+// when it begins `http://` or `https://` in any case, names a host, and
+// holds no userinfo. It is `Prima.Links.of/1`'s grammar for drawing
 // alone: the shell opens a card's link only when its own check finds it in
 // the card's stored text, so no vector ties the two.
 const WORD = /[^\t\n\v\f\r \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]+/g
+const AFTER_BACKSLASH = /\\[\s\S]*$/
 const LEADING = /^[([<"']+/
 const TRAILING = /[.,;:!?)\]>"']+$/
 const LINK = /^https?:\/\/((?:\[[^\]/]*\]|[^:[\]/?#@]+)(?::[0-9]*)?)(?:[/?#]|$)/i
@@ -433,8 +436,8 @@ export function links(text) {
     const [word] = match
     const {index} = match
     const lead = word.match(LEADING)?.[0].length ?? 0
-    const url = word.slice(lead).replace(TRAILING, "")
-    if (url.includes("\\") || !LINK.test(url)) continue
+    const url = word.slice(lead).replace(AFTER_BACKSLASH, "").replace(TRAILING, "")
+    if (!LINK.test(url)) continue
     const start = index + lead
     found.push(Object.freeze({url, start, end: start + url.length}))
   }

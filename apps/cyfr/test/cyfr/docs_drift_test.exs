@@ -19,7 +19,7 @@ defmodule Cyfr.DocsDriftTest do
   @readme Path.join(@repo_root, "README.md")
   @configuration_guide Path.join(@repo_root, "configuration-guide.md")
 
-  test "README's crew sentence says a member is made from Set up Aqua's New crew member and Make crew member, the form's own buttons, and offers none by itself" do
+  test "README's crew sentence says a member is made from the Aqua page's New crew member and Make crew member, the form's own buttons, and offers none by itself" do
     doc = SourceTree.read(@readme)
 
     form =
@@ -34,6 +34,30 @@ defmodule Cyfr.DocsDriftTest do
     assert form =~ ~r/type="submit"[^>]*>\s*Make crew member\s*</
     refute sentence =~ "offers one for each brain"
     refute sentence =~ "+ New crew member"
+
+    # The paragraph names the page's controls as the page draws them: a
+    # program row's Set up, and a member row's Run Aqua on.
+    [paragraph] = Regex.run(~r/\*\*Set Aqua up\.\*\*[^\n]*/, doc)
+    assert paragraph =~ "press **Set up** on OpenCode's row"
+    assert paragraph =~ "press **Run Aqua on** on that member's row"
+    assert form =~ ~r/data-test="run-aqua-on"[^>]*>\s*Run Aqua on /
+    refute paragraph =~ "Set up Aqua"
+    refute paragraph =~ "tick OpenCode"
+  end
+
+  test "README's invitation paragraph says, as Settings' invitation form does, that a browser opens a link only on this computer until the CYFR has a browser address" do
+    doc = SourceTree.read(@readme)
+
+    settings =
+      SourceTree.read(Path.join(@repo_root, "apps/cyfr/lib/prism_web/live/settings_live.ex"))
+
+    [paragraph] = Regex.run(~r/\*\*Let someone else in\.\*\*[^\n]*/, doc)
+
+    assert paragraph =~
+             "until `cyfr access browser` gives it one, a browser opens an invitation link only on this computer"
+
+    assert settings =~
+             ~r/data-test="invitation-form-local"[^>]*>\s*A browser opens a link made here only on this computer/
   end
 
   # README's opening says what the switches bind, as the Aqua page's
@@ -194,6 +218,18 @@ defmodule Cyfr.DocsDriftTest do
     quotes = length(String.split(guide, "> " <> Opus.Close.stopped_at_line())) - 1
 
     assert quotes == 1, "integration-guide.md quotes the stopped run's sentence #{quotes} times"
+  end
+
+  # The canvas proof's README names each shipped canvas at the one version
+  # the seed ships of it.
+  test "the canvas proof's README names each shipped canvas at its shipped version" do
+    doc = SourceTree.read(Path.join(@repo_root, "tests/canvas-proof/README.md"))
+    named = Regex.scan(~r/`t:local\.(\w+)` \(([\d.]+)/, doc, capture: :all_but_first)
+
+    assert Enum.map(named, &hd/1) == ~w(canvas kanban overview village)
+
+    for [name, version] <- named,
+        do: assert({name, version} == {name, Cyfr.Test.SeedBundle.local_unit!("t", name).version})
   end
 
   test "README's glossary names every part, and its prefix column is the environment roster" do

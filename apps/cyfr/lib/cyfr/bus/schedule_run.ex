@@ -45,7 +45,7 @@ defmodule Cyfr.Bus.ScheduleRun do
     timed_out: "The schedule's run ran out of time.",
     refused: "The schedule's run was refused.",
     needs_setup: "The schedule needs a setup first.",
-    waits_for_you: "The schedule's run waits for your confirmation.",
+    stopped_at_question: "The schedule's run stopped at a question.",
     rate_limited: "The schedule's run reached a limit.",
     unavailable: "Something the schedule's run needs is unavailable.",
     bad_input: "The schedule's input could not be used.",

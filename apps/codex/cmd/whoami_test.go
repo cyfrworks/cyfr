@@ -42,7 +42,10 @@ func captureStdout(t *testing.T, fn func()) string {
 	return outBuf.String() + errBuf.String()
 }
 
-func TestRenderWhoami_Claimed(t *testing.T) {
+// whoami names the namespaces whose push tokens this CYFR holds, and a
+// stored row that does not open by its id, at the registry the server
+// names. It claims nothing of the registry: no authentication, no role.
+func TestRenderWhoami_NamesTheHeldNamespaces(t *testing.T) {
 	composed := map[string]any{
 		"session": map[string]any{
 			"user_id":  "usr_01a1b22b-65db-757a-bd55-ca3e66da8560",
@@ -50,142 +53,92 @@ func TestRenderWhoami_Claimed(t *testing.T) {
 			"provider": "passkey",
 		},
 		"registry": map[string]any{
-			"registry":           "cyfr.run",
-			"authenticated":      true,
-			"personal_namespace": map[string]any{"slug": "alice"},
-			"memberships":        []any{},
+			"registry": "cyfr.run",
+			"push_tokens": []any{
+				map[string]any{"namespace": "alice", "label": "box", "issued_at": "2026-12-01T10:00:00Z"},
+				map[string]any{"namespace": "acme.com", "label": "box", "issued_at": "2026-12-02T10:00:00Z"},
+			},
+			"damaged_credentials": []any{map[string]any{"id": "rtk_9", "status": "corrupt"}},
 		},
 	}
 
 	out := captureStdout(t, func() { renderWhoami(composed, nil) })
 
-	expectedLines := []string{
-		"cyfr.run name: alice",
-		"Provider: passkey",
-		"Email: alice@example.com",
-		"User ID: usr_01a1b22b-65db-757a-bd55-ca3e66da8560",
+	want := "cyfr.run push tokens held here: alice, acme.com\n" +
+		"cyfr.run push tokens that do not open: rtk_9\n" +
+		"Provider: passkey\n" +
+		"Email: alice@example.com\n" +
+		"User ID: usr_01a1b22b-65db-757a-bd55-ca3e66da8560\n"
+	if out != want {
+		t.Errorf("whoami printed:\n%s\nwant:\n%s", out, want)
 	}
-	for _, line := range expectedLines {
-		if !strings.Contains(out, line) {
-			t.Errorf("expected %q in output, got:\n%s", line, out)
+	for _, claim := range []string{"authenticated", "Memberships", "name:"} {
+		if strings.Contains(out, claim) {
+			t.Errorf("whoami claims %q:\n%s", claim, out)
 		}
 	}
 }
 
-func TestRenderWhoami_ClaimedWithMemberships(t *testing.T) {
+// A CYFR that holds none of the person's push tokens prints no registry
+// line and points at no page: the Registry page that makes them is in dev
+// mode's menu alone.
+func TestRenderWhoami_HoldsNoPushToken(t *testing.T) {
 	composed := map[string]any{
 		"session": map[string]any{
-			"user_id":  "github|https://github.com|111",
-			"email":    "alice@example.com",
-			"provider": "github",
-		},
-		"registry": map[string]any{
-			"registry":           "cyfr.run",
-			"authenticated":      true,
-			"personal_namespace": map[string]any{"slug": "alice"},
-			"memberships": []any{
-				map[string]any{"slug": "stripe.com", "role": "admin"},
-				map[string]any{"slug": "acme.com", "role": "member"},
-			},
-		},
-	}
-
-	out := captureStdout(t, func() { renderWhoami(composed, nil) })
-
-	if !strings.Contains(out, "cyfr.run name: alice") {
-		t.Errorf("expected slug-promoted top line, got:\n%s", out)
-	}
-	if !strings.Contains(out, "Memberships: stripe.com (admin), acme.com (member)") {
-		t.Errorf("expected memberships line, got:\n%s", out)
-	}
-}
-
-func TestRenderWhoami_Unclaimed(t *testing.T) {
-	composed := map[string]any{
-		"session": map[string]any{
-			"user_id":  "usr_01a1b22b-65db-757a-bd55-ca3e66da8561",
-			"email":    "bob@example.com",
+			"user_id":  "usr_0c",
+			"email":    "c@example.com",
 			"provider": "passkey",
 		},
 		"registry": map[string]any{
-			"registry":           "cyfr.run",
-			"authenticated":      true,
-			"personal_namespace": nil,
-			"memberships":        []any{},
+			"registry":            "cyfr.run",
+			"push_tokens":         []any{},
+			"damaged_credentials": []any{},
 		},
 	}
 
 	out := captureStdout(t, func() { renderWhoami(composed, nil) })
 
-	if !strings.Contains(out, "cyfr.run name: (no personal namespace claimed)") {
-		t.Errorf("expected unclaimed status on the cyfr.run name line, got:\n%s", out)
-	}
-	if !strings.Contains(out, "Your name is not finished yet: finish it in Settings.") {
-		t.Errorf("expected the unfinished-name hint on stderr, got:\n%s", out)
-	}
-}
-
-func TestRenderWhoami_RegistryUnauthenticated(t *testing.T) {
-	composed := map[string]any{
-		"session": map[string]any{
-			"user_id":  "github|https://github.com|999",
-			"email":    "c@example.com",
-			"provider": "github",
-		},
-		"registry": map[string]any{
-			"registry":      "cyfr.run",
-			"authenticated": false,
-		},
-	}
-
-	out := captureStdout(t, func() { renderWhoami(composed, nil) })
-
-	// A CYFR that holds none of the person's push tokens prints no registry
-	// name line and points at no page: the Registry page that makes them is
-	// in dev mode's menu alone.
 	if strings.Contains(out, "cyfr.run") || strings.Contains(out, "push tokens") || strings.Contains(out, "Registry page") {
-		t.Errorf("expected no registry name line and no hint, got:\n%s", out)
+		t.Errorf("expected no registry line and no hint, got:\n%s", out)
 	}
-	if !strings.Contains(out, "User ID: github|https://github.com|999\n") {
+	if !strings.Contains(out, "User ID: usr_0c\n") {
 		t.Errorf("expected the identity still printed, got:\n%s", out)
 	}
 }
 
-// An account kept at another registry is named at it: the line is
-// labelled by the registry the server answers it is configured with, and
-// nothing names cyfr.run.
+// The line is labelled by the registry the server answers it is
+// configured with, and nothing names cyfr.run.
 func TestRenderWhoami_AnotherRegistry(t *testing.T) {
 	composed := map[string]any{
 		"session": map[string]any{"user_id": "usr_0a", "provider": "api_key"},
 		"registry": map[string]any{
-			"registry":           "dir.test",
-			"authenticated":      true,
-			"personal_namespace": map[string]any{"slug": "ada"},
-			"memberships":        []any{},
+			"registry":            "dir.test",
+			"push_tokens":         []any{map[string]any{"namespace": "ada"}},
+			"damaged_credentials": []any{},
 		},
 	}
 
 	out := captureStdout(t, func() { renderWhoami(composed, nil) })
 
-	if !strings.Contains(out, "dir.test name: ada\n") || strings.Contains(out, "cyfr.run") {
-		t.Errorf("expected the name at dir.test and no cyfr.run, got:\n%s", out)
+	if !strings.Contains(out, "dir.test push tokens held here: ada\n") || strings.Contains(out, "cyfr.run") {
+		t.Errorf("expected the tokens held at dir.test and no cyfr.run, got:\n%s", out)
 	}
 }
 
 func TestRenderWhoami_RegistryUnreachable(t *testing.T) {
 	composed := map[string]any{
 		"session": map[string]any{
-			"user_id":  "github|https://github.com|999",
+			"user_id":  "usr_0c",
 			"email":    "c@example.com",
-			"provider": "github",
+			"provider": "passkey",
 		},
 		"registry_error": "connection refused",
 	}
 
 	out := captureStdout(t, func() { renderWhoami(composed, nil) })
 
-	if !strings.Contains(out, "Registry name: (not read)") || strings.Contains(out, "cyfr.run") {
-		t.Errorf("expected the registry name unread, naming no registry, got:\n%s", out)
+	if !strings.Contains(out, "Registry push tokens: (not read)") || strings.Contains(out, "cyfr.run") {
+		t.Errorf("expected the push tokens unread, naming no registry, got:\n%s", out)
 	}
 }
 
@@ -204,12 +157,12 @@ func TestPrettyProvider(t *testing.T) {
 }
 
 // With a key, whoami names the key, its person's name and role, and the
-// address it called, before the cyfr.run name; it sends the two reads and
+// address it called, before the push tokens held here; it sends the two reads and
 // nothing else.
 func TestWhoami_WithAKeyNamesTheKeyItsPersonAndTheAddress(t *testing.T) {
 	srv := newCLIServer(t, "",
 		`{"user_id":"usr_0a","email":"alice@example.com","provider":"api_key","athanor_id":"ath_0a","platform_admin":false,"session_expires_at":null,"key_name":"ci-runner","name":"Alice","role":"person"}`,
-		`{"registry":"cyfr.run","authenticated":true,"personal_namespace":{"slug":"alice"},"memberships":[]}`,
+		`{"registry":"cyfr.run","push_tokens":[{"namespace":"alice","label":"box","issued_at":"2026-12-01T10:00:00Z"}],"damaged_credentials":[]}`,
 	)
 
 	out, err := runCLI(t, srv, "whoami")
@@ -221,7 +174,7 @@ func TestWhoami_WithAKeyNamesTheKeyItsPersonAndTheAddress(t *testing.T) {
 		"Name: Alice\n" +
 		"Role: person\n" +
 		"Address: " + srv.URL + "\n" +
-		"cyfr.run name: alice\n" +
+		"cyfr.run push tokens held here: alice\n" +
 		"Provider: api_key\n" +
 		"Email: alice@example.com\n" +
 		"Athanor: ath_0a\n" +
@@ -241,7 +194,7 @@ func TestWhoami_WithAKeyNamesTheKeyItsPersonAndTheAddress(t *testing.T) {
 func TestWhoami_JSONCarriesTheAddress(t *testing.T) {
 	srv := newCLIServer(t, "",
 		`{"user_id":"usr_0a","key_name":"ci-runner","name":"Alice","role":"administrator"}`,
-		`{"authenticated":true,"personal_namespace":null,"memberships":[]}`,
+		`{"registry":"cyfr.run","push_tokens":[],"damaged_credentials":[]}`,
 	)
 
 	out, err := runCLI(t, srv, "whoami", "--json")
@@ -255,7 +208,7 @@ func TestWhoami_JSONCarriesTheAddress(t *testing.T) {
 	want := map[string]any{
 		"address":  srv.URL,
 		"session":  map[string]any{"user_id": "usr_0a", "key_name": "ci-runner", "name": "Alice", "role": "administrator"},
-		"registry": map[string]any{"authenticated": true, "personal_namespace": nil, "memberships": []any{}},
+		"registry": map[string]any{"registry": "cyfr.run", "push_tokens": []any{}, "damaged_credentials": []any{}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("whoami --json = %#v, want %#v", got, want)

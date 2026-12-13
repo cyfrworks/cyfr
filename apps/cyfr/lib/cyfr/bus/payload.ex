@@ -61,7 +61,7 @@ defmodule Cyfr.Bus.Payload do
     timed_out: [:timeout],
     refused: [:unauthenticated, :forbidden, :not_owner],
     needs_setup: [:setup_required],
-    waits_for_you: [:confirmation_required],
+    stopped_at_question: [:confirmation_required],
     rate_limited: [:rate_limited],
     unavailable: [:unavailable],
     bad_input: [:invalid_argument],
