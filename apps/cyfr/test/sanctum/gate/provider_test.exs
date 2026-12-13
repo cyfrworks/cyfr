@@ -640,8 +640,8 @@ defmodule Sanctum.Gate.ProviderTest do
     setup do
       Arca.Cache.init()
       installed = Sanctum.Proxy.impl!()
-      Sanctum.Proxy.install!(ChainPort)
       on_exit(fn -> Sanctum.Proxy.install!(installed) end)
+      Sanctum.Proxy.install!(ChainPort)
       :ok
     end
 
@@ -658,39 +658,28 @@ defmodule Sanctum.Gate.ProviderTest do
       }
     end
 
+    # The fixture graph, its caller's ingress edge granting `tools.list`
+    # and two servers' tools: `granted`'s `read`, and every tool of
+    # `theirs`, whose row the caller's athanor does not hold.
     defp chain_authority do
-      node = "r:local.chain-listing"
+      alias Prima.Test.AuthorityFixtures
 
-      graph = %{
-        "canonical" => "jcs-1",
-        "nodes" => %{
-          node => %{
-            "limits" => %{
-              "timeout" => "1m",
-              "max_memory_bytes" => 67_108_864,
-              "max_request_size" => 1_048_576,
-              "max_response_size" => 5_242_880,
-              "rate_limit" => %{"requests" => 10_000, "window" => "1m"},
-              "max_concurrent_tasks" => 10
-            },
-            "edges" => %{
-              "@ingress" => %{
-                "tools" => ["tools.list"],
-                "tool_servers" => [tool_server("granted", ["read"]), tool_server("theirs", ["*"])]
-              }
-            }
-          }
-        }
+      ingress = %{
+        "tools" => ["tools.list"],
+        "tool_servers" => [tool_server("granted", ["read"]), tool_server("theirs", ["*"])]
       }
+
+      graph =
+        put_in(
+          AuthorityFixtures.graph_map(),
+          ["nodes", AuthorityFixtures.caller_ref(), "edges", "@ingress"],
+          ingress
+        )
 
       {:ok, blob} = Prima.Authority.Blob.parse(graph)
 
       {:ok, authority} =
-        Prima.Authority.root(
-          %{source_ref: node, activation: %{node => "sha256:chain-listing"}},
-          blob,
-          ceiling: Sanctum.Policy.Ceiling.platform_ceiling()
-        )
+        Prima.Authority.root(AuthorityFixtures.spec(), blob, ceiling: AuthorityFixtures.ceiling())
 
       authority
     end
