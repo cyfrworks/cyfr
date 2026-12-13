@@ -1428,7 +1428,7 @@ defmodule Aqua.Providers.WorkspaceTest do
 
       generation = thread(ctx, daily.id).brain_generation
 
-      assert {:ok, %{cancelled: cancelled}} = Tape.delete_thread(ctx, workspace.id)
+      assert {:ok, %{cancelled: cancelled}} = Cyfr.Test.Deletion.delete_thread(ctx, workspace.id)
       assert reader.id in Enum.map(cancelled, & &1.turn_id)
       assert {:ok, %{status: "cancelled"}} = Tape.turn(ctx, reader.id)
 
@@ -1453,7 +1453,7 @@ defmodule Aqua.Providers.WorkspaceTest do
     test "a delivery from a deleted workspace thread lands nothing on the daily thread",
          %{ctx: ctx, daily: daily} do
       workspace = open!(ctx, daily)
-      {:ok, _} = Tape.delete_thread(ctx, workspace.id)
+      {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, workspace.id)
 
       assert {:error, :workspace_gone} =
                TurnStorage.accept_message(actor(ctx), daily.id, %{

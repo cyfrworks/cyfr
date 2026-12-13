@@ -724,7 +724,7 @@ defmodule Aqua.NudgeTest do
 
     got = tick(ctx)
     landed = posts(ctx, today.id)
-    deleted = Tape.delete_thread(ctx, wait.id)
+    deleted = Cyfr.Test.Deletion.delete_thread(ctx, wait.id)
     left = posts(ctx, today.id)
     send(player, :continue)
 
@@ -755,7 +755,7 @@ defmodule Aqua.NudgeTest do
     assert Arca.ThreadStorage.threads_of(read) == [wait.id]
     {:ok, %{brain_generation: generation}} = Threads.get(actor(ctx), today.id)
 
-    assert {:ok, _} = Tape.delete_thread(ctx, wait.id)
+    assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, wait.id)
     assert posts(ctx, today.id) == []
     assert answers(ctx, today.id, post.turn_id) == ["It waits on you."]
     assert {:ok, %{brain_generation: forgotten}} = Threads.get(actor(ctx), today.id)

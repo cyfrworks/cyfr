@@ -283,6 +283,27 @@ defmodule Arca.CrewStorageTest do
   end
 
   describe "the end of a member's work" do
+    test "a member's thread with work in it is not retired: the archive is refused, ends " <>
+           "nothing, and retires the thread once the person stopped its work",
+         %{actor: actor, room: room} do
+      first = request!(actor, room, "planner", "first", "aqua")
+      {:ok, child} = Threads.crew_thread(actor, room.id, "planner")
+      running = start!(actor, delivered!(actor, room, child, first))
+
+      assert {:error, :working} = Threads.retire(actor, child.id)
+      assert {:ok, %{status: "running"}} = TurnStorage.get(actor, running.id)
+      assert {:ok, %{retired_at: nil}} = Threads.get(actor, child.id)
+
+      {:ok, _} =
+        TurnStorage.stop_work(actor, child.id, %{
+          error: "the person stopped it",
+          grant: :stored,
+          verify: &Arca.Test.Actor.admits/1
+        })
+
+      assert {:ok, %{retired_at: %DateTime{}}} = Threads.retire(actor, child.id)
+    end
+
     test "the person's stop of a member's thread ends each job there with the request it " <>
            "answers: each reply is recorded and lands as a row that opens no turn",
          %{actor: actor, room: room} do
@@ -899,9 +920,9 @@ defmodule Arca.CrewStorageTest do
       {:ok, %{id: other}} = Threads.crew_thread(actor, room.id, "builder")
       assert other != child.id
 
-      {:ok, %{thread: retired, cancelled: []}} = Threads.retire(actor, child.id)
+      {:ok, retired} = Threads.retire(actor, child.id)
       assert retired.retired_at
-      assert {:ok, %{thread: ^retired, cancelled: []}} = Threads.retire(actor, child.id)
+      assert {:ok, ^retired} = Threads.retire(actor, child.id)
       {:ok, fresh} = Threads.crew_thread(actor, room.id, "planner")
       assert fresh.id not in [child.id, other]
 

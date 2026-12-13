@@ -535,7 +535,7 @@ defmodule Aqua.WorkspaceStopTest do
       state
     end)
 
-    assert {:ok, %{cancelled: cancelled}} = Tape.delete_thread(ctx, workspace.id)
+    assert {:ok, %{cancelled: cancelled}} = Cyfr.Test.Deletion.delete_thread(ctx, workspace.id)
     assert Enum.any?(cancelled, &(&1.turn_id == planner))
     assert :ok = Runner.stop_cancelled(Instances.a(), cancelled)
     assert {:error, :not_found} = Tape.turn(ctx, planner)

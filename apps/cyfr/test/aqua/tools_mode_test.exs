@@ -332,7 +332,7 @@ defmodule Aqua.ToolsModeTest do
     # goes with the turn, and its screens hear it withdrawn.
     cancelled = running!(ctx, thread)
     {:pending, card} = ask!(ctx, cancelled, "stp_1")
-    assert {:ok, %{cancelled: [ended]}} = Tape.delete_thread(ctx, thread.id)
+    assert {:ok, %{cancelled: [ended]}} = Cyfr.Test.Deletion.delete_thread(ctx, thread.id)
     assert [%{ref: ^card, state: "ended"}] = ended.closed_questions
     assert :ok = Aqua.Runner.stop_cancelled(ctx.instance, [ended])
     assert {:error, :not_found} = Arca.Questions.get(actor, card)

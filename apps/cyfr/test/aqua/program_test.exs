@@ -622,7 +622,7 @@ defmodule Aqua.ProgramTest do
 
       {:ok, kept} = Arca.ThreadStorage.get(actor, child.id)
 
-      assert {:ok, _} = Tape.delete_thread(ctx, thread.id)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, thread.id)
 
       assert owed(ctx) == [forget_record(ctx, thread, row, @session, 0)]
       assert Arca.ThreadStorage.get(actor, child.id) == {:ok, kept}
@@ -1316,7 +1316,7 @@ defmodule Aqua.ProgramTest do
       {:ok, turn} =
         TurnStorage.pin_program(Sanctum.Context.actor(ctx), turn.id, row.id, %{fence: turn.fence})
 
-      assert {:ok, _} = Tape.delete_thread(ctx, workspace.id)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, workspace.id)
 
       loop = run(ctx, turn)
       assert {:failed, @post_gone} = Task.await(loop, 15_000)
@@ -1358,7 +1358,7 @@ defmodule Aqua.ProgramTest do
       test = self()
 
       after_read!(attendant, &waiting_posts?/1, fn ->
-        {:ok, _} = Tape.delete_thread(ctx, workspace.id)
+        {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, workspace.id)
         send(test, :deleted_as_read)
       end)
 
@@ -1431,7 +1431,7 @@ defmodule Aqua.ProgramTest do
         assert_receive {:trace, ^attendant, :receive, {:"$gen_cast", :moved}}, 10_000
 
         assert :erlang.trace(attendant, false, [:receive]) == 1
-        assert {:ok, _} = Tape.delete_thread(ctx, workspace.id)
+        assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, workspace.id)
         assert {:error, :not_found} = Tape.message(ctx, joined.id)
         :ok = :sys.resume(attendant)
 

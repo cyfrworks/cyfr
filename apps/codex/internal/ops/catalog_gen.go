@@ -283,6 +283,7 @@ const (
 	ThreadArchive           = "archive"
 	ThreadAttach            = "attach"
 	ThreadDelete            = "delete"
+	ThreadDeletion          = "deletion"
 	ThreadDiscard           = "discard"
 	ThreadEvents            = "events"
 	ThreadGet               = "get"
@@ -352,7 +353,7 @@ var Actions = map[string][]string{
 	"shared_thread": {"add", "archive", "attach", "create", "get", "leave", "list", "messages", "pair", "people", "people_here", "post", "remove", "rename", "tell_aqua", "unarchive", "withdraw"},
 	"state":         {"put"},
 	"system":        {"notify", "status"},
-	"thread":        {"aloud", "archive", "attach", "delete", "discard", "events", "get", "list", "search", "send", "stop", "tags", "today"},
+	"thread":        {"aloud", "archive", "attach", "delete", "deletion", "discard", "events", "get", "list", "search", "send", "stop", "tags", "today"},
 	"tincture":      {"invoke_protected"},
 	"tools":         {"list"},
 	"vault":         {"authorize", "create", "delete", "list", "rebind", "rename", "revoke", "rotate", "set_default", "status"},
@@ -400,7 +401,10 @@ type Destroy struct {
 
 // Destroys holds each operation that declares what it destroys, by
 // tool.action.
-var Destroys = map[string]Destroy{}
+var Destroys = map[string]Destroy{
+	"shared_thread.remove": {Arg: "user_id", Sentence: "They no longer read this thread or post in it, and the windows of it they have open close; what they said stays.", Labels: map[string]string{"person": "Removed", "user_id": "Person id"}},
+	"thread.delete":        {Arg: "thread", Sentence: "Its posts, files and turns go, with every crew thread under it and any record a program keeps of them; each thread that read it forgets what it read, and work running in any of them stops. This cannot be undone.", Labels: map[string]string{"deleted": "Deleted", "forgets": "Forgets it", "goes": "Goes", "readers": "Forgot it", "shown_readers": "Reader ids", "shown_threads": "Thread ids", "stopped": "Stopped", "thread": "Thread", "work": "Work"}},
+}
 
 // AquaCreateArgs carries arguments for aqua.create.
 type AquaCreateArgs struct {
@@ -4151,9 +4155,9 @@ func (args ShareUsageArgs) MarshalJSON() ([]byte, error) {
 type SharedThreadAddArgs struct {
 	// The shared thread's id (sth_…)
 	Thread string `json:"thread"`
-	// The person's user id, when already on this CYFR (add, remove)
+	// The person's user id, when already on this CYFR (add)
 	UserId Field[string] `json:"user_id,omitzero"`
-	// The person's identifier (per_…), in place of a user id (add, remove)
+	// The person's identifier (per_…), in place of a user id (add)
 	Identifier Field[string] `json:"identifier,omitzero"`
 	// The person's handle at the registry (@name or name), in place of a user id or identifier (add)
 	Handle Field[string] `json:"handle,omitzero"`
@@ -4253,6 +4257,8 @@ func (args SharedThreadGetArgs) MarshalJSON() ([]byte, error) {
 type SharedThreadLeaveArgs struct {
 	// The shared thread's id (sth_…)
 	Thread string `json:"thread"`
+	// leave: true when you are the last person in it, as people shows, so leaving closes it for everyone; false when others remain. The leave is refused when that moved
+	Last bool `json:"last"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -4362,10 +4368,8 @@ func (args SharedThreadPostArgs) MarshalJSON() ([]byte, error) {
 type SharedThreadRemoveArgs struct {
 	// The shared thread's id (sth_…)
 	Thread string `json:"thread"`
-	// The person's user id, when already on this CYFR (add, remove)
-	UserId Field[string] `json:"user_id,omitzero"`
-	// The person's identifier (per_…), in place of a user id (add, remove)
-	Identifier Field[string] `json:"identifier,omitzero"`
+	// remove: the user id of the person to take out, someone else seated in it; an invitation goes by withdraw, and you go by leave
+	UserId string `json:"user_id"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -4572,6 +4576,10 @@ func (args *ThreadAttachArgsFilesItem) UnmarshalJSON(data []byte) error {
 type ThreadDeleteArgs struct {
 	// Thread id (all actions except today and list)
 	Thread string `json:"thread"`
+	// delete: the ids of the threads that go, as thread.deletion answers them; the delete is refused when they moved
+	ShownThreads []string `json:"shown_threads"`
+	// delete: the ids of the threads that read them, as thread.deletion answers them; the delete is refused when they moved
+	ShownReaders []string `json:"shown_readers"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -4581,6 +4589,21 @@ func (args ThreadDeleteArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ThreadDelete, fields: fields(args)})
+}
+
+// ThreadDeletionArgs carries arguments for thread.deletion.
+type ThreadDeletionArgs struct {
+	// Thread id (all actions except today and list)
+	Thread string `json:"thread"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ThreadDeletionArgs) MarshalJSON() ([]byte, error) {
+	type fields ThreadDeletionArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ThreadDeletion, fields: fields(args)})
 }
 
 // ThreadDiscardArgs carries arguments for thread.discard.
@@ -4674,8 +4697,8 @@ type ThreadSendArgs struct {
 	Message Field[string] `json:"message,omitzero"`
 	// send: the refs `attach` answered for this message id
 	Attachments Field[[]ThreadSendArgsAttachmentsItem] `json:"attachments,omitzero"`
-	// send: the sender's own id for this send, so a retry answers the same message
-	ClientId Field[string] `json:"client_id,omitzero"`
+	// send: the sender's own id for this send, kept for every retry of it, so a retry answers the same message; a second message carries a new one
+	ClientId string `json:"client_id"`
 	// send: a pre-minted message id (mint one, attach the files under it, then send)
 	Id Field[string] `json:"id,omitzero"`
 	// send: a model override for this turn

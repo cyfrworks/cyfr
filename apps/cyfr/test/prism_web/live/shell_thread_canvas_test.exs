@@ -1338,7 +1338,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
       [open, gone] = workspaces!(athanor.id, ["Open", "Gone"], 1)
       [theirs] = workspaces!(Sanctum.TestContext.athanor!().id, ["Theirs"], 0)
-      {:ok, _} = Aqua.Tape.delete_thread(person, gone.id)
+      {:ok, _} = Cyfr.Test.Deletion.delete_thread(person, gone.id)
       route = Sanctum.Tenancy.Athanors.route_slug(athanor)
       today = PrismWeb.DesktopLive.thread_path(route, "daily")
       here = PrismWeb.DesktopLive.thread_path(route, open.id)
@@ -1378,7 +1378,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       show!(view, open.id)
       assert shown(view) == open.id
 
-      {:ok, _} = Aqua.Tape.delete_thread(person, open.id)
+      {:ok, _} = Cyfr.Test.Deletion.delete_thread(person, open.id)
 
       assert_push_event(view, "navigate", %{to: ^today, replace: true}, 5_000)
       assert shown(view) == "daily"
@@ -1399,7 +1399,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       assert shown(view) == shelved.id
       refute shelved.id in listed(view)
 
-      {:ok, _} = Aqua.Tape.delete_thread(person, shelved.id)
+      {:ok, _} = Cyfr.Test.Deletion.delete_thread(person, shelved.id)
 
       assert_push_event(view, "navigate", %{to: ^today, replace: true}, 5_000)
       assert shown(view) == "daily"

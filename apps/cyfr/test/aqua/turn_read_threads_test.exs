@@ -297,7 +297,7 @@ defmodule Aqua.TurnReadThreadsTest do
 
       {:ok, %{brain_generation: generation}} = Threads.get(actor, daily.id)
 
-      assert {:ok, _} = Tape.delete_thread(ctx, work.id)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, work.id)
 
       assert result(ctx, turn, "s1").content == Threads.forgotten_read()
       assert result(ctx, turn, "e1").content == Threads.forgotten_read()
@@ -332,7 +332,7 @@ defmodule Aqua.TurnReadThreadsTest do
       refute String.contains?(read.content, work.id)
       assert read_threads(ctx, turn) == [work.id]
 
-      assert {:ok, _} = Tape.delete_thread(ctx, work.id)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, work.id)
       assert result(ctx, turn, "e1").content == Threads.forgotten_read()
     end
 
@@ -353,7 +353,7 @@ defmodule Aqua.TurnReadThreadsTest do
       read = result(ctx, turn, "s1")
       assert read.content =~ "rise on Monday" and read.content =~ "fall on Friday"
 
-      assert {:ok, _} = Tape.delete_thread(ctx, gone.id)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, gone.id)
       assert result(ctx, turn, "s1").content == Threads.forgotten_read()
       assert {:ok, _} = Threads.get(Sanctum.Context.actor(ctx), kept.id)
     end
@@ -362,7 +362,7 @@ defmodule Aqua.TurnReadThreadsTest do
          %{ctx: ctx, thread: daily} do
       work = workspace!(ctx, "Gone first")
       turn = running!(ctx, daily)
-      assert {:ok, _} = Tape.delete_thread(ctx, work.id)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, work.id)
 
       assert {:ok, %{threads: [standing], read_threads: joined}} =
                Tape.join_read(ctx, turn, [work.id, daily.id], [])
@@ -381,7 +381,7 @@ defmodule Aqua.TurnReadThreadsTest do
       step = read_step!(ctx, turn)
 
       assert {:ok, %{threads: [_]}} = Tape.join_read(ctx, turn, [work.id], [])
-      assert {:ok, %{cancelled: [_ | _]}} = Tape.delete_thread(ctx, work.id)
+      assert {:ok, %{cancelled: [_ | _]}} = Cyfr.Test.Deletion.delete_thread(ctx, work.id)
       assert {:ok, %{status: "cancelled"}} = Tape.turn(ctx, turn.id)
 
       assert {:error, _} =
@@ -427,7 +427,7 @@ defmodule Aqua.TurnReadThreadsTest do
       assert read.content =~ "They rise on Monday."
       kept = kept_since_reading!(ctx, reading)
 
-      assert {:ok, _} = Tape.delete_thread(ctx, gone.id)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, gone.id)
 
       assert_blanked(ctx, reader, "e1", read)
       assert_forgotten(ctx, reading, kept)
@@ -466,7 +466,7 @@ defmodule Aqua.TurnReadThreadsTest do
       read = result(ctx, reader, "e1")
       assert read.content =~ "The table is written."
 
-      assert {:ok, _} = Tape.delete_thread(ctx, source.id)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, source.id)
       assert_blanked(ctx, reader, "e1", read)
 
       again = accept!(ctx, reading, "@aqua and now?")
@@ -493,7 +493,7 @@ defmodule Aqua.TurnReadThreadsTest do
         })
 
       work = cited_by!(ctx, daily, report)
-      assert {:ok, _} = Tape.delete_thread(ctx, source.id)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, source.id)
       reader = accept!(ctx, daily, "@aqua what was asked there?")
 
       script!([
@@ -516,7 +516,7 @@ defmodule Aqua.TurnReadThreadsTest do
         say!(ctx, daily, "Gone", %{sent_by: "aqua", kind: "pointer", workspace_id: gone.id})
 
       kept = say!(ctx, daily, "still here")
-      assert {:ok, _} = Tape.delete_thread(ctx, gone.id)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, gone.id)
       turn = running!(ctx, daily)
 
       assert {:ok, %{rows: rows}} = Aqua.Reader.join(ctx, turn, [pointer, kept])
@@ -546,7 +546,7 @@ defmodule Aqua.TurnReadThreadsTest do
       ])
 
       assert :completed = run(ctx, first)
-      assert {:ok, _} = Tape.delete_thread(ctx, gone.id)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, gone.id)
 
       later = accept!(ctx, work, "@aqua now draw a chart of the weather, and report")
       assert :completed = run(ctx, later)
@@ -563,7 +563,7 @@ defmodule Aqua.TurnReadThreadsTest do
     test "a workspace thread keeps its ask when the daily thread it was opened from is deleted",
          %{ctx: ctx, thread: daily} do
       work = cited_by!(ctx, daily, say!(ctx, daily, "the fares"))
-      assert {:ok, _} = Tape.delete_thread(ctx, daily.id)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, daily.id)
       turn = accept!(ctx, work, "@aqua go on")
       script!([reply("Going on.")])
 
@@ -589,7 +589,7 @@ defmodule Aqua.TurnReadThreadsTest do
       {:ok, _} = Tape.finish(ctx, writer, "cancelled")
       reader = running!(ctx, daily)
       snapshot = rows(ctx, daily)
-      assert {:ok, _} = Tape.delete_thread(ctx, gone.id)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, gone.id)
 
       assert {:ok, %{rows: handed, reading: reading}} = Aqua.Reader.join(ctx, reader, snapshot)
       sent = Jason.encode!(Aqua.Loop.Request.messages(handed, reading))
@@ -631,7 +631,7 @@ defmodule Aqua.TurnReadThreadsTest do
       :ok =
         :telemetry.attach(handler, [:arca, :repo, :query], &__MODULE__.delete_as_projected/4, %{
           thread: daily.id,
-          delete: fn -> {:ok, _} = Tape.delete_thread(ctx, gone.id) end
+          delete: fn -> {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, gone.id) end
         })
 
       on_exit(fn -> :telemetry.detach(handler) end)
@@ -701,7 +701,7 @@ defmodule Aqua.TurnReadThreadsTest do
       assert read_threads(ctx, reader) == [helper.id]
       kept = kept_since_reading!(ctx, daily)
 
-      assert {:ok, _} = Tape.delete_thread(ctx, helper.id)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, helper.id)
       assert_forgotten(ctx, daily, kept)
     end
 
@@ -744,7 +744,7 @@ defmodule Aqua.TurnReadThreadsTest do
       assert joined == [helper.id]
       kept = kept_since_reading!(ctx, daily)
 
-      assert {:ok, _} = Tape.delete_thread(ctx, helper.id)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, helper.id)
       assert_forgotten(ctx, daily, kept)
       assert {:ok, %{status: "cancelled"}} = Tape.turn(ctx, reader.id)
     end
@@ -755,7 +755,7 @@ defmodule Aqua.TurnReadThreadsTest do
       writer = running!(ctx, helper)
       {:ok, _} = Tape.finish(ctx, writer, "cancelled")
       reply = helpers_reply!(ctx, daily, writer)
-      assert {:ok, _} = Tape.delete_thread(ctx, helper.id)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, helper.id)
       reader = running!(ctx, workspace!(ctx, "Reading"))
 
       assert {:ok, %{rows: [], read_threads: joined}} =
@@ -768,7 +768,7 @@ defmodule Aqua.TurnReadThreadsTest do
       work = cited_by!(ctx, daily, say!(ctx, daily, "The shop opens on Friday"))
       seen = rows(ctx, work)
       reader = running!(ctx, workspace!(ctx, "Elsewhere"))
-      assert {:ok, _} = Tape.delete_thread(ctx, work.id)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, work.id)
 
       assert {:ok, %{rows: [], read_threads: joined}} =
                Aqua.Reader.join(ctx, reader, seen, [work.id])
@@ -793,7 +793,7 @@ defmodule Aqua.TurnReadThreadsTest do
         }
       })
 
-      assert {:ok, _} = Tape.delete_thread(ctx, gone.id)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, gone.id)
       reader = running!(ctx, workspace!(ctx, "Elsewhere"))
 
       assert {:ok, %{rows: [], read_threads: joined}} =
@@ -888,7 +888,7 @@ defmodule Aqua.TurnReadThreadsTest do
       assert control.content =~ "plumber"
       kept = kept_since_reading!(ctx, daily)
 
-      assert {:ok, _} = Tape.delete_thread(ctx, gone.id)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, gone.id)
 
       assert_blanked(ctx, reader, "e1", read)
       assert result(ctx, reader, "s1") == control
@@ -947,7 +947,7 @@ defmodule Aqua.TurnReadThreadsTest do
       assert control.content =~ "plumber"
       kept = kept_since_reading!(ctx, today)
 
-      assert {:ok, _} = Tape.delete_thread(ctx, gone.id)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, gone.id)
 
       assert_blanked(ctx, reader, "s1", read)
       assert result(ctx, reader, "s2") == control
@@ -991,7 +991,7 @@ defmodule Aqua.TurnReadThreadsTest do
       assert control.content =~ "plumber"
       kept = kept_since_reading!(ctx, daily)
 
-      assert {:ok, _} = Tape.delete_thread(ctx, gone.id)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, gone.id)
 
       assert_blanked(ctx, reader, "e1", read)
       assert result(ctx, reader, "s1") == control
@@ -1033,7 +1033,7 @@ defmodule Aqua.TurnReadThreadsTest do
       assert control.content =~ "plumber"
       kept = kept_since_reading!(ctx, daily)
 
-      assert {:ok, _} = Tape.delete_thread(ctx, gone.id)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, gone.id)
 
       assert_blanked(ctx, reader, "f1", read)
       assert result(ctx, reader, "s1") == control
@@ -1093,7 +1093,7 @@ defmodule Aqua.TurnReadThreadsTest do
       assert control.content =~ "plumber"
       kept = kept_since_reading!(ctx, daily)
 
-      assert {:ok, _} = Tape.delete_thread(ctx, gone.id)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, gone.id)
 
       assert_blanked(ctx, reader, "c1", read)
       assert result(ctx, reader, "s1") == control
@@ -1137,7 +1137,7 @@ defmodule Aqua.TurnReadThreadsTest do
       assert control.content =~ "plumber"
       kept = kept_since_reading!(ctx, daily)
 
-      assert {:ok, _} = Tape.delete_thread(ctx, gone.id)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, gone.id)
 
       assert_blanked(ctx, reader, "l1", listed)
       assert result(ctx, reader, "s1") == control
@@ -1379,7 +1379,7 @@ defmodule Aqua.TurnReadThreadsTest do
     :ok = Tape.join_threads(ctx, writer, [gone.id])
     quoted = say!(ctx, daily, "They rise on Monday.", %{sent_by: "aqua", turn_id: writer.id})
     {:ok, _} = Tape.finish(ctx, writer, "cancelled")
-    assert {:ok, _} = Tape.delete_thread(ctx, gone.id)
+    assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, gone.id)
     quoted
   end
 

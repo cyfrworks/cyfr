@@ -479,7 +479,7 @@ defmodule Sanctum.InvitationsTest do
       assert {:ok, _} = Invitations.lookup(instance(), denied)
 
       # Carol stays seated, so the thread stays active.
-      {:ok, %{ended: false}} = SharedThreads.leave(instance(), bob.id, thread.id)
+      {:ok, %{ended: false}} = SharedThreads.leave(instance(), bob.id, thread.id, false)
       {:ok, _} = Users.deny(instance(), alice)
       assert {:ok, %{status: "active"}} = SharedThreads.get(instance(), carol.id, thread.id)
 
@@ -507,7 +507,7 @@ defmodule Sanctum.InvitationsTest do
       {:ok, _} = Invitations.revoke(ctx(alice), revoked.id)
       {:ok, %{code: redeemed_code}} = Invitations.create(ctx(alice), thread.id)
       {:ok, _} = redeemed(redeemed_code, person!().id)
-      {:ok, _} = SharedThreads.leave(instance(), bob.id, thread.id)
+      {:ok, _} = SharedThreads.leave(instance(), bob.id, thread.id, false)
 
       assert :ok = redeemable(open)
       assert :ok = Invitations.redeemable_hash(instance(), hash(open))
@@ -568,7 +568,7 @@ defmodule Sanctum.InvitationsTest do
         end)
 
       assert_receive {:paused, reader}, 5_000
-      {:ok, %{ended: false}} = SharedThreads.leave(instance(), bob.id, thread.id)
+      {:ok, %{ended: false}} = SharedThreads.leave(instance(), bob.id, thread.id, false)
 
       {:ok, %{title: "Renamed"}} =
         SharedThreads.rename(instance(), alice.id, thread.id, "Renamed")

@@ -293,7 +293,7 @@ defmodule Aqua.TapeTest do
         message: %{author: ctx.user_id, sent_by: "person", content: "bye"}
       })
 
-    assert {:ok, %{cancelled: []}} = Tape.delete_thread(ctx, thread.id)
+    assert {:ok, %{cancelled: []}} = Cyfr.Test.Deletion.delete_thread(ctx, thread.id)
 
     for gone <- [thread.id, child.id], do: assert({:error, :not_found} = Tape.thread(ctx, gone))
     assert {:ok, %{id: kept}} = Tape.thread(ctx, other_day.id)

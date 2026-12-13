@@ -721,15 +721,11 @@ defmodule Sanctum.SharedThreads do
   """
   @spec remove(Prima.Instance.t(), String.t(), String.t(), user_id: String.t()) ::
           :ok | {:error, term()}
-  def remove(_instance, by, _thread_id, user_id: by),
-    do:
-      {:error,
-       {:invalid_argument, "You leave a thread by leaving it; remove takes out someone else."}}
-
   def remove(instance, by, thread_id, user_id: member)
       when is_binary(by) and is_binary(thread_id) and is_binary(member) do
     with {:ok, thread} <- seated(instance, by, thread_id),
-         :ok <- not_pair(thread) do
+         :ok <- not_pair(thread),
+         :ok <- someone_else(by, member) do
       case Arca.SharedThreadMembers.remove(server(instance), thread.id, member, by) do
         {:ok, %{revoked: revoked}} ->
           frames_revoked(instance, revoked)
@@ -744,6 +740,13 @@ defmodule Sanctum.SharedThreads do
       end
     end
   end
+
+  defp someone_else(by, by),
+    do:
+      {:error,
+       {:invalid_argument, "You leave a thread by leaving it; remove takes out someone else."}}
+
+  defp someone_else(_by, _member), do: :ok
 
   @doc """
   Withdraw the invitation `identifier` holds in the thread, and nothing

@@ -2286,7 +2286,7 @@ defmodule Opus.BrowserTest do
       # Deleted by hand. (Its turn's root is this case's stand-in, which no
       # cancel could reach.)
       set_status(turn, "completed")
-      assert {:ok, _} = Aqua.Tape.delete_thread(ctx, win)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, win)
       assert_receive {:driver, :req, _s, %{"op" => "close", "win" => ^win}}, 5_000
       eventually(fn -> :sys.get_state(holder(ctx)).windows == MapSet.new() end, "the close")
       refute_received {:driver, :req, _s, %{"op" => "close"}}

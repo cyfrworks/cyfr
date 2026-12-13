@@ -943,7 +943,7 @@ defmodule Arca.SharedThreadsCapsTest do
     Ceilings.put(:max_shared_threads_per_person, 1)
     {:ok, left} = SharedThreads.create(server(), %{title: "Left", created_by: by})
     {:ok, _} = Arca.SharedThreadMembers.seat(server(), left.id, other, by)
-    {:ok, %{ended: false}} = Arca.SharedThreadMembers.leave(server(), left.id, by)
+    {:ok, %{ended: false}} = Arca.Test.SharedThreads.leave(server(), left.id, by)
 
     assert {:error, {:limit_reached, :max_shared_threads_per_person, 1}} =
              SharedThreads.create(server(), %{title: "Two", created_by: by})

@@ -366,4 +366,87 @@ defmodule Aqua.AloudTest do
     assert {:error, :not_found} = Aloud.post(ctx, private.id, ["msg_nope"], trip.id)
     assert contents(ctx.user_id, trip) == []
   end
+
+  test "a selection with any line not found is refused whole, before the first post", %{
+    ctx: ctx,
+    private: private,
+    trip: trip
+  } do
+    m = said(ctx, private, "found")
+    elsewhere = said(ctx, trip_source!(ctx), "another thread's")
+
+    for ids <- [[m.id, "msg_nope"], ["msg_nope", m.id], [m.id, elsewhere.id]] do
+      assert {:error, :not_found} = Aloud.selection(ctx, private.id, ids, trip.id)
+      assert {:error, :not_found} = Aloud.post(ctx, private.id, ids, trip.id)
+    end
+
+    assert contents(ctx.user_id, trip) == []
+  end
+
+  test "the selection names each line by its author, its words and its files, and the chat",
+       %{ctx: ctx, private: private, trip: trip} do
+    message_id = Prima.UUID7.generate_id("msg")
+
+    {:ok, refs} =
+      Aqua.Attachments.store(ctx, private.id, message_id, [
+        %{"filename" => "flight.txt", "media_type" => "text/plain", "bytes" => "BA117"}
+      ])
+
+    {:ok, with_file} =
+      Threads.append(Sanctum.Context.actor(ctx), private.id, %{
+        id: message_id,
+        author: ctx.user_id,
+        sent_by: "person",
+        kind: "text",
+        content: "see attached",
+        payload: %{"attachments" => refs}
+      })
+
+    {:ok, aqua} =
+      Threads.append(Sanctum.Context.actor(ctx), private.id, %{
+        author: Prima.Author.agent(),
+        sent_by: "aqua",
+        kind: "text",
+        content: String.duplicate("long ", 100)
+      })
+
+    name = Sanctum.Tenancy.Users.public_name(Instances.a(), ctx.user_id)
+
+    assert {:ok, %{chat: chat, lines: [first, second]}} =
+             Aloud.selection(ctx, private.id, [aqua.id, with_file.id], trip.id)
+
+    # The chat as a share's card names it (`SharedThreads.described/3`).
+    assert chat =~ "Trip"
+
+    assert first == %{
+             author: name,
+             excerpt: "see attached",
+             files: [%{name: "flight.txt", size: 5}]
+           }
+
+    assert %{author: "Aqua", files: [], excerpt: excerpt} = second
+    assert String.length(excerpt) == 160 and String.ends_with?(excerpt, "…")
+    assert contents(ctx.user_id, trip) == []
+  end
+
+  test "a post refused after others landed says which landed and posts nothing more", %{
+    ctx: ctx,
+    private: private,
+    trip: trip
+  } do
+    first = said(ctx, private, "first")
+    long = said(ctx, private, String.duplicate("a", 32 * 1024 + 1))
+    third = said(ctx, private, "third")
+
+    assert {:error, {:partly_posted, [posted], {:invalid_argument, "A message is at most 32 KiB"}}} =
+             Aloud.post(ctx, private.id, [first.id, long.id, third.id], trip.id)
+
+    assert posted.content == "first"
+    assert contents(ctx.user_id, trip) == ["first"]
+  end
+
+  defp trip_source!(ctx) do
+    {:ok, other} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
+    other
+  end
 end

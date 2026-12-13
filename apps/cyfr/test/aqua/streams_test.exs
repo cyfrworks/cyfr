@@ -319,7 +319,7 @@ defmodule Aqua.StreamsTest do
       assert %{"last_activity" => ^posted} = heard(bob, thread.id)
       refute inspect(said) =~ @said
 
-      {:ok, _} = SharedThreads.leave(Instances.a(), bob.user.id, thread.id)
+      {:ok, _} = SharedThreads.leave(Instances.a(), bob.user.id, thread.id, false)
       assert %{"kind" => "removed", "id" => id, "title" => nil} = heard(bob, thread.id)
       assert id == thread.id
       assert %{"kind" => "shared", "people" => ["Ada"]} = heard(ada, thread.id)

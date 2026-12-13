@@ -2334,7 +2334,7 @@ defmodule Aqua.CrewTest do
 
     _request = filed_request!(ctx, room, "what is this?", message_id, refs)
 
-    assert {:ok, _} = Tape.delete_thread(ctx, room.id)
+    assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, room.id)
     assert {:ok, outcome} = drain(ctx)
     refute Map.has_key?(outcome, "pending")
     assert pending(ctx, "crew_request") == []

@@ -1441,7 +1441,7 @@ defmodule Arca.ExecutionTest do
       assert {{:ok, _seated}, _id} = visit_root(terry, share, frame, to_thread)
 
       {:ok, _left} =
-        Arca.SharedThreadMembers.leave(Arca.Test.Actor.platform(), thread.id, alice.id)
+        Arca.Test.SharedThreads.leave(Arca.Test.Actor.platform(), thread.id, alice.id)
 
       {answer, id} = visit_root(terry, share, frame, to_thread)
 

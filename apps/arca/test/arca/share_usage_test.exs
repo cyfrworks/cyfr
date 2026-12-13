@@ -138,7 +138,7 @@ defmodule Arca.ShareUsageTest do
                ShareUsage.claim(terry.actor, share.id, "usr_never_seated", narrowed)
 
       {:ok, _left} =
-        Arca.SharedThreadMembers.leave(Arca.Test.Actor.platform(), thread.id, alice.id)
+        Arca.Test.SharedThreads.leave(Arca.Test.Actor.platform(), thread.id, alice.id)
 
       assert {:error, :audience_changed} =
                ShareUsage.claim(terry.actor, share.id, alice.id, narrowed)

@@ -310,7 +310,7 @@ defmodule Sanctum.SharedThreadsTest do
 
       for who <- [alice, bob] do
         {:ok, _} = SharedThreads.archive(instance(), who, pair.id)
-        assert {:error, {:shared_thread, :pair}} = SharedThreads.leave(instance(), who, pair.id)
+        assert {:error, {:shared_thread, :pair}} = SharedThreads.leave(instance(), who, pair.id, false)
       end
 
       assert {:error, {:limit_reached, :max_pairs_per_person, 1} = reason} =
@@ -341,8 +341,8 @@ defmodule Sanctum.SharedThreadsTest do
       assert {:ok, %{title: nil}} = SharedThreads.get(instance(), alice, pair.id)
       assert Enum.sort(seated_ids(alice, pair)) == Enum.sort([alice, bob])
 
-      assert {:error, {:shared_thread, :pair}} = SharedThreads.leave(instance(), alice, pair.id)
-      assert {:error, {:shared_thread, :pair}} = SharedThreads.leave(instance(), bob, pair.id)
+      assert {:error, {:shared_thread, :pair}} = SharedThreads.leave(instance(), alice, pair.id, false)
+      assert {:error, {:shared_thread, :pair}} = SharedThreads.leave(instance(), bob, pair.id, false)
       assert status!(pair.id) == "active"
       assert Enum.sort(seated_ids(alice, pair)) == Enum.sort([alice, bob])
     end
@@ -443,7 +443,7 @@ defmodule Sanctum.SharedThreadsTest do
         assert SharedThreads.rename(instance(), alice, id, "Mine") == missing
         assert SharedThreads.archive(instance(), alice, id) == missing
         assert SharedThreads.unarchive(instance(), alice, id) == missing
-        assert SharedThreads.leave(instance(), alice, id) == missing
+        assert SharedThreads.leave(instance(), alice, id, false) == missing
         assert SharedThreads.add(instance(), alice, id, user_id: carol) == missing
         assert SharedThreads.add(instance(), alice, id, identifier: invited) == missing
         assert SharedThreads.remove(instance(), alice, id, user_id: bob) == missing
@@ -775,7 +775,7 @@ defmodule Sanctum.SharedThreadsTest do
                  Enum.sort(~w(id title tags people last_activity waits_on_you unread archived)a)
       end
 
-      {:ok, _} = SharedThreads.leave(instance(), bob, thread.id)
+      {:ok, _} = SharedThreads.leave(instance(), bob, thread.id, false)
 
       assert [{^alice, _, %{people: [_]}}, {^bob, _, :removed}] =
                SharedThreads.listings(instance(), thread.id, [alice, bob])
@@ -853,7 +853,7 @@ defmodule Sanctum.SharedThreadsTest do
          %{alice: alice, bob: bob, carol: carol} do
       thread = thread!(alice) |> seated!(alice, [bob])
       {:ok, _} = SharedThreads.post(instance(), alice, thread.id, "hello")
-      {:ok, _} = SharedThreads.leave(instance(), bob, thread.id)
+      {:ok, _} = SharedThreads.leave(instance(), bob, thread.id, false)
       id = thread.id
 
       for who <- [bob, carol] do
@@ -1063,18 +1063,34 @@ defmodule Sanctum.SharedThreadsTest do
       assert user.id in seated_ids(alice, thread)
     end
 
-    test "removing oneself is a leave, and the last leave closes the thread",
+    test "a person leaves rather than removes themselves; the last leave's read says it " <>
+           "closes the thread, and it does",
          %{alice: alice, bob: bob} do
       thread = thread!(alice) |> seated!(alice, [bob])
 
-      assert :ok = SharedThreads.remove(instance(), alice, thread.id, user_id: alice)
-      assert seated_ids(bob, thread) == [bob]
-      assert status!(thread.id) == "active"
+      assert {:error, {:invalid_argument, _}} =
+               SharedThreads.remove(instance(), alice, thread.id, user_id: alice)
 
-      assert {:ok, %{ended: true}} = SharedThreads.leave(instance(), bob, thread.id)
+      assert Enum.sort(seated_ids(bob, thread)) == Enum.sort([alice, bob])
+
+      assert {:ok, %{last: false, windows: 0}} =
+               SharedThreads.leave_effect(instance(), alice, thread.id)
+
+      assert {:ok, %{ended: false, visits_revoked: 0}} =
+               SharedThreads.leave(instance(), alice, thread.id, false)
+
+      assert {:ok, %{last: true}} = SharedThreads.leave_effect(instance(), bob, thread.id)
+
+      # Told it closes the thread, someone added meanwhile: refused.
+      _thread = seated!(thread, bob, [alice])
+      assert {:error, {:conflict, _}} = SharedThreads.leave(instance(), bob, thread.id, true)
+      {:ok, %{ended: false}} = SharedThreads.leave(instance(), alice, thread.id, false)
+
+      assert {:ok, %{ended: true}} = SharedThreads.leave(instance(), bob, thread.id, true)
       assert status!(thread.id) == "archived"
 
-      assert {:error, {:not_found, "Thread", _}} = SharedThreads.leave(instance(), bob, thread.id)
+      assert {:error, {:not_found, "Thread", _}} =
+               SharedThreads.leave(instance(), bob, thread.id, false)
     end
 
     test "an archive is its archiver's alone: the thread goes on for the others, and only they bring it back",
@@ -1308,7 +1324,7 @@ defmodule Sanctum.SharedThreadsTest do
       :ok = SharedThreads.remove(instance(), alice, id, user_id: carol)
       assert told(:changed, id) == Enum.sort([alice, bob, carol])
 
-      {:ok, %{ended: false}} = SharedThreads.leave(instance(), bob, id)
+      {:ok, %{ended: false}} = SharedThreads.leave(instance(), bob, id, false)
       assert told(:changed, id) == Enum.sort([alice, bob])
 
       refute_received {_kind, %{thread_id: ^id}}
@@ -1481,7 +1497,7 @@ defmodule Sanctum.SharedThreadsTest do
                  Arca.get(Prima.Actor.system(instance()), segments ++ ["index.html"])
       end
 
-      {:ok, _} = SharedThreads.leave(instance(), bob, id)
+      {:ok, _} = SharedThreads.leave(instance(), bob, id, false)
       assert {:ok, %{version_digest: @digest}} = SharedThreads.page(instance(), carol, id)
 
       assert {:error, {:not_found, "Thread", ^id}} = SharedThreads.page(instance(), bob, id)
@@ -1546,8 +1562,8 @@ defmodule Sanctum.SharedThreadsTest do
       assert_received {:revoked, ^bob, ^bobs}
 
       alices = frame!(alice, thread.id, other.version_digest)
-      {:ok, %{ended: false}} = SharedThreads.leave(instance(), bob, thread.id)
-      {:ok, %{ended: true}} = SharedThreads.leave(instance(), alice, thread.id)
+      {:ok, %{ended: false}} = SharedThreads.leave(instance(), bob, thread.id, false)
+      {:ok, %{ended: true}} = SharedThreads.leave(instance(), alice, thread.id, true)
       assert_received {:revoked, ^alice, ^alices}
       refute_received {:revoked, _, _}
     end
@@ -1756,7 +1772,7 @@ defmodule Sanctum.SharedThreadsTest do
 
       assert page_files!(bob, thread.id) == {@digest, "<p>board</p>"}
 
-      {:ok, _} = SharedThreads.leave(instance(), alice, thread.id)
+      {:ok, _} = SharedThreads.leave(instance(), alice, thread.id, false)
       assert page_files!(bob, thread.id) == {@digest, "<p>board</p>"}
     end
   end

@@ -1596,7 +1596,8 @@ defmodule PrismWeb.VaultLiveTest do
         Sanctum.SharedThreads.leave(
           Arca.Test.SuiteBoot.instance(),
           alice.user.user_id,
-          traders.id
+          traders.id,
+          false
         )
 
       wait_until(fn -> not has_element?(view, with_you(share)) end, 2_000, "the row gone")
@@ -1903,7 +1904,7 @@ defmodule PrismWeb.VaultLiveTest do
       [first, second] =
         for chat <- [traders, buyers] do
           share = share!(terry, market, %{"audience" => "thread", "thread_id" => chat.id})
-          {:ok, %{ended: false}} = Sanctum.SharedThreads.leave(instance, owner, chat.id)
+          {:ok, %{ended: false}} = Sanctum.SharedThreads.leave(instance, owner, chat.id, false)
           share
         end
 

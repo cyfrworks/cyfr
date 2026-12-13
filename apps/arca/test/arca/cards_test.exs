@@ -2078,7 +2078,7 @@ defmodule Arca.CardsTest do
       # A person who left and sat again with the same page still holds a
       # credential that left's end revoked.
       credential = credential!(other, thread)
-      {:ok, _} = Arca.SharedThreadMembers.leave(platform, thread.id, theirs)
+      {:ok, _} = Arca.Test.SharedThreads.leave(platform, thread.id, theirs)
       {:ok, _} = Arca.FrameCredentials.revoke(other, credential.id)
       {:ok, _} = Arca.SharedThreadMembers.seat(platform, thread.id, theirs, mine)
 
