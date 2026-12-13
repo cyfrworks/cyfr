@@ -291,10 +291,41 @@ defmodule PrismWeb.WebhooksLive do
 
   # An update sends only what changed since the form opened, a field
   # emptied as `""`, which the owner reads as clearing it; the owner checks
-  # the webhook that results. A ticked "accept replays" is the person's
-  # stated decision, sent as it stands.
+  # the webhook that results. "Accept replays" is a change too when it
+  # differs from how the form opened: ticked, the person's stated decision
+  # is sent; cleared, the webhook refuses replays only by a header, so a
+  # form that names none says so and sends nothing.
   defp submit_update(socket, params, template_map) do
     opened = socket.assigns.form_opened
+
+    case replays(params, opened) do
+      {:error, sentence} -> {:noreply, assign(socket, :form_error, sentence)}
+      decision -> send_update(socket, params, template_map, opened, decision)
+    end
+  end
+
+  defp replays(params, opened) do
+    ticked = params["accept_replays"] == "on"
+
+    cond do
+      ticked == opened["accept_replays"] ->
+        %{}
+
+      ticked ->
+        %{"replay_protection" => "none"}
+
+      blank?(params["timestamp_header"] || opened["timestamp_header"]) and
+          blank?(params["idempotency_key_header"] || opened["idempotency_key_header"]) ->
+        {:error,
+         "To stop accepting replays, name a timestamp or idempotency header to refuse them " <>
+           "by: nothing was saved"}
+
+      true ->
+        %{}
+    end
+  end
+
+  defp send_update(socket, params, template_map, opened, decision) do
 
     args =
       for {field, value} <- Map.put(Map.take(params, @fields), "args_template", template_map),
@@ -304,10 +335,7 @@ defmodule PrismWeb.WebhooksLive do
           into: %{"name" => socket.assigns.editing_name},
           do: {field, value}
 
-    args =
-      if params["accept_replays"] == "on",
-        do: Map.put(args, "replay_protection", "none"),
-        else: args
+    args = Map.merge(args, decision)
 
     case call_tool(socket, "webhook/update", args) do
       {:ok, _result} ->
@@ -343,11 +371,16 @@ defmodule PrismWeb.WebhooksLive do
     |> Map.new()
   end
 
-  # The webhook's fields as its form showed them when it opened.
+  # The webhook's fields as its form showed them when it opened, the
+  # "accept replays" box among them.
   defp opened(hook) do
     @fields
     |> Map.new(&{&1, to_string(hook[String.to_existing_atom(&1)] || "")})
     |> Map.put("args_template", hook[:args_template] || %{})
+    |> Map.put(
+      "accept_replays",
+      blank?(hook[:timestamp_header]) and blank?(hook[:idempotency_key_header])
+    )
   end
 
   defp default_or_value(nil), do: nil
