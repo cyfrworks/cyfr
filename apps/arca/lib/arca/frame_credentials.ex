@@ -348,7 +348,6 @@ defmodule Arca.FrameCredentials do
   # their deadline on the database's clock. The one reading of an open
   # frame, which a visit's admission asks of its row (`visiting?/3`) and
   # a leave's read counts (`Arca.SharedThreads.frames!/2`).
-  # arca:unscoped-ok the caller's query carries its own scope: a person, a thread, a page or a share.
   # arca:db-raise-ok a transaction step: its callers rescue around it.
   def open(query) do
     now = Arca.ServerMetaStorage.now!()

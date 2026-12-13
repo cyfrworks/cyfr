@@ -1602,7 +1602,10 @@ defmodule Arca.TurnStorage do
     Arca.Repo.Errors.bound!(actor)
 
     Arca.Repo.all(
-      from(t in work_turns(athanor_id, room, nil), select: %{id: t.id, thread_id: t.thread_id})
+      from(t in work_turns(athanor_id, room, nil),
+        where: t.athanor_id == ^athanor_id,
+        select: %{id: t.id, thread_id: t.thread_id}
+      )
     ) ++
       Arca.Repo.all(
         from(m in waiting(athanor_id, room.id), select: %{id: m.id, thread_id: m.thread_id})
@@ -1647,14 +1650,15 @@ defmodule Arca.TurnStorage do
   # though it were not there.
   # arca:db-raise-ok inside the caller's transaction
   defp work!(athanor_id, %Thread{} = room, except \\ nil) do
-    Arca.Repo.exists?(work_turns(athanor_id, room, except)) or
-      Arca.Repo.exists?(waiting(athanor_id, room.id))
+    turns = from(t in work_turns(athanor_id, room, except), where: t.athanor_id == ^athanor_id)
+    Arca.Repo.exists?(turns) or Arca.Repo.exists?(waiting(athanor_id, room.id))
   end
 
-  # The open turns that are a room's work (`work!/3`).
+  # The open turns that are a room's work (`work!/3`), each reader
+  # scoping them to its athanor.
   defp work_turns(athanor_id, %Thread{} = room, except) do
     from(t in room_turns(athanor_id, room_threads(athanor_id, room.id)),
-      where: t.athanor_id == ^athanor_id and t.status in ^@open and t.id != ^(except || "")
+      where: t.status in ^@open and t.id != ^(except || "")
     )
   end
 

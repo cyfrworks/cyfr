@@ -686,8 +686,10 @@ defmodule Arca.CrewStorageTest do
       assert {:error, :missing_grant} = Arca.Test.Deletion.delete(actor, room.id)
       for blob <- blobs, do: assert(Arca.exists?(actor, blob))
 
+      {:ok, deletion} = Threads.deletion(actor, room.id)
+
       assert {:ok, %{cancelled: [%{turn_id: turn_id}]}} =
-               Arca.Test.Deletion.delete(actor, room.id, %{
+               Threads.delete(actor, room.id, Arca.Test.Deletion.shown(deletion), %{
                  grant: :stored,
                  verify: &Arca.Test.Actor.admits/1
                })
