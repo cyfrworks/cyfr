@@ -28,6 +28,22 @@ defmodule Cyfr.DeclaredOperationsTest do
     door.mark_admin door.clear_admin question.answer question.set
   )
 
+  # The acts a tincture may request that declare no words yet: their card
+  # shows their values open under one plain line. Each slice that writes
+  # an owner's words strikes its own rows; the list only shrinks, and a
+  # new requestable act declares words before it is requested.
+  @requestable_unworded ~w(
+    aqua.create aqua.delete aqua.reset aqua.skill_create aqua.skill_delete aqua.skill_file
+    aqua.skill_update aqua.update browser.turn_off confirmation.cancel confirmation.confirm
+    entry.deprecate entry.push entry.yank feed.bind feed.remove layout.arrange layout.edit
+    notes.forget notes.keep notes.pin oauth.delete_client pairing.renew pairing.resolve
+    registry.members_add registry.members_remove registry.members_update registry.report
+    registry.tokens_revoke schedule.create schedule.update session.end session.name
+    share.revoke share.set_caps shared_thread.pair thread.aloud thread.archive thread.attach
+    thread.delete thread.discard thread.send thread.stop thread.tags thread.today vault.rename
+    vault.revoke vault.set_default workspace.open
+  )
+
   defp operation(tool, action) do
     {_provider, meta} = Map.fetch!(Sanctum.Catalog.operations(), tool)
 
@@ -60,6 +76,18 @@ defmodule Cyfr.DeclaredOperationsTest do
       for {name, op} <- described do
         assert %{title: _, sentence: _} = op.words, name
       end
+    end
+
+    test "a tincture may request an act that declares no words only from the list that shrinks" do
+      unworded =
+        for {tool, {_provider, %{operations: operations}}} <- Sanctum.Catalog.operations(),
+            %Prima.Operation{words: nil} = op <- operations,
+            name = "#{tool}.#{op.action}",
+            Compendium.Tincture.Rules.request_operation(name) == :ok,
+            do: name
+
+      assert Enum.sort(unworded) == Enum.sort(@requestable_unworded)
+      assert length(@requestable_unworded) == 49
     end
 
     test "no mcp_servers operation is on the table: a program's are the programs tool's" do

@@ -66,13 +66,15 @@ defmodule Compendium.Desktop do
 
   @typedoc """
   A call the person approves first: the operation's name, its tool path,
-  its arguments and the preview the person approves it on.
+  its arguments, the preview the person approves it on, and the names of
+  the arguments its owner bound (`Sanctum.Catalog.describe/3`).
   """
   @type ask :: %{
           operation: String.t(),
           tool: String.t(),
           args: map(),
-          preview: Prima.Confirmation.Preview.t()
+          preview: Prima.Confirmation.Preview.t(),
+          bound: [String.t()]
         }
 
   @typedoc "A frame's binding, as `Sanctum.TinctureAuth.frame_binding/2` answers it."
@@ -303,7 +305,14 @@ defmodule Compendium.Desktop do
              details: details
            }) do
       {:ok,
-       {:asks, %{operation: operation, tool: tool_path(operation), args: args, preview: preview}}}
+       {:asks,
+        %{
+          operation: operation,
+          tool: tool_path(operation),
+          args: args,
+          preview: preview,
+          bound: owned |> Map.keys() |> Enum.sort()
+        }}}
     end
   end
 

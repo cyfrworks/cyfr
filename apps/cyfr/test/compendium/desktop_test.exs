@@ -92,7 +92,7 @@ defmodule Compendium.DesktopTest do
                "offer_id" => offer_id,
                "folder" => folder,
                "sender" => sender.id,
-               "files" => ["a.txt (5 B)", "b.txt (10 B)"]
+               "files" => ["\u2068a.txt\u2069 (5 B)", "\u2068b.txt\u2069 (10 B)"]
              }
 
       # A folder the app names is the one shown and taken.

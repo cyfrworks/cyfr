@@ -415,10 +415,15 @@ defmodule Arca.Providers.Files do
     do: %{"sender" => person_name(actor, sender), "files" => Enum.map(rows, &sized/1)}
 
   defp sized(%{filename: filename, size: size}),
-    do: "#{filename} (#{Prima.Bytes.format(size)})"
+    do: "#{isolated(filename)} (#{Prima.Bytes.format(size)})"
+
+  # A name drawn inside CYFR's words, isolated in direction (U+2068 first
+  # strong isolate, U+2069 pop): a name's own direction marks cannot
+  # reorder the words beside it.
+  defp isolated(name), do: "\u2068" <> name <> "\u2069"
 
   defp received(%{filename: filename, status: status}),
-    do: "#{filename}: #{receipt_state(status)}"
+    do: "#{isolated(filename)}: #{receipt_state(status)}"
 
   defp receipt_state("completed"), do: "landed"
   defp receipt_state("failed"), do: "failed to land"

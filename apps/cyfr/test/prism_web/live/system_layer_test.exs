@@ -2731,7 +2731,8 @@ defmodule PrismWeb.SystemLayerTest do
           asker: %{name: "Planner", ref: "t:local.planner"},
           request: Prima.UUID7.request_id(),
           frame_thread: :unbound,
-          frame_ref: %{publisher: "local", name: "planner", version: "1.0.0"}
+          frame_ref: %{publisher: "local", name: "planner", version: "1.0.0"},
+          bound: []
         }
       }
     end

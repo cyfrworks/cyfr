@@ -3302,11 +3302,12 @@ defmodule PrismWeb.SystemLayer do
   # lines, which only a share's preview carries (`Sanctum.Shares`).
   @open_details ~w(audience chat warnings)
 
-  # A frame's request: CYFR's preview of the call that runs, the details
-  # its operation's owner described open beside its own (the names no
-  # argument has, `Sanctum.Catalog.describe/3`), and under Details the
-  # frame that asked by its listing's name and reference. Once it ran,
-  # what its owner says it did, each by its label.
+  # A frame's request: CYFR's preview of the call that runs, every value
+  # it binds open, the values its operation's owner bound first
+  # (`Sanctum.Catalog.describe/3`), and under Details the frame that asked
+  # by its listing's name and reference; an operation that declares no
+  # words says so in one plain line over its values. Once it ran, what
+  # its owner says it did, each by its label.
   defp body(%{prompt: %{kind: :request, subject: %{done: done}}} = assigns) do
     words = words_of(assigns.prompt)
 
@@ -3322,7 +3323,7 @@ defmodule PrismWeb.SystemLayer do
         <%= for {label, value} <- @receipt do %>
           <dt class="text-gray-400">{label}</dt>
           <dd class="[overflow-wrap:anywhere]">
-            <span :for={line <- List.wrap(value)} class="block">{line}</span>
+            <bdi :for={line <- List.wrap(value)} class="block">{line}</bdi>
           </dd>
         <% end %>
       </dl>
@@ -3331,11 +3332,16 @@ defmodule PrismWeb.SystemLayer do
   end
 
   defp body(%{prompt: %{kind: :request, subject: subject}} = assigns) do
-    described = Map.keys(subject.preview["details"] || %{}) -- Map.keys(subject.args)
-    assigns = assign(assigns, open: @open_details ++ described)
+    bound = Map.get(subject, :bound, [])
+    others = (subject.preview["details"] || %{}) |> Map.keys() |> Enum.sort()
+    words = words_of(assigns.prompt)
+    assigns = assign(assigns, open: bound ++ (others -- bound), words: words)
 
     ~H"""
     <section data-test="request" data-operation={@prompt.subject.operation}>
+      <p :if={is_nil(@words)} class="text-sm" data-test="request-unworded">
+        <bdi>{@prompt.subject.asker.name}</bdi> asks for {@prompt.subject.operation} with these values.
+      </p>
       <.facts
         preview={@prompt.subject.preview}
         words={words_of(@prompt)}
@@ -3382,6 +3388,8 @@ defmodule PrismWeb.SystemLayer do
       |> Enum.map(fn {name, value} -> {name, label(assigns.words, name), value} end)
       |> Enum.split_with(fn {name, _label, _value} -> name in assigns.open end)
 
+    open = Enum.sort_by(open, fn {name, _label, _value} -> Enum.find_index(assigns.open, &(&1 == name)) end)
+
     assigns =
       assign(assigns,
         open: open,
@@ -3392,9 +3400,13 @@ defmodule PrismWeb.SystemLayer do
     <div class="space-y-2" data-test={@test}>
       <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm" data-test="confirmation-facts">
         <dt :if={@preview["resource"]} class="text-gray-400">Concerning</dt>
-        <dd :if={@preview["resource"]} class="[overflow-wrap:anywhere]">{@preview["resource"]}</dd>
+        <dd :if={@preview["resource"]} class="[overflow-wrap:anywhere]">
+          <bdi>{@preview["resource"]}</bdi>
+        </dd>
         <dt class="text-gray-400">In</dt>
-        <dd class="[overflow-wrap:anywhere]">{@preview["athanor"]} at {@preview["home"]}</dd>
+        <dd class="[overflow-wrap:anywhere]">
+          <bdi>{@preview["athanor"]}</bdi> at <bdi>{@preview["home"]}</bdi>
+        </dd>
         <dt :if={@asked_by} class="text-gray-400">Asked by</dt>
         <dd :if={@asked_by} class="[overflow-wrap:anywhere]" data-test="confirmation-asker">
           {@asked_by}
@@ -3406,7 +3418,7 @@ defmodule PrismWeb.SystemLayer do
         <%= for {_name, label, value} <- @open do %>
           <dt class="text-gray-400">{label}</dt>
           <dd class="[overflow-wrap:anywhere]">
-            <span :for={line <- List.wrap(value)} class="block">{line}</span>
+            <bdi :for={line <- List.wrap(value)} class="block">{line}</bdi>
           </dd>
         <% end %>
       </dl>
@@ -3427,11 +3439,13 @@ defmodule PrismWeb.SystemLayer do
           <dd :if={is_nil(@words)} class="font-mono">{@preview["operation"]}</dd>
           <%= for {label, value} <- @details do %>
             <dt class="text-gray-400">{label}</dt>
-            <dd class="[overflow-wrap:anywhere]">{detail(value)}</dd>
+            <dd class="[overflow-wrap:anywhere]">
+              <bdi :for={line <- List.wrap(value)} class="block">{line}</bdi>
+            </dd>
           <% end %>
           <dt :if={@asker} class="text-gray-400">Asked by</dt>
           <dd :if={@asker} class="[overflow-wrap:anywhere]" data-test="request-asker">
-            {@asker.name} ({@asker.ref})
+            <bdi>{@asker.name}</bdi> (<bdi>{@asker.ref}</bdi>)
           </dd>
         </dl>
       </details>
@@ -3718,10 +3732,11 @@ defmodule PrismWeb.SystemLayer do
   defp title(%{kind: :request, subject: %{asker: %{name: name}} = subject} = prompt) do
     case words_of(prompt) do
       %{title: <<first::utf8, rest::binary>>} ->
-        "#{name} asks to #{String.downcase(<<first::utf8>>)}#{rest}#{resource(subject.preview)}"
+        "#{isolated(name)} asks to #{String.downcase(<<first::utf8>>)}#{rest}" <>
+          resource(subject.preview)
 
       _none ->
-        "#{name} asks you to approve #{subject.operation}"
+        "#{isolated(name)} asks you to approve #{subject.operation}"
     end
   end
 
@@ -3736,8 +3751,13 @@ defmodule PrismWeb.SystemLayer do
 
   defp words_of(_prompt), do: nil
 
-  defp resource(%{"resource" => resource}) when is_binary(resource), do: " " <> resource
+  defp resource(%{"resource" => resource}) when is_binary(resource), do: " " <> isolated(resource)
   defp resource(_preview), do: ""
+
+  # A value drawn inside CYFR's own words, isolated in direction (U+2068
+  # first strong isolate, U+2069 pop), so a name that carries direction
+  # marks cannot reorder the words around it.
+  defp isolated(value), do: "\u2068" <> value <> "\u2069"
 
   # A change as a question, in the words its operation declares
   # (`Prima.Operation`): the title, then the resource the preview names
@@ -3810,8 +3830,6 @@ defmodule PrismWeb.SystemLayer do
   defp waiting([_one]), do: "One more prompt is waiting."
   defp waiting(queue), do: "#{length(queue)} more prompts are waiting."
 
-  defp detail(value) when is_list(value), do: Enum.join(value, ", ")
-  defp detail(value), do: value
 
   # What a program's removal does beyond its row, said before it is
   # confirmed: it ends its sessions and its folder.
