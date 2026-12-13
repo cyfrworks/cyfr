@@ -684,8 +684,10 @@ defmodule Opus.ToolServers.Provider do
                server_info: format_server_info(status)
              }}
 
+          # A failed probe is the server's own words, as it gave them,
+          # whether its process did not start or it did not answer.
           {:error, {:start, reason}} ->
-            {:error, "Failed to start: #{error_text(reason)}"}
+            {:error, error_text(reason)}
 
           {:error, reason} ->
             {:error, error_text(reason)}

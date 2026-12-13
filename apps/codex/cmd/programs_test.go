@@ -72,14 +72,14 @@ func TestProgramsAndConnectionsTestAFailedProbeExitsNonZero(t *testing.T) {
 	for _, c := range []struct{ family, name string }{{"programs", "gh"}, {"connections", "notion"}} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"isError":true,"content":[{"type":"text","text":"Failed to start: the server hung up"}]}}`)
+			io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"isError":true,"content":[{"type":"text","text":"the server hung up"}]}}`)
 		}))
 		t.Cleanup(srv.Close)
 		t.Setenv("HOME", t.TempDir())
 		t.Setenv("CYFR_TOKEN", "cyfr-test-session")
 
 		_, err := runCLIAt(t, srv.URL, c.family, "test", c.name)
-		if err == nil || !strings.Contains(err.Error(), "Failed to start: the server hung up") {
+		if err == nil || !strings.Contains(err.Error(), "the server hung up") {
 			t.Fatalf("cyfr %s test of a failed probe: err = %v, want the owner's words", c.family, err)
 		}
 	}
