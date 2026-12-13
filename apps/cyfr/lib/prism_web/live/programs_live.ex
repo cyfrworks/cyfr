@@ -728,8 +728,10 @@ defmodule PrismWeb.ProgramsLive do
       put_flash(
         socket,
         :info,
-        "The program's hosts are saved; its next start resolves them." <>
-          McpServersLive.widened_words(result)
+        McpServersLive.with_widened(
+          "The program's hosts are saved; its next start resolves them.",
+          result
+        )
       )
 
   defp answered(socket, {:set_hosts, _name}, {:error, reason}),
@@ -988,7 +990,7 @@ defmodule PrismWeb.ProgramsLive do
       put_flash(
         socket,
         :error,
-        "'#{name}' saved — #{sentence}" <> McpServersLive.widened_words(result)
+        McpServersLive.with_widened("'#{name}' saved — #{sentence}", result)
       )
 
   defp saved_flash(socket, name, result),
@@ -996,7 +998,7 @@ defmodule PrismWeb.ProgramsLive do
       put_flash(
         socket,
         :info,
-        "'#{name}' saved (#{result[:status] || "saved"})." <> McpServersLive.widened_words(result)
+        McpServersLive.with_widened("'#{name}' saved (#{result[:status] || "saved"}).", result)
       )
 
   defp warnings_flash(socket, %{warnings: [_ | _] = warnings}),
@@ -1690,7 +1692,7 @@ defmodule PrismWeb.ProgramsLive do
             else: "a fresh one each run"}
         </dd>
         <dt class="text-gray-500">Hosts</dt>
-        <dd class="font-mono text-gray-300 break-all" data-test="program-hosts">
+        <dd class="font-mono text-gray-300 wrap-anywhere" data-test="program-hosts">
           {hosts_shown(config(@detail)["hosts"])}
         </dd>
       </dl>
@@ -1752,7 +1754,7 @@ defmodule PrismWeb.ProgramsLive do
             :for={tool <- @detail[:tools] || []}
             class="flex min-w-0 items-baseline gap-2 text-sm px-2 py-1 rounded bg-gray-800/50"
           >
-            <span class="font-mono text-blue-400 break-all">{tool["name"]}</span>
+            <span class="max-w-full shrink-0 font-mono text-blue-400 wrap-anywhere">{tool["name"]}</span>
             <span class="text-gray-500 text-xs truncate">{tool["description"]}</span>
           </div>
         </div>

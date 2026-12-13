@@ -403,27 +403,31 @@ defmodule PrismWeb.McpServersLive do
 
   # A row saved whose connect was refused says why.
   defp done_flash(socket, name, done, %{error: sentence} = result) when is_binary(sentence),
-    do: put_flash(socket, :error, "'#{name}' #{done} — #{sentence}" <> widened_words(result))
+    do: put_flash(socket, :error, with_widened("'#{name}' #{done} — #{sentence}", result))
 
   defp done_flash(socket, name, done, result),
     do:
       put_flash(
         socket,
         :info,
-        "'#{name}' #{done} (#{result[:status] || "saved"})." <> widened_words(result)
+        with_widened("'#{name}' #{done} (#{result[:status] || "saved"}).", result)
       )
 
   @doc """
-  What a save opened that its row held closed, as the owner answered it
-  (an update's `widened`: every tool, every public host, no bound), said
-  as it saves; nothing when it opened nothing. Used by this page's
-  connection Edit and the Programs page's saves.
+  A save's line with what the save opened that its row held closed, as
+  the owner answered it (an update's `widened`: every tool, every public
+  host, no bound), said after it as a sentence of its own; the line as it
+  is when it opened nothing. Used by this page's connection Edit and the
+  Programs page's saves.
   """
-  @spec widened_words(map()) :: String.t()
-  def widened_words(%{widened: [_ | _] = widened}),
-    do: " Now: " <> Enum.join(widened, ", ") <> "."
+  @spec with_widened(String.t(), map()) :: String.t()
+  def with_widened(line, %{widened: [_ | _] = widened}) do
+    line = String.trim_trailing(line)
+    stop = if String.ends_with?(line, [".", "!", "?"]), do: "", else: "."
+    line <> stop <> " Now: " <> Enum.join(widened, ", ") <> "."
+  end
 
-  def widened_words(_result), do: ""
+  def with_widened(line, _result), do: line
 
   defp warnings_flash(socket, %{warnings: [_ | _] = warnings}),
     do: put_flash(socket, :warning, Enum.join(warnings, " "))
@@ -666,7 +670,9 @@ defmodule PrismWeb.McpServersLive do
           checked={@prefill["console"] == "true"}
           class="rounded border-gray-700 bg-gray-800"
         />
-        Its tools may be called from the command line (<code class="text-gray-400">cyfr call</code>)
+        <span>
+          Its tools may be called from the command line (<code class="text-gray-400">cyfr call</code>)
+        </span>
       </label>
       <div>
         <label class="block text-xs text-gray-500 uppercase mb-1">
@@ -870,7 +876,7 @@ defmodule PrismWeb.McpServersLive do
             :for={tool <- @detail[:tools] || []}
             class="flex min-w-0 items-baseline gap-2 text-sm px-2 py-1 rounded bg-gray-800/50"
           >
-            <span class="font-mono text-blue-400 break-all">{tool["name"]}</span>
+            <span class="max-w-full shrink-0 font-mono text-blue-400 wrap-anywhere">{tool["name"]}</span>
             <span class="text-gray-500 text-xs truncate">{tool["description"]}</span>
           </div>
         </div>
