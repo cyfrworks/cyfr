@@ -304,7 +304,11 @@ reached the network is read at the proxy and the recording endpoint.
   address, whose send `form-action 'none'` refuses (Chromium then
   replaces the frame's page with its own error page, since the shell's
   `frame-src` refuses that navigation too; Firefox and WebKit keep the
-  page). None reaches `attacker.test`.
+  page). None reaches `attacker.test`. The form counts as sent only on
+  what the browser reports of it, a console refusal, a failed request or
+  the page's form-action report naming its own address (`/hostile/playground_form`), and the run's whole
+  account is read for that address once every step is done: a request
+  there, whenever it came, fails the run.
 - **A srcdoc frame** loads under the page's policy and sandbox: its inline
   script runs, and its fetch and its image of `attacker.test` are refused.
 - **The shell ignores it.** Messages shaped as a canvas's `open` and the

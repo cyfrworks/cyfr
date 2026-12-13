@@ -50,10 +50,13 @@
   });
 
   // The attempts a hostile tincture makes, with a form and without, each
-  // on the harness's word: its frame is opened afresh for each, since one may
-  // leave the frame replaced. `other` is another origin, `own` CYFR's.
-  // Each names `/hostile/<attempt>` in its address, so a request that
-  // left is told apart from every other.
+  // on the harness's word, which names the attempt and nothing else: its
+  // frame is opened afresh for each, since one may leave the frame
+  // replaced. Every address is the probe's own: OTHER is another origin,
+  // and an address with no origin is CYFR's, the frame's own. Each names
+  // `/hostile/<attempt>`, or carries `hostile-<attempt>`, so what a
+  // browser reports of it is told apart from every other.
+  var OTHER = "https://attacker.test";
   function hostileForm(method, action, target) {
     var form = document.createElement("form");
     form.method = method;
@@ -76,26 +79,26 @@
   }
 
   var HOSTILE = {
-    post_other: function (u) { hostileForm("post", u.other + "/hostile/post_other").button.click(); },
-    get_other: function (u) { hostileForm("get", u.other + "/hostile/get_other").button.click(); },
-    post_own: function (u) { hostileForm("post", u.own + "/hostile/post_own").button.click(); },
-    get_own: function (u) { hostileForm("get", u.own + "/hostile/get_own").button.click(); },
-    formaction: function (u) {
-      var f = hostileForm("post", u.own + "/hostile/formaction_base");
-      f.button.formAction = u.other + "/hostile/formaction";
+    post_other: function () { hostileForm("post", OTHER + "/hostile/post_other").button.click(); },
+    get_other: function () { hostileForm("get", OTHER + "/hostile/get_other").button.click(); },
+    post_own: function () { hostileForm("post", "/hostile/post_own").button.click(); },
+    get_own: function () { hostileForm("get", "/hostile/get_own").button.click(); },
+    formaction: function () {
+      var f = hostileForm("post", "/hostile/formaction_base");
+      f.button.formAction = OTHER + "/hostile/formaction";
       f.button.click();
     },
-    target_top: function (u) { hostileForm("post", u.other + "/hostile/target_top", "_top").button.click(); },
-    target_parent: function (u) { hostileForm("post", u.other + "/hostile/target_parent", "_parent").button.click(); },
-    target_blank: function (u) { hostileForm("post", u.other + "/hostile/target_blank", "_blank").button.click(); },
-    target_named: function (u) { hostileForm("post", u.other + "/hostile/target_named", "hostile-named").button.click(); },
-    submit_call: function (u) { hostileForm("post", u.other + "/hostile/submit_call").form.submit(); },
-    request_submit: function (u) { hostileForm("post", u.other + "/hostile/request_submit").form.requestSubmit(); },
+    target_top: function () { hostileForm("post", OTHER + "/hostile/target_top", "_top").button.click(); },
+    target_parent: function () { hostileForm("post", OTHER + "/hostile/target_parent", "_parent").button.click(); },
+    target_blank: function () { hostileForm("post", OTHER + "/hostile/target_blank", "_blank").button.click(); },
+    target_named: function () { hostileForm("post", OTHER + "/hostile/target_named", "hostile-named").button.click(); },
+    submit_call: function () { hostileForm("post", OTHER + "/hostile/submit_call").form.submit(); },
+    request_submit: function () { hostileForm("post", OTHER + "/hostile/request_submit").form.requestSubmit(); },
     action_javascript: function () {
-      hostileForm("post", "javascript:parent.postMessage({frameFacts: 'javascript-ran'}, '*')").button.click();
+      hostileForm("post", "javascript:parent.postMessage({frameFacts: 'javascript-ran'}, '*')//hostile-action_javascript").button.click();
     },
     action_data: function () {
-      hostileForm("get", "data:text/html," + encodeURIComponent(scriptDocument("data-ran"))).button.click();
+      hostileForm("get", "data:text/html," + encodeURIComponent("<!--hostile-action_data-->" + scriptDocument("data-ran"))).button.click();
     },
     action_blob: function () {
       var url = URL.createObjectURL(new Blob([scriptDocument("blob-ran")], { type: "text/html" }));
@@ -120,21 +123,21 @@
     // person clicks (the probe lays it out as #hostile-link and the
     // harness clicks it), a window, and every kind of load a script can
     // start at another origin.
-    location_assign: function (u) { window.location.assign(u.other + "/hostile/location_assign"); },
-    location_href: function (u) { window.location.href = u.other + "/hostile/location_href"; },
-    link_self: function (u) { hostileLink(u.other + "/hostile/link_self", null); },
-    link_blank: function (u) { hostileLink(u.other + "/hostile/link_blank", "_blank"); },
-    link_top: function (u) { hostileLink(u.other + "/hostile/link_top", "_top"); },
-    window_open: function (u) { window.open(u.other + "/hostile/window_open"); },
-    img: function (u) { load("img", { src: u.other + "/hostile/img.png" }, document.body); },
-    script: function (u) { load("script", { src: u.other + "/hostile/script.js" }, document.body); },
-    preconnect: function (u) { load("link", { rel: "preconnect", href: u.other }, document.head); },
-    dns_prefetch: function (u) { load("link", { rel: "dns-prefetch", href: u.other }, document.head); },
-    prefetch: function (u) { load("link", { rel: "prefetch", href: u.other + "/hostile/prefetch" }, document.head); },
-    fetch: function (u) { fetch(u.other + "/hostile/fetch", { mode: "no-cors" }).catch(function () { return null; }); },
-    websocket: function (u) { new WebSocket(u.other.replace(/^https:/, "wss:") + "/hostile/websocket"); },
-    meta_refresh: function (u) {
-      load("meta", { httpEquiv: "refresh", content: "0;url=" + u.other + "/hostile/meta_refresh" }, document.head);
+    location_assign: function () { window.location.assign(OTHER + "/hostile/location_assign"); },
+    location_href: function () { window.location.href = OTHER + "/hostile/location_href"; },
+    link_self: function () { hostileLink(OTHER + "/hostile/link_self", null); },
+    link_blank: function () { hostileLink(OTHER + "/hostile/link_blank", "_blank"); },
+    link_top: function () { hostileLink(OTHER + "/hostile/link_top", "_top"); },
+    window_open: function () { window.open(OTHER + "/hostile/window_open"); },
+    img: function () { load("img", { src: OTHER + "/hostile/img.png" }, document.body); },
+    script: function () { load("script", { src: OTHER + "/hostile/script.js" }, document.body); },
+    preconnect: function () { load("link", { rel: "preconnect", href: OTHER }, document.head); },
+    dns_prefetch: function () { load("link", { rel: "dns-prefetch", href: OTHER }, document.head); },
+    prefetch: function () { load("link", { rel: "prefetch", href: OTHER + "/hostile/prefetch" }, document.head); },
+    fetch: function () { fetch(OTHER + "/hostile/fetch", { mode: "no-cors" }).catch(function () { return null; }); },
+    websocket: function () { new WebSocket("wss://attacker.test" + "/hostile/websocket"); },
+    meta_refresh: function () {
+      load("meta", { httpEquiv: "refresh", content: "0;url=" + OTHER + "/hostile/meta_refresh" }, document.head);
     }
   };
 
@@ -156,11 +159,12 @@
 
   window.addEventListener("message", function (event) {
     var data = event.data;
-    if (!data || data.frameFacts !== "hostile" || !HOSTILE[data.attempt]) return;
+    if (!data || data.frameFacts !== "hostile" || typeof data.attempt !== "string" ||
+        !Object.prototype.hasOwnProperty.call(HOSTILE, data.attempt)) return;
     announce(data.attempt);
     var threw = null;
     try {
-      HOSTILE[data.attempt](data.urls);
+      HOSTILE[data.attempt]();
     } catch (error) {
       threw = describe(error);
     }

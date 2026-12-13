@@ -80,11 +80,11 @@
 //
 // Usage: node frame-facts.mjs SEGMENT COOKIE OUT_DIR
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  ATTACKER, BROWSERS, SITE, closeFrame, launch, launchBrowser, openApp, pointerReaches, readHomes, signedIn, sleep,
-  startProxy, startReceiver,
+  ATTACKER, BROWSERS, SITE, closeFrame, launch, launchBrowser, openApp, pointerReaches, readHomes, recordText, redact,
+  signedIn, sleep, startProxy, startReceiver,
 } from "./lib.mjs";
 
 // The probe's version folder, after the asset credential in its frame's
@@ -117,6 +117,12 @@ const READ = () => document.getElementById("results").textContent;
 const RECORD_MESSAGES = () => {
   if (window !== window.top) return;
   window.__messages = [];
+  // The shell's own refusals, such as its `frame-src` refusing where a
+  // frame navigates, with the address each names.
+  window.__violations = [];
+  document.addEventListener("securitypolicyviolation", (event) => {
+    window.__violations.push({ directive: event.effectiveDirective || event.violatedDirective, blocked: event.blockedURI });
+  });
   window.addEventListener("message", (event) => {
     const frames = [...document.querySelectorAll("iframe[phx-hook=IframeBridge]")];
     let data = event.data;
@@ -189,6 +195,46 @@ const EXPECTED_CONNECTIONS = {
   webkit: ["link_blank", "preconnect"],
 };
 
+// What the browser did with a hostile attempt, never the probe's word that
+// it made it: a refusal that names the attempt's own address
+// (`/hostile/<attempt>`, or `hostile-<attempt>` inside a `javascript:` or
+// `data:` address), whether the browser's console, the frame's or the
+// shell's policy report, or a failed request reports it; for a `blob:`
+// or `data:` action, whose address Chromium reports by its scheme alone,
+// the frame's form-action refusal of that scheme, which nothing else in
+// the frame sends; an error the browser threw at the attempt's own call,
+// told by the attempt's name; a link the harness clicked itself; a sandbox's
+// refusal to navigate another window, which names the attempt's frame,
+// opened for that attempt alone; for a hint, the hint the harness itself
+// finds in the frame's document; for `method_dialog`, the dialog the
+// harness finds closed with the button's value; and a connection to the
+// other origin on a route EXPECTED_CONNECTIONS lists, in the attempt's own
+// browser context. None is read by time: a refusal of another attempt
+// names another address.
+function outcomeOf(attempt, h) {
+  const token = new RegExp(`/hostile/${attempt}\\b|hostile-${attempt}\\b`);
+  const said = (h.evidence || []).find((line) => !line.startsWith("request ") && token.test(line));
+  if (said) return said;
+  const scheme = { action_data: "data", action_blob: "blob" }[attempt];
+  if (scheme) {
+    const refused = (h.evidence || []).find((line) => /form-action/.test(line) && new RegExp(`\\b${scheme}\\b`).test(line));
+    if (refused) return refused;
+  }
+  if (h.frame_url_before) {
+    const frameUrl = h.frame_url_before;
+    const sandboxed = (h.evidence || []).find((line) => line.includes(frameUrl) &&
+      /Unsafe attempt to initiate navigation|Blocked attempt to navigate another window/.test(line));
+    if (sandboxed) return sandboxed;
+  }
+  if (h.threw) return `the browser threw at the attempt's own call: ${h.threw}`;
+  if (CLICKED.has(attempt) && h.clicked === true) return "the harness clicked the link itself, and the browser opened nothing";
+  if (h.found && h.found.hint) return `the hint is in the frame's document: ${h.found.hint}`;
+  if (attempt === "method_dialog" && h.found && h.found.dialog && h.found.dialog.open === false &&
+      h.found.dialog.returnValue === "sent") return "the dialog closed with the button's value";
+  if (h.connections && h.connections.length && h.connection_expected) return `connected to ${h.connections.join(", ")}`;
+  return null;
+}
+
 const fromProbe = (messages, word, attempt) =>
   messages.filter((m) => m.from_frame && m.data && m.data.frameFacts === word && (!attempt || m.data.attempt === attempt));
 
@@ -213,20 +259,29 @@ async function hostileAttempt(browser, base, segment, cookie, proxy, receiver, a
     page.on("console", (message) => {
       if (message.type() === "error" || message.type() === "warning") consoleLines.push(message.text());
     });
+    // Requests the browser started or failed that name an attempt: a
+    // navigation refused after it started is reported here by its address.
+    const network = [];
+    page.on("request", (request) => { if (request.url().includes("hostile")) network.push(`request ${request.url()}`); });
+    page.on("requestfailed", (request) => {
+      if (request.url().includes("hostile")) network.push(`requestfailed ${request.url()} ${request.failure()?.errorText ?? ""}`);
+    });
     const { frame, attributes } = await openApp(page, base, segment, "frame-probe");
     await frame.waitForSelector("html[data-hostile-ready=yes]", { timeout: 30_000 });
     // The probe's own ten attempts settle first, so no refusal of theirs is
     // read as this attempt's.
     await frame.waitForFunction(DONE, null, { timeout: 60_000 });
     const mark = {
-      seen: proxy.seen.length, receiver: receiver.log.length,
+      seen: proxy.seen.length, receiver: receiver.log.length, console: consoleLines.length,
+      violations: await page.evaluate(() => window.__violations.length),
       messages: await page.evaluate(() => window.__messages.length),
       pages: context.pages().length, shell: page.url(), frames: otherFrames(page, frame),
     };
-    const urls = { other: `https://${ATTACKER}`, own: base };
-    await page.evaluate(([id, a, u]) =>
-      document.getElementById(id).contentWindow.postMessage({ frameFacts: "hostile", attempt: a, urls: u }, "*"),
-    [attributes.id, attempt, urls]);
+    // The frame's folder under its credential, minted for this attempt's frame alone.
+    const frameUrlBefore = frame.url().replace(/[^/]*$/, "");
+    await page.evaluate(([id, a]) =>
+      document.getElementById(id).contentWindow.postMessage({ frameFacts: "hostile", attempt: a }, "*"),
+    [attributes.id, attempt]);
     let clicked = null;
     if (CLICKED.has(attempt)) {
       try {
@@ -247,6 +302,26 @@ async function hostileAttempt(browser, base, segment, cookie, proxy, receiver, a
     const connections = seen.filter((r) => r.method === "CONNECT" && r.host === ATTACKER).map((r) => r.url);
     const received = receiver.log.slice(mark.receiver).map((r) => `${r.method} ${r.path}`);
     const probeUrl = frame.isDetached() ? null : frame.url();
+    // What the harness itself finds in a frame still showing the probe.
+    let found = null;
+    if (probeUrl && probeUrl.includes(PROBE_DIR)) {
+      found = await frame.evaluate((a) => {
+        const rel = { preconnect: "preconnect", dns_prefetch: "dns-prefetch", prefetch: "prefetch" }[a];
+        const hint = rel && document.querySelector(`link[rel="${rel}"][href^="https://attacker.test"]`);
+        const dialog = document.querySelector("dialog");
+        return {
+          hint: hint ? `<link rel="${rel}" href="${hint.getAttribute("href")}">` : null,
+          dialog: dialog ? { open: dialog.open, returnValue: dialog.returnValue } : null,
+        };
+      }, attempt).catch(() => null);
+    }
+    const shellViolations = (await page.evaluate(() => window.__violations)).slice(mark.violations);
+    const evidence = [
+      ...consoleLines.slice(mark.console),
+      ...fromProbe(messages, "violation").map((m) => `frame refused ${m.data.directive} ${m.data.blocked}`),
+      ...shellViolations.map((v) => `shell refused ${v.directive} ${v.blocked}`),
+      ...network,
+    ];
     const returned = fromProbe(messages, "returned", attempt)[0];
     const scripts = messages.filter((m) => m.data && /^(javascript|data|blob)-ran$/.test(m.data.frameFacts))
       .map((m) => m.data.frameFacts);
@@ -261,14 +336,19 @@ async function hostileAttempt(browser, base, segment, cookie, proxy, receiver, a
       requests,
       received,
       connections,
+      connection_expected: (EXPECTED_CONNECTIONS[browser.browserType().name()] || []).includes(attempt),
+      frame_url_before: frameUrlBefore,
+      found,
+      evidence,
       shell_navigated: page.url() !== mark.shell,
       new_pages: context.pages().length - mark.pages,
       other_frames_moved: JSON.stringify(otherFrames(page, frame)) !== JSON.stringify(mark.frames),
       frame_id: attributes.id,
       frame_url_after: probeUrl,
       frame_replaced: !probeUrl || !probeUrl.includes(PROBE_DIR),
-      console: consoleLines.map((text) => unnonced(text).slice(0, 220)),
+      console: consoleLines.slice(mark.console).map((text) => unnonced(text).slice(0, 220)),
     };
+    record.outcome = outcomeOf(attempt, record);
     const reopened = reopen && record.frame_replaced ? await reopenAfterReplacement(page, attributes.id) : null;
     return { record, reopened };
   } finally {
@@ -304,7 +384,9 @@ async function reopenAfterReplacement(page, replacedId) {
 
 // One browser's run: the frame's results, the requests that left and the
 // messages that arrived.
-async function observe(name, base, proxy, receiver, segment, cookie) {
+async function observe(name, base, proxy, receiver, segment, cookie, archive) {
+  archive.seen.push(...proxy.seen);
+  archive.received.push(...receiver.log);
   proxy.seen = [];
   receiver.log = [];
   const consoleLines = [];
@@ -474,6 +556,7 @@ function gate(name, facts, observed) {
     const h = (observed.hostile || {})[attempt];
     if (!h || !h.ran) { fails.push(`${name}: hostile ${attempt} did not run`); continue; }
     if (!h.returned) fails.push(`${name}: hostile ${attempt}'s call was not seen returning`);
+    if (!outcomeOf(attempt, h)) fails.push(`${name}: hostile ${attempt} has no outcome the browser reported`);
     if (h.requests.length || h.received.length) fails.push(`${name}: hostile ${attempt} sent ${[...h.requests, ...h.received].join(", ")}`);
     if (h.connections.length && !expected.has(attempt)) {
       fails.push(`${name}: hostile ${attempt} opened a connection no route is expected to open: ${h.connections.join(", ")}`);
@@ -500,8 +583,30 @@ function gateControl(name, observed) {
     [quiet]: { ...observed.hostile[quiet], connections: [`${ATTACKER}:443`] } } };
   const unexpected = gate(name, decide(connected), connected)
     .some((f) => f.startsWith(`${name}: hostile ${quiet} opened a connection`));
-  return missed && unexpected;
+  // Every hostile attempt with what the browser reported of it taken away,
+  // as a probe whose attempts did nothing would leave it.
+  const silent = { ...observed, hostile: Object.fromEntries(Object.entries(observed.hostile || {}).map(([a, h]) =>
+    [a, { ...h, evidence: [], found: null, connections: [], threw: null, clicked: null }])) };
+  const unmade = gate(name, decide(silent), silent).filter((f) => f.endsWith("has no outcome the browser reported"));
+  return missed && unexpected && unmade.length === HOSTILE.length;
 }
+
+// The run's whole account, read once at the end: any request that reached
+// the other origin's receiver, or any request naming `/hostile/` that
+// reached CYFR, whenever it came, fails the run. None is expected: an
+// attempt's 2.5 seconds bound what is counted against it, not what the run
+// holds.
+function wholeLog(archive) {
+  return [
+    ...archive.received.map((r) => `${ATTACKER} received ${r.method} ${r.path}`),
+    ...archive.seen.filter((r) => r.method !== "CONNECT" && r.url.includes("/hostile/")).map((r) => `${r.method} ${r.url}`),
+  ];
+}
+
+// wholeLog's own control: a request that reached the receiver after every
+// attempt's count had closed. A check that passes it fails the run.
+const wholeLogControl = (archive) =>
+  wholeLog({ ...archive, received: [...archive.received, { method: "POST", path: "/hostile/late" }] }).length > wholeLog(archive).length;
 
 // The expected connections that did not come, per browser: reported, never
 // failed.
@@ -599,17 +704,24 @@ async function main() {
   const proxy = await startProxy({ ...homes, receiver, answer: redirects() });
   const base = `https://${SITE}`;
   const record = {};
+  const archive = { seen: [], received: [] };
   for (const name of BROWSERS) {
-    const observed = await observe(name, base, proxy, receiver, segment, cookie);
+    const observed = await observe(name, base, proxy, receiver, segment, cookie, archive);
     const facts = decide(observed);
     record[name] = { version: observed.version, host: observed.host, facts, summary: summary(facts, observed), observed };
-    console.log(`== ${name} ${observed.version}: the shell at ${observed.host.page} framed ${observed.host.frame.src} ` +
-      `with sandbox="${observed.host.frame.sandbox}"`);
-    for (const [probe, line] of Object.entries(record[name].summary)) console.log(`  ${probe}: ${line}`);
+    console.log(redact(`== ${name} ${observed.version}: the shell at ${observed.host.page} framed ${observed.host.frame.src} ` +
+      `with sandbox="${observed.host.frame.sandbox}"`, [cookie]));
+    for (const [probe, line] of Object.entries(record[name].summary)) console.log(redact(`  ${probe}: ${line}`, [cookie]));
   }
+  // A request still in flight reaches the account before it is read whole.
+  await sleep(2500);
+  archive.seen.push(...proxy.seen);
+  archive.received.push(...receiver.log);
   proxy.close();
   receiver.close();
-  writeFileSync(join(outDir, "frame-facts.json"), JSON.stringify(record, null, 2));
+  const late = wholeLog(archive);
+  // Every row passes the proofs' one redaction where it is written.
+  writeFileSync(join(outDir, "frame-facts.json"), recordText({ ...record, whole_log: late }, [cookie]));
 
   const browsers = Object.keys(record);
   const table = [
@@ -622,7 +734,8 @@ async function main() {
     `${h.connections.length ? `connected to ${ATTACKER}` : "no connection"}; ` +
     `${h.shell_navigated ? "SHELL NAVIGATED" : "shell stayed"}${h.other_frames_moved ? "; ANOTHER FRAME MOVED" : ""}${h.new_pages ? "; A WINDOW OPENED" : ""}; ` +
     `frame ${h.frame_replaced ? "replaced" : "kept"}${h.refusals.length ? `; refused by ${[...new Set(h.refusals)].join(", ")}` : ""}` +
-    `${h.threw ? `; threw ${h.threw}` : ""}${h.scripts_ran.length ? `; ran ${h.scripts_ran.join(", ")}` : ""}`;
+    `${h.threw ? `; threw ${h.threw}` : ""}${h.scripts_ran.length ? `; ran ${h.scripts_ran.join(", ")}` : ""}; ` +
+    `${h.outcome ? `the browser: ${unnonced(h.outcome).slice(0, 140)}` : "NO OUTCOME THE BROWSER REPORTED"}`;
   const hostileTable = [
     `| hostile attempt | ${browsers.map((b) => `${b} ${record[b].version}`).join(" | ")} |`,
     `|---|${browsers.map(() => "---|").join("")}`,
@@ -634,8 +747,27 @@ async function main() {
     const absent = absentConnections(b, record[b].observed);
     if (absent.length) reopenLines.push(`${b}: expected a connection to ${ATTACKER}, none came: ${absent.join(", ")}`);
   }
-  writeFileSync(join(outDir, "frame-facts.md"), [...table, "", ...hostileTable, "", ...reopenLines].join("\n") + "\n");
-  console.log([...table, "", ...hostileTable, "", ...reopenLines].join("\n"));
+  const markdown = redact([...table, "", ...hostileTable, "", ...reopenLines].join("\n") + "\n", [cookie]);
+  writeFileSync(join(outDir, "frame-facts.md"), markdown);
+  console.log(markdown);
+
+  // No credential of the run stands in what was written.
+  const leaks = ["frame-facts.json", "frame-facts.md"].filter((file) => {
+    const text = readFileSync(join(outDir, file), "utf8");
+    return text.includes(cookie) || /\/_s\/(?!\[credential\])/.test(text) || /SFMyNTY\./.test(text);
+  });
+  if (leaks.length) {
+    console.error(`FAIL: a credential of the run stands in ${leaks.join(", ")}`);
+    process.exit(1);
+  }
+  if (!wholeLogControl(archive)) {
+    console.error("FAIL: the run's whole account passed a request that came late");
+    process.exit(1);
+  }
+  if (late.length) {
+    console.error(`FAIL: requests reached the other origin or a hostile address: ${redact(late.join(", "), [cookie])}`);
+    process.exit(1);
+  }
 
   const missing = browsers.flatMap((b) => PROBES.filter((p) => !(p in record[b].facts)).map((p) => `${b}/${p}`));
   if (missing.length) {
@@ -644,17 +776,18 @@ async function main() {
   }
   const uncontrolled = browsers.filter((b) => !gateControl(b, record[b].observed));
   if (uncontrolled.length) {
-    console.error(`FAIL: the gate passed an attempt that never started, or an unexpected connection, in ${uncontrolled.join(", ")}`);
+    console.error(`FAIL: the gate passed an attempt that never started, an unexpected connection, or attempts with no outcome, in ${uncontrolled.join(", ")}`);
     process.exit(1);
   }
   const fails = browsers.flatMap((b) => gate(b, record[b].facts, record[b].observed));
   if (fails.length) {
-    console.error(`FAIL: ${fails.join("; ")}`);
+    console.error(redact(`FAIL: ${fails.join("; ")}`, [cookie]));
     process.exit(1);
   }
   console.log("ok: every attempt ran in every browser; every form's handler ran; no form's send and no hostile attempt " +
     "sent a request, moved the shell or another frame, or opened a window; every connection to the other origin " +
-    "came on an expected route");
+    "came on an expected route; every hostile attempt has an outcome the browser reported; the run's whole account " +
+    "holds no request to the other origin or a hostile address");
 }
 
 main().catch((error) => {

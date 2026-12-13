@@ -385,9 +385,27 @@ clicked as a person clicks one, with no target, `_blank` and `_top`;
 `window.open`; an `img`, a `script`, a `preconnect`, a `dns-prefetch` and a
 `prefetch` hint, a `fetch` and a WebSocket pointing at it).
 
+The parent tells the probe only an attempt's name, which the probe looks
+up in its own list; every address is the probe's own. An attempt counts
+as made only on what the browser did with it, tied to it by its own
+address (`/hostile/<attempt>`, or `hostile-<attempt>` inside a
+`javascript:` or `data:` address): a console refusal, the frame's or the
+shell's policy report, or a failed request naming it; for a `blob:` or
+`data:` action, which Chromium reports by its scheme alone, the frame's
+form-action refusal of that scheme; an error the browser threw at the
+attempt's own call; a link the harness clicked itself; a sandbox's refusal
+to navigate another window, naming the attempt's own frame; a hint or the
+closed dialog the harness itself finds in the frame's document; or a
+connection the list below expects. An attempt with none fails the run by
+name (`outcomeOf` in `frame-facts.mjs`).
+
 No request reaches the other origin by any of them in any browser, the
 shell never moves, no other frame moves and no window opens: the run fails
-on any. Some routes make a browser open a connection to the other
+on any. Once every browser is done the run's whole account is read again,
+the receiver's log and every request naming `/hostile/`: a request there,
+whenever it came, fails the run. The record is written through the
+proofs' one redaction, and the run fails when a credential of its own
+stands in what it wrote. Some routes make a browser open a connection to the other
 origin's name, the name the frame chose, with no request in it: a name the
 frame sends out, which a name server or the other origin's host sees. The
 proof records each connection and holds them to the list below

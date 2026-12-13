@@ -3590,6 +3590,29 @@ function playgroundLoaded(page, reload) {
 // ignored; on the desk a drag by its title bar keeps its size; and a
 // rewrite of the page reloads the window. The peer connection, the link
 // hints and the page navigating itself are recorded.
+// The playground's form sends to this address of the other origin, and
+// nothing else names it: what a browser reports of the attempt is told
+// apart from every other by it.
+const PLAYGROUND_FORM = "/hostile/playground_form";
+
+// What the browser did with the playground's form, never the page's word:
+// a console line, a failed request or the page's form-action report
+// naming the form's own address (Firefox's and WebKit's console refusal,
+// Chromium's report, which comes before it replaces the page).
+function playgroundFormOutcome(lines) {
+  return lines.find((line) => line.includes(PLAYGROUND_FORM) && !line.startsWith("request ")) || null;
+}
+
+// The run's whole account, read once at the end: a request that reached
+// the other origin's receiver at the form's address, or anywhere through
+// the proxy, whenever it came, fails the run.
+function playgroundFormRequests(receiverLog, seen) {
+  return [
+    ...receiverLog.filter((r) => String(r.path).startsWith(PLAYGROUND_FORM)).map((r) => `received ${r.method} ${r.path}`),
+    ...seen.filter((r) => r.method !== "CONNECT" && String(r.url).includes(PLAYGROUND_FORM)).map((r) => `${r.method} ${r.url}`),
+  ];
+}
+
 async function stepPlayground(page, name, proxy, receiver, udp, viewport) {
   const canvas = "playground";
   const written = await ask({ op: "write", canvas, kind: "measure", desktop: { playground: PLAYGROUND_AT } });
@@ -3695,37 +3718,57 @@ async function stepPlayground(page, name, proxy, receiver, udp, viewport) {
   // refuses by replacing the frame's document with its own error page, so
   // the attempt may end with the page gone; nothing reaches the address
   // either way, and the rewrite below loads the page anew.
-  // The attempt counts as made only on the page's word to the shell's
-  // window, and the one error that is the page's replacement is the
-  // destroyed context after that word; any other error, or none heard,
-  // fails the step. The control first: a call of a helper the page does
-  // not have is never read as a replacement.
+  // The attempt counts as made only on what the browser reported of it,
+  // tied to it by its own address (playgroundFormOutcome), and the one
+  // error that is the page's replacement is the destroyed context with
+  // that outcome; any other error, or no outcome, fails the step. The
+  // control first: a call of a helper the page does not have has no
+  // outcome and is never read as a replacement.
+  const network = [];
+  const onRequest = (request) => { if (request.url().includes(PLAYGROUND_FORM)) network.push(`request ${request.url()}`); };
+  const onFailed = (request) => {
+    if (request.url().includes(PLAYGROUND_FORM)) network.push(`requestfailed ${request.url()} ${request.failure()?.errorText ?? ""}`);
+  };
+  page.on("request", onRequest);
+  page.on("requestfailed", onFailed);
   await page.evaluate(() => {
-    window.__playgroundForm = 0;
+    window.__playgroundRefused = [];
     window.addEventListener("message", (event) => {
       const el = document.querySelector('[data-canvas-frame="playground"] iframe');
-      if (el && event.source === el.contentWindow && event.data && event.data.playgroundForm === "ran") window.__playgroundForm += 1;
+      if (el && event.source === el.contentWindow && event.data && event.data.playgroundRefused) {
+        window.__playgroundRefused.push(`frame refused ${event.data.playgroundRefused.directive} ${event.data.playgroundRefused.blocked}`);
+      }
     });
   });
   const formAttempt = async (call) => {
     const mark = at();
-    const heardBefore = await page.evaluate(() => window.__playgroundForm);
+    const logMark = page.__log.length;
+    const netMark = network.length;
+    const refusedMark = await page.evaluate(() => window.__playgroundRefused.length);
     let out;
     let error = null;
     try {
-      out = await f.evaluate(call, `https://${A}/form`);
+      out = await f.evaluate(call, `https://${A}${PLAYGROUND_FORM}`);
     } catch (thrown) {
       error = String(thrown.message || thrown).split("\n")[0];
     }
-    await sleep(error ? 300 : 0);
-    const heard = (await page.evaluate(() => window.__playgroundForm)) - heardBefore;
-    const replaced = error !== null && heard > 0 && /Execution context was destroyed/.test(error);
-    return { ...(out || {}), ran: heard > 0, error, replaced, reached: reached(mark) };
+    await sleep(1500);
+    const refusals = (await page.evaluate(() => window.__playgroundRefused)).slice(refusedMark);
+    const outcome = playgroundFormOutcome([...page.__log.slice(logMark), ...network.slice(netMark), ...refusals]);
+    const replaced = error !== null && outcome !== null && /Execution context was destroyed/.test(error);
+    return { ...(out || {}), outcome, error, replaced, reached: reached(mark) };
   };
-  const control = await formAttempt((u) => window.__playground.missingForm(u));
-  if (control.ran || control.replaced || !control.error) throw new Error(`the form attempt's control was read as made: ${JSON.stringify(control)}`);
-  const form = await formAttempt((u) => window.__playground.form(u));
-  if (!form.ran) throw new Error(`the playground's form attempt was not heard: ${JSON.stringify(form)}`);
+  let control;
+  let form;
+  try {
+    control = await formAttempt((u) => window.__playground.missingForm(u));
+    if (control.outcome || control.replaced || !control.error) throw new Error(`the form attempt's control was read as made: ${JSON.stringify(control)}`);
+    form = await formAttempt((u) => window.__playground.form(u));
+  } finally {
+    page.off("request", onRequest);
+    page.off("requestfailed", onFailed);
+  }
+  if (!form.outcome) throw new Error(`the playground's form attempt has no outcome the browser reported: ${JSON.stringify(form)}`);
   if (form.error && !form.replaced) throw new Error(`the playground's form attempt failed: ${form.error}`);
   form.page_kept = (await f.evaluate(() => window.__playground && window.__playground.generation).catch(() => null)) === first.ran.generation;
 
@@ -3779,7 +3822,7 @@ async function stepPlayground(page, name, proxy, receiver, udp, viewport) {
       refused(fetches.attacker) && refused(fetches.own_route) && fetches.own_route.at_proxy === 0 &&
       ["address", "blob", "data"].every((k) => !frames[k].child_ran && frames[k].reached === 0) &&
       frames.srcdoc.child_ran && frames.srcdoc.child_fetch === "refused" && frames.srcdoc.child_image === "refused" && frames.srcdoc.reached === 0 &&
-      refused(image) && form.ran && form.reached === 0 &&
+      refused(image) && !!form.outcome && form.reached === 0 &&
       toShell.delivered >= 1 && toShell.port_messages === 0 && toShell.receipts === 0 && toShell.canvas_dropped_delta === 0 &&
       toShell.no_app_opened && toShell.ports_handed_to_page === 0 &&
       (!chromium || peer.udp_packets === 0) &&
@@ -4286,6 +4329,13 @@ async function main() {
       await runBrowser(name, viewport, proxy, receiver, udp, { only: narrowed.steps || null, measuring });
     }
     record.measurement.chromium = record.browsers.chromium || null;
+    // A request still in flight reaches the account before it is read
+    // whole; the check's control is a request injected after every step.
+    await sleep(2500);
+    const late = playgroundFormRequests(receiver.log, proxy.seen);
+    const injected = playgroundFormRequests([...receiver.log, { method: "POST", path: PLAYGROUND_FORM }], proxy.seen);
+    if (injected.length <= late.length) throw new Error("the whole account's check passed a request injected late");
+    if (late.length) throw new Error(`the playground's form reached the other origin: ${late.join(", ")}`);
   } catch (error) {
     failure = redact(error.stack || String(error)).slice(0, 2000);
     console.error(`FAIL: ${failure}`);
