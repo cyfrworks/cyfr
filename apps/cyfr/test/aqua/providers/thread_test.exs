@@ -670,7 +670,9 @@ defmodule Aqua.Providers.ThreadTest do
       alice = Cyfr.Test.ShareFixtures.person!("Alice").ctx
       bob = Cyfr.Test.ShareFixtures.person!("Bob").ctx
       {:ok, chat} = Sanctum.SharedThreads.create(alice.instance, alice.user_id, "Study")
-      {:ok, :added} = Sanctum.SharedThreads.add(alice.instance, alice.user_id, chat.id, user_id: bob.user_id)
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(alice.instance, alice.user_id, chat.id, user_id: bob.user_id)
 
       for {who, text} <- [{alice, "Alice line"}, {bob, "Bob line"}] do
         args = own_paste(who, chat, text, "one")
@@ -709,7 +711,6 @@ defmodule Aqua.Providers.ThreadTest do
       assert {:error, _refused} =
                Compendium.desktop_request(alice, "thread.aloud", Map.delete(args, "action"))
     end
-
   end
 
   describe "the send envelope and the thread's own verbs" do
@@ -1159,7 +1160,13 @@ defmodule Aqua.Providers.ThreadTest do
     # and a paste, so no retry under it makes a second message.
     test "a client id of white space is refused for a send and for a paste",
          %{ctx: ctx, thread: thread} do
-      send = %{"action" => "send", "thread" => thread.id, "message" => "hello", "client_id" => "  "}
+      send = %{
+        "action" => "send",
+        "thread" => thread.id,
+        "message" => "hello",
+        "client_id" => "  "
+      }
+
       assert {:refused, {:invalid_argument, blank}} = admission(ctx, "thread", send)
       assert blank =~ "client_id"
 
@@ -1249,7 +1256,8 @@ defmodule Aqua.Providers.ThreadTest do
       turn_id = turn.id
       planner_id = planner.id
 
-      assert {:ok, %{threads: threads, readers: [], working: [%{id: ^turn_id, thread: ^planner_id}]}} =
+      assert {:ok,
+              %{threads: threads, readers: [], working: [%{id: ^turn_id, thread: ^planner_id}]}} =
                call(ctx, %{"action" => "deletion", "thread" => room.id})
 
       assert Enum.map(threads, & &1.name) == [room.title, "planner's thread"]
@@ -1307,7 +1315,9 @@ defmodule Aqua.Providers.ThreadTest do
           Sanctum.Catalog.describe(ctx, "thread.delete", %{"thread" => room.id})
 
         if movement != :added,
-          do: {:ok, _} = Aqua.Tape.finish(ctx, named, "cancelled", %{ended_by: :person, error: "stopped"})
+          do:
+            {:ok, _} =
+              Aqua.Tape.finish(ctx, named, "cancelled", %{ended_by: :person, error: "stopped"})
 
         unseen = if movement != :ended, do: accepted!(ctx, room, "new")
         args = Map.merge(%{"action" => "delete", "thread" => room.id}, takes)
@@ -1404,7 +1414,10 @@ defmodule Aqua.Providers.ThreadTest do
                 started = turn!.()
 
                 {:ok, _} =
-                  Aqua.Tape.finish(ctx, started, "cancelled", %{ended_by: :person, error: "stopped"})
+                  Aqua.Tape.finish(ctx, started, "cancelled", %{
+                    ended_by: :person,
+                    error: "stopped"
+                  })
 
                 send(test, {:started, started.id})
               after
@@ -1476,7 +1489,12 @@ defmodule Aqua.Providers.ThreadTest do
     {:ok, room} = Arca.Test.Days.thread(actor)
 
     {:ok, row} =
-      Threads.append(actor, room.id, %{author: who.user_id, sent_by: "person", kind: "text", content: text})
+      Threads.append(actor, room.id, %{
+        author: who.user_id,
+        sent_by: "person",
+        kind: "text",
+        content: text
+      })
 
     %{
       "action" => "aloud",

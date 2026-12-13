@@ -2015,7 +2015,9 @@ defmodule Aqua.CrewTest do
     Process.register(self(), Aqua.CrewTest.HeldErase)
     Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Aqua.CrewTest.HeldErase)
     {:ok, shown} = Tape.deletion(ctx, child.id)
-    args = Map.merge(%{"action" => "delete", "thread" => child.id}, Cyfr.Test.Deletion.args(shown))
+
+    args =
+      Map.merge(%{"action" => "delete", "thread" => child.id}, Cyfr.Test.Deletion.args(shown))
 
     _caller =
       Task.Supervisor.async_nolink(Sanctum.Gate.TaskSupervisor, fn ->
@@ -2067,7 +2069,9 @@ defmodule Aqua.CrewTest do
     Process.register(self(), Aqua.CrewTest.HeldErase)
     Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Aqua.CrewTest.HeldErase)
     {:ok, shown} = Tape.deletion(ctx, child.id)
-    args = Map.merge(%{"action" => "delete", "thread" => child.id}, Cyfr.Test.Deletion.args(shown))
+
+    args =
+      Map.merge(%{"action" => "delete", "thread" => child.id}, Cyfr.Test.Deletion.args(shown))
 
     caller =
       Task.Supervisor.async_nolink(Sanctum.Gate.TaskSupervisor, fn ->

@@ -3145,7 +3145,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           turn: %{agent: "explorer", requested_by: here.user_id, origin: :interactive}
         })
 
-      running = deletes() <> " Goes: explorer's thread. Work: running in explorer's thread, and it stops."
+      running =
+        deletes() <> " Goes: explorer's thread. Work: running in explorer's thread, and it stops."
 
       pane |> element(@delete) |> render_click()
       render(panel)

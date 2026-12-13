@@ -808,7 +808,11 @@ defmodule Arca.SharedThreads do
   # arca:db-raise-ok a step inside the caller's transaction.
   def frames!(thread_id, filters) when is_binary(thread_id) and is_list(filters) do
     Arca.Repo.Errors.bound!()
-    thread_id |> framed_by(filters) |> Arca.FrameCredentials.open() |> Arca.FrameCredentials.owners()
+
+    thread_id
+    |> framed_by(filters)
+    |> Arca.FrameCredentials.open()
+    |> Arca.FrameCredentials.owners()
   end
 
   defp framed_by(thread_id, filters),

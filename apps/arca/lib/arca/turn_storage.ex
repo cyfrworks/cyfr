@@ -1601,8 +1601,12 @@ defmodule Arca.TurnStorage do
       when is_binary(athanor_id) and athanor_id != "" and kind in ["daily", "workspace", "crew"] do
     Arca.Repo.Errors.bound!(actor)
 
-    Arca.Repo.all(from(t in work_turns(athanor_id, room, nil), select: %{id: t.id, thread_id: t.thread_id})) ++
-      Arca.Repo.all(from(m in waiting(athanor_id, room.id), select: %{id: m.id, thread_id: m.thread_id}))
+    Arca.Repo.all(
+      from(t in work_turns(athanor_id, room, nil), select: %{id: t.id, thread_id: t.thread_id})
+    ) ++
+      Arca.Repo.all(
+        from(m in waiting(athanor_id, room.id), select: %{id: m.id, thread_id: m.thread_id})
+      )
   end
 
   @doc """
