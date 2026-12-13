@@ -1322,9 +1322,9 @@ defmodule Arca.TurnStorage do
   # move it asks (a report, a skip, a turn's end, a stop, a crew member's
   # answer, new work, a card's row, a pause and its resume): it waits on
   # its person while a card of it is visible and waiting
-  # (`waiting_card?/2`), whatever work runs; otherwise it is stopped while
-  # its work is held at a pause (`paused?/3`); otherwise it is at work
-  # while work remains in it or in a crew thread under it (`work!/3`);
+  # (`waiting_card?/2`), whatever work runs; otherwise, while work
+  # remains in it or in a crew thread under it, it is what that work
+  # reads (`work!/3`): stopped while it is held at a pause, else at work;
   # once nothing does, it is how its work last ended since it last took
   # new work (`workspace_outcome`), or at work when nothing ended it.
   # `except` names a turn the rule reads the thread without (a nudge's
@@ -1333,8 +1333,7 @@ defmodule Arca.TurnStorage do
   defp work_state!(athanor_id, %Thread{kind: "workspace"} = workspace, except \\ nil) do
     cond do
       waiting_card?(athanor_id, workspace.id) -> "needs_you"
-      paused?(athanor_id, workspace, except) -> "stopped"
-      work!(athanor_id, workspace, except) -> "open"
+      state = work!(athanor_id, workspace, except) -> state
       workspace.workspace_outcome in Thread.workspace_outcomes() -> workspace.workspace_outcome
       true -> "open"
     end
@@ -1374,7 +1373,7 @@ defmodule Arca.TurnStorage do
   def work_remains?(%Prima.Actor{athanor_id: athanor_id} = actor, %Thread{kind: kind} = room)
       when is_binary(athanor_id) and athanor_id != "" and kind in ["daily", "workspace"] do
     Arca.Repo.Errors.bound!(actor)
-    work!(athanor_id, room)
+    not is_nil(work!(athanor_id, room))
   end
 
   @doc """
@@ -1403,18 +1402,32 @@ defmodule Arca.TurnStorage do
     do: Arca.QueryHelpers.no_athanor!("Arca.TurnStorage.at_work?/2")
 
   # What the one rule reads of a room, a daily or a workspace thread, and
-  # the crew threads under it: whether work remains there. Work remains
-  # while a turn of any of them is open, unless it has reported its work
-  # (a workspace thread's turn reports once, and its row stays open until
-  # it ends) or a page's call in any of them opened it (`page_call`, which
-  # asks no model and is no work of the thread's); while a request it
-  # asked a crew member is left until its answer lands; and while an
-  # opening waits for its turn to start. `except` names one open turn read
-  # as though it were not there.
+  # the crew threads under it: the work that remains there, nil when none
+  # does. Work remains while a turn of any of them is open, unless it has
+  # reported its work (a workspace thread's turn reports once, and its row
+  # stays open until it ends) or a page's call in any of them opened it
+  # (`page_call`, which asks no model and is no work of the thread's);
+  # while a request it asked a crew member is left until its answer
+  # lands; and while an opening waits for its turn to start. It reads
+  # `"stopped"` while a turn of it is paused on an unknown outcome
+  # (`pause_uncertain/3`, `pause_recovered/3`) and none runs: what waits
+  # behind the pause (a turn accepted after it, a request, an opening)
+  # waits on the person's word, which resumes it, and the person's stop
+  # still ends it all; otherwise `"open"`. `except` names one open turn
+  # read as though it were not there.
   # arca:db-raise-ok inside the caller's transaction
   defp work!(athanor_id, %Thread{} = room, except \\ nil) do
     threads = room_threads(athanor_id, room.id)
-    turns_run = from(t in room_work(athanor_id, room, threads, except), where: t.status in ^@open)
+
+    statuses =
+      from(t in room_turns(athanor_id, threads),
+        where: t.athanor_id == ^athanor_id and t.status in ^@open,
+        where:
+          t.id not in ^Enum.reject([except | reported_turns(athanor_id, room.id)], &is_nil/1),
+        distinct: true,
+        select: t.status
+      )
+      |> Arca.Repo.all()
 
     asked =
       from(m in Message,
@@ -1424,34 +1437,12 @@ defmodule Arca.TurnStorage do
             (not is_nil(m.addressee) and m.status == "pending")
       )
 
-    Arca.Repo.exists?(turns_run) or Arca.Repo.exists?(asked)
-  end
-
-  # Whether a workspace thread's work is held at a pause: a turn of it or
-  # of a crew thread under it paused on an unknown outcome
-  # (`pause_uncertain/3`, `pause_recovered/3`) and none running. What
-  # waits behind the pause (a turn accepted after it, a request, an
-  # opening) waits on the person's word, which resumes it; the person's
-  # stop still ends it all, as `work!/3` still counts it.
-  # arca:db-raise-ok inside the caller's transaction
-  defp paused?(athanor_id, %Thread{} = room, except) do
-    statuses =
-      from(t in room_work(athanor_id, room, room_threads(athanor_id, room.id), except),
-        where: t.athanor_id == ^athanor_id and t.status in ["paused", "running"],
-        distinct: true,
-        select: t.status
-      )
-      |> Arca.Repo.all()
-
-    "paused" in statuses and "running" not in statuses
-  end
-
-  # The turns of a room's `threads` that are its work (`room_turns/2`),
-  # less those that reported it and the one `except` names.
-  defp room_work(athanor_id, %Thread{} = room, threads, except) do
-    from(t in room_turns(athanor_id, threads),
-      where: t.id not in ^Enum.reject([except | reported_turns(athanor_id, room.id)], &is_nil/1)
-    )
+    cond do
+      "running" in statuses -> "open"
+      "paused" in statuses -> "stopped"
+      statuses != [] or Arca.Repo.exists?(asked) -> "open"
+      true -> nil
+    end
   end
 
   # The threads of a room, a daily or a workspace thread, and the crew
@@ -1594,8 +1585,8 @@ defmodule Arca.TurnStorage do
     end)
   end
 
-  # A turn's steps skipped: the thread's state asked again, reporting
-  # nothing.
+  # A turn's steps skipped, or a turn paused or resumed: the thread's
+  # state asked again, reporting nothing.
   # arca:db-raise-ok inside the caller's transaction
   defp settled!(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id) do
     case work_of(athanor_id, thread!(athanor_id, thread_id)) do
@@ -1678,7 +1669,7 @@ defmodule Arca.TurnStorage do
   # summary, or `stopped` with none. A thread whose work has ended reads
   # how it ended (`workspace_outcome`) and is left as it is; one that
   # reads anything else is still at it, a pause's `stopped` among them
-  # (`paused?/3`).
+  # (`work!/3`).
   # arca:db-raise-ok inside the caller's transaction
   defp ended_work!(%Prima.Actor{athanor_id: athanor_id} = actor, %Turn{} = turn, status, attrs) do
     case work_of(athanor_id, thread!(athanor_id, turn.thread_id)) do
@@ -1711,22 +1702,6 @@ defmodule Arca.TurnStorage do
       %Thread{workspace_state: state, workspace_outcome: outcome} = workspace
       when state != outcome ->
         settle_work!(actor, workspace)
-
-      _finished_or_none ->
-        :ok
-    end
-  end
-
-  # A turn of a workspace thread, or of a crew member's thread under it,
-  # paused or resumed: the thread's state asked again, unless its work
-  # has ended (`ended_work!/4`).
-  # arca:db-raise-ok inside the caller's transaction
-  defp paused_work!(%Prima.Actor{athanor_id: athanor_id} = actor, %Turn{} = turn) do
-    case work_of(athanor_id, thread!(athanor_id, turn.thread_id)) do
-      %Thread{workspace_state: state, workspace_outcome: outcome} = workspace
-      when state != outcome ->
-        _settled = settle_work!(actor, workspace)
-        :ok
 
       _finished_or_none ->
         :ok
@@ -1901,7 +1876,9 @@ defmodule Arca.TurnStorage do
   # `except` is the turn the state was read without.
   # arca:db-raise-ok inside the caller's transaction
   defp nudged_state?(athanor_id, %Thread{} = workspace, state, except \\ nil),
-    do: state == "open" or (state == "needs_you" and work!(athanor_id, workspace, except))
+    do:
+      state == "open" or
+        (state == "needs_you" and not is_nil(work!(athanor_id, workspace, except)))
 
   # The turn to join is chosen before the locks, since a turn's writers
   # take it before its thread, and asked again under them; one that moved
@@ -2496,7 +2473,7 @@ defmodule Arca.TurnStorage do
           )
           |> Arca.Repo.update_all(set: [status: "running", paused_at: nil])
 
-        paused_work!(actor, turn)
+        settled!(actor, turn.thread_id)
         turn!(athanor_id, turn_id)
       end)
     end)
@@ -2952,7 +2929,7 @@ defmodule Arca.TurnStorage do
               set: [status: "paused", paused_at: now, window_upto_seq: aborted.seq]
             )
 
-          paused_work!(actor, turn)
+          settled!(actor, turn.thread_id)
           %{turn: turn!(athanor_id, turn_id), aborted: aborted}
         end)
       end)
@@ -3024,7 +3001,7 @@ defmodule Arca.TurnStorage do
                 ]
               )
 
-            paused_work!(actor, turn)
+            settled!(actor, turn.thread_id)
             turn!(athanor_id, turn_id)
           end)
         end)
