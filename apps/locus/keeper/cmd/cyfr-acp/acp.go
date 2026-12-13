@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
 )
@@ -360,8 +361,10 @@ func errorKind(p *profile, e *rpcError) string {
 }
 
 // errorSentence is the driver's one-line kind of an error of the
-// program's, which the program's own words follow (brainwire.Reason).
-func errorSentence(p *profile, kind string) string {
+// program's, which the program's own words follow (brainwire.Reason): a
+// limit's says when it lifts where the prompt's error `e` names it
+// (profile's limitResets).
+func errorSentence(p *profile, kind string, e *rpcError) string {
 	switch kind {
 	case "authentication":
 		if p.refusedSentence != "" {
@@ -369,6 +372,11 @@ func errorSentence(p *profile, kind string) string {
 		}
 		return p.title + "'s sign-in was refused; sign it in again on the program's terminal"
 	case "rate_limited":
+		if e != nil && p.limitResets != nil {
+			if resets := p.limitResets(e.Data, time.Now()); resets > 0 {
+				return p.title + " reported a usage or rate limit; " + brainwire.UntilWords(resets)
+			}
+		}
 		return p.title + " reported a usage or rate limit"
 	case "invalid_request":
 		return p.title + " refused to go on with the request"

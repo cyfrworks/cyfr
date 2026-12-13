@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
 	"github.com/cyfr/locus/keeper/internal/homepath"
@@ -156,6 +157,11 @@ type profile struct {
 	// prompt's JSON-RPC error a limit's in this program's own terms, beside
 	// those every ACP program's errors are read for (errorKind).
 	limitWords []string
+	// limitResets, where it is set, reads when the limit a prompt's
+	// JSON-RPC error reports lifts from the error's `data`, in Unix
+	// seconds, `now` the error's arrival, or 0 where it names none; the
+	// driver says it in the error's kind (errorSentence).
+	limitResets func(data json.RawMessage, now time.Time) int64
 	// childMeta, where it is set, is the `_meta` member by which the
 	// program marks a session update as a sub-agent's: such an update is
 	// none of the turn's (driver.go's update).
@@ -359,6 +365,20 @@ func agyFailure(text string) (string, string) {
 	return "provider_error", "Antigravity reported an error of its provider"
 }
 
+// retryAfter is when a limit OpenCode's error reports lifts: `now` and
+// its `data.retryAfterMs`, as 2.5.1 answered a prompt at its free cap
+// ({"errorName":"provider.free-limit","status":429,"retryAfterMs":8485000}),
+// rounded up to a second, or 0 where it names none.
+func retryAfter(data json.RawMessage, now time.Time) int64 {
+	var d struct {
+		After float64 `json:"retryAfterMs"`
+	}
+	if json.Unmarshal(data, &d) != nil || d.After <= 0 {
+		return 0
+	}
+	return (now.UnixMilli() + int64(d.After) + 999) / 1000
+}
+
 // geminiPath is a way down Antigravity's folder: from GEMINI_HOME when it
 // is set, else from the home through `.gemini`.
 func geminiPath(home string, steps ...string) homepath.Path {
@@ -458,6 +478,8 @@ var opencode = &profile{
 	// Its spent free allowance (FreeUsageLimitError, "Free usage limit
 	// reached", as 2.5.1 answered a prompt at the cap).
 	limitWords: []string{"freeusagelimiterror", "free usage limit reached"},
+	// Its error at a limit names how long until it lifts (retryAfter).
+	limitResets: retryAfter,
 	// It marks each frame of a sub-agent's it passes on.
 	childMeta: "opencode/child-session",
 	access: []brainwire.Access[nativeAccess]{
