@@ -391,8 +391,19 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     # Its shape names its kind; a value of no kind is refused.
     other = "per_" <> Prima.Digest.sha256_hex("door-tools-other-#{n}")
 
-    assert {:ok, %{kind: "identifier", effect: "allow"}} =
+    assert {:ok, %{kind: "identifier", effect: "allow", message: "Sign-in is allowed."}} =
              call(admin, "door", %{"action" => "allow", "value" => other})
+
+    # The entry's own note is the administrator's, never part of what the
+    # door says it did.
+    noted = "per_" <> Prima.Digest.sha256_hex("door-tools-noted-#{n}")
+
+    assert {:ok, %{note: "met at the fair", message: "Sign-in is allowed."}} =
+             call(admin, "door", %{
+               "action" => "allow",
+               "value" => noted,
+               "note" => "met at the fair"
+             })
 
     assert {:error, {:invalid_argument, message}} =
              call(admin, "door", %{"action" => "allow", "value" => "per_x"})
