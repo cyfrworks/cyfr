@@ -361,6 +361,7 @@ defmodule Aqua.Providers.Thread do
             ),
             Arg.new("client_id", :string,
               required: true,
+              min: 1,
               description:
                 "send: the sender's own id for this send, kept for every retry of it, so a retry answers the same message; a second message carries a new one"
             ),

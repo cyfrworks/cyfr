@@ -1081,6 +1081,11 @@ defmodule Aqua.Providers.ThreadTest do
 
       assert {:refused, {:invalid_argument, missing}} = admission(ctx, "thread", send)
       assert missing =~ "client_id"
+
+      assert {:refused, {:invalid_argument, empty}} =
+               admission(ctx, "thread", Map.put(send, "client_id", ""))
+
+      assert empty =~ "client_id"
       assert under_thread(ctx, thread.id) == []
 
       with_id = Map.put(send, "client_id", "snd_once")
