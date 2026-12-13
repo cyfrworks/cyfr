@@ -319,7 +319,8 @@ defmodule Sanctum.Authority.BudgetGuardTest do
     wait_until(
       fn ->
         Arca.BudgetReservations.charges(actor, budget.id) == {:ok, []} and
-          Task.Supervisor.children(Sanctum.TaskSupervisor) == []
+          Task.Supervisor.children(Sanctum.TaskSupervisor) == [] and
+          in_flight(budget) == 0
       end,
       5_000,
       "the dead holder's charge to be given back"
@@ -368,7 +369,8 @@ defmodule Sanctum.Authority.BudgetGuardTest do
     wait_until(
       fn ->
         Arca.BudgetReservations.charges(actor, budget.id) == {:ok, []} and
-          Task.Supervisor.children(Sanctum.TaskSupervisor) == []
+          Task.Supervisor.children(Sanctum.TaskSupervisor) == [] and
+          in_flight(budget) == 0
       end,
       5_000,
       "the next guard to give the dead holder's charge back"
