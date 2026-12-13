@@ -428,6 +428,21 @@ defmodule Arca.SharesTest do
       assert id == share.id
       assert share_status(terry.actor, share.id) == "revoked"
     end
+
+    test "refuses a share moved from the thread the caller saw to another thread",
+         %{terry: terry, entry: entry} do
+      seen = %{audience: "thread", thread_id: thread!([terry.user.id]).id}
+      moved = %{audience: "thread", thread_id: thread!([terry.user.id]).id}
+      share = share!(terry.actor, entry.id, seen)
+      {:ok, _moved} = Shares.set_audience(terry.actor, share.id, seen, moved)
+
+      assert {:error, :conflict} = Shares.revoke(terry.actor, share.id, seen)
+
+      assert {:ok, %{status: "active", thread_id: thread_id}} =
+               Shares.get(terry.actor, share.id)
+
+      assert thread_id == moved.thread_id
+    end
   end
 
   describe "offered_to/2" do
