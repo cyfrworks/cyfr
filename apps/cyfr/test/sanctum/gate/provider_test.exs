@@ -658,14 +658,15 @@ defmodule Sanctum.Gate.ProviderTest do
       }
     end
 
-    # The fixture graph, its caller's ingress edge granting `tools.list`
-    # and two servers' tools: `granted`'s `read`, and every tool of
-    # `theirs`, whose row the caller's athanor does not hold.
+    # The fixture graph, its caller's ingress edge granting `tools.list`,
+    # one action of a tool of many (`aqua.list`), and two servers' tools:
+    # `granted`'s `read`, and every tool of `theirs`, whose row the
+    # caller's athanor does not hold.
     defp chain_authority do
       alias Prima.Test.AuthorityFixtures
 
       ingress = %{
-        "tools" => ["tools.list"],
+        "tools" => ["tools.list", "aqua.list"],
         "tool_servers" => [tool_server("granted", ["read"]), tool_server("theirs", ["*"])]
       }
 
@@ -684,6 +685,9 @@ defmodule Sanctum.Gate.ProviderTest do
       authority
     end
 
+    # Of a tool of many actions it holds one of, a chain is shown that one
+    # alone: its action, its arguments and its annotation, none of
+    # another's.
     test "a restricted chain lists what its grant names, and no other server's tools or words" do
       ctx = Sanctum.Context.enter_guest(%{Sanctum.TestContext.local() | origin: :programmatic})
       authority = chain_authority()
@@ -693,7 +697,23 @@ defmodule Sanctum.Gate.ProviderTest do
                  lineage: Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: authority})
                )
 
-      assert Enum.map(tools, & &1["name"]) == ["tools", "granted:read"]
+      assert Enum.map(tools, & &1["name"]) == ["aqua", "tools", "granted:read"]
+
+      {:ok, aqua} = Sanctum.Catalog.get_tool("aqua")
+      [list] = for %{action: "list"} = op <- aqua.operations, do: op
+      others = Enum.flat_map(aqua.operations -- [list], fn op -> Enum.map(op.args, & &1.name) end)
+      hidden = Enum.uniq(others) -- Enum.map(list.args, & &1.name)
+      assert length(aqua.operations) > 2 and hidden != []
+
+      shown = hd(tools)
+      assert shown["inputSchema"]["properties"]["action"]["enum"] == ["list"]
+
+      assert Enum.sort(Map.keys(shown["inputSchema"]["properties"])) ==
+               Enum.sort(["action" | Enum.map(list.args, & &1.name)])
+
+      assert Map.keys(shown["annotations"].actions) == ["list"]
+      assert shown["annotations"].actions["list"] == Prima.Operation.annotations(list)
+      for name <- hidden, do: refute(Map.has_key?(shown["inputSchema"]["properties"], name))
 
       assert %{"description" => "GRANTED-WORDS read", "inputSchema" => %{"type" => "object"}} =
                List.last(tools)
