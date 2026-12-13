@@ -196,6 +196,18 @@ defmodule Cyfr.DocsDriftTest do
     assert quotes == 1, "integration-guide.md quotes the stopped run's sentence #{quotes} times"
   end
 
+  # The canvas proof's README names each shipped canvas at the one version
+  # the seed ships of it.
+  test "the canvas proof's README names each shipped canvas at its shipped version" do
+    doc = SourceTree.read(Path.join(@repo_root, "tests/canvas-proof/README.md"))
+    named = Regex.scan(~r/`t:local\.(\w+)` \(([\d.]+)/, doc, capture: :all_but_first)
+
+    assert Enum.map(named, &hd/1) == ~w(canvas kanban overview village)
+
+    for [name, version] <- named,
+        do: assert({name, version} == {name, Cyfr.Test.SeedBundle.local_unit!("t", name).version})
+  end
+
   test "README's glossary names every part, and its prefix column is the environment roster" do
     {header, rows} = glossary()
 
