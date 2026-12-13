@@ -343,7 +343,9 @@ defmodule Sanctum.Session do
 
   @doc """
   Load a Context from a session token, for a request that came in by the
-  door `via` (`Prima.Via`), which the context carries.
+  door `via` (`Prima.Via`), which the context carries. A missing or
+  unknown door raises before the store is read, so no refusal of the
+  token hides it.
 
   Returns a Context with the persistent identity fields populated and
   ephemeral fields (request_id, etc.) nil. Returns `{:error, :invalid_session}`
@@ -363,7 +365,7 @@ defmodule Sanctum.Session do
           {:ok, Context.t()}
           | {:error, :invalid_session | :database_error | :namespace_unavailable}
   def load(instance, token, via) when is_binary(token),
-    do: load_by_hash(instance, hash_token(token), via)
+    do: load_by_hash(instance, hash_token(token), Context.via!(via))
 
   @doc """
   `load/3`, also saying what upkeep the session is due, read off the row
@@ -376,6 +378,7 @@ defmodule Sanctum.Session do
           {:ok, Context.t(), [:slide | :seen]}
           | {:error, :invalid_session | :database_error | :namespace_unavailable}
   def load_sliding(instance, token, via) when is_binary(token) do
+    via = Context.via!(via)
     token_hash = hash_token(token)
 
     with {:ok, row} <- stored(instance, token_hash),
@@ -423,6 +426,8 @@ defmodule Sanctum.Session do
           {:ok, Context.t()}
           | {:error, :invalid_session | :database_error | :namespace_unavailable}
   def load_by_hash(instance, token_hash, via) when is_binary(token_hash) do
+    via = Context.via!(via)
+
     with {:ok, row} <- stored(instance, token_hash),
          do: row_to_context(instance, row, token_hash, via)
   end

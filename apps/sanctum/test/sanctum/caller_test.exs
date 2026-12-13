@@ -299,6 +299,42 @@ defmodule Sanctum.CallerTest do
 
       assert {:error, {:denied, _ctx}} = Caller.establish_context(ctx, via: :screen)
     end
+
+    test "a missing or unknown door raises on the denied path and on the established one" do
+      user = new_user() |> claim!()
+
+      for authenticated <- [false, true], opts <- [[], [via: nil], [via: :tools_call]] do
+        ctx =
+          Context.build(
+            instance: instance(),
+            user_id: user.user_id,
+            email: user.email,
+            provider: "github",
+            authenticated: authenticated,
+            via: :screen
+          )
+
+        assert_raise ArgumentError, ~r/:via must be one of/, fn ->
+          Caller.establish_context(ctx, opts)
+        end
+      end
+    end
+
+    test "a denied context carries the door it was established for" do
+      user = new_user() |> claim!()
+
+      ctx =
+        Context.build(
+          instance: instance(),
+          user_id: user.user_id,
+          email: user.email,
+          provider: "github",
+          authenticated: false,
+          via: :screen
+        )
+
+      assert {:error, {:denied, %Context{via: :mcp}}} = Caller.establish_context(ctx, via: :mcp)
+    end
   end
 
   describe "the establish memo" do

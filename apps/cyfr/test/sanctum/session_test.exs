@@ -120,7 +120,26 @@ defmodule Sanctum.SessionTest do
     end
   end
 
-  describe "load/2" do
+  describe "load/3" do
+    test "a missing or unknown door raises before the store is read, whatever the token",
+         %{ctx: ctx} do
+      {:ok, session} = Session.create(ctx, address: Sanctum.private_address(instance()))
+
+      for token <- [session.token, "no such session"], via <- [nil, :tools_call] do
+        assert_raise ArgumentError, ~r/:via must be one of/, fn ->
+          Session.load(instance(), token, via)
+        end
+
+        assert_raise ArgumentError, ~r/:via must be one of/, fn ->
+          Session.load_sliding(instance(), token, via)
+        end
+
+        assert_raise ArgumentError, ~r/:via must be one of/, fn ->
+          Session.load_by_hash(instance(), Session.token_hash(token), via)
+        end
+      end
+    end
+
     test "returns context for a valid session; a person with no publisher namespace is signed in",
          %{ctx: ctx} do
       {:ok, session} = Session.create(ctx, address: Sanctum.private_address(instance()))

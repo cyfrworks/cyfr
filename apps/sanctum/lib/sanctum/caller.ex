@@ -701,16 +701,19 @@ defmodule Sanctum.Caller do
   for, and `:entry`, its listener, both of which the context carries: a
   session made at another address, or a request with no entry, is
   `{:error, :unauthenticated}` (`establish/3`). A missing or unknown door
-  raises.
+  raises before anything else is read, and a denied context carries the
+  door too.
   """
   @spec establish_context(Context.t(), keyword()) :: {:ok, Context.t()} | {:error, refusal()}
-  def establish_context(ctx, opts)
+  def establish_context(%Context{} = ctx, opts) when is_list(opts) do
+    established(%{ctx | via: Context.via!(Keyword.get(opts, :via))}, opts)
+  end
 
-  def establish_context(%Context{authenticated: false} = ctx, _opts) do
+  defp established(%Context{authenticated: false} = ctx, _opts) do
     {:error, {:denied, ensure_namespace(ctx)}}
   end
 
-  def establish_context(%Context{} = ctx, opts) do
+  defp established(%Context{} = ctx, opts) do
     # Distinguish a retryable read failure from having no athanor.
     with {:ok, ctx} <- at_entry(ctx, opts),
          {:ok, ctx} <- resolve(ctx),
@@ -1318,12 +1321,13 @@ defmodule Sanctum.Caller do
   # tunnel (`Sanctum.Link.via/3`). The context takes this request's
   # entry, peer and door.
   defp at_entry(%Context{session_address: address, session_via: install} = ctx, opts) do
+    via = Context.via!(Keyword.get(opts, :via))
     entry = Keyword.get(opts, :entry)
     peer = Keyword.get(opts, :peer)
 
     if is_binary(address) and address == Sanctum.address(ctx.instance, entry) and
          install == Sanctum.Link.via(ctx.instance, entry, peer),
-       do: {:ok, %{ctx | entry: entry, peer: peer, via: Context.via!(Keyword.get(opts, :via))}},
+       do: {:ok, %{ctx | entry: entry, peer: peer, via: via}},
        else: {:error, :unauthenticated}
   end
 
