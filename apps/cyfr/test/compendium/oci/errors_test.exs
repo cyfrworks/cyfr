@@ -122,6 +122,15 @@ defmodule Compendium.OCI.ErrorsTest do
       err = Errors.from_response(404, "", "registry.cyfr.run")
       assert err.reason == :not_found
       assert err.status == 404
+      assert err.message == "Resource not found on registry.cyfr.run"
+    end
+
+    test "404's message is the registry's own, with a credential it echoes redacted" do
+      secret = Prima.CredentialShape.mint(:confirmation_secret)
+      body = Jason.encode!(%{"errors" => [%{"message" => "no such token #{secret}"}]})
+
+      assert %Errors{reason: :not_found, status: 404, message: "no such token [REDACTED]"} =
+               Errors.from_response(404, body, "cyfr.run")
     end
 
     test "5xx still routes to :registry_unavailable (catch-all order preserved)" do

@@ -1057,6 +1057,53 @@ defmodule PrismWeb.RegistryLiveTest do
       )
     end
 
+    # The registry's own refusal of a member or token it does not hold is
+    # what the person reads, never a bare "not found".
+    test "removing a member or revoking a token the registry does not hold says its own words",
+         %{conn: conn, user: user} do
+      managed!(user, fn
+        %{method: "DELETE", path: "/v1/namespaces/acme.dev/members/bob"} ->
+          {404,
+           Jason.encode!(%{
+             "errors" => [
+               %{"code" => "NOT_MEMBER", "message" => "target is not a member of this namespace"}
+             ]
+           })}
+
+        %{method: "DELETE", path: "/v1/namespaces/acme.dev/tokens/" <> _} ->
+          {404,
+           Jason.encode!(%{
+             "errors" => [
+               %{"code" => "NOT_FOUND", "message" => "no such token in this namespace"}
+             ]
+           })}
+
+        request ->
+          no_change(request)
+      end)
+
+      view = manage!(conn, "acme.dev")
+      render_click(view, "ask-remove", %{"handle" => "bob"})
+      answer_ask(view)
+      sent("DELETE")
+
+      Prima.Test.Wait.wait_until(
+        fn -> render(view) =~ "target is not a member of this namespace" end,
+        5_000,
+        "the member refusal"
+      )
+
+      render_click(view, "ask-revoke", %{"id" => @token["id"]})
+      answer_ask(view)
+      sent("DELETE")
+
+      Prima.Test.Wait.wait_until(
+        fn -> render(view) =~ "no such token in this namespace" end,
+        5_000,
+        "the token refusal"
+      )
+    end
+
     test "a change the registry refuses says why, and the members stay as read",
          %{conn: conn, user: user} do
       managed!(user, fn
