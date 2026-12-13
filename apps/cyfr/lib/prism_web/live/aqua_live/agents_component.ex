@@ -1976,7 +1976,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     <div id="aqua-agents" class="contents">
       <header
         id="aqua-header"
-        class="order-first flex flex-wrap items-center gap-x-3 gap-y-1 lg:col-span-2 lg:row-start-1"
+        class="order-first flex flex-wrap items-center gap-x-3 gap-y-1 @2xl:col-span-2 @2xl:row-start-1"
       >
         <h2 class="text-lg font-medium text-gray-100">Aqua</h2>
         <span
@@ -2030,7 +2030,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       <section
         id="aqua-crew"
         aria-labelledby="aqua-crew-title"
-        class="rounded-lg border border-gray-800 bg-gray-900/60 lg:col-start-1 lg:row-start-3"
+        class="@container rounded-lg border border-gray-800 bg-gray-900/60 @2xl:col-start-1 @2xl:row-start-3"
       >
         <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-gray-800 px-4 py-3">
           <h3 id="aqua-crew-title" class="text-sm font-medium text-gray-100">Crew</h3>
@@ -2112,7 +2112,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       <section
         :if={@soul}
         id="aqua-may-use-panel"
-        class="rounded-lg border border-gray-800 bg-gray-900/60 px-4 py-3 lg:col-start-2 lg:row-span-2 lg:row-start-2"
+        class="rounded-lg border border-gray-800 bg-gray-900/60 px-4 py-3 @2xl:col-start-2 @2xl:row-span-2 @2xl:row-start-2"
       >
         <.may_use
           myself={@myself}
@@ -2320,16 +2320,16 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       data-test="crew-row"
       class={["px-4 py-3 space-y-2", @disabled? && "opacity-60"]}
     >
-      <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[7rem_minmax(0,1fr)_minmax(0,8rem)_auto]">
+      <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 @md:grid-cols-[7rem_minmax(0,1fr)_minmax(0,8rem)_auto]">
         <span class="truncate text-sm font-medium text-gray-100">
           {@agent["title"] || @agent["name"]}
         </span>
-        <span class="hidden truncate text-xs text-gray-400 sm:block" data-test="runs-on">
+        <span class="hidden truncate text-xs text-gray-400 @md:block" data-test="runs-on">
           {runs_on(@agent, @known)}
         </span>
         <span
           class={[
-            "order-last col-span-2 text-xs sm:order-none sm:col-span-1",
+            "order-last col-span-2 text-xs @md:order-none @md:col-span-1",
             state_class(member_state(@agent, @standing, @down))
           ]}
           data-test="member-state"
@@ -2370,7 +2370,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         </span>
       </div>
 
-      <span class="block truncate text-xs text-gray-400 sm:hidden">{runs_on(@agent, @known)}</span>
+      <span class="block truncate text-xs text-gray-400 @md:hidden">{runs_on(@agent, @known)}</span>
 
       <.member_line
         myself={@myself}
