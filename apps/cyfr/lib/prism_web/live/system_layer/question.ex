@@ -112,11 +112,13 @@ defmodule PrismWeb.SystemLayer.Question do
   (`entry`, an own entry's or a share's identity): the person's own
   press, or, as the card is first drawn, the entry the run named, which
   its caller chose; nil otherwise. The card holds it from then on while
-  it is offered (`reconcile/3`).
+  it is offered (`reconcile/3`). Whether the card dropped a selection a
+  read no longer offered (`dropped`), for the card's life until the
+  person selects an entry themselves.
   """
-  @spec choice(map()) :: %{once_only: boolean(), entry: map() | nil}
+  @spec choice(map()) :: %{once_only: boolean(), entry: map() | nil, dropped: boolean()}
   def choice(%{choice: choice}), do: choice
-  def choice(%{subject: subject}), do: %{once_only: false, entry: named(subject)}
+  def choice(%{subject: subject}), do: %{once_only: false, entry: named(subject), dropped: false}
 
   defp named(subject) do
     case Enum.find(Map.get(subject, :entries, []), & &1.named) do
@@ -129,12 +131,16 @@ defmodule PrismWeb.SystemLayer.Question do
   The entry an allow of the card names: the one selected
   (`choice/1`), else the one entry offered, there being nothing to
   choose; nil when several are offered and none is selected, or none.
+  A card names its one entry by itself only until it has dropped a
+  selection: from then on only the person's own selection names one.
   """
   @spec selected(map()) :: map() | nil
   def selected(%{subject: subject} = prompt) do
-    case {choice(prompt).entry, Map.get(subject, :entries, [])} do
+    choice = choice(prompt)
+
+    case {choice.entry, Map.get(subject, :entries, [])} do
       {%{} = entry, _entries} -> entry
-      {nil, [only]} -> identity(only)
+      {nil, [only]} -> if Map.get(choice, :dropped, false), do: nil, else: identity(only)
       {nil, _entries} -> nil
     end
   end
@@ -147,7 +153,11 @@ defmodule PrismWeb.SystemLayer.Question do
   contents, with what only the layer holds kept (its put-away mark, the
   words said on it, its selected entry). The entry selected stays
   selected while the read still offers it; one the read no longer offers
-  is dropped, said, and nothing is selected in its place. What the card
+  is dropped, said, and nothing is selected in its place, the one entry
+  left included, for the card's life until the person selects one
+  (`dropped`); so is an entry the card named as its only one, and a card
+  read again while it showed none selected names its one entry by itself
+  no more. What the card
   offers is the read's: only answers given once are left (`once_only`)
   only when `refused?`, the read that follows the store's refusal of an
   answer that lasts; any later read offers what the question allows
@@ -155,15 +165,22 @@ defmodule PrismWeb.SystemLayer.Question do
   """
   @spec reconcile(map(), map(), boolean()) :: map()
   def reconcile(held, read, refused? \\ false) do
-    %{entry: entry, once_only: once_only} = choice(held)
+    %{entry: entry, once_only: once_only} = choice = choice(held)
+    shown = selected(held)
     read = Map.merge(read, Map.take(held, [:away, :said]))
     once_only = refused? and once_only
 
-    if is_nil(entry) or offers?(read, entry),
-      do: Map.put(read, :choice, %{once_only: once_only, entry: entry}),
+    if is_nil(shown) or offers?(read, shown),
+      do:
+        Map.put(read, :choice, %{
+          choice
+          | once_only: once_only,
+            entry: entry,
+            dropped: Map.get(choice, :dropped, false) or is_nil(shown)
+        }),
       else:
         read
-        |> Map.put(:choice, %{once_only: once_only, entry: nil})
+        |> Map.put(:choice, %{once_only: once_only, entry: nil, dropped: true})
         |> Map.put(:said, @entry_gone)
   end
 

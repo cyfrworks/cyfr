@@ -1438,7 +1438,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
     end
 
     test "a held card whose selected entry is deleted drops it, says so and offers it no more; " <>
-           "Always names the one entry left",
+           "Always waits for the person to select the one entry left",
          setup do
       reagent = mailer!(setup.ctx)
       gone = key_entry!(setup.ctx, "gone")
@@ -1474,18 +1474,25 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       # The entry the card chose is deleted on another page.
       assert :ok = Sanctum.Vault.delete(setup.ctx, gone.id)
 
-      # One entry left is the one an allow names: nothing to choose.
+      # A card that dropped a selection names nothing by itself, one
+      # entry left included.
       wait_until(
-        fn -> entries.() == [{entry_value(kept), ["true"]}] end,
+        fn -> entries.() == [{entry_value(kept), ["false"]}] end,
         2_000,
         "the card read again without the deleted entry"
       )
+
+      assert offered(view) == []
 
       assert has_element?(
                view,
                ~s([data-test="question-said"]),
                "The selected entry is no longer one this question can use."
              )
+
+      view
+      |> element(~s([data-test="question-entry"][data-entry="#{entry_value(kept)}"]))
+      |> render_click()
 
       choose(view, "allow_always_this_caller")
       assert_receive {:answered, ^ref}
@@ -1715,6 +1722,65 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       choose(view, @always)
       assert_receive {:answered, ^ref}
       assert {b.id, nil} in standing_entries(setup.ctx)
+      end_views()
+    end
+
+    # After a card dropped a selection it names no entry by itself, one
+    # left included, until the person selects one: a press already on its
+    # way never lands on the entry left.
+    defp one_left_waits!(setup, view, ref, left) do
+      assert has_element?(view, radio(entry_value(left)))
+      assert entry_gone?(view)
+      assert none_chosen?(view)
+      assert offered(view) == []
+
+      for choice <- [@once, @always], do: send_choice(view, ref, choice)
+      refute_received :answer_dispatched
+      assert Q.row(setup.ctx, ref).state == "open"
+
+      select_entry(view, entry_value(left))
+      assert offered(view) == [@once, @always]
+      choose(view, @always)
+      assert_receive {:answered, ^ref}
+      assert standing_entries(setup.ctx) == [{left.id, nil}]
+    end
+
+    test "the person's selection deleted with one entry left: no allow until they select it",
+         setup do
+      a = key_entry!(setup.ctx, "a")
+      b = key_entry!(setup.ctx, "b")
+      {view, _run, ref} = ask_for_key!(setup, nil)
+      select_entry(view, entry_value(b))
+      assert :ok = Sanctum.Vault.delete(setup.ctx, b.id)
+      wait_until(fn -> entry_gone?(view) end, 2_000, "dropped")
+      one_left_waits!(setup, view, ref, a)
+      end_views()
+    end
+
+    test "the run's named entry deleted with one entry left: no allow until the person selects it",
+         setup do
+      a = key_entry!(setup.ctx, "a")
+      b = key_entry!(setup.ctx, "b")
+      {view, _run, ref} = ask_for_key!(setup, "b")
+      assert has_element?(view, chosen(entry_value(b)))
+      assert :ok = Sanctum.Vault.delete(setup.ctx, b.id)
+      wait_until(fn -> entry_gone?(view) end, 2_000, "dropped")
+      one_left_waits!(setup, view, ref, a)
+      end_views()
+    end
+
+    test "a refused answer whose re-read leaves one entry: no allow until the person selects it",
+         setup do
+      a = key_entry!(setup.ctx, "a")
+      b = key_entry!(setup.ctx, "b")
+      {view, _run, ref} = ask_for_key!(setup, nil)
+      select_entry(view, entry_value(b))
+
+      # Gone with no event the layer hears: the store refuses the press.
+      assert {:ok, _} = Arca.VaultStorage.tombstone(Context.actor(setup.ctx), b.id)
+      choose(view, @always)
+      assert_received :answer_dispatched
+      one_left_waits!(setup, view, ref, a)
       end_views()
     end
 

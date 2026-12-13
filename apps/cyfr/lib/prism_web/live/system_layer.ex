@@ -1625,7 +1625,7 @@ defmodule PrismWeb.SystemLayer do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       with {:ok, prompt} <- open(socket, id, [:question]),
            {:ok, entry} <- Question.offered_entry(prompt, value) do
-        choice = Map.put(Question.choice(prompt), :entry, entry)
+        choice = %{Question.choice(prompt) | entry: entry, dropped: false}
         {:noreply, assign(socket, :current, Map.put(prompt, :choice, choice))}
       else
         _unoffered -> {:noreply, socket}
