@@ -2539,6 +2539,113 @@ defmodule PrismWeb.ShellCanvasTest do
       assert %{id: ^visit} = Frames.active(frames(view))
     end
 
+    # Review 1135, 2: a press on an item under a page of the shell leaves the
+    # page, as the shell's own navigation does from it, and the tincture
+    # shows; a refused one leaves the page where it is.
+    test "a minimised visit's item pressed under Settings leaves the page and shows the visit",
+         %{conn: conn, everyone: share} do
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{id: id} = Frames.active(frames(view))
+      render_click(view, "frame_minimise", %{"frame" => id})
+      render_hook(view, "page_shown", %{"path" => "/a/@me/settings"})
+      move = assigns(view).moves + 1
+
+      view |> element(~s(#canvas-shelf-apps [data-canvas-shelf-app="#{id}"])) |> render_click()
+
+      assert %{id: ^id, visible: true} = Frames.active(frames(view))
+      assert_push_event(view, "navigate", %{to: to, move: ^move})
+      assert PrismWeb.DesktopLive.own?(to)
+    end
+
+    test "a minimised window's item pressed under the Vault leaves the page and shows the window",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      two_canvases!(ctx, user, athanor, %{
+        "desk" => posture([app("t:local.clock", "window", 0, true)])
+      })
+
+      view = shell!(conn)
+      render_hook(view, "page_shown", %{"path" => "/a/@me/vault"})
+      move = assigns(view).moves + 1
+
+      view
+      |> element(~s(#canvas-shelf-apps [data-canvas-shelf-app="t:local.clock"]))
+      |> render_click()
+
+      assert %{visible: true, minimised: false} =
+               Frames.get(frames(view), {:app, "daily", "t:local.clock"})
+
+      assert_push_event(view, "navigate", %{to: to, move: ^move})
+      assert PrismWeb.DesktopLive.own?(to)
+    end
+
+    test "a refused item pressed under Settings leaves the page standing",
+         %{conn: conn, ada_person: owner, everyone: share} do
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{id: id} = Frames.active(frames(view))
+      render_click(view, "frame_minimise", %{"frame" => id})
+      render_hook(view, "page_shown", %{"path" => "/a/@me/settings"})
+      unlay!(owner, "keeper")
+      moves = assigns(view).moves
+
+      view |> element(~s(#canvas-shelf-apps [data-canvas-shelf-app="#{id}"])) |> render_click()
+
+      assert flash(view) == "This tincture is no longer shared with you."
+      assert assigns(view).moves == moves
+    end
+
+    # Review 1135, 7: a tincture brought back takes the keyboard, so Escape
+    # typed next is its window's and not the shelf button's.
+    test "an item pressed hands the keyboard to the window it shows",
+         %{conn: conn, everyone: share} do
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{id: id} = Frames.active(frames(view))
+      render_click(view, "frame_minimise", %{"frame" => id})
+
+      view |> element(~s(#canvas-shelf-apps [data-canvas-shelf-app="#{id}"])) |> render_click()
+
+      assert_push_event(view, "frame_focus", %{frame: ^id})
+      assert has_element?(view, ~s([data-canvas-frame="#{id}"][tabindex="-1"]))
+    end
+
+    test "a refused item pressed hands the keyboard to nothing",
+         %{conn: conn, ada_person: owner, everyone: share} do
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{id: id} = Frames.active(frames(view))
+      render_click(view, "frame_minimise", %{"frame" => id})
+      unlay!(owner, "keeper")
+
+      view |> element(~s(#canvas-shelf-apps [data-canvas-shelf-app="#{id}"])) |> render_click()
+
+      refute_push_event(view, "frame_focus", %{}, 50)
+    end
+
+    # Review 1135, 3: More stays inside the screen and scrolls inside itself;
+    # a name cut short is whole in the item's accessible name.
+    test "a launch's More scrolls inside the screen and names each tincture whole",
+         %{conn: conn, everyone: share} do
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{id: visit} = Frames.active(frames(view))
+      render_click(view, "select_tincture", %{"tincture" => "t:local.clock"})
+      %{id: launch} = Frames.active(frames(view))
+      menu = "#capsule-menu-#{launch}"
+
+      assert has_element?(
+               view,
+               ~s(#{menu}[class*="overflow-y-auto"][class*="max-h-"][class*="max-w-"])
+             )
+
+      assert has_element?(
+               view,
+               ~s(#{menu} [data-canvas-menu-app="#{visit}"][aria-label="keeper, Ada's, minimised: restore it"] span.min-w-0.truncate),
+               "keeper, Ada's"
+             )
+    end
+
     # R30: a minimised visit came back from neither its chat link nor the
     # shelf.
     test "a minimised visit is an item of Open tinctures naming its owner, and pressing it " <>

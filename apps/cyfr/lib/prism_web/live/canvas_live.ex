@@ -110,8 +110,10 @@ defmodule PrismWeb.CanvasLive do
   click raises one, `frame_raise`, or restores it, `app_restore`), then
   every full launch the shell holds, the person's own and visits alike (a
   click shows it again, `select_tincture` or `open_visit`, which reads the
-  share again), and the browser view and the playground window while
-  minimised; and
+  share again; each marked `from: "shelf"`, so the shell, once the
+  tincture shows, leaves a page over the desktop and moves the keyboard
+  into its window, `frame_focus`), and the browser view and the
+  playground window while minimised; and
   room at the right end for the shell's gear and Aqua's one button
   (`PrismWeb.ShellLive`, `#shelf-end`). The hook
   reads a horizontal swipe on the shelf as a move to the next or the
@@ -360,6 +362,7 @@ defmodule PrismWeb.CanvasLive do
           data-canvas-active={app_frame?(frame) && to_string(frame.id == @active)}
           data-canvas-shown={to_string(frame.visible)}
           inert={inert?(frame, @covering)}
+          tabindex={unless Frames.canvas_key?(frame.key), do: "-1"}
           class={frame_class(frame, frame.id == @active, @visible)}
           style={Map.get(@boxes, frame.id)}
         >
@@ -823,7 +826,9 @@ defmodule PrismWeb.CanvasLive do
   # `hidden` class, never the attribute (which the stylesheet hides with
   # `!important`), is what `JS.toggle`'s inline display overrides, and a
   # patch keeps what the toggle set, More's `aria-expanded` with it. Every
-  # choice from the menu shuts it through `shut_menu/2`.
+  # choice from the menu shuts it through `shut_menu/2`. The menu stays
+  # inside the screen at every width, above the shelf, and scrolls inside
+  # itself; a name cut short is whole in its item's accessible name.
   defp iframe_capsule(assigns) do
     assigns = assign(assigns, :menu, capsule_menu(assigns.frame.id))
 
@@ -877,7 +882,7 @@ defmodule PrismWeb.CanvasLive do
         id={@menu}
         role="menu"
         aria-label="More options"
-        class="hidden absolute right-0 top-10 min-w-[12rem] overflow-hidden rounded-lg border border-white/10 bg-gray-950 py-1 text-sm text-text-secondary shadow-xl"
+        class="hidden absolute right-0 top-10 min-w-[12rem] max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-var(--canvas-shelf-height)-4.5rem)] overflow-y-auto overflow-x-hidden overscroll-contain rounded-lg border border-white/10 bg-gray-950 py-1 text-sm text-text-secondary shadow-xl"
       >
         <button
           type="button"
@@ -926,10 +931,12 @@ defmodule PrismWeb.CanvasLive do
           role="menuitem"
           data-canvas-menu-app={other.ref}
           phx-click={shut_menu(other.push, @frame.id)}
+          aria-label={other.title}
+          title={other.title}
           class="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-white/10 hover:text-text-primary"
         >
           <span class="canvas-app-icon" aria-hidden="true">{other.icon}</span>
-          <span class="truncate">{other.name}</span>
+          <span class="min-w-0 truncate">{other.name}</span>
         </button>
       </div>
     </div>
@@ -1029,8 +1036,8 @@ defmodule PrismWeb.CanvasLive do
       for %{key: {:app, ^canvas, ref}} = frame <- frames do
         push =
           if frame.minimised,
-            do: JS.push("app_restore", value: %{ref: ref}),
-            else: JS.push("frame_raise", value: %{frame: frame.id})
+            do: JS.push("app_restore", value: %{ref: ref, from: "shelf"}),
+            else: JS.push("frame_raise", value: %{frame: frame.id, from: "shelf"})
 
         shelf_entry(Map.get(cards, ref), frame, ref, push, frame.id == active, frame.minimised)
       end
@@ -1043,7 +1050,15 @@ defmodule PrismWeb.CanvasLive do
           not MapSet.member?(held_refs, ref),
           card = Map.get(cards, ref),
           card != nil,
-          do: shelf_entry(card, nil, ref, JS.push("app_restore", value: %{ref: ref}), false, true)
+          do:
+            shelf_entry(
+              card,
+              nil,
+              ref,
+              JS.push("app_restore", value: %{ref: ref, from: "shelf"}),
+              false,
+              true
+            )
 
     shown = Frames.active(assigns.frames)
 
@@ -1051,8 +1066,8 @@ defmodule PrismWeb.CanvasLive do
       for %{key: {:full, id}} = frame <- frames do
         push =
           if frame.share,
-            do: JS.push("open_visit", value: %{share: id}),
-            else: JS.push("select_tincture", value: %{tincture: id})
+            do: JS.push("open_visit", value: %{share: id, from: "shelf"}),
+            else: JS.push("select_tincture", value: %{tincture: id, from: "shelf"})
 
         on_top = match?(%{key: {:full, ^id}}, shown)
 

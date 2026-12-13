@@ -17,6 +17,10 @@ defmodule PrismWeb.ShellLive do
   @gesture_events ~w(frame_move frame_resize frame_tile frame_full frame_minimise frame_raise
                      frame_close app_restore)
 
+  # What an item of the open tinctures sends (`PrismWeb.CanvasLive`'s
+  # shelf and a full tincture's More), marked `from: "shelf"`.
+  @shelf_presses ~w(frame_raise app_restore select_tincture open_visit)
+
   # A canvas's verbs that move the person's screen, which it sends only
   # while it is shown to the person: under no Dashboard page.
   @moves_the_screen [:open, :settings, :show]
@@ -727,6 +731,26 @@ defmodule PrismWeb.ShellLive do
   def handle_event("focus_named", %{"publisher" => publisher, "name" => name}, socket) do
     socket = focus_named(socket, publisher, name)
     {:reply, %{desktop: shown_path(socket)}, socket}
+  end
+
+  # A press on an item of the open tinctures is made as the same press
+  # anywhere else; once the tincture it names is the one shown
+  # (`shelf_shown/3`), a Dashboard page over the desktop is left, as the
+  # shell's own navigation leaves it (`show_canvas`), and the keyboard
+  # moves into the tincture's window (`frame_focus`), so Escape typed next
+  # closes it. A press refused leaves the page and the focus where they
+  # are. Leaving the page loses what an unsaved form there held, as any
+  # other link of the shell does; nothing is asked.
+  def handle_event(event, %{"from" => "shelf"} = params, socket) when event in @shelf_presses do
+    params = Map.delete(params, "from")
+
+    socket =
+      case handle_event(event, params, socket) do
+        {:noreply, socket} -> socket
+        {:reply, _answer, socket} -> socket
+      end
+
+    {:noreply, shelf_shown(socket, event, params)}
   end
 
   # Whether a Dashboard page is drawn over the desktop now: the page's
@@ -1740,6 +1764,39 @@ defmodule PrismWeb.ShellLive do
       _refused -> visit_refused(socket, share_id)
     end
   end
+
+  # After a press of an item, the window it names, if that is now shown:
+  # the page over the desktop left and the window focused.
+  defp shelf_shown(socket, event, params) do
+    case pressed(socket.assigns.frames, event, params) do
+      %{id: id} -> socket |> page_left() |> push_event("frame_focus", %{frame: id})
+      nil -> socket
+    end
+  end
+
+  # The frame a press of an item names, while it is shown; nil otherwise.
+  defp pressed(frames, "frame_raise", %{"frame" => id}) when is_binary(id),
+    do: shown(Frames.find_frame(frames, id))
+
+  defp pressed(frames, "app_restore", %{"ref" => ref}) when is_binary(ref),
+    do: shown(Frames.get(frames, {:app, Frames.visible_canvas(frames), ref}))
+
+  defp pressed(frames, event, params) when event in ["select_tincture", "open_visit"] do
+    id = params["tincture"] || params["share"]
+
+    case Frames.active(frames) do
+      %{key: {:full, ^id}} = launch when is_binary(id) -> launch
+      _other -> nil
+    end
+  end
+
+  defp pressed(_frames, _event, _params), do: nil
+
+  defp shown(%{visible: true, minimised: false} = frame), do: frame
+  defp shown(_frame), do: nil
+
+  defp page_left(%{assigns: %{covered: true}} = socket), do: move_page(socket, shown_path(socket))
+  defp page_left(socket), do: socket
 
   # A visit refused is gone for the person: a frame still held for it is
   # let go, its credential revoked, what is shared with them is read again
