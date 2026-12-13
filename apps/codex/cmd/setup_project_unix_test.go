@@ -1123,8 +1123,14 @@ func TestAReadingsWorkDeafToItsEndIsGoneWithinTheBound(t *testing.T) {
 			defer cancel()
 			read := make(chan error, 1)
 			go func() { read <- l.Answers(ctx) }()
+			// ended is when the end was given: the backstop is armed no
+			// earlier, so the work outlives it by the bound. In the late
+			// case the work writes its pids after the end, however long
+			// its start takes.
+			var ended time.Time
 			if c.late {
 				<-entered
+				ended = time.Now()
 				c.end(cancel, l)
 			}
 			var pids []int
@@ -1141,8 +1147,8 @@ func TestAReadingsWorkDeafToItsEndIsGoneWithinTheBound(t *testing.T) {
 				}
 				time.Sleep(20 * time.Millisecond) // sleep-ok: polls an observable condition
 			}
-			ended := time.Now()
 			if !c.late {
+				ended = time.Now()
 				c.end(cancel, l)
 			}
 			select {

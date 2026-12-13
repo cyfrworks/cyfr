@@ -135,6 +135,7 @@ defmodule Compendium.Providers.LayoutTest do
         opening: %{
           id: Prima.UUID7.generate_id("msg"),
           author: "usr_moon",
+          sent_by: "person",
           content: "write the moon report",
           payload: %{"ask" => "write the moon report"}
         },

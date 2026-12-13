@@ -19,6 +19,12 @@ defmodule PrismWeb.VaultLive do
   beside the stored clients; an entry for any other provider names its
   endpoints.
 
+  `/vault?need=<reagent reference>` opens the create form with the key
+  the reagent declares it needs (`Prima.Manifest.Needs.required_credential/1`)
+  as plain hints beside the empty fields: its reason, field names and hosts.
+  Nothing is filled in from it and nothing of it is stored; a reference
+  that names no reagent, or does not resolve, opens the plain form.
+
   The create form makes an entry of whatever the person names, whether
   or not an entry is installed: a name, its kind (`API key` or `Bundle
   of fields`; an OAuth entry is made through the OAuth form), an optional
@@ -72,7 +78,9 @@ defmodule PrismWeb.VaultLive do
   an active one changes its audience (`share.set_audience`, naming the
   audience the row showed as `expected`; a widening asks a fresh
   confirmation through the page's layer), its caps (`share.set_caps`) and
-  is revoked (`share.revoke`). "Shared with you" lists what
+  is revoked (`share.revoke`, naming the audience its dialog showed as
+  `expected`; one moved since is refused and the dialog asks again,
+  naming the share as it now reads). "Shared with you" lists what
   `share.offered` answers and nothing more: each share's provider, kind
   and destination, "Shared by" its owner's name, and the person's own use
   today. Both sections read again on every `Cyfr.Bus.shares/0`
@@ -100,6 +108,7 @@ defmodule PrismWeb.VaultLive do
   @behaviour PrismWeb.SystemLayer.Hook
   on_mount PrismWeb.SystemLayer.Hook
 
+  alias Phoenix.LiveView.JS
   alias PrismWeb.SystemLayer
   alias PrismWeb.SystemLayer.Share
   require Logger
@@ -147,16 +156,58 @@ defmodule PrismWeb.VaultLive do
       |> assign(:show_add, nil)
       |> assign(:pending_grant, nil)
       |> assign(:rotating, nil)
+      |> assign(:need_hint, nil)
       |> assign(:loading, true)
 
     {:ok, socket}
   end
 
   @impl true
-  def handle_params(_params, _uri, socket) do
+  def handle_params(params, _uri, socket) do
     # Paint the frame first; the three fetches land in :load.
     if connected?(socket), do: send(self(), :load)
-    {:noreply, socket}
+
+    case params do
+      %{"need" => reference} when is_binary(reference) ->
+        {:noreply,
+         assign(socket,
+           show_add: "fields",
+           need_hint: need_hint(socket.assigns[:context], reference)
+         )}
+
+      _none ->
+        {:noreply, socket}
+    end
+  end
+
+  # The key a reagent declares it needs
+  # (`Prima.Manifest.Needs.required_credential/1`), shown beside the create form's empty
+  # fields: its reference, reason, fields and hosts. A hint is no value
+  # and no permission: nothing of it is filled in or stored, and the
+  # vault learns no kind of API from it. A reference that does not
+  # resolve, or names no reagent, hints nothing. A reference with no
+  # version resolves to the newest version installed, as a run by that
+  # name resolves it (`Compendium.inspect_entry/2`).
+  defp need_hint(ctx, reference) do
+    with {:ok, %{kind: "r"}} <- Prima.EntryRef.parse(reference),
+         {:ok, %{"manifest" => stored, "entry_ref" => canonical}} <-
+           Compendium.inspect_entry(ctx, reference),
+         {:ok, %{name: name}} <- Prima.EntryRef.parse(canonical),
+         {:ok, manifest} <- Prima.Manifest.decode_strict(stored),
+         %{} = need <-
+           manifest
+           |> Prima.Manifest.Needs.from_manifest()
+           |> Prima.Manifest.Needs.required_credential() do
+      %{
+        reference: canonical,
+        name: name,
+        reason: need.reason,
+        fields: need.fields,
+        hosts: need.hosts
+      }
+    else
+      _unresolved -> nil
+    end
   end
 
   # ---------------------------------------------------------------------------
@@ -506,30 +557,25 @@ defmodule PrismWeb.VaultLive do
     end
   end
 
-  def handle_event("ask_share_revoke", %{"id" => id}, socket) do
-    {:noreply,
-     SystemLayer.ask(socket, %{
-       title: "Revoke this share?",
-       sentence:
-         "The next request through it is refused, and what was allowed to use it asks again.",
-       label: "Revoke share",
-       event: "share_revoke",
-       params: %{"id" => id}
-     })}
-  end
+  def handle_event("ask_share_revoke", %{"id" => id}, socket),
+    do: {:noreply, ask_share_revoke(socket, id)}
 
-  def handle_event("share_revoke", %{"id" => id}, socket),
-    do: share_call(socket, {:share_revoke, id}, "share/revoke", %{"share_id" => id})
+  # The revoke carries the audience its dialog named as `expected`: a share
+  # moved since is the operation's refusal, and nothing is revoked.
+  def handle_event("share_revoke", %{"id" => id} = params, socket) do
+    args = %{"share_id" => id, "expected" => shown_audience(params)}
+    share_call(socket, {:share_revoke, id}, "share/revoke", args)
+  end
 
   # The audience chosen, sent beside the one the row showed as `expected`:
   # a share whose audience moved since is the operation's conflict, and
   # nothing is saved. The row's own audience chosen again sends nothing.
   def handle_event("share_audience", %{"share_id" => id, "audience" => chosen} = params, socket) do
     expected =
-      case params["expected_audience"] do
-        "thread" -> %{"audience" => "thread", "thread_id" => params["expected_thread_id"]}
-        audience -> %{"audience" => audience}
-      end
+      shown_audience(%{
+        "audience" => params["expected_audience"],
+        "thread_id" => params["expected_thread_id"]
+      })
 
     with false <- chosen == Share.audience_value(expected),
          {:ok, audience} <- Share.audience(chosen, socket.assigns.threads) do
@@ -668,6 +714,9 @@ defmodule PrismWeb.VaultLive do
   defp rotate_form(entry_id), do: "vault-rotate-form-" <> entry_id
   defp create_form, do: "vault-create-form"
 
+  defp fields_placeholder(%{fields: [field | _]}), do: field <> "=…"
+  defp fields_placeholder(_no_hint), do: "API key=…"
+
   # A form this page sends again once its change is confirmed, arriving
   # with values that no longer read, dispatches nothing: the proof held for
   # it is let go (`SystemLayer.release/3`), its record cancelled, rather
@@ -767,27 +816,119 @@ defmodule PrismWeb.VaultLive do
         {:noreply, socket}
 
       {:error, reason, socket} ->
-        {:noreply, socket |> fetch_shares() |> put_flash(:error, "Not saved: #{fmt(reason)}")}
+        socket = socket |> fetch_shares() |> put_flash(:error, "Not saved: #{fmt(reason)}")
+        {:noreply, ask_again(socket, tag, reason)}
     end
   end
+
+  # A revoke refused because the share changed since its dialog was shown
+  # asks again, naming the share as it now reads.
+  defp ask_again(socket, {:share_revoke, id}, {:conflict, _sentence}),
+    do: ask_share_revoke(socket, id)
+
+  defp ask_again(socket, _tag, _reason), do: socket
+
+  # Revoke asked on the page's card, naming the share's source and the
+  # audience it holds as the page read it; the yes sends that audience.
+  defp ask_share_revoke(socket, id) do
+    case Enum.find(socket.assigns.shares, &(&1.id == id)) do
+      nil ->
+        socket
+
+      share ->
+        %{shares: shares, entries: entries, threads: threads} = socket.assigns
+        named = share_name(share, shares, entries, threads)
+
+        SystemLayer.ask(socket, %{
+          title: "Revoke the share of #{named}?",
+          sentence:
+            "The next request through it is refused, and what was allowed to use it asks again.",
+          label: "Revoke share",
+          event: "share_revoke",
+          params: %{"id" => id, "audience" => share.audience, "thread_id" => share.thread_id}
+        })
+    end
+  end
+
+  # The audience a row or dialog showed, as the share operations name it:
+  # a thread with its id, or everyone with none. An absent one is sent as
+  # absent, for the operation to refuse.
+  defp shown_audience(%{"audience" => "thread", "thread_id" => thread_id}),
+    do: %{"audience" => "thread", "thread_id" => thread_id}
+
+  defp shown_audience(params), do: %{"audience" => params["audience"]}
 
   defp share_done({:share_revoke, _id}), do: "Share revoked."
   defp share_done({:share_audience, _id}), do: "Audience saved."
   defp share_done({:share_caps, _id}), do: "Caps saved."
 
-  # One share as its owner reads it: its source, a key by its entry's name
-  # or a tincture by its own, who it is shared with, and today's use and
-  # the caps, or that it is revoked.
-  defp share_line(share, entries, threads) do
-    source = source_words(share, entries)
+  # One share as its owner reads it: its name (`share_name/4`), and today's
+  # use and the caps, or that it is revoked.
+  defp share_line(share, shares, entries, threads) do
+    name = share_name(share, shares, entries, threads)
 
     case share.status do
       "active" ->
-        "#{source}, #{audience_words(share, threads)}, #{share.used_today} today, " <>
+        "#{name}, #{share.used_today} today, " <>
           caps_words(share.person_daily, share.total_daily)
 
       status ->
-        "#{source}, #{audience_words(share, threads)}, #{status}"
+        "#{name}, #{status}"
+    end
+  end
+
+  # A share's name, the one place "Shared by you" and the revoke dialog
+  # take it from: its source, a key by its entry's name or a tincture by its
+  # own, and who it is shared with. Two of the person's shares that would
+  # read alike are told apart by what each share recorded when it was
+  # made, never by a fresh read: a tincture by its publisher, a thread the
+  # person no longer sits in (whose name they may not read) by the day the
+  # share was made, and two still alike by the order they were made in.
+  defp share_name(share, shares, entries, threads) do
+    alike =
+      Enum.filter(
+        shares,
+        &(plain_name(&1, entries, threads) == plain_name(share, entries, threads))
+      )
+
+    case alike do
+      [_one] ->
+        plain_name(share, entries, threads)
+
+      _several ->
+        told = told_name(share, entries, threads)
+
+        case shares
+             |> Enum.filter(&(&1 in alike and told_name(&1, entries, threads) == told))
+             |> Enum.sort_by(& &1.created_at, DateTime) do
+          [_one] ->
+            told
+
+          same ->
+            "#{told} (#{Enum.find_index(same, &(&1.id == share.id)) + 1} of #{length(same)})"
+        end
+    end
+  end
+
+  defp plain_name(share, entries, threads),
+    do: "#{source_words(share, entries)}, #{audience_words(share, threads)}"
+
+  defp told_name(%{tincture: reference} = share, _entries, threads) when is_binary(reference),
+    do: "the tincture #{published_name(reference)}, #{audience_words(share, threads)}"
+
+  defp told_name(share, entries, threads) do
+    if share.audience == "thread" and not Enum.any?(threads, &(&1.id == share.thread_id)) do
+      "#{source_words(share, entries)}, shared on #{Calendar.strftime(share.created_at, "%-d %B")} " <>
+        "with a thread you are no longer in"
+    else
+      plain_name(share, entries, threads)
+    end
+  end
+
+  defp published_name(reference) do
+    case Prima.EntryRef.parse(reference) do
+      {:ok, %{namespace: publisher, name: name}} -> "#{publisher}.#{name}"
+      {:error, _unread} -> reference
     end
   end
 
@@ -1085,10 +1226,17 @@ defmodule PrismWeb.VaultLive do
           phx-submit="create"
           class="space-y-4"
         >
+          <p :if={@need_hint} class="text-sm text-gray-300" data-test="need-hint">
+            {@need_hint.reference} asks for a key{if @need_hint.reason, do: ": " <> @need_hint.reason}
+          </p>
           <div class="grid grid-cols-2 gap-4">
             <div>
               <label class="block text-xs text-gray-500 uppercase mb-1">Name</label>
-              <.input name="name" required placeholder="My xAI key" />
+              <.input
+                name="name"
+                required
+                placeholder={if @need_hint, do: "My #{@need_hint.name} key", else: "My xAI key"}
+              />
             </div>
             <div>
               <label class="block text-xs text-gray-500 uppercase mb-1">Kind</label>
@@ -1118,11 +1266,21 @@ defmodule PrismWeb.VaultLive do
               name="fields"
               rows="4"
               required
-              placeholder="API key=…"
+              placeholder={fields_placeholder(@need_hint)}
               class="w-full rounded-md border-gray-600 bg-transparent font-mono text-sm"
             ></textarea>
+            <p
+              :if={@need_hint && @need_hint.fields != []}
+              class="mt-1 text-xs text-gray-400"
+              data-test="need-hint"
+            >
+              It reads the {if match?([_], @need_hint.fields), do: "field", else: "fields"} {Enum.join(
+                @need_hint.fields,
+                ", "
+              )}.
+            </p>
           </div>
-          <.destination_inputs prefix="create" share />
+          <.destination_inputs prefix="create" share hosts={@need_hint && @need_hint.hosts} />
           <.button type="submit">Create entry</.button>
         </form>
       </.card>
@@ -1192,7 +1350,7 @@ defmodule PrismWeb.VaultLive do
           What uses these entries could not be read right now.
         </p>
         <.table :if={!@loading && @entries != []} id="vault-entries" rows={@entries}>
-          <:col :let={entry} label="Name" sticky>
+          <:col :let={entry} label="Name">
             <div class="space-y-1" data-test="entry-name" data-id={entry.id}>
               <span :if={!renaming?(@renaming, entry)} class="font-medium">{entry.name}</span>
               <form
@@ -1229,6 +1387,31 @@ defmodule PrismWeb.VaultLive do
               >
                 {readers_unread()}
               </div>
+              <form
+                :if={@rotating == entry.id}
+                id={rotate_form(entry.id)}
+                phx-update="ignore"
+                phx-submit="rotate"
+                class="space-y-2 whitespace-normal pt-1"
+              >
+                <input type="hidden" name="entry_id" value={entry.id} />
+                <input type="hidden" name="payload_rev" value={entry.payload_rev} />
+                <label class="block text-xs text-gray-500 mb-1">
+                  New material for {entry.name} — every field, one FIELD=value per line
+                  ({Enum.join(entry.field_names || [], ", ")})
+                </label>
+                <textarea
+                  name="fields"
+                  rows="3"
+                  required
+                  phx-mounted={JS.focus()}
+                  class="w-full min-w-64 rounded-md border-gray-600 bg-transparent font-mono text-sm"
+                ></textarea>
+                <p class="text-xs text-gray-500">
+                  Rotation replaces material only — what uses this entry goes on using it.
+                </p>
+                <.button type="submit">Rotate material</.button>
+              </form>
               <div class="text-xs text-gray-500 font-mono">{entry.id}</div>
               <div
                 :for={use <- entry.used_by || []}
@@ -1379,10 +1562,10 @@ defmodule PrismWeb.VaultLive do
         <section data-test="shared-by-you" class="space-y-2">
           <h3 class="text-sm font-medium text-gray-400">Shared by you</h3>
           <p class="text-xs text-gray-500">
-            Keys of yours that others on this CYFR may use in what they run. No one sees a
-            key: CYFR attaches it to their requests bound for its destination. Today's use counts
-            everyone's requests; a day ends at midnight UTC. An empty cap is no limit, and 0 admits
-            no use.
+            Keys and tinctures of yours that others on this CYFR may use. No one sees a key but
+            whoever runs the machine this CYFR runs on: CYFR attaches it to their requests bound
+            for its destination. Today's use counts everyone's requests; a day ends at midnight
+            UTC. An empty cap is no limit, and 0 admits no use.
           </p>
           <p
             :if={@shares_error}
@@ -1397,7 +1580,7 @@ defmodule PrismWeb.VaultLive do
             class="text-xs text-gray-500"
             data-test="shared-by-you-none"
           >
-            You share no key.
+            You share no key or tincture.
           </div>
           <ul :if={@shares != []} class="divide-y divide-gray-800">
             <li
@@ -1408,7 +1591,7 @@ defmodule PrismWeb.VaultLive do
               data-status={share.status}
             >
               <div class="flex flex-wrap items-center justify-between gap-2">
-                <span data-test="share-line">{share_line(share, @entries, @threads)}</span>
+                <span data-test="share-line">{share_line(share, @shares, @entries, @threads)}</span>
                 <.button
                   :if={share.status == "active"}
                   variant="ghost"
@@ -1538,37 +1721,6 @@ defmodule PrismWeb.VaultLive do
         </section>
       </.card>
 
-      <!-- Rotate form -->
-      <.card :if={@rotating}>
-        <% entry = Enum.find(@entries, &(&1.id == @rotating)) %>
-        <form
-          :if={entry}
-          id={rotate_form(entry.id)}
-          phx-update="ignore"
-          phx-submit="rotate"
-          class="space-y-4"
-        >
-          <input type="hidden" name="entry_id" value={entry.id} />
-          <input type="hidden" name="payload_rev" value={entry.payload_rev} />
-          <div>
-            <label class="block text-xs text-gray-500 uppercase mb-1">
-              New material for {entry.name} — every field, one FIELD=value per line
-              ({Enum.join(entry.field_names || [], ", ")})
-            </label>
-            <textarea
-              name="fields"
-              rows="4"
-              required
-              class="w-full rounded-md border-gray-600 bg-transparent font-mono text-sm"
-            ></textarea>
-          </div>
-          <p class="text-xs text-gray-500">
-            Rotation replaces material only — what uses this entry goes on using it.
-          </p>
-          <.button type="submit">Rotate material</.button>
-        </form>
-      </.card>
-
       <!-- Rebind form: where an entry may go, and whether reagents read it -->
       <.card :if={@rebinding}>
         <% entry = Enum.find(@entries, &(&1.id == @rebinding)) %>
@@ -1681,6 +1833,8 @@ defmodule PrismWeb.VaultLive do
   attr :share, :boolean, default: false
   attr :destination, :map, default: %{}
   attr :disclosed, :boolean, default: false
+  # A need's hosts, hinted beside the empty hosts field (`need_hint/2`).
+  attr :hosts, :list, default: nil
 
   defp destination_inputs(assigns) do
     assigns =
@@ -1699,9 +1853,12 @@ defmodule PrismWeb.VaultLive do
         <.input
           name="destination_hosts"
           required
-          placeholder="api.example.com"
+          placeholder={if @hosts in [nil, []], do: "api.example.com", else: Enum.join(@hosts, " ")}
           value={Enum.join(Map.get(@to, "hosts", []), " ")}
         />
+        <p :if={@hosts not in [nil, []]} class="mt-1 text-xs text-gray-400" data-test="need-hint">
+          It sends the key to {Enum.join(@hosts, ", ")}.
+        </p>
       </div>
       <div class="grid grid-cols-2 gap-4">
         <div>
