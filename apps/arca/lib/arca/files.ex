@@ -100,8 +100,9 @@ defmodule Arca.Files do
   @doc """
   The entries under a folder path — directories first, then files, each
   by name; files carry their size, and `delete_refused` is the refusal
-  `delete/2` answers for the entry, in its words, or `nil` where it
-  deletes (`deletion/2`, the delete's own check). The empty path lists
+  `delete/2` answers for the entry, in the sentence `Prima.Refusal` gives
+  it, or `nil` where it deletes (`deletion/2`, the delete's own check).
+  The empty path lists
   the folders themselves. `truncated` says the listing was cut at its
   ceiling. A store that cannot answer whether an entry deletes refuses
   the listing with its error.
@@ -155,13 +156,24 @@ defmodule Arca.Files do
     end
   end
 
-  # Each listed entry with its size and the delete's own answer for it.
+  # Each listed entry with its size and the delete's own answer for it: a
+  # refusal of the request, in the sentence every surface renders it with
+  # (`Prima.Refusal`); any other answer is the store's failure, which
+  # refuses the listing.
   defp entries(listed, deletion) do
     Enum.reduce_while(listed, {:ok, []}, fn {name, kind, size}, {:ok, acc} ->
       case deletion.(name) do
-        :ok -> {:cont, {:ok, [entry(name, kind, size, nil) | acc]}}
-        {:error, {:invalid_argument, why}} -> {:cont, {:ok, [entry(name, kind, size, why) | acc]}}
-        {:error, _} = error -> {:halt, error}
+        :ok ->
+          {:cont, {:ok, [entry(name, kind, size, nil) | acc]}}
+
+        {:error, reason} = error ->
+          case Prima.Refusal.reason?(reason) and Prima.Refusal.classify(reason) do
+            %{class: :invalid_argument, message: why} ->
+              {:cont, {:ok, [entry(name, kind, size, why) | acc]}}
+
+            _failure ->
+              {:halt, error}
+          end
       end
     end)
     |> case do
