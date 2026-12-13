@@ -557,7 +557,11 @@ defmodule PrismWeb.CommandPaletteTest do
     view |> with_target("#command-palette") |> render_click("toggle", %{})
 
     # Its key is named for the person's keyboard, Ctrl+Shift+K off a Mac.
-    assert has_element?(view, ~s(#command-palette span[class*="html[data-mac]_&]:hidden"]), "Ctrl+Shift+K")
+    assert has_element?(
+             view,
+             ~s(#command-palette span[class*="html[data-mac]_&]:hidden"]),
+             "Ctrl+Shift+K"
+           )
 
     view |> element("#command-palette input") |> render_keyup(%{"value" => "quill"})
 

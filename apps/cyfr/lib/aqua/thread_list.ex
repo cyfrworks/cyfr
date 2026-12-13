@@ -20,8 +20,7 @@ defmodule Aqua.ThreadList do
   `unread` counts the messages unread to the person. A title asked for
   is matched as `thread.search` folds text (`Arca.ThreadStorage.list/2`'s
   `:title`), over every thread of the athanor before the list's window,
-  and a shared thread's title the same way, a pair's by the other
-  person's name (`with`); a tag asked for is matched
+  and a shared thread's name the same way; a tag asked for is matched
   whole by the store the same way (`:tag`), and the shared threads, which
   carry none, are not read for it.
 
@@ -56,8 +55,9 @@ defmodule Aqua.ThreadList do
   @listed Listing.listed_kinds()
 
   @typedoc """
-  A thread as a view lists it: its kind, its title (a daily thread's is
-  its date), a workspace thread's tags (none for the others) and its
+  A thread as a view lists it: its kind, its title, the one name every
+  view shows (a daily thread's is its day in words, a shared thread's as
+  `Sanctum.SharedThreads.listed/2` names it), a workspace thread's tags (none for the others) and its
   `state` (nil for the others), its last
   activity, whether it waits on the person, how many of its posts they
   have not seen, whether it is archived and, for a pair, the other person
@@ -274,13 +274,10 @@ defmodule Aqua.ThreadList do
   defp bounded(nil), do: nil
   defp bounded(title) when is_binary(title), do: String.slice(title, 0, @title_max)
 
-  # A shared thread's title, or a pair's other person's name, since a pair
-  # has no title, folded as the store folds a title: ASCII letters to
-  # lower case, every other character as itself.
+  # A shared thread by its name, folded as the store folds a title: ASCII
+  # letters to lower case, every other character as itself.
   defp titled?(_listing, nil), do: true
-  defp titled?(%{with: %{name: name}}, asked), do: holds?(name, asked)
-  defp titled?(%{title: title}, asked) when is_binary(title), do: holds?(title, asked)
-  defp titled?(_listing, _asked), do: false
+  defp titled?(%{title: name}, asked), do: holds?(name, asked)
 
   defp holds?(text, asked),
     do: String.contains?(String.downcase(text, :ascii), String.downcase(asked, :ascii))

@@ -97,7 +97,7 @@ defmodule Aqua.DayTest do
     {{west_id, first_message}, west_days} = around(@west, fn -> send!(ctx, "in the west") end)
     {:ok, west} = Threads.get(actor, west_id)
     assert west.day in west_days
-    assert west.title == Date.to_iso8601(west.day)
+    assert west.title == Calendar.strftime(west.day, "%a %-d %b %Y")
     held = Threads.messages(actor, west_id) |> Enum.map(& &1.id)
     assert first_message in held
 

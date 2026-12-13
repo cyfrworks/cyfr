@@ -35,7 +35,8 @@ defmodule Arca.SharedThreadMembersTest do
   end
 
   defp server, do: Arca.Test.Actor.platform()
-  defp person, do: Prima.UUID7.generate_id(Prima.PersonId.prefix())
+  # A person admitted here: a pair is made only of two (`Arca.Users.admitted!/1`).
+  defp person, do: Arca.Test.Shares.person!().id
   defp identifier, do: "per_#{System.unique_integer([:positive])}"
 
   defp archived!(thread) do
@@ -956,7 +957,8 @@ defmodule Arca.SharedThreadMembersCapsTest do
   end
 
   defp server, do: Arca.Test.Actor.platform()
-  defp person, do: Prima.UUID7.generate_id(Prima.PersonId.prefix())
+  # A person admitted here: a pair is made only of two (`Arca.Users.admitted!/1`).
+  defp person, do: Arca.Test.Shares.person!().id
   defp identifier, do: "per_#{System.unique_integer([:positive])}"
 
   test "counts a thread's seats and invitations, and refuses one more past the cap" do

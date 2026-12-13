@@ -149,6 +149,48 @@ defmodule Arca.Users do
 
   def platform_admins(%Prima.Actor{}), do: {:error, :cross_tenant}
 
+  @doc """
+  The people admitted to this CYFR but `user_id`: every person whose
+  standing is `"active"` (a denial writes `"denied"`), each as `%{id,
+  display_name, namespace}`, in id order, at most `max_page/0`: what a
+  person reads of who else is here (`Sanctum.SharedThreads.people_here/2`),
+  never an address.
+  """
+  @spec admitted(Prima.Actor.t(), String.t()) :: {:ok, [map()]} | refusal()
+  # arca:unscoped-ok the people admitted to this CYFR are the instance's, held by no athanor.
+  def admitted(%Prima.Actor{scope: :platform} = actor, user_id) when is_binary(user_id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Users.admitted", fn ->
+      {:ok,
+       Arca.Repo.all(
+         from(u in User,
+           where: u.status == "active" and u.id != ^user_id,
+           order_by: [asc: u.id],
+           limit: @max_page,
+           select: %{id: u.id, display_name: u.display_name, namespace: u.namespace}
+         )
+       )}
+    end)
+  end
+
+  def admitted(%Prima.Actor{}, _user_id), do: {:error, :cross_tenant}
+
+  @doc false
+  # Whether each of `user_ids` is a person admitted to this CYFR now
+  # (`admitted/2`'s standing), read inside the caller's transaction: a
+  # pair's, after it locked the people (`Arca.SharedThreads.pair/3`), so a
+  # denial waits for it or is read by it.
+  @spec admitted!([String.t()]) :: boolean()
+  # arca:unscoped-ok a person is no athanor's; people are read by their own ids.
+  # arca:db-raise-ok a step inside the caller's transaction.
+  def admitted!(user_ids) when is_list(user_ids) do
+    Arca.Repo.Errors.bound!()
+    ids = Enum.uniq(user_ids)
+
+    Arca.Repo.one(
+      from(u in User, where: u.id in ^ids and u.status == "active", select: count(u.id))
+    ) == length(ids)
+  end
+
   # Fixed at compile time: one key for the server.
   @admins_lock :erlang.phash2("arca:platform_admins")
 

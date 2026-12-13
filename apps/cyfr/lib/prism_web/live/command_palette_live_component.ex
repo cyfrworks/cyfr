@@ -158,7 +158,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
     assign(socket, :items, filter_items(items, query) ++ threads ++ entries)
   end
 
-  # The person's threads whose title holds what is typed, read under the
+  # The person's threads whose name holds what is typed, read under the
   # palette's context; nothing before anything is typed.
   defp find_threads(socket) do
     ctx = socket.assigns[:context]
@@ -172,15 +172,16 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
     end
   end
 
-  # A thread opens on the desktop by the shell's key `threads`.
+  # A thread by its one name (`Aqua.threads/2`'s title), opened on the
+  # desktop by the shell's key `threads`.
   defp thread_item(thread) do
     %{
       kind: :thread,
-      label: thread.title || "A shared thread",
+      label: thread.title,
       hint: if(thread.kind == :shared, do: "shared", else: to_string(thread.kind)),
       to: "/?" <> URI.encode_query(shell: "threads", ref: thread.id),
       icon: "document",
-      keywords: String.downcase(thread.title || "")
+      keywords: String.downcase(thread.title)
     }
   end
 
@@ -512,7 +513,10 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
 
           <div class="flex items-center justify-between border-t border-gray-800 px-4 py-2 text-[11px] text-gray-500">
             <span>Enter opens the first</span>
-            <span>⌘⇧K toggle</span>
+            <span>
+              <span class="[html[data-mac]_&]:hidden">Ctrl+Shift+K</span><span class="hidden [html[data-mac]_&]:inline">⌘⇧K</span>
+              toggle
+            </span>
           </div>
         </div>
       </div>

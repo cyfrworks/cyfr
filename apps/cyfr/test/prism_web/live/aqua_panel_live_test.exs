@@ -47,9 +47,11 @@ defmodule PrismWeb.AquaPanelLiveTest do
         else: Application.delete_env(:arca, :test_storage)
     end)
 
-    user = test_user()
-    other = test_user()
     n = System.unique_integer([:positive])
+    user = test_user()
+    # Named, so a pair with them reads as their name (a person with none
+    # reads as "someone").
+    other = test_user(%{name: "Pell #{n}"})
 
     mine = Sanctum.Test.People.athanor!(user.user_id)
 
@@ -86,6 +88,20 @@ defmodule PrismWeb.AquaPanelLiveTest do
   end
 
   defp route(athanor), do: Athanors.route_slug(athanor)
+
+  # The button's two counts as plain numbers, Aqua's new posts and the
+  # chats' new lines, a count not shown being 0.
+  defp counts(panel) do
+    html = render(panel)
+
+    for id <- ["aqua-panel-unread", "aqua-panel-chat-unread"] do
+      case Regex.run(~r/id="#{id}"[^>]*>\s*(\d+)/, html) do
+        [_, n] -> String.to_integer(n)
+        nil -> 0
+      end
+    end
+    |> List.to_tuple()
+  end
 
   # The thread a pane is turned to, from its own state.
   defp thread_of(pane), do: :sys.get_state(pane.pid).socket.assigns.thread
@@ -188,14 +204,11 @@ defmodule PrismWeb.AquaPanelLiveTest do
     today
   end
 
-  # The panel's header names the daily thread shown by its day's date in
-  # words, and nowhere by the ISO date its row's title holds.
+  # The panel's header names the daily thread shown by its one name, its
+  # day in words as its row's title holds it, and nowhere by its ISO date.
   defp named!(panel, thread) do
-    assert has_element?(
-             panel,
-             "#aqua-panel-day-name",
-             PrismWeb.DisplayHelpers.day_name(thread.day)
-           )
+    assert thread.title == Calendar.strftime(thread.day, "%a %-d %b %Y")
+    assert has_element?(panel, "#aqua-panel-day-name", thread.title)
 
     refute panel |> element("#aqua-panel-sheet > header") |> render() =~
              Date.to_iso8601(thread.day)
@@ -803,7 +816,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
           athanor_id: me.athanor_id,
           kind: "daily",
           day: Date.add(Date.utc_today(), -n),
-          title: Date.to_iso8601(Date.add(Date.utc_today(), -n)),
+          title: Calendar.strftime(Date.add(Date.utc_today(), -n), "%a %-d %b %Y"),
           created_by: me.user_id,
           last_message_at: at,
           inserted_at: at,
@@ -1323,9 +1336,11 @@ defmodule PrismWeb.AquaPanelLiveTest do
          %{conn: conn, me: me, team: team} do
       actor = Sanctum.Context.actor(me)
       today = today!(me)
+      # No title here holds a day's or a month's word, which a daily
+      # thread's name holds.
       moon = workspace!(me, "Moon report")
-      sun = workspace!(me, "Sun report")
-      sunset = workspace!(me, "Sunset")
+      sun = workspace!(me, "Star report")
+      sunset = workspace!(me, "Starlight")
       plain = workspace!(me, "Plain")
       {:ok, _} = Threads.tag_workspace(actor, moon.id, ["space", "moon"])
       {:ok, _} = Threads.tag_workspace(actor, sun.id, ["space"])
@@ -1349,7 +1364,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
                ~s(#aqua-panel-thread-#{sun.id} [data-tag="space"][aria-pressed="true"])
              )
 
-      panel |> form("#aqua-panel-threads-search", %{"title" => "SUN"}) |> render_change()
+      panel |> form("#aqua-panel-threads-search", %{"title" => "STAR"}) |> render_change()
       assert listed_ids(panel) == [sun.id]
 
       # The chip names the tag and its way out, which keeps the title typed.
@@ -1574,13 +1589,13 @@ defmodule PrismWeb.AquaPanelLiveTest do
     panel = child!(view, "aqua-panel")
     fire!(me, today!(me), "Morning brief")
     # Today's one post and the setup's External thread with an unread line.
-    wait_until(fn -> has_element?(panel, "#aqua-panel-unread", "2") end)
+    wait_until(fn -> counts(panel) == {1, 1} end)
 
     :ok = Aqua.mark_read(me, workspace.id, seen.seq)
 
     # The workspace thread's announcement is heard, and today's count stands.
     render(panel)
-    assert has_element?(panel, "#aqua-panel-unread", "2")
+    assert counts(panel) == {1, 1}
 
     Cyfr.Test.Sandbox.end_views()
   end
@@ -2392,7 +2407,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     _ = render(panel)
     refute has_element?(panel, "#aqua-panel-sheet")
     # The setup's External thread's unread line alone.
-    assert has_element?(panel, "#aqua-panel-unread", "1")
+    assert counts(panel) == {0, 1}
     assert Threads.list(actor) == before
 
     {panel, _html} = open_panel(view)
@@ -2415,7 +2430,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       view = desktop!(conn)
       panel = child!(view, "aqua-panel")
       # The setup's External thread's unread line alone, and nothing floats.
-      assert has_element?(panel, "#aqua-panel-unread", "1")
+      assert counts(panel) == {0, 1}
       assert has_element?(panel, ~s(#aqua-panel-afloat[inert][phx-hook="AquaFloat"]))
       refute has_element?(panel, "#aqua-panel-afloat [data-afloat-line]")
 
@@ -2445,7 +2460,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       # Floated, not read: the button counts it and the read mark stands.
       wait_until(
-        fn -> has_element?(panel, "#aqua-panel-unread", "2") end,
+        fn -> counts(panel) == {1, 1} end,
         5_000,
         "the floated post counted"
       )
@@ -2459,7 +2474,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       refute has_element?(panel, "#aqua-panel-afloat")
 
       wait_until(
-        fn -> has_element?(panel, "#aqua-panel-unread", "1") end,
+        fn -> counts(panel) == {0, 1} end,
         5_000,
         "today's count read once today's thread is shown"
       )
@@ -2553,7 +2568,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       _ = render(panel)
       today = today!(me)
       first = fire!(me, today, "Morning brief")
-      wait_until(fn -> has_element?(panel, "#aqua-panel-unread", "2") end, 5_000, "counted")
+      wait_until(fn -> counts(panel) == {1, 1} end, 5_000, "counted")
       second = fire!(me, today, "Evening brief")
       wait_until(fn -> has_element?(panel, afloat(second)) end, 5_000, "the second floating")
       assert has_element?(panel, afloat(first)), "the first line of the day did not float"
@@ -2583,9 +2598,9 @@ defmodule PrismWeb.AquaPanelLiveTest do
       next = today!(me)
       assert Date.after?(next.day, west.day)
       first = fire!(me, next, "Morning brief")
-      wait_until(fn -> has_element?(panel, "#aqua-panel-unread", "2") end, 5_000, "counted")
+      wait_until(fn -> counts(panel) == {1, 1} end, 5_000, "counted")
       second = fire!(me, next, "Evening brief")
-      wait_until(fn -> has_element?(panel, "#aqua-panel-unread", "3") end, 5_000, "counted twice")
+      wait_until(fn -> counts(panel) == {2, 1} end, 5_000, "counted twice")
 
       wait_until(
         fn -> has_element?(panel, afloat(second)) end,
@@ -2667,7 +2682,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert has_element?(panel, ~s(#shared-thread-#{team.id} [data-unread="1"]))
 
       wait_until(
-        fn -> render(panel) && has_element?(panel, "#aqua-panel-unread", "2") end,
+        fn -> render(panel) && counts(panel) == {1, 1} end,
         5_000,
         "the chat's line and today's post counted"
       )
@@ -2888,7 +2903,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     # Each count with the setup's External thread's unread line.
     wait_until(
-      fn -> has_element?(panel, "#aqua-panel-unread", "2") end,
+      fn -> counts(panel) == {1, 1} end,
       5_000,
       "the post on today's thread counted"
     )
@@ -2902,7 +2917,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     fire!(me, next, "Evening brief")
 
     wait_until(
-      fn -> has_element?(panel, "#aqua-panel-unread", "3") end,
+      fn -> counts(panel) == {2, 1} end,
       5_000,
       "the next day's posts counted"
     )
@@ -2924,7 +2939,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     # Each count with the setup's External thread's unread line.
     wait_until(
-      fn -> has_element?(panel, "#aqua-panel-unread", "3") end,
+      fn -> counts(panel) == {2, 1} end,
       5_000,
       "the eastern day's two posts counted"
     )
@@ -2937,7 +2952,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     fire!(me, west, "Weekly")
 
     wait_until(
-      fn -> has_element?(panel, "#aqua-panel-unread", "2") end,
+      fn -> counts(panel) == {1, 1} end,
       5_000,
       "the western day's one post counted, not the eastern day's two"
     )
@@ -3098,7 +3113,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
   describe "the list and an External thread" do
     defp instance, do: Arca.Test.SuiteBoot.instance()
 
-    defp named(person), do: Sanctum.Tenancy.Users.display_name(instance(), person.user_id)
+    defp named(person), do: Sanctum.Tenancy.Users.public_name(instance(), person.user_id)
 
     # The person's row of a shared thread, as their list reads it.
     defp listed_row(person, thread) do
@@ -3139,7 +3154,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert has_element?(
                panel,
                "#aqua-panel-daily-row",
-               PrismWeb.DisplayHelpers.day_name(today.day)
+               today.title
              )
 
       assert has_element?(panel, ~s(#aqua-panel-daily-row [aria-label="1 new"]))
@@ -3245,7 +3260,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert has_element?(
                panel,
                ~s(#aqua-panel-thread-#{earlier.id}[data-kind="daily"]),
-               PrismWeb.DisplayHelpers.day_name(earlier.day)
+               earlier.title
              )
 
       assert has_element?(panel, ~s(#aqua-panel-thread-#{shelved.id}[data-archived="true"]))
@@ -3532,7 +3547,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       panel |> element("#shared-thread-#{team.id} button") |> render_click()
       external!(panel, team)
       wait_until(fn -> match?(%{unread: 0}, listed_row(user, team)) end, 5_000, "the chat read")
-      wait_until(fn -> render(panel) && not has_element?(panel, "#aqua-panel-unread") end)
+      wait_until(fn -> render(panel) && counts(panel) == {0, 0} end)
 
       {:ok, _} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "are you there?")
       chat = child!(panel, "chat-thread-" <> team.id)
@@ -3545,14 +3560,14 @@ defmodule PrismWeb.AquaPanelLiveTest do
       )
 
       render(panel)
-      refute has_element?(panel, "#aqua-panel-unread")
+      assert counts(panel) == {0, 0}
       refute has_element?(panel, ~s(#shared-thread-#{team.id} [data-unread]))
 
       panel |> element("#aqua-panel-button") |> render_click()
       {:ok, _} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "still there?")
 
       wait_until(
-        fn -> render(panel) && has_element?(panel, "#aqua-panel-unread", "1") end,
+        fn -> render(panel) && counts(panel) == {0, 1} end,
         5_000,
         "the closed panel's count"
       )
@@ -3764,7 +3779,11 @@ defmodule PrismWeb.AquaPanelLiveTest do
       {panel, _html} = open_panel(desktop!(conn))
 
       assert has_element?(panel, button <> ~s([title="Message #{name}"]), name)
-      refute has_element?(panel, ~s(#aqua-panel-people button[phx-value-user-id="#{user.user_id}"]))
+
+      refute has_element?(
+               panel,
+               ~s(#aqua-panel-people button[phx-value-user-id="#{user.user_id}"])
+             )
 
       panel |> element(button) |> render_click()
 
@@ -3792,11 +3811,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
             Sanctum.SharedThreads.create(instance(), user.user_id, "Studio week planning")
 
           {:ok, :added} =
-            Sanctum.SharedThreads.add(instance(), user.user_id, place.id,
-              user_id: person.user_id
-            )
+            Sanctum.SharedThreads.add(instance(), user.user_id, place.id, user_id: person.user_id)
 
-          {place, "Studio week planning, with #{who}, made " <>
+          {place,
+           "Studio week planning, with #{who}, made " <>
              Calendar.strftime(place.created_at, "%-d %B")}
         end
 
@@ -3831,7 +3849,11 @@ defmodule PrismWeb.AquaPanelLiveTest do
     end
 
     # A pair's tag says who else can read it.
-    test "a pair's DM tag says the machine's operator can read it", %{conn: conn, user: user, other: other} do
+    test "a pair's DM tag says the machine's operator can read it", %{
+      conn: conn,
+      user: user,
+      other: other
+    } do
       {:ok, pair} = Sanctum.SharedThreads.pair(instance(), user.user_id, other.user_id)
       {panel, _html} = open_panel(desktop!(conn))
 

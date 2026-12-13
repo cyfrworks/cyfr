@@ -302,7 +302,7 @@ Who a person is, which devices they connected and whether a change needs a fresh
 
 ### 9.4 Communication
 
-People talk in a hub's shared threads (§8), each from their own athanor there; there is no messaging protocol beside it and no directory of strangers.
+People talk in a hub's shared threads (§8), each from their own athanor there; there is no messaging protocol beside it and no directory of strangers. A person sees the names of the people admitted to their own CYFR, and can start a pair with any of them.
 
 **Why.** The person outlives every device, key and home, so identity is a log their own keys extend, checked at each home that relies on it.
 

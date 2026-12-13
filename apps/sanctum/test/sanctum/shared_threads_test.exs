@@ -493,11 +493,14 @@ defmodule Sanctum.SharedThreadsTest do
                  last_activity: %DateTime{},
                  unread: 1
                },
-               %{title: nil, people: [_, _], unread: 0}
+               %{title: pair_name, people: [_, _], unread: 0}
              ] = listed
 
       assert {alice_name, bob_name} ==
                {Users.public_name(instance(), alice), Users.public_name(instance(), bob)}
+
+      # A pair's name is its other person's.
+      assert pair_name == bob_name
 
       # A pair names the other person as `list/2` does; a thread with people
       # names no one.
@@ -542,7 +545,9 @@ defmodule Sanctum.SharedThreadsTest do
 
       # Bob sits in one Studio alone: his reads it by its title.
       assert {:ok, %{name: "Studio"}} = SharedThreads.get(instance(), bob, by_bob.id)
-      assert [{^bob, _, %{title: "Studio"}}] = SharedThreads.listings(instance(), by_bob.id, [bob])
+
+      assert [{^bob, _, %{title: "Studio"}}] =
+               SharedThreads.listings(instance(), by_bob.id, [bob])
     end
 
     # Who sees whom on a CYFR: a person reads the names of everyone

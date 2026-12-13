@@ -674,7 +674,7 @@ defmodule Cyfr.Boundaries do
           "(`CyfrWeb.Ingress`) and the MCP origin check allows beside its extras " <>
           "(`CyfrWeb.Plugs.MCPOrigin`). " <>
           "`Sanctum.SharedThreads` is the shared-thread download's seat check and read " <>
-          "(`PrismWeb.SharedAttachmentController`, `attachment/4`), the chat's and the " <>
+          "(`PrismWeb.SharedAttachmentController`, `attachment/4`), the " <>
           "files page's read of the people a person shares a thread with " <>
           "(`people_in_threads_with/1`), and the pane's per-file bound (`limits/0`); every " <>
           "change of a thread goes through the `shared_thread` tool. " <>

@@ -127,7 +127,7 @@ defmodule Aqua.ThreadListTest do
     refute old.id in Map.keys(by_id)
     refute bobs.id in Map.keys(by_id)
 
-    title = Date.to_iso8601(daily.day)
+    title = Calendar.strftime(daily.day, "%a %-d %b %Y")
 
     assert %{kind: :daily, title: ^title, state: nil, archived: false, unread: 0} =
              by_id[daily.id]
@@ -188,7 +188,7 @@ defmodule Aqua.ThreadListTest do
     assert %{archived: false} = Enum.find(bobs, &(&1.id == trip.id))
   end
 
-  test "a pair is found by the other person's name, its entry naming them, and has no title; " <>
+  test "a pair is found by the other person's name, its title and its entry naming them; " <>
          "a thread with people names no one",
        %{ada: ada, bob: bob} do
     {:ok, trip} = SharedThreads.create(Instances.a(), ada.user.id, "Trip")
@@ -197,7 +197,7 @@ defmodule Aqua.ThreadListTest do
     bob_id = bob.user.id
 
     assert {:ok, [found]} = Aqua.threads(ada.ctx, title: "oB")
-    assert %{kind: :shared, title: nil, with: %{user_id: ^bob_id, name: "Bob"}} = found
+    assert %{kind: :shared, title: "Bob", with: %{user_id: ^bob_id, name: "Bob"}} = found
     assert found.id == pair.id
 
     assert {:ok, listed} = Aqua.threads(ada.ctx, title: nil)
@@ -264,7 +264,7 @@ defmodule Aqua.ThreadListTest do
     assert %{archived: true} = Enum.find(found, &(&1.id == shelved.id))
 
     assert {:ok, [%{id: daily_id, kind: :daily}]} =
-             Aqua.threads(ada.ctx, title: Date.to_iso8601(daily.day))
+             Aqua.threads(ada.ctx, title: Calendar.strftime(daily.day, "%a %-d %b"))
 
     assert daily_id == daily.id
 

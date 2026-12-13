@@ -339,7 +339,7 @@ defmodule Aqua.Providers.ThreadTest do
                call(ctx, %{"action" => "today"})
 
       assert day in [before, Aqua.Day.today(ctx)]
-      assert title == Date.to_iso8601(day)
+      assert title == Calendar.strftime(day, "%a %-d %b %Y")
 
       # Asked again on the same day, the same thread.
       assert {:ok, %{id: again, day: again_day}} = call(ctx, %{"action" => "today"})

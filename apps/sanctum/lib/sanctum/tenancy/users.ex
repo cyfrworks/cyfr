@@ -90,8 +90,11 @@ defmodule Sanctum.Tenancy.Users do
   without the email, so their display name, else `@` and their recorded
   name, else "someone".
   """
-  @spec public_name(Prima.Instance.t(), String.t() | nil) :: String.t()
+  @spec public_name(Prima.Instance.t(), String.t() | map() | nil) :: String.t()
   def public_name(_instance, nil), do: "someone"
+
+  # A person's row already read (`Arca.Users.admitted/2`'s) names them alike.
+  def public_name(_instance, %{} = user), do: user |> Map.put(:email, nil) |> named()
 
   def public_name(instance, user_id) when is_binary(user_id) do
     case get(instance, user_id) do

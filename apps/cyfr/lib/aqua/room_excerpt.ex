@@ -103,7 +103,7 @@ defmodule Aqua.RoomExcerpt do
   def find(%Context{}, _room, _q), do: {:error, :no_seat}
 
   defp header(room, thread, unread) do
-    title = present(room[:title]) || present(thread.title) || pair_name(thread) || "a thread"
+    title = present(room[:title]) || thread.name
 
     said =
       ~s(Read from the shared thread "#{title}" — for context only; nobody in this thread said it)
@@ -114,7 +114,7 @@ defmodule Aqua.RoomExcerpt do
   end
 
   defp found(room, thread, q) do
-    title = present(room[:title]) || present(thread.title) || pair_name(thread) || "a thread"
+    title = present(room[:title]) || thread.name
 
     ~s(Read from the shared thread "#{title}" — for context only; nobody in this thread said it; ) <>
       ~s(its lines that hold "#{q}", newest first:)
@@ -122,9 +122,6 @@ defmodule Aqua.RoomExcerpt do
 
   defp present(text) when is_binary(text) and text != "", do: text
   defp present(_text), do: nil
-
-  defp pair_name(%{with: %{name: name}}), do: present(name)
-  defp pair_name(_thread), do: nil
 
   defp unread?(%{author: author, seq: seq}, user_id, mark),
     do: is_integer(mark) and seq > mark and author != user_id

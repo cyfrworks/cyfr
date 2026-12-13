@@ -78,11 +78,6 @@ defmodule Sanctum.Shares do
   @audience_conflict "The audience changed since it was shown, so nothing was saved."
   @revoke_conflict "The share changed since it was shown, so nothing was revoked."
 
-  # A chat's name on a share's card and sheet (`chat_name/2`): the people
-  # it names, the latest seated first, and the bytes of each.
-  @named_people 8
-  @name_bytes 80
-
   @entry_warnings [
     "You are responsible for following the provider's terms when sharing this entry.",
     "What recipients send reaches the provider as you.",
@@ -386,7 +381,8 @@ defmodule Sanctum.Shares do
     with :ok <- person(ctx),
          {:ok, threads} <- unavailable(Sanctum.SharedThreads.list(ctx.instance, ctx.user_id)) do
       collect(for(%{status: "active"} = thread <- threads, do: thread), fn thread ->
-        with {:ok, name} <- unavailable(chat_name(ctx, thread)),
+        with {:ok, name} <-
+               unavailable(Sanctum.SharedThreads.described(ctx.instance, ctx.user_id, thread)),
              do: {:ok, %{id: thread.id, name: name}}
       end)
     end
@@ -1230,8 +1226,9 @@ defmodule Sanctum.Shares do
   defp sharing_details(to, caps), do: Map.merge(to, cap_details(caps))
 
   # Who a share is offered to, as its owner reads it before the passkey:
-  # `audience`, everyone on this CYFR, or `chat`, a chat by its name
-  # (`chat_name/2`), which the preview's bound holds whole; the
+  # `audience`, everyone on this CYFR, or `chat`, a chat by its name with
+  # its people and day (`Sanctum.SharedThreads.described/3`), which the
+  # preview's bound holds whole; the
   # confirmation's arguments bind the chat's id. A chat the owner holds no
   # seat in is refused as the store refuses it.
   defp audience_shown(_ctx, %{audience: "everyone"}),
@@ -1239,43 +1236,13 @@ defmodule Sanctum.Shares do
 
   defp audience_shown(ctx, %{audience: "thread", thread_id: thread_id}) do
     with {:ok, thread} <- Sanctum.SharedThreads.get(ctx.instance, ctx.user_id, thread_id),
-         {:ok, name} <- chat_name(ctx, thread) do
+         {:ok, name} <- Sanctum.SharedThreads.described(ctx.instance, ctx.user_id, thread) do
       {:ok, %{"chat" => name}}
     else
       {:error, {:not_found, _what, _id}} -> {:error, :not_member}
       {:error, _unanswered} -> {:error, :unavailable}
     end
   end
-
-  # A chat as the person sharing into it reads it, on the sharing sheet
-  # and on the share's card alike, so two chats of one title read apart:
-  # a pair by its other person; a chat with people by its title, the
-  # others seated in it now, the latest seated first, and the day it was
-  # made (UTC), "studio, with Mira, Pell and Oren, made 11 December". At
-  # most `@named_people` are named, each cut to `@name_bytes`, and the rest
-  # counted ("and 14 more"), so no one is dropped unsaid and a seat taken
-  # while a card is open changes what it reads, the confirmation asking
-  # again, in a chat of any size. With a title's 200 bytes
-  # (`Sanctum.SharedThreads`), the name stays under 900 bytes, within the
-  # preview's bound.
-  defp chat_name(_ctx, %{kind: "pair", with: %{name: name}}), do: {:ok, fitted(name)}
-
-  defp chat_name(ctx, %{id: id, title: title, created_at: made}) do
-    with {:ok, people} <- Sanctum.SharedThreads.people(ctx.instance, ctx.user_id, id) do
-      others =
-        for %{status: "active", user_id: user, name: name} <- people,
-            user != ctx.user_id,
-            do: fitted(name, @name_bytes)
-
-      {named, rest} = others |> Enum.reverse() |> Enum.split(@named_people)
-      shown = if rest == [], do: named, else: named ++ ["#{length(rest)} more"]
-      with_them = if shown == [], do: "", else: ", with " <> and_list(shown)
-      {:ok, "#{title}#{with_them}, made #{Calendar.strftime(made, "%-d %B")}"}
-    end
-  end
-
-  defp and_list([one]), do: one
-  defp and_list(names), do: Enum.join(Enum.drop(names, -1), ", ") <> " and " <> List.last(names)
 
   defp cap_details(caps) when map_size(caps) == 0, do: %{}
 

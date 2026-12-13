@@ -269,6 +269,7 @@ const (
 	SharedThreadMessages    = "messages"
 	SharedThreadPair        = "pair"
 	SharedThreadPeople      = "people"
+	SharedThreadPeopleHere  = "people_here"
 	SharedThreadPost        = "post"
 	SharedThreadRemove      = "remove"
 	SharedThreadRename      = "rename"
@@ -348,7 +349,7 @@ var Actions = map[string][]string{
 	"session":       {"end", "list", "lock", "logout", "name", "read_resource", "unlock", "whoami"},
 	"settings":      {"list", "reset", "set"},
 	"share":         {"create", "list", "offered", "revoke", "set_audience", "set_caps", "usage"},
-	"shared_thread": {"add", "archive", "attach", "create", "get", "leave", "list", "messages", "pair", "people", "post", "remove", "rename", "tell_aqua", "unarchive", "withdraw"},
+	"shared_thread": {"add", "archive", "attach", "create", "get", "leave", "list", "messages", "pair", "people", "people_here", "post", "remove", "rename", "tell_aqua", "unarchive", "withdraw"},
 	"state":         {"put"},
 	"system":        {"notify", "status"},
 	"thread":        {"aloud", "archive", "attach", "delete", "discard", "events", "get", "list", "search", "send", "stop", "tags", "today"},
@@ -4277,7 +4278,7 @@ func (args SharedThreadMessagesArgs) MarshalJSON() ([]byte, error) {
 
 // SharedThreadPairArgs carries arguments for shared_thread.pair.
 type SharedThreadPairArgs struct {
-	// pair: the other person's user id — someone you already share a thread with
+	// pair: the other person's user id — anyone on this CYFR, as people_here names them
 	User string `json:"user"`
 }
 
@@ -4303,6 +4304,19 @@ func (args SharedThreadPeopleArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: SharedThreadPeople, fields: fields(args)})
+}
+
+// SharedThreadPeopleHereArgs carries arguments for shared_thread.people_here.
+type SharedThreadPeopleHereArgs struct {
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args SharedThreadPeopleHereArgs) MarshalJSON() ([]byte, error) {
+	type fields SharedThreadPeopleHereArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: SharedThreadPeopleHere, fields: fields(args)})
 }
 
 // SharedThreadPostArgs carries arguments for shared_thread.post.

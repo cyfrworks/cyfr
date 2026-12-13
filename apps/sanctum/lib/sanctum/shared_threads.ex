@@ -9,12 +9,25 @@ defmodule Sanctum.SharedThreads do
   of them equal; a pair is a thread of two with no title, made once for
   them.
 
+  ## Names
+
+  A thread's one name is made here and every list, title and search
+  reads it: a pair's is its other person's (`Sanctum.Tenancy.Users.public_name/2`),
+  and a thread with people's is its title, and where its reader sits in
+  another open thread of that title (`Arca.SharedThreads.alike/3`), its
+  title, its other people, the latest seated first, and the day it was
+  made, "Studio, with Mira and Pell, made 11 December". `listed/2` and
+  `listings/3` give it as a listing's `title`, `get/3` as `name`. A
+  share's card and the sharing sheet name a thread with its people and
+  day always (`described/3`).
+
   ## Who may do what
 
   A person makes a thread with a title and is its first member. A pair is
-  found or made for two people who already sit together in an active
-  thread (`pair/3`), so a user id nobody shares a thread with reaches no
-  one; its two people are written at its birth and it never gains or
+  found or made for any two people admitted to this CYFR (`pair/3`,
+  `people_here/2` names them), so a user id no person here holds, or a
+  person denied here, reaches no one; its two people are written at its
+  birth and it never gains or
   loses one before it ends. Any member renames a thread, adds someone by
   user id, person identifier or handle, removes a member, withdraws an
   invitation, or leaves it; the last leave closes the thread. A pair has
@@ -33,7 +46,7 @@ defmodule Sanctum.SharedThreads do
   The caps `max_shared_threads_per_person`,
   `max_people_per_thread` and `max_pairs_per_person` (each absent for no
   limit), the acting person's own seat for every change of a thread, and
-  a pair's two people still sitting together are decided by the store, in
+  a pair's two people still admitted are decided by the store, in
   the transaction that writes, under the thread's lock or the two
   people's, so no read here can be raced past them: the seat this module
   reads first only picks the sentence a caller with none hears.
@@ -102,6 +115,11 @@ defmodule Sanctum.SharedThreads do
   @name_max 120
   # The most lines a search of a thread answers (`search/4`).
   @search_lines 20
+  # The most people a name with people names, and the bytes of each: with
+  # a title's 200 bytes the name stays under 900, within a confirmation
+  # preview's bound (`described/3`).
+  @named_people 8
+  @name_bytes 80
 
   @typedoc "A thread as a person seated in it reads it."
   @type thread :: %{
@@ -113,8 +131,9 @@ defmodule Sanctum.SharedThreads do
         }
 
   @typedoc """
-  A thread as a person's list of threads names it, its people by what
-  they are called, never an address or an id. `listed/2`'s carries
+  A thread as a person's list of threads names it, by its one name
+  (`title`), its people by what they are called, never an address or an
+  id. `listed/2`'s carries
   `with` too, a pair's other person as `list/2` names them (nil for every
   other thread); `listings/3`'s, which a reader CYFR does not run is
   handed, carries none.
@@ -163,11 +182,31 @@ defmodule Sanctum.SharedThreads do
     end
   end
 
-  @doc "The thread `thread_id`, for a person seated in it."
+  @doc "The thread `thread_id`, for a person seated in it, with its one name (`name`)."
   @spec get(Prima.Instance.t(), String.t(), String.t()) :: {:ok, thread()} | {:error, term()}
   def get(instance, user_id, thread_id) when is_binary(user_id) and is_binary(thread_id) do
     with {:ok, thread} <- seated(instance, user_id, thread_id),
-         do: {:ok, view(instance, thread, user_id)}
+         {:ok, name} <- read_name(instance, thread, user_id),
+         do: {:ok, instance |> view(thread, user_id) |> Map.put(:name, name)}
+  end
+
+  @doc """
+  The name a share's card and the sharing sheet give `thread` (as `get/3`
+  or `list/2` answer it) for `user_id`, who sits in it: a pair's other
+  person, and a thread with people by its title, its other people and its
+  day always, since the card is what its owner agrees to and a seat taken
+  while it is open changes what it reads. At most #{@named_people} people
+  are named, each cut to #{@name_bytes} bytes, and the rest counted ("and
+  14 more"), so no one is dropped unsaid, within the preview's bound.
+  """
+  @spec described(Prima.Instance.t(), String.t(), thread()) ::
+          {:ok, String.t()} | {:error, term()}
+  def described(_instance, _user_id, %{kind: "pair", with: %{name: name}}),
+    do: {:ok, fitted(name, Prima.Confirmation.Preview.max_text())}
+
+  def described(instance, user_id, %{id: id, title: title, created_at: made}) do
+    with {:ok, people} <- people(instance, user_id, id),
+         do: {:ok, distinguished(instance, title, made, people, user_id)}
   end
 
   @doc """
@@ -206,14 +245,16 @@ defmodule Sanctum.SharedThreads do
   def listed(instance, user_id) when is_binary(user_id) do
     case Arca.SharedThreads.list_for(server(instance), user_id) do
       {:ok, rows} ->
+        alike = alike_titles(rows)
+
         {:ok,
-         for(
-           %{archived_at: nil} = thread <- rows,
-           do:
-             instance
-             |> listing(thread, seated(thread.people), thread.unread, thread.seat_archived_at)
-             |> Map.put(:with, pair_with(instance, thread, user_id))
-         )}
+         for %{archived_at: nil} = thread <- rows do
+           name = name(instance, thread, thread.people, user_id, thread.title in alike)
+
+           instance
+           |> listing(thread, name, seated(thread.people), thread.unread, thread.seat_archived_at)
+           |> Map.put(:with, pair_with(instance, thread, user_id))
+         end}
 
       {:error, reason} ->
         unavailable(reason)
@@ -234,7 +275,8 @@ defmodule Sanctum.SharedThreads do
   def listings(instance, thread_id, user_ids) when is_binary(thread_id) and is_list(user_ids) do
     with {:ok, thread} <- listed_thread(instance, thread_id),
          {:ok, rows} <- rows(instance, thread_id),
-         {:ok, unread} <- unread(instance, thread_id) do
+         {:ok, unread} <- unread(instance, thread_id),
+         {:ok, alike} <- alike(instance, thread, seated(rows)) do
       seated = seated(rows)
       open? = match?(%{archived_at: nil}, thread)
 
@@ -245,7 +287,15 @@ defmodule Sanctum.SharedThreads do
           {:ok, %{id: athanor_id, status: "active"}} <- [Athanors.get_by_owner(instance, user_id)] do
         {user_id, athanor_id,
          if(open? and user_id in seated,
-           do: listing(instance, thread, seated, Map.get(unread, user_id, 0), archived[user_id]),
+           do:
+             listing(
+               instance,
+               thread,
+               name(instance, thread, rows, user_id, user_id in alike),
+               seated,
+               Map.get(unread, user_id, 0),
+               archived[user_id]
+             ),
            else: :removed
          )}
       end
@@ -328,6 +378,28 @@ defmodule Sanctum.SharedThreads do
   end
 
   @doc """
+  The people admitted to this CYFR but `user_id`, each `%{user_id, name}`
+  by the name every list gives a person
+  (`Sanctum.Tenancy.Users.public_name/2`), ordered by name: whom a person
+  may start a pair with (`pair/3`). A name alone, never an address or a
+  handle. A read the store cannot answer is refused, never a shorter list.
+  """
+  @spec people_here(Prima.Instance.t(), String.t()) ::
+          {:ok, [%{user_id: String.t(), name: String.t()}]} | {:error, term()}
+  def people_here(instance, user_id) when is_binary(user_id) and user_id != "" do
+    case Arca.Users.admitted(server(instance), user_id) do
+      {:ok, rows} ->
+        {:ok,
+         rows
+         |> Enum.map(&%{user_id: &1.id, name: Users.public_name(instance, &1)})
+         |> Enum.sort_by(&{String.downcase(&1.name), &1.user_id})}
+
+      {:error, reason} ->
+        unavailable(reason)
+    end
+  end
+
+  @doc """
   The people `user_id` sits with in an active thread, as `%{user_id,
   display_name, email}`, each once and never `user_id` themself, ordered
   by name: whom a person may pair with or offer a copy of a file to. An
@@ -393,28 +465,24 @@ defmodule Sanctum.SharedThreads do
 
   @doc """
   The active pair of `user_id` and `other`, made when there is none, for
-  two people who already sit together in an active thread. To anyone
-  else `other` answers as a stranger does.
+  two people admitted to this CYFR, whether or not they sit together
+  anywhere; the store reads both people's standing in the transaction
+  that makes or finds it. An id no person here holds, or a person denied
+  here, is refused alike (`{:shared_thread, :not_admitted}`).
   """
   @spec pair(Prima.Instance.t(), String.t(), String.t()) :: {:ok, thread()} | {:error, term()}
+  def pair(_instance, user_id, user_id) when is_binary(user_id),
+    do: {:error, {:shared_thread, :self}}
+
   def pair(instance, user_id, other) when is_binary(user_id) and is_binary(other) do
-    cond do
-      user_id == other ->
-        {:error, {:shared_thread, :self}}
+    case Arca.SharedThreads.pair(server(instance), user_id, other) do
+      {:ok, {made_or_found, thread}} ->
+        announce(instance, :changed, thread.id)
+        if made_or_found == :made, do: :ok = starter_page(instance, user_id, thread.id)
+        {:ok, view(instance, thread, user_id)}
 
-      not together?(instance, user_id, other) ->
-        {:error, {:shared_thread, :not_together}}
-
-      true ->
-        case Arca.SharedThreads.pair(server(instance), user_id, other) do
-          {:ok, {made_or_found, thread}} ->
-            announce(instance, :changed, thread.id)
-            if made_or_found == :made, do: :ok = starter_page(instance, user_id, thread.id)
-            {:ok, view(instance, thread, user_id)}
-
-          {:error, reason} ->
-            refused(reason, nil)
-        end
+      {:error, reason} ->
+        refused(reason, nil)
     end
   end
 
@@ -1257,10 +1325,10 @@ defmodule Sanctum.SharedThreads do
   # The people seated in a thread, oldest seat first; an invitation is no seat.
   defp seated(rows), do: for(%{status: "active", user_id: id} <- rows, do: id)
 
-  defp listing(instance, thread, seated, unread, archived_at) do
+  defp listing(instance, thread, name, seated, unread, archived_at) do
     %{
       id: thread.id,
-      title: thread.title,
+      title: name,
       tags: [],
       people: Enum.map(seated, &Users.public_name(instance, &1)),
       last_activity: thread.last_message_at || thread.inserted_at,
@@ -1270,8 +1338,78 @@ defmodule Sanctum.SharedThreads do
     }
   end
 
-  defp together?(instance, user_a, user_b),
-    do: match?({:ok, true}, Arca.SharedThreadMembers.together?(server(instance), user_a, user_b))
+  # The titles two or more of the open threads with people in `rows` hold:
+  # the reader's list names each of those with its people and day.
+  defp alike_titles(rows) do
+    for {title, n} <-
+          Enum.frequencies_by(
+            for(%{kind: "shared", archived_at: nil} = t <- rows, do: t),
+            & &1.title
+          ),
+        n > 1,
+        do: title
+  end
+
+  # Which of `user_ids` sit in another open thread of `thread`'s title;
+  # none for a thread gone or a pair.
+  defp alike(instance, %{kind: "shared", id: id}, user_ids) do
+    case Arca.SharedThreads.alike(server(instance), id, user_ids) do
+      {:ok, ids} -> {:ok, ids}
+      {:error, reason} -> unavailable(reason)
+    end
+  end
+
+  defp alike(_instance, _thread, _user_ids), do: {:ok, []}
+
+  # A thread's one name as `reader` reads it (the moduledoc's Names), from
+  # its seats and invitations `people`, oldest first, and whether the
+  # reader sits in another open thread of its title.
+  defp name(instance, %{kind: "pair"} = thread, _people, reader, _alike?),
+    do: pair_with(instance, thread, reader).name
+
+  defp name(_instance, %{title: title}, _people, _reader, false), do: title
+
+  defp name(instance, thread, people, reader, true),
+    do: distinguished(instance, thread.title, thread.inserted_at, people, reader)
+
+  # `get/3`'s name of the thread it read through the reader's seat.
+  defp read_name(instance, thread, reader) do
+    with {:ok, alike} <- alike(instance, thread, [reader]) do
+      case alike do
+        [] ->
+          {:ok, name(instance, thread, [], reader, false)}
+
+        [_reader] ->
+          case Arca.SharedThreadMembers.people(server(instance), thread.id, reader) do
+            {:ok, people} -> {:ok, name(instance, thread, people, reader, true)}
+            {:error, reason} -> unavailable(reason)
+          end
+      end
+    end
+  end
+
+  # A thread with people by its title, its other people, the latest seated
+  # first, and the day it was made (UTC): at most @named_people named, each
+  # cut to @name_bytes, the rest counted.
+  defp distinguished(instance, title, made, people, reader) do
+    others =
+      for %{status: "active", user_id: id} <- Enum.reverse(people),
+          id != reader,
+          do: fitted(Users.public_name(instance, id), @name_bytes)
+
+    {named, rest} = Enum.split(others, @named_people)
+    shown = if rest == [], do: named, else: named ++ ["#{length(rest)} more"]
+    with_them = if shown == [], do: "", else: ", with " <> and_list(shown)
+    "#{title}#{with_them}, made #{Calendar.strftime(made, "%-d %B")}"
+  end
+
+  defp and_list([one]), do: one
+  defp and_list(names), do: Enum.join(Enum.drop(names, -1), ", ") <> " and " <> List.last(names)
+
+  # A name a bound cannot hold whole, cut to it at a character's edge
+  # (`String.byte_slice/3` never tears one) and marked.
+  defp fitted(name, max) when byte_size(name) <= max, do: name
+  defp fitted(name, max), do: String.byte_slice(name, 0, max - byte_size("…")) <> "…"
 
   defp not_pair(%{kind: "pair"}), do: {:error, {:shared_thread, :pair}}
   defp not_pair(_thread), do: :ok
@@ -1367,7 +1505,7 @@ defmodule Sanctum.SharedThreads do
   # with people.
   defp pair_with(instance, %{kind: "pair", pair_of: pair_of}, user_id) when is_binary(pair_of) do
     other = pair_of |> String.split(":") |> Enum.find(&(&1 != user_id))
-    %{user_id: other, name: Users.display_name(instance, other)}
+    %{user_id: other, name: Users.public_name(instance, other)}
   end
 
   defp pair_with(_instance, _thread, _user_id), do: nil
@@ -1417,7 +1555,7 @@ defmodule Sanctum.SharedThreads do
   defp refused(:not_member, thread_id) when is_binary(thread_id), do: missing(thread_id)
 
   defp refused(reason, _thread_id)
-       when reason in [:archived, :pair, :not_together],
+       when reason in [:archived, :pair, :not_admitted],
        do: {:error, {:shared_thread, reason}}
 
   # An Aqua's placement whose turn no longer stands at its commit: it
