@@ -652,6 +652,54 @@ defmodule Opus.Programs.Mcp do
 
   defp listed_page(other, _before, _listing, _acc, _page), do: other
 
+  @doc """
+  Every tool `who` lists, read as `list_pages/4` reads a listing, and
+  taken in once, before it is kept, for every reader that keeps, answers
+  or draws it: a tool is kept only under a name, a string other than
+  empty, which a call can name it by; a name listed twice is the first
+  tool listed of it; and a description that is not a string and
+  annotations that are not an object are left out of the tool, as absent.
+  Its schema is kept as the server gave it. One malformed tool costs
+  itself, never another of the listing.
+  """
+  @spec list_tools(
+          s,
+          String.t(),
+          (s, map(), non_neg_integer() -> {:ok, map(), s} | term()),
+          pos_integer()
+        ) :: {:ok, [map()], s} | {:error, String.t(), s} | term()
+        when s: var
+  def list_tools(s, who, fetch, timeout_ms) do
+    case list_pages(s, {who, "tools/list", "tools"}, fetch, timeout_ms) do
+      {:ok, tools, s} -> {:ok, taken_tools(tools), s}
+      other -> other
+    end
+  end
+
+  defp taken_tools(tools) do
+    tools
+    |> Enum.filter(&named?/1)
+    |> Enum.uniq_by(& &1["name"])
+    |> Enum.map(&typed/1)
+  end
+
+  defp named?(%{"name" => name}), do: is_binary(name) and name != ""
+  defp named?(_tool), do: false
+
+  # A field of a type it cannot hold is left out, as absent.
+  defp typed(tool) do
+    tool
+    |> typed("description", &is_binary/1)
+    |> typed("annotations", &is_map/1)
+  end
+
+  defp typed(tool, key, of_type?) do
+    case tool do
+      %{^key => value} -> if of_type?.(value), do: tool, else: Map.delete(tool, key)
+      _absent -> tool
+    end
+  end
+
   defp out_of_time({who, _method, key}, limit),
     do: "#{who} did not finish listing its #{words(key)} within #{limit} ms"
 
@@ -661,12 +709,14 @@ defmodule Opus.Programs.Mcp do
   defp next_cursor(%{"nextCursor" => cursor}) when is_binary(cursor) and cursor != "", do: cursor
   defp next_cursor(_result), do: nil
 
-  # A listing is a list of objects at its key or, for some servers, with no
-  # such key at all; anything else is no listing.
+  # A listing is a list at its key or, for some servers, with no such key
+  # at all; anything else is no listing. An item that is not an object is
+  # no item of it, and is left out alone: one malformed entry costs itself,
+  # never the rest of the listing.
   defp listed_items(result, key) when is_map(result) do
     case result do
       %{^key => items} when is_list(items) ->
-        if Enum.all?(items, &is_map/1), do: {:ok, items}, else: :error
+        {:ok, Enum.filter(items, &is_map/1)}
 
       %{^key => _not_a_list} ->
         :error
@@ -1593,10 +1643,9 @@ defmodule Opus.Programs.Mcp do
   # The program's tools, asked only of one whose `initialize` declared them.
   defp list_program_tools(state, deadline \\ program_deadline()) do
     with {:ok, state} <- ensure_session(state, deadline) do
-      listing = {state.name, "tools/list", "tools"}
       fetch = &program_tools_page(&1, &2, &3, deadline)
 
-      case :tools in state.offers && list_pages(state, listing, fetch, state.timeout_ms) do
+      case :tools in state.offers && list_tools(state, state.name, fetch, state.timeout_ms) do
         false -> {:ok, [], state}
         {:ok, tools, state} -> {:ok, tools, state}
         {:error, reason, state} -> {:error, reason, state}

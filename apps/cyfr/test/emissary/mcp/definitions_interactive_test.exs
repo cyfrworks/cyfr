@@ -68,8 +68,9 @@ defmodule Emissary.MCP.DefinitionsInteractiveTest do
   defp shown_actions(ctx, tool) do
     Sanctum.Catalog.list_tools()
     |> Visibility.filter_for_context(ctx)
-    |> Enum.find(&(&1["name"] == tool))
-    |> get_in(["inputSchema", "properties", "action", "enum"])
+    |> Enum.find(&(&1.name == tool))
+    |> Map.fetch!(:operations)
+    |> Enum.map(& &1.action)
     |> Enum.sort()
   end
 

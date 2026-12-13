@@ -77,8 +77,8 @@ defmodule Compendium.Providers.RegistryTest do
   # the configured registry, never of cyfr.run.
   test "the registry tool describes registry operations, never cyfr.run's" do
     {:ok, tool} = Sanctum.Catalog.get_tool("registry")
-    assert tool["description"] =~ "Registry operations, each a request your identity signs"
-    refute tool["description"] =~ "cyfr.run"
+    assert tool.description =~ "Registry operations, each a request your identity signs"
+    refute tool.description =~ "cyfr.run"
   end
 
   # whoami asks the registry nothing: the tool's description says what the
@@ -86,10 +86,10 @@ defmodule Compendium.Providers.RegistryTest do
   test "the registry tool's description says whoami lists the push tokens held here" do
     {:ok, tool} = Sanctum.Catalog.get_tool("registry")
 
-    assert tool["description"] =~
+    assert tool.description =~
              "list the push tokens this CYFR holds, asking the registry nothing"
 
-    refute tool["description"] =~ "registry-side identity"
+    refute tool.description =~ "registry-side identity"
   end
 
   # Valid mutation arguments reach the credential check.

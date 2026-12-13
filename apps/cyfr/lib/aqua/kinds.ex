@@ -21,7 +21,7 @@ defmodule Aqua.Kinds do
 
   @doc """
   The action verbs a catalogued tool has — the virtual catalog's for a
-  virtual tool, the registry's `action` enum otherwise — and `[]` for a
+  virtual tool, the operations its declaration holds otherwise — and `[]` for a
   tool neither holds: an entry of the soul's `tools` naming an action
   outside it is offered nothing (`Aqua.Offered`).
   """
