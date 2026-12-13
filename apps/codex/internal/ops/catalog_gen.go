@@ -401,11 +401,15 @@ type Destroy struct {
 // Destroys holds each operation that declares what it destroys, by
 // tool.action.
 var Destroys = map[string]Destroy{
+	"door.clear_admin":        {Arg: "person", Sentence: "They no longer change this CYFR's settings for everyone on it, and keep their account here.", Labels: map[string]string{}},
 	"entry.reset":             {Arg: "reference", Sentence: "Its copy is replaced by the version CYFR ships, and every edit made to it is lost.", Labels: map[string]string{"replaced": "Replaced"}},
+	"invitation.revoke":       {Arg: "invitation_id", Sentence: "Its link admits no one from now on.", Labels: map[string]string{}},
+	"key.revoke":              {Arg: "name", Sentence: "Anything that calls this CYFR with it is refused from now on, and a revoked key never works again.", Labels: map[string]string{}},
 	"oauth.delete_client":     {Arg: "provider", Sentence: "Accounts at this provider that connect through it cannot refresh their tokens until another app is set.", Labels: map[string]string{"provider": "Provider"}},
 	"registry.members_remove": {Arg: "target_personal_slug", Sentence: "They stop being a member of the namespace, and every push token they made for it is revoked.", Labels: map[string]string{"namespace": "Namespace", "removed": "Removed member"}},
 	"registry.tokens_revoke":  {Arg: "token_id", Sentence: "Anything publishing with it to its namespace stops being able to. If it is the token this CYFR holds, sync your push tokens again afterwards.", Labels: map[string]string{"namespace": "Namespace", "revoked": "Revoked token"}},
 	"share.revoke":            {Arg: "share_id", Sentence: "The next request through it is refused, its visits end, and what was allowed to use it asks again.", Labels: map[string]string{"offered_to": "Offered to", "shared": "Shared", "visits": "Visits ended"}},
+	"webhook.revoke":          {Arg: "name", Sentence: "Its address stops accepting POSTs now, whichever secret signs them, and a revoked webhook is never turned on again.", Labels: map[string]string{}},
 }
 
 // AquaCreateArgs carries arguments for aqua.create.
@@ -1414,6 +1418,8 @@ type DoorAllowArgs struct {
 	Value string `json:"value"`
 	// Why (allow, deny)
 	Note Field[*string] `json:"note,omitzero"`
+	// What value named when the change was asked about: the identifier a handle named, else value itself. A value that names something else now is refused and nothing is written (allow, deny)
+	Resolved Field[string] `json:"resolved,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -1446,6 +1452,8 @@ type DoorDenyArgs struct {
 	Value string `json:"value"`
 	// Why (allow, deny)
 	Note Field[*string] `json:"note,omitzero"`
+	// What value named when the change was asked about: the identifier a handle named, else value itself. A value that names something else now is refused and nothing is written (allow, deny)
+	Resolved Field[string] `json:"resolved,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -1489,6 +1497,8 @@ func (args DoorMarkAdminArgs) MarshalJSON() ([]byte, error) {
 type DoorRemoveArgs struct {
 	// Entry id (remove, resolve)
 	Id string `json:"id"`
+	// The entry's effect as door.list shows it: only an entry still of that effect is removed (remove)
+	Effect string `json:"effect"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -2366,6 +2376,8 @@ func (args KeyReenableArgs) MarshalJSON() ([]byte, error) {
 type KeyRevokeArgs struct {
 	// Human-readable name for the key
 	Name string `json:"name"`
+	// The key's id, as key.list answers it: only that key is revoked, and nothing when the name now names another key
+	KeyId string `json:"key_id"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.

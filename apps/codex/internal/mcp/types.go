@@ -38,11 +38,11 @@ type ToolCallParams struct {
 	Arguments json.RawMessage `json:"arguments"`
 }
 
-// ToolCallResult is the result of tools/call.
+// ToolCallResult is the result of a tools/call that succeeded. A failed
+// one is read as the tool's refusal (toolRefusal).
 type ToolCallResult struct {
 	Content           []ContentBlock `json:"content"`
 	StructuredContent any            `json:"structuredContent,omitempty"`
-	IsError           bool           `json:"isError,omitempty"`
 }
 
 // ContentBlock is a content block in a tool result.

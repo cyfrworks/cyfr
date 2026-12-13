@@ -91,7 +91,7 @@ defmodule Sanctum.TenantScopeSSOTTest do
     test "get/list/revoke/rotate raise for an athanor-less context", %{unresolved: ctx} do
       assert_raise Sanctum.UnauthorizedError, fn -> ApiKey.get(ctx, "x") end
       assert_raise Sanctum.UnauthorizedError, fn -> ApiKey.list(ctx) end
-      assert_raise Sanctum.UnauthorizedError, fn -> ApiKey.revoke(ctx, "x") end
+      assert_raise Sanctum.UnauthorizedError, fn -> ApiKey.revoke(ctx, "x", nil) end
       assert_raise Sanctum.UnauthorizedError, fn -> ApiKey.rotate(ctx, "x") end
     end
 

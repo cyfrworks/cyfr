@@ -6,26 +6,17 @@
 // to it and draw the result.
 //
 // `AquaPanel`, on the panel (`#aqua-panel-sheet`), mounts each time the
-// panel opens. It reads the kept placement the server renders (`data-x`,
-// `data-y`, `data-w`, `data-h`), brings it inside the viewport and draws
-// it through four CSS properties on the panel's own style (`--aqua-x`,
-// `--aqua-y`, `--aqua-w`, `--aqua-h`), which aqua_panel.css places it by;
-// the server leaves that attribute to the hook. On the desk the header
-// drags it and the edges
-// (`data-aqua-edge`) resize it, under pointer capture and behind a shield
-// over the whole viewport (`data-aqua-moving` shows it), so no frame under
-// the pointer takes the gesture; each settled gesture is sent as `place`,
-// with the viewport it was made in (`vw`, `vh`).
-// A gesture that does not settle (cancelled, its capture lost, the window
-// losing focus or hidden, the socket gone) ends there: the shield goes and
-// the panel stands where the last settled gesture left it. On the desk the
-// area it may cover begins after the list of threads' column
-// (`#aqua-panel-list`, at the screen's left edge), as the page's does. A
-// release anywhere, outside the window included, settles it. In the hand
-// it is a
-// sheet whose handle (`data-aqua-handle`) pulls it to full height or down
-// to close. Escape from inside closes it and gives focus back to its
-// button, unless it is pressed in a dialog the panel holds.
+// panel opens. On the desk it places nothing: aqua_panel.css docks the
+// panel at the screen's right edge, and the page beside it narrows. In the
+// hand it is a sheet whose handle (`data-aqua-handle`) pulls it, under
+// pointer capture, to full height or down to close; the hook draws it
+// through four CSS properties on the panel's own style (`--aqua-x`,
+// `--aqua-y`, `--aqua-w`, `--aqua-h`), which aqua_panel.css places the
+// sheet by and the server's patches leave, and takes them off on the desk.
+// A pull that does not settle (cancelled, its capture lost, the window
+// losing focus or hidden, the socket gone) ends there and the sheet stands
+// at its level. Escape from inside closes the panel and gives focus back to
+// its button, unless it is pressed in a dialog the panel holds.
 //
 // The thread's menu (`#aqua-panel-pane-menu`, the thread pane's, opened by
 // the header's `data-aqua-menu-toggle`) is an element of the panel, under
@@ -47,9 +38,10 @@
 //
 // `AquaFloat`, on the closed panel's floating lines (`#aqua-panel-afloat`,
 // inert, so the page under it takes every press), mounts each time the
-// panel closes. It stands the layer where geometry.js `afloat` says: on the
-// desk where the panel opens, in the hand at the screen's foot above the
-// shelf (`#canvas-shelf`). Each line the server puts (`[data-afloat-line]`)
+// panel closes. On the desk aqua_panel.css stands the layer where the
+// docked panel stands; in the hand the hook stands it where geometry.js
+// `afloat` says, at the screen's foot above the shelf (`#canvas-shelf`),
+// and takes its properties off on the desk. Each line the server puts (`[data-afloat-line]`)
 // stays FLOAT_MS after its last change, which the hook hears as any change
 // of the DOM inside it, then fades out and is taken away; with reduced
 // motion asked for, it is taken away at once. The fade is an animation of
@@ -63,7 +55,7 @@
 // without the fade. Destroyed, as a lost connection destroys it, the hook
 // takes every line away with it: none stays with nothing left to fade it.
 
-import {afloat, area, moved, opened, parseKept, postureFor, pulled, resized, settled, shown, sheet} from "./geometry.js"
+import {afloat, area, postureFor, pulled, settled, sheet} from "./geometry.js"
 import {localTimes} from "../system_layer/index.js"
 
 const TOP_BAR = "topbar"
@@ -79,9 +71,6 @@ const CHAT = "[data-afloat-chat]"
 export const FLOAT_MS = 8000
 const FADE_MS = 600
 
-// What a header press leaves alone: its own controls.
-const CONTROL = "button, input, textarea, a, [data-aqua-edge]"
-
 // A pointer that travels less than this is a click, not a pull.
 const PULL_MIN_PX = 4
 
@@ -89,7 +78,6 @@ export const AquaPanel = {
   mounted() {
     this.level = "rest"
     this.gesture = null
-    this.rect = opened(parseKept(this.el.dataset), buttonBox(), panelSpace())
     this.draw()
 
     this.onResize = () => this.draw()
@@ -122,8 +110,8 @@ export const AquaPanel = {
     }
 
     // The window losing focus, to a frame (whose presses the page never
-    // hears) or to another window, ends a gesture and closes the menu; so
-    // does the page being hidden.
+    // hears) or to another window, ends a pull and closes the menu; so does
+    // the page being hidden.
     this.onBlur = () => this.interrupt()
     this.onVisibility = () => {
       if (document.visibilityState === "hidden") this.interrupt()
@@ -144,7 +132,8 @@ export const AquaPanel = {
     this.watchPalette()
   },
 
-  // The socket dropped: a gesture under way cannot be sent, so it ends.
+  // The socket dropped: a pull under way cannot close the panel, so it
+  // ends.
   disconnected() {
     this.cancel()
   },
@@ -216,104 +205,64 @@ export const AquaPanel = {
     return postureFor(window.innerWidth)
   },
 
+  // In the hand the sheet at its level, or `rect` while a pull runs; on the
+  // desk nothing, since the stylesheet docks the panel.
   draw(rect = null) {
-    place(this.el, rect ?? shown({rect: this.rect, level: this.level}, this.posture(), panelSpace()))
+    if (this.posture() !== "hand") return unplace(this.el)
+    place(this.el, rect ?? sheet(this.level, panelSpace()))
   },
 
   down(event) {
-    if (event.button !== 0 || this.gesture) return
+    if (event.button !== 0 || this.gesture || this.posture() !== "hand") return
     this.pulledLast = false
     const target = event.target
-    if (!target.closest) return
-    const hand = this.posture() === "hand"
-    const edge = target.closest("[data-aqua-edge]")
-    const handle = target.closest("[data-aqua-handle]")
-    const grip = target.closest("[data-aqua-grip]")
-    const space = panelSpace()
-    let kind = null
-
-    if (hand) {
-      if (handle) kind = "pull"
-    } else if (edge) {
-      kind = "resize"
-    } else if (grip && !target.closest(CONTROL)) {
-      kind = "drag"
-    }
-    if (!kind) return
+    if (!target.closest || !target.closest("[data-aqua-handle]")) return
 
     event.preventDefault()
-    const from = shown({rect: this.rect, level: this.level}, "desk", space)
-    this.gesture = {kind, edge: edge && edge.dataset.aquaEdge, x: event.clientX, y: event.clientY, from, before: this.rect, space, id: event.pointerId}
+    this.gesture = {y: event.clientY, space: panelSpace(), id: event.pointerId}
     this.el.setPointerCapture(event.pointerId)
     // A release outside the panel, or outside the window, still settles it.
     window.addEventListener("pointerup", this.onUp)
-    // The shield the stylesheet shows for this value covers every frame,
-    // so the pointer's travel stays with the panel.
-    this.el.dataset.aquaMoving = kind === "resize" ? `resize-${this.gesture.edge}` : kind
   },
 
   move(event) {
     const g = this.gesture
     if (!g || event.pointerId !== g.id) return
-    const dx = event.clientX - g.x
-    const dy = event.clientY - g.y
-
-    if (g.kind === "pull") return this.draw(pulled(this.level, dy, g.space))
-    this.rect = this.reshaped(g, dx, dy)
-    this.draw()
+    this.draw(pulled(this.level, event.clientY - g.y, g.space))
   },
 
   up(event) {
     const g = this.end(event.pointerId)
     if (!g) return
-    const dx = event.clientX - g.x
     const dy = event.clientY - g.y
-
-    if (g.kind === "pull") {
-      if (Math.abs(dy) < PULL_MIN_PX) return this.draw()
-      this.pulledLast = true
-      const level = settled(this.level, dy, g.space)
-      if (level === "closed") {
-        this.draw(sheet("rest", g.space))
-        return this.pushEvent("close", {})
-      }
-      this.level = level
-      return this.draw()
+    if (Math.abs(dy) < PULL_MIN_PX) return this.draw()
+    this.pulledLast = true
+    const level = settled(this.level, dy, g.space)
+    if (level === "closed") {
+      this.draw(sheet("rest", g.space))
+      return this.pushEvent("close", {})
     }
-
-    this.rect = this.reshaped(g, dx, dy)
+    this.level = level
     this.draw()
-    // With the viewport it was made in, which the server holds it inside.
-    if (!same(this.rect, g.from)) this.pushEvent("place", {...this.rect, ...viewport()})
   },
 
-  // A gesture that does not settle: the panel goes back to where the last
-  // settled one left it, and nothing is sent. With an event, only its own
-  // pointer's.
+  // A pull that does not settle: the sheet goes back to its level. With an
+  // event, only its own pointer's.
   cancel(event = null) {
-    const g = this.end(event ? event.pointerId : null)
-    if (!g) return
-    if (g.kind !== "pull") this.rect = g.before
-    this.draw()
+    if (this.end(event ? event.pointerId : null)) this.draw()
   },
 
-  // The gesture of `pointerId` (any, when null) taken off: its shield, its
-  // capture and its window listener go with it.
+  // The pull of `pointerId` (any, when null) taken off: its capture and its
+  // window listener go with it.
   end(pointerId) {
     const g = this.gesture
     if (!g || (pointerId !== null && pointerId !== g.id)) return null
     this.gesture = null
-    delete this.el.dataset.aquaMoving
     window.removeEventListener("pointerup", this.onUp)
     if (typeof this.el.hasPointerCapture === "function" && this.el.hasPointerCapture(g.id)) {
       this.el.releasePointerCapture(g.id)
     }
     return g
-  },
-
-  reshaped(g, dx, dy) {
-    if (g.kind === "drag") return moved(g.from, dx, dy, g.space)
-    return resized(g.from, g.edge, dx, dy, g.space)
   }
 }
 
@@ -346,9 +295,11 @@ export const AquaFloat = {
     for (const line of this.el.querySelectorAll(LINE)) line.remove()
   },
 
+  // In the hand above the shelf; on the desk nothing, since the stylesheet
+  // stands the layer where the docked panel stands.
   draw() {
-    const posture = postureFor(window.innerWidth)
-    place(this.el, afloat(posture, parseKept(this.el.dataset), buttonBox(), panelSpace(), shelfTop()))
+    if (postureFor(window.innerWidth) !== "hand") return unplace(this.el)
+    place(this.el, afloat(panelSpace(), shelfTop()))
   },
 
   // A line put, or changed anywhere inside, stays FLOAT_MS more; a line put
@@ -470,23 +421,30 @@ function modalOpen() {
   return typeof document !== "undefined" && document.querySelector("dialog:modal") !== null
 }
 
-// What the panel and its floating lines may cover: under the top bar,
-// and on the desk after the list's column.
+// What the sheet and its floating lines may cover in the hand: the screen
+// under the top bar.
 function panelSpace() {
   const bar = typeof document !== "undefined" && document.getElementById(TOP_BAR)
   const top = bar ? bar.getBoundingClientRect().bottom : 0
-  const whole = area(window.innerWidth, window.innerHeight, top)
-  const left = postureFor(window.innerWidth) === "desk" ? listColumn() : 0
-  return {...whole, x: whole.x + left, w: Math.max(0, whole.w - left)}
+  return area(window.innerWidth, window.innerHeight, top)
 }
 
-// `box` drawn on `el` through the four properties aqua_panel.css places
-// the panel and its floating lines by.
+// The four properties aqua_panel.css places the sheet and its floating
+// lines by in the hand.
+const PLACED = ["--aqua-x", "--aqua-y", "--aqua-w", "--aqua-h"]
+
+// `box` drawn on `el` through those properties.
 function place(el, box) {
-  el.style.setProperty("--aqua-x", `${box.x}px`)
-  el.style.setProperty("--aqua-y", `${box.y}px`)
-  el.style.setProperty("--aqua-w", `${box.w}px`)
-  el.style.setProperty("--aqua-h", `${box.h}px`)
+  const [x, y, w, h] = PLACED
+  el.style.setProperty(x, `${box.x}px`)
+  el.style.setProperty(y, `${box.y}px`)
+  el.style.setProperty(w, `${box.w}px`)
+  el.style.setProperty(h, `${box.h}px`)
+}
+
+// Those properties taken off `el`, as on the desk.
+function unplace(el) {
+  for (const name of PLACED) el.style.removeProperty(name)
 }
 
 // The top of the shelf along the screen's foot, or nothing while none is
@@ -514,24 +472,4 @@ function focusIn(root, selector) {
 function focusButton() {
   const button = typeof document !== "undefined" && document.getElementById(BUTTON)
   if (button) button.focus()
-}
-
-// The list's column on the desk: from the screen's left edge to the
-// list's right, or none while no list is drawn.
-function listColumn() {
-  const list = typeof document !== "undefined" && document.getElementById(LIST)
-  return list ? Math.max(0, list.getBoundingClientRect().right) : 0
-}
-
-function buttonBox() {
-  const button = typeof document !== "undefined" && document.getElementById(BUTTON)
-  return button ? button.getBoundingClientRect() : null
-}
-
-function viewport() {
-  return {vw: Math.round(window.innerWidth), vh: Math.round(window.innerHeight)}
-}
-
-function same(a, b) {
-  return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h
 }

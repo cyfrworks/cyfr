@@ -370,7 +370,7 @@ async function openShared(page) {
 const canvasEdge = (page) => page.evaluate(() => {
   const list = document.getElementById("aqua-panel-list")?.getBoundingClientRect();
   const canvas = document.querySelector(".canvas-shell")?.getBoundingClientRect();
-  return { hand: window.innerWidth < 768, list_right: list ? list.right : null, canvas_left: canvas ? canvas.left : null };
+  return { hand: window.innerWidth < 1024, list_right: list ? list.right : null, canvas_left: canvas ? canvas.left : null };
 });
 const afterList = ({ hand, list_right, canvas_left }) =>
   hand ? canvas_left === 0 : list_right > 0 && Math.abs(canvas_left - list_right) <= 1;
@@ -492,7 +492,7 @@ async function checkChatEscape({ page }) {
   await page.locator("#aqua-panel-close").click();
   await becomes("#aqua-panel-sheet", false, "the panel closed by its ×");
 
-  const hand = viewport.width < 768;
+  const hand = viewport.width < 1024;
   const listed = [];
   for (const by of hand ? ["Escape", "#aqua-panel-list-close"] : []) {
     await page.locator("#aqua-panel-button").click();

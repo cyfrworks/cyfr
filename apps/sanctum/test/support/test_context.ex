@@ -638,6 +638,17 @@ defmodule Sanctum.TestContext do
     |> Sanctum.ApiKey.rotate(name, issuance)
   end
 
+  @doc """
+  `Sanctum.ApiKey.revoke/3` of the live key `name` names now, by its id: a
+  revoke names its key, and this reads which one it is first.
+  """
+  def revoke_key(%Context{} = ctx, name) do
+    case Sanctum.ApiKey.get(ctx, name) do
+      {:ok, %{id: id}} -> Sanctum.ApiKey.revoke(ctx, name, id)
+      {:error, _} = refused -> refused
+    end
+  end
+
   @doc "`Sanctum.Webhook.create/2` under the confirmation it needs (`confirmed_change/4`)."
   def create_webhook(%Context{} = ctx, opts) do
     ctx

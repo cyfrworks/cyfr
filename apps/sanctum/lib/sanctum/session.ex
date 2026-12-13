@@ -598,10 +598,11 @@ defmodule Sanctum.Session do
     # The delete answers the hashes of exactly the rows it removed, which
     # are what is announced and whose memos go: the revocation is
     # announced before the memos (`announce_revoked/4`).
-    with {:ok, hashes} <- Arca.SessionStorage.delete_by_user(instance, user_id) do
+    with {:ok, %{hashes: hashes, live: live}} <-
+           Arca.SessionStorage.delete_by_user(instance, user_id) do
       broadcast_sessions_revoked(instance, user_id, :denied, hashes)
       Enum.each(hashes, &Sanctum.Caller.invalidate_hash(instance, &1))
-      {:ok, length(hashes)}
+      {:ok, live}
     end
   end
 

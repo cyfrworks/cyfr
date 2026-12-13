@@ -271,6 +271,46 @@ defmodule Emissary.MCP.RouterTest do
       end)
     end
 
+    # A tool's own refusal carries its class (Prima.Refusal's) in `_meta`,
+    # its sentence unchanged, so a client tells one kind from another; the
+    # encoder's stamp keeps it beside the server's identity.
+    test "a tool's own refusal carries its class in _meta", %{context: ctx} do
+      key = Prima.MCP.Protocol.meta_refusal_class_key()
+
+      answers =
+        Sanctum.Catalog.with_providers([Sanctum.Gate.Probe.Refusing], fn ->
+          for action <- ~w(invalid unavailable) do
+            call(ctx, "refusing_probe", %{"action" => action})
+          end
+        end)
+
+      assert answers == [
+               {:ok,
+                %{
+                  "content" => [
+                    %{"type" => "text", "text" => "the handler refused this argument"}
+                  ],
+                  "isError" => true,
+                  "_meta" => %{key => "invalid_argument"}
+                }},
+               {:ok,
+                %{
+                  "content" => [
+                    %{"type" => "text", "text" => Sanctum.Refusals.render(:unavailable)}
+                  ],
+                  "isError" => true,
+                  "_meta" => %{key => "unavailable"}
+                }}
+             ]
+
+      [{:ok, result} | _] = answers
+
+      assert %{"_meta" => %{^key => "invalid_argument"} = meta} =
+               Message.encode_result(7, result)["result"]
+
+      assert Map.has_key?(meta, Prima.MCP.Protocol.meta_server_info_key())
+    end
+
     # The sentence is worded for the caller's credential on both paths: an
     # API key's holder can change only the key's scopes, so its missing
     # permission names the scope to recreate the key with.

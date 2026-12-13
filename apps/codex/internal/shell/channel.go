@@ -17,6 +17,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/cyfr/codex/internal/account"
+	"github.com/cyfr/codex/internal/refusal"
 )
 
 // The device channel's message protocol (tests/fixtures/device.json) and
@@ -255,20 +256,10 @@ func (c *Channel) hello(ctx context.Context, h Hello) (Admitted, error) {
 	}
 }
 
-// RefusedError is a CYFR's refusal of a hello or of its sign-in answer,
-// told before it closes (Prima.Device's refused): its class and the
-// sentence a person reads.
-type RefusedError struct{ Class, Message string }
-
-func (e *RefusedError) Error() string { return e.Message }
-
-// Pause is whether the refusal may pass on its own: the CYFR could not
-// answer now, or is refusing attempts for a moment.
-func (e *RefusedError) Pause() bool { return e.Class == "unavailable" || e.Class == "rate_limited" }
-
-// readRefused reads a refused message: exactly its protocol, type and
+// readRefused reads a refused message, a CYFR's refusal of a hello or of
+// its sign-in answer told before it closes: exactly its protocol, type and
 // error, the error exactly a non-empty class and message.
-func readRefused(raw []byte) (*RefusedError, bool) {
+func readRefused(raw []byte) (*refusal.Error, bool) {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(raw, &m) != nil || len(m) != 3 ||
 		string(m["protocol"]) != `"`+DeviceProtocol+`"` || string(m["type"]) != `"refused"` {
@@ -283,7 +274,7 @@ func readRefused(raw []byte) (*RefusedError, bool) {
 	if class == "" || sentence == "" {
 		return nil, false
 	}
-	return &RefusedError{Class: class, Message: sentence}, true
+	return &refusal.Error{Class: class, Message: sentence}, true
 }
 
 // message is the hello as the channel sends it, but its protocol.

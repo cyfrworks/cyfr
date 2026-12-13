@@ -192,6 +192,18 @@ defmodule PrismWeb.Ops do
   end
 
   @doc """
+  What a page asks before it calls the action `operation` on what `named`
+  names, in the owner's words (`Sanctum.Catalog.words/1`): the words'
+  title followed by the name, and their sentence. A page writes no
+  question of its own for an action whose owner declares its words.
+  """
+  @spec asked(String.t(), String.t()) :: %{title: String.t(), sentence: String.t()}
+  def asked(operation, named) when is_binary(operation) and is_binary(named) do
+    %{title: title, sentence: sentence} = Sanctum.Catalog.words(operation)
+    %{title: "#{title} #{named}?", sentence: sentence}
+  end
+
+  @doc """
   One user-facing sentence for a tool failure.
 
   Every refusal renders through the table (`Sanctum.Refusals.render/1`), the

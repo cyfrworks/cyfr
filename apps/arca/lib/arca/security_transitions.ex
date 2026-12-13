@@ -201,6 +201,7 @@ defmodule Arca.SecurityTransitions do
           required(:archived_athanor_ids) => [String.t()],
           required(:reopened_athanor_ids) => [String.t()],
           required(:revoked_session_hashes) => [binary()],
+          required(:live_sessions_ended) => non_neg_integer(),
           required(:revoked_api_key_ids) => [String.t()],
           required(:revoked_frame_credential_ids) => [String.t()],
           required(:revoked_paired_client_ids) => [String.t()],
@@ -318,7 +319,7 @@ defmodule Arca.SecurityTransitions do
 
         with {:ok, generation, moved?} <- deny_row(user, now),
              {:ok, archived} <- archive_rows(active_ids(retire, athanors), now) do
-          hashes = delete_sessions(user_id)
+          {hashes, live_sessions} = delete_sessions(user_id)
           key_ids = revoke_keys(user_id, retire, now)
           frame_ids = revoke_frames(user_id, retire)
           paired_ids = revoke_paired(user_id, retire)
@@ -352,6 +353,7 @@ defmodule Arca.SecurityTransitions do
                 athanors: moved(athanors, archived, "archived", now),
                 archived_athanor_ids: Enum.sort(Map.keys(archived)),
                 revoked_session_hashes: Enum.uniq(hashes ++ cert_hashes),
+                live_sessions_ended: live_sessions,
                 revoked_api_key_ids: key_ids,
                 revoked_frame_credential_ids: frame_ids,
                 revoked_paired_client_ids: paired_ids,
@@ -485,11 +487,21 @@ defmodule Arca.SecurityTransitions do
   end
 
   # arca:unscoped-ok a denial ends every session of one person, wherever it was established.
+  # Every session of the person, and how many of them had not expired, by
+  # the delete itself: an expired one signed nobody in.
   defp delete_sessions(user_id) do
-    {_count, hashes} =
-      Arca.Repo.delete_all(from(s in Session, where: s.user_id == ^user_id, select: s.token_hash))
+    now = DateTime.utc_now()
 
-    hashes || []
+    {_count, rows} =
+      Arca.Repo.delete_all(
+        from(s in Session,
+          where: s.user_id == ^user_id,
+          select: {s.token_hash, s.expires_at > ^now}
+        )
+      )
+
+    rows = rows || []
+    {Enum.map(rows, &elem(&1, 0)), Enum.count(rows, &elem(&1, 1))}
   end
 
   # arca:unscoped-ok a denial revokes a person's keys in every athanor, and every key of an athanor it archives.
@@ -1116,6 +1128,7 @@ defmodule Arca.SecurityTransitions do
       archived_athanor_ids: [],
       reopened_athanor_ids: [],
       revoked_session_hashes: [],
+      live_sessions_ended: 0,
       revoked_api_key_ids: [],
       revoked_frame_credential_ids: [],
       revoked_paired_client_ids: [],

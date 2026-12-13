@@ -7,8 +7,9 @@ defmodule Prima.MCP.WireVectorsTest do
   (`tests/fixtures/mcp_wire.json`, which the CLI's client reads too): the
   revision and the `_meta` keys, the routing headers every request case
   carries, every header value encoded to its header and decoded back, each
-  refused sentinel refused, the error codes by name, and every consent
-  error produced as its whole response and decoded from it. Every case
+  refused sentinel refused, the error codes by name, every consent
+  error produced as its whole response and decoded from it, and every
+  tool error decoded with the class it carries, one of Prima.Refusal's. Every case
   is matched whole, so a case of another shape fails rather than going
   unread.
   """
@@ -56,6 +57,7 @@ defmodule Prima.MCP.WireVectorsTest do
     assert Protocol.meta_server_info_key() == meta["server_info"]
     assert Protocol.meta_confirmation_id_key() == meta["confirmation_id"]
     assert Protocol.meta_confirmation_withdraw_key() == meta["confirmation_withdraw"]
+    assert Protocol.meta_refusal_class_key() == meta["refusal_class"]
 
     request = %{
       "params" => %{"_meta" => %{meta["protocol_version"] => @vectors["protocol_version"]}}
@@ -156,6 +158,25 @@ defmodule Prima.MCP.WireVectorsTest do
 
       assert Message.decode(response) == {:ok, expected}, why
       assert Message.decode_json(Jason.encode!(response)) == {:ok, expected}, why
+    end
+  end
+
+  test "every tool error decodes as a failed result naming its class, one of Prima.Refusal's" do
+    classes = Enum.map(Refusal.classes(), &Atom.to_string/1)
+
+    for vector <- cases!("tool_errors", 3, ~w(why class response)) do
+      %{"why" => why, "class" => class, "response" => response} = vector
+
+      assert {:ok, %Message{type: :response, result: %{"isError" => true} = result}} =
+               Message.decode(response),
+             why
+
+      # "" is a result that names no class.
+      assert class == "" or class in classes, why
+
+      assert get_in(result, ["_meta", Protocol.meta_refusal_class_key()]) ==
+               if(class == "", do: nil, else: class),
+             why
     end
   end
 end
