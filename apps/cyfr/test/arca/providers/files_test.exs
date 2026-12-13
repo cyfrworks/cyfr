@@ -165,7 +165,7 @@ defmodule Arca.Providers.FilesTest do
     assert resources["move"] == nil
 
     assert :ok = Catalog.audit_action_kinds([Tool])
-    assert "file" in Enum.map(Catalog.list_tools(), & &1["name"])
+    assert "file" in Enum.map(Catalog.list_tools(), & &1.name)
   end
 
   test "the offer actions: all but a withdrawal are interactive, and none is a chain's" do

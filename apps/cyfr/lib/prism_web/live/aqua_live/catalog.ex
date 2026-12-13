@@ -20,13 +20,11 @@ defmodule PrismWeb.AquaLive.Catalog do
   turn would not hand carries its reason (`t:Aqua.Loop.Request.unhanded/0`).
   """
 
-  require Logger
-
   @doc """
-  Enumerate `(tool, [actions...])` from the live MCP registry — populated
-  once per editor open, so the matrix UI can render real (tool, action)
-  pairs the user can toggle. native_search is included as a bare key
-  (no actions enum) since Aqua's turn treats it specially.
+  Enumerate `(tool, [{action, kind}])` from the operation table's
+  declarations, so the matrix UI can render real (tool, action) pairs the
+  user can toggle. native_search is included as a bare key (no actions)
+  since Aqua's turn treats it specially.
 
   Only actions a turn can run are offered (`Aqua.turn_reachable?/2`):
   `execution.run`, which Aqua's loop launches itself, or an action a
@@ -36,60 +34,22 @@ defmodule PrismWeb.AquaLive.Catalog do
   on their own pages, where the person does them as themselves.
 
   Returns `[{tool, [{action, kind}]}]` of CYFR's own: the operation
-  table's tools and Aqua's virtual tools. Every entry has a kind atom
-  (`:read | :write | :execute | :destructive`) sourced from
-  `annotations.actions[verb].kind` (or `_default.kind` for opaque tools).
-  An action without a kind annotation is not policy-manageable — the
-  policy plane (`Aqua.tool_kind/2`) refuses it, so it is
-  logged and left off this catalogue rather than mislabeled `:write`.
+  table's tools and Aqua's virtual tools, each action with the kind its
+  operation declares (`:read | :write | :execute | :destructive`).
   """
   def enumerate_tool_actions do
-    mcp =
-      Sanctum.Catalog.list_tools()
-      |> Enum.map(fn t ->
-        name = t["name"]
-        schema = t["inputSchema"] || %{}
-        props = schema["properties"] || %{}
-        action_enum = get_in(props, ["action", "enum"]) || []
-        actions_meta = Sanctum.Annotations.actions_of(t)
-        default_meta = actions_meta["_default"]
-
-        actions =
-          case action_enum do
-            [_ | _] = enum ->
-              enum
-              |> Enum.filter(&reachable?(name, &1))
-              |> Enum.flat_map(fn a ->
-                meta = actions_meta[a] || default_meta
-
-                case kind_from_meta(meta, name, a) do
-                  nil -> []
-                  kind -> [{a, kind}]
-                end
-              end)
-
-            _ when is_binary(name) ->
-              # External `server:tool` names never enter the registry cache
-              # this enumerates, so enum-less tools can only be internal:
-              # fall back to the default-meta entry when one exists.
-              case default_meta && kind_from_meta(default_meta, name, "_default") do
-                nil -> []
-                kind -> [{"_default", kind}]
-              end
-
-            _ ->
-              []
-          end
-
-        {name, actions}
-      end)
-      |> Enum.reject(fn {_name, actions} -> actions == [] end)
+    catalogued =
+      for %{name: name, operations: operations} <- Sanctum.Catalog.list_tools(),
+          actions =
+            for(%{action: a, kind: kind} <- operations, reachable?(name, a), do: {a, kind}),
+          actions != [],
+          do: {name, actions}
 
     virtual = Aqua.virtual_tool_catalog()
 
     # `native_search` is a bare-tool exclusivity gate — has no actions but
     # appears in the policy as a single boolean key.
-    (mcp ++ virtual ++ [{"native_search", []}])
+    (catalogued ++ virtual ++ [{"native_search", []}])
     |> Enum.uniq_by(&elem(&1, 0))
     |> Enum.sort_by(&elem(&1, 0))
   end
@@ -243,9 +203,9 @@ defmodule PrismWeb.AquaLive.Catalog do
   # turn would not hand it, or why the list cannot name it.
   defp offered(%{server_name: name, tools: tools}, on_here, reasons) do
     offers =
-      for %{"name" => key} = tool <- tools,
+      for %{name: key, description: description} <- tools,
           [^name, remote] <- [String.split(key, ":", parts: 2)],
-          do: {remote, tool["description"]}
+          do: {remote, description}
 
     {reserved, own} =
       Enum.split_with(offers, fn {remote, _} -> String.starts_with?(remote, "@") end)
@@ -362,41 +322,6 @@ defmodule PrismWeb.AquaLive.Catalog do
         "it is does not hand it."
 
   def not_handed(_other, _server), do: "Not handed to Aqua."
-
-  @doc """
-  Classify a tool-action annotation into its kind atom.
-  """
-  def kind_from_meta(%{kind: kind}, _tool, _action) when is_atom(kind), do: kind
-
-  def kind_from_meta(%{"kind" => kind}, tool, action) when is_binary(kind) do
-    case existing_atom(kind) do
-      nil -> kind_from_meta(nil, tool, action)
-      atom -> atom
-    end
-  end
-
-  def kind_from_meta(_, tool, action) do
-    Logger.warning(
-      "[AquaLive] Tool action `#{tool}.#{action}` has no kind annotation — " <>
-        "left off the policy catalogue (the policy plane refuses it too)"
-    )
-
-    nil
-  end
-
-  # Resolve a string to an already-existing atom, or `nil` when it isn't one.
-  # Annotation verbs/kinds come from tool authors (including external MCP
-  # servers), so never mint new atoms from them.
-  @doc """
-  Resolve a string to an already-existing atom, or `nil` when it isn't one.
-  """
-  def existing_atom(str) when is_binary(str) do
-    String.to_existing_atom(str)
-  rescue
-    ArgumentError -> nil
-  end
-
-  def existing_atom(_), do: nil
 
   @doc """
   The model pickers' value for a model reagent's model: `"provider::model"`.

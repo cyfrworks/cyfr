@@ -23,7 +23,7 @@ defmodule Sanctum.Gate.ProxyTest.Stub do
 
   @impl true
   def list_external_tools(_ctx),
-    do: [%{"name" => "stub:echo", "description" => "stub", "inputSchema" => %{}}]
+    do: [%{name: "stub:echo", description: "stub", input_schema: %{}, annotations: %{}}]
 
   @impl true
   def list_external_tools(ctx, _server_names),
@@ -147,7 +147,7 @@ defmodule Sanctum.Gate.ProxyTest do
       assert {:ok, %{tools: tools}} =
                Sanctum.Providers.System.handle("tools", ctx, %{"action" => "list"})
 
-      assert Enum.any?(tools, &(&1["name"] == "stub:echo"))
+      assert Enum.any?(tools, &(&1.name == "stub:echo"))
     end
   end
 
@@ -241,7 +241,7 @@ defmodule Sanctum.Gate.ProxyTest do
       assert {:ok, %{tools: tools}} =
                Sanctum.Providers.System.handle("tools", ctx, %{"action" => "list"})
 
-      outside = for %{"name" => name} <- tools, String.contains?(name, ":"), do: name
+      outside = for %{name: name} <- tools, String.contains?(name, ":"), do: name
       assert Enum.sort(outside) == ["gh:issues", "gh:search", "upstream:probe"]
 
       # Discovery started no client for the terminal program: the listing
@@ -312,7 +312,7 @@ defmodule Sanctum.Gate.ProxyTest do
       assert %{id: _} = program
 
       assert [%{server_name: "dup", tools: tools}] = listings
-      assert Enum.map(tools, & &1["name"]) == ["dup:search"]
+      assert Enum.map(tools, & &1.name) == ["dup:search"]
 
       refute_received :replaced_connection_asked
 

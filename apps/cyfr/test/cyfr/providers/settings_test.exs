@@ -60,7 +60,7 @@ defmodule Cyfr.Providers.SettingsTest do
     end
 
     assert Sanctum.Visibility.filter_for_context(Sanctum.Catalog.list_tools(), member)
-           |> Enum.all?(&(&1["name"] != "settings"))
+           |> Enum.all?(&(&1.name != "settings"))
 
     assert {:ok, %{settings: settings, count: count, revision: revision}} =
              call(admin, %{"action" => "list"})
