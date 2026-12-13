@@ -1143,7 +1143,8 @@ defmodule PrismWeb.RegistryLiveTest do
 
   describe "reporting a namespace" do
     # The copyright report is the tallest sheet: on a screen shorter than
-    # it, the sheet scrolls inside itself, so its Submit is reached.
+    # it, the sheet scrolls inside itself, so its Submit is reached, and it
+    # stands over the shell's bars.
     test "the copyright sheet scrolls inside itself, within the screen", %{conn: conn} do
       {view, _html} = mount_athanor(conn, "/registry")
       render_async(view, 5_000)
@@ -1157,6 +1158,10 @@ defmodule PrismWeb.RegistryLiveTest do
              )
 
       assert has_element?(view, "#report-modal [data-sheet] button[type=submit]")
+
+      # Over the shell's top bar (z-index 65) and shelf (66), which its
+      # backdrop dims, never under them.
+      assert has_element?(view, ~s(#report-modal[class~="z-[80]"]))
     end
 
     test "the report sheet opens on the namespace and sends it as the report's target",

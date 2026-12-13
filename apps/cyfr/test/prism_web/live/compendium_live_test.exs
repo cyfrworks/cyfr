@@ -644,14 +644,19 @@ defmodule PrismWeb.CompendiumLiveTest do
     assert has_element?(view, ~s([data-test="pull-receipt-failed"]), "geo 2.0.0")
   end
 
-  # A pull is pressed on a row far down the list: its receipt stands in
-  # the screen's own fixed place, seen wherever the page is scrolled.
-  test "a pull's receipt stands fixed on the screen, wherever the page is scrolled",
+  # A pull is pressed on a row far down the list: its receipt stands last
+  # in the page and sticks to the foot of its panel, seen wherever the
+  # page is scrolled.
+  test "a pull's receipt sticks to the foot of the page, wherever it is scrolled",
        %{conn: conn} do
     {view, _html} = expanded_html(conn)
     send(view.pid, {:pull_complete, "r:acme.asked", {:ok, %{entry_ref: "r:acme.asked:1.0.0"}}})
 
-    assert has_element?(view, ~s(#pull-receipts.fixed [data-test="pull-receipt"]), "asked 1.0.0")
+    assert has_element?(
+             view,
+             ~s(#pull-receipts.sticky.bottom-4 [data-test="pull-receipt"]),
+             "asked 1.0.0"
+           )
   end
 
   test "a list of entries that cannot be read is said as that, never as no entries", %{
