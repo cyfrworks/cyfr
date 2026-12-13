@@ -18,7 +18,8 @@ defmodule Cyfr.Providers.Cards do
   thread's cards, its jobs and their files; a shared thread's reads its
   cards through the seat of the frame's person (`Arca.Cards.read/3`),
   whatever they installed, with no job and no file, its own item's
-  `at_work` empty; the daily binding reads the cards of every daily thread,
+  `at_work` empty and its `title` the thread's one name as that person
+  reads it (`Sanctum.SharedThreads.get/3`); the daily binding reads the cards of every daily thread,
   the jobs handed from a daily thread, their files, and a summary of each
   workspace thread not archived, and never a card of a workspace or a
   shared thread.
@@ -208,14 +209,15 @@ defmodule Cyfr.Providers.Cards do
   end
 
   # A shared thread's binding: its cards read on the platform's side
-  # through the frame's person's seat, the thread beside them; any other
-  # id is not found.
+  # through the frame's person's seat, the thread beside them under its
+  # one name as that person reads it; any other id is not found.
   defp shared_items(actor, subject, today) do
     platform = Prima.Actor.system(actor.instance)
 
     with {:ok, %{thread: thread} = read} <-
            Arca.Cards.read(platform, subject, [user: actor.user_id] ++ @read),
-         do: {:ok, built(thread, read, today, %{})}
+         {:ok, %{name: name}} <- Sanctum.SharedThreads.get(actor.instance, actor.user_id, subject),
+         do: {:ok, built(%{thread | title: name}, read, today, %{})}
   end
 
   # The daily thread the person's daily chat writes to today, or the

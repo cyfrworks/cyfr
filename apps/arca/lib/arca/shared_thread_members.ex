@@ -475,8 +475,8 @@ defmodule Arca.SharedThreadMembers do
 
   @doc """
   Whether the people `user_a` and `user_b` are both seated in one open
-  thread: what a pair asks of two people (`Sanctum.SharedThreads`), here
-  for the sentence it answers, and again inside the pair's transaction
+  thread: what a file offer asks of two people (`Arca.FileOffers`), here
+  for the sentence it answers, and again inside the offer's transaction
   (`together!/2`), where it decides.
   """
   @spec together?(Prima.Actor.t(), String.t(), String.t()) ::
@@ -533,10 +533,9 @@ defmodule Arca.SharedThreadMembers do
   @doc false
   # Every open thread `user_a` and `user_b` both sit in, locked in id
   # order inside the caller's transaction, after it locked the two people:
-  # a pair's and a file offer's (`Arca.FileOffers`), before their seats
-  # are read again, so a removal, a leave or a denial of either seat, each
-  # of which takes the thread's lock, waits for the pair or the offer or
-  # is read by it.
+  # a file offer's (`Arca.FileOffers`), before their seats are read again,
+  # so a removal, a leave or a denial of either seat, each of which takes
+  # the thread's lock, waits for the offer or is read by it.
   @spec lock_shared!(String.t(), String.t()) :: [String.t()]
   # arca:unscoped-ok a shared thread is no athanor's; two people's threads are locked by their seats.
   # arca:db-raise-ok a step inside the caller's transaction.
@@ -561,8 +560,8 @@ defmodule Arca.SharedThreadMembers do
   end
 
   @doc false
-  # `together?/3` inside the caller's transaction: the pair's, after it
-  # locked the two people and the threads they share (`lock_shared!/2`).
+  # `together?/3` inside the caller's transaction: a file offer's, after
+  # it locked the two people and the threads they share (`lock_shared!/2`).
   @spec together!(String.t(), String.t()) :: boolean()
   # arca:unscoped-ok a shared thread is no athanor's; two people's seats are read by their ids.
   # arca:db-raise-ok a step inside the caller's transaction.

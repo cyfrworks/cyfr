@@ -228,6 +228,22 @@ defmodule Sanctum.DoorTest do
     end
   end
 
+  describe "a person's standing" do
+    test "a denial marked on the person refuses them while the allow of their account stands, " <>
+           "and allowing them again admits them" do
+      {:ok, person} = Sanctum.Test.People.linked(%{id: "github|https://github.com|door-standing"})
+      Sanctum.Test.People.admit!(person)
+      assert {:ok, :allowed} = Door.admit_person(instance(), person)
+
+      {:ok, denied} = Sanctum.Tenancy.Users.deny(instance(), person)
+      assert [%{kind: "identifier", effect: "allow"}] = Store.list(instance())
+      assert {:error, :not_allowed} = Door.admit_person(instance(), person)
+
+      {:ok, _allowed} = Sanctum.Tenancy.Users.allow(instance(), denied)
+      assert {:ok, :allowed} = Door.admit_person(instance(), person)
+    end
+  end
+
   describe "an invitation's allow" do
     test "admits a later sign-in of the remote person, with no invitation" do
       carol = remote!(40)

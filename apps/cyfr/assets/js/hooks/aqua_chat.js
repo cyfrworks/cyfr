@@ -76,6 +76,16 @@ const AquaChat = {
 
   _resize() {
     const el = this.el
+    // An empty box keeps its one row and draws no scrollbar: a browser
+    // counts a wrapped placeholder ("Write to" a long name) in
+    // scrollHeight, which would grow the box and push Send off a narrow
+    // screen until a key is typed.
+    if (el.value === "") {
+      el.style.height = ""
+      el.style.overflowY = "hidden"
+      return
+    }
+    el.style.overflowY = ""
     el.style.height = "auto"
     el.style.height = Math.min(el.scrollHeight, MAX_HEIGHT) + "px"
     // Resetting height to "auto" loses scrollTop, so once we're past the max

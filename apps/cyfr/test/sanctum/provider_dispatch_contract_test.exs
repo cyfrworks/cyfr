@@ -39,6 +39,7 @@ defmodule Sanctum.ProviderDispatchContractTest do
       "unarchive",
       "leave",
       "people",
+      "people_here",
       "tell_aqua",
       "add",
       "remove",
@@ -194,6 +195,16 @@ defmodule Sanctum.ProviderDispatchContractTest do
       assert op.recovery == :replay_safe
       assert op.resource_schemes == ["sanctum"]
       assert [%{name: "uri", type: :string, required: true}] = op.args
+    end
+  end
+
+  describe "shared_thread.people_here — contract" do
+    test "the declaration: a read on the external plane, one optional name" do
+      [shared] = Enum.filter(Provider.tools(), &(&1.name == "shared_thread"))
+      op = Enum.find(shared.operations, &(&1.action == "people_here"))
+
+      assert %{planes: [:external], kind: :read} = op
+      assert [%{name: "name", type: :string, required: false, max: 200}] = op.args
     end
   end
 

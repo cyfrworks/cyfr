@@ -535,4 +535,47 @@ defmodule PrismWeb.CommandPaletteTest do
 
     assert to == "/a/#{route}/?shell=threads&ref=#{mine}"
   end
+
+  # The one name: Search finds a thread by the name the list shows, a pair
+  # by its other person and a daily thread by its day in words.
+  test "Search finds a pair by its other person's name and today's thread by its weekday, each by the name the list shows",
+       %{conn: conn} do
+    user = test_user()
+    conn = log_in_user(conn, user)
+    athanor = seated_athanor()
+    instance = Arca.Test.SuiteBoot.instance()
+    peer = test_user(%{name: "Quill #{System.unique_integer([:positive])}"})
+    name = Sanctum.Tenancy.Users.public_name(instance, peer.user_id)
+    for person <- [user.user_id, peer.user_id], do: Sanctum.Test.People.admit!(person, instance)
+    {:ok, pair} = Sanctum.SharedThreads.pair(instance, user.user_id, peer.user_id)
+    me = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
+    day = Aqua.today(me)
+    {:ok, today} = Arca.ThreadStorage.daily(Sanctum.Context.actor(me), day)
+    words = Calendar.strftime(day, "%a %-d %b %Y")
+    row = fn id -> ~s(#command-palette button[phx-value-to="/?shell=threads&ref=#{id}"]) end
+
+    {view, _html} = mount_athanor(conn, "/settings")
+    view |> with_target("#command-palette") |> render_click("toggle", %{})
+
+    # Its key is named for the person's keyboard, Ctrl+Shift+K off a Mac.
+    assert has_element?(
+             view,
+             ~s(#command-palette span[class*="html[data-mac]_&]:hidden"]),
+             "Ctrl+Shift+K"
+           )
+
+    view |> element("#command-palette input") |> render_keyup(%{"value" => "quill"})
+
+    assert has_element?(view, row.(pair.id), name)
+
+    # A thread's name wraps whole, with its name as its title, since what
+    # tells two threads apart ends it; every other row keeps to one line.
+    assert has_element?(view, row.(pair.id) <> ~s( span.break-words[title="#{name}"]), name)
+    refute render(view) =~ "A shared thread"
+
+    for typed <- [Calendar.strftime(day, "%a"), words] do
+      view |> element("#command-palette input") |> render_keyup(%{"value" => typed})
+      assert has_element?(view, row.(today.id), words)
+    end
+  end
 end

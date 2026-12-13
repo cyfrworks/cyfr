@@ -272,6 +272,13 @@
   line-height: 18px;
   text-align: center;
 }
+/* The chats' new lines beside Aqua's own count: ringed, not filled, so
+ * the two read apart (PrismWeb.AquaPanelLive). */
+.shelf-end-count-chat {
+  background: transparent;
+  color: var(--chrome-ink, var(--color-text-primary));
+  box-shadow: inset 0 0 0 1px var(--chrome-accent, var(--color-accent-primary));
+}
 :root[data-chrome-colours] .shelf-end-button:hover { background: color-mix(in srgb, var(--chrome-ink) 10%, transparent); }
 :root[data-chrome-glyphs="round"] .shelf-end-button { border-radius: 9999px; }
 :root[data-chrome-glyphs="square"] .shelf-end-button,

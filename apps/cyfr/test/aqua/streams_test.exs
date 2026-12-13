@@ -112,7 +112,7 @@ defmodule Aqua.StreamsTest do
       listen(ada)
 
       {:ok, %{id: id, day: day}} = call(ada.ctx, %{"action" => "today"})
-      title = Date.to_iso8601(day)
+      title = Calendar.strftime(day, "%a %-d %b %Y")
 
       assert %{
                "kind" => "daily",

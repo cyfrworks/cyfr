@@ -937,7 +937,7 @@ defmodule PrismWeb.SystemLayerShareTest do
 
   defp link(ctx, [share]), do: Sanctum.Shares.link(ctx.instance, share.id)
 
-  defp owner(ctx), do: Sanctum.Tenancy.Users.display_name(ctx.instance, ctx.user_id)
+  defp owner(ctx), do: Sanctum.Tenancy.Users.public_name(ctx.instance, ctx.user_id)
 
   defp lines(ctx, thread) do
     {:ok, lines} = Sanctum.SharedThreads.messages(ctx.instance, ctx.user_id, thread.id)

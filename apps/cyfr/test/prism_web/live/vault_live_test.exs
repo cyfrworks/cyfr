@@ -1497,6 +1497,9 @@ defmodule PrismWeb.VaultLiveTest do
            "is archived" do
       %{terry: terry, alice: alice, traders: traders} = traders!()
 
+      for person <- [terry.user.user_id, alice.user.user_id],
+          do: Sanctum.Test.People.admit!(person, Arca.Test.SuiteBoot.instance())
+
       {:ok, pair} =
         Sanctum.SharedThreads.pair(
           Arca.Test.SuiteBoot.instance(),

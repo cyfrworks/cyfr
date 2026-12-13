@@ -636,6 +636,7 @@ defmodule Arca.SecurityTransitionsTest do
 
       alone = shared_thread!(user.id)
       kept = shared_thread!(peer.id, [user.id])
+      for person <- [user.id, peer.id], do: Arca.Test.People.admit!(person)
       {:ok, {:made, pair}} = Arca.SharedThreads.pair(server(), user.id, peer.id)
       ended = shared_thread!(user.id, [peer.id])
 
@@ -680,6 +681,7 @@ defmodule Arca.SecurityTransitionsTest do
       {user, own} = owner!()
       {peer, peer_own} = owner!()
       shared = shared_thread!(user.id, [peer.id])
+      for person <- [user.id, peer.id], do: Arca.Test.People.admit!(person)
       {:ok, {:made, pair}} = Arca.SharedThreads.pair(server(), user.id, peer.id)
 
       [daily | _] =
@@ -723,6 +725,7 @@ defmodule Arca.SecurityTransitionsTest do
       host = person!()
       guest = person!()
       invited = shared_thread!(host.id, [guest.id])
+      for person <- [host.id, guest.id], do: Arca.Test.People.admit!(person)
       {:ok, {:made, pair}} = Arca.SharedThreads.pair(server(), host.id, guest.id)
 
       {:ok, invitation} =
@@ -1116,6 +1119,7 @@ defmodule Arca.SecurityTransitionsTest do
       {user, own} = owner!()
       {peer, theirs} = owner!()
       kept = shared_thread!(peer.id, [user.id])
+      for person <- [user.id, peer.id], do: Arca.Test.People.admit!(person)
       {:ok, {:made, pair}} = Arca.SharedThreads.pair(server(), user.id, peer.id)
 
       bound = fn id, thread ->
@@ -1425,6 +1429,7 @@ defmodule Arca.SecurityTransitionsTest do
       {user, own} = owner!()
       {peer, theirs} = visitor = owner!()
       _together = shared_thread!(peer.id, [user.id])
+      for person <- [user.id, peer.id], do: Arca.Test.People.admit!(person)
       {:ok, {:made, pair}} = Arca.SharedThreads.pair(server(), user.id, peer.id)
       share = tincture_share!(own, user, %{audience: "thread", thread_id: pair.id})
       visit = visit!(visitor, share)

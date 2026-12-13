@@ -757,8 +757,8 @@ defmodule Sanctum.Catalog do
   @typedoc """
   A fact an operation's owner describes of a call or of what it took:
   text, `{:person, id}`, a person of this CYFR, answered by the name
-  people are shown each other by (`Sanctum.Tenancy.Users.display_name/2`,
-  the Files page's own), so no owner names a person and no caller's
+  people are shown each other by (`Sanctum.Tenancy.Users.public_name/2`,
+  the one name every page gives a person, never their email), so no owner names a person and no caller's
   string is drawn as one; or a list of lines. A line is text or a file,
   its name and its size in bytes (`{:file, name, size}`) or its name and
   its delivery (`{:file, name, delivery}`, as
@@ -944,7 +944,7 @@ defmodule Sanctum.Catalog do
   defp named(%Context{instance: instance}, details),
     do:
       Map.new(details, fn
-        {key, {:person, id}} -> {key, Sanctum.Tenancy.Users.display_name(instance, id)}
+        {key, {:person, id}} -> {key, Sanctum.Tenancy.Users.public_name(instance, id)}
         detail -> detail
       end)
 

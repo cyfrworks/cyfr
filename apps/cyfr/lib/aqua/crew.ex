@@ -1326,7 +1326,7 @@ defmodule Aqua.Crew do
       }
 
       # The notice tells of the shared thread, and is beside it.
-      reach = {:beside, %{"shared_thread_id" => thread_id, "title" => thread.title}}
+      reach = {:beside, %{"shared_thread_id" => thread_id, "title" => thread.name}}
 
       ctx
       |> Runner.send_message(daily.id, Aqua.Reader.nudged(nudge), reach,
@@ -1337,7 +1337,7 @@ defmodule Aqua.Crew do
           revision: seat.told_revision,
           quiet: held.quiet
         },
-        payload: %{"nudge" => thread_titled(nudge, thread.title)},
+        payload: %{"nudge" => thread_titled(nudge, thread.name)},
         claim: %{claim: held.claim, slot: held.slot}
       )
       |> case do

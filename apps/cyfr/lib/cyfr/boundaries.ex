@@ -670,7 +670,7 @@ defmodule Cyfr.Boundaries do
           "(`CyfrWeb.Ingress`) and the API origin check allows beside its extras " <>
           "(`CyfrWeb.Plugs.ApiOrigin`). " <>
           "`Sanctum.SharedThreads` is the shared-thread download's seat check and read " <>
-          "(`PrismWeb.SharedAttachmentController`, `attachment/4`), the chat's and the " <>
+          "(`PrismWeb.SharedAttachmentController`, `attachment/4`), the " <>
           "files page's read of the people a person shares a thread with " <>
           "(`people_in_threads_with/1`), and the pane's per-file bound (`limits/0`); every " <>
           "change of a thread goes through the `shared_thread` tool. " <>
@@ -1509,9 +1509,10 @@ defmodule Cyfr.Boundaries do
     %{
       from: "PrismWeb.AquaPanelLive",
       into: "Arca.ThreadStorage",
-      functions: [:adjacent_day, :day, :get, :messages, :unread],
+      functions: [:adjacent_day, :day, :day_title, :get, :messages, :unread],
       reason:
-        "the panel reads today's daily thread without making it, the day a step either " <>
+        "the panel reads today's daily thread without making it, names today by the title " <>
+          "its making writes before the thread exists, the day a step either " <>
           "way, the thread a destination names, today's unread count and, once, the rows " <>
           "of today's thread past the person's read mark when its announcement is how the " <>
           "closed panel learns of it, so the line that made it floats, all under the " <>
@@ -2174,10 +2175,17 @@ defmodule Cyfr.Boundaries do
       marked: 2,
       marked_athanors: 1,
       max_line_bytes: 0,
+      # The panel's header parts a thread's one name at what tells it
+      # apart, by the rule that made the name.
+      name_parts: 2,
       # A shared thread's page: read by a frame's release check
       # (`Compendium.frame_version/2`) and Aqua's card read, placed by
       # Aqua's `threads.page`.
       page: 3,
+      # The people the door admits, read by the panel in its own process,
+      # which holds each id behind a ref it draws (the operation answers
+      # names alone).
+      people_here: 3,
       people_in_threads_with: 2,
       post: 6,
       # Aqua's `threads.search` of the chat a question was asked beside.
@@ -2207,7 +2215,6 @@ defmodule Cyfr.Boundaries do
       route_slug: 1
     ],
     "Sanctum.Tenancy.Users" => [
-      display_name: 2,
       get: 2,
       identifier: 2,
       list_by_id: 2,

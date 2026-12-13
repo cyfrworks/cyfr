@@ -343,7 +343,7 @@ defmodule Opus.Close do
   What a visit's run that stopped at a line no answer covers says, on its
   row and to the visitor whose page called it: its question went to the
   owner, named `owner` as people are named
-  (`Sanctum.Tenancy.Users.display_name/2`), never "your screens". It is
+  (`Sanctum.Tenancy.Users.public_name/2`), never "your screens". It is
   stored with the run for good, so it says what happened and never that
   anything still waits: whether the question waits is the store's pending
   question, read where it is shown.
@@ -358,7 +358,7 @@ defmodule Opus.Close do
   defp stopped_sentence(%Record{} = record) do
     case Record.visitor(record) do
       {:ok, visitor} when is_binary(visitor) ->
-        visit_stopped_at_line(Sanctum.Tenancy.Users.display_name(record.instance, record.user_id))
+        visit_stopped_at_line(Sanctum.Tenancy.Users.public_name(record.instance, record.user_id))
 
       _no_visit_or_unread ->
         stopped_at_line()

@@ -340,7 +340,7 @@ defmodule Aqua.Providers.ThreadTest do
                call(ctx, %{"action" => "today"})
 
       assert day in [before, Aqua.Day.today(ctx)]
-      assert title == Date.to_iso8601(day)
+      assert title == Calendar.strftime(day, "%a %-d %b %Y")
 
       # Asked again on the same day, the same thread.
       assert {:ok, %{id: again, day: again_day}} = call(ctx, %{"action" => "today"})
@@ -1491,7 +1491,7 @@ defmodule Aqua.Providers.ThreadTest do
       assert {:ok, %{messages: page, cursor: cursor}} =
                in_turn(ctx, turn, %{"action" => "events", "thread" => work.id, "limit" => 500})
 
-      name = Sanctum.Tenancy.Users.display_name(Instances.a(), ctx.user_id)
+      name = Sanctum.Tenancy.Users.public_name(Instances.a(), ctx.user_id)
       assert length(page) == 50 and hd(page).content == "#{name}: step 1"
 
       assert {:ok, %{messages: rest}} =
@@ -1526,7 +1526,7 @@ defmodule Aqua.Providers.ThreadTest do
           outcome: "failed"
         })
 
-      name = Sanctum.Tenancy.Users.display_name(Instances.a(), ctx.user_id)
+      name = Sanctum.Tenancy.Users.public_name(Instances.a(), ctx.user_id)
       args = %{"action" => "events", "thread" => work.id}
 
       assert {:ok, %{messages: read}} = in_turn(ctx, running!(ctx, daily), args)

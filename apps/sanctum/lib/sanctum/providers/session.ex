@@ -11,7 +11,7 @@ defmodule Sanctum.Providers.Session do
   `whoami` answers the caller here: their person, athanor and whether
   this call carries the operator capability (`platform_admin`, never for a
   key's call), when their session ends, their name as the screen shows it
-  (`name`, `Sanctum.Tenancy.Users.display_name/2`), their `role`
+  (`name`, `Sanctum.Tenancy.Users.public_name/2`), their `role`
   (`administrator` or `person`, by the mark on their row) and, for a call
   made with an API key, the key's name (`key_name`, nil otherwise).
 
@@ -176,7 +176,7 @@ defmodule Sanctum.Providers.Session do
            platform_admin: ctx.platform_admin,
            session_expires_at: session_expires_at(ctx),
            key_name: key_name,
-           name: Sanctum.Tenancy.Users.display_name(ctx.instance, ctx.user_id),
+           name: Sanctum.Tenancy.Users.public_name(ctx.instance, ctx.user_id),
            role: role(ctx.instance, ctx.user_id)
          }}
 

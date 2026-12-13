@@ -64,46 +64,31 @@ defmodule Sanctum.Tenancy.Users do
   def get(instance, id), do: Arca.Users.get(server(instance), id)
 
   @doc """
-  How a person is named to other people: their display name, else their
-  email, else `@` and the name their account holds at cyfr.run once this
-  CYFR recorded it (`users.namespace`), else "someone". A person's id is
-  never shown: a row that cannot be read is "someone" too.
+  How a person is named to anyone, the one name every place that names a
+  person reads: the name their users row shows them by
+  (`Arca.Users.shown_name/1`), their display name, else `@` and the name
+  their account holds at cyfr.run once this CYFR recorded it, else
+  "someone". Never their email or their id: a row that cannot be read is
+  "someone" too.
 
   Here rather than beside a caller because it is a fact about the `users`
   row, read by domains that must not depend on each other: the agent
   harness prefixing a turn's lines by who said them, a pair named after
-  the other person, and the console naming people.
+  the other person, a canvas's stream to a reader CYFR does not run, and
+  the console naming people.
   """
-  @spec display_name(Prima.Instance.t(), String.t() | nil) :: String.t()
-  def display_name(_instance, nil), do: "someone"
-
-  def display_name(instance, user_id) when is_binary(user_id) do
-    case get(instance, user_id) do
-      {:ok, user} -> named(user)
-      {:error, _unread} -> "someone"
-    end
-  end
-
-  @doc """
-  How a person is named where their address must not travel, to a reader
-  CYFR does not run (a canvas's stream): `display_name/2`'s reading
-  without the email, so their display name, else `@` and their recorded
-  name, else "someone".
-  """
-  @spec public_name(Prima.Instance.t(), String.t() | nil) :: String.t()
+  @spec public_name(Prima.Instance.t(), String.t() | map() | nil) :: String.t()
   def public_name(_instance, nil), do: "someone"
+
+  # A person's row already read (`Arca.Users.admitted/3`'s) names them alike.
+  def public_name(_instance, %{} = user), do: Arca.Users.shown_name(user)
 
   def public_name(instance, user_id) when is_binary(user_id) do
     case get(instance, user_id) do
-      {:ok, user} -> user |> Map.put(:email, nil) |> named()
+      {:ok, user} -> Arca.Users.shown_name(user)
       {:error, _unread} -> "someone"
     end
   end
-
-  defp named(%{display_name: name}) when is_binary(name) and name != "", do: name
-  defp named(%{email: email}) when is_binary(email) and email != "", do: email
-  defp named(%{namespace: name}) when is_binary(name) and name != "", do: "@" <> name
-  defp named(_row), do: "someone"
 
   @doc """
   Whether `athanor_id` is this person's own athanor: the athanor row's

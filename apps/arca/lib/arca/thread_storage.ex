@@ -143,7 +143,8 @@ defmodule Arca.ThreadStorage do
   the store's own query, with its order and limit, over every thread of
   the athanor, ASCII letters folded to lower case on both sides and every
   other character matched as itself, so no character of the text is a
-  pattern (a daily thread's title is its date). `nil` matches every
+  pattern (a daily thread's title is its day in words, `day_title/1`).
+  `nil` matches every
   title. `:tag`, one tag a workspace thread carries, an element of its
   list equal to the text whole once it is written in lower case, matched
   by the store's own query over every thread of the athanor before its
@@ -299,6 +300,14 @@ defmodule Arca.ThreadStorage do
 
   def day(%Prima.Actor{}, _day), do: {:error, :no_athanor}
 
+  @doc """
+  A daily thread's title, written once at its making: its day in words,
+  "Sat 12 Dec 2026", the one name every list, title and search reads, and
+  what a page names a day by before its thread is made.
+  """
+  @spec day_title(Date.t()) :: String.t()
+  def day_title(%Date{} = day), do: Calendar.strftime(day, "%a %-d %b %Y")
+
   defp day_or_new(actor, day) do
     lock_athanor(actor)
 
@@ -307,7 +316,7 @@ defmodule Arca.ThreadStorage do
         thread
 
       {:error, :not_found} ->
-        insert_thread(actor, %{kind: "daily", day: day, title: Date.to_iso8601(day)})
+        insert_thread(actor, %{kind: "daily", day: day, title: day_title(day)})
     end
   end
 
