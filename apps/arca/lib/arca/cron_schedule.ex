@@ -676,7 +676,8 @@ defmodule Arca.CronSchedule do
   (`Row.aqua_line/0`), oldest due first: what that opening's turn consumer (`Aqua.ScheduleTurns`) has to
   start or end. Each is the occurrence's `id`, `athanor_id`,
   `schedule_id`, `scheduled_for` and `claimed_by`, with its schedule's
-  `user_id`, `name`, `input` (the line), `maker` and `thread_id`. A
+  `user_id`, `name`, `input` (the line), `maker`, `thread_id` and
+  `beside`. A
   paused or deleted schedule has none: its pause or delete ended them
   (`update/4`, `soft_delete/2`).
 
@@ -708,7 +709,8 @@ defmodule Arca.CronSchedule do
             name: s.name,
             input: s.input,
             maker: s.maker,
-            thread_id: s.thread_id
+            thread_id: s.thread_id,
+            beside: s.beside
           }
         )
         |> Arca.Repo.all()

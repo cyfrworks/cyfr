@@ -35,6 +35,13 @@ defmodule Arca.Schemas.CronSchedule do
   (`Aqua.ScheduleTurns`). Both are written at create from the calling
   turn (`Opus.Schedules.Provider`) and never changed.
 
+  `beside` is an Aqua line's chat, the one its fires are asked beside
+  (`reach/1`): the making turn's, or "none" for one made beside no chat,
+  by a turn or by the person themself (`beside/1`). It is written by the
+  server from the turn that writes the line, at create and with each
+  new line, never from a caller's argument; a row with none reaches
+  nothing (`Aqua.ScheduleTurns`).
+
   A `once` schedule's expression names one minute: its claim fires it
   however late, under any missed-run policy, marks that occurrence as its
   one fire and leaves it no cursor (`Arca.ScheduleOccurrences.claim/3`),
@@ -64,6 +71,7 @@ defmodule Arca.Schemas.CronSchedule do
     field :user_id, :string
     field :maker, :string
     field :thread_id, :string
+    field :beside, :string
     field :name, :string
     field :cron_expression, :string
     field :once, :boolean, default: false
@@ -106,6 +114,34 @@ defmodule Arca.Schemas.CronSchedule do
   @spec aqua_line() :: String.t()
   def aqua_line, do: @aqua_line
 
+  @doc "An Aqua line's `beside` for the room a writing turn was asked beside, or none."
+  @spec beside(%{String.t() => String.t()} | nil) :: String.t()
+  def beside(nil), do: "none"
+
+  def beside(%{"shared_thread_id" => id} = room) when is_binary(id) and id != "",
+    do: room |> Map.take(["shared_thread_id", "title"]) |> Jason.encode!()
+
+  @doc """
+  The reach an Aqua line's fire states, read from its `beside`:
+  `{:beside, room}`, `:no_chat` for "none", and an error for a row that
+  states neither, which fires nothing.
+  """
+  @spec reach(String.t() | nil) ::
+          {:ok, :no_chat | {:beside, map()}} | {:error, :no_cause}
+  def reach("none"), do: {:ok, :no_chat}
+
+  def reach(json) when is_binary(json) do
+    case Jason.decode(json) do
+      {:ok, %{"shared_thread_id" => id} = room} when is_binary(id) and id != "" ->
+        {:ok, {:beside, Map.take(room, ["shared_thread_id", "title"])}}
+
+      _unread ->
+        {:error, :no_cause}
+    end
+  end
+
+  def reach(_none), do: {:error, :no_cause}
+
   @doc "The status vocabulary this table's rows may hold."
   @spec statuses() :: [String.t()]
   def statuses, do: @statuses
@@ -127,6 +163,7 @@ defmodule Arca.Schemas.CronSchedule do
       :user_id,
       :maker,
       :thread_id,
+      :beside,
       :name,
       :cron_expression,
       :once,
@@ -218,6 +255,7 @@ defmodule Arca.Schemas.CronSchedule do
       :reference,
       :resolved_reference,
       :input,
+      :beside,
       :metadata,
       :status,
       :concurrency,

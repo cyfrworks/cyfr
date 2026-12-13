@@ -379,6 +379,7 @@ defmodule Opus.Schedules.Provider do
         user_id: ctx.user_id,
         maker: writer.maker,
         thread_id: writer.room,
+        beside: writer.beside,
         name: args["name"],
         reference: @aqua_line,
         resolved_reference: @aqua_line,
@@ -1023,13 +1024,27 @@ defmodule Opus.Schedules.Provider do
   defp writer(%Context{plane: :guest} = ctx, args) do
     with {:ok, turn, room} <- own_turn(ctx, args) do
       if turn_writer?(ctx, turn),
-        do: {:ok, %{person?: true, maker: turn.agent, room: room}},
+        do:
+          {:ok,
+           %{
+             person?: true,
+             maker: turn.agent,
+             room: room,
+             beside: Arca.Schemas.CronSchedule.beside(Arca.TurnStorage.asked_beside(turn))
+           }},
         else: {:error, :schedule_turn_not_yours}
     end
   end
 
   defp writer(%Context{} = ctx, _args),
-    do: {:ok, %{person?: aqua_writer(ctx) == :ok, maker: nil, room: nil}}
+    do:
+      {:ok,
+       %{
+         person?: aqua_writer(ctx) == :ok,
+         maker: nil,
+         room: nil,
+         beside: Arca.Schemas.CronSchedule.beside(nil)
+       }}
 
   defp person(%{person?: true}), do: :ok
   defp person(_writer), do: {:error, :aqua_line_by_person}
@@ -1270,13 +1285,13 @@ defmodule Opus.Schedules.Provider do
         {:ok, :reagent}
 
       true ->
-        line_update(args, aqua?)
+        line_update(writer, args, aqua?)
     end
   end
 
   # An Aqua line kept or made: the line when the update names one, which
-  # making one requires.
-  defp line_update(args, aqua?) do
+  # making one requires, asked beside the writing turn's chat.
+  defp line_update(writer, args, aqua?) do
     pinned =
       if aqua?,
         do: %{},
@@ -1284,7 +1299,7 @@ defmodule Opus.Schedules.Provider do
 
     if Map.has_key?(args, "input") or not aqua? do
       with {:ok, input_json} <- aqua_input(args),
-           do: {:ok, {:aqua, Map.put(pinned, :input, input_json)}}
+           do: {:ok, {:aqua, Map.merge(pinned, %{input: input_json, beside: writer.beside})}}
     else
       {:ok, {:aqua, pinned}}
     end
