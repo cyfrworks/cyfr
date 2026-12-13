@@ -626,10 +626,10 @@ defmodule PrismWeb.CoreComponents do
   # textarea. Escape is the dialog's own — bound to its root, which holds
   # focus when it opens — so a dialog on a page under another dialog keeps
   # its Escape. `size="wide"` is for an editor: wider, tall, the content
-  # laying itself out (no padding of its own). Either sheet stands within
-  # the screen with a margin, and a default sheet taller than the screen
-  # scrolls inside itself, so its last control (a Submit) is reached on a
-  # phone.
+  # laying itself out (no padding of its own). A sheet stands over the
+  # shell's top bar and shelf, which its backdrop dims, within the screen
+  # with a margin, and a default sheet taller than the screen scrolls
+  # inside itself, so its last control (a Submit) is reached on a phone.
   attr :id, :string, required: true
   attr :show, :boolean, default: false
   attr :on_cancel, JS, default: %JS{}
@@ -641,7 +641,7 @@ defmodule PrismWeb.CoreComponents do
     <div
       :if={@show}
       id={@id}
-      class="fixed inset-0 z-50 flex items-center justify-center p-4"
+      class="fixed inset-0 z-[80] flex items-center justify-center p-4"
       phx-mounted={JS.transition({"ease-out duration-200", "opacity-0", "opacity-100"}) |> JS.focus()}
       phx-keydown={@on_cancel}
       phx-key="Escape"

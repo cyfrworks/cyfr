@@ -843,32 +843,6 @@ defmodule PrismWeb.CompendiumLive do
         <p data-glossary="reference">{Prima.Glossary.sentence(:reference)}</p>
       </div>
 
-      <%!-- The receipts stand fixed at the foot of the screen, where a
-      person who pressed Pull on a row far down still is, and scroll
-      inside their own place when there are many. --%>
-      <div
-        :if={@pull_receipts != []}
-        id="pull-receipts"
-        class="fixed inset-x-4 bottom-4 z-50 mx-auto max-h-[50vh] max-w-xl space-y-2 overflow-y-auto"
-      >
-        <div
-          :for={kept <- @pull_receipts}
-          data-receipt={kept.receipt.entry}
-          class="flex items-start justify-between gap-3 rounded-lg border border-gray-800 bg-gray-900 px-4 py-3 text-sm text-gray-300 shadow-lg"
-        >
-          <PrismWeb.PullReceipt.receipt receipt={kept.receipt} words={kept_words()} />
-          <button
-            type="button"
-            phx-click="dismiss_receipt"
-            phx-value-id={kept.id}
-            aria-label="Dismiss"
-            class="text-gray-500 hover:text-gray-300"
-          >
-            &times;
-          </button>
-        </div>
-      </div>
-
       <!-- Registry Search -->
       <div>
         <div class="mb-3">
@@ -1399,6 +1373,32 @@ defmodule PrismWeb.CompendiumLive do
             </div>
           </.card>
         </section>
+      </div>
+
+      <%!-- The receipts stand last in the page and stick to the foot of
+      its panel, where a person who pressed Pull on a row far down still
+      is, and scroll inside their own place when there are many. --%>
+      <div
+        :if={@pull_receipts != []}
+        id="pull-receipts"
+        class="sticky bottom-4 z-10 mx-auto max-h-[50vh] max-w-xl space-y-2 overflow-y-auto"
+      >
+        <div
+          :for={kept <- @pull_receipts}
+          data-receipt={kept.receipt.entry}
+          class="flex items-start justify-between gap-3 rounded-lg border border-gray-800 bg-gray-900 px-4 py-3 text-sm text-gray-300 shadow-lg"
+        >
+          <PrismWeb.PullReceipt.receipt receipt={kept.receipt} words={kept_words()} />
+          <button
+            type="button"
+            phx-click="dismiss_receipt"
+            phx-value-id={kept.id}
+            aria-label="Dismiss"
+            class="text-gray-500 hover:text-gray-300"
+          >
+            &times;
+          </button>
+        </div>
       </div>
 
       <.live_component
