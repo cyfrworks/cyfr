@@ -841,7 +841,7 @@ defmodule PrismWeb.AquaPanelLive do
           end
           |> Enum.sort_by(&{not &1.pair?, String.downcase(&1.label)})
 
-        socket |> assign(:externals, rows) |> keep_chats(rows) |> relabel(rows)
+        socket |> assign(:externals, rows) |> keep_chats(rows) |> relabel(listings)
 
       {:error, reason} ->
         socket
@@ -850,17 +850,19 @@ defmodule PrismWeb.AquaPanelLive do
     end
   end
 
-  # The chat picked takes its name from the rows just read: a name that
-  # depends on the others (two chats of one title) is read again whenever
-  # any of them changes, so the header and Paste say what the list says.
-  defp relabel(%{assigns: %{external: %{id: id} = picked}} = socket, rows) do
-    case Enum.find(rows, &(&1.id == id)) do
-      %{label: label} -> assign(socket, :external, %{picked | label: label})
+  # The chat picked takes its name from the listings just read, an
+  # archived one's too, which stays open on screen though the rows leave
+  # it out: a name that depends on the others (two chats of one title) is
+  # read again whenever any of them changes, so the header and Paste say
+  # what the list says.
+  defp relabel(%{assigns: %{external: %{id: id} = picked}} = socket, listings) do
+    case Enum.find(listings, &(&1.id == id)) do
+      %{title: label} -> assign(socket, :external, %{picked | label: label})
       nil -> socket
     end
   end
 
-  defp relabel(socket, _rows), do: socket
+  defp relabel(socket, _listings), do: socket
 
   # Today's name, before its thread is made too: the title its making
   # writes (`Arca.ThreadStorage.day_title/1`).

@@ -3990,6 +3990,35 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A chat archived while open stays on screen and leaves the list: its
+    # header still follows its one name, which another chat's title moves.
+    test "an open chat archived keeps its header on its name: the other chat of its title " <>
+           "renamed, it drops the people and day",
+         %{conn: conn, user: user, team: team} do
+      {:ok, second} = Sanctum.SharedThreads.create(instance(), user.user_id, "Other")
+      {:ok, _} = Sanctum.SharedThreads.rename(instance(), user.user_id, second.id, team.title)
+
+      {panel, _html} = open_panel(desktop!(conn))
+      panel |> element("#shared-thread-#{team.id} button") |> render_click()
+      external!(panel, team)
+      assert has_element?(panel, "#aqua-panel-external-tells")
+
+      {:ok, _} = Sanctum.SharedThreads.archive(instance(), user.user_id, team.id)
+      wait_until(fn -> render(panel) && not has_element?(panel, "#shared-thread-#{team.id}") end)
+      {:ok, _} = Sanctum.SharedThreads.rename(instance(), user.user_id, second.id, "Mint")
+
+      wait_until(fn ->
+        render(panel) && has_element?(panel, "#shared-thread-#{second.id}", "Mint")
+      end)
+
+      assert {:ok, %{name: name}} = Sanctum.SharedThreads.get(instance(), user.user_id, team.id)
+      assert name == team.title
+      assert has_element?(panel, ~s(#aqua-panel-external-name[title="#{name}"]))
+      refute has_element?(panel, "#aqua-panel-external-tells")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # Today has a name before its row: the daily button reads the title
     # the day's making will write, never blank.
     test "the daily button names today before today's thread is made", %{conn: conn, me: me} do
