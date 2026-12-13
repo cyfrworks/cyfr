@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Emissary.External.ProxyTest do
+defmodule Opus.ToolServers.ProxyTest do
   use ExUnit.Case, async: false
 
   alias Cyfr.Test.HTTPStub
-  alias Emissary.External.Proxy
+  alias Opus.ToolServers.Proxy
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -151,7 +151,7 @@ defmodule Emissary.External.ProxyTest do
 
       refute Sanctum.Refusals.render(reason) =~ "disabled"
 
-      Emissary.External.ServerSupervisor.stop(
+      Opus.ToolServers.ServerSupervisor.stop(
         Arca.Test.SuiteBoot.instance(),
         "one-rev",
         ctx.athanor_id
@@ -173,7 +173,7 @@ defmodule Emissary.External.ProxyTest do
 
       assert msg =~ "only from inside a chain"
 
-      Emissary.External.ServerSupervisor.stop(
+      Opus.ToolServers.ServerSupervisor.stop(
         Arca.Test.SuiteBoot.instance(),
         "chain-only",
         ctx.athanor_id
@@ -194,7 +194,7 @@ defmodule Emissary.External.ProxyTest do
       refute reason == :not_external
       refute Sanctum.Refusals.render(reason) =~ "only from inside a chain"
 
-      Emissary.External.ServerSupervisor.stop(
+      Opus.ToolServers.ServerSupervisor.stop(
         Arca.Test.SuiteBoot.instance(),
         "console-ok",
         ctx.athanor_id
@@ -244,7 +244,7 @@ defmodule Emissary.External.ProxyTest do
 
       assert msg =~ "only from inside a chain"
 
-      Emissary.External.ServerSupervisor.stop(
+      Opus.ToolServers.ServerSupervisor.stop(
         Arca.Test.SuiteBoot.instance(),
         "plane-pin",
         ctx.athanor_id
@@ -263,8 +263,8 @@ defmodule Emissary.External.ProxyTest do
       # No process should be running yet
       assert [] =
                Registry.lookup(
-                 Emissary.External.ServerRegistry,
-                 Emissary.External.Server.key(ctx.instance, "autostart", athanor_id)
+                 Opus.ToolServers.ServerRegistry,
+                 Opus.ToolServers.Server.key(ctx.instance, "autostart", athanor_id)
                )
 
       # The dispatch should auto-start the server (connection will fail, but process starts)
@@ -274,8 +274,8 @@ defmodule Emissary.External.ProxyTest do
       # The server process should now exist (started by the dispatch)
       assert [{_pid, _}] =
                Registry.lookup(
-                 Emissary.External.ServerRegistry,
-                 Emissary.External.Server.key(ctx.instance, "autostart", athanor_id)
+                 Opus.ToolServers.ServerRegistry,
+                 Opus.ToolServers.Server.key(ctx.instance, "autostart", athanor_id)
                )
 
       # Result will be an error since the server can't connect, but it
@@ -287,7 +287,7 @@ defmodule Emissary.External.ProxyTest do
       assert %Prima.Refusal{} = Sanctum.Refusals.classify(reason)
 
       # Cleanup
-      Emissary.External.ServerSupervisor.stop(
+      Opus.ToolServers.ServerSupervisor.stop(
         Arca.Test.SuiteBoot.instance(),
         "autostart",
         athanor_id
@@ -304,7 +304,7 @@ defmodule Emissary.External.ProxyTest do
       athanor_id = ctx.athanor_id
 
       # Pre-start the server
-      Emissary.External.ServerSupervisor.ensure_started(
+      Opus.ToolServers.ServerSupervisor.ensure_started(
         name: "dispatch-test",
         url: "https://localhost:9/mcp",
         instance: Arca.Test.SuiteBoot.instance(),
@@ -324,7 +324,7 @@ defmodule Emissary.External.ProxyTest do
       refute is_binary(reason)
 
       # Cleanup
-      Emissary.External.ServerSupervisor.stop(
+      Opus.ToolServers.ServerSupervisor.stop(
         Arca.Test.SuiteBoot.instance(),
         "dispatch-test",
         athanor_id
@@ -364,7 +364,7 @@ defmodule Emissary.External.ProxyTest do
       })
 
       on_exit(fn ->
-        Emissary.External.ServerSupervisor.stop(
+        Opus.ToolServers.ServerSupervisor.stop(
           Arca.Test.SuiteBoot.instance(),
           "reserve-console",
           ctx.athanor_id
@@ -376,8 +376,8 @@ defmodule Emissary.External.ProxyTest do
 
       assert [] =
                Registry.lookup(
-                 Emissary.External.ServerRegistry,
-                 Emissary.External.Server.key(ctx.instance, "reserve-console", ctx.athanor_id)
+                 Opus.ToolServers.ServerRegistry,
+                 Opus.ToolServers.Server.key(ctx.instance, "reserve-console", ctx.athanor_id)
                )
 
       # Held again, the same call reaches the proxy: the unreachable server
@@ -396,7 +396,7 @@ defmodule Emissary.External.ProxyTest do
       })
 
       on_exit(fn ->
-        Emissary.External.ServerSupervisor.stop(
+        Opus.ToolServers.ServerSupervisor.stop(
           Arca.Test.SuiteBoot.instance(),
           "reserve-chain",
           ctx.athanor_id
@@ -487,7 +487,7 @@ defmodule Emissary.External.ProxyTest do
       assert row.call_id == call_id
 
       # The row keeps an envelope of the input, not the input.
-      assert %{"envelope" => "v1", "server" => "rowed", "tool" => "probe", "keys" => ["x"]} =
+      assert %{"envelope" => "v1", "reference" => "rowed:probe", "keys" => ["x"]} =
                Jason.decode!(row.input)
 
       # Held by this BEAM, not dispatched: its holder is the opening that
@@ -497,7 +497,7 @@ defmodule Emissary.External.ProxyTest do
       assert %{state: "failed", outcome: "error", service_id: nil, boot_id: ^activation} =
                Arca.ExecutionAttempts.current(Sanctum.Context.actor(ctx), row.id)
 
-      Emissary.External.ServerSupervisor.stop(
+      Opus.ToolServers.ServerSupervisor.stop(
         Arca.Test.SuiteBoot.instance(),
         "rowed",
         ctx.athanor_id
@@ -568,7 +568,7 @@ defmodule Emissary.External.ProxyTest do
       assert_received :tools_call
       assert [%{reference: "turn-rowless:probe", status: "completed"}] = tool_calls()
 
-      Emissary.External.ServerSupervisor.stop(
+      Opus.ToolServers.ServerSupervisor.stop(
         Arca.Test.SuiteBoot.instance(),
         "turn-rowless",
         ctx.athanor_id
@@ -588,7 +588,7 @@ defmodule Emissary.External.ProxyTest do
 
       assert [] = tool_calls()
 
-      Emissary.External.ServerSupervisor.stop(
+      Opus.ToolServers.ServerSupervisor.stop(
         Arca.Test.SuiteBoot.instance(),
         "console-rowless",
         ctx.athanor_id
@@ -659,7 +659,7 @@ defmodule Emissary.External.ProxyTest do
       assert_received {:tools_call, %{"params" => %{"name" => "probe", "arguments" => sent}}}
       assert sent == %{"q" => 1}
 
-      Emissary.External.ServerSupervisor.stop(
+      Opus.ToolServers.ServerSupervisor.stop(
         Arca.Test.SuiteBoot.instance(),
         "upstream",
         ctx.athanor_id
@@ -687,7 +687,7 @@ defmodule Emissary.External.ProxyTest do
       other = %{row | url: "http://127.0.0.1:#{standing.port}/mcp"}
 
       start_supervised!(
-        {Emissary.External.Server, Emissary.External.Servers.server_config(other, ctx)}
+        {Opus.ToolServers.Server, Opus.ToolServers.Servers.server_config(other, ctx)}
       )
 
       target = %{server: row, server_name: "revised", remote_tool: "probe"}
@@ -712,7 +712,7 @@ defmodule Emissary.External.ProxyTest do
         })
 
       config =
-        &Emissary.External.Servers.server_config(%{row | url: "http://127.0.0.1:9/p#{&1}"}, ctx)
+        &Opus.ToolServers.Servers.server_config(%{row | url: "http://127.0.0.1:9/p#{&1}"}, ctx)
 
       short = fn c ->
         :erlang.phash2({c[:id], c[:epoch], c[:url], c[:headers] || %{}, c[:timeout_ms]})
@@ -728,9 +728,9 @@ defmodule Emissary.External.ProxyTest do
           end
         end)
 
-      start_supervised!({Emissary.External.Server, config.(first)})
+      start_supervised!({Opus.ToolServers.Server, config.(first)})
 
-      assert Emissary.External.ServerSupervisor.ensure_started(config.(second)) ==
+      assert Opus.ToolServers.ServerSupervisor.ensure_started(config.(second)) ==
                {:error, :configuration_moved}
     end
   end
@@ -799,7 +799,7 @@ defmodule Emissary.External.ProxyTest do
           })
 
         on_exit(fn ->
-          Emissary.External.ServerSupervisor.stop(
+          Opus.ToolServers.ServerSupervisor.stop(
             Arca.Test.SuiteBoot.instance(),
             name,
             ctx.athanor_id
@@ -824,9 +824,9 @@ defmodule Emissary.External.ProxyTest do
       Agent.update(tools, fn _ -> [] end)
 
       assert {:ok, :ready} =
-               Emissary.External.Server.reinitialize(ctx.instance, "gh", ctx.athanor_id)
+               Opus.ToolServers.Server.reinitialize(ctx.instance, "gh", ctx.athanor_id)
 
-      assert {:ok, []} = Emissary.External.Server.get_tools(ctx.instance, "gh", ctx.athanor_id)
+      assert {:ok, []} = Opus.ToolServers.Server.get_tools(ctx.instance, "gh", ctx.athanor_id)
       :ok = Proxy.invalidate_external_tools_cache(ctx)
       send(slow, :go)
 
@@ -871,7 +871,7 @@ defmodule Emissary.External.ProxyTest do
         })
 
       on_exit(fn ->
-        Emissary.External.ServerSupervisor.stop(
+        Opus.ToolServers.ServerSupervisor.stop(
           Arca.Test.SuiteBoot.instance(),
           name,
           ctx.athanor_id
@@ -1025,8 +1025,8 @@ defmodule Emissary.External.ProxyTest do
       assert sentence =~ "reachable only from inside a chain"
 
       assert Registry.lookup(
-               Emissary.External.ServerRegistry,
-               Emissary.External.Server.key(ctx.instance, "docs", ctx.athanor_id)
+               Opus.ToolServers.ServerRegistry,
+               Opus.ToolServers.Server.key(ctx.instance, "docs", ctx.athanor_id)
              ) == []
 
       refute_received {:asked, "/docs", _method, _params}
@@ -1079,13 +1079,13 @@ defmodule Emissary.External.ProxyTest do
     # the test ends, passing or not: its registration never outlives the
     # test that made it.
     def start(ctx, server, answer) do
-      config = Emissary.External.Servers.server_config(server, ctx)
-      registration = Emissary.External.ServerSupervisor.registration(config)
+      config = Opus.ToolServers.Servers.server_config(server, ctx)
+      registration = Opus.ToolServers.ServerSupervisor.registration(config)
 
       with {:ok, pid} <-
              GenServer.start(
                __MODULE__,
-               {Emissary.External.Server.key(ctx.instance, server.name, ctx.athanor_id),
+               {Opus.ToolServers.Server.key(ctx.instance, server.name, ctx.athanor_id),
                 registration, answer}
              ) do
         ExUnit.Callbacks.on_exit(fn ->
@@ -1103,7 +1103,7 @@ defmodule Emissary.External.ProxyTest do
 
     @impl true
     def init({key, registration, answer}) do
-      {:ok, _} = Registry.register(Emissary.External.ServerRegistry, key, registration)
+      {:ok, _} = Registry.register(Opus.ToolServers.ServerRegistry, key, registration)
 
       {:ok, answer}
     end
@@ -1188,7 +1188,7 @@ defmodule Emissary.External.ProxyTest do
       assert {:error, :not_found} =
                Arca.ExecutionPayloads.get(Sanctum.Context.actor(ctx), id, "result")
 
-      Emissary.External.ServerSupervisor.stop(
+      Opus.ToolServers.ServerSupervisor.stop(
         Arca.Test.SuiteBoot.instance(),
         "kept",
         ctx.athanor_id
@@ -1207,7 +1207,7 @@ defmodule Emissary.External.ProxyTest do
 
       assert class == Arca.Retention.default_class(Sanctum.Context.actor(ctx))
 
-      Emissary.External.ServerSupervisor.stop(
+      Opus.ToolServers.ServerSupervisor.stop(
         Arca.Test.SuiteBoot.instance(),
         "kept",
         ctx.athanor_id

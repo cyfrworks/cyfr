@@ -1075,7 +1075,7 @@ defmodule Sanctum.Vault do
 
   # One announcement, two topics: the athanor's own, and a deliberately
   # global one (the "sanctum:sessions" precedent) so singletons that
-  # cannot know every tenant topic — the external-MCP reconciler — still
+  # cannot know every tenant topic — the tool servers' reconciler — still
   # see every mutation. Both are the host bridge's to broadcast.
   defp broadcast(ctx, entry_id, verb, %{name: _} = meta) do
     meta = Map.merge(meta, standing(Context.actor(ctx), entry_id))

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Emissary.External.ServerEraTest do
+defmodule Opus.ToolServers.ServerEraTest do
   @moduledoc """
   CYFR is a client as well as a server, and the ecosystem it talks to is mixed.
 
@@ -18,7 +18,7 @@ defmodule Emissary.External.ServerEraTest do
   use ExUnit.Case, async: false
 
   alias Cyfr.Test.HTTPStub
-  alias Emissary.External.Server
+  alias Opus.ToolServers.Server
   alias Prima.MCP.Protocol
 
   setup tags do

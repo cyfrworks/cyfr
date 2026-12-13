@@ -377,8 +377,8 @@ defmodule Cyfr.TelemetryBridge do
   end
 
   # Two topics, one announcement: the athanor's own, and the deliberately
-  # global one the external-server reconciler reads because it cannot know
-  # every tenant topic.
+  # global one the tool servers' reconciler (`Opus.ToolServers.Reconciler`)
+  # reads because it cannot know every tenant topic.
   defp messages([:cyfr, :sanctum, :vault, :entry_changed], _measurements, meta) do
     build = fn actor ->
       meta_fields = Map.take(meta[:meta] || %{}, [:name, :old_name])

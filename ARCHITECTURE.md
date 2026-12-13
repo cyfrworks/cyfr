@@ -46,7 +46,7 @@ L1  Foundations     Cyfr (Host)  >  Sanctum  >  Arca
 L0  Prima           types, wire shapes, behaviours, pure primitives, the actor
 ```
 
-The order describes dependencies, not a request's path. Codex shares no code with the control plane. Only Host's composition modules (`Cyfr.Application`, `CyfrWeb.Endpoint`, `CyfrWeb.Router`) name the layers above them, beside the boundary catalog (`Cyfr.Boundaries`), which names every module it judges; Emissary is the one surface that also implements a port (§4.2). A new concern goes in the lowest layer whose neighbours do not need it.
+The order describes dependencies, not a request's path. Codex shares no code with the control plane. Only Host's composition modules (`Cyfr.Application`, `CyfrWeb.Endpoint`, `CyfrWeb.Router`) name the layers above them, beside the boundary catalog (`Cyfr.Boundaries`), which names every module it judges. A new concern goes in the lowest layer whose neighbours do not need it.
 
 **Why.** Each layer can be understood knowing only what is below it, and builds and scans, not review, keep it so.
 
@@ -99,10 +99,11 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 - The HostAPI server and the WorkerAPI client, its side of the wires to Locus.
 - Guest storage, guest egress (§5.6), the attached request (§5.5), the lines a guest's calls raise, a guest's ask and output masking.
 - Programs, what runs in a person's space, each with how CYFR talks to it (its terminal, MCP, the brain wire or the browser driver), their sessions and kept folders (`Opus.Programs`).
+- Outside tool servers (`Opus.ToolServers`): connections reached at a URL and programs that talk MCP, through one MCP client (`Opus.Programs.Mcp`).
 
 ### Emissary: external application protocols
 
-- MCP in both directions: CYFR's operations served, and connections, remote MCP servers reached at a URL; the HTTP API, webhooks and the OAuth callback, carrying declared operations through the gate, or deciding at an entry of its own (§5.3).
+- MCP inbound: CYFR's operations served; the HTTP API, webhooks and the OAuth callback, carrying declared operations through the gate, or deciding at an entry of its own (§5.3).
 - Tinctures' files, data and playground routes (§7) and the device channel (§9.3).
 
 ### Prism: the screen
@@ -154,7 +155,7 @@ Telemetry becomes a bus message only through Host's bridge.
 |---|---|---|
 | The storage and counted cap decision (`Prima.Caps`) | Prima | Sanctum |
 | Entry facts for the gate's stream admission and a new shared thread's canvas, and filling an athanor (`Sanctum.Consent.Entries`) | Sanctum | Compendium |
-| Proxied tool resolution (`Sanctum.Proxy`) | Sanctum | Emissary's connections, with Opus's programs that talk MCP |
+| Proxied tool resolution (`Sanctum.Proxy`) | Sanctum | Opus's outside tool servers: connections and programs that talk MCP |
 | Where a storage unit's bytes live (`Arca.Storage.UnitLocator`) | Arca | Compendium's entry grammar and Aqua's path grammar |
 | The packs a program session mounts (`Opus.Packs`) | Opus | Aqua |
 | Which CYFR a route reaches, and whether the machine is ready (`Cyfr.Instances.Resolver`) | Host | `Cyfr.Instances.Configured` or `Enterprise.Hosting.Resolver` |

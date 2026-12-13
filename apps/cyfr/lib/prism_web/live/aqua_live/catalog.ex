@@ -298,7 +298,7 @@ defmodule PrismWeb.AquaLive.Catalog do
     }
 
   # A server's description as the server wrote it, without the line CYFR
-  # puts before it for a model (`Emissary.External.Proxy`).
+  # puts before it for a model (`Opus.ToolServers.Proxy`).
   defp own_words(_server, nil), do: nil
 
   defp own_words(server, description),

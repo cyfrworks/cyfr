@@ -40,7 +40,7 @@ defmodule Cyfr.ApplicationTest do
     Opus.WorkerWatch => 5_000,
     Opus.Memory => 5_000,
     Opus.Host.Egress.Pins => 5_000,
-    Opus.Programs.Mcp.TaskSupervisor => 30_000,
+    Opus.ToolServers.TaskSupervisor => 30_000,
     Opus.Brain.Cleanup => 5_000,
     Aqua.ScheduleNotes => 5_000,
     Aqua.ScheduleTurns => 5_000,
@@ -52,7 +52,7 @@ defmodule Cyfr.ApplicationTest do
     Aqua.Loop.Worker => 5_000,
     Aqua.TaskSupervisor => 30_000,
     {Opus.Programs.Box, "local"} => 5_000,
-    Emissary.External.Reconciler => 5_000,
+    Opus.ToolServers.Reconciler => 5_000,
     Emissary.TaskSupervisor => 30_000,
     Opus.Schedules.TaskSupervisor => 30_000,
     Opus.Schedules.Scheduler => 10_000,
@@ -263,7 +263,7 @@ defmodule Cyfr.ApplicationTest do
         Compendium.Supervisor,
         Opus.Supervisor,
         Aqua.Supervisor,
-        Emissary.Supervisor,
+        Emissary.TaskSupervisor,
         Opus.Schedules.TaskSupervisor,
         Opus.Schedules.Scheduler,
         Prism.TinctureRegistry,
@@ -293,7 +293,7 @@ defmodule Cyfr.ApplicationTest do
                Opus.Host.Egress.Pins,
                Opus.HostListener,
                Opus.Programs,
-               Opus.Programs.Mcp.Tree,
+               Opus.ToolServers.Tree,
                Opus.Browser.Tree,
                Opus.Brain.Tree,
                Opus.Brain.Cleanup,
@@ -311,8 +311,7 @@ defmodule Cyfr.ApplicationTest do
                Aqua.RunnerTree,
                Aqua.PageCalls,
                Aqua.Status
-             ]},
-            {Emissary.Supervisor, [Emissary.External.ServerTree, Emissary.TaskSupervisor]}
+             ]}
           ] do
         assert started_ids(supervisor) == children,
                "#{inspect(supervisor)} must hold #{inspect(children)} in start order"

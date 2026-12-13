@@ -440,9 +440,9 @@ defmodule Prima.Refusal do
   @doc """
   Whether `reason`, bare or refused, is an outside source's own words for
   why it failed, `{:outside_error, message}`: what an MCP server answered
-  as its error, tagged where its answer is read
-  (`Emissary.External.Server`). Every other refusal is CYFR's own
-  sentence.
+  as its error, or a tool's result it marked an error, tagged where the
+  MCP client both kinds of tool server share reads its answer
+  (`Opus.Programs.Mcp`). Every other refusal is CYFR's own sentence.
   """
   @spec outside?(term()) :: boolean()
   def outside?(%__MODULE__{reason: reason}), do: outside?(reason)

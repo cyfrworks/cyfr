@@ -264,7 +264,7 @@ defmodule Cyfr.Bus do
       struct: Connections,
       match: {:exact, "bus:connections"},
       template: "tenant:<athanor_id>:bus:connections",
-      producers: ["Emissary.External.Provider"],
+      producers: ["Opus.ToolServers.Provider"],
       consumers: ["PrismWeb.McpServersLive", "Emissary.MCP.Subscriptions"],
       reason: "the athanor's connections changed"
     },
@@ -522,10 +522,12 @@ defmodule Cyfr.Bus do
       match: {:exact, "sanctum:vault_changed"},
       template: "sanctum:vault_changed",
       producers: ["Cyfr.TelemetryBridge"],
-      consumers: ["Emissary.External.Reconciler"],
+      consumers: ["Opus.ToolServers.Reconciler"],
       reason:
-        "server-wide credential reconciliation: one reconciler restarts any external " <>
-          "server whose headers named the entry, whichever athanor owns it"
+        "server-wide credential reconciliation: for a changed vault name, one " <>
+          "reconciler releases the programs whose environment names it and stops the " <>
+          "connections whose headers name it, and raises their epochs, whichever " <>
+          "athanor owns them"
     },
     %{
       key: :athanor_archived_global,
@@ -536,7 +538,7 @@ defmodule Cyfr.Bus do
       producers: ["Cyfr.TelemetryBridge"],
       consumers: [
         "Opus.ArchiveWatch",
-        "Emissary.External.Reconciler",
+        "Opus.ToolServers.Reconciler",
         "CyfrWeb.ContextGuard"
       ],
       reason: "stops the processes serving an archived athanor from outside any tenant topic"
@@ -689,7 +691,7 @@ defmodule Cyfr.Bus do
         "Aqua.ScheduleTurns",
         "Cyfr.RetentionScheduler",
         "Cyfr.StandingWatch",
-        "Emissary.External.Reconciler",
+        "Opus.ToolServers.Reconciler",
         "Opus.ArchiveWatch",
         "Opus.Brain.Cleanup",
         "Opus.Schedules.Scheduler"
@@ -776,7 +778,7 @@ defmodule Cyfr.Bus do
       match: {:exact, "sanctum:shares"},
       template: "sanctum:shares",
       producers: ["Cyfr.TelemetryBridge"],
-      consumers: ["PrismWeb.VaultLive", "PrismWeb.SystemLayer.Listener"],
+      consumers: ["PrismWeb.VaultLive", "PrismWeb.SystemLayer.Listener", "PrismWeb.ShellLive"],
       reason:
         "a share's recipients live in other athanors and must read again what they are " <>
           "offered: a change, by share id and kind alone, sends every page that shows a " <>

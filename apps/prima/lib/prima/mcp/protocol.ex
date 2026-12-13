@@ -102,7 +102,7 @@ defmodule Prima.MCP.Protocol do
   # `x-mcp-header` on a tool's input property asks a client to mirror that
   # argument into `Mcp-Param-{Name}`. CYFR's outbound client produces these
   # for an external server's tools that ask for them
-  # (`Emissary.External.Server`). CYFR's own tools ask for none, so its
+  # (`Opus.ToolServers.Server`). CYFR's own tools ask for none, so its
   # server reads none and its preflight advertises none; a preflight cannot
   # advertise a prefix, so a tool that asked would have its header named
   # in the CORS allow-list one by one.
@@ -199,7 +199,7 @@ defmodule Prima.MCP.Protocol do
   `tools/call` and `prompts/get` use `params.name`; `resources/read` uses
   `params.uri`, as the specification's standard request headers list them.
   This server serves no `prompts/get`; its client sends one to a server's
-  prompts (`Emissary.External.Server`).
+  prompts (`Opus.ToolServers.Server`).
   """
   @spec named_subject(term()) :: String.t() | nil
   def named_subject(%{"method" => method, "params" => %{"name" => name}})
