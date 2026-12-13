@@ -156,3 +156,26 @@ func TestDestroyAsk_AnUnmarkedOperationIsAskedNothing(t *testing.T) {
 		t.Fatalf("%d calls, want 1", srv.count())
 	}
 }
+
+// With no terminal, each marked act's line ends with its owner's real
+// answer by label: a revoked token's namespace and id, a removed member's
+// namespace and slug, a reset's replaced copy.
+func TestDestroyAsk_WithNoTerminalEachActPrintsItsOwnersAnswer(t *testing.T) {
+	for _, c := range []struct{ tool, args, reply, want string }{
+		{"registry", `{"action":"tokens_revoke","token_id":"tok1","slug":"acme"}`,
+			`{"namespace":"acme","revoked":"tok1"}`, "  Namespace: acme\n  Revoked token: tok1\n"},
+		{"registry", `{"action":"members_remove","target_personal_slug":"bob","slug":"acme"}`,
+			`{"namespace":"acme","removed":"bob"}`, "  Namespace: acme\n  Removed member: bob\n"},
+		{"entry", `{"action":"reset","reference":"r:local.test:1.0.0"}`,
+			`{"replaced":"its copy, by the version CYFR ships"}`, "  Replaced: its copy, by the version CYFR ships\n"},
+	} {
+		t.Run(c.tool+" "+c.args, func(t *testing.T) {
+			onDestroyTerminal(t, false)
+			srv := newCLIServer(t, "", c.reply)
+			out, err := runCLI(t, srv, "call", c.tool, c.args)
+			if err != nil || !strings.HasSuffix(out, c.want) {
+				t.Errorf("printed %q (%v), want it to end %q", out, err, c.want)
+			}
+		})
+	}
+}
