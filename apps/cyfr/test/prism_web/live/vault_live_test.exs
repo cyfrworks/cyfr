@@ -1645,7 +1645,8 @@ defmodule PrismWeb.VaultLiveTest do
         Sanctum.Gate.call_external("share", terry.ctx, %{
           "action" => "set_caps",
           "share_id" => share.id,
-          "person_daily" => 3
+          "person_daily" => 3,
+          "total_daily" => nil
         })
 
       wait_until(

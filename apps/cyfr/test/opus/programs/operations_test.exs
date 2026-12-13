@@ -363,10 +363,28 @@ defmodule Opus.Programs.OperationsTest do
     insert!(ctx, Map.merge(@program_row, %{name: "scratchy", talk: "terminal"}))
 
     assert {:ok, %{refreshed: [], failed: []}} =
-             Operations.handle("programs", ctx, %{"action" => "refresh"})
+             Operations.handle("programs", ctx, %{"action" => "refresh", "all" => true})
 
     assert {:error, {:invalid_argument, @untalked}} =
              Operations.handle("programs", ctx, %{"action" => "refresh", "name" => "scratchy"})
+  end
+
+  # An omitted or blank name is not the batch: a call that names neither
+  # one program nor all refreshes nothing, and neither does one that names
+  # both.
+  test "a refresh naming no program, a blank one, or a name and all is refused",
+       %{ctx: ctx} do
+    insert!(ctx, Map.merge(@program_row, %{name: "listed"}))
+
+    refused =
+      {:error,
+       {:invalid_argument,
+        "Name one program to refresh, or send all: true for every enabled one, not both"}}
+
+    for args <- [%{}, %{"name" => ""}, %{"all" => false}, %{"name" => "listed", "all" => true}] do
+      assert {args, refused} ==
+               {args, Operations.handle("programs", ctx, Map.put(args, "action", "refresh"))}
+    end
   end
 
   test "a terminal program is refused by name as having no tools when tested", %{ctx: ctx} do

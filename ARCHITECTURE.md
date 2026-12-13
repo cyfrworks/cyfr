@@ -11,6 +11,7 @@ CYFR is a home for a person's work with AI and a place to talk with other people
 ### 1.2 Principles
 
 - **One owner per fact.** Each schema, policy, operation, topic, protocol shape and setting has one authoritative module, and everything else is derived from and checked against it.
+- **One contract per operation.** An operation means the same through every caller, and its owner decides what a call takes: a missing argument never widens a change; the owner describes a change's effect before it and returns what it took; a refusal or a failed read never shows as empty; and one check, driven by the operation catalog, runs the same examples through every caller to the owner. *Not built yet:* every change described and returned by its owner, every refusal and failed read shown as one, and the catalog-driven check.
 - **Downward calls are direct; upward needs are ports; reactions are events** (§4).
 - **Three guards, each with one owner.** Sanctum's gate admits operations, Arca scopes rows by the actor, and security rows have one reader (§6.2).
 - **Fail closed.** Identity, standing, ownership and catalog completeness are settled before work is admitted, and a guarded call before its effect; a control that cannot answer refuses.
@@ -199,7 +200,7 @@ Identity and standing are established at the authentication boundary (`Sanctum.C
 
 ### 5.3 One gate
 
-The screen, the command line, the wire and the assistant share one operation declaration and one gate, on two planes: external callers and calls inside a running chain, a reagent run's open attempt or an Aqua turn at its fence, each carrying its effect only under the athanor's standing it was admitted at; a call inside a turn sees only that turn's runs. Host rosters the requests decided before or instead of the gate (`Cyfr.Boundaries.admission_entries/0`). Sanctum decides a sign-in's answer (`Sanctum.SignIn`), outside that roster.
+The screen, the command line, the wire and the assistant share one operation declaration, one gate and one contract, on two planes: external callers and calls inside a running chain, a reagent run's open attempt or an Aqua turn at its fence, each carrying its effect only under the athanor's standing it was admitted at; a call inside a turn sees only that turn's runs. Host rosters the requests decided before or instead of the gate (`Cyfr.Boundaries.admission_entries/0`). Sanctum decides a sign-in's answer (`Sanctum.SignIn`), outside that roster.
 
 ### 5.4 Lines
 
@@ -215,13 +216,11 @@ Guest egress is a HostAPI operation: Opus decides it under the attempt's authori
 
 ### 5.7 Isolation of untrusted processes
 
-Untrusted processes run apart from the control plane, with restricted privileges and bounded resources. Every role process, runner, build and program session runs in its own space: user, network, IPC, pid, mount and cgroup namespaces, ids mapped to themselves, no capability and a filter refusing every namespace and mount; a runner adds one allowing only its own calls. It sees its own processes alone, ending with its command, its own home and system files, and the image read-only. A runner's space has no route or resolver: its relay is its one way out. Any other has its own loopback and one route, made by the egress guard before the start, held to the island's rules and, for a start naming hosts, to addresses resolved then; the guard answers its names. No space reaches another; each session keeps its start's route. A space has no IPv6 egress. A person's kept programs share one uid, no other person's, and `/work`, trusting one another; each session sees its kept folder alone, uncleaned between sessions. The assistant's browser runs without its engine's sandbox: a page breaking its renderer gets that process: its profile's sign-ins, route and the driver's protocol. Where KVM and memory allow, each person's sessions and disk run in their own VM, on its own kernel; the guard allows it their live sessions' reach alone.
+Untrusted processes run apart from the control plane, with restricted privileges and bounded resources. Every role process, runner, build and program session runs in its own space: user, network, IPC, pid, mount and cgroup namespaces, ids mapped to themselves, no capability and a filter refusing every namespace and mount; a runner adds one allowing only its own calls. It sees its own processes alone, ending with its command, its own home and system files, and the image read-only. A runner's space has no route or resolver: its relay is its one way out. Any other has its own loopback and one route, made by the egress guard before the start, held to the island's rules and, for a start naming hosts, to addresses resolved then; the guard answers its names. No space reaches another; each session keeps its start's route. A space has no IPv6 egress. A person's kept programs share one uid, no other person's, and `/work`, trusting one another; each session sees its kept folder alone, uncleaned between sessions. The assistant's browser runs without its engine's sandbox. Where KVM and memory allow, each person's sessions and disk run in their own VM, on its own kernel; the guard allows it their live sessions' reach alone.
 
 ### 5.8 Separate meanings
 
 Resource limits, platform ceilings, capacity ceilings, depth caps and invocation budgets are separate meanings, each with its own contract for zero and absence; a security bound is never made a capacity setting.
-
-**Why.** Authority is checked where it can be: at the resource's owner, under the actor, at the point that releases the data.
 
 ## 6. Ownership, state and reliability
 
@@ -260,11 +259,9 @@ Configuration is parsed explicitly, an invalid security-relevant value refused. 
 ### 6.9 Backup, runtime and budgets
 
 - Update, backup and restore are the machine's `cyfr` commands; each stops this host's stack, carrying every CYFR. Each refuses while a lease outside the stack stands, whatever its release.
-- A restore is declared: an opening consumes its marker under its lease before its gate opens, and its one transition retires or suspends every authority the backup carried, so restored authority never re-enables itself, but for a program's own sign-in, live again with its kept folder. *Not built yet:* an outside rollback floor against an undeclared restore.
+- A restore is declared: an opening consumes its marker under its lease before its gate opens, and its one transition retires or suspends every authority the backup carried, but for a program's own sign-in, live again with its kept folder. *Not built yet:* an outside rollback floor against an undeclared restore.
 - A storage reserve keeps headroom to take authority away (`Cyfr.StorageReserve`): below it the gate admits only reads and what takes authority away, and renewal and shutdown never refuse.
 - Startup and shutdown run in dependency order; the proof that measures a latency budget states it.
-
-**Why.** Correctness rests on the lease verified where the write happens, never on a server's belief that it still owns.
 
 ## 7. The screen and tinctures
 
@@ -273,8 +270,6 @@ Prism is one screen: tinctures in frames, over them CYFR's own system layer.
 - **The system layer** alone presents what is asked of the person, drawing every line, confirmation, frame's request, reagent's question and page's yes or no (`PrismWeb.SystemLayer`).
 - **A frame performs nothing itself.** Prism opens every frame in the sandbox Compendium's tincture rules derive, reaching data only under a per-open credential Sanctum mints and revokes (`Sanctum.TinctureAuth`). An app's ask runs as the person once they approve its exact preview. A canvas asks for nothing; its thread is its credential row's, never the frame's, and its card acts run unasked as the person, under their session's origin, held to its declared acts and published cards, reaching Aqua in the server's voice; a shared thread's canvas is that thread's copy, reading its cards, state and tells alone. A frame's state is kept by key for what the frame is bound to, its thread or its tincture, and a write lands only at the revision its writer read; CYFR's fixed rules decide every write (`Arca.FrameState`). Aqua's playground page reaches no data or shell. A frame's page reaches CYFR alone; its tincture reaches the outside only through a reagent it names.
 - **The layout** is the person's, stored by Arca, changed only through the gate's `layout` operation.
-
-**Why.** Lines are answered on screen, so CYFR's own code confirms, asks and takes secrets, and the rest can fail without it.
 
 ## 8. Homes, glasses and hubs
 
@@ -295,7 +290,7 @@ A person has one account: an identifier and a log of public keys that only the a
 
 ### 9.2 Joining a home that is not your own
 
-The account page returns only to the address that asked and tells its server nothing, so the directory never learns where a person signs in.
+The account page returns only to the address that asked and tells its server nothing.
 
 ### 9.3 Devices and fresh confirmation
 
@@ -304,8 +299,6 @@ Who a person is, which devices they connected and whether a change needs a fresh
 ### 9.4 Communication
 
 People talk in a hub's shared threads (§8), each from their own athanor there; there is no messaging protocol beside it and no directory of strangers.
-
-**Why.** The person outlives every device, key and home, so identity is a log their own keys extend, checked at each home that relies on it.
 
 ## 10. Answers
 

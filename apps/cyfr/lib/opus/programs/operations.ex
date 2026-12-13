@@ -150,7 +150,7 @@ defmodule Opus.Programs.Operations do
     "talk" => "How CYFR talks to it"
   }
 
-  @name_description "The program's name (required for every action but list; refresh without one refreshes every enabled mcp program)"
+  @name_description "The program's name (required for every action but list; refresh takes it or all)"
 
   @doc "The tool definition: name, annotations (the gate), and input schema."
   @spec definition() :: map()
@@ -215,8 +215,13 @@ defmodule Opus.Programs.Operations do
         Operation.new(
           "programs",
           "refresh",
-          "Refresh an mcp program's tools",
-          [Arg.new("name", :string, description: @name_description)],
+          "Refresh an mcp program's tools: name one, or all: true for every enabled mcp program",
+          [
+            Arg.new("name", :string, description: @name_description),
+            Arg.new("all", :boolean,
+              description: "true refreshes every enabled mcp program; named instead of a name"
+            )
+          ],
           kind: :write,
           planes: [:external],
           permission: :admin
@@ -1338,10 +1343,21 @@ defmodule Opus.Programs.Operations do
     end
   end
 
+  # One program by name, or every enabled one by all: true, never both;
+  # a call that names neither refreshes nothing.
   defp handle_refresh(ctx, args) do
-    case args["name"] do
-      name when is_binary(name) and name != "" -> refresh_one(ctx, name)
-      _ -> refresh_all(ctx)
+    case args do
+      %{"name" => name} = args
+      when is_binary(name) and name != "" and not is_map_key(args, "all") ->
+        refresh_one(ctx, name)
+
+      %{"all" => true} = args when not is_map_key(args, "name") ->
+        refresh_all(ctx)
+
+      _ ->
+        {:error,
+         {:invalid_argument,
+          "Name one program to refresh, or send all: true for every enabled one, not both"}}
     end
   end
 

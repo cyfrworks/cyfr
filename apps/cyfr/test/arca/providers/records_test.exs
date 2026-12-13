@@ -341,6 +341,58 @@ defmodule Arca.Providers.RecordsTest do
   end
 
   describe "retention cleanup action" do
+    # An omitted dry_run is not a real delete, nor an omitted kind the
+    # executions: a cleanup that leaves either out is refused at the
+    # declaration and at the owner alike, and deletes nothing.
+    test "a cleanup that leaves out dry_run or cleanup_type is refused and deletes nothing",
+         %{ctx: ctx} do
+      actor = actor(ctx)
+
+      {:ok, _} =
+        MCP.handle("retention", actor, %{"action" => "set", "settings" => %{"executions" => 2}})
+
+      for i <- 1..4 do
+        Arca.Test.Writers.record_start(%{
+          id: "omitted_exec_#{i}",
+          request_id: "req_test",
+          user_id: actor.user_id,
+          athanor_id: actor.athanor_id,
+          reference: "r:local.test:0.1.0",
+          function: "api#run",
+          started_at: DateTime.add(~U[2025-01-01 10:00:00Z], i, :day),
+          # Terminal: retention never prunes a row still running.
+          status: "completed"
+        })
+      end
+
+      assert Sanctum.Catalog.validate_arguments("retention", %{
+               "action" => "cleanup",
+               "cleanup_type" => "executions"
+             }) == {:error, {:invalid_argument, "Missing required field: dry_run"}}
+
+      assert Sanctum.Catalog.validate_arguments("retention", %{
+               "action" => "cleanup",
+               "dry_run" => false
+             }) == {:error, {:invalid_argument, "Missing required field: cleanup_type"}}
+
+      refused =
+        {:error,
+         {:invalid_argument,
+          "Missing required parameters: cleanup_type and dry_run (true or false)"}}
+
+      for args <- [%{"cleanup_type" => "executions"}, %{"dry_run" => false}, %{}] do
+        assert {args, refused} ==
+                 {args, MCP.handle("retention", actor, Map.put(args, "action", "cleanup"))}
+      end
+
+      assert {:ok, %{would_delete: 2}} =
+               MCP.handle("retention", actor, %{
+                 "action" => "cleanup",
+                 "cleanup_type" => "executions",
+                 "dry_run" => true
+               })
+    end
+
     test "cleanup runs with dry_run", %{ctx: ctx} do
       {:ok, result} =
         MCP.handle("retention", actor(ctx), %{
@@ -378,7 +430,8 @@ defmodule Arca.Providers.RecordsTest do
         assert {:ok, %{^done => n}} =
                  MCP.handle("retention", actor(ctx), %{
                    "action" => "cleanup",
-                   "cleanup_type" => kind.key()
+                   "cleanup_type" => kind.key(),
+                   "dry_run" => false
                  })
 
         assert is_integer(n)
@@ -389,7 +442,8 @@ defmodule Arca.Providers.RecordsTest do
       {:ok, result} =
         MCP.handle("retention", actor(ctx), %{
           "action" => "cleanup",
-          "cleanup_type" => "executions"
+          "cleanup_type" => "executions",
+          "dry_run" => false
         })
 
       assert result.action == "cleanup"
@@ -406,7 +460,8 @@ defmodule Arca.Providers.RecordsTest do
       assert {:error, {:unavailable, "Retention cleanup"} = reason} =
                MCP.handle("retention", actor(ctx), %{
                  "action" => "cleanup",
-                 "cleanup_type" => "staging_days"
+                 "cleanup_type" => "staging_days",
+                 "dry_run" => false
                })
 
       assert err_msg(reason) =~ "unavailable"

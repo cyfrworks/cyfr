@@ -116,9 +116,11 @@ var connectionsRefreshCmd = &cobra.Command{
   cyfr connections refresh notion   # refresh one`,
 	Args: cobra.RangeArgs(0, 1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		toolArgs := ops.ConnectionsRefreshArgs{}
+		// No name is the batch, sent named: the tool refreshes nothing for
+		// a call that names neither one connection nor all.
+		toolArgs := ops.ConnectionsRefreshArgs{All: ops.Value(true)}
 		if len(args) >= 1 {
-			toolArgs.Name = ops.Value(args[0])
+			toolArgs = ops.ConnectionsRefreshArgs{Name: ops.Value(args[0])}
 		}
 		result, err := newClient().CallTool(cmd.Context(), ops.Connections, toolArgs)
 		if err != nil {

@@ -189,10 +189,11 @@ defmodule Aqua.Providers.NotesTest do
       call(ctx, %{
         "action" => "pin",
         "name" => "about-you",
-        "content" => "We are planning a trip."
+        "content" => "We are planning a trip.",
+        "revision" => 0
       })
 
-    assert {:ok, %{content: "We are planning a trip."}} =
+    assert {:ok, %{content: "We are planning a trip.", revision: read}} =
              call(ctx, %{"action" => "read", "name" => "about-you"})
 
     # Over the cap is refused, never truncated — a page read into every
@@ -200,7 +201,12 @@ defmodule Aqua.Providers.NotesTest do
     long = String.duplicate("x", Aqua.Notes.pin_max_bytes() + 1)
 
     assert {:error, {:invalid_argument, msg}} =
-             call(ctx, %{"action" => "pin", "name" => "about-you", "content" => long})
+             call(ctx, %{
+               "action" => "pin",
+               "name" => "about-you",
+               "content" => long,
+               "revision" => read
+             })
 
     assert msg =~ "bytes"
 
@@ -208,20 +214,31 @@ defmodule Aqua.Providers.NotesTest do
              call(ctx, %{"action" => "read", "name" => "about-you"})
 
     {:ok, %{cleared: "about-you"}} =
-      call(ctx, %{"action" => "pin", "name" => "about-you", "content" => "  "})
+      call(ctx, %{"action" => "pin", "name" => "about-you", "content" => "  ", "revision" => read})
 
     assert {:error, {:not_found, "note", "about-you"}} =
              call(ctx, %{"action" => "read", "name" => "about-you"})
 
     # Only the pinned name takes a pin.
     assert {:error, {:invalid_argument, msg}} =
-             call(ctx, %{"action" => "pin", "name" => "flight", "content" => "BA117"})
+             call(ctx, %{
+               "action" => "pin",
+               "name" => "flight",
+               "content" => "BA117",
+               "revision" => 0
+             })
 
     assert msg =~ "about-you"
   end
 
   test "pinned names are protected from keep and forget", %{ctx: ctx} do
-    {:ok, _} = call(ctx, %{"action" => "pin", "name" => "about-you", "content" => "A trip."})
+    {:ok, _} =
+      call(ctx, %{
+        "action" => "pin",
+        "name" => "about-you",
+        "content" => "A trip.",
+        "revision" => 0
+      })
 
     assert {:error, {:invalid_argument, msg}} =
              call(ctx, %{"action" => "keep", "name" => "about-you", "content" => "overwrite"})
@@ -408,11 +425,28 @@ defmodule Aqua.Providers.NotesTest do
              call(ctx, %{
                "action" => "pin",
                "name" => "about-you",
-               "content" => "Prefers mornings."
+               "content" => "Prefers mornings.",
+               "revision" => 0
              })
 
     assert {:ok, %{name: "about-you", content: "Prefers mornings."}} = Aqua.Notes.pinned(ctx)
     assert :none = Aqua.Notes.pinned(other)
+  end
+
+  # A device's pin, at the door, names the revision it read as a turn's
+  # does: one that names none is refused, at the declaration and at the
+  # owner alike, and the page stands.
+  test "a pin at the door that names no revision is refused and writes nothing", %{ctx: ctx} do
+    {:ok, _} = Aqua.Notes.pin(ctx, "about-you", "Likes ramen.")
+    unread = %{"action" => "pin", "name" => "about-you", "content" => "Prefers mornings."}
+
+    assert {:error, {:invalid_argument, "Missing required field: revision"}} =
+             Sanctum.Catalog.validate_arguments("notes", unread)
+
+    assert {:error, {:invalid_argument, message}} = call(ctx, unread)
+    assert message =~ "names, as revision, the revision of the page it read"
+
+    assert {:ok, %{content: "Likes ramen."}} = Aqua.Notes.read(ctx, "about-you")
   end
 
   test "a person's save during a turn stands: the turn's pin over the page it read, or over none, " <>
