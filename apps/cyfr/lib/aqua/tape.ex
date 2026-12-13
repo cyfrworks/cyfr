@@ -1214,8 +1214,16 @@ defmodule Aqua.Tape do
   @spec asked_beside(turn() | nil) :: %{String.t() => String.t()} | nil
   defdelegate asked_beside(turn), to: TurnStorage
 
+  @typedoc """
+  The shared threads a turn's tool calls may address: the one chat its
+  question, or the work it continues, was asked beside, or none asked
+  beside at all (`Aqua.Providers.Thread.seated/3`). Every send of a turn
+  states one (`Aqua.Runner.send_message/5`).
+  """
+  @type reach :: :no_chat | {:beside, %{String.t() => String.t()}}
+
   @doc """
-  The reach a send continuing earlier work states (`Aqua.Runner.reach/0`),
+  The reach a send continuing earlier work states (`t:reach/0`),
   read from the work's stored cause, the one reading every such sender
   asks:
 
@@ -1230,7 +1238,7 @@ defmodule Aqua.Tape do
   A cause that cannot be read, or names none of these, is an error: the
   send it was for is refused or held, never sent unbound.
   """
-  @spec reach(Context.t(), tuple()) :: {:ok, Aqua.Runner.reach()} | {:error, term()}
+  @spec reach(Context.t(), tuple()) :: {:ok, reach()} | {:error, term()}
   def reach(%Context{} = ctx, {:turn, turn_id}) when is_binary(turn_id) do
     with {:ok, turn} <- turn(ctx, turn_id) do
       case asked_beside(turn) do

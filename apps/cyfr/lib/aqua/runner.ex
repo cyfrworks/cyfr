@@ -490,7 +490,7 @@ defmodule Aqua.Runner do
   @doc """
   Send a message: accepted on the tape and shown to every viewer; a turn
   is opened when it addresses an agent. `reach` is stated at every send,
-  never defaulted (`t:reach/0`): `{:beside, room}`, the shared thread the
+  never defaulted (`t:Aqua.Tape.reach/0`): `{:beside, room}`, the shared thread the
   question or the work it continues was asked beside (`%{"shared_thread_id",
   "title"}`), bound into the turn's options and read back by
   `Aqua.Tape.asked_beside/1`; or `:no_chat`, only where that is true: a
@@ -545,20 +545,13 @@ defmodule Aqua.Runner do
   `:claim` the sending job's claim and slot, all judged in the acceptance
   (`Arca.TurnStorage.accept_message/3`).
   """
-  @spec send_message(Context.t(), String.t(), String.t(), reach(), keyword()) ::
+  @spec send_message(Context.t(), String.t(), String.t(), Tape.reach(), keyword()) ::
           {:ok, send_result()} | {:error, term()}
   def send_message(%Context{} = ctx, thread_id, text, reach, opts) when is_list(opts) do
     room = room!(reach)
     opts = Keyword.put(opts, :room, room)
     with :ok <- acting(ctx.instance), do: call(ctx, thread_id, {:send, ctx, text, opts})
   end
-
-  @typedoc """
-  The shared threads a turn's tool calls may address: the one chat its
-  question, or the work it continues, was asked beside, or none asked
-  beside at all (`Aqua.Providers.Thread.seated/3`).
-  """
-  @type reach :: :no_chat | {:beside, %{String.t() => String.t()}}
 
   # The room a reach binds into the turn's options; any other value is
   # no reach and raises before anything is written.
@@ -581,7 +574,7 @@ defmodule Aqua.Runner do
   is joined there in storage alone, since that turn reads it from storage
   wherever it runs.
   """
-  @spec nudge(Context.t(), String.t(), reach(), map()) :: {:ok, map()} | {:error, term()}
+  @spec nudge(Context.t(), String.t(), Tape.reach(), map()) :: {:ok, map()} | {:error, term()}
   def nudge(%Context{} = ctx, thread_id, reach, %{options: options} = attrs)
       when is_map(options) do
     attrs =
