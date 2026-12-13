@@ -9,16 +9,18 @@ defmodule Arca.WorkspaceStateOrdersTest do
   and started, and C's pause; the person's stop of the room, and of C.
   After each step the stored state is the plan's table over a model of
   the room this test keeps from the events alone, independent of the
-  code; a write is admitted exactly when the model says it is, a refused
-  report with the reason the model gives, and a refused write moves
-  nothing; every admitted report and every error ending has its
+  code; a write is admitted exactly when the model says it is, each
+  refused write with the reason the model gives, and a refused write
+  moves nothing; every admitted report and every error ending has its
   `workspace_report` record; a room with work that can run never reads
   Stopped.
 
   The orders are a set of 1,108 that reaches every pair of a modelled
   state and an event the whole enumeration reaches (1,230 pairs), and
-  the minimum pair beside it, each order of which catches a broken
-  writer the set alone could pass. The whole enumeration, every order of
+  beside it the minimum pair and every order of four of P's pauses and
+  resumes (16), each of which catches a broken writer the set alone
+  could pass (a second resume refused among the latter). The whole
+  enumeration, every order of
   up to four events (`every_order/1`), is 11,110 orders: to run it by
   hand, have `orders/1` answer `every_order(4)` and run this file alone;
   it took about 322 seconds on one quarter of the verification host.
@@ -1184,6 +1186,22 @@ defmodule Arca.WorkspaceStateOrdersTest do
     end
   end
 
+  describe "every order of four of P's pauses and resumes" do
+    for order <-
+          for(
+            a <- [:p_pause, :p_resume],
+            b <- [:p_pause, :p_resume],
+            c <- [:p_pause, :p_resume],
+            d <- [:p_pause, :p_resume],
+            do: [a, b, c, d]
+          ) do
+      @order order
+      test Enum.join(order, " "), %{actor: a, daily: d} do
+        run!(a, d, @order)
+      end
+    end
+  end
+
   for first <- @events do
     @first first
     test "the set's orders that begin with #{first}", %{actor: a, daily: d} do
@@ -1229,8 +1247,9 @@ defmodule Arca.WorkspaceStateOrdersTest do
       assert admitted?(answer) == expected,
              "#{inspect(done)}: #{event} answered #{inspect(answer)}"
 
-      if event == :p_report and not expected,
-        do: assert(answer == refusal(model), "#{inspect(done)}: #{inspect(answer)}")
+      if not expected,
+        do:
+          assert(refused(answer) == refusal(model, event), "#{inspect(done)}: #{inspect(answer)}")
 
       model = if expected, do: step(model, event, at, written, answer), else: model
 
@@ -1367,16 +1386,56 @@ defmodule Arca.WorkspaceStateOrdersTest do
     end
   end
 
-  # The reason the model refuses P's report with: a running P already
-  # reported inside the window, a paused one is not running, and an ended
-  # one is not open.
-  defp refusal(model) do
-    case model.turns[model.p].status do
-      "running" -> {:error, :reported}
-      "paused" -> {:error, :not_running}
-      _ended -> {:error, :not_open}
+  # The reason the model refuses `event` with, as each writer's contract
+  # states it. P's report: a running P already reported inside the
+  # window, a paused one is not running, an ended one is not open. A
+  # pause names the step of its call, which no turn that is not running
+  # holds, open or over; a resume asks for a paused
+  # turn; a recovery's set-down for a running one, open or over; a
+  # steer for an open turn; an end for a turn not yet over. A stop with
+  # nothing open answers that it stopped nothing; a crew event with no
+  # crew turn writes nothing.
+  defp refusal(model, event) do
+    p = model.turns[model.p]
+
+    case event do
+      :p_report ->
+        case p.status do
+          "running" -> {:error, :reported}
+          "paused" -> {:error, :not_running}
+          _ended -> {:error, :not_open}
+        end
+
+      :p_pause ->
+        {:error, :step_not_found}
+
+      :p_resume ->
+        {:error, :not_paused}
+
+      :p_steer ->
+        {:error, :turn_over}
+
+      :p_end ->
+        {:error, :already_finished}
+
+      :p_recovery ->
+        {:error, :not_running}
+
+      :c_pause ->
+        if crew(model) == [], do: :none, else: {:error, :step_not_found}
+
+      :stop_room ->
+        :stopped_nothing
+
+      :stop_c ->
+        if crew(model) == [], do: :none, else: :stopped_nothing
     end
   end
+
+  # A refusal as the model names it: a stop that stopped nothing, or the
+  # answer itself.
+  defp refused({:ok, %{cancelled: []}}), do: :stopped_nothing
+  defp refused(answer), do: answer
 
   defp admitted?({:ok, %{cancelled: []}}), do: false
   defp admitted?({:ok, _}), do: true
