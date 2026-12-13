@@ -555,7 +555,11 @@ defmodule PrismWeb.ShellDesktopTest do
     defp rename(schedule, name, call),
       do: %{
         "operation" => "schedule.update",
-        "args" => %{"schedule_id" => schedule.id, "name" => name},
+        "args" => %{
+          "schedule_id" => schedule.id,
+          "definition" => Arca.CronSchedule.definition(schedule),
+          "name" => name
+        },
         "call" => call
       }
 

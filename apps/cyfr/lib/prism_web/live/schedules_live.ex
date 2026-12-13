@@ -41,7 +41,15 @@ defmodule PrismWeb.SchedulesLive do
   workspace thread by its title. A schedule set for one time reads as
   Once; editing it keeps it once unless its time is changed. The newest
   25 show first, and Show more adds 25 older ones at a time, so every
-  live schedule can be reached and stopped.
+  live schedule can be reached and stopped: the tool says whether more
+  remain. A row's missed-runs form saves against the definition the row
+  was drawn with, so a change made since is refused and the row drawn
+  again as it is. Delete and a feed's Remove ask in their operation's
+  words (`Sanctum.Catalog.words/1`) with the name the owner reads for the
+  live row (`Sanctum.Catalog.describe/3`), and the press acts on the row
+  the owner bound, by its id; what went is said by the name the owner
+  answers. A list that could not be read says so, in the tool's words,
+  never that there is none.
 
   Below the schedules, the athanor's feeds (`feed.list`): each feed's name,
   binding id, reagent, function, interval, the time of its last
@@ -118,6 +126,8 @@ defmodule PrismWeb.SchedulesLive do
       |> assign(:schedules, [])
       |> assign(:shown, @page)
       |> assign(:more?, false)
+      |> assign(:schedules_unread, nil)
+      |> assign(:feeds_unread, nil)
       |> assign(:rooms, %{})
       |> assign(:feeds, [])
       |> assign(:reagents, [])
@@ -171,46 +181,41 @@ defmodule PrismWeb.SchedulesLive do
      )}
   end
 
+  # A create sends what the form holds; the tool's own preflight refuses
+  # what it cannot make (no time, an empty line), in its words.
   def handle_event("create", %{"name" => name, "target" => "aqua"} = params, socket) do
-    cron = cron_of(socket, params)
     socket = keep_form(socket, params)
 
-    with :ok <- if(cron == "", do: {:error, "Please select a schedule frequency"}, else: :ok),
-         {:ok, missed_args} <- missed_input(params) do
-      args =
-        Map.merge(missed_args, %{
-          "action" => "create",
-          "name" => name,
-          "cron_expression" => cron,
-          "reference" => @aqua_line,
-          "input" => %{"line" => params["line"] || ""}
-        })
+    args =
+      params
+      |> missed_input()
+      |> Map.merge(%{
+        "action" => "create",
+        "name" => name,
+        "reference" => @aqua_line,
+        "input" => %{"line" => params["line"] || ""}
+      })
+      |> timed(cron_of(socket, params))
 
-      {:noreply, create_schedule(socket, args)}
-    else
-      {:error, reason} -> {:noreply, refuse(socket, reason)}
-    end
+    {:noreply, create_schedule(socket, args)}
   end
 
   def handle_event("create", %{"name" => name, "reference" => ref} = params, socket) do
-    cron = cron_of(socket, params)
     socket = keep_form(socket, params)
 
-    with {:ok, input_args} <- create_input(params, cron),
-         {:ok, missed_args} <- missed_input(params) do
-      args =
-        input_args
-        |> Map.merge(missed_args)
-        |> Map.merge(%{
-          "action" => "create",
-          "name" => name,
-          "cron_expression" => cron,
-          "reference" => ref
-        })
+    case create_input(params) do
+      {:ok, input_args} ->
+        args =
+          params
+          |> missed_input()
+          |> Map.merge(input_args)
+          |> Map.merge(%{"action" => "create", "name" => name, "reference" => ref})
+          |> timed(cron_of(socket, params))
 
-      {:noreply, create_schedule(socket, args)}
-    else
-      {:error, reason} -> {:noreply, refuse(socket, reason)}
+        {:noreply, create_schedule(socket, args)}
+
+      {:error, reason} ->
+        {:noreply, refuse(socket, reason)}
     end
   end
 
@@ -231,18 +236,32 @@ defmodule PrismWeb.SchedulesLive do
 
   def handle_event("save", _params, socket), do: {:noreply, socket}
 
-  # A schedule's missed-run policy, changed in its row. The tool decides
-  # what a limit may be; the page only reads the number it was given.
+  # A schedule's missed-run policy, changed in its row, against the
+  # definition the row was drawn with. The tool decides what a limit may
+  # be; the page only reads the number it was given.
   def handle_event("missed_runs", %{"schedule_id" => id} = params, socket) do
-    with {:ok, missed_args} <- missed_input(params),
-         {:ok, _} <-
-           call_tool(
-             socket,
-             "schedule",
-             Map.merge(missed_args, %{"action" => "update", "schedule_id" => id})
-           ) do
-      {:noreply, socket |> fetch_schedules() |> put_flash(:info, "Missed runs saved")}
-    else
+    args =
+      params
+      |> missed_input()
+      |> Map.merge(%{
+        "action" => "update",
+        "schedule_id" => id,
+        "definition" => params["definition"]
+      })
+
+    case call_tool(socket, "schedule", args) do
+      {:ok, _} ->
+        {:noreply, socket |> fetch_schedules() |> put_flash(:info, "Missed runs saved")}
+
+      {:error, :schedule_changed} ->
+        {:noreply,
+         socket
+         |> fetch_schedules()
+         |> put_flash(
+           :error,
+           "This schedule changed since the page read it. Its row now shows it as it is; make your change again."
+         )}
+
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, "Failed: #{error_message(reason)}")}
     end
@@ -270,40 +289,36 @@ defmodule PrismWeb.SchedulesLive do
 
   def handle_event("ask_delete", %{"id" => id}, socket) do
     {:noreply,
-     SystemLayer.ask(socket, %{
-       title: "Delete this schedule?",
-       sentence: "It never runs again.",
+     ask_owner(socket, "schedule.delete", %{"schedule_id" => id}, "schedule",
        label: "Delete schedule",
-       event: "delete",
-       params: %{"id" => id}
-     })}
+       event: "delete"
+     )}
   end
 
   def handle_event("ask_remove_feed", %{"id" => id}, socket) do
     {:noreply,
-     SystemLayer.ask(socket, %{
-       title: "Remove this feed?",
-       sentence: "It stops running, and no result of it arrives again.",
+     ask_owner(socket, "feed.remove", %{"binding" => id}, "feed",
        label: "Remove feed",
-       event: "remove_feed",
-       params: %{"id" => id}
-     })}
+       event: "remove_feed"
+     )}
   end
 
-  def handle_event("delete", %{"id" => id}, socket) do
+  # The press carries the arguments the owner bound when it described the
+  # row the card names, so it acts on that row, by its id.
+  def handle_event("delete", %{"schedule_id" => id}, socket) do
     case call_tool(socket, "schedule", %{"action" => "delete", "schedule_id" => id}) do
-      {:ok, _} ->
-        {:noreply, fetch_schedules(socket) |> put_flash(:info, "Schedule deleted")}
+      {:ok, %{name: name}} ->
+        {:noreply, fetch_schedules(socket) |> put_flash(:info, "Deleted the schedule #{name}")}
 
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, "Failed: #{error_message(reason)}")}
     end
   end
 
-  def handle_event("remove_feed", %{"id" => id}, socket) do
+  def handle_event("remove_feed", %{"binding" => id}, socket) do
     case call_tool(socket, "feed", %{"action" => "remove", "binding" => id}) do
-      {:ok, _} ->
-        {:noreply, fetch_feeds(socket) |> put_flash(:info, "Feed removed")}
+      {:ok, %{feed: name}} ->
+        {:noreply, fetch_feeds(socket) |> put_flash(:info, "Removed the feed #{name}")}
 
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, "Failed: #{error_message(reason)}")}
@@ -473,6 +488,28 @@ defmodule PrismWeb.SchedulesLive do
     end
   end
 
+  # A destroying act asked in its operation's words, the title followed by
+  # the name its owner reads for the live row (`detail`), and pressed with
+  # the arguments the owner bound. A row the owner cannot describe is told
+  # as it refused, and nothing is asked.
+  defp ask_owner(socket, operation, args, detail, opts) do
+    case Sanctum.Catalog.describe(socket.assigns.context, operation, args) do
+      {:ok, %{details: %{^detail => name}, takes: takes}} when is_binary(name) ->
+        words = Sanctum.Catalog.words(operation)
+
+        SystemLayer.ask(socket, %{
+          title: "#{words.title} #{name}?",
+          sentence: words.sentence,
+          label: Keyword.fetch!(opts, :label),
+          event: Keyword.fetch!(opts, :event),
+          params: Map.merge(args, takes)
+        })
+
+      {:error, reason} ->
+        put_flash(socket, :error, "Failed: #{error_message(reason)}")
+    end
+  end
+
   # A refusal, the page's or the tool's, in the form's one line.
   defp refuse(socket, reason), do: assign(socket, :form_error, error_message(reason))
 
@@ -509,40 +546,46 @@ defmodule PrismWeb.SchedulesLive do
 
   # `schedule.update`'s arguments for the form as submitted, against the
   # definition the form was opened with, which the store compares in its
-  # write's transaction. The name, the time, the missed-run policy and the input
-  # or line are always sent; the reference only when it changed, as naming
-  # it binds the schedule again (and resolves an unversioned reference
-  # anew). Emptied arguments call the function with none.
+  # write's transaction. Only what the person changed is sent: the name,
+  # the time, the missed-run policy, the input or line and the reference
+  # each when it differs from the schedule the form was opened for, so a
+  # rename leaves a line, and the chat it was made beside, as they were;
+  # naming the reference binds the schedule again (and resolves an
+  # unversioned reference anew). Emptied arguments call the function
+  # with none.
   defp update_args(sched, %{"target" => "aqua"} = params, cron) do
-    with :ok <- if(cron == "", do: {:error, "Please select a schedule frequency"}, else: :ok),
-         {:ok, missed_args} <- missed_input(params) do
-      {:ok,
-       missed_args
-       |> Map.merge(update_base(sched, params, cron))
-       |> Map.put("input", %{"line" => params["line"] || ""})
-       |> changed("reference", @aqua_line, f(sched, :reference))}
-    end
+    {:ok,
+     sched
+     |> update_base(params, cron)
+     |> changed("input", %{"line" => params["line"] || ""}, f(sched, :input))
+     |> changed("reference", @aqua_line, f(sched, :reference))}
   end
 
   defp update_args(sched, params, cron) do
-    with {:ok, input_args} <- create_input(params, cron),
-         {:ok, missed_args} <- missed_input(params) do
+    with {:ok, input_args} <- create_input(params) do
       {:ok,
-       missed_args
-       |> Map.merge(update_base(sched, params, cron))
-       |> Map.put("input", input_args["input"])
+       sched
+       |> update_base(params, cron)
+       |> changed("input", input_args["input"], f(sched, :input))
        |> changed("reference", params["reference"], f(sched, :reference))}
     end
   end
 
   defp update_base(sched, params, cron) do
+    missed =
+      for {key, value} <- missed_input(params),
+          value != f(sched, String.to_existing_atom(key)),
+          into: %{},
+          do: {key, value}
+
     %{
       "action" => "update",
       "schedule_id" => f(sched, :schedule_id),
-      "definition" => f(sched, :definition),
-      "name" => params["name"]
+      "definition" => f(sched, :definition)
     }
+    |> changed("name", params["name"], f(sched, :name))
     |> changed("cron_expression", cron, f(sched, :cron_expression))
+    |> Map.merge(missed)
   end
 
   defp changed(args, _key, value, value), do: args
@@ -569,53 +612,59 @@ defmodule PrismWeb.SchedulesLive do
     |> assign(:cron_custom, params["cron_custom"] || socket.assigns.cron_custom)
   end
 
-  defp create_input(_params, ""), do: {:error, "Please select a schedule frequency"}
-
-  defp create_input(params, _cron) do
+  defp create_input(params) do
     with {:ok, call} <- read_call(params["function"], params["args"] || ""),
          do: {:ok, %{"input" => call}}
   end
 
+  # The time the form names, sent only when it names one: the tool
+  # refuses a schedule with none in its own words.
+  defp timed(args, ""), do: args
+  defp timed(args, cron), do: Map.put(args, "cron_expression", cron)
+
   # What the form says of missed runs, as the tool's arguments: `skip`
-  # takes no limit, and `catch_up` the whole number entered (the tool
-  # refuses one out of its range).
+  # takes no limit, and `catch_up` the limit entered, a whole number as a
+  # number, an emptied one as null, no limit, which the policy may not
+  # keep, and anything else as typed. The tool decides what a limit may
+  # be and refuses the rest in its words.
   defp missed_input(%{"missed_runs" => "catch_up"} = params) do
-    case Integer.parse(String.trim(params["catch_up_limit"] || "")) do
-      {limit, ""} -> {:ok, %{"missed_runs" => "catch_up", "catch_up_limit" => limit}}
-      _ -> {:error, "Catching up needs how many missed runs to fire, a whole number"}
+    typed = String.trim(params["catch_up_limit"] || "")
+
+    case Integer.parse(typed) do
+      :error when typed == "" -> %{"missed_runs" => "catch_up", "catch_up_limit" => nil}
+      {limit, ""} -> %{"missed_runs" => "catch_up", "catch_up_limit" => limit}
+      _not_whole -> %{"missed_runs" => "catch_up", "catch_up_limit" => typed}
     end
   end
 
-  defp missed_input(_params), do: {:ok, %{"missed_runs" => "skip"}}
+  defp missed_input(_params), do: %{"missed_runs" => "skip"}
 
-  # The newest `shown` live schedules, and whether any older one waits
-  # behind them: read one past them, in the tool's pages of at most
-  # @tool_page.
+  # The newest `shown` live schedules, in the tool's pages of at most
+  # @tool_page, and whether more remain, as the tool says. A page the tool
+  # refused leaves the rows read before it, and says the rest could not be
+  # read.
   defp fetch_schedules(socket) do
-    shown = socket.assigns.shown
-    rows = list_schedules(socket, 0, shown + 1, [])
+    {rows, more?, unread} = list_schedules(socket, 0, socket.assigns.shown, [])
 
     socket
-    |> assign(:schedules, Enum.take(rows, shown))
-    |> assign(:more?, length(rows) > shown)
-    |> assign(:rooms, rooms(socket, Enum.take(rows, shown)))
+    |> assign(:schedules, rows)
+    |> assign(:more?, more?)
+    |> assign(:schedules_unread, unread)
+    |> assign(:rooms, rooms(socket, rows))
   end
-
-  defp list_schedules(_socket, _offset, 0, acc), do: acc
 
   defp list_schedules(socket, offset, wanted, acc) do
     limit = min(wanted, @tool_page)
 
     case call_tool(socket, "schedule", %{"action" => "list", "limit" => limit, "offset" => offset}) do
-      {:ok, %{schedules: page}} when length(page) == limit ->
-        list_schedules(socket, offset + limit, wanted - limit, acc ++ page)
+      {:ok, %{schedules: page, more: true, next_offset: next}} when wanted > limit ->
+        list_schedules(socket, next, wanted - limit, acc ++ page)
 
-      {:ok, %{schedules: page}} ->
-        acc ++ page
+      {:ok, %{schedules: page, more: more?}} ->
+        {acc ++ page, more?, nil}
 
-      other ->
-        Logger.warning("[SchedulesLive] schedule list failed: #{inspect(other)}")
-        acc
+      {:error, reason} ->
+        {acc, false, error_message(reason)}
     end
   end
 
@@ -657,18 +706,15 @@ defmodule PrismWeb.SchedulesLive do
 
   # `feed.list` answers no arguments and no result's content, so the page
   # has none to show.
+  # A refused read keeps no rows and says so.
   defp fetch_feeds(socket) do
-    feeds =
-      case call_tool(socket, "feed", %{"action" => "list"}) do
-        {:ok, %{feeds: list}} when is_list(list) ->
-          list
+    case call_tool(socket, "feed", %{"action" => "list"}) do
+      {:ok, %{feeds: list}} when is_list(list) ->
+        assign(socket, feeds: list, feeds_unread: nil)
 
-        other ->
-          Logger.warning("[SchedulesLive] feed list failed: #{inspect(other)}")
-          []
-      end
-
-    assign(socket, :feeds, feeds)
+      {:error, reason} ->
+        assign(socket, feeds: [], feeds_unread: error_message(reason))
+    end
   end
 
   defp interval_label(1), do: "Every minute"
@@ -910,7 +956,15 @@ defmodule PrismWeb.SchedulesLive do
 
       <.card>
         <div :if={@loading} class="py-8 text-center text-gray-500">Loading...</div>
-        <div :if={!@loading && @schedules == []} class="py-8">
+        <p
+          :if={@schedules_unread}
+          class="py-4 text-sm text-red-400"
+          data-test="schedules-unread"
+          role="alert"
+        >
+          {if @schedules == [], do: "The schedules", else: "The rest of the schedules"} could not be read: {@schedules_unread}
+        </p>
+        <div :if={!@loading && @schedules == [] && !@schedules_unread} class="py-8">
           <.empty_state message="No schedules found" />
         </div>
         <div :if={!@loading && @schedules != []} class="overflow-x-auto">
@@ -995,7 +1049,14 @@ defmodule PrismWeb.SchedulesLive do
                       class="flex items-center gap-1"
                     >
                       <input type="hidden" name="schedule_id" value={f(sched, :schedule_id)} />
+                      <input type="hidden" name="definition" value={f(sched, :definition)} />
+                      <%!-- Each field is keyed by the definition it was drawn
+                      with: a row drawn again from a change made elsewhere
+                      replaces them whole, so a value typed into one, which
+                      the browser would keep, never goes out against a
+                      definition it was not drawn with. --%>
                       <select
+                        id={"missed-runs-#{f(sched, :schedule_id)}-#{f(sched, :definition)}"}
                         name="missed_runs"
                         class="rounded bg-gray-800 border border-gray-700 px-2 py-1 text-xs text-white"
                       >
@@ -1007,6 +1068,7 @@ defmodule PrismWeb.SchedulesLive do
                         </option>
                       </select>
                       <input
+                        id={"catch-up-#{f(sched, :schedule_id)}-#{f(sched, :definition)}"}
                         name="catch_up_limit"
                         type="number"
                         min="1"
@@ -1108,7 +1170,15 @@ defmodule PrismWeb.SchedulesLive do
       <section id="feeds" class="space-y-3">
         <h2 class="text-sm font-semibold uppercase tracking-wider text-gray-400">Feeds</h2>
         <.card>
-          <div :if={!@loading && @feeds == []} class="py-8">
+          <p
+            :if={@feeds_unread}
+            class="py-4 text-sm text-red-400"
+            data-test="feeds-unread"
+            role="alert"
+          >
+            The feeds could not be read: {@feeds_unread}
+          </p>
+          <div :if={!@loading && @feeds == [] && !@feeds_unread} class="py-8">
             <.empty_state message="No feeds" />
           </div>
           <div :if={@feeds != []} class="overflow-x-auto">

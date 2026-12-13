@@ -17,6 +17,7 @@ func init() {
 	scheduleUpdateCmd.Flags().String("cron", "", "New cron expression")
 	scheduleUpdateCmd.Flags().String("input", "", "The call each fire runs: {\"function\": name, \"args\": {…}}")
 	addMissedRunsFlags(scheduleUpdateCmd)
+	scheduleListCmd.Flags().Int("offset", 0, "How many of the newest schedules to pass over first")
 
 	scheduleCmd.AddCommand(scheduleListCmd)
 	scheduleCmd.AddCommand(scheduleGetCmd)
@@ -37,15 +38,29 @@ var scheduleCmd = &cobra.Command{
 
 var scheduleListCmd = &cobra.Command{
 	Use:   "list",
-	Short: "List cron schedules",
+	Short: "List cron schedules, newest first, a page at a time",
+	Example: `  cyfr schedule list
+  cyfr schedule list --offset 25`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
 
-		result, err := client.CallTool(cmd.Context(), ops.Schedule, ops.ScheduleListArgs{})
+		toolArgs := ops.ScheduleListArgs{}
+		if cmd.Flags().Changed("offset") {
+			v, _ := cmd.Flags().GetInt("offset")
+			toolArgs.Offset = ops.Value(v)
+		}
+		result, err := client.CallTool(cmd.Context(), ops.Schedule, toolArgs)
 		if err != nil {
 			return handleToolError(err)
 		}
-		return renderResult(result)
+		if err := renderResult(result); err != nil {
+			return err
+		}
+		// The page is not the whole: the owner says when more remain.
+		if more, _ := result["more"].(bool); more && !flagJSON {
+			fmt.Printf("More schedules remain: cyfr schedule list --offset %v\n", result["next_offset"])
+		}
+		return nil
 	},
 }
 
@@ -70,6 +85,7 @@ var scheduleUpdateCmd = &cobra.Command{
 	Use:   "update <id|name>",
 	Short: "Update a cron schedule",
 	Long: "Update one or more fields of an existing schedule: its name, time, the call each fire runs and missed-run policy. Only explicitly set flags are sent. " +
+		"The schedule is read first and the update carries the definition read, so a change made by anyone since is refused, never overwritten. " +
 		"What a schedule runs changes on CYFR's Schedules page, or with the schedule tool's update and its reference.",
 	Example: `  cyfr schedule update my-schedule --cron "0 */2 * * *"
   cyfr schedule update my-schedule --name new-name
@@ -80,7 +96,16 @@ var scheduleUpdateCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
 
-		toolArgs := ops.ScheduleUpdateArgs{ScheduleId: args[0]}
+		read, err := client.CallTool(cmd.Context(), ops.Schedule, ops.ScheduleGetArgs{ScheduleId: args[0]})
+		if err != nil {
+			return handleToolError(err)
+		}
+		definition, _ := read["definition"].(string)
+		id, _ := read["schedule_id"].(string)
+
+		// The schedule read, by its id: never the name again, which a
+		// schedule made since under it would answer to.
+		toolArgs := ops.ScheduleUpdateArgs{ScheduleId: id, Definition: definition}
 		if cmd.Flags().Changed("name") {
 			v, _ := cmd.Flags().GetString("name")
 			toolArgs.Name = ops.Value(v)
@@ -173,7 +198,7 @@ var scheduleDeleteCmd = &cobra.Command{
 		if flagJSON {
 			output.JSON(result)
 		} else {
-			fmt.Println("Schedule deleted.")
+			fmt.Printf("Deleted the schedule %s.\n", str(result["name"]))
 		}
 		return nil
 	},
@@ -189,16 +214,16 @@ func addMissedRunsFlags(cmd *cobra.Command) {
 // missedRunsFlags reads the two flags as set: one not given is not sent, so
 // an update keeps what the schedule holds. The tool decides what a policy
 // and a limit may be, and refuses a catch_up without one.
-func missedRunsFlags(cmd *cobra.Command) (ops.Field[string], ops.Field[int]) {
+func missedRunsFlags(cmd *cobra.Command) (ops.Field[string], ops.Field[*int]) {
 	var policy ops.Field[string]
-	var limit ops.Field[int]
+	var limit ops.Field[*int]
 	if cmd.Flags().Changed("missed-runs") {
 		v, _ := cmd.Flags().GetString("missed-runs")
 		policy = ops.Value(v)
 	}
 	if cmd.Flags().Changed("catch-up-limit") {
 		v, _ := cmd.Flags().GetInt("catch-up-limit")
-		limit = ops.Value(v)
+		limit = ops.Value(&v)
 	}
 	return policy, limit
 }

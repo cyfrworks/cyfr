@@ -3308,7 +3308,7 @@ async function stepRequest(page, name) {
   const made = await ask({ op: "schedule", name: `proof-request-${name}` });
   if (!made || !made.id) throw new Error(`the request step's schedule was not made: ${JSON.stringify(made)}`);
   const renamed = `proof-renamed-${name}`;
-  await full.frame.evaluate(([id, to]) => window.__app.target(id, to), [made.id, renamed]);
+  await full.frame.evaluate(([id, to, read]) => window.__app.target(id, to, read), [made.id, renamed, made.definition]);
 
   const decisions = () => full.frame.evaluate(() => window.__app.decisions());
   const nameNow = async () => ((await ask({ op: "schedule_name", id: made.id })) || {}).name;
@@ -3439,7 +3439,7 @@ async function cardDoubleClick(page, name, full) {
   const kept = `proof-double-${name}`;
   const made = await ask({ op: "schedule", name: kept });
   if (!made || !made.id) throw new Error(`the double-click step's schedule was not made: ${JSON.stringify(made)}`);
-  await full.frame.evaluate(([id, to]) => window.__app.target(id, to), [made.id, `proof-double-renamed-${name}`]);
+  await full.frame.evaluate(([id, to, read]) => window.__app.target(id, to, read), [made.id, `proof-double-renamed-${name}`, made.definition]);
   await page.evaluate(cardRecorder("system-layer-desktop"));
   const decisions = () => full.frame.evaluate(() => window.__app.decisions());
   const raisedCard = () => lib.waitFor(async () => {
