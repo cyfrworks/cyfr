@@ -256,6 +256,26 @@ defmodule Aqua.Providers.WorkspaceTest do
     turn
   end
 
+  # `turn` running, as the loop runs a turn before it reports: started
+  # while it waits to start, as it stands otherwise.
+  defp running!(ctx, turn) do
+    {:ok, current} = Tape.turn(ctx, turn.id)
+
+    case current.status do
+      "accepted" ->
+        {:ok, started} =
+          Tape.start_turn(ctx, current, %{
+            grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
+            recovery_limit: 3
+          })
+
+        started
+
+      _running_or_over ->
+        current
+    end
+  end
+
   defp outcome(ctx, %Prima.OutboxRecord{} = record) do
     Arca.ConsumerReceipts.outcome(actor(ctx), "crew_delivery", Prima.OutboxRecord.source(record))
   end
@@ -295,7 +315,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       })
 
     {:ok, _} =
-      Tape.report_workspace(ctx, turn, "done", %{
+      Tape.report_workspace(ctx, running!(ctx, turn), "done", %{
         summary: "Charted.",
         attachments: [%{"message_id" => chart, "stored_name" => ref["stored_name"]}]
       })
@@ -743,10 +763,10 @@ defmodule Aqua.Providers.WorkspaceTest do
       turn = work!(ctx, workspace)
 
       assert {:ok, %{workspace_state: "done"}} =
-               Tape.report_workspace(ctx, turn, "done", %{summary: "Done."})
+               Tape.report_workspace(ctx, running!(ctx, turn), "done", %{summary: "Done."})
 
-      assert {:error, {:workspace_state, "done"}} =
-               Tape.report_workspace(ctx, turn, "done", %{summary: "again"})
+      assert {:error, :reported} =
+               Tape.report_workspace(ctx, running!(ctx, turn), "done", %{summary: "again"})
 
       assert [%{snapshot: %{"outcome" => "done", "summary" => "Done."}}] =
                records(ctx, "workspace_report")
@@ -844,7 +864,7 @@ defmodule Aqua.Providers.WorkspaceTest do
          %{ctx: ctx, daily: daily} do
       workspace = open!(ctx, daily)
       first = work!(ctx, workspace)
-      {:ok, _} = Tape.report_workspace(ctx, first, "done", %{summary: "Done."})
+      {:ok, _} = Tape.report_workspace(ctx, running!(ctx, first), "done", %{summary: "Done."})
       stop!(ctx, first)
       assert thread(ctx, workspace.id).workspace_state == "done"
       reported = records(ctx, "workspace_report")
@@ -878,7 +898,7 @@ defmodule Aqua.Providers.WorkspaceTest do
          %{ctx: ctx, daily: daily} do
       workspace = open!(ctx, daily)
       first = work!(ctx, workspace)
-      {:ok, _} = Tape.report_workspace(ctx, first, "done", %{summary: "Done."})
+      {:ok, _} = Tape.report_workspace(ctx, running!(ctx, first), "done", %{summary: "Done."})
       assert thread(ctx, workspace.id).workspace_state == "done"
       stop!(ctx, first)
 
@@ -886,7 +906,9 @@ defmodule Aqua.Providers.WorkspaceTest do
       assert thread(ctx, workspace.id).workspace_state == "open"
 
       {:ok, _} =
-        Tape.report_workspace(ctx, turn!(ctx, workspace.id), "done", %{summary: "Done again."})
+        Tape.report_workspace(ctx, running!(ctx, turn!(ctx, workspace.id)), "done", %{
+          summary: "Done again."
+        })
 
       assert thread(ctx, workspace.id).workspace_state == "done"
 
@@ -965,7 +987,10 @@ defmodule Aqua.Providers.WorkspaceTest do
       # What the reporting turn read: another thread's posts.
       read!(turn, ["thr_moon"])
       {:ok, turn} = Tape.turn(ctx, turn.id)
-      {:ok, _} = Tape.report_workspace(ctx, turn, "done", %{summary: "Full moon tonight."})
+
+      {:ok, _} =
+        Tape.report_workspace(ctx, running!(ctx, turn), "done", %{summary: "Full moon tonight."})
+
       stop!(ctx, turn)
 
       assert %{} = Crew.drain_all(Instances.a())
@@ -984,7 +1009,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       :ok = Aqua.put_reading(Instances.a(), ctx.user_id, %{"time_zone" => @west})
       workspace = open!(ctx, daily)
       turn = turn!(ctx, workspace.id)
-      {:ok, _} = Tape.report_workspace(ctx, turn, "done", %{summary: "Done."})
+      {:ok, _} = Tape.report_workspace(ctx, running!(ctx, turn), "done", %{summary: "Done."})
       stop!(ctx, turn)
       {:ok, before} = Aqua.Day.current(ctx)
 
@@ -1048,7 +1073,7 @@ defmodule Aqua.Providers.WorkspaceTest do
         })
 
       {:ok, _} =
-        Tape.report_workspace(ctx, turn, "done", %{
+        Tape.report_workspace(ctx, running!(ctx, turn), "done", %{
           summary: "Charted.",
           attachments: [%{"message_id" => chart, "stored_name" => chart_ref["stored_name"]}]
         })
@@ -1207,7 +1232,7 @@ defmodule Aqua.Providers.WorkspaceTest do
         })
 
       {:ok, _} =
-        Tape.report_workspace(ctx, turn, "done", %{
+        Tape.report_workspace(ctx, running!(ctx, turn), "done", %{
           summary: "Charted.",
           attachments: [%{"message_id" => chart, "stored_name" => ref["stored_name"]}]
         })
@@ -1251,7 +1276,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       assert {:ok, %{"applied" => 1}} = drain(ctx)
       [%{turn_id: turn_id}] = Enum.filter(rows(ctx, workspace.id), &(&1.kind == "opening"))
       await_status(ctx, turn_id, "completed")
-      assert %{workspace_state: "done", workspace_outcome: "done"} = thread(ctx, workspace.id)
+      assert %{workspace_state: "done"} = thread(ctx, workspace.id)
 
       # The report's delivery wakes Aqua's daily turn, which writes the
       # follow-up into the workspace thread as its own line.
@@ -1266,14 +1291,15 @@ defmodule Aqua.Providers.WorkspaceTest do
       assert [_, %{sent_by: "aqua", author: "aqua"}] =
                Enum.filter(rows(ctx, workspace.id), &(&1.kind == "opening"))
 
-      assert %{workspace_outcome: "done"} = thread(ctx, workspace.id)
+      # Aqua's follow-up waits for its turn: work that can run.
+      assert %{workspace_state: "open"} = thread(ctx, workspace.id)
 
       assert {:ok, %{"applied" => 1}} = drain(ctx)
       [_, %{turn_id: follow_up}] = Enum.filter(rows(ctx, workspace.id), &(&1.kind == "opening"))
       await_status(ctx, follow_up, "completed")
 
-      refute TurnStorage.at_work?(actor(ctx), workspace.id)
-      assert %{workspace_state: "done", workspace_outcome: "done"} = thread(ctx, workspace.id)
+      refute TurnStorage.stop_ends?(actor(ctx), workspace.id)
+      assert %{workspace_state: "done"} = thread(ctx, workspace.id)
     end
   end
 
@@ -1346,7 +1372,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       reporter = work!(ctx, workspace)
 
       {:ok, _} =
-        Tape.report_workspace(ctx, reporter, "done", %{
+        Tape.report_workspace(ctx, running!(ctx, reporter), "done", %{
           summary: "Charted.",
           attachments: [%{"message_id" => chart, "stored_name" => ref["stored_name"]}]
         })
@@ -1368,7 +1394,11 @@ defmodule Aqua.Providers.WorkspaceTest do
     test "deleting a workspace thread removes its pointer and reports, voids its queued deliveries, and in a thread that read it deletes the later compactions, clears the session and stops the turn that read it",
          %{ctx: ctx, daily: daily} do
       workspace = open!(ctx, daily)
-      {:ok, _} = Tape.report_workspace(ctx, turn!(ctx, workspace.id), "done", %{summary: "Done."})
+
+      {:ok, _} =
+        Tape.report_workspace(ctx, running!(ctx, turn!(ctx, workspace.id)), "done", %{
+          summary: "Done."
+        })
 
       # A report landed earlier on the daily thread, by its row.
       {:ok, _} =
@@ -1443,7 +1473,11 @@ defmodule Aqua.Providers.WorkspaceTest do
          %{ctx: ctx, daily: daily} do
       working = open!(ctx, daily, %{"title" => "Working"})
       finished = open!(ctx, daily, %{"title" => "Finished"})
-      {:ok, _} = Tape.report_workspace(ctx, work!(ctx, finished), "done", %{summary: "Done."})
+
+      {:ok, _} =
+        Tape.report_workspace(ctx, running!(ctx, work!(ctx, finished)), "done", %{
+          summary: "Done."
+        })
 
       for turn <-
             Arca.Repo.all(from(t in Arca.Schemas.Turn, where: t.athanor_id == ^ctx.athanor_id)),
@@ -2030,7 +2064,7 @@ defmodule Aqua.Providers.WorkspaceTest do
           payload: %{"post" => true}
         })
 
-      {:ok, _} = Tape.report_workspace(ctx, turn, "done", %{summary: "Done."})
+      {:ok, _} = Tape.report_workspace(ctx, running!(ctx, turn), "done", %{summary: "Done."})
 
       {:ok, listed} = Workspace.records(ctx)
       assert listed |> Enum.map(& &1.id) |> Enum.sort() == Enum.sort([working.id, finished.id])

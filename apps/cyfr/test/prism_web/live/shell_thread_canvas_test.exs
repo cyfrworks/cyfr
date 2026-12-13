@@ -1140,6 +1140,11 @@ defmodule PrismWeb.ShellThreadCanvasTest do
 
       assert length(held) == 4
 
+      # Its work done as the product does it: a turn the person's line
+      # starts reports Done and ends.
+      :ok = done!(person, moon.id)
+
+      assert {:ok, {:turn, _}} = Arca.TurnStorage.workspace_cause(actor, moon.id)
       {:ok, _} = Arca.ThreadStorage.archive(actor, moon.id)
 
       for view <- [second, again] do
@@ -2158,5 +2163,27 @@ defmodule PrismWeb.ShellThreadCanvasTest do
     end
 
     assert subjects(view) == ["daily", id]
+  end
+
+  # Workspace thread `id`'s work done as the product does it: a turn the
+  # person's line starts reports Done and ends.
+  defp done!(ctx, id) do
+    actor = Sanctum.Context.actor(ctx)
+
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(actor, id, %{
+        message: %{author: actor.user_id, sent_by: "person", content: "wrap it up"},
+        turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
+      })
+
+    {:ok, turn} =
+      Aqua.Tape.start_turn(ctx, turn, %{
+        grant: Cyfr.Test.AttemptFixtures.grant(actor.athanor_id),
+        recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
+      })
+
+    {:ok, _} = Aqua.Tape.report_workspace(ctx, turn, "done", %{summary: "Done."})
+    {:ok, _} = Aqua.Tape.finish(ctx, turn, "completed")
+    :ok
   end
 end

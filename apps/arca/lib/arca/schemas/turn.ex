@@ -16,6 +16,16 @@ defmodule Arca.Schemas.Turn do
   interactive crew job for can steer it even when Aqua is its sender.
   `asking_thread_id` and `request_id` give a crew job's reply address.
   The turn's terminal write records its reply for that address.
+
+  A turn of a workspace thread's room records how it ended its room's
+  work on its own row (`ended_as`, `endings/0`): `done` as its report
+  said, `stopped` by the person's act, `error` when Aqua could not run
+  it, at the room's position then (`ended_seq`, the workspace thread's
+  highest `seq` at that write), and the order the room recorded it in
+  (`ended_order`, one more than the highest of the room's turns, read
+  under the store's one write lock, so no two of a room tie). All three
+  are null on a turn that ended nothing (`Arca.TurnStorage`'s "Workspace
+  threads").
   """
 
   use Ecto.Schema
@@ -23,6 +33,12 @@ defmodule Arca.Schemas.Turn do
   @primary_key {:id, :string, autogenerate: false}
 
   @type t :: %__MODULE__{}
+
+  @endings ~w(done stopped error)
+
+  @doc "How a turn ended its room's work, the `turns_ended_as_known` check's."
+  @spec endings() :: [String.t()]
+  def endings, do: @endings
 
   schema "turns" do
     field :athanor_id, :string
@@ -53,6 +69,9 @@ defmodule Arca.Schemas.Turn do
     field :options, :string
     field :window_upto_seq, :integer
     field :paused_at, :utc_datetime_usec
+    field :ended_as, :string
+    field :ended_seq, :integer
+    field :ended_order, :integer
     # How the turn was started (`Prima.Origin`'s wire spelling), written
     # when it is accepted.
     field :origin, :string
