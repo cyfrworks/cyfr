@@ -829,6 +829,7 @@ defmodule Cyfr.BoundariesTest do
                of_tincture: 3,
                offered: 1,
                revoke_tincture: 4,
+               revoked_with_tincture: 2,
                sweep_usage: 1,
                visit_in: 3
              ]
@@ -843,6 +844,7 @@ defmodule Cyfr.BoundariesTest do
       assert Enum.sort(reached) == [
                {"Compendium.Cascade", :of_tincture, 3},
                {"Compendium.Cascade", :revoke_tincture, 4},
+               {"Compendium.Registry", :revoked_with_tincture, 2},
                {"Cyfr.Instances.Owner", :announce_each, 4},
                {"Cyfr.RetentionScheduler", :sweep_usage, 1},
                {"PrismWeb.ShellLive", :offered, 1},
