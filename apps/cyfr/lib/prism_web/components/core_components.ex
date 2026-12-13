@@ -35,16 +35,14 @@ defmodule PrismWeb.CoreComponents do
       data-kind={@kind}
       phx-click={dismiss(@kind, @message)}
       class={[
-        "rounded-lg px-4 py-3 text-sm flex items-center justify-between cursor-pointer transition-opacity duration-500 shadow-lg",
+        "rounded-lg px-4 py-3 text-sm flex items-center justify-between cursor-pointer transition-opacity duration-500 shadow-lg wrap-anywhere",
         @kind == :info && "bg-blue-900/80 text-blue-300 border border-blue-800",
         @kind == :error && "bg-red-900/80 text-red-300 border border-red-800",
         @kind == :warning && "bg-yellow-900/80 text-yellow-300 border border-yellow-800"
       ]}
       role="alert"
     >
-      <span class="min-w-0 wrap-anywhere">
-        <.said_line id={(@id || "flash-#{@kind}") <> "-said"} line={@message} />
-      </span>
+      <span><.said_line id={(@id || "flash-#{@kind}") <> "-said"} line={@message} /></span>
       <%!-- The keyboard's way to the dismissal, which the flash's own
            click sends too. --%>
       <button
