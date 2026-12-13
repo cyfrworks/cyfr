@@ -1754,7 +1754,10 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       theirs = key_entry!(owner.ctx, "theirs")
 
       share =
-        Arca.Test.Shares.share!(owner.actor, theirs.id, %{audience: "thread", thread_id: thread.id})
+        Arca.Test.Shares.share!(owner.actor, theirs.id, %{
+          audience: "thread",
+          thread_id: thread.id
+        })
 
       {view, _run, ref} = ask_for_key!(setup, nil)
       assert has_element?(view, chosen("share_id:" <> share.id))
@@ -1867,7 +1870,11 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       refute has_element?(view, ~s([data-test="prompt-dismiss"]))
 
       for choice <- ~w(allow_once allow_always_this_caller), do: send_choice(view, ref, choice)
-      view |> with_target("#system-layer") |> render_click("dismiss", %{"id" => Prompt.question_id(ref)})
+
+      view
+      |> with_target("#system-layer")
+      |> render_click("dismiss", %{"id" => Prompt.question_id(ref)})
+
       refute_received :answer_dispatched
       assert Q.row(setup.ctx, ref).state == "open"
 
@@ -1928,13 +1935,21 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
       reconnected = screen!(setup)
       shows!(reconnected, Prompt.question_id(ref))
-      reconnected |> with_target("#system-layer") |> render_click("hold_away", %{"refs" => [], "picks" => picks})
+
+      reconnected
+      |> with_target("#system-layer")
+      |> render_click("hold_away", %{"refs" => [], "picks" => picks})
+
       assert has_element?(reconnected, chosen(entry_value(second)))
 
       # A choice cleared stays cleared in the next layer.
       cleared = screen!(setup)
       shows!(cleared, Prompt.question_id(ref))
-      cleared |> with_target("#system-layer") |> render_click("hold_away", %{"refs" => [], "picks" => %{ref => ""}})
+
+      cleared
+      |> with_target("#system-layer")
+      |> render_click("hold_away", %{"refs" => [], "picks" => %{ref => ""}})
+
       assert entry_gone?(cleared)
       assert offered(cleared) == []
       end_views()

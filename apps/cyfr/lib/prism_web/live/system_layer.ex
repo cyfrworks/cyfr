@@ -2215,6 +2215,7 @@ defmodule PrismWeb.SystemLayer do
   # tab held chosen while it still offers it.
   defp hold_away(socket, refs, picks) do
     socket = assign(socket, :tab, %{away: refs, picks: picks})
+
     {queue, socket} =
       Enum.map_reduce(socket.assigns.queue, socket, fn prompt, socket ->
         {socket, prompt} = from_tab(socket, prompt)
