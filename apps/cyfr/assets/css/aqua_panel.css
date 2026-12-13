@@ -237,7 +237,7 @@
 
   .aqua-panel {
     --aqua-w: 100vw;
-    --aqua-h: min(100dvh - 3rem, max(18rem, (100dvh - 3rem) * 0.5));
+    --aqua-h: calc((100dvh - 3rem) * 0.75);
     --aqua-x: 0px;
     --aqua-y: calc(100dvh - var(--aqua-h));
     border-radius: 20px 20px 0 0;
@@ -256,7 +256,7 @@
 
   .aqua-afloat {
     --aqua-w: 100vw;
-    --aqua-h: min(100dvh - 3rem, max(18rem, (100dvh - 3rem) * 0.5));
+    --aqua-h: calc((100dvh - 3rem) * 0.75);
     --aqua-x: 0px;
     --aqua-y: calc(100dvh - var(--canvas-shelf-height) - var(--aqua-h));
   }
