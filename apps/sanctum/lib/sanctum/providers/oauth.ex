@@ -93,7 +93,6 @@ defmodule Sanctum.Providers.OAuth do
           kind: :destructive,
           planes: [:external],
           consent: :interactive,
-          destroys: "provider",
           words: %{
             title: "Remove the sign-in app of the provider",
             sentence:

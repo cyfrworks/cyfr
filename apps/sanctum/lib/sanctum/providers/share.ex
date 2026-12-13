@@ -192,7 +192,6 @@ defmodule Sanctum.Providers.Share do
           [
             kind: :destructive,
             reduces_authority: true,
-            destroys: "share_id",
             describe: {__MODULE__, :described_revoke},
             words: %{
               title: "Revoke the share",

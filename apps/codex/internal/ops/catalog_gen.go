@@ -400,10 +400,7 @@ type Destroy struct {
 
 // Destroys holds each operation that declares what it destroys, by
 // tool.action.
-var Destroys = map[string]Destroy{
-	"oauth.delete_client": {Arg: "provider", Sentence: "Accounts at this provider that connect through it cannot refresh their tokens until another app is set.", Labels: map[string]string{"provider": "Provider"}},
-	"share.revoke":        {Arg: "share_id", Sentence: "The next request through it is refused, its visits end, and what was allowed to use it asks again.", Labels: map[string]string{"offered_to": "Offered to", "shared": "Shared", "visits": "Visits ended"}},
-}
+var Destroys = map[string]Destroy{}
 
 // AquaCreateArgs carries arguments for aqua.create.
 type AquaCreateArgs struct {
