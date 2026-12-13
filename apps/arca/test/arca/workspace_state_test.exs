@@ -141,6 +141,13 @@ defmodule Arca.WorkspaceStateTest do
       assert reports(a) == []
     end
 
+    test "a queued turn's report is refused: it is not running", %{actor: a, w: w} do
+      q = person_turn!(a, w)
+      assert %{status: "accepted"} = turn(a, q)
+      assert {:error, :not_running} = report(a, q)
+      assert reports(a) == []
+    end
+
     test "a crew pause hides neither the running turn's report nor its second report's " <>
            "refusal",
          %{actor: a, w: w, t: t} do
