@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/cyfr/codex/internal/refusal"
 )
 
 func TestNewClient(t *testing.T) {
@@ -132,29 +134,84 @@ func TestCallTool_PlainText(t *testing.T) {
 	}
 }
 
+// A failed result is the tool's refusal whatever the rest of it holds: its
+// class read only from a _meta object holding a string under the key, its
+// sentence the first block's text.
 func TestCallTool_IsError(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		resp := JSONRPCResponse{
-			JSONRPC: "2.0",
-			ID:      1,
-			Result: map[string]any{
-				"content": []map[string]any{
-					{"type": "text", "text": "permission denied"},
-				},
-				"isError": true,
-			},
-		}
-		json.NewEncoder(w).Encode(resp)
-	}))
-	defer srv.Close()
-
-	c := NewClient(srv.URL)
-	_, err := c.CallTool(t.Context(), "test-tool", nil)
-	if err == nil {
-		t.Fatal("expected error for isError response")
+	cases := []struct {
+		why          string
+		result       map[string]any
+		class, words string
+	}{
+		{"a failed result", map[string]any{
+			"content": []map[string]any{{"type": "text", "text": "permission denied"}}, "isError": true,
+		}, "", "permission denied"},
+		{"its class", map[string]any{
+			"content": []map[string]any{{"type": "text", "text": "permission denied"}}, "isError": true,
+			"_meta": map[string]any{RefusalClassKey: "forbidden"},
+		}, "forbidden", "permission denied"},
+		{"a _meta that is an array", map[string]any{
+			"content": []map[string]any{{"type": "text", "text": "permission denied"}}, "isError": true,
+			"_meta": []any{},
+		}, "", "permission denied"},
+		{"a _meta that is a string", map[string]any{
+			"content": []map[string]any{{"type": "text", "text": "permission denied"}}, "isError": true,
+			"_meta": "forbidden",
+		}, "", "permission denied"},
+		{"a class that is not a string", map[string]any{
+			"content": []map[string]any{{"type": "text", "text": "permission denied"}}, "isError": true,
+			"_meta": map[string]any{RefusalClassKey: 7},
+		}, "", "permission denied"},
+		{"content that is not an array", map[string]any{
+			"content": "permission denied", "isError": true, "_meta": map[string]any{RefusalClassKey: "forbidden"},
+		}, "forbidden", "tool returned error"},
+		{"a first block whose text is not a string", map[string]any{
+			"content": []map[string]any{{"type": "text", "text": 7}}, "isError": true,
+		}, "", "tool returned error"},
+		{"no content", map[string]any{"isError": true}, "", "tool returned error"},
+		{"null content", map[string]any{"content": nil, "isError": true}, "", "tool returned error"},
+		{"a null _meta", map[string]any{
+			"content": []map[string]any{{"type": "text", "text": "permission denied"}}, "isError": true, "_meta": nil,
+		}, "", "permission denied"},
+		{"a null class", map[string]any{
+			"content": []map[string]any{{"type": "text", "text": "permission denied"}}, "isError": true,
+			"_meta": map[string]any{RefusalClassKey: nil},
+		}, "", "permission denied"},
 	}
-	if !strings.Contains(err.Error(), "permission denied") {
-		t.Errorf("expected error containing 'permission denied', got %q", err.Error())
+
+	for _, c := range cases {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			json.NewEncoder(w).Encode(JSONRPCResponse{JSONRPC: "2.0", ID: 1, Result: c.result})
+		}))
+		result, err := NewClient(srv.URL).CallTool(t.Context(), "test-tool", nil)
+		srv.Close()
+
+		var refused *refusal.Error
+		if !errors.As(err, &refused) {
+			t.Errorf("%s: answered %v, %v, not a refusal", c.why, result, err)
+			continue
+		}
+		if refused.Class != c.class || refused.Message != c.words {
+			t.Errorf("%s: refused %q, %q, not %q, %q", c.why, refused.Class, refused.Message, c.class, c.words)
+		}
+	}
+}
+
+// An isError that is not a boolean, null among them, is no answer to read,
+// never a success.
+func TestCallTool_IsErrorNotABoolean(t *testing.T) {
+	for _, flag := range []any{"true", nil} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			json.NewEncoder(w).Encode(JSONRPCResponse{JSONRPC: "2.0", ID: 1, Result: map[string]any{
+				"content": []map[string]any{{"type": "text", "text": `{"status":"ok"}`}}, "isError": flag,
+			}})
+		}))
+		result, err := NewClient(srv.URL).CallTool(t.Context(), "test-tool", nil)
+		srv.Close()
+
+		if err == nil || result != nil {
+			t.Errorf("isError %#v: answered %v, %v, not an error", flag, result, err)
+		}
 	}
 }
 

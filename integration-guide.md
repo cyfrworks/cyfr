@@ -397,9 +397,11 @@ refusal: a failed validation of the arguments, an unknown tool or a missing
 `name` is `-32602` at HTTP 400. An authentication, permission or confirmation
 refusal keeps its code wherever it was raised. Everything else a tool refuses
 once it ran arrives as a **successful** JSON-RPC response whose
-`result.isError` is `true` and whose content carries the sentence —
-including an entry that does not resolve and a registry that is
-unreachable. Branch on `result.isError` for those, not on a code.
+`result.isError` is `true`, whose content carries the sentence, and whose
+`result._meta["cyfr/refusalClass"]` names the refusal's class, such as
+`invalid_argument`, `not_found` or `unavailable` — including an entry that
+does not resolve and a registry that is unreachable. Branch on
+`result.isError` and that class for those, not on a code.
 
 **Standard codes.** JSON-RPC's own, and the ones MCP reserves:
 

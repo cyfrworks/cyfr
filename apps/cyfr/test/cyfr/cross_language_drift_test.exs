@@ -458,7 +458,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/locus/runner/tests/requests.rs", ~w(fetch_refusals)},
       {"apps/locus/runner/tests/vectors.rs",
        ~w(fetch_types any_types import_types invoke_types invoke_passed_on)},
-      {"apps/prima/test/prima/wit_response_vectors_test.exs", ~w(envelope fallback)}
+      {"apps/prima/test/prima/wit_response_vectors_test.exs",
+       ~w(envelope fallback encode_error safe_encode render)}
     ],
     "host_api.json" => [
       {"apps/cyfr/test/opus/host/attached_fetch_test.exs", ~w(version calls)},
@@ -666,9 +667,9 @@ defmodule Cyfr.CrossLanguageDriftTest do
     ],
     "mcp_wire.json" => [
       {"apps/codex/internal/mcp/wire_vectors_test.go",
-       ~w(protocol_version supported meta header_values named_subject error_codes consent_tags consent_errors)},
+       ~w(protocol_version supported meta header_values named_subject error_codes consent_tags consent_errors tool_errors)},
       {"apps/prima/test/prima/mcp/wire_vectors_test.exs",
-       ~w(protocol_version supported meta error_codes consent_tags)}
+       ~w(protocol_version supported meta header_values header_refused named_subject error_codes consent_tags consent_errors tool_errors)}
     ],
     "model_chat.json" => [
       {"apps/cyfr/test/aqua/model_chat_test.exs", ~w(calls results normalizations)},
@@ -910,7 +911,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       ext when ext in [".py", ".sh"] -> [~r/\["#{key}"\]/, ~r/\.get\("#{key}"/]
       ".mjs" -> [~r/\.#{key}\b/, ~r/\["#{key}"\]/]
       ".rs" -> [~r/\["#{key}"\]/, ~r/\("#{key}"\)/]
-      _elixir -> [~r/\["#{key}"\]/, ~r/"#{key}" =>/, ~r/"#{key}"\)/]
+      _elixir -> [~r/\["#{key}"\]/, ~r/"#{key}" =>/, ~r/"#{key}"\)/, ~r/\bcases!\("#{key}",/]
     end
   end
 

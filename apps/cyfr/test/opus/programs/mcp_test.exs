@@ -520,7 +520,8 @@ defmodule Opus.Programs.McpTest do
                {:ok,
                 %{
                   "content" => [%{"type" => "text", "text" => "Unknown tool: github__search"}],
-                  "isError" => true
+                  "isError" => true,
+                  "_meta" => %{Prima.MCP.Protocol.meta_refusal_class_key() => "internal"}
                 }}
     end
   end
