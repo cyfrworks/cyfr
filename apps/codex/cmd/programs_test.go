@@ -32,3 +32,30 @@ func TestProgramsAndConnectionsListTheirOwnTool(t *testing.T) {
 		}
 	}
 }
+
+// A refresh with no name is the batch, sent named: all: true, never an
+// omitted name; with a name it names that one alone, a blank one included,
+// which the tool refuses.
+func TestProgramsAndConnectionsRefreshNameTheirScope(t *testing.T) {
+	for _, family := range []string{"programs", "connections"} {
+		for _, c := range []struct {
+			args []string
+			want map[string]any
+		}{
+			{nil, map[string]any{"action": "refresh", "all": true}},
+			{[]string{"gh"}, map[string]any{"action": "refresh", "name": "gh"}},
+			{[]string{""}, map[string]any{"action": "refresh", "name": ""}},
+		} {
+			srv := newCLIServer(t, "", `{"refreshed":[],"failed":[]}`)
+			if _, err := runCLI(t, srv, append([]string{family, "refresh"}, c.args...)...); err != nil {
+				t.Fatalf("cyfr %s refresh %q: %v", family, c.args, err)
+			}
+			if srv.count() != 1 {
+				t.Fatalf("cyfr %s refresh %q sent %d requests", family, c.args, srv.count())
+			}
+			if name, args := srv.call(0); name != family || !reflect.DeepEqual(args, c.want) {
+				t.Fatalf("cyfr %s refresh %q asked %s %v, want %v", family, c.args, name, args, c.want)
+			}
+		}
+	}
+}

@@ -202,7 +202,8 @@ defmodule Arca.IntegrationTest do
       {:ok, cleanup_result} =
         Sanctum.Gate.call_external("retention", ctx, %{
           "action" => "cleanup",
-          "cleanup_type" => "executions"
+          "cleanup_type" => "executions",
+          "dry_run" => false
         })
 
       assert cleanup_result.deleted == 2

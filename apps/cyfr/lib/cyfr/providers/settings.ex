@@ -35,10 +35,11 @@ defmodule Cyfr.Providers.Settings do
 
     revision =
       Arg.new("revision", :integer,
+        required: true,
         min: 0,
         description:
           "The store revision the change is made against, as list answered it; a write " <>
-            "made since refuses the change. Absent, the current revision"
+            "made since refuses the change"
       )
 
     [
@@ -91,18 +92,22 @@ defmodule Cyfr.Providers.Settings do
   def handle(
         "settings",
         %Context{} = ctx,
-        %{"action" => "set", "key" => key, "value" => value} = args
+        %{"action" => "set", "key" => key, "value" => value, "revision" => revision}
       )
-      when is_binary(key) do
-    case Settings.set(ctx, key, value, revision(args)) do
+      when is_binary(key) and is_integer(revision) do
+    case Settings.set(ctx, key, value, revision: revision) do
       {:ok, written} -> {:ok, written}
       {:error, reason} -> refuse(reason, key)
     end
   end
 
-  def handle("settings", %Context{} = ctx, %{"action" => "reset", "key" => key} = args)
-      when is_binary(key) do
-    case Settings.reset(ctx, key, revision(args)) do
+  def handle(
+        "settings",
+        %Context{} = ctx,
+        %{"action" => "reset", "key" => key, "revision" => revision}
+      )
+      when is_binary(key) and is_integer(revision) do
+    case Settings.reset(ctx, key, revision: revision) do
       {:ok, written} -> {:ok, written}
       {:error, reason} -> refuse(reason, key)
     end
@@ -111,6 +116,10 @@ defmodule Cyfr.Providers.Settings do
   def handle("settings", _ctx, %{"action" => "set", "key" => _key}),
     do: {:error, {:invalid_argument, "Missing required argument: value"}}
 
+  def handle("settings", _ctx, %{"action" => action, "key" => key})
+      when action in ["set", "reset"] and is_binary(key),
+      do: {:error, {:invalid_argument, "Missing required argument: revision"}}
+
   def handle("settings", _ctx, %{"action" => action}) when action in ["set", "reset"],
     do: {:error, {:invalid_argument, "Missing required argument: key"}}
 
@@ -118,9 +127,6 @@ defmodule Cyfr.Providers.Settings do
     do: {:error, {:unknown_action, "settings.#{action}"}}
 
   def handle(tool, _ctx, _args), do: {:error, {:not_found, "Tool", tool}}
-
-  defp revision(%{"revision" => revision}) when is_integer(revision), do: [revision: revision]
-  defp revision(_args), do: []
 
   defp refuse(:unknown_key, key), do: {:error, {:not_found, "Setting", key}}
 

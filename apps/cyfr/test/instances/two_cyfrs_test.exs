@@ -204,7 +204,7 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
         token = session!(a, :a)
         twin_session!(token, b, :b)
         before = snapshot(b)
-        set = %{"action" => "set", "key" => @setting, "value" => "77"}
+        set = %{"action" => "set", "key" => @setting, "value" => "77", "revision" => revision(a)}
 
         for side <- if(first == :a, do: [:a, :b], else: [:b, :a]) do
           answer = settings(side, token, set)
@@ -279,7 +279,13 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
 
       view_b = settings_page!(:b, cookie(b, token))
       refute has_element?(view_b, "#allowlist")
-      render_hook(view_b, "setting_save", %{"key" => @setting, "value" => "66"})
+
+      render_hook(view_b, "setting_save", %{
+        "key" => @setting,
+        "value" => "66",
+        "revision" => Integer.to_string(revision(b))
+      })
+
       assert Store.get(b, @setting) == {:error, :not_found}
 
       # A's cookie at B is no one's.
@@ -290,7 +296,7 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
       # never sees: they are held to no request of A's.
       unchanged!(b, before, :pages)
 
-      render_hook(view_a, "setting_save", %{"key" => @setting, "value" => "77"})
+      save!(view_a, "77")
       assert {:ok, %{value: 77}} = Store.get(a, @setting)
     end
   end
@@ -325,7 +331,7 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
       quiet_digest = snapshot(b)
       assert Instances.changed(elem(before, 0), elem(quiet_digest, 0)) == ["platform_settings"]
 
-      render_hook(view_a, "setting_save", %{"key" => @setting, "value" => "77"})
+      save!(view_a, "77")
 
       assert setting_shown(view_a) == "77"
       assert revision!(view_b) == at_b
@@ -335,7 +341,7 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
       # B's own change, saved on another of B's pages, which read the
       # quiet write: B's first page hears it and reads its listing again.
       other_b = settings_page!(:b, cookie(b, session!(b, :b)))
-      render_hook(other_b, "setting_save", %{"key" => @setting, "value" => "55"})
+      save!(other_b, "55")
       assert revision!(view_b) == quiet + 1
       assert setting_shown(view_b) == "55"
       assert {:ok, %{value: 77}} = Store.get(a, @setting)
@@ -750,6 +756,15 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
     {:ok, view, _html} = live(page_conn(side, session), settings_path())
     PrismWeb.ConnCase.settled_render(view)
     view
+  end
+
+  # The setting saved on `view`'s card, against the revision the card shows.
+  defp save!(view, value) do
+    render_hook(view, "setting_save", %{
+      "key" => @setting,
+      "value" => value,
+      "revision" => Integer.to_string(revision!(view))
+    })
   end
 
   defp revision!(view) do
