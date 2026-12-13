@@ -84,7 +84,8 @@ defmodule PrismWeb.CoreComponents do
   (`phx-connected`), since a page without it draws and does nothing else.
 
   It is centred and never wider than the screen less a gutter each side,
-  and a message's long words wrap within it.
+  and a message's long words wrap within it. It is never taller than the
+  screen below its place either: a long receipt scrolls inside it.
 
   `place` says whose group it is, as one document shows both: a page's
   (`:page`, its flashes `flash-<kind>`) stands under the top bar, the
@@ -100,8 +101,10 @@ defmodule PrismWeb.CoreComponents do
       id={"#{@place}-flashes"}
       class={[
         "fixed inset-x-4 mx-auto z-[99999] w-fit max-w-md space-y-2 pointer-events-auto",
-        @place == :page && "top-14",
-        @place == :desk && "bottom-[calc(var(--canvas-shelf-height)+1rem)]"
+        "overflow-y-auto overscroll-contain",
+        @place == :page && "top-14 max-h-[calc(100dvh-4.5rem)]",
+        @place == :desk &&
+          "bottom-[calc(var(--canvas-shelf-height)+1rem)] max-h-[calc(100dvh-var(--canvas-shelf-height)-2rem)]"
       ]}
     >
       <div
