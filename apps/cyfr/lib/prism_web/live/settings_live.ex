@@ -479,8 +479,10 @@ defmodule PrismWeb.SettingsLive do
          |> load_invitations()
          |> put_flash(:info, message)}
 
+      # The owner's sentence alone (a link used meanwhile says so), and the
+      # list read again, so a link that is no longer pending offers no Revoke.
       {:error, reason} ->
-        {:noreply, put_flash(socket, :error, "Could not revoke: #{error_message(reason)}")}
+        {:noreply, socket |> load_invitations() |> put_flash(:error, error_message(reason))}
     end
   end
 
@@ -1410,6 +1412,17 @@ defmodule PrismWeb.SettingsLive do
                 The people who run this CYFR: this allowlist, its invitations and its settings.
                 Making someone an administrator allows their account too. The last
                 administrator always keeps the mark. Each change asks you to confirm.
+              </p>
+              <%!-- The administrators come with the allowlist's read: one
+                   that failed is said here too, never an empty roster. --%>
+              <p
+                :if={@unread[:door]}
+                class="text-sm text-amber-300"
+                role="alert"
+                data-test="admins-unread"
+              >
+                The administrators could not be read with it; this list shows again once the
+                allowlist answers.
               </p>
               <ul class="divide-y divide-gray-800 text-sm">
                 <li
