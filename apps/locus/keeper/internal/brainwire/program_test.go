@@ -301,6 +301,24 @@ func TestAFailingUpdaterIsRefusedWithItsLastWords(t *testing.T) {
 	}
 }
 
+// The installer's and the updater's last words reach their refusal as
+// plain text, a terminal's colours taken out on that path too.
+func TestAFailingInstallerOrUpdaterIsRefusedInPlainWords(t *testing.T) {
+	const fail = `printf '\033[31mquota\033[0m exhausted\n' >&2; exit 1`
+	for _, installed := range []bool{false, true} {
+		home := scratchHome(t)
+		want := "Stand-in's installer failed: quota exhausted"
+		if installed {
+			put(t, home, ".local/bin/standin", "2.1.323")
+			want = "Stand-in's updater failed: quota exhausted"
+		}
+		got := update(t, program("standin", fail, fail, [3]int{1, 0, 0}), []string{"standin"}, home)
+		if got["t"] != "refused" || got["reason"] != want {
+			t.Errorf("refused with the plain words, %q: %q", want, got)
+		}
+	}
+}
+
 // alive says whether the process the updater left in `home`'s `child`
 // still runs.
 func alive(t *testing.T, home string) bool {
