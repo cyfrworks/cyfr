@@ -292,7 +292,7 @@ func TestWebhookRevoke_WithNoTerminalPrintsWhatWent(t *testing.T) {
 	if err != nil || srv.count() != 1 {
 		t.Fatalf("%d calls, err = %v", srv.count(), err)
 	}
-	for _, want := range []string{"webhook.revoke destroyed name gh.", "The webhook gh is revoked."} {
+	for _, want := range []string{"webhook.revoke name gh: " + ops.Destroys["webhook.revoke"].Sentence, "The webhook gh is revoked."} {
 		if !strings.Contains(out, want) {
 			t.Errorf("printed %q, want %q in it", out, want)
 		}

@@ -76,7 +76,7 @@ func TestKeyRevoke_WithNoTerminalPrintsWhatWent(t *testing.T) {
 	if args := srv.arguments(1); args["action"] != "revoke" || args["key_id"] != "key_read" {
 		t.Errorf("revoked with %v, not the key it read", args)
 	}
-	for _, want := range []string{"key.revoke destroyed name ci.", "The API key ci is revoked."} {
+	for _, want := range []string{"key.revoke name ci: " + ops.Destroys["key.revoke"].Sentence, "The API key ci is revoked."} {
 		if !strings.Contains(out, want) {
 			t.Errorf("printed %q, want %q in it", out, want)
 		}
