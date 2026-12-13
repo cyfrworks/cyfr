@@ -35,11 +35,11 @@ defmodule Cyfr.DeclaredOperationsTest do
   @requestable_unworded ~w(
     aqua.create aqua.delete aqua.reset aqua.skill_create aqua.skill_delete aqua.skill_file
     aqua.skill_update aqua.update browser.turn_off confirmation.cancel confirmation.confirm
-    entry.deprecate entry.push entry.yank feed.bind feed.remove layout.arrange layout.edit
+    entry.deprecate entry.push entry.yank feed.bind layout.arrange layout.edit
     notes.forget notes.keep notes.pin oauth.delete_client pairing.renew pairing.resolve
-    registry.members_add registry.members_update schedule.create schedule.update session.end
-    session.name share.revoke share.set_caps shared_thread.pair thread.attach thread.discard
-    thread.send thread.stop thread.tags thread.today vault.rename vault.revoke vault.set_default
+    registry.members_add registry.members_update schedule.update session.end session.name
+    share.revoke share.set_caps shared_thread.pair thread.attach thread.discard thread.send
+    thread.stop thread.tags thread.today vault.rename vault.revoke vault.set_default
     workspace.open
   )
 
@@ -86,7 +86,7 @@ defmodule Cyfr.DeclaredOperationsTest do
             do: name
 
       assert Enum.sort(unworded) == Enum.sort(@requestable_unworded)
-      assert length(@requestable_unworded) == 43
+      assert length(@requestable_unworded) == 41
     end
 
     test "no mcp_servers operation is on the table: a program's are the programs tool's" do

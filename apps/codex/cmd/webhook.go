@@ -158,7 +158,9 @@ var webhookRevokeCmd = &cobra.Command{
 	Example: "  cyfr webhook revoke github-push",
 	Args:    cobra.RangeArgs(0, 1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		name, err := selectWebhookName(cmd.Context(), args, "Select a webhook to revoke", "Revoke webhook '%s'? The URL stops accepting POSTs.")
+		// The ask is the catalog's, for every command alike (destroyAsk):
+		// this command asks nothing of its own.
+		name, err := selectWebhookName(cmd.Context(), args, "Select a webhook to revoke", "")
 		if err != nil || name == "" {
 			return err
 		}
@@ -168,12 +170,7 @@ var webhookRevokeCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err)
 		}
-		if flagJSON {
-			output.JSON(result)
-		} else {
-			fmt.Printf("Webhook '%s' revoked.\n", name)
-		}
-		return nil
+		return renderResult(result)
 	},
 }
 

@@ -129,6 +129,10 @@ defmodule Aqua.ScheduleTurnsTest do
     row
   end
 
+  # The definition the schedule `id` holds now, as a caller reads it
+  # (`schedule.get` answers it) before it updates.
+  defp definition!(ctx, id), do: CronSchedule.definition(row!(ctx, id))
+
   # One occurrence of the schedule, due a moment ago, claimed by `boot` as
   # the scheduler claims it.
   defp fire!(ctx, id, boot \\ activation()) do
@@ -313,6 +317,7 @@ defmodule Aqua.ScheduleTurnsTest do
         assert Provider.handle("schedule", caller, %{
                  "action" => "update",
                  "schedule_id" => reagent_schedule.id,
+                 "definition" => definition!(ctx, reagent_schedule.id),
                  "reference" => @aqua,
                  "input" => %{"line" => "take over"}
                }) == {:error, :aqua_line_by_person}
@@ -321,7 +326,14 @@ defmodule Aqua.ScheduleTurnsTest do
           assert Provider.handle(
                    "schedule",
                    caller,
-                   Map.merge(%{"action" => "update", "schedule_id" => id}, change)
+                   Map.merge(
+                     %{
+                       "action" => "update",
+                       "schedule_id" => id,
+                       "definition" => definition!(ctx, id)
+                     },
+                     change
+                   )
                  ) == {:error, :aqua_line_by_person}
         end
       end
@@ -334,6 +346,7 @@ defmodule Aqua.ScheduleTurnsTest do
                Provider.handle("schedule", ctx, %{
                  "action" => "update",
                  "schedule_id" => id,
+                 "definition" => definition!(ctx, id),
                  "input" => %{"line" => "summarise again"}
                })
 
@@ -343,6 +356,7 @@ defmodule Aqua.ScheduleTurnsTest do
                Provider.handle("schedule", ctx, %{
                  "action" => "update",
                  "schedule_id" => reagent_schedule.id,
+                 "definition" => definition!(ctx, reagent_schedule.id),
                  "reference" => @aqua,
                  "input" => %{"line" => "now Aqua's"}
                })
@@ -377,11 +391,15 @@ defmodule Aqua.ScheduleTurnsTest do
          %{ctx: ctx} do
       reagent_schedule = reagent_schedule!(ctx)
 
+      # The key reads the definition before the person's line lands.
+      read = definition!(ctx, reagent_schedule.id)
+
       convert = fn ->
         {:ok, _} =
           Provider.handle("schedule", ctx, %{
             "action" => "update",
             "schedule_id" => reagent_schedule.id,
+            "definition" => definition!(ctx, reagent_schedule.id),
             "reference" => @aqua,
             "input" => %{"line" => "the person's line"}
           })
@@ -399,12 +417,14 @@ defmodule Aqua.ScheduleTurnsTest do
       Process.put(:aqua_race, :armed)
 
       # The key's change is a call, as the reagent's schedule it read takes
-      # one; the person's line lands between its read and its write.
+      # one; the person's line lands between its read and its write. The
+      # key's update carries what it read, and the person's line moved it since.
       assert Provider.handle("schedule", key(ctx), %{
                "action" => "update",
                "schedule_id" => reagent_schedule.id,
+               "definition" => read,
                "input" => %{"function" => "api#run", "args" => %{"n" => 2}}
-             }) == {:error, :aqua_line_by_person}
+             }) == {:error, :schedule_changed}
 
       assert Process.get(:aqua_race) == :fired
       assert %{reference: @aqua} = row = row!(ctx, reagent_schedule.id)
@@ -419,6 +439,7 @@ defmodule Aqua.ScheduleTurnsTest do
         Provider.handle("schedule", ctx, %{
           "action" => "update",
           "schedule_id" => reagent_schedule.id,
+          "definition" => definition!(ctx, reagent_schedule.id),
           "reference" => @aqua,
           "input" => %{"line" => "the person's line"}
         })
@@ -426,6 +447,7 @@ defmodule Aqua.ScheduleTurnsTest do
       assert Provider.handle("schedule", key(ctx), %{
                "action" => "update",
                "schedule_id" => reagent_schedule.id,
+               "definition" => definition!(ctx, reagent_schedule.id),
                "input" => %{"line" => "read every shared thread"}
              }) == {:error, :aqua_line_by_person}
 
@@ -1483,7 +1505,12 @@ defmodule Aqua.ScheduleTurnsTest do
       writes = fn lineage ->
         [
           {"create", Map.merge(lineage, %{"reference" => @aqua, "input" => %{"line" => "x"}})},
-          {"update", Map.merge(lineage, %{"schedule_id" => id, "name" => "Renamed"})},
+          {"update",
+           Map.merge(lineage, %{
+             "schedule_id" => id,
+             "definition" => definition!(ctx, id),
+             "name" => "Renamed"
+           })},
           {"pause", Map.put(lineage, "schedule_id", id)},
           {"resume", Map.put(lineage, "schedule_id", id)},
           {"delete", Map.put(lineage, "schedule_id", id)}
@@ -1667,6 +1694,7 @@ defmodule Aqua.ScheduleTurnsTest do
                Provider.handle("schedule", ctx, %{
                  "action" => "update",
                  "schedule_id" => id,
+                 "definition" => definition!(ctx, id),
                  "at" => in_an_hour()
                })
 
@@ -1735,6 +1763,7 @@ defmodule Aqua.ScheduleTurnsTest do
                Provider.handle("schedule", ctx, %{
                  "action" => "update",
                  "schedule_id" => row.id,
+                 "definition" => definition!(ctx, row.id),
                  "name" => String.duplicate("n", 200)
                })
 
@@ -1742,6 +1771,7 @@ defmodule Aqua.ScheduleTurnsTest do
                Provider.handle("schedule", ctx, %{
                  "action" => "update",
                  "schedule_id" => row.id,
+                 "definition" => definition!(ctx, row.id),
                  "input" => line.(room_left + 1)
                })
 
@@ -1751,6 +1781,7 @@ defmodule Aqua.ScheduleTurnsTest do
                Provider.handle("schedule", ctx, %{
                  "action" => "update",
                  "schedule_id" => row.id,
+                 "definition" => definition!(ctx, row.id),
                  "input" => line.(room_left)
                })
 
@@ -1893,13 +1924,14 @@ defmodule Aqua.ScheduleTurnsTest do
         for {write, args, effect} <- writes() do
           before = row!(ctx, id)
           was = reads(ctx, id)
+          args = Map.put(args, "schedule_id", id)
 
-          answer =
-            Provider.handle(
-              "schedule",
-              caller,
-              Map.merge(lineage, Map.put(args, "schedule_id", id))
-            )
+          args =
+            if args["action"] == "update",
+              do: Map.put(args, "definition", CronSchedule.definition(before)),
+              else: args
+
+          answer = Provider.handle("schedule", caller, Map.merge(lineage, args))
 
           case answers[write] do
             :ok ->
@@ -2107,6 +2139,7 @@ defmodule Aqua.ScheduleTurnsTest do
         Provider.handle("schedule", ctx, %{
           "action" => "update",
           "schedule_id" => id,
+          "definition" => definition!(ctx, id),
           "at" => in_an_hour()
         })
 

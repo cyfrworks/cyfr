@@ -135,7 +135,14 @@ defmodule Opus.Providers.Feed do
           [binding],
           kind: :write,
           planes: [:external, :in_chain],
-          permission: :execute
+          permission: :execute,
+          describe: {Feeds, :described_remove},
+          destroys: "binding",
+          words: %{
+            title: "Remove the feed",
+            sentence: "It stops running, and no result of it arrives again.",
+            labels: %{"feed" => "Feed", "binding" => "Binding"}
+          }
         ),
         Operation.new(
           "feed",

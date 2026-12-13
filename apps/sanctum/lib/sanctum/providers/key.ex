@@ -4,7 +4,9 @@
 defmodule Sanctum.Providers.Key do
   @moduledoc """
   API key tool handlers for Sanctum's provider — create, get, list,
-  revoke, rotate, and re-enable API keys.
+  revoke, rotate, and re-enable API keys. `revoke` declares the words a
+  person is asked with and the argument naming what it destroys, and
+  answers `message`, its sentence of what went.
   """
 
   require Logger
@@ -88,12 +90,25 @@ defmodule Sanctum.Providers.Key do
             Arg.new("name", :string,
               required: true,
               description: "Human-readable name for the key"
+            ),
+            Arg.new("key_id", :string,
+              required: true,
+              description:
+                "The key's id, as key.list answers it: only that key is revoked, and nothing " <>
+                  "when the name now names another key"
             )
           ],
           reduces_authority: true,
           kind: :write,
           planes: [:external],
-          permission: :admin
+          permission: :admin,
+          destroys: "name",
+          words: %{
+            title: "Revoke the API key",
+            sentence:
+              "Anything that calls this CYFR with it is refused from now on, and a revoked key " <>
+                "never works again."
+          }
         ),
         Operation.new(
           "key",
@@ -253,13 +268,23 @@ defmodule Sanctum.Providers.Key do
     {:error, "Missing required argument: name"}
   end
 
-  def handle(%Context{} = ctx, %{"action" => "revoke", "name" => name} = _args) do
-    with :ok <- Sanctum.ApiKey.revoke(ctx, name) do
+  # A revoke names its key by id as well as name: an omitted id never
+  # widens it to whichever key holds the name now.
+  def handle(%Context{} = ctx, %{"action" => "revoke", "name" => name, "key_id" => key_id})
+      when is_binary(name) and is_binary(key_id) do
+    with :ok <- Sanctum.ApiKey.revoke(ctx, name, key_id) do
       broadcast_api_keys_changed(ctx)
-      {:ok, %{revoked: true, name: name}}
+      {:ok, %{revoked: true, name: name, message: "The API key #{name} is revoked."}}
     else
       {:error, :not_found} ->
-        {:error, {:not_found, "Key", name}}
+        {:error,
+         {:conflict, "The API key #{name} you were shown is no longer there: nothing was revoked"}}
+
+      {:error, :replaced} ->
+        {:error,
+         {:conflict,
+          "The API key #{name} you were shown is no longer the key under that name: it was " <>
+            "revoked or replaced, and nothing was revoked"}}
 
       {:error, reason} ->
         Logger.error("[Sanctum.Providers.Key] Failed to revoke key: #{inspect(reason)}")
@@ -268,7 +293,7 @@ defmodule Sanctum.Providers.Key do
   end
 
   def handle(_ctx, %{"action" => "revoke"}) do
-    {:error, "Missing required argument: name"}
+    {:error, "Missing required arguments: name, key_id (as key.list answers it)"}
   end
 
   def handle(%Context{} = ctx, %{"action" => "rotate", "name" => name} = _args) do

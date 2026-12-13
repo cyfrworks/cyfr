@@ -118,7 +118,11 @@ defmodule Sanctum.InvitationsTest do
   end
 
   defp door(identifier),
-    do: Enum.filter(Sanctum.Door.Store.list(instance()), &(&1.value == identifier))
+    do:
+      Enum.filter(
+        elem({:ok, _} = Sanctum.Door.Store.list(instance()), 1),
+        &(&1.value == identifier)
+      )
 
   # A workspace of the person's own athanor, opened from a day of it.
   defp own_workspace!(user) do

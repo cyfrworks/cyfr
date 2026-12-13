@@ -79,10 +79,18 @@ defmodule Sanctum.Providers.InvitationTest do
     assert listed == invitation
     refute inspect(answer) =~ code
 
-    assert {:ok, %{invitation: %{state: "revoked"} = revoked}} =
+    assert {:ok, %{invitation: %{state: "revoked"} = revoked, message: said}} =
              call(ctx(alice), %{"action" => "revoke", "invitation_id" => invitation.id})
 
     refute Map.has_key?(revoked, :code)
+    # The owner says what went; the command line asks for the id typed first.
+    assert said == "The invitation is revoked: its link admits no one."
+
+    assert %Prima.Operation{destroys: "invitation_id", words: %{title: _}} =
+             Enum.find(
+               Sanctum.Providers.Invitation.definition().operations,
+               &(&1.action == "revoke")
+             )
   end
 
   test "create keeps the name it offers, which the invitation page reads, and refuses one that is no name",

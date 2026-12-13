@@ -78,7 +78,8 @@ defmodule CyfrWeb.ContextGuardTest do
   defp identifier(label),
     do: "per_" <> Prima.Digest.sha256_hex("#{label}-#{System.unique_integer([:positive])}")
 
-  defp door_has?(value), do: Enum.any?(Sanctum.Door.Store.list(instance()), &(&1.value == value))
+  defp door_has?(value),
+    do: Enum.any?(elem({:ok, _} = Sanctum.Door.Store.list(instance()), 1), &(&1.value == value))
 
   defp operator!(conn) do
     ops = test_user()
@@ -210,7 +211,10 @@ defmodule CyfrWeb.ContextGuardTest do
       # sessions before it.
       assert [{:call, :delete_by_user} | _] = calls
       refute {:call, :hashes_by_user} in calls
-      [{:ok, deleted}] = for {:return, :delete_by_user, answer} <- calls, do: answer
+
+      [{:ok, %{hashes: deleted, live: 2}}] =
+        for {:return, :delete_by_user, answer} <- calls, do: answer
+
       assert Enum.sort(deleted) == Enum.sort([a, b])
 
       assert_receive %Cyfr.Bus.Session{kind: :revoked, reason: :denied, session_keys: announced}

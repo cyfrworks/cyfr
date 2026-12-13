@@ -170,7 +170,7 @@ defmodule Sanctum.DoorAdminsRaceTest do
         )
       end)
 
-    removal = waiting(fn -> Store.remove(instance(), deny.id) end)
+    removal = waiting(fn -> Store.remove(instance(), deny.id, "deny") end)
 
     send(holder, :commit)
     assert {:ok, {:ok, %{platform_admin_at: %DateTime{}}}} = Task.await(marking, 25_000)

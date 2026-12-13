@@ -58,6 +58,15 @@ defmodule Sanctum.Providers.DoorAdminTest do
     assert Enum.find(operations, &(&1.action == "clear_admin")).reduces_authority
   end
 
+  test "taking the mark away names the person it acts on and says they keep their account" do
+    %{operations: operations} = Door.definition()
+    clear = Enum.find(operations, &(&1.action == "clear_admin"))
+
+    # The command line asks for the person typed before it calls.
+    assert clear.destroys == "person"
+    assert clear.words.sentence =~ "keep their account"
+  end
+
   test "marking asks a fresh confirmation and changes nothing without it", %{
     admin: admin,
     mira: mira
@@ -133,15 +142,19 @@ defmodule Sanctum.Providers.DoorAdminTest do
     assert Tenancy.platform_admin?(instance(), mira.id)
 
     assert {:ok, true} = Sanctum.Door.Store.allowed(instance(), "identifier", identifier)
-    assert Enum.map(Users.platform_admins(instance()), & &1.id) == [ops.id, mira.id]
+    assert {:ok, admins} = Users.platform_admins(instance())
+    assert Enum.map(admins, & &1.id) == [ops.id, mira.id]
 
     # The person marked may now take the first administrator's mark away.
     mira_admin = Sanctum.TestContext.session!(mira.id) |> Map.put(:platform_admin, true)
 
-    assert {:ok, %{user_id: cleared, platform_admin: false}} =
+    assert {:ok, %{user_id: cleared, platform_admin: false, message: said}} =
              Sanctum.TestContext.confirming(mira_admin, &door(&1, "clear_admin", ops.id))
 
     assert cleared == ops.id
+    # The owner says what went, and that the person keeps their account.
+    {:ok, ops_identifier} = Users.identifier(instance(), ops.id)
+    assert said == "#{ops_identifier} is no longer an administrator here and keeps their account."
     refute Tenancy.platform_admin?(instance(), ops.id)
 
     # Their allow stays, as every administrator's does.
@@ -154,7 +167,7 @@ defmodule Sanctum.Providers.DoorAdminTest do
 
     assert sentence =~ "last platform administrator"
     assert Tenancy.platform_admin?(instance(), ops.id)
-    assert [%{id: id}] = Users.platform_admins(instance())
+    assert {:ok, [%{id: id}]} = Users.platform_admins(instance())
     assert id == ops.id
   end
 

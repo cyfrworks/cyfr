@@ -4,9 +4,10 @@
 // drawn. It asks the person to rename a schedule of theirs
 // (`cyfr.request`) from a button the person clicks, and from another on
 // the press's pointerdown, before its click, where the `card_double_click`
-// step places it. `window.__app` takes the schedule and the name asked
-// for, places that button, and reads each request's id and decision, in
-// the order they were asked.
+// step places it. `window.__app` takes the schedule, the name asked for
+// and the schedule's definition as read, which the update carries, places
+// that button, and reads each request's id and decision, in the order they
+// were asked.
 const actions = document.createElement("p")
 actions.innerHTML =
   '<button id="request" type="button">Request rename</button>' +
@@ -17,7 +18,11 @@ let target = null
 const decisions = []
 function requestNow() {
   if (target === null || !window.cyfr) return
-  const asked = window.cyfr.request("schedule.update", { schedule_id: target.id, name: target.name })
+  const asked = window.cyfr.request("schedule.update", {
+    schedule_id: target.id,
+    name: target.name,
+    definition: target.definition,
+  })
   const entry = { requested: null, decision: null }
   decisions.push(entry)
   asked.requested.then((id) => {
@@ -31,8 +36,8 @@ document.getElementById("request").addEventListener("click", () => requestNow())
 document.getElementById("request-down").addEventListener("pointerdown", () => requestNow())
 
 window.__app = Object.freeze({
-  target: (id, name) => {
-    target = { id, name }
+  target: (id, name, definition) => {
+    target = { id, name, definition }
   },
   decisions: () => decisions.map((d) => ({ requested: d.requested, decision: d.decision })),
   // Places the request-on-press button over the viewport point (x, y) of

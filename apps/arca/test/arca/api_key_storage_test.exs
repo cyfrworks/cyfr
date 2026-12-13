@@ -135,15 +135,58 @@ defmodule Arca.ApiKeyStorageTest do
           Arca.Test.Actor.issuance()
         )
 
-      assert :ok = ApiKeyStorage.revoke_key(Arca.Test.Actor.in_athanor(athanor_id), "revoke-me")
+      actor = Arca.Test.Actor.in_athanor(athanor_id)
+      {:ok, %{id: id}} = ApiKeyStorage.get_key(actor, "revoke-me")
+      assert :ok = ApiKeyStorage.revoke_key(actor, "revoke-me", id)
 
       assert {:error, :not_found} =
                ApiKeyStorage.get_key(Arca.Test.Actor.in_athanor(athanor_id), "revoke-me")
     end
 
+    test "with a key's id, revokes only that key: a name made again since is left, and " <>
+           "answers replaced",
+         %{athanor_id: athanor_id} do
+      actor = Arca.Test.Actor.in_athanor(athanor_id)
+
+      make = fn ->
+        ApiKeyStorage.create_key(
+          Arca.Test.SuiteBoot.instance(),
+          key_attrs("again", athanor_id),
+          Arca.Test.Actor.issuance()
+        )
+      end
+
+      :ok = make.()
+      {:ok, %{id: first}} = ApiKeyStorage.get_key(actor, "again")
+      :ok = ApiKeyStorage.revoke_key(actor, "again", first)
+      :ok = make.()
+      {:ok, %{id: second}} = ApiKeyStorage.get_key(actor, "again")
+      refute second == first
+
+      assert {:error, :replaced} = ApiKeyStorage.revoke_key(actor, "again", first)
+      assert {:ok, %{id: ^second}} = ApiKeyStorage.get_key(actor, "again")
+
+      assert :ok = ApiKeyStorage.revoke_key(actor, "again", second)
+      assert {:error, :not_found} = ApiKeyStorage.revoke_key(actor, "again", second)
+    end
+
+    test "an omitted id names no key: nothing is revoked", %{athanor_id: athanor_id} do
+      actor = Arca.Test.Actor.in_athanor(athanor_id)
+
+      :ok =
+        ApiKeyStorage.create_key(
+          Arca.Test.SuiteBoot.instance(),
+          key_attrs("unnamed", athanor_id),
+          Arca.Test.Actor.issuance()
+        )
+
+      assert {:error, :not_found} = ApiKeyStorage.revoke_key(actor, "unnamed", nil)
+      assert {:ok, _still} = ApiKeyStorage.get_key(actor, "unnamed")
+    end
+
     test "returns not_found for missing key", %{athanor_id: athanor_id} do
       assert {:error, :not_found} =
-               ApiKeyStorage.revoke_key(Arca.Test.Actor.in_athanor(athanor_id), "nope")
+               ApiKeyStorage.revoke_key(Arca.Test.Actor.in_athanor(athanor_id), "nope", nil)
     end
 
     test "revoked key excluded from list", %{athanor_id: athanor_id} do
@@ -154,7 +197,9 @@ defmodule Arca.ApiKeyStorageTest do
           Arca.Test.Actor.issuance()
         )
 
-      :ok = ApiKeyStorage.revoke_key(Arca.Test.Actor.in_athanor(athanor_id), "revoke-list")
+      actor = Arca.Test.Actor.in_athanor(athanor_id)
+      {:ok, %{id: id}} = ApiKeyStorage.get_key(actor, "revoke-list")
+      :ok = ApiKeyStorage.revoke_key(actor, "revoke-list", id)
 
       {:ok, keys} = ApiKeyStorage.list_keys(Arca.Test.Actor.in_athanor(athanor_id))
       refute Enum.any?(keys, &(&1.name == "revoke-list"))
@@ -386,7 +431,7 @@ defmodule Arca.ApiKeyStorageTest do
       actor: actor
     } do
       never = fn _ -> flunk("verify asked for a key that cannot be re-enabled") end
-      :ok = ApiKeyStorage.revoke_key(actor, "held")
+      :ok = ApiKeyStorage.revoke_key(actor, "held", key.id)
 
       assert {:error, :revoked} =
                ApiKeyStorage.reenable(actor, "test_user", key.id, verify: never)
@@ -418,7 +463,7 @@ defmodule Arca.ApiKeyStorageTest do
 
       actor = Arca.Test.Actor.in_athanor(athanor_id)
       {:ok, key} = ApiKeyStorage.get_key(actor, "mine")
-      :ok = ApiKeyStorage.revoke_key(actor, "mine")
+      :ok = ApiKeyStorage.revoke_key(actor, "mine", key.id)
 
       assert {:ok, %{id: id, revoked: true, suspended: false}} =
                ApiKeyStorage.get_created_key(actor, "test_user", key.id)

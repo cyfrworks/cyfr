@@ -806,7 +806,9 @@ CYFR supports cron-based scheduling for recurring runs of a reagent's function. 
 }
 ```
 
-A schedule's `input` is the call it makes, `{"function": …, "args": {…}}`, read strictly: nothing else may stand beside the two. A schedule that holds a line for Aqua keeps `{"line": …}`.
+A schedule's `input` is the call it makes, `{"function": …, "args": {…}}`, read strictly: nothing else may stand beside the two. A schedule that holds a line for Aqua keeps `{"line": …}`. A `create` names its `input` and a time (`cron_expression` or `at`); a tincture's request for one that names neither, or an input its target cannot run, is refused before the person is asked.
+
+**Changing, listing and deleting through the tool:** `update` names the `definition` the caller read (`get` and `list` answer it) and is refused when the schedule changed since, or when it names none; what it does not name it leaves as it stands. `list` answers a page, newest made first, with `more` (whether more remain) and `next_offset` (the `offset` to ask for next); `order: "next_run"` lists the active schedules that will run, soonest of all first. `delete` and the `feed` tool's `remove` answer what they took, by id and name; at a terminal the command line shows the act's sentence and asks for the schedule's name or the feed's binding typed before either destroys, and a script with no terminal runs unasked and prints what went.
 
 **Missed runs:** `missed_runs` declares what becomes of due times the server missed while it was down. `skip`, the default, fires none of them: the schedule resumes at its next time. `catch_up` fires up to `catch_up_limit` of them (1 to 24, required with `catch_up` and refused with `skip`), oldest first, one after another, then resumes at its next time; a restart part-way through carries on where it stopped. A due time is missed only when it is more than about half a minute late, so a schedule that fires a few seconds late fires as usual under either policy. A due time a `forbid` schedule held back that long behind its previous, still running, run is missed too. Each due time fires at most once. `schedule.update` takes the same two arguments, and `schedule.get` and `schedule.list` show them.
 
@@ -828,7 +830,7 @@ cyfr schedule resume <schedule_id>
 cyfr schedule delete <schedule_id>
 ```
 
-`--missed-runs` and `--catch-up-limit` declare the same policy on `cyfr schedule update`, as the Schedules page does for a new schedule:
+`cyfr schedule list` says when more remain (`--offset` names where to start). `cyfr schedule update` reads the schedule first and sends the definition it read. `--missed-runs` and `--catch-up-limit` declare the same policy on it, as the Schedules page does for a new schedule:
 
 ```bash
 cyfr schedule update <schedule_id> --missed-runs catch_up --catch-up-limit 3
