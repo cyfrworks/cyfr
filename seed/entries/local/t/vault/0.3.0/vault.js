@@ -1,10 +1,10 @@
 // The shipped vault page: every living entry by name, kind and status,
 // whether a consent binds it and when it last changed, from `vault.status`,
-// which never answers a value. An entry is added by asking the shell for
-// it (`cyfr.credential(name)`): the person types the value into the
-// shell's own prompt, it goes to the vault, and this page learns only
-// whether an entry was saved. Entries are changed and removed on the
-// console's vault page, since a frame may make no vault change itself.
+// which never answers a value. An entry is added by asking CYFR for it
+// (`cyfr.credential(name)`): the person types the value into CYFR's own
+// prompt, it goes to the vault, and this page learns only whether an
+// entry was saved. Entries are changed and removed on CYFR's Vault page,
+// since a frame may make no vault change itself.
 // Every text the page shows is set as text.
 
 const cyfr = window.cyfr
@@ -71,7 +71,7 @@ async function add() {
       say(`Nothing was saved for ${name}.`)
     }
   } catch (error) {
-    say(`The shell could not ask for ${name}: ${error.message}`)
+    say(`CYFR could not ask for ${name}: ${error.message}`)
   } finally {
     state.busy = false
     addButton.disabled = false
@@ -103,7 +103,6 @@ function render() {
 // ---- wiring --------------------------------------------------------------
 
 addButton.addEventListener("click", add)
-// The frame is sandboxed without forms, so Enter is heard on the field.
 nameInput.addEventListener("keydown", (event) => {
   if (event.key === "Enter") {
     event.preventDefault()
@@ -118,5 +117,5 @@ if (cyfr) {
   cyfr.ready()
   load()
 } else {
-  say("This page runs inside the shell.")
+  say("This page runs inside CYFR.")
 }

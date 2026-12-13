@@ -108,7 +108,9 @@ defmodule PrismWeb.Layouts do
   end
 
   @doc """
-  The drawer off the page: the mode's pages and a search row.
+  The drawer off the page: a search row, a row opening the person's
+  threads in Aqua's panel (`PrismWeb.AquaPanelLive`, the one list of
+  them), and the mode's pages.
   Stateless — opened and closed by `Phoenix.LiveView.JS`, rendered hidden
   by every page, so navigating away closes it.
   """
@@ -146,8 +148,24 @@ defmodule PrismWeb.Layouts do
             phx-click={hide_drawer() |> JS.push("toggle", target: "#command-palette")}
             class="flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm text-gray-400 hover:bg-gray-800 hover:text-gray-200"
           >
-            <.icon name="grid" class="h-5 w-5 text-gray-500" /> Search…
-            <span class="ml-auto text-[10px] text-gray-600">⌘⇧K</span>
+            <.icon name="search" class="h-5 w-5 text-gray-500" /> Search…
+            <%!-- The client marks a Mac on the page's root (platform.js). --%>
+            <span class="ml-auto text-[10px] text-gray-600">
+              <span class="[html[data-mac]_&]:hidden">Ctrl+Shift+K</span>
+              <span class="hidden [html[data-mac]_&]:inline">⌘⇧K</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            id="drawer-threads"
+            phx-click={
+              hide_drawer()
+              |> JS.push("open", target: "#aqua-panel-root")
+              |> JS.push("back", target: "#aqua-panel-root")
+            }
+            class="flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm text-gray-300 hover:bg-gray-800/60 hover:text-white"
+          >
+            <.icon name="chat" class="h-5 w-5 text-gray-500" /> Your threads
           </button>
           <%= for {title, items} <- @sections do %>
             <div :if={title} class="pt-4 pb-1">

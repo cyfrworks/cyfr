@@ -98,6 +98,15 @@ defmodule PrismWeb.SettingsLiveTest do
 
       {view, html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
       assert html =~ "Invitation links"
+
+      # Before any link is made, the form says what Settings' setup says:
+      # with no browser address, a browser opens the link on this computer alone.
+      assert has_element?(
+               view,
+               ~s([data-test="invitation-form-local"]),
+               "opens a link made here only on this computer"
+             )
+
       assert has_element?(view, ~s([data-test="invite-cyfr"] [data-test="invitation-create"]))
       refute has_element?(view, ~s([data-test="invitation-new"]))
       assert has_element?(view, ~s(#invite-cyfr tr), ~r/Settings thread\s*pending/)
@@ -1110,6 +1119,9 @@ defmodule PrismWeb.SettingsLiveTest do
       admin = person!(true)
       Cyfr.Test.SanctumValues.browser!({:tailnet, "https://cyfr.tail1234.ts.net"})
       {view, _html} = mount_athanor(admin.conn, "/settings?setup=1", admin.own)
+
+      # With a browser address, a link opens anywhere, and the form says nothing of this computer.
+      refute has_element?(view, ~s([data-test="invitation-form-local"]))
 
       assert texts(view, ~s([data-test="setup-reach-now"] dt)) ==
                ["Kind", "On the machine that runs it", "Browser address"]

@@ -1438,6 +1438,14 @@ defmodule PrismWeb.SettingsLive do
               expires after seven days. To bring someone into a thread, invite them from the
               thread; every link, a thread's too, is listed here.
             </p>
+            <p
+              :if={@context.platform_admin and is_nil(Sanctum.browser_address(@context.instance))}
+              class="text-xs text-yellow-400 mb-4"
+              data-test="invitation-form-local"
+            >
+              A browser opens a link made here only on this computer while this CYFR has no
+              browser address: <code>cyfr access browser</code> gives it one.
+            </p>
             <p :if={!@context.platform_admin} class="text-xs text-gray-500 mb-4">
               The links you made to bring someone into a thread. Each works once and expires
               after seven days.

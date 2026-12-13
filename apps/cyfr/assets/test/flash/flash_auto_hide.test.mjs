@@ -10,7 +10,8 @@ import FlashAutoHide, {FADE_MS, SHOWN_MS} from "../../js/hooks/flash_auto_hide.j
 // each step below is its own tick.
 
 // The flash's phx-click for a message: the dismissal naming it.
-const click = (shown) => `[["push",{"event":"flash:dismiss","value":{"key":"error","shown":"${shown}"}}]]`
+const click = (shown, kind = "info") =>
+  `[["push",{"event":"flash:dismiss","value":{"key":"${kind}","shown":"${shown}"}}]]`
 
 beforeEach(() => mock.timers.enable({apis: ["setTimeout"]}))
 afterEach(() => mock.timers.reset())
@@ -18,12 +19,12 @@ afterEach(() => mock.timers.reset())
 // The hook as LiveView mounts it on a flash: the element with its
 // phx-click, what the hook runs of it, and whether the element was
 // removed behind the server's back.
-function mount(shown) {
+function mount(shown, kind = "info") {
   const ran = []
   const el = {
     style: {},
     removed: false,
-    attrs: {"phx-click": click(shown)},
+    attrs: {"phx-click": click(shown, kind), "data-kind": kind},
     getAttribute(name) {
       return this.attrs[name] ?? null
     },
@@ -50,6 +51,18 @@ test("a shown flash fades, then is dismissed by its own click, which asks the se
 
   mock.timers.tick(FADE_MS)
   assert.deepEqual(state(flash), {opacity: "0", ran: [click("A")], removed: false})
+})
+
+test("an error stays until the person dismisses it, whatever time passes", () => {
+  const flash = mount("A", "error")
+
+  mock.timers.tick(SHOWN_MS + FADE_MS + 1000)
+  assert.deepEqual(state(flash), {opacity: "", ran: [], removed: false})
+
+  flash.el.attrs["phx-click"] = click("B", "error")
+  flash.hook.updated()
+  mock.timers.tick(SHOWN_MS + FADE_MS + 1000)
+  assert.deepEqual(state(flash), {opacity: "", ran: [], removed: false})
 })
 
 test("a new message in the flash's place shows again and is dismissed after its own time, " +
