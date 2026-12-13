@@ -176,4 +176,34 @@ defmodule Opus.Brain.WireTest do
       assert Wire.native?(example) == name in v["native"], name
     end
   end
+
+  test "no reason the driver cuts keeps a credential's value past the holder's mask, and the " <>
+         "holder masks before its own cut",
+       %{vectors: v} do
+    max = Wire.max_detail_bytes()
+
+    for %{"kind" => kind, "words" => words, "reason" => reason} <- v["reason_cut"]["examples"] do
+      passed = Opus.Brain.detail(reason)
+      kept = pieces(words)
+      assert String.starts_with?(passed, kind), reason
+      refute String.contains?(passed, kept), passed
+      if kept == [], do: assert(passed == reason)
+
+      # The holder's own cut standing on each byte of the words, which
+      # follow a line of their own.
+      for at <- 1..byte_size(words) do
+        passed = Opus.Brain.detail(String.duplicate("x", max - at - 1) <> "\n" <> words)
+        refute kept != [] and String.contains?(passed, kept), passed
+      end
+    end
+  end
+
+  # Every four bytes of each stand-in credential a vector's words carry
+  # (`SAMPLE-ONLY-` and what follows): what a cut that keeps any of one
+  # leaves of it.
+  defp pieces(words) do
+    for [value] <- Regex.scan(~r/SAMPLE-ONLY-[0-9]+/, words),
+        at <- 0..(byte_size(value) - 4),
+        do: binary_part(value, at, 4)
+  end
 end

@@ -2361,6 +2361,37 @@ defmodule Aqua.ProgramTest do
       refute String.contains?(line, binary_part(key, 0, 12))
     end
 
+    test "a program's error the driver cut within a header's value, its head kept and its " <>
+           "value cut at its tail, is saved with the value masked",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      turn = accept!(ctx, thread, row, "work on it")
+      loop = run(ctx, turn)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, turn)
+      say(fake, row, accepted(input))
+      # The driver's cut of "starting\nCookie: session=…" past the bound
+      # (the vector's `reason_cut`): the line before goes, the header's
+      # unit keeps its start, the mark at its end.
+      lead = "Stand-in failed: …\nCookie: session="
+      value = String.duplicate("SAMPLE-ONLY-123;", 200)
+      room = Opus.Brain.Wire.max_detail_bytes() - byte_size(lead) - byte_size("…")
+      words = lead <> binary_part(value, 0, room) <> "…"
+
+      say(fake, row, %{
+        "t" => "error",
+        "gen" => 0,
+        "work" => turn.id,
+        "type" => "authentication",
+        "message" => words
+      })
+
+      assert {:failed, line} = Task.await(loop, 30_000)
+      assert system_lines(ctx, thread, turn) == [line]
+      assert {:ok, %{error: ^line}} = Tape.turn(ctx, turn.id)
+      assert line == "#{@title} could not answer: Stand-in failed: …\nCookie: [REDACTED]"
+    end
+
     test "text and own tools of other work, or of none, are not shown",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       watch!(ctx, thread)
