@@ -62,10 +62,20 @@
 #       thread's id, title, canvas and state.
 #
 #   say TOKEN THREAD TEXT
-#       A line TEXT of the person's on thread THREAD, written as a line the
-#       person says elsewhere lands (`Aqua.Tape.append/3`, which announces
-#       it on the thread's topic), opening no turn: what the closed panel
-#       floats. Answers the line's id.
+#       A line TEXT the person sends on thread THREAD from elsewhere,
+#       accepted as the thread's runner admits a person's send
+#       (`Aqua.Tape.accept/3`, which announces it on the thread's topic):
+#       the line and Aqua's turn on it, which nothing on this boot runs,
+#       so the thread reads working until the person stops it (`stop`).
+#       What the closed panel floats. Answers the line's id.
+#
+#   stop TOKEN THREAD
+#       The person's Stop of thread THREAD, written as the thread's runner
+#       writes it (`Aqua.Tape.stop_work/2`), which ends the thread's open
+#       turns and the openings and requests still waiting there, and
+#       announces the thread's place in the person's list. No runner holds
+#       the thread on this boot, so no runtime is left to stop. Answers
+#       the ids of the turns it ended.
 #
 #   cards TOKEN THREAD CARDS_JSON
 #       The cards CARDS_JSON (`card.put`'s entries, each asking nobody)
@@ -678,14 +688,29 @@ fn args ->
       ["say", token, thread, text] ->
         ctx = establish.(token)
 
-        {:ok, row} =
-          Aqua.Tape.append(ctx, thread, %{
-            author: ctx.user_id,
-            sent_by: Aqua.Runner.Admission.person(),
-            content: text
+        {:ok, %{message: row, turn: %{}}} =
+          Aqua.Tape.accept(ctx, thread, %{
+            message: %{
+              author: ctx.user_id,
+              sent_by: Aqua.Runner.Admission.person(),
+              addressee: "aqua",
+              content: text
+            },
+            turn: %{agent: "aqua", requested_by: ctx.user_id, options: %{"agent" => "aqua"}}
           })
 
         answer.(%{ok: %{message_id: row.id}})
+
+      ["stop", token, thread] ->
+        ctx = establish.(token)
+
+        case Aqua.Tape.stop_work(ctx, thread) do
+          {:ok, %{cancelled: cancelled}} ->
+            answer.(%{ok: %{stopped: Enum.map(cancelled, & &1.turn_id)}})
+
+          {:error, reason} ->
+            answer.(%{error: inspect(reason)})
+        end
 
       ["cards", token, thread, cards] ->
         ctx = establish.(token)

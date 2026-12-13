@@ -893,6 +893,14 @@ async function makeThread(name, canvas, postures = null) {
   return made;
 }
 
+// The person stops thread `name`'s work (fixture.exs `stop`): a line of
+// theirs left Aqua's turn there, which nothing runs, and the archive
+// refuses a thread whose work goes on.
+async function stopThread(name) {
+  const answer = await ask({ op: "stop", thread: threads.get(name) });
+  if (!OK(answer) || answer.ok.stopped.length !== 1) throw new Error(`thread ${name} was not stopped: ${JSON.stringify(answer)}`);
+}
+
 // The person archives thread `name` (`thread.archive`), and the shell on
 // `page` lets it go: no frame it holds draws the thread.
 async function archiveThread(page, name) {
@@ -1322,7 +1330,9 @@ async function stepAppOverCanvas(page, name) {
 // canvas as text in a layer that takes no press: the browser's hit test at
 // the line finds the canvas's frame, a press there reaches the canvas's
 // page, the panel stays closed, and the line is gone 8 seconds after it
-// came; in the hand the lines stand on the shelf, none over it. The
+// came; in the hand the lines stand on the shelf, none over it. The line
+// leaves Aqua's turn on the thread, which the person stops before the
+// archive. The
 // canvas is `written`'s, working since `written_canvas`, whose page acts
 // on no press; `measure` is the measurement's, which needs its first
 // version unopened. Then the same for a chat on screen (`chatAfloat`).
@@ -1388,6 +1398,7 @@ async function stepAquaAfloat(page, name, viewport) {
     JSON.stringify(aquaAfter) === JSON.stringify(aquaBefore) && aquaAfter.expanded === "false" &&
     goneAfter !== null && goneAfter >= FLOAT_MS;
   await showCanvas(page, "start");
+  await stopThread("afloat");
   await archiveThread(page, "afloat");
   const chat = await chatAfloat(page, viewport);
   note("aqua_afloat", name, held && chat.held,
