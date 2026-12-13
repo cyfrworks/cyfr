@@ -1102,7 +1102,7 @@ defmodule PrismWeb.AquaLive do
     ~H"""
     <section
       id="aqua-programs"
-      class="rounded-lg border border-gray-800 bg-gray-900/60 lg:col-start-1 lg:row-start-2"
+      class="@container rounded-lg border border-gray-800 bg-gray-900/60 @2xl:col-start-1 @2xl:row-start-2"
     >
       <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-gray-800 px-4 py-3">
         <h3 class="text-sm font-medium text-gray-100">Programs and keys</h3>
@@ -1140,12 +1140,14 @@ defmodule PrismWeb.AquaLive do
           data-state={SetUpComponent.state(program, @known)}
           class="px-4 py-3"
         >
-          <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[9rem_minmax(0,1fr)_minmax(0,11rem)_auto]">
+          <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 @lg:grid-cols-[9rem_minmax(0,1fr)_minmax(0,11rem)_auto]">
             <span class="text-sm font-medium text-gray-100">{program.title}</span>
-            <span class="hidden truncate text-xs text-gray-400 sm:block">{SetUpComponent.need(program)}</span>
+            <span class="hidden truncate text-xs text-gray-400 @lg:block">
+              {SetUpComponent.need(program)}
+            </span>
             <span
               class={[
-                "order-last col-span-2 text-xs sm:order-none sm:col-span-1",
+                "order-last col-span-2 text-xs @lg:order-none @lg:col-span-1",
                 SetUpComponent.state_class(program, @known)
               ]}
               data-test="program-state"
@@ -1188,17 +1190,17 @@ defmodule PrismWeb.AquaLive do
             data-state={key.state}
             class="px-4 py-3"
           >
-            <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[9rem_minmax(0,1fr)_minmax(0,11rem)_auto]">
+            <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 @lg:grid-cols-[9rem_minmax(0,1fr)_minmax(0,11rem)_auto]">
               <span class="text-sm font-medium text-gray-100">{key_title(key)}</span>
               <span
                 data-test="key-need"
-                class="order-last col-span-2 text-xs text-gray-400 wrap-anywhere sm:order-none sm:col-span-1"
+                class="order-last col-span-2 text-xs text-gray-400 wrap-anywhere @lg:order-none @lg:col-span-1"
               >
                 {row_line(key)}
               </span>
               <span
                 class={[
-                  "order-last col-span-2 min-w-0 text-xs wrap-anywhere sm:order-none sm:col-span-1",
+                  "order-last col-span-2 min-w-0 text-xs wrap-anywhere @lg:order-none @lg:col-span-1",
                   key_class(key)
                 ]}
                 data-test="key-state"
@@ -1511,7 +1513,11 @@ defmodule PrismWeb.AquaLive do
     <div class="space-y-6">
       <.live_loading :if={@loading} message="Loading Aqua…" />
 
-      <div class="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] lg:grid-rows-[auto_auto_1fr] lg:items-start">
+      <%!-- Two columns while the page (its main, a size container) holds
+            them, never by the window's width: beside Aqua's docked panel a
+            wide screen's page is narrow. Each section is a size container
+            too, and its rows follow its own width. --%>
+      <div class="grid grid-cols-1 gap-4 @2xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] @2xl:grid-rows-[auto_auto_1fr] @2xl:items-start">
         <.programs_panel
           programs={@programs}
           providers={@providers}
