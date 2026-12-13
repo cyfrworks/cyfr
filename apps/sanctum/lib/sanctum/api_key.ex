@@ -286,10 +286,11 @@ defmodule Sanctum.ApiKey do
   end
 
   @doc """
-  Revoke a key by name.
+  Revoke the key `name` names; with `key_id`, only while it is that key
+  (`Arca.ApiKeyStorage.revoke_key/3`).
   """
-  def revoke(%Context{} = ctx, name) when is_binary(name) do
-    Arca.ApiKeyStorage.revoke_key(actor!(ctx), name)
+  def revoke(%Context{} = ctx, name, key_id) when is_binary(name) do
+    Arca.ApiKeyStorage.revoke_key(actor!(ctx), name, key_id)
   end
 
   @doc "Revoke every live key a person created — part of denying them on this server."

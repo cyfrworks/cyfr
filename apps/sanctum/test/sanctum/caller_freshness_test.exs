@@ -376,7 +376,7 @@ defmodule Sanctum.CallerFreshnessTest do
 
     test "a revoked key refuses" do
       %{ctx: ctx, key_ctx: key_ctx, key_name: name} = key!()
-      :ok = Sanctum.ApiKey.revoke(ctx, name)
+      :ok = Sanctum.ApiKey.revoke(ctx, name, nil)
       assert {:error, :unauthenticated} = Caller.revalidate_session(key_ctx)
     end
 

@@ -107,20 +107,29 @@ defmodule PrismWeb.ApiKeysLive do
     create(socket, %{"name" => name, "scope" => scope, "tools" => tools(params["tools"])})
   end
 
+  # The card is drawn for one key, by the id the list read it with: its
+  # yes revokes that key alone, and the owner refuses when the name names
+  # another key by then.
   def handle_event("ask_revoke", %{"id" => id}, socket) do
-    {:noreply,
-     SystemLayer.ask(
-       socket,
-       Map.merge(PrismWeb.Ops.asked("key.revoke", id), %{
-         label: "Revoke key",
-         event: "revoke",
-         params: %{"id" => id}
-       })
-     )}
+    case Enum.find(socket.assigns.keys, &(&1.name == id)) do
+      %{id: key_id} ->
+        {:noreply,
+         SystemLayer.ask(
+           socket,
+           Map.merge(PrismWeb.Ops.asked("key.revoke", id), %{
+             label: "Revoke key",
+             event: "revoke",
+             params: %{"id" => id, "key_id" => key_id}
+           })
+         )}
+
+      nil ->
+        {:noreply, fetch_keys(socket)}
+    end
   end
 
-  def handle_event("revoke", %{"id" => id}, socket) do
-    case call_tool(socket, "key/revoke", %{"name" => id}) do
+  def handle_event("revoke", %{"id" => id, "key_id" => key_id}, socket) do
+    case call_tool(socket, "key/revoke", %{"name" => id, "key_id" => key_id}) do
       {:ok, %{message: message}} ->
         {:noreply, socket |> fetch_keys() |> put_flash(:info, message)}
 

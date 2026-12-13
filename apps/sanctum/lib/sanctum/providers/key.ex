@@ -90,6 +90,11 @@ defmodule Sanctum.Providers.Key do
             Arg.new("name", :string,
               required: true,
               description: "Human-readable name for the key"
+            ),
+            Arg.new("key_id", :string,
+              description:
+                "The key's id, as key.list answers it: only that key is revoked, and nothing " <>
+                  "when the name now names another key"
             )
           ],
           reduces_authority: true,
@@ -262,11 +267,21 @@ defmodule Sanctum.Providers.Key do
     {:error, "Missing required argument: name"}
   end
 
-  def handle(%Context{} = ctx, %{"action" => "revoke", "name" => name} = _args) do
-    with :ok <- Sanctum.ApiKey.revoke(ctx, name) do
+  def handle(%Context{} = ctx, %{"action" => "revoke", "name" => name} = args) do
+    with :ok <- Sanctum.ApiKey.revoke(ctx, name, Map.get(args, "key_id")) do
       broadcast_api_keys_changed(ctx)
       {:ok, %{revoked: true, name: name, message: "The API key #{name} is revoked."}}
     else
+      {:error, :not_found} when is_map_key(args, "key_id") ->
+        {:error,
+         {:conflict, "The API key #{name} you were shown is no longer there: nothing was revoked"}}
+
+      {:error, :replaced} ->
+        {:error,
+         {:conflict,
+          "The API key #{name} you were shown is no longer the key under that name: it was " <>
+            "revoked or replaced, and nothing was revoked"}}
+
       {:error, :not_found} ->
         {:error, {:not_found, "Key", name}}
 

@@ -173,7 +173,7 @@ defmodule PrismWeb.ApiKeysLiveTest do
 
     # Meanwhile, elsewhere: that key revoked and another made under its name.
     {:ok, first} = Sanctum.ApiKey.get(ctx, "nightly")
-    :ok = Sanctum.ApiKey.revoke(ctx, "nightly")
+    :ok = Sanctum.ApiKey.revoke(ctx, "nightly", nil)
     {:ok, _} = Sanctum.TestContext.create_key(ctx, %{name: "nightly", scope: ["execute"]})
     {:ok, replacement} = Sanctum.ApiKey.get(ctx, "nightly")
     refute replacement.id == first.id

@@ -431,7 +431,7 @@ defmodule Sanctum.ProviderTest do
 
       assert message =~ "not suspended"
 
-      :ok = Sanctum.ApiKey.revoke(ctx, "held")
+      :ok = Sanctum.ApiKey.revoke(ctx, "held", nil)
 
       assert {:error, %Prima.Refusal{class: :conflict, reason: :revoked}} =
                key_tool(ctx, %{"action" => "reenable", "key_id" => id})
