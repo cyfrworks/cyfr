@@ -4617,8 +4617,8 @@ type ThreadDeleteArgs struct {
 	ShownThreads []string `json:"shown_threads"`
 	// delete: the ids of the threads that read them, as thread.deletion answers them; the delete is refused when they moved
 	ShownReaders []string `json:"shown_readers"`
-	// delete: whether it ends work, as thread.deletion answers it (working); the delete is refused when it would end work where none was shown
-	ShownWorking bool `json:"shown_working"`
+	// delete: the ids of the work it ends, as thread.deletion answers them (working); the delete is refused when it would end work not among them
+	ShownWorking []string `json:"shown_working"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
