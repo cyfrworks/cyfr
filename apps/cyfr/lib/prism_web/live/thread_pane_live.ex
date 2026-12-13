@@ -3212,6 +3212,9 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp fired_by(_msg), do: nil
 
+  defp notice?(%{kind: "nudge"}), do: true
+  defp notice?(msg), do: is_map(Threads.payload(msg)["nudge"])
+
   # A workspace thread's pointer, whose post is the title it was written
   # with, and its report, which names the thread by the title it has now,
   # or by the one it kept once the thread is gone.
@@ -3227,12 +3230,16 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp retitled(_msg, _work, _payload), do: nil
 
+  # A schedule's line names its schedule; a nudge, a workspace thread's
+  # (`kind: "nudge"`) or a canvas change's (a text row naming its
+  # `nudge`), is CYFR's note to the person's Aqua, never anyone's words.
   defp author_label(%{author: @system_author} = msg, _members, _ctx) do
-    if name = fired_by(msg), do: "Schedule · #{name}"
+    cond do
+      name = fired_by(msg) -> "Schedule · #{name}"
+      notice?(msg) -> "CYFR's notice to Aqua"
+      true -> nil
+    end
   end
-
-  # A nudge is CYFR's note to the person's Aqua, never anyone's words.
-  defp author_label(%{kind: "nudge"}, _members, _ctx), do: "CYFR's notice to Aqua"
 
   defp author_label(%{kind: kind}, _members, _ctx) when kind in ["error", "system"],
     do: nil

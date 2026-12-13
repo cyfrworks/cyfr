@@ -4327,6 +4327,45 @@ defmodule Aqua.CrewTest do
     # `canvas_send` record beside the stamp. The quiet is passed by
     # moving the head's stamp back, and each case drains by hand.
 
+    test "a real shared-state notice is labelled on screen as CYFR's notice to Aqua",
+         %{ctx: ctx} do
+      script!([reply("Noted.")])
+      other = Cyfr.Test.ShareFixtures.person!("Bo")
+      board = shared!([ctx.user_id, other.user.id], "Chores")
+      switch!(board, ctx.user_id)
+      shared_sent!(ctx, board, %{seq: 4, revision: 7})
+      quiet!(board.id)
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      daily = today!(ctx)
+      [message] = nudges(ctx, daily)
+      await_status(ctx, message.turn_id, "completed")
+
+      {:ok, session} = Sanctum.TestContext.create_session(ctx)
+
+      conn =
+        Phoenix.ConnTest.build_conn()
+        |> Sanctum.ClientIp.put_ingress(:loopback)
+        |> CyfrWeb.ConnCase.admitted(ctx.instance)
+        |> Plug.Test.init_test_session(%{
+          CyfrWeb.SignInResponse.session_key() => session.token,
+          instance: ctx.instance.id
+        })
+
+      {:ok, pane, _html} =
+        live_isolated(conn, PrismWeb.ThreadPaneLive,
+          session:
+            PrismWeb.ConnCase.view_session(%{
+              "athanor_id" => ctx.athanor_id,
+              "thread_id" => daily.id
+            })
+        )
+
+      row = ~s([id$="-m-#{message.id}"])
+      assert Phoenix.LiveViewTest.has_element?(pane, row, "changed after row 4")
+      assert Phoenix.LiveViewTest.has_element?(pane, row, "CYFR's notice to Aqua")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "a marked seat lands one message in the person's daily thread once the sends " <>
            "pause, naming the thread and the marks and no card, key, sender or value; " <>
            "a retry lands nothing",
