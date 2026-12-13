@@ -592,7 +592,6 @@ defmodule Compendium.Registry.ClientSyncTest do
 
       assert result.status == "pulled"
       assert result[:warning] == @stale_warning
-      assert result.auth_note =~ "You are pulling anonymously"
     end
 
     test "an anonymous pull refused for ownership answers the ownership refusal", c do
@@ -655,7 +654,6 @@ defmodule Compendium.Registry.ClientSyncTest do
 
       assert result.status == "pulled"
       assert result[:warning] == @stale_warning
-      refute Map.has_key?(result, :auth_note)
     end
   end
 

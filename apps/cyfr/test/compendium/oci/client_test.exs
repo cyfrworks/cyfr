@@ -691,16 +691,16 @@ defmodule Compendium.OCI.ClientTest do
     end
   end
 
-  # A caller with no registry credential pulls anonymously, and the
-  # entry tool adds the sign-in note to whatever refused the pull, a
-  # typed refusal that `Client.pull/2` answers as itself included.
+  # A caller with no registry credential pulls anonymously, and a pull
+  # refused for any reason but the registry's refusal of a credential
+  # reads as itself: no advice to sync push tokens rides on it.
   describe "an anonymous pull through the entry tool" do
     @repo "alice/r/pinned"
 
     setup {RegistryStub, :start}
 
     @tag :capture_log
-    test "a typed refusal reads as its sentence, followed by the sign-in note", ctx do
+    test "a typed refusal reads as its sentence alone, with no sync advice", ctx do
       allow(ctx.agent, [:anonymous])
       anonymous = caller("oci_anonymous")
 
@@ -715,9 +715,33 @@ defmodule Compendium.OCI.ClientTest do
                  "reference" => "#{ctx.registry}/#{@repo}:1.0.0"
                })
 
-      assert message =~ Sanctum.Refusals.render({:limit_reached, :athanor_storage_bytes, 1})
-      assert message =~ "No credentials configured for"
-      assert message =~ "push tokens on the Registry page"
+      assert Sanctum.Refusals.render(message) ==
+               Sanctum.Refusals.render({:limit_reached, :athanor_storage_bytes, 1})
+
+      refute Sanctum.Refusals.render(message) =~ "push tokens"
+    end
+  end
+
+  # A credential store that cannot answer is a local failure: the pull is
+  # refused before anything is asked of the registry, in words that say
+  # the store could not be read and give no advice about the network.
+  describe "a pull whose credential store cannot answer" do
+    setup {RegistryStub, :start}
+
+    @tag :capture_log
+    test "says the store could not be read, and asks the registry nothing", ctx do
+      Arca.Repo.query!("ALTER TABLE registry_tokens RENAME TO registry_tokens_unavailable")
+
+      assert {:error, reason} =
+               Compendium.Provider.handle("entry", ctx.a, %{
+                 "action" => "pull",
+                 "reference" => "#{ctx.registry}/alice/r/pinned:1.0.0"
+               })
+
+      assert requests(ctx.agent) == []
+
+      assert Sanctum.Refusals.render(reason) ==
+               "Your registry credentials could not be read — retry shortly"
     end
   end
 
@@ -755,10 +779,7 @@ defmodule Compendium.OCI.ClientTest do
         manifest_digest: Prima.Digest.sha256(manifest_of(ctx.agent, version)),
         size: byte_size(ctx.wasm),
         kind: "r",
-        source: Compendium.Source.oci(),
-        auth_note:
-          "You are pulling anonymously from #{ctx.registry}. Private entries will not " <>
-            "be accessible. Sync your push tokens on the Registry page."
+        source: Compendium.Source.oci()
       }
     end
 
@@ -811,7 +832,7 @@ defmodule Compendium.OCI.ClientTest do
       newest_eligible(ctx.agent, "1.0.0")
 
       assert pull_ref(member, "r:alice.pinned") ==
-               {:ok, Map.delete(pulled(ctx, "1.0.0"), :auth_note)}
+               {:ok, pulled(ctx, "1.0.0")}
 
       assert [
                {"GET", "/v1/entries/alice/r/pinned", "Bearer tok_alice"},

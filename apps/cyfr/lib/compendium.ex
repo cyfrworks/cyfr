@@ -463,11 +463,11 @@ defmodule Compendium do
 
   @doc """
   What a person's uninstall of the release `reference` names would take
-  with it, read before they confirm (`Compendium.Cascade.related/2`).
+  with it, and the sentences that say so, read before they confirm
+  (`Compendium.Cascade.related/2`); the delete takes only what it named.
   """
   @spec removal_preview(Context.t(), String.t()) ::
-          {:ok, %{last: boolean(), related: [Compendium.Cascade.shown()]}}
-          | {:error, term()}
+          {:ok, Compendium.Cascade.preview()} | {:error, term()}
   defdelegate removal_preview(ctx, reference), to: Compendium.Cascade, as: :related
 
   @doc "The concrete reference a flexible one resolves to (`Compendium.Resolver.resolve/2`)."
