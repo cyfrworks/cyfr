@@ -130,6 +130,7 @@ defmodule Arca.VaultStorage do
   @typedoc "What `commit_payload/3` is asked to write, all of it decided by the caller."
   @type payload_plan :: %{
           expected_rev: non_neg_integer(),
+          field_names: String.t(),
           sealed_payload: binary(),
           status: String.t() | nil,
           rebind: rebind() | nil
@@ -499,6 +500,12 @@ defmodule Arca.VaultStorage do
     * `:expected_rev` — the `payload_rev` the caller read; the write lands
       only while the row still reads it, and only on a row that is
       `active` once the status flip below has run.
+    * `:field_names` — the stored field list the material was decided
+      over, as the caller read it. The transaction's first write holds
+      the row only while it still reads that list, so a rebind that moved
+      the fields after the caller's read refuses the commit
+      `{:error, :field_names_changed}` with nothing written, and one that
+      starts later waits for the commit.
     * `:sealed_payload` — the ciphertext to store.
     * `:status` — `"active"`, to reactivate an entry the caller read at
       `needs_reauth`, or `nil`. It is written only as `needs_reauth` →
@@ -537,6 +544,7 @@ defmodule Arca.VaultStorage do
            }}
           | {:error,
              :payload_conflict
+             | :field_names_changed
              | :binding_moved
              | :endpoints_immutable
              | {:entry_unavailable, String.t()}
@@ -551,6 +559,7 @@ defmodule Arca.VaultStorage do
         id,
         %{
           expected_rev: expected_rev,
+          field_names: field_names,
           sealed_payload: sealed,
           status: status,
           rebind: rebind
@@ -558,11 +567,12 @@ defmodule Arca.VaultStorage do
         opts
       )
       when resolved(athanor_id) and is_binary(id) and is_integer(expected_rev) and
-             expected_rev >= 0 and is_binary(sealed) and
+             expected_rev >= 0 and is_binary(field_names) and is_binary(sealed) and
              (is_binary(status) or is_nil(status)) and (is_map(rebind) or is_nil(rebind)) and
              is_list(opts) do
     commit = fn ->
       with :ok <- still_living(athanor_id, id),
+           :ok <- hold_fields(athanor_id, id, field_names),
            :ok <- maybe_status(athanor_id, id, status),
            {:ok, moved} <- maybe_rebind(actor, id, rebind),
            :ok <- cas_payload(athanor_id, id, expected_rev, sealed) do
@@ -583,6 +593,7 @@ defmodule Arca.VaultStorage do
         id,
         %{
           expected_rev: expected_rev,
+          field_names: field_names,
           sealed_payload: sealed,
           status: status,
           rebind: rebind
@@ -590,7 +601,8 @@ defmodule Arca.VaultStorage do
         opts
       )
       when is_binary(id) and is_integer(expected_rev) and expected_rev >= 0 and
-             is_binary(sealed) and (is_binary(status) or is_nil(status)) and
+             is_binary(field_names) and is_binary(sealed) and
+             (is_binary(status) or is_nil(status)) and
              (is_map(rebind) or is_nil(rebind)) and is_list(opts),
       do: {:error, :no_athanor}
 
@@ -788,6 +800,27 @@ defmodule Arca.VaultStorage do
   # When nothing lands the row is read once to say why: one no longer
   # active (a delete or revoke that won the race) is unavailable, any
   # other moved on.
+  # The row held for the commit while it still reads the field list the
+  # material was decided over: a write that matches it takes the row's lock
+  # for the rest of the transaction on every adapter, so the list is read in
+  # the statement that holds it. A row gone or no longer living is left to
+  # the steps after, which name why.
+  defp hold_fields(athanor_id, id, field_names) do
+    query =
+      from(v in VaultEntry, where: v.id == ^id and v.field_names == ^field_names)
+      |> Arca.QueryHelpers.where_athanor(athanor_id)
+
+    case Arca.Repo.update_all(query, set: [updated_at: now()]) do
+      {1, _} ->
+        :ok
+
+      {0, _} ->
+        if current_status(athanor_id, id) in [nil, "tombstoned", "revoked"],
+          do: :ok,
+          else: {:error, :field_names_changed}
+    end
+  end
+
   defp cas_payload(athanor_id, id, expected_rev, sealed) do
     query =
       from(v in VaultEntry,

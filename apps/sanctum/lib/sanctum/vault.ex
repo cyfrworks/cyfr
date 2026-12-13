@@ -424,15 +424,18 @@ defmodule Sanctum.Vault do
   values only, and accepting a different shape here would smuggle a
   binding change past rebind's checks. A rotation whose fields differ is
   refused `:field_names_changed` before the fresh confirmation is asked,
-  since no proof would let it through.
+  since no proof would let it through, and the write refuses it again
+  when a rebind moved the entry's fields after this read
+  (`Arca.VaultStorage.commit_payload/4`'s `:field_names`). A repeat
+  refused before its confirmation is decided ends the request it carried
+  (`Sanctum.Consent.Authz.withdraw/1`), pending or confirmed, so no
+  request is left open for a change that will not be made.
   """
   @spec rotate(Context.t(), map()) :: {:ok, non_neg_integer()} | {:error, term()}
   def rotate(%Context{} = ctx, %{id: id, fields: fields, expected_payload_rev: expected} = params)
       when is_map(fields) and is_integer(expected) do
     with {:ok, :interactive} <- Authz.authorize_interactive(ctx),
-         {:ok, entry} <- get_rotatable(ctx, id),
-         :ok <- check_field_names(entry, fields),
-         {:ok, hold} <- Sanctum.Issuance.device_hold(ctx),
+         {:ok, entry, hold} <- rotatable(ctx, id, fields),
          :ok <-
            Authz.confirm(ctx, :credential_entry, %{
              operation: "vault.rotate",
@@ -450,6 +453,7 @@ defmodule Sanctum.Vault do
       # readable at, never at a payload its status has not caught up to.
       plan = %{
         expected_rev: expected,
+        field_names: entry.field_names,
         sealed_payload: sealed,
         status: if(entry.status == "needs_reauth", do: "active"),
         rebind: nil
@@ -929,6 +933,28 @@ defmodule Sanctum.Vault do
         other
     end
   end
+
+  # The entry a rotation writes, read before its confirmation is decided:
+  # one refused here ends the request a repeat carried, since no proof
+  # would let it through.
+  defp rotatable(ctx, id, fields) do
+    with {:ok, entry} <- get_rotatable(ctx, id),
+         :ok <- check_field_names(entry, fields),
+         {:ok, hold} <- Sanctum.Issuance.device_hold(ctx) do
+      {:ok, entry, hold}
+    else
+      {:error, _} = refused ->
+        end_carried(ctx)
+        refused
+    end
+  end
+
+  defp end_carried(%Context{confirmation_id: id} = ctx) when is_binary(id) and id != "" do
+    _withdrawn = Authz.withdraw(ctx)
+    :ok
+  end
+
+  defp end_carried(%Context{}), do: :ok
 
   defp check_field_names(entry, fields) do
     declared = decode_list(entry.field_names, "field_names")

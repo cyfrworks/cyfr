@@ -248,6 +248,71 @@ defmodule Sanctum.VaultTest do
       assert {:ok, %{"key" => "before"}} = read(person, view.id)
     end
 
+    test "a rebind that lands after a rotation read the entry refuses the rotation in its write",
+         %{person: person} do
+      entry = create!(person)
+
+      params = %{
+        id: entry.id,
+        fields: %{"anon_key" => "after", "url" => "https://db.example"},
+        expected_payload_rev: entry.payload_rev
+      }
+
+      assert {:error, {:confirmation_required, %{id: id}}} = Vault.rotate(person, params)
+      Sanctum.TestContext.prove!(person, id)
+
+      # The rebind lands once the rotation has read the row: the field list
+      # it checked is gone by its write.
+      race!(
+        fn %{source: source, query: query} ->
+          source == "vault_entries" and String.starts_with?(query, "SELECT")
+        end,
+        fn -> {:ok, _} = Vault.rebind(person, %{id: entry.id, field_names: ["url"]}) end
+      )
+
+      assert {:error, :field_names_changed} =
+               Vault.rotate(%{person | confirmation_id: id}, params)
+
+      assert Process.get(:rebind_race) == :fired
+      assert row!(person, entry.id).payload_rev == entry.payload_rev
+      assert Jason.decode!(row!(person, entry.id).field_names) == ["url"]
+    end
+
+    test "a repeat refused for its field names ends the request it carried, pending or confirmed",
+         %{person: person} do
+      own = Sanctum.Test.People.athanor!(person.user_id)
+      person = %{person | athanor_id: own.id}
+      device = Sanctum.Test.Devices.paired!(person.user_id)
+      {:ok, verified} = Sanctum.DeviceCerts.verify_request(device.certificate, device.ctx)
+      ctx = Sanctum.TestContext.via(verified, :device)
+
+      for proof <- [:pending, :confirmed] do
+        entry = create!(person)
+
+        args = %{
+          "action" => "rotate",
+          "id" => entry.id,
+          "fields" => %{"url" => "https://db.example", "anon_key" => "new"},
+          "expected_payload_rev" => entry.payload_rev
+        }
+
+        assert {:error, {:confirmation_required, %{id: id}}} =
+                 Sanctum.Gate.call_external("vault", ctx, args)
+
+        if proof == :confirmed, do: Sanctum.TestContext.prove!(person, id)
+        {:ok, _} = Vault.rebind(person, %{id: entry.id, field_names: ["url"]})
+
+        assert {:error, refusal} =
+                 Sanctum.Gate.call_external("vault", %{ctx | confirmation_id: id}, args)
+
+        assert inspect(refusal) =~ "field_names_changed"
+        assert confirmation!(person, id).state == "cancelled"
+        assert row!(person, entry.id).payload_rev == entry.payload_rev
+      end
+
+      assert {:ok, []} = Arca.PendingConfirmations.list_open(actor(person), person.user_id)
+    end
+
     test "a rotation that renames a field is refused before anything is asked",
          %{person: person} do
       view = create!(person, %{fields: %{"key" => "before"}})

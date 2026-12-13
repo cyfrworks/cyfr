@@ -100,6 +100,7 @@ defmodule Arca.VaultStorageTest do
         assert {:error, :no_athanor} =
                  VaultStorage.commit_payload(nil_athanor, "vlt_x", %{
                    expected_rev: 0,
+                   field_names: "[]",
                    sealed_payload: "sealed",
                    status: nil,
                    rebind: nil
@@ -136,6 +137,7 @@ defmodule Arca.VaultStorageTest do
         assert {:error, :no_athanor} =
                  VaultStorage.commit_payload(empty, entry.id, %{
                    expected_rev: 0,
+                   field_names: entry.field_names,
                    sealed_payload: "sealed",
                    status: nil,
                    rebind: nil
@@ -202,7 +204,13 @@ defmodule Arca.VaultStorageTest do
                  %{oauth_scopes: ~s(["x"])}
                )
 
-      plan = %{expected_rev: 0, sealed_payload: "sealed-x", status: "active", rebind: nil}
+      plan = %{
+        expected_rev: 0,
+        field_names: entry.field_names,
+        sealed_payload: "sealed-x",
+        status: "active",
+        rebind: nil
+      }
 
       assert VaultStorage.commit_payload(other, entry.id, plan) ==
                VaultStorage.commit_payload(other, "vlt_nonexistent", plan)
@@ -453,6 +461,7 @@ defmodule Arca.VaultStorageTest do
         assert {:error, :endpoints_immutable} =
                  VaultStorage.commit_payload(actor, entry.id, %{
                    expected_rev: 0,
+                   field_names: entry.field_names,
                    sealed_payload: "sealed-next",
                    status: nil,
                    rebind: %{
@@ -533,6 +542,7 @@ defmodule Arca.VaultStorageTest do
       assert {:ok, %{payload_rev: 1, rebound_share_ids: []}} =
                VaultStorage.commit_payload(actor, entry.id, %{
                  expected_rev: 0,
+                 field_names: entry.field_names,
                  sealed_payload: "sealed-next",
                  status: "active",
                  rebind: %{
@@ -570,6 +580,7 @@ defmodule Arca.VaultStorageTest do
           assert {:error, {:entry_unavailable, ^ended}} =
                    VaultStorage.commit_payload(actor, entry.id, %{
                      expected_rev: 0,
+                     field_names: entry.field_names,
                      sealed_payload: "sealed-late",
                      status: "active",
                      rebind: rebind
@@ -591,6 +602,7 @@ defmodule Arca.VaultStorageTest do
       assert {:ok, %{payload_rev: 1}} =
                VaultStorage.commit_payload(actor, entry.id, %{
                  expected_rev: 0,
+                 field_names: entry.field_names,
                  sealed_payload: "sealed-next",
                  status: "active",
                  rebind: nil
@@ -600,6 +612,7 @@ defmodule Arca.VaultStorageTest do
         assert {:error, {:invalid_status, ^status}} =
                  VaultStorage.commit_payload(actor, entry.id, %{
                    expected_rev: 1,
+                   field_names: entry.field_names,
                    sealed_payload: "sealed-other",
                    status: status,
                    rebind: nil
@@ -619,6 +632,7 @@ defmodule Arca.VaultStorageTest do
       assert {:ok, %{payload_rev: 1, rebound_share_ids: []}} =
                VaultStorage.commit_payload(actor, entry.id, %{
                  expected_rev: 0,
+                 field_names: entry.field_names,
                  sealed_payload: "sealed-next",
                  status: "active",
                  rebind: nil
@@ -644,6 +658,7 @@ defmodule Arca.VaultStorageTest do
       assert {:error, :payload_conflict} =
                VaultStorage.commit_payload(actor, entry.id, %{
                  expected_rev: 7,
+                 field_names: entry.field_names,
                  sealed_payload: "sealed-next",
                  status: "active",
                  rebind: %{
@@ -666,6 +681,7 @@ defmodule Arca.VaultStorageTest do
       assert {:error, :binding_moved} =
                VaultStorage.commit_payload(actor, entry.id, %{
                  expected_rev: 0,
+                 field_names: entry.field_names,
                  sealed_payload: "sealed-next",
                  status: nil,
                  rebind: %{
@@ -689,6 +705,7 @@ defmodule Arca.VaultStorageTest do
       assert_raise Ecto.Query.CastError, fn ->
         VaultStorage.commit_payload(actor, entry.id, %{
           expected_rev: 0,
+          field_names: entry.field_names,
           sealed_payload: "sealed-next",
           status: "active",
           rebind: %{
@@ -742,6 +759,7 @@ defmodule Arca.VaultStorageTest do
       assert {:error, {:entry_unavailable, "revoked"}} =
                VaultStorage.commit_payload(actor, entry.id, %{
                  expected_rev: 0,
+                 field_names: entry.field_names,
                  sealed_payload: "sealed-late",
                  status: nil,
                  rebind: nil
@@ -900,6 +918,7 @@ defmodule Arca.VaultStorageTest do
       assert {:ok, %{payload_rev: 1, rebound_share_ids: []}} =
                VaultStorage.commit_payload(terry.actor, entry.id, %{
                  expected_rev: 0,
+                 field_names: entry.field_names,
                  sealed_payload: "rotated",
                  status: "active",
                  rebind: nil
@@ -914,6 +933,7 @@ defmodule Arca.VaultStorageTest do
       assert {:ok, %{payload_rev: 1, rebound_share_ids: rebound}} =
                VaultStorage.commit_payload(terry.actor, entry.id, %{
                  expected_rev: 0,
+                 field_names: entry.field_names,
                  sealed_payload: "rotated",
                  status: nil,
                  rebind: %{
