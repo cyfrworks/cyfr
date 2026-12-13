@@ -2182,6 +2182,8 @@ defmodule Cyfr.Boundaries do
       page: 3,
       people_in_threads_with: 2,
       post: 6,
+      # Aqua's `threads.search` of the chat a question was asked beside.
+      search: 4,
       set_page: 4,
       tail: 4
     ],

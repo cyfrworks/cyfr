@@ -405,7 +405,7 @@ defmodule Arca.SharedMessagesTest do
       end
 
       assert {:ok, found} = SharedMessages.search(server(), thread.id, by, "venue", 20)
-      assert Enum.map(found, & &1.content) == for(n <- 230..10//-10, do: "The VENUE, take #{n}")
+      assert Enum.map(found, & &1.content) == for(n <- 230..40//-10, do: "The VENUE, take #{n}")
 
       assert {:ok, [newest, next]} = SharedMessages.search(server(), thread.id, other, "venue", 2)
       assert {newest.seq, next.seq} == {230, 220}

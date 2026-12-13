@@ -473,6 +473,7 @@ defmodule Aqua.Providers.ThreadsTest do
     assert kinds == %{
              "list" => :read,
              "read" => :read,
+             "search" => :read,
              "state" => :read,
              "page" => :write,
              "put" => :write

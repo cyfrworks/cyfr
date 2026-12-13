@@ -4388,7 +4388,7 @@ defmodule Aqua.CrewTest do
       quiet!(board.id)
       assert {:ok, %{"applied" => 1}} = drain(ctx)
       assert [message] = nudges(ctx, today)
-      assert message.content =~ "changed after row 2 and state revision 3."
+      assert message.content =~ "changed after row 2 and state revision 3;"
       assert [_one] = turns(ctx, today)
       await_status(ctx, message.turn_id, "completed")
     end
@@ -4495,7 +4495,7 @@ defmodule Aqua.CrewTest do
       quiet!(board.id)
       assert {:ok, %{"applied" => 1}} = drain(ctx)
       assert [message] = nudges(ctx, today)
-      assert message.content =~ "changed after row 1 and state revision 1."
+      assert message.content =~ "changed after row 1 and state revision 1;"
     end
 
     test "a member-written title reaches the model inside the outside frame alone",
@@ -4558,7 +4558,7 @@ defmodule Aqua.CrewTest do
 
       assert {:ok, %{"applied" => 1}} = drain(ctx)
       assert [message] = nudges(ctx, today!(ctx))
-      assert message.content =~ "The Daily shelf's canvas changed after state revision 3."
+      assert message.content =~ "The Daily shelf's canvas changed after state revision 3;"
       await_status(ctx, message.turn_id, "completed")
       assert drain(ctx) == {:ok, %{}}
     end
