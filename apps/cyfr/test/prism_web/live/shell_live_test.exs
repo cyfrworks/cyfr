@@ -334,7 +334,7 @@ defmodule PrismWeb.ShellLiveTest.DesktopTest do
 
       # The seat ends in the store alone: nothing is announced to the shell.
       {:ok, _left} =
-        Arca.SharedThreadMembers.leave(Prima.Actor.system(instance), team.id, user.user_id)
+        Arca.Test.SharedThreads.leave(Prima.Actor.system(instance), team.id, user.user_id)
 
       Cyfr.Test.ShellAddress.address(view, %{"canvas" => team.id})
       assert picked(view) == "daily"

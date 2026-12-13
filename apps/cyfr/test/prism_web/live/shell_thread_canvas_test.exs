@@ -859,7 +859,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       assert assigns(view).previous == left.id
 
       {:ok, _left} =
-        Arca.SharedThreadMembers.leave(Prima.Actor.system(instance), left.id, person.user_id)
+        Arca.Test.SharedThreads.leave(Prima.Actor.system(instance), left.id, person.user_id)
 
       :ok =
         Sanctum.SharedThreads.remove(instance, owner.user_id, gone.id, user_id: person.user_id)

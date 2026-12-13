@@ -2726,10 +2726,15 @@ defmodule Aqua.RunnerTest do
       assert {:ok, ^runner} = Runner.page_call(Instances.a(), ws.id, ctx.athanor_id, waiting)
       watched = Process.monitor(runner)
 
-      assert {:ok, %{deleted: true}} =
+      {:ok, %{threads: threads, readers: readers}} =
+        Aqua.Providers.Thread.handle("thread", ctx, %{"action" => "deletion", "thread" => ws.id})
+
+      assert {:ok, %{deleted: [_ | _]}} =
                Aqua.Providers.Thread.handle("thread", ctx, %{
                  "action" => "delete",
-                 "thread" => ws.id
+                 "thread" => ws.id,
+                 "shown_threads" => Enum.map(threads, & &1.id),
+                 "shown_readers" => Enum.map(readers, & &1.id)
                })
 
       await_retired(runner, watched)
