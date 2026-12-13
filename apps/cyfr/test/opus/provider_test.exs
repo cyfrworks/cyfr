@@ -325,6 +325,8 @@ defmodule Opus.ProviderTest do
       }
 
       sentence = Opus.Close.stopped_at_line()
+      # The run has ended: its row says so in the past tense.
+      assert sentence == "The run stopped at a question no answer covered."
       assert Opus.Close.fail(close, [], :asked) == {:error, sentence}
 
       assert %{status: "failed", error_message: ^sentence, error_class: "confirmation_required"} =
