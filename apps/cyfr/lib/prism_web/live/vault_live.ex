@@ -279,17 +279,27 @@ defmodule PrismWeb.VaultLive do
 
   # The press carries the client the row showed, by its id: a client set
   # again since is another, and the owner removes nothing then.
+  # The removal's yes or no: the operation's words and what its owner
+  # reads it would take now; one the owner refuses asks nothing.
   def handle_event("ask_delete_client", %{"provider" => provider, "id" => id}, socket) do
-    %{title: title, sentence: sentence} = Sanctum.Catalog.words("oauth.delete_client")
+    operation = "oauth.delete_client"
+    %{title: title, sentence: sentence} = words = Sanctum.Catalog.words(operation)
+    args = %{"provider" => provider, "id" => id}
 
-    {:noreply,
-     SystemLayer.ask(socket, %{
-       title: "#{title} #{provider}?",
-       sentence: sentence,
-       label: "Remove credentials",
-       event: "delete_client",
-       params: %{"provider" => provider, "id" => id}
-     })}
+    case Sanctum.Catalog.describe(socket.assigns.context, operation, args) do
+      {:ok, %{details: details}} ->
+        {:noreply,
+         SystemLayer.ask(socket, %{
+           title: "#{title} #{provider}?",
+           sentence: Enum.join([sentence | facts(words, details)], " "),
+           label: "Remove credentials",
+           event: "delete_client",
+           params: args
+         })}
+
+      {:error, reason} ->
+        {:noreply, socket |> fetch_clients() |> put_flash(:error, fmt(reason))}
+    end
   end
 
   def handle_event("delete_client", %{"provider" => provider, "id" => id} = args, socket) do
@@ -560,8 +570,11 @@ defmodule PrismWeb.VaultLive do
       })
 
     cond do
+      # The row's own audience, a chat its owner left among them, is the
+      # owner's to answer unchanged.
       chosen == Share.audience_value(expected) ->
-        {:noreply, socket}
+        args = Map.merge(expected, %{"share_id" => id, "expected" => expected})
+        share_call(socket, {:share_audience, id}, "share/set_audience", args)
 
       socket.assigns.threads == :unread ->
         {:noreply, put_flash(socket, :error, @chats_unread)}
@@ -943,7 +956,7 @@ defmodule PrismWeb.VaultLive do
 
   # Each fact the operation's words label, as "Label: value.", what was
   # acted on first; a list is joined.
-  @fact_order ~w(entry shared provider offered_to shares direction from to line visits affected value)
+  @fact_order ~w(entry shared provider client_id offered_to shares direction from to line visits affected value)
 
   defp facts(words, details) do
     labels = Map.get(words, :labels, %{})

@@ -119,17 +119,21 @@ defmodule Sanctum.ProviderCredentials do
 
   @doc """
   What deleting the client `id` of `provider` would take now, read from
-  the stored row: the provider. One set over it since is
+  the stored row: the provider and the app's client id, never its
+  secret. One set over it since is
   `{:error, :replaced}`, none `{:error, :not_found}`, as `delete/3`
-  refuses them.
+  refuses them. A tincture's request is described with it before its
+  person is asked, so it names nothing the request did not: the
+  provider, and whether its client is still the one named.
   """
   @spec removal(Context.t(), String.t(), String.t()) ::
-          {:ok, %{provider: String.t()}} | {:error, term()}
+          {:ok, %{provider: String.t(), client_id: String.t()}} | {:error, term()}
   def removal(%Context{} = ctx, provider, id) when is_binary(id) do
-    with :ok <- Context.require_permission(ctx, :vault_read),
-         :ok <- validate_provider(provider),
+    with :ok <- validate_provider(provider),
          {:ok, row} <- Arca.ProviderCredentialStorage.get(actor!(ctx), provider) do
-      if row.id == id, do: {:ok, %{provider: provider}}, else: {:error, :replaced}
+      with true <- row.id == id || {:error, :replaced},
+           {:ok, %{"client_id" => client_id}} <- unseal(ctx.instance, row),
+           do: {:ok, %{provider: provider, client_id: client_id}}
     end
   end
 
@@ -205,7 +209,7 @@ defmodule Sanctum.ProviderCredentials do
     do: %{"stored" => "the stored one is removed: a public client has none"}
 
   defp secret_details(:secret, _secret),
-    do: %{"stored" => "a new one, kept sealed: it replaces the stored one"}
+    do: %{"stored" => "replaces the stored one, and is kept sealed"}
 
   defp secret_details(:public, nil), do: %{"stored" => "none: a public client"}
 

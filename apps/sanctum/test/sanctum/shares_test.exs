@@ -177,7 +177,6 @@ defmodule Sanctum.SharesTest do
       "direction" => "wider: more people may use it",
       "from" => "the chat #{traders.title}, with Alice, made #{day(traders)}",
       "to" => "everyone on this CYFR",
-      "line" => "none",
       "visits" => "none"
     }
   end

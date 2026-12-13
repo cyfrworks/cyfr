@@ -881,10 +881,12 @@ defmodule PrismWeb.VaultLiveTest do
     |> element("button[phx-click=ask_delete_client][phx-value-provider=google]")
     |> render_click()
 
-    # The owner's one sentence of what goes, never the page's own.
+    # The owner's sentence and what it reads goes, never the page's own.
     assert ask_card(view) == %{
              title: "Remove the sign-in app of the provider google?",
-             sentence: Sanctum.Catalog.words("oauth.delete_client").sentence,
+             sentence:
+               Sanctum.Catalog.words("oauth.delete_client").sentence <>
+                 " Its client id: abc.apps.googleusercontent.com.",
              label: "Remove credentials"
            }
 
@@ -2344,7 +2346,7 @@ defmodule PrismWeb.VaultLiveTest do
       share!(terry, entry, %{"audience" => "everyone"})
       {view, _} = vault!(terry)
       render_click(view, "ask_delete", %{"id" => entry.id})
-      assert ask_card(view).sentence =~ "Its shares: camera, shared with everyone."
+      assert ask_card(view).sentence =~ "Its shares: everyone on this CYFR."
       assert answer_ask(view) =~ "Its value: erased."
       Cyfr.Test.Sandbox.end_views()
     end
@@ -2825,16 +2827,21 @@ defmodule PrismWeb.VaultLiveTest do
       unknown = "Which programs and connections read this entry by its name could not be read."
       revoke = ~s(button[phx-click="ask_revoke"][phx-value-id="#{token.id}"])
 
+      # The listing fails as the page mounts and as Revoke is asked, which
+      # reads the readers again.
       {view, _log} =
         ExUnit.CaptureLog.with_log(fn ->
           hide_table!("connections")
-          {view, _html} = vault!(terry)
-          render(view)
-          restore_table!("connections")
-          view
-        end)
 
-      view |> element(revoke) |> render_click()
+          try do
+            {view, _html} = vault!(terry)
+            render(view)
+            view |> element(revoke) |> render_click()
+            view
+          after
+            restore_table!("connections")
+          end
+        end)
 
       # The vault's own words and what it reads the revoke takes, then the
       # readers by name, which this page reads from their owners.
