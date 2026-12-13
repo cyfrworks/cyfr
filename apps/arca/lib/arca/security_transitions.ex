@@ -444,8 +444,11 @@ defmodule Arca.SecurityTransitions do
   defp revoke_shares(instance, athanor_ids) do
     Enum.reduce_while(athanor_ids, {:ok, [], []}, fn athanor_id, {:ok, acc, visits} ->
       case Arca.Shares.revoke_by_athanor(Prima.Actor.in_athanor(instance, athanor_id)) do
-        {:ok, %{share_ids: ids, frames: frames}} -> {:cont, {:ok, acc ++ ids, visits ++ frames}}
-        {:error, _} = error -> {:halt, error}
+        {:ok, %{shares: shares, frames: frames}} ->
+          {:cont, {:ok, acc ++ Enum.map(shares, & &1.id), visits ++ frames}}
+
+        {:error, _} = error ->
+          {:halt, error}
       end
     end)
     |> case do

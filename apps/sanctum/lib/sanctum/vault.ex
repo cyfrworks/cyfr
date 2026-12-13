@@ -729,12 +729,11 @@ defmodule Sanctum.Vault do
   def revoke(%Context{} = ctx, id) do
     with {:ok, :interactive} <- Authz.authorize_interactive(ctx),
          {:ok, entry} <- get_living(ctx, id),
-         {:ok, shares} <- Arca.Shares.of_entry(Context.actor(ctx), id),
-         {:ok, %{revoked_share_ids: share_ids}} <-
+         {:ok, %{revoked_shares: ended}} <-
            Arca.VaultStorage.set_status(Context.actor(ctx), id, "revoked") do
-      Sanctum.Shares.announce_each(ctx.instance, ctx, :revoked, share_ids)
+      Sanctum.Shares.announce_each(ctx.instance, ctx, :revoked, Enum.map(ended, & &1.id))
       broadcast(ctx, id, :revoke, %{name: entry.name})
-      {:ok, took(ctx, entry, shares, share_ids)}
+      {:ok, took(ctx, entry, ended)}
     end
   end
 
@@ -747,12 +746,10 @@ defmodule Sanctum.Vault do
   def delete(%Context{} = ctx, id) do
     with {:ok, :interactive} <- Authz.authorize_interactive(ctx),
          {:ok, entry} <- get_any(ctx, id),
-         {:ok, shares} <- Arca.Shares.of_entry(Context.actor(ctx), id),
-         {:ok, %{revoked_share_ids: share_ids}} <-
-           Arca.VaultStorage.tombstone(Context.actor(ctx), id) do
+         {:ok, %{revoked_shares: ended}} <- Arca.VaultStorage.tombstone(Context.actor(ctx), id) do
       broadcast(ctx, id, :delete, %{name: entry.name})
-      Sanctum.Shares.announce_each(ctx.instance, ctx, :revoked, share_ids)
-      {:ok, took(ctx, entry, shares, share_ids)}
+      Sanctum.Shares.announce_each(ctx.instance, ctx, :revoked, Enum.map(ended, & &1.id))
+      {:ok, took(ctx, entry, ended)}
     end
   end
 
@@ -760,29 +757,18 @@ defmodule Sanctum.Vault do
   defp held(ctx, id, :delete), do: get_any(ctx, id)
 
   # What a committed revoke or delete took: the shares its transaction
-  # ended, each named as read before it, and one that transaction ended
-  # but that read did not hold read again by its id.
-  defp took(ctx, entry, shares, share_ids) do
-    read = Map.new(shares, &{&1.id, &1})
-
+  # ended, each named by the audience its row held as that transaction
+  # revoked it.
+  defp took(ctx, entry, ended) do
     %{
       name: entry.name,
-      shares: Enum.map(share_ids, &shared(ctx, Map.get(read, &1) || ended_share(ctx, &1))),
+      shares: Enum.map(ended, &shared(ctx, &1)),
       affected: affected(ctx, entry.id)
     }
   end
 
-  defp ended_share(ctx, share_id) do
-    case Arca.Shares.get(Context.actor(ctx), share_id) do
-      {:ok, share} -> share
-      {:error, _unread} -> %{id: share_id}
-    end
-  end
-
-  defp shared(ctx, %{id: id, audience: _} = share),
+  defp shared(ctx, %{id: id} = share),
     do: %{id: id, audience: Sanctum.Shares.audience_named(ctx, share)}
-
-  defp shared(_ctx, %{id: id}), do: %{id: id, audience: "could not be read"}
 
   # The reagents whose standing answer names the entry, by name-level ref,
   # sorted, or `:unread` when the answers could not be read.

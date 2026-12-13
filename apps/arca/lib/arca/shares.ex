@@ -183,10 +183,14 @@ defmodule Arca.Shares do
   @type audience :: %{audience: String.t(), thread_id: String.t() | nil}
 
   @typedoc """
-  What a revocation revoked: the shares, and the visits naming them, each
-  `{user_id, id}` of its visitor's frame credential.
+  What a revocation revoked: the shares, each by its id and the audience
+  its row held as the revoking transaction read it, and the visits naming
+  them, each `{user_id, id}` of its visitor's frame credential.
   """
-  @type revoked :: %{share_ids: [String.t()], frames: [{String.t(), String.t()}]}
+  @type revoked :: %{shares: [ended()], frames: [{String.t(), String.t()}]}
+
+  @typedoc "A share a revocation ended: its id and the audience it held then."
+  @type ended :: %{id: String.t(), audience: String.t(), thread_id: String.t() | nil}
 
   @doc """
   Whether `audience`, `%{audience: _, thread_id: _}`, is one a share may
@@ -914,12 +918,17 @@ defmodule Arca.Shares do
 
     ids = for {id, status} <- held, status in from, do: id
 
-    {_count, _} =
-      from(s in Share, where: s.id in ^ids)
+    # Each share's audience is the one its row holds as this statement
+    # revokes it, read by the statement itself.
+    {_count, ended} =
+      from(s in Share,
+        where: s.id in ^ids,
+        select: %{id: s.id, audience: s.audience, thread_id: s.thread_id}
+      )
       |> Arca.QueryHelpers.where_athanor(athanor_id)
       |> Arca.Repo.update_all(set: [status: "revoked", updated_at: now()])
 
-    {:ok, %{share_ids: ids, frames: visits!(ids)}}
+    {:ok, %{shares: Enum.sort_by(ended || [], & &1.id), frames: visits!(ids)}}
   end
 
   # The visits of the shares `ids`, revoked in the caller's transaction: by
@@ -936,7 +945,7 @@ defmodule Arca.Shares do
 
   # None revoked: the share is not the athanor's, or it no longer holds
   # the audience its caller was shown, read again in the same transaction.
-  defp one_revoked({:ok, %{share_ids: []}}, athanor_id, id),
+  defp one_revoked({:ok, %{shares: []}}, athanor_id, id),
     do: with({:ok, now} <- fetch(athanor_id, id), do: unmoved(now))
 
   defp one_revoked(result, _athanor_id, _id), do: result

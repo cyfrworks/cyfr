@@ -68,7 +68,8 @@ defmodule Arca.VaultStorage do
   Each answers the shares its cascade reached, so the caller announces
   them once it committed: a binding move the active shares it carried
   (`rebound_share_ids`), a revoke and a tombstone the shares they
-  revoked (`revoked_share_ids`).
+  revoked, each by its id and the audience it held as the cascade revoked
+  it (`revoked_shares`, `Arca.Shares.ended/0`).
 
   ## Where the material may go
 
@@ -140,7 +141,7 @@ defmodule Arca.VaultStorage do
   @type moved :: %{rebound_share_ids: [String.t()]}
 
   @typedoc "The shares of the entry a status write or a tombstone revoked."
-  @type ended :: %{revoked_share_ids: [String.t()]}
+  @type ended :: %{revoked_shares: [Arca.Shares.ended()]}
 
   @type refusal :: {:error, :no_athanor | :database_error | :instance_closed}
 
@@ -795,11 +796,11 @@ defmodule Arca.VaultStorage do
   # A revoke or a tombstone that landed: every share of the entry is
   # revoked, under the entry's row it holds.
   defp ended(actor, id, status) when status in ["revoked", "tombstoned"] do
-    with {:ok, %{share_ids: share_ids}} <- Arca.Shares.revoke_by_entry(actor, id),
-         do: {:ok, %{revoked_share_ids: share_ids}}
+    with {:ok, %{shares: shares}} <- Arca.Shares.revoke_by_entry(actor, id),
+         do: {:ok, %{revoked_shares: shares}}
   end
 
-  defp ended(_actor, _id, _status), do: {:ok, %{revoked_share_ids: []}}
+  defp ended(_actor, _id, _status), do: {:ok, %{revoked_shares: []}}
 
   defp cas_binding(athanor_id, id, from_digest, changes) do
     set =
