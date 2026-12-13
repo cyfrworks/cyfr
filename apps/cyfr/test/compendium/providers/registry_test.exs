@@ -850,6 +850,29 @@ defmodule Compendium.Providers.RegistryTest do
       assert bodies_sent() == []
     end
 
+    # Every kind of context a call can carry, and what a report gives each:
+    # a person's own signed-in session files it; a paired device, a key, a
+    # schedule, a webhook, a tincture, the system and an anonymous call are
+    # each refused, and nothing reaches the registry.
+    test "only a person's own session files a report: every other kind of context is refused",
+         %{ctx: ctx} do
+      assert {:ok, %{"id" => "rep_1"}} = report(ctx, %{"category" => "malware"})
+      assert [_sent] = bodies_sent()
+
+      for {kind, caller} <- [
+            device: %{ctx | auth_method: :device, client_id: "cli_review"},
+            api_key: %{ctx | auth_method: :api_key},
+            scheduled: %{ctx | auth_method: :scheduled},
+            webhook: %{ctx | auth_method: :webhook},
+            tincture: %{ctx | auth_method: :tincture},
+            system: %{ctx | auth_method: :system},
+            anonymous: %{ctx | auth_method: nil, authenticated: false, user_id: nil}
+          ] do
+        assert {:error, _refused} = report(caller, %{"category" => "malware"}), "#{kind}"
+        assert bodies_sent() == [], "#{kind} reached the registry"
+      end
+    end
+
     test "a report asked from inside a run is refused at the plane, and nothing reaches the registry",
          %{ctx: ctx} do
       auth = reporting_authority()
