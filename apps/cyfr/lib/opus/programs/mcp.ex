@@ -79,10 +79,11 @@ defmodule Opus.Programs.Mcp do
 
   ## The call code both kinds share
 
-  `admit/2`, `start_call/5`, `call_down/4`, `forget_call/2` and
-  `stop_calls/2` keep a serving process's calls: each runs its upstream
-  round trips in a detached task, so one slow server never blocks every
-  other caller, at most 8 at once. `call_upstream/3` is one call's round
+  `call_server/3` is a caller's call into a serving process. `admit/2`,
+  `start_call/5`, `call_down/4`, `forget_call/2` and `stop_calls/2` keep a
+  serving process's calls: each runs its upstream round trips in a task
+  linked to that process, so one slow server never blocks every other
+  caller, at most 8 at once, and a call ends with its process. `call_upstream/3` is one call's round
   trips, `list_pages/4` a paged listing, `answered/3` the reading of one
   reply, `declared/1` what a server says it offers and `server_error/1` its
   own words. Each takes the transport's one exchange from its caller: a
@@ -474,15 +475,27 @@ defmodule Opus.Programs.Mcp do
     )
   end
 
-  # Every call into a client is answered, never carried out as an exit of
-  # the caller: a client is stopped from outside it (a vault change, an
-  # archived athanor, a changed row, a claim moved), so a call in flight
-  # when one lands sees its process go.
-  defp call_server(pid, message, timeout) do
+  @doc """
+  `message` sent to the serving process `pid`, a program's client or a
+  connection's server, and its answer, never an exit of the caller: a
+  serving process is stopped from outside it (a vault change, an archived
+  athanor, a changed row, a claim moved), so a call in flight when one
+  lands sees its process go. A call (`{:call, asked}`) that meets the
+  process's exit may have reached its server, so it answers
+  `{:error, {:uncertain, sentence}}`, never a failure; any other message
+  answers `{:error, {:server_exited, reason}}`.
+  """
+  @spec call_server(pid(), term(), timeout()) :: term()
+  def call_server(pid, message, timeout) do
     GenServer.call(pid, message, timeout)
   catch
-    :exit, reason -> {:error, {:server_exited, reason}}
+    :exit, reason -> exited(message, reason)
   end
+
+  defp exited({:call, _asked}, _reason),
+    do: {:error, {:uncertain, "External call did not complete"}}
+
+  defp exited(_message, reason), do: {:error, {:server_exited, reason}}
 
   defp lookup(instance, name, athanor_id) do
     # A process of an earlier opening of the CYFR is not this opening's.
@@ -830,6 +843,9 @@ defmodule Opus.Programs.Mcp do
   Start the call `call` of the caller `from` as a task under `supervisor`
   that runs `run` over the call's request ids, taken from the process's
   count (`state.request_id`) so no two requests of the process share one.
+  The task links itself to the process, so a process killed outright,
+  which runs no `terminate/2`, takes its calls with it, and its callers
+  hear `call_server/3`'s uncertain answer.
   The task and the caller are watched (`call_down/4`), and the call is kept
   in `state`'s `in_flight` and `calls`. In the task: a raise is logged
   through `log` and answered as the call failing; a refusal of the
@@ -851,6 +867,7 @@ defmodule Opus.Programs.Mcp do
     logger_metadata = Prima.LoggerContext.capture()
 
     task = fn ->
+      Process.link(server)
       Prima.LoggerContext.restore(logger_metadata)
 
       reply =

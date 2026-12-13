@@ -177,7 +177,7 @@ defmodule Opus.ToolServers.Server do
   @spec get_tools(Prima.Instance.t(), String.t(), String.t()) :: {:ok, [map()]} | {:error, term()}
   def get_tools(instance, name, athanor_id) do
     case lookup(instance, name, athanor_id) do
-      {:ok, pid} -> call_server(pid, :get_tools, @connect_call_timeout_ms)
+      {:ok, pid} -> Mcp.call_server(pid, :get_tools, @connect_call_timeout_ms)
       {:error, _} = err -> err
     end
   end
@@ -190,7 +190,7 @@ defmodule Opus.ToolServers.Server do
           {:ok, %{tools: [map()], declared: [:prompts | :resources]}} | {:error, term()}
   def offerings(instance, name, athanor_id) do
     case lookup(instance, name, athanor_id) do
-      {:ok, pid} -> call_server(pid, :offerings, @connect_call_timeout_ms)
+      {:ok, pid} -> Mcp.call_server(pid, :offerings, @connect_call_timeout_ms)
       {:error, _} = err -> err
     end
   end
@@ -198,7 +198,7 @@ defmodule Opus.ToolServers.Server do
   @doc "Call a tool on the server process a caller already holds."
   @spec call_tool(pid(), String.t(), map()) :: {:ok, term()} | {:error, term()}
   def call_tool(pid, tool_name, arguments) when is_pid(pid),
-    do: call_server(pid, {:call, {:tool, tool_name, arguments}}, @call_timeout_ms)
+    do: Mcp.call_server(pid, {:call, {:tool, tool_name, arguments}}, @call_timeout_ms)
 
   @typedoc "A read of a server's resources or prompts (`offering/2`)."
   @type offering ::
@@ -219,7 +219,7 @@ defmodule Opus.ToolServers.Server do
   """
   @spec offering(pid(), offering()) :: {:ok, map()} | {:error, term()}
   def offering(pid, asked) when is_pid(pid),
-    do: call_server(pid, {:call, asked}, @call_timeout_ms)
+    do: Mcp.call_server(pid, {:call, asked}, @call_timeout_ms)
 
   @doc """
   Get the connection status of the external server.
@@ -242,25 +242,9 @@ defmodule Opus.ToolServers.Server do
           {:ok, atom()} | {:error, term()}
   def reinitialize(instance, name, athanor_id) do
     case lookup(instance, name, athanor_id) do
-      {:ok, pid} -> call_server(pid, :reinitialize, @connect_call_timeout_ms)
+      {:ok, pid} -> Mcp.call_server(pid, :reinitialize, @connect_call_timeout_ms)
       {:error, _} = err -> err
     end
-  end
-
-  # Every call into a server process is answered, never carried out as an
-  # exit of the caller. A server is stopped from outside it — a vault
-  # revocation and an archived athanor stop it through
-  # `Opus.ToolServers.Reconciler`, a changed row through
-  # `Opus.ToolServers.ServerSupervisor.ensure_started/1` — so a call
-  # in flight when one of those lands sees its process go. The contract of
-  # `get_tools/3`, `call_tool/3` and `reinitialize/3`, and of
-  # `Opus.ToolServers.Servers.ensure_started/2` above them, is a typed
-  # error; an exit here would instead take down whoever asked, which for
-  # `ensure_started/2` is a tool listing, a console read or a dispatch.
-  defp call_server(pid, message, timeout) do
-    GenServer.call(pid, message, timeout)
-  catch
-    :exit, reason -> {:error, {:server_exited, reason}}
   end
 
   defp lookup(instance, name, athanor_id) do

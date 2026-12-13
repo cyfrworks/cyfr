@@ -134,6 +134,48 @@ defmodule Opus.Programs.McpCallTest do
     assert Mcp.declared(%{}) == []
   end
 
+  # A serving process that runs each call with the shared call code, its
+  # round trip held until the call's task is ended.
+  defmodule Serving do
+    use GenServer
+
+    @impl true
+    def init({test, tasks}),
+      do: {:ok, %{test: test, tasks: tasks, request_id: 0, in_flight: %{}, calls: %{}}}
+
+    @impl true
+    def handle_call({:call, asked}, from, state) do
+      test = state.test
+
+      run = fn _ids ->
+        send(test, {:running, self()})
+
+        receive do
+          :never -> {:ok, %{}}
+        end
+      end
+
+      {:ok, _task, _ids, state} =
+        Mcp.start_call(state, from, {asked, 0}, run, %{supervisor: state.tasks, log: &inspect/1})
+
+      {:noreply, state}
+    end
+  end
+
+  test "a serving process killed outright ends its call's task, and the caller hears uncertain" do
+    tasks = __MODULE__.Tasks
+    start_supervised!({Task.Supervisor, name: tasks})
+    {:ok, server} = GenServer.start(Serving, {self(), tasks})
+    caller = Task.async(fn -> Mcp.call_tool(server, "search", %{}) end)
+
+    assert_receive {:running, task}
+    watch = Process.monitor(task)
+    Process.exit(server, :kill)
+
+    assert_receive {:DOWN, ^watch, :process, ^task, :killed}
+    assert {:error, {:uncertain, _}} = Task.await(caller)
+  end
+
   describe "a call's admission" do
     defp state(extra),
       do:
