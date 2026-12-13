@@ -537,27 +537,15 @@ defmodule Aqua.Loop.Request do
     }
   end
 
+  # A catalogued tool narrowed to the actions offered of it
+  # (`Prima.Operation.restrict/2`): only their arguments, as the model's
+  # `parameters`.
   defp catalog_tool(tool, actions) do
-    case Sanctum.Catalog.get_tool(tool) do
-      {:ok, definition} ->
-        schema = definition["inputSchema"] || %{"type" => "object"}
-        properties = Map.get(schema, "properties", %{})
-        action_prop = Map.get(properties, "action", %{"type" => "string"})
-        known = Map.get(action_prop, "enum", actions)
-        kept = Enum.filter(actions, &(&1 in known))
-
-        if kept == [] do
-          nil
-        else
-          %{
-            "name" => tool,
-            "description" => definition["description"] || "",
-            "parameters" => Sanctum.Catalog.restrict_tool(definition, kept)["inputSchema"]
-          }
-        end
-
-      _ ->
-        nil
+    with {:ok, declared} <- Sanctum.Catalog.get_tool(tool),
+         %{} = kept <- Prima.Operation.restrict(declared, actions) do
+      %{"name" => tool, "description" => kept.description, "parameters" => kept.input_schema}
+    else
+      _unknown_or_none_kept -> nil
     end
   end
 

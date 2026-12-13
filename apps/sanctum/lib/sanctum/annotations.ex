@@ -3,16 +3,11 @@
 
 defmodule Sanctum.Annotations do
   @moduledoc """
-  One reader for a tool's action-annotation map, wherever it appears.
-
-  The same annotations travel under three spellings: a provider's
-  `tools/0` map carries `annotations: %{actions: ...}` (atom keys), the
-  registry cache carries that same atom shape inside its `meta`, and the
-  wire tool definition wraps it as `"annotations" => %{actions: ...}` — a
-  string outer key with the provider's atom-keyed map inside. Reading the
-  wrong spelling does not crash, it returns nothing, so a caller that
-  guessed would classify every internal tool's kind as nil, silently.
-  Every reader goes through here so the spelling is decided once.
+  One reader for a tool's action-annotation map: the
+  `annotations: %{actions: ...}` of its native declaration
+  (`Prima.Operation.tool/2`), which a provider's `tools/0` and the
+  operation table both hold. A proxied tool's declaration carries an
+  outside server's hints and no `actions`, so it reads as none.
 
   Absence stays fail-closed at the call sites: `planes/2` answers `[]`,
   the rest answer `nil`.
@@ -21,12 +16,11 @@ defmodule Sanctum.Annotations do
   @type source :: map()
 
   @doc """
-  The action map (string verb => annotation) from any accepted source
-  shape; `%{}` when the source carries none.
+  The action map (string verb => annotation) of a declaration; `%{}` when
+  it carries none.
   """
   @spec actions_of(source()) :: %{optional(String.t()) => map()}
   def actions_of(%{annotations: %{actions: actions}}) when is_map(actions), do: actions
-  def actions_of(%{"annotations" => %{actions: actions}}) when is_map(actions), do: actions
   def actions_of(_), do: %{}
 
   @doc "One action's annotation, or nil — unknown action or no declaration."

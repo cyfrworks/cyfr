@@ -242,7 +242,7 @@ defmodule Cyfr.GoneEntryWordsTest do
     refute_received {:upstream, _}
     assert inspect(result) =~ "line_denied"
     {:ok, tool} = Sanctum.Catalog.get_tool("execution")
-    description = get_in(tool, ["inputSchema", "properties", "connection", "description"])
+    description = get_in(tool.input_schema, ["properties", "connection", "description"])
     assert is_binary(description)
 
     assert description =~

@@ -136,14 +136,14 @@ defmodule Aqua do
   """
   @spec tool_title(String.t()) :: String.t()
   def tool_title(tool) do
-    declared = Enum.find_value(Sanctum.Catalog.list_tools(), &(&1["name"] == tool && &1["title"]))
-
-    with nil <- declared,
-         %{title: title} <- Sanctum.VirtualTools.table()[tool] do
+    with {:ok, %{title: title}} <- Sanctum.Catalog.get_tool(tool) do
       title
     else
-      title when is_binary(title) -> title
-      _undeclared -> tool
+      _untitled ->
+        case Sanctum.VirtualTools.table()[tool] do
+          %{title: title} -> title
+          _undeclared -> tool
+        end
     end
   end
 

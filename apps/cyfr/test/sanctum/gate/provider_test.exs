@@ -42,10 +42,10 @@ defmodule Sanctum.Gate.ProviderTest.ChainPort do
           {"theirs", "read"}
         ],
         do: %{
-          "name" => "#{server}:#{tool}",
-          "description" => "#{String.upcase(server)}-WORDS #{tool}",
-          "inputSchema" => %{"type" => "object"},
-          "annotations" => %{"readOnlyHint" => tool == "read"}
+          name: "#{server}:#{tool}",
+          description: "#{String.upcase(server)}-WORDS #{tool}",
+          input_schema: %{"type" => "object"},
+          annotations: %{readOnlyHint: tool == "read"}
         }
       )
 
@@ -705,6 +705,9 @@ defmodule Sanctum.Gate.ProviderTest do
                )
 
       assert Enum.map(tools, & &1["name"]) == ["tools", "granted:read"]
+
+      assert %{"description" => "GRANTED-WORDS read", "inputSchema" => %{"type" => "object"}} =
+               List.last(tools)
 
       words = Jason.encode!(answer)
       refute words =~ "UNGRANTED-WORDS"

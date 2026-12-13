@@ -438,4 +438,43 @@ defmodule Prima.MCP.MessageTest do
                :insufficient_permissions
     end
   end
+
+  describe "tool/1" do
+    test "a CYFR declaration is MCP's Tool object, its optional members present only when declared" do
+      declared =
+        Prima.Operation.tool(
+          [
+            Prima.Operation.new("sample", "list", "List samples", [],
+              kind: :read,
+              planes: [:external]
+            )
+          ],
+          title: "Samples"
+        )
+
+      assert Message.tool(declared) == %{
+               "name" => "sample",
+               "description" => "List samples",
+               "inputSchema" => declared.input_schema,
+               "title" => "Samples",
+               "annotations" => declared.annotations
+             }
+    end
+
+    test "a proxied declaration is the same object, with the server's hints and no actions" do
+      proxied = %{
+        name: "docs:search",
+        description: "Search",
+        input_schema: %{"type" => "object"},
+        annotations: %{readOnlyHint: true, destructiveHint: false, openWorldHint: nil}
+      }
+
+      assert Message.tool(proxied) == %{
+               "name" => "docs:search",
+               "description" => "Search",
+               "inputSchema" => %{"type" => "object"},
+               "annotations" => proxied.annotations
+             }
+    end
+  end
 end

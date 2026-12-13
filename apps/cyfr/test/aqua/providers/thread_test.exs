@@ -80,11 +80,11 @@ defmodule Aqua.Providers.ThreadTest do
 
       for caller <- [ctx, admin, key] do
         shown = Visibility.filter_for_context(Sanctum.Catalog.list_tools(), caller)
-        refute Enum.any?(shown, &(&1["name"] == "turn"))
+        refute Enum.any?(shown, &(&1.name == "turn"))
       end
 
       in_chain = Sanctum.Catalog.in_chain_view(Sanctum.Catalog.list_tools())
-      refute Enum.any?(in_chain, &(&1["name"] == "turn"))
+      refute Enum.any?(in_chain, &(&1.name == "turn"))
     end
   end
 
@@ -183,10 +183,10 @@ defmodule Aqua.Providers.ThreadTest do
       star = %{ctx | auth_method: :api_key, permissions: MapSet.new([:*])}
 
       shown = Visibility.filter_for_context(Sanctum.Catalog.list_tools(), star)
-      refute Enum.any?(shown, &(&1["name"] == "thread"))
+      refute Enum.any?(shown, &(&1.name == "thread"))
 
       shown_session = Visibility.filter_for_context(Sanctum.Catalog.list_tools(), ctx)
-      assert Enum.any?(shown_session, &(&1["name"] == "thread"))
+      assert Enum.any?(shown_session, &(&1.name == "thread"))
     end
 
     test "a running agent cannot reach it, whatever its allowlist says", %{

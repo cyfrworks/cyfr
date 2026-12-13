@@ -8,8 +8,8 @@ defmodule Sanctum.Catalog do
   At boot, before any supervisor starts, `load!/0` reads every provider
   configured under `:sanctum, :tool_providers`, audits its declarations and
   writes the table into the gate's own `:persistent_term`: the table
-  itself (`{Sanctum.Gate, :operations}`, tool name → `{provider, tool}`), the
-  sorted wire list `tools/list` serves (`{Sanctum.Gate, :tool_list}`), the
+  itself (`{Sanctum.Gate, :operations}`, tool name → `{provider, tool}`,
+  each tool its native declaration, `Prima.Operation.tool/2`'s), the
   stream table (`{Sanctum.Gate, :streams}`, stream name → `{provider, stream}`,
   from each provider's `Prima.Provider.streams/1`) and, through
   `Sanctum.Resources`, the resource URI index (`{Sanctum.Gate, :resources}`). The term is this member's, written once;
@@ -66,9 +66,8 @@ defmodule Sanctum.Catalog do
           resource: {String.t(), Prima.Operation.resource_kind()} | nil
         }
 
-  # The operation table's three terms. `Sanctum.Resources` holds the fourth.
+  # The operation table's two terms. `Sanctum.Resources` holds the third.
   @operations {Sanctum.Gate, :operations}
-  @tool_list {Sanctum.Gate, :tool_list}
   @streams {Sanctum.Gate, :streams}
 
   # What a stream open is judged by: the default an action declares
@@ -147,18 +146,17 @@ defmodule Sanctum.Catalog do
           :not_loaded
 
         operations ->
-          {operations, table!(@tool_list), table!(@streams), Sanctum.Resources.table()}
+          {operations, table!(@streams), Sanctum.Resources.table()}
       end
     end
 
     defp restore_table(:not_loaded) do
-      for key <- [@operations, @tool_list, @streams, @resources], do: :persistent_term.erase(key)
+      for key <- [@operations, @streams, @resources], do: :persistent_term.erase(key)
       :ok
     end
 
-    defp restore_table({operations, tool_list, streams, resources}) do
+    defp restore_table({operations, streams, resources}) do
       :persistent_term.put(@operations, operations)
-      :persistent_term.put(@tool_list, tool_list)
       :persistent_term.put(@streams, streams)
       Sanctum.Resources.put(resources)
     end
@@ -247,7 +245,6 @@ defmodule Sanctum.Catalog do
       end
 
     :persistent_term.put(@operations, operations)
-    :persistent_term.put(@tool_list, wire_list(operations))
     :persistent_term.put(@streams, streams)
     Sanctum.Resources.put(Sanctum.Resources.build(providers))
 
@@ -313,24 +310,6 @@ defmodule Sanctum.Catalog do
     meta
   end
 
-  defp wire_list(operations) do
-    operations
-    |> Enum.map(fn {name, {_module, meta}} -> wire(name, meta) end)
-    |> Enum.sort_by(& &1["name"])
-  end
-
-  defp wire(name, meta) do
-    %{
-      "name" => name,
-      "description" => meta.description,
-      "inputSchema" => meta.input_schema
-    }
-    |> Prima.MapUtil.put_present("title", meta[:title])
-    |> Prima.MapUtil.put_present("icons", meta[:icons])
-    |> Prima.MapUtil.put_present("outputSchema", meta[:output_schema])
-    |> Prima.MapUtil.put_present("annotations", meta[:annotations])
-  end
-
   # The one read of the table's terms. An unloaded table raises
   # `NotLoadedError`, never `:persistent_term`'s bare `ArgumentError`, and
   # never answers as an empty table.
@@ -350,10 +329,18 @@ defmodule Sanctum.Catalog do
   def operations, do: table!(@operations)
 
   @doc """
-  Every tool the table holds, as `tools/list` serves it, sorted by name.
+  Every tool the table holds, its native declaration
+  (`Prima.Operation.tool/2`), sorted by name. What a caller is shown is
+  narrowed from these (`Sanctum.Visibility.filter_for_context/2`), and
+  MCP's shape is projected from them only where MCP is served
+  (`Prima.MCP.Message.tool/1`).
   """
   @spec list_tools() :: [map()]
-  def list_tools, do: table!(@tool_list)
+  def list_tools do
+    operations()
+    |> Enum.map(fn {_name, {_module, tool}} -> tool end)
+    |> Enum.sort_by(& &1.name)
+  end
 
   @doc """
   Every stream the providers declare, as plain data sorted by name: what
@@ -399,49 +386,29 @@ defmodule Sanctum.Catalog do
     do: Sanctum.Visibility.authorize(name, @stream_annotation, ctx, false)
 
   @doc """
-  Prune a tools/list payload to the in-chain *plane*: actions whose plane
-  annotation includes `:in_chain`. Proxied `server:tool` entries are
-  in-chain by wiring and pass through whole; anything without an
-  annotation fails closed, mirroring `Sanctum.Gate.call_in_chain/5`.
+  Narrow native declarations to the in-chain *plane*: each CYFR tool to
+  its actions whose planes include `:in_chain` (`Prima.Operation.restrict/2`),
+  and a tool with none dropped. A proxied `server:tool` is in-chain by
+  wiring and passes through whole, mirroring `Sanctum.Gate.call_in_chain/5`.
 
   This is the authority-less plane view, for surfaces where no chain
   authority applies (the `tools.list entry_ref` preview). The in-chain
-  catalogue a running chain sees is additionally grant-filtered in
-  `prune_in_chain_discovery/5`.
+  catalogue a running chain sees is narrowed to its grant after the
+  handler (`Sanctum.Dispatch`).
   """
-  def in_chain_view(tool_defs) when is_list(tool_defs) do
-    tool_defs
+  @spec in_chain_view([map()]) :: [map()]
+  def in_chain_view(tools) when is_list(tools) do
+    tools
     |> Enum.map(&prune_to_in_chain/1)
     |> Enum.reject(&is_nil/1)
   end
 
-  defp prune_to_in_chain(%{"name" => name} = tool_def) do
-    if String.contains?(name, ":") do
-      tool_def
-    else
-      actions = Annotations.actions_of(tool_def)
+  defp prune_to_in_chain(%{operations: operations} = tool),
+    do: Operation.restrict(tool, for(op <- operations, :in_chain in op.planes, do: op.action))
 
-      reachable =
-        for {action, %{planes: planes}} <- actions, :in_chain in planes, do: action
-
-      case {reachable, get_in(tool_def, ["inputSchema", "properties", "action", "enum"])} do
-        {[], _} ->
-          nil
-
-        {_, listed} when is_list(listed) ->
-          case Enum.filter(listed, &(&1 in reachable)) do
-            [] -> nil
-            ^listed -> tool_def
-            pruned -> restrict_tool(tool_def, pruned)
-          end
-
-        {_, _} ->
-          tool_def
-      end
-    end
+  defp prune_to_in_chain(%{name: name} = proxied) when is_binary(name) do
+    if String.contains?(name, ":"), do: proxied
   end
-
-  defp prune_to_in_chain(_tool_def), do: nil
 
   @doc "A tool's provider and its declarations, from the table."
   @spec lookup(String.t()) :: {:ok, {module(), map()}} | :miss
@@ -453,13 +420,14 @@ defmodule Sanctum.Catalog do
   end
 
   @doc """
-  Get a specific tool's definition.
-
-  Returns `{:ok, tool_def}` or `{:error, :not_found}`.
+  One tool's native declaration (`Prima.Operation.tool/2`), or
+  `{:error, :not_found}` for a name the table does not hold, a proxied
+  `server:tool` among them.
   """
+  @spec get_tool(String.t()) :: {:ok, map()} | {:error, :not_found}
   def get_tool(name) do
     case lookup(name) do
-      {:ok, {_module, meta}} -> {:ok, wire(name, meta)}
+      {:ok, {_module, tool}} -> {:ok, tool}
       :miss -> {:error, :not_found}
     end
   end
@@ -482,7 +450,7 @@ defmodule Sanctum.Catalog do
 
       true ->
         case get_tool(tool) do
-          {:ok, tool_def} -> Annotations.kind(tool_def, action)
+          {:ok, declared} -> Annotations.kind(declared, action)
           {:error, :not_found} -> nil
         end
     end
@@ -492,43 +460,22 @@ defmodule Sanctum.Catalog do
 
   @doc """
   The action verbs a tool has — a virtual hand's from `Sanctum.VirtualTools`,
-  a catalogued tool's `action` enum in declared order — and `[]` for a
-  tool neither holds. What a `tool.*` glob stands for.
+  a catalogued tool's in declared order — and `[]` for a tool neither
+  holds. What a `tool.*` glob stands for.
   """
   @spec tool_actions(String.t()) :: [String.t()]
   def tool_actions(tool) when is_binary(tool) do
     if Sanctum.VirtualTools.tool?(tool) do
       Sanctum.VirtualTools.actions_of(tool)
     else
-      with {:ok, tool_def} <- get_tool(tool),
-           verbs when is_list(verbs) <-
-             get_in(tool_def, ["inputSchema", "properties", "action", "enum"]) do
-        Enum.filter(verbs, &is_binary/1)
-      else
-        _ -> []
+      case lookup(tool) do
+        {:ok, {_module, %{operations: operations}}} -> Enum.map(operations, & &1.action)
+        :miss -> []
       end
     end
   end
 
   def tool_actions(_tool), do: []
-
-  @doc """
-  Restrict a wire tool definition to the selected actions, at least one.
-
-  A registered tool is rebuilt from the declarations of the actions kept
-  (`Prima.Operation.restrict/2`): the properties only hidden actions
-  declare leave with them, and `required`, each property's description
-  and bounds, and the read-only and destructive hints are those of the
-  actions kept. A definition the catalog does not own narrows only its
-  action enum.
-  """
-  @spec restrict_tool(map(), [String.t(), ...]) :: map()
-  def restrict_tool(%{"name" => name} = tool_def, [_ | _] = actions) do
-    case lookup(name) do
-      {:ok, {_module, meta}} -> wire(name, Operation.restrict(meta, actions))
-      :miss -> Sanctum.Visibility.restrict_actions(tool_def, actions)
-    end
-  end
 
   @doc """
   Whether a running chain can reach `tool.action` at all.

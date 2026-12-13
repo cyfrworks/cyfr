@@ -381,6 +381,26 @@ defmodule Prima.MCP.Message do
   defp maybe_add_params(msg, params), do: Map.put(msg, "params", params)
 
   @doc """
+  MCP's Tool object for a native tool declaration: a CYFR tool as
+  `Prima.Operation.tool/2` builds it, or an outside server's proxied tool
+  (`t:Sanctum.Proxy.tool/0`, `name`, `description`, `input_schema` and
+  `annotations`). The one place MCP's key names are written over a
+  declaration: `/mcp`'s `tools/list` and the `tools.list` operation, whose
+  callers read MCP's shape, project with it after every narrowing.
+  `title`, `icons`, `outputSchema` and `annotations` are present only
+  when the declaration carries them.
+  """
+  @spec tool(map()) :: map()
+  def tool(%{name: name, description: description, input_schema: input_schema} = declaration)
+      when is_binary(name) do
+    %{"name" => name, "description" => description, "inputSchema" => input_schema}
+    |> Prima.MapUtil.put_present("title", declaration[:title])
+    |> Prima.MapUtil.put_present("icons", declaration[:icons])
+    |> Prima.MapUtil.put_present("outputSchema", declaration[:output_schema])
+    |> Prima.MapUtil.put_present("annotations", declaration[:annotations])
+  end
+
+  @doc """
   Get the numeric error code for an atom.
 
   Supports both standard JSON-RPC 2.0 codes and CYFR-specific codes.

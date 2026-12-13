@@ -4,7 +4,7 @@
 defmodule Sanctum.Gate.TypedDispatchTest do
   use ExUnit.Case, async: false
 
-  alias Sanctum.{Catalog, Gate.Probe, Visibility}
+  alias Sanctum.{Catalog, Gate.Probe}
   alias Prima.{Operation, Refusal}
   alias Prima.Test.AuthorityFixtures
   alias Emissary.MCP.Router
@@ -211,19 +211,14 @@ defmodule Sanctum.Gate.TypedDispatchTest do
 
   test "discovery filters drop hidden actions' properties and registration derives fresh views" do
     Catalog.with_providers([Probe.Typed], fn ->
-      {:ok, wire} = Catalog.get_tool("typed_probe")
-      filtered = Catalog.restrict_tool(wire, ["empty"])
+      {:ok, declared} = Catalog.get_tool("typed_probe")
+      filtered = Operation.restrict(declared, ["empty"])
 
       # Rebuilt from the declarations: the arguments of hidden actions leave.
-      assert filtered["inputSchema"]["properties"]["action"]["enum"] == ["empty"]
-      assert Map.keys(filtered["inputSchema"]["properties"]) == ["action"]
-      refute Map.has_key?(filtered["inputSchema"], "oneOf")
-      assert Map.keys(filtered["annotations"].actions) == ["empty"]
-
-      # Without the declarations only the enum narrows.
-      bare = Visibility.restrict_actions(wire, ["empty"])
-      assert bare["inputSchema"]["properties"]["action"]["enum"] == ["empty"]
-      assert Map.has_key?(bare["inputSchema"]["properties"], "label")
+      assert filtered.input_schema["properties"]["action"]["enum"] == ["empty"]
+      assert Map.keys(filtered.input_schema["properties"]) == ["action"]
+      refute Map.has_key?(filtered.input_schema, "oneOf")
+      assert Map.keys(filtered.annotations.actions) == ["empty"]
 
       # The same tool declared again, with `empty` requiring an `id`: the
       # table built with it derives every view from the new declarations.
@@ -231,12 +226,12 @@ defmodule Sanctum.Gate.TypedDispatchTest do
         assert {:error, {:invalid_argument, _}} =
                  Catalog.validate_arguments("typed_probe", %{"action" => "empty"})
 
-        {:ok, changed_wire} = Catalog.get_tool("typed_probe")
-        id = changed_wire["inputSchema"]["properties"]["id"]
+        {:ok, changed} = Catalog.get_tool("typed_probe")
+        id = changed.input_schema["properties"]["id"]
         assert id["type"] == "string"
         assert id["description"] == "Actions: empty."
         # Required by one action only, so the shared schema does not require it.
-        refute "id" in changed_wire["inputSchema"]["required"]
+        refute "id" in changed.input_schema["required"]
       end)
 
       # And the block's table is back once the inner one ends.

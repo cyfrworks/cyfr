@@ -468,7 +468,7 @@ defmodule Opus.Programs.McpTest do
       key
     end
 
-    defp listed(ctx), do: ctx |> Sanctum.Visibility.external_tools() |> Enum.map(& &1["name"])
+    defp listed(ctx), do: ctx |> Sanctum.Visibility.external_tools() |> Enum.map(& &1.name)
 
     defp call(ctx, name) do
       Emissary.MCP.Router.dispatch(ctx, %Prima.MCP.Message{

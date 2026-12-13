@@ -830,8 +830,8 @@ defmodule Opus.ToolServers.ProxyTest do
       :ok = Proxy.invalidate_external_tools_cache(ctx)
       send(slow, :go)
 
-      assert "gh:search" in Enum.map(Task.await(listing, 30_000), & &1["name"])
-      refute "gh:search" in Enum.map(Proxy.list_external_tools(ctx), & &1["name"])
+      assert "gh:search" in Enum.map(Task.await(listing, 30_000), & &1.name)
+      refute "gh:search" in Enum.map(Proxy.list_external_tools(ctx), & &1.name)
     end
   end
 
@@ -922,7 +922,7 @@ defmodule Opus.ToolServers.ProxyTest do
       assert for(
                %{server_name: name, tools: tools} <- listings,
                into: %{},
-               do: {name, Enum.map(tools, & &1["name"]) |> Enum.sort()}
+               do: {name, Enum.map(tools, & &1.name) |> Enum.sort()}
              ) ==
                %{
                  "docs" => ["docs:@prompts", "docs:@resources", "docs:search"],
@@ -945,7 +945,7 @@ defmodule Opus.ToolServers.ProxyTest do
       # is dropped first, and this one after.
       on_exit(fn -> Proxy.invalidate_external_tools_cache(ctx) end)
       :ok = Proxy.invalidate_external_tools_cache(ctx)
-      refute Enum.any?(Proxy.list_external_tools(ctx), &String.contains?(&1["name"], "@"))
+      refute Enum.any?(Proxy.list_external_tools(ctx), &String.contains?(&1.name, "@"))
     end
 
     test "a server's resources are listed and read, a binary named and not inlined, and its " <>
