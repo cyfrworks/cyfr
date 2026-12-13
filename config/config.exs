@@ -23,10 +23,10 @@ config :sanctum,
     # and a namespace with several providers is one service. Identity and
     # authority, `sanctum`:
     Sanctum.Provider,
-    # `sanctum`: the decision record, the request log and the policy log,
+    # `sanctum`: the decision record, the call log and the policy log,
     # security rows read under the caller's actor alone.
     Sanctum.Providers.Decision,
-    Sanctum.Providers.McpLog,
+    Sanctum.Providers.CallLog,
     Sanctum.Providers.PolicyLog,
     # `arca`: the execution records the storage layer keeps and its
     # retention policy, handed the caller's actor alone.

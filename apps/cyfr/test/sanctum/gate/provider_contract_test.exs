@@ -286,8 +286,8 @@ defmodule Sanctum.Gate.ProviderContractTest do
       assert Enum.sort(actors) == [
                Arca.Providers.Files,
                Arca.Providers.Records,
+               Sanctum.Providers.CallLog,
                Sanctum.Providers.Decision,
-               Sanctum.Providers.McpLog,
                Sanctum.Providers.PolicyLog
              ]
 

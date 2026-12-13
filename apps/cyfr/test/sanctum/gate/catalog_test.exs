@@ -1189,7 +1189,7 @@ defmodule Sanctum.Gate.CatalogTest do
         assert "req_" <> _ = decision.request_id
 
         assert %{status: "success", id: ^call_id, via: via} =
-                 Arca.Repo.get(Arca.Schemas.McpLog, call_id)
+                 Arca.Repo.get(Arca.Schemas.CallLog, call_id)
 
         assert via == Prima.Via.to_wire(ctx.via)
       end)
@@ -1261,7 +1261,7 @@ defmodule Sanctum.Gate.CatalogTest do
       assert "call_" <> _ = refused.call_id
 
       assert %{status: "error", refusal_class: "not_found"} =
-               Arca.Repo.get(Arca.Schemas.McpLog, refused.call_id)
+               Arca.Repo.get(Arca.Schemas.CallLog, refused.call_id)
     end
 
     # The calls the decision list leaves out are left out only when

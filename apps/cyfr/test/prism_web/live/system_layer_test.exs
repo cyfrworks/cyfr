@@ -304,10 +304,10 @@ defmodule PrismWeb.SystemLayerTest do
     other
   end
 
-  # What the request log and the decision log hold.
+  # What the call log and the decision log hold.
   defp logged do
     inspect(
-      {Arca.Repo.all(from(l in Arca.Schemas.McpLog, select: {l.input, l.output, l.error})),
+      {Arca.Repo.all(from(l in Arca.Schemas.CallLog, select: {l.input, l.output, l.error})),
        Arca.Repo.all(from(d in Arca.Schemas.DecisionLog, select: {d.reason, d.tool, d.action}))},
       limit: :infinity,
       printable_limit: :infinity
@@ -866,7 +866,7 @@ defmodule PrismWeb.SystemLayerTest do
       assert entry.destination == %{"hosts" => ["api.example.com"], "scheme" => "https"}
       assert entry.attach_only == true
 
-      # The secret reached no request-log row or decision.
+      # The secret reached no call row or decision.
       refute logged() =~ id
       refute logged() =~ secret
       assert {:ok, []} = Arca.PendingConfirmations.list_open(Context.actor(ctx), ctx.user_id)

@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Sanctum.RequestLog do
+defmodule Sanctum.CallLog do
   @moduledoc """
-  The MCP request log's rows, as projections of admission decisions.
+  The call log's rows, as projections of admission decisions.
 
   One row per recorded call, so a chain is legible: the `execution.run`
   an ingress received, and each tool the running reagent reached from
@@ -118,8 +118,8 @@ defmodule Sanctum.RequestLog do
   # ============================================================================
 
   @doc """
-  The caller's athanor's request-log rows, newest first
-  (`Arca.McpLog.list/2`, whose filters `opts` carries: `:limit`,
+  The caller's athanor's call rows, newest first
+  (`Arca.CallLog.list/2`, whose filters `opts` carries: `:limit`,
   `:user_id`, `:status`, `:request_id`, `:tool` and `:since`), read under
   the context's actor. The athanor is the context's; an `:athanor_id`
   among the options names nothing. A context with no athanor is
@@ -128,7 +128,7 @@ defmodule Sanctum.RequestLog do
   @spec list(Context.t(), keyword()) ::
           {:ok, [map()]} | {:error, :no_athanor | :database_error}
   def list(%Context{} = ctx, opts) when is_list(opts),
-    do: Arca.McpLog.list(Context.actor(ctx), opts)
+    do: Arca.CallLog.list(Context.actor(ctx), opts)
 
   @doc """
   The completion columns of a call's row, filed under `ctx`'s athanor:

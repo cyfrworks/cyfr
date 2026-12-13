@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Sanctum.Gate.RequestLogTest.Patterned do
+defmodule Sanctum.Gate.CallLogTest.Patterned do
   @moduledoc false
   # A tool whose argument declares a format: its runs tell the process
-  # registered as `:request_log_patterned_observer`.
+  # registered as `:call_log_patterned_observer`.
   @behaviour Prima.Provider
 
   def tool, do: "patterned_probe"
@@ -34,14 +34,14 @@ defmodule Sanctum.Gate.RequestLogTest.Patterned do
 
   @impl true
   def handle(_tool, _ctx, %{"action" => "look"}) do
-    send(:request_log_patterned_observer, :ran)
+    send(:call_log_patterned_observer, :ran)
     {:ok, %{"found" => true}}
   end
 end
 
-defmodule Sanctum.Gate.RequestLogTest do
+defmodule Sanctum.Gate.CallLogTest do
   @moduledoc """
-  The request log's rows as projections of admission decisions: a
+  The call log's rows as projections of admission decisions: a
   decision opened with its row in one write, the row closed with the
   decision's completion, no row for a decision without a tenant, an
   append that cannot land answered `:ok` with the loss event, and the
@@ -52,7 +52,7 @@ defmodule Sanctum.Gate.RequestLogTest do
   import Phoenix.ConnTest, only: [get: 2]
   import Phoenix.LiveViewTest, only: [live: 2, render_hook: 3]
 
-  alias Sanctum.{Decisions, RequestLog}
+  alias Sanctum.{Decisions, CallLog}
 
   @endpoint CyfrWeb.Endpoint
   alias Prima.{Decision, UUID7}
@@ -83,7 +83,7 @@ defmodule Sanctum.Gate.RequestLogTest do
     )
   end
 
-  defp row(call_id), do: Arca.Repo.get(Arca.Schemas.McpLog, call_id)
+  defp row(call_id), do: Arca.Repo.get(Arca.Schemas.CallLog, call_id)
 
   defp stored(call_id),
     do: Arca.Repo.get(Arca.Schemas.DecisionLog, call_id)
@@ -531,9 +531,9 @@ defmodule Sanctum.Gate.RequestLogTest do
 
   describe "the projections" do
     test "a decision without a tenant projects no row", %{ctx: ctx} do
-      assert RequestLog.opened(nil, decision(ctx), %{}) == nil
+      assert CallLog.opened(nil, decision(ctx), %{}) == nil
 
-      assert RequestLog.opened(
+      assert CallLog.opened(
                Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(), via: :system),
                decision(ctx),
                %{}
@@ -542,16 +542,16 @@ defmodule Sanctum.Gate.RequestLogTest do
 
     test "a completion's columns leave out what it does not name, and never a code",
          %{ctx: ctx} do
-      assert RequestLog.closed(ctx, {:error, "No."}, %{duration_ms: 3}) ==
+      assert CallLog.closed(ctx, {:error, "No."}, %{duration_ms: 3}) ==
                %{status: "error", error: "No.", duration_ms: 3}
 
       assert %{status: "success", routed_to: "arca"} =
-               RequestLog.closed(ctx, {:ok, %{}}, %{routed_to: "arca"})
+               CallLog.closed(ctx, {:ok, %{}}, %{routed_to: "arca"})
 
       # A JSON-RPC code is a transport's rendering of a class: a caller's
       # code is not a column the gate's rows write.
-      refute Map.has_key?(RequestLog.closed(ctx, {:error, "No."}, %{error_code: -1}), :error_code)
-      refute Map.has_key?(RequestLog.closed(ctx, {:ok, %{}}, %{error_code: -1}), :error_code)
+      refute Map.has_key?(CallLog.closed(ctx, {:error, "No."}, %{error_code: -1}), :error_code)
+      refute Map.has_key?(CallLog.closed(ctx, {:ok, %{}}, %{error_code: -1}), :error_code)
     end
   end
 
@@ -570,14 +570,14 @@ defmodule Sanctum.Gate.RequestLogTest do
             [request_id: ctx.request_id],
             [request_id: ctx.request_id, athanor_id: other.athanor_id]
           ] do
-        assert {:ok, [log]} = RequestLog.list(ctx, opts)
+        assert {:ok, [log]} = CallLog.list(ctx, opts)
         assert log.id == own.call_id
         assert log.athanor_id == ctx.athanor_id
       end
 
       # The two athanors share the request id, and each reads its own row.
       assert {:ok, [log]} =
-               RequestLog.list(other, request_id: ctx.request_id, athanor_id: ctx.athanor_id)
+               CallLog.list(other, request_id: ctx.request_id, athanor_id: ctx.athanor_id)
 
       assert log.id == foreign.call_id
     end
@@ -591,7 +591,7 @@ defmodule Sanctum.Gate.RequestLogTest do
             Sanctum.TestContext.platform(platform_admin: true),
             Sanctum.system_context(Arca.Test.SuiteBoot.instance())
           ] do
-        assert {:error, :no_athanor} = RequestLog.list(reader, request_id: ctx.request_id)
+        assert {:error, :no_athanor} = CallLog.list(reader, request_id: ctx.request_id)
       end
     end
   end
@@ -599,7 +599,7 @@ defmodule Sanctum.Gate.RequestLogTest do
   # No shipped operation declares a `pattern:`; the probe does.
   describe "a refused call's arguments" do
     setup do
-      Process.register(self(), :request_log_patterned_observer)
+      Process.register(self(), :call_log_patterned_observer)
       :ok
     end
 
@@ -649,7 +649,7 @@ defmodule Sanctum.Gate.RequestLogTest do
       import Ecto.Query, only: [from: 2]
 
       Arca.Repo.all(
-        from(l in Arca.Schemas.McpLog,
+        from(l in Arca.Schemas.CallLog,
           where: l.athanor_id == ^ctx.athanor_id and l.tool == "patterned_probe"
         )
       )
@@ -752,7 +752,7 @@ defmodule Sanctum.Gate.RequestLogTest do
   # action name, a refusal's sentence quoting it, a failure's text.
   describe "the texts a decision and its row store" do
     setup do
-      Process.register(self(), :request_log_patterned_observer)
+      Process.register(self(), :call_log_patterned_observer)
       {:ok, key: Prima.CredentialShape.mint(:api_key)}
     end
 
@@ -822,7 +822,7 @@ defmodule Sanctum.Gate.RequestLogTest do
 
       assert {:error, :method_not_found, _message} = Emissary.MCP.Router.dispatch(ctx, message)
 
-      assert %Arca.Schemas.McpLog{status: "error", via: "mcp"} = stored_row = row(ctx.call_id)
+      assert %Arca.Schemas.CallLog{status: "error", via: "mcp"} = stored_row = row(ctx.call_id)
 
       assert %Arca.Schemas.DecisionLog{} = stored(ctx.call_id)
 
@@ -841,7 +841,7 @@ defmodule Sanctum.Gate.RequestLogTest do
           routed_to: "external:" <> key <> ":lookup"
         })
 
-      assert %Arca.Schemas.McpLog{status: "success", routed_to: "external:[REDACTED]:lookup"} =
+      assert %Arca.Schemas.CallLog{status: "success", routed_to: "external:[REDACTED]:lookup"} =
                row(admitted.call_id)
     end
 
@@ -859,22 +859,22 @@ defmodule Sanctum.Gate.RequestLogTest do
           reason: "Unknown action: #{key}"
         )
 
-      opened = Sanctum.RequestLog.opened(ctx, refused, %{input: %{"x" => key}})
+      opened = Sanctum.CallLog.opened(ctx, refused, %{input: %{"x" => key}})
       assert opened.via == "screen"
       for text <- texts.(opened), do: refute(text =~ key)
 
-      pending = Sanctum.RequestLog.opened(ctx, decision(ctx), %{})
+      pending = Sanctum.CallLog.opened(ctx, decision(ctx), %{})
       assert pending.status == "pending"
       for text <- texts.(pending), do: refute(text =~ key)
 
       failed =
-        Sanctum.RequestLog.closed(ctx, {:error, "upstream said #{key}"}, %{routed_to: key})
+        Sanctum.CallLog.closed(ctx, {:error, "upstream said #{key}"}, %{routed_to: key})
 
       assert failed.error == "upstream said [REDACTED]"
       assert failed.routed_to == "[REDACTED]"
 
       succeeded =
-        Sanctum.RequestLog.closed(
+        Sanctum.CallLog.closed(
           ctx,
           {:ok, %{"content" => [%{"type" => "text", "text" => key}]}},
           %{routed_to: "external:#{key}:lookup", duration_ms: 3}
@@ -884,8 +884,8 @@ defmodule Sanctum.Gate.RequestLogTest do
       for text <- texts.(succeeded), do: refute(text =~ key)
 
       string_columns =
-        for field <- Arca.Schemas.McpLog.__schema__(:fields),
-            Arca.Schemas.McpLog.__schema__(:type, field) == :string,
+        for field <- Arca.Schemas.CallLog.__schema__(:fields),
+            Arca.Schemas.CallLog.__schema__(:type, field) == :string,
             do: field
 
       covered = Map.keys(opened) ++ Map.keys(failed) ++ Map.keys(succeeded)
@@ -914,7 +914,7 @@ defmodule Sanctum.Gate.RequestLogTest do
 
       assert {:error, :method_not_found, _message} = Emissary.MCP.Router.dispatch(ctx, message)
 
-      assert %Arca.Schemas.McpLog{status: "error", via: "mcp"} = stored_row = row(ctx.call_id)
+      assert %Arca.Schemas.CallLog{status: "error", via: "mcp"} = stored_row = row(ctx.call_id)
 
       for column <- Map.values(Map.from_struct(stored_row)),
           is_binary(column),
@@ -933,7 +933,7 @@ defmodule Sanctum.Gate.RequestLogTest do
   end
 
   # Each minter draws from `Prima.CredentialShape`, so what it issues is
-  # what the request log recognises under any key.
+  # what the call log recognises under any key.
   describe "the credentials the platform mints" do
     test "an API key, the webhook secret and the confirmation secret have their " <>
            "declared shape and reach no row",

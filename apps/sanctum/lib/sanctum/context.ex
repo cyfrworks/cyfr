@@ -15,7 +15,7 @@ defmodule Sanctum.Context do
   `request_id` is the ingress request and the only correlation key. It
   survives into a WASM closure unchanged, so every call a running reagent
   makes is attributable to the request that started it — which is what lets
-  `Arca.McpLog` show a chain as one group.
+  `Arca.CallLog` show a chain as one group.
 
   `call_id` is the admission this context is inside: the gate call (or the
   entry's own admission) that is running now, `call_<uuid7>`. The entry

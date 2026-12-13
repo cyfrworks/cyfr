@@ -106,7 +106,7 @@ defmodule Sanctum.ApiKeyAthanorScopeTest do
 
     # Its own athanor's answer is filed whole in its log.
     assert {:ok, %{logs: rows}} =
-             Gate.call_external("mcp_log", key_ctx, %{"action" => "list", "tool" => "athanor"})
+             Gate.call_external("call_log", key_ctx, %{"action" => "list", "tool" => "athanor"})
 
     assert [%{status: "success", output: %{"id" => ^id}}] =
              Enum.filter(rows, &(&1.action == "get"))

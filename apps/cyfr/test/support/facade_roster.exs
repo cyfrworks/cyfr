@@ -34,7 +34,7 @@
     "Sanctum.Policy.Ceiling",
     "Sanctum.Questions",
     "Sanctum.RegistryCredentials",
-    "Sanctum.RequestLog",
+    "Sanctum.CallLog",
     "Sanctum.Resources",
     "Sanctum.RunningTasks",
     "Sanctum.Shares",

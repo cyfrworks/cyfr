@@ -9,7 +9,7 @@ defmodule Opus.Providers.TinctureTest do
   a guest-planed context; its arguments name the tincture, the
   dependency, its function and the function's arguments, and nothing that
   could select a tenant, a profile or a route; and the gate files one
-  request-log row per call, naming the action. `/mcp` lists and serves it
+  call row per call, naming the action. `/mcp` lists and serves it
   as it does any declared operation, running the dependency on the
   tincture's manifest.
   """
@@ -163,7 +163,7 @@ defmodule Opus.Providers.TinctureTest do
 
       assert [row] =
                Arca.Repo.all(
-                 from(l in Arca.Schemas.McpLog,
+                 from(l in Arca.Schemas.CallLog,
                    where: l.tool == "tincture" and l.athanor_id == ^ctx.athanor_id
                  )
                )
@@ -202,7 +202,7 @@ defmodule Opus.Providers.TinctureTest do
 
       assert [row] =
                Arca.Repo.all(
-                 from(l in Arca.Schemas.McpLog,
+                 from(l in Arca.Schemas.CallLog,
                    where:
                      l.tool == "tincture" and l.athanor_id == ^Sanctum.TestContext.athanor_id()
                  )

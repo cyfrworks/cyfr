@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Sanctum.Providers.McpLogTest do
+defmodule Sanctum.Providers.CallLogTest do
   @moduledoc """
-  The request log's tool (`Sanctum.Providers.McpLog`), handed the
+  The call log's tool (`Sanctum.Providers.CallLog`), handed the
   caller's actor alone: its declarations, its authorization, its outage
   refusal, and the correlation of a request's rows with its decisions.
   """
@@ -11,7 +11,7 @@ defmodule Sanctum.Providers.McpLogTest do
   use ExUnit.Case, async: false
 
   alias Sanctum.Context
-  alias Sanctum.Providers.McpLog, as: MCP
+  alias Sanctum.Providers.CallLog, as: MCP
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -19,21 +19,21 @@ defmodule Sanctum.Providers.McpLogTest do
   end
 
   describe "tools/0" do
-    test "declares the request log's tool under sanctum, handed the actor" do
-      assert Enum.map(MCP.tools(), & &1.name) == ["mcp_log"]
+    test "declares the call log's tool under sanctum, handed the actor" do
+      assert Enum.map(MCP.tools(), & &1.name) == ["call_log"]
       assert MCP.service() == "sanctum"
       assert Prima.Provider.context_kind(MCP) == :actor
 
       # The gate resolves the tool to this provider. A second declaration of
       # it on the roster refuses the catalog's boot (`:tool_registered_twice`).
-      assert {:ok, {MCP, _meta}} = Sanctum.Catalog.lookup("mcp_log")
+      assert {:ok, {MCP, _meta}} = Sanctum.Catalog.lookup("call_log")
     end
   end
 
-  describe "mcp_log tool schema" do
+  describe "call_log tool schema" do
     test "only exposes read-only actions" do
       tools = MCP.tools()
-      tool = Enum.find(tools, &(&1.name == "mcp_log"))
+      tool = Enum.find(tools, &(&1.name == "call_log"))
       actions = tool.input_schema["properties"]["action"]["enum"]
       assert actions == ["list", "get", "correlate", "stats"]
 
@@ -50,7 +50,7 @@ defmodule Sanctum.Providers.McpLogTest do
     end
   end
 
-  describe "mcp_log rows" do
+  describe "call_log rows" do
     test "a row answers the refusal's class, never a JSON-RPC code", %{ctx: ctx} do
       decision =
         Prima.Decision.new(
@@ -70,7 +70,7 @@ defmodule Sanctum.Providers.McpLogTest do
       :ok = Sanctum.Decisions.open(ctx, decision, %{input: %{}})
 
       assert {:ok, row} =
-               MCP.handle("mcp_log", actor(ctx), %{"action" => "get", "id" => decision.call_id})
+               MCP.handle("call_log", actor(ctx), %{"action" => "get", "id" => decision.call_id})
 
       assert row.refusal_class == "forbidden"
       assert row.error == "Not allowed."
@@ -98,18 +98,18 @@ defmodule Sanctum.Providers.McpLogTest do
       :ok = Sanctum.Decisions.open(ctx, decision, %{input: %{}})
 
       assert {:ok, %{logs: [listed]}} =
-               MCP.handle("mcp_log", actor(ctx), %{
+               MCP.handle("call_log", actor(ctx), %{
                  "action" => "list",
                  "request_id" => decision.request_id
                })
 
       assert {:ok, ^listed} =
-               MCP.handle("mcp_log", actor(ctx), %{"action" => "get", "id" => listed.id})
+               MCP.handle("call_log", actor(ctx), %{"action" => "get", "id" => listed.id})
 
       # The request id names the chain, not a row: a client that passes it
       # to get finds nothing, so the schema must not describe it so.
-      assert {:error, {:not_found, "MCP log", _}} =
-               MCP.handle("mcp_log", actor(ctx), %{
+      assert {:error, {:not_found, "Call", _}} =
+               MCP.handle("call_log", actor(ctx), %{
                  "action" => "get",
                  "id" => decision.request_id
                })
@@ -127,10 +127,10 @@ defmodule Sanctum.Providers.McpLogTest do
          %{ctx: ctx} do
       # Undeclared actions must be refused before handler dispatch.
       undeclared = [
-        {"mcp_log", "log_started"},
-        {"mcp_log", "log_completed"},
-        {"mcp_log", "log_failed"},
-        {"mcp_log", "delete"}
+        {"call_log", "log_started"},
+        {"call_log", "log_completed"},
+        {"call_log", "log_failed"},
+        {"call_log", "delete"}
       ]
 
       for {tool, verb} <- undeclared do
@@ -158,10 +158,10 @@ defmodule Sanctum.Providers.McpLogTest do
       {:ok, no_read_ctx: no_read_ctx}
     end
 
-    test "mcp_log.correlate requires :storage_read like its siblings", %{no_read_ctx: ctx} do
+    test "call_log.correlate requires :storage_read like its siblings", %{no_read_ctx: ctx} do
       assert {:error,
               %Prima.Refusal{stage: :admission, reason: {:missing_permission, :storage_read}}} =
-               Sanctum.Gate.call_external("mcp_log", ctx, %{
+               Sanctum.Gate.call_external("call_log", ctx, %{
                  "action" => "correlate",
                  "request_id" => "req_x"
                })
@@ -171,7 +171,7 @@ defmodule Sanctum.Providers.McpLogTest do
     # and the answer says so rather than four empty lists.
     test "correlate of an id nothing carries says it matched nothing", %{ctx: ctx} do
       assert {:error, reason} =
-               MCP.handle("mcp_log", actor(ctx), %{
+               MCP.handle("call_log", actor(ctx), %{
                  "action" => "correlate",
                  "request_id" => "call_none"
                })
@@ -180,7 +180,7 @@ defmodule Sanctum.Providers.McpLogTest do
     end
   end
 
-  describe "mcp_log.stats authorization" do
+  describe "call_log.stats authorization" do
     setup do
       no_read_ctx = %Context{
         instance: instance(),
@@ -199,11 +199,11 @@ defmodule Sanctum.Providers.McpLogTest do
     test "stats requires :storage_read like its siblings", %{no_read_ctx: ctx} do
       assert {:error,
               %Prima.Refusal{stage: :admission, reason: {:missing_permission, :storage_read}}} =
-               Sanctum.Gate.call_external("mcp_log", ctx, %{"action" => "stats"})
+               Sanctum.Gate.call_external("call_log", ctx, %{"action" => "stats"})
     end
 
     test "stats succeeds for a :storage_read context", %{ctx: ctx} do
-      assert {:ok, result} = MCP.handle("mcp_log", actor(ctx), %{"action" => "stats"})
+      assert {:ok, result} = MCP.handle("call_log", actor(ctx), %{"action" => "stats"})
       assert is_integer(result.total)
       assert is_integer(result.errors)
     end
@@ -261,11 +261,11 @@ defmodule Sanctum.Providers.McpLogTest do
   describe "a storage outage is a refusal, never a crash" do
     # Dropping the table inside the sandbox transaction is the outage: it
     # rolls back with the test.
-    test "mcp_log.get", %{ctx: ctx} do
+    test "call_log.get", %{ctx: ctx} do
       Arca.Repo.query!("DROP TABLE call_logs")
 
       assert {:error, reason} =
-               MCP.handle("mcp_log", actor(ctx), %{"action" => "get", "id" => "req_x"})
+               MCP.handle("call_log", actor(ctx), %{"action" => "get", "id" => "req_x"})
 
       assert err_msg(reason) =~ "unavailable"
     end
@@ -280,11 +280,11 @@ defmodule Sanctum.Providers.McpLogTest do
       append!(ctx, request_id: request_id)
       args = %{"action" => "correlate", "request_id" => request_id}
 
-      assert {:ok, %{decisions: [_]}} = MCP.handle("mcp_log", actor(ctx), args)
+      assert {:ok, %{decisions: [_]}} = MCP.handle("call_log", actor(ctx), args)
 
       Arca.Repo.query!("ALTER TABLE decision_logs RENAME TO temporarily_unreadable")
 
-      assert {:error, {:unavailable, _} = reason} = MCP.handle("mcp_log", actor(ctx), args)
+      assert {:error, {:unavailable, _} = reason} = MCP.handle("call_log", actor(ctx), args)
 
       assert err_msg(reason) ==
                "The lookup of #{request_id} could not be completed, since the decision log " <>
@@ -326,14 +326,14 @@ defmodule Sanctum.Providers.McpLogTest do
        host: host}
     end
 
-    test "mcp_log.correlate carries the decisions leg beside its own", %{
+    test "call_log.correlate carries the decisions leg beside its own", %{
       ctx: ctx,
       request_id: request_id,
       admitted: admitted,
       refused: refused
     } do
       assert {:ok, result} =
-               MCP.handle("mcp_log", actor(ctx), %{
+               MCP.handle("call_log", actor(ctx), %{
                  "action" => "correlate",
                  "request_id" => request_id
                })
@@ -341,8 +341,8 @@ defmodule Sanctum.Providers.McpLogTest do
       assert ids(result.decisions) == Enum.sort([admitted.call_id, refused.call_id])
 
       assert Enum.sort(Map.keys(result) -- [:decisions]) == [
+               :call_logs,
                :executions,
-               :mcp_logs,
                :policy_logs,
                :request_id
              ]

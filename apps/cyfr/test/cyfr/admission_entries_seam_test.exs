@@ -162,7 +162,7 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
     case expected.caller do
       :none ->
         # No caller was established: no actor, a null tenant, and no
-        # request-log row (the table's tenant columns stay non-null).
+        # call row (the table's tenant columns stay non-null).
         assert is_nil(decision.athanor_id)
         assert is_nil(decision.user_id)
         assert mcp_rows(where) == []
@@ -191,10 +191,10 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
     do: Arca.Instance.bind(instance, fn -> mcp_rows(where) end)
 
   defp mcp_rows({:request, request_id}),
-    do: Arca.Repo.all(from(l in Arca.Schemas.McpLog, where: l.request_id == ^request_id))
+    do: Arca.Repo.all(from(l in Arca.Schemas.CallLog, where: l.request_id == ^request_id))
 
   defp mcp_rows({:tool, tool}),
-    do: Arca.Repo.all(from(l in Arca.Schemas.McpLog, where: l.tool == ^tool))
+    do: Arca.Repo.all(from(l in Arca.Schemas.CallLog, where: l.tool == ^tool))
 
   defp refused(class, caller), do: %{admission: "refused", class: class, caller: caller}
 

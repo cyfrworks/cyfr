@@ -65,7 +65,7 @@ defmodule Emissary.Web.MCPConfirmationRepeatTest do
   same id, and opens nothing; after the proof the repeat completes, once. A
   value not spelled as a secret is refused `-32602` at `400` before any
   handler runs, and opens nothing. The value rides a `tools/call`'s context
-  alone. No request-log row, decision, telemetry event or log line records
+  alone. No call row, decision, telemetry event or log line records
   the secret, Phoenix's own `Parameters:` line included.
   """
 
@@ -307,17 +307,17 @@ defmodule Emissary.Web.MCPConfirmationRepeatTest do
              )
 
       assert {:ok, %{logs: logs}} =
-               Sanctum.Gate.call_external("mcp_log", ctx, %{"action" => "list", "limit" => 100})
+               Sanctum.Gate.call_external("call_log", ctx, %{"action" => "list", "limit" => 100})
 
       assert {:ok, %{decisions: decisions}} =
                Sanctum.Gate.call_external("decision", ctx, %{"action" => "list", "limit" => 100})
 
       assert Enum.any?(logs, &(&1.tool == "vault" and &1.status == "success"))
 
-      rows = {Arca.Repo.all(Arca.Schemas.McpLog), Arca.Repo.all(Arca.Schemas.DecisionLog)}
+      rows = {Arca.Repo.all(Arca.Schemas.CallLog), Arca.Repo.all(Arca.Schemas.DecisionLog)}
 
       for {name, recorded} <- [
-            {"the request log", logs},
+            {"the call log", logs},
             {"the decisions", decisions},
             {"the stored rows", rows},
             {"the telemetry", seen},

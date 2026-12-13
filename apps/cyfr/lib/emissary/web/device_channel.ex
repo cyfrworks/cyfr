@@ -176,7 +176,7 @@ defmodule Emissary.Web.DeviceChannel do
   Each refusal is one admission decision, recorded under the call id the
   channel assigned the message it refuses, on the external plane, under
   the client's identity once one is established and under none before,
-  with its refusal class. A client's decision opens its request-log row
+  with its refusal class. A client's decision opens its call row
   with what was refused: the message's type and its field names, and an
   intent's argument names, never a value, so a hello's setup token and an
   answer's signature reach no row. A refusal of a

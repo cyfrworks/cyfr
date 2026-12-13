@@ -182,7 +182,7 @@ defmodule Sanctum.Gate.VisibilityTest do
     end
 
     test "audit logs are hidden without :storage_read" do
-      assert visible_actions("mcp_log", ctx_with([])) == []
+      assert visible_actions("call_log", ctx_with([])) == []
       assert visible_actions("policy_log", ctx_with([])) == []
     end
   end

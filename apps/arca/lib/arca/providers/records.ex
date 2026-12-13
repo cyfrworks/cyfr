@@ -6,7 +6,7 @@ defmodule Arca.Providers.Records do
   The `record` tool over what Arca persists about executions, the
   `retention` tool over what the athanor keeps of its records, and the
   reader behind the `arca://files/{path}` resource. The decision record,
-  the request log and the policy log are security rows, read through
+  the call log and the policy log are security rows, read through
   Sanctum's own tools; their correlation renders a request's executions
   through this door's projection (`execution_to_map/1`).
 
@@ -519,8 +519,8 @@ defmodule Arca.Providers.Records do
   # ============================================================================
 
   @doc false
-  # An execution as the wire carries it. The request log's correlation
-  # (`Sanctum.Providers.McpLog`) renders a request's executions through it.
+  # An execution as the wire carries it. The call log's correlation
+  # (`Sanctum.Providers.CallLog`) renders a request's executions through it.
   @spec execution_to_map(map()) :: map()
   def execution_to_map(exec) when is_struct(exec) or is_map(exec) do
     %{

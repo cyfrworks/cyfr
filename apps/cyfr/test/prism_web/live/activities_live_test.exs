@@ -99,7 +99,7 @@ defmodule PrismWeb.ActivitiesLiveTest do
     html = settled_render(view)
 
     # The expansion is the request's: its decision, the execution it
-    # started, and the call's input from its request-log row.
+    # started, and the call's input from its call row.
     assert html =~ "Decisions (1)"
     assert html =~ "Executions (1)"
     assert html =~ "lineage-fixture"

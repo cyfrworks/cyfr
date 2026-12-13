@@ -278,7 +278,7 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
     {prefix <> type, nested}
   end
 
-  # `mcp_log` → `McpLog`, `skill_create` → `SkillCreate`.
+  # `call_log` → `CallLog`, `skill_create` → `SkillCreate`.
   defp ident(name) do
     name
     |> String.split(~r/[^A-Za-z0-9]+/)

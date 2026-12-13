@@ -811,7 +811,7 @@ defmodule Opus.Schedules.SchedulerTest do
 
       assert [row] =
                Arca.Repo.all(
-                 from(l in Arca.Schemas.McpLog, where: l.request_id == ^decision.request_id)
+                 from(l in Arca.Schemas.CallLog, where: l.request_id == ^decision.request_id)
                )
 
       assert row.id == decision.call_id

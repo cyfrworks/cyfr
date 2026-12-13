@@ -37,9 +37,9 @@ defmodule PrismWeb.TopbarLive do
   | Indicator   | Source                 | Subscribes              |
   |-------------|------------------------|-------------------------|
   | Health      | system/status          | (loaded on mount)       |
-  | Activity    | mcp_log/list           | bus:requests + tinctures + schedule_runs + feed_runs |
+  | Activity    | call_log/list          | bus:requests + tinctures + schedule_runs + feed_runs |
   | Executions  | execution/list         | bus:executions        |
-  | Rate        | mcp_log/stats          | bus:requests          |
+  | Rate        | call_log/stats         | bus:requests          |
   | Schedules   | schedule/list          | bus:schedule_runs     |
   | Builds      | telemetry-only         | bus:builds            |
   | Tinctures   | telemetry-only         | bus:tinctures         |
@@ -397,7 +397,7 @@ defmodule PrismWeb.TopbarLive do
   end
 
   defp load_running_requests(socket) do
-    case call_tool(socket, "mcp_log", %{
+    case call_tool(socket, "call_log", %{
            "action" => "list",
            "limit" => @recent_requests_limit,
            "status" => "pending"
@@ -419,7 +419,7 @@ defmodule PrismWeb.TopbarLive do
   end
 
   defp load_log_stats(socket) do
-    case call_tool(socket, "mcp_log", %{"action" => "stats"}) do
+    case call_tool(socket, "call_log", %{"action" => "stats"}) do
       {:ok, stats} ->
         assign(socket, :log_stats, %{
           total: stats[:total] || 0,

@@ -41,7 +41,7 @@ var logListCmd = &cobra.Command{
   cyfr log list --request req_01H...   # every call in one request's chain`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
-		toolArgs := ops.McpLogListArgs{}
+		toolArgs := ops.CallLogListArgs{}
 
 		if v, _ := cmd.Flags().GetString("tool"); v != "" {
 			toolArgs.Tool = ops.Value(v)
@@ -59,7 +59,7 @@ var logListCmd = &cobra.Command{
 			toolArgs.RequestId = ops.Value(v)
 		}
 
-		result, err := client.CallTool(cmd.Context(), ops.McpLog, toolArgs)
+		result, err := client.CallTool(cmd.Context(), ops.CallLog, toolArgs)
 		if err != nil {
 			return handleToolError(err)
 		}
@@ -97,7 +97,7 @@ var logGetCmd = &cobra.Command{
 	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
-		result, err := client.CallTool(cmd.Context(), ops.McpLog, ops.McpLogGetArgs{Id: args[0]})
+		result, err := client.CallTool(cmd.Context(), ops.CallLog, ops.CallLogGetArgs{Id: args[0]})
 		if err != nil {
 			return handleToolError(err)
 		}
@@ -113,7 +113,7 @@ var logCorrelateCmd = &cobra.Command{
 	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
-		result, err := client.CallTool(cmd.Context(), ops.McpLog, ops.McpLogCorrelateArgs{RequestId: args[0]})
+		result, err := client.CallTool(cmd.Context(), ops.CallLog, ops.CallLogCorrelateArgs{RequestId: args[0]})
 		if err != nil {
 			return handleToolError(err)
 		}

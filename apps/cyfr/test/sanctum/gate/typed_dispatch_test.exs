@@ -195,7 +195,7 @@ defmodule Sanctum.Gate.TypedDispatchTest do
 
       logged =
         Arca.Repo.one!(
-          from log in Arca.Schemas.McpLog,
+          from log in Arca.Schemas.CallLog,
             where: log.athanor_id == ^ctx.athanor_id and log.tool == "typed_probe"
         )
 

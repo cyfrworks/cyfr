@@ -267,7 +267,7 @@ defmodule Cyfr.CredentialHolderTest do
     assert Sanctum.TestContext.invoke_budget(host.authority).in_flight == 0
 
     # The refused tool call is recorded as the gate records a refusal at its
-    # entry's head: no action, and a request-log row.
+    # entry's head: no action, and a call row.
     message = refused()["message"]
 
     wait_until(fn ->
@@ -284,7 +284,7 @@ defmodule Cyfr.CredentialHolderTest do
     # And field for field as the gate's own head refusal is, made under the
     # same run by its one public path, arguments that are not an object,
     # through the run's door as the HostAPI stamps a reagent's call: the two
-    # decision rows and the two request-log rows agree in all but the ids,
+    # decision rows and the two call rows agree in all but the ids,
     # the time and the refusal's class and sentence.
     {:ok, chain} =
       Opus.Attempt.call(
@@ -326,8 +326,8 @@ defmodule Cyfr.CredentialHolderTest do
     )
   end
 
-  # A decision's request-log row, which shares its id.
-  defp log!(decision), do: Arca.Repo.get!(Arca.Schemas.McpLog, decision.call_id)
+  # A decision's call row, which shares its id.
+  defp log!(decision), do: Arca.Repo.get!(Arca.Schemas.CallLog, decision.call_id)
 
   defp comparable(row, aside), do: row |> Map.from_struct() |> Map.drop([:__meta__ | aside])
 

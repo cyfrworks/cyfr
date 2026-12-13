@@ -276,12 +276,12 @@ defmodule Emissary.Web.MCPControllerTest do
     end
   end
 
-  describe "request logging" do
+  describe "call logging" do
     # The request's rows: the gate's decisions' projections, correlated to
     # the response by its request id.
     defp rows(request_id) do
       import Ecto.Query
-      Arca.Repo.all(from(l in Arca.Schemas.McpLog, where: l.request_id == ^request_id))
+      Arca.Repo.all(from(l in Arca.Schemas.CallLog, where: l.request_id == ^request_id))
     end
 
     test "discovery writes no row: the transport records nothing of its own", %{conn: conn} do

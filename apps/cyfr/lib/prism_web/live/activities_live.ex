@@ -10,14 +10,14 @@ defmodule PrismWeb.ActivitiesLive do
   whose own id is its call id — read through `Sanctum.Decisions` under the
   caller's context. A row is keyed by the request it belongs to — its
   `request_id`, which the calls of one chain share: expanding it
-  correlates that request (its decisions, the request-log rows that carry
+  correlates that request (its decisions, the call rows that carry
   each call's input and output, the executions it started and its policy
   logs), the fan-out counts are the request's, and `?id=req_…` focuses
   the request.
 
-  The decisions, the request-log rows and the policy logs are security
+  The decisions, the call rows and the policy logs are security
   rows, read through Sanctum under the caller's context
-  (`Sanctum.Decisions.list/2` and `correlate/2`, `Sanctum.RequestLog.list/2`,
+  (`Sanctum.Decisions.list/2` and `correlate/2`, `Sanctum.CallLog.list/2`,
   `Sanctum.PolicyLog.list/2`); the executions through execution's own
   reads under the same context (`Opus.list_by_request/3`,
   `Opus.count_by_request/2`). Every read is held to the freshness rule first
@@ -263,7 +263,7 @@ defmodule PrismWeb.ActivitiesLive do
     |> MapSet.new(& &1.call_id)
   end
 
-  # A request's correlation: its decisions, the request-log rows that
+  # A request's correlation: its decisions, the call rows that
   # project them (a call's input and output), the executions it started
   # and its policy logs. The decisions are the tree's spine, so a store
   # that cannot answer them is the expansion's refusal; the other legs are
@@ -277,7 +277,7 @@ defmodule PrismWeb.ActivitiesLive do
        %{
          request_id: request_id,
          decisions: Enum.map(decisions, &Map.from_struct/1),
-         mcp_logs: leg(Sanctum.RequestLog.list(ctx, scope)),
+         call_logs: leg(Sanctum.CallLog.list(ctx, scope)),
          executions: leg(Opus.list_by_request(ctx, request_id, 100)),
          policy_logs: leg(Sanctum.PolicyLog.list(ctx, scope))
        }}
@@ -627,18 +627,18 @@ defmodule PrismWeb.ActivitiesLive do
   defp state_dot(_unknown), do: "bg-gray-500"
 
   # ----------------------------------------------------------------------------
-  # Expanded tree component — the request's decisions, the call's request-log
-  # row, the execution tree and the policy logs.
+  # Expanded tree component — the request's decisions, the call's own row
+  # in the call log, the execution tree and the policy logs.
   # ----------------------------------------------------------------------------
 
   attr :tree, :map, required: true
   attr :decision, :map, required: true
 
   defp expanded_tree(assigns) do
-    # The call's own request-log row carries its input and output; a
+    # The call's own row in the call log carries its input and output; a
     # refusal before any caller was established has none.
     log =
-      Enum.find(Map.get(assigns.tree, :mcp_logs, []), &(f(&1, :id) == assigns.decision.call_id)) ||
+      Enum.find(Map.get(assigns.tree, :call_logs, []), &(f(&1, :id) == assigns.decision.call_id)) ||
         %{}
 
     has_input = f(log, :input) not in [nil, "", %{}]

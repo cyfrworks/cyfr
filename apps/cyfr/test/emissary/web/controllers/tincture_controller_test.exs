@@ -488,7 +488,7 @@ defmodule Emissary.Web.TinctureControllerTest do
       assert asset.request_path == "/_s/[REDACTED]/local/auth-dash/1.0.0/app.js"
     end
 
-    test "no telemetry span or request log names the credential, while routing still reads it",
+    test "no telemetry span or call log names the credential, while routing still reads it",
          %{conn: conn, ctx: ctx} do
       credential = credential(ctx)
       test_pid = self()

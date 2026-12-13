@@ -187,7 +187,7 @@ defmodule Sanctum.Providers.DecisionTest do
       assert result.request_id == request_id
       assert ids(result.decisions) == Enum.sort([admitted.call_id, refused.call_id])
 
-      for leg <- [:mcp_logs, :executions, :policy_logs],
+      for leg <- [:call_logs, :executions, :policy_logs],
           do: assert(is_list(Map.fetch!(result, leg)))
     end
 

@@ -8,7 +8,7 @@ defmodule Emissary.IntegrationTest do
   Tests the complete request lifecycle including:
   - Session creation and management
   - Tool calls through the catalog
-  - Request logging to Arca
+  - Call logging to Arca
   - Telemetry event emission
   - Error handling propagation
   """
@@ -69,7 +69,7 @@ defmodule Emissary.IntegrationTest do
   # the response by its request id. The transport records none of its own.
   defp rows(request_id) do
     import Ecto.Query
-    Arca.Repo.all(from(l in Arca.Schemas.McpLog, where: l.request_id == ^request_id))
+    Arca.Repo.all(from(l in Arca.Schemas.CallLog, where: l.request_id == ^request_id))
   end
 
   defp whoami(conn) do
@@ -97,8 +97,8 @@ defmodule Emissary.IntegrationTest do
     })
   end
 
-  describe "request logging verification" do
-    test "request log created with correct fields", %{conn: conn} do
+  describe "call logging verification" do
+    test "call log created with correct fields", %{conn: conn} do
       conn = whoami(conn)
       [request_id] = get_resp_header(conn, "x-request-id")
 
@@ -136,7 +136,7 @@ defmodule Emissary.IntegrationTest do
       assert log.routed_to == "sanctum"
     end
 
-    test "failed request log includes error details", %{conn: conn} do
+    test "failed call log includes error details", %{conn: conn} do
       error_conn = missing_read(conn)
       [request_id] = get_resp_header(error_conn, "x-request-id")
 
@@ -420,7 +420,7 @@ defmodule Emissary.IntegrationTest do
       assert String.length(request_id) == 40
     end
 
-    test "request_id appears in request log", %{conn: conn} do
+    test "request_id appears in call log", %{conn: conn} do
       conn = whoami(conn)
       [request_id] = get_resp_header(conn, "x-request-id")
 
@@ -471,7 +471,7 @@ defmodule Emissary.IntegrationTest do
       tool_conn = whoami(conn)
       [request_id] = get_resp_header(tool_conn, "x-request-id")
 
-      # Request log should exist and contain the request
+      # Call log should exist and contain the request
       assert [log] = rows(request_id)
       assert log.via == "mcp"
       assert log.tool == "session"

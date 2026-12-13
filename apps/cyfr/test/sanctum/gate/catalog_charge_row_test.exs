@@ -281,7 +281,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
     assert {:error, %Prima.Refusal{stage: :admission}} = call(ctx, auth, charge, lineage)
 
     {:ok, rows} =
-      Arca.McpLog.list(Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), @athanor),
+      Arca.CallLog.list(Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), @athanor),
         request_id: ctx.request_id,
         limit: 100
       )

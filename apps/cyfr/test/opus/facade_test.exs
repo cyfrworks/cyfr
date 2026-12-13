@@ -6,7 +6,7 @@ defmodule Opus.FacadeTest do
   The execution domain's door for callers outside it is an exact roster:
   an entry added without a roster change fails here. The lease keeper's
   entries answer as `Opus.LeaseWatch` does; `list_by_request/3` and
-  `count_by_request/2` are the request log's correlation reads, the
+  `count_by_request/2` are the call log's correlation reads, the
   executions a request id ran, which `PrismWeb.ActivitiesLive` calls
   under its context beside `Sanctum.PolicyLog`'s own reads.
   `read_threads/2` is the read Aqua's loop makes of a child whose step

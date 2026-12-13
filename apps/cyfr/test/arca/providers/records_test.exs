@@ -467,7 +467,7 @@ defmodule Arca.Providers.RecordsTest do
 
       assert settings["executions"] == 5
       assert settings["builds"] == 3
-      assert settings["mcp_log_days"] == Arca.Retention.McpLogs.default()
+      assert settings["call_log_days"] == Arca.Retention.CallLogs.default()
       assert map_size(settings) == length(Arca.Retention.kinds())
     end
 

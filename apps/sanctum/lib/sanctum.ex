@@ -72,7 +72,7 @@ defmodule Sanctum do
       Questions,
       Refusals,
       RegistryCredentials,
-      RequestLog,
+      CallLog,
       Resources,
       RunningTasks,
       Session,

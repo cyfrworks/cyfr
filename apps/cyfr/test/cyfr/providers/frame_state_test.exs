@@ -255,7 +255,7 @@ defmodule Cyfr.Providers.FrameStateTest do
       assert value == "porto-lisbon-91c2"
 
       assert {:ok, %{logs: logs}} =
-               Sanctum.Gate.call_external("mcp_log", source, %{"action" => "list"})
+               Sanctum.Gate.call_external("call_log", source, %{"action" => "list"})
 
       puts = Enum.filter(logs, &(&1.tool == "state"))
       assert [_, _] = puts

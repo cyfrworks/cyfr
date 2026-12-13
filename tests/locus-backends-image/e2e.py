@@ -377,7 +377,7 @@ def cyfr_controller(image):
         # Entering a credential needs a fresh confirmation, which a session
         # alone cannot give: the request is held as a pending confirmation
         # and answered with the consent signal, carrying its id. It types the
-        # canary itself, so the scans below (the request-log and decision
+        # canary itself, so the scans below (the call-log and decision
         # rows, and both containers' logs) also show that a typed credential
         # held for confirmation is kept nowhere.
         status, refused = person.call("vault", {"action": "create", "name": entry, "kind": "api_key",

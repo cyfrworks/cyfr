@@ -431,8 +431,8 @@ defmodule Arca.ThreadArchiveTest do
                Arca.Retention.set_settings(actor, %{"archive_days" => value})
     end
 
-    assert {:error, {:invalid_setting, "mcp_log_days"}} =
-             Arca.Retention.set_settings(actor, %{"mcp_log_days" => 0})
+    assert {:error, {:invalid_setting, "call_log_days"}} =
+             Arca.Retention.set_settings(actor, %{"call_log_days" => 0})
 
     assert {:error, {:unknown_setting, "messages_days"}} =
              Arca.Retention.set_settings(actor, %{"messages_days" => 30})
@@ -457,7 +457,7 @@ defmodule Arca.ThreadArchiveTest do
     assert {:ok, %{deleted: _}} =
              Arca.Providers.Records.handle("retention", actor, %{
                "action" => "cleanup",
-               "cleanup_type" => "mcp_log_days"
+               "cleanup_type" => "call_log_days"
              })
 
     assert {:error, {:invalid_argument, sentence}} =

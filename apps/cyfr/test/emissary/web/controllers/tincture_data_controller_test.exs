@@ -210,10 +210,10 @@ defmodule Emissary.Web.TinctureDataControllerTest do
   end
 
   defp mcp_rows(tool),
-    do: Arca.Repo.all(from(l in Arca.Schemas.McpLog, where: l.tool == ^tool))
+    do: Arca.Repo.all(from(l in Arca.Schemas.CallLog, where: l.tool == ^tool))
 
   # The gate's decisions for `tool`: what was dispatched, whether or not
-  # the request log keeps a row of it.
+  # the call log keeps a row of it.
   defp decisions(tool),
     do: Arca.Repo.all(from(d in Arca.Schemas.DecisionLog, where: d.tool == ^tool))
 

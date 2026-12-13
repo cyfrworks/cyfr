@@ -4,7 +4,7 @@
 defmodule Sanctum.Providers.InvitationTest do
   @moduledoc """
   The `invitation` tool through the gate: `create` answers the code once,
-  with the link that opens it, under keys the request log redacts, and
+  with the link that opens it, under keys the call log redacts, and
   keeps the name it offers its newcomer for the invitation page; `list`
   and `revoke` answer the invitation without it; no answer carries a
   null; and each is a person's act, which an API key is refused.
@@ -71,7 +71,7 @@ defmodule Sanctum.Providers.InvitationTest do
     assert nulls(created) == []
 
     refute inspect(Prima.Sanitizer.sanitize(created)) =~ code
-    refute Enum.any?(Arca.Repo.all(Arca.Schemas.McpLog), &(inspect(&1) =~ code))
+    refute Enum.any?(Arca.Repo.all(Arca.Schemas.CallLog), &(inspect(&1) =~ code))
 
     assert {:ok, %{invitations: [listed], count: 1} = answer} =
              call(ctx(alice), %{"action" => "list"})

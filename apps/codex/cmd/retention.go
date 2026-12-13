@@ -21,7 +21,7 @@ func init() {
 	retentionSetCmd.Flags().StringArray("set", nil, "Set any retention key, as key=value (repeatable): a positive integer, or 0 for archive_days to archive no thread")
 
 	retentionCleanupCmd.Flags().Bool("dry-run", false, "Count what the cleanup would delete, or for archive_days archive, without doing it")
-	retentionCleanupCmd.Flags().String("type", "", "Retention key whose data to clean up, e.g. executions, builds, mcp_log_days or archive_days, which archives threads (default executions)")
+	retentionCleanupCmd.Flags().String("type", "", "Retention key whose data to clean up, e.g. executions, builds, call_log_days or archive_days, which archives threads (default executions)")
 
 	retentionCmd.AddCommand(retentionShowCmd)
 	retentionCmd.AddCommand(retentionSetCmd)
@@ -58,7 +58,7 @@ var retentionSetCmd = &cobra.Command{
 		"(as `cyfr retention show` names them) with --set key=value.",
 	Example: `  cyfr retention set --executions 100 --builds 50
   cyfr retention set --executions 200
-  cyfr retention set --set mcp_log_days=14 --set archive_days=7
+  cyfr retention set --set call_log_days=14 --set archive_days=7
   cyfr retention set --set archive_days=0`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		values := map[string]int{}

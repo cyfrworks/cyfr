@@ -203,7 +203,7 @@ defmodule Sanctum.Gate.StreamsTest do
     do: Arca.Repo.all(from(d in Arca.Schemas.DecisionLog, where: d.request_id == ^request_id))
 
   defp rows(%Context{request_id: request_id}),
-    do: Arca.Repo.all(from(l in Arca.Schemas.McpLog, where: l.request_id == ^request_id))
+    do: Arca.Repo.all(from(l in Arca.Schemas.CallLog, where: l.request_id == ^request_id))
 
   defp assert_one_refusal(ctx, class) do
     assert [decision] = decisions(ctx)

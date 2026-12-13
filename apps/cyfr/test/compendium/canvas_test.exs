@@ -787,7 +787,7 @@ defmodule Compendium.CanvasTest do
 
       rows =
         Arca.Repo.all(
-          from(l in Arca.Schemas.McpLog,
+          from(l in Arca.Schemas.CallLog,
             where:
               l.athanor_id == ^ctx.athanor_id and l.tool == "canvas" and l.action == "activate"
           )
@@ -823,7 +823,7 @@ defmodule Compendium.CanvasTest do
       assert %FrameCredential{state: "active"} = Arca.Repo.get(FrameCredential, unspent.id)
     end
 
-    test "a bearer in a plain-string argument reaches no request-log row, whole or embedded",
+    test "a bearer in a plain-string argument reaches no call row, whole or embedded",
          %{ctx: ctx} do
       v1 = write!(ctx)
       trial = trial!(ctx, v1)
@@ -846,7 +846,7 @@ defmodule Compendium.CanvasTest do
 
       rows =
         Arca.Repo.all(
-          from(l in Arca.Schemas.McpLog,
+          from(l in Arca.Schemas.CallLog,
             where:
               l.athanor_id == ^ctx.athanor_id and l.tool == "canvas" and l.action == "activate"
           )

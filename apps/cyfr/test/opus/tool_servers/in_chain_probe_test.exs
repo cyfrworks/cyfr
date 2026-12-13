@@ -200,7 +200,7 @@ defmodule Opus.ToolServers.InChainProbeTest do
     {root.id, answer |> Jason.encode!() |> Jason.decode!()}
   end
 
-  # The suite's stored-rows snippet: the request log, every payload read
+  # The suite's stored-rows snippet: the call log, every payload read
   # back through the store's door with the caller's actor, and the
   # execution rows, as the JSON the suite receives.
   defp stored(token) do
@@ -228,7 +228,7 @@ defmodule Opus.ToolServers.InChainProbeTest do
       end
 
     %{
-      request_log: rows.("SELECT * FROM call_logs"),
+      call_log: rows.("SELECT * FROM call_logs"),
       payloads: payloads,
       executions: rows.("SELECT id, kind, reference FROM executions")
     }

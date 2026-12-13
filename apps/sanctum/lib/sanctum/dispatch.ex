@@ -236,7 +236,7 @@ defmodule Sanctum.Dispatch do
   # A refusal at the entry's head — a guest plane, arguments that are not
   # an object — made before `do_call/4` and its identity: recorded as the
   # gate records every refusal, under the entry's call id or a fresh one,
-  # on the head's plane, with a request-log row when the caller has an
+  # on the head's plane, with a call row when the caller has an
   # athanor. The refusal is the answer either way.
   defp head_refused(name, %Context{} = ctx, opts, plane, %Prima.Refusal{} = refusal) do
     # An internal caller with no ingress request is its own root, as in
@@ -593,7 +593,7 @@ defmodule Sanctum.Dispatch do
     ctx = %{ctx | call_id: call_id}
 
     action = args["action"]
-    # The request log never holds an argument's bulk content, only its
+    # The call log never holds an argument's bulk content, only its
     # size and digest (`Sanctum.Catalog.logged_input/2`).
     logged_args = Catalog.logged_input(name, args)
 
@@ -676,7 +676,7 @@ defmodule Sanctum.Dispatch do
   # is logged as the row's projection holds it, bulk content as its size
   # and digest. An argument the operation does not declare, and a tool the
   # catalog does not hold, are left to the row's sanitizer
-  # (`Sanctum.RequestLog`), as every input is.
+  # (`Sanctum.CallLog`), as every input is.
   defp undeclared_withheld(%{projection: %{input: input} = projection, raw_input: raw} = audit)
        when is_map(input) and is_map(raw) do
     case declared_args(audit.name, raw) do

@@ -573,11 +573,11 @@ defmodule Arca.SchemaVocabularyTest do
       }
 
       for door <- Prima.Via.doors() do
-        assert Arca.Schemas.McpLog.create_changeset(Map.put(row, :via, Prima.Via.to_wire(door))).valid?
+        assert Arca.Schemas.CallLog.create_changeset(Map.put(row, :via, Prima.Via.to_wire(door))).valid?
       end
 
       for other <- [nil, "system", "tools/call"] do
-        refute Arca.Schemas.McpLog.create_changeset(Map.put(row, :via, other)).valid?
+        refute Arca.Schemas.CallLog.create_changeset(Map.put(row, :via, other)).valid?
       end
     end
   end

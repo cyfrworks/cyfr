@@ -12,7 +12,7 @@ defmodule PrismWeb.EnforcementsLive do
   updates without a full reload.
 
   Click a row → jump to `/activities?id=…` to see the request-anchored
-  causal chain (mcp_log + executions + every policy decision in that request).
+  causal chain (call_log + executions + every policy decision in that request).
   """
 
   use PrismWeb, :live_view

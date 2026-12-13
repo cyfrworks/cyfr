@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Arca.Schemas.McpLog do
+defmodule Arca.Schemas.CallLog do
   @moduledoc """
-  One MCP request log row. The facade is `Arca.McpLog`.
+  One call log row. The facade is `Arca.CallLog`.
 
   Stores the complete MCP request lifecycle including input/output payloads.
 
@@ -37,7 +37,7 @@ defmodule Arca.Schemas.McpLog do
 
   @type t :: %__MODULE__{}
 
-  # The request-log status vocabulary, in one place like its sibling stores.
+  # The call log status vocabulary, in one place like its sibling stores.
   @statuses ~w(pending success error)
 
   @doc "Every status a log row can carry."
@@ -77,7 +77,7 @@ defmodule Arca.Schemas.McpLog do
   ]
 
   @doc """
-  Creates a changeset for inserting a new MCP log entry.
+  Creates a changeset for inserting a new call log entry.
   """
   def create_changeset(attrs) do
     %__MODULE__{}

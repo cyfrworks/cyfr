@@ -7903,7 +7903,7 @@ defmodule Aqua.ProgramTest do
     end
 
     # A file a turn writes beside a scroll is written whole; neither what
-    # the model reads nor the request log's stored input or output holds
+    # the model reads nor the call log's stored input or output holds
     # its bytes.
     @tag harness: :api
     test "a file a turn writes is kept, out of what the model reads",
@@ -7943,7 +7943,7 @@ defmodule Aqua.ProgramTest do
       assert row.content =~ "skills/fern/scripts/water.sh"
       refute row.content =~ "water-the-fern-weekly"
 
-      {:ok, logs} = Sanctum.RequestLog.list(ctx, tool: "aqua")
+      {:ok, logs} = Sanctum.CallLog.list(ctx, tool: "aqua")
       assert [_ | _] = logs
 
       for log <- logs do

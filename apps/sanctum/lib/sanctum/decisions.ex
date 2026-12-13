@@ -5,8 +5,8 @@ defmodule Sanctum.Decisions do
   @moduledoc """
   The gate's admission decisions, recorded: each call the gate (or an
   entry deciding on its own) admitted or refused is appended once to the
-  decision log (`Arca.DecisionLog`) with its request-log row
-  (`Sanctum.RequestLog`) in the same transaction, emitted once as
+  decision log (`Arca.DecisionLog`) with its call row
+  (`Sanctum.CallLog`) in the same transaction, emitted once as
   telemetry read off the same `Prima.Decision`, and — for admitted work —
   completed once when the work returns.
 
@@ -33,10 +33,10 @@ defmodule Sanctum.Decisions do
 
   ## What is stored
 
-  Every text a decision and its request-log row store passes through
+  Every text a decision and its call row store passes through
   `Prima.Sanitizer` here, at the one place both are written: the
   operation's name and action, the refusal's sentence, a failure's text,
-  and the row's input and output (`Sanctum.RequestLog`). A credential a
+  and the row's input and output (`Sanctum.CallLog`). A credential a
   caller put in an action's name, or that a sentence quotes, is stored as
   the placeholder in both, so the row and its decision agree; the refusal
   a caller is answered is its own and unchanged.
@@ -154,8 +154,8 @@ defmodule Sanctum.Decisions do
 
   @doc """
   Append `decision` under the context's actor — or under the route's
-  instance alone, for a refusal before any caller was established — with the request-log row
-  that projects it (`Sanctum.RequestLog.opened/3`; `projection` names
+  instance alone, for a refusal before any caller was established — with the call row
+  that projects it (`Sanctum.CallLog.opened/3`; `projection` names
   its `:input`), then emit the decision's event whether or not the append
   landed, and the loss event when it did not. Always `:ok`.
 
@@ -193,7 +193,7 @@ defmodule Sanctum.Decisions do
 
   @doc """
   Record how the admitted call `call_id` ended, on its decision and its
-  request-log row: `completion` carries `:result` (the call's
+  call row: `completion` carries `:result` (the call's
   `{:ok, value} | {:error, reason}`), `:duration_ms`, and for the row
   `:routed_to`.
 
@@ -260,9 +260,9 @@ defmodule Sanctum.Decisions do
 
   defp append(ctx, decision, projection) do
     opts =
-      case Sanctum.RequestLog.opened(ctx, decision, projection) do
+      case Sanctum.CallLog.opened(ctx, decision, projection) do
         nil -> []
-        row -> [mcp_log: row]
+        row -> [call_log: row]
       end
 
     Arca.DecisionLog.append(actor(ctx), decision, opts)
@@ -277,7 +277,7 @@ defmodule Sanctum.Decisions do
 
     opts =
       if tenant?(ctx),
-        do: [mcp_log: Sanctum.RequestLog.closed(ctx, stored, completion)],
+        do: [call_log: Sanctum.CallLog.closed(ctx, stored, completion)],
         else: []
 
     Arca.DecisionLog.finish(actor(ctx), call_id, record, opts)

@@ -459,7 +459,7 @@ defmodule Prima.Provider do
   @context_kinds [:context, :actor]
 
   @doc """
-  Returns the service label used by `system.status` grouping and request-log `routed_to`.
+  Returns the service label used by `system.status` grouping and the call log's `routed_to`.
   """
   @callback service() :: String.t()
 

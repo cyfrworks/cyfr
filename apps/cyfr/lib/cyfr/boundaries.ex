@@ -364,7 +364,7 @@ defmodule Cyfr.Boundaries do
     Arca.PendingConfirmations Arca.InstallationClaims Arca.Questions
     Arca.Invitations Arca.RequestRateWindows Arca.Shares Arca.ShareUsage
     Arca.SharedThreads Arca.SharedThreadMembers Arca.SharedMessages
-    Arca.DecisionLog Arca.McpLog Arca.PolicyLog Arca.SecurityTransitions
+    Arca.DecisionLog Arca.CallLog Arca.PolicyLog Arca.SecurityTransitions
   )
   @security_row_readers ["apps/sanctum/lib", "apps/arca/lib"]
 
@@ -647,7 +647,7 @@ defmodule Cyfr.Boundaries do
         Sanctum.DeviceUnlock Sanctum.Door Sanctum.Gate Sanctum.Invitations
         Sanctum.Link
         Sanctum.Newcomer Sanctum.Pairing Sanctum.PolicyLog
-        Sanctum.Refusals Sanctum.RequestLog Sanctum.Session
+        Sanctum.Refusals Sanctum.CallLog Sanctum.Session
         Sanctum.Shares Sanctum.SharedThreads Sanctum.SignIn
         Sanctum.Tenancy Sanctum.TinctureAccess Sanctum.TinctureAuth Sanctum.Unauthorized
         Sanctum.Webhook
@@ -713,8 +713,8 @@ defmodule Cyfr.Boundaries do
           "chain reaches; `Sanctum.Annotations` is that page's read of a tool's declared " <>
           "actions. `Sanctum.Refusals` classifies and renders a refusal " <>
           "for the console's pages and the web tier's answers. " <>
-          "`Sanctum.Decisions`, `Sanctum.RequestLog` and `Sanctum.PolicyLog` are the " <>
-          "activity page's reads of the decision record, the request log and the policy " <>
+          "`Sanctum.Decisions`, `Sanctum.CallLog` and `Sanctum.PolicyLog` are the " <>
+          "activity page's reads of the decision record, the call log and the policy " <>
           "log under its fresh context (`PrismWeb.ActivitiesLive`): security rows, read " <>
           "only through Sanctum. " <>
           "`Sanctum.Decisions` is also the decision the identity plug and the console's " <>
@@ -1275,7 +1275,7 @@ defmodule Cyfr.Boundaries do
           "person's identity row, the cached heads of the accounts it reads, " <>
           "pending confirmations, the installation claim, " <>
           "the pre-authentication rate windows, shares and " <>
-          "their use counts, the admission decisions and the request-log rows " <>
+          "their use counts, the admission decisions and the call rows " <>
           "that project them, and the policy consultation log " <>
           "are security rows, and the security transitions retire, suspend and " <>
           "answer them. A domain or a surface learns about them only " <>
@@ -2113,7 +2113,7 @@ defmodule Cyfr.Boundaries do
       list: 2,
       put_push_token: 6
     ],
-    "Sanctum.RequestLog" => [list: 2],
+    "Sanctum.CallLog" => [list: 2],
     "Sanctum.Resources" => [list_resource_templates: 0, list_resources: 0, resolve: 1, table: 0],
     # `wake/1`: a turn's loop wakes a call that waits when a post arrives
     # (`Aqua.Loop`); `waiting/0`: that call's handler says it waits, past

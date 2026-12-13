@@ -407,7 +407,7 @@ defmodule Emissary.Web.WebhookControllerTest do
 
     defp log_rows_for(request_id) do
       import Ecto.Query, only: [from: 2]
-      Arca.Repo.all(from(l in Arca.Schemas.McpLog, where: l.request_id == ^request_id))
+      Arca.Repo.all(from(l in Arca.Schemas.CallLog, where: l.request_id == ^request_id))
     end
 
     defp executions_for(call_id) do

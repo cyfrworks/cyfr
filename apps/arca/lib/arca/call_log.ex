@@ -1,27 +1,27 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Arca.McpLog do
+defmodule Arca.CallLog do
   @moduledoc """
-  The MCP request log: the tenant-scoped readers and the retention
-  primitives over `Arca.Schemas.McpLog`. Every row a function here
+  The call log: the tenant-scoped readers and the retention
+  primitives over `Arca.Schemas.CallLog`. Every row a function here
   answers is a plain map (`Arca.Data`).
 
   A row is written only as the projection of an admission decision, in
   the decision's own transaction (`Arca.DecisionLog.append/3` and
-  `finish/4`, option `mcp_log:`); nothing here writes one.
+  `finish/4`, option `call_log:`); nothing here writes one.
   """
 
   import Ecto.Query
 
-  alias Arca.Schemas.McpLog, as: Row
+  alias Arca.Schemas.CallLog, as: Row
 
   @doc "Every status a log row can carry."
   @spec statuses() :: [String.t()]
   def statuses, do: Row.statuses()
 
   @doc """
-  The actor's athanor's MCP logs, newest first, with optional filters.
+  The actor's athanor's call logs, newest first, with optional filters.
   The athanor is the actor's: an `:athanor_id` among the options names
   nothing. An actor with no athanor is `{:error, :no_athanor}` before any
   row is read, whatever its scope.
@@ -38,7 +38,7 @@ defmodule Arca.McpLog do
           {:ok, [map()]} | {:error, :no_athanor | :database_error | :instance_closed}
   def list(%Prima.Actor{athanor_id: athanor_id} = actor, opts)
       when is_binary(athanor_id) and athanor_id != "" and is_list(opts) do
-    Arca.Repo.Errors.on_file(actor, "McpLog.list", fn -> {:ok, do_list(athanor_id, opts)} end)
+    Arca.Repo.Errors.on_file(actor, "CallLog.list", fn -> {:ok, do_list(athanor_id, opts)} end)
     |> Arca.Data.project()
   end
 
@@ -69,14 +69,14 @@ defmodule Arca.McpLog do
   end
 
   @doc """
-  Gets an MCP log by ID, scoped to the given tenant context.
+  Gets a call log by ID, scoped to the given tenant context.
 
   Platform scope bypasses tenant filtering.
   """
   @spec get_tenant(Prima.Actor.t(), String.t()) ::
           map() | nil | {:error, :database_error | :instance_closed}
   def get_tenant(%Prima.Actor{} = actor, id) do
-    Arca.Repo.Errors.on_file(actor, "McpLog.get_tenant", fn -> row_of(actor, id) end)
+    Arca.Repo.Errors.on_file(actor, "CallLog.get_tenant", fn -> row_of(actor, id) end)
     |> Arca.Data.project()
   end
 
@@ -88,7 +88,7 @@ defmodule Arca.McpLog do
   end
 
   @doc """
-  Deletes all MCP logs in `instance`'s file with timestamps before the
+  Deletes all call logs in `instance`'s file with timestamps before the
   given datetime.
 
   Requires `:athanor_id` — deletion is always scoped to one athanor.
@@ -100,7 +100,7 @@ defmodule Arca.McpLog do
   def delete_before(%Prima.Instance{} = instance, %DateTime{} = datetime, opts) do
     athanor_id = Keyword.fetch!(opts, :athanor_id)
 
-    Arca.Repo.Errors.on_file(instance, "Arca.McpLog.delete_before", fn ->
+    Arca.Repo.Errors.on_file(instance, "Arca.CallLog.delete_before", fn ->
       {count, _} =
         Row
         |> Arca.QueryHelpers.where_athanor(athanor_id)
@@ -117,7 +117,7 @@ defmodule Arca.McpLog do
   def count_before(%Prima.Instance{} = instance, %DateTime{} = datetime, opts) do
     athanor_id = Keyword.fetch!(opts, :athanor_id)
 
-    Arca.Repo.Errors.on_file(instance, "Arca.McpLog.count_before", fn ->
+    Arca.Repo.Errors.on_file(instance, "Arca.CallLog.count_before", fn ->
       count =
         Row
         |> Arca.QueryHelpers.where_athanor(athanor_id)
@@ -145,7 +145,7 @@ defmodule Arca.McpLog do
           | {:error, :no_athanor | :database_error | :instance_closed}
   def stats(%Prima.Actor{athanor_id: athanor_id} = actor, opts)
       when is_binary(athanor_id) and athanor_id != "" and is_list(opts) do
-    Arca.Repo.Errors.on_file(actor, "McpLog.stats", fn ->
+    Arca.Repo.Errors.on_file(actor, "CallLog.stats", fn ->
       since = Keyword.get(opts, :since)
       user_id = Keyword.get(opts, :user_id)
 

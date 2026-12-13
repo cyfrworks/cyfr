@@ -869,10 +869,10 @@ defmodule Opus.Programs.TerminalTest do
       assert {:ok, [%{session: ^id}]} = Programs.running(ctx)
     end
 
-    # The request log's record of an open is the catalogue's logged input,
-    # sanitized (`Sanctum.Dispatch`, `Sanctum.RequestLog.opened/3`): who
+    # The call log's record of an open is the catalogue's logged input,
+    # sanitized (`Sanctum.Dispatch`, `Sanctum.CallLog.opened/3`): who
     # opened which program at what size, never the words after its command.
-    test "its request log record keeps the program and size, not the words" do
+    test "its call log record keeps the program and size, not the words" do
       canary = "review-private-password-8e59"
 
       input = %{

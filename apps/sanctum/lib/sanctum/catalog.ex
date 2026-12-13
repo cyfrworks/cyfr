@@ -755,7 +755,7 @@ defmodule Sanctum.Catalog do
   end
 
   @doc """
-  A call's arguments as the request log records them: every argument
+  A call's arguments as the call log records them: every argument
   its action declares as bulk content replaced by its size and digest
   (`Prima.Operation.logged/2`). A tool the catalog does not hold, a
   proxied one among them, is returned as it is.

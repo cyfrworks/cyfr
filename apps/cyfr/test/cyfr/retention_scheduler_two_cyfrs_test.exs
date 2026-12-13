@@ -69,18 +69,18 @@ defmodule Cyfr.RetentionSchedulerTwoCyfrsTest do
     idle!(scheduler)
 
     # The same row, past the kind's keep, in each CYFR's file.
-    past = DateTime.add(DateTime.utc_now(), -(Arca.Retention.McpLogs.default() + 1) * 86_400)
+    past = DateTime.add(DateTime.utc_now(), -(Arca.Retention.CallLogs.default() + 1) * 86_400)
     id = "mcp_past_keep_#{System.unique_integer([:positive])}"
-    :ok = mcp_log!(a, id, past)
-    :ok = mcp_log!(b, id, past)
+    :ok = call_log!(a, id, past)
+    :ok = call_log!(b, id, past)
 
     :ok = Cyfr.Bus.broadcast_host(Cyfr.Bus.instances(), InstanceEvent.new(:opened, a))
-    Prima.Test.Wait.wait_until(fn -> mcp_logs(a, id) == 0 end, 5_000, "A's row gone")
+    Prima.Test.Wait.wait_until(fn -> call_logs(a, id) == 0 end, 5_000, "A's row gone")
     idle!(scheduler)
-    assert mcp_logs(b, id) == 1
+    assert call_logs(b, id) == 1
 
     :ok = Cyfr.Bus.broadcast_host(Cyfr.Bus.instances(), InstanceEvent.new(:opened, b))
-    Prima.Test.Wait.wait_until(fn -> mcp_logs(b, id) == 0 end, 5_000, "B's row gone")
+    Prima.Test.Wait.wait_until(fn -> call_logs(b, id) == 0 end, 5_000, "B's row gone")
   end
 
   # Every cycle the scheduler started has ended.
@@ -111,10 +111,10 @@ defmodule Cyfr.RetentionSchedulerTwoCyfrsTest do
     )
   end
 
-  defp mcp_log!(instance, id, timestamp) do
+  defp call_log!(instance, id, timestamp) do
     {1, _} =
       Arca.Instance.bind(instance, fn ->
-        Arca.Repo.insert_all(Arca.Schemas.McpLog, [
+        Arca.Repo.insert_all(Arca.Schemas.CallLog, [
           %{
             id: id,
             athanor_id: "ath_test",
@@ -128,9 +128,9 @@ defmodule Cyfr.RetentionSchedulerTwoCyfrsTest do
     :ok
   end
 
-  defp mcp_logs(instance, id) do
+  defp call_logs(instance, id) do
     Arca.Instance.bind(instance, fn ->
-      Arca.Repo.aggregate(from(l in Arca.Schemas.McpLog, where: l.id == ^id), :count)
+      Arca.Repo.aggregate(from(l in Arca.Schemas.CallLog, where: l.id == ^id), :count)
     end)
   end
 

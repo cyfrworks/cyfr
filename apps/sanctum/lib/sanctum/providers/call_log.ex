@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Sanctum.Providers.McpLog do
+defmodule Sanctum.Providers.CallLog do
   @moduledoc """
-  The `mcp_log` tool over the request log (`Arca.McpLog`): one row per
+  The `call_log` tool over the call log (`Arca.CallLog`): one row per
   recorded call, each the projection of its admission decision. The rows
   are security rows, so Sanctum is their one reader.
 
@@ -16,9 +16,9 @@ defmodule Sanctum.Providers.McpLog do
   it reads: `list` and `stats` read one athanor's rows, the actor's. A
   row's `output` is what the call answered from that athanor; a call that
   answered from another holds `%{"redacted" => "cross_athanor"}` there
-  instead (`Sanctum.RequestLog`).
+  instead (`Sanctum.CallLog`).
 
-  `correlate` answers what a request left behind: its request-log rows,
+  `correlate` answers what a request left behind: its call rows,
   the executions it started and its policy logs (`correlation/2`, which
   the `decision` tool's `correlate` joins its own decisions to), beside
   its decisions, rendered by `Sanctum.Providers.Decision`. A leg that
@@ -46,9 +46,9 @@ defmodule Sanctum.Providers.McpLog do
       Operation.tool(
         [
           Operation.new(
-            "mcp_log",
+            "call_log",
             "list",
-            "List mcp log",
+            "List call log",
             [
               Arg.new("request_id", :string,
                 description:
@@ -68,9 +68,9 @@ defmodule Sanctum.Providers.McpLog do
             permission: :storage_read
           ),
           Operation.new(
-            "mcp_log",
+            "call_log",
             "get",
-            "Get mcp log",
+            "Get call log",
             [
               Arg.new("id", :string,
                 required: true,
@@ -84,9 +84,9 @@ defmodule Sanctum.Providers.McpLog do
             permission: :storage_read
           ),
           Operation.new(
-            "mcp_log",
+            "call_log",
             "correlate",
-            "Correlate mcp log",
+            "Correlate call log",
             [
               Arg.new("request_id", :string,
                 required: true,
@@ -100,9 +100,9 @@ defmodule Sanctum.Providers.McpLog do
             permission: :storage_read
           ),
           Operation.new(
-            "mcp_log",
+            "call_log",
             "stats",
-            "Stats mcp log",
+            "Stats call log",
             [
               Arg.new("since_hours", :integer,
                 description: "Number of hours of request statistics (default: 1)"
@@ -114,8 +114,8 @@ defmodule Sanctum.Providers.McpLog do
             permission: :storage_read
           )
         ],
-        description: "Query MCP request logs - list, get, correlate, or view stats",
-        title: "MCP Request Logs"
+        description: "Query call logs - list, get, correlate, or view stats",
+        title: "Call Log"
       )
     ]
   end
@@ -125,11 +125,11 @@ defmodule Sanctum.Providers.McpLog do
   # ============================================================================
 
   @impl true
-  def handle("mcp_log", %Prima.Actor{} = actor, %{"action" => "get", "id" => id}) do
+  def handle("call_log", %Prima.Actor{} = actor, %{"action" => "get", "id" => id}) do
     with :ok <- tenant_ok(actor) do
-      case Arca.McpLog.get_tenant(actor, id) do
+      case Arca.CallLog.get_tenant(actor, id) do
         nil ->
-          {:error, {:not_found, "MCP log", id}}
+          {:error, {:not_found, "Call", id}}
 
         # get_tenant is db-rescued and answers a tuple on an outage, the
         # storage refusal here rather than a row.
@@ -137,16 +137,16 @@ defmodule Sanctum.Providers.McpLog do
           {:error, {:unavailable, "Storage"}}
 
         record ->
-          {:ok, mcp_log_to_map(record)}
+          {:ok, call_log_to_map(record)}
       end
     end
   end
 
-  def handle("mcp_log", %Prima.Actor{}, %{"action" => "get"}) do
+  def handle("call_log", %Prima.Actor{}, %{"action" => "get"}) do
     {:error, {:invalid_argument, "Missing required argument: id"}}
   end
 
-  def handle("mcp_log", %Prima.Actor{} = actor, %{"action" => "list"} = args) do
+  def handle("call_log", %Prima.Actor{} = actor, %{"action" => "list"} = args) do
     with :ok <- tenant_ok(actor) do
       opts =
         [limit: min(args["limit"] || 20, 1000)]
@@ -156,8 +156,8 @@ defmodule Sanctum.Providers.McpLog do
         |> maybe_put(:tool, args["tool"])
 
       with {:ok, opts} <- since_opt(opts, args["since"]),
-           {:ok, records} <- Arca.McpLog.list(actor, opts) do
-        {:ok, %{logs: Enum.map(records, &mcp_log_to_map/1)}}
+           {:ok, records} <- Arca.CallLog.list(actor, opts) do
+        {:ok, %{logs: Enum.map(records, &call_log_to_map/1)}}
       else
         {:error, :no_athanor} -> {:error, :missing_tenant}
         {:error, :database_error} -> {:error, {:unavailable, "Storage"}}
@@ -166,7 +166,7 @@ defmodule Sanctum.Providers.McpLog do
     end
   end
 
-  def handle("mcp_log", %Prima.Actor{} = actor, %{
+  def handle("call_log", %Prima.Actor{} = actor, %{
         "action" => "correlate",
         "request_id" => request_id
       }) do
@@ -184,17 +184,17 @@ defmodule Sanctum.Providers.McpLog do
     end
   end
 
-  def handle("mcp_log", %Prima.Actor{}, %{"action" => "correlate"}) do
+  def handle("call_log", %Prima.Actor{}, %{"action" => "correlate"}) do
     {:error, {:invalid_argument, "Missing required argument: request_id"}}
   end
 
-  def handle("mcp_log", %Prima.Actor{} = actor, %{"action" => "stats"} = args) do
+  def handle("call_log", %Prima.Actor{} = actor, %{"action" => "stats"} = args) do
     with :ok <- tenant_ok(actor) do
       since_hours = args["since_hours"] || 1
 
       since = DateTime.utc_now() |> DateTime.add(-since_hours * 3600, :second)
 
-      case Arca.McpLog.stats(actor, since: since) do
+      case Arca.CallLog.stats(actor, since: since) do
         {:ok, stats} ->
           {:ok,
            %{
@@ -218,8 +218,8 @@ defmodule Sanctum.Providers.McpLog do
     end
   end
 
-  def handle("mcp_log", %Prima.Actor{}, _args) do
-    {:error, Prima.Provider.invalid_action("mcp_log", action_enum("mcp_log"))}
+  def handle("call_log", %Prima.Actor{}, _args) do
+    {:error, Prima.Provider.invalid_action("call_log", action_enum("call_log"))}
   end
 
   # ============================================================================
@@ -245,9 +245,9 @@ defmodule Sanctum.Providers.McpLog do
   # Each leg's read as its store answered it: its rows, or the failure.
   defp legs(actor, request_id) do
     %{
-      mcp_logs:
-        case Arca.McpLog.list(actor, request_id: request_id, limit: 100) do
-          {:ok, rows} -> {:ok, Enum.map(rows, &mcp_log_to_map/1)}
+      call_logs:
+        case Arca.CallLog.list(actor, request_id: request_id, limit: 100) do
+          {:ok, rows} -> {:ok, Enum.map(rows, &call_log_to_map/1)}
           {:error, _} = error -> error
         end,
       executions:
@@ -268,7 +268,7 @@ defmodule Sanctum.Providers.McpLog do
 
   @leg_names %{
     decisions: "the decision log",
-    mcp_logs: "the request log",
+    call_logs: "the call log",
     executions: "the executions",
     policy_logs: "the policy log"
   }
@@ -323,7 +323,7 @@ defmodule Sanctum.Providers.McpLog do
   # Internal
   # ============================================================================
 
-  defp mcp_log_to_map(%{id: _} = log) do
+  defp call_log_to_map(%{id: _} = log) do
     %{
       id: log.id,
       request_id: log.request_id,
@@ -363,7 +363,7 @@ defmodule Sanctum.Providers.McpLog do
 
       {:error, :invalid_json} ->
         Logger.warning(
-          "[Sanctum.Providers.McpLog] stored #{field} is not valid JSON (#{byte_size(json)} bytes)"
+          "[Sanctum.Providers.CallLog] stored #{field} is not valid JSON (#{byte_size(json)} bytes)"
         )
 
         default

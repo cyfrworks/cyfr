@@ -26,7 +26,7 @@ defmodule Emissary.MCP.ChainLoggingTest do
 
     # Two of these tests read an athanor's whole log to prove what a call did
     # or did not write, so each works in a furnace of its own. The suite's
-    # `ath_test` is shared by everything, and `mcp_logs` outlives a run that
+    # `ath_test` is shared by everything, and `call_logs` outlives a run that
     # was killed rather than rolled back — reading it would make these
     # assertions a claim about the database instead of about the code.
     n = System.unique_integer([:positive])
@@ -77,7 +77,7 @@ defmodule Emissary.MCP.ChainLoggingTest do
 
   defp rows_for(ctx, request_id) do
     {:ok, rows} =
-      Arca.McpLog.list(Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id),
+      Arca.CallLog.list(Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id),
         request_id: request_id,
         limit: 100
       )
@@ -201,7 +201,7 @@ defmodule Emissary.MCP.ChainLoggingTest do
     end)
 
     {:ok, rows} =
-      Arca.McpLog.list(Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id),
+      Arca.CallLog.list(Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id),
         limit: 100
       )
 
@@ -219,11 +219,11 @@ defmodule Emissary.MCP.ChainLoggingTest do
   test "discovery and the log's own reads are not recorded", %{ctx: ctx} do
     ctx = %{ctx | request_id: nil}
 
-    {:ok, _} = Sanctum.Gate.call_external("mcp_log", ctx, %{"action" => "list"})
+    {:ok, _} = Sanctum.Gate.call_external("call_log", ctx, %{"action" => "list"})
     {:ok, _} = Sanctum.Gate.call_external("system", ctx, %{"action" => "status"})
     {:ok, _} = Sanctum.Gate.call_external("tools", ctx, %{"action" => "list"})
 
-    assert Arca.McpLog.list(
+    assert Arca.CallLog.list(
              Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id),
              limit: 100
            ) ==

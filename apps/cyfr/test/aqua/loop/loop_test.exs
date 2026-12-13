@@ -1570,7 +1570,7 @@ defmodule Aqua.LoopTest do
   # the gate, in the chain, whatever the turn's offered set let run, with
   # the lineage the host stamps, never one the model wrote. A turn has no
   # admitting call, so the decision names no parent call.
-  test "a turn's catalog call is decided at the gate in the chain, its request-log row " <>
+  test "a turn's catalog call is decided at the gate in the chain, its call row " <>
          "carrying the turn's lineage and no execution's",
        %{ctx: ctx, thread: thread} do
     turn = accept!(ctx, thread, "@aqua keep a note")
@@ -1604,7 +1604,7 @@ defmodule Aqua.LoopTest do
            ] = admitted -- admitted_before
 
     {:ok, %{fence: fence}} = Tape.turn(ctx, turn.id)
-    %Arca.Schemas.McpLog{input: input} = Arca.Repo.get(Arca.Schemas.McpLog, call_id)
+    %Arca.Schemas.CallLog{input: input} = Arca.Repo.get(Arca.Schemas.CallLog, call_id)
 
     assert Map.take(
              Jason.decode!(input),

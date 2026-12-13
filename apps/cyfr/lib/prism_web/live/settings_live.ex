@@ -624,7 +624,7 @@ defmodule PrismWeb.SettingsLive do
   end
 
   defp load_log_stats(socket) do
-    case call_tool(socket, "mcp_log", %{"action" => "stats"}) do
+    case call_tool(socket, "call_log", %{"action" => "stats"}) do
       {:ok, stats} ->
         assign(socket, :log_stats, %{
           total: stats[:total] || 0,

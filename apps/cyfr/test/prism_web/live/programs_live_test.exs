@@ -1506,7 +1506,7 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       assert line["code"] == pasted
       ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
-      {:ok, records} = Sanctum.RequestLog.list(ctx, tool: "programs")
+      {:ok, records} = Sanctum.CallLog.list(ctx, tool: "programs")
 
       for canary <- [page, pasted] do
         assert Cyfr.Test.ChatFixture.leaks(canary,

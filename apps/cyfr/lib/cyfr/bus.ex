@@ -144,7 +144,7 @@ defmodule Cyfr.Bus do
       template: "tenant:<athanor_id>:bus:requests",
       producers: ["Cyfr.TelemetryBridge"],
       consumers: ["PrismWeb.ActivitiesLive", "PrismWeb.SettingsLive", "PrismWeb.TopbarLive"],
-      reason: "the athanor's MCP request log grew"
+      reason: "an /mcp request of the athanor was answered, so its call log grew"
     },
     %{
       key: :entries,
@@ -931,7 +931,7 @@ defmodule Cyfr.Bus do
   @spec executions(Actor.t()) :: String.t()
   def executions(actor), do: prefix(actor) <> "bus:executions"
 
-  @doc "The MCP request log (`Cyfr.Bus.Request`)."
+  @doc "Each `/mcp` request answered (`Cyfr.Bus.Request`)."
   @spec requests(Actor.t()) :: String.t()
   def requests(actor), do: prefix(actor) <> "bus:requests"
 

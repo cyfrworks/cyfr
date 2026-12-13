@@ -45,7 +45,7 @@ defmodule Emissary.Web.WebhookController do
   instead, which the sender retries, and so is one whose CYFR is closing,
   whose task runs nothing. The delivery is
   one admission decision (`Sanctum.Decisions.open/3`), recorded with its
-  request-log row before the run is spawned, under a call id minted beside
+  call row before the run is spawned, under a call id minted beside
   the request id and carried on the context, so the root execution's row
   names it. The context carries the origin `webhook` (`Prima.Origin`),
   which that row records; a retried delivery the idempotency claim
@@ -84,7 +84,7 @@ defmodule Emissary.Web.WebhookController do
   def invoke(%Plug.Conn{assigns: %{webhook: webhook}} = conn, _params) do
     # The request's identity is the pipeline's
     # (`CyfrWeb.Plugs.CallIdentity`): the same key on the log lines
-    # as on the request-log row this run files, and the call id the
+    # as on the call row this run files, and the call id the
     # delivery's decision and its execution row carry.
     request_id = conn.assigns.request_id
 
@@ -392,7 +392,7 @@ defmodule Emissary.Web.WebhookController do
 
           # A fixed slug, never the raw term: telemetry metadata fans out
           # to consumers that must not see internal reasons. The rendered
-          # sentence lives in the request log above.
+          # sentence lives in the call log above.
           :telemetry.execute(
             [:cyfr, :emissary, :webhook, :invoke, :stop],
             %{duration_ms: duration_ms},
