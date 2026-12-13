@@ -3686,8 +3686,8 @@ type ScheduleCreateArgs struct {
 	Concurrency Field[string] `json:"concurrency,omitzero"`
 	// What becomes of due times the server missed (create/update): skip them (default), or catch_up on up to catch_up_limit of them, oldest first
 	MissedRuns Field[string] `json:"missed_runs,omitzero"`
-	// How many missed times one catch-up fires, 1 to 24 (create/update; required with catch_up, refused with skip)
-	CatchUpLimit Field[int] `json:"catch_up_limit,omitzero"`
+	// How many missed times one catch-up fires, 1 to 24 (create/update; required with catch_up, refused with skip; null is no limit)
+	CatchUpLimit Field[*int] `json:"catch_up_limit,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -3813,8 +3813,8 @@ type ScheduleUpdateArgs struct {
 	Concurrency Field[string] `json:"concurrency,omitzero"`
 	// What becomes of due times the server missed (create/update): skip them (default), or catch_up on up to catch_up_limit of them, oldest first
 	MissedRuns Field[string] `json:"missed_runs,omitzero"`
-	// How many missed times one catch-up fires, 1 to 24 (create/update; required with catch_up, refused with skip)
-	CatchUpLimit Field[int] `json:"catch_up_limit,omitzero"`
+	// How many missed times one catch-up fires, 1 to 24 (create/update; required with catch_up, refused with skip; null is no limit)
+	CatchUpLimit Field[*int] `json:"catch_up_limit,omitzero"`
 	// The schedule's definition as read: get or list it first and send the definition it answers. The update is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, chat, metadata, overlapping runs or missed-run policy; a fire or a pause does not move it
 	Definition string `json:"definition"`
 }

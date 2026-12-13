@@ -234,8 +234,9 @@ defmodule Opus.Schedules.Provider do
                 enum: ["skip", "catch_up"]
               ),
               Arg.new("catch_up_limit", :integer,
+                nullable: true,
                 description:
-                  "How many missed times one catch-up fires, 1 to #{Opus.Schedules.Scheduler.max_catch_up()} (create/update; required with catch_up, refused with skip)"
+                  "How many missed times one catch-up fires, 1 to #{Opus.Schedules.Scheduler.max_catch_up()} (create/update; required with catch_up, refused with skip; null is no limit)"
               )
             ],
             kind: :write,
@@ -329,8 +330,9 @@ defmodule Opus.Schedules.Provider do
                 enum: ["skip", "catch_up"]
               ),
               Arg.new("catch_up_limit", :integer,
+                nullable: true,
                 description:
-                  "How many missed times one catch-up fires, 1 to #{Opus.Schedules.Scheduler.max_catch_up()} (create/update; required with catch_up, refused with skip)"
+                  "How many missed times one catch-up fires, 1 to #{Opus.Schedules.Scheduler.max_catch_up()} (create/update; required with catch_up, refused with skip; null is no limit)"
               ),
               Arg.new("definition", :string,
                 required: true,

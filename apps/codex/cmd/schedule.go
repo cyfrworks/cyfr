@@ -214,16 +214,16 @@ func addMissedRunsFlags(cmd *cobra.Command) {
 // missedRunsFlags reads the two flags as set: one not given is not sent, so
 // an update keeps what the schedule holds. The tool decides what a policy
 // and a limit may be, and refuses a catch_up without one.
-func missedRunsFlags(cmd *cobra.Command) (ops.Field[string], ops.Field[int]) {
+func missedRunsFlags(cmd *cobra.Command) (ops.Field[string], ops.Field[*int]) {
 	var policy ops.Field[string]
-	var limit ops.Field[int]
+	var limit ops.Field[*int]
 	if cmd.Flags().Changed("missed-runs") {
 		v, _ := cmd.Flags().GetString("missed-runs")
 		policy = ops.Value(v)
 	}
 	if cmd.Flags().Changed("catch-up-limit") {
 		v, _ := cmd.Flags().GetInt("catch-up-limit")
-		limit = ops.Value(v)
+		limit = ops.Value(&v)
 	}
 	return policy, limit
 }
