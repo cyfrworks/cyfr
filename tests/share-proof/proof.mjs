@@ -778,9 +778,9 @@ async function door(page, settings, value, action) {
   const button = page.locator(`button[phx-click="door_${action}"][phx-value-door="${value}"]`);
   await button.waitFor({ timeout: 30_000 });
   await button.click();
-  // A deny is asked on the system layer's card, naming whom, once the name
-  // is found; it is done only on the card's own Deny.
-  if (action === "deny") await answerAsk(page);
+  // An allow and a deny are each asked on the system layer's card, naming
+  // whom, once the name is found; each is done only on the card's own press.
+  await answerAsk(page);
   // The door's own answer, which the page shows as it is given.
   return told(page, action === "allow" ? "Sign-in is allowed." : "Sign-in is denied:");
 }

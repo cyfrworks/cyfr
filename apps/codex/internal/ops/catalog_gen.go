@@ -1413,6 +1413,8 @@ type DoorAllowArgs struct {
 	Value string `json:"value"`
 	// Why (allow, deny)
 	Note Field[*string] `json:"note,omitzero"`
+	// What value named when the change was asked about: the identifier a handle named, else value itself. A value that names something else now is refused and nothing is written (allow, deny)
+	Resolved Field[string] `json:"resolved,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -1445,6 +1447,8 @@ type DoorDenyArgs struct {
 	Value string `json:"value"`
 	// Why (allow, deny)
 	Note Field[*string] `json:"note,omitzero"`
+	// What value named when the change was asked about: the identifier a handle named, else value itself. A value that names something else now is refused and nothing is written (allow, deny)
+	Resolved Field[string] `json:"resolved,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.

@@ -305,24 +305,31 @@ defmodule PrismWeb.SettingsLive do
   # The entry rides in `door`, never `value`: for a click LiveView sends
   # the element's own `value` under that key, a button's being empty, so
   # an entry carried there would reach CYFR as nothing.
-  def handle_event("door_allow", %{"door" => value} = params, socket) do
-    door_call(socket, "door/allow", %{"value" => value, "note" => params["note"]})
-  end
+  #
+  # An allow and a deny are each asked only once the door reads the value
+  # as an entry, as the change itself reads it (`Sanctum.Door.entry/3`): a
+  # value of no kind the change takes, or a name that names no account, is
+  # refused at once in the door's words, before anything is asked. The
+  # name is resolved once, here, and the press carries what it resolved,
+  # so the change acts on the account it asked about.
+  def handle_event(event, %{"door" => value} = params, socket)
+      when event in ["door_allow", "door_deny"] do
+    effect = String.replace_prefix(event, "door_", "")
 
-  # A deny is asked only once the door reads its value as an entry, as
-  # the deny itself reads it (`Sanctum.Door.entry/3`): a value of no kind
-  # a deny takes, or a name that names no account, is refused at once in
-  # the door's words, before anything is asked.
-  def handle_event("door_deny", %{"door" => value} = params, socket) do
-    case Sanctum.Door.entry(socket.assigns.context.instance, value, "deny") do
-      {:ok, _kind, _value, _label} ->
+    case Sanctum.Door.entry(socket.assigns.context.instance, value, effect) do
+      {:ok, _kind, resolved, _label} ->
         {:noreply,
          SystemLayer.ask(
            socket,
-           Map.merge(PrismWeb.Ops.asked("door.deny", value), %{
-             label: "Deny",
-             event: "door_deny_confirm",
-             params: %{"door" => value, "note" => params["note"]}
+           Map.merge(PrismWeb.Ops.asked("door." <> effect, value), %{
+             label: String.capitalize(effect),
+             event: "door_change",
+             params: %{
+               "effect" => effect,
+               "door" => value,
+               "note" => params["note"],
+               "resolved" => resolved
+             }
            })
          )}
 
@@ -332,8 +339,18 @@ defmodule PrismWeb.SettingsLive do
     end
   end
 
-  def handle_event("door_deny_confirm", %{"door" => value, "note" => note}, socket),
-    do: door_call(socket, "door/deny", %{"value" => value, "note" => note})
+  def handle_event(
+        "door_change",
+        %{"effect" => effect, "door" => value, "note" => note, "resolved" => resolved},
+        socket
+      )
+      when effect in ["allow", "deny"],
+      do:
+        door_call(socket, "door/" <> effect, %{
+          "value" => value,
+          "note" => note,
+          "resolved" => resolved
+        })
 
   def handle_event("ask_door_remove", %{"id" => id}, socket) do
     case Enum.find(socket.assigns.door_entries, &(to_string(&1.id) == id)) do

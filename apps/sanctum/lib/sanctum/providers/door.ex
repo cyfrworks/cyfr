@@ -92,7 +92,11 @@ defmodule Sanctum.Providers.Door do
               description:
                 "A person identifier (per_…), a handle (@name) or * to allow; a person's id (usr_…), a person identifier or a handle to deny. A handle is resolved at the registry and its identifier written, labelled with the handle (allow, deny)"
             ),
-            Arg.new("note", :string, nullable: true, description: "Why (allow, deny)")
+            Arg.new("note", :string, nullable: true, description: "Why (allow, deny)"),
+            Arg.new("resolved", :string,
+              description:
+                "What value named when the change was asked about: the identifier a handle named, else value itself. A value that names something else now is refused and nothing is written (allow, deny)"
+            )
           ],
           scope: :platform,
           kind: :write,
@@ -114,7 +118,11 @@ defmodule Sanctum.Providers.Door do
               description:
                 "A person identifier (per_…), a handle (@name) or * to allow; a person's id (usr_…), a person identifier or a handle to deny. A handle is resolved at the registry and its identifier written, labelled with the handle (allow, deny)"
             ),
-            Arg.new("note", :string, nullable: true, description: "Why (allow, deny)")
+            Arg.new("note", :string, nullable: true, description: "Why (allow, deny)"),
+            Arg.new("resolved", :string,
+              description:
+                "What value named when the change was asked about: the identifier a handle named, else value itself. A value that names something else now is refused and nothing is written (allow, deny)"
+            )
           ],
           scope: :platform,
           reduces_authority: true,
@@ -236,7 +244,8 @@ defmodule Sanctum.Providers.Door do
 
   def handle(%Context{} = ctx, %{"action" => "allow", "value" => value} = args)
       when is_binary(value) do
-    with {:ok, kind, value, label} <- Door.entry(ctx.instance, value, "allow") do
+    with {:ok, kind, value, label} <- Door.entry(ctx.instance, value, "allow"),
+         :ok <- as_asked(args, value, label, "allow") do
       case Store.allow(ctx.instance, kind, value, ctx.user_id,
              note: Map.get(args, "note"),
              label: label
@@ -278,7 +287,8 @@ defmodule Sanctum.Providers.Door do
 
   def handle(%Context{} = ctx, %{"action" => "deny", "value" => value} = args)
       when is_binary(value) do
-    with {:ok, kind, value, label} <- Door.entry(ctx.instance, value, "deny") do
+    with {:ok, kind, value, label} <- Door.entry(ctx.instance, value, "deny"),
+         :ok <- as_asked(args, value, label, "deny") do
       case Store.deny(ctx.instance, kind, value, ctx.user_id,
              note: Map.get(args, "note"),
              label: label
@@ -454,6 +464,25 @@ defmodule Sanctum.Providers.Door do
 
   def handle(_ctx, %{"action" => action}), do: {:error, {:unknown_action, "door.#{action}"}}
   def handle(_ctx, _args), do: {:error, :action_missing}
+
+  # A change asked about one account acts on that account alone: the page
+  # resolves a handle once, at the question, and sends what it resolved;
+  # a handle the registry has given someone else since is refused here,
+  # before anything is written.
+  defp as_asked(%{"resolved" => shown}, value, _label, _effect)
+       when not is_binary(shown) or shown == value,
+       do: :ok
+
+  defp as_asked(%{"resolved" => _shown}, _value, label, effect) do
+    named = if is_binary(label), do: "@" <> label, else: "That value"
+
+    {:error,
+     {:conflict,
+      "#{named} names another account now than the one you were asked about: nothing was " <>
+        if(effect == "allow", do: "allowed", else: "denied")}}
+  end
+
+  defp as_asked(_args, _value, _label, _effect), do: :ok
 
   # The people an entry names, when they are already known here.
   # Allowing a denied person back reopens their own athanor only; the

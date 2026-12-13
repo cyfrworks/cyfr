@@ -62,7 +62,7 @@ defmodule PrismWeb.SettingsLiveTest do
     |> element("button[phx-click=door_allow]")
     |> render_click()
 
-    assert render(admin_view) =~ identifier
+    assert answer_ask(admin_view) =~ identifier
 
     assert {:ok, :allowed} =
              Sanctum.Door.admit_identifier(Arca.Test.SuiteBoot.instance(), identifier)
@@ -334,6 +334,7 @@ defmodule PrismWeb.SettingsLiveTest do
     |> render_change(%{"value" => identifier})
 
     view |> element("button[phx-click=door_allow]") |> render_click()
+    answer_ask(view)
 
     assert {:ok, :allowed} =
              Sanctum.Door.admit_identifier(Arca.Test.SuiteBoot.instance(), identifier)
@@ -575,6 +576,8 @@ defmodule PrismWeb.SettingsLiveTest do
     PrismWeb.Vocabulary.refute_vocabulary(view |> element("#allowlist") |> render())
 
     door_entry(view, "door_allow", "@alice")
+    assert ask_card(view) == owner_ask("door.allow", "@alice", "Allow")
+    answer_ask(view)
     assert has_element?(view, "td", alice)
     assert has_element?(view, ~s(td [data-test="door-entry-name"]), "@alice")
     assert {:ok, :allowed} = Sanctum.Door.admit_identifier(Arca.Test.SuiteBoot.instance(), alice)
@@ -676,7 +679,8 @@ defmodule PrismWeb.SettingsLiveTest do
     refute denied =~ "Denied."
 
     door_entry(view, "door_allow", identifier)
-    allowed = render(view)
+    assert ask_card(view) == owner_ask("door.allow", identifier, "Allow")
+    allowed = answer_ask(view)
 
     assert allowed =~
              "Sign-in is allowed. Their own athanor is reopened; thread seats removed by the " <>
