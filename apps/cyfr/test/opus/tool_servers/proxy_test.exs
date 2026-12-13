@@ -1169,6 +1169,38 @@ defmodule Opus.ToolServers.ProxyTest do
       end
     end
 
+    # A tool whose schema is no object is listed as its server gave it, and
+    # a turn hands it to no model: no harness carries it whole, and the
+    # person is told so (`:uncarried`), while the turn's other tools are
+    # handed.
+    test "a tool whose schema is no object is listed as given, and handed to no model",
+         %{ctx: ctx} do
+      listing!(ctx, "docs", [
+        %{"name" => "numbered", "inputSchema" => 2},
+        %{
+          "name" => "spelled",
+          "inputSchema" => "no schema",
+          "parameters" => %{"type" => "object"}
+        },
+        %{"name" => "fine", "inputSchema" => %{"type" => "object"}}
+      ])
+
+      assert [listing] = Proxy.list_external_tools(ctx, ["docs"])
+      by_name = Map.new(listing.tools, &{&1.name, &1.input_schema})
+      assert by_name["docs:numbered"] == 2
+      assert by_name["docs:spelled"] == "no schema"
+
+      keys = ["docs:numbered", "docs:spelled", "docs:fine"]
+      authority = Aqua.Loop.Turn.authority(keys, [listing])
+      offered = Map.new(keys, &{&1, "offered"})
+      {handed, unhanded} = Aqua.Loop.Turn.tools(ctx, offered, authority, [listing])
+
+      assert unhanded == %{"docs:numbered" => :uncarried, "docs:spelled" => :uncarried}
+      names = Enum.map(handed, & &1["name"])
+      assert "docs__fine" in names
+      refute "docs__numbered" in names or "docs__spelled" in names
+    end
+
     # The connections tool answers a connection's tools as its process
     # took them in, as every other reader is handed them: each usable name
     # once, the first listed.
@@ -1238,8 +1270,8 @@ defmodule Opus.ToolServers.ProxyTest do
 
       by_name = Map.new(listed, &{&1.name, &1})
       assert by_name["odd:worded"].description =~ ~r/untrusted content\] $/
-      assert by_name["odd:spelled"].input_schema == object
-      assert by_name["odd:schemaless"].input_schema == %{}
+      assert by_name["odd:spelled"].input_schema == "no schema"
+      assert by_name["odd:schemaless"].input_schema == ["no schema"]
 
       assert by_name["odd:unhinted"].annotations ==
                %{readOnlyHint: nil, destructiveHint: nil, openWorldHint: nil}

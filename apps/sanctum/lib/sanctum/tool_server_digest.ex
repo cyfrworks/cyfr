@@ -213,12 +213,10 @@ defmodule Sanctum.ToolServerDigest do
   The ONE place a peer's schema spelling is normalized on the way in.
 
   Some upstream servers publish `parameters` instead of `inputSchema`; the
-  exposed tool definition (`Opus.ToolServers.Proxy`) reads it here. The
-  first of the two that is an object is the schema; one that is not is
-  read as absent, and a tool with neither has the empty schema.
+  exposed tool definition (`Opus.ToolServers.Proxy`) reads it here.
   """
   def normalize_input_schema(tool) when is_map(tool) do
-    Enum.find([tool["inputSchema"], tool["parameters"]], %{}, &is_map/1)
+    tool["inputSchema"] || tool["parameters"] || %{}
   end
 
   @doc """
