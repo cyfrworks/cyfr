@@ -683,9 +683,13 @@ defmodule Compendium.Providers.Registry do
   # Abuse-report helpers
   # ============================================================================
 
-  # A report speaks for the person: their own signed-in session files it,
-  # and a paired device, which the interactive class admits, does not.
-  defp session_only(%Context{auth_method: :session}), do: :ok
+  # A report speaks for the person: their own signed-in session files it
+  # from the screen. A paired device, which the interactive class admits,
+  # does not; nor does an Aqua turn or a schedule, whose context carries
+  # the person's session (`Sanctum.Tenancy.continuation/5`) but comes in by
+  # its own door (`Prima.Via`), which the console's call never does: it
+  # stamps `screen` on whatever context it holds (`PrismWeb.Ops`).
+  defp session_only(%Context{auth_method: :session, via: :screen}), do: :ok
 
   defp session_only(%Context{}),
     do:
