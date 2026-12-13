@@ -411,7 +411,7 @@ defmodule Opus.Brain do
     key = {athanor_id, binding.thread_id}
 
     with :ok <- replace(instance, key, binding) do
-      case DynamicSupervisor.start_child(@holders, {__MODULE__, {instance, key}}) do
+      case DynamicSupervisor.start_child(@holders, {__MODULE__, {instance, key, self()}}) do
         {:ok, pid} ->
           pid
           |> call({:open, self(), binding}, @open_ms + @answer_margin_ms)
@@ -1193,7 +1193,7 @@ defmodule Opus.Brain do
   end
 
   defp holder(instance, key) do
-    case DynamicSupervisor.start_child(@holders, {__MODULE__, {instance, key}}) do
+    case DynamicSupervisor.start_child(@holders, {__MODULE__, {instance, key, self()}}) do
       {:ok, pid} -> {:ok, pid}
       {:error, {:already_started, _pid}} -> {:error, :busy}
       {:error, _reason} -> {:error, :unavailable}
@@ -1430,16 +1430,26 @@ defmodule Opus.Brain do
 
   # A holder is registered under its CYFR, athanor and thread, beside the
   # opening whose it is (`whereis/3`), and acts in that opening alone.
+  #
+  # It is owned and bounded from its first moment: it watches `starter`,
+  # the process that asked for it, and arms its claim deadline as it
+  # begins, before anything can wait on it. A starter that dies at any
+  # point before its claim (an open, a one command, a sign-in, a forget),
+  # its request to start still queued included, ends it, and so does a
+  # claim not made within `@open_ms`; either way the key is free again.
+  # The claim hands the watching to what it opened (`claimed/1`).
   @doc false
-  def start_link({%Prima.Instance{} = instance, {_athanor_id, _thread_id} = key}),
-    do:
-      GenServer.start_link(__MODULE__, {instance, key},
-        name: {:via, Registry, {@registry, registry_key(instance, key), instance}}
-      )
+  def start_link({%Prima.Instance{} = instance, {_athanor_id, _thread_id} = key, starter})
+      when is_pid(starter),
+      do:
+        GenServer.start_link(__MODULE__, {instance, key, starter},
+          name: {:via, Registry, {@registry, registry_key(instance, key), instance}}
+        )
 
   @impl true
-  def init({instance, {athanor_id, thread_id}}) do
+  def init({instance, {athanor_id, thread_id}, starter}) do
     Process.flag(:trap_exit, true)
+    Process.send_after(self(), :unclaimed, @open_ms)
 
     {:ok,
      %{
@@ -1465,8 +1475,18 @@ defmodule Opus.Brain do
        hold_asked: false,
        until: nil,
        once: nil,
-       ending: nil
+       ending: nil,
+       starter: Process.monitor(starter)
      }}
+  end
+
+  # The claim takes over from the start's watch: from here what was opened
+  # watches its own caller, for as long as its phase does.
+  defp claimed(%{starter: nil} = state), do: state
+
+  defp claimed(%{starter: monitor} = state) do
+    Process.demonitor(monitor, [:flush])
+    %{state | starter: nil}
   end
 
   @impl true
@@ -1510,6 +1530,8 @@ defmodule Opus.Brain do
   # it, so one that went stale while the opener or the open waited opens
   # nothing. A take-over asked meanwhile waits in this holder's mailbox.
   def handle_call({:open, attendant, binding}, _from, %{attendant: nil} = state) do
+    state = claimed(state)
+
     owner = %{
       instance: state.instance,
       athanor_id: state.athanor_id,
@@ -1624,7 +1646,7 @@ defmodule Opus.Brain do
 
   defp open_once(state, owner, command, until, {caller, _} = from, kind) do
     monitor = Process.monitor(caller)
-    state = %{state | owner: owner, until: until}
+    state = %{claimed(state) | owner: owner, until: until}
     Process.send_after(self(), :once_over, left(state, @sign_in_ms))
 
     # Each refusal stops with the state that holds what was taken, so the
@@ -1703,6 +1725,15 @@ defmodule Opus.Brain do
     do: {:stop, :normal, state}
 
   def handle_info(:once_over, %{once: %{}} = state), do: {:stop, :normal, state}
+
+  # Its starter gone, or its claim not made in time, before it was claimed.
+  def handle_info({:DOWN, monitor, :process, _pid, _reason}, %{starter: monitor} = state),
+    do: {:stop, :normal, state}
+
+  def handle_info(:unclaimed, %{starter: monitor} = state) when is_reference(monitor),
+    do: {:stop, :normal, state}
+
+  def handle_info(:unclaimed, state), do: {:noreply, state}
 
   # A sync of the owner is sent to its holders whatever moved, the
   # athanor's ceiling alone included, so it says nothing of the one

@@ -1276,6 +1276,52 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A Check again lost while its check's holder is still being started:
+    # the holder watches its caller from its first moment, so it ends with
+    # the lost task and leaves the row free for the next Check again.
+    test "a Check again lost as its check starts leaves the next Check again free to check",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "claude-code")
+      said = ~s(#aqua-program-claude-code [data-test="row-said"])
+      holders = Process.whereis(Opus.Brain.Holders)
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      lists!(fake, row, fn -> has_element?(view, @check_all, "Check again") and idle?(view) end)
+
+      :ok = :sys.suspend(holders)
+
+      try do
+        check_all!(view)
+        [task] = watched_tasks(view)
+
+        Prima.Test.Wait.wait_until(
+          fn -> starting?(holders, task) end,
+          5_000,
+          "the check's holder asked for"
+        )
+
+        watch = Process.monitor(task)
+        Process.exit(task, :kill)
+        assert_receive {:DOWN, ^watch, :process, ^task, :killed}, 5_000
+      after
+        :ok = :sys.resume(holders)
+      end
+
+      Prima.Test.Wait.wait_until(fn -> texts(view, said) == ["No answer"] end, 5_000, "No answer")
+
+      Prima.Test.Wait.wait_until(
+        fn -> is_nil(Opus.Brain.whereis(ctx.instance, ctx.athanor_id, "check:" <> row.id)) end,
+        5_000,
+        "the lost check's holder ended"
+      )
+
+      check_all!(view)
+      checked!(view, fake, row, %{"t" => "ready"})
+      assert texts(view, said) == []
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # A second Check again while one is out starts no other check, and the
     # program's row says what its check refused with, as the program said
     # it, until a later check answers ready.
@@ -7274,6 +7320,13 @@ defmodule PrismWeb.AquaLiveTest do
           "packs of scrolls are kept.",
       label: "Restore shipped files"
     }
+
+  # Whether `task`'s request to start a holder waits in the suspended
+  # holders' supervisor's mailbox.
+  defp starting?(holders, task) do
+    {:messages, messages} = Process.info(holders, :messages)
+    Enum.any?(messages, &match?({:"$gen_call", {^task, _}, {:start_child, _}}, &1))
+  end
 
   # Whether the page holds no ask of a program, out or waiting.
   defp idle?(view), do: match?(%{out: nil, waiting: []}, :sys.get_state(view.pid).socket.assigns)
