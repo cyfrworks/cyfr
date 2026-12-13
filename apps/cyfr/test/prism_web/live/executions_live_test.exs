@@ -111,6 +111,38 @@ defmodule PrismWeb.ExecutionsLiveTest do
     refute render(view) =~ ~r/title="\d{4}-\d\d-\d\dT/
   end
 
+  # The owner commits the cancel before it answers `cancelled: true`
+  # (`Opus.Record.cancel/2`), so the page says the run was cancelled, not
+  # that a cancel was asked for.
+  test "cancelling a running run says it was cancelled", %{
+    conn: conn,
+    user: user,
+    athanor: athanor
+  } do
+    Q.isolate!()
+
+    ctx =
+      Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
+        user_id: user.user_id,
+        athanor_id: athanor.id,
+        permissions: Sanctum.Context.person_permissions(),
+        scope: :athanor,
+        auth_method: :session,
+        authenticated: true,
+        via: :screen
+      )
+
+    run = Q.run!(ctx, Q.reagent!(ctx))
+
+    {view, _html} = mount_athanor(conn, "/executions")
+
+    html = render_click(view, "cancel", %{"id" => run.execution_id})
+
+    assert html =~ "The run was cancelled."
+    refute html =~ "Cancellation requested"
+  end
+
   # A visit's run is its owner's, in the owner's athanor (`Opus.Tincture`):
   # the owner's page names who visited; the visitor's own page, of their
   # own athanor, holds no row of it.
