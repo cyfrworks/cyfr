@@ -168,7 +168,7 @@ defmodule Arca.ExpiredRemoverTest do
     dropped = answer(removal)
     published = answer(publication)
     # Refusing or blocking a takeover until deletion ends is also safe.
-    published = if published == {:error, :stale_writer}, do: commit(actor, 2), else: published
+    published = if published == {:error, :unit_busy}, do: commit(actor, 2), else: published
     served = Arca.get(actor, @wasm)
     staged = Arca.list_recursive(actor, UnitLocator.staging_prefix(@unit))
     observed = %{advanced: advanced, drop: dropped, publish: published, staging: staged}

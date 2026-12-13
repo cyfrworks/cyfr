@@ -469,7 +469,13 @@ defmodule Cyfr.CredentialHolderAquaTest do
     :ok = Runner.subscribe(ctx.instance, thread.id, ctx.athanor_id)
 
     assert {:ok, %{accepted: true, admitted: :turn, turn_id: turn_id}} =
-             Runner.send_message(%{ctx | origin: :interactive}, thread.id, "@aqua hello")
+             Runner.send_message(
+               %{ctx | origin: :interactive},
+               thread.id,
+               "@aqua hello",
+               :no_chat,
+               []
+             )
 
     assert_receive %ThreadEvent{kind: :turn_finished}, 90_000
 

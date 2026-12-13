@@ -416,7 +416,7 @@ defmodule Arca.EntryStorageTest do
 
     # A unit published and served: its change ready and pending.
     defp published!(actor, key) do
-      token = StorageUnits.new_writer_token()
+      {:ok, token} = StorageUnits.new_writer_token(actor, [])
       {:ok, draft} = StorageUnits.register_draft(actor, @root, key, token)
 
       {:committed, generation} =

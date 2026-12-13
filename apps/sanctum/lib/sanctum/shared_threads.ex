@@ -100,6 +100,8 @@ defmodule Sanctum.SharedThreads do
   @max_file_bytes 20_000_000
   @max_line_bytes 32 * 1024
   @name_max 120
+  # The most lines a search of a thread answers (`search/4`).
+  @search_lines 20
 
   @typedoc "A thread as a person seated in it reads it."
   @type thread :: %{
@@ -304,6 +306,24 @@ defmodule Sanctum.SharedThreads do
 
       {:error, reason} ->
         unavailable(reason)
+    end
+  end
+
+  @doc """
+  The lines of a thread `user_id`'s list of threads names (by `tail/4`'s
+  rule: open, their seat active and not archived) whose text holds `q`,
+  newest first, at most #{@search_lines}, as `messages/4` shapes them
+  (`Arca.SharedMessages.search/5`, which reads the seat with each page of
+  lines). Any other thread answers as a missing one.
+  """
+  @spec search(Prima.Instance.t(), String.t(), String.t(), String.t()) ::
+          {:ok, [map()]} | {:error, term()}
+  def search(%Prima.Instance{} = instance, user_id, thread_id, q)
+      when is_binary(user_id) and is_binary(thread_id) and is_binary(q) and q != "" do
+    case Arca.SharedMessages.search(server(instance), thread_id, user_id, q, @search_lines) do
+      {:ok, rows} -> {:ok, Enum.map(rows, &message/1)}
+      {:error, :not_found} -> missing(thread_id)
+      {:error, reason} -> unavailable(reason)
     end
   end
 

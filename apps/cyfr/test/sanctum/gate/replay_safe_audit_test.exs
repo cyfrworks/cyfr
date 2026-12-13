@@ -116,11 +116,12 @@ defmodule Sanctum.Gate.ReplaySafeAuditTest do
              # as they stand now, a deleted thread's not at all.
              "thread.events",
              "thread.search",
-             # A shared thread the person sits in, read again: what it says
-             # now, and no read mark moved; a thread's state, read again: the
+             # A shared thread the person sits in, read or searched again:
+             # what it says now, and no read mark moved; a thread's state, read again: the
              # keys as they stand now.
              "threads.list",
              "threads.read",
+             "threads.search",
              "threads.state",
              "workspace.list"
            ]

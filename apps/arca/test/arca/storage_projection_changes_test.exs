@@ -53,7 +53,7 @@ defmodule Arca.StorageProjectionChangesTest do
   # released as a writer releases it after its commit, and the generation
   # left for the test to mark.
   defp commit!(actor, key, revision) do
-    token = StorageUnits.new_writer_token()
+    {:ok, token} = StorageUnits.new_writer_token(actor, [])
     {:ok, draft} = StorageUnits.register_draft(actor, @root, key, token)
 
     {:committed, generation} =

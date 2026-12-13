@@ -41,7 +41,7 @@ defmodule Aqua.Runner.AdmissionTest do
   end
 
   test "a send steers a turn only with the turn's user, sender, agent, origin and job" do
-    job = %{options: %{}}
+    job = %{options: %{}, room: nil}
 
     turn = %{
       user_id: "usr_a",
@@ -68,6 +68,14 @@ defmodule Aqua.Runner.AdmissionTest do
 
     # A request setting other brain options is a turn of its own.
     refute Runner.steer?(turn, %{send | job: %{job | options: %{"effort" => "high"}}})
+
+    # A question asked beside a chat is a turn of its own beside any other
+    # chat or none, so it keeps the chat it was asked beside.
+    beside_a = %{job | room: "sth_a"}
+    assert Runner.steer?(%{turn | job: beside_a}, %{send | job: beside_a})
+    refute Runner.steer?(%{turn | job: beside_a}, %{send | job: %{job | room: "sth_b"}})
+    refute Runner.steer?(%{turn | job: beside_a}, send)
+    refute Runner.steer?(turn, %{send | job: beside_a})
 
     # A turn whose row names no sender is steered by nobody.
     refute Runner.steer?(%{turn | sent_by: nil}, %{send | sent_by: nil})

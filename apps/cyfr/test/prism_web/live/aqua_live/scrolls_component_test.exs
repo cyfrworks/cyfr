@@ -106,7 +106,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
     settled(fn -> has_element?(view, said) end, "the refusal in the sheet")
 
     assert view |> element(said) |> render() =~
-             "Could not bring it in: Another write to this unit holds it"
+             "Could not bring it in: Another write to this unit is running now"
 
     # Said once, there: the section's own notice above the sheet is empty.
     refute has_element?(view, ~s(#aqua-scrolls-section > div[role="alert"]))

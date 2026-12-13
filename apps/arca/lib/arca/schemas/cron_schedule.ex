@@ -35,6 +35,13 @@ defmodule Arca.Schemas.CronSchedule do
   (`Aqua.ScheduleTurns`). Both are written at create from the calling
   turn (`Opus.Schedules.Provider`) and never changed.
 
+  `beside` is an Aqua line's chat, the one its fires are asked beside
+  (`Arca.CronSchedule.reach/1`): the making turn's, or "none" for one made beside no chat,
+  by a turn or by the person themself (`Arca.CronSchedule.beside/1`). It is written by the
+  server from the turn that writes the line, at create and with each
+  new line, never from a caller's argument; a row with none reaches
+  nothing (`Aqua.ScheduleTurns`).
+
   A `once` schedule's expression names one minute: its claim fires it
   however late, under any missed-run policy, marks that occurrence as its
   one fire and leaves it no cursor (`Arca.ScheduleOccurrences.claim/3`),
@@ -64,6 +71,7 @@ defmodule Arca.Schemas.CronSchedule do
     field :user_id, :string
     field :maker, :string
     field :thread_id, :string
+    field :beside, :string
     field :name, :string
     field :cron_expression, :string
     field :once, :boolean, default: false
@@ -127,6 +135,7 @@ defmodule Arca.Schemas.CronSchedule do
       :user_id,
       :maker,
       :thread_id,
+      :beside,
       :name,
       :cron_expression,
       :once,
@@ -218,6 +227,7 @@ defmodule Arca.Schemas.CronSchedule do
       :reference,
       :resolved_reference,
       :input,
+      :beside,
       :metadata,
       :status,
       :concurrency,

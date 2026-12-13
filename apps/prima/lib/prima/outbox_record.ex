@@ -391,28 +391,33 @@ defmodule Prima.OutboxRecord do
   The record of a workspace thread's state moved to an outcome, from what
   the moving transaction read: `athanor_id`, `workspace_id`, `title`,
   `turn_id` (the reporting turn; nil only for the server's `error`
-  report of an opening refused before any turn started), `moved_at`,
+  report of an opening refused before any turn started, which then names
+  that opening, `opening_id`), `moved_at`,
   `outcome` (one of `report_outcomes/0`), `summary`, `attachments`
   (`[%{"message_id", "stored_name"}]`, at most `max_report_files/0`),
   `read_threads` (thread ids), `person_id` and `origin`.
   """
   @spec workspace_report(map()) :: t()
-  def workspace_report(%{
-        athanor_id: athanor_id,
-        workspace_id: workspace_id,
-        title: title,
-        turn_id: turn_id,
-        moved_at: %DateTime{} = moved_at,
-        outcome: outcome,
-        summary: summary,
-        attachments: attachments,
-        read_threads: read_threads,
-        person_id: person_id,
-        origin: origin
-      })
+  def workspace_report(
+        %{
+          athanor_id: athanor_id,
+          workspace_id: workspace_id,
+          title: title,
+          turn_id: turn_id,
+          moved_at: %DateTime{} = moved_at,
+          outcome: outcome,
+          summary: summary,
+          attachments: attachments,
+          read_threads: read_threads,
+          person_id: person_id,
+          origin: origin
+        } = report
+      )
       when is_binary(athanor_id) and athanor_id != "" and is_binary(workspace_id) and
              workspace_id != "" and is_binary(title) and
-             ((is_binary(turn_id) and turn_id != "") or (is_nil(turn_id) and outcome == "error")) and
+             ((is_binary(turn_id) and turn_id != "") or
+                (is_nil(turn_id) and outcome == "error" and
+                   is_binary(:erlang.map_get(:opening_id, report)))) and
              outcome in @report_outcomes and is_binary(summary) and is_list(attachments) and
              length(attachments) <= @max_report_files and is_list(read_threads) and
              is_binary(person_id) and person_id != "" and origin in @origins do
@@ -429,6 +434,7 @@ defmodule Prima.OutboxRecord do
         "workspace_id" => workspace_id,
         "title" => title,
         "turn_id" => turn_id,
+        "opening_id" => Map.get(report, :opening_id),
         "outcome" => outcome,
         "summary" => summary,
         "truncated" => truncated?,

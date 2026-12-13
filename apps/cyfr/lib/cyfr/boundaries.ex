@@ -416,8 +416,8 @@ defmodule Cyfr.Boundaries do
           "one call of it. `Sanctum.VirtualTools` " <>
           "declares the assistant's virtual tools, which its hands, kinds and policy read. " <>
           "`Sanctum.SharedThreads` is the one place the person's own assistant meets a " <>
-          "shared thread, under the person's own seat: the excerpt a turn reads of the " <>
-          "thread open beside it (`Aqua.RoomExcerpt`), a line said aloud into one " <>
+          "shared thread, under the person's own seat: the lines its tool reads of one " <>
+          "(`Aqua.RoomExcerpt`), a line said aloud into one " <>
           "(`Aqua.Aloud`), and the shared threads on the person's list of threads " <>
           "(`Aqua.ThreadList`). " <>
           "`Sanctum.Proxy` is the port a turn reads the person's own servers through, " <>
@@ -2182,6 +2182,8 @@ defmodule Cyfr.Boundaries do
       page: 3,
       people_in_threads_with: 2,
       post: 6,
+      # Aqua's `threads.search` of the chat a question was asked beside.
+      search: 4,
       set_page: 4,
       tail: 4
     ],

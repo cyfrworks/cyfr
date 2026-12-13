@@ -177,7 +177,9 @@ defmodule Aqua.SeatTest do
 
   # Aqua's turn on `text`, its model call held open until released.
   defp open_turn!(ctx, room, text) do
-    {:ok, %{turn_id: turn_id}} = Aqua.Runner.send_message(ctx, room.id, "@aqua " <> text)
+    {:ok, %{turn_id: turn_id}} =
+      Aqua.Runner.send_message(ctx, room.id, "@aqua " <> text, :no_chat, [])
+
     {turn_id, running!(room)}
   end
 
@@ -445,7 +447,7 @@ defmodule Aqua.SeatTest do
     {:ok, pinned} = Tape.turn(ctx, first.id)
     :ok = aqua!(ctx, %{"member" => "explorer"})
 
-    {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned, excerpt?: false)
+    {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned)
     assert %{state: :held, name: ^holder} = spec.agent["holder"]
     assert String.starts_with?(spec.brain_ref, @model <> ":")
     assert spec.model == "claude-sonnet-5-5"
@@ -601,7 +603,7 @@ defmodule Aqua.SeatTest do
     {:ok, refs} = Aqua.Attachments.store(ctx, room.id, message_id, [png])
 
     {:ok, %{turn_id: turn}} =
-      Aqua.Runner.send_message(ctx, room.id, "@aqua what is this?",
+      Aqua.Runner.send_message(ctx, room.id, "@aqua what is this?", :no_chat,
         id: message_id,
         attachments: refs,
         model: "claude-sonnet-5-5"
@@ -684,7 +686,9 @@ defmodule Aqua.SeatTest do
         nil
       )
 
-    {:ok, %{turn_id: turn}} = Aqua.Runner.send_message(ctx, room.id, "@aqua anyone there?")
+    {:ok, %{turn_id: turn}} =
+      Aqua.Runner.send_message(ctx, room.id, "@aqua anyone there?", :no_chat, [])
+
     assert_receive %ThreadEvent{kind: :turn_finished}, 60_000
     assert_received {:hidden, pending}
 

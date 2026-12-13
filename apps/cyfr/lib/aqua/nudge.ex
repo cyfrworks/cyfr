@@ -49,7 +49,7 @@ defmodule Aqua.Nudge do
   when it came to read so, or the person last acted on it while it still
   waited), then once on each new day of the person's while it still
   waits, one post for each wait. It is an ordinary post that Aqua answers
-  as it answers any (`Aqua.Runner.send_message/4`): sent by the server
+  as it answers any (`Aqua.Runner.send_message/5`): sent by the server
   as the athanor's person under the `schedule` origin, since nobody is
   known to be present, with no schedule's occurrence or grants; it opens
   a turn of Aqua's, steers one of the same sender and origin, or queues,
@@ -264,12 +264,11 @@ defmodule Aqua.Nudge do
       case renewed(actor.instance, claim) do
         {:ok, fresh} ->
           outcome =
-            case bound(actor, view.work) do
-              {:ok, ctx} ->
-                landed(Aqua.Runner.nudge(ctx, view.id, nudge_attrs(view.work, fresh, slot)))
-
-              {:error, _unbound} ->
-                "refused"
+            with {:ok, ctx} <- bound(actor, view.work),
+                 {:ok, reach} <- Tape.reach(ctx, {:turn, view.work.id}) do
+              landed(Aqua.Runner.nudge(ctx, view.id, reach, nudge_attrs(view.work, fresh, slot)))
+            else
+              {:error, _unbound} -> "refused"
             end
 
           {:cont, {:ok, count(counts, outcome), fresh}}
@@ -325,8 +324,17 @@ defmodule Aqua.Nudge do
   # already there under its `client_id` (`:client_id_reused`, its words
   # since changed) is that wait's on this day.
   defp posted(ctx, daily_id, view, client_id, claim, slot) do
+    case Tape.reach(ctx, {:workspace, view.id}) do
+      {:ok, reach} -> posted(ctx, daily_id, view, client_id, claim, slot, reach)
+      {:error, _unread} -> "refused"
+    end
+  end
+
+  # The reminder tells of the workspace thread's work, beside the chat
+  # that work was asked beside (`Aqua.Tape.reach/2`).
+  defp posted(ctx, daily_id, view, client_id, claim, slot, reach) do
     ctx
-    |> Aqua.Runner.send_message(daily_id, reminder_post(view.title, view.state),
+    |> Aqua.Runner.send_message(daily_id, reminder_post(view.title, view.state), reach,
       client_id: client_id,
       server: true,
       sent_by: Prima.Author.system(),

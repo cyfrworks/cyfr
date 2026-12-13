@@ -34,6 +34,7 @@ defmodule Sanctum.Gate.ErrorRenderersTest do
   # What a unit commit answers (`Arca.StorageUnits`): each is a different
   # thing to do about it, and none of them is "the write failed".
   @commit_vocabulary [
+    :unit_busy,
     :stale_writer,
     :stale_revision,
     :missing_unit,
@@ -48,10 +49,15 @@ defmodule Sanctum.Gate.ErrorRenderersTest do
         assert is_binary(Refusal.message(reason))
       end
 
-      # A writer that died holding a draft blocks the unit until the
-      # draft expires, so the sentence says how long rather than "retry
-      # shortly".
-      assert Refusal.message(:stale_writer) =~ "fifteen minutes"
+      # A writer that is gone holds nothing, so a held unit is a write
+      # running now, and no sentence promises a wait the store does not
+      # keep.
+      assert Refusal.message(:unit_busy) =~ "is running now"
+      assert Refusal.message(:stale_writer) =~ "nothing of it was kept"
+
+      for reason <- @commit_vocabulary do
+        refute Refusal.message(reason) =~ "minutes"
+      end
 
       # The one that does not mean "nothing was written": nothing may be
       # assumed, so it does not tell the caller to simply retry.

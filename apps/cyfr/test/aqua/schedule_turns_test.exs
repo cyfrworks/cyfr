@@ -210,7 +210,7 @@ defmodule Aqua.ScheduleTurnsTest do
   defp held, do: List.duplicate({:probe, self()}, @probes)
 
   defp busy!(ctx, thread_id) do
-    {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread_id, "plan the day")
+    {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread_id, "plan the day", :no_chat, [])
     assert_receive {:scripted_probe, player, _model_run}, 30_000
     {turn_id, player}
   end
@@ -979,7 +979,7 @@ defmodule Aqua.ScheduleTurnsTest do
         Sanctum.Tenancy.continuation(Instances.a(), ctx.user_id, ctx.athanor_id, "schedule")
 
       {:ok, %{turn_id: refused}} =
-        Runner.send_message(person, thread_id, "summarise",
+        Runner.send_message(person, thread_id, "summarise", :no_chat,
           client_id: "#{occurrence.id}:#{activation()}",
           schedule: %{schedule_id: id, occurrence_id: occurrence.id}
         )
@@ -1142,7 +1142,7 @@ defmodule Aqua.ScheduleTurnsTest do
       %{id: thread_id} = today!(ctx)
 
       {:ok, %{turn_id: theirs}} =
-        Runner.send_message(ctx, thread_id, "hello",
+        Runner.send_message(ctx, thread_id, "hello", :no_chat,
           client_id: "#{occurrence.id}:#{occurrence.claimed_by}"
         )
 
@@ -1226,7 +1226,8 @@ defmodule Aqua.ScheduleTurnsTest do
             sent_by: "aqua",
             addressee: member,
             status: "pending",
-            content: task
+            content: task,
+            payload: %{"from_turn" => Cyfr.Test.Asking.turn!(ctx)}
           },
           request: %{
             member: member,
@@ -1396,7 +1397,9 @@ defmodule Aqua.ScheduleTurnsTest do
         reply("It finished.")
       ])
 
-      {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, workspace.id, "watch the deploy")
+      {:ok, %{turn_id: turn_id}} =
+        Runner.send_message(ctx, workspace.id, "watch the deploy", :no_chat, [])
+
       await_status(ctx, turn_id, "completed")
 
       soul = Prima.AgentRef.soul_name()
@@ -1419,7 +1422,10 @@ defmodule Aqua.ScheduleTurnsTest do
       zone!(ctx, @west)
       yesterday = today!(ctx)
       script!([wake("w1", "Soul's check", "look again"), reply("Set."), reply("Looked.")])
-      {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, yesterday.id, "look in an hour")
+
+      {:ok, %{turn_id: turn_id}} =
+        Runner.send_message(ctx, yesterday.id, "look in an hour", :no_chat, [])
+
       await_status(ctx, turn_id, "completed")
 
       row = named!(ctx, "Soul's check")
@@ -1663,7 +1669,7 @@ defmodule Aqua.ScheduleTurnsTest do
          %{ctx: ctx} do
       room = workspace!(ctx, "Room since archived")
       script!([wake("w1", "Later", "check"), reply("Set."), reply("Unexpected wake.")])
-      {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, room.id, "set a wake")
+      {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, room.id, "set a wake", :no_chat, [])
       await_status(ctx, turn_id, "completed")
 
       {1, _} =
@@ -1707,7 +1713,7 @@ defmodule Aqua.ScheduleTurnsTest do
          %{ctx: ctx} do
       room = today!(ctx)
       script!([wake("w1", "Reminder", "check"), reply("Set."), reply("Received.")])
-      {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, room.id, "set a wake")
+      {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, room.id, "set a wake", :no_chat, [])
       await_status(ctx, turn_id, "completed")
       row = named!(ctx, "Reminder")
       room_left = 32 * 1024 - byte_size(Opus.schedule_fire_text(row.maker, ""))
@@ -1901,7 +1907,7 @@ defmodule Aqua.ScheduleTurnsTest do
     # A page in Aqua's browser in `ws`, put by a turn that ended, and a call
     # it makes, as `Aqua.PageCalls` hands it to the thread's runner.
     defp page!(ctx, ws) do
-      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "put the page")
+      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "put the page", :no_chat, [])
       await_status(ctx, id, "completed")
     end
 
@@ -1920,7 +1926,7 @@ defmodule Aqua.ScheduleTurnsTest do
       ws = workspace!(ctx, "Pages")
       script!([reply("put"), {:hold, self()}, reply("done")])
       put = page!(ctx, ws)
-      {:ok, %{turn_id: running}} = Runner.send_message(ctx, ws.id, "look around")
+      {:ok, %{turn_id: running}} = Runner.send_message(ctx, ws.id, "look around", :no_chat, [])
       assert_receive {:scripted_probe, model, _}, 60_000
 
       call =
@@ -2012,7 +2018,8 @@ defmodule Aqua.ScheduleTurnsTest do
             sent_by: "aqua",
             addressee: member,
             status: "pending",
-            content: task
+            content: task,
+            payload: %{"from_turn" => Cyfr.Test.Asking.turn!(ctx)}
           },
           request: %{
             member: member,
@@ -2217,5 +2224,46 @@ defmodule Aqua.ScheduleTurnsTest do
   defp activation do
     {:ok, activation} = Arca.ControlPlane.owner(Instances.a())
     activation
+  end
+
+  test "a schedule made beside a chat fires its turn beside that chat", %{ctx: ctx} do
+    other = Cyfr.Test.ShareFixtures.person!("Bo")
+    board = Cyfr.Test.ShareFixtures.thread!([other.user.id, ctx.user_id], "Bo studio")
+    {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
+    {:ok, _} = Sanctum.SharedThreads.post(Instances.a(), other.user.id, dm.id, "private-bird-312")
+    beside = %{"shared_thread_id" => board.id, "title" => "Bo studio"}
+    room = today!(ctx)
+
+    script!([
+      wake("w1", "Studio check", "What did Bo last say in Studio?"),
+      reply("Set."),
+      call("l", "threads", %{"action" => "list"}),
+      call("r", "threads", %{"action" => "read", "thread" => dm.id}),
+      reply("Check complete.")
+    ])
+
+    {:ok, %{turn_id: id}} =
+      Runner.send_message(
+        ctx,
+        room.id,
+        "Check what Bo said here in an hour.",
+        {:beside, beside},
+        []
+      )
+
+    await_status(ctx, id, "completed")
+    row = named!(ctx, "Studio check")
+    occurrence = fire!(ctx, row.id)
+    assert ScheduleTurns.drain(Instances.a()) == %{occurrence.id => :sent}
+    fired = await_status(ctx, turn_of(ctx, occurrence).id, "completed")
+
+    results =
+      for r <- Threads.messages(actor(ctx), room.id),
+          r.kind == "tool_result",
+          r.turn_id == fired.id,
+          do: r.content
+
+    refute inspect(results) =~ "private-bird-312"
+    assert Tape.asked_beside(fired) == beside
   end
 end
