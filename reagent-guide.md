@@ -1438,8 +1438,8 @@ the server's, and each folder is one of four tiers.
   directory, the soul, a role, a pack of scrolls. A write outside one is
   refused with the shape spelled out; a unit is created and removed by its
   own verb (scaffold, pull, fork, the Aqua page), and one the server ships
-  is reset, never deleted: its row offers no Delete and says "Shipped with
-  CYFR; it cannot be deleted". An edit inside an entry re-registers its row;
+  is reset, never deleted. A row whose delete the store would refuse, for
+  any reason, offers no Delete and says the store's own reason. An edit inside an entry re-registers its row;
   an edit under `aqua/` rewrites the agent index. A pack,
   `aqua/scrolls/<pack>/`, takes every change to its scrolls one way: in a pack of your
   own a write or delete is a new revision of the pack, a write under a new

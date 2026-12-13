@@ -74,6 +74,7 @@ defmodule Arca.FilesTest do
   @valid_wasm Cyfr.Test.Guests.wasm(:reagent)
 
   @shipped ["entries", "local", "r", "shelf", "1.0.0"]
+  @notes_read "'notes/' is read here and written on its own page"
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -106,6 +107,16 @@ defmodule Arca.FilesTest do
     actor = Sanctum.Context.actor(ctx)
     :ok = Arca.ensure_roots(actor)
     {:ok, ctx: ctx, actor: actor}
+  end
+
+  # A store that cannot answer answers its error, never "may be deleted".
+  test "the delete's own check answers a closed activation as an error", %{actor: actor} do
+    closed = %{actor.instance | activation: Prima.Instance.new_activation()}
+    refute Arca.Instance.open?(closed)
+    closed = %{actor | instance: closed}
+
+    assert Arca.Overlay.deletion(closed, ~w(aqua aqua.md)) == {:error, :instance_closed}
+    assert Files.deletion(closed, "aqua/aqua.md") == {:error, {:unavailable, "Storage"}}
   end
 
   test "the folders are the layout's console tier, and the server's own storage has no name",
@@ -147,8 +158,8 @@ defmodule Arca.FilesTest do
     assert {:ok, %{path: "data/reports", entries: entries}} = Files.list(actor, "data/reports/")
 
     assert entries == [
-             %{name: "logo.bin", kind: :file, size: 3, shipped: false},
-             %{name: "q3.csv", kind: :file, size: 8, shipped: false}
+             %{name: "logo.bin", kind: :file, size: 3, delete_refused: nil},
+             %{name: "q3.csv", kind: :file, size: 8, delete_refused: nil}
            ]
 
     assert {:ok, %{content: "a,b\n1,2\n", encoding: "utf8", size: 8, path: "data/reports/q3.csv"}} =
@@ -204,7 +215,7 @@ defmodule Arca.FilesTest do
                 %{
                   path: "data",
                   tier: :open,
-                  entries: [%{name: "reports", kind: :dir, size: nil, shipped: false}],
+                  entries: [%{name: "reports", kind: :dir, size: nil, delete_refused: nil}],
                   truncated: false
                 }}
 
@@ -640,8 +651,8 @@ defmodule Arca.FilesTest do
     assert {:ok, %{tier: :read, entries: entries, truncated: false}} = Files.list(actor, "notes")
 
     assert entries == [
-             %{name: "about-you.md", kind: :file, size: 2, shipped: false},
-             %{name: "plan.md", kind: :file, size: 8, shipped: false}
+             %{name: "about-you.md", kind: :file, size: 2, delete_refused: @notes_read},
+             %{name: "plan.md", kind: :file, size: 8, delete_refused: @notes_read}
            ]
 
     assert {:ok, %{content: "the plan", encoding: "utf8", size: 8}} =

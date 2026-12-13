@@ -410,7 +410,7 @@ defmodule Arca.Overlay do
 
   @impl true
   def delete(%Prima.Actor{} = actor, path) do
-    with :ok <- deletable(actor, path) do
+    with :ok <- deletion(actor, path) do
       case {at_unit(path), whole_unit(path)} do
         {nil, {unit, rel}} ->
           ordinary_edit(actor, unit, rel, :delete)
@@ -427,8 +427,7 @@ defmodule Arca.Overlay do
 
   @impl true
   def delete_tree(%Prima.Actor{} = actor, path) do
-    with :ok <- deletable(actor, path),
-         :ok <- tree_deletable(actor, path) do
+    with :ok <- deletion(actor, path) do
       case {at_unit(path), whole_unit(path)} do
         {nil, {unit, rel}} -> ordinary_edit(actor, unit, rel, :delete_tree)
         _in_place_or_at_a_unit -> delete_tree_in_place(actor, path)
@@ -2541,35 +2540,69 @@ defmodule Arca.Overlay do
     end
   end
 
-  # Refuse deleting a shipped unit whole: `{:error, :bundled}` for a
-  # delete AT a unit the seed ships, and anything in a staging area
-  # (`reserved/1`). A file inside a directory unit deletes as an edit;
-  # the athanor's own unit deletes normally. Only the internal-write scope
-  # is exempt.
-  defp deletable(actor, path) do
-    if internal_writes?() do
-      :ok
-    else
-      with :ok <- reserved(path) do
-        case unit_loc_at(path) do
-          nil -> :ok
-          loc -> if seed_unit_present?(actor, loc), do: {:error, :bundled}, else: :ok
-        end
+  @doc """
+  Whether a delete of `path` is admitted, the one check `delete/2` and
+  `delete_tree/2` make before they change anything, and that a surface
+  asks before it offers a delete: `:ok`, or the refusal the delete
+  answers. `{:error, {:reserved_path, path}}` in a staging area
+  (`reserved/1`) or at a unit's sentinel; `{:error, :bundled}` AT a unit
+  the seed ships, which is restored, never deleted; `{:error, :above_unit}`
+  for a folder above units that holds any (`tree_deletable/2`); inside a
+  unit committed whole, the unit's own rule for the revision the delete
+  would make (`c:Arca.Storage.UnitLocator.admit_edit/4`), which the
+  delete asks again under the unit's draft. A store that cannot answer
+  answers its error. The internal-write scope is admitted.
+  """
+  @spec deletion(Prima.Actor.t(), Arca.Storage.path()) :: :ok | {:error, term()}
+  def deletion(%Prima.Actor{} = actor, path) do
+    Arca.Instance.bind(actor.instance, fn ->
+      if internal_writes?() do
+        :ok
+      else
+        with :ok <- reserved(path),
+             :ok <- not_shipped(actor, path),
+             :ok <- tree_deletable(actor, path),
+             do: whole_unit_deletable(actor, path)
       end
+    end)
+  end
+
+  defp not_shipped(actor, path) do
+    case unit_loc_at(path) do
+      nil -> :ok
+      loc -> if seed_unit_present?(actor, loc), do: {:error, :bundled}, else: :ok
     end
   end
 
-  @doc """
-  Whether a delete AT `path` refuses as `{:error, :bundled}`: `path` is a
-  unit the seed ships, read as the delete reads it, so a surface can say
-  so before it offers the delete. A path inside, above or outside a unit
-  is not shipped.
-  """
-  @spec shipped?(Prima.Actor.t(), Arca.Storage.path()) :: boolean()
-  def shipped?(%Prima.Actor{} = actor, path) do
-    case unit_loc_at(path) do
-      nil -> false
-      loc -> Arca.Instance.bind(actor.instance, fn -> seed_unit_present?(actor, loc) end)
+  # The revision a delete inside a unit committed whole would make, put to
+  # the unit's own rule; nothing there to delete is not this check's.
+  defp whole_unit_deletable(actor, path) do
+    case whole_unit(path) do
+      nil ->
+        :ok
+
+      {unit, rel} ->
+        {:dir, ^unit, sentinel} = loc = Arca.Storage.locate(unit)
+        {root, key} = UnitLocator.unit_key(unit)
+
+        with :ok <- if(rel == [sentinel], do: {:error, {:reserved_path, path}}, else: :ok),
+             {:ok, row} <- committed_row(actor, root, key),
+             {:ok, current} <- committed_pairs(internal_actor(actor), loc, row),
+             {:ok, next} <- changed(current || [], rel, :delete_tree),
+             {:ok, _admitted} <- UnitLocator.admit_edit(actor, unit, current, next) do
+          :ok
+        else
+          {:error, :not_found} -> :ok
+          {:error, _} = refused -> refused
+        end
+    end
+  end
+
+  defp committed_row(actor, root, key) do
+    case StorageUnits.current(actor, root, key) do
+      {:ok, row} -> {:ok, row}
+      {:error, :not_found} -> {:ok, nil}
+      {:error, _} = error -> error
     end
   end
 

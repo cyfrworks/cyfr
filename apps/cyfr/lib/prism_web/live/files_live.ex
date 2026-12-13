@@ -759,11 +759,6 @@ defmodule PrismWeb.FilesLive do
   defp writable?(nil), do: false
   defp writable?(%{tier: tier}), do: tier in [:open, :shaped]
 
-  # Whether the folder in view offers Delete: a writable one, or one whose
-  # files the person may only delete (`threads/`).
-  defp deletable?(%{tier: :removable}), do: true
-  defp deletable?(listing), do: writable?(listing)
-
   defp count([_one], noun), do: "1 #{noun}"
   defp count(list, noun), do: "#{length(list)} #{noun}s"
 
@@ -1022,11 +1017,9 @@ defmodule PrismWeb.FilesLive do
                   >
                     Move
                   </button>
+                  <%!-- The store's own answer to a delete, read by the listing: a row it refuses offers none and says why. --%>
                   <button
-                    :if={
-                      @path != "" and deletable?(@listing) and not Map.get(entry, :held, false) and
-                        not Map.get(entry, :shipped, false)
-                    }
+                    :if={not Map.get(entry, :held, false) and is_nil(entry.delete_refused)}
                     type="button"
                     phx-click="ask_delete"
                     phx-value-path={child(@path, entry.name)}
@@ -1035,11 +1028,11 @@ defmodule PrismWeb.FilesLive do
                     Delete
                   </button>
                   <span
-                    :if={Map.get(entry, :shipped, false)}
-                    data-shipped={child(@path, entry.name)}
+                    :if={Map.get(entry, :delete_refused)}
+                    data-delete-refused={child(@path, entry.name)}
                     class="text-xs text-gray-500"
                   >
-                    Shipped with CYFR; it cannot be deleted
+                    {entry.delete_refused}
                   </span>
                   <button
                     :if={Map.get(entry, :held, false)}
