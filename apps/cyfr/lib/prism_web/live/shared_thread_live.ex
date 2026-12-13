@@ -392,7 +392,11 @@ defmodule PrismWeb.SharedThreadLive do
 
   def handle_event("leave", %{"last" => last}, socket) when is_boolean(last) do
     tool(socket, "shared_thread/leave", %{"last" => last}, fn socket, left ->
-      put_flash(socket, :info, left_sentence(answered(left, :ended), answered(left, :visits_revoked)))
+      put_flash(
+        socket,
+        :info,
+        left_sentence(answered(left, :ended), answered(left, :visits_revoked))
+      )
     end)
   end
 

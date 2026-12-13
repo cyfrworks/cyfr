@@ -251,7 +251,8 @@ defmodule Arca.BrainForgetStorageTest do
       reads!(actor, reader, room)
       assert owed(actor) == []
 
-      assert {:ok, %{cancelled: [], forgotten: forgotten}} = Arca.Test.Deletion.delete(actor, room.id)
+      assert {:ok, %{cancelled: [], forgotten: forgotten}} =
+               Arca.Test.Deletion.delete(actor, room.id)
 
       assert Enum.sort_by(forgotten, & &1.thread_id) ==
                Enum.sort_by(

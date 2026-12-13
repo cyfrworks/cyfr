@@ -310,7 +310,9 @@ defmodule Sanctum.SharedThreadsTest do
 
       for who <- [alice, bob] do
         {:ok, _} = SharedThreads.archive(instance(), who, pair.id)
-        assert {:error, {:shared_thread, :pair}} = SharedThreads.leave(instance(), who, pair.id, false)
+
+        assert {:error, {:shared_thread, :pair}} =
+                 SharedThreads.leave(instance(), who, pair.id, false)
       end
 
       assert {:error, {:limit_reached, :max_pairs_per_person, 1} = reason} =
@@ -341,8 +343,12 @@ defmodule Sanctum.SharedThreadsTest do
       assert {:ok, %{title: nil}} = SharedThreads.get(instance(), alice, pair.id)
       assert Enum.sort(seated_ids(alice, pair)) == Enum.sort([alice, bob])
 
-      assert {:error, {:shared_thread, :pair}} = SharedThreads.leave(instance(), alice, pair.id, false)
-      assert {:error, {:shared_thread, :pair}} = SharedThreads.leave(instance(), bob, pair.id, false)
+      assert {:error, {:shared_thread, :pair}} =
+               SharedThreads.leave(instance(), alice, pair.id, false)
+
+      assert {:error, {:shared_thread, :pair}} =
+               SharedThreads.leave(instance(), bob, pair.id, false)
+
       assert status!(pair.id) == "active"
       assert Enum.sort(seated_ids(alice, pair)) == Enum.sort([alice, bob])
     end

@@ -645,12 +645,13 @@ defmodule Aqua.StreamsTest do
     end
 
     test "a person's stop and a room's deletion end the jobs they cancelled; an archive " <>
-           "after the stop ends nothing", %{
-      ada: ada,
-      room: room,
-      planner: planner,
-      scout: scout
-    } do
+           "after the stop ends nothing",
+         %{
+           ada: ada,
+           room: room,
+           planner: planner,
+           scout: scout
+         } do
       {:ok, _} = job!(ada, planner, "planner")
       {:ok, _} = job!(ada, scout, "scout")
       assert_receive %CrewActivity{kind: :started, member: "planner"}

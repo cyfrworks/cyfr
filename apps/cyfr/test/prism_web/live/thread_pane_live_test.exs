@@ -2873,8 +2873,10 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       # While that turn is open the thread works, and the archive is refused.
       pane |> element(archive) |> render_click()
+
       assert :sys.get_state(pane.pid).socket.assigns.flash["error"] =~
                "Work is still running in this thread. Stop its work first, then archive it."
+
       assert {:ok, %{archived_at: nil}} = Threads.get(actor, thread.id)
       assert has_element?(pane, archive, "Archive")
 

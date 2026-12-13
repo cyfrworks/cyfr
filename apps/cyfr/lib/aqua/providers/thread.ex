@@ -1486,9 +1486,7 @@ defmodule Aqua.Providers.Thread do
   defp translate(:not_found, id), do: {:not_found, "thread", id}
 
   defp translate(:working, _id),
-    do:
-      {:conflict,
-       "Work is still running in this thread. Stop its work first, then archive it."}
+    do: {:conflict, "Work is still running in this thread. Stop its work first, then archive it."}
 
   defp translate(:moved, _id),
     do:

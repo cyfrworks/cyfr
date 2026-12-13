@@ -143,12 +143,15 @@ defmodule Aqua.Aloud do
     %{
       author: author_name(ctx, row),
       excerpt: excerpt(row.content || ""),
-      files: Enum.map(Attachments.refs_of(row), &%{name: &1["filename"] || "", size: &1["size"] || 0})
+      files:
+        Enum.map(Attachments.refs_of(row), &%{name: &1["filename"] || "", size: &1["size"] || 0})
     }
   end
 
   defp author_name(_ctx, %{author: @agent_author}), do: "Aqua"
-  defp author_name(%Context{instance: instance}, %{author: id}), do: Users.public_name(instance, id)
+
+  defp author_name(%Context{instance: instance}, %{author: id}),
+    do: Users.public_name(instance, id)
 
   defp excerpt(text) do
     text = String.trim(text)

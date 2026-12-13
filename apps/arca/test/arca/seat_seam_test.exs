@@ -141,8 +141,7 @@ defmodule Arca.SeatSeamTest do
     "Arca.SharedThreadMembers.last?/2" =>
       {:cleanup,
        "the one thread the leave or its read locked, read for any seat but the leaver's; " <>
-         "bound: that thread's id",
-       [thread_members: [:thread_id, :status, :user_id]]},
+         "bound: that thread's id", [thread_members: [:thread_id, :status, :user_id]]},
     "Arca.SharedThreads.closed!/1" =>
       {:cleanup,
        "the close of the one thread the last leave or a denial locked, its archived_at " <>

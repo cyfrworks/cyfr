@@ -570,7 +570,8 @@ defmodule Sanctum.LinkRosterChangesTest do
       _private = private!(ctx, key, thread.id)
       socket = connected!(hex(key), {:standing, nil})
 
-      assert {:ok, %{ended: true}} = Sanctum.SharedThreads.leave(instance(), first.id, thread.id, true)
+      assert {:ok, %{ended: true}} =
+               Sanctum.SharedThreads.leave(instance(), first.id, thread.id, true)
 
       ended!(hex(key), socket)
     end

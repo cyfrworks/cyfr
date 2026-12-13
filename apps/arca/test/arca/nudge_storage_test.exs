@@ -950,7 +950,10 @@ defmodule Arca.NudgeStorageTest do
       assert thread(actor, archived.id).archived_at
 
       gone = waited!(actor, daily)
-      assert {:ok, _} = Arca.Test.Deletion.delete(actor, gone.id, Map.put(@grant, :error, "deleted"))
+
+      assert {:ok, _} =
+               Arca.Test.Deletion.delete(actor, gone.id, Map.put(@grant, :error, "deleted"))
+
       assert {:error, :workspace_gone} = post(actor, today, gone, held)
 
       kept = waited!(actor, daily)
@@ -1063,7 +1066,9 @@ defmodule Arca.NudgeStorageTest do
       {:ok, today} = Arca.Test.Days.thread(actor)
       {:ok, %{message: row}} = post(actor, today, wait, held)
 
-      assert {:ok, _} = Arca.Test.Deletion.delete(actor, wait.id, Map.put(@grant, :error, "deleted"))
+      assert {:ok, _} =
+               Arca.Test.Deletion.delete(actor, wait.id, Map.put(@grant, :error, "deleted"))
+
       refute row.id in Enum.map(Threads.messages(actor, today.id), & &1.id)
     end
   end

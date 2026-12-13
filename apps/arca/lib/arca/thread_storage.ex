@@ -1585,7 +1585,12 @@ defmodule Arca.ThreadStorage do
           noted(thread, actor)
       end
 
-      %{ids: ids, readers: Enum.map(readers, &elem(&1, 0)), cancelled: cancelled, forgotten: forgotten}
+      %{
+        ids: ids,
+        readers: Enum.map(readers, &elem(&1, 0)),
+        cancelled: cancelled,
+        forgotten: forgotten
+      }
     else
       # No such thread: the athanor's row and none of its threads held.
       [] -> Repo.rollback(:not_found)

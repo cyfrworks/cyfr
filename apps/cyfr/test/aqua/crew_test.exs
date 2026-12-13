@@ -1848,7 +1848,9 @@ defmodule Aqua.CrewTest do
     assert {:ok, %{status: "running"}} = Tape.turn(ctx, turn_id)
     assert {:error, :working} = Tape.retire(ctx, child.id)
     assert {:ok, %{status: "running"}} = Tape.turn(ctx, turn_id)
-    assert {:ok, %{retired_at: nil}} = Arca.ThreadStorage.get(Sanctum.Context.actor(ctx), child.id)
+
+    assert {:ok, %{retired_at: nil}} =
+             Arca.ThreadStorage.get(Sanctum.Context.actor(ctx), child.id)
 
     # The person's stop ends it; the archive then retires the thread.
     assert {:ok, %{cancelled: cancelled}} = Tape.stop_work(ctx, child.id)

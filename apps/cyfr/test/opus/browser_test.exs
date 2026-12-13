@@ -569,7 +569,10 @@ defmodule Opus.BrowserTest do
     test "of a deleted thread is gone with it", %{ctx: ctx, turn: turn, lineage: lineage} do
       {:ok, %{message_id: shot}} = call(ctx, lineage, "screenshot")
       set_status(turn, "completed")
-      assert {:ok, _} = Arca.Test.Deletion.delete(Sanctum.Context.actor(ctx), lineage["thread_id"])
+
+      assert {:ok, _} =
+               Arca.Test.Deletion.delete(Sanctum.Context.actor(ctx), lineage["thread_id"])
+
       assert gone?(ctx, lineage["thread_id"], shot)
     end
 

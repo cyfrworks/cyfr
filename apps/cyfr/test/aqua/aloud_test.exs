@@ -438,7 +438,8 @@ defmodule Aqua.AloudTest do
     long = said(ctx, private, String.duplicate("a", 32 * 1024 + 1))
     third = said(ctx, private, "third")
 
-    assert {:error, {:partly_posted, [posted], {:invalid_argument, "A message is at most 32 KiB"}}} =
+    assert {:error,
+            {:partly_posted, [posted], {:invalid_argument, "A message is at most 32 KiB"}}} =
              Aloud.post(ctx, private.id, [first.id, long.id, third.id], trip.id)
 
     assert posted.content == "first"

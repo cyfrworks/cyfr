@@ -615,7 +615,10 @@ defmodule Arca.CrewStorageTest do
         )
 
       assert {:ok, %{cancelled: cancelled}} =
-               Arca.Test.Deletion.delete(actor, room.id, %{grant: :stored, verify: &Arca.Test.Actor.admits/1})
+               Arca.Test.Deletion.delete(actor, room.id, %{
+                 grant: :stored,
+                 verify: &Arca.Test.Actor.admits/1
+               })
 
       assert Enum.sort(Enum.map(cancelled, & &1.turn_id)) == Enum.sort([waiting.id, working.id])
 
@@ -683,7 +686,10 @@ defmodule Arca.CrewStorageTest do
       for blob <- blobs, do: assert(Arca.exists?(actor, blob))
 
       assert {:ok, %{cancelled: [%{turn_id: turn_id}]}} =
-               Arca.Test.Deletion.delete(actor, room.id, %{grant: :stored, verify: &Arca.Test.Actor.admits/1})
+               Arca.Test.Deletion.delete(actor, room.id, %{
+                 grant: :stored,
+                 verify: &Arca.Test.Actor.admits/1
+               })
 
       assert turn_id == running.id
 

@@ -555,7 +555,9 @@ defmodule Arca.ThreadStorageTest do
     {:ok, room} = Days.thread(ctx)
     {:ok, planner} = Threads.crew_thread(ctx, room.id, "planner")
 
-    assert {:ok, %{threads: threads, readers: [], working: false}} = Threads.deletion(ctx, room.id)
+    assert {:ok, %{threads: threads, readers: [], working: false}} =
+             Threads.deletion(ctx, room.id)
+
     assert Enum.map(threads, & &1.id) == [room.id, planner.id]
     assert [%{kind: "crew", agent: "planner"}] = Enum.filter(threads, &(&1.id == planner.id))
     shown = Arca.Test.Deletion.shown(%{threads: threads, readers: []})

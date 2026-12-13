@@ -389,7 +389,8 @@ defmodule Arca.SharedThreadMembersTest do
       who = person()
       {:ok, _} = SharedThreadMembers.seat(server(), thread.id, who, by)
 
-      assert {:ok, %{last: false, windows: 0}} = SharedThreadMembers.leaving(server(), thread.id, by)
+      assert {:ok, %{last: false, windows: 0}} =
+               SharedThreadMembers.leaving(server(), thread.id, by)
 
       # Told others remain; the other leaves before the press.
       {:ok, %{ended: false}} = SharedThreadMembers.leave(server(), thread.id, who, false)

@@ -1073,8 +1073,9 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
   # The thread's own status, read from its row.
   defp status_of(thread_id) do
-    {:ok, %{archived_at: at}} = Arca.SharedThreads.get(Prima.Actor.system(Arca.Test.SuiteBoot.instance()), thread_id)
+    {:ok, %{archived_at: at}} =
+      Arca.SharedThreads.get(Prima.Actor.system(Arca.Test.SuiteBoot.instance()), thread_id)
+
     if at, do: "archived", else: "active"
   end
-
 end

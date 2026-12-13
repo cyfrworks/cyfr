@@ -1785,7 +1785,9 @@ defmodule Arca.CardsTest do
       # a connection of its own before the read goes on.
       delete = fn ->
         {:ok, _} =
-          Task.async(fn -> unboxed(fn -> Arca.Test.Deletion.delete(actor, monday.id, @grant) end) end)
+          Task.async(fn ->
+            unboxed(fn -> Arca.Test.Deletion.delete(actor, monday.id, @grant) end)
+          end)
           |> Task.await(15_000)
       end
 
