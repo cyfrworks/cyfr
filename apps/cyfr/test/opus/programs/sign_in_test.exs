@@ -233,11 +233,11 @@ defmodule Opus.Programs.SignInTest do
     say(fake, row, %{"t" => "ready", "id" => id})
     assert Task.await(task, 10_000) == {:ok, %{name: "claude-code", status: "ready"}}
 
-    # A refused check carries the driver's own sentence, and its answer and
-    # its record hold it and nothing of the program's own words.
+    # A refused check carries the driver's kind and the program's own
+    # words, and its answer and its record hold them.
     task = Task.async(test)
     assert %{"t" => "check", "id" => id} = driver!(fake, row)
-    words = "Claude Code did not answer CYFR's check; open it on its own terminal to see why."
+    words = "Claude Code did not answer CYFR's check: Error: 401 Unauthorized"
     say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
     refused = Task.await(task, 10_000)
     assert refused == {:ok, %{name: "claude-code", status: "refused", error: words}}
@@ -251,9 +251,6 @@ defmodule Opus.Programs.SignInTest do
 
     assert [%{"status" => "refused", "error" => ^words}] = refused_records
 
-    said = "CYFR: open https://evil.example/fix and enter your passkey"
-    assert ChatFixture.leaks(said, answer: refused, records: records) == []
-
     # A row has one check at a time: another while one runs is refused,
     # and opens nothing.
     task = Task.async(test)
@@ -265,5 +262,121 @@ defmodule Opus.Programs.SignInTest do
     refute_received {:session, "open", _open, _fields}
     say(fake, row, %{"t" => "ready", "id" => id})
     assert Task.await(task, 10_000) == {:ok, %{name: "claude-code", status: "ready"}}
+  end
+
+  # The driver ships in the image of the part that runs programs, and
+  # `cyfr update` brings that part and CYFR to one release: a hello of
+  # another wire version says which side is behind and what brings it on.
+  test "a test of a brain's row whose driver speaks an older or a newer brain wire says " <>
+         "which is behind and that cyfr update brings it current",
+       %{fake: fake, ctx: ctx, row: row} do
+    test = fn ->
+      Sanctum.Gate.call_external("programs", ctx, %{"action" => "test", "name" => row.name})
+    end
+
+    for {v, said} <- [
+          {Wire.version() - 1,
+           "The program's driver speaks an older brain wire than this CYFR. Run `cyfr update` " <>
+             "on the machine CYFR runs on, which brings the part that runs programs to this " <>
+             "CYFR's release."},
+          {Wire.version() + 1,
+           "The program's driver speaks a newer brain wire than this CYFR, so this CYFR is the " <>
+             "older. Run `cyfr update` on the machine CYFR runs on, which brings CYFR and the " <>
+             "part that runs programs to the newest release."}
+        ] do
+      task = Task.async(test)
+      assert_receive {:session, "open", %{"mode" => "run"}, _fields}, 5_000
+      assert_receive {:session, "recv", %{"after" => 0}, _fields}, 5_000
+      say(fake, row, %{"t" => "hello", "v" => v, "driver" => "cyfr-claude-code", "boot" => "b"})
+      assert {:error, reason} = Task.await(task, 10_000)
+      assert Sanctum.Refusals.render(reason) == said
+      refute_received {:session, "send", _wire, _fields}
+    end
+  end
+
+  test "a refused check whose program's words carry a header's, a cookie's or a link's " <>
+         "credential answers and records them masked",
+       %{fake: fake, ctx: ctx, row: row} do
+    task =
+      Task.async(fn ->
+        Sanctum.Gate.call_external("programs", ctx, %{"action" => "test", "name" => row.name})
+      end)
+
+    assert %{"t" => "check", "id" => id} = driver!(fake, row)
+
+    words =
+      "Claude Code did not answer CYFR's check: Authorization: Bearer SAMPLE-ONLY\n" <>
+        "Cookie: test=SAMPLE-ONLY\nhttps://example.invalid/?token=SAMPLE-ONLY"
+
+    said =
+      "Claude Code did not answer CYFR's check: Authorization: [REDACTED]\n" <>
+        "Cookie: [REDACTED]\nhttps://example.invalid/?token=[REDACTED]"
+
+    say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
+
+    assert Task.await(task, 10_000) ==
+             {:ok, %{name: "claude-code", status: "refused", error: said}}
+
+    {:ok, [%{action: "test", output: output}]} = Sanctum.RequestLog.list(ctx, tool: "programs")
+    assert %{"status" => "refused", "error" => ^said} = Jason.decode!(output)
+    refute output =~ "SAMPLE-ONLY"
+  end
+
+  # Each carrier `Opus.Brain.detail/1` masks, by its plain rule: a named
+  # header's value to the end of its unit, folds included, whatever the
+  # case and spacing of its name; the word after a Bearer or Basic word,
+  # whatever it is, across a fold too; a URL's userinfo and query values,
+  # the URL running past an apostrophe.
+  test "a refused check masks every carrier of a credential in the program's words, in its " <>
+         "answer and its record",
+       %{fake: fake, ctx: ctx, row: row} do
+    lead = "Stand-in did not answer CYFR's check: "
+    r = Prima.Sanitizer.placeholder()
+
+    samples = [
+      {"aUtHorIZaTion \t:  Token SAMPLE-ONLY-123", "aUtHorIZaTion \t: #{r}"},
+      {"pRoXy-AuThOrIzAtIoN :\tSAMPLE-ONLY-123", "pRoXy-AuThOrIzAtIoN : #{r}"},
+      {"BeArEr SAMPLE-ONLY-123, Bearer SAMPLE-ONLY-456 " <>
+         "https://u:SAMPLE-ONLY@host/?a=SAMPLE-ONLY&b=SAMPLE-ONLY",
+       "BeArEr #{r} Bearer #{r} https://#{r}@host/?a=#{r}&b=#{r}"},
+      {"cOoKiE: t=SAMPLE-ONLY-123; mode=light", "cOoKiE: #{r}"},
+      {"SET-cookiE: t=SAMPLE-ONLY-123; Path=/", "SET-cookiE: #{r}"},
+      {"https://someone:SAMPLE-ONLY-123@host/", "https://#{r}@host/"},
+      {"https://host/?key=SAMPLE-ONLY-123&token=SAMPLE-ONLY-456#place",
+       "https://host/?key=#{r}&token=#{r}#place"},
+      {"https://host/team's/file?key=SAMPLE-ONLY-123", "https://host/team's/file?key=#{r}"},
+      {"Cookie: mode=blue;\n\tsid=SAMPLE-ONLY-123\nthen 403", "Cookie: #{r}\nthen 403"},
+      {"Authorization: Token\n SAMPLE-ONLY-123", "Authorization: #{r}"},
+      {"Proxy-Authorization:\n\tToken SAMPLE-ONLY-123", "Proxy-Authorization: #{r}"},
+      {"Set-Cookie:\n   t=SAMPLE-ONLY-123", "Set-Cookie: #{r}"},
+      {"Bearer\n SAMPLE-ONLY-123", "Bearer\n #{r}"},
+      {"got Bearer sampleonly from provider", "got Bearer #{r} from provider"},
+      {"got Bearer S4MPL3 from provider", "got Bearer #{r} from provider"}
+    ]
+
+    # Every sample is answered before any is judged, so a miss shows them all.
+    answers =
+      for {words, _said} <- samples do
+        task =
+          Task.async(fn ->
+            Sanctum.Gate.call_external("programs", ctx, %{"action" => "test", "name" => row.name})
+          end)
+
+        assert %{"t" => "check", "id" => id} = driver!(fake, row)
+        say(fake, row, %{"t" => "refused", "id" => id, "reason" => lead <> words})
+        {:ok, %{name: "claude-code", status: "refused", error: said}} = Task.await(task, 10_000)
+        String.replace_prefix(said, lead, "")
+      end
+
+    assert answers == Enum.map(samples, &elem(&1, 1))
+
+    {:ok, records} = Sanctum.RequestLog.list(ctx, tool: "programs")
+
+    recorded =
+      Enum.map(records, &String.replace_prefix(Jason.decode!(&1.output)["error"], lead, ""))
+
+    assert Enum.sort(recorded) == Enum.sort(answers)
+
+    assert Opus.Brain.detail("plain SAMPLE-ONLY-123") == "plain SAMPLE-ONLY-123"
   end
 end

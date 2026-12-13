@@ -462,7 +462,7 @@ func (d *driver) models(id string) error {
 		var err error
 		listed, account, err = d.listOnce()
 		if err != nil {
-			return d.c.Refuse(id, d.p.title+" did not list its models: "+err.Error()+".")
+			return d.c.Refuse(id, brainwire.Reason(d.p.title+" did not list its models", []byte(err.Error())))
 		}
 		if account == brainwire.SignedOut {
 			return d.c.RefuseSignedOut(id, d.p.signedOutSentence)
@@ -684,21 +684,20 @@ func (d *driver) update(params json.RawMessage) error {
 		Message string `json:"messageId"`
 		// A message chunk's content is one block, a tool call's a list of
 		// them: read as the kind says.
-		Content  json.RawMessage `json:"content"`
-		CallID   string          `json:"toolCallId"`
-		Name     string          `json:"name"`
-		Status   string          `json:"status"`
-		ToolKind string          `json:"kind"`
-		RawInput json.RawMessage `json:"rawInput"`
-		Meta     struct {
-			Child json.RawMessage `json:"opencode/child-session"`
-		} `json:"_meta"`
+		Content  json.RawMessage            `json:"content"`
+		CallID   string                     `json:"toolCallId"`
+		Name     string                     `json:"name"`
+		Status   string                     `json:"status"`
+		ToolKind string                     `json:"kind"`
+		RawInput json.RawMessage            `json:"rawInput"`
+		Meta     map[string]json.RawMessage `json:"_meta"`
 	}
-	// A sub-agent's frames are none of the turn's (OpenCode marks each one
-	// it passes on): the tool call that started it is the turn's one row of
-	// it, and its result reaches the person in the member's own words.
-	// Cursor and Antigravity put no frame of a sub-agent's on the stream.
-	if json.Unmarshal(n.Update, &u) != nil || u.Meta.Child != nil {
+	// A sub-agent's frames are none of the turn's (a program that passes
+	// them on marks each one, profile's childMeta): the tool call that
+	// started it is the turn's one row of it, and its result reaches the
+	// person in the member's own words. Cursor and Antigravity put no frame
+	// of a sub-agent's on the stream.
+	if json.Unmarshal(n.Update, &u) != nil || d.p.childMeta != "" && u.Meta[d.p.childMeta] != nil {
 		return nil
 	}
 	switch u.Kind {
@@ -986,6 +985,9 @@ func (d *driver) ended(t *nativeTurn, p *prompt, m rpc) error {
 	failed, failedWords := "", ""
 	if d.held != "" && d.output == 1 && m.Error == nil && result.StopReason == "end_turn" {
 		failed, failedWords = d.p.failure(d.held)
+		if failed != "" {
+			failedWords = brainwire.Reason(failedWords, []byte(d.held))
+		}
 		d.held, d.heldMessage = "", ""
 	}
 	if err := d.release(); err != nil {
@@ -1001,13 +1003,13 @@ func (d *driver) ended(t *nativeTurn, p *prompt, m rpc) error {
 	switch {
 	case m.Error != nil:
 		kind = errorKind(d.p, m.Error)
-		words = errorSentence(d.p, kind)
+		words = brainwire.Reason(errorSentence(d.p, kind, m.Error), []byte(m.Error.Message))
 	case result.StopReason == "end_turn":
 	case result.StopReason == "max_tokens" || result.StopReason == "max_turn_requests":
 		stop = stopLimit
 	case result.StopReason == "refusal":
 		kind = "invalid_request"
-		words = errorSentence(d.p, kind)
+		words = brainwire.Reason(errorSentence(d.p, kind, nil), nil)
 	default:
 		// A cancel CYFR sends only as Stop's farewell, whose answer is never
 		// read: any other is the program's own.

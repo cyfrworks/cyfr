@@ -377,28 +377,32 @@ func toolsLateSentence() string {
 	return fmt.Sprintf("Claude Code did not start CYFR's tools within %d seconds, so the work was not begun; send it again.", int(answerWait/time.Second))
 }
 
-// unsendableSentence is the driver's words for a turn whose request the
+// unsendableSentence is the driver's kind for a turn whose request the
 // API refused for a message of the session's own history: a previous
 // message id it does not take (Claude Code 2.1.323 ended every later turn
 // of such a session so, its request's 400). Nothing the person sent was
 // invalid, and the session cannot go on, so the driver removes it
 // (result): the next message starts a fresh session from the thread's
-// posts.
-const unsendableSentence = "Claude Code's session holds a message its model's API no longer takes, so this session could not go on; nothing you sent was refused. Your next message starts a fresh one from this thread's posts."
+// posts. The API's own words follow it (failure).
+const unsendableSentence = "Claude Code's session holds a message its model's API no longer takes, so this session could not go on; nothing you sent was refused, and your next message starts a fresh one from this thread's posts"
 
 // unsendableWords are the API's words, in a failed result's `result`, for
 // that refusal; they are read there alone, never in what the model said.
 const unsendableWords = "diagnostics.previous_message_id"
 
-// refusalSentence is the driver's words for a turn the model refused to
+// refusalSentence is the driver's kind for a turn the model refused to
 // answer and kept to (a result whose stop is `refusal`, 2.1.323): no
-// request of the person's was invalid, so it is said as what it is.
-const refusalSentence = "Claude Code's model declined to answer this; rephrase the request, or choose another model."
+// request of the person's was invalid, so it is said as what it is. The
+// model's own words follow it (failure).
+const refusalSentence = "Claude Code's model declined to answer this; rephrase the request, or choose another model"
 
-// limitSentence says a rate limit, and when it lifts when the harness said
-// (rejectedUntil).
+// limitSentence is the driver's kind for a rate limit, with when it lifts
+// when the harness said (rejectedUntil).
 func limitSentence(resets int64) string {
-	return "Claude Code reported a rate limit; " + brainwire.UntilWords(resets) + "."
+	if resets <= 0 {
+		return "Claude Code reported a rate limit"
+	}
+	return "Claude Code reported a rate limit; " + brainwire.UntilWords(resets)
 }
 
 // rejectedUntil is when a limit lifts by a `rate_limit_event`'s
@@ -418,25 +422,25 @@ func rejectedUntil(info json.RawMessage) int64 {
 	return int64(limit.Resets)
 }
 
-// errorSentence is the driver's own words for an error of the harness's:
-// the harness's words (a sign-in prompt among them) never leave the box.
-// An account's error says only what the type tells: the account or key
-// the program ran with was refused, its sign-in or a key in its
-// environment, never which one; the Codex driver says it alike.
+// errorSentence is the driver's one-line kind of an error of the
+// harness's, which the harness's own words follow (failure). An account's
+// error says only what the type tells: the account or key the program ran
+// with was refused, its sign-in or a key in its environment; the Codex
+// driver says it alike.
 func errorSentence(kind string) string {
 	switch kind {
 	case "authentication":
-		return "The account or key Claude Code used was refused; check its sign-in on the program's terminal, or a key in its settings."
+		return "The account or key Claude Code used was refused; check its sign-in on the program's terminal, or a key in its settings"
 	case "rate_limited":
 		return limitSentence(0)
 	case "overloaded":
-		return "Claude Code reported its provider overloaded; ask again later."
+		return "Claude Code reported its provider overloaded"
 	case "invalid_request":
-		return "Claude Code refused the request as invalid."
+		return "Claude Code refused the request as invalid"
 	case "unknown_model":
-		return "Claude Code does not know the model asked for."
+		return "Claude Code does not know the model asked for"
 	}
-	return "Claude Code reported an error of its provider."
+	return "Claude Code reported an error of its provider"
 }
 
 // harnessLine is one line of the harness's output, as far as the driver

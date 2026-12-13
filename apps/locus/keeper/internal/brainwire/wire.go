@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package brainwire is the brain wire, version 11, a driver's side, for
+// Package brainwire is the brain wire, version 12, a driver's side, for
 // every brain driver (cmd/cyfr-claude-code, cmd/cyfr-codex, cmd/cyfr-acp):
 // tests/fixtures/brain_wire.json defines it (its "comment") and binds this
 // package and the holder (Opus.Brain.Wire) to the same lines. Commands come
@@ -31,7 +31,7 @@ import (
 )
 
 const (
-	Version      = 11
+	Version      = 12
 	MaxLineBytes = 1 << 20
 	MaxIDBytes   = 256
 	MaxList      = 1000
@@ -238,16 +238,119 @@ func StrictUnmarshal(data []byte, v any) error {
 	return nil
 }
 
-// UntilWords say when a limit a program reported lifts, `resets` its Unix
-// time in seconds: "it lifts at 11:16 UTC on 24 November 2026", or "ask
-// again later" when the program named none (0). The drivers' own words:
-// the person reads them in a turn's error, and their time zone is not the
-// box's to know, so the time is UTC.
+// UntilWords say when a limit lifts by a reset the program gave as a
+// field, `resets` its Unix time in seconds: "it lifts at 11:16 UTC on 24
+// November 2026". The person's time zone is not the box's to know, so the
+// time is UTC. A driver asks it only of a reset the program named.
 func UntilWords(resets int64) string {
-	if resets <= 0 {
-		return "ask again later"
-	}
 	return "it lifts at " + time.Unix(resets, 0).UTC().Format("15:04 UTC on 2 January 2006")
+}
+
+// Reason is the text of a refusal or a turn's error: the driver's one-line
+// `kind`, then the program's own words, its output's last lines, after a
+// colon; the kind alone, ended, when the program said nothing. The words
+// are plain text (plain) and the whole, cutMark included, is at most
+// MaxDetailBytes bytes. Text that is not UTF-8 reads with each stray byte
+// as U+FFFD.
+func Reason(kind string, words []byte) string {
+	return reasonWithin(kind, words, MaxDetailBytes)
+}
+
+// reasonWithin is Reason held to `bound` bytes. The driver cannot mask a
+// credential and the holder knows one by its head, so no cut takes a head
+// and leaves its value. Words past the bound lose whole units from their
+// start, where a program says least about why it stopped: a unit is a line
+// with its continuations, each line after it that begins with a space or a
+// tab or is blank (a folded header's value among them). cutMark then stands
+// on a line of its own where the units stood. When the one last unit alone
+// is past the bound, it keeps its start and loses its end, cut between two
+// characters, cutMark at the end: a value cut at its tail still follows its
+// head. The wire's vector holds examples (its "reason_cut").
+func reasonWithin(kind string, words []byte, bound int) string {
+	text := strings.TrimSpace(plain(strings.ToValidUTF8(string(words), "\uFFFD")))
+	if text == "" {
+		return kind + "."
+	}
+	lead := kind + ": "
+	room := bound - len(lead)
+	if len(text) <= room {
+		return lead + text
+	}
+	last := 0
+	for i := 1; i < len(text); i++ {
+		if text[i-1] != '\n' || text[i] == ' ' || text[i] == '\t' || text[i] == '\n' {
+			continue
+		}
+		if len(text)-i <= room-len(cutMark)-1 {
+			return lead + cutMark + "\n" + text[i:]
+		}
+		last = i
+	}
+	if last > 0 {
+		lead, room = lead+cutMark+"\n", room-len(cutMark)-1
+	}
+	text = text[last:]
+	cut := max(room-len(cutMark), 0)
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return lead + text[:cut] + cutMark
+}
+
+// cutMark stands in a reason for the words a cut left out.
+const cutMark = "…"
+
+// plain is a program's words with a terminal's control sequences taken
+// out, a CSI (ESC [, its parameters, its final byte), an OSC (ESC ], to a
+// BEL or ESC \) and any other escape (ESC, its intermediates, its final
+// byte), and every control character but a newline and a tab (C0, DEL,
+// C1), so no reader of a reason has to.
+func plain(text string) string {
+	var b strings.Builder
+	for i := 0; i < len(text); {
+		r, size := utf8.DecodeRuneInString(text[i:])
+		switch {
+		case r == 0x1b:
+			size = escape(text[i:])
+		case r == '\n' || r == '\t':
+			b.WriteRune(r)
+		case r < 0x20 || r >= 0x7f && r <= 0x9f:
+		default:
+			b.WriteString(text[i : i+size])
+		}
+		i += size
+	}
+	return b.String()
+}
+
+// escape is the length of the terminal sequence `s` starts with, its ESC
+// first: an unended one runs to the end of `s`.
+func escape(s string) int {
+	j := 1
+	switch {
+	case len(s) > 1 && s[1] == '[':
+		for j = 2; j < len(s) && s[j] >= 0x20 && s[j] <= 0x3f; j++ {
+		}
+		if j < len(s) && s[j] >= 0x40 && s[j] <= 0x7e {
+			j++
+		}
+	case len(s) > 1 && s[1] == ']':
+		for j = 2; j < len(s); j++ {
+			if s[j] == 0x07 {
+				return j + 1
+			}
+			if s[j] == 0x1b && j+1 < len(s) && s[j+1] == '\\' {
+				return j + 2
+			}
+		}
+	default:
+		for ; j < len(s) && s[j] >= 0x20 && s[j] <= 0x2f; j++ {
+		}
+		if j < len(s) && s[j] >= 0x30 && s[j] <= 0x7e {
+			j++
+		}
+	}
+	return j
 }
 
 // Str is a member a read message holds as a string, or "".

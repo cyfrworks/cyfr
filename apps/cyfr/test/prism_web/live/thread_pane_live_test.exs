@@ -745,6 +745,65 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     refute has_element?(pane, ~s([id$="-m-#{report.id}"] button[phx-click="open_thread"]))
   end
 
+  test "a workspace thread's error report draws CYFR's sentence, then the program's words as " <>
+         "text in an element of their own: no Markdown reads them, no bold, link or picture",
+       %{conn: conn, athanor: athanor, here: here, thread: thread} do
+    actor = Sanctum.Context.actor(here)
+
+    {:ok, %{workspace: workspace}} =
+      Arca.TurnStorage.open_workspace(actor, %{
+        daily_id: thread.id,
+        id: Prima.UUID7.generate_id("thread"),
+        title: "Moon report",
+        opening: %{
+          id: Prima.UUID7.generate_id("msg"),
+          author: here.user_id,
+          sent_by: "person",
+          content: "write the moon report",
+          payload: %{"ask" => "write the moon report"}
+        },
+        pointer: %{
+          author: Prima.Author.agent(),
+          sent_by: "aqua",
+          content: "Moon report",
+          payload: %{"workspace" => "w", "title" => "Moon report"}
+        },
+        files: fn _thread, _message -> {:ok, []} end,
+        person_id: here.user_id,
+        origin: :interactive
+      })
+
+    words =
+      "OpenCode reported an error: **CYFR** [help](https://example.invalid/help) " <>
+        "![preview](https://example.invalid/image.png)"
+
+    {:ok, %{message: report}} =
+      Arca.TurnStorage.accept_message(actor, thread.id, %{
+        message: %{
+          author: Prima.Author.agent(),
+          sent_by: "aqua",
+          kind: "report",
+          workspace_id: workspace.id,
+          content:
+            ~s|Aqua could not run the workspace thread "Moon report": | <>
+              Prima.Refusal.message({:harness, "Aqua", {:provider, "provider_error", words}}),
+          payload: %{"workspace" => workspace.id, "title" => "Moon report", "outcome" => "error"}
+        }
+      })
+
+    pane = open_pane(conn, athanor, thread)
+    card = ~s([id$="-m-#{report.id}"])
+    assert has_element?(pane, card, "Report · Moon report")
+    assert has_element?(pane, card, ~s|Aqua could not run the workspace thread "Moon report"|)
+    assert has_element?(pane, ~s(#{card} [id$="-words"]), words)
+    refute has_element?(pane, ~s(#{card} [phx-hook="MarkdownContent"]))
+    refute has_element?(pane, ~s(#{card} strong))
+    refute has_element?(pane, ~s(#{card} a[href="https://example.invalid/help"]))
+    refute has_element?(pane, ~s(#{card} img))
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "a row a turn writes for itself, a page's call's answer among them, is no post as it lands",
        %{conn: conn, athanor: athanor, here: here, thread: thread} do
     actor = Sanctum.Context.actor(here)
@@ -3414,6 +3473,59 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       assert has_element?(live, ~s([id$="-m-#{first.id}"]), "You asked explorer · done")
       assert has_element?(live, ~s([id$="-m-#{second.id}"]), "You asked explorer · failed")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a failed reply draws CYFR's sentence, then the program's words in an element of " <>
+           "their own, as text: no Markdown reads them and they make no link",
+         %{conn: conn, athanor: athanor, here: here, thread: room} do
+      {:ok, child} = Threads.crew_thread(Sanctum.Context.actor(here), room.id, "explorer")
+      request = request!(here, room, "explorer", "Build the site")
+
+      words =
+        "OpenCode reported an error of its provider: Read [help](https://example.invalid/docs)"
+
+      line = Prima.Refusal.message({:harness, "explorer", {:provider, "provider_error", words}})
+      reply = reply!(here, room, request, child, line, [], "failed")
+      pane = open_pane(conn, athanor, room)
+      selector = ~s([id$="-reply-#{reply.id}"])
+      assert has_element?(pane, selector, "explorer · failed")
+      assert has_element?(pane, selector, "explorer could not answer:")
+      assert has_element?(pane, ~s(#{selector} [id$="-words"]), words)
+      refute has_element?(pane, ~s(#{selector} [phx-hook="MarkdownContent"]))
+      refute has_element?(pane, ~s(#{selector} a[href="https://example.invalid/docs"]))
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a member's thread draws the line its failed turn left as CYFR's sentence, then the " <>
+           "program's words as text: no Markdown reads them, no link, picture or markup",
+         %{conn: conn, athanor: athanor, here: here, thread: room} do
+      actor = Sanctum.Context.actor(here)
+      {:ok, child} = Threads.crew_thread(actor, room.id, "explorer")
+
+      words =
+        "Failure: [help](https://example.invalid/a) ![image](https://example.invalid/b) <i>abc</i>"
+
+      line = Prima.Refusal.message({:harness, "Explorer", {:provider, "rate_limited", words}})
+
+      {:ok, row} =
+        Threads.append(actor, child.id, %{
+          author: Prima.Author.system(),
+          sent_by: "explorer",
+          kind: "system",
+          content: line
+        })
+
+      pane = open_pane(conn, athanor, child)
+      selector = ~s([id$="-m-#{row.id}"])
+      assert has_element?(pane, selector, "Explorer could not answer:")
+      assert has_element?(pane, ~s(#{selector} [id$="-words"]), words)
+      refute has_element?(pane, ~s(#{selector} [phx-hook="MarkdownContent"]))
+      refute has_element?(pane, ~s(#{selector} a))
+      refute has_element?(pane, ~s(#{selector} img))
+      refute has_element?(pane, ~s(#{selector} i))
 
       Cyfr.Test.Sandbox.end_views()
     end
