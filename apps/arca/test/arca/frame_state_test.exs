@@ -950,7 +950,10 @@ defmodule Arca.FrameStateTest do
       # Each visit's window was open, and its put admitted, before the end.
       revoked = board_share!(owner)
       revoked_visit = visit!(visitor, revoked)
-      {:ok, _} = Arca.Shares.revoke(owner.actor, revoked.id)
+
+      {:ok, _} =
+        Arca.Shares.revoke(owner.actor, revoked.id, Map.take(revoked, [:audience, :thread_id]))
+
       assert {:error, :not_found} = frame_put(visitor.actor, revoked_visit, scope, "k", 1, 0)
 
       narrowed = board_share!(owner)

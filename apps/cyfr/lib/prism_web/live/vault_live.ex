@@ -78,7 +78,9 @@ defmodule PrismWeb.VaultLive do
   an active one changes its audience (`share.set_audience`, naming the
   audience the row showed as `expected`; a widening asks a fresh
   confirmation through the page's layer), its caps (`share.set_caps`) and
-  is revoked (`share.revoke`). "Shared with you" lists what
+  is revoked (`share.revoke`, naming the audience its dialog showed as
+  `expected`; one moved since is refused and the dialog asks again,
+  naming the share as it now reads). "Shared with you" lists what
   `share.offered` answers and nothing more: each share's provider, kind
   and destination, "Shared by" its owner's name, and the person's own use
   today. Both sections read again on every `Cyfr.Bus.shares/0`
@@ -555,40 +557,25 @@ defmodule PrismWeb.VaultLive do
     end
   end
 
-  def handle_event("ask_share_revoke", %{"id" => id}, socket) do
-    case Enum.find(socket.assigns.shares, &(&1.id == id)) do
-      nil ->
-        {:noreply, socket}
+  def handle_event("ask_share_revoke", %{"id" => id}, socket),
+    do: {:noreply, ask_share_revoke(socket, id)}
 
-      share ->
-        named =
-          "#{source_words(share, socket.assigns.entries)}, " <>
-            audience_words(share, socket.assigns.threads)
-
-        {:noreply,
-         SystemLayer.ask(socket, %{
-           title: "Revoke the share of #{named}?",
-           sentence:
-             "The next request through it is refused, and what was allowed to use it asks again.",
-           label: "Revoke share",
-           event: "share_revoke",
-           params: %{"id" => id}
-         })}
-    end
+  # The revoke carries the audience its dialog named as `expected`: a share
+  # moved since is the operation's refusal, and nothing is revoked.
+  def handle_event("share_revoke", %{"id" => id} = params, socket) do
+    args = %{"share_id" => id, "expected" => shown_audience(params)}
+    share_call(socket, {:share_revoke, id}, "share/revoke", args)
   end
-
-  def handle_event("share_revoke", %{"id" => id}, socket),
-    do: share_call(socket, {:share_revoke, id}, "share/revoke", %{"share_id" => id})
 
   # The audience chosen, sent beside the one the row showed as `expected`:
   # a share whose audience moved since is the operation's conflict, and
   # nothing is saved. The row's own audience chosen again sends nothing.
   def handle_event("share_audience", %{"share_id" => id, "audience" => chosen} = params, socket) do
     expected =
-      case params["expected_audience"] do
-        "thread" -> %{"audience" => "thread", "thread_id" => params["expected_thread_id"]}
-        audience -> %{"audience" => audience}
-      end
+      shown_audience(%{
+        "audience" => params["expected_audience"],
+        "thread_id" => params["expected_thread_id"]
+      })
 
     with false <- chosen == Share.audience_value(expected),
          {:ok, audience} <- Share.audience(chosen, socket.assigns.threads) do
@@ -829,9 +816,48 @@ defmodule PrismWeb.VaultLive do
         {:noreply, socket}
 
       {:error, reason, socket} ->
-        {:noreply, socket |> fetch_shares() |> put_flash(:error, "Not saved: #{fmt(reason)}")}
+        socket = socket |> fetch_shares() |> put_flash(:error, "Not saved: #{fmt(reason)}")
+        {:noreply, ask_again(socket, tag, reason)}
     end
   end
+
+  # A revoke refused because the share changed since its dialog was shown
+  # asks again, naming the share as it now reads.
+  defp ask_again(socket, {:share_revoke, id}, {:conflict, _sentence}),
+    do: ask_share_revoke(socket, id)
+
+  defp ask_again(socket, _tag, _reason), do: socket
+
+  # Revoke asked on the page's card, naming the share's source and the
+  # audience it holds as the page read it; the yes sends that audience.
+  defp ask_share_revoke(socket, id) do
+    case Enum.find(socket.assigns.shares, &(&1.id == id)) do
+      nil ->
+        socket
+
+      share ->
+        named =
+          "#{source_words(share, socket.assigns.entries)}, " <>
+            audience_words(share, socket.assigns.threads)
+
+        SystemLayer.ask(socket, %{
+          title: "Revoke the share of #{named}?",
+          sentence:
+            "The next request through it is refused, and what was allowed to use it asks again.",
+          label: "Revoke share",
+          event: "share_revoke",
+          params: %{"id" => id, "audience" => share.audience, "thread_id" => share.thread_id}
+        })
+    end
+  end
+
+  # The audience a row or dialog showed, as the share operations name it:
+  # a thread with its id, or everyone with none. An absent one is sent as
+  # absent, for the operation to refuse.
+  defp shown_audience(%{"audience" => "thread", "thread_id" => thread_id}),
+    do: %{"audience" => "thread", "thread_id" => thread_id}
+
+  defp shown_audience(params), do: %{"audience" => params["audience"]}
 
   defp share_done({:share_revoke, _id}), do: "Share revoked."
   defp share_done({:share_audience, _id}), do: "Audience saved."

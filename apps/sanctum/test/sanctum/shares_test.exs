@@ -373,7 +373,7 @@ defmodule Sanctum.SharesTest do
   end
 
   defp revoke!(owner, share) do
-    :ok = Shares.revoke(owner, share.id)
+    :ok = Shares.revoke(owner, share.id, Map.take(share, [:audience, :thread_id]))
     id = share.id
     assert_received {:share, :revoked, %{share_id: ^id}}
     :ok
@@ -975,7 +975,7 @@ defmodule Sanctum.SharesTest do
               Map.merge(ids, %{audience: "everyone", expected: @everyone})
             ),
             Shares.set_caps(elsewhere, Map.put(ids, :person_daily, 1)),
-            Shares.revoke(elsewhere, share.id)
+            Shares.revoke(elsewhere, share.id, Map.take(share, [:audience, :thread_id]))
           ] do
         assert answer == {:error, :not_own_athanor}
       end
@@ -1308,7 +1308,7 @@ defmodule Sanctum.SharesTest do
       share = share!(terry, entry)
       assert {:ok, @secret} = resolve(alice, share)
 
-      assert :ok = Shares.revoke(terry, share.id)
+      assert :ok = Shares.revoke(terry, share.id, Map.take(share, [:audience, :thread_id]))
 
       assert {:error, :not_offered} = resolve(alice, share)
       assert counts(terry, share) == %{people: %{alice.user_id => 1}, total: 1}
@@ -1384,7 +1384,7 @@ defmodule Sanctum.SharesTest do
                  expected: @everyone
                })
 
-      assert :ok = Shares.revoke(terry, id)
+      assert :ok = Shares.revoke(terry, id, %{audience: "thread", thread_id: traders.id})
 
       for kind <- [:created, :caps, :audience, :revoked] do
         assert_received {:share, ^kind, metadata}

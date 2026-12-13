@@ -790,7 +790,8 @@ defmodule Arca.VaultStorageTest do
           thread_id: traders.id
         })
 
-      {:ok, _} = Arca.Shares.revoke(terry.actor, revoked.id)
+      {:ok, _} =
+        Arca.Shares.revoke(terry.actor, revoked.id, Map.take(revoked, [:audience, :thread_id]))
 
       assert {:ok, %{rebound_share_ids: rebound}} =
                VaultStorage.move_binding(
@@ -826,7 +827,8 @@ defmodule Arca.VaultStorageTest do
       assert id == entry.id
       assert status_of(terry.actor, entry.id).attach_only == true
 
-      {:ok, _} = Arca.Shares.revoke(terry.actor, share.id)
+      {:ok, _} =
+        Arca.Shares.revoke(terry.actor, share.id, Map.take(share, [:audience, :thread_id]))
 
       assert {:ok, %{rebound_share_ids: []}} =
                VaultStorage.move_binding(
@@ -868,7 +870,9 @@ defmodule Arca.VaultStorageTest do
       end
 
       # Once no active share names the entry, the same move lands.
-      {:ok, _} = Arca.Shares.revoke(terry.actor, share.id)
+      {:ok, _} =
+        Arca.Shares.revoke(terry.actor, share.id, Map.take(share, [:audience, :thread_id]))
+
       {:ok, parsed} = Prima.Destination.from_map(%{"hosts" => ["api.openai.com"]})
 
       assert {:ok, %{rebound_share_ids: []}} =

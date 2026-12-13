@@ -91,7 +91,8 @@ defmodule Arca.ShareUsageTest do
       assert {:error, :not_found} =
                ShareUsage.claim(other.actor, share.id, "usr_alice", @everyone)
 
-      {:ok, _} = Arca.Shares.revoke(terry.actor, share.id)
+      {:ok, _} =
+        Arca.Shares.revoke(terry.actor, share.id, Map.take(share, [:audience, :thread_id]))
 
       assert {:error, {:share_unavailable, "revoked"}} =
                ShareUsage.claim(terry.actor, share.id, "usr_bea", @everyone)

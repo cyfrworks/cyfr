@@ -1269,7 +1269,8 @@ defmodule Cyfr.TelemetryBridgeTest do
       # The recipient is a process of its own, as Alice's page is.
       alice = relay(Bus.shares())
 
-      assert :ok = Sanctum.Shares.revoke(owner, share.id)
+      assert :ok =
+               Sanctum.Shares.revoke(owner, share.id, Map.take(share, [:audience, :thread_id]))
 
       topic = Bus.shares()
       share_id = share.id

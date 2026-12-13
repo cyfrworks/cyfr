@@ -981,7 +981,14 @@ defmodule Prism.FramesTest do
     } do
       own = installed!(visitor, "clock", %{"entry" => "index.html"})
       t = Frames.launch(visitor, Frames.new(), own)
-      {:ok, _} = Arca.Shares.revoke(Sanctum.Context.actor(owner), share.id)
+
+      {:ok, _} =
+        Arca.Shares.revoke(
+          Sanctum.Context.actor(owner),
+          share.id,
+          Map.take(share, [:audience, :thread_id])
+        )
+
       t = Frames.visit(visitor, t, share.id, visit)
 
       assert Frames.get(t, {:full, share.id}) == nil
@@ -1003,7 +1010,13 @@ defmodule Prism.FramesTest do
       t = Frames.launch(visitor, t, own)
       %{state: :frozen, credential_id: id} = Frames.get(t, key)
 
-      {:ok, _} = Arca.Shares.revoke(Sanctum.Context.actor(owner), share.id)
+      {:ok, _} =
+        Arca.Shares.revoke(
+          Sanctum.Context.actor(owner),
+          share.id,
+          Map.take(share, [:audience, :thread_id])
+        )
+
       t = Frames.visit(visitor, t, share.id, visit)
 
       assert Frames.get(t, key) == nil

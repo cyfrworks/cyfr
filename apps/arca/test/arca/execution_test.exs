@@ -1421,7 +1421,8 @@ defmodule Arca.ExecutionTest do
 
     test "a revoke committed before admission refuses it, with no run and no charge",
          %{terry: terry, share: share, frame: frame} do
-      {:ok, _} = Arca.Shares.revoke(terry.actor, share.id)
+      {:ok, _} =
+        Arca.Shares.revoke(terry.actor, share.id, Map.take(share, [:audience, :thread_id]))
 
       {answer, id} = visit_root(terry, share, frame, @everyone)
 

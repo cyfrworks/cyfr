@@ -1725,6 +1725,56 @@ defmodule PrismWeb.VaultLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A revoke takes the share its dialog named: one moved in another tab
+    # while the dialog stood open, with a new share taking the audience it
+    # left, is refused as changed, nothing is revoked, and the dialog asks
+    # again naming the share as it now is.
+    test "a revoke takes the share its dialog named, and one moved since is refused and " <>
+           "asked again as it is" do
+      %{terry: terry, traders: traders} = traders!()
+      market = key!(terry, "market key", @market)
+      moving = share!(terry, market, %{"audience" => "everyone"})
+      {view, _} = vault!(terry)
+
+      view |> element(by_you(moving) <> ~s( [data-test="share-revoke"])) |> render_click()
+      assert ask_card(view).title == "Revoke the share of market key, shared with everyone?"
+
+      assert {:ok, _} =
+               Sanctum.Gate.call_external("share", terry.ctx, %{
+                 "action" => "set_audience",
+                 "share_id" => moving.id,
+                 "expected" => %{"audience" => "everyone"},
+                 "audience" => "thread",
+                 "thread_id" => traders.id
+               })
+
+      replacement = share!(terry, market, %{"audience" => "everyone"})
+
+      wait_until(
+        fn ->
+          has_element?(view, by_you(replacement)) and
+            has_element?(view, by_you(moving), traders_name(traders))
+        end,
+        2_000,
+        "both shares"
+      )
+
+      assert ask_card(view).title == "Revoke the share of market key, shared with everyone?"
+      answer_ask(view)
+
+      assert render(view) =~ "The share changed since it was shown, so nothing was revoked."
+      refute has_element?(view, by_you(moving) <> ~s([data-status="revoked"]))
+      refute has_element?(view, by_you(replacement) <> ~s([data-status="revoked"]))
+
+      assert ask_card(view).title ==
+               "Revoke the share of market key, shared with #{traders_name(traders)}?"
+
+      answer_ask(view)
+      assert has_element?(view, by_you(moving) <> ~s([data-status="revoked"]))
+      refute has_element?(view, by_you(replacement) <> ~s([data-status="revoked"]))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # A tincture of the owner's own athanor, `t:local.<name>`, as the
     # registry holds one installed.
     defp vault_tincture!(%{ctx: ctx}, name) do

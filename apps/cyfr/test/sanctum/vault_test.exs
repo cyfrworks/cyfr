@@ -1605,7 +1605,8 @@ defmodule Sanctum.VaultTest do
       revoked =
         Arca.Test.Shares.share!(terry.actor, view.id, %{audience: "thread", thread_id: traders.id})
 
-      {:ok, _} = Arca.Shares.revoke(terry.actor, revoked.id)
+      {:ok, _} =
+        Arca.Shares.revoke(terry.actor, revoked.id, Map.take(revoked, [:audience, :thread_id]))
 
       other = create!(ctx, %{fields: %{"key" => "v1"}, destination: @shared, disclose: false})
       elsewhere = Arca.Test.Shares.share!(terry.actor, other.id)
