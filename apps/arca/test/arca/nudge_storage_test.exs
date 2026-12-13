@@ -304,7 +304,6 @@ defmodule Arca.NudgeStorageTest do
 
       after_it = thread(actor, workspace.id)
       assert after_it.workspace_state == "open"
-      assert after_it.workspace_outcome == nil
       assert Threads.unread(actor, after_it) == {:ok, unread}
 
       # Its turn is the thread's work, and no second nudge comes while it
@@ -493,10 +492,14 @@ defmodule Arca.NudgeStorageTest do
       workspace = at_rest!(actor, daily)
       turn = running!(actor, workspace)
       needs_you!(actor, turn)
+      # The report is the turn's last word; its loop then ends it, and the
+      # thread only waits on its person.
+      cancel!(actor, turn)
       :ok = aged!(actor)
       assert {:error, {:workspace_state, "needs_you"}} = nudge(actor, workspace, held)
 
       answer!(actor, workspace)
+      turn = running!(actor, workspace)
       :ok = aged!(actor)
       step = model_step!(actor, turn, "k2")
       {:ok, _} = TurnStorage.dispatch_step(actor, step.id, Map.put(@grant, :fence, turn.fence))
@@ -703,7 +706,7 @@ defmodule Arca.NudgeStorageTest do
         )
 
       :ok = aged!(actor)
-      assert {:error, :busy} = nudge(actor, held_back, held)
+      assert {:error, {:workspace_state, "stopped"}} = nudge(actor, held_back, held)
       assert nudges(actor, held_back.id) == []
     end
 
@@ -785,10 +788,11 @@ defmodule Arca.NudgeStorageTest do
       {:ok, %{turn: turn}} = nudge(actor, workspace, held)
       assert {:ok, true} = TurnStorage.line_stands(actor, turn)
 
-      # How its work ended, recorded while it waited to start: what the
-      # rule reads once nothing else runs.
-      from(c in Thread, where: c.id == ^workspace.id)
-      |> Arca.Repo.update_all(set: [workspace_outcome: "done"])
+      # How its work ended, recorded on an earlier turn's own row while it
+      # waited to start, past every row of the thread: what the rule reads
+      # once nothing else runs.
+      from(t in Arca.Schemas.Turn, where: t.thread_id == ^workspace.id and t.id != ^turn.id)
+      |> Arca.Repo.update_all(set: [ended_as: "done", ended_seq: 1_000_000, ended_order: 1])
 
       assert {:ok, false} = TurnStorage.line_stands(actor, turn)
       assert {:ok, true} = TurnStorage.line_stands(actor, running!(actor, daily))

@@ -2687,6 +2687,12 @@ defmodule Aqua.RunnerTest do
           turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
         })
 
+      {:ok, done} =
+        Tape.start_turn(ctx, done, %{
+          grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
+          recovery_limit: 3
+        })
+
       {:ok, _} = Tape.report_workspace(ctx, done, "done", %{summary: "Done."})
       {:ok, _} = Tape.finish(ctx, done, "cancelled", %{error: "stopped"})
       before = thread_state(ctx, ws.id)

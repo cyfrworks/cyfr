@@ -669,6 +669,13 @@ defmodule PrismWeb.AquaPanelLiveTest do
         turn: %{agent: "aqua", requested_by: me.user_id, origin: :interactive}
       })
 
+    # Running, as the loop runs a turn that reports.
+    {:ok, turn} =
+      Aqua.Tape.start_turn(me, turn, %{
+        grant: Cyfr.Test.AttemptFixtures.grant(me.athanor_id),
+        recovery_limit: 3
+      })
+
     {:ok, post} =
       Aqua.Tape.post(me, turn, %{
         id: Prima.UUID7.generate_id("msg"),
