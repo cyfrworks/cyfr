@@ -1466,8 +1466,9 @@ defmodule Arca.WorkspaceStateOrdersTest do
 
   # 1 is a card, which no event here writes. 2: work that can run reads
   # Working; 3: a paused turn reads Stopped, whatever waits behind it; 4:
-  # the newest ending inside the window, ties error, then stopped, then
-  # done; 5: Working when nothing ended it.
+  # the newest ending inside the window, where at one position P's own
+  # ending decides and C's endings tie error, then stopped, then done; 5:
+  # Working when nothing ended it.
   defp oracle(model) do
     cond do
       live?(model) -> "open"
@@ -1498,16 +1499,16 @@ defmodule Arca.WorkspaceStateOrdersTest do
   defp newest(model) do
     endings =
       for(
-        %{ending: {ending, at}} <- Map.values(model.turns),
+        %{who: who, ending: {ending, at}} <- Map.values(model.turns),
         at >= model.window,
-        do: {at, ending}
+        do: {at, if(who == :p, do: 1, else: 0), ending}
       ) ++
         for %{status: "expired", seq: seq} <- model.requests,
             seq >= model.window,
-            do: {seq, "stopped"}
+            do: {seq, 0, "stopped"}
 
-    case Enum.max_by(endings, fn {at, ending} -> {at, rank(ending)} end, fn -> nil end) do
-      {_at, ending} -> ending
+    case Enum.max_by(endings, fn {at, own, ending} -> {at, own, rank(ending)} end, fn -> nil end) do
+      {_at, _own, ending} -> ending
       nil -> nil
     end
   end

@@ -109,12 +109,17 @@ defmodule Arca.TurnStorage do
        in a thread that holds none;
     3. `stopped` while a turn is paused, at an unknown outcome waiting on
        its person, whatever waits behind it;
-    4. the newest ending inside the window, ties `error`, then `stopped`,
-       then `done`;
+    4. the newest ending inside the window; at one position the
+       workspace thread's own endings decide, a crew member's only where
+       it has none there, so the thread never reads other than the report
+       the person was given for the same work; each side ties `error`,
+       then `stopped`, then `done`;
     5. `open` when nothing ended it.
 
   A turn of a page's call (`page_call`) is never the thread's work and
-  never speaks for it (`work_state!/3`). A crew member's answer to a
+  never speaks for it (`work_state!/3`), whoever wrote the call. The
+  thread's newest work, which its cause continues (`workspace_cause/2`),
+  is read by the same definition. A crew member's answer to a
   request the person's stop ended is a row that opens no turn and steers
   none, whatever the thread reads when it lands (`accept_message/3`).
 
@@ -1366,12 +1371,16 @@ defmodule Arca.TurnStorage do
   #     turn in a room that holds none;
   #   * `paused?`: a paused turn there, waiting on its person;
   #   * `ending`: the newest ending inside the window, by the room's
-  #     position, ties `error`, then `stopped`, then `done`: each turn's
-  #     own record (`ended_as`, `ended_seq`), an opening refused for good
-  #     (`error`) and a request or opening the person's stop ended
-  #     (`stopped`), each at its own position. A refused opening's row
-  #     stands before every turn's ending recorded at its position, which
-  #     was written while it was already there.
+  #     position: each turn's own record (`ended_as`, `ended_seq`), an
+  #     opening refused for good (`error`) and a request or opening the
+  #     person's stop ended (`stopped`), each at its own position. At one
+  #     position the room's own endings decide, its turns' and its
+  #     openings', so the state never says other than the report the
+  #     person was given for the same work; a crew member's ending, or a
+  #     request the stop ended, decides only where the room has none
+  #     there. Each side ties `error`, then `stopped`, then `done`. A
+  #     refused opening's row stands before every turn's ending recorded
+  #     at its position, which was written while it was already there.
   #
   # `except` names one turn read as though it were not there.
   # arca:db-raise-ok inside the caller's transaction
@@ -1425,16 +1434,22 @@ defmodule Arca.TurnStorage do
           %{} -> false
         end)
 
+    # Each ending as {position, standing, ending}: a refused opening's row
+    # 0, a crew member's ending or an expired request 1, the room's own 2.
     endings =
       for(
-        %{ended_as: ending, ended_seq: seq} <- turns,
+        %{ended_as: ending, ended_seq: seq, thread_id: id} <- turns,
         is_binary(ending),
         seq >= window,
-        do: {seq, 1, ending}
+        do: {seq, if(id == room_id, do: 2, else: 1), ending}
       ) ++
-        for %{status: status, seq: seq} <- rows,
-            status in ["error", "expired"],
-            do: if(status == "error", do: {seq, 0, "error"}, else: {seq, 1, "stopped"})
+        for %{kind: kind, status: status, seq: seq} <- rows, status in ["error", "expired"] do
+          case {status, kind} do
+            {"error", _kind} -> {seq, 0, "error"}
+            {"expired", "opening"} -> {seq, 2, "stopped"}
+            {"expired", _request} -> {seq, 1, "stopped"}
+          end
+        end
 
     %{
       live?: live,
@@ -1449,7 +1464,7 @@ defmodule Arca.TurnStorage do
     }
   end
 
-  # Ties at one position of the room: `error`, then `stopped`, then `done`.
+  # Ties at one position and standing: `error`, then `stopped`, then `done`.
   defp rank("error"), do: 3
   defp rank("stopped"), do: 2
   defp rank("done"), do: 1

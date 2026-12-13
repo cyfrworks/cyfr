@@ -280,13 +280,15 @@ defmodule Arca.WorkspaceStateTest do
   describe "every writer of a row the rule reads settles the room" do
     test "deleting a stopped crew member's thread reads the Done left beside it",
          %{actor: a, w: w, t: t} do
-      {_, c} = ask!(a, w)
+      {request, c} = ask!(a, w)
       c = start!(a, c)
       finish!(a, t)
       next = start!(a, person_turn!(a, w))
-      {:ok, _} = stop(a, c.thread_id)
       {:ok, _} = report(a, next)
       finish!(a, next)
+      # The member's answer lands after the Done, so its stop is newer.
+      answer!(a, w, request)
+      {:ok, _} = stop(a, c.thread_id)
       assert state(a, w) == "stopped"
 
       {:ok, _} = Arca.ThreadStorage.delete(a, c.thread_id, grant(c))
@@ -359,7 +361,8 @@ defmodule Arca.WorkspaceStateTest do
   # that waits, which reads Needs you whatever else holds. C's writes come
   # first, so an ending of P's is never older than C's; C stopped and an
   # ending of P's written with no line of the thread between them stand at
-  # one position, where the tie reads `error`, then `stopped`, then `done`.
+  # one position, where the workspace thread's own turn's ending decides:
+  # P reported or done beside C stopped reads Finished, as P's report says.
   @table %{
     none: %{none: "open", running: "open", paused: "stopped", stopped: "open", plain: "open"},
     running: %{none: "open", running: "open", paused: "open", stopped: "open", plain: "open"},
@@ -370,13 +373,7 @@ defmodule Arca.WorkspaceStateTest do
       stopped: "stopped",
       plain: "stopped"
     },
-    reported: %{
-      none: "done",
-      running: "open",
-      paused: "stopped",
-      stopped: "stopped",
-      plain: "done"
-    },
+    reported: %{none: "done", running: "open", paused: "stopped", stopped: "done", plain: "done"},
     paused: %{
       none: "stopped",
       running: "open",
@@ -384,7 +381,7 @@ defmodule Arca.WorkspaceStateTest do
       stopped: "stopped",
       plain: "stopped"
     },
-    done: %{none: "done", running: "open", paused: "stopped", stopped: "stopped", plain: "done"},
+    done: %{none: "done", running: "open", paused: "stopped", stopped: "done", plain: "done"},
     error: %{none: "error", running: "open", paused: "stopped", stopped: "error", plain: "error"},
     stopped: %{
       none: "stopped",
