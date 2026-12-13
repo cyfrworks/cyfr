@@ -345,14 +345,10 @@ defmodule Opus.Schedules.StreamsTest do
 
       {late, worker} =
         held_after_first_read(fn ->
-          Compendium.Cascade.name_removed(
+          Compendium.Cascade.take(
             ctx,
-            %{
-              name: "review",
-              kind: "r",
-              publisher: "local"
-            },
-            [row.id]
+            %{name: "review", kind: "r", publisher: "local", version: "1.0.0"},
+            %{registrations: [row.id]}
           )
         end)
 
@@ -360,7 +356,7 @@ defmodule Opus.Schedules.StreamsTest do
       assert_receive %Schedules{kind: :removed}
 
       send(worker, :continue)
-      assert [] = Task.await(late, 10_000)
+      assert {:ok, %{taken: []}} = Task.await(late, 10_000)
       assert {:ok, %{status: "deleted"}} = Arca.CronSchedule.get(actor, row.id)
       refute_received %Schedules{}
     end
@@ -377,14 +373,10 @@ defmodule Opus.Schedules.StreamsTest do
                 call(ctx, %{"action" => "delete", "schedule_id" => row.id})
 
               :cascade ->
-                Compendium.Cascade.name_removed(
+                Compendium.Cascade.take(
                   ctx,
-                  %{
-                    name: "review",
-                    kind: "r",
-                    publisher: "local"
-                  },
-                  [row.id]
+                  %{name: "review", kind: "r", publisher: "local", version: "1.0.0"},
+                  %{registrations: [row.id]}
                 )
             end
           end)

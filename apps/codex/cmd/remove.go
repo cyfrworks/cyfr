@@ -94,8 +94,8 @@ var removeCmd = &cobra.Command{
 }
 
 // removalShown reads entry.removal's answer: the registrations it named,
-// by id, whether it said the standing answers are forgotten, and its
-// sentences.
+// by id, whether it said the standing answers are forgotten, the digest
+// of the shares it named, and its sentences.
 func removalShown(preview map[string]any) (ops.EntryDeleteArgsShown, []string, error) {
 	last, ok := preview["last"].(bool)
 	related, okRelated := preview["related"].([]any)
@@ -104,6 +104,10 @@ func removalShown(preview map[string]any) (ops.EntryDeleteArgsShown, []string, e
 		return ops.EntryDeleteArgsShown{}, nil, fmt.Errorf("CYFR's answer to what removing it takes is unreadable")
 	}
 	shown := ops.EntryDeleteArgsShown{Registrations: make([]string, 0, len(related)), Answers: last}
+	// The shares' digest binds the delete to the shares it named.
+	if digest, ok := preview["shares"].(string); ok {
+		shown.Shares = ops.Value(digest)
+	}
 	for _, item := range related {
 		row, _ := item.(map[string]any)
 		id, ok := row["id"].(string)

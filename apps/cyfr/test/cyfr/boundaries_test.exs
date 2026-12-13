@@ -821,12 +821,15 @@ defmodule Cyfr.BoundariesTest do
     # and for an opening's announcement of the shares a declared restore
     # revoked.
     test "the host reaches the shares for the usage sweep, the restore's announcement, the " <>
-           "shell's list of the tinctures shared with the person, a card's visit link and the " <>
-           "sharing sheet's chats alone" do
+           "shell's list of the tinctures shared with the person, a card's visit link, the " <>
+           "sharing sheet's chats and an uninstall's shares alone" do
       assert Boundaries.sanctum_exports()["Sanctum.Shares"] == [
                announce_each: 4,
                chats: 1,
+               of_tincture: 3,
                offered: 1,
+               revoke_tincture: 4,
+               revoked_with_tincture: 2,
                sweep_usage: 1,
                visit_in: 3
              ]
@@ -839,6 +842,9 @@ defmodule Cyfr.BoundariesTest do
             do: {module_name(path), function, arity}
 
       assert Enum.sort(reached) == [
+               {"Compendium.Cascade", :of_tincture, 3},
+               {"Compendium.Cascade", :revoke_tincture, 4},
+               {"Compendium.Registry", :revoked_with_tincture, 2},
                {"Cyfr.Instances.Owner", :announce_each, 4},
                {"Cyfr.RetentionScheduler", :sweep_usage, 1},
                {"PrismWeb.ShellLive", :offered, 1},
@@ -846,12 +852,18 @@ defmodule Cyfr.BoundariesTest do
                {"PrismWeb.SystemLayer.Share", :chats, 1}
              ]
 
-      assert [cyfr, console] =
+      assert [compendium, cyfr, console] =
                for(
                  %{into: "Sanctum", allow: allow} = row <- Boundaries.surfaces(),
                  "Sanctum.Shares" in allow,
                  do: row
                )
+
+      # An uninstall names a tincture's shares and revokes those it named.
+      assert "apps/cyfr/lib/compendium/**/*.ex" in compendium.from
+
+      assert compendium.reason =~
+               "(`Sanctum.Shares.of_tincture/3`, `Sanctum.Shares.revoke_tincture/4`)"
 
       assert "apps/cyfr/lib/cyfr/**/*.ex" in cyfr.from
 

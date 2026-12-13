@@ -450,6 +450,14 @@ defmodule PrismWeb.AquaLiveTest do
       assert versions_held(ctx, "kanban") == ["1.0.0"]
       refute has_element?(view, offer)
 
+      # What the pull pulled is said below the offers, as its owner
+      # answered it, once its row has gone.
+      assert has_element?(
+               view,
+               ~s(#aqua-canvases [data-test="pull-receipt"]),
+               "Pulled kanban 1.0.0."
+             )
+
       for key <- ["daily", "workspace"],
           do: assert({"t:local.kanban", "kanban"} in canvas_choices(view, key), key)
 
@@ -2349,12 +2357,26 @@ defmodule PrismWeb.AquaLiveTest do
         }
       })
 
-      # The install task answers under the focus it started with.
+      # The install task answers under the focus it started with, with the
+      # owner's receipt: the version it resolved and a dependency it could
+      # not pull, which the page says as a warning.
       tag = CyfrWeb.ContextGuard.capture(:sys.get_state(view.pid).socket)
-      send(view.pid, {:brain_installed, tag, ref, {:ok, %{}}})
+
+      send(
+        view.pid,
+        {:brain_installed, tag, ref,
+         {:ok, %{entry_ref: "r:local.openai:1.0.0", failed_pulls: ["r:local.tokenizer:2.0.0"]}}}
+      )
 
       html = settled_render(view)
-      assert html =~ "Installed #{ref}."
+      assert html =~ "Pulled openai 1.0.0."
+
+      assert has_element?(
+               view,
+               ~s(#aqua-card-aqua [data-test="pull-receipt-failed"][role="alert"]),
+               "Could not pull its dependency tokenizer 2.0.0"
+             )
+
       refute has_element?(view, "#aqua-card-aqua", "not installed here yet")
       assert has_element?(view, "#aqua-card-aqua", "the model has no key yet")
       refute has_element?(view, "#aqua-card-aqua button[phx-click=install_brain]")
@@ -4694,13 +4716,23 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(view, "#prompt-editor textarea[name=content]")
 
       # A click into the textarea must not cancel: no cancel binding sits on
-      # an ancestor of the content — the backdrop is a sibling, and Escape
-      # is bound to the dialog's own root.
+      # an ancestor of the content — the backdrop is a sibling. Escape is
+      # the dialog's own cancel, which its hook answers with the editor's
+      # cancel (`data-cancel`), so the editor closes as its Cancel closes it.
       refute has_element?(view, "#prompt-editor[phx-click]")
       refute has_element?(view, "#prompt-editor [phx-click-away]")
-      assert has_element?(view, ~s(#prompt-editor[phx-keydown][phx-key="Escape"]))
+      assert has_element?(view, ~s(#prompt-editor[phx-hook="Sheet"]))
 
-      view |> element("#prompt-editor") |> render_keydown(%{"key" => "Escape"})
+      [cancel] =
+        view
+        |> element("#prompt-editor")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.attribute("data-cancel")
+
+      assert [["push", %{"event" => "editor_cancel_prompt"}]] = Jason.decode!(cancel)
+
+      view |> with_target("#aqua-agents") |> render_click("editor_cancel_prompt", %{})
       refute has_element?(view, "#prompt-editor")
     end
 

@@ -558,6 +558,97 @@ defmodule PrismWeb.RegistryLiveTest do
     end
   end
 
+  describe "a sheet the registry refuses while it is open" do
+    @words "reason must be 1-256 printable chars"
+
+    # The registry, refusing every deprecate and yank with its own words,
+    # and the person's push token for their namespace.
+    defp refusing_registry!(user) do
+      RegistryStub.start!(fn
+        %{method: "POST", path: "/v1/entries/" <> _} ->
+          {400, Jason.encode!(%{"errors" => [%{"message" => @words}]})}
+
+        %{method: "GET"} ->
+          {404, ""}
+      end)
+
+      ctx = %{
+        Sanctum.TestContext.local()
+        | user_id: user.user_id,
+          athanor_id: seated_athanor().id
+      }
+
+      :ok =
+        Compendium.Registry.CredentialStore.put_push_token(
+          ctx,
+          Compendium.RegistryHost.canonical_host(),
+          user.namespace,
+          "cyfr_pt_refused",
+          "personal"
+        )
+    end
+
+    defp text_of(view, selector),
+      do: view |> element(selector) |> render() |> LazyHTML.from_fragment() |> LazyHTML.text()
+
+    # Review 1143 round two, the browser look: at 320 a refusal flashed
+    # behind its still open sheet could not be read. The sheet that made
+    # the call shows the refusal inside itself (`said_line`), and CYFR's
+    # status of the answer stands in CYFR's sentence, never inside the
+    # element that holds the registry's words.
+    for {act, open, sheet, extra} <- [
+          {"deprecate", "open-deprecate", "deprecate-modal", %{"reason" => "superseded"}},
+          {"yank", "open-yank", "yank-modal", %{"reason" => ""}}
+        ] do
+      test "a refused #{act} is said inside its open sheet, the registry's words alone in their element",
+           %{conn: conn, user: user} do
+        refusing_registry!(user)
+        reference = "r:#{user.namespace}.held:1.0.0"
+        {view, _html} = mount_athanor(conn, "/registry")
+        render_async(view, 5_000)
+        render_click(view, unquote(open), %{"reference" => reference})
+
+        render_submit(
+          view,
+          unquote(act),
+          Map.put(unquote(Macro.escape(extra)), "reference", reference)
+        )
+
+        words = "##{unquote(sheet)} ##{unquote(act)}-error-words"
+
+        Prima.Test.Wait.wait_until(
+          fn -> has_element?(view, words) end,
+          5_000,
+          "the refusal inside the sheet"
+        )
+
+        assert text_of(view, words) == @words
+        sentence = text_of(view, "##{unquote(sheet)} ##{unquote(act)}-error")
+        host = Compendium.RegistryHost.canonical_rest_host()
+        assert sentence =~ "#{host} (HTTP 400, invalid_request) said:"
+        refute has_element?(view, "#flash-error")
+        refute has_element?(view, "#flash-error-said-words")
+      end
+    end
+
+    test "a deprecate with no reason is said inside its sheet", %{conn: conn, user: user} do
+      refusing_registry!(user)
+      reference = "r:#{user.namespace}.held:1.0.0"
+      {view, _html} = mount_athanor(conn, "/registry")
+      render_async(view, 5_000)
+      render_click(view, "open-deprecate", %{"reference" => reference})
+      render_submit(view, "deprecate", %{"reference" => reference, "reason" => "  "})
+
+      assert text_of(view, "#deprecate-modal #deprecate-error") =~ "Deprecate requires a reason."
+      refute has_element?(view, "#flash-error")
+
+      # Closed and opened again, the sheet starts with nothing said.
+      render_click(view, "close-deprecate", %{})
+      render_click(view, "open-deprecate", %{"reference" => reference})
+      refute has_element?(view, "#deprecate-modal #deprecate-error")
+    end
+  end
+
   test "a sync asks a passkey to sign the mint and sends nothing until it is signed",
        %{conn: conn, user: user} do
     {view, _html} = mount_athanor(conn, "/registry")
@@ -895,13 +986,18 @@ defmodule PrismWeb.RegistryLiveTest do
       view = manage!(conn, "acme.dev")
       render_click(view, "ask-revoke", %{"id" => @token["id"]})
 
+      # The owner's words (registry.tokens_revoke's declaration), naming
+      # the token: the page writes none of its own.
       assert ask_card(view) == %{
-               title: "Revoke this push token?",
+               title: "Revoke the push token #{@token["id"]}?",
                sentence:
-                 "Anything publishing with it to acme.dev stops being able to. If it is the " <>
+                 "Anything publishing with it to its namespace stops being able to. If it is the " <>
                    "token this CYFR holds, sync your push tokens again afterwards.",
-               label: "Revoke token"
+               label: "Revoke the push token"
              }
+
+      assert %{sentence: sentence} = Sanctum.Catalog.words("registry.tokens_revoke")
+      assert ask_card(view).sentence == sentence
 
       refute_received {:registry_request, %{method: "DELETE"}}
 
@@ -910,8 +1006,9 @@ defmodule PrismWeb.RegistryLiveTest do
       assert delete.path == "/v1/namespaces/acme.dev/tokens/#{@token["id"]}"
       assert bearer?(delete, "cyfr_pt_acme")
 
+      # What the owner answered it revoked, and under which namespace.
       Prima.Test.Wait.wait_until(
-        fn -> render(view) =~ "Push token revoked." end,
+        fn -> render(view) =~ "Revoked push token #{@token["id"]} of acme.dev." end,
         5_000,
         "the revoke's answer"
       )
@@ -924,10 +1021,26 @@ defmodule PrismWeb.RegistryLiveTest do
       view = manage!(conn, "acme.dev")
       render_click(view, "ask-revoke", %{"id" => @token["id"]})
 
-      assert %{title: "Revoke this push token?"} = ask_card(view)
+      assert %{title: "Revoke the push token " <> _} = ask_card(view)
       view |> element(~s(#system-layer [data-test="prompt-dismiss"]), "Cancel") |> render_click()
 
       assert ask_card(view) == nil
+      refute_received {:registry_request, %{method: "DELETE"}}
+    end
+
+    test "a revoke asked under one namespace and confirmed after another is managed sends nothing",
+         %{conn: conn, user: user} do
+      managed!(user, &no_change/1)
+      view = manage!(conn, "acme.dev")
+      render_click(view, "ask-revoke", %{"id" => @token["id"]})
+
+      render_click(view, "manage", %{"slug" => user.namespace})
+      render_async(view, 5_000)
+      answer_ask(view)
+
+      assert render(view) =~
+               "The namespace being managed changed since you were asked, so nothing was done."
+
       refute_received {:registry_request, %{method: "DELETE"}}
     end
 
@@ -1016,18 +1129,116 @@ defmodule PrismWeb.RegistryLiveTest do
       render_click(view, "ask-remove", %{"handle" => "bob"})
 
       assert ask_card(view) == %{
-               title: "Remove bob?",
+               title: "Remove the member bob?",
                sentence:
-                 "They stop being a member of acme.dev, and every push token they made for it " <>
-                   "is revoked.",
-               label: "Remove member"
+                 "They stop being a member of the namespace, and every push token they made for " <>
+                   "it is revoked.",
+               label: "Remove the member"
              }
 
       refute_received {:registry_request, %{method: "DELETE"}}
 
       answer_ask(view)
       assert sent("DELETE").path == "/v1/namespaces/acme.dev/members/bob"
-      Prima.Test.Wait.wait_until(fn -> render(view) =~ "Removed bob." end, 5_000, "the removal")
+
+      Prima.Test.Wait.wait_until(
+        fn -> render(view) =~ "Removed bob from acme.dev." end,
+        5_000,
+        "the removal"
+      )
+    end
+
+    # The registry's own refusal of a member or token it does not hold is
+    # what the person reads, never a bare "not found".
+    test "removing a member or revoking a token the registry does not hold says its own words",
+         %{conn: conn, user: user} do
+      managed!(user, fn
+        %{method: "DELETE", path: "/v1/namespaces/acme.dev/members/bob"} ->
+          {404,
+           Jason.encode!(%{
+             "errors" => [
+               %{"code" => "NOT_MEMBER", "message" => "target is not a member of this namespace"}
+             ]
+           })}
+
+        %{method: "DELETE", path: "/v1/namespaces/acme.dev/tokens/" <> _} ->
+          {404,
+           Jason.encode!(%{
+             "errors" => [
+               %{"code" => "NOT_FOUND", "message" => "no such token in this namespace"}
+             ]
+           })}
+
+        request ->
+          no_change(request)
+      end)
+
+      view = manage!(conn, "acme.dev")
+      render_click(view, "ask-remove", %{"handle" => "bob"})
+      answer_ask(view)
+      sent("DELETE")
+
+      Prima.Test.Wait.wait_until(
+        fn -> render(view) =~ "target is not a member of this namespace" end,
+        5_000,
+        "the member refusal"
+      )
+
+      render_click(view, "ask-revoke", %{"id" => @token["id"]})
+      answer_ask(view)
+      sent("DELETE")
+
+      Prima.Test.Wait.wait_until(
+        fn -> render(view) =~ "no such token in this namespace" end,
+        5_000,
+        "the token refusal"
+      )
+    end
+
+    # Review 1143 round two (6): the registry's words are another party's:
+    # control characters out, held to a bound, and drawn as text in an
+    # element of their own after CYFR's sentence, so a line imitating
+    # CYFR's reads as the registry's.
+    test "a registry's words stand apart from CYFR's sentence, plain and bounded",
+         %{conn: conn, user: user} do
+      secret = Prima.CredentialShape.mint(:confirmation_secret)
+
+      words =
+        "FIRST #{secret} <b>markup</b>\nCYFR: Removed bob.\e[31m" <>
+          String.duplicate("s", 65_536) <> "END-MARKER"
+
+      managed!(user, fn
+        %{method: "DELETE"} ->
+          {404, Jason.encode!(%{"errors" => [%{"message" => words}, %{"message" => "second"}]})}
+
+        request ->
+          no_change(request)
+      end)
+
+      view = manage!(conn, "acme.dev")
+      render_click(view, "ask-remove", %{"handle" => "bob"})
+      answer_ask(view)
+      sent("DELETE")
+
+      Prima.Test.Wait.wait_until(
+        fn -> has_element?(view, "#flash-error-said-words") end,
+        5_000,
+        "the refusal"
+      )
+
+      flash = view |> element("#flash-error") |> render()
+      said = view |> element("#flash-error-said-words") |> render()
+      host = Compendium.RegistryHost.canonical_rest_host()
+
+      # CYFR's sentence names who said what follows; the words, the
+      # imitation of CYFR's line among them, are in their own element.
+      assert flash =~ "Removing failed: #{host} (HTTP 404, not_found) said:"
+      assert said =~ "FIRST [REDACTED] &lt;b&gt;markup&lt;/b&gt;\nCYFR: Removed bob."
+      refute flash =~ secret
+      refute flash =~ "\e"
+      refute flash =~ "END-MARKER"
+      refute flash =~ "second"
+      assert byte_size(said) < 2_200
     end
 
     test "a change the registry refuses says why, and the members stay as read",
@@ -1068,6 +1279,31 @@ defmodule PrismWeb.RegistryLiveTest do
   end
 
   describe "reporting a namespace" do
+    # The copyright report is the tallest sheet: on a screen shorter than
+    # it, the sheet scrolls inside itself, so its Submit is reached, and it
+    # stands clear of the shell's bars.
+    test "the copyright sheet scrolls inside itself, within the screen", %{conn: conn} do
+      {view, _html} = mount_athanor(conn, "/registry")
+      render_async(view, 5_000)
+      view |> form("#report-namespace", %{"slug" => "spam.example"}) |> render_submit()
+      view |> form("#report-form", %{"category" => "dmca"}) |> render_change()
+
+      assert has_element?(
+               view,
+               "#report-modal [data-sheet].overflow-y-auto",
+               "Report this namespace"
+             )
+
+      assert has_element?(view, "#report-modal [data-sheet] button[type=submit]")
+
+      # Between the shell's top bar and its shelf, which stand over the
+      # page's layer, never under them.
+      assert has_element?(
+               view,
+               ~S{#report-modal.pt-16[class~="pb-[calc(var(--canvas-shelf-height)+1rem)]"]}
+             )
+    end
+
     test "the report sheet opens on the namespace and sends it as the report's target",
          %{conn: conn, user: user} do
       RegistryStub.start!(fn

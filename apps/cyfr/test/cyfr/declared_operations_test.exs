@@ -36,11 +36,12 @@ defmodule Cyfr.DeclaredOperationsTest do
     aqua.create aqua.delete aqua.reset aqua.skill_create aqua.skill_delete aqua.skill_file
     aqua.skill_update aqua.update browser.turn_off confirmation.cancel confirmation.confirm
     entry.deprecate entry.push entry.yank feed.bind feed.remove layout.arrange layout.edit
-    notes.forget notes.keep notes.pin pairing.renew pairing.resolve registry.members_add
-    registry.members_remove registry.members_update registry.report registry.tokens_revoke
-    schedule.create schedule.update session.end session.name share.set_caps shared_thread.pair
-    thread.aloud thread.archive thread.attach thread.delete thread.discard thread.send
-    thread.stop thread.tags thread.today vault.rename vault.set_default workspace.open
+    notes.forget notes.keep notes.pin pairing.renew pairing.resolve
+    registry.members_add registry.members_update schedule.create schedule.update session.end
+    session.name
+    share.set_caps shared_thread.pair thread.aloud thread.archive thread.attach
+    thread.delete thread.discard thread.send thread.stop thread.tags thread.today vault.rename
+    vault.set_default workspace.open
   )
 
   defp operation(tool, action) do
@@ -86,7 +87,7 @@ defmodule Cyfr.DeclaredOperationsTest do
             do: name
 
       assert Enum.sort(unworded) == Enum.sort(@requestable_unworded)
-      assert length(@requestable_unworded) == 46
+      assert length(@requestable_unworded) == 43
     end
 
     test "no mcp_servers operation is on the table: a program's are the programs tool's" do

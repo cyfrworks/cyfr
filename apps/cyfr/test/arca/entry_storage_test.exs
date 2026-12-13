@@ -201,7 +201,7 @@ defmodule Arca.EntryStorageTest do
       attrs = entry_attrs("del-entry", "1.0.0")
       {:ok, _} = EntryStorage.put_entry(actor, attrs)
 
-      assert :ok =
+      assert {:ok, _} =
                EntryStorage.delete_entry(actor, "del-entry", "1.0.0", nil, "r")
 
       assert {:error, :not_found} =
@@ -209,7 +209,7 @@ defmodule Arca.EntryStorageTest do
     end
 
     test "delete of missing entry returns ok", %{actor: actor} do
-      assert :ok =
+      assert {:ok, _} =
                EntryStorage.delete_entry(
                  actor,
                  "nonexistent",

@@ -505,6 +505,95 @@ defmodule Sanctum.Shares do
     end
   end
 
+  @doc """
+  The active shares of the tincture `publisher` and `name` in the
+  context's athanor, each `%{id, audience}` by its audience's words
+  ("with everyone", "with one chat"), and their `digest`
+  (`Arca.Shares.digest/1`): what uninstalling the tincture's last version
+  takes with it, read before the person confirms
+  (`Compendium.Cascade.related/2`), whose card carries the digest back. A
+  store that cannot answer is `{:error, :unavailable}`, never a shorter
+  list.
+  """
+  @spec of_tincture(Context.t(), String.t(), String.t()) ::
+          {:ok, %{shares: [%{id: String.t(), audience: String.t()}], digest: String.t()}}
+          | {:error, term()}
+  def of_tincture(%Context{} = ctx, publisher, name)
+      when is_binary(publisher) and is_binary(name) do
+    with {:ok, shares} <- unavailable(Store.list(Context.actor(ctx))) do
+      standing =
+        for %{status: "active", publisher: ^publisher, name: ^name} = share <- shares,
+            do: share
+
+      {:ok,
+       %{
+         shares: Enum.map(standing, &%{id: &1.id, audience: audience_words(&1)}),
+         digest: Store.digest(standing)
+       }}
+    end
+  end
+
+  defp audience_words(%{audience: "everyone"}), do: "with everyone"
+  defp audience_words(_thread), do: "with one chat"
+
+  @doc """
+  Revoke every active share of the tincture `publisher` and `name` in the
+  context's athanor: the uninstall of its last version, which the gate
+  admitted (`Compendium.Cascade`), takes its shares before anything else
+  goes, when they are the shares its person was shown, `shown` being
+  their digest (`of_tincture/3`, nil when the card bound none). A share
+  made, revoked or moved since
+  refuses the revocation with nothing revoked, `{:error, :changed}`
+  (`Arca.Shares.revoke_tincture/4`). Each revoked share is announced and
+  its visits end as `revoke/3`'s do. Answers the shares revoked, each as
+  `of_tincture/3` names it.
+  """
+  @spec revoke_tincture(Context.t(), String.t(), String.t(), String.t() | nil) ::
+          {:ok, [%{id: String.t(), audience: String.t()}]}
+          | {:error, :changed | term()}
+  def revoke_tincture(%Context{} = ctx, publisher, name, shown)
+      when is_binary(publisher) and is_binary(name) and (is_binary(shown) or is_nil(shown)) do
+    # A card that bound no shares showed none: the digest of none.
+    shown = shown || Store.digest([])
+
+    with {:ok, %{shares: named}} <- of_tincture(ctx, publisher, name),
+         {:ok, revoked} <- Store.revoke_tincture(Context.actor(ctx), publisher, name, shown) do
+      revoked_with_tincture(ctx, %{
+        share_ids: Enum.map(revoked.shares, & &1.id),
+        frames: revoked.frames,
+        shares: named
+      })
+    end
+  end
+
+  @doc """
+  Announce the shares a tincture's removal revoked in its own transaction
+  (`Arca.EntryStorage.delete_entry/6`, whose last revocation takes a
+  share confirmed while the uninstall ran), and end their visits, as
+  `revoke/3` does. Answers them, each `%{id, audience}` in its audience's
+  words.
+  """
+  @spec revoked_with_tincture(Context.t(), %{
+          share_ids: [String.t()],
+          frames: list(),
+          shares: [map()]
+        }) :: {:ok, [%{id: String.t(), audience: String.t()}]}
+  def revoked_with_tincture(%Context{} = ctx, %{share_ids: ids, frames: frames, shares: shares}) do
+    Enum.each(ids, &announce(ctx.instance, ctx, :revoked, &1))
+    frames_revoked(ctx.instance, frames)
+
+    {:ok,
+     for(
+       share <- shares,
+       share.id in ids,
+       do: %{id: share.id, audience: words_of(share.audience)}
+     )}
+  end
+
+  defp words_of("everyone"), do: "with everyone"
+  defp words_of("with " <> _ = words), do: words
+  defp words_of(_thread), do: "with one chat"
+
   defp revoke_as_shown(ctx, share_id, expected) do
     case Store.revoke(Context.actor(ctx), share_id, expected) do
       {:error, :conflict} -> {:error, {:conflict, @revoke_conflict}}
