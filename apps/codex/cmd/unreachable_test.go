@@ -40,7 +40,7 @@ func TestUnreachableCYFRIsNamedByItsAddressAndCause(t *testing.T) {
 		t.Fatal("a port this test let go still answered")
 	}
 	err = runAt(t, address, "whoami")
-	want := "CYFR could not be reached at " + address + " (" + refused.Error() + "). Check that it is running there, or name the CYFR this command line uses: cyfr context add <name> <address> (or --url for one command)."
+	want := "CYFR could not be reached at " + address + " (" + refused.Error() + "). Check that it is running there, or name the CYFR this command line uses: cyfr context add <name> <address>, then cyfr context set <name> (or --url for one command)."
 	if err == nil || err.Error() != want {
 		t.Errorf("cyfr whoami at a closed port answered %v, want %q", err, want)
 	}

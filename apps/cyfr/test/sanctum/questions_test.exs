@@ -2399,7 +2399,10 @@ defmodule Sanctum.QuestionsTest do
       visitor = person!("questions-visitor")
       owner = Sanctum.Tenancy.Users.display_name(person.ctx.instance, person.ctx.user_id)
       sentence = Opus.Close.visit_stopped_at_line(owner)
-      assert sentence =~ "Waiting for #{owner}: the question went to them"
+      # The sentence is stored with the run for good: it says what happened,
+      # never that anything still waits.
+      assert sentence == "Stopped at a question for #{owner}: the question went to their screens."
+
       refute sentence =~ "your screens"
 
       attached = fn opts ->
@@ -2420,7 +2423,13 @@ defmodule Sanctum.QuestionsTest do
       root = attached.(visitor_id: visitor.user.id)
       assert %{"error" => "asked"} = ask.(root)
       assert {:error, ^sentence} = Cyfr.Test.AttemptWaiter.await(root.pid, root.close)
-      assert %{error_message: ^sentence} = execution(root.execution_id)
+
+      # Its row is classed as any run that stopped at a question, so a canvas,
+      # which reads a run's cause by its class, reads it as stopped there.
+      assert %{error_message: ^sentence, error_class: "confirmation_required"} =
+               execution(root.execution_id)
+
+      assert Cyfr.Bus.Payload.cause(:confirmation_required) == :stopped_at_question
 
       # A child names no visitor; its root's row does, and its stop ends
       # the root with the same words.

@@ -1958,7 +1958,13 @@ defmodule Opus.Schedules.Scheduler do
               "[Opus.Schedules.Scheduler] schedule #{schedule.id} failed: #{inspect(reason)}"
             )
 
-            emit_schedule_failed(schedule, ctx, reason, occurrence, execution_id)
+            emit_schedule_failed(
+              schedule,
+              ctx,
+              run_refusal(ctx, execution_id, reason),
+              occurrence,
+              execution_id
+            )
           end
 
           left_to_recovery_unless_ended(ended)
@@ -2608,6 +2614,22 @@ defmodule Opus.Schedules.Scheduler do
   # bridges into the athanor's badges (`Cyfr.TelemetryBridge`).
   # The row's kind says whose run it was, a schedule's or a feed's; a
   # failure before any occurrence was claimed names none.
+  # What a fire's failed run is told with: a run that closed its row failed
+  # is told with the sentence and class the row keeps, as `runs.changes`
+  # tells it (`Opus.Providers.Feed`), so one stop reads as one cause on both
+  # streams; an admission refused before any row was written is its own
+  # reason.
+  defp run_refusal(ctx, execution_id, reason) do
+    case Opus.Record.get(ctx, execution_id) do
+      {:ok, %Opus.Record{status: :failed, error: error, error_class: class}}
+      when is_binary(error) ->
+        Cyfr.Bus.Execution.error(error, class)
+
+      _no_failed_row ->
+        reason
+    end
+  end
+
   defp emit_schedule_failed(schedule, ctx, reason, occurrence \\ nil, execution_id \\ nil) do
     :telemetry.execute([:cyfr, :schedules, :failed], %{count: 1}, %{
       schedule_id: schedule.id,
