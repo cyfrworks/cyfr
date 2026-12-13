@@ -168,11 +168,13 @@ defmodule Sanctum.Providers.ShareTest do
       assert Enum.sort(Enum.map(operation("create").args, & &1.name)) ==
                Enum.sort(~w(entry_id tincture audience thread_id person_daily total_daily))
 
-      for action <- ~w(create set_caps), name <- ~w(person_daily total_daily) do
+      # A creation's caps are a default; set_caps names both, null for no limit.
+      for {action, required} <- [{"create", false}, {"set_caps", true}],
+          name <- ~w(person_daily total_daily) do
         cap = Enum.find(operation(action).args, &(&1.name == name))
 
         assert {cap.required, cap.nullable, cap.min, cap.max} ==
-                 {false, true, 0, Arca.Shares.max_cap()},
+                 {required, true, 0, Arca.Shares.max_cap()},
                "#{action}.#{name}"
       end
 
@@ -257,8 +259,29 @@ defmodule Sanctum.Providers.ShareTest do
       assert {:ok, %{shares: [listed]} = listing} = call(terry.ctx, %{"action" => "list"})
       assert {listed.id, listed.used_today} == {share.id, 0}
 
-      # Both caps are written: the one omitted is no limit.
-      caps = %{"action" => "set_caps", "share_id" => share.id, "total_daily" => 10}
+      # A call that names one cap is refused, and the other cap stands.
+      for {one, missing} <- [
+            {%{"total_daily" => 10}, "person_daily"},
+            {%{"person_daily" => 1}, "total_daily"}
+          ] do
+        set_one = Map.merge(%{"action" => "set_caps", "share_id" => share.id}, one)
+
+        assert {:error, %Prima.Refusal{stage: :admission, message: message}} =
+                 call(terry.ctx, set_one)
+
+        assert message == "Missing required field: " <> missing
+      end
+
+      assert [%{person_daily: 5, total_daily: nil}] = stored(terry)
+
+      # Both caps are written: null is no limit.
+      caps = %{
+        "action" => "set_caps",
+        "share_id" => share.id,
+        "person_daily" => nil,
+        "total_daily" => 10
+      }
+
       assert {:ok, %{status: "updated", changed: true}} = call(terry.ctx, caps)
       assert [%{person_daily: nil, total_daily: 10}] = stored(terry)
       assert {:ok, %{changed: false}} = call(terry.ctx, caps)
