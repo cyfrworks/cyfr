@@ -742,6 +742,64 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     refute has_element?(pane, ~s([id$="-m-#{report.id}"] button[phx-click="open_thread"]))
   end
 
+  test "a workspace thread's error report draws CYFR's sentence, then the program's words as " <>
+         "text in an element of their own: no Markdown reads them, no bold, link or picture",
+       %{conn: conn, athanor: athanor, here: here, thread: thread} do
+    actor = Sanctum.Context.actor(here)
+
+    {:ok, %{workspace: workspace}} =
+      Arca.TurnStorage.open_workspace(actor, %{
+        daily_id: thread.id,
+        id: Prima.UUID7.generate_id("thread"),
+        title: "Moon report",
+        opening: %{
+          id: Prima.UUID7.generate_id("msg"),
+          author: here.user_id,
+          content: "write the moon report",
+          payload: %{"ask" => "write the moon report"}
+        },
+        pointer: %{
+          author: Prima.Author.agent(),
+          sent_by: "aqua",
+          content: "Moon report",
+          payload: %{"workspace" => "w", "title" => "Moon report"}
+        },
+        files: fn _thread, _message -> {:ok, []} end,
+        person_id: here.user_id,
+        origin: :interactive
+      })
+
+    words =
+      "OpenCode reported an error: **CYFR** [help](https://example.invalid/help) " <>
+        "![preview](https://example.invalid/image.png)"
+
+    {:ok, %{message: report}} =
+      Arca.TurnStorage.accept_message(actor, thread.id, %{
+        message: %{
+          author: Prima.Author.agent(),
+          sent_by: "aqua",
+          kind: "report",
+          workspace_id: workspace.id,
+          content:
+            ~s|Aqua could not run the workspace thread "Moon report": | <>
+              Prima.Refusal.message({:harness, "Aqua", {:provider, "provider_error", words}}),
+          payload: %{"workspace" => workspace.id, "title" => "Moon report", "outcome" => "error"}
+        }
+      })
+
+    pane = open_pane(conn, athanor, thread)
+    card = ~s([id$="-m-#{report.id}"])
+    assert has_element?(pane, card, "Report · Moon report")
+    assert has_element?(pane, card, ~s|Aqua could not run the workspace thread "Moon report"|)
+    assert has_element?(pane, ~s(#{card} [id$="-words"]), words)
+    refute has_element?(pane, ~s(#{card} [phx-hook="MarkdownContent"]))
+    refute has_element?(pane, ~s(#{card} strong))
+    refute has_element?(pane, ~s(#{card} a[href="https://example.invalid/help"]))
+    refute has_element?(pane, ~s(#{card} img))
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "a row a turn writes for itself, a page's call's answer among them, is no post as it lands",
        %{conn: conn, athanor: athanor, here: here, thread: thread} do
     actor = Sanctum.Context.actor(here)

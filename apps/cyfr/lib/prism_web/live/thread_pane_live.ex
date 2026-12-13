@@ -2606,9 +2606,10 @@ defmodule PrismWeb.ThreadPaneLive do
   page, any other file a chip that downloads (`attachment_href`, a
   function of the stored name), a file marked `"removed"` (deleted from
   Files) a line saying so, and a link a link, never fetched. Only the
-  assistant's text is read as Markdown. A server's line and a crew
-  member's turn that ended short of done (`"ended"`) are CYFR's sentence,
-  and the words of a program or a model provider one carries
+  assistant's text is read as Markdown. A server's line and an agent's
+  row of a turn that ended short of done (`"ended"`: a crew member's
+  reply, a workspace thread's error report) are CYFR's sentence, and the
+  words of a program or a model provider one carries
   (`Prima.Refusal.words/1`) follow it as text in an element of their own.
   """
   def message_bubble(assigns) do
@@ -2781,13 +2782,12 @@ defmodule PrismWeb.ThreadPaneLive do
 
   # A crew member's reply, by its member and outcome. A reply cut short
   # says where the whole of it is: the member's thread. One that is not
-  # done is CYFR's sentence of how the member's turn ended, drawn as text
-  # (`message_bubble/1`'s "ended"), never as the member's Markdown.
+  # done is CYFR's sentence of how the member's turn ended (`role_of/1`).
   defp reply(assigns) do
     assigns =
       assigns
       |> assign(:payload, Threads.payload(assigns.reply))
-      |> assign(:role, if(assigns.reply.outcome == "done", do: "assistant", else: "ended"))
+      |> assign(:role, role_of(assigns.reply))
 
     ~H"""
     <div id={@id}>
@@ -3199,13 +3199,23 @@ defmodule PrismWeb.ThreadPaneLive do
   defp role_of(%{kind: "error"}), do: "error"
   # The server's lines: a note, a nudge, and the line a stopped turn leaves.
   defp role_of(%{kind: kind}) when kind in ["system", "nudge", "turn_aborted"], do: "system"
-  defp role_of(%{author: @agent_author}), do: "assistant"
+
+  defp role_of(%{author: @agent_author} = msg),
+    do: if(ended?(msg), do: "ended", else: "assistant")
 
   # A post in the server's voice: a schedule's line, or a post of the
   # server's own (`Aqua.Nudge`), never the person's.
   defp role_of(%{kind: "text", author: @system_author}), do: "server"
 
   defp role_of(_), do: "user"
+
+  # An agent's row of a turn that ended short of done, a crew member's
+  # reply that is not done or a workspace thread's error report: CYFR's
+  # sentence and the words of the program it carries, drawn as text
+  # (`message_bubble/1`'s "ended"), never as the agent's Markdown.
+  defp ended?(%{reply_to: id, outcome: outcome}) when is_binary(id), do: outcome != "done"
+  defp ended?(%{kind: "report"} = msg), do: Threads.payload(msg)["outcome"] == "error"
+  defp ended?(_msg), do: false
 
   # The schedule whose fire a row is, by its name: a text row in the
   # server's voice that names it.
