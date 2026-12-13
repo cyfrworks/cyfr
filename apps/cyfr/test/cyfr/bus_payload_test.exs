@@ -626,7 +626,7 @@ defmodule Cyfr.BusPayloadTest do
 
       assert {row.scope, row.template, row.struct, row.producers, row.consumers} ==
                {:global, "sanctum:shares", ShareChanged, ["Cyfr.TelemetryBridge"],
-                ["PrismWeb.VaultLive"]}
+                ["PrismWeb.VaultLive", "PrismWeb.SystemLayer.Listener"]}
 
       assert Bus.shares() == "sanctum:shares"
       assert row.reason =~ "recipients live in other athanors"

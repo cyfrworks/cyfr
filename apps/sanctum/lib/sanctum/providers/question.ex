@@ -11,7 +11,9 @@ defmodule Sanctum.Providers.Question do
       `left`, or with a `ref` the one it names, each with its `state`,
       its preview (`Prima.Question.Preview`), what a surface draws, read
       under the reader's own session, and for a `credential` or `secret`
-      line the `entries` its card offers, the allowed first.
+      line the `entries` its card offers, the allowed first, and the
+      `caller_name` the person reads for the schedule, webhook or API key
+      that started the run.
     * `answer` answers one (`Prima.Question.Answer`'s JSON); a
       `credential` or `secret` line's allow names its `entry`. An answer
       that lasts stands as a permission, written with it. A `left`
@@ -182,7 +184,8 @@ defmodule Sanctum.Providers.Question do
                ref: &1.ref,
                state: &1.state,
                preview: Preview.to_json(&1.preview),
-               entries: &1.entries
+               entries: &1.entries,
+               caller_name: &1.caller_name
              }
            )
        }}

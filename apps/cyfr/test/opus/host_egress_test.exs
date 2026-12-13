@@ -353,6 +353,15 @@ defmodule Opus.Host.EgressTest do
       assert {:error, :asked} = pin(fixture, paris, :fetch, ask_no: 4)
     end
 
+    test "the question names the origin, the call's number and its run, never the path" do
+      {fixture, ctx} = watched!(["wttr.in"])
+      Resolver.script("wttr.in", :inet, [{203, 0, 113, 30}])
+
+      assert {:error, :asked} = pin(fixture, "https://wttr.in/Paris?format=j1", :fetch, ask_no: 3)
+      assert [%{preview: preview}] = waiting(ctx)
+      assert preview.operation == "https://wttr.in:443\ncall 3 of run #{fixture.execution_id}"
+    end
+
     test "a person's no answers the number line_denied" do
       {fixture, ctx} = watched!(["wttr.in"])
       Resolver.script("wttr.in", :inet, [{203, 0, 113, 30}])
