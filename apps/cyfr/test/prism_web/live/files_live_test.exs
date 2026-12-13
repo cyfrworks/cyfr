@@ -294,7 +294,7 @@ defmodule PrismWeb.FilesLiveTest do
     assert {:ok, "f"} = Arca.get(actor, ["data", "stored", "f.txt"])
   end
 
-  test "at phone width a row's actions take a line of their own under its name", %{
+  test "on a narrow page a row's actions take a line of their own under its name", %{
     conn: conn,
     ctx: ctx
   } do
@@ -303,24 +303,26 @@ defmodule PrismWeb.FilesLiveTest do
 
     page = view |> render() |> LazyHTML.from_document()
 
-    # Below the sm breakpoint the row is a wrapping flex line and the
-    # actions cell is a whole line; from sm up both are table parts again.
+    # While the page (the overlay, a size container) is narrower than
+    # 36rem, a phone's or one beside Aqua's docked panel, the row is a
+    # wrapping flex line and the actions cell is a whole line; from 36rem up
+    # both are table parts again.
     assert page |> LazyHTML.query("#files-entries tr") |> LazyHTML.attribute("class") ==
-             ["flex flex-wrap items-center hover:bg-gray-800/30 sm:table-row"]
+             ["flex flex-wrap items-center hover:bg-gray-800/30 @xl:table-row"]
 
     assert page
            |> LazyHTML.query("#files-entries td[data-row-actions]")
            |> LazyHTML.attribute("class") ==
              [
-               "w-full px-3 pb-2 text-left sm:table-cell sm:w-auto sm:pt-2 sm:text-right " <>
-                 "sm:whitespace-nowrap"
+               "w-full px-3 pb-2 text-left @xl:table-cell @xl:w-auto @xl:pt-2 @xl:text-right " <>
+                 "@xl:whitespace-nowrap"
              ]
 
-    # A name breaks anywhere only below sm, as the row's own classes change.
+    # A name breaks anywhere only on a narrow page, as the row's own classes change.
     assert page
            |> LazyHTML.query("#files-entries td span.font-mono")
            |> LazyHTML.attribute("class") ==
-             ["font-mono break-all text-left sm:break-normal"]
+             ["font-mono break-all text-left @xl:break-normal"]
 
     actions = page |> LazyHTML.query("#files-entries td[data-row-actions] :is(a, button)")
 

@@ -1418,7 +1418,9 @@ async function stepAquaAfloat(page, name, viewport) {
 // desktop's area, its shelf with it, ends at the panel's left edge, the
 // shelf's gear and the panel's button stay where the browser's hit test
 // finds them, and Settings opened from the gear ends there too with its
-// close found; closed, the area reaches the window's right edge again. In
+// close found and its side menu folded (the page, a size container, is too
+// narrow for it; the top bar's menu holds the same pages); closed, the area
+// reaches the window's right edge again. In
 // the hand the panel is the sheet across the screen and the area keeps its
 // width.
 async function stepAquaDocked(page, name, viewport) {
@@ -1464,7 +1466,11 @@ async function stepAquaDocked(page, name, viewport) {
     await page.click("#shelf-gear");
     await page.waitForSelector("#settings-overlay", { timeout: 15_000 });
     await painted();
-    settings = { page: (await edges()).page, close: await found("#settings-close") };
+    const menu = await page.evaluate(() => {
+      const nav = document.querySelector("#settings-overlay > nav");
+      return nav ? getComputedStyle(nav).display : null;
+    });
+    settings = { page: (await edges()).page, close: await found("#settings-close"), side_menu: menu };
     await page.click("#settings-close");
     await page.waitForSelector("#settings-overlay", { state: "detached", timeout: 15_000 });
   }
@@ -1479,7 +1485,8 @@ async function stepAquaDocked(page, name, viewport) {
     ? p !== null && p.left === 0 && p.right === open.width && open.area.right === open.width
     : p !== null && p.right === open.width && p.top === open.topbar.bottom && p.bottom === open.height &&
       open.area.right === p.left && open.shelf.right <= p.left && reach.gear && reach.button &&
-      settings !== null && settings.page !== null && settings.page.right <= p.left && settings.close;
+      settings !== null && settings.page !== null && settings.page.right <= p.left && settings.close &&
+      settings.side_menu !== "flex";
   const held = closed.area.right === closed.width && docked && after.area.right === after.width;
   note("aqua_docked", name, held, {
     viewport: `${viewport.width}x${viewport.height}`,

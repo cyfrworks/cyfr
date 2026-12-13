@@ -81,7 +81,7 @@ defmodule PrismWeb.Layouts do
     assigns = assign(assigns, :sections, Nav.sections(assigns.mode))
 
     ~H"""
-    <nav class="hidden lg:flex lg:flex-shrink-0">
+    <nav class="hidden @2xl:flex @2xl:flex-shrink-0">
       <div class="flex w-64 flex-col border-r border-gray-800 bg-gray-900">
         <div class="flex flex-1 flex-col overflow-y-auto pt-3 pb-4">
           <nav class="flex-1 space-y-1 px-3">
