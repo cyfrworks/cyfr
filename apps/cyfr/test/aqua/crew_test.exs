@@ -4852,6 +4852,100 @@ defmodule Aqua.CrewTest do
   end
 
   describe "the chat a question was asked beside, kept by every sender" do
+    # A workspace thread opened by a question asked beside Studio, its
+    # opening's turn ended; `then` scripts what that turn does.
+    defp studio_workspace!(ctx, room, beside, then) do
+      script!(
+        [
+          call("o", "workspace", %{
+            "action" => "open",
+            "title" => "Studio work",
+            "ask" => "Plan it."
+          }),
+          reply("Opened.")
+        ] ++ then
+      )
+
+      {:ok, %{turn_id: id}} =
+        Runner.send_message(ctx, room.id, "Plan it in a workspace.", {:beside, beside}, [])
+
+      await_status(ctx, id, "completed")
+      [workspace] = Threads.list(actor(ctx), kind: "workspace")
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      opening = Enum.find(rows(ctx, workspace.id), &(&1.kind == "opening"))
+      await_status(ctx, opening.turn_id, "completed")
+      workspace
+    end
+
+    defp dm_results(ctx, thread_id, turn_id) do
+      for r <- rows(ctx, thread_id), r.kind == "tool_result", r.turn_id == turn_id, do: r.content
+    end
+
+    test "a workspace thread's state notice is bound to the chat its work was asked beside",
+         %{ctx: ctx, room: room} do
+      other = Cyfr.Test.ShareFixtures.person!("Bo")
+      board = Cyfr.Test.ShareFixtures.thread!([other.user.id, ctx.user_id], "Bo studio")
+      {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
+
+      {:ok, _} =
+        Sanctum.SharedThreads.post(Instances.a(), other.user.id, dm.id, "private-bird-312")
+
+      beside = %{"shared_thread_id" => board.id, "title" => "Bo studio"}
+
+      workspace =
+        studio_workspace!(ctx, room, beside, [
+          reply("Working."),
+          call("rd", "threads", %{"action" => "read", "thread" => dm.id}),
+          reply("Noted.")
+        ])
+
+      canvas_sent!(ctx, workspace.id, 3)
+      quiet!(workspace.id)
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      [message] = nudges(ctx, workspace)
+      await_status(ctx, message.turn_id, "completed")
+      {:ok, notice} = Tape.turn(ctx, message.turn_id)
+      assert Tape.asked_beside(notice) == beside
+      refute inspect(dm_results(ctx, workspace.id, message.turn_id)) =~ "private-bird-312"
+    end
+
+    test "a person's canvas acts in a workspace thread are sent beside the chat its work was asked beside",
+         %{ctx: ctx, room: room} do
+      other = Cyfr.Test.ShareFixtures.person!("Bo")
+      board = Cyfr.Test.ShareFixtures.thread!([other.user.id, ctx.user_id], "Bo studio")
+      {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
+
+      {:ok, _} =
+        Sanctum.SharedThreads.post(Instances.a(), other.user.id, dm.id, "private-bird-312")
+
+      beside = %{"shared_thread_id" => board.id, "title" => "Bo studio"}
+
+      workspace =
+        studio_workspace!(ctx, room, beside, [
+          call("c", "card", %{
+            "action" => "put",
+            "cards" => [%{"title" => "Which?", "asks" => "one", "choices" => ["A", "B"]}]
+          }),
+          reply("Asked."),
+          call("rd", "threads", %{"action" => "read", "thread" => dm.id}),
+          reply("Noted.")
+        ])
+
+      {:ok, %{cards: [entry]}} = Arca.Cards.read(actor(ctx), workspace.id)
+      question = question!(ctx, workspace, entry.key)
+
+      sent!(ctx, workspace.id, [
+        %{"card" => entry.card.id, "act" => "answer", "question" => question, "picked" => [1]}
+      ])
+
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      [message] = told(ctx, workspace)
+      await_status(ctx, message.turn_id, "completed")
+      {:ok, told_turn} = Tape.turn(ctx, message.turn_id)
+      assert Tape.asked_beside(told_turn) == beside
+      refute inspect(dm_results(ctx, workspace.id, message.turn_id)) =~ "private-bird-312"
+    end
+
     test "a failed delegation's reply returns to the asking chat and reads no other", %{
       ctx: ctx,
       room: room
