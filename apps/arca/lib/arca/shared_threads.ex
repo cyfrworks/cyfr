@@ -801,13 +801,14 @@ defmodule Arca.SharedThreads do
   end
 
   @doc false
-  # The frames `revoke_frames!/2` would revoke for the same `filters`,
-  # read and left as they stand: their owners, `{user_id, id}` each.
+  # The frames `revoke_frames!/2` would revoke for the same `filters` that
+  # are open windows (`Arca.FrameCredentials.open/1`), read and left as
+  # they stand: their owners, `{user_id, id}` each.
   @spec frames!(String.t(), keyword()) :: [{String.t(), String.t()}]
   # arca:db-raise-ok a step inside the caller's transaction.
   def frames!(thread_id, filters) when is_binary(thread_id) and is_list(filters) do
     Arca.Repo.Errors.bound!()
-    thread_id |> framed_by(filters) |> Arca.FrameCredentials.owners()
+    thread_id |> framed_by(filters) |> Arca.FrameCredentials.open() |> Arca.FrameCredentials.owners()
   end
 
   defp framed_by(thread_id, filters),

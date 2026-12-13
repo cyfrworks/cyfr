@@ -334,19 +334,25 @@ defmodule Arca.FrameCredentials do
   def visiting?(id, share_id, user_id)
       when is_binary(id) and is_binary(share_id) and is_binary(user_id) do
     Arca.Repo.Errors.bound!()
+
+    from(f in FrameCredential,
+      where: f.id == ^id and f.user_id == ^user_id and f.share_id == ^share_id
+    )
+    |> open()
+    |> Arca.Repo.exists?()
+  end
+
+  @doc false
+  @spec open(Ecto.Queryable.t()) :: Ecto.Query.t()
+  # The rows of `query` that are an open window: live, active and before
+  # their deadline on the database's clock. The one reading of an open
+  # frame, which a visit's admission asks of its row (`visiting?/3`) and
+  # a leave's read counts (`Arca.SharedThreads.frames!/2`).
+  # arca:unscoped-ok the caller's query carries its own scope: a person, a thread, a page or a share.
+  # arca:db-raise-ok a transaction step: its callers rescue around it.
+  def open(query) do
     now = Arca.ServerMetaStorage.now!()
-
-    case Arca.Repo.one(
-           from(f in FrameCredential,
-             where: f.id == ^id and f.user_id == ^user_id and f.share_id == ^share_id
-           )
-         ) do
-      %FrameCredential{state: "active", purpose: "live", deadline: deadline} ->
-        DateTime.compare(deadline, now) == :gt
-
-      _absent_or_ended ->
-        false
-    end
+    from(f in query, where: f.state == "active" and f.purpose == "live" and f.deadline > ^now)
   end
 
   @doc """

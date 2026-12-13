@@ -756,8 +756,8 @@ defmodule Arca.SharedThreadMembersTest do
 
     # A visit of `share` by `visitor`: a live frame credential of theirs,
     # in an athanor of their own, naming the share and bound to no thread,
-    # as a visit's frame holds one.
-    defp visit!(visitor, share) do
+    # as a visit's frame holds one, its deadline `seconds` from now.
+    defp visit!(visitor, share, seconds \\ 600) do
       now = DateTime.utc_now()
 
       Arca.Repo.insert!(%Arca.Schemas.FrameCredential{
@@ -772,10 +772,28 @@ defmodule Arca.SharedThreadMembersTest do
         source_kind: "session",
         source_id: "c2Vzc2lvbg",
         share_id: share.id,
-        deadline: DateTime.add(now, 600, :second),
+        deadline: DateTime.add(now, seconds, :second),
         inserted_at: now,
         updated_at: now
       })
+    end
+
+    # A visit past its deadline is no open window: the admission does not
+    # read it visiting, and a leave's read does not count it.
+    test "a visit past its deadline is no window a leave's read counts", %{by: by, thread: thread} do
+      owner = person()
+      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, owner, by)
+      here = share!({own_athanor!(owner), owner}, %{audience: "thread", thread_id: thread.id})
+      ended = visit!(by, here, -60)
+
+      assert {:ok, false} =
+               Arca.Repo.owned(server().instance, "a visit's read", fn ->
+                 {:ok, Arca.FrameCredentials.visiting?(ended.id, here.id, by)}
+               end)
+
+      assert {:ok, %{windows: 0}} = SharedThreadMembers.leaving(server(), thread.id, by)
+      _open = visit!(by, here)
+      assert {:ok, %{windows: 1}} = SharedThreadMembers.leaving(server(), thread.id, by)
     end
 
     test "a removal and a leave each revoke that member's visits through a share to the thread and answer their owner, keeping another member's, another thread's and everyone's",
