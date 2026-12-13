@@ -16,6 +16,7 @@ import MarkdownContent from "./hooks/markdown_content"
 import FlashAutoHide from "./hooks/flash_auto_hide"
 import Terminal from "./hooks/terminal"
 import WorkspaceStream from "./hooks/workspace_stream"
+import Sheet from "./hooks/sheet"
 import Canvas from "./canvas/index"
 import SystemLayer, {LocalTimes} from "./system_layer/index"
 import {completeUnlock} from "./device_unlock"
@@ -40,6 +41,7 @@ Hooks.OptimisticNav = OptimisticNav
 Hooks.Thread = Thread
 Hooks.AquaChat = AquaChat
 Hooks.AquaPanel = AquaPanel
+Hooks.Sheet = Sheet
 Hooks.AquaPanelKeys = AquaPanelKeys
 Hooks.AquaFloat = AquaFloat
 Hooks.MarkdownContent = MarkdownContent

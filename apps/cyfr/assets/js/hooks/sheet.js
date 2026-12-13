@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// A page's sheet (`PrismWeb.CoreComponents.modal/1`) is a dialog shown
+// modal: in the browser's top layer it stands over the shell's bars, and
+// everything behind it is inert, so nothing there is pressable while it is
+// open. Its Escape is the server's to answer through the root's own
+// binding, so the dialog's cancel never closes it behind the server's back:
+// a sheet that takes no close while it sends stays open and modal. Shown,
+// the focus goes to the sheet's first control: the browser's own choice
+// would be the focus wrap's first guard, which hands it to the last.
+export const CONTROLS =
+  "a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), " +
+  "select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])"
+
+const Sheet = {
+  mounted() {
+    this.el.addEventListener("cancel", (event) => event.preventDefault())
+    if (this.el.open) return
+    this.el.showModal()
+    this.el.querySelector("[data-sheet]")?.querySelector(CONTROLS)?.focus()
+  }
+}
+
+export default Sheet
