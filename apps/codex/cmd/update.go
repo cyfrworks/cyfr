@@ -641,6 +641,13 @@ func (u *updater) run() error {
 	if err := u.removeNetworks(newCompose, "release "+u.version); err != nil {
 		return u.restartOld(err)
 	}
+	// The switch begins here, with the release of the hold, and is not
+	// taken back cheaply: the last look for an interrupt before it, so one
+	// that arrived while the containers and networks the new release does
+	// not use were removed starts the old stack again.
+	if u.signalled() {
+		return u.restartOld(fmt.Errorf("cyfr update was interrupted before the switch (the snapshot is complete at %s)", u.snapshot))
+	}
 	// From the switch on the old stack never starts over a database the
 	// new release may have migrated, so no recovery may start it: the hold
 	// is released first.
