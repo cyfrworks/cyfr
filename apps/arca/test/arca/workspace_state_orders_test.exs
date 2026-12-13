@@ -114,7 +114,7 @@ defmodule Arca.WorkspaceStateOrdersTest do
 
   # Each event's write, and the position of the row it wrote in the
   # workspace thread when it wrote one.
-  defp act!(a, w, model, :p_pause), do: {pause_running(a, p(a, model)), nil}
+  defp act!(a, _w, model, :p_pause), do: {pause_running(a, p(a, model)), nil}
 
   defp act!(a, _w, model, :p_resume) do
     p = p(a, model)
