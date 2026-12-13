@@ -745,25 +745,59 @@ defmodule Opus.Programs do
     :ok
   end
 
+  @row_ended_ms 5_000
+
   @doc """
   End every running terminal and brain session of `instance`'s
-  athanor's program row `row_id`, as `end_mounts/3` does, and answer the
-  terminal sessions that ended, each as `running/1` lists one: what the
-  change took, as each terminal answered its own end. One that does not
-  answer within its bound is not named, and ends all the same.
+  athanor's program row `row_id`, as `end_mounts/3` does, and answer
+  `{ended, unconfirmed}`: the terminal sessions that ended, each as
+  `running/1` lists one, as each answered its own end; and those of the
+  row that did not answer within `@row_ended_ms`, each by its session id,
+  which end all the same once they read the end. Only the row's own
+  terminals are asked, all at once: another program's, or another
+  person's, never holds the answer.
   """
-  @spec end_sessions(Prima.Instance.t(), String.t(), String.t()) :: [running()]
+  @spec end_sessions(Prima.Instance.t(), String.t(), String.t()) ::
+          {[running()], [%{session: String.t()}]}
   def end_sessions(%Prima.Instance{} = instance, athanor_id, row_id)
       when is_binary(athanor_id) and is_binary(row_id) do
-    ended =
-      for pid <- children(@relays),
-          {:ended, session} <- [row_ended(pid, instance, athanor_id, row_id)],
-          do: session
+    sessions = row_sessions(instance, row_id)
+
+    # Each ask runs in a task linked to the caller, killed at its bound:
+    # the end it asked for stays in the terminal's mailbox, which ends it
+    # when it next reads; the caller's death takes its tasks with it.
+    answers =
+      sessions
+      |> Task.async_stream(
+        fn {_id, pid} -> row_ended(pid, instance, athanor_id, row_id) end,
+        timeout: @row_ended_ms,
+        on_timeout: :kill_task,
+        max_concurrency: max(length(sessions), 1)
+      )
+      |> Enum.zip(sessions)
 
     for pid <- children(Opus.Brain.Holders),
         do: GenServer.cast(pid, {:row_ended, instance, athanor_id, row_id})
 
-    Enum.sort_by(ended, & &1.started_at, DateTime)
+    ended = for {{:ok, {:ended, session}}, _} <- answers, do: session
+    unconfirmed = for {{:exit, :timeout}, {id, _pid}} <- answers, do: %{session: id}
+    {Enum.sort_by(ended, & &1.started_at, DateTime), unconfirmed}
+  end
+
+  # The terminals of row `row_id` in `instance`, each registered by the
+  # row as it starts (`Opus.Programs.Terminal`), with its session id.
+  defp row_sessions(instance, row_id) do
+    if Process.whereis(@registry),
+      do:
+        for(
+          {id, pid, registered} <-
+            Registry.select(@registry, [
+              {{{:row_session, row_id, :"$1"}, :"$2", :"$3"}, [], [{{:"$1", :"$2", :"$3"}}]}
+            ]),
+          Prima.Instance.same?(registered, instance),
+          do: {id, pid}
+        ),
+      else: []
   end
 
   defp children(supervisor) do
@@ -777,8 +811,9 @@ defmodule Opus.Programs do
       else: []
   end
 
+  # A terminal that died before it answered is gone, not ended by this.
   defp row_ended(pid, instance, athanor_id, row_id) do
-    GenServer.call(pid, {:row_ended, instance, athanor_id, row_id}, 5_000)
+    GenServer.call(pid, {:row_ended, instance, athanor_id, row_id}, :infinity)
   catch
     :exit, _ -> :none
   end
@@ -822,13 +857,14 @@ defmodule Opus.Programs do
 
   @typedoc "One of the person's running sessions, as `running/1` answers it."
   @type running :: %{
-          session: String.t(),
-          row_id: String.t(),
-          name: String.t(),
-          started_at: DateTime.t(),
-          kept: boolean(),
-          attached: boolean(),
-          by: :person | :aqua | :browser
+          required(:session) => String.t(),
+          required(:row_id) => String.t(),
+          required(:name) => String.t(),
+          required(:started_at) => DateTime.t(),
+          required(:kept) => boolean(),
+          required(:attached) => boolean(),
+          required(:by) => :person | :aqua | :browser,
+          optional(:opening) => boolean()
         }
 
   @typedoc """
@@ -1352,7 +1388,9 @@ defmodule Opus.Programs do
   @doc """
   The caller's running sessions in the caller's athanor, oldest first: a
   person's own, those the person's turns started (`by: :aqua`) and their
-  browser's (`by: :browser`); a turn's or the browser's own.
+  browser's (`by: :browser`); a turn's or the browser's own. Each says
+  whether it is still `opening`. A session that does not answer in time
+  makes the list `{:error, :unanswered}`, never a shorter one.
   """
   @spec running(caller()) :: {:ok, [running()]} | {:error, term()}
   def running(caller) do
@@ -1362,10 +1400,16 @@ defmodule Opus.Programs do
           do: @registry |> Registry.select(listing(principal)) |> own(caller_instance(caller)),
           else: []
 
-      summaries =
-        for pid <- pids, {:ok, summary} <- [summary(pid, principal)], do: summary
+      answers = Enum.map(pids, &summary(&1, principal))
 
-      {:ok, Enum.sort_by(summaries, & &1.started_at, DateTime)}
+      # A list read whole or not at all: a session that does not answer
+      # in time may still run, so the list is unread, never shorter.
+      if :unanswered in answers do
+        {:error, :unanswered}
+      else
+        summaries = for {:ok, summary} <- answers, do: summary
+        {:ok, Enum.sort_by(summaries, & &1.started_at, DateTime)}
+      end
     end
   end
 
@@ -1393,9 +1437,12 @@ defmodule Opus.Programs do
         do: pid
   end
 
+  # A session that ended between the select and the call is gone; one
+  # that does not answer in time is unanswered.
   defp summary(pid, principal) do
     GenServer.call(pid, {:summary, principal}, 5_000)
   catch
+    :exit, {:timeout, _} -> :unanswered
     :exit, _ -> {:error, :not_found}
   end
 

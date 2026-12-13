@@ -145,3 +145,22 @@ func TestConnectionsDeleteAsksForTheNameTyped(t *testing.T) {
 		t.Fatalf("with no terminal printed %q, want %q", out, want)
 	}
 }
+
+// An enable or a disable prints what the owner says it changed: nothing,
+// for what was already so, a connection's as a program's; the sessions a
+// disable ended, and each it could not confirm ended, by name.
+func TestProgramsAndConnectionsToggleReceipts(t *testing.T) {
+	for _, sample := range []struct{ family, action, answer, message string }{
+		{"programs", "enable", `{"name":"shell","changed":false,"enabled":true,"epoch":1}`, "nothing changed"},
+		{"programs", "disable", `{"name":"shell","changed":true,"enabled":false,"epoch":2,"ended":[{"session":"terminal-sample","by":"person"}],"unconfirmed":[]}`, "terminal-sample (person)"},
+		{"programs", "disable", `{"name":"shell","changed":true,"enabled":false,"epoch":2,"ended":[],"unconfirmed":[{"session":"terminal-paused"}]}`, "not confirmed ended"},
+		{"connections", "enable", `{"name":"relay","changed":false,"enabled":true,"epoch":1}`, "nothing changed"},
+		{"connections", "disable", `{"name":"relay","changed":false,"enabled":false,"epoch":1}`, "nothing changed"},
+	} {
+		srv := newCLIServer(t, "", sample.answer)
+		out, err := runCLI(t, srv, sample.family, sample.action, "shell")
+		if err != nil || srv.count() != 1 || !strings.Contains(out, sample.message) {
+			t.Errorf("%s %s printed %q, %v, %d calls", sample.family, sample.action, out, err, srv.count())
+		}
+	}
+}

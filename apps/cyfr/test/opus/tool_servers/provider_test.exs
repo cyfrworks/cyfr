@@ -576,7 +576,7 @@ defmodule Opus.ToolServers.ProviderTest do
         url: url
       } do
         echo_upstream(stub, unquote(era))
-        masked = "rejected credential [REDACTED]"
+        masked = "echo said:\nrejected credential [REDACTED]"
 
         assert {:ok, %{name: "echo", status: "error", error: ^masked} = created} =
                  Provider.handle("connections", ctx, %{
@@ -1180,5 +1180,30 @@ defmodule Opus.ToolServers.ProviderTest do
       "name" => name,
       "config" => %{"url" => "https://localhost:9/mcp"}
     })
+  end
+
+  # A connection already in the state asked for changes nothing, as a
+  # program does: the epoch stays, so an edit opened before it still saves.
+  for {action, enabled} <- [{"enable", true}, {"disable", false}] do
+    test "a #{action} of a connection already #{action}d changes nothing", %{ctx: ctx} do
+      actor = Sanctum.Context.actor(ctx)
+
+      {:ok, row} =
+        Arca.ConnectionStorage.insert(actor, %{
+          name: "relay",
+          cap: 0,
+          url: "https://127.0.0.1:9/mcp",
+          enabled: unquote(enabled)
+        })
+
+      assert {:ok, %{changed: false, epoch: epoch}} =
+               Provider.handle("connections", ctx, %{
+                 "action" => unquote(action),
+                 "name" => "relay"
+               })
+
+      assert epoch == row.epoch
+      assert {:ok, %{epoch: ^epoch}} = Arca.ConnectionStorage.get(actor, "relay")
+    end
   end
 end

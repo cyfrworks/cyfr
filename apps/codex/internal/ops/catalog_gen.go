@@ -1173,7 +1173,7 @@ func (args *ConnectionsCreateArgsConfig) UnmarshalJSON(data []byte) error {
 type ConnectionsDeleteArgs struct {
 	// The connection's name (required for every action but list; refresh takes it or all)
 	Name string `json:"name"`
-	// The connection's id (cnx_…) as the caller read it: another connection of the name is refused and nothing is removed
+	// The connection's id (cnx_…) as the caller read it: another connection of the name is refused and nothing is taken
 	Id Field[string] `json:"id,omitzero"`
 }
 
@@ -1286,6 +1286,8 @@ type ConnectionsUpdateArgs struct {
 	Epoch int `json:"epoch"`
 	// Headers that keep the value stored at that epoch, which get shows as [set] and never answers; a name kept is not also given in config.headers
 	KeepHeaders Field[[]string] `json:"keep_headers,omitzero"`
+	// The connection's id (cnx_…) as the caller read it: another connection of the name is refused and nothing is taken
+	Id Field[string] `json:"id,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -2948,7 +2950,7 @@ type ProgramsOpenArgs struct {
 	Rows Field[int] `json:"rows,omitzero"`
 	// The terminal's columns, 1 to 1000 (default 80)
 	Cols Field[int] `json:"cols,omitzero"`
-	// true attaches to the caller's own running session of the program when one runs, and starts one when none does; the answer's attached says which. Refused when the running sessions cannot be read
+	// true attaches to the caller's own running session of the program when one runs, and starts one when none does; the answer's attached says which. Refused when the running sessions cannot be read, or while the caller's session is still starting
 	Reuse Field[bool] `json:"reuse,omitzero"`
 }
 
@@ -3088,6 +3090,8 @@ type ProgramsUpdateArgs struct {
 	Config ProgramsUpdateArgsConfig `json:"config"`
 	// The epoch the caller read with get (refused when the program has changed since)
 	Epoch int `json:"epoch"`
+	// The program's id (prg_…) as the caller read it: another program of the name is refused and nothing is taken
+	Id Field[string] `json:"id,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.

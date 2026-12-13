@@ -1404,4 +1404,104 @@ defmodule Opus.Programs.TerminalTest do
       assert {:error, :not_standing} = Programs.caller(owner)
     end
   end
+
+  describe "Set up's reuse and a disable's end, against sessions that do not answer" do
+    # A reuse reads the person's running sessions whole: one that does not
+    # answer refuses the open, never a second session beside it.
+    test "a reuse is refused while a running session cannot answer", %{ctx: ctx, row: row} do
+      {id, _} = start!(ctx, row)
+      pid = terminal(id)
+      :ok = :sys.suspend(pid, 2000)
+
+      result =
+        try do
+          Operations.handle("programs", ctx, %{
+            "action" => "open",
+            "name" => row.name,
+            "reuse" => true
+          })
+        after
+          :sys.resume(pid, 2000)
+        end
+
+      assert {:error, _} = result
+      assert {:ok, [%{session: ^id}]} = Programs.running(ctx)
+    end
+
+    # A session still opening is not one that runs: a reuse never answers
+    # attached to it.
+    test "a reuse never answers attached to a session whose open has not answered",
+         %{ctx: ctx, row: row, fake: fake} do
+      Scripted.hold(fake, "open")
+      deadline = System.system_time(:millisecond) + 1200
+
+      task =
+        Task.async(fn ->
+          Programs.start(ctx, row.id, Map.merge(@size, %{args: [], deadline: deadline}))
+        end)
+
+      assert_receive {:held, "open", backend}, 2000
+
+      result =
+        try do
+          called =
+            Operations.handle("programs", ctx, %{
+              "name" => row.name,
+              "action" => "open",
+              "reuse" => true
+            })
+
+          assert {:error, :deadline} = Task.await(task, 5000)
+          called
+        after
+          send(backend, :go)
+        end
+
+      refute match?({:ok, %{attached: true}}, result)
+    end
+
+    # A disable asks its own program's terminals alone, each within its
+    # bound: one that does not confirm is named unconfirmed, and still
+    # ends once it answers.
+    test "a disable names a paused session of its program as not confirmed ended",
+         %{ctx: ctx, row: row} do
+      {id, _} = start!(ctx, row)
+      pid = terminal(id)
+      :ok = :sys.suspend(pid, 2000)
+
+      result =
+        try do
+          Operations.handle("programs", ctx, %{"action" => "disable", "name" => row.name})
+        after
+          :sys.resume(pid, 2000)
+        end
+
+      assert {:ok, %{ended: [], unconfirmed: [%{session: ^id}]}} = result
+      assert eventually(fn -> gone?(id) end, "the paused session ended")
+    end
+
+    test "another person's paused terminal does not hold a disable",
+         %{ctx: ctx, row: row} do
+      {other, _} = person!("someone-else")
+      another = program_row(other, row.name)
+      {id, _} = start!(other, another)
+      pid = terminal(id)
+      :ok = :sys.suspend(pid, 2000)
+
+      task =
+        Task.async(fn ->
+          Operations.handle("programs", ctx, %{"action" => "disable", "name" => row.name})
+        end)
+
+      result =
+        try do
+          Task.yield(task, 2000)
+        after
+          :sys.resume(pid, 2000)
+        end
+
+      assert {:ok, {:ok, %{changed: true, ended: [], unconfirmed: []}}} = result
+      refute gone?(id)
+    end
+  end
 end

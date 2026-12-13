@@ -98,7 +98,7 @@ var programsEnableCmd = &cobra.Command{
 	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		result, err := newClient().CallTool(cmd.Context(), ops.Programs, ops.ProgramsEnableArgs{Name: args[0]})
-		return printToggled(result, err, args[0], "enabled")
+		return printToggled(result, err, "Program", args[0], "enabled")
 	},
 }
 
@@ -109,7 +109,7 @@ var programsDisableCmd = &cobra.Command{
 	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		result, err := newClient().CallTool(cmd.Context(), ops.Programs, ops.ProgramsDisableArgs{Name: args[0]})
-		return printToggled(result, err, args[0], "disabled")
+		return printToggled(result, err, "Program", args[0], "disabled")
 	},
 }
 
@@ -261,7 +261,7 @@ func printDone(result map[string]any, err error, said, name string) error {
 // printToggled prints an enable's or a disable's answer as the owner gave
 // it: that nothing changed for a program already so, or the change and the
 // sessions a disable ended.
-func printToggled(result map[string]any, err error, name, state string) error {
+func printToggled(result map[string]any, err error, kind, name, state string) error {
 	if err != nil {
 		return handleToolError(err)
 	}
@@ -270,15 +270,23 @@ func printToggled(result map[string]any, err error, name, state string) error {
 		return nil
 	}
 	if result["changed"] == false {
-		fmt.Printf("Program '%s' was already %s; nothing changed.\n", name, state)
+		fmt.Printf("%s '%s' was already %s; nothing changed.\n", kind, name, state)
 		return nil
 	}
-	fmt.Printf("Program '%s' %s.\n", name, state)
+	fmt.Printf("%s '%s' %s.\n", kind, name, state)
 	if ended, _ := result["ended"].([]any); len(ended) > 0 {
 		fmt.Printf("It ended %d session(s):\n", len(ended))
 		for _, e := range ended {
 			if session, ok := e.(map[string]any); ok {
 				fmt.Printf("  %v (%v)\n", session["session"], session["by"])
+			}
+		}
+	}
+	if unconfirmed, _ := result["unconfirmed"].([]any); len(unconfirmed) > 0 {
+		fmt.Printf("%d session(s) did not answer in time, so they are not confirmed ended:\n", len(unconfirmed))
+		for _, e := range unconfirmed {
+			if session, ok := e.(map[string]any); ok {
+				fmt.Printf("  %v\n", session["session"])
 			}
 		}
 	}

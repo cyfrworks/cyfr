@@ -135,6 +135,14 @@ defmodule Opus.ToolServers.Provider do
 
     name_arg = Arg.new("name", :string, required: true, description: @name_description)
 
+    # The row a card or a page was drawn for, by its id: a call that names
+    # it acts on that row alone, and on none made since under its name.
+    id_arg =
+      Arg.new("id", :string,
+        description:
+          "The connection's id (cnx_…) as the caller read it: another connection of the name is refused and nothing is taken"
+      )
+
     Operation.tool(
       [
         Operation.new("connections", "create", "Create a connection", [name_arg, config_arg],
@@ -158,7 +166,8 @@ defmodule Opus.ToolServers.Provider do
             Arg.new("keep_headers", {:array, Arg.new(nil, :string)},
               description:
                 "Headers that keep the value stored at that epoch, which get shows as [set] and never answers; a name kept is not also given in config.headers"
-            )
+            ),
+            id_arg
           ],
           kind: :write,
           planes: [:external],
@@ -169,13 +178,7 @@ defmodule Opus.ToolServers.Provider do
           "connections",
           "delete",
           "Delete a connection",
-          [
-            name_arg,
-            Arg.new("id", :string,
-              description:
-                "The connection's id (cnx_…) as the caller read it: another connection of the name is refused and nothing is removed"
-            )
-          ],
+          [name_arg, id_arg],
           kind: :destructive,
           planes: [:external],
           permission: :admin,
@@ -288,6 +291,7 @@ defmodule Opus.ToolServers.Provider do
     with {:ok, epoch} <- epoch_arg(args),
          {:ok, name} <- name_arg(args),
          {:ok, stored} <- stored_at(ctx, name, epoch),
+         :ok <- still_shown(stored, args),
          {:ok, args} <- kept_headers(stored, args),
          args = patched(args, stored),
          {:ok, name, attrs} <- connection_args(ctx, args) do
@@ -299,12 +303,13 @@ defmodule Opus.ToolServers.Provider do
            ) do
         {:ok, %{enabled: true} = connection} ->
           stop_process(ctx, name)
-          {:ok, connect(ctx, connection)}
+          {:ok, ctx |> connect(connection) |> Map.put(:widened, widened(stored, connection))}
 
         {:ok, connection} ->
           stop_process(ctx, name)
           changed(ctx)
-          {:ok, summary(connection, %{status: "disabled"})}
+
+          {:ok, summary(connection, %{status: "disabled", widened: widened(stored, connection)})}
 
         {:error, :not_found} ->
           {:error, {:not_found, "Server", name}}
@@ -332,6 +337,11 @@ defmodule Opus.ToolServers.Provider do
   end
 
   defp patched(args, _stored), do: args
+
+  # What an update opened that the row it replaced held closed, as the
+  # person reads it: an update saves at once, so its answer says it.
+  defp widened(%{tool_patterns: [_ | _]}, %{tool_patterns: nil}), do: ["every tool"]
+  defp widened(_stored, _written), do: []
 
   # The row an update replaces, at the epoch the caller read.
   defp stored_at(ctx, name, epoch) do
@@ -552,6 +562,17 @@ defmodule Opus.ToolServers.Provider do
   # table's sentence — a start failure can carry the row's configuration,
   # and a term is never spelled back.
   defp error_text(reason) when is_binary(reason), do: reason
+
+  # Another party's words get the one treatment wherever they are taken:
+  # treated as foreign (`Prima.Sanitizer.foreign/2`) and carried on a line
+  # of their own under CYFR's (`Prima.Refusal.said/2`), which a page draws
+  # with `said_line` and a command line prints as it is.
+  defp error_text(%Prima.Refusal{reason: {:outside_error, _words} = reason}),
+    do: error_text(reason)
+
+  defp error_text({:outside_error, words}) when is_binary(words),
+    do: Prima.Refusal.said("The server", Prima.Sanitizer.foreign(words))
+
   defp error_text(reason), do: Sanctum.Refusals.render(reason)
 
   # The row is deleted first, at the id and epoch read; stopping the
@@ -597,7 +618,7 @@ defmodule Opus.ToolServers.Provider do
     do:
       {:error,
        {:conflict,
-        "'#{name}' is no longer the connection this was asked for, so nothing was removed. " <>
+        "'#{name}' is no longer the connection this was asked for, so nothing was taken. " <>
           "Read it again and retry."}}
 
   defp still_shown(_stored, _args), do: :ok
@@ -810,24 +831,22 @@ defmodule Opus.ToolServers.Provider do
   defp disabled(name),
     do: {:invalid_argument, "Server '#{name}' is disabled — enable it first"}
 
+  # A connection already in the state asked for changes nothing, as a
+  # program does: no epoch, no stop, answered `changed: false`.
   defp handle_enable_disable(ctx, args, enabled) do
     action_name = if enabled, do: "enable", else: "disable"
 
     with {:ok, name} <- name_arg(args) do
-      case Arca.ConnectionStorage.update(Sanctum.Context.actor(ctx), name, %{enabled: enabled}) do
-        {:ok, connection} ->
-          # The row's epoch moved either way, so a running process no longer
-          # matches it; a disabled connection is not started again.
+      case Arca.ConnectionStorage.set_enabled(Sanctum.Context.actor(ctx), name, enabled) do
+        {:ok, {connection, false}} ->
+          {:ok, toggled(connection, action_name, false)}
+
+        {:ok, {connection, true}} ->
+          # The row's epoch moved, so a running process no longer matches
+          # it; a disabled connection is not started again.
           stop_process(ctx, name)
           changed(ctx)
-
-          {:ok,
-           %{
-             name: connection.name,
-             enabled: connection.enabled,
-             epoch: connection.epoch,
-             action: "#{action_name}d"
-           }}
+          {:ok, toggled(connection, action_name, true)}
 
         {:error, :not_found} ->
           {:error, {:not_found, "Server", name}}
@@ -837,6 +856,15 @@ defmodule Opus.ToolServers.Provider do
       end
     end
   end
+
+  defp toggled(connection, action_name, changed?),
+    do: %{
+      name: connection.name,
+      enabled: connection.enabled,
+      epoch: connection.epoch,
+      action: "#{action_name}d",
+      changed: changed?
+    }
 
   defp name_arg(%{"name" => name}) when is_binary(name) and name != "", do: {:ok, name}
   defp name_arg(_args), do: {:error, {:invalid_argument, "Missing required parameter: name"}}

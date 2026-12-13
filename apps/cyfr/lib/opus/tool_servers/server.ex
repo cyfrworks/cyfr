@@ -573,13 +573,12 @@ defmodule Opus.ToolServers.Server do
   # be an upstream's own error message quoting a header it was sent. The
   # log gets the masked term (`log_reason/2`); the credential is never the
   # diagnostic part.
+  # The server's own words are another party's, treated as they are taken
+  # (`Prima.Sanitizer.foreign/2`) and carried under its name on a line of
+  # their own (`Prima.Refusal.said/2`).
   defp fail_initialize(state, reason) do
-    state = %{
-      state
-      | status: :error,
-        error: mask_credentials(failure_sentence(reason), state),
-        failure: failure(reason, state)
-    }
+    failure = failure(reason, state)
+    state = %{state | status: :error, error: error_line(state, failure), failure: failure}
 
     Logger.error(
       "[Opus.ToolServers.Server] Failed to initialize #{state.name}: " <>
@@ -589,7 +588,6 @@ defmodule Opus.ToolServers.Server do
     {:error, state.error, state}
   end
 
-  defp failure_sentence({:outside_error, words}), do: words
   defp failure_sentence(reason) when is_binary(reason), do: reason
   defp failure_sentence(%{__exception__: true} = exception), do: Exception.message(exception)
   defp failure_sentence(reason), do: Refusals.render(reason)
@@ -598,9 +596,12 @@ defmodule Opus.ToolServers.Server do
   # the server's own words still tagged as its own, any other reason its
   # sentence.
   defp failure({:outside_error, words}, state),
-    do: {:outside_error, mask_credentials(words, state)}
+    do: {:outside_error, Prima.Sanitizer.foreign(mask_credentials(words, state))}
 
   defp failure(reason, state), do: mask_credentials(failure_sentence(reason), state)
+
+  defp error_line(state, {:outside_error, words}), do: Prima.Refusal.said(state.name, words)
+  defp error_line(_state, sentence), do: sentence
 
   # Try the current protocol first; fall back to the handshake only when the
   # answer says the peer cannot speak it.

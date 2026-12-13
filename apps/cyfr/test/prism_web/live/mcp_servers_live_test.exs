@@ -468,7 +468,7 @@ defmodule PrismWeb.McpServersLiveTest do
 
       tested = answered(view)
 
-      assert flash(view, "error") == "Test echo: rejected credential [REDACTED]"
+      assert flash(view, "error") == "Test echo: echo said:\nrejected credential [REDACTED]"
       refute tested =~ @echoed
     end
   end
@@ -692,7 +692,7 @@ defmodule PrismWeb.McpServersLiveTest do
 
     # The masker's stated limit: a stored value under eight bytes is shown as
     # the upstream sent it (a secret belongs in a vault entry).
-    assert flash(view, "error") == "'relay' saved — rejected headers [REDACTED] seven77"
+    assert flash(view, "error") == "'relay' saved — relay said:\nrejected headers [REDACTED] seven77"
     refute log =~ "hub-literal-0123"
     assert log =~ "[REDACTED] seven77"
 

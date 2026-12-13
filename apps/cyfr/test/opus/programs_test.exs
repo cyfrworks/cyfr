@@ -2118,7 +2118,7 @@ defmodule Opus.ProgramsTest do
                  "talk" => "terminal",
                  "folder" => "new",
                  "hosts" => ["api.coder.test"],
-                 "home_max_bytes" => "the folders' volume",
+                 "home_max_bytes" => "no bound beyond the folders' volume",
                  "environment" => ["NODE_ENV (a literal, not shown)", "TOKEN=vault:personal"]
                }
              } = preview(person, id)

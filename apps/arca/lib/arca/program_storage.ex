@@ -240,11 +240,10 @@ defmodule Arca.ProgramStorage do
   def update(%Prima.Actor{}, _name, _updates, _expected), do: {:error, :no_athanor}
 
   @doc """
-  Turn the program named `name` on (`enabled` true) or off, in one
-  locking transaction that reads the row and writes it: `{:ok, {row,
-  true}}` with its epoch raised when its state moved, and `{:ok, {row,
-  false}}` with nothing written when it already was so, so an enable of
-  an enabled program, or a disable of a disabled one, changes nothing.
+  Turn the program named `name` on (`enabled` true) or off
+  (`Arca.Definitions.set_enabled/5`): `{:ok, {row, true}}` with its epoch
+  raised when its state moved, and `{:ok, {row, false}}` with nothing
+  written when it already was so.
   """
   @spec set_enabled(Prima.Actor.t(), String.t(), boolean()) ::
           {:ok, {map(), boolean()}}
@@ -252,27 +251,8 @@ defmodule Arca.ProgramStorage do
   def set_enabled(%Prima.Actor{athanor_id: athanor_id} = actor, name, enabled)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(name) and
              is_boolean(enabled) do
-    Arca.Repo.Errors.on_file(actor, "Arca.ProgramStorage.set_enabled", fn ->
-      Arca.Repo.locking_transaction(fn ->
-        case locked(actor, name) do
-          nil ->
-            Arca.Repo.rollback(:not_found)
-
-          %Program{enabled: ^enabled} = row ->
-            {row, false}
-
-          %Program{id: id} ->
-            {1, [updated]} =
-              Arca.Repo.update_all(
-                from(p in Program, where: p.id == ^id, select: p) |> where_tenant(actor),
-                set: [enabled: enabled, updated_at: Definitions.now()],
-                inc: [epoch: 1, revision: 1]
-              )
-
-            {updated, true}
-        end
-      end)
-    end)
+    actor
+    |> Definitions.set_enabled(Program, name, enabled, "Arca.ProgramStorage.set_enabled")
     |> Arca.Data.project()
   end
 
