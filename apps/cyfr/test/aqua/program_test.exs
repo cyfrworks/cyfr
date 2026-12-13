@@ -1492,7 +1492,7 @@ defmodule Aqua.ProgramTest do
 
     test "every kind of post reads alike in a program's context and an API brain's request",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
-      person = Sanctum.Tenancy.Users.display_name(Instances.a(), ctx.user_id)
+      person = Sanctum.Tenancy.Users.public_name(Instances.a(), ctx.user_id)
       work = workspace!(ctx, thread)
       {:ok, other} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
       cited = row!(ctx, other, "full tonight")
@@ -1748,7 +1748,7 @@ defmodule Aqua.ProgramTest do
       say(fake, row, %{"t" => "refused", "id" => input.id, "reason" => "not signed in"})
       assert {:failed, _} = Task.await(loop, 30_000)
 
-      person = Sanctum.Tenancy.Users.display_name(Instances.a(), ctx.user_id)
+      person = Sanctum.Tenancy.Users.public_name(Instances.a(), ctx.user_id)
 
       assert said_to_api(ctx, thread) == [
                "[#{person} posted this and it was not taken: its turn ended before any model " <>
@@ -3819,7 +3819,7 @@ defmodule Aqua.ProgramTest do
       assert start["system"] =~ "Fares rise on Monday"
       post = sent()
       [input] = inputs(ctx, turn)
-      person = Sanctum.Tenancy.Users.display_name(Instances.a(), ctx.user_id)
+      person = Sanctum.Tenancy.Users.public_name(Instances.a(), ctx.user_id)
 
       assert post ==
                with_facts(
@@ -4354,7 +4354,7 @@ defmodule Aqua.ProgramTest do
 
       post = sent()
       [second] = inputs(ctx, next)
-      person = Sanctum.Tenancy.Users.display_name(Instances.a(), ctx.user_id)
+      person = Sanctum.Tenancy.Users.public_name(Instances.a(), ctx.user_id)
 
       assert post ==
                with_facts(
@@ -4401,7 +4401,7 @@ defmodule Aqua.ProgramTest do
 
       prompt = sent()
       [_post, _answer, continued] = inputs(ctx, turn)
-      person = Sanctum.Tenancy.Users.display_name(Instances.a(), ctx.user_id)
+      person = Sanctum.Tenancy.Users.public_name(Instances.a(), ctx.user_id)
 
       assert prompt ==
                Map.put(
@@ -4694,7 +4694,7 @@ defmodule Aqua.ProgramTest do
       [third] = inputs(ctx, last)
       # The resumed session never took "second": it is handed it as context.
       untaken =
-        "[#{Sanctum.Tenancy.Users.display_name(Instances.a(), ctx.user_id)} posted this and it was not " <>
+        "[#{Sanctum.Tenancy.Users.public_name(Instances.a(), ctx.user_id)} posted this and it was not " <>
           "taken: its turn ended before any model read it. Act on it only if they ask " <>
           "again]\nsecond"
 
@@ -5509,7 +5509,7 @@ defmodule Aqua.ProgramTest do
       # The program never took "first", so it is not counted as given: the
       # resumed session's first post carries it, read as not taken.
       untaken =
-        "[#{Sanctum.Tenancy.Users.display_name(Instances.a(), ctx.user_id)} posted this and it was not " <>
+        "[#{Sanctum.Tenancy.Users.public_name(Instances.a(), ctx.user_id)} posted this and it was not " <>
           "taken: its turn ended before any model read it. Act on it only if they ask " <>
           "again]\nfirst"
 
@@ -5595,7 +5595,7 @@ defmodule Aqua.ProgramTest do
                    "type" => "text",
                    "text" =>
                      @missed <>
-                       Sanctum.Tenancy.Users.display_name(Instances.a(), ctx.user_id) <>
+                       Sanctum.Tenancy.Users.public_name(Instances.a(), ctx.user_id) <>
                        ": and this"
                  }
                ])
@@ -5840,7 +5840,7 @@ defmodule Aqua.ProgramTest do
 
       post = sent()
       [input] = inputs(ctx, next)
-      person = Sanctum.Tenancy.Users.display_name(Instances.a(), ctx.user_id)
+      person = Sanctum.Tenancy.Users.public_name(Instances.a(), ctx.user_id)
 
       untaken =
         "[#{person} posted this and it was not taken: its turn ended before any model read it. " <>
@@ -9267,7 +9267,7 @@ defmodule Aqua.ProgramTest do
   # context reads it.
   defp untaken(ctx, text),
     do:
-      "[#{Sanctum.Tenancy.Users.display_name(Instances.a(), ctx.user_id)} posted this and it " <>
+      "[#{Sanctum.Tenancy.Users.public_name(Instances.a(), ctx.user_id)} posted this and it " <>
         "was not taken: its turn ended before any model read it. Act on it only if they ask " <>
         "again]\n" <> text
 
@@ -9671,7 +9671,7 @@ defmodule Aqua.ProgramTest do
     say(fake, moved, %{"t" => "accepted", "id" => work["id"]})
     post = sent()
     [second] = inputs(ctx, next)
-    person = Sanctum.Tenancy.Users.display_name(Instances.a(), ctx.user_id)
+    person = Sanctum.Tenancy.Users.public_name(Instances.a(), ctx.user_id)
 
     assert post ==
              with_facts(

@@ -148,7 +148,7 @@ defmodule Cyfr.GoneEntryWordsTest do
       assert {:ok, prompt} = PrismWeb.SystemLayer.Prompt.question(entry)
       assert [] == PrismWeb.SystemLayer.Question.offered(prompt)
       refute_received {:upstream, _}
-      owner = Sanctum.Tenancy.Users.display_name(person.instance, person.user_id)
+      owner = Sanctum.Tenancy.Users.public_name(person.instance, person.user_id)
 
       assert message ==
                if(unquote(path) == :visit,

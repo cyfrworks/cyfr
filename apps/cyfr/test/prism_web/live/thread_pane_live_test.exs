@@ -3420,15 +3420,17 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       strip = ~s([id$="-crew-thread"])
       assert has_element?(pane, strip, "explorer's thread")
 
-      # The room, a daily thread, by its day's date in words, never the
-      # ISO date its row's title holds.
+      # The room, a daily thread, by its one name, its day in words as its
+      # row's title holds it, never its ISO date.
+      assert room.title == Calendar.strftime(room.day, "%a %-d %b %Y")
+
       assert has_element?(
                pane,
                ~s(#{strip} button[phx-click="open_thread"]),
-               "Back to #{PrismWeb.DisplayHelpers.day_name(room.day)}"
+               "Back to #{room.title}"
              )
 
-      refute pane |> element(strip) |> render() =~ room.title
+      refute pane |> element(strip) |> render() =~ Date.to_iso8601(room.day)
 
       refute has_element?(pane, ~s([id$="-crew-#{explorer.id}"]))
 

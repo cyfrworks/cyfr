@@ -34,7 +34,7 @@ defmodule Arca.SharedThreads do
 
     * The making: `create/2` and `pair/3` insert the thread's row and read
       it back, and `pair/3` finds the open pair by `pair_of` after both
-      people's seats were read under their locks, in the one transaction
+      people's admission was read under their locks (the door's own rule), in the one transaction
       that makes or finds the thread, whose first seats it writes
       (`Arca.SharedThreadMembers.seat!/4`). Bound: the one thread that
       transaction makes or finds.
@@ -84,7 +84,7 @@ defmodule Arca.SharedThreads do
   `:pair` (a pair has no title),
   `:not_starter` and `:page_named` (a first page placed by anyone but the
   thread's maker, or once it names one),
-  `:not_member` (the caller sits nowhere in the thread), `:not_together`,
+  `:not_member` (the caller sits nowhere in the thread), `:not_admitted`,
   `{:invalid, %{field => [message]}}`, a cap's `{:limit_reached, key, cap}`
   or `{:cap_unverifiable, key}`, `:cross_tenant`, `:not_owner`,
   `:database_error` or `:instance_closed`.
@@ -154,17 +154,18 @@ defmodule Arca.SharedThreads do
   @doc """
   The open pair of `by` and `other`, made for them by `by` when there is
   none: the thread and both seats in one transaction, found or made only
-  while the two sit together in an open thread (`:not_together`
-  otherwise): the two people locked, then every open thread they share,
-  in id order, then their seats read again, so a removal, a leave or a
-  denial of either seat waits for the pair or is read by it. Of two callers
+  while both are admitted to this CYFR (`Arca.Users.admitted!/1`;
+  `:not_admitted` otherwise, an id no person holds among them): the two
+  people locked, then whether the door admits each (its own rule,
+  `Arca.Doors.admitted_people/0`) read in that transaction, so a denial
+  of either waits for the pair or is read by it. Of two callers
   asking at once, one writes the pair and the other answers it, because
   the baseline lets one open pair hold its `pair_of`. Answers `{:made,
   row}` for the call that wrote the pair and `{:found, row}` for one that
   found it, each the thread as `get/3` reads it for `by`.
   """
   @spec pair(Prima.Actor.t(), String.t(), String.t()) ::
-          {:ok, {:made | :found, row()}} | {:error, :not_together | {:invalid, map()}} | refusal()
+          {:ok, {:made | :found, row()}} | {:error, :not_admitted | {:invalid, map()}} | refusal()
   def pair(%Prima.Actor{scope: :platform} = actor, by, other) do
     two? = Prima.PersonId.person?(by) and Prima.PersonId.person?(other) and by != other
 
@@ -173,11 +174,10 @@ defmodule Arca.SharedThreads do
 
       Arca.Repo.owned(actor.instance, "Arca.SharedThreads.pair", fn ->
         SharedThreadMembers.hold_people!([by, other])
-        SharedThreadMembers.lock_shared!(by, other)
 
-        if SharedThreadMembers.together!(by, other),
+        if Arca.Users.admitted!([by, other]),
           do: found_or_made(actor, pair_of, by, other),
-          else: {:error, :not_together}
+          else: {:error, :not_admitted}
       end)
     end
   end
@@ -274,7 +274,7 @@ defmodule Arca.SharedThreads do
   defp found_pair(%Thread{id: id} = pair, by) do
     case own_seat(id, by) do
       {archived_at} -> {:ok, {:found, as_seen(pair, archived_at)}}
-      nil -> {:error, :not_together}
+      nil -> {:error, :not_admitted}
     end
   end
 

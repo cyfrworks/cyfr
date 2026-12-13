@@ -8,10 +8,13 @@ defmodule Sanctum.Door do
   The door judges people, never a sign-in method, an email or a provider
   subject. A person is made only by an admission (`Sanctum.Newcomer`), and
   a sign-in method only unlocks a person who exists (`Sanctum.SignIn`), so
-  what the door asks at every sign-in is about the person:
+  what the door asks at every sign-in is about the person, by one rule
+  the store holds as one query (`Arca.Doors.admitted_people/0`), which the
+  people a person sees on this CYFR and a pair's check read too:
 
     * A person this server holds is admitted by `*` or by an allow naming
-      their account's identifier (`per_…`), unless a deny names them.
+      their account's identifier (`per_…`), unless a deny names them or a
+      denial marked their standing (`Sanctum.Tenancy.Users.deny/2`).
     * A person with no identity row names no account, and every person
       an admission makes is an account's: such a person stands on nothing
       and is refused, `:denied` when a deny names them, else
@@ -58,19 +61,21 @@ defmodule Sanctum.Door do
           optional(atom()) => term()
         }) :: verdict()
   def admit_person(instance, %{id: user_id}) when is_binary(user_id) do
-    case identity(instance, user_id) do
-      {:ok, %{identifier: identifier}} when is_binary(identifier) ->
-        with :no <- deny_arm(instance, user_id, identifier),
-             :no <- remote_arms(instance, identifier) do
-          {:error, :not_allowed}
-        end
-
-      {:ok, _no_account} ->
-        with :no <- deny_arm(instance, user_id, nil), do: {:error, :not_allowed}
-
-      {:error, :unavailable} ->
-        {:error, :unavailable}
+    case Arca.Doors.admits(Prima.Actor.system(instance), user_id) do
+      {:ok, true} -> {:ok, :allowed}
+      {:ok, false} -> refusal(instance, user_id)
+      {:error, _unanswered} -> {:error, :unavailable}
     end
+  end
+
+  # Why the door refuses a person it does not admit: `:denied` when a
+  # deny names them, else `:not_allowed`. Which entries admit is the
+  # one rule `Arca.Doors.admitted_people/0` holds; this reads only the
+  # sentence.
+  defp refusal(instance, user_id) do
+    with {:ok, %{identifier: identifier}} <- identity(instance, user_id),
+         :no <- deny_arm(instance, user_id, identifier),
+         do: {:error, :not_allowed}
   end
 
   @doc """

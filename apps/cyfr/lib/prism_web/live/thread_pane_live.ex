@@ -3108,9 +3108,8 @@ defmodule PrismWeb.ThreadPaneLive do
     Enum.join(init, ", ") <> " and " <> last
   end
 
-  # The room a crew thread works under: a daily thread by its day's date,
-  # a workspace thread by its title.
-  defp room_name(%{kind: "daily", day: %Date{} = day}), do: day_name(day)
+  # The room a crew thread works under, by its one name: its title (a
+  # daily thread's is its day in words).
   defp room_name(%{title: title}) when is_binary(title), do: title
   defp room_name(_none), do: "its thread"
 

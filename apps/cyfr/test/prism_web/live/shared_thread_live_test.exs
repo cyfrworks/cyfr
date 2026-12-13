@@ -113,7 +113,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     {:ok, own} = SharedThreads.post(instance, alice.user_id, thread.id, "And bring the deck.")
 
-    alice_name = Sanctum.Tenancy.Users.display_name(instance, alice.user_id)
+    alice_name = Sanctum.Tenancy.Users.public_name(instance, alice.user_id)
     bob_pane = open!(build_conn(), bob, thread.id)
     alice_pane = open!(conn, alice, thread.id)
 
@@ -131,6 +131,9 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
   test "the pane shows what was said, by whom, with its files, and a post reaches another person's open pane",
        %{conn: conn, alice: alice, bob: bob, thread: thread} do
+    # Bob is named by his recorded name before either pane reads it.
+    record_namespace!(bob)
+
     {:ok, said} =
       SharedThreads.post(
         Arca.Test.SuiteBoot.instance(),
@@ -147,7 +150,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     html = render(alice_pane)
     assert html =~ "hello from bob"
-    assert html =~ Sanctum.Tenancy.Users.display_name(Arca.Test.SuiteBoot.instance(), bob.user_id)
+    assert html =~ Sanctum.Tenancy.Users.public_name(Arca.Test.SuiteBoot.instance(), bob.user_id)
 
     assert has_element?(
              alice_pane,
@@ -350,6 +353,29 @@ defmodule PrismWeb.SharedThreadLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  # A name that depends on others is read again when any of them
+  # changes: another thread renamed to this one's title, and the pane's
+  # title and composer tell it apart as the panel's list does.
+  test "another thread renamed to this one's title: the pane's title and composer read its name again",
+       %{conn: conn, alice: alice, thread: thread} do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, other} = SharedThreads.create(instance, alice.user_id, "Other")
+    {_panel, pane} = panel!(conn, alice, thread.id)
+    assert has_element?(pane, "#shared-title", thread.title)
+
+    {:ok, _} = SharedThreads.rename(instance, alice.user_id, other.id, thread.title)
+    {:ok, %{name: name}} = SharedThreads.get(instance, alice.user_id, thread.id)
+    refute name == thread.title
+
+    wait_until(
+      fn -> has_element?(pane, "#shared-title", name) end,
+      5_000,
+      "the pane's title read again"
+    )
+
+    assert has_element?(pane, ~s(#shared-input[aria-label="Write to #{name}"]))
+  end
+
   test "the header lists the people and invitations, and any of them adds by name, removes, withdraws, renames and makes an invitation link",
        %{conn: conn, alice: alice, bob: bob, thread: thread} do
     carol = test_user()
@@ -367,7 +393,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
       )
 
     {panel, pane} = panel!(conn, alice, thread.id)
-    bob_name = Sanctum.Tenancy.Users.display_name(Arca.Test.SuiteBoot.instance(), bob.user_id)
+    bob_name = Sanctum.Tenancy.Users.public_name(Arca.Test.SuiteBoot.instance(), bob.user_id)
 
     assert has_element?(pane, "#shared-people", bob_name)
 
@@ -463,20 +489,45 @@ defmodule PrismWeb.SharedThreadLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  # One name, one place: the pane's title and its composer read the
+  # thread's one name, so two chats of one title read apart there as in
+  # the list.
+  test "the pane's title and composer read the thread's one name, two chats of one title apart",
+       %{conn: conn, alice: alice, bob: bob} do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, one} = SharedThreads.create(instance, alice.user_id, "Studio")
+    {:ok, :added} = SharedThreads.add(instance, alice.user_id, one.id, user_id: bob.user_id)
+    {:ok, _two} = SharedThreads.create(instance, alice.user_id, "Studio")
+    {:ok, %{name: name}} = SharedThreads.get(instance, alice.user_id, one.id)
+    assert name =~ "Studio, with "
+
+    {_panel, pane} = panel!(conn, alice, one.id)
+    assert has_element?(pane, "#shared-title", name)
+    assert has_element?(pane, ~s(#shared-input[aria-label="Write to #{name}"]))
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "a pair offers Archive and no Leave, and archiving it leaves it to the other",
        %{conn: conn, alice: alice, bob: bob} do
     instance = Arca.Test.SuiteBoot.instance()
+    for person <- [alice.user_id, bob.user_id], do: Sanctum.Test.People.admit!(person, instance)
     {:ok, pair} = SharedThreads.pair(instance, alice.user_id, bob.user_id)
     {panel, pane} = panel!(conn, alice, pair.id)
 
     assert has_element?(
              pane,
              "#shared-title",
-             Sanctum.Tenancy.Users.display_name(instance, bob.user_id)
+             Sanctum.Tenancy.Users.public_name(instance, bob.user_id)
            )
 
     for control <- ~w(#shared-rename #shared-invite #shared-leave #shared-add),
         do: refute(has_element?(pane, control), "a pair shows #{control}")
+
+    # What a pair is reads without a hover, where it is opened.
+    assert has_element?(pane, "#shared-pair-note", PrismWeb.SharedThreadLive.dm_note())
+    # A keyboard reaches it: the box it sits over names it as its description.
+    assert has_element?(pane, ~s(#shared-input[aria-describedby="shared-pair-note"]))
 
     refute has_element?(pane, "#shared-people button")
 
@@ -502,6 +553,24 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     assert {:ok, %{status: "active", archived_by_you: false}} =
              SharedThreads.get(instance, bob.user_id, pair.id)
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "a pair names its other person one way in its title, its people and their lines, never by their email",
+       %{conn: conn, alice: alice, bob: bob} do
+    instance = Arca.Test.SuiteBoot.instance()
+    record_namespace!(bob)
+    for person <- [alice.user_id, bob.user_id], do: Sanctum.Test.People.admit!(person, instance)
+    {:ok, pair} = SharedThreads.pair(instance, alice.user_id, bob.user_id)
+    {:ok, _said} = SharedThreads.post(instance, bob.user_id, pair.id, "hello")
+    {_panel, pane} = panel!(conn, alice, pair.id)
+
+    name = "@" <> bob.namespace
+    assert has_element?(pane, "#shared-title", name)
+    assert has_element?(pane, "#shared-people", name)
+    assert has_element?(pane, "#shared-messages", name)
+    refute render(pane) =~ bob.email
 
     Cyfr.Test.Sandbox.end_views()
   end

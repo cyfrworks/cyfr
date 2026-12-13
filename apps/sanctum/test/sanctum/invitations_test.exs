@@ -218,6 +218,21 @@ defmodule Sanctum.InvitationsTest do
       refute Enum.any?(Map.values(Map.from_struct(stored)), &(&1 == code))
     end
 
+    test "of two threads of one title, the issuer's invitation names its thread by what tells it apart" do
+      alice = person!()
+      bob = person!()
+      {:ok, pines} = SharedThreads.create(instance(), alice.id, "Pines")
+      {:ok, _other} = SharedThreads.create(instance(), alice.id, "Pines")
+      {:ok, :added} = SharedThreads.add(instance(), alice.id, pines.id, user_id: bob.id)
+      {:ok, %{name: name}} = SharedThreads.get(instance(), alice.id, pines.id)
+      assert name =~ "Pines, with "
+
+      assert {:ok, %{invitation: %{thread_title: ^name}}} =
+               Invitations.create(ctx(alice), pines.id)
+
+      assert {:ok, [%{thread_title: ^name}]} = Invitations.list(ctx(alice))
+    end
+
     test "the administrator issues one naming no thread; it carries no thread key" do
       admin = admin!()
 
@@ -297,6 +312,7 @@ defmodule Sanctum.InvitationsTest do
       alice = person!()
       bob = person!()
       shared = thread!(alice, [bob])
+      for person <- [alice.id, bob.id], do: Sanctum.Test.People.admit!(person, instance())
       {:ok, pair} = SharedThreads.pair(instance(), alice.id, bob.id)
       archived = thread!(alice, [bob])
       Arca.Test.SharedThreads.close!(archived.id, instance())
@@ -416,7 +432,7 @@ defmodule Sanctum.InvitationsTest do
 
       for {issuer, expected} <- [
             {handled, "@" <> handled.namespace},
-            {plain, "someone on this CYFR"}
+            {plain, "someone"}
           ] do
         {:ok, %{code: code}} = Invitations.create(ctx(issuer), thread!(issuer).id)
         assert {:ok, %{inviter: ^expected}} = Invitations.lookup(instance(), code)
@@ -425,7 +441,7 @@ defmodule Sanctum.InvitationsTest do
 
       {:ok, %{code: code}} = Invitations.create(ctx(admin), nil)
       assert {:ok, shown} = Invitations.lookup(instance(), code)
-      assert shown.inviter == "someone on this CYFR"
+      assert shown.inviter == "someone"
       refute Map.has_key?(shown, :thread)
     end
 

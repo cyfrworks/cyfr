@@ -130,7 +130,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 
 ### Apps and releases
 
-Two releases: `cyfr` (`prima`, `arca`, `sanctum`, `cyfr`) and `cyfr_enterprise`, adding Fair Source `enterprise`. Sanctum is an app apart because it holds authority and is checked alone; `cyfr` hosts Host, the domains and the surfaces under Boundary declarations.
+Two releases: `cyfr` (`prima`, `arca`, `sanctum`, `cyfr`) and `cyfr_enterprise`, adding Fair Source `enterprise`. Sanctum is an app apart; `cyfr` hosts Host, the domains and the surfaces under Boundary declarations.
 
 ## 4. How modules talk
 
@@ -300,9 +300,9 @@ Who a person is, which devices they connected and whether a change needs a fresh
 
 ### 9.4 Communication
 
-People talk in a hub's shared threads (§8), each from their own athanor there; there is no messaging protocol beside it and no directory of strangers.
+People talk in a hub's shared threads (§8), each from their own athanor there; there is no messaging protocol beside it and no directory of strangers: each sees, by name, only their own CYFR's people, and may pair with any.
 
-**Why.** The person outlives every device, key and home, so identity is a log their own keys extend, checked at each home that relies on it.
+**Why.** Identity is a log the person's own keys extend, checked at each home that relies on it.
 
 ## 10. Answers
 

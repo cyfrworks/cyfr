@@ -2412,7 +2412,7 @@ defmodule Sanctum.QuestionsTest do
            "root with it; the owner's own unwatched run keeps the sentence of its screens",
          person do
       visitor = person!("questions-visitor")
-      owner = Sanctum.Tenancy.Users.display_name(person.ctx.instance, person.ctx.user_id)
+      owner = Sanctum.Tenancy.Users.public_name(person.ctx.instance, person.ctx.user_id)
       sentence = Opus.Close.visit_stopped_at_line(owner)
       # The sentence is stored with the run for good: it says what happened,
       # never that anything still waits.

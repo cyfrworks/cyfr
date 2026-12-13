@@ -261,7 +261,7 @@ defmodule PrismWeb.ExecutionsLive do
     instance = socket.assigns.context.instance
 
     visitors = for exec <- list, id = f(exec, :visitor_id), is_binary(id), uniq: true, do: id
-    names = Map.new(visitors, &{&1, Sanctum.Tenancy.Users.display_name(instance, &1)})
+    names = Map.new(visitors, &{&1, Sanctum.Tenancy.Users.public_name(instance, &1)})
 
     Enum.map(list, fn exec ->
       case Map.fetch(names, f(exec, :visitor_id)) do

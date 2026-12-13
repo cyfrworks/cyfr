@@ -1014,9 +1014,10 @@ defmodule Aqua.ScheduleTurnsTest do
       %{thread_id: made} = await_status(ctx, turn_of(ctx, first).id, "completed")
       ended!(ctx, first, "completed")
 
-      # The day had no thread: the fire made the day's, titled with its date.
+      # The day had no thread: the fire made the day's, titled with its day
+      # in words, as every list names it.
       day = Aqua.Day.today(ctx)
-      date = Date.to_iso8601(day)
+      date = Threads.day_title(day)
 
       assert {:ok, %{kind: "daily", day: ^day, title: ^date, created_by: user_id}} =
                Threads.get(actor(ctx), made)
@@ -2238,6 +2239,10 @@ defmodule Aqua.ScheduleTurnsTest do
   test "a schedule made beside a chat fires its turn beside that chat", %{ctx: ctx} do
     other = Cyfr.Test.ShareFixtures.person!("Bo")
     board = Cyfr.Test.ShareFixtures.thread!([other.user.id, ctx.user_id], "Bo studio")
+
+    for person <- [ctx.user_id, other.user.id],
+        do: Sanctum.Test.People.admit!(person, Instances.a())
+
     {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
     {:ok, _} = Sanctum.SharedThreads.post(Instances.a(), other.user.id, dm.id, "private-bird-312")
     beside = %{"shared_thread_id" => board.id, "title" => "Bo studio"}

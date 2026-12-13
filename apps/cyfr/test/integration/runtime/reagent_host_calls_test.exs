@@ -781,7 +781,7 @@ defmodule Cyfr.ReagentHostCallsTest do
           %{"call" => Probe.run(request, reference: probe <> ":1.0.0", connection: work.name)}
         ])
 
-      owner = Sanctum.Tenancy.Users.display_name(person.instance, person.user_id)
+      owner = Sanctum.Tenancy.Users.public_name(person.instance, person.user_id)
       assert {:error, reason} = Opus.run_root(person, app <> ":1.0.0", steps, opts)
       assert reason == Opus.Close.visit_stopped_at_line(owner)
       refute reason =~ "always"

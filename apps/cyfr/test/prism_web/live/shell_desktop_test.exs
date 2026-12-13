@@ -763,14 +763,17 @@ defmodule PrismWeb.ShellDesktopTest do
       refute_push_event(view, "canvas_answer", %{verb: "decided"})
     end
 
+    # One function names a person (`Sanctum.Tenancy.Users.public_name/2`):
+    # a recipient with no display name is never shown by their email.
     test "an offer's card names its recipient as the Files page does and each file with its size, before the press",
          %{conn: conn, user: user, athanor: athanor} do
       recipient = test_user()
       Arca.Test.Shares.thread!([user.user_id, recipient.user_id])
       own = person(user, athanor)
       :ok = Arca.put(Sanctum.Context.actor(own), ["data", "docs", "a.txt"], "alpha")
-      name = PrismWeb.People.label(recipient.user_id, own)
+      name = Sanctum.Tenancy.Users.public_name(own.instance, recipient.user_id)
       refute name == recipient.user_id
+      refute name == recipient.email
 
       view = shell!(conn)
       app = planner!(view)
@@ -783,6 +786,7 @@ defmodule PrismWeb.ShellDesktopTest do
 
       assert %{"call" => 57} = answer!(view, app, "requested")
       assert has_element?(view, ~s([data-test="confirmation-facts"] bdi), name)
+      refute render(view) =~ recipient.email
 
       assert "a.txt (5 B)" in drawn(view, "confirmation-facts").lines
     end

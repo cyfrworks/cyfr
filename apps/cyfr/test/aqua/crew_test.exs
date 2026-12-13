@@ -4312,6 +4312,10 @@ defmodule Aqua.CrewTest do
        %{ctx: ctx, room: room} do
     other = Cyfr.Test.ShareFixtures.person!("Bo")
     board = Cyfr.Test.ShareFixtures.thread!([ctx.user_id, other.user.id], "Studio")
+
+    for person <- [ctx.user_id, other.user.id],
+        do: Sanctum.Test.People.admit!(person, Instances.a())
+
     {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
     {:ok, _} = Sanctum.SharedThreads.post(Instances.a(), other.user.id, dm.id, "DM-line-4612")
     beside = %{"shared_thread_id" => board.id, "title" => "Studio"}
@@ -4480,12 +4484,33 @@ defmodule Aqua.CrewTest do
       assert Enum.map(nudges(ctx, today), & &1.id) == [message.id]
     end
 
+    test "of two threads of one title, the notice names its thread by what tells it apart",
+         %{ctx: ctx} do
+      script!([reply("Noted.")])
+      other = Cyfr.Test.ShareFixtures.person!("Bo")
+      board = shared!([ctx.user_id, other.user.id], "Chores")
+      _another = shared!([ctx.user_id], "Chores")
+      {:ok, %{name: name}} = Sanctum.SharedThreads.get(ctx.instance, ctx.user_id, board.id)
+      assert name =~ "Chores, with "
+      switch!(board, ctx.user_id)
+
+      shared_sent!(ctx, board, %{seq: 4, revision: 7})
+      quiet!(board.id)
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      assert [message] = nudges(ctx, today!(ctx))
+      assert Tape.payload(message)["nudge"]["title"] == name
+      await_status(ctx, message.turn_id, "completed")
+    end
+
     test "a pair closed during the quiet drops out of the crew's work and lands nothing",
          %{ctx: ctx} do
       other = Cyfr.Test.ShareFixtures.person!("Bo")
       _board = shared!([ctx.user_id, other.user.id], "Chores")
       server = Prima.Actor.system(Instances.a())
       today = today!(ctx)
+
+      for person <- [ctx.user_id, other.user.id],
+          do: Sanctum.Test.People.admit!(person, ctx.instance)
 
       {:ok, {:made, pair}} = Arca.SharedThreads.pair(server, ctx.user_id, other.user.id)
       switch!(pair, ctx.user_id)
@@ -4507,6 +4532,9 @@ defmodule Aqua.CrewTest do
       _board = shared!([ctx.user_id, other.user.id], "Chores")
       server = Prima.Actor.system(Instances.a())
       today = today!(ctx)
+
+      for person <- [ctx.user_id, other.user.id],
+          do: Sanctum.Test.People.admit!(person, ctx.instance)
 
       {:ok, {:made, pair}} = Arca.SharedThreads.pair(server, ctx.user_id, other.user.id)
       switch!(pair, ctx.user_id)
@@ -4917,6 +4945,10 @@ defmodule Aqua.CrewTest do
          %{ctx: ctx, room: room} do
       other = Cyfr.Test.ShareFixtures.person!("Bo")
       board = Cyfr.Test.ShareFixtures.thread!([other.user.id, ctx.user_id], "Bo studio")
+
+      for person <- [ctx.user_id, other.user.id],
+          do: Sanctum.Test.People.admit!(person, Instances.a())
+
       {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
 
       {:ok, _} =
@@ -4945,6 +4977,10 @@ defmodule Aqua.CrewTest do
          %{ctx: ctx, room: room} do
       other = Cyfr.Test.ShareFixtures.person!("Bo")
       board = Cyfr.Test.ShareFixtures.thread!([other.user.id, ctx.user_id], "Bo studio")
+
+      for person <- [ctx.user_id, other.user.id],
+          do: Sanctum.Test.People.admit!(person, Instances.a())
+
       {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
 
       {:ok, _} =
@@ -4984,6 +5020,10 @@ defmodule Aqua.CrewTest do
     } do
       other = Cyfr.Test.ShareFixtures.person!("Bo")
       board = Cyfr.Test.ShareFixtures.thread!([other.user.id, ctx.user_id], "Bo studio")
+
+      for person <- [ctx.user_id, other.user.id],
+          do: Sanctum.Test.People.admit!(person, Instances.a())
+
       {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
 
       {:ok, _} =
@@ -5041,6 +5081,10 @@ defmodule Aqua.CrewTest do
          %{ctx: ctx} do
       other = Cyfr.Test.ShareFixtures.person!("Bo")
       board = Cyfr.Test.ShareFixtures.thread!([other.user.id, ctx.user_id], "Bo studio")
+
+      for person <- [ctx.user_id, other.user.id],
+          do: Sanctum.Test.People.admit!(person, Instances.a())
+
       {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
 
       {:ok, _} =
@@ -5079,6 +5123,9 @@ defmodule Aqua.CrewTest do
 
       board =
         Cyfr.Test.ShareFixtures.thread!([other.user.id, ctx.user_id, third.user.id], "Bo studio")
+
+      for person <- [ctx.user_id, other.user.id],
+          do: Sanctum.Test.People.admit!(person, Instances.a())
 
       {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
 
@@ -5129,6 +5176,10 @@ defmodule Aqua.CrewTest do
     } do
       other = Cyfr.Test.ShareFixtures.person!("Bo")
       board = Cyfr.Test.ShareFixtures.thread!([other.user.id, ctx.user_id], "Bo studio")
+
+      for person <- [ctx.user_id, other.user.id],
+          do: Sanctum.Test.People.admit!(person, Instances.a())
+
       {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
 
       {:ok, _} =
@@ -5183,6 +5234,10 @@ defmodule Aqua.CrewTest do
     } do
       other = Cyfr.Test.ShareFixtures.person!("Bo")
       board = Cyfr.Test.ShareFixtures.thread!([other.user.id, ctx.user_id], "Bo studio")
+
+      for person <- [ctx.user_id, other.user.id],
+          do: Sanctum.Test.People.admit!(person, Instances.a())
+
       {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
 
       {:ok, _} =

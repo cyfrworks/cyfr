@@ -50,7 +50,8 @@ defmodule PrismWeb.FilesLive do
   require Logger
 
   alias Cyfr.Bus
-  alias PrismWeb.{Ops, People}
+  alias PrismWeb.Ops
+  alias Sanctum.Tenancy.Users
 
   @impl true
   def mount(_params, _session, socket) do
@@ -358,8 +359,6 @@ defmodule PrismWeb.FilesLive do
       case Sanctum.SharedThreads.people_in_threads_with(ctx.instance, ctx.user_id) do
         {:ok, people} ->
           people
-          |> Enum.map(&Map.put(&1, :label, People.label(&1, ctx)))
-          |> Enum.sort_by(&{String.downcase(&1.label), &1.user_id})
 
         {:error, _reason} ->
           :error
@@ -632,7 +631,7 @@ defmodule PrismWeb.FilesLive do
              Enum.map(receipts, & &1.sender) ++ Enum.map(sent, & &1.recipient))
           |> Enum.filter(&is_binary/1)
           |> Enum.uniq()
-          |> Map.new(&{&1, People.label(&1, socket.assigns.context)})
+          |> Map.new(&{&1, Users.public_name(socket.assigns.context.instance, &1)})
 
         socket
         |> assign(:offers, %{awaiting: waiting, receipts: receipts, sent: sent})
@@ -843,9 +842,9 @@ defmodule PrismWeb.FilesLive do
               class="flex items-center gap-2 text-sm text-gray-200"
             >
               <input type="radio" name="to" value={person.user_id} />
-              <span>{person.label}</span>
+              <span>{person.name}</span>
               <span
-                :if={is_binary(person.email) and person.email != person.label}
+                :if={is_binary(person.email) and person.email != person.name}
                 class="text-xs text-gray-500"
               >
                 {person.email}

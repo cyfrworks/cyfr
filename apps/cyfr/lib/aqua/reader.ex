@@ -99,7 +99,7 @@ defmodule Aqua.Reader do
         named?: true,
         refs: Map.new(joined.cited, &{&1.id, &1}),
         removed: %{},
-        display: &Sanctum.Tenancy.Users.display_name(guest.instance, &1)
+        display: &Sanctum.Tenancy.Users.public_name(guest.instance, &1)
       }
 
       {:ok, %{rows: joined.rows, reading: reading, read_threads: joined.read_threads}}
