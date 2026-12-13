@@ -687,11 +687,20 @@ defmodule Arca.Overlay do
     end
   end
 
-  defp at_unit(path) do
+  # The unit a path names exactly, as its location, and as its path: a
+  # path inside, above or outside a unit names none.
+  defp unit_loc_at(path) do
     case Arca.Storage.locate(path) do
-      {:file, ^path} -> path
-      {:dir, ^path, _sentinel} -> path
+      {:file, ^path} = loc -> loc
+      {:dir, ^path, _sentinel} = loc -> loc
       _inside_above_or_outside -> nil
+    end
+  end
+
+  defp at_unit(path) do
+    case unit_loc_at(path) do
+      nil -> nil
+      loc -> unit_of(loc)
     end
   end
 
@@ -2561,14 +2570,6 @@ defmodule Arca.Overlay do
     case unit_loc_at(path) do
       nil -> false
       loc -> Arca.Instance.bind(actor.instance, fn -> seed_unit_present?(actor, loc) end)
-    end
-  end
-
-  defp unit_loc_at(path) do
-    case Arca.Storage.locate(path) do
-      {:file, unit} = loc when unit == path -> loc
-      {:dir, unit, _sentinel} = loc when unit == path -> loc
-      _inside_above_or_outside -> nil
     end
   end
 
