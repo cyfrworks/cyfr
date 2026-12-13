@@ -1373,6 +1373,50 @@ defmodule Aqua.Providers.ThreadTest do
       assert {:ok, %{status: "cancelled"}} = Aqua.Tape.turn(ctx, turn_id)
     end
 
+    # The card named its readers: a thread that read the one deleted since,
+    # its turn already over so no work moved, refuses the press as moved
+    # all the same, and nothing of the reader is forgotten.
+    test "a delete whose card named no reader, a reader joined since, is refused as moved",
+         %{ctx: ctx, thread: reader} do
+      actor = Sanctum.Context.actor(ctx)
+      {:ok, target} = Threads.daily(actor, Date.add(reader.day, -1))
+
+      assert {:ok, %{takes: takes}} =
+               Sanctum.Catalog.describe(ctx, "thread.delete", %{"thread" => target.id})
+
+      assert %{"shown_readers" => [], "shown_working" => []} = takes
+
+      {:ok, %{turn: turn}} =
+        Aqua.Tape.accept(ctx, reader.id, %{
+          message: %{author: ctx.user_id, sent_by: "person", content: "reading"},
+          turn: %{agent: "aqua", requested_by: ctx.user_id, model: "scripted-small"}
+        })
+
+      {:ok, turn} =
+        Aqua.Tape.start_turn(ctx, turn, %{
+          grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
+          recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
+        })
+
+      {:ok, _} = Aqua.Tape.join_read(ctx, turn, [target.id], [])
+      {:ok, _} = Aqua.Tape.finish(ctx, turn, "cancelled", %{ended_by: :person, error: "stopped"})
+
+      assert {:error, refused} =
+               Sanctum.Gate.call_external(
+                 "thread",
+                 ctx,
+                 Map.merge(%{"action" => "delete", "thread" => target.id}, takes)
+               )
+
+      assert Sanctum.Refusals.render(refused) =~ "changed since it was shown"
+      assert {:ok, %{id: _}} = Threads.get(actor, target.id)
+
+      assert {:ok, %{takes: %{"shown_readers" => [reader_id]}}} =
+               Sanctum.Catalog.describe(ctx, "thread.delete", %{"thread" => target.id})
+
+      assert reader_id == reader.id
+    end
+
     # Deletion chooses the turns it stops before its transaction, and asks
     # again under it: a turn made in a crew thread in between, on each of
     # its three rounds, leaves the thread whole and the caller a refusal of
