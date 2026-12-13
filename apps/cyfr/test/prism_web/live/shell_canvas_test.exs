@@ -292,28 +292,12 @@ defmodule PrismWeb.ShellCanvasTest do
     do: send(view.pid, Cyfr.Bus.ThreadListed.new(Sanctum.Context.actor(ctx), :workspace, id: id))
 
   # Workspace thread `id` archived, which takes it off the list, and the
-  # change announced. Its work ended done first, as a report leaves it: a
-  # turn's own record, which the archive reads.
+  # change announced. Its work is done first, as the product does it: a
+  # turn the person's line starts reports Done and ends.
   defp archive!(view, ctx, id) do
-    now = DateTime.utc_now()
+    :ok = done!(ctx, id)
 
-    {1, _} =
-      Arca.Repo.insert_all(Arca.Schemas.Turn, [
-        %{
-          id: Prima.UUID7.generate_id("trn"),
-          athanor_id: ctx.athanor_id,
-          thread_id: id,
-          agent: "aqua",
-          status: "completed",
-          accepted_at: now,
-          ended_at: now,
-          fence: 1,
-          origin: "interactive",
-          ended_as: "done",
-          ended_seq: 0
-        }
-      ])
-
+    assert {:ok, {:turn, _}} = Arca.TurnStorage.workspace_cause(Sanctum.Context.actor(ctx), id)
     {:ok, _} = Arca.ThreadStorage.archive(Sanctum.Context.actor(ctx), id)
     listed!(view, ctx, id)
   end
@@ -5468,5 +5452,27 @@ defmodule PrismWeb.ShellCanvasTest do
 
       assert assigns(view).pending == []
     end
+  end
+
+  # Workspace thread `id`'s work done as the product does it: a turn the
+  # person's line starts reports Done and ends.
+  defp done!(ctx, id) do
+    actor = Sanctum.Context.actor(ctx)
+
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(actor, id, %{
+        message: %{author: actor.user_id, sent_by: "person", content: "wrap it up"},
+        turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
+      })
+
+    {:ok, turn} =
+      Aqua.Tape.start_turn(ctx, turn, %{
+        grant: Cyfr.Test.AttemptFixtures.grant(actor.athanor_id),
+        recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
+      })
+
+    {:ok, _} = Aqua.Tape.report_workspace(ctx, turn, "done", %{summary: "Done."})
+    {:ok, _} = Aqua.Tape.finish(ctx, turn, "completed")
+    :ok
   end
 end
