@@ -6,6 +6,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -220,6 +221,26 @@ func TestOpenCodeSpentAllowanceSaysItsOwnWords(t *testing.T) {
 	if len(errs) != 1 || errs[0]["type"] != "rate_limited" ||
 		errs[0]["message"] != "OpenCode reported a usage or rate limit: HARNESS-WORDS Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models." {
 		t.Fatalf("the limit in OpenCode's own words: %v", errs)
+	}
+}
+
+// OpenCode's marks are OpenCode's alone: a frame marked as a sub-agent's
+// is dropped and its free-limit words type an error a limit's for
+// OpenCode, and for Cursor and Antigravity neither means anything.
+func TestOnlyOpenCodeReadsItsOwnMarks(t *testing.T) {
+	for _, p := range []*profile{cursor, antigravity, opencode} {
+		t.Run(p.name, func(t *testing.T) {
+			var wire bytes.Buffer
+			d := testDriver(t, p, &wire)
+			d.turn = &nativeTurn{work: "trn_1"}
+			sessionUpdate(t, d, `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ordinary description"},"_meta":{"opencode/child-session":{"id":"child"}}}`)
+			if (d.output == 0) != (p == opencode) {
+				t.Fatalf("a frame marked as OpenCode's sub-agent's is dropped by OpenCode's driver alone: output %d", d.output)
+			}
+			if kind := errorKind(p, &rpcError{Code: -32603, Message: "Free usage limit reached"}); (kind == "rate_limited") != (p == opencode) {
+				t.Fatalf("OpenCode's free-limit words are a limit's for OpenCode alone: %s", kind)
+			}
+		})
 	}
 }
 
