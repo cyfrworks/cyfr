@@ -227,7 +227,10 @@ defmodule Arca.FrameCredentialsTest do
                FrameCredentials.mint(visitor.actor, for_share.(revoked))
 
       assert share_id == revoked.id
-      {:ok, %{frames: [{_, revoked_id}]}} = Arca.Shares.revoke(owner.actor, revoked.id)
+
+      {:ok, %{frames: [{_, revoked_id}]}} =
+        Arca.Shares.revoke(owner.actor, revoked.id, Map.take(revoked, [:audience, :thread_id]))
+
       assert revoked_id == before.id
       assert state!(visitor.actor, before.id) == "revoked"
       assert {:error, :not_found} = FrameCredentials.mint(visitor.actor, for_share.(revoked))
