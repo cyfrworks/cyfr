@@ -348,6 +348,23 @@ defmodule Arca.FileOffersTest do
       assert {:ok, []} = FileOffers.outbox(sender)
     end
 
+    test "an offer to an id no person of this CYFR holds is refused before anything is read, " <>
+           "however the id is seated",
+         %{sender: sender} do
+      server = Arca.Test.Actor.platform()
+      source!(sender, "a.txt", "x")
+      nobody = "usr_fo_nobody#{System.unique_integer([:positive])}"
+
+      {:ok, thread} =
+        Arca.SharedThreads.create(server, %{title: "Nobody", created_by: sender.user_id})
+
+      {:ok, _} = Arca.SharedThreadMembers.seat(server, thread.id, nobody, sender.user_id)
+
+      assert {:error, :not_a_person} = FileOffers.offering(sender, nobody, ["data/docs/a.txt"])
+      assert {:error, :not_a_person} = FileOffers.offer(sender, nobody, ["data/docs/a.txt"])
+      assert {:ok, []} = FileOffers.outbox(sender)
+    end
+
     test "an offer to a person the sender shares only an active shared thread with is made; " <>
            "once the thread is archived, or one of them left it, it is refused",
          %{sender: sender, stranger: stranger} do
@@ -1360,13 +1377,27 @@ defmodule Arca.FileOffersTest do
   # Helpers
   # ---------------------------------------------------------------------------
 
-  defp person(user_id, athanor_id),
-    do: %Prima.Actor{
+  # A person of this CYFR, their row written (`Arca.Test.People.mint/3`):
+  # an offer goes only to a person a row holds.
+  defp person(user_id, athanor_id) do
+    now = DateTime.utc_now()
+
+    {:ok, _user} =
+      Arca.Test.People.mint(Arca.Test.Actor.platform(), %{
+        id: user_id,
+        first_seen_at: now,
+        last_seen_at: now,
+        created_at: now,
+        updated_at: now
+      })
+
+    %Prima.Actor{
       instance: Arca.Test.Actor.instance(),
       athanor_id: athanor_id,
       user_id: user_id,
       authenticated: true
     }
+  end
 
   # A person's own athanor, the one their offers are made from.
   defp home!(tag, n) do
@@ -1549,6 +1580,16 @@ defmodule Arca.FileOffersRaceTest do
         [sender, recipient] =
           for tag <- ~w(s r) do
             user_id = "usr_for_#{tag}#{n}"
+            now = DateTime.utc_now()
+
+            {:ok, _user} =
+              Arca.Test.People.mint(Arca.Test.Actor.platform(), %{
+                id: user_id,
+                first_seen_at: now,
+                last_seen_at: now,
+                created_at: now,
+                updated_at: now
+              })
 
             {:ok, athanor} =
               Arca.Athanors.insert(Arca.Test.Actor.platform(), %{
@@ -1599,6 +1640,9 @@ defmodule Arca.FileOffersRaceTest do
         )
 
         Arca.Repo.delete_all(Ecto.Query.from(t in Arca.Schemas.Thread, where: t.id == ^thread.id))
+
+        people = [sender.user_id, recipient.user_id]
+        Arca.Repo.delete_all(Ecto.Query.from(u in Arca.Schemas.User, where: u.id in ^people))
       end)
 
       Arca.Instance.bind(Arca.Test.SuiteBoot.instance(), fn ->

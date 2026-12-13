@@ -740,6 +740,9 @@ defmodule Arca.Providers.Files do
          {:invalid_argument,
           "You share no thread with #{to} — an offer goes to someone you share a thread with"}}
 
+      :not_a_person ->
+        {:error, {:invalid_argument, "#{to} is no person of this CYFR"}}
+
       # Refused under the parties' locks: a denial or an archive landed
       # while the offer was being made.
       :denied ->
