@@ -810,6 +810,10 @@ defmodule Arca.SharedThreadMembersTest do
       for kept <- [who_there, who_everyone, other_here, other_there],
           do: assert(state_of(kept.id) == "active")
 
+      # The leave's read counts the one window of theirs bound to this chat.
+      assert {:ok, %{last: false, windows: 1}} =
+               SharedThreadMembers.leaving(server(), thread.id, other)
+
       assert {:ok, %{ended: false, revoked: [{^other, left}]}} =
                SharedThreadMembers.leave(server(), thread.id, other, false)
 
