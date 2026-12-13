@@ -2990,6 +2990,7 @@ defmodule Arca.TurnStorage do
         Arca.Repo.locking_transaction(fn ->
           turn = take!(athanor_id, turn_id, attrs)
           if turn.status not in @held, do: Arca.Repo.rollback(:not_open)
+          work_lock!(actor, turn)
           spend_recovery!(turn)
           _grant = standing!(actor, turn, attrs, :required)
 
@@ -3013,6 +3014,8 @@ defmodule Arca.TurnStorage do
               ]
             )
 
+          # A paused turn taken over runs again: its room's state is asked.
+          settled!(actor, turn.thread_id)
           turn!(athanor_id, turn_id)
         end)
       end)

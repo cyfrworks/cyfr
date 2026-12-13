@@ -265,6 +265,28 @@ defmodule Arca.WorkspaceStateTest do
     end
   end
 
+  describe "every writer of a row the rule reads settles the room, a recovery too" do
+    test "a paused turn taken over runs again and reads Working", %{actor: a, w: w, t: t} do
+      p = pause!(a, t)
+      assert state(a, w) == "stopped"
+      {:ok, _} = TurnStorage.takeover(a, t.id, grant(p))
+      assert state(a, w) == "open"
+    end
+
+    test "a refused opening's status written in place reads Error", %{
+      actor: a,
+      daily: d,
+      w: w,
+      t: t
+    } do
+      finish!(a, t)
+      f = open_again!(a, d, w)
+      assert state(a, w) == "open"
+      {:ok, _} = Arca.ThreadStorage.update_message(a, f.id, %{status: "error"})
+      assert state(a, w) == "error"
+    end
+  end
+
   defp archived(a, w) do
     case Arca.ThreadStorage.archive(a, w.id) do
       {:ok, %{archived_at: %DateTime{}}} -> :archived

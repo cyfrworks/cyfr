@@ -2347,7 +2347,16 @@ defmodule Arca.ThreadStorage do
           |> Map.update(:payload, nil, &encode_json/1)
           |> Map.reject(fn {_k, v} -> is_nil(v) end)
 
-        msg |> Message.changeset(attrs) |> Repo.update()
+        # A row's status is one the one rule reads: its room's state is
+        # asked again in the same transaction.
+        Repo.transaction(fn ->
+          with {:ok, updated} <- msg |> Message.changeset(attrs) |> Repo.update() do
+            :ok = Arca.TurnStorage.settle_state!(actor, updated.thread_id)
+            updated
+          else
+            {:error, changeset} -> Repo.rollback(changeset)
+          end
+        end)
       end
     end)
     |> Arca.Data.project()
