@@ -347,14 +347,16 @@ defmodule PrismWeb.SettingsLive do
            Map.merge(PrismWeb.Ops.asked("door.remove", entry_name(entry)), %{
              label: "Remove",
              event: "door_remove",
-             params: %{"id" => id}
+             params: %{"id" => id, "effect" => entry.effect}
            })
          )}
     end
   end
 
-  def handle_event("door_remove", %{"id" => id}, socket) do
-    door_call(socket, "door/remove", %{"id" => id})
+  # The press removes the entry its sheet was drawn for: that id while it
+  # is still the effect the sheet showed (`Sanctum.Door.Store.remove/3`).
+  def handle_event("door_remove", %{"id" => id, "effect" => effect}, socket) do
+    door_call(socket, "door/remove", %{"id" => id, "effect" => effect})
   end
 
   def handle_event("door_remove_disk", _params, %{assigns: %{removing_disk: {_, _, _}}} = socket),
@@ -888,7 +890,7 @@ defmodule PrismWeb.SettingsLive do
   end
 
   # The account identifiers the administrators sign in with. The door never
-  # removes the allow of one (`Sanctum.Door.Store.remove/2`), so the page
+  # removes the allow of one (`Sanctum.Door.Store.remove/3`), so the page
   # offers no Remove on it.
   defp administrators(instance, admins) do
     for %{user_id: user_id} <- admins,

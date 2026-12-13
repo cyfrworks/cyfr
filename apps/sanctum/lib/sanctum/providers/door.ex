@@ -131,7 +131,15 @@ defmodule Sanctum.Providers.Door do
           "door",
           "remove",
           "Remove a sign-in allowlist entry",
-          [Arg.new("id", :string, required: true, description: "Entry id (remove, resolve)")],
+          [
+            Arg.new("id", :string, required: true, description: "Entry id (remove, resolve)"),
+            Arg.new("effect", :string,
+              required: true,
+              description:
+                "The entry's effect as door.list shows it: only an entry still of that effect is removed (remove)",
+              enum: ["allow", "deny"]
+            )
+          ],
           scope: :platform,
           kind: :write,
           planes: [:external],
@@ -328,11 +336,12 @@ defmodule Sanctum.Providers.Door do
     end
   end
 
-  def handle(%Context{instance: instance}, %{"action" => "remove", "id" => id})
-      when is_binary(id) do
+  def handle(%Context{instance: instance}, %{"action" => "remove", "id" => id, "effect" => effect})
+      when is_binary(id) and effect in ["allow", "deny"] do
     # What follows the removal is decided by the entry as it stood when it
-    # was removed, read in the removal's own transaction.
-    with {:ok, entry} <- Store.remove(instance, id) do
+    # was removed, read in the removal's own transaction, which removes it
+    # only while it is the effect its remover was shown.
+    with {:ok, entry} <- Store.remove(instance, id, effect) do
       # Removing a deny is letting the person back through: undo what the
       # deny did to their account, exactly as `allow` does — otherwise they
       # stay `denied` with no entry left to explain why.
@@ -438,7 +447,7 @@ defmodule Sanctum.Providers.Door do
     do: {:error, {:invalid_argument, "Missing required argument: value"}}
 
   def handle(_ctx, %{"action" => "remove"}),
-    do: {:error, {:invalid_argument, "Missing required argument: id"}}
+    do: {:error, {:invalid_argument, "Missing required arguments: id, effect (allow | deny)"}}
 
   def handle(_ctx, %{"action" => "resolve"}),
     do: {:error, {:invalid_argument, "Missing required arguments: id, decision (allow | reject)"}}
@@ -685,6 +694,13 @@ defmodule Sanctum.Providers.Door do
       )
 
   defp refusal("remove", id, :not_found), do: {:error, {:not_found, "Allowlist entry", id}}
+
+  defp refusal("remove", _id, :changed),
+    do:
+      {:error,
+       {:conflict,
+        "The allowlist entry you were shown has changed since (another administrator wrote " <>
+          "over it): nothing was removed"}}
   defp refusal("resolve", id, :not_found), do: {:error, {:not_found, "Request", id}}
 
   defp refusal(action, _subject, :not_found) when action in @marking,

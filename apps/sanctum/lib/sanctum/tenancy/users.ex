@@ -126,7 +126,7 @@ defmodule Sanctum.Tenancy.Users do
   Mark the person `user` as a platform administrator, by the administrator
   `by` (`Arca.Users.set_platform_admin/4`), writing their identifier's
   allow in the same transaction, since a person admitted through `*` has
-  none and every administrator's allow stays (`Sanctum.Door.Store.remove/2`).
+  none and every administrator's allow stays (`Sanctum.Door.Store.remove/3`).
   A deny of the person or of their identifier refuses it
   (`{:door, :denied}`), as one of a person with no account does
   (`:no_account`); `by` no longer able to act as an administrator is

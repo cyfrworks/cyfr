@@ -390,7 +390,7 @@ defmodule PrismWeb.SettingsLiveTest do
 
     {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
 
-    assert {:error, :platform_admin} = Sanctum.Door.Store.remove(instance, own.id)
+    assert {:error, :platform_admin} = Sanctum.Door.Store.remove(instance, own.id, "allow")
     assert has_element?(view, "#allowlist tr", identifier)
     refute has_element?(view, ~s([data-test="door-remove"][phx-value-id="#{own.id}"]))
     assert has_element?(view, ~s([data-test="door-remove"][phx-value-id="#{theirs.id}"]))
@@ -660,6 +660,37 @@ defmodule PrismWeb.SettingsLiveTest do
 
     refute allowed =~ "Allowed."
     refute allowed =~ "Could not change the allowlist"
+  end
+
+  test "a Remove asked about an allow removes that allow alone: a deny another administrator " <>
+         "made on the same identifier meanwhile stays, and the page says the entry changed",
+       %{conn: conn} do
+    instance = Arca.Test.SuiteBoot.instance()
+    ops = test_user()
+    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+    id = "per_" <> Prima.Digest.sha256_hex("switched-#{System.unique_integer([:positive])}")
+    {:ok, _} = Sanctum.Door.Store.allow(instance, "wildcard", "*", ops.user_id)
+    {:ok, allow} = Sanctum.Door.Store.allow(instance, "identifier", id, ops.user_id)
+
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+    view |> element(~s([data-test="door-remove"][phx-value-id="#{allow.id}"])) |> render_click()
+    assert ask_card(view).title =~ id
+
+    # A second administrator denies the identifier while the sheet is up.
+    second = test_user()
+    {:ok, row} = Sanctum.Tenancy.Users.get(instance, second.user_id)
+    {:ok, _} = Sanctum.Tenancy.Users.mark_platform_admin(instance, row, ops.user_id)
+
+    {:ok, _deny} =
+      Sanctum.Providers.Door.handle(Sanctum.TestContext.session!(second.user_id), %{
+        "action" => "deny",
+        "value" => id
+      })
+
+    html = answer_ask(view)
+    assert {:error, :denied} = Sanctum.Door.admit_identifier(instance, id)
+    assert {:ok, %{effect: "deny"}} = Sanctum.Door.Store.get(instance, allow.id)
+    assert html =~ "changed"
   end
 
   test "a list that could not be read says so with the refusal's sentence, never that there is none",

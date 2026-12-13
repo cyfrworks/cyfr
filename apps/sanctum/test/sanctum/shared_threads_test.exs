@@ -580,7 +580,7 @@ defmodule Sanctum.SharedThreadsTest do
            "removed is neither listed nor paired with",
          %{alice: alice, bob: bob} do
       allow = Sanctum.Test.People.admit!(bob)
-      {:ok, _removed} = Sanctum.Door.Store.remove(instance(), allow.id)
+      {:ok, _removed} = Sanctum.Door.Store.remove(instance(), allow.id, "allow")
       {:ok, row} = Users.get(instance(), bob)
       assert row.status == "active"
       assert {:error, :not_allowed} = Sanctum.Door.admit_person(instance(), row)

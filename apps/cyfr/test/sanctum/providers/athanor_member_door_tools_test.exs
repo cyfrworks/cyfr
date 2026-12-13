@@ -134,7 +134,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     # Removing the deny lets the person back: nobody is left denied with no
     # entry to say why.
     assert {:ok, %{removed: true, restored: 1}} =
-             call(admin, "door", %{"action" => "remove", "id" => deny_id})
+             call(admin, "door", %{"action" => "remove", "id" => deny_id, "effect" => "deny"})
 
     assert {:ok, %{status: "active"}} = Users.get(instance(), carol.id)
     assert {:ok, :allowed} = Sanctum.Door.admit_person(instance(), carol)
@@ -191,7 +191,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     {carol, identifier, deny_id} = denied_at_cap!(admin, n)
 
     assert {:error, %Prima.Refusal{class: :rate_limited, message: message}} =
-             call(admin, "door", %{"action" => "remove", "id" => deny_id})
+             call(admin, "door", %{"action" => "remove", "id" => deny_id, "effect" => "deny"})
 
     assert message == not_restored("The entry is removed", carol.id)
     assert {:ok, %{status: "denied"}} = Users.get(instance(), carol.id)
@@ -301,7 +301,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     {:ok, %{id: own}} =
       Sanctum.Door.Store.allow(instance(), "identifier", identifier, ops, note: "setup")
 
-    assert {:error, reason} = call(admin, "door", %{"action" => "remove", "id" => own})
+    assert {:error, reason} = call(admin, "door", %{"action" => "remove", "id" => own, "effect" => "allow"})
 
     assert Refusals.render(reason) ==
              "That allow lets this server's platform administrator sign in, so it is never removed"
@@ -362,7 +362,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     assert {:ok, _} = Sanctum.Session.load(instance(), dave_session.token, :screen)
 
     assert {:ok, %{id: ^dave_allow, removed: true, ejected: 1}} =
-             call(admin, "door", %{"action" => "remove", "id" => dave_allow})
+             call(admin, "door", %{"action" => "remove", "id" => dave_allow, "effect" => "allow"})
 
     assert {:error, :not_allowed} = Sanctum.Door.admit_person(instance(), dave)
 
@@ -656,7 +656,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
 
     # Removing the deny at the door reopens it, and she focuses it again.
     assert {:ok, %{removed: true, restored: 1, message: removed}} =
-             call(operator, "door", %{"action" => "remove", "id" => deny_id})
+             call(operator, "door", %{"action" => "remove", "id" => deny_id, "effect" => "deny"})
 
     # Letting her back says what does not come back.
     assert removed ==
@@ -825,10 +825,10 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
         # is the last that admits them.
         for %{id: other, value: ^identifier} <- own,
             other != id,
-            do: {:ok, _} = Sanctum.Door.Store.remove(instance(), other)
+            do: {:ok, _} = Sanctum.Door.Store.remove(instance(), other, "allow")
 
         assert {:ok, %{message: message}} =
-                 call(admin, "door", %{"action" => "remove", "id" => id})
+                 call(admin, "door", %{"action" => "remove", "id" => id, "effect" => "allow"})
 
         assert live_sessions(who) == 0
         assert message =~ "1 person the door no longer admits signed out"
@@ -848,7 +848,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
 
       result =
         ExUnit.CaptureLog.with_log(fn ->
-          call(admin, "door", %{"action" => "remove", "id" => id})
+          call(admin, "door", %{"action" => "remove", "id" => id, "effect" => "allow"})
         end)
         |> elem(0)
 

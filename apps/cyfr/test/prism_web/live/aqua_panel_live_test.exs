@@ -3881,7 +3881,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       panel |> element("#aqua-panel-all-threads") |> render_click()
       refute has_element?(panel, "#aqua-panel-people")
-      {:ok, _removed} = Sanctum.Door.Store.remove(instance(), entry.id)
+      {:ok, _removed} = Sanctum.Door.Store.remove(instance(), entry.id, "allow")
       panel |> element("#aqua-panel-all-threads") |> render_click()
       assert has_element?(panel, "#aqua-panel-people", "Arrival #{n}")
       refute has_element?(panel, "#aqua-panel-people", "Gone #{n}")

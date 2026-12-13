@@ -178,7 +178,7 @@ defmodule Sanctum.DoorTest do
 
       {:ok, wildcard} = Store.allow(instance(), "wildcard", "*", "ops")
       assert {:ok, :allowed} = Door.admit_person(instance(), carol)
-      {:ok, _} = Store.remove(instance(), wildcard.id)
+      {:ok, _} = Store.remove(instance(), wildcard.id, "allow")
 
       {:ok, _} = Store.allow(instance(), "identifier", identifier(10), "ops")
       assert {:ok, :allowed} = Door.admit_person(instance(), carol)
@@ -421,10 +421,10 @@ defmodule Sanctum.DoorTest do
       {:ok, own} = Store.allow(instance(), "identifier", identifier(36), "setup")
       {:ok, other} = Store.allow(instance(), "identifier", identifier(37), "ops")
 
-      assert {:error, :platform_admin} = Store.remove(instance(), own.id)
+      assert {:error, :platform_admin} = Store.remove(instance(), own.id, "allow")
       assert {:ok, :allowed} = Door.admit_person(instance(), operator)
 
-      assert {:ok, _} = Store.remove(instance(), other.id)
+      assert {:ok, _} = Store.remove(instance(), other.id, "allow")
       assert [%{id: id}] = elem({:ok, _} = Store.list(instance()), 1)
       assert id == own.id
     end
@@ -440,7 +440,7 @@ defmodule Sanctum.DoorTest do
       # whether the entry names the administrator.
       for table <- ~w(person_identities users) do
         assert {:error, :unavailable} =
-                 unreadable(table, fn -> Store.remove(instance(), own.id) end)
+                 unreadable(table, fn -> Store.remove(instance(), own.id, "allow") end)
 
         assert {:error, :unavailable} =
                  unreadable(table, fn ->
@@ -697,7 +697,7 @@ defmodule Sanctum.DoorTest do
       stranger_session = session_for(stranger)
       local_session = session_for(local)
 
-      {:ok, _} = Store.remove(instance(), wildcard.id)
+      {:ok, _} = Store.remove(instance(), wildcard.id, "allow")
 
       # `*` names nobody, so there is no entry to read the ejected off —
       # the door is re-asked about everyone instead.
@@ -714,7 +714,7 @@ defmodule Sanctum.DoorTest do
       stranger = remote_at!(directory, 42)
       session = session_for(stranger)
 
-      {:ok, _} = Store.remove(instance(), wildcard.id)
+      {:ok, _} = Store.remove(instance(), wildcard.id, "allow")
       assert {:ok, %{signed_out: 1, failed: []}} = Door.reconcile(instance())
       assert {:error, :invalid_session} = Sanctum.Session.load(instance(), session.token, :screen)
 

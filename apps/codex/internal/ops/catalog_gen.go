@@ -1488,6 +1488,8 @@ func (args DoorMarkAdminArgs) MarshalJSON() ([]byte, error) {
 type DoorRemoveArgs struct {
 	// Entry id (remove, resolve)
 	Id string `json:"id"`
+	// The entry's effect as door.list shows it: only an entry still of that effect is removed (remove)
+	Effect string `json:"effect"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
