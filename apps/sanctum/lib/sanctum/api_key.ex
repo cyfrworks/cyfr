@@ -459,7 +459,7 @@ defmodule Sanctum.ApiKey do
   # never from the request or the creating user's current standing. A
   # single untenanted hash lookup is therefore correct and authoritative; the
   # tenant binding is enforced on the resulting Context via require_tenant!
-  # (see Sanctum.ApiKey.context_from_metadata/1), not at lookup time.
+  # (see Sanctum.ApiKey.context_from_metadata/3), not at lookup time.
   #
   # A key is a standing channel of its athanor: it stops when the athanor is
   # archived or its creator is denied on this server.

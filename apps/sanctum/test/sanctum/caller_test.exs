@@ -97,7 +97,7 @@ defmodule Sanctum.CallerTest do
     {user, athanor}
   end
 
-  describe "establish/2" do
+  describe "establish/3" do
     test "a claimed member's token becomes a finished Context" do
       {user, home} = new_user() |> claim!() |> member!()
       session = session_for(Map.put(user, :namespace, user.slug))

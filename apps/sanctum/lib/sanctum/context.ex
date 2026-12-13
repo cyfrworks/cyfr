@@ -1005,7 +1005,7 @@ defmodule Sanctum.Context do
   Whether an API key stands behind the context: the key's own context
   (`auth_method: :api_key`), or a credential derived from one (its binding's
   source is the key). Such a context belongs to the athanor the key was
-  minted in, which `Sanctum.ApiKey.context_from_metadata/1` reads from the
+  minted in, which `Sanctum.ApiKey.context_from_metadata/3` reads from the
   key's row into `athanor_id`, and `focus/2` never moves it from there.
   """
   @spec key_bound?(t()) :: boolean()

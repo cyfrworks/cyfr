@@ -599,7 +599,7 @@ defmodule Sanctum.ApiKeyTest do
   # athanor credential. The 192-bit hash IS the credential; athanor_id is read
   # back from the stored key row, never from the request, and the tenant is
   # enforced on the resulting Context via Sanctum.TenantPolicy.require_athanor/1
-  # (see Sanctum.ApiKey.context_from_metadata/1 and
+  # (see Sanctum.ApiKey.context_from_metadata/3 and
   # Emissary.Web.Plugs.MCPRequestMetadata). Key validity is intentionally
   # DECOUPLED from the creator's *current* athanor membership — revocation is
   # the control. The consequence (an offboarded person's key keeps athanor

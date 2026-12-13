@@ -2963,11 +2963,12 @@ defmodule Cyfr.BoundariesTest.CompilerPlants do
       "boundary_plant.ex",
       """
       defmodule Arca.BoundaryPlant do
-        def plant(token), do: Sanctum.Caller.establish(token, [entry: :loopback])
+        def plant(instance, token),
+          do: Sanctum.Caller.establish(instance, token, entry: :loopback, via: :screen)
       end
       """,
       [
-        "Sanctum.Caller.establish/2 is undefined"
+        "Sanctum.Caller.establish/3 is undefined"
       ]
     )
   end

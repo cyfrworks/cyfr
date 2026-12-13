@@ -1089,7 +1089,7 @@ defmodule Sanctum.TinctureAuth do
 
   The copy lies in the server's global storage, which the system actor
   alone opens, so it is read under the server's own context
-  (`Sanctum.Context.internal/1`), at the segments the thread's row names
+  (`Sanctum.Context.internal/2`), at the segments the thread's row names
   and nothing else of the path.
 
   A credential that names a share instead reads the share's tincture in

@@ -477,7 +477,7 @@ defmodule Sanctum.Tenancy do
   defp creator_not_denied?(_instance, _), do: false
 
   # The server's own principals, declared once: `system` (the default of
-  # `Sanctum.Context.internal/1`), `_seed` (`Sanctum.Provisioning.seed_ctx/2`)
+  # `Sanctum.Context.internal/2`), `_seed` (`Sanctum.Provisioning.seed_ctx/2`)
   # and `webhook:<slug>` (a webhook's own context, `Sanctum.Caller`).
   @synthetic_principals ["system", "_seed"]
 

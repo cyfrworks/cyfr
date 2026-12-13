@@ -169,7 +169,7 @@ defmodule Sanctum.CallerFreshnessTest do
         set: [status: "archived"]
       )
 
-  describe "establish/2 stamps validated_at" do
+  describe "establish/3 stamps validated_at" do
     test "a session and a key are each validated when established" do
       %{ctx: ctx} = person!()
       assert %DateTime{} = ctx.validated_at
