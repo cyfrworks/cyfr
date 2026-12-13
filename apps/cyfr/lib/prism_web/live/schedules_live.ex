@@ -1064,7 +1064,13 @@ defmodule PrismWeb.SchedulesLive do
                     >
                       <input type="hidden" name="schedule_id" value={f(sched, :schedule_id)} />
                       <input type="hidden" name="definition" value={f(sched, :definition)} />
+                      <%!-- Each field is keyed by the definition it was drawn
+                      with: a row drawn again from a change made elsewhere
+                      replaces them whole, so a value typed into one, which
+                      the browser would keep, never goes out against a
+                      definition it was not drawn with. --%>
                       <select
+                        id={"missed-runs-#{f(sched, :schedule_id)}-#{f(sched, :definition)}"}
                         name="missed_runs"
                         class="rounded bg-gray-800 border border-gray-700 px-2 py-1 text-xs text-white"
                       >
@@ -1076,6 +1082,7 @@ defmodule PrismWeb.SchedulesLive do
                         </option>
                       </select>
                       <input
+                        id={"catch-up-#{f(sched, :schedule_id)}-#{f(sched, :definition)}"}
                         name="catch_up_limit"
                         type="number"
                         min="1"
