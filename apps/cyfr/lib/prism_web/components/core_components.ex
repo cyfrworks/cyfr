@@ -42,7 +42,7 @@ defmodule PrismWeb.CoreComponents do
       ]}
       role="alert"
     >
-      <span>{@message}</span>
+      <span class="min-w-0 wrap-anywhere">{@message}</span>
       <%!-- The keyboard's way to the dismissal, which the flash's own
            click sends too. --%>
       <button
@@ -66,6 +66,9 @@ defmodule PrismWeb.CoreComponents do
   element itself (`phx-disconnected`), and hidden again once it connects
   (`phx-connected`), since a page without it draws and does nothing else.
 
+  It is centred and never wider than the screen less a gutter each side,
+  and a message's long words wrap within it.
+
   `place` says whose group it is, as one document shows both: a page's
   (`:page`, its flashes `flash-<kind>`) stands under the top bar, the
   desktop's (`:desk`, `desk-flash-<kind>`) above the shelf, so an error of
@@ -79,7 +82,7 @@ defmodule PrismWeb.CoreComponents do
     <div
       id={"#{@place}-flashes"}
       class={[
-        "fixed left-1/2 -translate-x-1/2 z-[99999] w-auto max-w-md space-y-2 pointer-events-auto",
+        "fixed inset-x-4 mx-auto z-[99999] w-fit max-w-md space-y-2 pointer-events-auto",
         @place == :page && "top-14",
         @place == :desk && "bottom-[calc(var(--canvas-shelf-height)+1rem)]"
       ]}
@@ -731,7 +734,7 @@ defmodule PrismWeb.CoreComponents do
         class="inline-block h-3 w-3 animate-spin rounded-full border-2 border-gray-600 border-t-blue-400"
         aria-hidden="true"
       />
-      <span>{@message}</span>
+      <span class="min-w-0 wrap-anywhere">{@message}</span>
     </div>
     """
   end
@@ -743,7 +746,7 @@ defmodule PrismWeb.CoreComponents do
   def live_empty(assigns) do
     ~H"""
     <div class={["flex flex-col items-center justify-center gap-2 py-8 text-sm text-gray-500", @class]}>
-      <span>{@message}</span>
+      <span class="min-w-0 wrap-anywhere">{@message}</span>
       {render_slot(@inner_block)}
     </div>
     """
@@ -759,7 +762,7 @@ defmodule PrismWeb.CoreComponents do
       "flex flex-col items-center justify-center gap-2 py-8 text-sm text-red-400",
       @class
     ]}>
-      <span>{@message}</span>
+      <span class="min-w-0 wrap-anywhere">{@message}</span>
       {render_slot(@inner_block)}
     </div>
     """
