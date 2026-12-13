@@ -160,3 +160,10 @@ window.addEventListener("phx:clipboard", (e) => {
     navigator.clipboard.writeText(text)
   }
 })
+
+// An element drawn with JS.dispatch("phx:reveal") is brought into view as
+// it arrives, in every box that scrolls it, by the least scroll that
+// shows it: a pull's receipt added above receipts scrolled to the oldest.
+window.addEventListener("phx:reveal", (e) => {
+  e.target.scrollIntoView({block: "nearest", inline: "nearest"})
+})

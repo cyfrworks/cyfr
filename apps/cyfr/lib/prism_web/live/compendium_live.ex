@@ -7,6 +7,7 @@ defmodule PrismWeb.CompendiumLive do
   on_mount PrismWeb.SystemLayer.Hook
   require Logger
 
+  alias Phoenix.LiveView.JS
   alias PrismWeb.CompendiumLive.Editor
   alias PrismWeb.SystemLayer
 
@@ -1385,7 +1386,9 @@ defmodule PrismWeb.CompendiumLive do
 
       <%!-- The receipts stand last in the page and stick to the foot of
       its panel, where a person who pressed Pull on a row far down still
-      is, and scroll inside their own place when there are many. --%>
+      is, and scroll inside their own place when there are many. The
+      newest stands first, and each is brought into view as it arrives,
+      wherever the place was scrolled (`phx:reveal`). --%>
       <div
         :if={@pull_receipts != []}
         id="pull-receipts"
@@ -1394,6 +1397,7 @@ defmodule PrismWeb.CompendiumLive do
         <div
           :for={kept <- @pull_receipts}
           data-receipt={kept.receipt.entry}
+          phx-mounted={JS.dispatch("phx:reveal")}
           class="flex items-start justify-between gap-3 rounded-lg border border-gray-800 bg-gray-900 px-4 py-3 text-sm text-gray-300 shadow-lg"
         >
           <PrismWeb.PullReceipt.receipt receipt={kept.receipt} words={kept_words()} />
