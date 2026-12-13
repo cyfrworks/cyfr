@@ -546,6 +546,7 @@ defmodule PrismWeb.CommandPaletteTest do
     instance = Arca.Test.SuiteBoot.instance()
     peer = test_user(%{name: "Quill #{System.unique_integer([:positive])}"})
     name = Sanctum.Tenancy.Users.public_name(instance, peer.user_id)
+    for person <- [user.user_id, peer.user_id], do: Sanctum.Test.People.admit!(person, instance)
     {:ok, pair} = Sanctum.SharedThreads.pair(instance, user.user_id, peer.user_id)
     me = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
     day = Aqua.today(me)

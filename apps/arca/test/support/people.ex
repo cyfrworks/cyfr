@@ -74,4 +74,35 @@ defmodule Arca.Test.People do
 
     %{identifier: identifier, head: head}
   end
+
+  @doc """
+  Admit the person `user_id` at the door as a sign-in leaves them: an
+  account (`account!/2`) and an allow of its identifier in force, what
+  the door's one rule reads (`Arca.Doors.admitted_people/0`). Answers
+  `user_id`, so a person is made and admitted in one pipe; a person
+  already admitted stays as they are.
+  """
+  @spec admit!(String.t()) :: String.t()
+  def admit!(user_id) when is_binary(user_id) do
+    system = Arca.Test.Actor.platform()
+
+    identifier =
+      case Arca.PersonIdentities.get(system, user_id) do
+        {:ok, %{identifier: identifier}} -> identifier
+        {:error, :not_found} -> account!(user_id).identifier
+      end
+
+    case Arca.Doors.insert(system, %{
+           kind: "identifier",
+           value: identifier,
+           effect: "allow",
+           status: "allowed",
+           added_by: "suite"
+         }) do
+      {:ok, _allow} -> :ok
+      {:error, :already_exists} -> :ok
+    end
+
+    user_id
+  end
 end

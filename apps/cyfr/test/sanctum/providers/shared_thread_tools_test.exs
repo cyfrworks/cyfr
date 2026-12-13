@@ -26,9 +26,11 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
             id: "github|https://github.com|stt-#{name}-#{n}",
             provider: "github",
             email: "stt-#{name}#{n}@example.com",
-            verified: true
+            verified: true,
+            name: "stt-#{name}"
           })
 
+        Sanctum.Test.People.admit!(user)
         user.id
       end
 
@@ -97,35 +99,52 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
              call(a, %{"action" => "tell_aqua", "thread" => thread.id})
   end
 
-  # Who sees whom on a CYFR: the people admitted to it are read by a
-  # person in a session alone, by name, never by a key, a page's frame or
-  # a turn.
-  test "people_here names the people on this CYFR to a person in a session, and is refused " <>
-         "to a frame's context and to an in-chain caller",
+  # Who sees whom on a CYFR: the people the door admits are read by a
+  # signed-in person in their session alone, by name and nothing else (no
+  # id, address or handle leaves), never by a paired device, a key, a
+  # schedule, a webhook, a page's frame, the server, a guest, a turn or a
+  # signed-out caller.
+  test "people_here names the people on this CYFR to a person in a session, names alone, and " <>
+         "is refused to every other kind of context",
        %{alice: alice, bob: bob} do
     a = ctx(alice)
     args = %{"action" => "people_here"}
 
-    assert {:ok, %{people: people, count: count}} = call(a, args)
-    assert count == length(people)
-    assert %{user_id: ^bob, name: _} = Enum.find(people, &(&1.user_id == bob))
-    refute Enum.any?(people, &(&1.user_id == alice))
+    assert {:ok, %{people: people, more: 0} = answer} = call(a, args)
+    assert Map.keys(answer) |> Enum.sort() == [:more, :people]
+    assert Enum.all?(people, &is_binary/1)
+    assert Sanctum.Tenancy.Users.public_name(Arca.Test.SuiteBoot.instance(), bob) in people
+    refute inspect(answer) =~ bob
+    refute inspect(answer) =~ "usr_"
+    refute inspect(answer) =~ "@example.com"
 
-    framed =
-      Context.build(
-        instance: Arca.Test.SuiteBoot.instance(),
-        user_id: alice,
-        athanor_id: Sanctum.TestContext.athanor_id(),
-        provider: "github",
-        permissions: [:*],
-        scope: :athanor,
-        auth_method: :session,
-        authenticated: true,
-        frame_credential: "frc_page"
-      )
+    base = [
+      instance: Arca.Test.SuiteBoot.instance(),
+      user_id: alice,
+      athanor_id: Sanctum.TestContext.athanor_id(),
+      provider: "github",
+      permissions: [:*],
+      scope: :athanor,
+      authenticated: true
+    ]
 
-    assert {:error, reason} = call(framed, args)
-    assert Refusals.render(reason) =~ "person's own read"
+    others = [
+      device: [auth_method: :device, client_id: "paired-fixture"],
+      api_key: [auth_method: :api_key],
+      scheduled: [auth_method: :scheduled],
+      webhook: [auth_method: :webhook],
+      tincture: [auth_method: :tincture, frame_credential: "frc_page"],
+      framed_session: [auth_method: :session, frame_credential: "frc_page"],
+      system: [auth_method: :system],
+      signed_out: [auth_method: nil, user_id: nil, authenticated: false, permissions: []]
+    ]
+
+    for {kind, opts} <- others do
+      context = Context.build(Keyword.merge(base, opts))
+
+      assert {:error, _refused} = call(context, args),
+             "#{kind} must not read the people on this CYFR"
+    end
 
     assert {:error, _refused} =
              Sanctum.Gate.call_in_chain("shared_thread", a, args, %Prima.Authority{}, [])

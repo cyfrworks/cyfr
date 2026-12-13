@@ -97,6 +97,7 @@ defmodule Aqua.RoomExcerptTest do
     assert {:ok, text} = read(me, room(thread))
     assert String.starts_with?(text, ~s(Read from the shared thread "Plans"))
 
+    for person <- [reader, other], do: Sanctum.Test.People.admit!(person, Instances.a())
     {:ok, pair} = SharedThreads.pair(Instances.a(), reader, other)
     say(other, pair, "just us")
     assert {:ok, text} = read(me, room(pair))

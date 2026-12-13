@@ -1802,6 +1802,9 @@ defmodule Sanctum.SharesTest do
       {:ok, :added} =
         SharedThreads.add(terry.instance, terry.user_id, bakers.id, user_id: alice.user_id)
 
+      for person <- [terry.user_id, alice.user_id],
+          do: Sanctum.Test.People.admit!(person, terry.instance)
+
       {:ok, pair} = SharedThreads.pair(terry.instance, terry.user_id, alice.user_id)
 
       card = fn thread ->

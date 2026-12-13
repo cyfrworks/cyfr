@@ -210,6 +210,7 @@ defmodule Arca.SharedThreadMembersTest do
       assert [%{user_id: ^by, status: "active", added_by: ^by}] = people(thread)
 
       {:ok, _} = SharedThreadMembers.seat(server(), thread.id, other, by)
+      for person <- [other, by], do: Arca.Test.People.admit!(person)
       {:ok, {:made, pair}} = SharedThreads.pair(server(), other, by)
 
       assert Enum.sort([by, other]) ==
@@ -386,6 +387,7 @@ defmodule Arca.SharedThreadMembersTest do
          %{by: by, thread: thread} do
       other = person()
       {:ok, _} = SharedThreadMembers.seat(server(), thread.id, other, by)
+      for person <- [by, other], do: Arca.Test.People.admit!(person)
       {:ok, {:made, pair}} = SharedThreads.pair(server(), by, other)
 
       assert {:error, :pair} = SharedThreadMembers.leave(server(), pair.id, other)
@@ -436,6 +438,7 @@ defmodule Arca.SharedThreadMembersTest do
       assert {:ok, false} = SharedThreadMembers.together?(server(), by, stranger)
       assert {:ok, false} = SharedThreadMembers.together?(server(), by, id)
 
+      for person <- [by, who], do: Arca.Test.People.admit!(person)
       {:ok, {:made, pair}} = SharedThreads.pair(server(), by, who)
       :ok = archived!(thread)
       assert {:ok, true} = SharedThreadMembers.together?(server(), who, by)

@@ -183,10 +183,10 @@ defmodule PrismWeb.AquaPanelLive do
   # The newest lines of a chat one read floats, at most.
   @chat_tail 20
 
-  on_mount {CyfrWeb.ContextGuard, :protected}
+  on_mount({CyfrWeb.ContextGuard, :protected})
 
   @behaviour PrismWeb.SystemLayer.Hook
-  on_mount PrismWeb.SystemLayer.Hook
+  on_mount(PrismWeb.SystemLayer.Hook)
 
   @impl true
   def mount(_params, session, socket) do
@@ -228,10 +228,13 @@ defmodule PrismWeb.AquaPanelLive do
       # the screen to it.
       |> assign(:afloat_chat, nil)
       |> assign(:notice, nil)
-      # The External rows, nil until a reading of them succeeds, and the
-      # people admitted to this CYFR, `%{user_id, name}`.
+      # The External rows, nil until a reading of them succeeds; the
+      # people the door admits to this CYFR, `%{ref, user_id, name}`, each
+      # id held here and only `ref`, drawn fresh at each read, in the page
+      # (a press names a person by it); and how many more it admits.
       |> assign(:externals, nil)
       |> assign(:people, [])
+      |> assign(:people_more, 0)
       # The External thread picked, `%{id, kind, label}`; the tab it shows,
       # "chat" or "aqua"; and a pick waiting on the shell, `{id, tab}`.
       |> assign(:external, nil)
@@ -841,11 +844,20 @@ defmodule PrismWeb.AquaPanelLive do
           |> keep_chats([])
       end
 
-    case call_tool(socket, "shared_thread/people_here", %{}) do
-      {:ok, %{people: people}} -> assign(socket, :people, people)
-      {:error, _unread} -> socket
+    case Sanctum.SharedThreads.people_here(ctx.instance, ctx.user_id) do
+      {:ok, %{people: people, more: more}} ->
+        socket
+        |> assign(:people, Enum.map(people, &Map.put(&1, :ref, person_ref())))
+        |> assign(:people_more, more)
+
+      {:error, _unread} ->
+        socket
     end
   end
+
+  # A person's ref in the page: random, drawn at each read, so it names
+  # no one outside this process and carries no time.
+  defp person_ref, do: Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
 
   # A shared thread read under the person's own seat, when it is asked:
   # one they do not sit in answers as a missing one.
@@ -1160,11 +1172,16 @@ defmodule PrismWeb.AquaPanelLive do
     do: {:noreply, pick_external(socket, id, "chat")}
 
   # Click a person → the pair of the two of you, found or made, and picked.
-  # The tool decides reachability (anyone admitted to this CYFR).
-  def handle_event("open_dm", %{"user-id" => user_id}, socket) do
-    case call_tool(socket, "shared_thread/pair", %{"user" => user_id}) do
-      {:ok, %{id: id}} ->
-        {:noreply, socket |> read_external() |> pick_external(id, "chat")}
+  # The press names them by the ref this process drew for them at the
+  # last read, resolved here to the id it holds; the tool decides
+  # reachability (anyone the door admits to this CYFR).
+  def handle_event("open_dm", %{"ref" => ref}, socket) do
+    with %{user_id: user_id} <- Enum.find(socket.assigns.people, &(&1.ref == ref)),
+         {:ok, %{id: id}} <- call_tool(socket, "shared_thread/pair", %{"user" => user_id}) do
+      {:noreply, socket |> read_external() |> pick_external(id, "chat")}
+    else
+      nil ->
+        {:noreply, assign(socket, :error, "That person is no longer listed here.")}
 
       {:error, reason} ->
         {:noreply, assign(socket, :error, "Could not open a pair: #{error_message(reason)}")}
@@ -1969,7 +1986,7 @@ defmodule PrismWeb.AquaPanelLive do
                   <button
                     type="button"
                     phx-click="open_dm"
-                    phx-value-user-id={person.user_id}
+                    phx-value-ref={person.ref}
                     class={row_class(false)}
                     title={"Message #{person.name}"}
                   >
@@ -1977,6 +1994,10 @@ defmodule PrismWeb.AquaPanelLive do
                   </button>
                 </li>
               </ul>
+              <p :if={@people_more > 0} id="aqua-panel-people-more" class="px-3 py-1 text-xs">
+                And {@people_more} more on this CYFR. To reach one, start a thread with
+                people and add them by name.
+              </p>
             </section>
           <% end %>
         </div>

@@ -2131,6 +2131,10 @@ defmodule Aqua.Providers.WorkspaceTest do
        %{ctx: ctx, daily: daily} do
     other = Cyfr.Test.ShareFixtures.person!("Bo")
     board = Cyfr.Test.ShareFixtures.thread!([ctx.user_id, other.user.id], "Studio")
+
+    for person <- [ctx.user_id, other.user.id],
+        do: Sanctum.Test.People.admit!(person, Instances.a())
+
     {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
     {:ok, _} = Sanctum.SharedThreads.post(Instances.a(), other.user.id, dm.id, "DM-work-8731")
     beside = %{"shared_thread_id" => board.id, "title" => "Studio"}

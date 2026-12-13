@@ -466,6 +466,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
   test "a pair offers Archive and no Leave, and archiving it leaves it to the other",
        %{conn: conn, alice: alice, bob: bob} do
     instance = Arca.Test.SuiteBoot.instance()
+    for person <- [alice.user_id, bob.user_id], do: Sanctum.Test.People.admit!(person, instance)
     {:ok, pair} = SharedThreads.pair(instance, alice.user_id, bob.user_id)
     {panel, pane} = panel!(conn, alice, pair.id)
 

@@ -297,6 +297,7 @@ defmodule Sanctum.InvitationsTest do
       alice = person!()
       bob = person!()
       shared = thread!(alice, [bob])
+      for person <- [alice.id, bob.id], do: Sanctum.Test.People.admit!(person, instance())
       {:ok, pair} = SharedThreads.pair(instance(), alice.id, bob.id)
       archived = thread!(alice, [bob])
       Arca.Test.SharedThreads.close!(archived.id, instance())

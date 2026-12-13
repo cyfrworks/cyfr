@@ -6,10 +6,21 @@ defmodule Arca.Doors do
   The server allowlist rows (`Arca.Schemas.ServerAllowlistEntry`) — the
   door: who may sign in to this server at all.
 
-  Rows only. Which entry admits whom, which of them an operator may write
-  and what a refusal says are `Sanctum.Door`'s; this module reads and
-  writes the table and says which of the three things happened — the row
-  is there, the row is not there, or the store could not answer.
+  Rows, and the one reading of who the rows admit. Which of them an
+  operator may write and what a refusal says are `Sanctum.Door`'s; this
+  module reads and writes the table and says which of the three things
+  happened — the row is there, the row is not there, or the store could
+  not answer. Who the door admits is one query, `admitted_people/0`: a
+  person whose standing no denial changed (`"active"`; a denial writes
+  `"denied"` in the transaction that ejects them, before or after its
+  entry is written), whose identity names an identifier, whom no deny
+  names (their
+  `usr_…` id or that identifier, a deny of any status), and whom `*` or
+  an allow of that identifier admits (an allow in force). The door's
+  verdict (`admits/2`), the people a person sees on this CYFR
+  (`Arca.Users.admitted/2`) and a pair's check inside its own transaction
+  (`Arca.Users.admitted!/1`) each read it, so no second reading of who is
+  here exists.
 
   ## The first argument
 
@@ -50,7 +61,7 @@ defmodule Arca.Doors do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Arca.Schemas.ServerAllowlistEntry
+  alias Arca.Schemas.{PersonIdentity, ServerAllowlistEntry, User}
 
   @columns [
     :id,
@@ -183,6 +194,56 @@ defmodule Arca.Doors do
 
   def find(%Prima.Actor{}, kind, value) when is_binary(kind) and is_binary(value),
     do: {:error, :not_platform}
+
+  @doc """
+  Whether the door admits the person `user_id` now (`admitted_people/0`):
+  `{:ok, false}` for a person it refuses and for an id no person holds,
+  and `{:error, :database_error}` when the store could not answer, which
+  the door never reads as either.
+  """
+  @spec admits(Prima.Actor.t(), String.t()) :: {:ok, boolean()} | refusal()
+  def admits(%Prima.Actor{scope: :platform} = actor, user_id) when is_binary(user_id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Doors.admits", fn ->
+      {:ok, Arca.Repo.exists?(from([person: u] in admitted_people(), where: u.id == ^user_id))}
+    end)
+  end
+
+  def admits(%Prima.Actor{}, user_id) when is_binary(user_id), do: {:error, :not_platform}
+
+  @doc false
+  # The people the door admits, as a query over `users` (binding
+  # `:person`, their identity `:identity`), the module doc's one rule:
+  # read by `admits/2`, by `Arca.Users.admitted/2` and, inside a pair's
+  # transaction, by `Arca.Users.admitted!/1`. A person with no identity
+  # names no account and stands on nothing.
+  @spec admitted_people() :: Ecto.Query.t()
+  # arca:unscoped-ok the door is the server's, held by no athanor; it reads people by their own rows.
+  def admitted_people do
+    from(u in User,
+      as: :person,
+      join: i in PersonIdentity,
+      as: :identity,
+      on: i.user_id == u.id,
+      where:
+        u.status == "active" and
+          not exists(
+            from(d in ServerAllowlistEntry,
+              where:
+                d.effect == "deny" and
+                  ((d.kind == "person" and d.value == parent_as(:person).id) or
+                     (d.kind == "identifier" and d.value == parent_as(:identity).identifier))
+            )
+          ) and
+          exists(
+            from(a in ServerAllowlistEntry,
+              where:
+                a.effect == "allow" and a.status == "allowed" and
+                  ((a.kind == "wildcard" and a.value == "*") or
+                     (a.kind == "identifier" and a.value == parent_as(:identity).identifier))
+            )
+          )
+    )
+  end
 
   @doc """
   Write a new entry, minting its id and both timestamps.

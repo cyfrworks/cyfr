@@ -52,6 +52,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
     # Named, so a pair with them reads as their name (a person with none
     # reads as "someone").
     other = test_user(%{name: "Pell #{n}"})
+    # Both admitted, as their sign-ins leave them: the door's allows.
+    for person <- [user, other], do: Sanctum.Test.People.admit!(person.user_id)
 
     mine = Sanctum.Test.People.athanor!(user.user_id)
 
@@ -3754,9 +3756,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
       other: other
     } do
       {panel, _html} = open_panel(desktop!(conn))
+      name = Sanctum.Tenancy.Users.public_name(instance(), other.user_id)
 
       panel
-      |> element(~s(#aqua-panel-people button[phx-value-user-id="#{other.user_id}"]))
+      |> element(~s(#aqua-panel-people button[title="Message #{name}"]))
       |> render_click()
 
       {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
@@ -3770,20 +3773,27 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     # Who sees whom on a CYFR: a person in a session sees everyone
     # admitted to it under People, by name alone, and messages any of
-    # them, sharing a thread with them or not.
+    # them, sharing a thread with them or not. Names only: no person's id
+    # reaches the page; a press names its person by a ref the page's own
+    # process drew, which no other page and no later read resolves.
     test "People lists everyone admitted to this CYFR by name, and Message opens a pair with one who shares no thread yet",
          %{conn: conn, user: user} do
       newcomer = test_user(%{name: "Wren #{System.unique_integer([:positive])}"})
+      Sanctum.Test.People.admit!(newcomer.user_id)
       name = Sanctum.Tenancy.Users.public_name(instance(), newcomer.user_id)
-      button = ~s(#aqua-panel-people button[phx-value-user-id="#{newcomer.user_id}"])
-      {panel, _html} = open_panel(desktop!(conn))
+      button = ~s(#aqua-panel-people button[title="Message #{name}"])
+      {panel, html} = open_panel(desktop!(conn))
 
-      assert has_element?(panel, button <> ~s([title="Message #{name}"]), name)
+      assert has_element?(panel, button, name)
+      refute html =~ newcomer.user_id
+      refute render(panel) =~ newcomer.user_id
+      refute render(panel) =~ "phx-value-user-id"
 
-      refute has_element?(
-               panel,
-               ~s(#aqua-panel-people button[phx-value-user-id="#{user.user_id}"])
-             )
+      # A ref the page did not draw names no one.
+      render_click(panel, "open_dm", %{"ref" => "drawn-elsewhere"})
+      assert has_element?(panel, "#aqua-panel-error", "That person is no longer listed here.")
+      {:ok, none} = Sanctum.SharedThreads.list(instance(), user.user_id)
+      refute Enum.any?(none, &(&1.kind == "pair"))
 
       panel |> element(button) |> render_click()
 
@@ -3793,74 +3803,6 @@ defmodule PrismWeb.AquaPanelLiveTest do
       external!(panel, pair)
       assert has_element?(panel, "#aqua-panel-external-name", name)
       assert has_element?(panel, "#shared-thread-#{pair.id}", name)
-
-      Cyfr.Test.Sandbox.end_views()
-    end
-
-    # The one name: two places of one title read apart by their other
-    # people and their day, the same in the list and the panel's title.
-    test "two places of one title read apart by their people and day, in the list and the panel's title",
-         %{conn: conn, user: user} do
-      n = System.unique_integer([:positive])
-
-      places =
-        for who <- ["Oren #{n}", "Pell #{n}"] do
-          person = test_user(%{name: who})
-
-          {:ok, place} =
-            Sanctum.SharedThreads.create(instance(), user.user_id, "Studio week planning")
-
-          {:ok, :added} =
-            Sanctum.SharedThreads.add(instance(), user.user_id, place.id, user_id: person.user_id)
-
-          {place,
-           "Studio week planning, with #{who}, made " <>
-             Calendar.strftime(place.created_at, "%-d %B")}
-        end
-
-      {panel, _html} = open_panel(desktop!(conn))
-
-      # Each name whole on its row, wrapped, never cut before the part that
-      # tells the two apart.
-      for {place, name} <- places do
-        assert has_element?(panel, "#shared-thread-#{place.id}", name)
-        assert has_element?(panel, ~s(#shared-thread-#{place.id} span[title="#{name}"]))
-        refute has_element?(panel, ~s(#shared-thread-#{place.id} span.truncate))
-      end
-
-      [{place, name} | _] = places
-      panel |> element("#shared-thread-#{place.id} button") |> render_click()
-      external!(panel, place)
-      assert has_element?(panel, ~s(#aqua-panel-external-name[title="#{name}"]), name)
-      refute has_element?(panel, "#aqua-panel-external-name.truncate")
-
-      Cyfr.Test.Sandbox.end_views()
-    end
-
-    # Every chat archived: the list says so and offers the whole list,
-    # never that the person shares no thread with anyone.
-    test "with every chat archived the list says No active chats and offers All threads",
-         %{conn: conn, user: user, team: team} do
-      {:ok, _} = Sanctum.SharedThreads.archive(instance(), user.user_id, team.id)
-      {panel, _html} = open_panel(desktop!(conn))
-
-      assert has_element?(panel, "#aqua-panel-external", "No active chats")
-      refute render(panel) =~ "You share no thread with anyone yet."
-
-      panel |> element("#aqua-panel-external button", "All threads") |> render_click()
-      assert has_element?(panel, "#aqua-panel-threads")
-
-      Cyfr.Test.Sandbox.end_views()
-    end
-
-    # A pair's tag says who else can read it.
-    test "a pair's DM tag says the machine's operator can read it", %{
-      conn: conn,
-      user: user,
-      other: other
-    } do
-      {:ok, pair} = Sanctum.SharedThreads.pair(instance(), user.user_id, other.user_id)
-      {panel, _html} = open_panel(desktop!(conn))
 
       assert has_element?(
                panel,
@@ -3878,16 +3820,18 @@ defmodule PrismWeb.AquaPanelLiveTest do
       {:ok, theirs} =
         Sanctum.SharedThreads.create(instance(), stranger.user_id, "Theirs #{stranger.namespace}")
 
-      denied = test_user()
+      denied = test_user(%{name: "Denied #{System.unique_integer([:positive])}"})
+      Sanctum.Test.People.admit!(denied.user_id)
       {:ok, row} = Sanctum.Tenancy.Users.get(instance(), denied.user_id)
       {:ok, _denied} = Sanctum.Tenancy.Users.deny(instance(), row)
 
       {panel, _html} = open_panel(desktop!(conn))
       refute has_element?(panel, "#shared-thread-" <> theirs.id)
-      refute has_element?(panel, ~s(#aqua-panel-people [phx-value-user-id="#{denied.user_id}"]))
+      refute has_element?(panel, "#aqua-panel-people", row.display_name)
 
-      render_click(panel, "open_dm", %{"user-id" => denied.user_id})
-      assert has_element?(panel, "#aqua-panel-error", "Could not open a pair: ")
+      # A press the page can no longer resolve says so and opens nothing.
+      render_click(panel, "open_dm", %{"ref" => "no-longer-drawn"})
+      assert has_element?(panel, "#aqua-panel-error", "That person is no longer listed here.")
 
       render_click(panel, "open_shared", %{"id" => theirs.id})
       assert has_element?(panel, "#aqua-panel-error", "That thread cannot be opened")

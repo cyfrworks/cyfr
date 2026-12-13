@@ -36,6 +36,8 @@ defmodule Sanctum.SharedThreadsTest do
         name: name
       })
 
+    # Admitted as a sign-in leaves them: the door's allow of their account.
+    Sanctum.Test.People.admit!(user)
     user.id
   end
 
@@ -559,7 +561,7 @@ defmodule Sanctum.SharedThreadsTest do
       {:ok, denied} = Users.get(instance(), dave)
       {:ok, _denied} = Users.deny(instance(), denied)
 
-      assert {:ok, people} = SharedThreads.people_here(instance(), alice)
+      assert {:ok, %{people: people, more: 0}} = SharedThreads.people_here(instance(), alice)
       ids = Enum.map(people, & &1.user_id)
       assert bob in ids and carol in ids
       refute alice in ids
@@ -569,6 +571,49 @@ defmodule Sanctum.SharedThreadsTest do
       assert %{name: name} = Enum.find(people, &(&1.user_id == bob))
       assert name == Users.public_name(instance(), bob)
       refute inspect(people) =~ "@example.com"
+    end
+
+    # Admitted is the door's word, read from the door: a person whose last
+    # allow was removed, whom the door calls no longer admitted, is neither
+    # listed nor paired with, whatever their row's standing says.
+    test "people_here and pair ask the door's own admission: a person whose last allow was " <>
+           "removed is neither listed nor paired with",
+         %{alice: alice, bob: bob} do
+      allow = Sanctum.Test.People.admit!(bob)
+      {:ok, _removed} = Sanctum.Door.Store.remove(instance(), allow.id)
+      {:ok, row} = Users.get(instance(), bob)
+      assert row.status == "active"
+      assert {:error, :not_allowed} = Sanctum.Door.admit_person(instance(), row)
+
+      assert {:ok, %{people: people}} = SharedThreads.people_here(instance(), alice)
+      refute Enum.any?(people, &(&1.user_id == bob))
+
+      assert {:error, {:shared_thread, :not_admitted}} =
+               SharedThreads.pair(instance(), alice, bob)
+
+      assert {:error, {:shared_thread, :not_admitted}} =
+               SharedThreads.pair(instance(), bob, alice)
+    end
+
+    # A cut list says it is cut: past one page of people the read counts
+    # the rest, so no one the door admits is left unsaid.
+    @tag timeout: 300_000
+    test "people_here past one page names a page and counts everyone beyond it",
+         %{alice: alice} do
+      {:ok, _} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", "ops")
+      n = System.unique_integer([:positive])
+      for k <- 1..Arca.Users.max_page(), do: person!("member-#{n}-#{k}")
+
+      {:ok, admitted} =
+        Arca.Users.admitted(Prima.Actor.system(instance()), alice)
+
+      assert length(admitted.people) == Arca.Users.max_page()
+
+      assert {:ok, %{people: people, more: more}} = SharedThreads.people_here(instance(), alice)
+      assert length(people) == Arca.Users.max_page()
+      # The page and the count together are everyone here but the reader:
+      # the setup's three others and the page's worth made here.
+      assert more == 3
     end
 
     test "listings tells each person, in their own athanor, what they list of the thread now",

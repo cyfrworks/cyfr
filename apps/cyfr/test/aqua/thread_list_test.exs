@@ -193,6 +193,10 @@ defmodule Aqua.ThreadListTest do
        %{ada: ada, bob: bob} do
     {:ok, trip} = SharedThreads.create(Instances.a(), ada.user.id, "Trip")
     {:ok, :added} = SharedThreads.add(Instances.a(), ada.user.id, trip.id, user_id: bob.user.id)
+
+    for person <- [ada.user.id, bob.user.id],
+        do: Sanctum.Test.People.admit!(person, Instances.a())
+
     {:ok, pair} = SharedThreads.pair(Instances.a(), ada.user.id, bob.user.id)
     bob_id = bob.user.id
 

@@ -34,7 +34,7 @@ defmodule Arca.SharedThreads do
 
     * The making: `create/2` and `pair/3` insert the thread's row and read
       it back, and `pair/3` finds the open pair by `pair_of` after both
-      people's standing was read under their locks, in the one transaction
+      people's admission was read under their locks (the door's own rule), in the one transaction
       that makes or finds the thread, whose first seats it writes
       (`Arca.SharedThreadMembers.seat!/4`). Bound: the one thread that
       transaction makes or finds.
@@ -156,8 +156,9 @@ defmodule Arca.SharedThreads do
   none: the thread and both seats in one transaction, found or made only
   while both are admitted to this CYFR (`Arca.Users.admitted!/1`;
   `:not_admitted` otherwise, an id no person holds among them): the two
-  people locked, then their standing read, so a denial of either waits
-  for the pair or is read by it. Of two callers
+  people locked, then whether the door admits each (its own rule,
+  `Arca.Doors.admitted_people/0`) read in that transaction, so a denial
+  of either waits for the pair or is read by it. Of two callers
   asking at once, one writes the pair and the other answers it, because
   the baseline lets one open pair hold its `pair_of`. Answers `{:made,
   row}` for the call that wrote the pair and `{:found, row}` for one that

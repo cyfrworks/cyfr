@@ -3567,6 +3567,7 @@ defmodule PrismWeb.ShellCanvasTest do
     test "a pair's page is headed with the name its chat's header shows, the other person's",
          %{bob: bob, bob_conn: bob_conn, ada_person: ada} = context do
       instance = Arca.Test.SuiteBoot.instance()
+      for person <- [ada.user_id, bob.user_id], do: Sanctum.Test.People.admit!(person, instance)
       {:ok, pair} = Sanctum.SharedThreads.pair(instance, ada.user_id, bob.user_id)
       place_page!(pair, ada, "1.0.0", context.release)
       {:ok, %{with: %{name: name}}} = Sanctum.SharedThreads.get(instance, bob.user_id, pair.id)

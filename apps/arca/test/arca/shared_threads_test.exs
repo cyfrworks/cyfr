@@ -29,7 +29,8 @@ defmodule Arca.SharedThreadsTest do
 
   defp server, do: Arca.Test.Actor.platform()
   # A person admitted here: a pair is made only of two (`Arca.Users.admitted!/1`).
-  defp person, do: Arca.Test.Shares.person!().id
+  # Admitted at the door, as a sign-in leaves them: what a pair asks.
+  defp person, do: Arca.Test.Shares.person!().id |> Arca.Test.People.admit!()
 
   defp thread!(title \\ "Plans") do
     by = person()
@@ -889,7 +890,8 @@ defmodule Arca.SharedThreadsCapsTest do
 
   defp server, do: Arca.Test.Actor.platform()
   # A person admitted here: a pair is made only of two (`Arca.Users.admitted!/1`).
-  defp person, do: Arca.Test.Shares.person!().id
+  # Admitted at the door, as a sign-in leaves them: what a pair asks.
+  defp person, do: Arca.Test.Shares.person!().id |> Arca.Test.People.admit!()
 
   defp made_by(by),
     do: Arca.Repo.aggregate(from(t in Thread, where: t.created_by == ^by), :count)
@@ -996,7 +998,14 @@ defmodule Arca.SharedThreadsRaceTest do
   defp server, do: Arca.Test.Actor.platform()
   # The person `id` admitted here, on a real connection: a pair is made
   # only of two (`Arca.Users.admitted!/1`).
-  defp admit!(id), do: unboxed(fn -> Arca.Test.Shares.person!(%{id: id}) end)
+  # A person made outside the sandbox and admitted at the door: their row,
+  # account and allow, which the test's exit removes.
+  defp admit!(id),
+    do:
+      unboxed(fn ->
+        id |> then(&Arca.Test.Shares.person!(%{id: &1}).id) |> Arca.Test.People.admit!()
+      end)
+
   # The suite's pool, bound for `fun`'s length: neither the case's process
   # nor its tasks are entered into a CYFR.
   defp unboxed(fun) do
@@ -1015,6 +1024,24 @@ defmodule Arca.SharedThreadsRaceTest do
         ids = from(t in Thread, where: t.pair_of == ^pair_of, select: t.id)
         Arca.Repo.delete_all(from(m in SharedThreadMember, where: m.thread_id in subquery(ids)))
         Arca.Repo.delete_all(from(t in Thread, where: t.pair_of == ^pair_of))
+
+        identifiers =
+          Arca.Repo.all(
+            from(i in Arca.Schemas.PersonIdentity,
+              where: i.user_id in ^[a, b],
+              select: i.identifier
+            )
+          )
+
+        Arca.Repo.delete_all(
+          from(e in Arca.Schemas.ServerAllowlistEntry, where: e.value in ^identifiers)
+        )
+
+        Arca.Repo.delete_all(
+          from(h in Arca.Schemas.DirectoryHead, where: h.identifier in ^identifiers)
+        )
+
+        Arca.Repo.delete_all(from(i in Arca.Schemas.PersonIdentity, where: i.user_id in ^[a, b]))
         Arca.Repo.delete_all(from(u in Arca.Schemas.User, where: u.id in ^[a, b]))
       end)
     end)

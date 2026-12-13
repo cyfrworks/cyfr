@@ -358,21 +358,30 @@ defmodule Sanctum.SharedThreads do
   end
 
   @doc """
-  The people admitted to this CYFR but `user_id`, each `%{user_id, name}`
-  by the name every list gives a person
-  (`Sanctum.Tenancy.Users.public_name/2`), ordered by name: whom a person
-  may start a pair with (`pair/3`). A name alone, never an address or a
-  handle. A read the store cannot answer is refused, never a shorter list.
+  The people the door admits to this CYFR but `user_id` (its own rule,
+  `Arca.Doors.admitted_people/0`), each `%{user_id, name}` by the name
+  every list gives a person (`Sanctum.Tenancy.Users.public_name/2`),
+  ordered by name, and how many more the door admits beyond them
+  (`more`, past `Arca.Users.max_page/0`): whom a person may start a pair
+  with (`pair/3`). A name, never an address or a handle; the id stays in
+  the process that asked, which resolves a press on a name to it (the
+  `shared_thread.people_here` operation answers names alone). A read the
+  store cannot answer is refused, never a shorter list.
   """
   @spec people_here(Prima.Instance.t(), String.t()) ::
-          {:ok, [%{user_id: String.t(), name: String.t()}]} | {:error, term()}
+          {:ok, %{people: [%{user_id: String.t(), name: String.t()}], more: non_neg_integer()}}
+          | {:error, term()}
   def people_here(instance, user_id) when is_binary(user_id) and user_id != "" do
     case Arca.Users.admitted(server(instance), user_id) do
-      {:ok, rows} ->
+      {:ok, %{people: rows, more: more}} ->
         {:ok,
-         rows
-         |> Enum.map(&%{user_id: &1.id, name: Users.public_name(instance, &1)})
-         |> Enum.sort_by(&{String.downcase(&1.name), &1.user_id})}
+         %{
+           people:
+             rows
+             |> Enum.map(&%{user_id: &1.id, name: Users.public_name(instance, &1)})
+             |> Enum.sort_by(&{String.downcase(&1.name), &1.user_id}),
+           more: more
+         }}
 
       {:error, reason} ->
         unavailable(reason)
@@ -445,9 +454,9 @@ defmodule Sanctum.SharedThreads do
 
   @doc """
   The active pair of `user_id` and `other`, made when there is none, for
-  two people admitted to this CYFR, whether or not they sit together
-  anywhere; the store reads both people's standing in the transaction
-  that makes or finds it. An id no person here holds, or a person denied
+  two people the door admits to this CYFR, whether or not they sit
+  together anywhere; the store asks the door's own rule of both in the
+  transaction that makes or finds it. An id no person here holds, or a person denied
   here, is refused alike (`{:shared_thread, :not_admitted}`).
   """
   @spec pair(Prima.Instance.t(), String.t(), String.t()) :: {:ok, thread()} | {:error, term()}

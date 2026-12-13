@@ -2229,6 +2229,10 @@ defmodule Aqua.ScheduleTurnsTest do
   test "a schedule made beside a chat fires its turn beside that chat", %{ctx: ctx} do
     other = Cyfr.Test.ShareFixtures.person!("Bo")
     board = Cyfr.Test.ShareFixtures.thread!([other.user.id, ctx.user_id], "Bo studio")
+
+    for person <- [ctx.user_id, other.user.id],
+        do: Sanctum.Test.People.admit!(person, Instances.a())
+
     {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
     {:ok, _} = Sanctum.SharedThreads.post(Instances.a(), other.user.id, dm.id, "private-bird-312")
     beside = %{"shared_thread_id" => board.id, "title" => "Bo studio"}
