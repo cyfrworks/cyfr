@@ -18,6 +18,10 @@ defmodule Arca.Test.Deletion do
 
   @doc "What a deletion read (`Arca.ThreadStorage.deletion/2`) shows, as the deletion takes it back."
   @spec shown(map()) :: Arca.ThreadStorage.shown()
-  def shown(%{threads: threads, readers: readers}),
-    do: %{threads: Enum.map(threads, & &1.id), readers: Enum.map(readers, & &1.id)}
+  def shown(%{threads: threads, readers: readers, working: working}),
+    do: %{
+      threads: Enum.map(threads, & &1.id),
+      readers: Enum.map(readers, & &1.id),
+      working: working
+    }
 end

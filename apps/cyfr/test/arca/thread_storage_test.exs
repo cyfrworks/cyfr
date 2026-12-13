@@ -560,7 +560,7 @@ defmodule Arca.ThreadStorageTest do
 
     assert Enum.map(threads, & &1.id) == [room.id, planner.id]
     assert [%{kind: "crew", agent: "planner"}] = Enum.filter(threads, &(&1.id == planner.id))
-    shown = Arca.Test.Deletion.shown(%{threads: threads, readers: []})
+    shown = Arca.Test.Deletion.shown(%{threads: threads, readers: [], working: false})
 
     # A second screen's work makes another crew thread before the press.
     {:ok, builder} = Threads.crew_thread(ctx, room.id, "builder")

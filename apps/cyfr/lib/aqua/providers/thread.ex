@@ -661,6 +661,11 @@ defmodule Aqua.Providers.Thread do
               required: true,
               description:
                 "delete: the ids of the threads that read them, as thread.deletion answers them; the delete is refused when they moved"
+            ),
+            Arg.new("shown_working", :boolean,
+              required: true,
+              description:
+                "delete: whether it ends work, as thread.deletion answers it (working); the delete is refused when it would end work where none was shown"
             )
           ],
           kind: :destructive,
@@ -676,6 +681,7 @@ defmodule Aqua.Providers.Thread do
               "thread" => "Thread",
               "shown_threads" => "Thread ids",
               "shown_readers" => "Reader ids",
+              "shown_working" => "Ends work",
               "goes" => "Goes",
               "forgets" => "Forgets it",
               "work" => "Work",
@@ -1133,10 +1139,14 @@ defmodule Aqua.Providers.Thread do
   # threads with it, the work in them and the open turns of the threads
   # that read them cancelled and the runtime still holding them stopped
   # (`Aqua.Tape.delete_thread/3`) — exactly as the person was shown it takes (`shown_threads`,
-  # `shown_readers`, read by `thread.deletion`), refused when that moved.
-  defp act("delete", ctx, id, %{"shown_threads" => threads, "shown_readers" => readers})
-       when is_list(threads) and is_list(readers) do
-    case Tape.delete_thread(ctx, id, %{threads: threads, readers: readers}) do
+  # `shown_readers`, `shown_working`, read by `thread.deletion`), refused when that moved.
+  defp act("delete", ctx, id, %{
+         "shown_threads" => threads,
+         "shown_readers" => readers,
+         "shown_working" => working
+       })
+       when is_list(threads) and is_list(readers) and is_boolean(working) do
+    case Tape.delete_thread(ctx, id, %{threads: threads, readers: readers, working: working}) do
       # The rows are gone either way. Stopped with the steps the deletion
       # answered before any thread hears its turn finished; a turn whose
       # stop could not be confirmed is answered as such, never as stopped.
@@ -1343,9 +1353,9 @@ defmodule Aqua.Providers.Thread do
   What a delete takes, read before the person approves it
   (`Prima.Operation`'s `describe`): the threads that go, the threads that
   forget them and whether work runs there, by name
-  (`Aqua.Tape.deletion/2`); the ids it read are bound into the call
-  (`shown_threads`, `shown_readers`), so the delete takes what the person
-  was shown or is refused. What it took, after: how many threads went,
+  (`Aqua.Tape.deletion/2`); what it read is bound into the call
+  (`shown_threads`, `shown_readers`, `shown_working`), so the delete
+  takes what the person was shown or is refused. What it took, after: how many threads went,
   forgot it and how many turns it stopped, and how many it could not
   confirm stopped when any.
   """
@@ -1363,7 +1373,8 @@ defmodule Aqua.Providers.Thread do
              |> put_lines("forgets", Enum.map(readers, &thread_name/1)),
            takes: %{
              "shown_threads" => Enum.map(threads, & &1.id),
-             "shown_readers" => Enum.map(readers, & &1.id)
+             "shown_readers" => Enum.map(readers, & &1.id),
+             "shown_working" => working
            }
          }}
 
@@ -1507,7 +1518,7 @@ defmodule Aqua.Providers.Thread do
   defp translate(:moved, _id),
     do:
       {:conflict,
-       "What this delete takes changed since it was shown: a thread was made or read it. Read what it takes again (thread.deletion) and ask again."}
+       "What this delete takes changed since it was shown: a thread was made or read it, or work started. Read what it takes again (thread.deletion) and ask again."}
 
   defp translate(:empty, _id), do: {:invalid_argument, @says_nothing}
 

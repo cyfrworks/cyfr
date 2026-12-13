@@ -1084,7 +1084,7 @@ defmodule Aqua.Providers.ThreadTest do
       # Another screen's work makes a crew thread before the press.
       {:ok, builder} = Threads.crew_thread(actor, room.id, "builder")
 
-      assert {:error, {:conflict, moved}} = call(ctx, deleting(room.id, shown, []))
+      assert {:error, {:conflict, moved}} = call(ctx, deleting(room.id, shown, [], true))
       assert moved =~ "changed since it was shown"
       assert {:ok, %{id: _}} = Threads.get(actor, builder.id)
       assert {:ok, %{status: "accepted"}} = Arca.TurnStorage.get(actor, turn.id)
@@ -1092,9 +1092,66 @@ defmodule Aqua.Providers.ThreadTest do
       turn_id = turn.id
 
       assert {:ok, %{deleted: deleted, stopped: [^turn_id]}} =
-               call(ctx, deleting(room.id, shown ++ [builder.id], []))
+               call(ctx, deleting(room.id, shown ++ [builder.id], [], true))
 
       assert Enum.sort(deleted) == Enum.sort([room.id, planner.id, builder.id])
+    end
+
+    test "a delete whose card showed no work running is refused once work starts, ending nothing",
+         %{ctx: ctx, thread: room} do
+      actor = Sanctum.Context.actor(ctx)
+
+      assert {:ok, %{working: false, readers: [], threads: [shown]}} =
+               Sanctum.Gate.call_external("thread", ctx, %{"action" => "deletion", "thread" => room.id})
+
+      {:ok, %{turn: turn}} =
+        Arca.TurnStorage.accept_message(actor, room.id, %{
+          message: %{author: ctx.user_id, sent_by: "person", content: "new work"},
+          turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
+        })
+
+      assert {:error, refused} =
+               Sanctum.Gate.call_external("thread", ctx, deleting(room.id, [shown.id], [], false))
+
+      assert Sanctum.Refusals.render(refused) =~ "changed since it was shown"
+      assert {:ok, %{status: "accepted"}} = Arca.TurnStorage.get(actor, turn.id)
+      assert {:ok, %{id: _}} = Threads.get(actor, room.id)
+    end
+
+    test "a reader's running turn the delete ends is named on the card and in the answer",
+         %{ctx: ctx, thread: reader} do
+      actor = Sanctum.Context.actor(ctx)
+      {:ok, target} = Threads.daily(actor, Date.add(reader.day, -1))
+
+      {:ok, %{turn: turn}} =
+        Aqua.Tape.accept(ctx, reader.id, %{
+          message: %{author: ctx.user_id, sent_by: "person", content: "working"},
+          turn: %{agent: "aqua", requested_by: ctx.user_id, model: "scripted-small"}
+        })
+
+      {:ok, turn} =
+        Aqua.Tape.start_turn(ctx, turn, %{
+          grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
+          recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
+        })
+
+      {:ok, _} = Aqua.Tape.join_read(ctx, turn, [target.id], [])
+
+      assert {:ok, %{details: %{"work" => "Running, and it stops"}, takes: takes}} =
+               Sanctum.Catalog.describe(ctx, "thread.delete", %{"thread" => target.id})
+
+      assert takes == %{
+               "shown_threads" => [target.id],
+               "shown_readers" => [reader.id],
+               "shown_working" => true
+             }
+
+      turn_id = turn.id
+
+      assert {:ok, %{stopped: [^turn_id], readers: [_]}} =
+               call(ctx, Map.merge(%{"action" => "delete", "thread" => target.id}, takes))
+
+      assert {:ok, %{status: "cancelled"}} = Aqua.Tape.turn(ctx, turn_id)
     end
 
     # Deletion chooses the turns it stops before its transaction, and asks
@@ -1147,7 +1204,7 @@ defmodule Aqua.Providers.ThreadTest do
 
       result =
         try do
-          call(ctx, deleting(room.id, [room.id, child.id], []))
+          call(ctx, deleting(room.id, [room.id, child.id], [], true))
         after
           :telemetry.detach(handler)
         end
@@ -1199,12 +1256,13 @@ defmodule Aqua.Providers.ThreadTest do
     thread
   end
 
-  defp deleting(id, threads, readers),
+  defp deleting(id, threads, readers, working \\ false),
     do: %{
       "action" => "delete",
       "thread" => id,
       "shown_threads" => threads,
-      "shown_readers" => readers
+      "shown_readers" => readers,
+      "shown_working" => working
     }
 
   defp line(ctx, text, client_id),

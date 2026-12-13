@@ -894,8 +894,8 @@ defmodule Aqua.Tape do
 
   @doc """
   Delete a thread, and with a room its crew members' child threads, as
-  `shown` names them with their readers (`Arca.ThreadStorage.delete/4`,
-  refused `:moved` when that set moved since), their open turns
+  `shown` names them with their readers and whether it ends work
+  (`Arca.ThreadStorage.delete/4`, refused `:moved` when that moved since), their open turns
   cancelled in the same transaction under the stamp each turn stores.
   The runtime still holding them, and then the descendants each turn's
   end settled, are the caller's to stop (`Aqua.Runner.stop_cancelled/2`)

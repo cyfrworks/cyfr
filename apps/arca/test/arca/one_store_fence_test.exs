@@ -427,7 +427,7 @@ defmodule Arca.OneStoreFenceTest do
            fn id -> in_transaction(fn -> Threads.unarchive!(a, id) end) end},
           {"deletion/2", workspace, {:error, :not_found}, &Threads.deletion(a, &1)},
           {"delete/4", workspace, {:error, :not_found},
-           &Threads.delete(a, &1, %{threads: [&1], readers: []})}
+           &Threads.delete(a, &1, %{threads: [&1], readers: [], working: false})}
         ],
         ii_a_ids(ctx, bob_crew)
       )

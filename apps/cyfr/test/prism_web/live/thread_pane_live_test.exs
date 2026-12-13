@@ -2933,12 +2933,10 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     defp delete_yes!(pane, thread) do
       ctx = :sys.get_state(pane.pid).socket.assigns.context
       {:ok, deletion} = Aqua.Tape.deletion(ctx, thread.id)
-      %{threads: threads, readers: readers} = Arca.Test.Deletion.shown(deletion)
-
       send(
         pane.pid,
         {:system_layer_ask, "delete",
-         %{"thread" => thread.id, "shown_threads" => threads, "shown_readers" => readers}}
+         Map.put(Cyfr.Test.Deletion.args(deletion), "thread", thread.id)}
       )
 
       render(pane)

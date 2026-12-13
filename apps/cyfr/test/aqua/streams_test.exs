@@ -761,15 +761,8 @@ defmodule Aqua.StreamsTest do
 
   # The person's delete of what the owner read it takes (`thread.deletion`).
   defp delete!(ctx, id) do
-    {:ok, %{threads: threads, readers: readers}} =
-      call(ctx, %{"action" => "deletion", "thread" => id})
-
-    call(ctx, %{
-      "action" => "delete",
-      "thread" => id,
-      "shown_threads" => Enum.map(threads, & &1.id),
-      "shown_readers" => Enum.map(readers, & &1.id)
-    })
+    {:ok, read} = call(ctx, %{"action" => "deletion", "thread" => id})
+    call(ctx, Map.merge(%{"action" => "delete", "thread" => id}, Cyfr.Test.Deletion.args(read)))
   end
 
   defp listen(person) do

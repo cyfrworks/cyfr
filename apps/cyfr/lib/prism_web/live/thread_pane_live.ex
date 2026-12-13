@@ -834,7 +834,8 @@ defmodule PrismWeb.ThreadPaneLive do
            params: %{
              "thread" => id,
              "shown_threads" => Enum.map(field(deletion, :threads), &field(&1, :id)),
-             "shown_readers" => Enum.map(field(deletion, :readers), &field(&1, :id))
+             "shown_readers" => Enum.map(field(deletion, :readers), &field(&1, :id)),
+             "shown_working" => field(deletion, :working)
            }
          })}
 
@@ -866,10 +867,11 @@ defmodule PrismWeb.ThreadPaneLive do
   # included.
   def handle_event(
         "delete",
-        %{"thread" => id, "shown_threads" => threads, "shown_readers" => readers},
+        %{"thread" => id, "shown_threads" => _, "shown_readers" => _, "shown_working" => _} =
+          params,
         %{assigns: %{thread: %{id: id}}} = socket
       ) do
-    args = %{"thread" => id, "shown_threads" => threads, "shown_readers" => readers}
+    args = Map.take(params, ["thread", "shown_threads", "shown_readers", "shown_working"])
 
     case PrismWeb.Ops.call_tool(socket, "thread/delete", args) do
       {:ok, _} ->

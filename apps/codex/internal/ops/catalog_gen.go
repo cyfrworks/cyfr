@@ -403,7 +403,7 @@ type Destroy struct {
 // tool.action.
 var Destroys = map[string]Destroy{
 	"shared_thread.remove": {Arg: "user_id", Sentence: "They no longer read this thread or post in it, and the windows of it they have open close; what they said stays.", Labels: map[string]string{"person": "Removed", "user_id": "Person id"}},
-	"thread.delete":        {Arg: "thread", Sentence: "Its posts, files and turns go, with every crew thread under it and any record a program keeps of them; each thread that read it forgets what it read, and work running in any of them stops. This cannot be undone.", Labels: map[string]string{"deleted": "Deleted", "forgets": "Forgets it", "goes": "Goes", "readers": "Forgot it", "shown_readers": "Reader ids", "shown_threads": "Thread ids", "stopped": "Stopped", "thread": "Thread", "work": "Work"}},
+	"thread.delete":        {Arg: "thread", Sentence: "Its posts, files and turns go, with every crew thread under it and any record a program keeps of them; each thread that read it forgets what it read, and work running in any of them stops. This cannot be undone.", Labels: map[string]string{"deleted": "Deleted", "forgets": "Forgets it", "goes": "Goes", "not_stopped": "Not confirmed stopped", "readers": "Forgot it", "shown_readers": "Reader ids", "shown_threads": "Thread ids", "shown_working": "Ends work", "stopped": "Stopped", "thread": "Thread", "work": "Work"}},
 }
 
 // AquaCreateArgs carries arguments for aqua.create.
@@ -4580,6 +4580,8 @@ type ThreadDeleteArgs struct {
 	ShownThreads []string `json:"shown_threads"`
 	// delete: the ids of the threads that read them, as thread.deletion answers them; the delete is refused when they moved
 	ShownReaders []string `json:"shown_readers"`
+	// delete: whether it ends work, as thread.deletion answers it (working); the delete is refused when it would end work where none was shown
+	ShownWorking bool `json:"shown_working"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
