@@ -1321,6 +1321,7 @@ defmodule Aqua.PromptTest do
           opening: %{
             id: Prima.UUID7.generate_id("msg"),
             author: ctx.user_id,
+            sent_by: "person",
             content: "write the moon report",
             payload: %{"ask" => "write the moon report"}
           },

@@ -297,6 +297,7 @@ defmodule Aqua.Providers.CardTest do
         opening: %{
           id: Prima.UUID7.generate_id("msg"),
           author: ctx.user_id,
+          sent_by: "person",
           content: "plan the party",
           payload: %{"ask" => "plan the party"}
         },
