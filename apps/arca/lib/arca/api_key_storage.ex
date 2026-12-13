@@ -248,17 +248,22 @@ defmodule Arca.ApiKeyStorage do
   def list_keys(%Prima.Actor{}), do: {:error, :no_athanor}
 
   @doc """
-  Revoke the live key `name` names within an athanor; with `key_id`, only
-  while it is that key, read in the same statement that revokes: a name
-  that now names another key (revoked and made again, or rotated) revokes
-  nothing and answers `:replaced`, and a name that names none `:not_found`.
+  Revoke the live key `key_id` while `name` names it within an athanor,
+  read in the same statement that revokes: a name that now names another
+  key (revoked and made again, or rotated) revokes nothing and answers
+  `:replaced`, and a name that names none `:not_found`. The id is
+  required: an omitted one (`nil`) names no key and revokes nothing
+  (`:not_found`), never whichever key holds the name now.
   """
   @spec revoke_key(Prima.Actor.t(), String.t(), String.t() | nil) ::
           :ok
           | {:error, :no_athanor | :not_found | :replaced | :database_error | :instance_closed}
+  def revoke_key(%Prima.Actor{athanor_id: athanor_id}, _name, nil)
+      when is_binary(athanor_id) and athanor_id != "",
+      do: {:error, :not_found}
+
   def revoke_key(%Prima.Actor{athanor_id: athanor_id} = actor, name, key_id)
-      when is_binary(athanor_id) and athanor_id != "" and
-             (is_nil(key_id) or is_binary(key_id)) do
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(key_id) do
     Arca.Repo.Errors.on_file(actor, "ApiKeyStorage.revoke_key", fn ->
       now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
@@ -266,7 +271,7 @@ defmodule Arca.ApiKeyStorage do
         from(k in ApiKey, where: k.name == ^name and k.revoked == ^false)
         |> where_athanor(athanor_id)
 
-      query = if is_nil(key_id), do: live, else: where(live, [k], k.id == ^key_id)
+      query = where(live, [k], k.id == ^key_id)
 
       case Arca.Repo.update_all(query, set: [revoked: true, updated_at: now]) do
         {0, _} -> if Arca.Repo.exists?(live), do: {:error, :replaced}, else: {:error, :not_found}

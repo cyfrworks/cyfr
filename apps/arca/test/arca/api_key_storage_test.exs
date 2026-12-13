@@ -135,8 +135,9 @@ defmodule Arca.ApiKeyStorageTest do
           Arca.Test.Actor.issuance()
         )
 
-      assert :ok =
-               ApiKeyStorage.revoke_key(Arca.Test.Actor.in_athanor(athanor_id), "revoke-me", nil)
+      actor = Arca.Test.Actor.in_athanor(athanor_id)
+      {:ok, %{id: id}} = ApiKeyStorage.get_key(actor, "revoke-me")
+      assert :ok = ApiKeyStorage.revoke_key(actor, "revoke-me", id)
 
       assert {:error, :not_found} =
                ApiKeyStorage.get_key(Arca.Test.Actor.in_athanor(athanor_id), "revoke-me")
@@ -157,7 +158,7 @@ defmodule Arca.ApiKeyStorageTest do
 
       :ok = make.()
       {:ok, %{id: first}} = ApiKeyStorage.get_key(actor, "again")
-      :ok = ApiKeyStorage.revoke_key(actor, "again", nil)
+      :ok = ApiKeyStorage.revoke_key(actor, "again", first)
       :ok = make.()
       {:ok, %{id: second}} = ApiKeyStorage.get_key(actor, "again")
       refute second == first
@@ -196,7 +197,9 @@ defmodule Arca.ApiKeyStorageTest do
           Arca.Test.Actor.issuance()
         )
 
-      :ok = ApiKeyStorage.revoke_key(Arca.Test.Actor.in_athanor(athanor_id), "revoke-list", nil)
+      actor = Arca.Test.Actor.in_athanor(athanor_id)
+      {:ok, %{id: id}} = ApiKeyStorage.get_key(actor, "revoke-list")
+      :ok = ApiKeyStorage.revoke_key(actor, "revoke-list", id)
 
       {:ok, keys} = ApiKeyStorage.list_keys(Arca.Test.Actor.in_athanor(athanor_id))
       refute Enum.any?(keys, &(&1.name == "revoke-list"))
@@ -428,7 +431,7 @@ defmodule Arca.ApiKeyStorageTest do
       actor: actor
     } do
       never = fn _ -> flunk("verify asked for a key that cannot be re-enabled") end
-      :ok = ApiKeyStorage.revoke_key(actor, "held", nil)
+      :ok = ApiKeyStorage.revoke_key(actor, "held", key.id)
 
       assert {:error, :revoked} =
                ApiKeyStorage.reenable(actor, "test_user", key.id, verify: never)
@@ -460,7 +463,7 @@ defmodule Arca.ApiKeyStorageTest do
 
       actor = Arca.Test.Actor.in_athanor(athanor_id)
       {:ok, key} = ApiKeyStorage.get_key(actor, "mine")
-      :ok = ApiKeyStorage.revoke_key(actor, "mine", nil)
+      :ok = ApiKeyStorage.revoke_key(actor, "mine", key.id)
 
       assert {:ok, %{id: id, revoked: true, suspended: false}} =
                ApiKeyStorage.get_created_key(actor, "test_user", key.id)

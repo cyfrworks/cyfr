@@ -218,7 +218,7 @@ defmodule Sanctum.ApiKeyTest do
     test "excludes revoked keys", %{ctx: ctx} do
       create_key(ctx, %{name: "active", scope: []})
       create_key(ctx, %{name: "revoked", scope: []})
-      ApiKey.revoke(ctx, "revoked", nil)
+      Sanctum.TestContext.revoke_key(ctx, "revoked")
 
       {:ok, keys} = ApiKey.list(ctx)
 
@@ -243,7 +243,7 @@ defmodule Sanctum.ApiKeyTest do
     test "revokes an existing key", %{ctx: ctx} do
       {:ok, created} = create_key(ctx, %{name: "to-revoke", scope: []})
 
-      assert :ok = ApiKey.revoke(ctx, "to-revoke", nil)
+      assert :ok = Sanctum.TestContext.revoke_key(ctx, "to-revoke")
 
       # Validate should fail
       assert {:error, :revoked} = ApiKey.validate(instance(), created.api_key)
@@ -255,7 +255,7 @@ defmodule Sanctum.ApiKeyTest do
 
     test "a revoked key's name can be reused", %{ctx: ctx} do
       {:ok, first} = create_key(ctx, %{name: "reusable", scope: ["execute"]})
-      :ok = ApiKey.revoke(ctx, "reusable", nil)
+      :ok = Sanctum.TestContext.revoke_key(ctx, "reusable")
 
       assert {:ok, second} =
                create_key(ctx, %{name: "reusable", scope: ["execute", "storage_read"]})
@@ -276,9 +276,9 @@ defmodule Sanctum.ApiKeyTest do
 
     test "multiple revoked keys with the same name coexist", %{ctx: ctx} do
       {:ok, _} = create_key(ctx, %{name: "recycled", scope: ["execute"]})
-      :ok = ApiKey.revoke(ctx, "recycled", nil)
+      :ok = Sanctum.TestContext.revoke_key(ctx, "recycled")
       {:ok, _} = create_key(ctx, %{name: "recycled", scope: ["execute"]})
-      :ok = ApiKey.revoke(ctx, "recycled", nil)
+      :ok = Sanctum.TestContext.revoke_key(ctx, "recycled")
 
       assert {:ok, third} = create_key(ctx, %{name: "recycled", scope: ["execute"]})
       assert {:ok, _} = ApiKey.validate(instance(), third.api_key)
@@ -286,10 +286,10 @@ defmodule Sanctum.ApiKeyTest do
 
     test "revoke by name targets the active row, not a revoked namesake", %{ctx: ctx} do
       {:ok, _} = create_key(ctx, %{name: "target", scope: ["execute"]})
-      :ok = ApiKey.revoke(ctx, "target", nil)
+      :ok = Sanctum.TestContext.revoke_key(ctx, "target")
       {:ok, active} = create_key(ctx, %{name: "target", scope: ["execute"]})
 
-      assert :ok = ApiKey.revoke(ctx, "target", nil)
+      assert :ok = Sanctum.TestContext.revoke_key(ctx, "target")
       assert {:error, :revoked} = ApiKey.validate(instance(), active.api_key)
     end
 
@@ -300,7 +300,7 @@ defmodule Sanctum.ApiKeyTest do
       # Warm: a successful validation (would populate any future cache).
       assert {:ok, _} = ApiKey.validate(instance(), created.api_key)
 
-      assert :ok = ApiKey.revoke(ctx, "warm-then-revoke", nil)
+      assert :ok = Sanctum.TestContext.revoke_key(ctx, "warm-then-revoke")
 
       # Immediately after — no sleep, no TTL window.
       assert {:error, :revoked} = ApiKey.validate(instance(), created.api_key)
@@ -406,7 +406,7 @@ defmodule Sanctum.ApiKeyTest do
 
     test "returns error for revoked key", %{ctx: ctx} do
       {:ok, created} = create_key(ctx, %{name: "revoked-key", scope: []})
-      ApiKey.revoke(ctx, "revoked-key", nil)
+      Sanctum.TestContext.revoke_key(ctx, "revoked-key")
 
       assert {:error, :revoked} = ApiKey.validate(instance(), created.api_key)
     end
@@ -922,7 +922,7 @@ defmodule Sanctum.ApiKeyTest do
     test "a key is revoked from a session alone", %{ctx: ctx} do
       {:ok, created} = create_key(ctx, %{name: "revoked-by-session", scope: []})
 
-      assert :ok = ApiKey.revoke(%{ctx | confirmation_id: nil}, "revoked-by-session", nil)
+      assert :ok = Sanctum.TestContext.revoke_key(%{ctx | confirmation_id: nil}, "revoked-by-session")
       assert {:error, :revoked} = ApiKey.validate(instance(), created.api_key, [])
     end
   end
@@ -1078,7 +1078,7 @@ defmodule Sanctum.ApiKeyTest do
       ctx: ctx,
       key_id: id
     } do
-      :ok = ApiKey.revoke(ctx, "held", nil)
+      :ok = Sanctum.TestContext.revoke_key(ctx, "held")
 
       assert {:error, :revoked} =
                ApiKey.reenable(%{ctx | confirmation_id: nil}, id)

@@ -355,7 +355,7 @@ defmodule Emissary.Web.MCPTransportTest do
       task = open_listen(conn, raw, 14)
       await_open(task)
 
-      :ok = Sanctum.ApiKey.revoke(ctx, name, nil)
+      :ok = Sanctum.TestContext.revoke_key(ctx, name)
       send(task.pid, CyfrWeb.ContextGuard.recheck_message())
 
       {conn, elapsed} = Task.await(task, 10_000)

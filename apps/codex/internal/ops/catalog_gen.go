@@ -2370,7 +2370,7 @@ type KeyRevokeArgs struct {
 	// Human-readable name for the key
 	Name string `json:"name"`
 	// The key's id, as key.list answers it: only that key is revoked, and nothing when the name now names another key
-	KeyId Field[string] `json:"key_id,omitzero"`
+	KeyId string `json:"key_id"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.

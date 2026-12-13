@@ -147,21 +147,41 @@ var keyRevokeCmd = &cobra.Command{
 	Args:    cobra.RangeArgs(0, 1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// The ask is the catalog's, for every command alike (destroyAsk):
-		// this command asks nothing of its own.
-		name, err := pickTarget(cmd.Context(), args, selector{
+		// this command asks nothing of its own. A revoke names its key: the
+		// key is read first, picked from the list or read by the name given,
+		// and the revoke carries its id, so a key made or rotated under that
+		// name since is left.
+		names := map[string]string{}
+		id, err := pickTarget(cmd.Context(), args, selector{
 			Title: "Select a key to revoke",
 			Empty: "No keys found. Create one with 'cyfr key create'.",
 			Usage: "Usage: cyfr key revoke <name>",
 			Fetch: func(ctx context.Context) ([]prompt.Option, error) {
-				return prompt.FetchKeys(ctx, newClient())
+				opts, err := prompt.FetchKeyIDs(ctx, newClient())
+				for _, opt := range opts {
+					names[opt.Value] = opt.Label
+				}
+				return opts, err
+			},
+			Normalize: func(ctx context.Context, name string) (string, error) {
+				key, err := newClient().CallTool(ctx, ops.Key, ops.KeyGetArgs{Name: name})
+				if err != nil {
+					return "", handleToolError(err)
+				}
+				id, _ := key["id"].(string)
+				if id == "" {
+					return "", fmt.Errorf("the key %s names no key id", name)
+				}
+				names[id] = name
+				return id, nil
 			},
 		})
-		if err != nil || name == "" {
+		if err != nil || id == "" {
 			return err
 		}
 
 		client := newClient()
-		result, err := client.CallTool(cmd.Context(), ops.Key, ops.KeyRevokeArgs{Name: name})
+		result, err := client.CallTool(cmd.Context(), ops.Key, ops.KeyRevokeArgs{Name: names[id], KeyId: id})
 		if err != nil {
 			return handleToolError(err)
 		}

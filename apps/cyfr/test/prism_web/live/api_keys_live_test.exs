@@ -173,7 +173,7 @@ defmodule PrismWeb.ApiKeysLiveTest do
 
     # Meanwhile, elsewhere: that key revoked and another made under its name.
     {:ok, first} = Sanctum.ApiKey.get(ctx, "nightly")
-    :ok = Sanctum.ApiKey.revoke(ctx, "nightly", nil)
+    :ok = Sanctum.TestContext.revoke_key(ctx, "nightly")
     {:ok, _} = Sanctum.TestContext.create_key(ctx, %{name: "nightly", scope: ["execute"]})
     {:ok, replacement} = Sanctum.ApiKey.get(ctx, "nightly")
     refute replacement.id == first.id
@@ -189,8 +189,9 @@ defmodule PrismWeb.ApiKeysLiveTest do
 
   test "a revoke names its key: one that names only the name revokes nothing, and one naming " <>
          "the key a rotation replaced leaves the replacement",
-       %{conn: _conn} do
+       %{conn: conn} do
     user = test_user()
+    _conn = log_in_user(conn, user)
     ctx = %{Sanctum.TestContext.local() | athanor_id: seated_athanor().id, user_id: user.user_id}
     {:ok, _} = Sanctum.TestContext.create_key(ctx, %{name: "nightly", scope: ["execute"]})
     {:ok, old} = Sanctum.ApiKey.get(ctx, "nightly")
