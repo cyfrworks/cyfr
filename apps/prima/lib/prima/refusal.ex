@@ -456,6 +456,26 @@ defmodule Prima.Refusal do
   @spec message(term()) :: String.t()
   def message(reason), do: classify(reason).message
 
+  # What CYFR says before the words of a member's program or model
+  # provider (`{:harness, member, {:provider, type, text}}`), the one
+  # place a sentence carries them: `words/1` tells them apart by it.
+  @provider_said " could not answer: "
+
+  @doc """
+  A line of a member's turn told apart into CYFR's own sentence and the
+  words of the member's program or model provider it carries
+  (`{:harness, member, {:provider, type, text}}`): `{sentence, words}`, or
+  `{line, nil}` for a line that carries none. A page draws the words as
+  text in an element of their own after the sentence, never as Markdown.
+  """
+  @spec words(String.t()) :: {String.t(), String.t() | nil}
+  def words(line) when is_binary(line) do
+    case :binary.split(line, @provider_said) do
+      [member, words] -> {member <> String.trim_trailing(@provider_said), words}
+      [_none] -> {line, nil}
+    end
+  end
+
   @doc """
   What a log line says of `reason`: the sentence this table gives it,
   which names a refused manifest's input only as `Prima.Manifest.show/1`
@@ -2146,7 +2166,7 @@ defmodule Prima.Refusal do
   # The provider's or the program's own words, masked of credential shapes
   # as every sentence a guest is answered is.
   defp harness(member, {:provider, type, text}) when is_binary(type) and is_binary(text),
-    do: {:unavailable, "#{member} could not answer: #{Prima.Sanitizer.sanitize(text)}"}
+    do: {:unavailable, member <> @provider_said <> Prima.Sanitizer.sanitize(text)}
 
   # A turn's own limit, the model's harness's (`Aqua.Harness.Api`).
   defp harness(member, :step_cap),

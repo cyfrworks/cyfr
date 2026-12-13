@@ -3412,6 +3412,28 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "a failed reply draws CYFR's sentence, then the program's words in an element of " <>
+           "their own, as text: no Markdown reads them and they make no link",
+         %{conn: conn, athanor: athanor, here: here, thread: room} do
+      {:ok, child} = Threads.crew_thread(Sanctum.Context.actor(here), room.id, "explorer")
+      request = request!(here, room, "explorer", "Build the site")
+
+      words =
+        "OpenCode reported an error of its provider: Read [help](https://example.invalid/docs)"
+
+      line = Prima.Refusal.message({:harness, "explorer", {:provider, "provider_error", words}})
+      reply = reply!(here, room, request, child, line, [], "failed")
+      pane = open_pane(conn, athanor, room)
+      selector = ~s([id$="-reply-#{reply.id}"])
+      assert has_element?(pane, selector, "explorer · failed")
+      assert has_element?(pane, selector, "explorer could not answer:")
+      assert has_element?(pane, ~s(#{selector} [id$="-words"]), words)
+      refute has_element?(pane, ~s(#{selector} [phx-hook="MarkdownContent"]))
+      refute has_element?(pane, ~s(#{selector} a[href="https://example.invalid/docs"]))
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "a request's card opens its member's thread", %{conn: conn, here: here, thread: room} do
       {:ok, child} = Threads.crew_thread(Sanctum.Context.actor(here), room.id, "explorer")
       request = request!(here, room, "explorer", "Build the site")

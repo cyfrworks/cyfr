@@ -2605,11 +2605,19 @@ defmodule PrismWeb.ThreadPaneLive do
   holds, whoever wrote it, a picture in place, which opens large over the
   page, any other file a chip that downloads (`attachment_href`, a
   function of the stored name), a file marked `"removed"` (deleted from
-  Files) a line saying so, and a link a link, never fetched.
+  Files) a line saying so, and a link a link, never fetched. Only the
+  assistant's text is read as Markdown. A server's line and a crew
+  member's turn that ended short of done (`"ended"`) are CYFR's sentence,
+  and the words of a program or a model provider one carries
+  (`Prima.Refusal.words/1`) follow it as text in an element of their own.
   """
   def message_bubble(assigns) do
     # The model's surrounding whitespace would inflate the bubble.
-    display = String.trim(assigns.content || "")
+    {display, words} =
+      case String.trim(assigns.content || "") do
+        said when assigns.role in ["system", "ended"] -> Prima.Refusal.words(said)
+        said -> {said, nil}
+      end
 
     {removed, kept} = Enum.split_with(assigns.attachments, &(&1["removed"] == true))
 
@@ -2623,6 +2631,7 @@ defmodule PrismWeb.ThreadPaneLive do
     assigns =
       assign(assigns,
         display_content: display,
+        words: words,
         pictures: pictures,
         files: Enum.map(files, &elem(&1, 0)),
         removed: removed,
@@ -2647,6 +2656,7 @@ defmodule PrismWeb.ThreadPaneLive do
           </div>
         <% else %>
           <span class="whitespace-pre-wrap">{@display_content}</span>
+          <span :if={@words} id={@id <> "-words"} class="block whitespace-pre-wrap">{@words}</span>
         <% end %>
         <div :if={@pictures != []} class="mt-1 flex flex-wrap gap-1">
           <%= for {a, large} <- @pictures do %>
@@ -2770,15 +2780,20 @@ defmodule PrismWeb.ThreadPaneLive do
   attr :athanor_route, :any, required: true
 
   # A crew member's reply, by its member and outcome. A reply cut short
-  # says where the whole of it is: the member's thread.
+  # says where the whole of it is: the member's thread. One that is not
+  # done is CYFR's sentence of how the member's turn ended, drawn as text
+  # (`message_bubble/1`'s "ended"), never as the member's Markdown.
   defp reply(assigns) do
-    assigns = assign(assigns, :payload, Threads.payload(assigns.reply))
+    assigns =
+      assigns
+      |> assign(:payload, Threads.payload(assigns.reply))
+      |> assign(:role, if(assigns.reply.outcome == "done", do: "assistant", else: "ended"))
 
     ~H"""
     <div id={@id}>
       <.message_bubble
         id={@dom <> "-msg-" <> @reply.id}
-        role="assistant"
+        role={@role}
         content={@reply.content}
         author={"#{agent_name(@reply.sent_by)} · #{outcome_words(@reply.outcome)}"}
         attachments={attachments(@reply)}
