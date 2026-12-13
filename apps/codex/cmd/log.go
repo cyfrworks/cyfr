@@ -26,15 +26,18 @@ func init() {
 
 var logCmd = &cobra.Command{
 	Use:     "log",
-	Short:   "View MCP request logs",
+	Short:   "View the call log",
 	GroupID: "admin",
-	Long:    "List, inspect, and correlate MCP request logs. Every tool call is recorded with full input/output, status, and duration.",
+	Long: "List, inspect, and correlate the call log. Each call recorded as an admission decision in " +
+		"your athanor has a row: where it came in, its tool and action, its sanitized input and output, " +
+		"its status and its duration. Admitted discovery and the audit's own reads are not recorded, " +
+		"and an argument that carries file content is kept as its size and digest.",
 }
 
 var logListCmd = &cobra.Command{
 	Use:   "list",
-	Short: "List recent MCP request logs",
-	Long:  "List recent MCP request logs with optional filters for tool, status, and time range.",
+	Short: "List recent calls in the call log",
+	Long:  "List recent rows of the call log with optional filters for tool, status, and time range.",
 	Example: `  cyfr log list
   cyfr log list --tool execution --status error
   cyfr log list --since 2026-03-01T00:00:00Z --limit 50
@@ -91,8 +94,8 @@ var logListCmd = &cobra.Command{
 
 var logGetCmd = &cobra.Command{
 	Use:     "get <call_id>",
-	Short:   "Show full detail for a request log",
-	Long:    "Show all fields for a single MCP request log, including input and output payloads, by the row's call ID (call_…).",
+	Short:   "Show full detail for a call",
+	Long:    "Show all fields of one call log row, including its stored input and output, by the row's call ID (call_…).",
 	Example: "  cyfr log get call_01abc123",
 	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -108,7 +111,7 @@ var logGetCmd = &cobra.Command{
 var logCorrelateCmd = &cobra.Command{
 	Use:     "correlate <request_id>",
 	Short:   "Cross-reference a request with its decisions, executions and policy logs",
-	Long:    "Show all related records (request logs, admission decisions, executions, policy logs) for a given request ID.",
+	Long:    "Show all related records (call log rows, admission decisions, executions, policy logs) for a given request ID.",
 	Example: "  cyfr log correlate req_01abc123",
 	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
