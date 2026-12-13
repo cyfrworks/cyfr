@@ -1169,6 +1169,30 @@ defmodule Opus.ToolServers.ProxyTest do
       end
     end
 
+    # The connections tool answers a connection's tools as its process
+    # took them in, as every other reader is handed them: each usable name
+    # once, the first listed.
+    test "connections.get names each tool once, and no tool without a usable name",
+         %{ctx: ctx} do
+      listing!(ctx, "docs", [
+        false,
+        %{"name" => "search", "description" => "First"},
+        %{"name" => "search", "description" => "Second"},
+        %{"name" => []},
+        %{}
+      ])
+
+      assert [%{name: "docs:search"}] = Proxy.list_external_tools(ctx)
+
+      assert {:ok, %{tools: tools}} =
+               Sanctum.Gate.call_external("connections", ctx, %{
+                 "action" => "get",
+                 "name" => "docs"
+               })
+
+      assert tools == [%{"name" => "search", "description" => "First"}]
+    end
+
     # One server's listing holds every kind of malformed tool beside a
     # well-formed one, and another server's is plain: each malformed tool
     # costs itself at most, never another tool or the other server's, on

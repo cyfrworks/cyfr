@@ -304,23 +304,20 @@ defmodule Opus.ToolServers.Proxy do
     end
   end
 
-  # A server's tools in CYFR's own form, each listed once: a name the
-  # server lists twice is the first tool it listed of that name. A tool is
-  # taken in only under a name, a string other than empty, which a call can
-  # name it by; any other field of a type it cannot hold is read as absent.
-  # A malformed tool costs itself, never another of the listing.
+  # A server's tools its patterns expose, in CYFR's own form, from the
+  # listing as its server's process took it in
+  # (`Opus.Programs.Mcp.list_tools/4`): each named once, by a string, its
+  # description a string and its annotations an object when it has them.
   defp shaped(server, tools) do
     patterns = own_patterns(server)
 
     tools
-    |> Enum.filter(&named?/1)
-    |> Enum.uniq_by(& &1["name"])
     |> Enum.filter(fn %{"name" => name} ->
       Enum.any?(patterns, &Prima.ToolPattern.matches?(&1, name))
     end)
     |> Enum.map(fn tool ->
-      upstream_ann = if is_map(tool["annotations"]), do: tool["annotations"], else: %{}
-      words = if is_binary(tool["description"]), do: tool["description"], else: ""
+      upstream_ann = tool["annotations"] || %{}
+      words = tool["description"] || ""
 
       %{
         name: "#{server.name}:#{tool["name"]}",
@@ -348,9 +345,6 @@ defmodule Opus.ToolServers.Proxy do
       }
     end)
   end
-
-  defp named?(%{"name" => name}), do: is_binary(name) and name != ""
-  defp named?(_tool), do: false
 
   # The definition a server's reserved name is handed under: CYFR's own
   # words and schema, `method` its verb, since a proxied call never carries

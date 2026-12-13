@@ -754,11 +754,10 @@ defmodule Opus.ToolServers.Server do
   end
 
   # The listing is the upstream's words as much as a result is, and is
-  # stored, answered and drawn: it is masked as a tool call's result is.
+  # stored, answered and drawn: it is taken in as every server's is
+  # (`Opus.Programs.Mcp.list_tools/4`), and masked as a tool call's result is.
   defp send_tools_list(state) do
-    listing = {state.name, "tools/list", "tools"}
-
-    case Mcp.list_pages(state, listing, &http_list_page/3, state.timeout_ms) do
+    case Mcp.list_tools(state, state.name, &http_list_page/3, state.timeout_ms) do
       {:ok, tools, state} -> {:ok, mask_credentials(tools, state), state}
       {:error, sentence, _state} -> {:error, {:failed, sentence}}
       {:legacy, state} -> {:legacy, state}

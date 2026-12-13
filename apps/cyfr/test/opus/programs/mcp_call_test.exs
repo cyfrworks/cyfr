@@ -105,6 +105,42 @@ defmodule Opus.Programs.McpCallTest do
              Mcp.list_pages(0, {"srv", "tools/list", "tools"}, fetch, 1_000)
   end
 
+  # Every reader of a server's tools, the connections and programs tools,
+  # their pages, the proxy's listings and a turn's, is handed this one
+  # list: a tool under a usable name, once, the first listed, with a
+  # description and annotations only of their types; its schema as given.
+  test "a tool listing is taken in once, across its pages, for every reader" do
+    pages = %{
+      %{} =>
+        {[
+           %{"name" => "search", "description" => "First", "inputSchema" => %{}},
+           %{"inputSchema" => %{}},
+           %{"name" => ""},
+           %{"name" => 7},
+           %{"name" => ["search"]},
+           %{"name" => "worded", "description" => %{"bad" => true}, "annotations" => []}
+         ], "more"},
+      %{"cursor" => "more"} =>
+        {[
+           %{"name" => "search", "description" => "Second"},
+           %{"name" => "shaped", "inputSchema" => 2, "annotations" => %{"readOnlyHint" => true}}
+         ], nil}
+    }
+
+    fetch = fn s, params, _wait ->
+      {tools, next} = Map.fetch!(pages, params)
+      {:ok, Prima.MapUtil.put_present(%{"tools" => tools}, "nextCursor", next), s}
+    end
+
+    assert {:ok, tools, :s} = Mcp.list_tools(:s, "srv", fetch, 1_000)
+
+    assert tools == [
+             %{"name" => "search", "description" => "First", "inputSchema" => %{}},
+             %{"name" => "worded"},
+             %{"name" => "shaped", "inputSchema" => 2, "annotations" => %{"readOnlyHint" => true}}
+           ]
+  end
+
   test "a page that is no list is no listing, and a failing page's answer passes back" do
     assert {:error, "srv answered tools/list without a list of tools", :s} =
              Mcp.list_pages(
