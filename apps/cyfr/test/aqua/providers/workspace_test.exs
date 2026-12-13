@@ -1199,7 +1199,7 @@ defmodule Aqua.Providers.WorkspaceTest do
           end)
 
         assert_receive :copying, 10_000
-        assert {:ok, _} = Threads.delete(actor(ctx), earlier.id)
+        assert {:ok, _} = Arca.Test.Deletion.delete(actor(ctx), earlier.id)
         send(try.pid, :go)
         assert {:error, :crashed} = Task.await(try, 15_000)
       end)

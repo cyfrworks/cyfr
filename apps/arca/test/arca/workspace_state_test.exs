@@ -335,7 +335,7 @@ defmodule Arca.WorkspaceStateTest do
       {:ok, _} = stop(a, c.thread_id)
       assert state(a, w) == "stopped"
 
-      {:ok, _} = Arca.ThreadStorage.delete(a, c.thread_id, grant(c))
+      {:ok, _} = Arca.Test.Deletion.delete(a, c.thread_id, grant(c))
       assert state(a, w) == "done"
     end
 
@@ -350,7 +350,7 @@ defmodule Arca.WorkspaceStateTest do
       finish!(a, next)
       assert state(a, w) == "stopped"
 
-      {:ok, _} = Arca.ThreadStorage.delete(a, c.thread_id, grant(c))
+      {:ok, _} = Arca.Test.Deletion.delete(a, c.thread_id, grant(c))
 
       assert {state(a, w), TurnStorage.stop_ends?(a, w.id), archived(a, w)} ==
                {"open", false, :archived}

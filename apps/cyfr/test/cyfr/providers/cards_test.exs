@@ -673,7 +673,7 @@ defmodule Cyfr.Providers.CardsTest do
       assert "daily" in resets()
       refute card(picture(ctx, "daily"), ws.id)
 
-      {:ok, _} = Threads.delete(actor, other.id, @grant)
+      {:ok, _} = Arca.Test.Deletion.delete(actor, other.id, @grant)
       assert "daily" in resets()
       refute card(picture(ctx, "daily"), other.id)
     end
@@ -740,7 +740,7 @@ defmodule Cyfr.Providers.CardsTest do
       {:ok, crew} = Threads.crew_thread(actor, ws.id, "Ada")
       listen(actor, [ws.id])
 
-      {:ok, _} = Threads.delete(actor, crew.id, @grant)
+      {:ok, _} = Arca.Test.Deletion.delete(actor, crew.id, @grant)
       assert ws.id in resets()
       assert %{"delivered_at" => nil} = card(picture(ctx, ws.id), job)
     end
@@ -855,7 +855,7 @@ defmodule Cyfr.Providers.CardsTest do
       sent = ids(of_kind(picture(ctx, "daily"), "card"))
       refute MapSet.member?(sent, group.id) or MapSet.member?(sent, task.id)
 
-      {:ok, _} = Threads.delete(actor, today.id, @grant)
+      {:ok, _} = Arca.Test.Deletion.delete(actor, today.id, @grant)
       assert "daily" in resets()
       sent = ids(of_kind(picture(ctx, "daily"), "card"))
       assert MapSet.member?(sent, group.id) and MapSet.member?(sent, task.id)

@@ -541,7 +541,7 @@ defmodule Arca.ThreadStorageTest do
     kept = Prima.TinctureUrl.playground_file("daily")
     :ok = Arca.put(ctx, kept, "<p>today's")
 
-    {:ok, %{cancelled: []}} = Threads.delete(ctx, thread.id)
+    {:ok, %{cancelled: []}} = Arca.Test.Deletion.delete(ctx, thread.id)
     assert Threads.messages(ctx, thread.id) == []
     assert {:error, :not_found} = Threads.get(ctx, thread.id)
     refute Arca.exists?(ctx, blob)
@@ -553,7 +553,7 @@ defmodule Arca.ThreadStorageTest do
     day = Days.next()
     {:ok, gone} = Threads.daily(ctx, day)
     post!(ctx, gone, %{content: "x"})
-    {:ok, %{cancelled: []}} = Threads.delete(ctx, gone.id)
+    {:ok, %{cancelled: []}} = Arca.Test.Deletion.delete(ctx, gone.id)
 
     assert {:ok, again} = Threads.daily(ctx, day)
     refute again.id == gone.id
@@ -577,7 +577,7 @@ defmodule Arca.ThreadStorageTest do
                :arca,
                :test_storage_adapter,
                Arca.ThreadStorageTest.FailingDeleteAdapter,
-               fn -> Threads.delete(ctx, thread.id) end
+               fn -> Arca.Test.Deletion.delete(ctx, thread.id) end
              )
 
     assert {:error, :not_found} = Threads.get(ctx, thread.id)

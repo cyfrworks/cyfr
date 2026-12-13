@@ -58,7 +58,48 @@ defmodule Aqua.Aloud do
           | :same_thread
           | :not_found
           | :nothing_to_say
+          | {:partly_posted, [map()], term()}
           | term()
+
+  @typedoc """
+  A selection as the person is shown it before it is said: each line in
+  the order it was said, by its author's name (the person's public name,
+  or Aqua for their assistant's line), an excerpt of its words and its
+  files' names and sizes; and the shared thread's name as a share's card
+  gives it (`Sanctum.SharedThreads.described/3`).
+  """
+  @type selection :: %{
+          lines: [
+            %{
+              author: String.t(),
+              excerpt: String.t(),
+              files: [%{name: String.t(), size: non_neg_integer()}]
+            }
+          ],
+          chat: String.t()
+        }
+
+  # How much of a line's words its excerpt carries, in characters.
+  @excerpt_max 160
+
+  @doc """
+  What saying `message_ids` from the thread `source_id` onto the shared
+  thread `target_id` says, read by the rules `post/4` posts under and
+  refused as it refuses: the lines, their authors and files, and the
+  chat (`t:selection/0`). Every id must be a line of the source: one that
+  is not refuses the whole selection (`:not_found`), never a smaller one.
+  For the person's eyes alone, on CYFR's card: it carries their private
+  words.
+  """
+  @spec selection(Context.t(), String.t(), [String.t()], String.t()) ::
+          {:ok, selection()} | {:error, error()}
+  def selection(%Context{} = ctx, source_id, message_ids, target_id)
+      when is_binary(source_id) and is_list(message_ids) and is_binary(target_id) do
+    with {:ok, thread, rows} <- checked(ctx, source_id, message_ids, target_id),
+         {:ok, chat} <- SharedThreads.described(ctx.instance, ctx.user_id, thread) do
+      {:ok, %{lines: Enum.map(rows, &line(ctx, &1)), chat: chat}}
+    end
+  end
 
   @doc """
   Copy `message_ids` from the thread the caller is in onto the shared
@@ -66,15 +107,25 @@ defmodule Aqua.Aloud do
 
   The source is read under `ctx` as it stands — the athanor you are already
   focused on, tenant-keyed like every other read. The target is read and
-  written under your own seat in it.
+  written under your own seat in it. Every id must be a line of the
+  source, or nothing is posted (`:not_found`).
 
-  Returns the messages posted. The originals are untouched — saying
-  something aloud does not move it out of your own thread.
+  Returns the messages posted. Each line is its own post: one that fails
+  after others landed answers `{:partly_posted, posted, reason}`, the
+  posts that landed and why the next did not, and posts nothing more.
+  The originals are untouched — saying something aloud does not move it
+  out of your own thread.
   """
   @spec post(Context.t(), String.t(), [String.t()], String.t()) ::
           {:ok, [map()]} | {:error, error()}
   def post(%Context{} = ctx, source_id, message_ids, target_id)
       when is_binary(source_id) and is_list(message_ids) and is_binary(target_id) do
+    with {:ok, _thread, rows} <- checked(ctx, source_id, message_ids, target_id),
+         do: copy(ctx, source_id, target_id, rows)
+  end
+
+  # The checks a selection and its post share, in the order they refuse.
+  defp checked(ctx, source_id, message_ids, target_id) do
     cond do
       source_id == target_id ->
         {:error, :same_thread}
@@ -84,11 +135,29 @@ defmodule Aqua.Aloud do
 
       true ->
         with :ok <- owns(ctx, ctx.athanor_id),
-             {:ok, _thread} <- seated(ctx, target_id),
-             {:ok, rows} <- take(ctx, source_id, message_ids) do
-          copy(ctx, source_id, target_id, rows)
-        end
+             {:ok, thread} <- seated(ctx, target_id),
+             {:ok, rows} <- take(ctx, source_id, message_ids),
+             do: {:ok, thread, rows}
     end
+  end
+
+  defp line(%Context{} = ctx, row) do
+    %{
+      author: author_name(ctx, row),
+      excerpt: excerpt(row.content || ""),
+      files: Enum.map(Attachments.refs_of(row), &%{name: &1["filename"] || "", size: &1["size"] || 0})
+    }
+  end
+
+  defp author_name(_ctx, %{author: @agent_author}), do: "Aqua"
+  defp author_name(%Context{instance: instance}, %{author: id}), do: Users.public_name(instance, id)
+
+  defp excerpt(text) do
+    text = String.trim(text)
+
+    if String.length(text) > @excerpt_max,
+      do: String.slice(text, 0, @excerpt_max - 1) <> "…",
+      else: text
   end
 
   # ---------------------------------------------------------------------------
@@ -124,22 +193,24 @@ defmodule Aqua.Aloud do
   # their own name — refused whole, not filtered, so the person is told
   # rather than quietly published less than they picked (the same posture
   # as a missing attachment).
+  #
+  # Every id must be found: one that is not refuses the whole selection,
+  # never a smaller one the person did not pick.
   defp take(ctx, thread_id, message_ids) do
+    ids = Enum.uniq(message_ids)
+
     found =
-      message_ids
-      |> Enum.uniq()
-      |> Enum.flat_map(fn id ->
+      Enum.flat_map(ids, fn id ->
         case Threads.get_message(Sanctum.Context.actor(ctx), id) do
           {:ok, %{thread_id: ^thread_id} = row} -> [row]
           _ -> []
         end
       end)
-      |> Enum.sort_by(& &1.seq)
 
     cond do
-      found == [] -> {:error, :not_found}
+      length(found) != length(ids) -> {:error, :not_found}
       Enum.any?(found, &(not sayable?(&1, ctx))) -> {:error, :not_the_author}
-      true -> {:ok, found}
+      true -> {:ok, Enum.sort_by(found, & &1.seq)}
     end
   end
 
@@ -163,16 +234,18 @@ defmodule Aqua.Aloud do
     end
   end
 
+  # Line by line; one that fails after others landed says what landed.
   defp copy(ctx, source_id, target_id, rows) do
     Enum.reduce_while(rows, {:ok, []}, fn row, {:ok, acc} ->
       case say(ctx, source_id, target_id, row) do
         {:ok, posted} -> {:cont, {:ok, [posted | acc]}}
-        {:error, _} = err -> {:halt, err}
+        {:error, reason} -> {:halt, {:error, reason, Enum.reverse(acc)}}
       end
     end)
     |> case do
       {:ok, posted} -> {:ok, Enum.reverse(posted)}
-      other -> other
+      {:error, reason, []} -> {:error, reason}
+      {:error, reason, posted} -> {:error, {:partly_posted, posted, reason}}
     end
   end
 

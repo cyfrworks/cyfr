@@ -594,7 +594,7 @@ defmodule Arca.CrewStorageTest do
         )
 
       assert {:ok, %{cancelled: cancelled}} =
-               Threads.delete(actor, room.id, %{grant: :stored, verify: &Arca.Test.Actor.admits/1})
+               Arca.Test.Deletion.delete(actor, room.id, %{grant: :stored, verify: &Arca.Test.Actor.admits/1})
 
       assert Enum.sort(Enum.map(cancelled, & &1.turn_id)) == Enum.sort([waiting.id, working.id])
 
@@ -632,7 +632,7 @@ defmodule Arca.CrewStorageTest do
       nested = delivered!(actor, room, child, request!(actor, room, "planner", "plan"))
       outside_before = Threads.get(actor, outside.id)
 
-      assert {:ok, %{cancelled: cancelled}} = Threads.delete(actor, room.id)
+      assert {:ok, %{cancelled: cancelled}} = Arca.Test.Deletion.delete(actor, room.id)
       assert Enum.sort(Enum.map(cancelled, & &1.turn_id)) == Enum.sort([own.id, nested.id])
       assert Threads.get(actor, outside.id) == outside_before
       assert {:error, :not_found} = Threads.get(actor, room.id)
@@ -658,11 +658,11 @@ defmodule Arca.CrewStorageTest do
 
       # The child's running turn ends only under its own standing: a
       # deletion that carries none is refused in its transaction.
-      assert {:error, :missing_grant} = Threads.delete(actor, room.id)
+      assert {:error, :missing_grant} = Arca.Test.Deletion.delete(actor, room.id)
       for blob <- blobs, do: assert(Arca.exists?(actor, blob))
 
       assert {:ok, %{cancelled: [%{turn_id: turn_id}]}} =
-               Threads.delete(actor, room.id, %{grant: :stored, verify: &Arca.Test.Actor.admits/1})
+               Arca.Test.Deletion.delete(actor, room.id, %{grant: :stored, verify: &Arca.Test.Actor.admits/1})
 
       assert turn_id == running.id
 
@@ -940,7 +940,7 @@ defmodule Arca.CrewStorageTest do
       end
 
       # The workspace's member thread goes with it.
-      assert {:ok, %{cancelled: []}} = Threads.delete(actor, workspace.id)
+      assert {:ok, %{cancelled: []}} = Arca.Test.Deletion.delete(actor, workspace.id)
       assert {:error, :not_found} = Threads.get(actor, child.id)
     end
 

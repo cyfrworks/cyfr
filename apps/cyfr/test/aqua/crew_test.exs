@@ -3759,7 +3759,7 @@ defmodule Aqua.CrewTest do
         "the day's turns to end"
       )
 
-      {:ok, _} = Threads.delete(actor(ctx), today.id)
+      {:ok, _} = Arca.Test.Deletion.delete(actor(ctx), today.id)
 
       assert {:ok, %{"refused" => 1}} = drain(ctx)
       assert receipt_of(ctx, deleted) == "refused"

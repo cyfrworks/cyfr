@@ -1578,12 +1578,14 @@ defmodule Arca.TurnStorage do
 
   @doc false
   # Whether work goes on in the daily or workspace thread `room` or in a
-  # crew thread under it (`work!/3`), what an archive asks
-  # (`Arca.ThreadStorage.archive/2`). An in-transaction helper.
+  # crew thread under it, or in the crew thread `room` itself (`work!/3`),
+  # what an archive and a retirement ask (`Arca.ThreadStorage.archive/2`,
+  # `retire/2`) and a deletion names (`Arca.ThreadStorage.deletion/2`).
+  # An in-transaction helper.
   @spec work_remains?(Prima.Actor.t(), Thread.t()) :: boolean()
   # arca:db-raise-ok inside the caller's transaction
   def work_remains?(%Prima.Actor{athanor_id: athanor_id} = actor, %Thread{kind: kind} = room)
-      when is_binary(athanor_id) and athanor_id != "" and kind in ["daily", "workspace"] do
+      when is_binary(athanor_id) and athanor_id != "" and kind in ["daily", "workspace", "crew"] do
     Arca.Repo.Errors.bound!(actor)
     work!(athanor_id, room)
   end
@@ -1617,7 +1619,7 @@ defmodule Arca.TurnStorage do
     do: Arca.QueryHelpers.no_athanor!("Arca.TurnStorage.stop_ends?/2")
 
   # Whether work goes on in a room, a daily or a workspace thread, and the
-  # crew threads under it: a turn there that is queued, running or
+  # crew threads under it, or in a crew thread alone: a turn there that is queued, running or
   # paused, whatever it reported, or an opening or a request still
   # waiting there, what the person's stop ends (`stop_work/3`) but a
   # page's call's turn, which is no work of the room's (`room_turns/2`).

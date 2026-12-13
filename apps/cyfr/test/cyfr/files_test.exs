@@ -605,10 +605,10 @@ defmodule Arca.FilesTest do
 
       # Files first, then the thread.
       assert {:ok, _} = Files.delete(actor, "threads/#{first.id}")
-      assert {:ok, _} = Arca.ThreadStorage.delete(actor, first.id)
+      assert {:ok, _} = Arca.Test.Deletion.delete(actor, first.id)
 
       # The thread first, then Files: its folder went with it.
-      assert {:ok, _} = Arca.ThreadStorage.delete(actor, second.id)
+      assert {:ok, _} = Arca.Test.Deletion.delete(actor, second.id)
       expected = "threads/#{second.id}"
       assert {:error, {:not_found, "File", ^expected}} = Files.delete(actor, expected)
 

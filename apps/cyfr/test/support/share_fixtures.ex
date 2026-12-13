@@ -126,16 +126,12 @@ defmodule Cyfr.Test.ShareFixtures do
     thread
   end
 
-  @doc "`person` leaves `thread`, as the store writes a leave."
+  @doc "`person` leaves `thread`, as the store writes a leave, told whether they are its last seat."
   @spec leave!(map(), map()) :: :ok
   def leave!(thread, %{user: user}) do
-    {:ok, _left} =
-      Arca.SharedThreadMembers.leave(
-        Prima.Actor.system(Arca.Test.SuiteBoot.instance()),
-        thread.id,
-        user.id
-      )
-
+    server = Prima.Actor.system(Arca.Test.SuiteBoot.instance())
+    {:ok, %{last: last}} = Arca.SharedThreadMembers.leaving(server, thread.id, user.id)
+    {:ok, _left} = Arca.SharedThreadMembers.leave(server, thread.id, user.id, last)
     :ok
   end
 

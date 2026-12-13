@@ -457,7 +457,7 @@ defmodule Arca.FrameStateTest do
       _tuesday = day!(actor)
       assert [%{key: "plan", value: "run"}] = read!(actor, {:frame, frame.id}, scope).items
 
-      {:ok, _} = Threads.delete(actor, monday.id)
+      {:ok, _} = Arca.Test.Deletion.delete(actor, monday.id)
 
       assert [%{key: "plan", value: "run"}] = read!(actor, {:frame, frame.id}, scope).items
       assert {:ok, %{revision: 2}} = frame_put(actor, frame, scope, "plan", "rest", 1)
@@ -474,7 +474,7 @@ defmodule Arca.FrameStateTest do
       {:ok, _} = frame_put(actor, frame, workspace.id, "k", 1, 0)
       {:ok, _} = frame_put(actor, other, kept.id, "k", 1, 0)
 
-      {:ok, _} = Threads.delete(actor, workspace.id)
+      {:ok, _} = Arca.Test.Deletion.delete(actor, workspace.id)
 
       assert rows(workspace.id) == []
       assert [_head, _key] = rows(kept.id)
@@ -554,7 +554,7 @@ defmodule Arca.FrameStateTest do
          %{actor: actor} do
       deleted = workspace!(actor)
       frame = frame!(actor, deleted.id)
-      {:ok, _} = Threads.delete(actor, deleted.id)
+      {:ok, _} = Arca.Test.Deletion.delete(actor, deleted.id)
       assert {:error, :not_found} = frame_put(actor, frame, deleted.id, "k", 1, 0)
       assert rows(deleted.id) == []
 

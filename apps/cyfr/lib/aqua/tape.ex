@@ -867,30 +867,14 @@ defmodule Aqua.Tape do
     do: Threads.archive(Sanctum.Context.actor(ctx), thread_id)
 
   @doc """
-  Retire a child thread, its open turns cancelled with their replies in
-  the same transaction (`Arca.ThreadStorage.retire/3`), under the stamp
-  each turn stores: a cancel retires work. Viewers hear the
-  turns end and the crew's delivery consumer is woken after the commit.
-  The runtime still holding the cancelled turns, and then the descendants
-  each turn's end settled, are the caller's to stop
-  (`Aqua.Runner.stop_cancelled/2`).
+  Retire a crew member's thread, the person's archive of it
+  (`Arca.ThreadStorage.retire/2`): it admits nothing more and its
+  member's next request opens a new one. It cancels nothing: refused
+  `:working` while work remains in it, which the person stops first.
   """
-  @spec retire(Context.t(), String.t()) ::
-          {:ok, %{thread: map(), cancelled: [map()]}} | {:error, term()}
-  def retire(%Context{} = ctx, thread_id) do
-    open = open_jobs(ctx, [thread_id])
-
-    with {:ok, %{cancelled: cancelled}} = retired <-
-           Threads.retire(Sanctum.Context.actor(ctx), thread_id, standing(%{}, :retiring)) do
-      if cancelled != [] do
-        broadcast(ctx, thread_id, :turn_finished, nil)
-        wake_crew(ctx)
-        Activity.cancelled(ctx, open, cancelled)
-      end
-
-      retired
-    end
-  end
+  @spec retire(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
+  def retire(%Context{} = ctx, thread_id),
+    do: Threads.retire(Sanctum.Context.actor(ctx), thread_id)
 
   @doc """
   The kinds of a person's rooms, the threads a crew member's child thread
@@ -900,9 +884,20 @@ defmodule Aqua.Tape do
   defdelegate room_kinds(), to: Threads
 
   @doc """
-  Delete a thread, and with a room its crew members' child threads, their
-  open turns cancelled in the same transaction (`Arca.ThreadStorage.delete/3`)
-  under the stamp each turn stores; the runtime still holding
+  What a deletion of the thread takes, read before the person is asked
+  (`Arca.ThreadStorage.deletion/2`): the threads that go, the readers
+  whose memory of them is reset, and whether work goes on in them.
+  """
+  @spec deletion(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
+  def deletion(%Context{} = ctx, thread_id),
+    do: Threads.deletion(Sanctum.Context.actor(ctx), thread_id)
+
+  @doc """
+  Delete a thread, and with a room its crew members' child threads, as
+  `shown` names them with their readers (`Arca.ThreadStorage.delete/4`,
+  refused `:moved` when that set moved since), their open turns
+  cancelled in the same transaction under the stamp each turn stores;
+  the runtime still holding
   them, and then the descendants each turn's end settled, are the
   caller's to stop (`Aqua.Runner.stop_cancelled/2`), and a
   runner on another member stops on hearing each cancelled turn's thread
@@ -910,9 +905,16 @@ defmodule Aqua.Tape do
   deletion owed their removal, its threads' and its readers', are closed
   once it commits (`Opus.Brain.forgotten/2`).
   """
-  @spec delete_thread(Context.t(), String.t()) ::
-          {:ok, %{cancelled: [map()], forgotten: [map()]}} | {:error, term()}
-  def delete_thread(%Context{} = ctx, thread_id) do
+  @spec delete_thread(Context.t(), String.t(), Threads.shown()) ::
+          {:ok,
+           %{
+             deleted: [String.t()],
+             readers: [String.t()],
+             cancelled: [map()],
+             forgotten: [map()]
+           }}
+          | {:error, term()}
+  def delete_thread(%Context{} = ctx, thread_id, shown) do
     actor = Sanctum.Context.actor(ctx)
 
     children =
@@ -924,7 +926,7 @@ defmodule Aqua.Tape do
     open = open_jobs(ctx, children)
 
     with {:ok, %{cancelled: cancelled, forgotten: forgotten}} = deleted <-
-           Threads.delete(actor, thread_id, standing(%{}, :retiring)) do
+           Threads.delete(actor, thread_id, shown, standing(%{}, :retiring)) do
       :ok = Opus.Brain.forgotten(ctx.instance, ctx.athanor_id, forgotten)
       ThreadList.removed(ctx, thread_id)
       Activity.cancelled(ctx, open, cancelled)

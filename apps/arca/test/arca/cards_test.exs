@@ -585,7 +585,7 @@ defmodule Arca.CardsTest do
 
       seen = card(actor, wednesday, id)
 
-      {:ok, _} = Threads.delete(actor, tuesday.id, @grant)
+      {:ok, _} = Arca.Test.Deletion.delete(actor, tuesday.id, @grant)
 
       assert seen.fields["text"] == "Tuesday's words"
       after_it = card(actor, wednesday, id)
@@ -796,7 +796,7 @@ defmodule Arca.CardsTest do
       aqua!(actor, tuesday, [%{"card" => on_day(key, monday), "params" => %{}}])
       aqua!(actor, wednesday, [%{"card" => on_day(key, monday), "params" => %{"b" => big}}])
 
-      {:ok, _} = Threads.delete(actor, tuesday.id, @grant)
+      {:ok, _} = Arca.Test.Deletion.delete(actor, tuesday.id, @grant)
       assert card(actor, wednesday, id).fields["params"] == %{"b" => big}
     end
   end
@@ -836,7 +836,7 @@ defmodule Arca.CardsTest do
       assert tuesday.id in read
       generation = Arca.Repo.get!(Thread, wednesday.id).brain_generation
 
-      {:ok, _} = Threads.delete(actor, tuesday.id, @grant)
+      {:ok, _} = Arca.Test.Deletion.delete(actor, tuesday.id, @grant)
 
       assert %{waits: false, fields: fields} = card(actor, wednesday, id)
       refute Map.has_key?(fields, "asks")
@@ -863,7 +863,7 @@ defmodule Arca.CardsTest do
       assert %{status: nil, resolved_by: by} = first(group)
       assert is_binary(by)
 
-      {:ok, _} = Threads.delete(actor, tuesday.id, @grant)
+      {:ok, _} = Arca.Test.Deletion.delete(actor, tuesday.id, @grant)
       assert %{hidden: false} = card(actor, monday, q)
       assert %{status: "pending"} = first(q)
 
@@ -910,7 +910,7 @@ defmodule Arca.CardsTest do
       assert %{status: "pending", resolved_by: nil} = first(q)
       assert waits?(actor, monday)
 
-      {:ok, _} = Threads.delete(actor, tuesday.id, @grant)
+      {:ok, _} = Arca.Test.Deletion.delete(actor, tuesday.id, @grant)
 
       assert %{stands: "done", waits: false, closed_by: ^done_by, closed_at: closed_at} =
                card(actor, monday, q)
@@ -935,7 +935,7 @@ defmodule Arca.CardsTest do
         })
 
       assert %{status: "answered"} = first(q)
-      {:ok, _} = Threads.delete(actor, tuesday.id, @grant)
+      {:ok, _} = Arca.Test.Deletion.delete(actor, tuesday.id, @grant)
       assert %{status: "pending"} = first(q)
 
       wednesday = day!(actor)
@@ -972,7 +972,7 @@ defmodule Arca.CardsTest do
 
       assert job == request.id
 
-      {:ok, _} = Threads.delete(actor, monday.id, @grant)
+      {:ok, _} = Arca.Test.Deletion.delete(actor, monday.id, @grant)
 
       assert Enum.filter(rows(wednesday.id), &(&1.kind == "card")) == []
 
@@ -1139,7 +1139,7 @@ defmodule Arca.CardsTest do
 
       # Without Tuesday, A inside B and B inside A lie on a loop and read as
       # absent; C stays inside A.
-      {:ok, _} = Threads.delete(actor, tuesday.id, @grant)
+      {:ok, _} = Arca.Test.Deletion.delete(actor, tuesday.id, @grant)
       refute Map.has_key?(card(actor, wednesday, a).fields, "inside")
       refute Map.has_key?(card(actor, wednesday, b).fields, "inside")
       assert %{fields: %{"inside" => ^a}} = card(actor, wednesday, c)
@@ -1474,7 +1474,7 @@ defmodule Arca.CardsTest do
       [record] = records(actor, tuesday)
       quiet!([r1.id, r2.id])
 
-      {:ok, _} = Threads.delete(actor, monday.id, @grant)
+      {:ok, _} = Arca.Test.Deletion.delete(actor, monday.id, @grant)
       assert {:ok, [%{row: %{id: only}}]} = Cards.batch(actor, tuesday.id)
       assert only == r2.id
 
@@ -1498,7 +1498,7 @@ defmodule Arca.CardsTest do
         )
 
       [record] = records(actor, tuesday)
-      {:ok, _} = Threads.delete(actor, monday.id, @grant)
+      {:ok, _} = Arca.Test.Deletion.delete(actor, monday.id, @grant)
       before = length(rows(tuesday.id))
 
       assert {:ok, []} = Cards.batch(actor, tuesday.id)
@@ -1520,7 +1520,7 @@ defmodule Arca.CardsTest do
 
       {:ok, %{recorded: true}} = canvas(actor, tuesday, change.(c1), "daily")
       [record] = records(actor, tuesday)
-      {:ok, _} = Threads.delete(actor, monday.id, @grant)
+      {:ok, _} = Arca.Test.Deletion.delete(actor, monday.id, @grant)
       {:ok, %{recorded: false}} = canvas(actor, tuesday, change.(c2), "daily")
 
       assert {:error, :batch_waiting} = Cards.close_record(actor, record, held.claim, held.slot)
@@ -1558,7 +1558,7 @@ defmodule Arca.CardsTest do
 
     test "deleted since it was read: the message makes no row, and the refused receipt is written",
          %{actor: actor, day: day, row: row, record: record, held: held} do
-      {:ok, _} = Threads.delete(actor, day.id, @grant)
+      {:ok, _} = Arca.Test.Deletion.delete(actor, day.id, @grant)
       assert {:error, :thread_not_found} = tell(actor, day, [row.id], record, held)
       assert Arca.Repo.aggregate(from(m in Message, where: m.thread_id == ^day.id), :count) == 0
       assert {:ok, "refused"} = Cards.close_record(actor, record, held.claim, held.slot)
@@ -1567,7 +1567,7 @@ defmodule Arca.CardsTest do
 
     test "a close under a claim that lapsed, or a live claim for other work, writes nothing",
          %{actor: actor, day: day, record: record, held: held} do
-      {:ok, _} = Threads.delete(actor, day.id, @grant)
+      {:ok, _} = Arca.Test.Deletion.delete(actor, day.id, @grant)
 
       {:ok, theirs} = claim("ath_cards_other", @consumer)
       assert {:error, :not_owner} = Cards.close_record(actor, record, theirs, held.slot)
@@ -1785,7 +1785,7 @@ defmodule Arca.CardsTest do
       # a connection of its own before the read goes on.
       delete = fn ->
         {:ok, _} =
-          Task.async(fn -> unboxed(fn -> Threads.delete(actor, monday.id, @grant) end) end)
+          Task.async(fn -> unboxed(fn -> Arca.Test.Deletion.delete(actor, monday.id, @grant) end) end)
           |> Task.await(15_000)
       end
 

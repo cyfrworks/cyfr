@@ -2063,7 +2063,7 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(view, "#aqua-about-by", "Written by Aqua. Edit it to make it yours.")
       refute has_element?(view, "#aqua-about-deleted")
 
-      {:ok, _} = Arca.ThreadStorage.delete(actor, learned.id)
+      {:ok, _} = Arca.Test.Deletion.delete(actor, learned.id)
       {view, html} = mount_athanor(conn, "/aqua")
       assert has_element?(view, "#aqua-about-deleted", "a thread that has since been deleted")
       assert html =~ "Flies to Lisbon."

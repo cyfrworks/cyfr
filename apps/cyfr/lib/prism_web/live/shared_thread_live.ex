@@ -15,7 +15,8 @@ defmodule PrismWeb.SharedThreadLive do
   through the gate's `shared_thread` tool (`PrismWeb.Ops.call_tool/3`),
   the read included, under the person's
   own seat: any of a thread's people renames it, adds someone by name,
-  removes someone (once the person says yes on the panel's layer, as the
+  removes someone else (once the person says yes on the panel's layer to
+  the owner's sentence, `shared_thread.remove`'s words, as the
   pane beside it asks: `{:prompt, pid, prompt}` to the view that renders
   it), withdraws an invitation, makes an invitation link to
   this CYFR naming the thread (`invitation.create`), offering an optional
@@ -28,8 +29,10 @@ defmodule PrismWeb.SharedThreadLive do
   invitation link admits that app alone; a request refused stays in its
   field beside the refusal; on a CYFR with no private address, which can
   have no link, the form says it has none and offers no app's request.
-  It leaves it, asked on the panel's layer too; a chat mounted with no
-  host asks nothing. Archive, asked there too, takes the thread out of
+  It leaves it, asked on the panel's layer too with what the owner reads
+  a leave takes (`Sanctum.SharedThreads.leave_effect/3`: whether it closes
+  the thread, which windows close), and says what the leave did; a chat
+  mounted with no host asks nothing. Archive, asked there too, takes the thread out of
   the person's own list alone: it goes on for the others and no one is
   told, and Bring back, which shows in its place while it is archived,
   returns it. A pair is a thread of two that gains and loses no one, so
@@ -207,26 +210,30 @@ defmodule PrismWeb.SharedThreadLive do
     end
   end
 
+  # A removal is asked in its owner's words (`shared_thread.remove`'s),
+  # naming the person by their one name, and acts on that person alone.
   def handle_event("ask_remove", %{"user-id" => user_id}, socket) do
-    name =
-      case Enum.find(socket.assigns.people, &(&1.user_id == user_id)) do
-        %{name: name} -> name
-        nil -> "this person"
-      end
+    case Enum.find(socket.assigns.people, &(&1[:user_id] == user_id)) do
+      %{name: name} ->
+        %{title: title, sentence: sentence} = Sanctum.Catalog.words("shared_thread.remove")
 
-    {:noreply,
-     ask(socket, %{
-       title: "Remove #{name} from this thread?",
-       sentence: "They no longer read it or post in it.",
-       label: "Remove from thread",
-       event: "remove",
-       params: %{"user-id" => user_id}
-     })}
+        {:noreply,
+         ask(socket, %{
+           title: "#{title} #{name}?",
+           sentence: sentence,
+           label: "Remove from thread",
+           event: "remove",
+           params: %{"user-id" => user_id}
+         })}
+
+      nil ->
+        {:noreply, socket}
+    end
   end
 
   def handle_event("remove", %{"user-id" => user_id}, socket) do
-    tool(socket, "shared_thread/remove", %{"user_id" => user_id}, fn socket, _removed ->
-      socket |> load_people() |> put_flash(:info, "Removed.")
+    tool(socket, "shared_thread/remove", %{"user_id" => user_id}, fn socket, removed ->
+      socket |> load_people() |> put_flash(:info, "#{answered(removed, :person)} was removed.")
     end)
   end
 
@@ -350,14 +357,25 @@ defmodule PrismWeb.SharedThreadLive do
      })}
   end
 
-  def handle_event("ask_leave", _params, socket) do
-    {:noreply,
-     ask(socket, %{
-       title: "Leave this thread?",
-       sentence: "Your messages stay in it for the people who remain.",
-       label: "Leave thread",
-       event: "leave"
-     })}
+  # What a leave takes is the owner's read (`Sanctum.SharedThreads.leave_effect/3`):
+  # whether the person is its last seat, so leaving closes it, and how
+  # many of their open windows of it close. The leave takes back what it
+  # showed and is refused when that moved.
+  def handle_event("ask_leave", _params, %{assigns: %{context: ctx, thread_id: id}} = socket) do
+    case Sanctum.SharedThreads.leave_effect(ctx.instance, ctx.user_id, id) do
+      {:ok, %{last: last, windows: windows}} ->
+        {:noreply,
+         ask(socket, %{
+           title: "Leave this thread?",
+           sentence: leave_sentence(last, windows),
+           label: "Leave thread",
+           event: "leave",
+           params: %{"last" => last}
+         })}
+
+      {:error, reason} ->
+        {:noreply, put_flash(socket, :error, error_message(reason))}
+    end
   end
 
   def handle_event("archive", _params, socket) do
@@ -372,8 +390,10 @@ defmodule PrismWeb.SharedThreadLive do
     end)
   end
 
-  def handle_event("leave", _params, socket) do
-    tool(socket, "shared_thread/leave", %{}, fn socket, _left -> socket end)
+  def handle_event("leave", %{"last" => last}, socket) when is_boolean(last) do
+    tool(socket, "shared_thread/leave", %{"last" => last}, fn socket, left ->
+      put_flash(socket, :info, left_sentence(answered(left, :ended), answered(left, :visits_revoked)))
+    end)
   end
 
   # ============================================================================
@@ -583,6 +603,29 @@ defmodule PrismWeb.SharedThreadLive do
     do: put_flash(socket, :error, error_message(reason))
 
   # A control's call, and what the pane does when it answers.
+  defp leave_sentence(true, windows),
+    do:
+      "You are the last person in it: leaving closes it. Your messages stay in it." <>
+        windows_closing(windows)
+
+  defp leave_sentence(false, windows),
+    do: "Your messages stay in it for the people who remain." <> windows_closing(windows)
+
+  defp windows_closing(0), do: ""
+  defp windows_closing(1), do: " The window of it you have open closes."
+  defp windows_closing(n), do: " The #{n} windows of it you have open close."
+
+  defp left_sentence(true, revoked), do: "You left, and the thread closed." <> closed(revoked)
+  defp left_sentence(_ended, revoked), do: "You left the thread." <> closed(revoked)
+
+  defp closed(1), do: " 1 open window of it closed."
+  defp closed(n) when is_integer(n) and n > 1, do: " #{n} open windows of it closed."
+  defp closed(_none), do: ""
+
+  # A field of a tool's answer, with atom keys from a direct handler and
+  # string keys through the wire.
+  defp answered(map, key), do: Map.get(map, key, Map.get(map, Atom.to_string(key)))
+
   defp tool(socket, tool, args, done) do
     case call(socket, tool, args) do
       {:ok, result} -> {:noreply, done.(socket, result)}

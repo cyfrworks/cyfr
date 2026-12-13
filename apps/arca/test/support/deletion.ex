@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+defmodule Arca.Test.Deletion do
+  @moduledoc """
+  A thread's deletion as the person makes it: what it takes read first
+  (`Arca.ThreadStorage.deletion/2`), then the deletion of exactly that
+  (`Arca.ThreadStorage.delete/4`). For a test whose subject is what a
+  deletion leaves, not what it was shown.
+  """
+
+  @doc "Delete the thread `id` as `Arca.ThreadStorage.deletion/2` reads it now."
+  @spec delete(Prima.Actor.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
+  def delete(actor, id, attrs \\ %{}) do
+    with {:ok, deletion} <- Arca.ThreadStorage.deletion(actor, id),
+         do: Arca.ThreadStorage.delete(actor, id, shown(deletion), attrs)
+  end
+
+  @doc "What a deletion read (`Arca.ThreadStorage.deletion/2`) shows, as the deletion takes it back."
+  @spec shown(map()) :: Arca.ThreadStorage.shown()
+  def shown(%{threads: threads, readers: readers}),
+    do: %{threads: Enum.map(threads, & &1.id), readers: Enum.map(readers, & &1.id)}
+end

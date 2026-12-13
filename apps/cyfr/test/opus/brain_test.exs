@@ -3394,7 +3394,7 @@ defmodule Opus.BrainTest do
       running!(ctx, crew_turn)
 
       assert {:error, :missing_grant} =
-               Arca.ThreadStorage.delete(Sanctum.Context.actor(ctx), thread.id)
+               Arca.Test.Deletion.delete(Sanctum.Context.actor(ctx), thread.id)
 
       for {pid, ref} <- [room, crew, read] do
         refute_received {Brain, ^ref, {:ended, _reason}}

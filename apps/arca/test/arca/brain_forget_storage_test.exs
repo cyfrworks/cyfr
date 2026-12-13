@@ -251,7 +251,7 @@ defmodule Arca.BrainForgetStorageTest do
       reads!(actor, reader, room)
       assert owed(actor) == []
 
-      assert {:ok, %{cancelled: [], forgotten: forgotten}} = Threads.delete(actor, room.id)
+      assert {:ok, %{cancelled: [], forgotten: forgotten}} = Arca.Test.Deletion.delete(actor, room.id)
 
       assert Enum.sort_by(forgotten, & &1.thread_id) ==
                Enum.sort_by(
@@ -293,7 +293,7 @@ defmodule Arca.BrainForgetStorageTest do
         athanor_generation: Arca.Test.Actor.grant(actor.athanor_id).generation
       )
 
-      assert {:error, :missing_grant} = Threads.delete(actor, room.id)
+      assert {:error, :missing_grant} = Arca.Test.Deletion.delete(actor, room.id)
       assert owed(actor) == []
 
       assert {:ok, %{brain_session: "6f1e2d3c-0000-4968-8776-000000000001"}} =
@@ -349,7 +349,7 @@ defmodule Arca.BrainForgetStorageTest do
                TurnStorage.brain(actor, room.id)
 
       assert {row_id, driver["row"]} == {row.id, later.id}
-      assert {:ok, %{}} = Threads.delete(actor, room.id)
+      assert {:ok, %{}} = Arca.Test.Deletion.delete(actor, room.id)
       assert owed(actor) == [record(actor, room, row, session, 0)]
     end
   end
@@ -523,7 +523,7 @@ defmodule Arca.BrainForgetStorageTest do
       held!(actor, writer, row, "writer", "6f1e2d3c-0000-4968-8776-000000000002")
       kept = whole(actor, writer)
 
-      assert {:ok, %{}} = Threads.delete(actor, room.id)
+      assert {:ok, %{}} = Arca.Test.Deletion.delete(actor, room.id)
       assert owed(actor) == [record(actor, room, row, coder_session, 0)]
       assert whole(actor, writer) == kept
     end
