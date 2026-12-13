@@ -1210,7 +1210,11 @@ defmodule Opus.ProviderTest do
         args = Map.put(lineage, "action", "list")
         assert {:ok, %{count: 3}} = Provider.handle("execution", ctx, args)
 
-        assert {:ok, %{executions: [], note: "This turn has runs, and none match the status and limit asked"}} =
+        assert {:ok,
+                %{
+                  executions: [],
+                  note: "This turn has runs, and none match the status and limit asked"
+                }} =
                  Provider.handle("execution", ctx, Map.merge(args, unquote(Macro.escape(filter))))
       end
     end

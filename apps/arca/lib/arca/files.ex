@@ -114,9 +114,12 @@ defmodule Arca.Files do
       case split(path) do
         [] ->
           with {:ok, entries} <-
-                 entries(for(%{name: name} <- folders(), do: {name, :dir, fn -> nil end}), fn name ->
-                   deletion(actor, name)
-                 end) do
+                 entries(
+                   for(%{name: name} <- folders(), do: {name, :dir, fn -> nil end}),
+                   fn name ->
+                     deletion(actor, name)
+                   end
+                 ) do
             {:ok, %{path: "", tier: nil, entries: entries, truncated: false}}
           end
 
@@ -133,7 +136,13 @@ defmodule Arca.Files do
 
       with {:ok, entries} <-
              entries(shown, fn name ->
-               deletion(actor, tier, physical ++ [name], segments ++ [name], join(segments ++ [name]))
+               deletion(
+                 actor,
+                 tier,
+                 physical ++ [name],
+                 segments ++ [name],
+                 join(segments ++ [name])
+               )
              end) do
         {:ok,
          %{

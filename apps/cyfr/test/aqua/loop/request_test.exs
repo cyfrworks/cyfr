@@ -61,7 +61,10 @@ defmodule Aqua.Loop.RequestTest do
     for keys <- [~w(execution.list), ~w(execution.run execution.list execution.logs)] do
       tool = sent(keys, "execution")
       assert "list" in tool["parameters"]["properties"]["action"]["enum"]
-      assert tool["description"] =~ "A call from a turn lists, reads and cancels only that turn's runs"
+
+      assert tool["description"] =~
+               "A call from a turn lists, reads and cancels only that turn's runs"
+
       assert tool["description"] =~ "the person's other runs are on their Executions page"
     end
   end
@@ -70,7 +73,10 @@ defmodule Aqua.Loop.RequestTest do
   # promised for the scroll skill_create writes, never for every scroll.
   test "a model offered skill_create is told the path it writes, and no path for every scroll" do
     tool = sent(~w(aqua.skill_create aqua.skill_get), "aqua")
-    assert tool["description"] =~ "skill_create writes aqua/scrolls/<pack>/skills/<scroll>/SKILL.md"
+
+    assert tool["description"] =~
+             "skill_create writes aqua/scrolls/<pack>/skills/<scroll>/SKILL.md"
+
     refute tool["description"] =~ "each named '<pack>:<scroll>' and written at"
   end
 
