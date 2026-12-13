@@ -7,10 +7,12 @@ defmodule Compendium.OCI.Transport do
 
   Issues requests via `Sanctum.Egress.pinned_request/5` (SSRF + DNS-rebinding
   protection) and adds:
-  - Automatic auth header injection via `OCI.Auth`, recomputed per attempt
+  - The push token on a push alone (`OCI.Auth`), recomputed per attempt
     so a retry picks up a rotated token; a stored token that cannot be read
-    refuses the request (`:registry_unavailable`) before anything is sent.
-    The credential goes to the registry's own origin alone: a URL on any
+    refuses the push (`:registry_unavailable`) before anything is sent.
+    A read (GET, HEAD) carries no token: the registry serves every read
+    without one, and refuses a read whose token no longer stands. The
+    credential goes to the registry's own origin alone: a URL on any
     other origin is sent without it (`request_url/8`)
   - Retry with backoff, idempotency-gated for ambiguous failures — the
     policy is `Compendium.Transport.Retry`, shared with the REST transport
@@ -40,12 +42,12 @@ defmodule Compendium.OCI.Transport do
   @doc """
   Perform an HTTP request to an OCI registry endpoint.
 
-  Automatically injects auth headers and handles 401 challenges.
-  Retries on 5xx errors with exponential backoff.
+  Attaches the caller's push token to a push, never to a read, and
+  surfaces a 401. Retries on 5xx errors with exponential backoff.
 
   `ctx` is required (caller-first, matching the codebase convention) so the
-  per-namespace push token is attached on writes. Pass `nil` only for a
-  genuinely-public read (a repository's tag list, `Compendium.Pull`).
+  per-namespace push token is attached on a push; a read sends none
+  whatever `ctx` holds.
 
   ## Options
 
@@ -84,8 +86,8 @@ defmodule Compendium.OCI.Transport do
   Perform an HTTP request to a URL the registry named, such as a blob
   upload's `Location`.
 
-  The caller's credential for `registry` is attached only when `url` is on
-  the registry's own origin: the scheme, host and port of
+  The caller's credential for `registry` is attached to a push only when
+  `url` is on the registry's own origin: the scheme, host and port of
   `Compendium.RegistryHost.base_url/1`. A URL on any other origin is sent
   with no credential, and none is read for it. The OCI distribution spec
   lets a registry hand an upload to another server, and says a client
@@ -116,23 +118,6 @@ defmodule Compendium.OCI.Transport do
         opts \\ []
       ) do
     do_request_with_retry(method, url, registry, repository, extra_headers, body, ctx, opts, 0)
-  end
-
-  @doc """
-  The credential a request for `ref` would carry, as an opaque key: the
-  SHA-256 of its authorization header, or `"anonymous"` when the caller
-  holds none for the repository's namespace. A credential that cannot be
-  read answers as `request/7` would, with nothing sent.
-
-  The OCI cache keys its entitlement memo by it, so a revoked or rotated
-  credential never inherits another's proof.
-  """
-  @spec credential_key(Sanctum.Context.t() | nil, Reference.t()) :: {:ok, String.t()} | error()
-  def credential_key(ctx, %Reference{registry: registry, repository: repository}) do
-    with {:ok, headers} <-
-           Auth.auth_headers(registry, repository, namespace_from_repository(repository), ctx) do
-      {:ok, Auth.credential_key(headers)}
-    end
   end
 
   # ============================================================================
@@ -174,7 +159,7 @@ defmodule Compendium.OCI.Transport do
     # the registry's: it comes back at once, with no request sent and no
     # retry, and is never replaced by an anonymous request.
     with {:ok, auth_headers} <-
-           credential_headers(url, registry, repository, namespace_slug, ctx) do
+           credential_headers(method, url, registry, repository, namespace_slug, ctx) do
       headers = auth_headers ++ extra_headers
 
       # pinned_request validates the resolved IP and connects to it directly (no
@@ -189,8 +174,8 @@ defmodule Compendium.OCI.Transport do
                Keyword.get(opts, :max_response_bytes, @default_max_response_bytes)
            ) do
         {:ok, 401, resp_headers, resp_body} ->
-          # Push tokens don't do realm exchange. 401 means the token is missing
-          # or revoked — surface it to the caller so they can prompt re-login.
+          # Push tokens don't do realm exchange. On a push, 401 means the token
+          # is missing or revoked — surface it so the caller can prompt re-login.
           # The WWW-Authenticate: Basic realm=... header is still emitted by
           # the server for Docker/OCI compatibility, but we don't act on it.
           _ = resp_headers
@@ -334,10 +319,11 @@ defmodule Compendium.OCI.Transport do
     end
   end
 
-  # The registry's credential is bound to the registry's origin: a URL on
-  # another one carries none, and no credential is read for it.
-  defp credential_headers(url, registry, repository, namespace_slug, ctx) do
-    if registry_origin?(url, registry),
+  # Only a push carries the registry's credential, and only to the
+  # registry's origin: a read, or a URL on another origin, carries none,
+  # and no credential is read for it.
+  defp credential_headers(method, url, registry, repository, namespace_slug, ctx) do
+    if method not in [:get, :head] and registry_origin?(url, registry),
       do: Auth.auth_headers(registry, repository, namespace_slug, ctx),
       else: {:ok, []}
   end

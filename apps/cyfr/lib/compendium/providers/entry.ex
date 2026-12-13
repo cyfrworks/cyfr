@@ -450,7 +450,7 @@ defmodule Compendium.Providers.Entry do
       cond do
         Compendium.OCI.Reference.oci_ref?(reference) -> {:ok, reference}
         shipped_ref?(reference) -> :shipped
-        true -> Compendium.Pull.oci_reference_for(ctx, reference)
+        true -> Compendium.Pull.oci_reference_for(reference)
       end
 
     case oci_reference do

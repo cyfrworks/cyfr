@@ -12,10 +12,10 @@ defmodule Compendium.Registry.Client do
   Handles search, discover, entry metadata, namespace, tokens and
   members endpoints (`/v1/*`), and sends every operation a key of the
   person's account signed (`signed/2`, `Prima.RegistryRequest`): no
-  identity provider's token is ever sent. The registry's public reads
-  (search, the entry listing, a namespace, its policy) carry no token; an
-  entry read carries its namespace's (`Compendium.OCI.Auth`), and each
-  namespace-scoped call the bearer its caller passes. Push and pull use OCI protocol
+  identity provider's token is ever sent. No read carries a token (search,
+  the entry listing, an entry, a namespace, its policy): the registry
+  serves each without one and refuses one whose bearer no longer stands.
+  Each namespace-scoped call carries the bearer its caller passes. Push and pull use OCI protocol
   through the gateway (`registry.cyfr.run/v2/`) via
   `Compendium.OCI.Client`.
 
@@ -28,13 +28,8 @@ defmodule Compendium.Registry.Client do
   alias Compendium.OCI.Errors
   alias Compendium.Registry.CredentialStore
   alias Compendium.Registry.Transport
-  alias Sanctum.Context
 
   # -- Public API --
-
-  # The caller's stored push token does not open: nothing is sent, under
-  # this token or any other.
-  @type corrupt :: {:corrupt, :registry_credential}
 
   @doc """
   Search for entries on the cyfr.run registry.
@@ -95,24 +90,24 @@ defmodule Compendium.Registry.Client do
   Get an entry's metadata from the cyfr.run index, by its kind's letter,
   namespace, name and version.
 
-  Sends GET /v1/entries/:namespace/:kind/:name/:version.
+  Sends GET /v1/entries/:namespace/:kind/:name/:version, under no token.
   """
-  @spec get_entry(Context.t(), String.t(), String.t(), String.t(), String.t()) ::
-          {:ok, map()} | {:error, Errors.t() | corrupt()}
-  def get_entry(%Context{} = ctx, kind, namespace, name, version) do
-    entry_at(ctx, namespace, entry_path(namespace, kind, name) <> "/" <> seg(version))
+  @spec get_entry(String.t(), String.t(), String.t(), String.t()) ::
+          {:ok, map()} | {:error, Errors.t()}
+  def get_entry(kind, namespace, name, version) do
+    entry_at(entry_path(namespace, kind, name) <> "/" <> seg(version))
   end
 
   @doc """
   The newest release the registry holds eligible for a pull that names no
   version: GET /v1/entries/:namespace/:kind/:name. The registry decides
   eligibility (active or deprecated, never yanked or taken down) and
-  answers 404 when no release is eligible.
+  answers 404 when no release is eligible. Sent under no token.
   """
-  @spec get_latest_entry(Context.t(), String.t(), String.t(), String.t()) ::
-          {:ok, map()} | {:error, Errors.t() | corrupt()}
-  def get_latest_entry(%Context{} = ctx, kind, namespace, name) do
-    entry_at(ctx, namespace, entry_path(namespace, kind, name))
+  @spec get_latest_entry(String.t(), String.t(), String.t()) ::
+          {:ok, map()} | {:error, Errors.t()}
+  def get_latest_entry(kind, namespace, name) do
+    entry_at(entry_path(namespace, kind, name))
   end
 
   # An entry's route: one segment order for reads and moderation alike,
@@ -120,18 +115,8 @@ defmodule Compendium.Registry.Client do
   defp entry_path(namespace, kind, name),
     do: "/v1/entries/#{seg(namespace)}/#{seg(kind)}/#{seg(name)}"
 
-  # An entry read carries the push token of the namespace that owns it,
-  # chosen as an OCI pull of it chooses (`Compendium.OCI.Auth`), so a
-  # private entry's read and its pull speak as the same credential.
-  defp entry_at(ctx, namespace, path) do
-    registry = Compendium.RegistryHost.canonical_host()
-
-    answer =
-      with {:ok, auth} <- Compendium.OCI.Auth.auth_headers(registry, "", namespace, ctx) do
-        Transport.request(:get, url(path), auth, nil)
-      end
-
-    case answer do
+  defp entry_at(path) do
+    case Transport.request(:get, url(path), [], nil) do
       {:ok, 200, _headers, body} ->
         case Jason.decode(body) do
           {:ok, entry} when is_map(entry) ->
@@ -149,9 +134,6 @@ defmodule Compendium.Registry.Client do
 
       {:error, %Errors{} = err} ->
         {:error, err}
-
-      {:error, {:corrupt, :registry_credential}} = corrupt ->
-        corrupt
     end
   end
 

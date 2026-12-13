@@ -1406,12 +1406,11 @@ defmodule Sanctum.ProvisioningTest do
   end
 
   test "Compendium.Pull.oci_reference_for refuses local refs and resolves published ones" do
-    ctx = Sanctum.TestContext.local()
-    assert {:error, msg} = Compendium.Pull.oci_reference_for(ctx, "r:local.foo")
+    assert {:error, msg} = Compendium.Pull.oci_reference_for("r:local.foo")
     assert msg =~ "local"
 
-    assert {:ok, ref} = Compendium.Pull.oci_reference_for(ctx, "r:someone.thing:1.2.3")
+    assert {:ok, ref} = Compendium.Pull.oci_reference_for("r:someone.thing:1.2.3")
     assert ref =~ "someone/r/thing:1.2.3"
-    assert {:error, _} = Compendium.Pull.oci_reference_for(ctx, "nonsense")
+    assert {:error, _} = Compendium.Pull.oci_reference_for("nonsense")
   end
 end
