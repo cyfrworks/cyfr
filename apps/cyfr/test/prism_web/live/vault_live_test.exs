@@ -1342,6 +1342,33 @@ defmodule PrismWeb.VaultLiveTest do
       assert set_by == ["set by Terry"]
     end
 
+    test "a secret of white space alone is refused as an empty one, the stored one kept" do
+      %{ctx: ctx} = named!("Terry")
+      :ok = Sanctum.TestContext.put_provider_credentials(ctx, "google", "private-id", "kept")
+
+      args = %{
+        "action" => "set_client",
+        "provider" => "google",
+        "client_id" => "private-id",
+        "client_secret" => "   "
+      }
+
+      assert {:error, _} =
+               Sanctum.TestContext.confirming(ctx, &Sanctum.Gate.call_external("oauth", &1, args))
+
+      assert client_secret(ctx) == "kept"
+    end
+
+    test "a sign-in app set again since it was shown is described as no removal" do
+      %{ctx: ctx} = named!("Terry")
+      :ok = Sanctum.TestContext.put_provider_credentials(ctx, "google", "first-id", "first")
+      {:ok, [shown]} = Sanctum.ProviderCredentials.list(ctx)
+      :ok = Sanctum.TestContext.put_provider_credentials(ctx, "google", "second-id", "second")
+      args = %{"provider" => "google", "id" => shown.id}
+
+      assert {:error, {:conflict, _}} = Sanctum.Catalog.describe(ctx, "oauth.delete_client", args)
+    end
+
     test "removing a sign-in app answers what went" do
       %{ctx: ctx} = named!("Terry")
       :ok = Sanctum.TestContext.put_provider_credentials(ctx, "google", "demo-id", "demo")
