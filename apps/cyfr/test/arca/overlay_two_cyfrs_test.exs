@@ -64,7 +64,7 @@ defmodule Arca.OverlayTwoCyfrsTest do
     # A's taker is refused at once; B's, the same athanor and unit, lands.
     taken_by_a = commit(by_a, unit, "a2")
     taken_by_b = commit(by_b, unit, "b")
-    assert {taken_by_a, match?({:ok, _written}, taken_by_b)} == {{:error, :stale_writer}, true}
+    assert {taken_by_a, match?({:ok, _written}, taken_by_b)} == {{:error, :unit_busy}, true}
 
     send(parked, :proceed)
     assert {:ok, _written} = Task.await(writer, 30_000)

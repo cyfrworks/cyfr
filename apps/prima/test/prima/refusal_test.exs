@@ -279,6 +279,7 @@ defmodule Prima.RefusalTest do
     {{:uncertain, "the effect may have happened"}, :uncertain},
     {{:result_lost, "the result was not kept"}, :uncertain},
     {{:not_recorded, "the ending was not recorded"}, :uncertain},
+    {:unit_busy, :conflict},
     {:stale_writer, :conflict},
     {:stale_revision, :conflict},
     {:missing_unit, :not_found},

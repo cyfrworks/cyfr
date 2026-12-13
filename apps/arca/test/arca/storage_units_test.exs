@@ -44,7 +44,7 @@ defmodule Arca.StorageUnitsTest do
   # Register, commit `revision` against what the draft answered, and
   # release the draft as a writer does after its commit.
   defp commit!(actor, key, revision, attrs \\ %{}) do
-    token = StorageUnits.new_writer_token()
+    {:ok, token} = StorageUnits.new_writer_token(actor, [])
     {:ok, draft} = StorageUnits.register_draft(actor, @root, key, token)
 
     assert :committed =
@@ -131,8 +131,82 @@ defmodule Arca.StorageUnitsTest do
       assert {:ok, %{id: id}} = StorageUnits.register_draft(actor, @root, key, "wrt_1")
       assert id == draft.id
 
-      assert {:error, :stale_writer} = StorageUnits.register_draft(actor, @root, key, "wrt_2")
+      assert {:error, :unit_busy} = StorageUnits.register_draft(actor, @root, key, "wrt_2")
       assert row(draft.id).draft_writer_token == "wrt_1"
+    end
+
+    test "a draft whose token names the caller's own activation is taken at once", %{
+      actor: actor,
+      key: key
+    } do
+      # The caller holds the unit's in-server fence, which every writer of
+      # its activation holds for its draft's whole life: the holder is dead.
+      {:ok, dead} = StorageUnits.new_writer_token(actor, [])
+      {:ok, draft} = StorageUnits.register_draft(actor, @root, key, dead)
+      {:ok, next} = StorageUnits.new_writer_token(actor, [])
+
+      assert {:ok, %{draft_writer_token: ^next}} =
+               StorageUnits.register_draft(actor, @root, key, next)
+
+      # The writer that lost the draft cannot commit what it staged.
+      assert {:error, :stale_writer} = commit_unit(actor, draft, nil, dead, identity("rev_dead"))
+
+      # A writer whose token names no writer cannot tell, and waits.
+      assert {:error, :unit_busy} = StorageUnits.register_draft(actor, @root, key, "wrt_2")
+    end
+
+    test "a draft whose token names a live claim refuses another writer; once the claim is " <>
+           "given up its draft is taken at once",
+         %{key: key} do
+      actor = claim_actor()
+      slot = foreign_slot!()
+
+      assert {:ok, %{owner: owner, fence: fence}} =
+               Arca.ProvisioningClaims.claim(actor, "boot_far/a", "first_need", 60_000, slot)
+
+      claim = %{owner: owner, fence: fence, slot: slot}
+      {:ok, attempt} = StorageUnits.new_writer_token(actor, claim: claim)
+      {:ok, draft} = StorageUnits.register_draft(actor, @root, key, attempt)
+
+      # Exclusion holds: neither a writer of this server nor a token naming
+      # no writer takes a live attempt's draft.
+      {:ok, mine} = StorageUnits.new_writer_token(actor, [])
+      assert {:error, :unit_busy} = StorageUnits.register_draft(actor, @root, key, mine)
+      assert {:error, :unit_busy} = StorageUnits.register_draft(actor, @root, key, "wrt_2")
+      assert {:error, :unit_busy} = StorageUnits.stamped_retire(actor, @root, key)
+      assert row(draft.id).draft_writer_token == attempt
+
+      # The attempt gave its claim up and holds nothing more.
+      assert :ok = Arca.ProvisioningClaims.release(actor, owner, fence)
+
+      assert {:ok, %{draft_writer_token: ^mine}} =
+               StorageUnits.register_draft(actor, @root, key, mine)
+    end
+
+    test "a draft whose token names a lost server's slot is taken at once", %{key: key} do
+      actor = claim_actor()
+      slot = foreign_slot!()
+
+      {:ok, %{owner: owner, fence: fence}} =
+        Arca.ProvisioningClaims.claim(actor, "boot_far/a", "first_need", 60_000, slot)
+
+      {:ok, attempt} =
+        StorageUnits.new_writer_token(actor, claim: %{owner: owner, fence: fence, slot: slot})
+
+      {:ok, _draft} = StorageUnits.register_draft(actor, @root, key, attempt)
+
+      # The far server's lease ran out: its slot is lost, and the attempt
+      # with it.
+      import Ecto.Query, only: [from: 2]
+      past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
+
+      {1, _} =
+        Arca.Repo.update_all(from(l in Arca.Schemas.Lease, where: l.node == ^slot.node),
+          set: [lease_until: past]
+        )
+
+      assert {:ok, %{draft_writer_token: "wrt_2"}} =
+               StorageUnits.register_draft(actor, @root, key, "wrt_2")
     end
 
     test "a draft that outlived its lifetime is another writer's to take", %{
@@ -198,7 +272,7 @@ defmodule Arca.StorageUnitsTest do
       assert {:ok, %{state: "committed", current_revision: "rev_1", draft_writer_token: "wrt_1"}} =
                StorageUnits.current(actor, @root, key)
 
-      assert {:error, :stale_writer} = StorageUnits.register_draft(actor, @root, key, "wrt_2")
+      assert {:error, :unit_busy} = StorageUnits.register_draft(actor, @root, key, "wrt_2")
 
       assert {:ok, %StorageUnit{id: held_id, draft_writer_token: "wrt_1"}} =
                StorageUnits.held(actor, @root, key, "wrt_1")
@@ -382,7 +456,7 @@ defmodule Arca.StorageUnitsTest do
       actor: actor,
       key: key
     } do
-      token = StorageUnits.new_writer_token()
+      {:ok, token} = StorageUnits.new_writer_token(actor, [])
       {:ok, draft} = StorageUnits.register_draft(actor, @root, key, token)
       assert %{generation: 0} = change(actor, key)
 
@@ -464,7 +538,7 @@ defmodule Arca.StorageUnitsTest do
       {:ok, next} = StorageUnits.register_draft(actor, @root, key, "wrt_2")
 
       # The unit is another writer's while its draft lives.
-      assert {:error, :stale_writer} = retire_unit(actor, @root, key)
+      assert {:error, :unit_busy} = retire_unit(actor, @root, key)
       assert {:ok, %{current_revision: "rev_1"}} = StorageUnits.current(actor, @root, key)
       assert %{draft_writer_token: "wrt_2"} = row(draft.id)
 
@@ -510,10 +584,10 @@ defmodule Arca.StorageUnitsTest do
       assert %{state: "retiring", current_revision: "rev_1", draft_writer_token: ^token} =
                row(draft.id)
 
-      # Readers see no unit; no writer, creator or second removal lands.
+      # Readers see no unit; no writer that cannot tell the deleter is gone
+      # lands, nor a commit.
       assert {:error, :not_found} = StorageUnits.current(actor, @root, key)
-      assert {:error, :stale_writer} = StorageUnits.register_draft(actor, @root, key, "wrt_2")
-      assert {:error, :stale_writer} = StorageUnits.stamped_retire(actor, @root, key)
+      assert {:error, :unit_busy} = StorageUnits.register_draft(actor, @root, key, "wrt_2")
 
       assert {:error, :missing_unit} =
                commit_unit(actor, draft, "rev_1", token, identity("rev_2"))
@@ -652,6 +726,33 @@ defmodule Arca.StorageUnitsTest do
 
   # A unit's drop with nothing between its two steps, as the overlay's
   # delete takes them.
+  # An athanor of its own for a case that takes a provisioning claim.
+  defp claim_actor,
+    do: actor("ath_claim_#{System.unique_integer([:positive])}")
+
+  # The live slot of another server, written straight to the lease row,
+  # as `Arca.ProvisioningClaimsTest` writes its member's.
+  defp foreign_slot! do
+    node = "node-far-#{System.unique_integer([:positive])}"
+    now = Arca.ServerMetaStorage.now!()
+
+    row = %{
+      id: 1,
+      node: node,
+      owner: "boot_far",
+      generation: 1,
+      fence: 1,
+      lease_until: DateTime.add(now, 60_000, :millisecond),
+      taken_at: now,
+      release: "0.0.0-test",
+      inserted_at: now,
+      updated_at: now
+    }
+
+    {1, _} = Arca.Repo.insert_all(Arca.Schemas.Lease, [row])
+    %{node: node, owner: row.owner, generation: 1, fence: 1}
+  end
+
   defp retire_unit(actor, root, key) do
     case StorageUnits.stamped_retire(actor, root, key) do
       {:retiring, _generation, token} -> StorageUnits.finish_retire(actor, root, key, token)

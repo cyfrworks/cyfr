@@ -241,7 +241,7 @@ defmodule Compendium.Registry do
   # What a unit commit answered, as the publish's own answer. A commit's
   # typed refusals are already the vocabulary every surface renders and
   # are passed through rather than flattened into one write failure —
-  # `:stale_writer` and `:stale_revision` are another writer, not a
+  # `:unit_busy`, `:stale_writer` and `:stale_revision` are another writer, not a
   # broken store, and `:outcome_unknown` says the unit is not the
   # publish's to clean up: a commit whose outcome the store could not
   # state may stand. Nothing here deletes the unit after it — a delete

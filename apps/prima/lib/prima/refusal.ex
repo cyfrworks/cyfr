@@ -1075,14 +1075,15 @@ defmodule Prima.Refusal do
   defp row({:result_lost, message}) when is_binary(message), do: {:uncertain, message}
   defp row({:not_recorded, message}) when is_binary(message), do: {:uncertain, message}
 
-  # What a unit commit refused, and what the caller does about it. A
-  # writer that died holding a unit's draft blocks the unit until the
-  # draft expires (`Arca.StorageUnits.draft_ttl_ms/0`, fifteen minutes),
-  # so the sentence says how long rather than "retry shortly".
+  # What a unit write refused, and what the caller does about it. A
+  # write that is gone holds nothing (`Arca.StorageUnits.register_draft/4`),
+  # so a unit held is held by a write running now; a write whose hold
+  # was taken from it published nothing a reader keeps.
+  defp row(:unit_busy),
+    do: {:conflict, "Another write to this unit is running now; try again when it finishes"}
+
   defp row(:stale_writer),
-    do:
-      {:conflict,
-       "Another write to this unit holds it — retry once its draft expires (up to fifteen minutes)"}
+    do: {:conflict, "Another write took this unit over before this one finished — try again"}
 
   defp row(:stale_revision),
     do: {:conflict, "Another write to this unit landed first — read it again and retry"}

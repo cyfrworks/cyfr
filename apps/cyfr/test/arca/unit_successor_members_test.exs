@@ -240,7 +240,7 @@ defmodule Arca.UnitSuccessorMembersTest do
   # object is written at the unit's own path, since nothing does.
   defp publish_on_other_member(actor, version) do
     {root, key} = UnitLocator.unit_key(@unit)
-    token = StorageUnits.new_writer_token()
+    {:ok, token} = StorageUnits.new_writer_token(actor, [])
     revision = StorageUnits.new_revision()
 
     internal = %{
