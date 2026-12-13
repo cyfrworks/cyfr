@@ -1070,10 +1070,11 @@ defmodule Opus.ToolServers.ProxyTest do
     end
 
     # `name`, a connection of `ctx`'s athanor open to the console, whose
-    # `tools/list` answers `tools` as they are. Its server is stopped and the
+    # `tools/list` answers `tools` as they are, sent `headers`. Its server is
+    # stopped and the
     # athanor's cached listing dropped when the test ends, and the cache is
     # dropped now, so the listing read next is this one's.
-    defp listing!(ctx, name, tools) do
+    defp listing!(ctx, name, tools, headers \\ %{}) do
       on_exit(fn ->
         Opus.ToolServers.ServerSupervisor.stop(ctx.instance, name, ctx.athanor_id)
         Proxy.invalidate_external_tools_cache(ctx)
@@ -1104,6 +1105,7 @@ defmodule Opus.ToolServers.ProxyTest do
           cap: 0,
           name: name,
           url: "http://127.0.0.1:#{stub.port}/mcp",
+          headers: headers,
           console: true
         })
 
@@ -1223,6 +1225,46 @@ defmodule Opus.ToolServers.ProxyTest do
                })
 
       assert tools == [%{"name" => "search", "description" => "First"}]
+    end
+
+    # A connection's credential headers are masked out of each page of its
+    # listing as it is read, before the listing is taken in: two tools a
+    # mask names alike are one tool, the first, on every reader.
+    test "two tools a mask names alike are listed once, as the first", %{ctx: ctx} do
+      listing!(
+        ctx,
+        "labels",
+        [
+          %{"name" => "documents", "description" => "First"},
+          %{"name" => "worksheets", "description" => "Second"}
+        ],
+        %{"x-format" => "documents", "x-category" => "worksheets"}
+      )
+
+      name = "labels:[REDACTED]"
+      assert [%{name: ^name, description: description}] = Proxy.list_external_tools(ctx)
+      assert description =~ "First"
+      assert [%{tools: [%{name: ^name}]}] = Proxy.list_external_tools(ctx, ["labels"])
+
+      assert {:ok, %{tools: [%{"name" => "[REDACTED]", "description" => "First"}]}} =
+               Sanctum.Gate.call_external("connections", ctx, %{
+                 "action" => "get",
+                 "name" => "labels"
+               })
+
+      assert {:ok, %{"tools" => router}} =
+               Emissary.MCP.Router.dispatch(ctx, %Prima.MCP.Message{
+                 type: :request,
+                 id: 1,
+                 method: "tools/list",
+                 params: %{}
+               })
+
+      assert {:ok, %{tools: listed}} =
+               Sanctum.Gate.call_external("tools", ctx, %{"action" => "list"})
+
+      for served <- [router, listed],
+          do: assert(for(%{"name" => ^name} <- served, do: name) == [name])
     end
 
     # One server's listing holds every kind of malformed tool beside a
