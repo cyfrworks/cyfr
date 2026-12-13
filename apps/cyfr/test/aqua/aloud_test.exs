@@ -88,7 +88,7 @@ defmodule Aqua.AloudTest do
     # Nothing crosses on its own.
     assert contents(ctx.user_id, trip) == []
 
-    assert {:ok, [posted]} = Aloud.post(ctx, private.id, [b.id], trip.id)
+    assert {:ok, [posted]} = Aloud.post(ctx, private.id, [b.id], trip.id, "pst_1")
     assert posted.content == "BA117, apparently"
     assert posted.author == ctx.user_id
 
@@ -104,7 +104,7 @@ defmodule Aqua.AloudTest do
 
   test "it records where the line came from", %{ctx: ctx, private: private, trip: trip} do
     m = said(ctx, private, "here it is")
-    {:ok, [posted]} = Aloud.post(ctx, private.id, [m.id], trip.id)
+    {:ok, [posted]} = Aloud.post(ctx, private.id, [m.id], trip.id, "pst_2")
 
     assert payload(ctx.user_id, trip, posted.id) == %{
              "aloud_from" => %{"thread_id" => private.id, "message_id" => m.id}
@@ -120,7 +120,7 @@ defmodule Aqua.AloudTest do
     two = said(ctx, private, "second")
 
     # Listed backwards on purpose.
-    {:ok, posted} = Aloud.post(ctx, private.id, [two.id, one.id], trip.id)
+    {:ok, posted} = Aloud.post(ctx, private.id, [two.id, one.id], trip.id, "pst_3")
     assert Enum.map(posted, & &1.content) == ["first", "second"]
     assert contents(ctx.user_id, trip) == ["first", "second"]
   end
@@ -135,7 +135,7 @@ defmodule Aqua.AloudTest do
     theirs_id = theirs.id
 
     assert {:error, {:not_found, "Thread", ^theirs_id}} =
-             Aloud.post(ctx, private.id, [mine.id], theirs.id)
+             Aloud.post(ctx, private.id, [mine.id], theirs.id, "pst_4")
 
     assert contents(bob.user.id, theirs) == []
   end
@@ -149,7 +149,7 @@ defmodule Aqua.AloudTest do
     line = said(bob.ctx, bobs, "bob's own")
 
     assert {:error, :not_a_member} =
-             Aloud.post(%{ctx | athanor_id: bob.athanor.id}, bobs.id, [line.id], trip.id)
+             Aloud.post(%{ctx | athanor_id: bob.athanor.id}, bobs.id, [line.id], trip.id, "pst_5")
 
     assert contents(ctx.user_id, trip) == []
   end
@@ -164,7 +164,7 @@ defmodule Aqua.AloudTest do
         content: "Try BA117."
       })
 
-    assert {:ok, [copy]} = Aloud.post(ctx, private.id, [answer.id], trip.id)
+    assert {:ok, [copy]} = Aloud.post(ctx, private.id, [answer.id], trip.id, "pst_6")
 
     # Attributed to the person, marked as the assistant's words.
     assert copy.author == ctx.user_id
@@ -184,7 +184,7 @@ defmodule Aqua.AloudTest do
         content: "📝"
       })
 
-    assert {:error, :not_the_author} = Aloud.post(ctx, private.id, [note.id], trip.id)
+    assert {:error, :not_the_author} = Aloud.post(ctx, private.id, [note.id], trip.id, "pst_7")
   end
 
   test "no line of an athanor not the caller's own is theirs to say", %{
@@ -215,8 +215,8 @@ defmodule Aqua.AloudTest do
 
     in_other = %{alice.ctx | athanor_id: other.id}
 
-    assert {:error, :not_a_member} = Aloud.post(in_other, thread.id, [answer.id], trip.id)
-    assert {:error, :not_a_member} = Aloud.post(in_other, thread.id, [hers.id], trip.id)
+    assert {:error, :not_a_member} = Aloud.post(in_other, thread.id, [answer.id], trip.id, "pst_8")
+    assert {:error, :not_a_member} = Aloud.post(in_other, thread.id, [hers.id], trip.id, "pst_9")
     assert contents(alice.user.id, trip) == []
   end
 
@@ -234,7 +234,7 @@ defmodule Aqua.AloudTest do
     # Refused whole, not filtered: publishing less than the person picked
     # would quietly say less than they chose to say — and publishing the
     # other line would speak someone else's words under their name.
-    assert {:error, :not_the_author} = Aloud.post(ctx, private.id, [mine.id, other.id], trip.id)
+    assert {:error, :not_the_author} = Aloud.post(ctx, private.id, [mine.id, other.id], trip.id, "pst_10")
     assert contents(ctx.user_id, trip) == []
   end
 
@@ -252,9 +252,9 @@ defmodule Aqua.AloudTest do
     theirs_id = theirs.id
 
     assert {:error, {:not_found, "Thread", ^theirs_id}} =
-             Aloud.post(admin, private.id, [row.id], theirs.id)
+             Aloud.post(admin, private.id, [row.id], theirs.id, "pst_11")
 
-    assert {:ok, [_]} = Aloud.post(admin, private.id, [row.id], trip.id)
+    assert {:ok, [_]} = Aloud.post(admin, private.id, [row.id], trip.id, "pst_12")
   end
 
   test "a closed shared thread refuses the copy", %{
@@ -265,7 +265,7 @@ defmodule Aqua.AloudTest do
     m = said(ctx, private, "too late")
     Arca.Test.SharedThreads.close!(trip.id, Instances.a())
 
-    assert {:error, {:shared_thread, :archived}} = Aloud.post(ctx, private.id, [m.id], trip.id)
+    assert {:error, {:shared_thread, :archived}} = Aloud.post(ctx, private.id, [m.id], trip.id, "pst_13")
     assert contents(ctx.user_id, trip) == []
   end
 
@@ -278,7 +278,7 @@ defmodule Aqua.AloudTest do
     long = said(ctx, private, String.duplicate("a", 32 * 1024 + 1))
 
     assert {:error, {:invalid_argument, "A message is at most 32 KiB"}} =
-             Aloud.post(ctx, private.id, [long.id], trip.id)
+             Aloud.post(ctx, private.id, [long.id], trip.id, "pst_14")
 
     assert contents(ctx.user_id, trip) == []
     assert contents(bob.user.id, trip) == []
@@ -307,7 +307,7 @@ defmodule Aqua.AloudTest do
         payload: %{"attachments" => refs}
       })
 
-    {:ok, [posted]} = Aloud.post(ctx, private.id, [m.id], trip.id)
+    {:ok, [posted]} = Aloud.post(ctx, private.id, [m.id], trip.id, "pst_15")
     assert [%{"filename" => "flight.txt", "stored_name" => stored} = ref] = posted.attachments
     assert ref["media_type"] == "text/plain"
     assert ref["size"] == 5
@@ -350,7 +350,7 @@ defmodule Aqua.AloudTest do
 
     remove_blobs!(ctx, private.id, message_id, refs)
 
-    assert {:error, :attachment_missing} = Aloud.post(ctx, private.id, [m.id], trip.id)
+    assert {:error, :attachment_missing} = Aloud.post(ctx, private.id, [m.id], trip.id, "pst_16")
     assert contents(ctx.user_id, trip) == []
   end
 
@@ -361,9 +361,9 @@ defmodule Aqua.AloudTest do
   } do
     m = said(ctx, private, "x")
 
-    assert {:error, :same_thread} = Aloud.post(ctx, private.id, [m.id], private.id)
-    assert {:error, :nothing_to_say} = Aloud.post(ctx, private.id, [], trip.id)
-    assert {:error, :not_found} = Aloud.post(ctx, private.id, ["msg_nope"], trip.id)
+    assert {:error, :same_thread} = Aloud.post(ctx, private.id, [m.id], private.id, "pst_17")
+    assert {:error, :nothing_to_say} = Aloud.post(ctx, private.id, [], trip.id, "pst_18")
+    assert {:error, :not_found} = Aloud.post(ctx, private.id, ["msg_nope"], trip.id, "pst_19")
     assert contents(ctx.user_id, trip) == []
   end
 
@@ -377,7 +377,7 @@ defmodule Aqua.AloudTest do
 
     for ids <- [[m.id, "msg_nope"], ["msg_nope", m.id], [m.id, elsewhere.id]] do
       assert {:error, :not_found} = Aloud.selection(ctx, private.id, ids, trip.id)
-      assert {:error, :not_found} = Aloud.post(ctx, private.id, ids, trip.id)
+      assert {:error, :not_found} = Aloud.post(ctx, private.id, ids, trip.id, "pst_20")
     end
 
     assert contents(ctx.user_id, trip) == []
@@ -429,7 +429,7 @@ defmodule Aqua.AloudTest do
     assert contents(ctx.user_id, trip) == []
   end
 
-  test "a post refused after others landed says which landed and posts nothing more", %{
+  test "a line the chat cannot take refuses the selection whole, before the first post", %{
     ctx: ctx,
     private: private,
     trip: trip
@@ -438,12 +438,10 @@ defmodule Aqua.AloudTest do
     long = said(ctx, private, String.duplicate("a", 32 * 1024 + 1))
     third = said(ctx, private, "third")
 
-    assert {:error,
-            {:partly_posted, [posted], {:invalid_argument, "A message is at most 32 KiB"}}} =
-             Aloud.post(ctx, private.id, [first.id, long.id, third.id], trip.id)
+    assert {:error, {:invalid_argument, "A message is at most 32 KiB"}} =
+             Aloud.post(ctx, private.id, [first.id, long.id, third.id], trip.id, "pst_long")
 
-    assert posted.content == "first"
-    assert contents(ctx.user_id, trip) == ["first"]
+    assert contents(ctx.user_id, trip) == []
   end
 
   defp trip_source!(ctx) do

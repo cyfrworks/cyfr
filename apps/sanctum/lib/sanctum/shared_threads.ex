@@ -799,17 +799,35 @@ defmodule Sanctum.SharedThreads do
   `aloud`, given by `Aqua.Aloud` alone, is the provenance of a line said
   aloud from the person's own thread (`"aloud_from"`, and `"shared_agent"`
   when the words were their assistant's), kept in the message's payload.
-  Words over `max_line_bytes/0` are refused before any file is stored.
+  What `postable/2` refuses is refused before any file is stored. A
+  `client_id:` is the poster's own identity for the line: a line of theirs
+  under it that landed already is answered as it landed, and the files
+  stored for the repeat are not kept.
   """
-  @spec post(Prima.Instance.t(), String.t(), String.t(), String.t() | nil, [file()], map()) ::
+  @spec post(
+          Prima.Instance.t(),
+          String.t(),
+          String.t(),
+          String.t() | nil,
+          [file()],
+          map(),
+          keyword()
+        ) ::
           {:ok, map()} | {:error, term()}
-  def post(%Prima.Instance{} = instance, user_id, thread_id, content, files \\ [], aloud \\ %{})
-      when is_binary(user_id) and is_binary(thread_id) and is_list(files) and is_map(aloud) do
+  def post(
+        %Prima.Instance{} = instance,
+        user_id,
+        thread_id,
+        content,
+        files \\ [],
+        aloud \\ %{},
+        opts \\ []
+      )
+      when is_binary(user_id) and is_binary(thread_id) and is_list(files) and is_map(aloud) and
+             is_list(opts) do
     message_id = Prima.UUID7.generate_id("shm")
 
-    with :ok <- said(content, files),
-         :ok <- short(content),
-         :ok <- bounded(files),
+    with :ok <- postable(content, files),
          {:ok, _thread} <- seated(instance, user_id, thread_id),
          {:ok, refs} <- store(instance, thread_id, message_id, files) do
       payload =
@@ -822,17 +840,35 @@ defmodule Sanctum.SharedThreads do
              id: message_id,
              author: user_id,
              content: content || "",
-             payload: payload
+             payload: payload,
+             client_id: opts[:client_id]
            }) do
-        {:ok, row} ->
+        {:ok, %{id: ^message_id} = row} ->
           posted(instance, thread_id)
           {:ok, message(row)}
+
+        {:ok, landed} ->
+          discard(instance, thread_id, message_id, refs)
+          {:ok, message(landed)}
 
         {:error, reason} ->
           discard(instance, thread_id, message_id, refs)
           refused(reason, thread_id)
       end
     end
+  end
+
+  @doc """
+  Whether a line of `content` with `files` may be posted (`post/7`): it
+  says words or carries a file, its words are text within
+  `max_line_bytes/0`, and each file is within its bound. What a paste
+  aloud asks of every line before its first is posted (`Aqua.Aloud`).
+  """
+  @spec postable(String.t() | nil, [file()]) :: :ok | {:error, term()}
+  def postable(content, files) when is_list(files) do
+    with :ok <- said(content, files),
+         :ok <- short(content),
+         do: bounded(files)
   end
 
   defp said(content, []) when not is_binary(content) or content == "",

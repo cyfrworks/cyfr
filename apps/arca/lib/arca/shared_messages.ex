@@ -61,7 +61,10 @@ defmodule Arca.SharedMessages do
   Append a line to the thread: `attrs` names its `:author`, a person,
   and optionally its `:id` (a `shm_` id the caller drew, under which its
   attachments are already stored; drawn here otherwise), its `:content`
-  (default `""`) and `:payload`, a map.
+  (default `""`), `:payload`, a map, and `:client_id`, the poster's own
+  identity for the line: a line of theirs under that identity that landed
+  already is answered as it landed, read under the thread's lock, and
+  nothing is written.
   """
   @spec append(Prima.Actor.t(), String.t(), map()) ::
           {:ok, row()}
@@ -85,9 +88,24 @@ defmodule Arca.SharedMessages do
 
   # The author is seated in the thread, read under its lock.
   defp seated_write(thread_id, fields) do
-    if Arca.SharedThreadMembers.seated?(thread_id, fields.author),
-      do: insert!(thread_id, line(fields), Arca.ServerMetaStorage.now!()),
-      else: {:error, :not_member}
+    cond do
+      not Arca.SharedThreadMembers.seated?(thread_id, fields.author) -> {:error, :not_member}
+      landed = landed(thread_id, fields) -> {:ok, landed}
+      true -> insert!(thread_id, line(fields), Arca.ServerMetaStorage.now!())
+    end
+  end
+
+  # The author's line that landed under the client id, read under the
+  # thread's lock the write holds.
+  defp landed(_thread_id, %{client_id: nil}), do: nil
+
+  # arca:unscoped-ok a shared thread is no athanor's; a line is read by its thread, author and client id.
+  defp landed(thread_id, %{client_id: client_id, author: author}) do
+    Arca.Repo.one(
+      from(m in Message,
+        where: m.thread_id == ^thread_id and m.client_id == ^client_id and m.author == ^author
+      )
+    )
   end
 
   # A line: a person's `text` row.
@@ -383,6 +401,7 @@ defmodule Arca.SharedMessages do
   defp fields(attrs) do
     author = attrs[:author]
     id = attrs[:id]
+    client_id = attrs[:client_id]
     content = Map.get(attrs, :content, "")
     payload = attrs[:payload]
 
@@ -397,6 +416,7 @@ defmodule Arca.SharedMessages do
       [
         {:author, Prima.PersonId.person?(author)},
         {:id, is_nil(id) or (is_binary(id) and String.starts_with?(id, "shm_"))},
+        {:client_id, is_nil(client_id) or (is_binary(client_id) and client_id != "")},
         {:content, is_binary(content)},
         {:payload, match?({:ok, _}, encoded)}
       ]
@@ -405,7 +425,7 @@ defmodule Arca.SharedMessages do
 
     if errors == %{} do
       {:ok, json} = encoded
-      {:ok, %{id: id, author: author, content: content, payload: json}}
+      {:ok, %{id: id, author: author, content: content, payload: json, client_id: client_id}}
     else
       {:error, {:invalid, errors}}
     end

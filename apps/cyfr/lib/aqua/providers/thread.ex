@@ -518,6 +518,12 @@ defmodule Aqua.Providers.Thread do
             Arg.new("target_thread", :string,
               required: true,
               description: "aloud: the shared thread (sth_…) to say them in, which you sit in"
+            ),
+            Arg.new("client_id", :string,
+              required: true,
+              min: 1,
+              description:
+                "aloud: the caller's own id for this paste, kept for every retry of it, so a retry posts no line twice; a new paste carries a new one"
             )
           ],
           kind: :write,
@@ -532,6 +538,7 @@ defmodule Aqua.Providers.Thread do
               "thread" => "From thread",
               "message_ids" => "Lines",
               "target_thread" => "Chat id",
+              "client_id" => "Paste id",
               "lines" => "Says",
               "chat" => "Into",
               "pasted" => "Pasted"
@@ -1245,17 +1252,22 @@ defmodule Aqua.Providers.Thread do
   # that matters is decided in `Aqua.Aloud.post/4` — the source athanor's
   # owner, the target's seat, author-only, byte-copied attachments —
   # this wraps it exactly as every other action wraps the runner.
-  defp act("aloud", ctx, id, %{"message_ids" => ids, "target_thread" => target_thread})
-       when is_list(ids) and is_binary(target_thread) do
+  defp act("aloud", ctx, id, %{
+         "message_ids" => ids,
+         "target_thread" => target_thread,
+         "client_id" => client_id
+       })
+       when is_list(ids) and is_binary(target_thread) and is_binary(client_id) and
+              client_id != "" do
     # Bounded in number too: every selected message copies bytes into
     # the shared thread.
     if length(ids) > @aloud_max,
       do: {:error, {:invalid_argument, "aloud takes at most #{@aloud_max} messages at a time"}},
-      else: say_aloud(ctx, id, ids, target_thread)
+      else: say_aloud(ctx, id, ids, target_thread, client_id)
   end
 
-  defp say_aloud(ctx, id, ids, target_thread) do
-    case Aqua.Aloud.post(ctx, id, ids, target_thread) do
+  defp say_aloud(ctx, id, ids, target_thread, client_id) do
+    case Aqua.Aloud.post(ctx, id, ids, target_thread, client_id) do
       {:ok, rows} ->
         {:ok, %{said_aloud: length(rows), target_thread: target_thread}}
 
@@ -1266,13 +1278,19 @@ defmodule Aqua.Providers.Thread do
 
   # What a paste aloud is refused with, here and before the person is
   # asked (`described_aloud/2`): never a word of the selected lines, which
-  # are the person's alone until the paste is made.
+  # are the person's alone until the paste is made. A refusal partway says
+  # what landed and why the next did not, never that nothing was said.
   defp aloud_refusal({:partly_posted, posted, reason}, id) do
     {:conflict,
      "posted: #{length(posted)} of the selected lines landed in the chat and stay there; " <>
        "the next was refused, and nothing after it was said: " <>
-       Sanctum.Refusals.render(aloud_refusal(reason, id))}
+       Sanctum.Refusals.render(refusal(reason, id))}
   end
+
+  # A selected line the chat cannot take (`Sanctum.SharedThreads.postable/2`),
+  # refused before the first post.
+  defp aloud_refusal({:invalid_argument, why}, _id) when is_binary(why),
+    do: {:invalid_argument, why <> " — nothing was said aloud"}
 
   defp aloud_refusal(reason, id) do
     case reason do

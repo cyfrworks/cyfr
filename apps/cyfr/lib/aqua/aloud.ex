@@ -58,6 +58,7 @@ defmodule Aqua.Aloud do
           | :same_thread
           | :not_found
           | :nothing_to_say
+          | :attachment_missing
           | {:partly_posted, [map()], term()}
           | term()
 
@@ -105,8 +106,15 @@ defmodule Aqua.Aloud do
 
   The source is read under `ctx` as it stands — the athanor you are already
   focused on, tenant-keyed like every other read. The target is read and
-  written under your own seat in it. Every id must be a line of the
-  source, or nothing is posted (`:not_found`).
+  written under your own seat in it. Everything a line can be refused for
+  is asked of every line before the first is posted: every id must be a
+  line of the source (`:not_found`), every file must still be there
+  (`:attachment_missing`) and every line postable
+  (`Sanctum.SharedThreads.postable/2`, whose refusal it answers).
+
+  `client_id` is the caller's one identity for the paste: each line posts
+  under it and its place in the selection, so the same paste sent again
+  answers the lines that landed as they landed and posts the rest once.
 
   Returns the messages posted. Each line is its own post: one that fails
   after others landed answers `{:partly_posted, posted, reason}`, the
@@ -114,13 +122,33 @@ defmodule Aqua.Aloud do
   The originals are untouched — saying something aloud does not move it
   out of your own thread.
   """
-  @spec post(Context.t(), String.t(), [String.t()], String.t()) ::
+  @spec post(Context.t(), String.t(), [String.t()], String.t(), String.t()) ::
           {:ok, [map()]} | {:error, error()}
-  def post(%Context{} = ctx, source_id, message_ids, target_id)
-      when is_binary(source_id) and is_list(message_ids) and is_binary(target_id) do
+  def post(%Context{} = ctx, source_id, message_ids, target_id, client_id)
+      when is_binary(source_id) and is_list(message_ids) and is_binary(target_id) and
+             is_binary(client_id) and client_id != "" do
     with {:ok, _thread, rows} <- checked(ctx, source_id, message_ids, target_id),
-         do: copy(ctx, source_id, target_id, rows)
+         {:ok, lines} <- prepared(ctx, source_id, rows),
+         do: copy(ctx, source_id, target_id, lines, client_id)
   end
+
+  # Every line's files read and every line asked whether it may be posted,
+  # before the first is.
+  defp prepared(ctx, source_id, rows) do
+    Enum.reduce_while(rows, {:ok, []}, fn row, {:ok, acc} ->
+      with {:ok, files} <- carry(ctx, source_id, row),
+           :ok <- SharedThreads.postable(row.content || "", files) do
+        {:cont, {:ok, [{row, files} | acc]}}
+      else
+        {:error, reason} -> {:halt, {:error, reason}}
+      end
+    end)
+    |> case do
+      {:ok, lines} -> {:ok, Enum.reverse(lines)}
+      refused -> refused
+    end
+  end
+
 
   # The checks a selection and its post share, in the order they refuse.
   defp checked(ctx, source_id, message_ids, target_id) do
@@ -235,10 +263,13 @@ defmodule Aqua.Aloud do
     end
   end
 
-  # Line by line; one that fails after others landed says what landed.
-  defp copy(ctx, source_id, target_id, rows) do
-    Enum.reduce_while(rows, {:ok, []}, fn row, {:ok, acc} ->
-      case say(ctx, source_id, target_id, row) do
+  # Line by line, each under the paste's identity and its place; one that
+  # fails after others landed says what landed.
+  defp copy(ctx, source_id, target_id, lines, client_id) do
+    lines
+    |> Enum.with_index()
+    |> Enum.reduce_while({:ok, []}, fn {{row, files}, place}, {:ok, acc} ->
+      case say(ctx, source_id, target_id, row, files, "aloud:#{client_id}:#{place}") do
         {:ok, posted} -> {:cont, {:ok, [posted | acc]}}
         {:error, reason} -> {:halt, {:error, reason, Enum.reverse(acc)}}
       end
@@ -252,15 +283,16 @@ defmodule Aqua.Aloud do
 
   # Posted under the caller's seat, files and all: the thread stores the
   # bytes under the message's own id before the message lands, and keeps
-  # none of them when it does not (`Sanctum.SharedThreads.post/6`).
-  defp say(ctx, source_id, target_id, row) do
+  # none of them when it does not or when the line's identity landed
+  # already (`Sanctum.SharedThreads.post/7`).
+  defp say(ctx, source_id, target_id, row, files, identity) do
     aloud =
       %{"aloud_from" => %{"thread_id" => source_id, "message_id" => row.id}}
       |> put_shared_agent(row)
 
-    with {:ok, files} <- carry(ctx, source_id, row) do
-      SharedThreads.post(ctx.instance, ctx.user_id, target_id, row.content || "", files, aloud)
-    end
+    SharedThreads.post(ctx.instance, ctx.user_id, target_id, row.content || "", files, aloud,
+      client_id: identity
+    )
   end
 
   # The copy is the person's, attributed to them; the mark says the words

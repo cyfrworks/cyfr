@@ -1,6 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
+# A store whose first write of a shared thread's file named late.txt
+# fails, as a store that cannot be reached answers, while the test's
+# process holds the outage; every other write goes through.
+defmodule Aqua.Providers.ThreadTest.SharedWriteOutage do
+  @moduledoc false
+  use Arca.Storage.TestDouble
+
+  def put(actor, path, content) do
+    if List.last(path) == "0-late.txt" and :persistent_term.get(__MODULE__, false),
+      do: {:error, :timeout},
+      else: Arca.Adapters.Local.put(actor, path, content)
+  end
+end
+
 defmodule Aqua.Providers.ThreadTest do
   # Chat on the wire. The gates are the interesting part: what a client may
   # do, and — more to the point — what a running agent and a standing
@@ -23,16 +37,17 @@ defmodule Aqua.Providers.ThreadTest do
     {:ok, ctx: ctx, thread: thread}
   end
 
-  # The handler, called directly, past the gate that holds a send to its
-  # required client id: a send here that names none is given its own, as
-  # every caller through the gate gives one (the refusal of a send with
-  # none is held through the gate, in "one send, one identity").
-  defp call(ctx, %{"action" => "send"} = args),
+  # The handler, called directly, past the gate that holds a send and a
+  # paste to their required client id: one here that names none is given
+  # its own, as every caller through the gate gives one (the refusal of
+  # one with none is held through the gate, in "one send, one identity"
+  # and "a paste carries the caller's own client id").
+  defp call(ctx, %{"action" => action} = args) when action in ["send", "aloud"],
     do:
       Tool.handle(
         "thread",
         ctx,
-        Map.put_new(args, "client_id", "send-#{System.unique_integer([:positive])}")
+        Map.put_new(args, "client_id", "#{action}-#{System.unique_integer([:positive])}")
       )
 
   defp call(ctx, args), do: Tool.handle("thread", ctx, args)
@@ -516,6 +531,84 @@ defmodule Aqua.Providers.ThreadTest do
       assert receipt.details == %{"pasted" => "1 line"}
 
       for said <- [answer, receipt], do: refute(inspect(said) =~ "surprise")
+    end
+
+    test "everything a paste can refuse is refused before its first line: a line over the " <>
+           "bound and a missing file each post nothing, and say nothing was said",
+         %{ctx: ctx, thread: thread, shared: shared} do
+      first = mine!(ctx, thread, "first", %{})
+      long = mine!(ctx, thread, String.duplicate("x", 32_769), %{})
+
+      gone =
+        mine!(ctx, thread, "second", %{
+          "attachments" => [
+            %{
+              "filename" => "gone.txt",
+              "media_type" => "text/plain",
+              "size" => 4,
+              "stored_name" => "0-gone.txt"
+            }
+          ]
+        })
+
+      for second <- [long, gone], _again <- 1..2 do
+        assert {:error, {:invalid_argument, refused}} =
+                 call(ctx, pasting(thread, shared, [first, second], "pst_#{second}"))
+
+        assert refused =~ "nothing was said aloud"
+        refute refused =~ "posted:"
+      end
+
+      assert {:ok, []} = Sanctum.SharedThreads.messages(Instances.a(), ctx.user_id, shared.id)
+    end
+
+    test "one paste, one identity: a line refused partway answers what landed and only that, " <>
+           "and the same paste sent again replays it and posts the rest once",
+         %{ctx: ctx, thread: thread, shared: shared} do
+      first = mine!(ctx, thread, "first", %{})
+      message_id = Prima.UUID7.generate_id("msg")
+      file = %{"filename" => "late.txt", "media_type" => "text/plain", "bytes" => "late"}
+      {:ok, refs} = Aqua.Attachments.store(ctx, thread.id, message_id, [file])
+      second = mine!(ctx, thread, "second", %{"attachments" => refs}, message_id)
+      paste = pasting(thread, shared, [first, second], "pst_once")
+
+      :persistent_term.put(__MODULE__.SharedWriteOutage, true)
+      on_exit(fn -> :persistent_term.erase(__MODULE__.SharedWriteOutage) end)
+
+      partly =
+        Prima.Test.Env.with_app_env(:arca, :test_storage_adapter, __MODULE__.SharedWriteOutage, fn ->
+          call(ctx, paste)
+        end)
+
+      :persistent_term.erase(__MODULE__.SharedWriteOutage)
+
+      assert {:error, {:conflict, said}} = partly
+      assert said =~ "posted: 1"
+      refute said =~ "nothing was said"
+      assert said(ctx, shared) == ["first"]
+
+      assert {:ok, %{said_aloud: 2}} = call(ctx, paste)
+      assert {:ok, %{said_aloud: 2}} = call(ctx, paste)
+      assert said(ctx, shared) == ["first", "second"]
+
+      # A new paste of the same lines is a paste of its own.
+      assert {:ok, %{said_aloud: 2}} =
+               call(ctx, pasting(thread, shared, [first, second], "pst_twice"))
+
+      assert said(ctx, shared) == ["first", "second", "first", "second"]
+    end
+
+    test "a paste carries the caller's own client id: none or an empty one is refused at the gate",
+         %{ctx: ctx, thread: thread, shared: shared} do
+      first = mine!(ctx, thread, "first", %{})
+      paste = pasting(thread, shared, [first], "pst_gate")
+
+      for args <- [Map.delete(paste, "client_id"), Map.put(paste, "client_id", "")] do
+        assert {:refused, {:invalid_argument, refused}} = admission(ctx, "thread", args)
+        assert refused =~ "client_id"
+      end
+
+      assert {:ok, []} = Sanctum.SharedThreads.messages(Instances.a(), ctx.user_id, shared.id)
     end
 
     test "a shared thread the caller does not sit in is a missing one", %{
@@ -1264,6 +1357,31 @@ defmodule Aqua.Providers.ThreadTest do
       "shown_readers" => readers,
       "shown_working" => working
     }
+
+  # A line of the person's own in `thread`, under `id` when given.
+  defp mine!(ctx, thread, content, payload, id \\ nil) do
+    row =
+      %{author: ctx.user_id, sent_by: "person", kind: "text", content: content, payload: payload}
+
+    {:ok, row} =
+      Threads.append(Sanctum.Context.actor(ctx), thread.id, if(id, do: Map.put(row, :id, id), else: row))
+
+    row.id
+  end
+
+  defp pasting(thread, shared, ids, client_id),
+    do: %{
+      "action" => "aloud",
+      "thread" => thread.id,
+      "message_ids" => ids,
+      "target_thread" => shared.id,
+      "client_id" => client_id
+    }
+
+  defp said(ctx, shared) do
+    {:ok, rows} = Sanctum.SharedThreads.messages(Instances.a(), ctx.user_id, shared.id)
+    Enum.map(rows, & &1.content)
+  end
 
   defp line(ctx, text, client_id),
     do: call(ctx, %{"action" => "send", "message" => text, "client_id" => client_id})

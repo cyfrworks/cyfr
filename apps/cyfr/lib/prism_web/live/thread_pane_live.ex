@@ -901,7 +901,8 @@ defmodule PrismWeb.ThreadPaneLive do
           call_tool(socket.assigns.context, "thread/aloud", %{
             "thread" => thread.id,
             "message_ids" => [msg_id],
-            "target_thread" => to
+            "target_thread" => to,
+            "client_id" => Prima.UUID7.generate_id("pst")
           })
 
         case result do

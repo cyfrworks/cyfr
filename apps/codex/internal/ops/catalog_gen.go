@@ -4510,6 +4510,8 @@ type ThreadAloudArgs struct {
 	MessageIds []string `json:"message_ids"`
 	// aloud: the shared thread (sth_…) to say them in, which you sit in
 	TargetThread string `json:"target_thread"`
+	// aloud: the caller's own id for this paste, kept for every retry of it, so a retry posts no line twice; a new paste carries a new one
+	ClientId string `json:"client_id"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
