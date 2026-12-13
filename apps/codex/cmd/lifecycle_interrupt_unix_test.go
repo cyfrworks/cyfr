@@ -7,8 +7,10 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
 	"syscall"
 	"testing"
@@ -108,5 +110,41 @@ func TestUpInterruptedOnACYFRNoOneIsSetUpOnNamesTheSetupLink(t *testing.T) {
 		result <- err
 	case <-time.After(5 * time.Second):
 		t.Fatal("cyfr up did not end after compose")
+	}
+}
+
+// A signal that arrives after the reads, during the AppArmor profile's
+// check, is seen as the stop begins: nothing stops, nothing is
+// snapshotted, and the update ends as interrupted before anything stopped.
+func TestUpdateOnASignalBeforeTheStopStopsNothing(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
+		t.Run(sig.String(), func(t *testing.T) {
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			appArmorOn(t, name)
+			loaded := machine.appArmorLoaded
+			machine.appArmorLoaded = func(n string) (bool, bool) {
+				if err := syscall.Kill(os.Getpid(), sig); err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case <-ctx.Done():
+				case <-time.After(10 * time.Second):
+					t.Fatal("the signal never arrived")
+				}
+				return loaded(n)
+			}
+			out, err := s.run(ctx)
+			if ctx.Err() == nil {
+				t.Fatal("the update never checked the profile")
+			}
+			if !errors.Is(err, errUpdateInterrupted) {
+				t.Fatalf("update answered %v\n%s", err, out)
+			}
+			s.nothingStopped()
+			s.noBackups()
+			s.composeUnchanged()
+		})
 	}
 }
