@@ -2212,6 +2212,15 @@ defmodule Prima.Refusal do
   defp start_failed(member, :restarted),
     do: {"#{member} could not start because CYFR restarted the part that runs programs.", :again}
 
+  # CYFR's drivers ship in the image of the part that runs programs, which
+  # `cyfr update` pins to CYFR's own release beside it (`Opus.Brain`).
+  defp start_failed(member, :old_driver),
+    do:
+      {"#{member} could not start: its program's driver speaks an older brain wire than this " <>
+         "CYFR.",
+       "Run `cyfr update` on the machine CYFR runs on, which brings the part that runs " <>
+         "programs to this CYFR's release."}
+
   defp start_failed(member, {:within, 1}),
     do: {"#{member} did not start within a minute.", :again}
 

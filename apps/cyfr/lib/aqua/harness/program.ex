@@ -516,6 +516,7 @@ defmodule Aqua.Harness.Program do
 
   defp start_failed(work, {:exited, why}), do: {:start_failed, why, again(work)}
   defp start_failed(work, :restarted), do: {:start_failed, :restarted, again(work)}
+  defp start_failed(work, :old_driver), do: {:start_failed, :old_driver, again(work)}
   defp start_failed(_work, _unsaid), do: :start_failed
 
   defp again(work), do: Aqua.Loop.Turn.again(work.turn)
@@ -1714,8 +1715,8 @@ defmodule Aqua.Harness.Program do
 
   # A driver that ends before it takes the work fails its start: the same
   # start is not made again by itself. Its end says why when the driver
-  # said (`{:exited, why}`, `Opus.Brain.Wire.endings/0`) or the service it
-  # ran on started again.
+  # said (`{:exited, why}`, `Opus.Brain.Wire.endings/0`), the service it
+  # ran on started again or the driver spoke an older wire (`:old_driver`).
   defp ended(%{phase: phase, work: work} = state, reason) when phase in @starting,
     do: fail(state, refused(work, start_failed(work, reason)))
 

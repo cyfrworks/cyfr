@@ -4517,6 +4517,25 @@ defmodule Aqua.ProgramTest do
       assert system_lines(ctx, thread, turn) == [line]
     end
 
+    test "a driver on an older brain wire than CYFR's ends the turn saying so, and what " <>
+           "brings it to CYFR's release",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      turn = accept!(ctx, thread, row, "work on it")
+      loop = run(ctx, turn)
+      assert_receive {:session, "open", %{"mode" => "run"}, _fields}, 10_000
+      assert_receive {:session, "recv", %{"after" => 0}, _fields}, 10_000
+      say(fake, row, %{hello("boot-old") | "v" => Opus.Brain.Wire.version() - 1})
+
+      line =
+        "#{@title} could not start: its program's driver speaks an older brain wire than " <>
+          "this CYFR. Run `cyfr update` on the machine CYFR runs on, which brings the part " <>
+          "that runs programs to this CYFR's release."
+
+      assert {:failed, ^line} = Task.await(loop, 30_000)
+      assert {:ok, %{status: "failed", error: ^line}} = Tape.turn(ctx, turn.id)
+      assert system_lines(ctx, thread, turn) == [line]
+    end
+
     test "a start the program did not answer in time says what starts it again, and a " <>
            "schedule's turn names nothing the reader cannot do",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do

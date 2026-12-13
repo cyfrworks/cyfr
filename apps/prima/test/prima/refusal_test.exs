@@ -541,6 +541,10 @@ defmodule Prima.RefusalTest do
        "some off on the Aqua page."},
     {{:harness, "Aqua", {:start_failed, :broken, :message}}, :unavailable,
      "Aqua could not start: CYFR and its program's driver did not understand each other."},
+    {{:harness, "Aqua", {:start_failed, :old_driver, :message}}, :unavailable,
+     "Aqua could not start: its program's driver speaks an older brain wire than this CYFR. " <>
+       "Run `cyfr update` on the machine CYFR runs on, which brings the part that runs " <>
+       "programs to this CYFR's release."},
     {{:harness, "Aqua", {:start_failed, :restarted, :message}}, :unavailable,
      "Aqua could not start because CYFR restarted the part that runs programs. Send a " <>
        "message to try again."},

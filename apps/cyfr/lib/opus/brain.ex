@@ -197,7 +197,8 @@ defmodule Opus.Brain do
   it (`:replaced`), when its session is forgotten (`forgotten/3` or a
   cleanup of its thread, `:forgotten`), on a line lost unread
   (`:dropped`), on a line that does
-  not read or past a bound (`:unreadable`, `:too_large`), on its row's
+  not read or past a bound (`:unreadable`, `:too_large`), on a `hello` of
+  an older wire version than this CYFR's (`:old_driver`), on its row's
   change (`:row_changed`, `Opus.Programs.end_mounts/3` or the box telling
   it to stand down), when the driver's process ends (`:exited`, or
   `{:exited, why}` when its last line, an `ending`, said why: one of
@@ -2030,6 +2031,7 @@ defmodule Opus.Brain do
         else: decode(rest, applied, [{seq, event} | events])
     else
       {:error, :too_large} -> {:error, :too_large, state}
+      {:error, :old_driver} -> {:error, :old_driver, state}
       {:error, _unreadable_or_unknown} -> {:error, :unreadable, state}
     end
   end
@@ -2043,10 +2045,14 @@ defmodule Opus.Brain do
   # read again after the attendant asked for it again changes nothing.
   defp apply_event(state, seq, _event) when seq <= state.applied, do: {:ok, state}
 
+  # A driver on an older wire than this CYFR's is a runtime image left on an
+  # older release (`:old_driver`); any other version does not read.
   defp apply_event(%{boot: nil} = state, seq, %{"t" => "hello", "v" => v, "boot" => boot}) do
-    if v == Wire.version(),
-      do: {:ok, %{state | boot: boot, applied: seq}},
-      else: {:error, :unreadable}
+    cond do
+      v == Wire.version() -> {:ok, %{state | boot: boot, applied: seq}}
+      v < Wire.version() -> {:error, :old_driver}
+      true -> {:error, :unreadable}
+    end
   end
 
   defp apply_event(%{boot: nil}, _seq, _not_hello), do: {:error, :unreadable}
