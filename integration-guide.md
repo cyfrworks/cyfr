@@ -839,7 +839,7 @@ cyfr schedule update <schedule_id> --missed-runs skip
 
 ### Call Log
 
-Every MCP tool call is recorded with its input and output, status, and duration; an argument that carries file content (a file's or an attachment's bytes, a note's body, a role file's text, a canvas's files, a WASM binary) is recorded as its size and SHA-256 digest, never its content. Inspect logs via Sanctum's `call_log` tool (service `sanctum`) or `cyfr log` CLI commands:
+Every call through the gate is recorded with where it came in (`via`: `mcp`, `api`, `screen`, `device`, `frame`, `webhook`, `schedule`, `assistant`, `turn` or `run`), its input and output, status, and duration; an argument that carries file content (a file's or an attachment's bytes, a note's body, a role file's text, a canvas's files, a WASM binary) is recorded as its size and SHA-256 digest, never its content. Inspect logs via Sanctum's `call_log` tool (service `sanctum`) or `cyfr log` CLI commands:
 
 ```bash
 cyfr log list                              # Recent logs

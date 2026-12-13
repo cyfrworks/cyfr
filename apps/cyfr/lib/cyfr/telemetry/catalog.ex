@@ -492,13 +492,6 @@ defmodule Cyfr.Telemetry.Catalog do
     [:cyfr, :locus, :build, :start] => %{consumers: [:bridge]},
     [:cyfr, :locus, :build, :progress] => %{consumers: [:bridge]},
     [:cyfr, :locus, :build, :stop] => %{consumers: [:bridge]},
-    [:cyfr, :mcp, :progress, :dropped] => %{
-      consumers: [:operator],
-      note:
-        "a progress notification dropped because the listening connection's " <>
-          "mailbox is backed up (a stalled socket) — the bound that keeps a " <>
-          "chatty tool from growing the conn process without limit"
-    },
 
     # ——— agents ———
     [:cyfr, :aqua, :recovery, :abandoned] => %{
@@ -546,6 +539,13 @@ defmodule Cyfr.Telemetry.Catalog do
         "a bridged event that named no athanor, or lacked what its message needs, had " <>
           "nowhere to go and was dropped: counted, so a producer that stops naming its " <>
           "tenant shows up as a rising count rather than a quiet console"
+    },
+    [:cyfr, :bus, :progress, :dropped] => %{
+      consumers: [:operator],
+      note:
+        "a progress notification dropped because the listening connection's " <>
+          "mailbox is backed up (a stalled socket) — the bound that keeps a " <>
+          "chatty tool from growing the conn process without limit"
     },
 
     # ——— platform settings ———
