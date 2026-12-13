@@ -1148,36 +1148,23 @@ defmodule Aqua.Providers.Thread do
   # that read them cancelled and the runtime still holding them stopped
   # (`Aqua.Tape.delete_thread/3`) — exactly as the person was shown it takes (`shown_threads`,
   # `shown_readers`, `shown_working`, read by `thread.deletion`), refused when that moved.
+  # The deletion runs in a task of `Aqua.TaskSupervisor`, linked to no
+  # caller: a caller that dies once the rows are gone (a gate's caller
+  # killed, a closed page) leaves the task to stop the work they ended
+  # and erase their files. Only the worker tree's own end, which takes
+  # every loop with it, ends the task first.
   defp act("delete", ctx, id, %{
          "shown_threads" => threads,
          "shown_readers" => readers,
          "shown_working" => working
        })
        when is_list(threads) and is_list(readers) and is_boolean(working) do
-    case Tape.delete_thread(ctx, id, %{threads: threads, readers: readers, working: working}) do
-      # The rows are gone either way. Stopped with the steps the deletion
-      # answered before any thread hears its turn finished; a turn whose
-      # stop could not be confirmed is answered as such, never as stopped.
-      {:ok, %{deleted: deleted, readers: forgot, cancelled: cancelled}} ->
-        not_stopped =
-          case Runner.stop_cancelled(ctx.instance, cancelled) do
-            :ok -> []
-            {:error, {:not_stopped, turn_ids}} -> turn_ids
-          end
+    shown = %{threads: threads, readers: readers, working: working}
+    task = Task.Supervisor.async_nolink(Aqua.TaskSupervisor, fn -> delete(ctx, id, shown) end)
 
-        :ok = Tape.ended(ctx, cancelled)
-
-        {:ok,
-         %{
-           thread: id,
-           deleted: deleted,
-           readers: forgot,
-           stopped: Enum.map(cancelled, & &1.turn_id) -- not_stopped,
-           not_stopped: not_stopped
-         }}
-
-      {:error, reason} ->
-        {:error, refusal(reason, id)}
+    case Task.yield(task, :infinity) do
+      {:ok, answer} -> answer
+      {:exit, _reason} -> {:error, refusal(:unconfirmed, id)}
     end
   end
 
@@ -1527,6 +1514,37 @@ defmodule Aqua.Providers.Thread do
   defp thread_name(%{title: title}) when is_binary(title), do: title
   defp thread_name(%{id: id}), do: id
 
+  # The deletion, then the stop of the work it ended, with the steps it
+  # answered, before any thread hears its turn finished, and only then the
+  # erasure of the files: nothing is erased while what it ended may still
+  # run. A turn whose stop could not be confirmed is answered as such,
+  # never as stopped.
+  defp delete(ctx, id, shown) do
+    case Tape.delete_thread(ctx, id, shown) do
+      {:ok, %{deleted: deleted, readers: forgot, cancelled: cancelled}} ->
+        not_stopped =
+          case Runner.stop_cancelled(ctx.instance, cancelled) do
+            :ok -> []
+            {:error, {:not_stopped, turn_ids}} -> turn_ids
+          end
+
+        :ok = Tape.ended(ctx, cancelled)
+        :ok = Arca.ThreadStorage.erase(Sanctum.Context.actor(ctx), deleted)
+
+        {:ok,
+         %{
+           thread: id,
+           deleted: deleted,
+           readers: forgot,
+           stopped: Enum.map(cancelled, & &1.turn_id) -- not_stopped,
+           not_stopped: not_stopped
+         }}
+
+      {:error, reason} ->
+        {:error, refusal(reason, id)}
+    end
+  end
+
   defp refusal(reason, id), do: translate(reason, id)
 
   defp translate(:not_found, id), do: {:not_found, "thread", id}
@@ -1548,6 +1566,11 @@ defmodule Aqua.Providers.Thread do
 
   defp translate(:files_need_thread, _id),
     do: {:invalid_argument, "A send with files names the thread they were attached to."}
+
+  defp translate(:unconfirmed, _id),
+    do:
+      {:conflict,
+       "The delete ended before it answered: whether the thread went, and its work with it, is not confirmed. Read the thread list again."}
 
   defp translate(:unavailable, _id), do: {:unavailable, "Threads"}
   defp translate(:database_error, _id), do: {:unavailable, "Storage"}

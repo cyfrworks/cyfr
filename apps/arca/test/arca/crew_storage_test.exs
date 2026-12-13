@@ -668,7 +668,8 @@ defmodule Arca.CrewStorageTest do
       assert reply.snapshot["text"] == "the room was deleted"
     end
 
-    test "decides before any byte goes: a refusal keeps every blob",
+    test "decides before any byte goes: a refusal keeps every blob, and a deletion leaves " <>
+           "them to its caller's erase",
          %{actor: actor, room: room} do
       {:ok, planner} = Threads.crew_thread(actor, room.id, "planner")
 
@@ -696,7 +697,16 @@ defmodule Arca.CrewStorageTest do
       for thread <- [room, planner],
           do: assert({:error, :not_found} = Threads.get(actor, thread.id))
 
+      # The deletion erases nothing: its caller erases once it stopped
+      # the work the deletion ended, and a thread still there keeps its
+      # files.
+      for blob <- blobs, do: assert(Arca.exists?(actor, blob))
+      {:ok, standing} = Threads.daily(actor, ~D[2026-01-01])
+      kept = Threads.blob_root(standing.id) ++ ["msg", "b.txt"]
+      :ok = Arca.put(actor, kept, "bytes")
+      assert :ok = Threads.erase(actor, [room.id, planner.id, standing.id])
       for blob <- blobs, do: refute(Arca.exists?(actor, blob))
+      assert Arca.exists?(actor, kept)
     end
   end
 

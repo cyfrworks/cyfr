@@ -1435,12 +1435,10 @@ defmodule Arca.ThreadStorage do
   the deletion and goes with it, or finds it gone.
 
   The attachment blobs (`blob_root/1` under the athanor's storage) and
-  the thread's playground folder (`Prima.TinctureUrl.playground_file/1`) go
-  after the commit, never before the transaction that decides: a refused
-  deletion keeps every byte, and a crash or a failed blob delete after the
-  commit leaves blobs no row backs, which the retention sweep reclaims
-  (`sweep_orphaned_blobs/1`), and the playground folder to the person's
-  files. Answers the cancelled turns with the steps
+  the thread's playground folder (`Prima.TinctureUrl.playground_file/1`)
+  are not touched here: they are the caller's to erase (`erase/2`) once
+  it stopped the work the deletion ended, never before. A refused
+  deletion keeps every byte. Answers the cancelled turns with the steps
   their holders' runtime cancels, and the brain sessions it cleared or
   deleted that a program's transcript may back, each owed its removal
   first in the same transaction (`Prima.OutboxRecord.brain_forget/1`), for the caller to
@@ -1485,7 +1483,6 @@ defmodule Arca.ThreadStorage do
 
       case Repo.locking_transaction(fn -> delete_rows(actor, id, shown, attrs, chosen) end) do
         {:ok, %{ids: ids, readers: readers, cancelled: cancelled, forgotten: forgotten}} ->
-          Enum.each(ids, &delete_blobs_after(actor, &1))
           {:ok, %{deleted: ids, readers: readers, cancelled: cancelled, forgotten: forgotten}}
 
         {:error, :turns_moved} when tries > 1 ->
@@ -1865,9 +1862,37 @@ defmodule Arca.ThreadStorage do
 
   defp child_ids(_actor, %Thread{}), do: []
 
-  # What a failed delete leaves no row backs, and the retention sweep
-  # reclaims it.
-  defp delete_blobs_after(actor, thread_id) do
+  @doc """
+  Erase the files of the deleted threads `ids` (`delete/4`): each one's
+  attachment blobs and its playground's folder. A thread whose row is
+  still there keeps them. What a crash or a failed erase leaves, no row
+  backs, and the retention sweep reclaims (`sweep_orphaned_blobs/1`), the
+  playground folder the person's files.
+  """
+  @spec erase(Prima.Actor.t(), [String.t()]) :: :ok
+  def erase(%Prima.Actor{athanor_id: athanor_id} = actor, ids)
+      when is_binary(athanor_id) and athanor_id != "" and is_list(ids) do
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.erase", fn ->
+      standing =
+        from(c in Thread, where: c.id in ^ids, select: c.id)
+        |> QueryHelpers.where_tenant(actor)
+        |> Repo.all()
+
+      Enum.each(ids -- standing, &erase_one(actor, &1))
+    end)
+    |> case do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning(
+          "[ThreadStorage] the blobs of deleted threads #{inspect(ids)} wait for the sweep: " <>
+            inspect(reason)
+        )
+    end
+  end
+
+  defp erase_one(actor, thread_id) do
     case delete_blobs(actor, thread_id) do
       :ok ->
         :ok

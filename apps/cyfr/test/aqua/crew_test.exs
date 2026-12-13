@@ -14,6 +14,28 @@ defmodule Aqua.CrewTest.ReadOutage do
   end
 end
 
+# A store whose erasure of a thread's folder waits for the test's word,
+# telling the process registered under this module's name who erases:
+# the deleting caller's death falls there.
+defmodule Aqua.CrewTest.HeldErase do
+  @moduledoc false
+  use Arca.Storage.TestDouble
+
+  def delete_tree(actor, path) do
+    if test = Process.whereis(__MODULE__) do
+      send(test, {:erasing, self(), path})
+
+      receive do
+        :forward -> :ok
+      after
+        10_000 -> exit(:no_word)
+      end
+    end
+
+    Arca.Adapters.Local.delete_tree(actor, path)
+  end
+end
+
 defmodule Aqua.CrewTest do
   @moduledoc """
   The crew on the thread layer: a request in a room is delivered into its
@@ -1980,6 +2002,33 @@ defmodule Aqua.CrewTest do
 
     assert {:ok, %{not_stopped: [^turn_id], stopped: []}} = result
     assert_receive {:DOWN, ^handler_ref, :process, ^handler, :cancelled}, 5_000
+  end
+
+  # The gate's caller of a delete is killed once the rows are gone, as it
+  # erases the thread's files: the work the delete ended was stopped
+  # before anything was erased, and a retry finds the thread gone.
+  test "a delete whose caller dies as it erases the thread's files has stopped the call's " <>
+         "handler first",
+       %{ctx: ctx, room: room} do
+    %{child: child, handler: handler} = held_call!(ctx, room)
+    handler_ref = Process.monitor(handler)
+    Process.register(self(), Aqua.CrewTest.HeldErase)
+    Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Aqua.CrewTest.HeldErase)
+    {:ok, shown} = Tape.deletion(ctx, child.id)
+    args = Map.merge(%{"action" => "delete", "thread" => child.id}, Cyfr.Test.Deletion.args(shown))
+
+    _caller =
+      Task.Supervisor.async_nolink(Sanctum.Gate.TaskSupervisor, fn ->
+        Sanctum.Gate.call_external("thread", ctx, args)
+      end)
+
+    child_id = child.id
+    assert_receive {:erasing, eraser, ["threads", ^child_id]}, 5_000
+    assert {:error, :not_found} = Tape.thread(ctx, child_id)
+    Process.exit(eraser, :kill)
+
+    assert {:error, _gone} = Sanctum.Gate.call_external("thread", ctx, args)
+    assert_receive {:DOWN, ^handler_ref, :process, ^handler, _}, 5_000
   end
 
   # The catalog's cancel times out after the commit: the deleting caller

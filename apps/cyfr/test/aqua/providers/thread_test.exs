@@ -1291,9 +1291,9 @@ defmodule Aqua.Providers.ThreadTest do
           [:arca, :repo, :query],
           fn _event, _measurements, metadata, _config ->
             # The selection of the turns a deletion stops, outside its
-            # transaction, in this process alone; the turn's own queries
-            # never start another.
-            if self() == test and not Process.get(:committing, false) and
+            # transaction, in the deleting task this case's call awaits
+            # alone; the turn's own queries never start another.
+            if test in Process.get(:"$callers", []) and not Process.get(:committing, false) and
                  not Arca.Repo.in_transaction?() and metadata[:source] == "turns" and
                  String.starts_with?(metadata[:query], ~s(SELECT t0."id" FROM "turns")) do
               Process.put(:committing, true)

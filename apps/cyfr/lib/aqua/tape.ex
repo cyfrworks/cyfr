@@ -899,10 +899,12 @@ defmodule Aqua.Tape do
   cancelled in the same transaction under the stamp each turn stores.
   The runtime still holding them, and then the descendants each turn's
   end settled, are the caller's to stop (`Aqua.Runner.stop_cancelled/2`)
-  with the steps the deletion answered, and then to tell each cancelled
-  turn's thread its turn finished (`ended/2`), in that order: a runner
+  with the steps the deletion answered, then to tell each cancelled
+  turn's thread its turn finished (`ended/2`), and last to erase the
+  threads' files (`Arca.ThreadStorage.erase/2`), in that order: a runner
   that heard of its thread's end first would find its turn's rows gone
-  and no dispatched call of it to cancel. A runner on another member
+  and no dispatched call of it to cancel, and nothing is erased while
+  what the deletion ended may still run. A runner on another member
   stops on hearing it. The holders of the program sessions the
   deletion owed their removal, its threads' and its readers', are closed
   once it commits (`Opus.Brain.forgotten/2`).
