@@ -1319,19 +1319,41 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   # How a brain stands on its card: a program found signed out, whatever
   # else it waits on, since what is known is a
-  # standing row's alone; a ready key, saved; a ready program as the
+  # standing row's alone; a ready reagent as the page's read of its key
+  # row says (`key_standing/2`); a ready program as the
   # page's ask was answered (`known/3`), and when it said neither,
   # needing no sign-in for a program that answers unsigned, else
   # installed.
-  defp standing(status, agent, known) do
+  defp standing(status, agent, known, providers) do
     program = program_of(agent)
     ready? = match?({:ready, _name}, status)
 
     cond do
       signed_out?(known, program) -> :signed_out
       not ready? -> nil
-      is_nil(program) -> :key_saved
+      is_nil(program) -> key_standing(agent, providers)
       true -> get_in(known, [program, :account]) || unsigned(program)
+    end
+  end
+
+  # A reagent member's key as the page last read its brain's row
+  # (`Aqua.providers/1`): a brain that declares no need needs no key, one
+  # an entry fits has its key saved, and anything else, the row unread
+  # among it, claims nothing.
+  defp key_standing(%{"brain_ref" => ref}, {:ok, providers}) when is_binary(ref) do
+    case Enum.find(providers, &(name_ref(&1.ref) == name_ref(ref))) do
+      %{need: nil} -> :no_key_needed
+      %{state: :ready} -> :key_saved
+      _none -> nil
+    end
+  end
+
+  defp key_standing(_agent, _unread), do: nil
+
+  defp name_ref(ref) do
+    case Prima.EntryRef.to_name_ref(ref) do
+      {:ok, name_ref} -> name_ref
+      {:error, _} -> ref
     end
   end
 
@@ -1841,6 +1863,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   defp program_of(_agent), do: nil
 
+  # The agent whose brain Aqua runs on: the crew member it names, else its
+  # own.
+  defp soul_brain(soul, crew),
+    do: Enum.find(crew, soul, &(&1["name"] == soul["member"]))
+
   # The models a key's card offers: the ones its provider listed, and the
   # member's own when that list does not name it, as a program's.
   defp key_choices(listed, model) do
@@ -1933,6 +1960,17 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         )
       )
       |> assign(:soul_status, soul_status)
+      |> assign(:providers, assigns[:providers])
+      |> assign(
+        :soul_standing,
+        assigns.soul &&
+          standing(
+            soul_status,
+            soul_brain(assigns.soul, assigns.crew),
+            known,
+            assigns[:providers]
+          )
+      )
 
     ~H"""
     <div id="aqua-agents" class="contents">
@@ -1946,10 +1984,10 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           data-test="aqua-state"
           class={[
             "rounded px-2 py-0.5 text-[11px] font-medium",
-            tag_class(@soul, @soul_status, @known, @down[@soul["member"]])
+            tag_class(@soul, @soul_standing, @down[@soul["member"]])
           ]}
         >
-          {member_words(@soul, @soul_status, @known, @down[@soul["member"]])}
+          {member_words(@soul, @soul_standing, @down[@soul["member"]])}
         </span>
         <p
           :if={@soul && @soul["member"]}
@@ -1978,7 +2016,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             agent={@soul}
             is_soul={true}
             status={@soul_status}
-            standing={standing(@soul_status, @soul, @known)}
+            standing={@soul_standing}
             down={@down[@soul["member"]]}
             installing={@installing}
             athanor={@athanor}
@@ -2026,7 +2064,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             soul={@soul}
             models_by_provider={@models_by_provider}
             status={Map.get(@model_status, member["name"])}
-            standing={standing(Map.get(@model_status, member["name"]), member, @known)}
+            standing={standing(Map.get(@model_status, member["name"]), member, @known, @providers)}
             down={@down[member["name"]]}
             brain_options={Map.get(@brain_options, member["name"], [])}
             installing={@installing}
@@ -2157,10 +2195,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # the words its row or the page's header shows: Ready only for a program
   # whose own ask said signed in; a member on a key says only that its key
   # is saved, since a provider may list its models to any key.
-  defp member_words(agent, status, known, down) do
-    case member_state(agent, status, known, down) do
+  defp member_words(agent, standing, down) do
+    case member_state(agent, standing, down) do
       :ready -> "Ready"
       :key_saved -> "Key saved"
+      :no_key_needed -> "No key needed"
       :signed_out -> "Needs sign-in"
       :no_sign_in -> "No sign-in needed"
       :installed -> "Installed"
@@ -2171,12 +2210,12 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     end
   end
 
-  defp member_state(agent, status, known, down) do
+  defp member_state(agent, standing, down) do
     cond do
       agent["disabled"] == true -> :disabled
       agent["member_refusal"] != nil -> :not_ready
       down != nil -> :not_ready
-      true -> standing_state(standing(status, agent, known))
+      true -> standing_state(standing)
     end
   end
 
@@ -2184,8 +2223,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   defp standing_state(nil), do: :not_ready
   defp standing_state(standing), do: standing
 
-  defp tag_class(agent, status, known, down) do
-    case member_state(agent, status, known, down) do
+  defp tag_class(agent, standing, down) do
+    case member_state(agent, standing, down) do
       :ready -> "bg-emerald-900/40 text-emerald-300"
       state when state in [:not_ready, :signed_out] -> "bg-amber-900/40 text-amber-300"
       _waiting -> "bg-gray-800 text-gray-300"
@@ -2291,11 +2330,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         <span
           class={[
             "order-last col-span-2 text-xs sm:order-none sm:col-span-1",
-            state_class(member_state(@agent, @status, @known, @down))
+            state_class(member_state(@agent, @standing, @down))
           ]}
           data-test="member-state"
         >
-          {member_words(@agent, @status, @known, @down)}
+          {member_words(@agent, @standing, @down)}
         </span>
         <span class="flex items-center justify-self-end gap-1">
           <span

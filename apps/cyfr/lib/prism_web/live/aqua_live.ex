@@ -168,6 +168,7 @@ defmodule PrismWeb.AquaLive do
     if connected?(socket) and socket.assigns[:context] do
       actor = Sanctum.Context.actor(socket.assigns.context)
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.notify(actor))
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.vault_changed(actor))
       user_id = socket.assigns.context.user_id
 
       if is_binary(user_id) and user_id != "",
@@ -431,6 +432,20 @@ defmodule PrismWeb.AquaLive do
   def handle_info(%Cyfr.Bus.Notify{kind: :athanor_changed}, socket) do
     if connected?(socket) and not socket.assigns.loading, do: send(self(), :load)
     {:noreply, socket}
+  end
+
+  # A vault entry changed, here or in another view: a key's row and each
+  # member on a key read their key again, so neither keeps a copy that
+  # went stale.
+  def handle_info(%Cyfr.Bus.VaultEntryChanged{}, socket) do
+    if socket.assigns.loading do
+      {:noreply, socket}
+    else
+      {:noreply,
+       socket
+       |> assign(:providers, Aqua.providers(socket.assigns.context))
+       |> load_section(:agents)}
+    end
   end
 
   def handle_info({:refresh, section}, socket) when section in @sections do
@@ -1188,7 +1203,10 @@ defmodule PrismWeb.AquaLive do
           >
             <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[9rem_minmax(0,1fr)_minmax(0,11rem)_auto]">
               <span class="text-sm font-medium text-gray-100">{key_title(key)}</span>
-              <span data-test="key-need" class="hidden text-xs text-gray-400 wrap-anywhere sm:block">
+              <span
+                data-test="key-need"
+                class="order-last col-span-2 text-xs text-gray-400 wrap-anywhere sm:order-none sm:col-span-1"
+              >
                 {row_line(key)}
               </span>
               <span
