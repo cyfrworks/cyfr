@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cyfr/codex/internal/ops"
 )
 
 func TestParseArgsTemplate_Inline(t *testing.T) {
@@ -248,5 +250,51 @@ func TestRenderWebhookDetail(t *testing.T) {
 	out = captureStdout(t, func() { renderWebhookDetail(result) })
 	if strings.Contains(out, "Timestamp header") || strings.Contains(out, "Idempotency key") {
 		t.Errorf("get printed headers the webhook does not read:\n%s", out)
+	}
+}
+
+// cyfr webhook revoke asks nothing of its own: at a terminal the catalog's
+// ask shows the owner's sentence and wants the webhook's name typed, a
+// name given on the command line included; a wrong one reaches nothing.
+func TestWebhookRevoke_AtATerminalAsksForTheNameTyped(t *testing.T) {
+	mark, ok := ops.Destroys["webhook.revoke"]
+	if !ok || mark.Arg != "name" {
+		t.Fatalf("webhook.revoke is not marked as destroying its name: %+v", mark)
+	}
+	term := onDestroyTerminal(t, true)
+	srv := newCLIServer(t, "", `{"revoked":true,"name":"gh","message":"The webhook gh is revoked."}`)
+
+	term.lines <- []byte("hg")
+	out, err := runCLI(t, srv, "webhook", "revoke", "gh")
+	if err == nil || !strings.Contains(err.Error(), "Nothing was destroyed") {
+		t.Fatalf("a wrong name: err = %v", err)
+	}
+	if !strings.Contains(out, mark.Sentence) || srv.count() != 0 {
+		t.Fatalf("a wrong name: %d calls, printed %q", srv.count(), out)
+	}
+
+	term.lines <- []byte("gh")
+	out, err = runCLI(t, srv, "webhook", "revoke", "gh")
+	if err != nil || srv.count() != 1 {
+		t.Fatalf("the right name: %d calls, err = %v", srv.count(), err)
+	}
+	if !strings.Contains(out, "The webhook gh is revoked.") {
+		t.Errorf("the owner's answer is not shown: %q", out)
+	}
+}
+
+// With no terminal cyfr webhook revoke runs unasked and prints what went.
+func TestWebhookRevoke_WithNoTerminalPrintsWhatWent(t *testing.T) {
+	onDestroyTerminal(t, false)
+	srv := newCLIServer(t, "", `{"revoked":true,"name":"gh","message":"The webhook gh is revoked."}`)
+
+	out, err := runCLI(t, srv, "webhook", "revoke", "gh")
+	if err != nil || srv.count() != 1 {
+		t.Fatalf("%d calls, err = %v", srv.count(), err)
+	}
+	for _, want := range []string{"webhook.revoke name gh: " + ops.Destroys["webhook.revoke"].Sentence, "The webhook gh is revoked."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("printed %q, want %q in it", out, want)
+		}
 	}
 }

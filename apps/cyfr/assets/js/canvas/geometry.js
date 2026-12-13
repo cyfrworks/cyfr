@@ -14,7 +14,7 @@
 import {MAX_RECTS} from "../sdk/wire.js"
 
 // A viewport narrower than this is held in the hand.
-export const HAND_BELOW_PX = 768
+export const HAND_BELOW_PX = 1024
 
 export const POSTURES = Object.freeze(["hand", "desk"])
 

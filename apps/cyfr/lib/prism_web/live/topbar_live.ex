@@ -140,8 +140,14 @@ defmodule PrismWeb.TopbarLive do
   end
 
   # How many people wait at the door — an operator's number, nobody else's.
-  defp platform_requests(%{platform_admin: true, instance: instance}),
-    do: length(Sanctum.Door.Store.requests(instance))
+  # The chip is a cue to Settings; a read that fails keeps it, saying the
+  # requests could not be read, so a pending request never vanishes.
+  defp platform_requests(%{platform_admin: true, instance: instance}) do
+    case Sanctum.Door.Store.requests(instance) do
+      {:ok, requests} -> length(requests)
+      {:error, :unavailable} -> :unread
+    end
+  end
 
   defp platform_requests(_ctx), do: 0
 
@@ -644,14 +650,21 @@ defmodule PrismWeb.TopbarLive do
       <div class="flex items-center gap-2">
         <!-- Door requests: an operator's chip -->
         <.link
-          :if={@platform_requests > 0}
+          :if={@platform_requests == :unread or @platform_requests > 0}
           navigate={PrismWeb.Focus.path(@athanor_route, "/settings")}
           id="door-requests"
           class="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] text-amber-200 hover:bg-amber-500/30"
           title="People waiting for sign-in approval"
         >
           <span class="h-1.5 w-1.5 rounded-full bg-amber-400" />
-          {@platform_requests} {if @platform_requests == 1, do: "request", else: "requests"}
+          <%= case @platform_requests do %>
+            <% :unread -> %>
+              Requests could not be read
+            <% 1 -> %>
+              1 request
+            <% count -> %>
+              {count} requests
+          <% end %>
         </.link>
         <!-- Files offered to the person and waiting for their answer -->
         <.link

@@ -382,9 +382,17 @@ defmodule Sanctum.ProviderTest do
 
     test "revoke a key", %{ctx: ctx} do
       key_tool(ctx, %{"action" => "create", "name" => "revoke-key"})
+      {:ok, %{id: key_id}} = Sanctum.ApiKey.get(ctx, "revoke-key")
 
-      {:ok, result} = key_tool(ctx, %{"action" => "revoke", "name" => "revoke-key"})
+      {:ok, result} =
+        key_tool(ctx, %{"action" => "revoke", "name" => "revoke-key", "key_id" => key_id})
+
       assert result.revoked == true
+      # The owner says what went; the command line asks for the name typed first.
+      assert result.message == "The API key revoke-key is revoked."
+
+      assert %Prima.Operation{destroys: "name", words: %{title: _}} =
+               Enum.find(Sanctum.Providers.Key.definition().operations, &(&1.action == "revoke"))
 
       # Key should not appear in list after revocation
       {:ok, result} = key_tool(ctx, %{"action" => "list"})
@@ -426,7 +434,7 @@ defmodule Sanctum.ProviderTest do
 
       assert message =~ "not suspended"
 
-      :ok = Sanctum.ApiKey.revoke(ctx, "held")
+      :ok = Sanctum.TestContext.revoke_key(ctx, "held")
 
       assert {:error, %Prima.Refusal{class: :conflict, reason: :revoked}} =
                key_tool(ctx, %{"action" => "reenable", "key_id" => id})
