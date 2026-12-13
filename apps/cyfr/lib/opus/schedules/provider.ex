@@ -255,13 +255,15 @@ defmodule Opus.Schedules.Provider do
             "List schedule",
             [
               Arg.new("limit", :integer,
-                description: "Maximum results to return (list), at most 1000",
-                default: 25
+                description: "Maximum results to return (list), at least 1 and at most 1000",
+                default: 25,
+                min: 1
               ),
               Arg.new("offset", :integer,
                 description:
                   "How many schedules to pass over before the first one listed (list); a list that has more answers more: true and the next_offset to ask for",
-                default: 0
+                default: 0,
+                min: 0
               ),
               Arg.new("order", :string,
                 description:
@@ -466,7 +468,7 @@ defmodule Opus.Schedules.Provider do
   # where the next page starts: a page is never passed off as the whole.
   def handle("schedule", %Context{} = ctx, %{"action" => "list"} = args) do
     limit = min(args["limit"] || 25, 1000)
-    offset = max(args["offset"] || 0, 0)
+    offset = args["offset"] || 0
     order = if args["order"] == "next_run", do: :next_run, else: :made
 
     case Arca.CronSchedule.list(Sanctum.Context.actor(ctx),
