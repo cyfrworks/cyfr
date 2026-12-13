@@ -1030,7 +1030,7 @@ defmodule Opus.Schedules.Provider do
              person?: true,
              maker: turn.agent,
              room: room,
-             beside: Arca.Schemas.CronSchedule.beside(Arca.TurnStorage.asked_beside(turn))
+             beside: Arca.CronSchedule.beside(Arca.TurnStorage.asked_beside(turn))
            }},
         else: {:error, :schedule_turn_not_yours}
     end
@@ -1043,7 +1043,7 @@ defmodule Opus.Schedules.Provider do
          person?: aqua_writer(ctx) == :ok,
          maker: nil,
          room: nil,
-         beside: Arca.Schemas.CronSchedule.beside(nil)
+         beside: Arca.CronSchedule.beside(nil)
        }}
 
   defp person(%{person?: true}), do: :ok

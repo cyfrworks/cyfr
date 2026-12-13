@@ -719,6 +719,34 @@ defmodule Arca.CronSchedule do
     end)
   end
 
+  @doc "An Aqua line's `beside` for the room a writing turn was asked beside, or none."
+  @spec beside(%{String.t() => String.t()} | nil) :: String.t()
+  def beside(nil), do: "none"
+
+  def beside(%{"shared_thread_id" => id} = room) when is_binary(id) and id != "",
+    do: room |> Map.take(["shared_thread_id", "title"]) |> Jason.encode!()
+
+  @doc """
+  The reach an Aqua line's fire states, read from its `beside`:
+  `{:beside, room}`, `:no_chat` for "none", and an error for a row that
+  states neither, which fires nothing.
+  """
+  @spec reach(String.t() | nil) ::
+          {:ok, :no_chat | {:beside, map()}} | {:error, :no_cause}
+  def reach("none"), do: {:ok, :no_chat}
+
+  def reach(json) when is_binary(json) do
+    case Jason.decode(json) do
+      {:ok, %{"shared_thread_id" => id} = room} when is_binary(id) and id != "" ->
+        {:ok, {:beside, Map.take(room, ["shared_thread_id", "title"])}}
+
+      _unread ->
+        {:error, :no_cause}
+    end
+  end
+
+  def reach(_none), do: {:error, :no_cause}
+
   # ---- feeds ------------------------------------------------------------------
 
   @doc """

@@ -812,16 +812,34 @@ defmodule Aqua.NudgeTest do
     elem(Threads.get(actor(ctx), thread.id), 1)
   end
 
+  # A workspace thread with its opening, as every one has: this one its
+  # person's own, asked beside no chat, and ended.
   defp workspace!(ctx, title, state) do
-    Arca.Repo.insert!(%Thread{
-      id: Prima.UUID7.generate_id("thread"),
-      athanor_id: ctx.athanor_id,
-      created_by: ctx.user_id,
-      kind: "workspace",
-      title: title,
-      workspace_state: state,
-      workspace_outcome: if(state != "open", do: state)
-    })
+    thread =
+      Arca.Repo.insert!(%Thread{
+        id: Prima.UUID7.generate_id("thread"),
+        athanor_id: ctx.athanor_id,
+        created_by: ctx.user_id,
+        kind: "workspace",
+        title: title,
+        workspace_state: state,
+        workspace_outcome: if(state != "open", do: state)
+      })
+
+    {:ok, _opening} =
+      Arca.Instance.bind(ctx.instance, fn ->
+        Arca.Repo.locking_transaction(fn ->
+          Threads.insert_message!(actor(ctx), thread, %{
+            kind: "opening",
+            author: ctx.user_id,
+            sent_by: "person",
+            status: "error",
+            content: title
+          })
+        end)
+      end)
+
+    thread
   end
 
   # The person's answer in `thread`: their canvas dismisses each card that

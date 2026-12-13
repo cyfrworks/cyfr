@@ -1141,7 +1141,8 @@ defmodule Aqua.LoopTest do
           sent_by: "aqua",
           addressee: name,
           status: "pending",
-          content: text
+          content: text,
+          payload: %{"from_turn" => Cyfr.Test.Asking.turn!(ctx, thread.id)}
         },
         request: %{
           member: name,

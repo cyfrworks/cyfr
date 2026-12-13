@@ -1226,7 +1226,8 @@ defmodule Aqua.ScheduleTurnsTest do
             sent_by: "aqua",
             addressee: member,
             status: "pending",
-            content: task
+            content: task,
+            payload: %{"from_turn" => Cyfr.Test.Asking.turn!(ctx, room.id)}
           },
           request: %{
             member: member,
@@ -2017,7 +2018,8 @@ defmodule Aqua.ScheduleTurnsTest do
             sent_by: "aqua",
             addressee: member,
             status: "pending",
-            content: task
+            content: task,
+            payload: %{"from_turn" => Cyfr.Test.Asking.turn!(ctx, room.id)}
           },
           request: %{
             member: member,

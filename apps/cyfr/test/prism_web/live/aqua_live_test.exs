@@ -6770,7 +6770,8 @@ defmodule PrismWeb.AquaLiveTest do
           sent_by: "aqua",
           addressee: thread.agent,
           status: "pending",
-          content: task
+          content: task,
+          payload: %{"from_turn" => Cyfr.Test.Asking.turn!(ctx, room.id)}
         },
         request: %{
           member: thread.agent,

@@ -36,7 +36,7 @@ defmodule Aqua.ScheduleTurns do
   own consumer starts it.
 
   Each is sent through the thread's runner (`Aqua.Runner.send_message/5`), beside the chat the schedule was
-  made beside, which its row keeps (`Arca.Schemas.CronSchedule.reach/1`)
+  made beside, which its row keeps (`Arca.CronSchedule.reach/1`)
   as the schedule's person under the `schedule` origin
   (`Sanctum.Tenancy.continuation/3`), with the occurrence's id and its
   claimant as the message's `client_id`: a second send of the same claim
@@ -235,7 +235,7 @@ defmodule Aqua.ScheduleTurns do
     with {:ok, ctx} <- person(instance, claim),
          {:ok, line} <- line(claim),
          {:ok, thread_id} <- thread(ctx, claim),
-         {:ok, reach} <- Arca.Schemas.CronSchedule.reach(claim.beside) do
+         {:ok, reach} <- Arca.CronSchedule.reach(claim.beside) do
       ctx
       |> Runner.send_message(thread_id, Opus.schedule_fire_text(claim.maker, line), reach,
         standing: is_binary(claim.thread_id),

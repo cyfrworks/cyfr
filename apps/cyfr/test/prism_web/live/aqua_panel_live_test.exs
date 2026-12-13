@@ -3905,7 +3905,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
       # The name's account appears, and the person is added from the chat.
       Sanctum.Test.RegistryStub.handles!(%{dave.namespace => identifier}, dir.url)
       chat = child!(panel, "chat-thread-" <> garden.id)
+      # The add is its ask's, answered on the panel's layer.
       chat |> form("#shared-add", %{"person" => "@#{dave.namespace}"}) |> render_submit()
+      render(panel)
+      answer_ask(panel, "system-layer-panel")
       render_async(chat, 5_000)
       assert has_element?(chat, "#shared-flash-info", "Added.")
 

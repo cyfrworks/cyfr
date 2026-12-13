@@ -188,7 +188,8 @@ defmodule Aqua.ProgramTest do
             sent_by: "aqua",
             addressee: "claude-code",
             status: "pending",
-            content: "Review the plan."
+            content: "Review the plan.",
+            payload: %{"from_turn" => Cyfr.Test.Asking.turn!(ctx, room.id)}
           },
           request: %{
             member: "claude-code",
@@ -316,7 +317,8 @@ defmodule Aqua.ProgramTest do
             sent_by: "aqua",
             addressee: "claude-code",
             status: "pending",
-            content: "Review the plan."
+            content: "Review the plan.",
+            payload: %{"from_turn" => Cyfr.Test.Asking.turn!(ctx, room.id)}
           },
           request: %{
             member: "claude-code",
@@ -914,7 +916,8 @@ defmodule Aqua.ProgramTest do
             sent_by: "aqua",
             addressee: "claude-code",
             status: "pending",
-            content: "Tidy the notes."
+            content: "Tidy the notes.",
+            payload: %{"from_turn" => Cyfr.Test.Asking.turn!(ctx, room.id)}
           },
           request: %{
             member: "claude-code",

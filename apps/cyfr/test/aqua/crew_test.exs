@@ -4835,11 +4835,13 @@ defmodule Aqua.CrewTest do
                 workspace_state: "open"
               })
 
-            # Every workspace thread has its opening; this one its person's.
+            # Every workspace thread has its opening; this one its person's,
+            # ended.
             Threads.insert_message!(actor(ctx), thread, %{
               kind: "opening",
               author: ctx.user_id,
               sent_by: "person",
+              status: "error",
               content: "write the moon report"
             })
 

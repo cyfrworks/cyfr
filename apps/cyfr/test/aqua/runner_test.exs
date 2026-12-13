@@ -1059,7 +1059,8 @@ defmodule Aqua.RunnerTest do
           sent_by: "aqua",
           addressee: "planner",
           status: "pending",
-          content: "plan"
+          content: "plan",
+          payload: %{"from_turn" => Cyfr.Test.Asking.turn!(ctx, thread.id)}
         },
         request: %{
           member: "planner",
