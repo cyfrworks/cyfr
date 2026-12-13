@@ -390,16 +390,16 @@ defmodule Emissary.MCP.RouterTest do
       # the entry as one made through its operation does, so no earlier
       # test's list is read, and the entry goes with the server, so no
       # later test reads this one.
-      Emissary.External.Proxy.invalidate_external_tools_cache(ctx)
+      Opus.ToolServers.Proxy.invalidate_external_tools_cache(ctx)
 
       on_exit(fn ->
-        Emissary.External.ServerSupervisor.stop(
+        Opus.ToolServers.ServerSupervisor.stop(
           Arca.Test.SuiteBoot.instance(),
           name,
           ctx.athanor_id
         )
 
-        Emissary.External.Proxy.invalidate_external_tools_cache(ctx)
+        Opus.ToolServers.Proxy.invalidate_external_tools_cache(ctx)
       end)
     end
 

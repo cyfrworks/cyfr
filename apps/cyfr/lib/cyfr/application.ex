@@ -45,7 +45,7 @@ defmodule Cyfr.Application do
     # release holds, before the endpoint routes anything to one.
     Prima.Caps.install!(Sanctum.Tenancy.Caps)
     Sanctum.Consent.Entries.install!(Compendium.ConsentFacts)
-    Sanctum.Proxy.install!(Emissary.External.Proxy)
+    Sanctum.Proxy.install!(Opus.ToolServers.Proxy)
     Opus.Packs.install!(Aqua.Files.Packs)
 
     Arca.Storage.UnitLocator.install!(%{
@@ -533,8 +533,7 @@ defmodule Cyfr.Application do
     Compendium.Supervisor,
     Opus.Supervisor,
     Opus.Programs,
-    Aqua.Supervisor,
-    Emissary.Supervisor
+    Aqua.Supervisor
   ]
 
   @doc """
@@ -726,7 +725,9 @@ defmodule Cyfr.Application do
       # every read passes the index's barrier, so nothing waits on this
       # child to be right. 5 s: its terminate detaching its handler.
       Supervisor.child_spec(Aqua.Files.Index, shutdown: 5_000),
-      Emissary.Supervisor,
+      # The inbound `/mcp` calls' tasks (`Emissary.MCP.Router`). 30 s: the
+      # longest call it lets finish.
+      Supervisor.child_spec({Task.Supervisor, name: Emissary.TaskSupervisor}, shutdown: 30_000),
       # Recurring runs: the runs the scheduler fires are
       # tasks of their own, monitored by it. Last among the domains, so a
       # fire never reaches a tree that is not up, and the first to stop at

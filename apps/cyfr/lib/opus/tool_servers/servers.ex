@@ -1,22 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Emissary.External.Servers do
+defmodule Opus.ToolServers.Servers do
   @moduledoc """
   What a stored `connections` row means as a live connection.
 
   A connection is a name, a URL, its header templates, an optional
-  timeout and an epoch; a running `Emissary.External.Server` needs those
+  timeout and an epoch; a running `Opus.ToolServers.Server` needs those
   and the athanor it belongs to. Turning one into the other is the only
   thing both halves of the connections share — the `connections` tool
-  (`Emissary.External.Provider`) builds a config to create, test or refresh
-  a server, and `Emissary.External.Proxy` builds one to discover and
+  (`Opus.ToolServers.Provider`) builds a config to create, test or refresh
+  a server, and `Opus.ToolServers.Proxy` builds one to discover and
   dispatch its tools. They must build the same config from the same row, so
   they build it here.
 
   Note what this does *not* do: `server_config/2` leaves `vault:<name>`
   header templates as written. Resolving them against the vault happens
-  inside `Emissary.External.Server.resolve_headers/2`, at the moment of
+  inside `Opus.ToolServers.Server.resolve_headers/2`, at the moment of
   the call, so a credential never sits in a config map being passed around.
   """
 
@@ -29,7 +29,7 @@ defmodule Emissary.External.Servers do
   def default_timeout_ms, do: @default_timeout_ms
 
   @doc """
-  The keyword config `Emissary.External.ServerSupervisor.ensure_started/1`
+  The keyword config `Opus.ToolServers.ServerSupervisor.ensure_started/1`
   takes, from a stored connection: its id, name, epoch, url, header
   templates and timeout.
   """
@@ -57,9 +57,9 @@ defmodule Emissary.External.Servers do
   """
   @spec ensure_started(map(), Context.t()) :: {:ok, [map()]} | {:error, term()}
   def ensure_started(connection, %Context{} = ctx) do
-    case Emissary.External.ServerSupervisor.ensure_started(server_config(connection, ctx)) do
+    case Opus.ToolServers.ServerSupervisor.ensure_started(server_config(connection, ctx)) do
       {:ok, _pid} ->
-        Emissary.External.Server.get_tools(ctx.instance, connection.name, ctx.athanor_id)
+        Opus.ToolServers.Server.get_tools(ctx.instance, connection.name, ctx.athanor_id)
 
       {:error, reason} ->
         {:error, reason}

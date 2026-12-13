@@ -30,7 +30,7 @@ defmodule Emissary.IntegrationTest do
           "method" => "tools/call",
           "params" => %{
             "name" => "system",
-            "arguments" => %{"action" => "status", "scope" => "emissary"}
+            "arguments" => %{"action" => "status", "scope" => "opus"}
           }
         })
 
@@ -198,7 +198,7 @@ defmodule Emissary.IntegrationTest do
       result1 = json_response(conn1, 200)
       assert result1["id"] == 2
 
-      # Call 2: status emissary
+      # Call 2: status opus
       conn2 =
         conn
         |> recycle()
@@ -209,7 +209,7 @@ defmodule Emissary.IntegrationTest do
           "method" => "tools/call",
           "params" => %{
             "name" => "system",
-            "arguments" => %{"action" => "status", "scope" => "emissary"}
+            "arguments" => %{"action" => "status", "scope" => "opus"}
           }
         })
 

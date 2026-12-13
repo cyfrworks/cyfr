@@ -257,7 +257,7 @@ defmodule Emissary.Web.MCPSessionDoorTest do
 
       # Its connect validates the saved address again, under today's policy.
       # Two checks hold this refusal: the connect's own validation and the
-      # egress pin on every request it sends (`Emissary.External.Server`).
+      # egress pin on every request it sends (`Opus.ToolServers.Server`).
       # Weakening either alone leaves the answer standing, so this proves
       # the pair, not the first check by itself.
       assert %{"status" => "error", "error" => error} =

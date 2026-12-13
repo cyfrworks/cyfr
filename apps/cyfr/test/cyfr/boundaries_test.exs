@@ -1574,7 +1574,7 @@ defmodule Cyfr.BoundariesTest do
         {"apps/sanctum/lib/sanctum/gate/planted.ex",
          CodeLines.aliases(~S'''
          defmodule Sanctum.Gate.Planted do
-           alias Emissary.External.Proxy
+           alias Opus.ToolServers.Proxy
            def a(ctx), do: Proxy.list_external_tools(ctx)
            def b(i), do: Aqua.Runner.subscribe(i, "ath", "t")
            def c, do: Task.Supervisor.async_nolink(Emissary.TaskSupervisor, fn -> :ok end)
@@ -1588,7 +1588,7 @@ defmodule Cyfr.BoundariesTest do
 
       assert Enum.sort(Boundaries.dependency_violations(:sanctum, planted, contracts_modules())) ==
                [
-                 "apps/sanctum/lib/sanctum/gate/planted.ex:2 names Emissary.External.Proxy (host); " <>
+                 "apps/sanctum/lib/sanctum/gate/planted.ex:2 names Opus.ToolServers.Proxy (host); " <>
                    may,
                  "apps/sanctum/lib/sanctum/gate/planted.ex:4 names Aqua.Runner (host); " <> may,
                  "apps/sanctum/lib/sanctum/gate/planted.ex:5 names Emissary.TaskSupervisor (host); " <>
@@ -1912,7 +1912,7 @@ defmodule Cyfr.BoundariesTest do
            def roster(ctx), do: Aqua.roster(ctx)
            def run(ctx, ref), do: Opus.authority_for(ctx, :default, ref)
            def admit(ctx, ref), do: Opus.Admission.authority_for(ctx, :default, ref, [])
-           def proxy, do: Emissary.External.Proxy
+           def router, do: Emissary.MCP.Router
          end
          ''')}
       ]
@@ -1921,7 +1921,7 @@ defmodule Cyfr.BoundariesTest do
         "Aqua" => ["Aqua"],
         "Compendium" => ["Compendium", "Compendium.Provisioning"],
         "Opus" => ["Opus", "Opus.Admission"],
-        "Emissary" => ["Emissary.External"]
+        "Emissary" => ["Emissary.MCP"]
       }
 
       for {into, row} <- rows do
@@ -2116,7 +2116,7 @@ defmodule Cyfr.BoundariesTest do
         assert port.written_at_boot_by == "Cyfr.Application"
       end
 
-      assert %{declared_by: :sanctum, implemented_by: "Emissary.External.Proxy"} =
+      assert %{declared_by: :sanctum, implemented_by: "Opus.ToolServers.Proxy"} =
                Enum.find(Boundaries.ports(), &(&1.behaviour == "Sanctum.Proxy"))
 
       # Opus mounts Aqua's packs in a program session and never names Aqua.
@@ -2146,7 +2146,7 @@ defmodule Cyfr.BoundariesTest do
       assert installed == [
                {"Prima.Caps", Sanctum.Tenancy.Caps},
                {"Sanctum.Consent.Entries", Compendium.ConsentFacts},
-               {"Sanctum.Proxy", Emissary.External.Proxy},
+               {"Sanctum.Proxy", Opus.ToolServers.Proxy},
                {"Opus.Packs", Aqua.Files.Packs},
                {"Arca.Storage.UnitLocator",
                 %{"aqua" => Aqua.Files.Path, "entries" => Compendium.EntryPath}},
@@ -2882,19 +2882,19 @@ defmodule Cyfr.BoundariesTest.CompilerPlants do
     )
   end
 
-  test "a struct match on a surface struct in the gate", %{copy: copy} do
+  test "a struct match on a host struct in the gate", %{copy: copy} do
     assert_refused(
       copy,
       "sanctum",
       "sanctum/gate/boundary_plant.ex",
       """
       defmodule Sanctum.Gate.BoundaryPlant do
-        def plant?(%Emissary.External.Server.State{}), do: true
+        def plant?(%Opus.ToolServers.Server.State{}), do: true
         def plant?(_other), do: false
       end
       """,
       [
-        "struct Emissary.External.Server.State is undefined"
+        "struct Opus.ToolServers.Server.State is undefined"
       ]
     )
   end

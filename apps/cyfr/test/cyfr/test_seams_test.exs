@@ -61,7 +61,6 @@ defmodule Cyfr.TestSeamsTest do
       :program_idle_ms,
       :execution_archive_watch_enabled,
       :execution_sweeper_enabled,
-      :external_server_reconciler_enabled,
       :memory_enabled,
       :nudge_enabled,
       :provisioning_boot_enabled,
@@ -72,6 +71,7 @@ defmodule Cyfr.TestSeamsTest do
       :status_watch_enabled,
       :thread_recovery,
       :tincture_rate_limit_max,
+      :tool_server_reconciler_enabled,
       :worker_watch_enabled
     ],
     sanctum: [

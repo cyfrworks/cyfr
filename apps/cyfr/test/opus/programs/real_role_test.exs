@@ -22,7 +22,7 @@ defmodule Opus.Programs.RealRoleTest do
      at the earlier generation is refused `stale_control`. Kept folders
      and their bytes survive.
   3. The neighbour's sweep: A's row gone from A's file with no word of
-     it, the reconciler's sweep (`Emissary.External.Reconciler.sweep_homes/0`)
+     it, the reconciler's sweep (`Opus.ToolServers.Reconciler.sweep_homes/0`)
      leaves B's folder of the same local id, and its retire of A's folder
      records nothing in the host's ledger. That the retire lands is its
      own case: the sweep retires the folder under the athanor the role
@@ -238,7 +238,7 @@ defmodule Opus.Programs.RealRoleTest do
     # ── step 3: the neighbour's sweep ───────────────────────────────────
     swept_at = System.os_time(:second)
     forget_row!(a, server)
-    assert :ok = Emissary.External.Reconciler.sweep_homes()
+    assert :ok = Opus.ToolServers.Reconciler.sweep_homes()
 
     eventually("the sweep's retire of A's folder to reach the role", fn ->
       Enum.any?(Map.keys(:sys.get_state(box2).homes), &match?({_athanor, ^a_folder}, &1)) or
@@ -315,7 +315,7 @@ defmodule Opus.Programs.RealRoleTest do
     end)
 
     forget_row!(a, server)
-    assert :ok = Emissary.External.Reconciler.sweep_homes()
+    assert :ok = Opus.ToolServers.Reconciler.sweep_homes()
 
     eventually("the sweep to retire A's folder", fn ->
       not Map.has_key?(kept(ctx), a_folder)

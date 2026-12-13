@@ -96,7 +96,7 @@ defmodule Cyfr.Test.Sandbox do
     Aqua.TaskSupervisor,
     Prism.TaskSupervisor,
     Emissary.TaskSupervisor,
-    Opus.Programs.Mcp.TaskSupervisor,
+    Opus.ToolServers.TaskSupervisor,
     Emissary.Web.TaskSupervisor,
     Sanctum.Gate.TaskSupervisor,
     Sanctum.ProvisioningSupervisor,
@@ -106,7 +106,7 @@ defmodule Cyfr.Test.Sandbox do
     Sanctum.TaskSupervisor,
     Opus.TaskSupervisor,
     Compendium.Builds.TaskSupervisor,
-    Emissary.External.ServerSupervisor,
+    Opus.ToolServers.ServerSupervisor,
     Opus.Programs.Mcp.Supervisor,
     # A program brain's harness writes through its brain holder, which
     # ends with it: the harnesses go first. Each browser and brain holder

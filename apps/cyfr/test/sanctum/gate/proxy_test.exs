@@ -44,9 +44,9 @@ end
 
 defmodule Sanctum.Gate.ProxyTest do
   @moduledoc """
-  The proxied-tool port: declared by the gate, implemented by the
-  transport, written once at boot, and the only way the operation table
-  reaches the tools an athanor's external servers define.
+  The proxied-tool port: declared by the gate, implemented by Opus's
+  outside tool servers, written once at boot, and the only way the
+  operation table reaches the tools an athanor's external servers define.
 
   The port owns a `:persistent_term`, so these cases are synchronous and
   put back the implementation the boot installed.
@@ -64,11 +64,11 @@ defmodule Sanctum.Gate.ProxyTest do
     :ok
   end
 
-  test "the one implementation is the transport's external half, and it declares the port" do
-    assert Proxy.impl!() == Emissary.External.Proxy
+  test "the one implementation is Opus's tool servers', and it declares the port" do
+    assert Proxy.impl!() == Opus.ToolServers.Proxy
 
     behaviours =
-      Emissary.External.Proxy.__info__(:attributes)
+      Opus.ToolServers.Proxy.__info__(:attributes)
       |> Keyword.get_values(:behaviour)
       |> List.flatten()
 
@@ -89,7 +89,7 @@ defmodule Sanctum.Gate.ProxyTest do
       end
     end
 
-    assert Proxy.impl!() == Emissary.External.Proxy
+    assert Proxy.impl!() == Opus.ToolServers.Proxy
   end
 
   describe "the operation table asks the installed port" do
@@ -175,8 +175,8 @@ defmodule Sanctum.Gate.ProxyTest do
       assert_receive {:control, "hello", %{"g" => 1}, _fields}, 2_000
       assert_receive {:control, "reconcile", %{"keep" => []}, _fields}, 2_000
 
-      Emissary.External.Proxy.invalidate_external_tools_cache(ctx)
-      on_exit(fn -> Emissary.External.Proxy.invalidate_external_tools_cache(ctx) end)
+      Opus.ToolServers.Proxy.invalidate_external_tools_cache(ctx)
+      on_exit(fn -> Opus.ToolServers.Proxy.invalidate_external_tools_cache(ctx) end)
 
       {:ok, ctx: ctx, fake: fake}
     end
@@ -307,7 +307,7 @@ defmodule Sanctum.Gate.ProxyTest do
       on_exit(fn -> :telemetry.detach(handler) end)
 
       Process.put(:replace_armed, true)
-      listings = Emissary.External.Proxy.list_external_tools(ctx, ["dup"])
+      listings = Opus.ToolServers.Proxy.list_external_tools(ctx, ["dup"])
       program = Process.get(:replacement)
       assert %{id: _} = program
 
@@ -317,8 +317,8 @@ defmodule Sanctum.Gate.ProxyTest do
       refute_received :replaced_connection_asked
 
       assert Registry.lookup(
-               Emissary.External.ServerRegistry,
-               Emissary.External.Server.key(ctx.instance, "dup", ctx.athanor_id)
+               Opus.ToolServers.ServerRegistry,
+               Opus.ToolServers.Server.key(ctx.instance, "dup", ctx.athanor_id)
              ) == []
 
       Opus.Programs.Mcp.stop(ctx.instance, "dup", ctx.athanor_id)
@@ -377,13 +377,13 @@ defmodule Sanctum.Gate.ProxyTest do
 
         on_exit(fn -> :telemetry.detach(handler) end)
 
-        assert Emissary.External.Proxy.list_external_tools(ctx, [name]) == []
+        assert Opus.ToolServers.Proxy.list_external_tools(ctx, [name]) == []
         assert :atomics.get(armed, 1) == 1
 
         for {pid, _registration} <-
               Registry.lookup(
-                Emissary.External.ServerRegistry,
-                Emissary.External.Server.key(ctx.instance, name, ctx.athanor_id)
+                Opus.ToolServers.ServerRegistry,
+                Opus.ToolServers.Server.key(ctx.instance, name, ctx.athanor_id)
               ),
             do: refute(Process.alive?(pid))
 
@@ -424,7 +424,7 @@ defmodule Sanctum.Gate.ProxyTest do
 
       on_exit(fn -> :telemetry.detach(handler) end)
 
-      assert Emissary.External.Proxy.list_external_tools(ctx, [name]) == []
+      assert Opus.ToolServers.Proxy.list_external_tools(ctx, [name]) == []
       assert :atomics.get(armed, 1) == 1
 
       for {pid, _registration} <-
