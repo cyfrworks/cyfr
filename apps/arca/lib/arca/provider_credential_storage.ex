@@ -74,36 +74,59 @@ defmodule Arca.ProviderCredentialStorage do
       updated_at: now
     }
 
+    # A set over a stored client is a new client: it takes a new id, so an
+    # act decided over the one before it (`delete/3`) never takes it.
     Arca.Repo.insert_all(OauthProviderCredential, [row],
-      on_conflict: {:replace, [:payload_ciphertext, :created_by, :updated_at]},
+      on_conflict: {:replace, [:id, :payload_ciphertext, :created_by, :updated_at]},
       conflict_target: [:athanor_id, :provider]
     )
 
     {:ok, :written}
   end
 
-  @spec delete(Prima.Actor.t(), String.t()) ::
-          :ok | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
-  def delete(%Prima.Actor{athanor_id: athanor_id} = actor, provider)
-      when is_binary(athanor_id) and athanor_id != "" and is_binary(provider) do
+  @doc """
+  Delete the client `id` of `provider` in the actor's athanor, the one its
+  caller was shown, in one statement: a client set over it since has
+  another id and is not deleted (`{:error, :replaced}`); no client of the
+  provider is `{:error, :not_found}`.
+  """
+  @spec delete(Prima.Actor.t(), String.t(), String.t()) ::
+          :ok
+          | {:error, :no_athanor | :not_found | :replaced | :database_error | :instance_closed}
+  def delete(%Prima.Actor{athanor_id: athanor_id} = actor, provider, id)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(provider) and is_binary(id) do
     Arca.Repo.Errors.on_file(actor, "ProviderCredentialStorage.delete", fn ->
-      query =
+      of_provider =
         from(c in OauthProviderCredential, where: c.provider == ^provider)
         |> where_athanor(athanor_id)
 
-      case Arca.Repo.delete_all(query) do
-        {0, _} -> {:error, :not_found}
-        {_, _} -> :ok
+      case Arca.Repo.delete_all(where(of_provider, [c], c.id == ^id)) do
+        {0, _} ->
+          if Arca.Repo.exists?(of_provider), do: {:error, :replaced}, else: {:error, :not_found}
+
+        {_, _} ->
+          :ok
       end
     end)
     |> Arca.Data.project()
   end
 
-  def delete(%Prima.Actor{}, _provider), do: {:error, :no_athanor}
+  def delete(%Prima.Actor{}, _provider, _id), do: {:error, :no_athanor}
 
-  @doc "The athanor's rows, by provider name — never the ciphertext."
+  @doc """
+  The athanor's rows, by provider name, each by its id (a set over a
+  client gives it a new one) — never the ciphertext.
+  """
   @spec list(Prima.Actor.t()) ::
-          {:ok, [%{provider: String.t(), created_by: String.t() | nil, updated_at: DateTime.t()}]}
+          {:ok,
+           [
+             %{
+               id: String.t(),
+               provider: String.t(),
+               created_by: String.t() | nil,
+               updated_at: DateTime.t()
+             }
+           ]}
           | {:error, :no_athanor | :database_error | :instance_closed}
   def list(%Prima.Actor{athanor_id: athanor_id} = actor)
       when is_binary(athanor_id) and athanor_id != "" do
@@ -111,7 +134,12 @@ defmodule Arca.ProviderCredentialStorage do
       rows =
         from(c in OauthProviderCredential,
           order_by: [asc: c.provider],
-          select: %{provider: c.provider, created_by: c.created_by, updated_at: c.updated_at}
+          select: %{
+            id: c.id,
+            provider: c.provider,
+            created_by: c.created_by,
+            updated_at: c.updated_at
+          }
         )
         |> where_athanor(athanor_id)
         |> Arca.Repo.all()

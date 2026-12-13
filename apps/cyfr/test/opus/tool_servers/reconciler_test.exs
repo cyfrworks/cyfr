@@ -454,7 +454,10 @@ defmodule Opus.ToolServers.ReconcilerTest do
     {:ok, _} =
       Sanctum.TestContext.confirming(
         ctx,
-        &Vault.rebind(&1, %{id: entry.id, destination: @destination})
+        &Vault.rebind(&1, %{
+          id: entry.id,
+          destination: Map.merge(@destination, %{"methods" => nil, "paths" => nil})
+        })
       )
 
     sync_reconciler()

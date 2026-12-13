@@ -36,20 +36,20 @@ defmodule Sanctum.ProviderCredentials do
   answers one of the standing refusals (`{:error, :not_standing}` for a
   revoked client).
 
-  `client_secret` may be nil — public OAuth clients have no secret.
+  `client_secret` may be nil — public OAuth clients have no secret. A
+  secret that is empty or white space alone is no secret, and is refused
+  as one left out is (`secret_needed/0`), so it never replaces a stored
+  one.
   """
   @spec put(Context.t(), String.t(), String.t(), String.t() | nil) :: :ok | {:error, term()}
   def put(%Context{} = ctx, provider, client_id, client_secret) do
     with {:ok, :interactive} <- Sanctum.Consent.Authz.authorize_interactive(ctx),
          :ok <- validate_provider(provider),
          :ok <- validate_client_id(client_id),
+         :ok <- validate_secret(client_secret),
          {:ok, hold} <- Sanctum.Issuance.device_hold(ctx),
-         :ok <-
-           Sanctum.Consent.Authz.confirm(ctx, :credential_entry, %{
-             operation: "oauth.set_client",
-             arguments: %{provider: provider, client_id: client_id, client_secret: client_secret},
-             resource: provider
-           }) do
+         {:ok, change} <- set_change(ctx, provider, client_id, client_secret),
+         :ok <- Sanctum.Consent.Authz.confirm(ctx, :credential_entry, change) do
       athanor_id = athanor!(ctx)
       payload = Jason.encode!(%{"client_id" => client_id, "client_secret" => client_secret})
 
@@ -73,14 +73,76 @@ defmodule Sanctum.ProviderCredentials do
     end
   end
 
-  @doc "Delete a provider's client credentials for the caller's athanor."
-  @spec delete(Context.t(), String.t()) :: :ok | {:error, term()}
-  def delete(%Context{} = ctx, provider) do
-    with {:ok, :interactive} <- Sanctum.Consent.Authz.authorize_interactive(ctx),
-         :ok <- validate_provider(provider) do
-      Arca.ProviderCredentialStorage.delete(actor!(ctx), provider)
+  @doc """
+  The refusal of a sign-in app's set that names no secret, or an empty
+  one, in a person's words: the owner's (`put/4`) and the operation's
+  for one left out (`Sanctum.Providers.OAuth`).
+  """
+  @spec secret_needed() :: String.t()
+  def secret_needed,
+    do:
+      "A sign-in app needs its secret, or the choice that it is a public client, " <>
+        "which has none."
+
+  @doc """
+  The change `put/4` confirms (`:credential_entry`): the provider's
+  client as named, with what it does to its secret as the person reads it
+  before the passkey (`stored`), told from what the provider holds now: a
+  stored secret, a stored public client, or nothing.
+  """
+  @spec set_change(Context.t(), String.t(), String.t(), String.t() | nil) ::
+          {:ok, map()} | {:error, term()}
+  def set_change(%Context{} = ctx, provider, client_id, client_secret) do
+    with {:ok, stored} <- stored(ctx, provider) do
+      {:ok,
+       %{
+         operation: "oauth.set_client",
+         arguments: %{provider: provider, client_id: client_id, client_secret: client_secret},
+         resource: provider,
+         details: secret_details(stored, client_secret)
+       }}
     end
   end
+
+  @doc """
+  Delete the client `id` of `provider` in the caller's athanor, the one
+  the caller was shown (`list/1` names each by its id): one set over it
+  since is not deleted (`{:error, :replaced}`).
+  """
+  @spec delete(Context.t(), String.t(), String.t()) :: :ok | {:error, term()}
+  def delete(%Context{} = ctx, provider, id) do
+    with {:ok, :interactive} <- Sanctum.Consent.Authz.authorize_interactive(ctx),
+         :ok <- validate_provider(provider) do
+      Arca.ProviderCredentialStorage.delete(actor!(ctx), provider, id)
+    end
+  end
+
+  @doc """
+  What deleting the client `id` of `provider` would take now, read from
+  the stored row: the provider and the app's client id, never its
+  secret, or `:unreadable` for a stored copy that does not unseal, which
+  `delete/3` removes all the same. One set over it since is
+  `{:error, :replaced}`, none `{:error, :not_found}`, as `delete/3`
+  refuses them. A tincture's request is described with it before its
+  person is asked, so it names nothing the request did not: the
+  provider, and whether its client is still the one named.
+  """
+  @spec removal(Context.t(), String.t(), String.t()) ::
+          {:ok, %{provider: String.t(), client_id: String.t() | :unreadable}}
+          | {:error, term()}
+  def removal(%Context{} = ctx, provider, id) when is_binary(id) do
+    with :ok <- validate_provider(provider),
+         {:ok, row} <- Arca.ProviderCredentialStorage.get(actor!(ctx), provider),
+         :ok <- same_client(row, id) do
+      case unseal(ctx.instance, row) do
+        {:ok, %{"client_id" => client_id}} -> {:ok, %{provider: provider, client_id: client_id}}
+        {:error, _unsealed} -> {:ok, %{provider: provider, client_id: :unreadable}}
+      end
+    end
+  end
+
+  defp same_client(%{id: id}, id), do: :ok
+  defp same_client(_row, _id), do: {:error, :replaced}
 
   @doc """
   The providers the caller's athanor has client credentials for — names,
@@ -128,6 +190,57 @@ defmodule Sanctum.ProviderCredentials do
   # Internal
   # ============================================================================
 
+  # What the provider holds now, for the card to say what a set does to
+  # its secret: a client with a secret (`:secret`), a public client
+  # (`:public`), a stored copy that does not unseal (`:unreadable`), which
+  # the set replaces, or none (`:none`). The secret is unsealed here and
+  # never leaves.
+  defp stored(ctx, provider) do
+    case Arca.ProviderCredentialStorage.get(actor!(ctx), provider) do
+      {:ok, row} ->
+        case unseal(ctx.instance, row) do
+          {:ok, %{"client_secret" => secret}} when is_binary(secret) -> {:ok, :secret}
+          {:ok, _public} -> {:ok, :public}
+          {:error, _unsealed} -> {:ok, :unreadable}
+        end
+
+      {:error, :not_found} ->
+        {:ok, :none}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  # The key names no secret, which the preview refuses.
+  defp secret_details(:secret, nil),
+    do: %{"stored" => "the stored one is removed: a public client has none"}
+
+  defp secret_details(:secret, _secret),
+    do: %{"stored" => "replaces the stored one, and is kept sealed"}
+
+  defp secret_details(:public, nil), do: %{"stored" => "none: a public client"}
+
+  defp secret_details(:public, _secret),
+    do: %{"stored" => "a new one, kept sealed: the client stored had none"}
+
+  defp secret_details(:unreadable, nil),
+    do: %{"stored" => "the stored one cannot be read, and is replaced: a public client has none"}
+
+  defp secret_details(:unreadable, _secret),
+    do: %{"stored" => "the stored one cannot be read, and is replaced"}
+
+  defp secret_details(:none, nil), do: %{"stored" => "none: a public client"}
+  defp secret_details(:none, _secret), do: %{"stored" => "kept sealed"}
+
+  defp validate_secret(nil), do: :ok
+
+  defp validate_secret(secret) when is_binary(secret) do
+    if String.trim(secret) == "", do: {:error, secret_needed()}, else: :ok
+  end
+
+  defp validate_secret(_other), do: {:error, secret_needed()}
+
   # The athanor every management path keys on, behind the tenant chokepoint.
   defp athanor!(%Context{} = ctx), do: Context.athanor!(ctx)
 
@@ -148,7 +261,9 @@ defmodule Sanctum.ProviderCredentials do
     else
       _ ->
         # Fail closed: an undecryptable or malformed blob is corruption or
-        # tampering, never something to fall through past.
+        # tampering, never something to fall through past. Only a card
+        # says it cannot be read (`stored/2`, `removal/3`), so a person can
+        # replace or remove it; nothing is read from it.
         {:error, "stored OAuth provider credentials for '#{row.provider}' failed to unseal"}
     end
   end

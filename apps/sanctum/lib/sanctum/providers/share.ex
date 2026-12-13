@@ -154,10 +154,25 @@ defmodule Sanctum.Providers.Share do
           [share_id, audience, thread_id, expected],
           [
             kind: :write,
+            describe: {__MODULE__, :described_audience},
+            # One sentence true of every direction: a narrowing is never
+            # worded as letting more people use it. The direction itself
+            # is the owner's fact (`Sanctum.Shares.audience_change/4`).
             words: %{
-              title: "Let more people use",
-              sentence: "More people may use it, each acting as you within its daily caps.",
-              labels: Map.put(card_labels(), "warnings", "Before you share")
+              title: "Change who may use",
+              sentence:
+                "Who it is offered to changes as listed, within its daily caps: a key is " <>
+                  "used by what each of them allows, and a tincture they visit runs as you.",
+              labels:
+                Map.merge(card_labels(), %{
+                  "warnings" => "Before you share",
+                  "direction" => "The change",
+                  "from" => "Offered to",
+                  "to" => "From now on offered to",
+                  "line" => "Its link is posted in",
+                  "visits" => "Visits that end",
+                  "visits_more" => "More visits that end"
+                })
             }
           ] ++ owner
         ),
@@ -175,7 +190,23 @@ defmodule Sanctum.Providers.Share do
           "Revoke a share at the audience it was shown with: the next request through it is " <>
             "refused, and a reagent that used it asks again at its next use",
           [share_id, expected],
-          [kind: :destructive, reduces_authority: true] ++ owner
+          [
+            kind: :destructive,
+            reduces_authority: true,
+            destroys: "share_id",
+            describe: {__MODULE__, :described_revoke},
+            words: %{
+              title: "Revoke the share",
+              sentence:
+                "The next request through it is refused, its visits end, and what was " <>
+                  "allowed to use it asks again.",
+              labels: %{
+                "shared" => "Shared",
+                "offered_to" => "Offered to",
+                "visits" => "Visits ended"
+              }
+            }
+          ] ++ owner
         ),
         Operation.new(
           "share",
@@ -244,8 +275,11 @@ defmodule Sanctum.Providers.Share do
       }
 
       case Shares.set_audience(ctx, params) do
-        {:ok, changed} -> {:ok, %{status: "updated", share_id: id, changed: changed == :changed}}
-        {:error, reason} -> {:error, fmt(reason)}
+        {:ok, change} ->
+          {:ok, Map.merge(%{status: "updated", share_id: id}, change_answer(change))}
+
+        {:error, reason} ->
+          {:error, fmt(reason)}
       end
     end
   end
@@ -268,8 +302,11 @@ defmodule Sanctum.Providers.Share do
       when is_binary(id) do
     with {:ok, expected} <- expected("revoke", args) do
       case Shares.revoke(ctx, id, expected) do
-        :ok -> {:ok, %{status: "revoked", share_id: id}}
-        {:error, reason} -> {:error, fmt(reason)}
+        {:ok, revoked} ->
+          {:ok, Map.merge(%{status: "revoked", share_id: id}, revoked_answer(revoked))}
+
+        {:error, reason} ->
+          {:error, fmt(reason)}
       end
     end
   end
@@ -303,6 +340,78 @@ defmodule Sanctum.Providers.Share do
   # The names a share's card shows (`Sanctum.Shares`): the audience and
   # its chat, and a tincture's reagents and its owner's standing answers by
   # kind.
+  # ---------------------------------------------------------------------------
+  # What a move or a revoke takes, before and after
+  # ---------------------------------------------------------------------------
+
+  @doc false
+  # What moving the share would take now, as its owner reads it
+  # (`Sanctum.Shares.audience_change/4`), for a tincture's request card to
+  # show; and, from what the move answered, what it took.
+  def described_audience(%Context{} = ctx, %{"share_id" => id} = args) when is_binary(id) do
+    with {:ok, expected} <- expected("set_audience", args) do
+      audience = %{audience: args["audience"], thread_id: args["thread_id"]}
+
+      case Shares.audience_change(ctx, id, audience, expected) do
+        {:ok, change} -> {:ok, %{details: Shares.change_details(change), takes: %{}}}
+        {:error, reason} -> {:error, fmt(reason)}
+      end
+    end
+  end
+
+  def described_audience(_ctx, _args),
+    do: {:error, {:invalid_argument, "set_audience requires share_id"}}
+
+  @doc false
+  def described_audience(_ctx, _args, %{direction: _, from: _, to: _} = moved) do
+    kept = Map.take(moved, [:direction, :from, :to, :line, :visits])
+    {:ok, %{details: Shares.change_details(kept), kept: kept}}
+  end
+
+  def described_audience(_ctx, _args, _other), do: {:error, :unreadable}
+
+  @doc false
+  # What revoking the share would take now: the thing shared, by its name,
+  # and who it is offered to; and, after, what the revoke took.
+  def described_revoke(%Context{} = ctx, %{"share_id" => id} = args) when is_binary(id) do
+    with {:ok, expected} <- expected("revoke", args) do
+      case Shares.revocation(ctx, id, expected) do
+        {:ok, %{shared: shared, audience: offered_to}} ->
+          {:ok, %{details: %{"shared" => shared, "offered_to" => offered_to}, takes: %{}}}
+
+        {:error, reason} ->
+          {:error, fmt(reason)}
+      end
+    end
+  end
+
+  def described_revoke(_ctx, _args), do: {:error, {:invalid_argument, "revoke requires share_id"}}
+
+  @doc false
+  def described_revoke(_ctx, _args, %{shared: _, offered_to: _, visits: _} = revoked) do
+    kept = Map.take(revoked, [:shared, :offered_to, :visits])
+
+    {:ok,
+     %{
+       details: %{
+         "shared" => kept.shared,
+         "offered_to" => kept.offered_to,
+         "visits" => lines(kept.visits)
+       },
+       kept: kept
+     }}
+  end
+
+  def described_revoke(_ctx, _args, _other), do: {:error, :unreadable}
+
+  defp change_answer(change), do: %{change | direction: Atom.to_string(change.direction)}
+
+  defp revoked_answer(%{shared: shared, audience: audience, visits: visits}),
+    do: %{shared: shared, offered_to: audience, visits: visits}
+
+  defp lines([]), do: "none"
+  defp lines(lines), do: lines
+
   defp card_labels do
     %{
       "audience" => "Shared with",

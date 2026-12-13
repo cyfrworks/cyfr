@@ -38,7 +38,7 @@ defmodule Sanctum.ProseErrorInventoryTest do
      "Sanctum.ProviderCredentials.validate_provider/1"} => 2,
     {"apps/sanctum/lib/sanctum/providers/athanor.ex", "Sanctum.Providers.Athanor.handle/2"} => 1,
     {"apps/sanctum/lib/sanctum/providers/key.ex", "Sanctum.Providers.Key.handle/2"} => 8,
-    {"apps/sanctum/lib/sanctum/providers/oauth.ex", "Sanctum.Providers.OAuth.handle/2"} => 3,
+    {"apps/sanctum/lib/sanctum/providers/oauth.ex", "Sanctum.Providers.OAuth.handle/2"} => 1,
     {"apps/sanctum/lib/sanctum/providers/system.ex", "Sanctum.Providers.System.handle/3"} => 5,
     {"apps/sanctum/lib/sanctum/providers/system.ex", "Sanctum.Providers.System.handle_notify/2"} =>
       3,

@@ -254,7 +254,7 @@ defmodule Cyfr.GoneEntryWordsTest do
        %{person: person, work: work, run: run} do
     {ctx, opts} = origin(person, :key)
     assert :ok = Opus.Admission.connection(person, "Work")
-    assert :ok = Sanctum.Vault.delete(person, work.id)
+    assert {:ok, _took} = Sanctum.Vault.delete(person, work.id)
     assert {:error, :connection_not_granted} = Opus.Admission.connection(person, "Work")
 
     assert {:ok, %{output: [%{"err" => %{"refused" => %{"kind" => "connection_not_granted"}}}]}} =

@@ -181,7 +181,8 @@ defmodule Arca.FileOffers do
   `{:error, {:outside_data, path}}` for a path not under `data/`;
   `{:error, :duplicate_filename}` for two files of one name;
   `{:error, {:too_large, filename}}` for a file over
-  `Arca.Files.max_write/0`; `{:error, :not_shared}` when the two share no
+  `Arca.Files.max_write/0`; `{:error, :not_a_person}` when no person row
+  holds the recipient's id; `{:error, :not_shared}` when the two share no
   active athanor and no active shared thread; the sender's storage cap's
   refusal; and a read's own error. The rows are written under the two
   people's and the sender's athanor's locks, the head of
@@ -1089,12 +1090,13 @@ defmodule Arca.FileOffers do
       from(a in Athanor, where: a.id == ^athanor_id, select: a.status)
       |> Arca.Repo.one()
 
-    # A person with no row has nothing to hold and no standing to lose;
-    # their seats in shared threads are what `shared/2` reads next. An
-    # athanor with no row is no athanor to offer from.
+    # A missing row is no person: a sender with none has no standing, and
+    # a recipient with none is no person of this CYFR, refused before any
+    # seat is read. An athanor with no row is no athanor to offer from.
     cond do
-      Map.get(people, sender, "active") != "active" -> {:error, :denied}
-      Map.get(people, recipient, "active") != "active" -> {:error, :not_shared}
+      Map.get(people, sender) != "active" -> {:error, :denied}
+      not Map.has_key?(people, recipient) -> {:error, :not_a_person}
+      Map.fetch!(people, recipient) != "active" -> {:error, :not_shared}
       is_nil(athanor) -> {:error, :no_athanor}
       athanor != "active" -> {:error, :athanor_archived}
       true -> :ok

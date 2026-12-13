@@ -953,7 +953,7 @@ defmodule Sanctum.QuestionsTest do
                ask.(elsewhere.name, :interactive)
 
       assert {:ok, _affected} = Sanctum.Vault.revoke(person.ctx, revoked.id)
-      assert :ok = Sanctum.Vault.delete(person.ctx, deleted.id)
+      assert {:ok, _took} = Sanctum.Vault.delete(person.ctx, deleted.id)
 
       for gone <- [revoked.name, deleted.name] do
         assert {:pending, asked} = ask.(gone, :interactive)

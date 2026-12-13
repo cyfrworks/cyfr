@@ -223,6 +223,44 @@ defmodule Sanctum.Shares do
     end
   end
 
+  @typedoc """
+  What moving a share to another audience takes, read before the move
+  (`audience_change/4`) and answered after it (`set_audience/2`): its
+  `direction` (`unchanged`, `wider` to everyone, `moved` from one chat to
+  another, `narrower` from everyone to a chat), who it was offered to
+  (`from`) and will be (`to`), each as `audience_named/2` says it, the
+  chat its line is written in (`line`, a tincture share moved onto a chat
+  it did not name; nil otherwise), and the people whose visits it ends
+  (`visits`), each by the name people are shown each other by
+  (`Sanctum.Tenancy.Users.public_name/2`).
+  """
+  @type audience_change :: %{
+          direction: :unchanged | :wider | :moved | :narrower,
+          from: String.t(),
+          to: String.t(),
+          line: String.t() | nil,
+          visits: [String.t()]
+        }
+
+  @doc """
+  What moving the share `share_id` of the context's own athanor from
+  `expected` to `audience` (each `%{audience: _, thread_id: _}`) would
+  take now (`t:audience_change/0`), read from the share, its chats and
+  its visits; nothing is written. A share no longer at `expected` is
+  `{:error, {:conflict, sentence}}`, as the move refuses it.
+  """
+  @spec audience_change(Context.t(), String.t(), map(), map()) ::
+          {:ok, audience_change()} | {:error, term()}
+  def audience_change(%Context{} = ctx, share_id, audience, expected)
+      when is_binary(share_id) and is_map(audience) do
+    with {:ok, share, expected, audience} <-
+           moving(ctx, share_id, Map.put(audience, :expected, expected)),
+         {:ok, visitors} <- left_out(Context.actor(ctx), share_id, expected, audience) do
+      line = if lines?(share, audience), do: audience_named(ctx, audience)
+      {:ok, change(ctx, expected, audience, line, visitors)}
+    end
+  end
+
   @doc """
   Move a share of the context's own athanor to another audience
   (`params`: `:share_id`, `:audience` and `:thread_id` as `create/2` names
@@ -237,31 +275,26 @@ defmodule Sanctum.Shares do
   never retried. A tincture share moved onto a thread it did not name
   writes its line there, announced once after the commit; the visits of
   every person the new audience leaves out are revoked in the move and
-  each announced to its visitor after it.
+  each announced to its visitor after it. Answers what the move took
+  (`t:audience_change/0`).
   """
-  @spec set_audience(Context.t(), map()) :: {:ok, :changed | :unchanged} | {:error, term()}
+  @spec set_audience(Context.t(), map()) :: {:ok, audience_change()} | {:error, term()}
   def set_audience(%Context{} = ctx, %{share_id: id} = params) when is_binary(id) do
-    actor = Context.actor(ctx)
-
-    with :ok <- owner(ctx),
-         {:ok, audience} <- audience_param(params),
-         {:ok, expected} <- expected_param(params),
-         {:ok, share} <- Store.get(actor, id),
-         :ok <- as_expected(share, expected) do
+    with {:ok, share, expected, audience} <- moving(ctx, id, params) do
       cond do
         audience == expected ->
-          {:ok, :unchanged}
+          {:ok, change(ctx, expected, audience, nil, [])}
 
         widens?(expected, audience) ->
           arguments = %{share_id: id, audience: audience, expected: expected}
 
           with {:ok, shown} <- shown(ctx, share_source(share)),
-               {:ok, to} <- audience_shown(ctx, audience),
+               {:ok, moving} <- audience_change(ctx, id, audience, expected),
                :ok <-
                  Authz.confirm(
                    ctx,
                    :credential_sharing,
-                   sharing_change("share.set_audience", arguments, shown, to, %{})
+                   audience_confirmation(arguments, shown, moving)
                  ),
                do: write_audience(ctx, share, expected, audience)
 
@@ -281,9 +314,119 @@ defmodule Sanctum.Shares do
       announce(ctx.instance, ctx, :audience, share.id)
       frames_revoked(ctx.instance, moved.frames)
       posted(ctx.instance, moved.line_thread)
-      {:ok, :changed}
+      line = if moved.line_thread, do: audience_named(ctx, audience)
+      visitors = moved.frames |> Enum.map(&elem(&1, 0)) |> Enum.uniq() |> Enum.sort()
+      {:ok, change(ctx, expected, audience, line, visitors)}
     end
   end
+
+  # The one resolve of a move, for what it would take
+  # (`audience_change/4`) and for the move itself (`set_audience/2`), so
+  # nothing is described that the move refuses: the owner's athanor, the
+  # audience and `expected` as named, the share held, still at `expected`
+  # and active, and a chat it moves to one the owner sits in. The store's
+  # compare-and-set decides again in the move's transaction.
+  defp moving(ctx, id, params) do
+    with :ok <- owner(ctx),
+         {:ok, audience} <- audience_param(params),
+         {:ok, expected} <- expected_param(params),
+         {:ok, share} <- Store.get(Context.actor(ctx), id),
+         :ok <- as_expected(share, expected),
+         :ok <- movable(share),
+         :ok <- admits(ctx, expected, audience) do
+      {:ok, share, expected, audience}
+    end
+  end
+
+  defp movable(%{status: "active"}), do: :ok
+  defp movable(%{status: status}), do: {:error, {:share_unavailable, status}}
+
+  defp admits(_ctx, same, same), do: :ok
+
+  defp admits(ctx, _expected, audience) do
+    with {:ok, _shown} <- audience_shown(ctx, audience), do: :ok
+  end
+
+  defp left_out(_actor, _share_id, same, same), do: {:ok, []}
+
+  defp left_out(actor, share_id, _expected, audience),
+    do: Store.left_out(actor, share_id, audience)
+
+  # Whether a move to `audience` writes the share's line: a tincture share
+  # moved onto a chat it did not name (`Arca.Shares.set_audience/5`).
+  defp lines?(%{publisher: publisher, thread_id: held}, %{audience: "thread", thread_id: to}),
+    do: is_binary(publisher) and to != held
+
+  defp lines?(_share, _audience), do: false
+
+  defp change(ctx, expected, audience, line, visitors) do
+    %{
+      direction: direction(expected, audience),
+      from: audience_named(ctx, expected),
+      to: audience_named(ctx, audience),
+      line: line,
+      visits: Enum.map(visitors, &Users.public_name(ctx.instance, &1))
+    }
+  end
+
+  @doc """
+  The facts of an audience change (`t:audience_change/0`, its direction
+  an atom or its name) as a person reads them, by the keys
+  `share.set_audience`'s words label: the change, who it was offered to,
+  who it will be, the chat its line is written in, and the visits it ends.
+  The one wording of a move: its confirmation's card, its request's card
+  and its answer read it.
+  """
+  @spec change_details(map()) :: %{String.t() => String.t() | [String.t()]}
+  def change_details(%{direction: direction, from: from, to: to, line: line, visits: visits}) do
+    %{
+      "direction" => direction_words(to_string(direction)),
+      "from" => from,
+      "to" => to,
+      "visits" => if(visits == [], do: "none", else: visits)
+    }
+    |> then(&if line, do: Map.put(&1, "line", line), else: &1)
+  end
+
+  defp direction_words("unchanged"), do: "none: it is offered to them already"
+  defp direction_words("wider"), do: "wider: more people may use it"
+  defp direction_words("moved"), do: "moved to another chat"
+  defp direction_words("narrower"), do: "narrower: fewer people may use it"
+
+  # A widening or a move asked under its passkey, its card saying who may
+  # use the share now, who will, and the change, as `change_details/1`
+  # words them, each within the preview's bounds; a tincture's card beside.
+  defp audience_confirmation(arguments, shown, moving) do
+    {resource, card} =
+      case shown do
+        {:entry, name} -> {name, %{}}
+        {:tincture, name, card} -> {name, card}
+      end
+
+    details =
+      case change_details(moving) do
+        %{"visits" => "none"} = details ->
+          Map.new(details, fn {key, text} -> {key, fitted(text)} end)
+
+        details ->
+          details
+          |> Map.delete("visits")
+          |> Map.new(fn {key, text} -> {key, fitted(text)} end)
+          |> Map.merge(Map.new(bounded("visits", moving.visits)))
+      end
+
+    %{
+      operation: "share.set_audience",
+      arguments: arguments,
+      resource: resource,
+      details: Map.merge(card, details)
+    }
+  end
+
+  defp direction(same, same), do: :unchanged
+  defp direction(%{audience: "everyone"}, _thread), do: :narrower
+  defp direction(_thread, %{audience: "everyone"}), do: :wider
+  defp direction(_thread, _other_thread), do: :moved
 
   @doc """
   Set a share's two daily caps (`params`: `:share_id`, `:person_daily`,
@@ -324,14 +467,77 @@ defmodule Sanctum.Shares do
   after the commit, so their sockets end the frames' streams at once. A
   share already revoked is revoked again, so a retry finishes the job.
   """
-  @spec revoke(Context.t(), String.t(), map()) :: :ok | {:error, term()}
+  @spec revoke(Context.t(), String.t(), map()) :: {:ok, revoked()} | {:error, term()}
   def revoke(%Context{} = ctx, share_id, expected) when is_binary(share_id) do
-    with :ok <- owner(ctx),
-         {:ok, expected} <- expected_param(%{expected: expected}),
+    with {:ok, share, expected} <- revoking(ctx, share_id, expected),
          {:ok, revoked} <- revoke_as_shown(ctx, share_id, expected) do
       announce(ctx.instance, ctx, :revoked, share_id)
       frames_revoked(ctx.instance, revoked.frames)
-      :ok
+      visitors = revoked.frames |> Enum.map(&elem(&1, 0)) |> Enum.uniq() |> Enum.sort()
+
+      {:ok,
+       %{
+         shared: source_named(ctx, share),
+         audience: audience_named(ctx, expected),
+         visits: Enum.map(visitors, &Users.public_name(ctx.instance, &1))
+       }}
+    end
+  end
+
+  @doc """
+  What revoking the share `share_id` of the context's own athanor, shown
+  at `expected`, would take now: the thing it shares, by its name
+  (`source_named/2`), and who it is offered to (`audience`, as
+  `audience_named/2` says it). It refuses what `revoke/3` refuses before
+  its transaction: a share the athanor does not hold
+  (`{:error, :not_found}`), one moved from `expected`
+  (`{:error, {:conflict, sentence}}`), an absent or malformed `expected`.
+  """
+  @spec revocation(Context.t(), String.t(), map()) ::
+          {:ok, %{shared: String.t(), audience: String.t()}} | {:error, term()}
+  def revocation(%Context{} = ctx, share_id, expected) when is_binary(share_id) do
+    with {:ok, share, expected} <- revoking(ctx, share_id, expected) do
+      {:ok, %{shared: source_named(ctx, share), audience: audience_named(ctx, expected)}}
+    end
+  end
+
+  # The one resolve of a revoke, for what it would take (`revocation/3`)
+  # and for the revoke itself (`revoke/3`): the owner's athanor, `expected`
+  # as named, the share held and still at `expected`. A revoked share at
+  # `expected` resolves, so a retry finishes the job; the store compares
+  # `expected` again in the revoke's transaction.
+  defp revoking(ctx, share_id, expected) do
+    with :ok <- owner(ctx),
+         {:ok, expected} <- expected_param(%{expected: expected}),
+         {:ok, share} <- Store.get(Context.actor(ctx), share_id) do
+      if %{audience: share.audience, thread_id: share.thread_id} == expected,
+        do: {:ok, share, expected},
+        else: {:error, {:conflict, @revoke_conflict}}
+    end
+  end
+
+  @typedoc """
+  What a revoke took: the thing that was `shared`, by its name, who it
+  was offered to (`audience`, as `audience_named/2` says it), and the
+  people whose visits it ended (`visits`), each by their public name.
+  """
+  @type revoked :: %{shared: String.t(), audience: String.t(), visits: [String.t()]}
+
+  @doc """
+  The name of the thing the share `share` shares, as its owner reads it:
+  a key by its entry's name, a tincture by its own.
+  """
+  @spec source_named(Context.t(), map()) :: String.t()
+  def source_named(%Context{} = ctx, share) do
+    case share_source(share) do
+      {:entry, id} ->
+        case entry_name(ctx, id) do
+          name when is_binary(name) -> name
+          nil -> "a key whose name could not be read"
+        end
+
+      {:tincture, publisher, name} ->
+        publisher <> "." <> name
     end
   end
 
@@ -388,7 +594,11 @@ defmodule Sanctum.Shares do
 
     with {:ok, %{shares: named}} <- of_tincture(ctx, publisher, name),
          {:ok, revoked} <- Store.revoke_tincture(Context.actor(ctx), publisher, name, shown) do
-      revoked_with_tincture(ctx, Map.put(revoked, :shares, named))
+      revoked_with_tincture(ctx, %{
+        share_ids: Enum.map(revoked.shares, & &1.id),
+        frames: revoked.frames,
+        shares: named
+      })
     end
   end
 
@@ -1333,6 +1543,23 @@ defmodule Sanctum.Shares do
     else
       {:error, {:not_found, _what, _id}} -> {:error, :not_member}
       {:error, _unanswered} -> {:error, :unavailable}
+    end
+  end
+
+  @doc """
+  Who the share `share` (its `audience` and `thread_id`) is offered to,
+  as the context's person, its owner, reads it: everyone on this CYFR, or
+  a chat by its name (`Sanctum.SharedThreads.described/3`). A chat the
+  owner no longer sits in, whose name they may not read, is said as such.
+  """
+  @spec audience_named(Context.t(), map()) :: String.t()
+  def audience_named(%Context{}, %{audience: "everyone"}), do: "everyone on this CYFR"
+
+  def audience_named(%Context{} = ctx, %{audience: "thread", thread_id: thread_id}) do
+    case audience_shown(ctx, %{audience: "thread", thread_id: thread_id}) do
+      {:ok, %{"chat" => name}} -> "the chat " <> name
+      {:error, :not_member} -> "a chat you are no longer in"
+      {:error, _unanswered} -> "a chat whose name could not be read"
     end
   end
 

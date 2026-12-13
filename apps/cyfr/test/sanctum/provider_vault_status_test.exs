@@ -106,7 +106,7 @@ defmodule Sanctum.ProviderVaultStatusTest do
         verify: fn -> :ok end
       )
 
-    :ok = Vault.delete(ctx, deleted_view.id)
+    {:ok, _took} = Vault.delete(ctx, deleted_view.id)
     entries = entries!(ctx)
 
     assert %{bound: true} = Enum.find(entries, &(&1.id == bound_view.id))

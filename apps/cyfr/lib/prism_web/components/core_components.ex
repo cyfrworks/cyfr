@@ -35,7 +35,7 @@ defmodule PrismWeb.CoreComponents do
       data-kind={@kind}
       phx-click={dismiss(@kind, @message)}
       class={[
-        "rounded-lg px-4 py-3 text-sm flex items-center justify-between cursor-pointer transition-opacity duration-500 shadow-lg",
+        "rounded-lg px-4 py-3 text-sm flex items-center justify-between cursor-pointer transition-opacity duration-500 shadow-lg wrap-anywhere",
         @kind == :info && "bg-blue-900/80 text-blue-300 border border-blue-800",
         @kind == :error && "bg-red-900/80 text-red-300 border border-red-800",
         @kind == :warning && "bg-yellow-900/80 text-yellow-300 border border-yellow-800"
@@ -83,6 +83,10 @@ defmodule PrismWeb.CoreComponents do
   element itself (`phx-disconnected`), and hidden again once it connects
   (`phx-connected`), since a page without it draws and does nothing else.
 
+  It is centred and never wider than the screen less a gutter each side,
+  and a message's long words wrap within it. It is never taller than the
+  screen below its place either: a long receipt scrolls inside it.
+
   `place` says whose group it is, as one document shows both: a page's
   (`:page`, its flashes `flash-<kind>`) stands under the top bar, the
   desktop's (`:desk`, `desk-flash-<kind>`) above the shelf, so an error of
@@ -96,9 +100,11 @@ defmodule PrismWeb.CoreComponents do
     <div
       id={"#{@place}-flashes"}
       class={[
-        "fixed left-1/2 -translate-x-1/2 z-[99999] w-auto max-w-md space-y-2 pointer-events-auto",
-        @place == :page && "top-14",
-        @place == :desk && "bottom-[calc(var(--canvas-shelf-height)+1rem)]"
+        "fixed inset-x-4 mx-auto z-[99999] w-fit max-w-md space-y-2 pointer-events-auto",
+        "overflow-y-auto overscroll-contain",
+        @place == :page && "top-14 max-h-[calc(100dvh-4.5rem)]",
+        @place == :desk &&
+          "bottom-[calc(var(--canvas-shelf-height)+1rem)] max-h-[calc(100dvh-var(--canvas-shelf-height)-2rem)]"
       ]}
     >
       <div

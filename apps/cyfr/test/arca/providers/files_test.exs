@@ -740,6 +740,15 @@ defmodule Arca.Providers.FilesTest do
 
       assert message =~ "You share no thread with #{stranger.id}"
 
+      # An id no person row holds is no person, whatever seats name it.
+      nobody = "usr_f0nobody#{System.unique_integer([:positive])}"
+      Arca.Test.Shares.thread!([sender.id, nobody])
+
+      assert {:error, {:invalid_argument, message}} =
+               offer(sender, ["data/docs/a.txt"], nobody)
+
+      assert message == "#{nobody} is no person of this CYFR"
+
       for outside <- ["notes/n.md", "entries/local/r/x/0.1.0/x.wasm"] do
         assert {:error, {:invalid_argument, message}} = offer(sender, [outside], recipient.id)
 
@@ -1137,9 +1146,21 @@ defmodule Arca.Providers.FilesTest do
   # Helpers
   # ---------------------------------------------------------------------------
 
-  # A person working in an athanor of their own, as a session's context.
+  # A person of this CYFR, their row written, working in an athanor of
+  # their own, as a session's context.
   defp person!(label, n) do
     id = "usr_f0#{label}#{n}"
+    now = DateTime.utc_now()
+
+    {:ok, _user} =
+      Arca.Test.People.mint(Arca.Test.Actor.platform(), %{
+        id: id,
+        first_seen_at: now,
+        last_seen_at: now,
+        created_at: now,
+        updated_at: now
+      })
+
     home = athanor!("home-#{label}", n, id)
 
     ctx =
@@ -1170,23 +1191,12 @@ defmodule Arca.Providers.FilesTest do
     athanor
   end
 
-  # A person row carrying `namespace`.
+  # The person `id` given `namespace`.
   defp user!(id, namespace) do
-    now = DateTime.utc_now()
-
     {1, _} =
-      Arca.Repo.insert_all(Arca.Schemas.User, [
-        %{
-          id: id,
-          admission: "open",
-          namespace: namespace,
-          status: "active",
-          first_seen_at: now,
-          last_seen_at: now,
-          created_at: now,
-          updated_at: now
-        }
-      ])
+      Arca.Repo.update_all(Ecto.Query.from(u in Arca.Schemas.User, where: u.id == ^id),
+        set: [namespace: namespace]
+      )
 
     :ok
   end
@@ -1278,6 +1288,9 @@ defmodule Arca.Providers.FilesRaceTest do
 
         Arca.Repo.delete_all(from(a in Athanor, where: a.id in ^ids))
         Arca.Repo.delete_all(from(t in Thread, where: t.id == ^shared.id))
+
+        people = [sender.id, recipient.id]
+        Arca.Repo.delete_all(from(u in Arca.Schemas.User, where: u.id in ^people))
       end)
 
       File.rm_rf!(base)
@@ -1450,6 +1463,17 @@ defmodule Arca.Providers.FilesRaceTest do
 
   defp person!(label, n) do
     id = "usr_fr#{label}#{n}"
+    now = DateTime.utc_now()
+
+    {:ok, _user} =
+      Arca.Test.People.mint(Arca.Test.Actor.platform(), %{
+        id: id,
+        first_seen_at: now,
+        last_seen_at: now,
+        created_at: now,
+        updated_at: now
+      })
+
     home = athanor!("home-#{label}", n, id)
 
     %{
