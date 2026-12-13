@@ -299,7 +299,8 @@ defmodule PrismWeb.WebhooksLive do
     args =
       for {field, value} <- Map.put(Map.take(params, @fields), "args_template", template_map),
           not is_nil(value),
-          value != Map.fetch!(opened, field),
+          # Exactly: a template's 1 rewritten as 1.0 is a change.
+          value !== Map.fetch!(opened, field),
           into: %{"name" => socket.assigns.editing_name},
           do: {field, value}
 
