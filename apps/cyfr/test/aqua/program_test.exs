@@ -2082,7 +2082,7 @@ defmodule Aqua.ProgramTest do
       [input] = inputs(ctx, turn)
 
       named =
-        ~s(CYFR: this question was asked beside the shared thread "Beside" \(#{beside.id}\); ) <>
+        "CYFR: this question was asked beside the shared thread #{beside.id}; " <>
           "threads reads only that thread for it."
 
       assert post ==

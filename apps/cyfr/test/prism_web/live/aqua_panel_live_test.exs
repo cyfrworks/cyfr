@@ -420,7 +420,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     [request] = model_requests()
     text = request_text(request)
-    assert text =~ ~s[asked beside the shared thread "Second thread" (#{second.id})]
+    assert text =~ "asked beside the shared thread #{second.id};"
     refute text =~ team.id
     refute text =~ "the second thread's words"
 
@@ -3462,7 +3462,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       [request] = model_requests()
       text = request_text(request)
-      assert text =~ ~s[asked beside the shared thread "Second thread" (#{second.id})]
+      assert text =~ "asked beside the shared thread #{second.id};"
       refute text =~ team.id
       refute text =~ "second words"
 
