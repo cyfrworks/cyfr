@@ -349,9 +349,8 @@ defmodule Opus do
   `:retained_input` is the call document the payload store keeps as the
   execution's input in place of `input`, for a request that carries
   transient content; the row's `input_hash` and envelope still describe
-  `input`. `:step_id` names the loop step the child is admitted under.
-  The child's charge is Sanctum's to mint: a `:charge` the caller passes
-  is discarded.
+  `input`. The child's charge is Sanctum's to mint: a `:charge` the
+  caller passes is discarded.
 
   Answers `{:ok, result}` for a run that completed, `result.output` the
   reagent's result in its JSON form (an `err` case is a result, never a
@@ -586,7 +585,6 @@ defmodule Opus do
     |> put(:retention_class, Keyword.get(opts, :retention_class))
     |> put(:retained_input, Keyword.get(opts, :retained_input))
     |> put(:charge, hold_of(decision.authority, opts))
-    |> put(:step, step_of(opts))
     |> put(:step_spans, Keyword.get(opts, :step_spans))
     |> put(:held_invoke, decision.slot)
     |> put(:runner, Keyword.get(opts, :runner))
@@ -608,15 +606,6 @@ defmodule Opus do
   defp hold_of(%Authority{budget: budget}, opts) do
     case Keyword.get(opts, :charge) do
       %{id: id} -> %{reservation_id: budget.id, id: id}
-      _ -> nil
-    end
-  end
-
-  defp step_of(opts) do
-    with step_id when is_binary(step_id) <- Keyword.get(opts, :step_id),
-         %{generation: generation} <- Keyword.get(opts, :charge) do
-      %{id: step_id, generation: generation}
-    else
       _ -> nil
     end
   end

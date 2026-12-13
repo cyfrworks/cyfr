@@ -153,7 +153,7 @@ defmodule Sanctum.Authority do
 
   @doc """
   The call's options with the charge this module mints for it
-  (`%{id, attempt, generation, holder_execution_id}`): for a call under
+  (`%{id, attempt, holder_execution_id}`): for a call under
   `attempt`, a fresh one, held by `opts[:execution_id]` (none for a call
   its window holds); a call under no attempt has none, its slot alone its
   hold. A charge `opts` already carries is discarded either way: a
@@ -169,7 +169,6 @@ defmodule Sanctum.Authority do
         Keyword.put(opts, :charge, %{
           id: Prima.UUID7.generate_id("chg"),
           attempt: attempt,
-          generation: 0,
           holder_execution_id: Keyword.get(opts, :execution_id)
         }),
       else: opts

@@ -6,11 +6,11 @@ defmodule Arca.BudgetReservations do
   The `budget_reservations` and `budget_charges` rows: a root's
   invocation capacity and the holds against it.
 
-  A charge is identified by the dispatch that made it, so a retry of the
-  same dispatch is one charge: the row is inserted first (a conflict is
-  the retry and changes nothing), and only a fresh row increments the
-  reservation under its cap — an atomic row update, refused when the cap
-  is full. A charge is bound to its authorizing attempt, which must own
+  A charge is identified by the dispatch that made it, its id minted once
+  per dispatch (`Sanctum.Authority.charge_identity/2`): the row is
+  inserted first, an id already taken is refused and changes nothing, and
+  only a fresh row increments the reservation under its cap — an atomic
+  row update, refused when the cap is full. A charge is bound to its authorizing attempt, which must own
   its execution, and names the child that will consume the capacity.
 
   Holds are deadlines, not ages: a charge must be admitted by `admit_by`
@@ -40,7 +40,6 @@ defmodule Arca.BudgetReservations do
   @type charge :: %{
           id: String.t(),
           attempt: String.t(),
-          generation: non_neg_integer(),
           holder_execution_id: String.t() | nil
         }
 
@@ -85,8 +84,8 @@ defmodule Arca.BudgetReservations do
 
   @doc """
   Charge `n` against `reservation_id` for one dispatch. `:ok` when the
-  charge stands (a retry of the same charge id is `:ok` without a second
-  increment); `:exhausted` when the cap is full; `:stale_attempt` when
+  charge stands; `{:error, :charge_taken}` when its id already names a
+  row, with nothing changed; `:exhausted` when the cap is full; `:stale_attempt` when
   the authorizing attempt does not own its execution; `:released` when
   the reservation is closed; `:foreign_reservation` when the attempt's
   execution is not of the reservation's root, judged after the attempt
@@ -130,7 +129,6 @@ defmodule Arca.BudgetReservations do
                 athanor_id: athanor_id,
                 reservation_id: reservation_id,
                 attempt: attempt,
-                generation: Map.get(charge, :generation, 0),
                 holder_execution_id: Map.get(charge, :holder_execution_id),
                 n: n,
                 runner_id: Arca.ControlPlane.claimant!(actor.instance, nil),
@@ -149,7 +147,7 @@ defmodule Arca.BudgetReservations do
                 )
 
               if inserted == 0 do
-                :ok
+                Arca.Repo.rollback(:charge_taken)
               else
                 {count, _} =
                   from(r in BudgetReservation,

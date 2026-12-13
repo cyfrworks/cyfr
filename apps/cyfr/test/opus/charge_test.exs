@@ -52,8 +52,10 @@ defmodule Opus.ChargeTest do
   } do
     opts = Sanctum.Authority.charge_identity([execution_id: "exec_child"], attempt)
 
-    assert %{id: "chg_" <> _, attempt: ^attempt, generation: 0, holder_execution_id: "exec_child"} =
+    assert %{id: "chg_" <> _, attempt: ^attempt, holder_execution_id: "exec_child"} =
              Keyword.fetch!(opts, :charge)
+
+    refute Map.has_key?(Keyword.fetch!(opts, :charge), :generation)
 
     # A charge the options carry is discarded: under an attempt one is
     # minted in its place, under none there is none.

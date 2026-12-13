@@ -79,14 +79,11 @@ defmodule Arca.BudgetReservationsTest do
     attempt
   end
 
-  test "a charge counts once, the cap refuses the fourth, and release is idempotent", %{
-    actor: actor,
-    budget: budget,
-    attempt: attempt
-  } do
+  test "a charge counts once, a taken id is refused, the cap refuses the fourth, and release is idempotent",
+       %{actor: actor, budget: budget, attempt: attempt} do
     a = attempt.attempt
     assert :ok = charge(actor, budget, a, "c1")
-    assert :ok = charge(actor, budget, a, "c1")
+    assert {:error, :charge_taken} = charge(actor, budget, a, "c1")
     assert charged(actor, budget) == 1
 
     assert :ok = charge(actor, budget, a, "c2")
