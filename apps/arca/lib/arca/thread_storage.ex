@@ -554,7 +554,10 @@ defmodule Arca.ThreadStorage do
 
   @doc """
   Update a thread's title, agent, turn cursor or last
-  activity.
+  activity. A crew member's thread's agent is what its room's state reads
+  of it (a request waits on its member's pause), so a write that moves
+  it takes the athanor's row before the thread's and reads the room's
+  state again in the same transaction.
   """
   @spec update(Prima.Actor.t(), String.t(), map()) ::
           {:ok, map()}
@@ -566,20 +569,39 @@ defmodule Arca.ThreadStorage do
              | {:invalid, map()}}
   def update(%Prima.Actor{athanor_id: athanor_id} = actor, id, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) and is_map(attrs) do
-    Arca.Repo.Errors.on_file(actor, "ThreadStorage.update", fn ->
-      with {:ok, thread} <- thread_row(actor, id) do
-        attrs =
-          attrs
-          |> Map.take([:title, :agent, :turn_seq, :last_message_at])
+    attrs = Map.take(attrs, [:title, :agent, :turn_seq, :last_message_at])
 
-        with {:ok, updated} <- thread |> Thread.changeset(attrs) |> Repo.update(),
-             do: {:ok, noted(updated, actor)}
-      end
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.update", fn ->
+      Repo.locking_transaction(fn ->
+        with {:ok, thread} <- thread_row(actor, id),
+             {:ok, thread} <- member_moves(actor, thread, attrs),
+             {:ok, updated} <- thread |> Thread.changeset(attrs) |> Repo.update() do
+          if updated.agent != thread.agent,
+            do: :ok = Arca.TurnStorage.settle_state!(actor, updated.id)
+
+          noted(updated, actor)
+        else
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
     end)
     |> Arca.Data.project()
   end
 
   def update(%Prima.Actor{}, _id, _attrs), do: {:error, :no_athanor}
+
+  # A crew member's thread whose agent the write moves: the athanor's row
+  # taken first, then the thread's read again under it, the order
+  # `lock_threads!/2` states. A thread's kind never changes, so it is read
+  # unlocked.
+  # arca:db-raise-ok inside the caller's transaction
+  defp member_moves(actor, %Thread{kind: "crew", agent: agent} = thread, %{agent: moved})
+       when moved != agent do
+    lock_athanor(actor)
+    thread_row(actor, thread.id)
+  end
+
+  defp member_moves(_actor, %Thread{} = thread, _attrs), do: {:ok, thread}
 
   @doc """
   Name the workspace thread `workspace_id`'s canvas, its title, its tags
@@ -1491,9 +1513,12 @@ defmodule Arca.ThreadStorage do
 
       # A crew member's thread goes with the delivery rows its room's jobs
       # are read from.
+      # A crew member's thread takes its turns' endings with it: its room's
+      # state is read again without them.
       case thread do
         %Thread{kind: "crew", parent_id: room} when is_binary(room) ->
           Arca.Cards.note(actor, room)
+          :ok = Arca.TurnStorage.settle_state!(actor, room)
 
         %Thread{} ->
           noted(thread, actor)
@@ -2276,7 +2301,10 @@ defmodule Arca.ThreadStorage do
 
         case Repo.insert(changeset) do
           {:ok, msg} ->
-            put!(actor, thread, msg)
+            msg = put!(actor, thread, msg)
+            # A row the one rule reads: its room's state asked again.
+            :ok = Arca.TurnStorage.settle_state!(actor, thread.id)
+            msg
 
           {:error, changeset} ->
             Repo.rollback(changeset)
@@ -2350,7 +2378,16 @@ defmodule Arca.ThreadStorage do
           |> Map.update(:payload, nil, &encode_json/1)
           |> Map.reject(fn {_k, v} -> is_nil(v) end)
 
-        msg |> Message.changeset(attrs) |> Repo.update()
+        # A row's status is one the one rule reads: its room's state is
+        # asked again in the same transaction.
+        Repo.transaction(fn ->
+          with {:ok, updated} <- msg |> Message.changeset(attrs) |> Repo.update() do
+            :ok = Arca.TurnStorage.settle_state!(actor, updated.thread_id)
+            updated
+          else
+            {:error, changeset} -> Repo.rollback(changeset)
+          end
+        end)
       end
     end)
     |> Arca.Data.project()
@@ -2373,10 +2410,11 @@ defmodule Arca.ThreadStorage do
   nothing else about it changes: no turn is cancelled, nothing is
   refused, its posts stay searchable and its files stay. It is
   refused `{:error, :working}` while work remains in it or in a crew
-  thread under it (`Arca.TurnStorage.work_remains?/2`), whatever it
-  reads, or while a workspace thread reads working (`workspace_state`
-  `open`). Decided under the transaction's write lock, which every write
-  that starts new work there or in a crew thread under it holds as well,
+  thread under it (`Arca.TurnStorage.work_remains?/2`): a turn there
+  that can run or runs, whatever it reported or the thread reads, or an
+  opening or a request still waiting there. Decided under the
+  transaction's write lock, which every write that starts new work there
+  or in a crew thread under it holds as well,
   archived or not, from its clear to its commit (`unarchive!/2`): the
   archive runs after work under way and finds it, or before the work's
   clear, which undoes it. One already archived answers as it stands. A
@@ -2408,7 +2446,7 @@ defmodule Arca.ThreadStorage do
             {thread, false}
 
           %Thread{} = thread ->
-            if at_work?(actor, thread), do: Repo.rollback(:working)
+            if Arca.TurnStorage.work_remains?(actor, thread), do: Repo.rollback(:working)
             {%{thread | archived_at: archived!(actor, [thread.id])}, true}
         end
       end)
@@ -2530,13 +2568,6 @@ defmodule Arca.ThreadStorage do
     now
   end
 
-  # Whether a daily or a workspace thread may not be archived now: work
-  # remains in it or in a crew thread under it, or a workspace thread
-  # reads working.
-  # arca:db-raise-ok inside the caller's transaction
-  defp at_work?(actor, %Thread{} = thread),
-    do: thread.workspace_state == "open" or Arca.TurnStorage.work_remains?(actor, thread)
-
   # The daily and workspace threads `archive_idle/2` archives: none
   # archived, the newest activity of each and of its crew threads before
   # `cutoff`, no work remaining, and no card of it waiting on its person,
@@ -2560,7 +2591,9 @@ defmodule Arca.ThreadStorage do
     )
     |> QueryHelpers.where_tenant(actor)
     |> Repo.all()
-    |> Enum.reject(&(at_work?(actor, &1) or Arca.TurnStorage.card_waits?(actor, &1)))
+    |> Enum.reject(
+      &(Arca.TurnStorage.work_remains?(actor, &1) or Arca.TurnStorage.card_waits?(actor, &1))
+    )
     |> Enum.map(& &1.id)
   end
 

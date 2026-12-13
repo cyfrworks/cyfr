@@ -1682,11 +1682,11 @@ defmodule Aqua.ScheduleTurnsTest do
       {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, room.id, "set a wake", :no_chat, [])
       await_status(ctx, turn_id, "completed")
 
-      {1, _} =
-        Arca.Repo.update_all(from(t in Arca.Schemas.Thread, where: t.id == ^room.id),
-          set: [workspace_state: "done"]
-        )
+      # Its work done as the product does it: a turn the person's line
+      # starts reports Done and ends.
+      :ok = done!(ctx, room.id)
 
+      assert {:ok, %{workspace_state: "done"}} = Threads.get(actor(ctx), room.id)
       assert {:ok, %{archived_at: %DateTime{}}} = Threads.archive(actor(ctx), room.id)
       fired = fire!(ctx, named!(ctx, "Later").id)
       said = "its workspace thread was archived since the schedule was set"
@@ -2279,5 +2279,27 @@ defmodule Aqua.ScheduleTurnsTest do
 
     refute inspect(results) =~ "private-bird-312"
     assert Tape.asked_beside(fired) == beside
+  end
+
+  # Workspace thread `id`'s work done as the product does it: a turn the
+  # person's line starts reports Done and ends.
+  defp done!(ctx, id) do
+    actor = Sanctum.Context.actor(ctx)
+
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(actor, id, %{
+        message: %{author: actor.user_id, sent_by: "person", content: "wrap it up"},
+        turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
+      })
+
+    {:ok, turn} =
+      Aqua.Tape.start_turn(ctx, turn, %{
+        grant: Cyfr.Test.AttemptFixtures.grant(actor.athanor_id),
+        recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
+      })
+
+    {:ok, _} = Aqua.Tape.report_workspace(ctx, turn, "done", %{summary: "Done."})
+    {:ok, _} = Aqua.Tape.finish(ctx, turn, "completed")
+    :ok
   end
 end
