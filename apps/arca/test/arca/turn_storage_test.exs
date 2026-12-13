@@ -352,6 +352,28 @@ defmodule Arca.TurnStorageTest do
       refute TurnStorage.at_work?(actor, workspace.id)
       assert %{workspace_state: "done", workspace_outcome: "done"} = thread(actor, workspace)
     end
+
+    test "a turn a restart sets down on an unacknowledged unknown outcome leaves the thread " <>
+           "stopped",
+         %{actor: actor, daily: daily} do
+      workspace = open!(actor, daily, %{author: Prima.Author.agent(), sent_by: "aqua"})
+      [opening] = Threads.messages(actor, workspace.id)
+      turn = start!(actor, opening_turn!(actor, workspace, opening))
+      step = dispatched!(actor, turn)
+
+      {:ok, _} =
+        TurnStorage.mark_step_uncertain(actor, step.id, "lost", %{
+          fence: turn.fence,
+          generation: 0
+        })
+
+      assert TurnStorage.unacknowledged_episode?(actor, turn.id)
+
+      {:ok, %{status: "paused"}} =
+        TurnStorage.pause_recovered(actor, turn.id, Map.put(@grant, :fence, turn.fence))
+
+      assert state(actor, workspace) == "stopped"
+    end
   end
 
   # A further opening of `workspace`, written by Aqua from its daily turn:
