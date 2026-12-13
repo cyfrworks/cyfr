@@ -190,6 +190,25 @@ function budgetOf(hostClass) {
 const hasObservation = (value) =>
   value !== null && value !== undefined && (typeof value !== "object" || Object.keys(value).length > 0);
 
+// What a measurement lacks of being complete: SAMPLES samples of each
+// number, each a time, as many as its count says, both statistics of each
+// number, and no error. The live run and --check-record both hold a record
+// to it, through recordChecks; every sentence returned names one lack.
+function measurementGaps(m) {
+  const gaps = [];
+  for (const [count, key, label] of [["open", "frame_open_ms", "frame open"], ["validation", "validation_ms", "validation"]]) {
+    const samples = m.samples_ms && Array.isArray(m.samples_ms[count]) ? m.samples_ms[count] : [];
+    if (samples.length !== SAMPLES) gaps.push(`the measurement has ${samples.length} ${label} samples of ${SAMPLES}`);
+    else if (!samples.every((x) => typeof x === "number" && Number.isFinite(x) && x >= 0)) gaps.push(`a ${label} sample is not a time`);
+    else if (!m.counts || m.counts[count] !== SAMPLES) gaps.push(`the measurement counts ${m.counts ? m.counts[count] : "no"} ${label} samples, not the ${SAMPLES} it carries`);
+    const stat = m[key];
+    const both = stat !== null && typeof stat === "object" && [stat.p50, stat.p95].every((v) => typeof v === "number" && Number.isFinite(v));
+    if (!both) gaps.push(`the measurement has no ${label} p50 and p95`);
+  }
+  if (m.error) gaps.push(`the measurement did not finish: ${m.error}`);
+  return gaps;
+}
+
 // Each check the record must pass, as the failure cases name them; every
 // sentence returned is a failure.
 function recordChecks(rec, knownSecrets = []) {
@@ -220,7 +239,7 @@ function recordChecks(rec, knownSecrets = []) {
     }
   }
 
-  // A measurement reported without its date, host and sample counts.
+  // A measurement reported without its date and host, or short of complete.
   const m = rec.measurement || {};
   if (!rec.date || !m.date) fails.push("the record carries no date");
   if (!rec.host || !rec.host.name || !rec.host.cpu || !m.host || !m.host.name || !m.host.cpu) {
@@ -229,9 +248,7 @@ function recordChecks(rec, knownSecrets = []) {
   if (!rec.host || !Number.isInteger(rec.host.cores) || !m.host || !Number.isInteger(m.host.cores)) {
     fails.push("the record carries no core count");
   }
-  if (!m.counts || !Number.isInteger(m.counts.open) || !Number.isInteger(m.counts.validation)) {
-    fails.push("the measurement carries no sample counts");
-  }
+  fails.push(...measurementGaps(m));
   if (!m.clock) fails.push("the measurement names no clock");
 
   // A statistic over its class's budget, or none to hold to it. The budget is
@@ -4277,14 +4294,11 @@ async function main() {
 
   const fails = recordChecks(final, secrets);
   for (const f of fails) console.error(`record check FAILED: ${f}`);
-  const m = final.measurement;
-  const measured = m.counts.open === SAMPLES && m.counts.validation === SAMPLES && !m.error;
-  if (!measured) console.error(`FAIL: the measurement has ${m.counts.open} frame opens and ${m.counts.validation} validations of ${SAMPLES} each${m.error ? `: ${m.error}` : ""}`);
   const unheld = STEPS.some(([step, browsers]) => browsers.some((b) => {
     const e = final.steps[step] && final.steps[step].browsers[b];
     return !e || e.result !== "held";
   }));
-  if (failure || fails.length || unheld || !measured) {
+  if (failure || fails.length || unheld) {
     console.error("FAIL: the canvas proof did not hold");
     process.exit(1);
   }

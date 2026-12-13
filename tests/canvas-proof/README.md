@@ -405,8 +405,10 @@ record to the proof's budget, never to the record's copy.
 `canvas-proof.json` fails the run if it carries a step reported without its
 observation, a browser shown other than absent where it never launched, a
 feed result reported as an executed run (or a fire that ran), a
-measurement without its date, host (with its core
-count) and sample counts, a host class with no budget, a statistic over
+measurement without its date and host (with its core count), a
+measurement short of complete (20 samples of each number, each a time, as
+its counts say, a p50 and a p95 of each, and no error: the one check the
+live run and `--check-record` both make), a host class with no budget, a statistic over
 its class's budget or none to hold to it, or any credential value: a secret
 the run held, an asset credential in an address, a signed token or a
 bearer. A narrowed run's record never passes. `run.sh` then looks for each
