@@ -393,9 +393,12 @@ defmodule PrismWeb.TopbarLiveTest do
 
     athanor_id = seated_athanor().id
 
+    # A frame's call: the person's interactive context, through the frame's
+    # door.
     ctx = %{
       Sanctum.TestContext.local(:prism)
       | athanor_id: athanor_id,
+        via: :frame,
         request_id: Prima.UUID7.request_id()
     }
 
@@ -412,7 +415,7 @@ defmodule PrismWeb.TopbarLiveTest do
         admission: :admitted
       )
 
-    :ok = Sanctum.Decisions.open(ctx, call, %{method: "tincture/invoke", input: %{}})
+    :ok = Sanctum.Decisions.open(ctx, call, %{input: %{}})
 
     send(
       bar.pid,
@@ -431,6 +434,67 @@ defmodule PrismWeb.TopbarLiveTest do
     html = render(bar)
     assert html =~ ~r/<span[^>]*>\s*Tincture\s*<\/span>/
     refute html =~ ~r/>\s*App\s*</
+  end
+
+  test "a request in flight is badged by the door its row names, never guessed from its tool",
+       %{conn: conn} do
+    user = test_user()
+    conn = log_in_user(conn, user)
+    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
+
+    {:ok, _} =
+      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
+
+    {view, _html} = mount_athanor(conn, "")
+    bar = topbar(view)
+    wait_until(fn -> Enum.empty?(pending(bar)) end, 2_000, "the mount's refresh to drain")
+    render_click(bar, "toggle_popover", %{"name" => "activity"})
+
+    athanor_id = seated_athanor().id
+
+    ctx = %{
+      Sanctum.TestContext.local(:prism)
+      | athanor_id: athanor_id,
+        request_id: Prima.UUID7.request_id()
+    }
+
+    # A run started from the console: its tool is execution, its door the
+    # console's.
+    call =
+      Prima.Decision.new(
+        call_id: Prima.UUID7.generate_id("call"),
+        request_id: ctx.request_id,
+        user_id: ctx.user_id,
+        athanor_id: athanor_id,
+        plane: :external,
+        tool: "execution",
+        action: "run",
+        inserted_at: DateTime.utc_now(),
+        admission: :admitted
+      )
+
+    :ok = Sanctum.Decisions.open(ctx, call, %{input: %{}})
+
+    send(
+      bar.pid,
+      Cyfr.Bus.Request.new(
+        Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), athanor_id),
+        :logged
+      )
+    )
+
+    wait_until(
+      fn -> render(bar) =~ "In-flight requests (1)" end,
+      5_000,
+      "the console's request to show in flight"
+    )
+
+    html = render(bar)
+
+    assert html =~
+             ~r/<span[^>]*>\s*Console\s*<\/span>\s*<span[^>]*>\s*execution \/ run\s*<\/span>/
+
+    refute html =~ ~r/<span[^>]*>\s*MCP\s*<\/span>/
   end
 
   test "a hand's run of a turn shows running on the executions stream; a thread's post reads " <>
@@ -543,7 +607,7 @@ defmodule PrismWeb.TopbarLiveTest do
       athanor_id = seated_athanor().id
 
       ctx = %{
-        Sanctum.TestContext.local(:prism)
+        Sanctum.TestContext.local(:schedule)
         | athanor_id: athanor_id,
           request_id: Prima.UUID7.request_id()
       }

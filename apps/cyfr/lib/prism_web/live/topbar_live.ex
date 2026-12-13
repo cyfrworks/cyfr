@@ -542,13 +542,22 @@ defmodule PrismWeb.TopbarLive do
     end
   end
 
-  defp source_class("tincture"), do: "bg-pink-900/30 text-pink-300"
+  # A call in flight is badged by the door its row says it came in by
+  # (`Prima.Via`), never guessed from its tool.
+  defp source_class("frame"), do: "bg-pink-900/30 text-pink-300"
   defp source_class("schedule"), do: "bg-amber-900/30 text-amber-300"
   defp source_class(_), do: "bg-blue-900/30 text-blue-300"
 
-  defp source_label("tincture"), do: "Tincture"
-  defp source_label("schedule"), do: "Cron"
-  defp source_label(_), do: "MCP"
+  defp source_label("mcp"), do: "MCP"
+  defp source_label("api"), do: "API"
+  defp source_label("device"), do: "Device"
+  defp source_label("frame"), do: "Tincture"
+  defp source_label("webhook"), do: "Webhook"
+  defp source_label("schedule"), do: "Schedule"
+  defp source_label("screen"), do: "Console"
+  defp source_label("assistant"), do: "Aqua"
+  defp source_label("turn"), do: "Turn"
+  defp source_label("run"), do: "Run"
 
   # ============================================================================
   # Render
@@ -862,9 +871,9 @@ defmodule PrismWeb.TopbarLive do
                   <li class="flex items-center gap-2">
                     <span class={[
                       "inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0",
-                      source_class(f(log, :tool))
+                      source_class(f(log, :via))
                     ]}>
-                      {source_label(f(log, :tool))}
+                      {source_label(f(log, :via))}
                     </span>
                     <span class="text-gray-300 font-mono text-xs truncate flex-1">
                       {f(log, :tool) || "?"} / {f(log, :action) || "?"}

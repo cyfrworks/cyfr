@@ -6,7 +6,7 @@ defmodule PrismWeb.ActivitiesLive do
   Unified activity view: every admission decision and what it led to.
 
   Each row is one `Prima.Decision` — a call the server admitted or
-  refused in this athanor (an MCP call, a tincture invoke, a cron firing),
+  refused in this athanor (a tool call, a tincture invoke, a schedule's fire),
   whose own id is its call id — read through `Sanctum.Decisions` under the
   caller's context. A row is keyed by the request it belongs to — its
   `request_id`, which the calls of one chain share: expanding it
@@ -426,7 +426,7 @@ defmodule PrismWeb.ActivitiesLive do
             <option value="schedule" selected={@source_filter == "schedule"}>Cron</option>
             <option value="webhook" selected={@source_filter == "webhook"}>Webhooks</option>
             <option value="execution" selected={@source_filter == "execution"}>
-              MCP / execution
+              Execution
             </option>
           </select>
           <select

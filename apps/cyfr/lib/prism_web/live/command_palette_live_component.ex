@@ -328,7 +328,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
         Enum.map(logs, fn log ->
           %{
             kind: :recent_request,
-            label: "#{log[:tool] || "mcp"} / #{log[:action] || "?"}",
+            label: "#{log[:tool] || log[:via] || "?"} / #{log[:action] || "?"}",
             hint: short(log[:id]),
             to: "/activities",
             icon: "play",
