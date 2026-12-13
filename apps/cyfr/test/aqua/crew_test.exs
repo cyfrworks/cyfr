@@ -1927,6 +1927,15 @@ defmodule Aqua.CrewTest do
         assert {:ok, %{status: "completed"}} =
                  Tape.turn(ctx, delivered_turn(ctx, child, earlier.id))
 
+        # Its answer opens Aqua's turn in the room, which ends before the
+        # held job starts: running beside it, that turn would take the
+        # held job's answers, and as a reader of the member's thread the
+        # delete would end it too.
+        assert {:ok, %{"applied" => 1}} = drain(ctx)
+        room_id = room.id
+        assert_receive %ThreadEvent{thread_id: ^room_id, kind: :turn_finished}, 15_000
+        assert [%{status: "completed"}] = room_turns(ctx, room)
+
         finished
       end)
 
@@ -1951,18 +1960,20 @@ defmodule Aqua.CrewTest do
   end
 
   # A member's turn held at a dispatched catalog call, `before` run first
-  # (an earlier job of the member's, say). The call's handler is
-  # independent of the Aqua worker tree, claimed and registered under the
-  # call's handle as a catalog dispatch's is (`Aqua.RunnerTest`'s
-  # restarted-runner case): only the handle's cancel stops it.
+  # (an earlier job of the member's, whose answer Aqua's turn in the room
+  # takes, say). The call is held until the test ends: the cases' order
+  # rests on it. The call's handler is independent of the Aqua worker
+  # tree, claimed and registered under the call's handle as a catalog
+  # dispatch's is (`Aqua.RunnerTest`'s restarted-runner case): only the
+  # handle's cancel stops it.
   defp held_call!(ctx, room, before \\ nil) do
     held = [
       call("c1", "http", %{"action" => "get", "url" => "https://example.test/x"}),
-      {:probe, self()},
+      {:hold, self()},
       reply("never sent")
     ]
 
-    script = if before, do: [reply("first done") | held], else: held
+    script = if before, do: [reply("first done"), reply("Noted.") | held], else: held
     start_supervised!({ScriptedWorker, ref: [@model, "r:local.http"], script: script})
     earlier = if before, do: before.()
 
