@@ -481,11 +481,12 @@ defmodule Sanctum.VaultOAuthRefreshTest do
       counter = attach_attempt_counter()
 
       entering =
-        Sanctum.TestContext.confirmed(ctx, :credential_entry, %{
-          operation: "oauth.set_client",
-          arguments: %{provider: "google", client_id: "cid", client_secret: "csec"},
-          resource: "google"
-        })
+        Sanctum.TestContext.confirmed_change(
+          ctx,
+          "oauth.set_client",
+          %{provider: "google", client_id: "cid", client_secret: "csec"},
+          "google"
+        )
 
       :ok = Sanctum.ProviderCredentials.put(entering, "google", "cid", "csec")
 
