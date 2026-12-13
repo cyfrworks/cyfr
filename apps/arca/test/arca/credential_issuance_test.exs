@@ -409,7 +409,14 @@ defmodule Arca.CredentialIssuanceTest do
     } do
       hook = webhook_attrs(user_id, athanor_id)
       name = "fenced-#{System.unique_integer([:positive])}"
-      plan = %{expected_rev: entry.payload_rev, sealed_payload: "v2", status: nil, rebind: nil}
+
+      plan = %{
+        expected_rev: entry.payload_rev,
+        field_names: entry.field_names,
+        sealed_payload: "v2",
+        status: nil,
+        rebind: nil
+      }
 
       for write <- [
             fn -> Arca.WebhookStorage.create_webhook(Arca.Test.SuiteBoot.instance(), hook) end,
@@ -736,7 +743,13 @@ defmodule Arca.CredentialIssuanceTest do
         destination: @destination
       })
 
-    plan = %{expected_rev: entry.payload_rev, sealed_payload: "v2", status: nil, rebind: nil}
+    plan = %{
+      expected_rev: entry.payload_rev,
+      field_names: entry.field_names,
+      sealed_payload: "v2",
+      status: nil,
+      rebind: nil
+    }
 
     {&Arca.VaultStorage.commit_payload(actor, entry.id, plan, &1),
      fn -> match?({:ok, %{sealed_payload: "v2"}}, Arca.VaultStorage.get(actor, entry.id)) end}

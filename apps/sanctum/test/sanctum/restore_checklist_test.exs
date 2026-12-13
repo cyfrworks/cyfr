@@ -90,7 +90,14 @@ defmodule Sanctum.RestoreChecklistTest do
     # The entry rotated, nothing a restore alone marks is left: the
     # checklist stands no longer, though the share stays revoked until it
     # is shared again.
-    plan = %{expected_rev: 0, sealed_payload: "sealed-rotated", status: "active", rebind: nil}
+    plan = %{
+      expected_rev: 0,
+      field_names: entry.field_names,
+      sealed_payload: "sealed-rotated",
+      status: "active",
+      rebind: nil
+    }
+
     assert {:ok, _rev} = Arca.VaultStorage.commit_payload(actor, entry.id, plan)
 
     assert {:ok, nil} = Pairing.restore_checklist(ctx)

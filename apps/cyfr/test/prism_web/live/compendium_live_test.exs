@@ -161,9 +161,10 @@ defmodule PrismWeb.CompendiumLiveTest do
   end
 
   # A person's uninstall of a component's last version takes its
-  # schedules and feeds, turns its webhooks off and forgets the standing
+  # schedules and feeds, revokes its webhooks and forgets the standing
   # answers given for it (`Compendium.Cascade`): its confirmation names
-  # each before the person confirms, and the confirm takes them.
+  # each in the removal read's own sentences before the person confirms,
+  # and the confirm takes them.
   describe "Remove's confirmation" do
     test "names what goes with the last version, and the confirm takes it",
          %{conn: conn, ctx: ctx} do
@@ -196,7 +197,7 @@ defmodule PrismWeb.CompendiumLiveTest do
                title: "Remove own-tool 1.0.0?",
                sentence:
                  "It is deleted from this athanor with its schedule nightly. " <>
-                   "Its webhook on-push is turned off. " <>
+                   "Its webhook on-push is revoked, and its name is not used again. " <>
                    "The standing answers given for it in this athanor are forgotten.",
                label: "Remove entry"
              }

@@ -26,7 +26,7 @@ defmodule Sanctum.Shares do
 
   ## The owner's verbs
 
-  `create/2`, `set_audience/2`, `set_caps/2` and `revoke/2` are writes,
+  `create/2`, `set_audience/2`, `set_caps/2` and `revoke/3` are writes,
   made from the person's own athanor (`{:error, :not_own_athanor}`
   otherwise) on the interactive consent class
   (`Sanctum.Consent.Authz.authorize_interactive/1`). Creating a share and
@@ -76,6 +76,7 @@ defmodule Sanctum.Shares do
   # What an audience change meets when the stored audience is not the one
   # its caller saw: `Prima.Refusal` keeps the sentence.
   @audience_conflict "The audience changed since it was shown, so nothing was saved."
+  @revoke_conflict "The share changed since it was shown, so nothing was revoked."
 
   # A chat's name on a share's card and sheet (`chat_name/2`): the people
   # it names, the latest seated first, and the bytes of each.
@@ -171,7 +172,7 @@ defmodule Sanctum.Shares do
            {:ok, share} <-
              Store.create(Context.actor(ctx), Map.put(attrs, :id, id),
                verify: fn -> Authz.consume(ctx, {:credential_sharing, change}) end,
-               line: line_words(ctx.instance, source, id)
+               line: line_words(ctx, source, id)
              ) do
         Authz.consumed(ctx)
         announce(ctx.instance, ctx, :created, share.id)
@@ -279,7 +280,7 @@ defmodule Sanctum.Shares do
   defp write_audience(ctx, share, expected, audience) do
     with {:ok, moved} <-
            Store.set_audience(Context.actor(ctx), share.id, expected, audience,
-             line: line_words(ctx.instance, share_source(share), share.id)
+             line: line_words(ctx, share_source(share), share.id)
            ) do
       announce(ctx.instance, ctx, :audience, share.id)
       frames_revoked(ctx.instance, moved.frames)
@@ -315,20 +316,33 @@ defmodule Sanctum.Shares do
   def set_caps(%Context{}, _params), do: {:error, :share_required}
 
   @doc """
-  Revoke a share of the context's own athanor (`Arca.Shares.revoke/2`):
+  Revoke a share of the context's own athanor that still holds
+  `expected`, the `%{audience: _, thread_id: _}` the caller was shown
+  (`Arca.Shares.revoke/3`, which compares it in the revoke's transaction):
   the next use through it is refused, and a recipient's standing answer
-  that names it no longer serves, so its line asks again. Its visits are
-  revoked in the same transaction and each announced to its visitor
+  that names it no longer serves, so its line asks again. A share moved
+  to another audience since is `{:error, {:conflict, sentence}}`, with
+  nothing revoked; an absent or malformed `expected` is
+  `{:error, :invalid_expected}`, never read as any audience. Its visits
+  are revoked in the same transaction and each announced to its visitor
   after the commit, so their sockets end the frames' streams at once. A
   share already revoked is revoked again, so a retry finishes the job.
   """
-  @spec revoke(Context.t(), String.t()) :: :ok | {:error, term()}
-  def revoke(%Context{} = ctx, share_id) when is_binary(share_id) do
+  @spec revoke(Context.t(), String.t(), map()) :: :ok | {:error, term()}
+  def revoke(%Context{} = ctx, share_id, expected) when is_binary(share_id) do
     with :ok <- owner(ctx),
-         {:ok, revoked} <- Store.revoke(Context.actor(ctx), share_id) do
+         {:ok, expected} <- expected_param(%{expected: expected}),
+         {:ok, revoked} <- revoke_as_shown(ctx, share_id, expected) do
       announce(ctx.instance, ctx, :revoked, share_id)
       frames_revoked(ctx.instance, revoked.frames)
       :ok
+    end
+  end
+
+  defp revoke_as_shown(ctx, share_id, expected) do
+    case Store.revoke(Context.actor(ctx), share_id, expected) do
+      {:error, :conflict} -> {:error, {:conflict, @revoke_conflict}}
+      result -> result
     end
   end
 
@@ -1130,12 +1144,16 @@ defmodule Sanctum.Shares do
     }
   end
 
-  # The words of a tincture share's line in a chat, naming the share by its
-  # visit address; a key's share writes none.
-  defp line_words(instance, {:tincture, _publisher, name}, share_id),
-    do: name <> " is shared with this chat: " <> link(instance, share_id)
+  # The words of a tincture share's line in a chat, naming its owner and the
+  # share by its visit address, worded as what happened then, so a revoke,
+  # which writes no line, leaves none that says it is shared now; a key's
+  # share writes none.
+  defp line_words(ctx, {:tincture, _publisher, name}, share_id),
+    do:
+      display_name(ctx.instance, ctx.user_id) <>
+        " shared " <> name <> " here: " <> link(ctx.instance, share_id)
 
-  defp line_words(_instance, {:entry, _id}, _share_id), do: nil
+  defp line_words(_ctx, {:entry, _id}, _share_id), do: nil
 
   @doc """
   The visit address of the share `share_id`: the CYFR's shared address

@@ -95,6 +95,7 @@ defmodule Cyfr.Providers.CardsTwoCyfrsTest do
         opening: %{
           id: Prima.UUID7.generate_id("msg"),
           author: actor.user_id,
+          sent_by: "person",
           content: "Two CYFRs",
           payload: %{"ask" => "Two CYFRs"}
         },
