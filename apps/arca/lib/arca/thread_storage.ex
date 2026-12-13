@@ -45,8 +45,8 @@ defmodule Arca.ThreadStorage do
   admits everything but the server's nudge and reminder (`Aqua.Nudge`),
   and keeps its files. New work there takes
   it out again (`unarchive!/2`). A crew member's thread is never
-  archived: it is retired (`retire/3`), which stops its work. No thread
-  is deleted by age; a deletion is the person's (`delete/3`).
+  archived: it is retired (`retire/2`), never while work runs in it. No thread
+  is deleted by age; a deletion is the person's (`delete/4`).
 
   ## Read threads
 
@@ -54,7 +54,7 @@ defmodule Arca.ThreadStorage do
   whose posts they came to hold, as the JSON text of the sorted list
   (`threads_text/1`, read back by `threads_of/1`), so that a deletion
   finds every turn that read a thread by the exact JSON string of its id
-  in that text (`delete/3`).
+  in that text (`delete/4`).
   """
 
   import Ecto.Query
@@ -1727,7 +1727,7 @@ defmodule Arca.ThreadStorage do
 
   @doc """
   The sentence a read's result holds once the thread it read is deleted
-  (`delete/3`): what the model reads in its place.
+  (`delete/4`): what the model reads in its place.
   """
   @spec forgotten_read() :: String.t()
   def forgotten_read,
@@ -2480,7 +2480,7 @@ defmodule Arca.ThreadStorage do
   archive runs after work under way and finds it, or before the work's
   clear, which undoes it. One already archived answers as it stands. A
   crew member's thread is `{:error, :not_a_room}`: it is retired
-  (`retire/3`). `:archived` is announced after the commit
+  (`retire/2`). `:archived` is announced after the commit
   (`[:cyfr, :arca, :thread, :archived]`).
   """
   @spec archive(Prima.Actor.t(), String.t()) ::

@@ -1596,7 +1596,7 @@ defmodule Arca.Cards do
   # changes and a canvas's acts, are deleted, and every other row there
   # that names one, the person's act, a request or a post, keeps its words
   # and loses the link. An in-transaction helper of
-  # `Arca.ThreadStorage.delete/3`.
+  # `Arca.ThreadStorage.delete/4`.
   @spec forget!(Prima.Actor.t(), [String.t()]) :: :ok
   # arca:db-raise-ok inside the caller's transaction
   def forget!(%Prima.Actor{athanor_id: athanor_id} = actor, ids)

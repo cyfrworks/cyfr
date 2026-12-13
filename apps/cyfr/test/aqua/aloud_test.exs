@@ -415,7 +415,7 @@ defmodule Aqua.AloudTest do
     assert {:ok, %{chat: chat, lines: [first, second]}} =
              Aloud.selection(ctx, private.id, [aqua.id, with_file.id], trip.id)
 
-    # The chat as a share's card names it (`SharedThreads.described/3`).
+    # The chat by its one name (`SharedThreads.get/3`).
     assert chat =~ "Trip"
 
     assert first == %{

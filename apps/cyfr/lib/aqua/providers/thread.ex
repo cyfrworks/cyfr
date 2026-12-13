@@ -40,7 +40,7 @@ defmodule Aqua.Providers.Thread do
   threads, a copied file's) and the read threads of the turns whose words
   it is. A post of which one no longer stands is not answered and records
   nothing. So deleting a thread a turn read finds that turn, and
-    blanks the read's result (`Arca.ThreadStorage.delete/3`); a thread
+    blanks the read's result (`Arca.ThreadStorage.delete/4`); a thread
   deleted before the join is not answered.
 
   `crew` is the second tool this provider serves: `ask` and `list`, the

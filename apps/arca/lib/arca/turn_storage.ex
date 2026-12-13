@@ -6274,7 +6274,7 @@ defmodule Arca.TurnStorage do
   # A result row's payload: the call's own, the step it closes, and the
   # threads its answer carried, as the step joins them, which a deletion
   # of one of them finds the row by to blank it
-  # (`Arca.ThreadStorage.delete/3`). The wire's id and name of the call it
+  # (`Arca.ThreadStorage.delete/4`). The wire's id and name of the call it
   # answers come from the call's row where the caller gives none, as a
   # step skipped before it ran has no call in hand: a result that names no
   # call is one no brain can pair with its call.

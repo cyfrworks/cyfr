@@ -2167,6 +2167,9 @@ defmodule Cyfr.Boundaries do
     "Sanctum.SharedThreads" => [
       attachment: 5,
       get: 3,
+      # What a leave takes, read by the chat's page before the person is
+      # asked (`PrismWeb.SharedThreadLive`'s Leave).
+      leave_effect: 3,
       limits: 0,
       listed: 2,
       listings: 3,

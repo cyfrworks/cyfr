@@ -65,8 +65,8 @@ defmodule Aqua.Aloud do
   A selection as the person is shown it before it is said: each line in
   the order it was said, by its author's name (the person's public name,
   or Aqua for their assistant's line), an excerpt of its words and its
-  files' names and sizes; and the shared thread's name as a share's card
-  gives it (`Sanctum.SharedThreads.described/3`).
+  files' names and sizes; and the shared thread's one name
+  (`Sanctum.SharedThreads.get/3`'s `name`).
   """
   @type selection :: %{
           lines: [
@@ -95,10 +95,8 @@ defmodule Aqua.Aloud do
           {:ok, selection()} | {:error, error()}
   def selection(%Context{} = ctx, source_id, message_ids, target_id)
       when is_binary(source_id) and is_list(message_ids) and is_binary(target_id) do
-    with {:ok, thread, rows} <- checked(ctx, source_id, message_ids, target_id),
-         {:ok, chat} <- SharedThreads.described(ctx.instance, ctx.user_id, thread) do
-      {:ok, %{lines: Enum.map(rows, &line(ctx, &1)), chat: chat}}
-    end
+    with {:ok, %{name: chat}, rows} <- checked(ctx, source_id, message_ids, target_id),
+         do: {:ok, %{lines: Enum.map(rows, &line(ctx, &1)), chat: chat}}
   end
 
   @doc """
