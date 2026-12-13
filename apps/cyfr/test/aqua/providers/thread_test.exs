@@ -1308,7 +1308,9 @@ defmodule Aqua.Providers.ThreadTest do
       test "a delete whose card named running work, the work #{movement} since, " <>
              "#{if movement == :ended, do: "deletes", else: "is refused as moved"}",
            %{ctx: ctx, thread: room} do
-        movement = unquote(movement)
+        # Read at run time: each case's movement is one atom, known when
+        # it compiles.
+        movement = Function.identity(unquote(movement))
         named = accepted!(ctx, room, "old")
 
         {:ok, %{takes: takes}} =
