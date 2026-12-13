@@ -49,7 +49,7 @@ defmodule CyfrWeb.Ingress do
   and one whose `Origin` is not its listener's address (`Sanctum.address/1`:
   the private address on the loopback and tunnel listeners, the browser
   address on the proxy listener) is refused 403 through `CyfrWeb.ApiError`
-  (`:origin_rejected`, the MCP origin check's refusal), so a page at one
+  (`:origin_rejected`, the API origin check's refusal), so a page at one
   address opens no socket at the other. An upgrade with no `Origin`, a program's and not a browser's,
   passes, as Phoenix's own check passes it; the endpoint's `check_origin`
   is off, since it cannot see the listener.
@@ -654,7 +654,7 @@ defmodule CyfrWeb.Ingress do
   end
 
   # A refused upgrade, on any listener the tunnel's among them: its line in
-  # the log (`log_refused_origin/3`), then the MCP origin check's 403.
+  # the log (`log_refused_origin/3`), then the API origin check's 403.
   defp refuse_origin(conn, ingress, origin) do
     log_refused_origin(ingress, origin, fn quoted ->
       "[CyfrWeb.Ingress] refused a live connection on the #{ingress} listener: its page is " <>
@@ -677,7 +677,7 @@ defmodule CyfrWeb.Ingress do
   whatever was sent; and at most #{@refusals_logged} lines a minute are
   written per `key` (`Prima.RateLimiter`), so a flood of refusals cannot
   fill the log. A socket's upgrade refused here logs by its listener; the
-  MCP Origin check (`CyfrWeb.Plugs.MCPOrigin`) logs through it too.
+  API Origin check (`CyfrWeb.Plugs.ApiOrigin`) logs through it too.
 
   A refused socket upgrade is why a page's live connection fails with
   nothing in the browser to say so: its line names the origin the upgrade

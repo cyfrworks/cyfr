@@ -292,8 +292,12 @@ defmodule PrismWeb.ShellCanvasTest do
     do: send(view.pid, Cyfr.Bus.ThreadListed.new(Sanctum.Context.actor(ctx), :workspace, id: id))
 
   # Workspace thread `id` archived, which takes it off the list, and the
-  # change announced.
+  # change announced. Its work is done first, as the product does it: a
+  # turn the person's line starts reports Done and ends.
   defp archive!(view, ctx, id) do
+    :ok = done!(ctx, id)
+
+    assert {:ok, {:turn, _}} = Arca.TurnStorage.workspace_cause(Sanctum.Context.actor(ctx), id)
     {:ok, _} = Arca.ThreadStorage.archive(Sanctum.Context.actor(ctx), id)
     listed!(view, ctx, id)
   end
@@ -307,7 +311,8 @@ defmodule PrismWeb.ShellCanvasTest do
       permissions: Sanctum.Context.person_permissions(),
       scope: :athanor,
       auth_method: :session,
-      authenticated: true
+      authenticated: true,
+      via: :screen
     )
   end
 
@@ -3470,6 +3475,30 @@ defmodule PrismWeb.ShellCanvasTest do
       assert uses_of(share.id) == []
     end
 
+    test "is handed the chat's one name: renamed from another seat, and once another chat of " <>
+           "the viewer's takes its title, the page opens again under the name the viewer reads",
+         %{user: ada, bob: bob, bob_conn: bob_conn, thread: thread} do
+      instance = Arca.Test.SuiteBoot.instance()
+      view = shell!(bob_conn)
+      page = pick_page!(view, thread.id)
+      assert %{"canvas" => %{"thread" => %{"title" => "Board"}}} = handshake!(view, page.id)
+
+      {:ok, _} = Sanctum.SharedThreads.rename(instance, ada.user_id, thread.id, "Garden")
+      renamed = reopened!(view, thread.id, page.id)
+      assert %{"canvas" => %{"thread" => %{"title" => "Garden"}}} = handshake!(view, renamed.id)
+
+      {:ok, other} = Sanctum.SharedThreads.create(instance, ada.user_id, "Garden")
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(instance, ada.user_id, other.id, user_id: bob.user_id)
+
+      told = reopened!(view, thread.id, renamed.id)
+      {:ok, %{name: name}} = Sanctum.SharedThreads.get(instance, bob.user_id, thread.id)
+      assert name =~ ~r/^Garden, /
+      assert %{"canvas" => %{"thread" => %{"title" => ^name}}} = handshake!(view, told.id)
+      assert List.last(assigns(view).arrangement).title == name
+    end
+
     test "a member with nothing installed acts on a card there, and a stale change is answered " <>
            "with the revision that stands",
          %{bob_conn: bob_conn, thread: thread, ada_person: ada_person, bob_person: bob_person} do
@@ -3567,6 +3596,7 @@ defmodule PrismWeb.ShellCanvasTest do
     test "a pair's page is headed with the name its chat's header shows, the other person's",
          %{bob: bob, bob_conn: bob_conn, ada_person: ada} = context do
       instance = Arca.Test.SuiteBoot.instance()
+      for person <- [ada.user_id, bob.user_id], do: Sanctum.Test.People.admit!(person, instance)
       {:ok, pair} = Sanctum.SharedThreads.pair(instance, ada.user_id, bob.user_id)
       place_page!(pair, ada, "1.0.0", context.release)
       {:ok, %{with: %{name: name}}} = Sanctum.SharedThreads.get(instance, bob.user_id, pair.id)
@@ -3646,6 +3676,12 @@ defmodule PrismWeb.ShellCanvasTest do
   defp pick_page!(view, id) do
     Cyfr.Test.ShellAddress.address(view, %{"canvas" => id})
     settle!(view, fn -> match?(%{state: :live}, canvas(view, id)) end)
+    canvas(view, id)
+  end
+
+  # Shared thread `id`'s page, live in a frame other than `before`.
+  defp reopened!(view, id, before) do
+    settle!(view, fn -> match?(%{state: :live, id: now} when now != before, canvas(view, id)) end)
     canvas(view, id)
   end
 
@@ -5448,5 +5484,27 @@ defmodule PrismWeb.ShellCanvasTest do
 
       assert assigns(view).pending == []
     end
+  end
+
+  # Workspace thread `id`'s work done as the product does it: a turn the
+  # person's line starts reports Done and ends.
+  defp done!(ctx, id) do
+    actor = Sanctum.Context.actor(ctx)
+
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(actor, id, %{
+        message: %{author: actor.user_id, sent_by: "person", content: "wrap it up"},
+        turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
+      })
+
+    {:ok, turn} =
+      Aqua.Tape.start_turn(ctx, turn, %{
+        grant: Cyfr.Test.AttemptFixtures.grant(actor.athanor_id),
+        recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
+      })
+
+    {:ok, _} = Aqua.Tape.report_workspace(ctx, turn, "done", %{summary: "Done."})
+    {:ok, _} = Aqua.Tape.finish(ctx, turn, "completed")
+    :ok
   end
 end

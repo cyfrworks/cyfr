@@ -30,7 +30,8 @@ defmodule PrismWeb.ExecutionsStoppedAtQuestionTest do
         permissions: Sanctum.Context.person_permissions(),
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     %{conn: conn, ctx: %{ctx | origin: :interactive}, reagent: Q.reagent!(ctx)}
@@ -76,7 +77,7 @@ defmodule PrismWeb.ExecutionsStoppedAtQuestionTest do
        %{conn: conn, ctx: ctx} = setup do
     visitor = test_user(%{name: "Stopped Visitor"})
     root = attached(setup, visitor_id: visitor.user_id)
-    owner = Sanctum.Tenancy.Users.display_name(ctx.instance, ctx.user_id)
+    owner = Sanctum.Tenancy.Users.public_name(ctx.instance, ctx.user_id)
 
     assert stop_at_question(root) ==
              "Stopped at a question for #{owner}: the question went to their screens."

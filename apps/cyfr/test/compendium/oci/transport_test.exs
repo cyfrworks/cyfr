@@ -143,7 +143,8 @@ defmodule Compendium.OCI.TransportTest do
           instance: Arca.Test.SuiteBoot.instance(),
           user_id: user_id,
           authenticated: true,
-          auth_method: :session
+          auth_method: :session,
+          via: :screen
         )
 
       {:ok, ctx: ctx}

@@ -36,7 +36,8 @@ defmodule Emissary.MCP.ResourceReadAuditTest do
       athanor_id: nil,
       permissions: [],
       auth_method: nil,
-      authenticated: false
+      authenticated: false,
+      via: :screen
     )
   end
 
@@ -47,7 +48,8 @@ defmodule Emissary.MCP.ResourceReadAuditTest do
       athanor_id: "ath_audit",
       permissions: [],
       auth_method: :api_key,
-      authenticated: true
+      authenticated: true,
+      via: :mcp
     )
   end
 

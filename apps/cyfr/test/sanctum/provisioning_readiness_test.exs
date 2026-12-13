@@ -343,8 +343,11 @@ defmodule Sanctum.ProvisioningReadinessTest do
   end
 
   test "a context with no athanor is never ready" do
-    assert Provisioning.provisioned?(%Sanctum.Context{instance: instance()}) == false
-    assert :ok = Provisioning.start_provisioning(%Sanctum.Context{instance: instance()})
+    assert Provisioning.provisioned?(%Sanctum.Context{instance: instance(), via: :screen}) ==
+             false
+
+    assert :ok =
+             Provisioning.start_provisioning(%Sanctum.Context{instance: instance(), via: :screen})
   end
 
   # The open activation: the lease's owner every claimant names.

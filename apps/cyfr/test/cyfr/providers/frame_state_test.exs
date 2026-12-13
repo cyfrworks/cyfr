@@ -37,7 +37,10 @@ defmodule Cyfr.Providers.FrameStateTest do
     {:ok, session} = Sanctum.TestContext.create_session(issuer)
 
     {:ok, source} =
-      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+        entry: :loopback,
+        via: :screen
+      )
 
     {:ok, source: source}
   end
@@ -93,7 +96,8 @@ defmodule Cyfr.Providers.FrameStateTest do
       Sanctum.Caller.establish(
         Arca.Test.SuiteBoot.instance(),
         {:frame_credential, bearer},
-        entry: :loopback
+        entry: :loopback,
+        via: :frame
       )
 
     %{bearer: bearer, id: id, ctx: ctx}
@@ -251,7 +255,7 @@ defmodule Cyfr.Providers.FrameStateTest do
       assert value == "porto-lisbon-91c2"
 
       assert {:ok, %{logs: logs}} =
-               Sanctum.Gate.call_external("mcp_log", source, %{"action" => "list"})
+               Sanctum.Gate.call_external("call_log", source, %{"action" => "list"})
 
       puts = Enum.filter(logs, &(&1.tool == "state"))
       assert [_, _] = puts

@@ -6,7 +6,7 @@ defmodule Sanctum.Services do
   The service vocabulary over the tool providers. Each provider declares
   its own service (`c:Prima.Provider.service/0`); this module
   only aggregates — `system.status` derives its scopes and per-service
-  checks from the same answers the request log's `routed_to` label reads.
+  checks from the same answers the call log's `routed_to` label reads.
   """
 
   alias Sanctum.Catalog

@@ -125,7 +125,7 @@ defmodule Prima.ConsentSignalTest do
              "Confirmation required: this change needs a fresh confirmation — confirm it in Prism"
 
     # The id is the asking request's secret: a sentence is what logs,
-    # request-log rows and pages keep, so it is never in one.
+    # call rows and pages keep, so it is never in one.
     for payload <- [@confirmation, %{"id" => "confirmation-7f3a"}] do
       refute ConsentSignal.message({:confirmation_required, payload}) =~ "confirmation-7f3a"
     end

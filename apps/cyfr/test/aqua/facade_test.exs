@@ -19,7 +19,6 @@ defmodule Aqua.FacadeTest do
     agent_soul_type: 0,
     agent_tools_check: 1,
     asked_beside: 2,
-    at_work?: 2,
     attachment_blob_path: 3,
     attachment_limits: 0,
     attachment_refs: 1,
@@ -59,6 +58,7 @@ defmodule Aqua.FacadeTest do
     skill_bound: 0,
     steps: 2,
     steps: 3,
+    stop_ends?: 2,
     stream_abandoned: 2,
     stream_activity: 1,
     stream_add: 2,
@@ -92,7 +92,7 @@ defmodule Aqua.FacadeTest do
   end
 
   test "the brains a setup offers are Aqua.Models'" do
-    outside = Sanctum.Context.build(instance: Instances.a(), user_id: "usr_outside")
+    outside = Sanctum.Context.build(instance: Instances.a(), user_id: "usr_outside", via: :screen)
 
     assert Aqua.providers(outside) == Aqua.Models.providers(outside)
     assert {:error, :forbidden} = Aqua.providers(outside)

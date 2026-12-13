@@ -35,7 +35,7 @@ defmodule Sanctum.PlatformContextAuditTest do
   end
 
   test "Context.internal/2 emits a sanctioned platform event" do
-    Context.internal(SuiteBoot.instance())
+    Context.internal(SuiteBoot.instance(), via: :system)
     assert_received {:platform_ctx, %{count: 1}, meta}
     assert meta.sanctioned == true
     assert meta.user_id == "system"
@@ -49,7 +49,7 @@ defmodule Sanctum.PlatformContextAuditTest do
 
   test "Sanctum.Context.internal(scope: :platform) is sanctioned and does not raise" do
     assert %Context{scope: :platform} =
-             Sanctum.Context.internal(SuiteBoot.instance(), user_id: "svc")
+             Sanctum.Context.internal(SuiteBoot.instance(), user_id: "svc", via: :system)
 
     assert_received {:platform_ctx, %{count: 1}, %{sanctioned: true, user_id: "svc"}}
   end
@@ -60,7 +60,8 @@ defmodule Sanctum.PlatformContextAuditTest do
         instance: SuiteBoot.instance(),
         user_id: "u1",
         scope: :platform,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
     end
 
@@ -80,7 +81,8 @@ defmodule Sanctum.PlatformContextAuditTest do
       user_id: "u",
       namespace: "ns",
       scope: :athanor,
-      authenticated: true
+      authenticated: true,
+      via: :screen
     )
 
     refute_received {:platform_ctx, _, _}
@@ -92,7 +94,8 @@ defmodule Sanctum.PlatformContextAuditTest do
       instance: SuiteBoot.instance(),
       scope: :athanor,
       athanor_id: "ath_acme",
-      authenticated: false
+      authenticated: false,
+      via: :screen
     )
 
     refute_received {:platform_ctx, _, _}
@@ -132,7 +135,8 @@ defmodule Sanctum.PlatformContextAuditTest do
           scope: :athanor,
           auth_method: :session,
           authenticated: true,
-          platform_admin: admin?
+          platform_admin: admin?,
+          via: :screen
         )
       end
 

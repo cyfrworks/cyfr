@@ -46,6 +46,7 @@ defmodule Cyfr.TelemetryBridgeTest do
   # Read against a person's own athanor (their own tests below), so no case.
   @thread_archived [:cyfr, :arca, :thread, :archived]
   @thread_named [:cyfr, :arca, :thread, :named]
+  @thread_moved [:cyfr, :arca, :thread, :moved]
   @card_changed [:cyfr, :arca, :card, :changed]
   @state_changed [:cyfr, :arca, :frame_state, :changed]
   @user "user_bridge"
@@ -322,6 +323,7 @@ defmodule Cyfr.TelemetryBridgeTest do
       events = [
         @thread_archived,
         @thread_named,
+        @thread_moved,
         @card_changed,
         @state_changed | Enum.map(cases(), &elem(&1, 0))
       ]
@@ -599,9 +601,10 @@ defmodule Cyfr.TelemetryBridgeTest do
       assert_receive %Cyfr.Bus.Cards{kind: :reset, id: "daily"}, 1_000
       refute_received %Cyfr.Bus.Cards{}
 
-      # A naming and an archive reach the thread's list alone: the writes
-      # of the thread's row note its cards where they are written.
-      for event <- [@thread_named, @thread_archived] do
+      # A naming, an archive and a move of its state reach the thread's
+      # list alone: the writes of the thread's row note its cards where they
+      # are written.
+      for event <- [@thread_named, @thread_archived, @thread_moved] do
         :telemetry.execute(event, %{count: 1}, %{
           instance: instance(),
           athanor_id: actor.athanor_id,

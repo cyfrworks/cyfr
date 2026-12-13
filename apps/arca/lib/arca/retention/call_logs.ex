@@ -1,17 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Arca.Retention.McpLogs do
-  @moduledoc "MCP request logs: rows older than N days go."
+defmodule Arca.Retention.CallLogs do
+  @moduledoc "call logs: rows older than N days go."
   @behaviour Arca.Retention.Kind
 
   alias Arca.Retention.Kind
 
   @impl true
-  def key, do: "mcp_log_days"
+  def key, do: "call_log_days"
 
   @impl true
-  def default, do: Kind.configured(:mcp_log_days, 30)
+  def default, do: Kind.configured(:call_log_days, 30)
 
   @impl true
   def unit, do: :days
@@ -23,7 +23,7 @@ defmodule Arca.Retention.McpLogs do
     opts = [athanor_id: athanor]
 
     if dry_run,
-      do: Arca.McpLog.count_before(instance, cutoff, opts),
-      else: Arca.McpLog.delete_before(instance, cutoff, opts)
+      do: Arca.CallLog.count_before(instance, cutoff, opts),
+      else: Arca.CallLog.delete_before(instance, cutoff, opts)
   end
 end

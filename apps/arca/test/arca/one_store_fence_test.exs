@@ -824,7 +824,7 @@ defmodule Arca.OneStoreFenceTest do
       # {name, the call by an actor on a thread id, its answer for a thread
       # it may not see, Bob's thread his own actor's call finds}
       reads = [
-        {"at_work?/2", &TurnStorage.at_work?/2, false, theirs.workspace},
+        {"stop_ends?/2", &TurnStorage.stop_ends?/2, false, theirs.workspace},
         {"nudge_view/3", &TurnStorage.nudge_view(&1, &2, @ii_b_quiet), {:error, :not_found},
          theirs.workspace},
         {"line_stands/2",

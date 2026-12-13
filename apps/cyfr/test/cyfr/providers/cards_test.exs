@@ -61,7 +61,8 @@ defmodule Cyfr.Providers.CardsTest do
         athanor_id: athanor.id,
         permissions: [:*],
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, session} = Sanctum.TestContext.create_session(built)
@@ -70,7 +71,8 @@ defmodule Cyfr.Providers.CardsTest do
       Sanctum.Caller.establish(instance, session.token,
         focus: athanor.id,
         refresh: false,
-        entry: :loopback
+        entry: :loopback,
+        via: :screen
       )
 
     %{user: user, athanor: athanor, ctx: ctx}
@@ -1011,6 +1013,30 @@ defmodule Cyfr.Providers.CardsTest do
 
       stranger = person!("stranger")
       assert {:error, :not_found} = Provider.picture(stranger.ctx, thread.id)
+    end
+
+    test "names its thread by the one name the member reads: beside another chat of its title, " <>
+           "its people and day",
+         %{ctx: ctx, actor: actor} do
+      friend = person!("friend")
+      platform = Arca.Test.Actor.platform()
+
+      [trip, _other] =
+        for _ <- 1..2 do
+          {:ok, thread} =
+            Arca.SharedThreads.create(platform, %{title: "Trip", created_by: friend.user.id})
+
+          {:ok, _} =
+            Arca.SharedThreadMembers.seat(platform, thread.id, actor.user_id, friend.user.id)
+
+          thread
+        end
+
+      {:ok, %{name: name}} =
+        Sanctum.SharedThreads.get(Arca.Test.SuiteBoot.instance(), actor.user_id, trip.id)
+
+      assert name =~ ~r/^Trip, /
+      assert %{"title" => ^name} = own(picture(ctx, trip.id), trip.id)
     end
   end
 

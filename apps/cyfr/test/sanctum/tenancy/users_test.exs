@@ -52,35 +52,38 @@ defmodule Sanctum.Tenancy.UsersTest do
     user
   end
 
-  # How a person is named to other people: their display name, else their
-  # email, else @ and their recorded name, else someone; their id never,
-  # not even for a row that cannot be read.
-  describe "display_name/2" do
+  # How a person is named to anyone: their display name, else @ and their
+  # recorded name, else someone; their email and their id never, not even
+  # for a row that cannot be read.
+  describe "public_name/2" do
     defp named!(user, name) do
       {:ok, _user} = Users.set_namespace(instance(), user, name)
       user.id
     end
 
-    test "a display name comes first, then an email, then the recorded name, then someone" do
+    test "a display name comes first, then the recorded name, then someone, never the email" do
       n = System.unique_integer([:positive])
 
       everything = person(n, %{name: "Mira"})
-      assert Users.display_name(instance(), named!(everything, "mira-#{n}")) == "Mira"
+      assert Users.public_name(instance(), named!(everything, "mira-#{n}")) == "Mira"
 
       email = person(n + 1, %{name: nil})
-      assert Users.display_name(instance(), named!(email, "only-#{n}")) == "p#{n + 1}@example.com"
+      assert Users.public_name(instance(), named!(email, "only-#{n}")) == "@only-#{n}"
 
       name_only = person(n + 2, %{name: nil, email: nil})
-      assert Users.display_name(instance(), named!(name_only, "plain-#{n}")) == "@plain-#{n}"
+      assert Users.public_name(instance(), named!(name_only, "plain-#{n}")) == "@plain-#{n}"
 
-      nothing = person(n + 3, %{name: nil, email: nil})
-      assert Users.display_name(instance(), nothing.id) == "someone"
-      refute Users.display_name(instance(), nothing.id) =~ nothing.id
+      email_alone = person(n + 3, %{name: nil})
+      assert Users.public_name(instance(), email_alone.id) == "someone"
+
+      nothing = person(n + 4, %{name: nil, email: nil})
+      assert Users.public_name(instance(), nothing.id) == "someone"
+      refute Users.public_name(instance(), nothing.id) =~ nothing.id
     end
 
     test "no person, or one that cannot be read, is someone and never their id" do
-      assert Users.display_name(instance(), nil) == "someone"
-      assert Users.display_name(instance(), "usr_" <> String.duplicate("0", 26)) == "someone"
+      assert Users.public_name(instance(), nil) == "someone"
+      assert Users.public_name(instance(), "usr_" <> String.duplicate("0", 26)) == "someone"
     end
   end
 
@@ -158,7 +161,8 @@ defmodule Sanctum.Tenancy.UsersTest do
         auth_method: :session,
         authenticated: true,
         scope: :athanor,
-        permissions: Context.person_permissions()
+        permissions: Context.person_permissions(),
+        via: :screen
       )
 
     assert {:ok, %Context{athanor_id: own_id}} = Context.focus(ctx, own.id)
@@ -166,7 +170,7 @@ defmodule Sanctum.Tenancy.UsersTest do
     assert Users.own_athanor?(instance(), u.id, own.id)
 
     assert {:ok, %Context{athanor_id: ^own_id}} =
-             Sanctum.Tenancy.continuation(instance(), u.id, own.id, "interactive")
+             Sanctum.Tenancy.continuation(instance(), u.id, own.id, "interactive", :assistant)
 
     # The denial archives the athanor by its owner, and the allow reopens it.
     assert {:ok, _} = Users.deny(instance(), u)
@@ -188,7 +192,8 @@ defmodule Sanctum.Tenancy.UsersTest do
         permissions: [:*],
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, session} = Sanctum.TestContext.create_session(ctx)
@@ -200,7 +205,7 @@ defmodule Sanctum.Tenancy.UsersTest do
     assert denied.status == "denied"
     assert denied.denied_at
 
-    assert {:error, _} = Sanctum.Session.load(instance(), session.token)
+    assert {:error, _} = Sanctum.Session.load(instance(), session.token, :screen)
     assert_receive %Cyfr.Bus.Session{kind: :revoked, user_id: uid}
     assert uid == u.id
     assert {:error, :revoked} = Sanctum.ApiKey.validate(instance(), key, [])
@@ -251,7 +256,8 @@ defmodule Sanctum.Tenancy.UsersTest do
         permissions: [:*],
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, _} = Users.deny(instance(), u)

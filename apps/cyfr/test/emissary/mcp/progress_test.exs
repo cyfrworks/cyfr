@@ -100,7 +100,7 @@ defmodule Emissary.MCP.ProgressTest do
 
       :telemetry.attach(
         handler,
-        [:cyfr, :mcp, :progress, :dropped],
+        [:cyfr, :bus, :progress, :dropped],
         fn _event, measurements, metadata, _config ->
           send(test, {:dropped, measurements, metadata})
         end,

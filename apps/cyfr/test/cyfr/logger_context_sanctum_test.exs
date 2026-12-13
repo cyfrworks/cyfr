@@ -15,7 +15,8 @@ defmodule Cyfr.LoggerContextSanctumTest do
         permissions: [:execute],
         auth_method: :session,
         namespace: "testns",
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     LoggerContext.set_from_context(ctx)

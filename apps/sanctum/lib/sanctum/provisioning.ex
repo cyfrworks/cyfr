@@ -980,6 +980,7 @@ defmodule Sanctum.Provisioning do
       permissions: [:storage_read, :storage_write],
       scope: :athanor,
       auth_method: :session,
+      via: :system,
       authenticated: true
     )
   end
@@ -987,7 +988,12 @@ defmodule Sanctum.Provisioning do
   @doc "The server's own context inside `athanor_id` — what a fill runs as."
   @spec seed_ctx(Prima.Instance.t(), String.t()) :: Context.t()
   def seed_ctx(instance, athanor_id) do
-    Sanctum.Context.internal(instance, user_id: "_seed", athanor_id: athanor_id, scope: :athanor)
+    Sanctum.Context.internal(instance,
+      via: :system,
+      user_id: "_seed",
+      athanor_id: athanor_id,
+      scope: :athanor
+    )
   end
 
   # ---- the person's own athanor ----------------------------------------------

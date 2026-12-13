@@ -40,8 +40,9 @@ defmodule Arca.Definitions do
 
   `attrs` must include `:name` and `:cap`, the most rows the athanor's two
   tables may hold together, which the caller names, and 0 no ceiling; the
-  cap is not stored. The id is minted, the row's `created_by` is the
-  actor's user, and `enabled` is true unless named. Refused `:server_cap`
+  cap is not stored. The id is minted, `prg_` for a program and `cnx_` for
+  a connection, the row's `created_by` is the actor's user, and `enabled`
+  is true unless named. Refused `:server_cap`
   at `cap`, `:exists` for a name either table holds in the athanor,
   `:not_found` when the athanor has no row, `{:validation, errors}` for a
   missing or malformed cap, and `:database_error`.
@@ -59,7 +60,7 @@ defmodule Arca.Definitions do
         # Always minted: a program's id names its kept folder to Locus
         # under its CYFR's id (`Prima.Instance.Wire.encode_home/2`), whose
         # grammar a minted id always fits.
-        |> Map.put(:id, Prima.UUID7.generate_id("mcp"))
+        |> Map.put(:id, Prima.UUID7.generate_id(id_prefix(schema)))
         |> Map.put_new(:enabled, true)
         |> Map.put(:epoch, 1)
         |> Map.put(:revision, 0)
@@ -72,6 +73,10 @@ defmodule Arca.Definitions do
       |> Arca.Data.project()
     end
   end
+
+  # A program's id is `prg_`, a connection's `cnx_`.
+  defp id_prefix(Program), do: "prg"
+  defp id_prefix(Connection), do: "cnx"
 
   @doc """
   `:ok` when `row` is the row `expected` names (its id) at its epoch, or

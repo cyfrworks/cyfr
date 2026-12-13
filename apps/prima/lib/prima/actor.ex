@@ -32,7 +32,7 @@ defmodule Prima.Actor do
   `scope` and `system` are the two authorities Arca decides on, and they
   are two fields because they answer two questions. `scope: :platform`
   reads rows across every tenant rather than the actor's own; the record
-  readers — executions, schedules, policy and MCP logs — are the callers
+  readers — executions, schedules, policy and call logs — are the callers
   that have it. `system: true` mutates the seed, global and
   tenant-reserved paths an ordinary caller may not touch. Neither implies
   the other: the server's own actor (`system/0`) holds both, and an

@@ -40,6 +40,26 @@ defmodule Sanctum.Test.People do
   end
 
   @doc """
+  An allow naming the account of the person `user` (a person, or their
+  id), in force: what the door reads to admit them
+  (`Arca.Doors.admitted_people/0`), as a sign-in after an invite or a
+  resolved request leaves it. A fixture's person is made without the
+  door, so a test of who is on a CYFR admits the people it means, in
+  `instance` (the bound CYFR's when nil). Answers
+  the entry, which a test removes to close the door on them.
+  """
+  @spec admit!(String.t() | %{required(:id) => String.t()}, Prima.Instance.t() | nil) :: map()
+  def admit!(user, instance \\ nil)
+  def admit!(%{id: user_id}, instance), do: admit!(user_id, instance)
+
+  def admit!(user_id, instance) when is_binary(user_id) do
+    instance = instance || Sanctum.TestContext.bound_instance()
+    {:ok, identifier} = Sanctum.Tenancy.Users.identifier(instance, user_id)
+    {:ok, entry} = Sanctum.Door.Store.allow(instance, "identifier", identifier, "suite")
+    entry
+  end
+
+  @doc """
   The person's own athanor, the one their admission made: the `athanors`
   row, read by its owner. Raises when they hold none
   (a remote person, or a row a test wrote without one).

@@ -59,7 +59,8 @@ defmodule Aqua.StatusTest do
         athanor_id: athanor.id,
         permissions: [:*],
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, session} = Sanctum.TestContext.create_session(built)
@@ -68,7 +69,8 @@ defmodule Aqua.StatusTest do
       Sanctum.Caller.establish(Instances.a(), session.token,
         focus: athanor.id,
         refresh: false,
-        entry: :loopback
+        entry: :loopback,
+        via: :screen
       )
 
     ctx

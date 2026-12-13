@@ -281,7 +281,10 @@ defmodule Emissary.Web.FrameSocketTest do
     {:ok, session} = Sanctum.TestContext.create_session(issuer)
 
     {:ok, source} =
-      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+        entry: :loopback,
+        via: :screen
+      )
 
     {:ok, source: source}
   end
@@ -1812,7 +1815,7 @@ defmodule Emissary.Web.FrameSocketTest do
     defp log_rows(user_id),
       do:
         Arca.Repo.all(
-          from(l in Arca.Schemas.McpLog, where: l.user_id == ^user_id and l.tool == "state")
+          from(l in Arca.Schemas.CallLog, where: l.user_id == ^user_id and l.tool == "state")
         )
 
     test "a put saves at its revision, every screen of the scope hears it with its key whole, and the log keeps neither key nor value",
@@ -2503,7 +2506,10 @@ defmodule Emissary.Web.FrameSocketTest do
     {:ok, session} = Sanctum.TestContext.create_session(issuer)
 
     {:ok, ctx} =
-      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+        entry: :loopback,
+        via: :screen
+      )
 
     ctx
   end

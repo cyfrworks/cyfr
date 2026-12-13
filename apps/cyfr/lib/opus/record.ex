@@ -39,7 +39,7 @@ defmodule Opus.Record do
 
   All IDs use UUID v7 (RFC 9562) format for time-ordering:
   - `execution_id`: `exec_<uuid7>` - Generated for each execution
-  - `request_id`: `req_<uuid7>` - From the MCP request context (if available)
+  - `request_id`: `req_<uuid7>` - From the ingress request's context (if available)
   - `call_id`: `call_<uuid7>` - The admission decision the run was started
     under (`Sanctum.Context`'s `call_id`), which the calls its chain makes
     name as their parent call; the record holds it in `admitted`
@@ -1060,6 +1060,7 @@ defmodule Opus.Record do
   def reread(%__MODULE__{} = record) do
     ctx =
       Sanctum.Context.internal(record.instance,
+        via: :system,
         user_id: record.user_id,
         athanor_id: record.athanor_id,
         permissions: [:storage_read],
@@ -1506,6 +1507,7 @@ defmodule Opus.Record do
     # correct partition. Routed through the single server-internal builder
     # (auth_method: :system).
     Sanctum.Context.internal(record.instance,
+      via: :system,
       user_id: record.user_id,
       athanor_id: record.athanor_id,
       permissions: [],

@@ -246,7 +246,8 @@ defmodule CyfrWeb.LiveSocketTest do
         provider: "local",
         athanor_id: Sanctum.TestContext.athanor_id(),
         permissions: Sanctum.Context.person_permissions(),
-        auth_method: :session
+        auth_method: :session,
+        via: :screen
       )
 
     {:ok, %{token: token}} = Sanctum.TestContext.create_session(ctx, Instances.origin(:b))

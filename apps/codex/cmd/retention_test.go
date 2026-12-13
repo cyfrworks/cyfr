@@ -15,7 +15,7 @@ import (
 func TestRetentionSettings_SetPairsJoinTheNamedFlags(t *testing.T) {
 	settings, err := retentionSettings(
 		map[string]int{"executions": 100},
-		[]string{"mcp_log_days=14", " projection_tombstone_days = 3 "},
+		[]string{"call_log_days=14", " projection_tombstone_days = 3 "},
 	)
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
@@ -24,7 +24,7 @@ func TestRetentionSettings_SetPairsJoinTheNamedFlags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"executions":100,"mcp_log_days":14,"projection_tombstone_days":3}`
+	want := `{"executions":100,"call_log_days":14,"projection_tombstone_days":3}`
 	if string(encoded) != want {
 		t.Errorf("want %s, got %s", want, encoded)
 	}

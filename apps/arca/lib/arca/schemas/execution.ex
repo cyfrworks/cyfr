@@ -8,7 +8,7 @@ defmodule Arca.Schemas.Execution do
   by the athanor. The facade is `Arca.Execution`.
 
   - `id` - Execution ID (exec_<uuid7>)
-  - `request_id` - MCP request ID (req_<uuid7>) for cross-entity correlation
+  - `request_id` - The ingress request's ID (req_<uuid7>) for cross-entity correlation
   - `reference` - the run's reference: a reagent's (`r:`), or a tool
     server's
   - `function` - the canonical name of the function a reagent's run calls

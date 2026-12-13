@@ -110,7 +110,10 @@ defmodule Cyfr.GoneEntryWordsTest do
       Sanctum.TestContext.create_key(person, %{name: "gone-entry-words", scope: ["execute"]})
 
     {:ok, key} =
-      Sanctum.Caller.establish(person.instance, {:api_key, raw}, client_ip: "127.0.0.1")
+      Sanctum.Caller.establish(person.instance, {:api_key, raw},
+        client_ip: "127.0.0.1",
+        via: :mcp
+      )
 
     {Sanctum.TestContext.via(key, :mcp), []}
   end
@@ -145,7 +148,7 @@ defmodule Cyfr.GoneEntryWordsTest do
       assert {:ok, prompt} = PrismWeb.SystemLayer.Prompt.question(entry)
       assert [] == PrismWeb.SystemLayer.Question.offered(prompt)
       refute_received {:upstream, _}
-      owner = Sanctum.Tenancy.Users.display_name(person.instance, person.user_id)
+      owner = Sanctum.Tenancy.Users.public_name(person.instance, person.user_id)
 
       assert message ==
                if(unquote(path) == :visit,

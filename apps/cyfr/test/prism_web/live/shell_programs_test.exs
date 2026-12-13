@@ -117,7 +117,8 @@ defmodule PrismWeb.ShellProgramsTest do
       Sanctum.Context.actor(
         Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
           athanor_id: athanor.id,
-          scope: :athanor
+          scope: :athanor,
+          via: :system
         )
       )
 
@@ -143,7 +144,8 @@ defmodule PrismWeb.ShellProgramsTest do
         permissions: [:*],
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
   # A session of `row` the person starts, as their Programs page does.

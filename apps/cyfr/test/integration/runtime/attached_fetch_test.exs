@@ -249,7 +249,8 @@ defmodule Cyfr.AttachedFetchTest do
         permissions: Sanctum.Context.person_permissions(),
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
       |> Sanctum.TestContext.via(:prism)
 

@@ -112,7 +112,8 @@ defmodule Opus.ArchiveFenceTest do
         user_id: "usr_fence",
         athanor_id: athanor_id,
         scope: :athanor,
-        permissions: [:*]
+        permissions: [:*],
+        via: :system
       )
       |> Sanctum.TestContext.via(:api)
 
@@ -327,7 +328,8 @@ defmodule Opus.ArchiveFenceTest do
           permissions: [:*],
           scope: :athanor,
           auth_method: :session,
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
         |> Sanctum.TestContext.via(:prism)
 

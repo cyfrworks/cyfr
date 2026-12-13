@@ -84,7 +84,7 @@ defmodule Arca.RetentionSettingsTest do
               ~s({"executions": -3}),
               ~s({"executions": "5"}),
               ~s({"executions": 1.5}),
-              ~s({"mcp_log_days": null})
+              ~s({"call_log_days": null})
             ]) do
         numbered = "#{athanor}_#{n}"
         store!(numbered, settings)
@@ -196,14 +196,14 @@ defmodule Arca.RetentionSettingsTest do
       actor: actor,
       athanor: athanor
     } do
-      unboxed(fn -> store!(athanor, ~s({"mcp_log_days":14}), 4) end)
+      unboxed(fn -> store!(athanor, ~s({"call_log_days":14}), 4) end)
       landed = interleave(actor, 1, fn _n -> %{"builds" => 3} end)
 
       assert {:ok, %{patch: patch, revision: 6}} =
                unboxed(fn -> RetentionSettings.patch(actor, %{"executions" => 5}) end)
 
       assert :counters.get(landed, 1) == 1
-      assert patch == %{"mcp_log_days" => 14, "builds" => 3, "executions" => 5}
+      assert patch == %{"call_log_days" => 14, "builds" => 3, "executions" => 5}
 
       assert {:ok, %{patch: ^patch, revision: 6}} =
                unboxed(fn -> RetentionSettings.get(actor) end)

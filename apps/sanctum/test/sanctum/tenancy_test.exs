@@ -54,14 +54,20 @@ defmodule Sanctum.TenancyTest do
     end
 
     test "is a no-op when ctx already carries an athanor_id" do
-      ctx = %Context{instance: SuiteBoot.instance(), user_id: "u1", athanor_id: "ath_acme"}
+      ctx = %Context{
+        instance: SuiteBoot.instance(),
+        via: :screen,
+        user_id: "u1",
+        athanor_id: "ath_acme"
+      }
+
       assert Tenancy.resolve_status(ctx) == {:ok, ctx}
     end
 
     test "merges resolver result when ctx has no athanor_id" do
       Application.put_env(:sanctum, :tenancy_resolver_override, Sanctum.Test.OtherAthanorResolver)
 
-      ctx = %Context{instance: SuiteBoot.instance(), user_id: "u1", athanor_id: nil}
+      ctx = %Context{instance: SuiteBoot.instance(), via: :screen, user_id: "u1", athanor_id: nil}
       {:ok, result} = Tenancy.resolve_status(ctx)
       assert result.athanor_id == "ath_other"
       assert result.scope == :athanor
@@ -70,7 +76,7 @@ defmodule Sanctum.TenancyTest do
     test "logs and refuses as unavailable when the override resolver errors" do
       Application.put_env(:sanctum, :tenancy_resolver_override, Sanctum.Test.FailingResolver)
 
-      ctx = %Context{instance: SuiteBoot.instance(), user_id: "u1", athanor_id: nil}
+      ctx = %Context{instance: SuiteBoot.instance(), via: :screen, user_id: "u1", athanor_id: nil}
 
       log =
         capture_log(fn ->
@@ -99,7 +105,13 @@ defmodule Sanctum.TenancyTest do
 
     test "an id that names no person is refused" do
       for uid <- ["nobody-#{System.unique_integer([:positive])}", "usr_never-seen"] do
-        ctx = %Context{instance: SuiteBoot.instance(), user_id: uid, athanor_id: nil}
+        ctx = %Context{
+          instance: SuiteBoot.instance(),
+          via: :screen,
+          user_id: uid,
+          athanor_id: nil
+        }
+
         assert {:error, :not_standing} = Tenancy.resolve_status(ctx, force: true)
       end
     end
@@ -108,7 +120,7 @@ defmodule Sanctum.TenancyTest do
       %{id: uid} = user = person!("home-a")
       athanor = Sanctum.Test.People.athanor!(user)
 
-      ctx = %Context{instance: SuiteBoot.instance(), user_id: uid, athanor_id: nil}
+      ctx = %Context{instance: SuiteBoot.instance(), via: :screen, user_id: uid, athanor_id: nil}
       {:ok, result} = Tenancy.resolve_status(ctx, force: true)
       assert result.scope == :athanor
       assert result.athanor_id == athanor.id
@@ -121,7 +133,12 @@ defmodule Sanctum.TenancyTest do
 
       {:ok, result} =
         Tenancy.resolve_status(
-          %Context{instance: SuiteBoot.instance(), user_id: user.id, athanor_id: nil},
+          %Context{
+            instance: SuiteBoot.instance(),
+            via: :screen,
+            user_id: user.id,
+            athanor_id: nil
+          },
           force: true
         )
 
@@ -140,7 +157,12 @@ defmodule Sanctum.TenancyTest do
 
       {:ok, result} =
         Tenancy.resolve_status(
-          %Context{instance: SuiteBoot.instance(), user_id: user.id, athanor_id: nil},
+          %Context{
+            instance: SuiteBoot.instance(),
+            via: :screen,
+            user_id: user.id,
+            athanor_id: nil
+          },
           force: true
         )
 
@@ -153,6 +175,7 @@ defmodule Sanctum.TenancyTest do
 
       ctx = %Context{
         instance: SuiteBoot.instance(),
+        via: :screen,
         user_id: uid,
         athanor_id: nil,
         email: "admin@example.com"
@@ -169,7 +192,7 @@ defmodule Sanctum.TenancyTest do
 
       {:ok, result} =
         Tenancy.resolve_status(
-          %Context{instance: SuiteBoot.instance(), user_id: uid, athanor_id: a.id},
+          %Context{instance: SuiteBoot.instance(), via: :screen, user_id: uid, athanor_id: a.id},
           force: true
         )
 
@@ -184,7 +207,12 @@ defmodule Sanctum.TenancyTest do
       for named <- [nil, theirs.id] do
         {:ok, result} =
           Tenancy.resolve_status(
-            %Context{instance: SuiteBoot.instance(), user_id: uid, athanor_id: named},
+            %Context{
+              instance: SuiteBoot.instance(),
+              via: :screen,
+              user_id: uid,
+              athanor_id: named
+            },
             force: true
           )
 
@@ -196,7 +224,12 @@ defmodule Sanctum.TenancyTest do
 
       {:ok, result} =
         Tenancy.resolve_status(
-          %Context{instance: SuiteBoot.instance(), user_id: uid, athanor_id: theirs.id},
+          %Context{
+            instance: SuiteBoot.instance(),
+            via: :screen,
+            user_id: uid,
+            athanor_id: theirs.id
+          },
           force: true
         )
 
@@ -254,6 +287,7 @@ defmodule Sanctum.TenancyTest do
       # the instance, not that athanor, so it keeps them in their own.
       ctx = %Context{
         instance: SuiteBoot.instance(),
+        via: :screen,
         user_id: user.id,
         athanor_id: athanor!("reval-keep").id,
         scope: :athanor,
@@ -281,6 +315,7 @@ defmodule Sanctum.TenancyTest do
 
       ctx = %Context{
         instance: SuiteBoot.instance(),
+        via: :screen,
         user_id: user.id,
         athanor_id: own.id,
         scope: :athanor,
@@ -308,6 +343,7 @@ defmodule Sanctum.TenancyTest do
 
       ctx = %Context{
         instance: SuiteBoot.instance(),
+        via: :screen,
         user_id: uid,
         athanor_id: athanor.id,
         scope: :athanor,
@@ -327,6 +363,7 @@ defmodule Sanctum.TenancyTest do
       # Session points at an athanor that is not the user's.
       ctx = %Context{
         instance: SuiteBoot.instance(),
+        via: :screen,
         user_id: uid,
         athanor_id: "ath_other",
         scope: :athanor,
@@ -342,6 +379,7 @@ defmodule Sanctum.TenancyTest do
       for uid <- ["u-reval-nobody-#{System.unique_integer([:positive])}", "usr_never-seen"] do
         ctx = %Context{
           instance: SuiteBoot.instance(),
+          via: :screen,
           user_id: uid,
           athanor_id: "ath_other",
           scope: :athanor,
@@ -355,6 +393,7 @@ defmodule Sanctum.TenancyTest do
       # authenticated.
       ctx = %Context{
         instance: SuiteBoot.instance(),
+        via: :screen,
         user_id: "_seed",
         athanor_id: "ath_other",
         scope: :athanor,

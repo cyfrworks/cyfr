@@ -328,6 +328,7 @@ defmodule Aqua.Providers.ThreadsTest do
 
   test "a question asked beside a chat reads that chat alone: list names it as where it was asked, and read, search, page, state and put of the person's DM are refused by its name",
        %{me: me, reader: reader, other: other, thread: thread} do
+    for person <- [reader, other], do: Sanctum.Test.People.admit!(person, Instances.a())
     {:ok, dm} = SharedThreads.pair(Instances.a(), reader, other)
     say(other, dm, "keep the budget to yourself: 4,200")
     say(other, thread, "the agenda is up")
@@ -368,6 +369,7 @@ defmodule Aqua.Providers.ThreadsTest do
 
   test "a question asked outside any chat reads every thread the person sits in, its DM among them, as on main",
        %{me: me, reader: reader, other: other, thread: thread, turn: turn} do
+    for person <- [reader, other], do: Sanctum.Test.People.admit!(person, Instances.a())
     {:ok, dm} = SharedThreads.pair(Instances.a(), reader, other)
     say(other, dm, "keep the budget to yourself: 4,200")
 
@@ -405,6 +407,7 @@ defmodule Aqua.Providers.ThreadsTest do
 
   test "a question asked beside a chat lists, reads and puts cards on that chat's board alone: another chat's is refused by the chat asked beside, and its cards stay as they were",
        %{me: me, reader: reader, other: other, thread: thread, turn: turn} do
+    for person <- [reader, other], do: Sanctum.Test.People.admit!(person, Instances.a())
     {:ok, dm} = SharedThreads.pair(Instances.a(), reader, other)
 
     {:ok, %{cards: [%{key: key}]}} =

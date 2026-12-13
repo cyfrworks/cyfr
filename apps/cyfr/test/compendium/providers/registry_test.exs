@@ -618,7 +618,8 @@ defmodule Compendium.Providers.RegistryTest do
             provider: "passkey",
             permissions: Sanctum.Context.person_permissions(),
             auth_method: :session,
-            authenticated: true
+            authenticated: true,
+            via: :screen
           )
         )
 
@@ -626,7 +627,8 @@ defmodule Compendium.Providers.RegistryTest do
         Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
           focus: athanor.id,
           refresh: false,
-          entry: :loopback
+          entry: :loopback,
+          via: :screen
         )
 
       %{ctx: ctx, account: account, dir: dir}

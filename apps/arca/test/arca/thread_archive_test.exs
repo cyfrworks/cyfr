@@ -66,7 +66,7 @@ defmodule Arca.ThreadArchiveTest do
     |> Arca.Repo.update_all(set: [status: "expired"])
 
     from(c in Arca.Schemas.Thread, where: c.id == ^workspace.id)
-    |> Arca.Repo.update_all(set: [workspace_state: "done", workspace_outcome: "done"])
+    |> Arca.Repo.update_all(set: [workspace_state: "done"])
 
     workspace
   end
@@ -113,8 +113,8 @@ defmodule Arca.ThreadArchiveTest do
   end
 
   # A workspace thread that needs its person and has no other work: its
-  # opening no longer waits, and its one turn asked the person with a card
-  # and reported its own work done.
+  # opening no longer waits, and its one turn asked the person with a card,
+  # reported its own work done and ended.
   defp needs_you!(actor, daily) do
     workspace = open!(actor, daily)
 
@@ -135,6 +135,8 @@ defmodule Arca.ThreadArchiveTest do
         summary: "Asked which date."
       })
 
+    # The report is the turn's last word; its loop then ends it.
+    _ended = Arca.Test.Room.finish!(actor, turn)
     workspace
   end
 
@@ -431,8 +433,8 @@ defmodule Arca.ThreadArchiveTest do
                Arca.Retention.set_settings(actor, %{"archive_days" => value})
     end
 
-    assert {:error, {:invalid_setting, "mcp_log_days"}} =
-             Arca.Retention.set_settings(actor, %{"mcp_log_days" => 0})
+    assert {:error, {:invalid_setting, "call_log_days"}} =
+             Arca.Retention.set_settings(actor, %{"call_log_days" => 0})
 
     assert {:error, {:unknown_setting, "messages_days"}} =
              Arca.Retention.set_settings(actor, %{"messages_days" => 30})
@@ -457,7 +459,7 @@ defmodule Arca.ThreadArchiveTest do
     assert {:ok, %{deleted: _}} =
              Arca.Providers.Records.handle("retention", actor, %{
                "action" => "cleanup",
-               "cleanup_type" => "mcp_log_days",
+               "cleanup_type" => "call_log_days",
                "dry_run" => false
              })
 

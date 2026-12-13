@@ -37,7 +37,8 @@ defmodule Sanctum.Providers.SessionTest do
         provider: "passkey",
         auth_method: :session,
         authenticated: true,
-        permissions: Sanctum.Context.person_permissions()
+        permissions: Sanctum.Context.person_permissions(),
+        via: :screen
       )
 
     %{user: user, ctx: ctx, account: account, dir: dir}

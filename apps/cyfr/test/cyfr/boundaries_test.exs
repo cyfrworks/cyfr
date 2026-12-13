@@ -491,7 +491,7 @@ defmodule Cyfr.BoundariesTest do
       assert MapSet.member?(below, "Arca.RegistryTokenStorage")
       assert MapSet.member?(below, "Arca.Athanors")
       assert MapSet.member?(below, "Arca.DecisionLog")
-      assert MapSet.member?(below, "Arca.McpLog")
+      assert MapSet.member?(below, "Arca.CallLog")
       assert MapSet.member?(below, "Arca.PolicyLog")
     end
 
@@ -506,7 +506,7 @@ defmodule Cyfr.BoundariesTest do
                  Arca.DirectoryHeads Arca.DeviceCertificates
                  Arca.PendingConfirmations Arca.Questions
                  Arca.InstallationClaims Arca.RequestRateWindows Arca.Shares Arca.ShareUsage
-                 Arca.DecisionLog Arca.McpLog Arca.PolicyLog
+                 Arca.DecisionLog Arca.CallLog Arca.PolicyLog
                  Arca.Invitations Arca.SecurityTransitions
                  Arca.SharedThreads Arca.SharedThreadMembers Arca.SharedMessages
                ))
@@ -1639,7 +1639,7 @@ defmodule Cyfr.BoundariesTest do
 
       assert Boundaries.surface_violations(row, standing) == ["Arca.Athanors"]
 
-      # The decision record, the request log and the policy log are security
+      # The decision record, the call log and the policy log are security
       # rows too: the activity page reads them through Sanctum, never from
       # the stores.
       activity = [
@@ -1650,14 +1650,14 @@ defmodule Cyfr.BoundariesTest do
 
            def decisions(actor, opts), do: Arca.DecisionLog.list(actor, opts)
            def chain(actor, request_id), do: Arca.DecisionLog.correlate(actor, request_id)
-           def logs(actor, opts), do: Arca.McpLog.list(actor, opts)
+           def logs(actor, opts), do: Arca.CallLog.list(actor, opts)
            def policy(actor, opts), do: Consultations.list(actor, opts)
          end
          ''')}
       ]
 
       assert Boundaries.surface_violations(row, activity) ==
-               ["Arca.DecisionLog", "Arca.McpLog", "Arca.PolicyLog"]
+               ["Arca.CallLog", "Arca.DecisionLog", "Arca.PolicyLog"]
 
       # The security transitions retire, suspend and answer security rows:
       # a domain that names them is refused like one naming a store.
@@ -2975,11 +2975,12 @@ defmodule Cyfr.BoundariesTest.CompilerPlants do
       "boundary_plant.ex",
       """
       defmodule Arca.BoundaryPlant do
-        def plant(token), do: Sanctum.Caller.establish(token, [entry: :loopback])
+        def plant(instance, token),
+          do: Sanctum.Caller.establish(instance, token, entry: :loopback, via: :screen)
       end
       """,
       [
-        "Sanctum.Caller.establish/2 is undefined"
+        "Sanctum.Caller.establish/3 is undefined"
       ]
     )
   end

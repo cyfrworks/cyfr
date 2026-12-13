@@ -215,6 +215,7 @@ defmodule Arca.TenantTablesTest do
       Arca.SharedThreads.create(server, %{title: "Plans", created_by: purged.user_id})
 
     {:ok, _} = Arca.SharedThreadMembers.seat(server, shared.id, kept.user_id, purged.user_id)
+    for person <- [purged.user_id, kept.user_id], do: Arca.Test.People.admit!(person)
     {:ok, {:made, pair}} = Arca.SharedThreads.pair(server, purged.user_id, kept.user_id)
 
     for thread <- [shared, pair], %Prima.Actor{user_id: author} <- [purged, kept] do
@@ -283,7 +284,8 @@ defmodule Arca.TenantTablesTest do
   defp person do
     Arca.Test.Actor.local(
       athanor_id: "ath_tt_#{System.unique_integer([:positive])}",
-      user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix())
+      # A person admitted here: a pair is made only of two.
+      user_id: Arca.Test.Shares.person!().id
     )
   end
 

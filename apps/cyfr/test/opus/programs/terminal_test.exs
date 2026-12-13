@@ -313,7 +313,9 @@ defmodule Opus.Programs.TerminalTest do
       {:ok, %{api_key: raw}} =
         Sanctum.TestContext.create_key(Sanctum.TestContext.issuer!(ctx), %{name: "terminal-key"})
 
-      {:ok, key} = Sanctum.Caller.establish(ctx.instance, {:api_key, raw}, client_ip: "127.0.0.1")
+      {:ok, key} =
+        Sanctum.Caller.establish(ctx.instance, {:api_key, raw}, client_ip: "127.0.0.1", via: :mcp)
+
       assert {key.athanor_id, key.user_id} == {ctx.athanor_id, ctx.user_id}
 
       assert {:error, :not_found} = Programs.attach(key, id)
@@ -867,10 +869,10 @@ defmodule Opus.Programs.TerminalTest do
       assert {:ok, [%{session: ^id}]} = Programs.running(ctx)
     end
 
-    # The request log's record of an open is the catalogue's logged input,
-    # sanitized (`Sanctum.Dispatch`, `Sanctum.RequestLog.opened/3`): who
+    # The call log's record of an open is the catalogue's logged input,
+    # sanitized (`Sanctum.Dispatch`, `Sanctum.CallLog.opened/3`): who
     # opened which program at what size, never the words after its command.
-    test "its request log record keeps the program and size, not the words" do
+    test "its call log record keeps the program and size, not the words" do
       canary = "review-private-password-8e59"
 
       input = %{

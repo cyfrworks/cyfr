@@ -468,7 +468,8 @@ defmodule PrismWeb.SettingsLiveTest do
         instance: Arca.Test.SuiteBoot.instance(),
         authenticated: false,
         permissions: [],
-        request_id: request_id
+        request_id: request_id,
+        via: :screen
       )
 
     {:error, _} = Sanctum.Gate.call_external("tools", anonymous, %{"action" => "list"})
@@ -1101,7 +1102,7 @@ defmodule PrismWeb.SettingsLiveTest do
       assert_redirect(view, "/login")
 
       assert {:error, :invalid_session} =
-               Sanctum.Session.load(Arca.Test.SuiteBoot.instance(), own)
+               Sanctum.Session.load(Arca.Test.SuiteBoot.instance(), own, :screen)
     end
   end
 
@@ -1128,7 +1129,8 @@ defmodule PrismWeb.SettingsLiveTest do
           permissions: [:*],
           scope: :athanor,
           auth_method: :session,
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       %{

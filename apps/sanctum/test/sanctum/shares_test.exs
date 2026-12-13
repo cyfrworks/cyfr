@@ -138,7 +138,8 @@ defmodule Sanctum.SharesTest do
       permissions: Context.person_permissions(),
       scope: :athanor,
       auth_method: :session,
-      authenticated: true
+      authenticated: true,
+      via: :screen
     )
   end
 
@@ -1445,7 +1446,7 @@ defmodule Sanctum.SharesTest do
   defp line_words(ctx, reference, share) do
     "t:local." <> name = reference
 
-    Sanctum.Tenancy.Users.display_name(ctx.instance, ctx.user_id) <>
+    Sanctum.Tenancy.Users.public_name(ctx.instance, ctx.user_id) <>
       " shared " <> name <> " here: " <> Shares.link(ctx.instance, share.id)
   end
 
@@ -1801,6 +1802,9 @@ defmodule Sanctum.SharesTest do
 
       {:ok, :added} =
         SharedThreads.add(terry.instance, terry.user_id, bakers.id, user_id: alice.user_id)
+
+      for person <- [terry.user_id, alice.user_id],
+          do: Sanctum.Test.People.admit!(person, terry.instance)
 
       {:ok, pair} = SharedThreads.pair(terry.instance, terry.user_id, alice.user_id)
 

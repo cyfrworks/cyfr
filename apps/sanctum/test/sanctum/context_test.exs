@@ -67,7 +67,8 @@ defmodule Sanctum.ContextTest do
           user_id: "user_1",
           permissions: MapSet.new([:execute]),
           namespace: "testns",
-          authenticated: true
+          authenticated: true,
+          via: :screen
         })
 
       assert ctx.user_id == "user_1"
@@ -75,23 +76,23 @@ defmodule Sanctum.ContextTest do
     end
 
     test "defaults to unauthenticated" do
-      ctx = Context.build(instance: @instance, user_id: "user_1")
+      ctx = Context.build(instance: @instance, user_id: "user_1", via: :screen)
       assert ctx.authenticated == false
     end
 
     test "defaults scope to :athanor" do
-      ctx = Context.build(instance: @instance, user_id: "user_1")
+      ctx = Context.build(instance: @instance, user_id: "user_1", via: :screen)
       assert ctx.scope == :athanor
     end
 
     test "converts list permissions to MapSet" do
-      ctx = Context.build(instance: @instance, permissions: [:a, :b, :c])
+      ctx = Context.build(instance: @instance, permissions: [:a, :b, :c], via: :screen)
       assert MapSet.size(ctx.permissions) == 3
     end
 
     test "preserves MapSet permissions" do
       perms = MapSet.new([:x, :y])
-      ctx = Context.build(instance: @instance, permissions: perms)
+      ctx = Context.build(instance: @instance, permissions: perms, via: :screen)
       assert ctx.permissions == perms
     end
 
@@ -102,16 +103,17 @@ defmodule Sanctum.ContextTest do
           user_id: "u1",
           api_key_id: "key_123",
           namespace: "testns",
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       assert ctx.api_key_id == "key_123"
     end
 
     test "keeps the scope it is given" do
-      assert Context.internal(@instance, user_id: "u1").scope == :platform
+      assert Context.internal(@instance, user_id: "u1", via: :system).scope == :platform
 
-      assert Context.build(instance: @instance, user_id: "u1", athanor_id: "ath_1").scope ==
+      assert Context.build(instance: @instance, user_id: "u1", athanor_id: "ath_1", via: :screen).scope ==
                :athanor
     end
   end
@@ -120,6 +122,7 @@ defmodule Sanctum.ContextTest do
     test "unauthenticated context has authenticated: false" do
       ctx = %Context{
         instance: @instance,
+        via: :screen,
         user_id: nil,
         athanor_id: nil,
         permissions: MapSet.new(),
@@ -133,6 +136,7 @@ defmodule Sanctum.ContextTest do
     test "default value is false" do
       ctx = %Context{
         instance: @instance,
+        via: :screen,
         user_id: "test",
         athanor_id: nil,
         permissions: MapSet.new(),
@@ -152,7 +156,8 @@ defmodule Sanctum.ContextTest do
           instance: @instance,
           user_id: "u1",
           athanor_id: "ath_1",
-          confirmation_id: secret
+          confirmation_id: secret,
+          via: :screen
         )
 
       assert ctx.confirmation_id == secret
@@ -168,7 +173,8 @@ defmodule Sanctum.ContextTest do
           instance: @instance,
           user_id: "usr_admin_key",
           permissions: [:*],
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       assert Context.has_permission?(ctx, :execute)
@@ -186,6 +192,7 @@ defmodule Sanctum.ContextTest do
     test "returns true for specific permission when granted" do
       ctx = %Context{
         instance: @instance,
+        via: :screen,
         user_id: "test",
         athanor_id: nil,
         permissions: MapSet.new([:execute, :publish]),
@@ -213,7 +220,8 @@ defmodule Sanctum.ContextTest do
           permissions: [:storage_read],
           namespace: "testns",
           authenticated: true,
-          auth_method: :api_key
+          auth_method: :api_key,
+          via: :mcp
         )
 
       assert {:error, {:missing_permission, :execute} = reason} =
@@ -233,7 +241,8 @@ defmodule Sanctum.ContextTest do
           permissions: [:storage_read],
           namespace: "testns",
           authenticated: true,
-          auth_method: :session
+          auth_method: :session,
+          via: :screen
         )
 
       assert {:error, {:missing_permission, :execute} = reason} =
@@ -255,7 +264,7 @@ defmodule Sanctum.ContextTest do
     end
 
     test "unauthenticated context always denied" do
-      ctx = Context.build(instance: @instance, user_id: nil, authenticated: false)
+      ctx = Context.build(instance: @instance, user_id: nil, authenticated: false, via: :screen)
       assert {:error, _} = Context.authorize(ctx, :execute)
     end
 
@@ -268,7 +277,8 @@ defmodule Sanctum.ContextTest do
           permissions: [:execute],
           namespace: "testns",
           authenticated: true,
-          auth_method: :session
+          auth_method: :session,
+          via: :screen
         )
 
       assert :ok == Context.authorize(ctx, :execute)
@@ -283,7 +293,8 @@ defmodule Sanctum.ContextTest do
           permissions: [:storage_read],
           namespace: "testns",
           authenticated: true,
-          auth_method: :session
+          auth_method: :session,
+          via: :screen
         )
 
       assert {:error, _} = Context.authorize(ctx, :execute)
@@ -298,7 +309,8 @@ defmodule Sanctum.ContextTest do
           permissions: [:storage_read],
           namespace: "testns",
           authenticated: true,
-          auth_method: :session
+          auth_method: :session,
+          via: :screen
         )
 
       record = %{user_id: "u1", athanor_id: "ath_test"}
@@ -314,7 +326,8 @@ defmodule Sanctum.ContextTest do
           permissions: [:storage_read],
           namespace: "testns",
           authenticated: true,
-          auth_method: :session
+          auth_method: :session,
+          via: :screen
         )
 
       # u2's record, same athanor — there is no owner gate, so u1 is
@@ -332,7 +345,8 @@ defmodule Sanctum.ContextTest do
           permissions: [:storage_read, :admin],
           namespace: "testns",
           authenticated: true,
-          auth_method: :session
+          auth_method: :session,
+          via: :screen
         )
 
       record = %{user_id: "other_user", athanor_id: "ath_test"}
@@ -353,7 +367,8 @@ defmodule Sanctum.ContextTest do
           permissions: [:storage_read],
           namespace: "testns",
           authenticated: true,
-          auth_method: :session
+          auth_method: :session,
+          via: :screen
         )
 
       resource = %{user_id: "u1", athanor_id: "ath_test"}
@@ -369,7 +384,8 @@ defmodule Sanctum.ContextTest do
           permissions: [:storage_read],
           namespace: "testns",
           authenticated: true,
-          auth_method: :session
+          auth_method: :session,
+          via: :screen
         )
 
       resource = %{user_id: "u2", athanor_id: "ath_test"}
@@ -387,7 +403,8 @@ defmodule Sanctum.ContextTest do
           permissions: [:storage_read],
           namespace: "testns",
           authenticated: true,
-          auth_method: :session
+          auth_method: :session,
+          via: :screen
         )
 
       record = %{user_id: "u1", athanor_id: "ath_b"}
@@ -405,7 +422,8 @@ defmodule Sanctum.ContextTest do
           permissions: [:storage_read, :admin],
           namespace: "testns",
           authenticated: true,
-          auth_method: :session
+          auth_method: :session,
+          via: :screen
         )
 
       record = %{user_id: "other_user", athanor_id: "ath_a"}
@@ -434,7 +452,8 @@ defmodule Sanctum.ContextTest do
           permissions: [:storage_read],
           namespace: "testns",
           authenticated: true,
-          auth_method: :session
+          auth_method: :session,
+          via: :screen
         )
 
       record = %{user_id: "u1", athanor_id: "ath_test"}
@@ -452,7 +471,8 @@ defmodule Sanctum.ContextTest do
           permissions: [:storage_read],
           namespace: "testns",
           authenticated: true,
-          auth_method: :session
+          auth_method: :session,
+          via: :screen
         )
 
       assert {:error, {:malformed_resource, :execution}} =
@@ -468,7 +488,8 @@ defmodule Sanctum.ContextTest do
           permissions: [:storage_read],
           namespace: "testns",
           authenticated: true,
-          auth_method: :session
+          auth_method: :session,
+          via: :screen
         )
 
       # An untagged tenant-owned record is refused, never read as untenanted.
@@ -488,7 +509,8 @@ defmodule Sanctum.ContextTest do
           permissions: [:storage_read],
           namespace: "testns",
           authenticated: true,
-          auth_method: :session
+          auth_method: :session,
+          via: :screen
         )
 
       assert {:error, {:malformed_resource, :execution}} =
@@ -504,7 +526,8 @@ defmodule Sanctum.ContextTest do
           permissions: [:storage_read],
           namespace: "testns",
           authenticated: true,
-          auth_method: :session
+          auth_method: :session,
+          via: :screen
         )
 
       assert {:error, {:malformed_resource, :tenant}} =
@@ -520,7 +543,8 @@ defmodule Sanctum.ContextTest do
           permissions: [:storage_read, :*, :admin],
           namespace: "testns",
           authenticated: true,
-          auth_method: :session
+          auth_method: :session,
+          via: :screen
         )
 
       record = %{user_id: "other_user", athanor_id: "ath_b"}
@@ -538,7 +562,8 @@ defmodule Sanctum.ContextTest do
           permissions: [:storage_read],
           namespace: "testns",
           authenticated: true,
-          auth_method: :session
+          auth_method: :session,
+          via: :screen
         )
 
       record = %{user_id: "u1", athanor_id: "ath_test"}
@@ -546,46 +571,74 @@ defmodule Sanctum.ContextTest do
     end
   end
 
+  describe "the door a context carries" do
+    test "build/1 and internal/2 refuse a context with no door or an unknown one" do
+      for attrs <- [[], [via: nil], [via: :tools_call], [via: "screen"]] do
+        assert_raise ArgumentError, ~r/:via must be one of/, fn ->
+          Context.build([instance: @instance, user_id: "user_1"] ++ attrs)
+        end
+
+        assert_raise ArgumentError, ~r/:via must be one of/, fn ->
+          Context.internal(@instance, attrs)
+        end
+      end
+    end
+
+    test "every value of Prima.Via builds, and the context carries it" do
+      for via <- Prima.Via.values() do
+        assert %Context{via: ^via} = Context.build(instance: @instance, via: via)
+        assert %Context{via: ^via} = Context.internal(@instance, via: via)
+      end
+    end
+
+    test "a schedule's context comes in by the schedule's door" do
+      assert %Context{via: :schedule} =
+               Context.for_scheduled(@instance, "user_1", athanor_id: "ath_1")
+    end
+  end
+
   describe "build/1 validation" do
     test "rejects invalid scope atom" do
       assert_raise ArgumentError, ~r/invalid scope/, fn ->
-        Context.build(instance: @instance, scope: :banana)
+        Context.build(instance: @instance, scope: :banana, via: :screen)
       end
     end
 
     test "rejects non-string user_id" do
       assert_raise ArgumentError, ~r/user_id must be a string or nil/, fn ->
-        Context.build(instance: @instance, user_id: 123)
+        Context.build(instance: @instance, user_id: 123, via: :screen)
       end
     end
 
     test "rejects non-string athanor_id" do
       assert_raise ArgumentError, ~r/athanor_id must be a string or nil/, fn ->
-        Context.build(instance: @instance, athanor_id: 42)
+        Context.build(instance: @instance, athanor_id: 42, via: :screen)
       end
     end
 
     test "rejects an empty-string athanor_id — there is no sentinel to coerce into" do
       assert_raise ArgumentError, ~r/athanor_id must be a resolved id or nil/, fn ->
-        Context.build(instance: @instance, athanor_id: "")
+        Context.build(instance: @instance, athanor_id: "", via: :screen)
       end
     end
 
     test "rejects non-string request_id" do
       assert_raise ArgumentError, ~r/request_id must be a string or nil/, fn ->
-        Context.build(instance: @instance, request_id: 999)
+        Context.build(instance: @instance, request_id: 999, via: :screen)
       end
     end
 
     test "rejects non-string api_key_id" do
       assert_raise ArgumentError, ~r/api_key_id must be a string or nil/, fn ->
-        Context.build(instance: @instance, api_key_id: 42)
+        Context.build(instance: @instance, api_key_id: 42, via: :screen)
       end
     end
 
     test "accepts all valid scopes" do
-      assert Context.build(instance: @instance, user_id: "u1", scope: :athanor).scope == :athanor
-      assert Context.internal(@instance, user_id: "u1").scope == :platform
+      assert Context.build(instance: @instance, user_id: "u1", scope: :athanor, via: :screen).scope ==
+               :athanor
+
+      assert Context.internal(@instance, user_id: "u1", via: :system).scope == :platform
     end
 
     test "accepts nil for all string fields" do
@@ -595,7 +648,8 @@ defmodule Sanctum.ContextTest do
           user_id: nil,
           athanor_id: nil,
           request_id: nil,
-          api_key_id: nil
+          api_key_id: nil,
+          via: :screen
         )
 
       assert ctx.user_id == nil
@@ -606,7 +660,13 @@ defmodule Sanctum.ContextTest do
     test "allows authenticated non-platform context with nil namespace (identity-only)" do
       # A context without a claimed namespace remains valid for tenant storage.
       ctx =
-        Context.build(instance: @instance, user_id: "u1", scope: :athanor, authenticated: true)
+        Context.build(
+          instance: @instance,
+          user_id: "u1",
+          scope: :athanor,
+          authenticated: true,
+          via: :screen
+        )
 
       assert ctx.namespace == nil
       assert ctx.authenticated
@@ -619,7 +679,8 @@ defmodule Sanctum.ContextTest do
           user_id: "u1",
           namespace: "",
           scope: :athanor,
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       assert ctx.authenticated
@@ -627,14 +688,20 @@ defmodule Sanctum.ContextTest do
 
     test "allows nil namespace when authenticated: false (a denied session's shape)" do
       ctx =
-        Context.build(instance: @instance, user_id: "u1", scope: :athanor, authenticated: false)
+        Context.build(
+          instance: @instance,
+          user_id: "u1",
+          scope: :athanor,
+          authenticated: false,
+          via: :screen
+        )
 
       assert ctx.namespace == nil
       refute ctx.authenticated
     end
 
     test "allows nil namespace when scope: :platform (system tasks set namespace explicitly)" do
-      ctx = Context.internal(@instance, user_id: "system")
+      ctx = Context.internal(@instance, user_id: "system", via: :system)
       assert ctx.namespace == nil
       assert ctx.scope == :platform
     end
@@ -646,7 +713,8 @@ defmodule Sanctum.ContextTest do
           user_id: "u1",
           namespace: "alice",
           scope: :athanor,
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       assert ctx.namespace == "alice"
@@ -668,7 +736,8 @@ defmodule Sanctum.ContextTest do
           permissions: Context.person_permissions(),
           scope: :athanor,
           auth_method: :session,
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       assert local.user_id == built.user_id
@@ -692,7 +761,8 @@ defmodule Sanctum.ContextTest do
           scope: :athanor,
           auth_method: :scheduled,
           namespace: "testns",
-          authenticated: true
+          authenticated: true,
+          via: :schedule
         )
 
       assert scheduled.user_id == built.user_id
@@ -704,7 +774,7 @@ defmodule Sanctum.ContextTest do
     end
 
     test "internal/2 builds the single server-internal context (:system, platform)" do
-      ctx = Context.internal(@instance)
+      ctx = Context.internal(@instance, via: :system)
 
       assert ctx.auth_method == :system
       assert ctx.scope == :platform
@@ -721,7 +791,8 @@ defmodule Sanctum.ContextTest do
           namespace: "alice",
           scope: :athanor,
           athanor_id: "ath_o1",
-          permissions: [:storage_read]
+          permissions: [:storage_read],
+          via: :system
         )
 
       assert ctx.auth_method == :system
@@ -745,12 +816,13 @@ defmodule Sanctum.ContextTest do
           athanor_id: "ath_o",
           scope: :athanor,
           auth_method: :scheduled,
-          origin: :schedule
+          origin: :schedule,
+          via: :schedule
         )
 
       # Single construction path: for_scheduled/3 is byte-identical to the
-      # equivalent internal/2 call (only the provenance tag and the origin
-      # differ from internal/2's :system default).
+      # equivalent internal/2 call (only the provenance tag, the origin and
+      # the door differ from internal/2's :system defaults).
       assert scheduled == delegated
     end
 
@@ -763,7 +835,8 @@ defmodule Sanctum.ContextTest do
           client_id: "pcl_1",
           confirmation_id: "cnf_1",
           origin: :interactive,
-          authenticated: true
+          authenticated: true,
+          via: :device
         )
 
       assert {ctx.auth_method, ctx.client_id, ctx.confirmation_id, ctx.origin} ==
@@ -774,21 +847,22 @@ defmodule Sanctum.ContextTest do
           instance: @instance,
           user_id: "usr_1",
           auth_method: :session,
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       assert {plain.client_id, plain.confirmation_id, plain.origin} == {nil, nil, nil}
 
       assert_raise ArgumentError, ~r/origin must be a Prima.Origin/, fn ->
-        Context.build(instance: @instance, user_id: "usr_1", origin: "interactive")
+        Context.build(instance: @instance, user_id: "usr_1", origin: "interactive", via: :screen)
       end
 
       assert_raise ArgumentError, ~r/client_id must be a string/, fn ->
-        Context.build(instance: @instance, user_id: "usr_1", client_id: 1)
+        Context.build(instance: @instance, user_id: "usr_1", client_id: 1, via: :screen)
       end
 
       # An internal context names an origin only when its caller does.
-      assert Context.internal(@instance).origin == nil
+      assert Context.internal(@instance, via: :system).origin == nil
     end
 
     test "TestContext.local/0 impersonates a logged-in user (:session)" do
@@ -805,6 +879,7 @@ defmodule Sanctum.ContextTest do
       client_ip: "203.0.113.7",
       permissions: [:execute],
       auth_method: :session,
+      via: :screen,
       authenticated: true
     ]
 
@@ -860,10 +935,11 @@ defmodule Sanctum.ContextTest do
               instance: @instance,
               user_id: "user_1",
               permissions: [:execute],
-              authenticated: true
+              authenticated: true,
+              via: :screen
             ),
-            Context.build(instance: @instance, user_id: "user_1"),
-            Context.internal(@instance)
+            Context.build(instance: @instance, user_id: "user_1", via: :screen),
+            Context.internal(@instance, via: :system)
           ] do
         actor = Context.actor(ctx)
 
@@ -873,14 +949,17 @@ defmodule Sanctum.ContextTest do
     end
 
     test "the context stores no duplicate actor field" do
-      refute Map.has_key?(%Context{instance: @instance}, :actor)
+      refute Map.has_key?(%Context{instance: @instance, via: :screen}, :actor)
       refute Map.has_key?(Context.build(@external), :actor)
     end
 
     test "projects the tenancy scope and the system provenance the stores authorize on" do
       # The server's own contexts: both authorities, so Arca reads across
       # athanors and may mutate the seed and global paths.
-      for ctx <- [Sanctum.system_context(@instance), Sanctum.Context.internal(@instance, [])] do
+      for ctx <- [
+            Sanctum.system_context(@instance),
+            Sanctum.Context.internal(@instance, via: :system)
+          ] do
         actor = Context.actor(ctx)
 
         assert actor.scope == :platform
@@ -898,7 +977,9 @@ defmodule Sanctum.ContextTest do
       # An internal task working inside one athanor: system authority, one
       # tenant's rows.
       inside_one =
-        Context.actor(Sanctum.Context.internal(@instance, athanor_id: "ath_1", scope: :athanor))
+        Context.actor(
+          Sanctum.Context.internal(@instance, athanor_id: "ath_1", scope: :athanor, via: :system)
+        )
 
       assert inside_one.scope == :athanor
       assert inside_one.system
@@ -913,7 +994,7 @@ defmodule Sanctum.ContextTest do
 
       # Provenance alone never grants the platform read.
       platform_scheduled =
-        Context.actor(Sanctum.Context.internal(@instance, auth_method: :scheduled))
+        Context.actor(Sanctum.Context.internal(@instance, auth_method: :scheduled, via: :system))
 
       assert platform_scheduled.scope == :platform
       refute platform_scheduled.system
@@ -923,29 +1004,29 @@ defmodule Sanctum.ContextTest do
   describe "the opening a context acts in" do
     test "build/1 refuses a context without one" do
       assert_raise ArgumentError, ~r/:instance must be a %Prima.Instance/, fn ->
-        Context.build(user_id: "u1")
+        Context.build(user_id: "u1", via: :screen)
       end
 
       assert_raise ArgumentError, ~r/:instance must be a %Prima.Instance/, fn ->
-        Context.build(%{user_id: "u1"})
+        Context.build(%{user_id: "u1", via: :screen})
       end
     end
 
     test "build/1 refuses a malformed one" do
       assert_raise ArgumentError, ~r/:instance must be a %Prima.Instance/, fn ->
-        Context.build(instance: nil, user_id: "u1")
+        Context.build(instance: nil, user_id: "u1", via: :screen)
       end
 
       assert_raise ArgumentError, ~r/:instance must be a %Prima.Instance/, fn ->
-        Context.build(instance: Map.from_struct(@instance), user_id: "u1")
+        Context.build(instance: Map.from_struct(@instance), user_id: "u1", via: :screen)
       end
 
       assert_raise ArgumentError, ~r/:instance must be a %Prima.Instance/, fn ->
-        Context.build(instance: %{@instance | id: 1}, user_id: "u1")
+        Context.build(instance: %{@instance | id: 1}, user_id: "u1", via: :screen)
       end
 
       assert_raise ArgumentError, ~r/:instance must be a %Prima.Instance/, fn ->
-        Context.build(instance: %{@instance | activation: nil}, user_id: "u1")
+        Context.build(instance: %{@instance | activation: nil}, user_id: "u1", via: :screen)
       end
     end
 
@@ -958,10 +1039,10 @@ defmodule Sanctum.ContextTest do
       refute other == @instance
 
       for instance <- [@instance, other] do
-        assert Context.build(instance: instance, user_id: "u1").instance == instance
-        assert Context.internal(instance).instance == instance
+        assert Context.build(instance: instance, user_id: "u1", via: :screen).instance == instance
+        assert Context.internal(instance, via: :system).instance == instance
 
-        assert Context.internal(instance, athanor_id: "ath_1", scope: :athanor).instance ==
+        assert Context.internal(instance, athanor_id: "ath_1", scope: :athanor, via: :system).instance ==
                  instance
 
         assert Context.for_scheduled(instance, "user_1", athanor_id: "ath_1").instance == instance
@@ -970,10 +1051,10 @@ defmodule Sanctum.ContextTest do
 
     test "actor/1 carries the context's into the actor" do
       for instance <- [@instance, new_instance()] do
-        assert Context.actor(Context.build(instance: instance, user_id: "u1")).instance ==
+        assert Context.actor(Context.build(instance: instance, user_id: "u1", via: :screen)).instance ==
                  instance
 
-        assert Context.actor(Context.internal(instance)).instance == instance
+        assert Context.actor(Context.internal(instance, via: :system)).instance == instance
       end
     end
   end

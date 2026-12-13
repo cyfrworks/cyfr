@@ -110,7 +110,8 @@ defmodule PrismWeb.CompendiumLiveTest do
         Arca.Test.SuiteBoot.instance(),
         user_id: "_test",
         athanor_id: seated_athanor().id,
-        scope: :athanor
+        scope: :athanor,
+        via: :system
       )
 
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)

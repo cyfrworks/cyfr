@@ -8,7 +8,7 @@ defmodule Cyfr.RefusalRenderingSeamTest do
   A reason a callee handed back is a private term: rendered with
   `inspect/1` it puts Elixir syntax, internal field names and whatever
   the term carried into `turns.error`, `executions.error_message`,
-  `mcp_logs`, a schedule row, an HTTP or JSON-RPC body or a guest's
+  `call_logs`, a schedule row, an HTTP or JSON-RPC body or a guest's
   answer. The table renders it instead (`Sanctum.Refusals.render/1`,
   `Prima.Refusal.classify/1`), or the site logs it.
 

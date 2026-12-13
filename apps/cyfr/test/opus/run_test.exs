@@ -35,7 +35,8 @@ defmodule Opus.RunTest do
         scope: :athanor,
         auth_method: :session,
         namespace: "testns",
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
       |> Sanctum.TestContext.via(:prism)
 

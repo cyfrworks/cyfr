@@ -237,7 +237,8 @@ defmodule Sanctum.Gate.CatalogTest do
         Context.build(
           instance: Arca.Test.SuiteBoot.instance(),
           authenticated: false,
-          permissions: []
+          permissions: [],
+          via: :screen
         )
 
       # An auth refusal, never "Unknown tool" — the gate fires first.
@@ -260,7 +261,8 @@ defmodule Sanctum.Gate.CatalogTest do
         Context.build(
           instance: Arca.Test.SuiteBoot.instance(),
           authenticated: false,
-          permissions: []
+          permissions: [],
+          via: :screen
         )
 
       assert {:error, %Refusal{stage: :admission, message: message}} =
@@ -615,6 +617,7 @@ defmodule Sanctum.Gate.CatalogTest do
       # Create a minimal context with nil user_id
       ctx = %Context{
         instance: Arca.Test.SuiteBoot.instance(),
+        via: :screen,
         user_id: nil,
         athanor_id: nil,
         permissions: MapSet.new([:*]),
@@ -917,6 +920,7 @@ defmodule Sanctum.Gate.CatalogTest do
       # Context with potentially problematic nil fields
       ctx = %Context{
         instance: Arca.Test.SuiteBoot.instance(),
+        via: :screen,
         user_id: nil,
         athanor_id: nil,
         permissions: MapSet.new(),
@@ -1184,8 +1188,10 @@ defmodule Sanctum.Gate.CatalogTest do
         assert is_integer(decision.duration_ms)
         assert "req_" <> _ = decision.request_id
 
-        assert %{status: "success", id: ^call_id, method: "tools/call"} =
-                 Arca.Repo.get(Arca.Schemas.McpLog, call_id)
+        assert %{status: "success", id: ^call_id, via: via} =
+                 Arca.Repo.get(Arca.Schemas.CallLog, call_id)
+
+        assert via == Prima.Via.to_wire(ctx.via)
       end)
     end
 
@@ -1255,7 +1261,7 @@ defmodule Sanctum.Gate.CatalogTest do
       assert "call_" <> _ = refused.call_id
 
       assert %{status: "error", refusal_class: "not_found"} =
-               Arca.Repo.get(Arca.Schemas.McpLog, refused.call_id)
+               Arca.Repo.get(Arca.Schemas.CallLog, refused.call_id)
     end
 
     # The calls the decision list leaves out are left out only when
@@ -1287,7 +1293,8 @@ defmodule Sanctum.Gate.CatalogTest do
           instance: Arca.Test.SuiteBoot.instance(),
           authenticated: false,
           permissions: [],
-          request_id: request_id
+          request_id: request_id,
+          via: :screen
         )
 
       assert {:error, %Refusal{stage: :admission}} =

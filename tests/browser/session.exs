@@ -37,7 +37,7 @@ fn
 
     Arca.Instance.bind(instance, fn ->
       # A harness browser reaches its home through the proxy listener.
-      {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: :proxy)
+      {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: :proxy, via: :screen)
       {:ok, athanor} = Sanctum.Tenancy.Athanors.get(instance, ctx.athanor_id)
 
       "SESSION=" <>

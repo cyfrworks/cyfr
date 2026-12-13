@@ -64,7 +64,8 @@ defmodule Prism.TinctureRegistryTest do
         instance: Arca.Test.SuiteBoot.instance(),
         user_id: "fixture",
         athanor_id: athanor_id,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
   describe "GenServer lifecycle" do
@@ -842,7 +843,8 @@ defmodule Prism.TinctureRegistryTest do
           instance: Arca.Test.SuiteBoot.instance(),
           user_id: "anon",
           athanor_id: nil,
-          authenticated: false
+          authenticated: false,
+          via: :screen
         )
 
       assert TinctureRegistry.list_tinctures(name, anon) == []
@@ -856,7 +858,8 @@ defmodule Prism.TinctureRegistryTest do
     Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
       user_id: "_test",
       athanor_id: athanor_id,
-      scope: :athanor
+      scope: :athanor,
+      via: :system
     )
   end
 end

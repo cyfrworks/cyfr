@@ -37,9 +37,9 @@ defmodule PrismWeb.TopbarLive do
   | Indicator   | Source                 | Subscribes              |
   |-------------|------------------------|-------------------------|
   | Health      | system/status          | (loaded on mount)       |
-  | Activity    | mcp_log/list           | bus:requests + tinctures + schedule_runs + feed_runs |
+  | Activity    | call_log/list          | bus:requests + tinctures + schedule_runs + feed_runs |
   | Executions  | execution/list         | bus:executions        |
-  | Rate        | mcp_log/stats          | bus:requests          |
+  | Rate        | call_log/stats         | bus:requests          |
   | Schedules   | schedule/list          | bus:schedule_runs     |
   | Builds      | telemetry-only         | bus:builds            |
   | Tinctures   | telemetry-only         | bus:tinctures         |
@@ -88,10 +88,10 @@ defmodule PrismWeb.TopbarLive do
       send(self(), :load_topbar)
     end
 
-    # Named as people are named (`Sanctum.Tenancy.Users.display_name/2`),
+    # Named as people are named (`Sanctum.Tenancy.Users.public_name/2`),
     # never by their id.
     person =
-      if connected?(socket), do: Sanctum.Tenancy.Users.display_name(ctx.instance, ctx.user_id)
+      if connected?(socket), do: Sanctum.Tenancy.Users.public_name(ctx.instance, ctx.user_id)
 
     # Use cheap defaults for the disconnected render. Defer database reads,
     # cache writes and tool calls to the connected mount.
@@ -397,7 +397,7 @@ defmodule PrismWeb.TopbarLive do
   end
 
   defp load_running_requests(socket) do
-    case call_tool(socket, "mcp_log", %{
+    case call_tool(socket, "call_log", %{
            "action" => "list",
            "limit" => @recent_requests_limit,
            "status" => "pending"
@@ -419,7 +419,7 @@ defmodule PrismWeb.TopbarLive do
   end
 
   defp load_log_stats(socket) do
-    case call_tool(socket, "mcp_log", %{"action" => "stats"}) do
+    case call_tool(socket, "call_log", %{"action" => "stats"}) do
       {:ok, stats} ->
         assign(socket, :log_stats, %{
           total: stats[:total] || 0,
@@ -542,13 +542,22 @@ defmodule PrismWeb.TopbarLive do
     end
   end
 
-  defp source_class("tincture"), do: "bg-pink-900/30 text-pink-300"
+  # A call in flight is badged by the door its row says it came in by
+  # (`Prima.Via`), never guessed from its tool.
+  defp source_class("frame"), do: "bg-pink-900/30 text-pink-300"
   defp source_class("schedule"), do: "bg-amber-900/30 text-amber-300"
   defp source_class(_), do: "bg-blue-900/30 text-blue-300"
 
-  defp source_label("tincture"), do: "Tincture"
-  defp source_label("schedule"), do: "Cron"
-  defp source_label(_), do: "MCP"
+  defp source_label("mcp"), do: "MCP"
+  defp source_label("api"), do: "API"
+  defp source_label("device"), do: "Device"
+  defp source_label("frame"), do: "Tincture"
+  defp source_label("webhook"), do: "Webhook"
+  defp source_label("schedule"), do: "Schedule"
+  defp source_label("screen"), do: "Console"
+  defp source_label("assistant"), do: "Aqua"
+  defp source_label("turn"), do: "Turn"
+  defp source_label("run"), do: "Run"
 
   # ============================================================================
   # Render
@@ -862,9 +871,9 @@ defmodule PrismWeb.TopbarLive do
                   <li class="flex items-center gap-2">
                     <span class={[
                       "inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0",
-                      source_class(f(log, :tool))
+                      source_class(f(log, :via))
                     ]}>
-                      {source_label(f(log, :tool))}
+                      {source_label(f(log, :via))}
                     </span>
                     <span class="text-gray-300 font-mono text-xs truncate flex-1">
                       {f(log, :tool) || "?"} / {f(log, :action) || "?"}

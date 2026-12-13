@@ -327,6 +327,11 @@ defmodule Cyfr.Telemetry.Catalog do
     # the thread, never content. The bridge reads the thread as it stands
     # and carries it to its person's `Cyfr.Bus.threads/2` ———
     [:cyfr, :arca, :thread, :named] => %{consumers: [:bridge]},
+    # ——— a workspace thread's state moved: after the commit of the write
+    # that moved it (`Arca.TurnStorage`'s one rule), with the athanor and
+    # the thread, never content. The bridge reads the thread as it stands
+    # and carries it to its person's `Cyfr.Bus.threads/2` ———
+    [:cyfr, :arca, :thread, :moved] => %{consumers: [:bridge]},
     # ——— a row a daily or a workspace thread's cards picture is read
     # from was written: after the commit of the write (`Arca.Cards.note/2`),
     # with the CYFR, the athanor and the thread, never what moved. The
@@ -492,13 +497,6 @@ defmodule Cyfr.Telemetry.Catalog do
     [:cyfr, :locus, :build, :start] => %{consumers: [:bridge]},
     [:cyfr, :locus, :build, :progress] => %{consumers: [:bridge]},
     [:cyfr, :locus, :build, :stop] => %{consumers: [:bridge]},
-    [:cyfr, :mcp, :progress, :dropped] => %{
-      consumers: [:operator],
-      note:
-        "a progress notification dropped because the listening connection's " <>
-          "mailbox is backed up (a stalled socket) — the bound that keeps a " <>
-          "chatty tool from growing the conn process without limit"
-    },
 
     # ——— agents ———
     [:cyfr, :aqua, :recovery, :abandoned] => %{
@@ -546,6 +544,13 @@ defmodule Cyfr.Telemetry.Catalog do
         "a bridged event that named no athanor, or lacked what its message needs, had " <>
           "nowhere to go and was dropped: counted, so a producer that stops naming its " <>
           "tenant shows up as a rising count rather than a quiet console"
+    },
+    [:cyfr, :bus, :progress, :dropped] => %{
+      consumers: [:operator],
+      note:
+        "a progress notification dropped because the listening connection's " <>
+          "mailbox is backed up (a stalled socket) — the bound that keeps a " <>
+          "chatty tool from growing the conn process without limit"
     },
 
     # ——— platform settings ———

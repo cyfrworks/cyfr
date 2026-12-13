@@ -8,7 +8,7 @@ defmodule PrismWeb.ExecutionsLive do
 
   Distinct from `ActivitiesLive` (`/activities`):
 
-  - `/activities` is **request-anchored** — one row per `Arca.McpLog`
+  - `/activities` is **request-anchored** — one row per `Arca.CallLog`
     request, with executions surfaced as a fan-out count and tree on
     row expand. Right surface for "what happened around request X."
   - `/executions` is **execution-anchored** — every `Arca.Execution` is
@@ -27,7 +27,7 @@ defmodule PrismWeb.ExecutionsLive do
 
   Executions form a 3-level hierarchy at the data layer:
 
-      request_id (Arca.McpLog row, shared)
+      request_id (Arca.CallLog row, shared)
       └── root execution        parent_execution_id = nil
             ├── child           parent_execution_id = root.id
             │   └── grandchild  parent_execution_id = child.id
@@ -261,7 +261,7 @@ defmodule PrismWeb.ExecutionsLive do
     instance = socket.assigns.context.instance
 
     visitors = for exec <- list, id = f(exec, :visitor_id), is_binary(id), uniq: true, do: id
-    names = Map.new(visitors, &{&1, Sanctum.Tenancy.Users.display_name(instance, &1)})
+    names = Map.new(visitors, &{&1, Sanctum.Tenancy.Users.public_name(instance, &1)})
 
     Enum.map(list, fn exec ->
       case Map.fetch(names, f(exec, :visitor_id)) do

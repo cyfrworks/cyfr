@@ -3,7 +3,7 @@
 
 defmodule Sanctum.Providers.Vault do
   @moduledoc """
-  Vault tool handlers for the Sanctum MCP provider — thin argument
+  Vault tool handlers for Sanctum's provider — thin argument
   mapping over `Sanctum.Vault`, which owns every rule. External plane
   only: guests have no enumeration API and no vault verbs. `list`
   answers the living entries, each with the standing answers that name

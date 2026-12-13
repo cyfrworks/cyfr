@@ -108,7 +108,8 @@ defmodule Sanctum.QuestionsTest do
         athanor_id: athanor.id,
         permissions: [:*],
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, session} = TestContext.create_session(built)
@@ -117,7 +118,8 @@ defmodule Sanctum.QuestionsTest do
       Sanctum.Caller.establish(built.instance, session.token,
         focus: athanor.id,
         refresh: false,
-        entry: :loopback
+        entry: :loopback,
+        via: :screen
       )
 
     {ctx, session.token}
@@ -151,7 +153,7 @@ defmodule Sanctum.QuestionsTest do
 
     {:ok, grant} =
       Sanctum.ExecutionStanding.capture(
-        Context.internal(ctx.instance, athanor_id: ctx.athanor_id, scope: :athanor)
+        Context.internal(ctx.instance, athanor_id: ctx.athanor_id, scope: :athanor, via: :system)
       )
 
     {:ok, %{attempt: attempt}} =
@@ -1551,7 +1553,8 @@ defmodule Sanctum.QuestionsTest do
           permissions: [:*],
           auth_method: :api_key,
           api_key_id: "key_questions",
-          authenticated: true
+          authenticated: true,
+          via: :mcp
         )
 
       chain = Context.enter_guest(person.ctx)
@@ -2409,7 +2412,7 @@ defmodule Sanctum.QuestionsTest do
            "root with it; the owner's own unwatched run keeps the sentence of its screens",
          person do
       visitor = person!("questions-visitor")
-      owner = Sanctum.Tenancy.Users.display_name(person.ctx.instance, person.ctx.user_id)
+      owner = Sanctum.Tenancy.Users.public_name(person.ctx.instance, person.ctx.user_id)
       sentence = Opus.Close.visit_stopped_at_line(owner)
       # The sentence is stored with the run for good: it says what happened,
       # never that anything still waits.
@@ -3001,7 +3004,8 @@ defmodule Sanctum.QuestionsTest do
           permissions: [:*],
           auth_method: :api_key,
           api_key_id: "key_questions",
-          authenticated: true
+          authenticated: true,
+          via: :mcp
         )
 
       for {action, args} <- operations(fixture) do
@@ -3076,7 +3080,8 @@ defmodule Sanctum.QuestionsTest do
           athanor_id: person.ctx.athanor_id,
           scope: :athanor,
           permissions: [],
-          authenticated: false
+          authenticated: false,
+          via: :screen
         )
 
       for {action, args} <- operations(fixture) do

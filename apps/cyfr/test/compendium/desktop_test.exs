@@ -91,7 +91,7 @@ defmodule Compendium.DesktopTest do
       assert ask.preview.details == %{"offer_id" => offer_id, "folder" => folder}
 
       assert ask.described == %{
-               "sender" => sender.email,
+               "sender" => called(sender),
                "files" => [{:file, "a.txt", 5}, {:file, "b.txt", 10}]
              }
 
@@ -173,7 +173,7 @@ defmodule Compendium.DesktopTest do
              }
 
       assert ask.described == %{
-               "recipient" => recipient.email,
+               "recipient" => called(recipient),
                "contents" => [{:file, "a.txt", 5}]
              }
 
@@ -197,7 +197,7 @@ defmodule Compendium.DesktopTest do
       assert {:ok, {:asks, ask}} = Compendium.desktop_request(sender.ctx, "file.offer", args)
 
       assert ask.described == %{
-               "recipient" => recipient.email,
+               "recipient" => called(recipient),
                "contents" => [{:file, "b.txt", 10}]
              }
 
@@ -224,7 +224,7 @@ defmodule Compendium.DesktopTest do
       assert declining.preview.details == %{"offer_id" => offer_id}
 
       assert declining.described == %{
-               "sender" => sender.email,
+               "sender" => called(sender),
                "files" => [{:file, "a.txt", 5}, {:file, "b.txt", 10}]
              }
 
@@ -559,9 +559,18 @@ defmodule Compendium.DesktopTest do
         permissions: Sanctum.Context.person_permissions(),
         scope: :athanor,
         auth_method: :session,
+        via: :screen,
         authenticated: true
       )
 
     %{id: id, email: email, ctx: ctx, actor: Sanctum.Context.actor(ctx)}
+  end
+
+  # A person as a request's card names them: the one name every page gives
+  # a person (`Sanctum.Tenancy.Users.public_name/2`), never their email.
+  defp called(%{id: id, email: email}) do
+    name = Sanctum.Tenancy.Users.public_name(Arca.Test.SuiteBoot.instance(), id)
+    refute name =~ email
+    name
   end
 end

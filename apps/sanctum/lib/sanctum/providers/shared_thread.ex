@@ -4,7 +4,7 @@
 defmodule Sanctum.Providers.SharedThread do
   @moduledoc """
   The `shared_thread` tool: threads people talk in, which no athanor
-  holds — make one or a pair, read and list them, rename one, archive
+  holds — see the people on this CYFR, make one or a pair, read and list them, rename one, archive
   one for yourself and bring it back, leave one, see, add, remove and
   withdraw its people, switch your Aqua's telling of its changes, and
   post, read and attach to what is said there. The rules are
@@ -13,8 +13,18 @@ defmodule Sanctum.Providers.SharedThread do
   Every action is a person's: a shared thread is no athanor's, and an
   API key belongs to one athanor and is nobody's identity, so a key is
   refused. A pair is made by a person with a person, so `pair` is
-  interactive on its annotation: no standing credential makes one. To anyone not
-  seated in it a thread answers as a missing one does.
+  interactive on its annotation: no standing credential makes one. To
+  anyone not seated in it a thread answers as a missing one does.
+
+  Who is on this CYFR (`people_here`) answers names, only those holding
+  the text in `name` when it is given, and how many more the door admits
+  past the list, and nothing else: no id, address or handle. By the context that asks: a person signed in, in their session
+  (`auth_method: :session`, on the external plane, no frame), reads it;
+  a paired device (`:device`), an API key (`:api_key`), a schedule
+  (`:scheduled`), a webhook (`:webhook`), a page's frame (`:tincture`, or
+  any context carrying a frame or its credential), the server's own
+  context (`:system`), a guest's plane, an in-chain caller and a
+  signed-out caller (no method) are each refused.
   """
 
   alias Prima.{Arg, Operation}
@@ -34,8 +44,7 @@ defmodule Sanctum.Providers.SharedThread do
           [
             Arg.new("user", :string,
               required: true,
-              description:
-                "pair: the other person's user id — someone you already share a thread with"
+              description: "pair: the other person's user id — anyone on this CYFR"
             )
           ],
           :write,
@@ -48,6 +57,18 @@ defmodule Sanctum.Providers.SharedThread do
         op("unarchive", "Bring back shared thread", [thread()], :write),
         op("leave", "Leave shared thread", [thread()], :write, reduces_authority: true),
         op("people", "People of shared thread", [thread()], :read),
+        op(
+          "people_here",
+          "People on this CYFR",
+          [
+            Arg.new("name", :string,
+              max: 200,
+              description:
+                "people_here: only the people whose name holds this text, letters in either case"
+            )
+          ],
+          :read
+        ),
         op(
           "tell_aqua",
           "Tell my Aqua when a card or the canvas changes",
@@ -157,7 +178,7 @@ defmodule Sanctum.Providers.SharedThread do
         )
       ],
       description:
-        "Threads people talk in, which no athanor holds. Every person in one is equal: any of them may rename it, add someone by user id, identifier or handle, remove someone or leave it. Archive takes a thread or a pair out of your own list alone: it goes on for the others, no one is told, and unarchive brings it back. A pair is a thread of two, made with someone you already share a thread with; it never gains or loses anyone, and has no leave.",
+        "Threads people talk in, which no athanor holds. Every person in one is equal: any of them may rename it, add someone by user id, identifier or handle, remove someone or leave it. Archive takes a thread or a pair out of your own list alone: it goes on for the others, no one is told, and unarchive brings it back. A pair is a thread of two, made with anyone on this CYFR; it never gains or loses anyone, and has no leave.",
       title: "Shared threads"
     )
   end
@@ -199,6 +220,20 @@ defmodule Sanctum.Providers.SharedThread do
       })
       when not is_nil(frame) or not is_nil(credential) or plane != :external,
       do: {:error, {:invalid_argument, "shared_thread.tell_aqua is a person's own act"}}
+
+  # Who is on this CYFR is a signed-in person's own read, in their
+  # session, and no one else's (the moduledoc says what each context
+  # gets): a paired device, a key, a schedule, a webhook, a page's frame,
+  # the server's own context, a guest and a signed-out caller are refused.
+  def handle(
+        %Context{auth_method: method, frame: frame, frame_credential: credential, plane: plane},
+        %{"action" => "people_here"}
+      )
+      when method != :session or not is_nil(frame) or not is_nil(credential) or
+             plane != :external,
+      do:
+        {:error,
+         {:invalid_argument, "shared_thread.people_here is a signed-in person's own read"}}
 
   def handle(%Context{user_id: user_id} = ctx, args) when is_binary(user_id),
     do: act(ctx, args)
@@ -242,6 +277,13 @@ defmodule Sanctum.Providers.SharedThread do
   defp act(ctx, %{"action" => "people", "thread" => id}) do
     with {:ok, people} <- SharedThreads.people(ctx.instance, ctx.user_id, id),
          do: {:ok, %{thread: id, people: people, count: length(people)}}
+  end
+
+  # Names alone: the ids stay with the page that holds them.
+  defp act(ctx, %{"action" => "people_here"} = args) do
+    with {:ok, %{people: people, more: more}} <-
+           SharedThreads.people_here(ctx.instance, ctx.user_id, args["name"]),
+         do: {:ok, %{people: Enum.map(people, & &1.name), more: more}}
   end
 
   defp act(ctx, %{"action" => "add", "thread" => id} = args) do

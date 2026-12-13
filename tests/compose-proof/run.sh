@@ -3025,7 +3025,7 @@ files_run() {
   answer="$(cyfr_rpc "[instance] = Cyfr.Instances.open_instances()
     answer =
       Arca.Instance.bind(instance, fn ->
-        {:ok, console} = Sanctum.Caller.establish(instance, {:session, \"$1\"}, entry: :loopback)
+        {:ok, console} = Sanctum.Caller.establish(instance, {:session, \"$1\"}, entry: :loopback, via: :screen)
         args = Jason.decode!(~S($3))
 
         case PrismWeb.Ops.call_tool(%{console | origin: :interactive}, \"execution/run\",
@@ -3095,7 +3095,7 @@ runtime_case() {
   # under one deadline; nothing but :ready lets the runs start.
   fill="$(cyfr_rpc "[instance] = Cyfr.Instances.open_instances()
     Arca.Instance.bind(instance, fn ->
-      {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, \"$token\"}, entry: :loopback)
+      {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, \"$token\"}, entry: :loopback, via: :screen)
       deadline = System.monotonic_time(:millisecond) + 120_000
       settle = fn settle ->
         case Sanctum.Provisioning.status(ctx) do
@@ -3118,7 +3118,7 @@ runtime_case() {
   # console's question.set, covers both.
   allowed="$(cyfr_rpc "[instance] = Cyfr.Instances.open_instances()
     Arca.Instance.bind(instance, fn ->
-      {:ok, console} = Sanctum.Caller.establish(instance, {:session, \"$token\"}, entry: :loopback)
+      {:ok, console} = Sanctum.Caller.establish(instance, {:session, \"$token\"}, entry: :loopback, via: :screen)
       ctx = %{console | origin: :interactive}
       set = fn line ->
         {:ok, _} = PrismWeb.Ops.call_tool(ctx, \"question/set\", %{\"publisher\" => \"local\",

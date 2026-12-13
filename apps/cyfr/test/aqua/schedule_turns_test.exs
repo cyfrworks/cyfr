@@ -584,8 +584,11 @@ defmodule Aqua.ScheduleTurnsTest do
       assert {:ok, %{tool: "schedule", action: "fire", admission: :admitted}} =
                Arca.DecisionLog.get(actor(ctx), call_id)
 
-      wait_until(fn -> Arca.McpLog.get_tenant(actor(ctx), call_id) != nil end, 5_000)
-      logged = Arca.McpLog.get_tenant(actor(ctx), call_id)
+      wait_until(fn -> Arca.CallLog.get_tenant(actor(ctx), call_id) != nil end, 5_000)
+      logged = Arca.CallLog.get_tenant(actor(ctx), call_id)
+
+      # The fire came in by the schedule's door.
+      assert logged.via == "schedule"
 
       assert Jason.decode!(logged.input) == %{
                "schedule_id" => id,
@@ -976,7 +979,13 @@ defmodule Aqua.ScheduleTurnsTest do
         )
 
       {:ok, person} =
-        Sanctum.Tenancy.continuation(Instances.a(), ctx.user_id, ctx.athanor_id, "schedule")
+        Sanctum.Tenancy.continuation(
+          Instances.a(),
+          ctx.user_id,
+          ctx.athanor_id,
+          "schedule",
+          :assistant
+        )
 
       {:ok, %{turn_id: refused}} =
         Runner.send_message(person, thread_id, "summarise", :no_chat,
@@ -1005,9 +1014,10 @@ defmodule Aqua.ScheduleTurnsTest do
       %{thread_id: made} = await_status(ctx, turn_of(ctx, first).id, "completed")
       ended!(ctx, first, "completed")
 
-      # The day had no thread: the fire made the day's, titled with its date.
+      # The day had no thread: the fire made the day's, titled with its day
+      # in words, as every list names it.
       day = Aqua.Day.today(ctx)
-      date = Date.to_iso8601(day)
+      date = Threads.day_title(day)
 
       assert {:ok, %{kind: "daily", day: ^day, title: ^date, created_by: user_id}} =
                Threads.get(actor(ctx), made)
@@ -1672,11 +1682,11 @@ defmodule Aqua.ScheduleTurnsTest do
       {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, room.id, "set a wake", :no_chat, [])
       await_status(ctx, turn_id, "completed")
 
-      {1, _} =
-        Arca.Repo.update_all(from(t in Arca.Schemas.Thread, where: t.id == ^room.id),
-          set: [workspace_state: "done"]
-        )
+      # Its work done as the product does it: a turn the person's line
+      # starts reports Done and ends.
+      :ok = done!(ctx, room.id)
 
+      assert {:ok, %{workspace_state: "done"}} = Threads.get(actor(ctx), room.id)
       assert {:ok, %{archived_at: %DateTime{}}} = Threads.archive(actor(ctx), room.id)
       fired = fire!(ctx, named!(ctx, "Later").id)
       said = "its workspace thread was archived since the schedule was set"
@@ -2229,6 +2239,10 @@ defmodule Aqua.ScheduleTurnsTest do
   test "a schedule made beside a chat fires its turn beside that chat", %{ctx: ctx} do
     other = Cyfr.Test.ShareFixtures.person!("Bo")
     board = Cyfr.Test.ShareFixtures.thread!([other.user.id, ctx.user_id], "Bo studio")
+
+    for person <- [ctx.user_id, other.user.id],
+        do: Sanctum.Test.People.admit!(person, Instances.a())
+
     {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
     {:ok, _} = Sanctum.SharedThreads.post(Instances.a(), other.user.id, dm.id, "private-bird-312")
     beside = %{"shared_thread_id" => board.id, "title" => "Bo studio"}
@@ -2265,5 +2279,27 @@ defmodule Aqua.ScheduleTurnsTest do
 
     refute inspect(results) =~ "private-bird-312"
     assert Tape.asked_beside(fired) == beside
+  end
+
+  # Workspace thread `id`'s work done as the product does it: a turn the
+  # person's line starts reports Done and ends.
+  defp done!(ctx, id) do
+    actor = Sanctum.Context.actor(ctx)
+
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(actor, id, %{
+        message: %{author: actor.user_id, sent_by: "person", content: "wrap it up"},
+        turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
+      })
+
+    {:ok, turn} =
+      Aqua.Tape.start_turn(ctx, turn, %{
+        grant: Cyfr.Test.AttemptFixtures.grant(actor.athanor_id),
+        recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
+      })
+
+    {:ok, _} = Aqua.Tape.report_workspace(ctx, turn, "done", %{summary: "Done."})
+    {:ok, _} = Aqua.Tape.finish(ctx, turn, "completed")
+    :ok
   end
 end

@@ -112,7 +112,7 @@ defmodule Aqua.StreamsTest do
       listen(ada)
 
       {:ok, %{id: id, day: day}} = call(ada.ctx, %{"action" => "today"})
-      title = Date.to_iso8601(day)
+      title = Calendar.strftime(day, "%a %-d %b %Y")
 
       assert %{
                "kind" => "daily",
@@ -540,7 +540,6 @@ defmodule Aqua.StreamsTest do
             athanor_id: ada.actor.athanor_id,
             kind: "workspace",
             workspace_state: "done",
-            workspace_outcome: "done",
             title: "#{if archived, do: "Archived", else: "Active"} #{i}",
             created_by: Prima.Author.system(),
             last_message_at: at,
@@ -842,7 +841,7 @@ defmodule Aqua.StreamsTest do
   # the turn still open as a report leaves it.
   defp reported!(person, title, outcome) do
     work = workspace!(person.actor, title)
-    turn = asked!(person, work)
+    turn = started!(person.ctx, asked!(person, work))
 
     {:ok, %{workspace_state: ^outcome}} =
       Tape.report_workspace(person.ctx, turn, outcome, %{summary: title})
@@ -910,11 +909,27 @@ defmodule Aqua.StreamsTest do
     })
   end
 
-  # The next announcement of `id` on `person`'s own list, as a canvas reads it.
+  # What every announcement of thread `id` the write delivered on
+  # `person`'s own list says, as a canvas reads it: each must say the same.
+  # A write that moves a workspace thread's state is told by its writer
+  # and from its commit (`[:cyfr, :arca, :thread, :moved]`), each as the
+  # thread reads when it is sent, and both are delivered before the write
+  # returns.
   defp heard(person, id) do
     athanor_id = person.athanor.id
     assert_receive %ThreadListed{athanor_id: ^athanor_id, id: ^id} = payload
-    read_as(payload)
+    said = Enum.uniq(Enum.map([payload | delivered(athanor_id, id)], &read_as/1))
+    assert [one] = said, "the announcements of #{id} differ: #{inspect(said)}"
+    one
+  end
+
+  defp delivered(athanor_id, id) do
+    receive do
+      %ThreadListed{athanor_id: ^athanor_id, id: ^id} = later ->
+        [later | delivered(athanor_id, id)]
+    after
+      0 -> []
+    end
   end
 
   # A refresh item or a live payload as a canvas reads it on the stream

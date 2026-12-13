@@ -148,7 +148,8 @@ defmodule Sanctum.TestContext do
       permissions: [:*],
       scope: :athanor,
       auth_method: :session,
-      authenticated: true
+      authenticated: true,
+      via: :screen
     )
   end
 
@@ -247,7 +248,8 @@ defmodule Sanctum.TestContext do
       Sanctum.Context.internal(SuiteBoot.instance(),
         user_id: "_seed",
         athanor_id: athanor_id,
-        scope: :athanor
+        scope: :athanor,
+        via: :system
       )
 
     for root <- Arca.Storage.overlay_roots() do
@@ -364,19 +366,21 @@ defmodule Sanctum.TestContext do
       permissions: Context.person_permissions(),
       scope: :athanor,
       auth_method: :session,
-      authenticated: true
+      authenticated: true,
+      via: :screen
     )
   end
 
-  # The admission path a case models, and the origin each one gives the
-  # context it builds (`Prima.Origin`), whatever credential is behind it.
+  # The admission path a case models, the origin each one gives the
+  # context it builds (`Prima.Origin`), whatever credential is behind it,
+  # and the door its calls come in by (`Prima.Via`).
   @admission_paths %{
-    prism: :interactive,
-    device: :interactive,
-    api: :programmatic,
-    mcp: :programmatic,
-    schedule: :schedule,
-    webhook: :webhook
+    prism: {:interactive, :screen},
+    device: {:interactive, :device},
+    api: {:programmatic, :api},
+    mcp: {:programmatic, :mcp},
+    schedule: {:schedule, :schedule},
+    webhook: {:webhook, :webhook}
   }
 
   @doc """
@@ -389,10 +393,11 @@ defmodule Sanctum.TestContext do
   @doc """
   `ctx` as the admission path `path` builds it: `:prism` and `:device`
   give `interactive`, `:api` and `:mcp` give `programmatic`, `:schedule`
-  and `:webhook` give their own. The origin is the path's, never the
-  credential's, so the context's authentication is left as it is. `nil`
-  is a context with no origin, for the cases a missing origin must
-  refuse.
+  and `:webhook` give their own, each with its door (`:prism`'s is
+  `screen`, every other path's its own name). The origin is the path's,
+  never the credential's, so the context's authentication is left as it
+  is. `nil` is a context with no origin, for the cases a missing origin
+  must refuse; it keeps the context's door.
 
   `local/0` names no path, so a root a case runs without saying how it
   was admitted is refused, as it is in production.
@@ -400,8 +405,10 @@ defmodule Sanctum.TestContext do
   @spec via(Context.t(), atom() | nil) :: Context.t()
   def via(%Context{} = ctx, nil), do: %{ctx | origin: nil}
 
-  def via(%Context{} = ctx, path) when is_map_key(@admission_paths, path),
-    do: %{ctx | origin: Map.fetch!(@admission_paths, path)}
+  def via(%Context{} = ctx, path) when is_map_key(@admission_paths, path) do
+    {origin, door} = Map.fetch!(@admission_paths, path)
+    %{ctx | origin: origin, via: door}
+  end
 
   def via(%Context{}, path),
     do:
@@ -1013,11 +1020,12 @@ defmodule Sanctum.TestContext do
         provider: provider,
         athanor_id: athanor_id,
         permissions: Context.person_permissions(),
-        auth_method: :session
+        auth_method: :session,
+        via: :screen
       )
 
     {:ok, session} = create_session(base)
-    {:ok, loaded} = Sanctum.Session.load(base.instance, session.token)
+    {:ok, loaded} = Sanctum.Session.load(base.instance, session.token, :screen)
     %{loaded | entry: :loopback}
   end
 
@@ -1040,7 +1048,8 @@ defmodule Sanctum.TestContext do
         provider: "local",
         athanor_id: Sanctum.Test.People.athanor!(user).id,
         permissions: Context.person_permissions(),
-        auth_method: :session
+        auth_method: :session,
+        via: :screen
       )
 
     {:ok, %{token: token}} = create_session(ctx)
@@ -1257,7 +1266,8 @@ defmodule Sanctum.TestContext do
   construction path (`Sanctum.Context.internal/2`) — `build/1` refuses
   `scope: :platform` from anywhere else.
 
-  It acts in `opts[:instance]` (the suite's CYFR by default). Defaults
+  It acts in `opts[:instance]` (the suite's CYFR by default) and comes in
+  by `opts[:via]` (`system` by default, CYFR's own work). Defaults
   are `internal/2`'s (`user_id: "system"`, `auth_method: :system`,
   the four system permissions); fixtures that need the wildcard pass
   `permissions: [:*]`, and `platform_admin: true` marks the operator
@@ -1266,7 +1276,7 @@ defmodule Sanctum.TestContext do
   def platform(opts \\ []) do
     {admin?, opts} = Keyword.pop(opts, :platform_admin, false)
     {instance, opts} = Keyword.pop_lazy(opts, :instance, &SuiteBoot.instance/0)
-    ctx = Context.internal(instance, opts)
+    ctx = Context.internal(instance, Keyword.put_new(opts, :via, :system))
     %{ctx | platform_admin: admin? == true}
   end
 end

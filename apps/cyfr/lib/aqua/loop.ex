@@ -669,10 +669,7 @@ defmodule Aqua.Loop do
         inserted_at: DateTime.utc_now(),
         admission: :admitted
       ),
-      %{
-        method: "cron/fire",
-        input: %{schedule_id: schedule_id, occurrence_id: occurrence_id, turn_id: turn.id}
-      }
+      %{input: %{schedule_id: schedule_id, occurrence_id: occurrence_id, turn_id: turn.id}}
     )
 
     began = System.monotonic_time()

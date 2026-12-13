@@ -3,7 +3,7 @@
 
 defmodule Compendium.Providers.Registry do
   @moduledoc """
-  Registry tool handlers for the Compendium MCP provider: a person's
+  Registry tool handlers for the Compendium's provider: a person's
   namespaces at cyfr.run, push tokens, members, abuse reports, the
   registry's policies and appeals. A person's name is claimed where their
   account is made, at the account pages.

@@ -334,8 +334,8 @@ defmodule PrismWeb.SharedThreadLive do
     do: {:noreply, update(socket, :renaming?, &(not &1))}
 
   def handle_event("rename", %{"title" => title}, socket) do
-    tool(socket, "shared_thread/rename", %{"title" => title}, fn socket, thread ->
-      socket |> assign(:thread, thread) |> assign(:renaming?, false)
+    tool(socket, "shared_thread/rename", %{"title" => title}, fn socket, _renamed ->
+      socket |> assign(:renaming?, false) |> load_thread()
     end)
   end
 
@@ -393,6 +393,14 @@ defmodule PrismWeb.SharedThreadLive do
       ),
       do: {:noreply, load_thread(socket)}
 
+  # Another thread changed: this one's name may depend on it (two of one
+  # title are told apart by their people and day), so it is read again.
+  def handle_info(
+        %Cyfr.Bus.SharedThreadChanged{kind: :changed},
+        %{assigns: %{thread: %{}}} = socket
+      ),
+      do: {:noreply, reread_name(socket)}
+
   def handle_info(%Cyfr.Bus.SharedThreadChanged{}, socket), do: {:noreply, socket}
 
   def handle_info(msg, socket) do
@@ -419,6 +427,13 @@ defmodule PrismWeb.SharedThreadLive do
 
       {:error, _missing} ->
         socket |> assign(:thread, nil) |> assign(:gone, "You are no longer in this thread.")
+    end
+  end
+
+  defp reread_name(socket) do
+    case call(socket, "shared_thread/get", %{}) do
+      {:ok, %{name: name}} -> update(socket, :thread, &%{&1 | name: name})
+      {:error, _unread} -> socket
     end
   end
 
@@ -625,12 +640,19 @@ defmodule PrismWeb.SharedThreadLive do
     do: match?(%{tell_aqua: true}, Enum.find(people, &match?(%{user_id: ^user_id}, &1)))
 
   @doc """
-  The title a shared thread is shown under, as its header reads it: a
-  pair's, the other person's name; any other's, its own title.
+  What a pair is, said wherever one is opened, in words a keyboard and a
+  phone read as well as a pointer's hover.
+  """
+  @spec dm_note() :: String.t()
+  def dm_note, do: "Direct message. Whoever runs the machine this CYFR runs on can read it."
+
+  @doc """
+  The title a shared thread is shown under, its header, its composer and
+  the canvas alike: its one name, as `Sanctum.SharedThreads.get/3` reads
+  it (`name`).
   """
   @spec title(map()) :: String.t()
-  def title(%{kind: "pair", with: %{name: name}}), do: name
-  def title(%{title: title}) when is_binary(title), do: title
+  def title(%{name: name}) when is_binary(name), do: name
   def title(_thread), do: "Thread"
 
   defp pair?(%{kind: "pair"}), do: true
@@ -996,6 +1018,13 @@ defmodule PrismWeb.SharedThreadLive do
         phx-change="validate"
         class="flex min-h-0 flex-col gap-2 border-t border-gray-800 p-3"
       >
+        <p
+          :if={@thread.kind == "pair"}
+          id="shared-pair-note"
+          class="text-[11px] leading-tight text-gray-500"
+        >
+          {dm_note()}
+        </p>
         <%!-- The waiting files and the insert's list scroll; attach, Insert,
              the box and Send below them never leave the panel. --%>
         <div
@@ -1069,6 +1098,7 @@ defmodule PrismWeb.SharedThreadLive do
             rows="1"
             placeholder={"Write to " <> title(@thread)}
             aria-label={"Write to " <> title(@thread)}
+            aria-describedby={@thread.kind == "pair" && "shared-pair-note"}
             class="max-h-40 flex-1 resize-none overflow-y-auto rounded-md border border-gray-700 bg-gray-950 px-3 py-1.5 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:outline-none"
           >{@input}</textarea>
           <button

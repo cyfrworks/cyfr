@@ -25,8 +25,9 @@ defmodule Aqua.Nudge do
   round from storage on whichever member runs it, a steer that keeps that
   turn's own person, origin and brain options; with no turn open there
   it opens one, bound to the thread's current work: the newest turn of
-  Aqua's there, whose person, origin and brain options it keeps, the
-  person's standing asked again (`Sanctum.Tenancy.continuation/4`). While an
+  Aqua's there, whose person, origin and brain options it keeps, beside
+  the chat of the room's newest work (`Arca.TurnStorage.workspace_cause/2`), the
+  person's standing asked again (`Sanctum.Tenancy.continuation/5`). While an
   opening waits for its turn, or a turn is queued with nothing holding
   the thread, that is the work and no nudge opens a turn. The tick binds
   to the turn it read, and the acceptance refuses a binding the thread's
@@ -265,7 +266,7 @@ defmodule Aqua.Nudge do
         {:ok, fresh} ->
           outcome =
             with {:ok, ctx} <- bound(actor, view.work),
-                 {:ok, reach} <- Tape.reach(ctx, {:turn, view.work.id}) do
+                 {:ok, reach} <- Tape.reach(ctx, view.about) do
               landed(Aqua.Runner.nudge(ctx, view.id, reach, nudge_attrs(view.work, fresh, slot)))
             else
               {:error, _unbound} -> "refused"
@@ -324,14 +325,15 @@ defmodule Aqua.Nudge do
   # already there under its `client_id` (`:client_id_reused`, its words
   # since changed) is that wait's on this day.
   defp posted(ctx, daily_id, view, client_id, claim, slot) do
-    case Tape.reach(ctx, {:workspace, view.id}) do
+    case Tape.reach(ctx, view.cause) do
       {:ok, reach} -> posted(ctx, daily_id, view, client_id, claim, slot, reach)
       {:error, _unread} -> "refused"
     end
   end
 
-  # The reminder tells of the workspace thread's work, beside the chat
-  # that work was asked beside (`Aqua.Tape.reach/2`).
+  # The reminder tells of the workspace thread's wait, beside the chat the
+  # work it waits on was asked beside (`Aqua.Tape.reach/2` of the view's
+  # `cause`).
   defp posted(ctx, daily_id, view, client_id, claim, slot, reach) do
     ctx
     |> Aqua.Runner.send_message(daily_id, reminder_post(view.title, view.state), reach,
@@ -362,7 +364,7 @@ defmodule Aqua.Nudge do
   # The nudge's turn as the thread's current work's person, under its
   # origin, the person's standing asked again.
   defp bound(%Prima.Actor{} = actor, %{person: person, origin: origin}),
-    do: Sanctum.Tenancy.continuation(actor.instance, person, actor.athanor_id, origin)
+    do: Sanctum.Tenancy.continuation(actor.instance, person, actor.athanor_id, origin, :assistant)
 
   # The server's post as the athanor's person, under `schedule`.
   defp person(%Prima.Actor{instance: instance, athanor_id: athanor_id}) do
@@ -372,7 +374,8 @@ defmodule Aqua.Nudge do
              instance,
              person,
              athanor_id,
-             Prima.Origin.to_wire(:schedule)
+             Prima.Origin.to_wire(:schedule),
+             :assistant
            )
   end
 

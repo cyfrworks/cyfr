@@ -41,7 +41,8 @@ defmodule Arca.RetentionTest do
         permissions: [:*],
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     on_exit(fn ->
@@ -67,7 +68,8 @@ defmodule Arca.RetentionTest do
         user_id: "_retention",
         athanor_id: athanor,
         scope: :athanor,
-        permissions: [:storage_read, :storage_write]
+        permissions: [:storage_read, :storage_write],
+        via: :system
       )
     )
   end
@@ -143,7 +145,7 @@ defmodule Arca.RetentionTest do
 
       assert Retention.Executions.default() == 5
       assert Retention.Builds.default() == 3
-      assert Retention.McpLogs.default() == 30
+      assert Retention.CallLogs.default() == 30
 
       Application.delete_env(:arca, Arca.Retention)
       assert Retention.Executions.default() == 10_000
@@ -182,7 +184,7 @@ defmodule Arca.RetentionTest do
       assert {:ok, set} = Retention.set_settings(actor, %{"executions" => 5, "builds" => 3})
       assert set["executions"] == 5
       assert set["builds"] == 3
-      assert set["mcp_log_days"] == Retention.McpLogs.default()
+      assert set["call_log_days"] == Retention.CallLogs.default()
 
       assert {:ok, ^set} = Retention.get_settings(actor)
     end
@@ -445,34 +447,34 @@ defmodule Arca.RetentionTest do
     end
   end
 
-  describe "cleanup/3 mcp_log_days" do
+  describe "cleanup/3 call_log_days" do
     test "returns 0 when no logs exist", %{actor: actor} do
-      assert {:ok, 0} = Retention.cleanup(actor, "mcp_log_days")
+      assert {:ok, 0} = Retention.cleanup(actor, "call_log_days")
     end
 
     test "deletes logs older than the value in days", %{actor: actor} do
       old_ts = DateTime.utc_now() |> DateTime.add(-60 * 86_400, :second)
       recent_ts = DateTime.utc_now() |> DateTime.add(-1 * 86_400, :second)
 
-      create_mcp_log("old_log_1", old_ts, actor)
-      create_mcp_log("old_log_2", old_ts, actor)
-      create_mcp_log("recent_log_1", recent_ts, actor)
+      create_call_log("old_log_1", old_ts, actor)
+      create_call_log("old_log_2", old_ts, actor)
+      create_call_log("recent_log_1", recent_ts, actor)
 
-      assert {:ok, 2} = Retention.cleanup(actor, "mcp_log_days", value: 30)
+      assert {:ok, 2} = Retention.cleanup(actor, "call_log_days", value: 30)
 
-      assert Arca.Repo.get(Arca.Schemas.McpLog, "recent_log_1") != nil
-      assert Arca.Repo.get(Arca.Schemas.McpLog, "old_log_1") == nil
+      assert Arca.Repo.get(Arca.Schemas.CallLog, "recent_log_1") != nil
+      assert Arca.Repo.get(Arca.Schemas.CallLog, "old_log_1") == nil
     end
 
     test "dry_run counts without deleting", %{actor: actor} do
       old_ts = DateTime.utc_now() |> DateTime.add(-60 * 86_400, :second)
-      create_mcp_log("dry_log_1", old_ts, actor)
-      create_mcp_log("dry_log_2", old_ts, actor)
+      create_call_log("dry_log_1", old_ts, actor)
+      create_call_log("dry_log_2", old_ts, actor)
 
-      assert {:ok, 2} = Retention.cleanup(actor, "mcp_log_days", value: 30, dry_run: true)
+      assert {:ok, 2} = Retention.cleanup(actor, "call_log_days", value: 30, dry_run: true)
 
-      assert Arca.Repo.get(Arca.Schemas.McpLog, "dry_log_1") != nil
-      assert Arca.Repo.get(Arca.Schemas.McpLog, "dry_log_2") != nil
+      assert Arca.Repo.get(Arca.Schemas.CallLog, "dry_log_1") != nil
+      assert Arca.Repo.get(Arca.Schemas.CallLog, "dry_log_2") != nil
     end
   end
 
@@ -774,9 +776,9 @@ defmodule Arca.RetentionTest do
     |> Enum.sort()
   end
 
-  # A request-log row as the gate writes one: the projection of an
+  # A call row as the gate writes one: the projection of an
   # admission decision, appended with it in one transaction.
-  defp create_mcp_log(id, %DateTime{} = timestamp, actor) do
+  defp create_call_log(id, %DateTime{} = timestamp, actor) do
     decision =
       Prima.Decision.new(
         call_id: id,
@@ -789,13 +791,14 @@ defmodule Arca.RetentionTest do
 
     :ok =
       Arca.DecisionLog.append(actor, decision,
-        mcp_log: %{
+        call_log: %{
           id: id,
           user_id: actor.user_id,
           timestamp: timestamp,
           status: "success",
           tool: "test",
-          action: "test"
+          action: "test",
+          via: "screen"
         }
       )
 

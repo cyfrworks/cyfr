@@ -227,7 +227,7 @@ defmodule Arca.DecisionLog do
   before any caller was established, under the bare instance whose
   request it refused: the host's row of that CYFR.
 
-  `mcp_log:` — the attributes of an `Arca.McpLog` row that projects this
+  `call_log:` — the attributes of an `Arca.CallLog` row that projects this
   decision, written in the same transaction; its tenant is the actor's,
   so it needs one. An identical repeat writes neither row again.
 
@@ -241,7 +241,7 @@ defmodule Arca.DecisionLog do
   def append(actor_or_instance, %Decision{} = decision, opts) when is_list(opts) do
     {instance, actor} = whose(actor_or_instance)
     row = admission_row!(actor, decision)
-    projection = projection!(actor, Keyword.get(opts, :mcp_log))
+    projection = projection!(actor, Keyword.get(opts, :call_log))
     budgeted(instance, :append, fn -> write_admission(instance, row, projection) end)
   end
 
@@ -249,7 +249,7 @@ defmodule Arca.DecisionLog do
   Record how the admitted call `call_id` ended: `completion` is a
   `t:Prima.Decision.completion_record/0`, `completed_at` defaulting to now.
 
-  `mcp_log:` — the completion's columns of the call's `Arca.McpLog` row
+  `call_log:` — the completion's columns of the call's `Arca.CallLog` row
   (`status`, `duration_ms`, `routed_to`, `output`, `error`), written in
   the same transaction; the row is the call's own in the actor's tenant.
 
@@ -262,7 +262,7 @@ defmodule Arca.DecisionLog do
       when is_binary(call_id) and is_list(opts) do
     {instance, actor} = whose(actor_or_instance)
     record = completion_row!(completion)
-    projection = completion_projection!(actor, Keyword.get(opts, :mcp_log))
+    projection = completion_projection!(actor, Keyword.get(opts, :call_log))
     tenant = tenant_of(actor)
 
     budgeted(instance, :finish, fn ->
@@ -319,14 +319,14 @@ defmodule Arca.DecisionLog do
 
   defp projection!(%Prima.Actor{athanor_id: athanor_id}, %{} = attrs)
        when is_binary(athanor_id) and athanor_id != "" do
-    case Arca.Schemas.McpLog.create_changeset(Map.put(attrs, :athanor_id, athanor_id)) do
+    case Arca.Schemas.CallLog.create_changeset(Map.put(attrs, :athanor_id, athanor_id)) do
       %Ecto.Changeset{valid?: true} = changeset -> changeset
-      changeset -> raise ArgumentError, "invalid mcp_log: #{inspect(invalid(changeset))}"
+      changeset -> raise ArgumentError, "invalid call_log: #{inspect(invalid(changeset))}"
     end
   end
 
   defp projection!(_actor, _attrs),
-    do: raise(ArgumentError, "an mcp_log projection is filed under the actor's athanor")
+    do: raise(ArgumentError, "a call_log projection is filed under the actor's athanor")
 
   @completion_columns [:status, :duration_ms, :routed_to, :output, :error]
 
@@ -340,12 +340,12 @@ defmodule Arca.DecisionLog do
 
       extra ->
         raise ArgumentError,
-              "not completion columns of an mcp_log: #{Prima.LoggerContext.shape(extra)}"
+              "not completion columns of a call_log: #{Prima.LoggerContext.shape(extra)}"
     end
   end
 
   defp completion_projection!(_actor, _attrs),
-    do: raise(ArgumentError, "an mcp_log projection is filed under the actor's athanor")
+    do: raise(ArgumentError, "a call_log projection is filed under the actor's athanor")
 
   defp completion_row!(completion) do
     case Decision.validate_completion(completion) do
@@ -409,7 +409,7 @@ defmodule Arca.DecisionLog do
   # The row is the call's own inside the tenant the completion names: an
   # athanor's, or the host's rows without one.
   # arca:unscoped-ok every read and write is of the tenant's own rows: the decision row by
-  # call_row/2, its MCP projection by project_completion/4's athanor and call id.
+  # call_row/2, its call log row by project_completion/4's athanor and call id.
   defp write_completion(instance, tenant, call_id, record, projection) do
     {pool_ms, pool_deadline} = pool_bound()
 
@@ -471,7 +471,7 @@ defmodule Arca.DecisionLog do
 
   defp project_completion({:athanor, athanor_id}, call_id, set) do
     Arca.Repo.update_all(
-      from(l in Arca.Schemas.McpLog, where: l.id == ^call_id and l.athanor_id == ^athanor_id),
+      from(l in Arca.Schemas.CallLog, where: l.id == ^call_id and l.athanor_id == ^athanor_id),
       [set: set],
       timeout: db_timeout()
     )

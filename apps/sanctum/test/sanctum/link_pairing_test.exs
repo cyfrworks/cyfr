@@ -74,7 +74,8 @@ defmodule Sanctum.LinkPairingTest do
         athanor_id: certificate.athanor,
         permissions: [:*],
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, session} =
@@ -84,7 +85,8 @@ defmodule Sanctum.LinkPairingTest do
       Sanctum.Caller.establish(instance(), session.token,
         focus: certificate.athanor,
         refresh: false,
-        entry: :loopback
+        entry: :loopback,
+        via: :screen
       )
 
     session_ctx
@@ -466,14 +468,15 @@ defmodule Sanctum.LinkPairingTest do
       assert Process.alive?(socket_b)
 
       assert session_vias(device.user.id) == [b.id]
-      assert Sanctum.Session.load(instance(), token_a) == {:error, :invalid_session}
+      assert Sanctum.Session.load(instance(), token_a, :screen) == {:error, :invalid_session}
 
       assert {:ok, %{user_id: user_id, session_via: via}} =
                Sanctum.Caller.establish(instance(), token_b,
                  focus: session_ctx.athanor_id,
                  refresh: false,
                  entry: :tunnel,
-                 peer: b.peer
+                 peer: b.peer,
+                 via: :screen
                )
 
       assert {user_id, via} == {device.user.id, b.id}

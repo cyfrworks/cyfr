@@ -100,8 +100,8 @@ defmodule Arca.TenantArgumentOrderTest do
     "Arca.ExecutionAttempts.delete_intents_before/3" => @from_prune,
     "Arca.FrameCredentials.count_revoked_before/3" => @from_prune,
     "Arca.FrameCredentials.delete_revoked_before/3" => @from_prune,
-    "Arca.McpLog.count_before/3" => @from_prune,
-    "Arca.McpLog.delete_before/3" => @from_prune
+    "Arca.CallLog.count_before/3" => @from_prune,
+    "Arca.CallLog.delete_before/3" => @from_prune
   }
 
   @tenant_keys [:athanor_id, :actor, :tenant]

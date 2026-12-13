@@ -33,7 +33,8 @@ defmodule Arca.SchemaVocabularyTest do
   no athanor among them, its writer's kind of its vocabulary and its
   revision never below 0. So is a share's source, a vault entry or a
   tincture and exactly one, with one active share of a tincture per
-  audience.
+  audience. So is a call row's door, one of `Prima.Via.doors/0` and never
+  `system` or none.
   """
 
   use ExUnit.Case, async: false
@@ -60,6 +61,7 @@ defmodule Arca.SchemaVocabularyTest do
       {"question_answers", "question_answers_effect_known", "effect",
        Arca.Schemas.QuestionAnswer.effects()},
       {"turns", "turns_status_known", "status", Prima.TurnState.statuses()},
+      {"turns", "turns_ended_as_known", "ended_as", Arca.Schemas.Turn.endings()},
       {"schedule_occurrences", "schedule_occurrences_state_known", "state",
        Arca.ScheduleOccurrences.states()},
       {"vault_entries", "vault_entries_status_known", "status",
@@ -82,10 +84,12 @@ defmodule Arca.SchemaVocabularyTest do
       {"programs", "programs_talk_known", "talk", Arca.Schemas.Program.talks()},
       {"programs", "programs_home_known", "home", Arca.Schemas.Program.homes()},
       {"threads", "threads_kind_known", "kind", Arca.Schemas.Thread.kinds()},
-      {"threads", "threads_workspace_outcome_known", "workspace_outcome",
-       Arca.Schemas.Thread.workspace_outcomes()},
       {"messages", "messages_outcome_known", "outcome", Arca.Schemas.Message.outcomes()},
-      {"frame_state", "frame_state_by_kind_known", "by_kind", Arca.Schemas.FrameState.by_kinds()}
+      {"frame_state", "frame_state_by_kind_known", "by_kind", Arca.Schemas.FrameState.by_kinds()},
+      # The door a call row names (`Prima.Via`): CYFR's own `system` is no
+      # door, and no call row names it.
+      {"call_logs", "call_logs_via_known", "via",
+       Enum.map(Prima.Via.doors(), &Prima.Via.to_wire/1)}
     ]
   end
 
@@ -175,7 +179,6 @@ defmodule Arca.SchemaVocabularyTest do
             Map.delete(workspace, :workspace_state),
             %{workspace | workspace_state: "bogus"},
             %{workspace | workspace_state: "failed"},
-            Map.put(workspace, :workspace_outcome, "failed"),
             Map.put(thread, :day, ~D[2026-11-16]),
             %{thread | parent_id: nil}
           ] do
@@ -249,6 +252,41 @@ defmodule Arca.SchemaVocabularyTest do
       refused!("turns", turn(ctx, thread_id, "bogus"), "turns_status_known")
     end
 
+    test "lands every way a turn ends its room's work with its position and order, and " <>
+           "refuses any other or any part alone",
+         ctx do
+      thread_id = thread_row!(ctx)
+      whole = %{ended_seq: 3, ended_order: 1}
+
+      for ending <- ~w(done stopped error) do
+        row = Map.merge(turn(ctx, thread_id, "completed"), Map.put(whole, :ended_as, ending))
+        assert {1, _} = insert!("turns", row)
+      end
+
+      for ending <- ~w(open failed cancelled) do
+        refused!(
+          "turns",
+          Map.merge(turn(ctx, thread_id, "completed"), Map.put(whole, :ended_as, ending)),
+          "turns_ended_as_known"
+        )
+      end
+
+      for part <- [
+            %{ended_as: "done"},
+            %{ended_seq: 3},
+            %{ended_order: 1},
+            %{ended_as: "done", ended_seq: 3},
+            %{ended_as: "done", ended_order: 1},
+            %{ended_seq: 3, ended_order: 1}
+          ] do
+        refused!(
+          "turns",
+          Map.merge(turn(ctx, thread_id, "completed"), part),
+          "turns_ended_whole"
+        )
+      end
+    end
+
     test "lands every occurrence state and refuses any other", ctx do
       schedule_id = schedule_row!(ctx)
 
@@ -309,12 +347,6 @@ defmodule Arca.SchemaVocabularyTest do
       for row <- [
             room,
             thread(ctx, %{kind: "workspace", day: nil, workspace_state: "needs_you"}),
-            thread(ctx, %{
-              kind: "workspace",
-              day: nil,
-              workspace_state: "needs_you",
-              workspace_outcome: "done"
-            }),
             thread(ctx, %{kind: "crew", day: nil, parent_id: room.id})
           ] do
         assert {1, _} = insert!("threads", row)
@@ -323,8 +355,8 @@ defmodule Arca.SchemaVocabularyTest do
 
       refused!("threads", thread(ctx, %{kind: "bogus"}), "threads_kind_known")
 
-      # `failed` is no state or outcome of a workspace thread any more: the
-      # host says `error`.
+      # `failed` is no state of a workspace thread any more: the host says
+      # `error`.
       for state <- ["bogus", "failed"] do
         refused!(
           "threads",
@@ -333,48 +365,6 @@ defmodule Arca.SchemaVocabularyTest do
         )
       end
 
-      # Nor is `needs_you` an outcome: a thread waits on its person only
-      # through a card, which its state reads.
-      for outcome <- ["failed", "needs_you"] do
-        refused!(
-          "threads",
-          thread(ctx, %{
-            kind: "workspace",
-            day: nil,
-            workspace_state: "done",
-            workspace_outcome: outcome
-          }),
-          "threads_workspace_outcome_known"
-        )
-      end
-
-      for {state, outcome} <- [
-            {"stopped", "stopped"},
-            {"error", "error"},
-            {"needs_you", "done"}
-          ] do
-        row =
-          thread(ctx, %{
-            kind: "workspace",
-            day: nil,
-            workspace_state: state,
-            workspace_outcome: outcome
-          })
-
-        assert {1, _} = insert!("threads", row)
-      end
-
-      refused!(
-        "threads",
-        thread(ctx, %{
-          kind: "workspace",
-          day: nil,
-          workspace_state: "open",
-          workspace_outcome: "open"
-        }),
-        "threads_workspace_outcome_known"
-      )
-
       for row <- [
             thread(ctx, %{day: nil}),
             thread(ctx, %{workspace_state: "open"}),
@@ -382,9 +372,7 @@ defmodule Arca.SchemaVocabularyTest do
             thread(ctx, %{parent_id: room.id}),
             thread(ctx, %{kind: "workspace", day: nil}),
             thread(ctx, %{kind: "crew"}),
-            thread(ctx, %{kind: "crew", day: nil}),
-            thread(ctx, %{workspace_outcome: "done"}),
-            thread(ctx, %{kind: "crew", day: nil, parent_id: room.id, workspace_outcome: "failed"})
+            thread(ctx, %{kind: "crew", day: nil})
           ] do
         refused!("threads", row, "threads_kind_whole")
       end
@@ -538,6 +526,42 @@ defmodule Arca.SchemaVocabularyTest do
         "not-null",
         "null value"
       ])
+    end
+  end
+
+  describe "a call row's door" do
+    test "lands every door and refuses any other and none", ctx do
+      for door <- Prima.Via.doors() do
+        assert {1, _} = insert!("call_logs", call_row(ctx, Prima.Via.to_wire(door)))
+      end
+
+      for other <- ["system", "tools/call", "POST /hooks/:slug", "bogus"] do
+        refused!("call_logs", call_row(ctx, other), "call_logs_via_known")
+      end
+
+      refused!("call_logs", call_row(ctx, nil), [
+        "call_logs_via_known",
+        "NOT NULL",
+        "not-null",
+        "null value"
+      ])
+    end
+
+    test "its changeset takes a door alone" do
+      row = %{
+        id: id("call"),
+        user_id: "usr_x",
+        athanor_id: "ath_x",
+        timestamp: DateTime.utc_now()
+      }
+
+      for door <- Prima.Via.doors() do
+        assert Arca.Schemas.CallLog.create_changeset(Map.put(row, :via, Prima.Via.to_wire(door))).valid?
+      end
+
+      for other <- [nil, "system", "tools/call"] do
+        refute Arca.Schemas.CallLog.create_changeset(Map.put(row, :via, other)).valid?
+      end
     end
   end
 
@@ -902,6 +926,10 @@ defmodule Arca.SchemaVocabularyTest do
   end
 
   defp id(prefix), do: "#{prefix}_#{System.unique_integer([:positive])}"
+
+  defp call_row(%{athanor: athanor}, via) do
+    %{id: id("call"), user_id: "usr_x", athanor_id: athanor, timestamp: now(), via: via}
+  end
 
   defp person(admission) do
     user = id("usr")

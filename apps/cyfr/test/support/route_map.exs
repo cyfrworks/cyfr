@@ -17,8 +17,8 @@
           "CyfrWeb.Plugs.ApiSecurityHeaders",
           "CyfrWeb.Plugs.CORS",
           "CyfrWeb.Plugs.FrameRequest",
-          "CyfrWeb.Plugs.MCPOrigin",
-          "CyfrWeb.Plugs.MCPRateLimit",
+          "CyfrWeb.Plugs.ApiOrigin",
+          "CyfrWeb.Plugs.ApiRateLimit",
           "CyfrWeb.Plugs.Authenticate"
         ],
         "health_throttle" => ["CyfrWeb.Plugs.AuthRateLimit"],
@@ -28,8 +28,8 @@
           "CyfrWeb.Plugs.ApiSecurityHeaders",
           "CyfrWeb.Plugs.CORS",
           "CyfrWeb.Plugs.FrameRequest",
-          "CyfrWeb.Plugs.MCPOrigin",
-          "CyfrWeb.Plugs.MCPRateLimit",
+          "CyfrWeb.Plugs.ApiOrigin",
+          "CyfrWeb.Plugs.ApiRateLimit",
           "CyfrWeb.Plugs.Authenticate",
           "CyfrWeb.Plugs.ParserErrors",
           "Emissary.Web.Plugs.MCPRequestMetadata"

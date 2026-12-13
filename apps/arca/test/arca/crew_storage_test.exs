@@ -955,9 +955,9 @@ defmodule Arca.CrewStorageTest do
       # Another athanor's thread that names the same row as well. No row of
       # that id stands here, so a forget owes no removal.
       for {thread, row, session} <- [
-            {planner, "mcp_home", "s-planner"},
-            {builder, "mcp_other", "s-builder"},
-            {theirs, "mcp_home", "s-x"}
+            {planner, "prg_home", "s-planner"},
+            {builder, "prg_other", "s-builder"},
+            {theirs, "prg_home", "s-x"}
           ] do
         {1, _} =
           from(t in Arca.Schemas.Thread, where: t.id == ^thread.id)
@@ -966,7 +966,7 @@ defmodule Arca.CrewStorageTest do
           )
       end
 
-      assert {:ok, _forgotten} = Threads.forget_sessions(actor, "mcp_home")
+      assert {:ok, _forgotten} = Threads.forget_sessions(actor, "prg_home")
       assert {:ok, %{brain_session: nil, brain_generation: 1}} = Threads.get(actor, planner.id)
 
       assert {:ok, %{brain_session: "s-builder", brain_generation: 0}} =

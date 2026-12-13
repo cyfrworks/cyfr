@@ -27,7 +27,7 @@ defmodule Emissary.Web.Plugs.MCPRequestMetadata do
   A `tools/call` repeats a sensitive change under
   `params._meta["cyfr/confirmationId"]`, whose value
   is the secret id the `confirmation_required` signal answered. The secret
-  rides the request metadata because no request-log row records it; its key
+  rides the request metadata because no call row records it; its key
   is in the redaction vocabulary (`Prima.Sanitizer`), so no log line does
   either. A present value that is not spelled as a secret, `cnf_` and 43
   base64url characters, is refused `-32602` at `400` on any message, before

@@ -20,7 +20,8 @@ defmodule Sanctum.StrictAuthorizeTenantTest do
         athanor_id: "ath_a",
         scope: :athanor,
         permissions: [:*],
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     %{ctx: ctx}
@@ -64,7 +65,8 @@ defmodule Sanctum.StrictAuthorizeTenantTest do
           athanor_id: nil,
           scope: :athanor,
           permissions: [:*],
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       # An explicit athanor-less context is rejected by the tenant policy as

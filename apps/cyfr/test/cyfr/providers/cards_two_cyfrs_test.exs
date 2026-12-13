@@ -78,7 +78,8 @@ defmodule Cyfr.Providers.CardsTwoCyfrsTest do
       athanor_id: @athanor,
       permissions: [:*],
       auth_method: :session,
-      authenticated: true
+      authenticated: true,
+      via: :screen
     )
   end
 

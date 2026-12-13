@@ -47,7 +47,8 @@ defmodule Compendium.AutoIndexerTest do
         instance: Arca.Test.SuiteBoot.instance(),
         user_id: "fixture",
         athanor_id: athanor,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     manifest = %{

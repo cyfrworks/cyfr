@@ -29,7 +29,8 @@ defmodule Sanctum.Providers.RetiredSignInTest do
       Context.build(%{
         instance: Arca.Test.SuiteBoot.instance(),
         authenticated: false,
-        client_ip: "198.51.100.120"
+        client_ip: "198.51.100.120",
+        via: :screen
       })
 
     person = Sanctum.TestContext.session!(test_user().user_id)

@@ -62,7 +62,11 @@ defmodule Emissary.Web.OAuthCallbackControllerTest do
         address: Sanctum.private_address(Arca.Test.SuiteBoot.instance())
       )
 
-    {:ok, ctx} = Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+    {:ok, ctx} =
+      Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+        entry: :loopback,
+        via: :screen
+      )
 
     :ok =
       Sanctum.TestContext.put_provider_credentials(

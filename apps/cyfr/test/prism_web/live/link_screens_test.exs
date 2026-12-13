@@ -303,6 +303,9 @@ defmodule PrismWeb.LinkScreensTest do
           user_id: bob.user_id
         )
 
+      for person <- [alice.user_id, bob.user_id],
+          do: Sanctum.Test.People.admit!(person, Arca.Test.SuiteBoot.instance())
+
       {:ok, pair} =
         Sanctum.SharedThreads.pair(Arca.Test.SuiteBoot.instance(), alice.user_id, bob.user_id)
 

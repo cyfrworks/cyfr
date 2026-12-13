@@ -38,9 +38,9 @@ config :arca, decision_log_budget_ms: 5_000
 # needs one sets `:browser_address`.
 config :cyfr, :loopback_port, 4002
 
-# The MCP Origin check's extras beside the entry's own address
-# (`CyfrWeb.Plugs.MCPOrigin`): none.
-config :cyfr, mcp_extra_origins: []
+# The API Origin check's extras beside the entry's own address
+# (`CyfrWeb.Plugs.ApiOrigin`): none.
+config :cyfr, api_extra_origins: []
 
 # The storage reserve's size, as `config/runtime.exs` sets it for a boot
 # that names none (`Cyfr.RuntimeConfig.resolve_storage_reserve/2`); the

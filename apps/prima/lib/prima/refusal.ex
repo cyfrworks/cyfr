@@ -1054,8 +1054,8 @@ defmodule Prima.Refusal do
   defp row({:shared_thread, :self}),
     do: {:invalid_argument, "A pair is two people — pick someone else"}
 
-  defp row({:shared_thread, :not_together}),
-    do: {:invalid_argument, "You can only pair with someone you already share a thread with"}
+  defp row({:shared_thread, :not_admitted}),
+    do: {:invalid_argument, "You can only pair with someone on this CYFR"}
 
   defp row({:limit_reached, :max_shared_threads_per_person, _limit}),
     do:

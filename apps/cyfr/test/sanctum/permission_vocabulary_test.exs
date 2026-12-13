@@ -9,7 +9,7 @@ defmodule Sanctum.PermissionVocabularyTest do
 
   A scope granted anywhere but missing from `Sanctum.Atoms` degrades
   silently: `safe_to_permission_atom/1` returns the string and
-  `context_from_metadata/1` filters it out, so the key loses the scope
+  `context_from_metadata/3` filters it out, so the key loses the scope
   without an error. These assertions turn that silence into a test failure.
   """
 

@@ -364,7 +364,7 @@ defmodule Cyfr.Boundaries do
     Arca.PendingConfirmations Arca.InstallationClaims Arca.Questions
     Arca.Invitations Arca.RequestRateWindows Arca.Shares Arca.ShareUsage
     Arca.SharedThreads Arca.SharedThreadMembers Arca.SharedMessages
-    Arca.DecisionLog Arca.McpLog Arca.PolicyLog Arca.SecurityTransitions
+    Arca.DecisionLog Arca.CallLog Arca.PolicyLog Arca.SecurityTransitions
   )
   @security_row_readers ["apps/sanctum/lib", "apps/arca/lib"]
 
@@ -649,7 +649,7 @@ defmodule Cyfr.Boundaries do
         Sanctum.DeviceUnlock Sanctum.Door Sanctum.Gate Sanctum.Invitations
         Sanctum.Link
         Sanctum.Newcomer Sanctum.Pairing Sanctum.PolicyLog
-        Sanctum.Refusals Sanctum.RequestLog Sanctum.Session
+        Sanctum.Refusals Sanctum.CallLog Sanctum.Session
         Sanctum.Shares Sanctum.SharedThreads Sanctum.SignIn
         Sanctum.Tenancy Sanctum.TinctureAccess Sanctum.TinctureAuth Sanctum.Unauthorized
         Sanctum.Webhook
@@ -669,10 +669,10 @@ defmodule Cyfr.Boundaries do
           "confirm the deny (`entry/3`), which writes no entry; the deny does. " <>
           "`Sanctum` bare is the address of the listener a request came in by " <>
           "(`address/1`): the one origin the ingress lets a socket's request carry " <>
-          "(`CyfrWeb.Ingress`) and the MCP origin check allows beside its extras " <>
-          "(`CyfrWeb.Plugs.MCPOrigin`). " <>
+          "(`CyfrWeb.Ingress`) and the API origin check allows beside its extras " <>
+          "(`CyfrWeb.Plugs.ApiOrigin`). " <>
           "`Sanctum.SharedThreads` is the shared-thread download's seat check and read " <>
-          "(`PrismWeb.SharedAttachmentController`, `attachment/4`), the chat's and the " <>
+          "(`PrismWeb.SharedAttachmentController`, `attachment/4`), the " <>
           "files page's read of the people a person shares a thread with " <>
           "(`people_in_threads_with/1`), and the pane's per-file bound (`limits/0`); every " <>
           "change of a thread goes through the `shared_thread` tool. " <>
@@ -715,8 +715,8 @@ defmodule Cyfr.Boundaries do
           "chain reaches; `Sanctum.Annotations` is that page's read of a tool's declared " <>
           "actions. `Sanctum.Refusals` classifies and renders a refusal " <>
           "for the console's pages and the web tier's answers. " <>
-          "`Sanctum.Decisions`, `Sanctum.RequestLog` and `Sanctum.PolicyLog` are the " <>
-          "activity page's reads of the decision record, the request log and the policy " <>
+          "`Sanctum.Decisions`, `Sanctum.CallLog` and `Sanctum.PolicyLog` are the " <>
+          "activity page's reads of the decision record, the call log and the policy " <>
           "log under its fresh context (`PrismWeb.ActivitiesLive`): security rows, read " <>
           "only through Sanctum. " <>
           "`Sanctum.Decisions` is also the decision the identity plug and the console's " <>
@@ -1208,7 +1208,7 @@ defmodule Cyfr.Boundaries do
         CyfrWeb.ApiError CyfrWeb.ContextGuard CyfrWeb.ErrorRenderer CyfrWeb.Ingress
         CyfrWeb.LiveInstances CyfrWeb.MinimalPage CyfrWeb.Plugs.ApiSecurityHeaders CyfrWeb.Plugs.AuthRateLimit
         CyfrWeb.Plugs.Authenticate CyfrWeb.Plugs.CORS CyfrWeb.Plugs.CallIdentity
-        CyfrWeb.Plugs.FrameRequest CyfrWeb.Plugs.MCPOrigin CyfrWeb.Plugs.MCPRateLimit
+        CyfrWeb.Plugs.FrameRequest CyfrWeb.Plugs.ApiOrigin CyfrWeb.Plugs.ApiRateLimit
         CyfrWeb.Plugs.ParserErrors CyfrWeb.Plugs.RawBodyReader
         CyfrWeb.Plugs.ScrubTinctureCredentials CyfrWeb.Plugs.TinctureRateLimit
         CyfrWeb.Plugs.VerifyWebhookSignature CyfrWeb.Plugs.WebhookIdempotency
@@ -1277,7 +1277,7 @@ defmodule Cyfr.Boundaries do
           "person's identity row, the cached heads of the accounts it reads, " <>
           "pending confirmations, the installation claim, " <>
           "the pre-authentication rate windows, shares and " <>
-          "their use counts, the admission decisions and the request-log rows " <>
+          "their use counts, the admission decisions and the call rows " <>
           "that project them, and the policy consultation log " <>
           "are security rows, and the security transitions retire, suspend and " <>
           "answer them. A domain or a surface learns about them only " <>
@@ -1511,9 +1511,10 @@ defmodule Cyfr.Boundaries do
     %{
       from: "PrismWeb.AquaPanelLive",
       into: "Arca.ThreadStorage",
-      functions: [:adjacent_day, :day, :get, :messages, :unread],
+      functions: [:adjacent_day, :day, :day_title, :get, :messages, :unread],
       reason:
-        "the panel reads today's daily thread without making it, the day a step either " <>
+        "the panel reads today's daily thread without making it, names today by the title " <>
+          "its making writes before the thread exists, the day a step either " <>
           "way, the thread a destination names, today's unread count and, once, the rows " <>
           "of today's thread past the person's read mark when its announcement is how the " <>
           "closed panel learns of it, so the line that made it floats, all under the " <>
@@ -2120,7 +2121,7 @@ defmodule Cyfr.Boundaries do
       list: 2,
       put_push_token: 6
     ],
-    "Sanctum.RequestLog" => [list: 2],
+    "Sanctum.CallLog" => [list: 2],
     "Sanctum.Resources" => [list_resource_templates: 0, list_resources: 0, resolve: 1, table: 0],
     # `wake/1`: a turn's loop wakes a call that waits when a post arrives
     # (`Aqua.Loop`); `waiting/0`: that call's handler says it waits, past
@@ -2160,7 +2161,7 @@ defmodule Cyfr.Boundaries do
     "Sanctum.Session" => [
       cleanup: 1,
       destroy: 3,
-      load_by_hash: 2,
+      load_by_hash: 3,
       retire_elsewhere: 1,
       token_hash: 1
     ],
@@ -2185,10 +2186,17 @@ defmodule Cyfr.Boundaries do
       marked: 2,
       marked_athanors: 1,
       max_line_bytes: 0,
+      # The panel's header parts a thread's one name at what tells it
+      # apart, by the rule that made the name.
+      name_parts: 2,
       # A shared thread's page: read by a frame's release check
       # (`Compendium.frame_version/2`) and Aqua's card read, placed by
       # Aqua's `threads.page`.
       page: 3,
+      # The people the door admits, read by the panel in its own process,
+      # which holds each id behind a ref it draws (the operation answers
+      # names alone).
+      people_here: 3,
       people_in_threads_with: 2,
       post: 6,
       # Aqua's `threads.search` of the chat a question was asked beside.
@@ -2205,7 +2213,7 @@ defmodule Cyfr.Boundaries do
     ],
     # A frame's state reads its scope from the frame's credential row.
     "Sanctum.Streams" => [admitted_subject: 3, scope: 1],
-    "Sanctum.Tenancy" => [channel_active?: 3, continuation: 4, revalidate: 1],
+    "Sanctum.Tenancy" => [channel_active?: 3, continuation: 5, revalidate: 1],
     # The status a canvas reads names the athanor's storage cap.
     "Sanctum.Tenancy.Caps" => [get: 2],
     "Sanctum.Tenancy.Athanors" => [
@@ -2218,7 +2226,6 @@ defmodule Cyfr.Boundaries do
       route_slug: 1
     ],
     "Sanctum.Tenancy.Users" => [
-      display_name: 2,
       get: 2,
       identifier: 2,
       list_by_id: 2,
@@ -2880,8 +2887,8 @@ defmodule Cyfr.Boundaries do
     # holds.
     %{module: CyfrWeb.Plugs.Authenticate, site: :call, plane: :external, origin: :programmatic},
     %{module: CyfrWeb.Plugs.FrameRequest, site: :call, plane: :external, origin: :none},
-    %{module: CyfrWeb.Plugs.MCPOrigin, site: :call, plane: :external, origin: :none},
-    %{module: CyfrWeb.Plugs.MCPRateLimit, site: :call, plane: :external, origin: :none},
+    %{module: CyfrWeb.Plugs.ApiOrigin, site: :call, plane: :external, origin: :none},
+    %{module: CyfrWeb.Plugs.ApiRateLimit, site: :call, plane: :external, origin: :none},
     %{
       module: Emissary.Web.Plugs.MCPRequestMetadata,
       site: :call,

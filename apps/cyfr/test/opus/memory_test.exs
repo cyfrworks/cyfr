@@ -722,7 +722,8 @@ defmodule Opus.MemoryTest do
       assert {:error, :forbidden} =
                Opus.Memory.read(
                  Sanctum.Context.internal(SuiteBoot.instance(),
-                   athanor_id: alice.actor.athanor_id
+                   athanor_id: alice.actor.athanor_id,
+                   via: :system
                  ),
                  :mine
                )
@@ -747,7 +748,11 @@ defmodule Opus.MemoryTest do
       )
 
       for claimer <- [
-            Sanctum.Context.build(instance: SuiteBoot.instance(), platform_admin: true),
+            Sanctum.Context.build(
+              instance: SuiteBoot.instance(),
+              platform_admin: true,
+              via: :screen
+            ),
             %{terry.ctx | user_id: nil, platform_admin: true},
             %{terry.ctx | auth_method: :api_key, platform_admin: true},
             %{admin | auth_method: :api_key},

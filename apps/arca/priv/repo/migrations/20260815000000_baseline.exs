@@ -1684,13 +1684,23 @@ defmodule Arca.Repo.Migrations.Baseline do
     # One row per recorded call of a tenant, the projection of its
     # admission decision (`decision_logs`), written in the same
     # transaction: `id` is the decision's call id.
-    create table(:mcp_logs, primary_key: false) do
+    # `Prima.Via.doors/0`: a call row names the door its call came in by,
+    # and CYFR's own work (`system`) has no call to record.
+    via_known =
+      known(
+        "call_logs_via_known",
+        "via",
+        ~w(mcp api device frame webhook schedule screen assistant turn run)
+      )
+
+    create table(:call_logs, primary_key: false) do
       add :id, :string, primary_key: true, null: false
       add :user_id, :string
       add :timestamp, :utc_datetime_usec, null: false
       add :tool, :string
       add :action, :string
-      add :method, :string
+      # The door the call came in by (`Prima.Via.doors/0`).
+      add :via, :string, null: false
       add :status, :string, null: false, default: "pending"
       add :duration_ms, :integer
       add :routed_to, :string
@@ -1704,12 +1714,14 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :refusal_class, :string
     end
 
-    create index(:mcp_logs, [:user_id])
-    create index(:mcp_logs, [:timestamp])
-    create index(:mcp_logs, [:status])
-    create index(:mcp_logs, [:request_id])
-    create index(:mcp_logs, [:athanor_id])
-    create index(:mcp_logs, [:athanor_id, :timestamp])
+    check(:call_logs, via_known)
+
+    create index(:call_logs, [:user_id])
+    create index(:call_logs, [:timestamp])
+    create index(:call_logs, [:status])
+    create index(:call_logs, [:request_id])
+    create index(:call_logs, [:athanor_id])
+    create index(:call_logs, [:athanor_id, :timestamp])
 
     create table(:policy_logs, primary_key: false) do
       add :id, :string, primary_key: true, null: false
@@ -2446,7 +2458,6 @@ defmodule Arca.Repo.Migrations.Baseline do
           "(kind = 'daily') = (day IS NOT NULL) AND " <>
           "(kind = 'workspace') = (workspace_state IS NOT NULL) AND " <>
           "(kind = 'workspace' OR opened_from IS NULL) AND " <>
-          "(kind = 'workspace' OR workspace_outcome IS NULL) AND " <>
           "(kind = 'workspace' OR waits_since IS NULL) AND " <>
           "(kind = 'workspace' OR canvas IS NULL) AND " <>
           "(kind = 'workspace' OR tags IS NULL) AND " <>
@@ -2461,15 +2472,6 @@ defmodule Arca.Repo.Migrations.Baseline do
         "threads_workspace_state_known",
         "workspace_state",
         ~w(open needs_you done stopped error)
-      )
-
-    # How a workspace thread's work last ended, which it becomes once
-    # nothing of it remains to run.
-    workspace_outcome =
-      known(
-        "threads_workspace_outcome_known",
-        "workspace_outcome",
-        ~w(done stopped error)
       )
 
     read_mark = %{name: "threads_read_seq_counted", expr: "read_seq >= 0"}
@@ -2508,10 +2510,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       # plain string from which nothing cascades, and how its work stands.
       add :opened_from, :string
       add :workspace_state, :string
-      # How its work last ended since it last took new work (Aqua's report,
-      # the person's stop, the server's error): what it becomes once
-      # nothing it accepted remains to run.
-      add :workspace_outcome, :string
       # When it last came to wait on its person (needs you or error), or the
       # person last acted on it while it still waited, by the database's
       # clock and later than the one before it: the wait its reminders
@@ -2581,7 +2579,6 @@ defmodule Arca.Repo.Migrations.Baseline do
     check(:threads, thread_kind)
     check(:threads, thread_whole)
     check(:threads, workspace_state)
-    check(:threads, workspace_outcome)
     check(:threads, read_mark)
     check(:threads, page_whole)
 
@@ -2716,6 +2713,17 @@ defmodule Arca.Repo.Migrations.Baseline do
         ~w(accepted running paused completed failed cancelled uncertain)
       )
 
+    # `Arca.Schemas.Turn.endings/0`: how a turn ended its room's work.
+    turn_ended = known("turns_ended_as_known", "ended_as", ~w(done stopped error))
+
+    # How a turn ended its room's work, the room's position then and the
+    # order the room recorded it in, all three or none.
+    turn_ended_whole = %{
+      name: "turns_ended_whole",
+      expr:
+        "(ended_as IS NULL) = (ended_seq IS NULL) AND (ended_as IS NULL) = (ended_order IS NULL)"
+    }
+
     create table(:turns, primary_key: false) do
       add :id, :string, primary_key: true, null: false
       add :athanor_id, :string, null: false
@@ -2767,6 +2775,11 @@ defmodule Arca.Repo.Migrations.Baseline do
       # The consumption boundary: the transcript a turn reads.
       add :window_upto_seq, :integer
       add :paused_at, :utc_datetime_usec
+      # How the turn ended its room's work, the room's position then, and
+      # the order the room recorded it in among its turns' endings.
+      add :ended_as, :string
+      add :ended_seq, :integer
+      add :ended_order, :integer
       # How the turn was started (`Prima.Origin`), written when it is
       # accepted, so a turn recovered after a restart resumes under it.
       add :origin, :string, null: false
@@ -2778,6 +2791,8 @@ defmodule Arca.Repo.Migrations.Baseline do
     end
 
     check(:turns, turn_status)
+    check(:turns, turn_ended)
+    check(:turns, turn_ended_whole)
 
     create unique_index(:turns, [:id, :athanor_id])
     create index(:turns, [:athanor_id, :thread_id, :accepted_at])

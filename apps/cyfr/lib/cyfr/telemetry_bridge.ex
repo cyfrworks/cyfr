@@ -10,7 +10,8 @@ defmodule Cyfr.TelemetryBridge do
   minted or revoked, a dropped caller memo, a vault entry,
   a share, an archive, the API key and webhook rosters, a pending
   confirmation — every file offer the storage layer moves, every thread it
-  archives, every change of a thread's cards, and every lifecycle event
+  archives, names or whose state it moves, every change of a thread's
+  cards, and every lifecycle event
   the console follows reaches
   `Cyfr.Bus` here. The
   events it attaches are exactly
@@ -441,16 +442,17 @@ defmodule Cyfr.TelemetryBridge do
     [files(athanor_id, &Cyfr.Providers.Files.file(&1, path))]
   end
 
-  # A thread of the athanor archived, by its person or by the setting, or
-  # a workspace thread its Aqua named a canvas or a title for: on its
-  # person's list as it reads when the message is delivered
-  # (`Cyfr.Providers.Threads`), where a browser holding its window hears
-  # it too (`Opus.Browser`).
+  # A thread of the athanor archived, by its person or by the setting, a
+  # workspace thread its Aqua named a canvas or a title for, or one whose
+  # state moved (`Arca.TurnStorage`'s one rule): on its person's list as
+  # it reads when the message is delivered (`Cyfr.Providers.Threads`),
+  # where the daily pointer and a browser holding its window hear it too
+  # (`Opus.Browser`).
   defp messages([:cyfr, :arca, :thread, event], _measurements, %{
          athanor_id: athanor_id,
          thread_id: thread_id
        })
-       when event in [:archived, :named] and is_binary(athanor_id) and athanor_id != "" and
+       when event in [:archived, :named, :moved] and is_binary(athanor_id) and athanor_id != "" and
               is_binary(thread_id) and thread_id != "",
        do: [{:thread, athanor_id, thread_id}]
 

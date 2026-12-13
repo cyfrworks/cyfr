@@ -3,7 +3,7 @@
 
 defmodule Compendium.Provider do
   @moduledoc """
-  The Compendium MCP tool provider: the `entry` and `registry` tools,
+  The Compendium's provider: the `entry` and `registry` tools,
   each with its actions declared by its tool module
   (`Compendium.Providers.Entry`, `Compendium.Providers.Registry`,
   `definition/0`), and the `compendium://` resources.

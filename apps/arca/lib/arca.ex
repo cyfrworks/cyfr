@@ -12,7 +12,7 @@ defmodule Arca do
   Two persistence planes share the `Arca` name and only tenancy besides:
   **blobs** go through this module (backed by `Arca.Storage` adapters),
   **rows** go through the row facades (`Arca.*Storage`, `Arca.Execution`,
-  `Arca.McpLog`, …) over the private `Arca.Schemas.*` on `Arca.Repo`, and
+  `Arca.CallLog`, …) over the private `Arca.Schemas.*` on `Arca.Repo`, and
   answer plain maps. Structured records want queries and
   uniqueness; WASM binaries, tincture trees and attachments want a
   filesystem or object store. Don't put "storage" in a new blob helper's
@@ -132,7 +132,7 @@ defmodule Arca do
 
       # Default retention windows, per kind (`Arca.Retention.Kind`); an
       # athanor's own settings override them.
-      config :arca, Arca.Retention, executions: 10_000, mcp_log_days: 30
+      config :arca, Arca.Retention, executions: 10_000, call_log_days: 30
   """
 
   use Boundary,
@@ -182,7 +182,7 @@ defmodule Arca do
       Invitations,
       JobClaims,
       Layouts,
-      McpLog,
+      CallLog,
       MemoryRecord,
       ObjectRevisions,
       Outbox,

@@ -243,6 +243,10 @@ defmodule Opus.Host.Children do
   def call(caller, {:tool_call, tool}) do
     case Attempt.call(caller.instance, caller.execution_id, caller, :chain) do
       {:ok, chain} ->
+        # A reagent's call comes in by the run's door (`Prima.Via`),
+        # whatever door its root came in by; its refusal names it too.
+        chain = %{chain | ctx: %{chain.ctx | via: :run}}
+
         case not_holder(chain) do
           :ok -> call_tool(caller, chain, tool)
           {:error, _refusal} = refused -> holder_tool_refused(chain, tool, refused)
@@ -285,7 +289,7 @@ defmodule Opus.Host.Children do
   # (`Sanctum.Dispatch.call_in_chain/5`), field for field: an admission
   # refusal on the in-chain plane, under the run's context, a fresh call id
   # and the context's request or a new one, with the call that admitted the
-  # run as its parent and the tool, no action, and a request-log row with
+  # run as its parent and the tool, no action, and a call row with
   # no input.
   # Mirrors `Sanctum.Dispatch.head_refused/5`, held to it by Cyfr.CredentialHolderTest.
   defp holder_tool_refused(chain, tool, refused) do
@@ -299,7 +303,7 @@ defmodule Opus.Host.Children do
         tool: tool.name
       )
 
-    Sanctum.Decisions.open(chain.ctx, decision, %{method: "tools/call", input: %{}})
+    Sanctum.Decisions.open(chain.ctx, decision, %{input: %{}})
     refused
   end
 

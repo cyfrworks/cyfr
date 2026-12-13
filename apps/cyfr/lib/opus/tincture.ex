@@ -138,14 +138,16 @@ defmodule Opus.Tincture do
   # admission reads again. Any other frame's run is its tincture's: the tincture's own
   # context, correlated by the request the gate filed this call under and
   # started on the frame's admission path (the root's row records the
-  # frame's origin), its caller the tincture the frame's credential pins.
+  # frame's origin, and its calls the frame's door), its caller the
+  # tincture the frame's credential pins.
   # Any other caller's run is on its own context, whose key, device or
   # person `Opus.Record` names the caller.
   defp runs_as(%Context{} = ctx, %{tincture: tincture, owner: owner, share: share}) do
     run_ctx = %{
       Sanctum.build_tincture_context(owner, tincture)
       | request_id: ctx.request_id,
-        origin: ctx.origin
+        origin: ctx.origin,
+        via: ctx.via
     }
 
     {run_ctx, Prima.EntryRef.build("t", tincture.publisher, tincture.name, tincture.version),
@@ -167,7 +169,8 @@ defmodule Opus.Tincture do
     run_ctx = %{
       Sanctum.build_tincture_context(ctx, tincture)
       | request_id: ctx.request_id,
-        origin: ctx.origin
+        origin: ctx.origin,
+        via: ctx.via
     }
 
     {run_ctx, Prima.EntryRef.build("t", tincture.publisher, tincture.name),

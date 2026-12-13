@@ -129,7 +129,8 @@ defmodule Emissary.Web.TinctureController do
       credential_binding: authority.credential_binding,
       credential_deadline: authority.expires_at,
       client_ip: client_ip,
-      entry: entry
+      entry: entry,
+      via: :frame
     )
   end
 

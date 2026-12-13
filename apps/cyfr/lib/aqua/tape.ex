@@ -1161,13 +1161,13 @@ defmodule Aqua.Tape do
     do: TurnStorage.thread_steps(Sanctum.Context.actor(ctx), thread_id, opts)
 
   @doc """
-  Whether work remains under the workspace thread `thread_id`, in it or in
-  a crew thread under it: what the person's stop there ends
-  (`Arca.TurnStorage.at_work?/2`).
+  Whether the person's stop in the workspace thread `thread_id` would end
+  anything, in it or in a crew thread under it, a page's call among it
+  (`Arca.TurnStorage.stop_ends?/2`).
   """
-  @spec at_work?(Context.t(), String.t()) :: boolean() | {:error, term()}
-  def at_work?(%Context{} = ctx, thread_id),
-    do: TurnStorage.at_work?(Sanctum.Context.actor(ctx), thread_id)
+  @spec stop_ends?(Context.t(), String.t()) :: boolean() | {:error, term()}
+  def stop_ends?(%Context{} = ctx, thread_id),
+    do: TurnStorage.stop_ends?(Sanctum.Context.actor(ctx), thread_id)
 
   @doc "The requests of a thread still waiting on a crew member's reply, oldest first."
   @spec pending_requests(Context.t(), String.t()) :: [row()] | {:error, term()}
@@ -1232,8 +1232,9 @@ defmodule Aqua.Tape do
     * `{:request, row}`: a crew request's, its asking turn's (`from_turn`);
     * `{:opening, row}`: a workspace thread's opening's, the turn that
       opened it, or beside no chat for one a person opened themself;
-    * `{:workspace, id}`: a workspace thread's, its newest turn's, or with
-      none yet its newest opening's.
+    * `{:workspace, id}`: a workspace thread's, its newest work's as the
+      state's rule reads work (`Arca.TurnStorage.workspace_cause/2`): a
+      turn's, or an opening's no turn took.
 
   A cause that cannot be read, or names none of these, is an error: the
   send it was for is refused or held, never sent unbound.

@@ -26,7 +26,7 @@ defmodule CyfrWeb.Plugs.CallIdentityTest do
     do: Arca.Repo.all(from(d in Arca.Schemas.DecisionLog, where: d.request_id == ^request_id))
 
   defp mcp_rows(request_id),
-    do: Arca.Repo.all(from(l in Arca.Schemas.McpLog, where: l.request_id == ^request_id))
+    do: Arca.Repo.all(from(l in Arca.Schemas.CallLog, where: l.request_id == ^request_id))
 
   describe "call/2" do
     test "mints both ids, answers the request id and ignores the client's" do
@@ -82,7 +82,7 @@ defmodule CyfrWeb.Plugs.CallIdentityTest do
       assert is_nil(decision.athanor_id)
       assert is_nil(decision.user_id)
       assert decision.reason == Sanctum.Refusals.render(:invalid_bearer)
-      # A null-tenant decision has no request-log row.
+      # A null-tenant decision has no call row.
       assert mcp_rows(conn.assigns.request_id) == []
     end
 
@@ -108,7 +108,7 @@ defmodule CyfrWeb.Plugs.CallIdentityTest do
 
       assert [row] = mcp_rows(conn.assigns.request_id)
       assert row.id == decision.call_id
-      assert row.method == "tools/call"
+      assert row.via == Prima.Via.to_wire(ctx.via)
       assert row.status == "error"
       assert row.refusal_class == "invalid_argument"
     end

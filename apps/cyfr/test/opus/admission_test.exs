@@ -39,6 +39,7 @@ defmodule Opus.AdmissionTest do
 
     ctx = %Context{
       instance: Arca.Test.SuiteBoot.instance(),
+      via: :screen,
       user_id: "admission_test_user_#{System.unique_integer([:positive])}",
       athanor_id: Sanctum.TestContext.athanor_id(),
       scope: :athanor,

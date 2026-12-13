@@ -34,7 +34,8 @@ defmodule Arca.ThreadStorageTest do
         permissions: [:*],
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
     )
   end
@@ -99,7 +100,7 @@ defmodule Arca.ThreadStorageTest do
       assert %{kind: "daily", day: ^day, parent_id: nil, workspace_state: nil, read_seq: 0} =
                thread
 
-      assert thread.title == Date.to_iso8601(day)
+      assert thread.title == Calendar.strftime(day, "%a %-d %b %Y")
       assert thread.created_by == ctx.user_id
 
       # Asked again, by anyone of the athanor, the date answers the same row.
@@ -111,7 +112,7 @@ defmodule Arca.ThreadStorageTest do
 
       post!(ctx, thread, %{author: ctx.user_id, sent_by: "person", content: "Plan my week"})
       assert {:ok, %{title: title}} = Threads.get(ctx, thread.id)
-      assert title == Date.to_iso8601(day)
+      assert title == Calendar.strftime(day, "%a %-d %b %Y")
 
       assert Threads.list(ctx, kind: "daily") |> Enum.map(& &1.id) |> Enum.sort() ==
                Enum.sort([thread.id, next])
@@ -220,7 +221,9 @@ defmodule Arca.ThreadStorageTest do
       assert [%{id: theirs_id}] = Threads.list(other, title: "moon")
       assert theirs_id == theirs.id
 
-      assert [%{id: daily_id}] = Threads.list(ctx, title: Date.to_iso8601(daily.day))
+      assert [%{id: daily_id}] =
+               Threads.list(ctx, title: Calendar.strftime(daily.day, "%a %-d %b %Y"))
+
       assert daily_id == daily.id
 
       # Every match before the limit, the latest activity first.

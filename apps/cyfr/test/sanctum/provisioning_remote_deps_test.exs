@@ -199,7 +199,8 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
         permissions: [:*],
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, slugs} = Athanors.person_slugs(nil, "Deadline #{n}")

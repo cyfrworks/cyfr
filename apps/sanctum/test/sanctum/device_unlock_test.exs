@@ -179,7 +179,7 @@ defmodule Sanctum.DeviceUnlockTest do
       assert row.user_id == ctx.user_id
       assert DateTime.compare(expires_at, DateTime.add(DateTime.utc_now(), 61, :second)) == :lt
 
-      assert {:ok, %Context{} = session_ctx} = Sanctum.Session.load(instance(), token)
+      assert {:ok, %Context{} = session_ctx} = Sanctum.Session.load(instance(), token, :screen)
       assert session_ctx.auth_method == :session
       assert session_ctx.client_id == nil
       assert session_ctx.credential_deadline == row.expires_at
@@ -291,7 +291,10 @@ defmodule Sanctum.DeviceUnlockTest do
 
       assert {:error, :invalid_session} = Sanctum.Session.refresh(instance(), token)
       assert :ok = Sanctum.Session.refresh_if_stale(instance(), token)
-      assert {:ok, _ctx} = Sanctum.Caller.establish(instance(), token, entry: :loopback)
+
+      assert {:ok, _ctx} =
+               Sanctum.Caller.establish(instance(), token, entry: :loopback, via: :screen)
+
       assert session_row(answer.session_id).expires_at == before
 
       # sleep-ok: the clock ticks, so the slid expiry is later than the one read before
@@ -309,14 +312,14 @@ defmodule Sanctum.DeviceUnlockTest do
 
       assert {:ok, []} = DeviceUnlock.slide(ctx, [answer.session_id])
       assert session_row(answer.session_id).expires_at == past
-      assert {:error, :invalid_session} = Sanctum.Session.load(instance(), token)
+      assert {:error, :invalid_session} = Sanctum.Session.load(instance(), token, :screen)
     end
 
     test "a browser's session and a context of no device unlock nothing",
          %{device: device, ctx: ctx} do
       answer = unlocked!(ctx, device.key)
       {:ok, %{token: token}} = DeviceUnlock.redeem(instance(), answer.ticket, :loopback, nil)
-      {:ok, browser} = Sanctum.Session.load(instance(), token)
+      {:ok, browser} = Sanctum.Session.load(instance(), token, :screen)
 
       assert {:error, :not_a_device} = DeviceUnlock.unlock(browser, %{})
 
@@ -324,7 +327,10 @@ defmodule Sanctum.DeviceUnlockTest do
                DeviceUnlock.lock(browser, %{"proof" => lock_proof(device, answer.session_id)})
 
       assert {:error, :not_a_device} =
-               DeviceUnlock.unlock(Context.build(instance: instance(), authenticated: false), %{})
+               DeviceUnlock.unlock(
+                 Context.build(instance: instance(), authenticated: false, via: :screen),
+                 %{}
+               )
     end
   end
 
@@ -347,11 +353,11 @@ defmodule Sanctum.DeviceUnlockTest do
 
       assert {:ok, %{locked: true}} = DeviceUnlock.lock(ctx, %{"proof" => proof})
       assert session_row(session_id) == nil
-      assert {:error, :invalid_session} = Sanctum.Session.load(instance(), token)
+      assert {:error, :invalid_session} = Sanctum.Session.load(instance(), token, :screen)
 
       assert {:ok, %{locked: true}} = DeviceUnlock.lock(ctx, %{"proof" => proof})
       assert %Session{} = session_row(successor.session_id)
-      assert {:ok, _ctx} = Sanctum.Session.load(instance(), successor_token)
+      assert {:ok, _ctx} = Sanctum.Session.load(instance(), successor_token, :screen)
     end
 
     test "a proof of another key, another session's or another purpose's locks nothing",
@@ -364,7 +370,7 @@ defmodule Sanctum.DeviceUnlockTest do
       assert {:error, :proof_refused} =
                DeviceUnlock.lock(ctx, %{"proof" => signed(unlock, elem(device.key, 1))})
 
-      assert {:ok, _ctx} = Sanctum.Session.load(instance(), token)
+      assert {:ok, _ctx} = Sanctum.Session.load(instance(), token, :screen)
       assert %Session{} = session_row(session_id)
     end
 
@@ -397,7 +403,7 @@ defmodule Sanctum.DeviceUnlockTest do
           pending.session_id
         ])
 
-      assert {:error, :invalid_session} = Sanctum.Session.load(instance(), token)
+      assert {:error, :invalid_session} = Sanctum.Session.load(instance(), token, :screen)
 
       assert {:error, :invalid_ticket} =
                DeviceUnlock.redeem(instance(), pending.ticket, :loopback, nil)
@@ -421,7 +427,7 @@ defmodule Sanctum.DeviceUnlockTest do
       revoke_client!(device)
 
       assert session_row(first.session_id) == nil
-      assert {:error, :invalid_session} = Sanctum.Session.load(instance(), token)
+      assert {:error, :invalid_session} = Sanctum.Session.load(instance(), token, :screen)
 
       assert {:error, :not_standing} =
                DeviceUnlock.redeem(instance(), second.ticket, :loopback, nil)
@@ -437,7 +443,7 @@ defmodule Sanctum.DeviceUnlockTest do
 
       revoke_certificate!(device.certificate.athanor, device.certificate.client_id)
 
-      assert {:error, :invalid_session} = Sanctum.Session.load(instance(), token)
+      assert {:error, :invalid_session} = Sanctum.Session.load(instance(), token, :screen)
 
       assert {:error, :not_standing} =
                DeviceUnlock.redeem(instance(), second.ticket, :loopback, nil)

@@ -118,7 +118,8 @@ defmodule Sanctum.DoorTest do
         email: user[:email],
         provider: "github",
         authenticated: true,
-        permissions: [:read]
+        permissions: [:read],
+        via: :screen
       )
 
     {:ok, session} =
@@ -224,6 +225,22 @@ defmodule Sanctum.DoorTest do
       assert {:error, {:door, :denied}} = Door.sign_in(instance(), carol)
       assert {:ok, :allowed} = Door.sign_in(instance(), dave)
       assert Store.list(instance()) == before
+    end
+  end
+
+  describe "a person's standing" do
+    test "a denial marked on the person refuses them while the allow of their account stands, " <>
+           "and allowing them again admits them" do
+      {:ok, person} = Sanctum.Test.People.linked(%{id: "github|https://github.com|door-standing"})
+      Sanctum.Test.People.admit!(person)
+      assert {:ok, :allowed} = Door.admit_person(instance(), person)
+
+      {:ok, denied} = Sanctum.Tenancy.Users.deny(instance(), person)
+      assert [%{kind: "identifier", effect: "allow"}] = Store.list(instance())
+      assert {:error, :not_allowed} = Door.admit_person(instance(), person)
+
+      {:ok, _allowed} = Sanctum.Tenancy.Users.allow(instance(), denied)
+      assert {:ok, :allowed} = Door.admit_person(instance(), person)
     end
   end
 
@@ -521,7 +538,12 @@ defmodule Sanctum.DoorTest do
 
     defp door(action, value, note \\ nil) do
       operator =
-        Sanctum.Context.build(instance: instance(), user_id: "usr_operator", authenticated: true)
+        Sanctum.Context.build(
+          instance: instance(),
+          user_id: "usr_operator",
+          authenticated: true,
+          via: :screen
+        )
 
       args = %{"action" => action, "value" => value}
       args = if note, do: Map.put(args, "note", note), else: args
@@ -673,8 +695,10 @@ defmodule Sanctum.DoorTest do
       # the door is re-asked about everyone instead.
       assert {:ok, 1} = Door.reconcile(instance())
 
-      assert {:error, :invalid_session} = Sanctum.Session.load(instance(), stranger_session.token)
-      assert {:ok, _} = Sanctum.Session.load(instance(), local_session.token)
+      assert {:error, :invalid_session} =
+               Sanctum.Session.load(instance(), stranger_session.token, :screen)
+
+      assert {:ok, _} = Sanctum.Session.load(instance(), local_session.token, :screen)
     end
 
     test "ejecting is not denying: standing survives", %{directory: directory} do
@@ -684,7 +708,7 @@ defmodule Sanctum.DoorTest do
 
       {:ok, _} = Store.remove(instance(), wildcard.id)
       assert {:ok, 1} = Door.reconcile(instance())
-      assert {:error, :invalid_session} = Sanctum.Session.load(instance(), session.token)
+      assert {:error, :invalid_session} = Sanctum.Session.load(instance(), session.token, :screen)
 
       {:ok, after_eject} = Sanctum.Tenancy.Users.get(instance(), stranger.id)
       assert after_eject.status == "active"
@@ -774,7 +798,7 @@ defmodule Sanctum.DoorTest do
       assert {:ok, 1} = Door.reconcile(instance())
       assert_received :signed_in_between_pages
 
-      assert {:error, :invalid_session} = Sanctum.Session.load(instance(), session.token)
+      assert {:error, :invalid_session} = Sanctum.Session.load(instance(), session.token, :screen)
       assert {:error, _} = Sanctum.ApiKey.validate(instance(), key.api_key)
     end
   end

@@ -551,6 +551,24 @@ defmodule PrismWeb.FilesLiveTest do
       assert %{status: "declined"} = Enum.find(outbox, &(&1.offer_id == second))
     end
 
+    test "an offer from a person with no display name names them by their one name, never " <>
+           "their email",
+         %{conn: conn, ctx: ctx} do
+      {view, _html} = mount_athanor(conn, "/files")
+      sender = sharing_person!(ctx, [])
+      record_namespace!(sender)
+      name = Sanctum.Tenancy.Users.public_name(Arca.Test.SuiteBoot.instance(), sender.user_id)
+      assert name == "@" <> sender.namespace
+      put!(sender, "q3.csv", "quarterly figures 4471")
+
+      {:ok, %{offer_id: offer_id}} =
+        call(sender.ctx, "offer", %{"paths" => ["data/q3.csv"], "to" => ctx.user_id})
+
+      settled(view)
+      assert has_element?(view, "#offer-#{offer_id}", name)
+      refute has_element?(view, "#offer-#{offer_id}", sender.email)
+    end
+
     test "files picked under data/ are offered to someone picked from the people sharing a " <>
            "thread, and once accepted the offer shows accepted with no withdraw",
          %{conn: conn, ctx: ctx} do
@@ -914,6 +932,16 @@ defmodule PrismWeb.FilesLiveTest do
           user_id: rita.user_id
         )
 
+      # Someone with no display name is named by the one function that
+      # names a person, never by their email (which the picker shows
+      # beside the name, as its own line).
+      quinn = test_user()
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(Arca.Test.SuiteBoot.instance(), ctx.user_id, thread.id,
+          user_id: quinn.user_id
+        )
+
       {:ok, gone} =
         Sanctum.SharedThreads.create(Arca.Test.SuiteBoot.instance(), ctx.user_id, "Gone")
 
@@ -932,6 +960,12 @@ defmodule PrismWeb.FilesLiveTest do
       view |> element(~s(#files-entries input[phx-value-path="data/a.txt"])) |> render_click()
       html = view |> element("#files-send-copy") |> render_click()
       assert has_element?(view, "#send-copy-form", "Thread Rita")
+
+      quinn_name =
+        Sanctum.Tenancy.Users.public_name(Arca.Test.SuiteBoot.instance(), quinn.user_id)
+
+      refute quinn_name == quinn.email
+      assert has_element?(view, "#send-copy-form label > span:first-of-type", quinn_name)
       refute html =~ "Archived Ola"
 
       view |> form("#send-copy-form", %{"to" => rita.user_id}) |> render_submit()
@@ -1000,7 +1034,8 @@ defmodule PrismWeb.FilesLiveTest do
         permissions: Sanctum.Context.person_permissions(),
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     :ok = Arca.ensure_roots(Sanctum.Context.actor(session))

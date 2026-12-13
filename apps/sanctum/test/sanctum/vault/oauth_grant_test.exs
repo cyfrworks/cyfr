@@ -46,11 +46,18 @@ defmodule Sanctum.Vault.OAuthGrantStandingTest do
           provider: "github",
           athanor_id: athanor.id,
           auth_method: :session,
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
       )
 
-    {:ok, ctx} = Caller.establish(instance(), session.token, focus: athanor.id, entry: :loopback)
+    {:ok, ctx} =
+      Caller.establish(instance(), session.token,
+        focus: athanor.id,
+        entry: :loopback,
+        via: :screen
+      )
+
     ctx
   end
 

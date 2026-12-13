@@ -360,6 +360,9 @@ answer_ask() {
     say)
       ANSWER="$(canvas_fixture say "$TOKEN" "$(asked "$ask" thread)" "$(asked "$ask" text)")"
       ;;
+    stop)
+      ANSWER="$(canvas_fixture stop "$TOKEN" "$(asked "$ask" thread)")"
+      ;;
     shared)
       # A shared thread of the person's made, posted to or archived, as the
       # chat does each (the console's `shared_thread`).

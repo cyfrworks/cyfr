@@ -7,7 +7,7 @@ defmodule Sanctum.Gate.BulkArgumentLogTest do
   `bulk: true`) is what a log records as its size and digest, never its
   bytes, and the catalog's bulk positions are exactly the arguments whose
   content is kept out of the log: file content, and a state value, which
-  reaches the gate declared bulk. The request log's own rows are
+  reaches the gate declared bulk. The call log's own rows are
   `Sanctum.Gate.AttachmentBytesLogTest`'s.
   """
 

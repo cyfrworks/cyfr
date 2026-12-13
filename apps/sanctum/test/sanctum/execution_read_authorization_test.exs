@@ -25,6 +25,7 @@ defmodule Sanctum.ExecutionReadAuthorizationTest do
         permissions: perms,
         scope: :athanor,
         auth_method: :session,
+        via: :screen,
         authenticated: true
       ]
       |> Keyword.merge(opts)
@@ -69,6 +70,7 @@ defmodule Sanctum.ExecutionReadAuthorizationTest do
   test "unauthenticated context is refused" do
     unauth = %Context{
       instance: Arca.Test.SuiteBoot.instance(),
+      via: :screen,
       authenticated: false,
       user_id: "owner-1"
     }

@@ -28,7 +28,9 @@ defmodule Arca.SharedThreadsTest do
   end
 
   defp server, do: Arca.Test.Actor.platform()
-  defp person, do: Prima.UUID7.generate_id(Prima.PersonId.prefix())
+  # A person admitted here: a pair is made only of two (`Arca.Users.admitted!/1`).
+  # Admitted at the door, as a sign-in leaves them: what a pair asks.
+  defp person, do: Arca.Test.Shares.person!().id |> Arca.Test.People.admit!()
 
   defp thread!(title \\ "Plans") do
     by = person()
@@ -138,20 +140,27 @@ defmodule Arca.SharedThreadsTest do
       assert active_pairs(new.pair_of) == 1
     end
 
-    test "is found or made only for two who sit together in an active thread" do
-      [a, b] = [person(), person()]
+    # Who may start a pair with whom: two people admitted here, whether or
+    # not they sit together anywhere; never an id no person holds or a
+    # person denied here, whose standing is read in the pair's transaction.
+    test "is found or made for two admitted people who share no thread, and for no one " <>
+           "without a row or denied here" do
+      [a, b, denied] = [person(), person(), person()]
 
-      assert {:error, :not_together} = SharedThreads.pair(server(), a, b)
+      assert {:ok, {:made, pair}} = SharedThreads.pair(server(), a, b)
+      assert active_pairs(pair.pair_of) == 1
 
-      shared = together!([a, b])
-      {:ok, {:made, pair}} = SharedThreads.pair(server(), a, b)
+      ghost = Prima.UUID7.generate_id(Prima.PersonId.prefix())
+      assert {:error, :not_admitted} = SharedThreads.pair(server(), a, ghost)
 
-      # The pair itself is a thread they share; once it and the other
-      # thread are closed, they share none, and none is made again.
-      Close.close!(pair.id)
-      Close.close!(shared.id)
-      assert {:error, :not_together} = SharedThreads.pair(server(), b, a)
-      assert active_pairs(pair.pair_of) == 0
+      {1, _} =
+        Arca.Repo.update_all(from(u in Arca.Schemas.User, where: u.id == ^denied),
+          set: [status: "denied"]
+        )
+
+      assert {:error, :not_admitted} = SharedThreads.pair(server(), a, denied)
+      assert {:error, :not_admitted} = SharedThreads.pair(server(), denied, a)
+      assert active_pairs(Enum.join(Enum.sort([a, denied]), ":")) == 0
     end
 
     test "refuses one person twice or someone who is not a person" do
@@ -880,7 +889,9 @@ defmodule Arca.SharedThreadsCapsTest do
   end
 
   defp server, do: Arca.Test.Actor.platform()
-  defp person, do: Prima.UUID7.generate_id(Prima.PersonId.prefix())
+  # A person admitted here: a pair is made only of two (`Arca.Users.admitted!/1`).
+  # Admitted at the door, as a sign-in leaves them: what a pair asks.
+  defp person, do: Arca.Test.Shares.person!().id |> Arca.Test.People.admit!()
 
   defp made_by(by),
     do: Arca.Repo.aggregate(from(t in Thread, where: t.created_by == ^by), :count)
@@ -985,7 +996,16 @@ defmodule Arca.SharedThreadsRaceTest do
   alias Ecto.Adapters.SQL.Sandbox
 
   defp server, do: Arca.Test.Actor.platform()
-  defp person, do: Prima.UUID7.generate_id(Prima.PersonId.prefix())
+  # The person `id` admitted here, on a real connection: a pair is made
+  # only of two (`Arca.Users.admitted!/1`).
+  # A person made outside the sandbox and admitted at the door: their row,
+  # account and allow, which the test's exit removes.
+  defp admit!(id),
+    do:
+      unboxed(fn ->
+        id |> then(&Arca.Test.Shares.person!(%{id: &1}).id) |> Arca.Test.People.admit!()
+      end)
+
   # The suite's pool, bound for `fun`'s length: neither the case's process
   # nor its tasks are entered into a CYFR.
   defp unboxed(fun) do
@@ -996,30 +1016,37 @@ defmodule Arca.SharedThreadsRaceTest do
 
   test "both answer the one pair, and one pair with two seats is written" do
     hold_slot!()
-    a = person()
-    b = person()
+    [a, b] = for _ <- 1..2, do: Prima.UUID7.generate_id(Prima.PersonId.prefix())
     pair_of = Enum.join(Enum.sort([a, b]), ":")
-
-    {:ok, shared} =
-      unboxed(fn -> SharedThreads.create(server(), %{title: "Shared", created_by: a}) end)
-
-    {:ok, _} = unboxed(fn -> Arca.SharedThreadMembers.seat(server(), shared.id, b, a) end)
 
     on_exit(fn ->
       unboxed(fn ->
-        ids =
-          from(t in Thread,
-            where: t.pair_of == ^pair_of or t.id == ^shared.id,
-            select: t.id
+        ids = from(t in Thread, where: t.pair_of == ^pair_of, select: t.id)
+        Arca.Repo.delete_all(from(m in SharedThreadMember, where: m.thread_id in subquery(ids)))
+        Arca.Repo.delete_all(from(t in Thread, where: t.pair_of == ^pair_of))
+
+        identifiers =
+          Arca.Repo.all(
+            from(i in Arca.Schemas.PersonIdentity,
+              where: i.user_id in ^[a, b],
+              select: i.identifier
+            )
           )
 
-        Arca.Repo.delete_all(from(m in SharedThreadMember, where: m.thread_id in subquery(ids)))
+        Arca.Repo.delete_all(
+          from(e in Arca.Schemas.ServerAllowlistEntry, where: e.value in ^identifiers)
+        )
 
         Arca.Repo.delete_all(
-          from(t in Thread, where: t.pair_of == ^pair_of or t.id == ^shared.id)
+          from(h in Arca.Schemas.DirectoryHead, where: h.identifier in ^identifiers)
         )
+
+        Arca.Repo.delete_all(from(i in Arca.Schemas.PersonIdentity, where: i.user_id in ^[a, b]))
+        Arca.Repo.delete_all(from(u in Arca.Schemas.User, where: u.id in ^[a, b]))
       end)
     end)
+
+    for id <- [a, b], do: admit!(id)
 
     answers =
       [{a, b}, {b, a}, {a, b}, {b, a}]

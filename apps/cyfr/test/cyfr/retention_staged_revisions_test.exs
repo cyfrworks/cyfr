@@ -47,7 +47,8 @@ defmodule Cyfr.RetentionStagedRevisionsTest do
         user_id: "system",
         athanor_id: athanor.id,
         scope: :athanor,
-        permissions: [:storage_read, :storage_write]
+        permissions: [:storage_read, :storage_write],
+        via: :system
       )
 
     name = "kind-#{System.unique_integer([:positive])}"

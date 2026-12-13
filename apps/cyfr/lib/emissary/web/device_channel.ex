@@ -176,7 +176,7 @@ defmodule Emissary.Web.DeviceChannel do
   Each refusal is one admission decision, recorded under the call id the
   channel assigned the message it refuses, on the external plane, under
   the client's identity once one is established and under none before,
-  with its refusal class. A client's decision opens its request-log row
+  with its refusal class. A client's decision opens its call row
   with what was refused: the message's type and its field names, and an
   intent's argument names, never a value, so a hello's setup token and an
   answer's signature reach no row. A refusal of a
@@ -361,7 +361,8 @@ defmodule Emissary.Web.DeviceChannel do
         client_ip: Sanctum.ClientIp.from_connect_info(connect_info),
         entry: Sanctum.ClientIp.ingress_from_connect_info(connect_info),
         peer: Sanctum.ClientIp.peer_from_connect_info(connect_info),
-        origin: :interactive
+        origin: :interactive,
+        via: :device
       )
 
     %{
@@ -688,10 +689,7 @@ defmodule Emissary.Web.DeviceChannel do
       "proof" => Proof.encode(proof)
     }
 
-    case Sanctum.Gate.call_external("pairing", ctx, args,
-           call_id: state.call_id,
-           method: "device/renew"
-         ) do
+    case Sanctum.Gate.call_external("pairing", ctx, args, call_id: state.call_id) do
       {:ok, %{certificate: issued}} ->
         with {:ok, certificate} <- DeviceCert.decode(issued),
              {:ok, client} <- Sanctum.DeviceCerts.verify_request(certificate, ctx) do
@@ -789,8 +787,7 @@ defmodule Emissary.Web.DeviceChannel do
 
     {answer, state} =
       case Sanctum.Gate.call_external(tool, ctx, Map.put(args, "action", action),
-             call_id: state.call_id,
-             method: "device/intent"
+             call_id: state.call_id
            ) do
         {:ok, result} -> {%{id: id, result: result}, unlocked(operation, result, state)}
         {:error, reason} -> {%{id: id, error: error(reason)}, state}
@@ -1120,7 +1117,7 @@ defmodule Emissary.Web.DeviceChannel do
         action: action
       )
 
-    Sanctum.Decisions.open(subject, decision, %{method: "device", input: state.received})
+    Sanctum.Decisions.open(subject, decision, %{input: state.received})
   end
 
   defp close(state, code, reason, []), do: {:stop, :normal, {code, reason}, state}

@@ -46,7 +46,8 @@ defmodule Emissary.Web.MCPSessionDoorTest do
         athanor_id: athanor.id,
         permissions: [:*],
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, session} = TestContext.create_session(built)
@@ -55,7 +56,8 @@ defmodule Emissary.Web.MCPSessionDoorTest do
       Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
         focus: athanor.id,
         refresh: false,
-        entry: :loopback
+        entry: :loopback,
+        via: :screen
       )
 
     %{

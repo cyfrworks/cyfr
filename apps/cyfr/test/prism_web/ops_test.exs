@@ -189,6 +189,21 @@ defmodule PrismWeb.OpsTest do
         assert admitted.completion == :succeeded
       end)
     end
+
+    test "a context handed in with another door is recorded under the console's",
+         %{request_id: request_id} do
+      borrowed = %{Sanctum.TestContext.local() | request_id: request_id, via: :mcp}
+
+      Catalog.with_providers([Probe.Ingress], fn ->
+        assert {:ok, %{ok: true}} = Ops.call_tool(borrowed, "ingress_probe/echo", %{"id" => "x"})
+
+        assert {:ok, [%{call_id: call_id}]} =
+                 Arca.DecisionLog.correlate(Sanctum.Context.actor(borrowed), request_id)
+
+        assert %Arca.Schemas.CallLog{via: "screen"} =
+                 Arca.Repo.get(Arca.Schemas.CallLog, call_id)
+      end)
+    end
   end
 
   # A refusal the guard makes is filed under no tenant, whatever state the
@@ -210,13 +225,17 @@ defmodule PrismWeb.OpsTest do
           permissions: [:*],
           scope: :athanor,
           auth_method: :session,
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       {:ok, session} = Sanctum.TestContext.create_session(ctx)
 
       {:ok, established} =
-        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+          entry: :loopback,
+          via: :screen
+        )
 
       {:ok, person: person, home: home, established: established}
     end
@@ -287,13 +306,13 @@ defmodule PrismWeb.OpsTest do
           request_id: request_id
         )
 
-    # How many rows of `decision_logs` and of `mcp_logs` name `athanor_id`.
+    # How many rows of `decision_logs` and of `call_logs` name `athanor_id`.
     defp rows_naming(athanor_id) do
       count = fn table ->
         Arca.Repo.one(from(r in table, where: r.athanor_id == ^athanor_id, select: count()))
       end
 
-      {count.("decision_logs"), count.("mcp_logs")}
+      {count.("decision_logs"), count.("call_logs")}
     end
   end
 end

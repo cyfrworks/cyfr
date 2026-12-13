@@ -17,7 +17,7 @@ defmodule Sanctum.Providers.ConfirmationTest do
   answer confirms only under the session its request was bound to, once,
   for the record that request names, by a key of the record's own person.
   The ref never repeats a change, and no tool takes the secret as an
-  argument, so no request-log row, decision or log line keeps it. A
+  argument, so no call row, decision or log line keeps it. A
   record's facts ride Host's stream `prompt.changes` as kind
   `confirmation`, projecting the ref and what happened to the record.
   """
@@ -74,7 +74,8 @@ defmodule Sanctum.Providers.ConfirmationTest do
         athanor_id: athanor.id,
         permissions: [:*],
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, session} = TestContext.create_session(built)
@@ -83,7 +84,8 @@ defmodule Sanctum.Providers.ConfirmationTest do
       Sanctum.Caller.establish(instance(), session.token,
         focus: athanor.id,
         refresh: false,
-        entry: :loopback
+        entry: :loopback,
+        via: :screen
       )
 
     ctx
@@ -228,11 +230,11 @@ defmodule Sanctum.Providers.ConfirmationTest do
   end
 
   # ---------------------------------------------------------------------------
-  # The secret, the ref and the request log
+  # The secret, the ref and the call log
   # ---------------------------------------------------------------------------
 
   describe "the asking request's secret" do
-    test "appears in no request-log row, decision or log line after cancel, confirm or repeat",
+    test "appears in no call row, decision or log line after cancel, confirm or repeat",
          %{session_ctx: session_ctx} do
       # Every log line, down to debug, is read for the secret.
       {secrets, log} =
@@ -240,7 +242,7 @@ defmodule Sanctum.Providers.ConfirmationTest do
           with_log([level: :debug], fn -> asked_and_repeated!(session_ctx) end)
         end)
 
-      assert {:ok, %{logs: rows}} = call(session_ctx, "mcp_log", "list", %{"limit" => 100})
+      assert {:ok, %{logs: rows}} = call(session_ctx, "call_log", "list", %{"limit" => 100})
 
       assert {:ok, %{decisions: decisions}} =
                call(session_ctx, "decision", "list", %{"limit" => 100})
@@ -483,7 +485,7 @@ defmodule Sanctum.Providers.ConfirmationTest do
         )
 
       {:ok, %{api_key: raw}} = Sanctum.ApiKey.create(issuing, opts)
-      {:ok, key_ctx} = Sanctum.Caller.establish(instance(), {:api_key, raw})
+      {:ok, key_ctx} = Sanctum.Caller.establish(instance(), {:api_key, raw}, via: :mcp)
 
       message = %Prima.MCP.Message{
         type: :request,

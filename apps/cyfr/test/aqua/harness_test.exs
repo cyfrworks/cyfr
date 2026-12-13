@@ -66,7 +66,7 @@ defmodule Aqua.HarnessTest do
         Registry.register(Aqua.RunnerRegistry, {:turn, Cyfr.Test.Instances.a().id, turn_id}, nil)
 
       # The loop's context names the turn's CYFR, which its hold is kept under.
-      spec = %Aqua.Loop.Turn{ctx: Sanctum.Context.internal(Cyfr.Test.Instances.a())}
+      spec = %Aqua.Loop.Turn{ctx: Sanctum.Context.internal(Cyfr.Test.Instances.a(), via: :system)}
       %{state: %State{turn: %{id: turn_id}, spec: spec}, turn_id: turn_id}
     end
 

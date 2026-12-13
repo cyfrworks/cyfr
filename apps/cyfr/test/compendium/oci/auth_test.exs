@@ -25,7 +25,8 @@ defmodule Compendium.OCI.AuthTest do
       scope: :athanor,
       auth_method: :session,
       namespace: "testns",
-      authenticated: true
+      authenticated: true,
+      via: :screen
     )
   end
 

@@ -93,6 +93,7 @@ defmodule Aqua.Providers.ThreadTest do
   defp guest(ctx) do
     Sanctum.Context.enter_guest(%Sanctum.Context{
       instance: ctx.instance,
+      via: :screen,
       origin: :programmatic,
       user_id: ctx.user_id,
       athanor_id: ctx.athanor_id,
@@ -339,7 +340,7 @@ defmodule Aqua.Providers.ThreadTest do
                call(ctx, %{"action" => "today"})
 
       assert day in [before, Aqua.Day.today(ctx)]
-      assert title == Date.to_iso8601(day)
+      assert title == Calendar.strftime(day, "%a %-d %b %Y")
 
       # Asked again on the same day, the same thread.
       assert {:ok, %{id: again, day: again_day}} = call(ctx, %{"action" => "today"})
@@ -1234,11 +1235,12 @@ defmodule Aqua.Providers.ThreadTest do
         assert tags(ctx, moon.id) == kept
       end
 
-      # Its work is done, so it may be archived.
-      Arca.Schemas.Thread
-      |> Arca.Repo.get!(moon.id)
-      |> Ecto.Changeset.change(workspace_state: "done", workspace_outcome: "done")
-      |> Arca.Repo.update!()
+      # Its work is done, so it may be archived: a turn of it reports Done
+      # and ends.
+      done = running!(ctx, moon)
+      {:ok, _} = Aqua.Tape.report_workspace(ctx, done, "done", %{summary: "Done."})
+      {:ok, current} = Aqua.Tape.turn(ctx, done.id)
+      {:ok, _} = Aqua.Tape.finish(ctx, current, "completed")
 
       {:ok, %{archived: true}} = call(ctx, %{"action" => "archive", "thread" => moon.id})
 
@@ -1490,7 +1492,7 @@ defmodule Aqua.Providers.ThreadTest do
       assert {:ok, %{messages: page, cursor: cursor}} =
                in_turn(ctx, turn, %{"action" => "events", "thread" => work.id, "limit" => 500})
 
-      name = Sanctum.Tenancy.Users.display_name(Instances.a(), ctx.user_id)
+      name = Sanctum.Tenancy.Users.public_name(Instances.a(), ctx.user_id)
       assert length(page) == 50 and hd(page).content == "#{name}: step 1"
 
       assert {:ok, %{messages: rest}} =
@@ -1525,7 +1527,7 @@ defmodule Aqua.Providers.ThreadTest do
           outcome: "failed"
         })
 
-      name = Sanctum.Tenancy.Users.display_name(Instances.a(), ctx.user_id)
+      name = Sanctum.Tenancy.Users.public_name(Instances.a(), ctx.user_id)
       args = %{"action" => "events", "thread" => work.id}
 
       assert {:ok, %{messages: read}} = in_turn(ctx, running!(ctx, daily), args)

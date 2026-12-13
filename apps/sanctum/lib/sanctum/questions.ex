@@ -2023,7 +2023,7 @@ defmodule Sanctum.Questions do
   # Each distinct visitor's name, read once, as people are named.
   defp visitor_names(ctx, rows) do
     visitors = for %{visitor_id: id} <- rows, is_binary(id), uniq: true, do: id
-    Map.new(visitors, &{&1, Sanctum.Tenancy.Users.display_name(ctx.instance, &1)})
+    Map.new(visitors, &{&1, Sanctum.Tenancy.Users.public_name(ctx.instance, &1)})
   end
 
   # Whether the run's caller is a tincture of the athanor shared now.

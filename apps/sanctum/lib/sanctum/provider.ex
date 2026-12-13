@@ -3,7 +3,7 @@
 
 defmodule Sanctum.Provider do
   @moduledoc """
-  MCP tool and resource provider for Sanctum identity & authorization service.
+  The provider of Sanctum's identity and authorization operations and resources.
 
   ## Tools
 
