@@ -170,7 +170,8 @@ defmodule Sanctum.Providers.Share do
                   "from" => "Offered to",
                   "to" => "From now on offered to",
                   "line" => "Its link is posted in",
-                  "visits" => "Visits that end"
+                  "visits" => "Visits that end",
+                  "visits_more" => "More visits that end"
                 })
             }
           ] ++ owner
@@ -351,7 +352,7 @@ defmodule Sanctum.Providers.Share do
       audience = %{audience: args["audience"], thread_id: args["thread_id"]}
 
       case Shares.audience_change(ctx, id, audience, expected) do
-        {:ok, change} -> {:ok, %{details: change_details(change_answer(change)), takes: %{}}}
+        {:ok, change} -> {:ok, %{details: Shares.change_details(change), takes: %{}}}
         {:error, reason} -> {:error, fmt(reason)}
       end
     end
@@ -363,7 +364,7 @@ defmodule Sanctum.Providers.Share do
   @doc false
   def described_audience(_ctx, _args, %{direction: _, from: _, to: _} = moved) do
     kept = Map.take(moved, [:direction, :from, :to, :line, :visits])
-    {:ok, %{details: change_details(kept), kept: kept}}
+    {:ok, %{details: Shares.change_details(kept), kept: kept}}
   end
 
   def described_audience(_ctx, _args, _other), do: {:error, :unreadable}
@@ -404,21 +405,6 @@ defmodule Sanctum.Providers.Share do
 
   defp revoked_answer(%{shared: shared, audience: audience, visits: visits}),
     do: %{shared: shared, offered_to: audience, visits: visits}
-
-  defp change_details(%{direction: direction, from: from, to: to, line: line, visits: visits}) do
-    %{
-      "direction" => direction_words(direction),
-      "from" => from,
-      "to" => to,
-      "line" => line || "none",
-      "visits" => lines(visits)
-    }
-  end
-
-  defp direction_words("unchanged"), do: "none: it is offered to them already"
-  defp direction_words("wider"), do: "wider: more people may use it"
-  defp direction_words("moved"), do: "moved to another chat"
-  defp direction_words("narrower"), do: "narrower: fewer people may use it"
 
   defp lines([]), do: "none"
   defp lines(lines), do: lines

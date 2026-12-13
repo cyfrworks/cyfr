@@ -170,6 +170,18 @@ defmodule Sanctum.SharesTest do
   # The day a chat was made, as its name on a share's card says it.
   defp day(thread), do: Calendar.strftime(thread.created_at, "%-d %B")
 
+  # A widening from Terry and Alice's chat `traders` to everyone, as its
+  # card says it.
+  defp widened(traders) do
+    %{
+      "direction" => "wider: more people may use it",
+      "from" => "the chat #{traders.title}, with Alice, made #{day(traders)}",
+      "to" => "everyone on this CYFR",
+      "line" => "none",
+      "visits" => "none"
+    }
+  end
+
   # A shared thread `creator` made, with `members` seated in it by them.
   defp thread!(creator, members \\ []) do
     {:ok, thread} = SharedThreads.create(creator.instance, creator.user_id, "Traders #{uniq()}")
@@ -1150,8 +1162,9 @@ defmodule Sanctum.SharesTest do
                  "Recipients use your provider limits up to the caps you set and never see the credential. You can revoke the share at any time."
                ]
              }},
-            # A widening names the shared entry as its person sees it.
-            {widened, "share.set_audience", shared.name, %{"audience" => "everyone on this CYFR"}}
+            # A widening names the shared entry as its person sees it, and
+            # says who may use it now, who will, and that more people will.
+            {widened, "share.set_audience", shared.name, widened(traders)}
           ] do
         record = confirmation!(terry, secret)
         assert record.action == "credential_sharing"
@@ -1171,7 +1184,8 @@ defmodule Sanctum.SharesTest do
 
     test "a widening whose entry cannot be read names nothing, never the share's id",
          %{terry: terry, alice: alice} do
-      to_traders = %{audience: "thread", thread_id: thread!(terry, [alice]).id}
+      traders = thread!(terry, [alice])
+      to_traders = %{audience: "thread", thread_id: traders.id}
       share = share!(terry, key!(terry), to_traders)
       Arca.Repo.query!(@hide_vault_entries)
 
@@ -1184,14 +1198,13 @@ defmodule Sanctum.SharesTest do
                })
 
       assert Jason.decode!(confirmation!(terry, widened).preview) ==
-               Map.put(preview_frame(terry, "share.set_audience"), "details", %{
-                 "audience" => "everyone on this CYFR"
-               })
+               Map.put(preview_frame(terry, "share.set_audience"), "details", widened(traders))
     end
 
     test "a widening whose entry's name the preview cannot hold names nothing, and is asked",
          %{terry: terry, alice: alice} do
-      to_traders = %{audience: "thread", thread_id: thread!(terry, [alice]).id}
+      traders = thread!(terry, [alice])
+      to_traders = %{audience: "thread", thread_id: traders.id}
       entry = key!(terry)
       share = share!(terry, entry, to_traders)
 
@@ -1210,9 +1223,7 @@ defmodule Sanctum.SharesTest do
                })
 
       assert Jason.decode!(confirmation!(terry, widened).preview) ==
-               Map.put(preview_frame(terry, "share.set_audience"), "details", %{
-                 "audience" => "everyone on this CYFR"
-               })
+               Map.put(preview_frame(terry, "share.set_audience"), "details", widened(traders))
     end
 
     test "a widening proven over one audience is a conflict at its repeat once the audience " <>
@@ -1687,8 +1698,8 @@ defmodule Sanctum.SharesTest do
                "total_daily" => "no limit"
              })},
             {widened, "share.set_audience",
-             Map.merge(card, %{
-               "audience" => "everyone on this CYFR",
+             Map.merge(card, widened(traders))
+             |> Map.merge(%{
                "secrets" => ["key: " <> disclosed.name],
                # Its share was made: a visit may have used its state since.
                "warnings" =>
@@ -1852,8 +1863,10 @@ defmodule Sanctum.SharesTest do
                  expected: to_traders
                })
 
-      assert Jason.decode!(confirmation!(terry, moved).preview)["details"]["chat"] ==
-               named[bakers.id]
+      assert %{"direction" => "moved to another chat", "from" => from, "to" => to} =
+               Jason.decode!(confirmation!(terry, moved).preview)["details"]
+
+      assert {from, to} == {"the chat " <> named[traders.id], "the chat " <> named[bakers.id]}
     end
 
     # No answer the owner could give prevents a share: an item past the

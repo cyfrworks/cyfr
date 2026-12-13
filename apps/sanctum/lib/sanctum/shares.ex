@@ -300,12 +300,13 @@ defmodule Sanctum.Shares do
           arguments = %{share_id: id, audience: audience, expected: expected}
 
           with {:ok, shown} <- shown(ctx, share_source(share)),
-               {:ok, to} <- audience_shown(ctx, audience),
+               {:ok, _to} <- audience_shown(ctx, audience),
+               {:ok, moving} <- audience_change(ctx, id, audience, expected),
                :ok <-
                  Authz.confirm(
                    ctx,
                    :credential_sharing,
-                   sharing_change("share.set_audience", arguments, shown, to, %{})
+                   audience_confirmation(arguments, shown, moving)
                  ),
                do: write_audience(ctx, share, expected, audience)
 
@@ -350,6 +351,60 @@ defmodule Sanctum.Shares do
       to: audience_named(ctx, audience),
       line: line,
       visits: Enum.map(visitors, &Users.public_name(ctx.instance, &1))
+    }
+  end
+
+  @doc """
+  The facts of an audience change (`t:audience_change/0`, its direction
+  an atom or its name) as a person reads them, by the keys
+  `share.set_audience`'s words label: the change, who it was offered to,
+  who it will be, the chat its line is written in, and the visits it ends.
+  The one wording of a move: its confirmation's card, its request's card
+  and its answer read it.
+  """
+  @spec change_details(map()) :: %{String.t() => String.t() | [String.t()]}
+  def change_details(%{direction: direction, from: from, to: to, line: line, visits: visits}) do
+    %{
+      "direction" => direction_words(to_string(direction)),
+      "from" => from,
+      "to" => to,
+      "line" => line || "none",
+      "visits" => if(visits == [], do: "none", else: visits)
+    }
+  end
+
+  defp direction_words("unchanged"), do: "none: it is offered to them already"
+  defp direction_words("wider"), do: "wider: more people may use it"
+  defp direction_words("moved"), do: "moved to another chat"
+  defp direction_words("narrower"), do: "narrower: fewer people may use it"
+
+  # A widening or a move asked under its passkey, its card saying who may
+  # use the share now, who will, and the change, as `change_details/1`
+  # words them, each within the preview's bounds; a tincture's card beside.
+  defp audience_confirmation(arguments, shown, moving) do
+    {resource, card} =
+      case shown do
+        {:entry, name} -> {name, %{}}
+        {:tincture, name, card} -> {name, card}
+      end
+
+    details =
+      case change_details(moving) do
+        %{"visits" => "none"} = details ->
+          Map.new(details, fn {key, text} -> {key, fitted(text)} end)
+
+        details ->
+          details
+          |> Map.delete("visits")
+          |> Map.new(fn {key, text} -> {key, fitted(text)} end)
+          |> Map.merge(Map.new(bounded("visits", moving.visits)))
+      end
+
+    %{
+      operation: "share.set_audience",
+      arguments: arguments,
+      resource: resource,
+      details: Map.merge(card, details)
     }
   end
 
