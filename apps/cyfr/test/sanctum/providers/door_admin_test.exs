@@ -142,7 +142,8 @@ defmodule Sanctum.Providers.DoorAdminTest do
     assert Tenancy.platform_admin?(instance(), mira.id)
 
     assert {:ok, true} = Sanctum.Door.Store.allowed(instance(), "identifier", identifier)
-    assert Enum.map(Users.platform_admins(instance()), & &1.id) == [ops.id, mira.id]
+    assert {:ok, admins} = Users.platform_admins(instance())
+    assert Enum.map(admins, & &1.id) == [ops.id, mira.id]
 
     # The person marked may now take the first administrator's mark away.
     mira_admin = Sanctum.TestContext.session!(mira.id) |> Map.put(:platform_admin, true)
@@ -166,7 +167,7 @@ defmodule Sanctum.Providers.DoorAdminTest do
 
     assert sentence =~ "last platform administrator"
     assert Tenancy.platform_admin?(instance(), ops.id)
-    assert [%{id: id}] = Users.platform_admins(instance())
+    assert {:ok, [%{id: id}]} = Users.platform_admins(instance())
     assert id == ops.id
   end
 

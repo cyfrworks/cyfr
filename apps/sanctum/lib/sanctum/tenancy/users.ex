@@ -117,10 +117,10 @@ defmodule Sanctum.Tenancy.Users do
 
   @doc """
   The people carrying the platform administrator's mark, oldest mark
-  first. A display read: an outage reads as none.
+  first. A roster that could not be read is its refusal, never nobody.
   """
-  @spec platform_admins(Prima.Instance.t()) :: [user()]
-  def platform_admins(instance), do: rows_or_empty(Arca.Users.platform_admins(server(instance)))
+  @spec platform_admins(Prima.Instance.t()) :: {:ok, [user()]} | {:error, term()}
+  def platform_admins(instance), do: Arca.Users.platform_admins(server(instance))
 
   @doc """
   Mark the person `user` as a platform administrator, by the administrator
@@ -285,8 +285,9 @@ defmodule Sanctum.Tenancy.Users do
   denied re-runs the retirement and checks it.
 
   Answers the person as the denial left them, with `ended`, how many of
-  their sessions and API keys this call ended: none for a person an
-  earlier denial already took them from.
+  their live sessions and API keys this call ended: none for a person an
+  earlier denial already took them from, and none for a session that had
+  already expired.
   """
   @spec deny(Prima.Instance.t(), user()) :: {:ok, user()} | {:error, term()}
   def deny(instance, %{id: user_id} = user) do
@@ -308,7 +309,7 @@ defmodule Sanctum.Tenancy.Users do
         email: user.email
       })
 
-      ended = length(change.revoked_session_hashes) + length(change.revoked_api_key_ids)
+      ended = change.live_sessions_ended + length(change.revoked_api_key_ids)
       {:ok, Map.put(standing(user, change.user), :ended, ended)}
     end
   end

@@ -175,7 +175,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     assert {:error, %Prima.Refusal{class: :rate_limited, message: message}} =
              call(admin, "door", %{"action" => "allow", "value" => identifier})
 
-    assert message == not_restored("Sign-in is allowed", carol.id)
+    assert message == not_restored("The allow is written; they still may not sign in here", carol.id)
     assert {:ok, %{status: "denied"}} = Users.get(instance(), carol.id)
 
     assert [%{effect: "allow"}] =
@@ -193,7 +193,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     assert {:error, %Prima.Refusal{class: :rate_limited, message: message}} =
              call(admin, "door", %{"action" => "remove", "id" => deny_id, "effect" => "deny"})
 
-    assert message == not_restored("The entry is removed", carol.id)
+    assert message == not_restored("The entry is removed; they still may not sign in here", carol.id)
     assert {:ok, %{status: "denied"}} = Users.get(instance(), carol.id)
 
     assert [] =
@@ -658,10 +658,11 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     assert {:ok, %{removed: true, restored: 1, message: removed}} =
              call(operator, "door", %{"action" => "remove", "id" => deny_id, "effect" => "deny"})
 
-    # Letting her back says what does not come back.
+    # Letting her back says what does not come back, and, read from the door
+    # after it, that no allow admits her yet.
     assert removed ==
-             "The entry is removed. Their own athanor is reopened; thread seats removed by " <>
-               "the deny are not restored."
+             "The entry is removed; they still may not sign in here. Their own athanor is " <>
+               "reopened; thread seats removed by the deny are not restored."
 
     assert {:ok, %{status: "active"}} = Users.get(instance(), alice)
     assert {:ok, %{status: "active"}} = Athanors.get(instance(), personal.id)
@@ -892,7 +893,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
 
       for who <- [alice, bob], do: assert(live_sessions(who) == 1)
       assert {:error, %Prima.Refusal{message: message}} = result
-      assert message =~ "the people here could not be read, so it is not known how many"
+      assert message =~ "the people here could not all be read, so it is not known how many"
       assert message =~ "stay signed in until"
       refute message =~ "1 could not"
     end
@@ -926,11 +927,17 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
 
     test "a deny that could not sign a person out still counts the invitations it withdrew",
          %{admin: admin, alice: alice, bob: bob, identifier: identifier} do
+      # An invitation of alice's account, made while she was denied, which
+      # she still holds once she may sign in again.
+      {:ok, _} = call(admin, "door", %{"action" => "deny", "value" => alice})
       {:ok, thread} = Sanctum.SharedThreads.create(instance(), bob, "Review")
 
       assert {:ok, :added} =
                Sanctum.SharedThreads.add(instance(), bob, thread.id, identifier: identifier)
 
+      {:ok, _} = call(admin, "door", removal(entry_id(alice), "deny"))
+      {:ok, rows} = Sanctum.SharedThreads.people(instance(), bob, thread.id)
+      assert Enum.any?(rows, &(&1[:identifier] == identifier and &1.status == "invited"))
       session_for(alice)
 
       Arca.Repo.query!(

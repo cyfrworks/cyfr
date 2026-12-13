@@ -154,16 +154,33 @@ defmodule Sanctum.Door do
   That is the difference between closing a door and denying a person
   (`Sanctum.Tenancy.Users.deny/2`, which does both).
 
-  Answers `signed_out`, how many people this walk ended a session or key
-  of, a person it had nothing left to take from not among them, and
-  `failed`, each person whose sessions or keys could not be ended, by id,
-  with the refusal. Rare and operator-triggered, so the full walk is
-  affordable.
+  Answers what the walk did, each part of it:
+
+    * `signed_out`, how many people this walk ended a live session or a
+      key of, a person it had nothing left to take from not among them;
+    * `failed`, each person whose sign-out did not all happen, by id: with
+      the store's refusal when their sessions could not be ended, or
+      `{:keys_kept, sessions, refusal}` when their keys could not be
+      retired after `sessions` live sessions of theirs were (a person
+      whose sessions ended is among `signed_out` too);
+    * `unchecked`, how many people the door could not be asked about,
+      who stay signed in until it is asked again;
+    * `unread`, whether a page of the people could not be read, so the
+      people after it were not asked about either and how many they are
+      is not known.
+
+  Rare and operator-triggered, so the full walk is affordable.
   """
   @spec reconcile(Prima.Instance.t()) ::
-          {:ok, %{signed_out: non_neg_integer(), failed: [{String.t(), term()}]}}
+          {:ok,
+           %{
+             signed_out: non_neg_integer(),
+             failed: [{String.t(), term()}],
+             unchecked: non_neg_integer(),
+             unread: boolean()
+           }}
   def reconcile(instance) do
-    {:ok, eject_refused(instance, nil, %{signed_out: 0, failed: []})}
+    {:ok, eject_refused(instance, nil, %{signed_out: 0, failed: [], unchecked: 0, unread: false})}
   end
 
   # In id order, each page after the last person the previous one visited,
@@ -184,18 +201,23 @@ defmodule Sanctum.Door do
 
       # An outage is not a refusal: the people not yet asked about stay
       # admitted, the next reconcile asks again, and the answer says that
-      # they were not asked.
+      # they were not asked, how many not being known.
       {:error, _unanswered} ->
         Logger.warning(
           "[Sanctum.Door] the people after #{inspect(after_id)} could not be read " <>
             "(the store did not answer) — leaving them admitted"
         )
 
-        %{walked | failed: walked.failed ++ [{:unread, :unavailable}]}
+        %{walked | unread: true}
     end
   end
 
   defp tally(walked, :signed_out), do: %{walked | signed_out: walked.signed_out + 1}
+  defp tally(walked, :unchecked), do: %{walked | unchecked: walked.unchecked + 1}
+
+  defp tally(walked, {:failed, user_id, {:keys_kept, sessions, _refused} = reason})
+       when sessions > 0,
+       do: %{walked | signed_out: walked.signed_out + 1, failed: walked.failed ++ [{user_id, reason}]}
 
   defp tally(walked, {:failed, user_id, reason}),
     do: %{walked | failed: walked.failed ++ [{user_id, reason}]}
@@ -203,16 +225,17 @@ defmodule Sanctum.Door do
   defp tally(walked, :untouched), do: walked
 
   # A person the door would refuse now loses what it issued them; they are
-  # signed out when this ended a session or key of theirs. A revocation the
-  # store refused is said, never counted.
+  # signed out when this ended a live session or a key of theirs. A
+  # revocation the store refused is said, never counted, and so is the
+  # half of one that did happen.
   defp eject_if_refused(instance, user) do
     case admit_person(instance, user) do
       {:ok, :allowed} ->
         :untouched
 
       # An outage is not a refusal. Ejecting on one would take every
-      # session and key on the server the first time the store blinked,
-      # and nothing here would say why. The walk leaves them and the next
+      # session and key on the server the first time the store blinked.
+      # The walk leaves them, counts them as not checked, and the next
       # reconcile asks again.
       {:error, :unavailable} ->
         Logger.warning(
@@ -220,20 +243,34 @@ defmodule Sanctum.Door do
             "answer) — leaving them admitted"
         )
 
-        :untouched
+        :unchecked
 
       {:error, reason} ->
         Logger.info("[Sanctum.Door] #{user.id} no longer admitted (#{reason}) — ejecting")
-
-        with {:ok, sessions} <- Sanctum.Session.revoke_all_for_user(instance, user.id),
-             {:ok, keys} <- Sanctum.ApiKey.revoke_all_created_by(instance, user.id) do
-          if sessions + keys > 0, do: :signed_out, else: :untouched
-        else
-          {:error, refused} ->
-            Logger.error("[Sanctum.Door] #{user.id} could not be signed out: #{inspect(refused)}")
-            {:failed, user.id, refused}
-        end
+        eject(instance, user)
     end
+  end
+
+  # Sessions first, then keys: two writes, each said for what it did.
+  defp eject(instance, user) do
+    with {:ok, sessions} <- refused_as(Sanctum.Session.revoke_all_for_user(instance, user.id), user),
+         {:ok, keys} <-
+           refused_as(Sanctum.ApiKey.revoke_all_created_by(instance, user.id), user, sessions) do
+      if sessions + keys > 0, do: :signed_out, else: :untouched
+    end
+  end
+
+  defp refused_as(revoked, user, sessions \\ nil)
+  defp refused_as({:ok, count}, _user, _sessions), do: {:ok, count}
+
+  defp refused_as({:error, refused}, user, nil) do
+    Logger.error("[Sanctum.Door] #{user.id} could not be signed out: #{inspect(refused)}")
+    {:failed, user.id, refused}
+  end
+
+  defp refused_as({:error, refused}, user, sessions) do
+    Logger.error("[Sanctum.Door] #{user.id}'s API keys could not be retired: #{inspect(refused)}")
+    {:failed, user.id, {:keys_kept, sessions, refused}}
   end
 
   @doc """
