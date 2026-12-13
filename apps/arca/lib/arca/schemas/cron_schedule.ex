@@ -254,10 +254,22 @@ defmodule Arca.Schemas.CronSchedule do
   # row an id named is deleted.
   defp validate_name(changeset) do
     validate_change(changeset, :name, fn :name, name ->
-      if String.starts_with?(name, @id_prefixes),
-        do: [name: "may not begin with sched_ or feed_, as only an id does"],
-        else: []
+      case name_refusal(name) do
+        nil -> []
+        said -> [name: said]
+      end
     end)
+  end
+
+  @doc """
+  Why `name` may not name a row, or nil: no name begins as an id does.
+  Every insert and update holds it, and a caller asks it of a name before
+  it asks anyone to make the row (`Arca.CronSchedule.name_allowed/1`).
+  """
+  @spec name_refusal(String.t()) :: String.t() | nil
+  def name_refusal(name) when is_binary(name) do
+    if String.starts_with?(name, @id_prefixes),
+      do: "may not begin with sched_ or feed_, as only an id does"
   end
 
   # The policy and its limit agree: `catch_up` names a limit of at least

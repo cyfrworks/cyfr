@@ -290,6 +290,20 @@ defmodule Arca.CronScheduleTest do
       assert {:ok, %{name: "still-mine"}} =
                CronSchedule.update(actor, row.id, %{name: "still-mine"}, definition: read)
     end
+
+    test "a write that names no definition it read is refused and writes nothing",
+         %{actor: actor} do
+      {:ok, row} = CronSchedule.create(actor, valid_attrs())
+
+      assert {:error, {:invalid_argument, said}} = CronSchedule.as_read(row, nil)
+      assert said =~ "definition"
+
+      assert {:error, {:invalid_argument, ^said}} =
+               CronSchedule.update(actor, row.id, %{name: "unread"}, definition: nil)
+
+      assert {:ok, %{name: name}} = CronSchedule.get(actor, row.id)
+      assert name == row.name
+    end
   end
 
   describe "list/2" do
@@ -306,6 +320,32 @@ defmodule Arca.CronScheduleTest do
       assert "s1" in names
       assert "other" in names
       refute "s2" in names
+    end
+
+    test "order: :next_run lists the active rows that will run, soonest first, before the limit",
+         %{actor: actor} do
+      at = fn seconds -> DateTime.add(DateTime.utc_now(), seconds, :second) end
+
+      {:ok, soonest} =
+        CronSchedule.create(actor, valid_attrs(%{name: "soonest", next_run_at: at.(60)}))
+
+      {:ok, later} =
+        CronSchedule.create(actor, valid_attrs(%{name: "later", next_run_at: at.(3_600)}))
+
+      {:ok, paused} =
+        CronSchedule.create(actor, valid_attrs(%{name: "paused", next_run_at: at.(30)}))
+
+      {:ok, _} = CronSchedule.update(actor, paused.id, %{status: "paused"})
+
+      {:ok, _} =
+        CronSchedule.create(actor, valid_attrs(%{name: "newest", next_run_at: at.(7_200)}))
+
+      assert {:ok, [first]} = CronSchedule.list(actor, order: :next_run, limit: 1)
+      assert first.id == soonest.id
+
+      assert {:ok, [_, second | _] = all} = CronSchedule.list(actor, order: :next_run)
+      assert second.id == later.id
+      refute Enum.any?(all, &(&1.id == paused.id))
     end
   end
 

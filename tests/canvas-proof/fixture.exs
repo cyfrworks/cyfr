@@ -30,7 +30,9 @@
 #   schedule TOKEN NAME
 #       A schedule NAME of the person's, paused so no fire of it ever runs,
 #       written as `Arca.CronSchedule` keeps one: the `request` step's
-#       app asks the person to rename it. Answers its id.
+#       app asks the person to rename it. Answers its id and its
+#       definition (`Arca.CronSchedule.definition/1`), which the app's
+#       request carries as the update's read.
 #
 #   schedule_name TOKEN ID
 #       The schedule ID's name as its row reads now.
@@ -454,8 +456,8 @@ fn args ->
             cap: 0
           })
 
-        {:ok, _paused} = Arca.CronSchedule.update(actor, row.id, %{status: "paused"})
-        answer.(%{id: row.id})
+        {:ok, paused} = Arca.CronSchedule.update(actor, row.id, %{status: "paused"})
+        answer.(%{id: row.id, definition: Arca.CronSchedule.definition(paused)})
 
       ["schedule_name", token, id] ->
         ctx = establish.(token)
