@@ -321,4 +321,62 @@ defmodule Opus.Programs.SignInTest do
     assert %{"status" => "refused", "error" => ^said} = Jason.decode!(output)
     refute output =~ "SAMPLE-ONLY"
   end
+
+  # Each carrier `Opus.Brain.detail/1` masks, by its plain rule: a named
+  # header's value to the end of its unit, folds included, whatever the
+  # case and spacing of its name; the word after a Bearer or Basic word,
+  # whatever it is, across a fold too; a URL's userinfo and query values,
+  # the URL running past an apostrophe.
+  test "a refused check masks every carrier of a credential in the program's words, in its " <>
+         "answer and its record",
+       %{fake: fake, ctx: ctx, row: row} do
+    lead = "Stand-in did not answer CYFR's check: "
+    r = Prima.Sanitizer.placeholder()
+
+    samples = [
+      {"aUtHorIZaTion \t:  Token SAMPLE-ONLY-123", "aUtHorIZaTion \t: #{r}"},
+      {"pRoXy-AuThOrIzAtIoN :\tSAMPLE-ONLY-123", "pRoXy-AuThOrIzAtIoN : #{r}"},
+      {"BeArEr SAMPLE-ONLY-123, Bearer SAMPLE-ONLY-456 " <>
+         "https://u:SAMPLE-ONLY@host/?a=SAMPLE-ONLY&b=SAMPLE-ONLY",
+       "BeArEr #{r} Bearer #{r} https://#{r}@host/?a=#{r}&b=#{r}"},
+      {"cOoKiE: t=SAMPLE-ONLY-123; mode=light", "cOoKiE: #{r}"},
+      {"SET-cookiE: t=SAMPLE-ONLY-123; Path=/", "SET-cookiE: #{r}"},
+      {"https://someone:SAMPLE-ONLY-123@host/", "https://#{r}@host/"},
+      {"https://host/?key=SAMPLE-ONLY-123&token=SAMPLE-ONLY-456#place",
+       "https://host/?key=#{r}&token=#{r}#place"},
+      {"https://host/team's/file?key=SAMPLE-ONLY-123", "https://host/team's/file?key=#{r}"},
+      {"Cookie: mode=blue;\n\tsid=SAMPLE-ONLY-123\nthen 403", "Cookie: #{r}\nthen 403"},
+      {"Authorization: Token\n SAMPLE-ONLY-123", "Authorization: #{r}"},
+      {"Proxy-Authorization:\n\tToken SAMPLE-ONLY-123", "Proxy-Authorization: #{r}"},
+      {"Set-Cookie:\n   t=SAMPLE-ONLY-123", "Set-Cookie: #{r}"},
+      {"Bearer\n SAMPLE-ONLY-123", "Bearer\n #{r}"},
+      {"got Bearer sampleonly from provider", "got Bearer #{r} from provider"},
+      {"got Bearer S4MPL3 from provider", "got Bearer #{r} from provider"}
+    ]
+
+    # Every sample is answered before any is judged, so a miss shows them all.
+    answers =
+      for {words, _said} <- samples do
+        task =
+          Task.async(fn ->
+            Sanctum.Gate.call_external("programs", ctx, %{"action" => "test", "name" => row.name})
+          end)
+
+        assert %{"t" => "check", "id" => id} = driver!(fake, row)
+        say(fake, row, %{"t" => "refused", "id" => id, "reason" => lead <> words})
+        {:ok, %{name: "claude-code", status: "refused", error: said}} = Task.await(task, 10_000)
+        String.replace_prefix(said, lead, "")
+      end
+
+    assert answers == Enum.map(samples, &elem(&1, 1))
+
+    {:ok, records} = Sanctum.RequestLog.list(ctx, tool: "programs")
+
+    recorded =
+      Enum.map(records, &String.replace_prefix(Jason.decode!(&1.output)["error"], lead, ""))
+
+    assert Enum.sort(recorded) == Enum.sort(answers)
+
+    assert Opus.Brain.detail("plain SAMPLE-ONLY-123") == "plain SAMPLE-ONLY-123"
+  end
 end

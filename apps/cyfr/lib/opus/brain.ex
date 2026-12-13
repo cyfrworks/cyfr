@@ -383,13 +383,16 @@ defmodule Opus.Brain do
   Masked, each replaced by `[REDACTED]`:
 
     * a credential of a shape CYFR issues (`Prima.Sanitizer`);
-    * the value of an `Authorization` or `Proxy-Authorization` header, to
-      the line's end;
-    * the token after a `Bearer` or `Basic` word, one of eight or more
-      characters that is not a plain word ("Basic authentication" stays);
-    * the value of a `Cookie` or `Set-Cookie` header, to the line's end;
-    * a URL's userinfo (`https://[REDACTED]@host`);
-    * each value of a URL's query.
+    * the value of an `Authorization`, `Proxy-Authorization`, `Cookie` or
+      `Set-Cookie` header, whatever the case and spacing of its name, to
+      the end of its unit: its line and each line after it that begins
+      with a space or a tab, the header's fold;
+    * the word after a `Bearer` or `Basic` word, whatever it is, on its
+      line or across a fold, so "Basic authentication" loses its second
+      word: the price of a rule that misses no token;
+    * a URL's userinfo (`https://[REDACTED]@host`) and each value of its
+      query, a URL running to white space, a double quote or an angle
+      bracket.
 
   A vendor's own key standing bare in the program's prose has no shape
   CYFR knows, and passes on as the program wrote it.
@@ -1037,31 +1040,28 @@ defmodule Opus.Brain do
   defp way_out, do: Programs.Box.close_timeout_ms() + Programs.Box.release_timeout_ms()
 
   @redacted Prima.Sanitizer.placeholder()
-  @header ~r/(\b(?:(?:proxy-)?authorization|set-cookie|cookie)[ \t]*:[ \t]*)[^\r\n]+/i
-  @scheme ~r/\b(bearer|basic)([ \t]+)([A-Za-z0-9\-._~+\/]{8,}=*)/i
-  @plain_word ~r/\A[A-Z]?[a-z]+\z/
-  @userinfo ~r/\b([a-z][a-z0-9+.\-]*:\/\/)[^\s\/?#@]+@/i
-  @url ~r/\b[a-z][a-z0-9+.\-]*:\/\/[^\s"'<>]+/i
+  # A named header and its value to the end of its unit: its line and each
+  # line after it that begins with a space or a tab, the header's fold.
+  @header ~r/(\b(?:(?:proxy-)?authorization|set-cookie|cookie)[ \t]*:)(?:[^\r\n]|\r?\n[ \t])+/i
+  # The word after a scheme word, on its line or across a fold.
+  @scheme ~r/\b(bearer|basic)((?:[ \t]*\r?\n)?[ \t]+)\S+/i
+  @url ~r/\b[a-z][a-z0-9+.\-]*:\/\/[^\s"<>]+/i
+  @userinfo ~r/\A([^:]+:\/\/)[^\/?#]*@/
   @query_value ~r/((?:\A|&)[^=&#]*=)[^&#]+/
 
   # The carriers of a credential `detail/1` names, in its order: a header's
   # value first, so a scheme word inside one is masked with it.
   defp carriers_masked(text) do
     text
-    |> then(&Regex.replace(@header, &1, "\\1" <> @redacted))
-    |> then(
-      &Regex.replace(@scheme, &1, fn found, word, space, token ->
-        if token =~ @plain_word, do: found, else: word <> space <> @redacted
-      end)
-    )
-    |> then(&Regex.replace(@userinfo, &1, "\\1" <> @redacted <> "@"))
-    |> then(&Regex.replace(@url, &1, fn url -> query_masked(url) end))
+    |> then(&Regex.replace(@header, &1, "\\1 " <> @redacted))
+    |> then(&Regex.replace(@scheme, &1, "\\1\\2" <> @redacted))
+    |> then(&Regex.replace(@url, &1, fn url -> url_masked(url) end))
   end
 
-  defp query_masked(url) do
-    case :binary.split(url, "?") do
+  defp url_masked(url) do
+    case :binary.split(Regex.replace(@userinfo, url, "\\1" <> @redacted <> "@"), "?") do
       [base, query] -> base <> "?" <> Regex.replace(@query_value, query, "\\1" <> @redacted)
-      [_no_query] -> url
+      [base] -> base
     end
   end
 

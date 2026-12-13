@@ -2892,7 +2892,7 @@ defmodule Opus.BrainTest do
            "proxy said no; proxy-authorization: [REDACTED]"},
           {"a bearer token in its prose",
            "sent bearer abc.DEF-123_xyz and was refused; Bearer authentication failed",
-           "sent bearer [REDACTED] and was refused; Bearer authentication failed"},
+           "sent bearer [REDACTED] and was refused; Bearer [REDACTED] failed"},
           {"a basic token in its prose", "tried Basic dXNlcjpwYXNzd29yZA== at the proxy",
            "tried Basic [REDACTED] at the proxy"},
           {"a Cookie header's value", "Cookie: session=abc; theme=dark\nthen 403",
