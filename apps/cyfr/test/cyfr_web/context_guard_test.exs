@@ -211,8 +211,10 @@ defmodule CyfrWeb.ContextGuardTest do
       # sessions before it.
       assert [{:call, :delete_by_user} | _] = calls
       refute {:call, :hashes_by_user} in calls
+
       [{:ok, %{hashes: deleted, live: 2}}] =
         for {:return, :delete_by_user, answer} <- calls, do: answer
+
       assert Enum.sort(deleted) == Enum.sort([a, b])
 
       assert_receive %Cyfr.Bus.Session{kind: :revoked, reason: :denied, session_keys: announced}

@@ -187,7 +187,10 @@ defmodule PrismWeb.TopbarLiveTest do
     {view, _html} = mount_athanor(conn, "")
     bar = topbar(view)
     identifier = "per_" <> Prima.Digest.sha256_hex("unread-#{ops.namespace}")
-    {:ok, :created, _} = Sanctum.Door.Store.request(instance, "identifier", identifier, ops.user_id)
+
+    {:ok, :created, _} =
+      Sanctum.Door.Store.request(instance, "identifier", identifier, ops.user_id)
+
     Sanctum.Notify.allowlist_request(instance, identifier)
     :sys.get_state(bar.pid)
     assert render(bar) =~ "1 request"

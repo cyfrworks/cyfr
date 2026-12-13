@@ -922,7 +922,9 @@ defmodule Sanctum.ApiKeyTest do
     test "a key is revoked from a session alone", %{ctx: ctx} do
       {:ok, created} = create_key(ctx, %{name: "revoked-by-session", scope: []})
 
-      assert :ok = Sanctum.TestContext.revoke_key(%{ctx | confirmation_id: nil}, "revoked-by-session")
+      assert :ok =
+               Sanctum.TestContext.revoke_key(%{ctx | confirmation_id: nil}, "revoked-by-session")
+
       assert {:error, :revoked} = ApiKey.validate(instance(), created.api_key, [])
     end
   end

@@ -261,7 +261,13 @@ defmodule Sanctum.Providers.Door do
               failed = refused(restored, &Users.allow(ctx.instance, &1))
 
               with {:ok, done} <-
-                     admitted(ctx.instance, kind, value, "Sign-in is allowed", "The allow is written") do
+                     admitted(
+                       ctx.instance,
+                       kind,
+                       value,
+                       "Sign-in is allowed",
+                       "The allow is written"
+                     ) do
                 partial(
                   failed,
                   restored,
@@ -510,7 +516,13 @@ defmodule Sanctum.Providers.Door do
 
   defp removal_said(instance, entry, _ejected) do
     with {:ok, done} <-
-           admitted(instance, entry.kind, entry.value, "The entry is removed", "The entry is removed"),
+           admitted(
+             instance,
+             entry.kind,
+             entry.value,
+             "The entry is removed",
+             "The entry is removed"
+           ),
          do: {:ok, done <> "."}
   end
 
@@ -647,9 +659,14 @@ defmodule Sanctum.Providers.Door do
   defp signed_out(walked) do
     parts =
       Enum.map(walked.failed, &not_signed_out/1) ++
-        if(walked.unchecked > 0, do: ["#{counted(walked.unchecked)} could not be checked"], else: []) ++
+        if(walked.unchecked > 0,
+          do: ["#{counted(walked.unchecked)} could not be checked"],
+          else: []
+        ) ++
         if(walked.unread,
-          do: ["the people here could not all be read, so it is not known how many could not be checked"],
+          do: [
+            "the people here could not all be read, so it is not known how many could not be checked"
+          ],
           else: []
         )
 
@@ -675,7 +692,8 @@ defmodule Sanctum.Providers.Door do
         Sanctum.Refusals.classify(reason).message
 
   defp not_signed_out({user_id, {:keys_kept, _sessions, reason}}),
-    do: "#{user_id}: their API keys could not be retired: #{Sanctum.Refusals.classify(reason).message}"
+    do:
+      "#{user_id}: their API keys could not be retired: #{Sanctum.Refusals.classify(reason).message}"
 
   defp not_signed_out({user_id, reason}),
     do: "#{user_id} could not be signed out: #{Sanctum.Refusals.classify(reason).message}"
@@ -759,6 +777,7 @@ defmodule Sanctum.Providers.Door do
        {:conflict,
         "The allowlist entry you were shown has changed since (another administrator wrote " <>
           "over it): nothing was removed"}}
+
   defp refusal("resolve", id, :not_found), do: {:error, {:not_found, "Request", id}}
 
   defp refusal(action, _subject, :not_found) when action in @marking,

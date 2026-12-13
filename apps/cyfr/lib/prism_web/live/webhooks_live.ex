@@ -326,7 +326,6 @@ defmodule PrismWeb.WebhooksLive do
   end
 
   defp send_update(socket, params, template_map, opened, decision) do
-
     args =
       for {field, value} <- Map.put(Map.take(params, @fields), "args_template", template_map),
           not is_nil(value),

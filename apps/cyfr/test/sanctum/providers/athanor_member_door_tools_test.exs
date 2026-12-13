@@ -175,7 +175,9 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     assert {:error, %Prima.Refusal{class: :rate_limited, message: message}} =
              call(admin, "door", %{"action" => "allow", "value" => identifier})
 
-    assert message == not_restored("The allow is written; they still may not sign in here", carol.id)
+    assert message ==
+             not_restored("The allow is written; they still may not sign in here", carol.id)
+
     assert {:ok, %{status: "denied"}} = Users.get(instance(), carol.id)
 
     assert [%{effect: "allow"}] =
@@ -193,7 +195,9 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     assert {:error, %Prima.Refusal{class: :rate_limited, message: message}} =
              call(admin, "door", %{"action" => "remove", "id" => deny_id, "effect" => "deny"})
 
-    assert message == not_restored("The entry is removed; they still may not sign in here", carol.id)
+    assert message ==
+             not_restored("The entry is removed; they still may not sign in here", carol.id)
+
     assert {:ok, %{status: "denied"}} = Users.get(instance(), carol.id)
 
     assert [] =
@@ -301,7 +305,8 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     {:ok, %{id: own}} =
       Sanctum.Door.Store.allow(instance(), "identifier", identifier, ops, note: "setup")
 
-    assert {:error, reason} = call(admin, "door", %{"action" => "remove", "id" => own, "effect" => "allow"})
+    assert {:error, reason} =
+             call(admin, "door", %{"action" => "remove", "id" => own, "effect" => "allow"})
 
     assert Refusals.render(reason) ==
              "That allow lets this server's platform administrator sign in, so it is never removed"

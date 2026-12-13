@@ -217,7 +217,11 @@ defmodule Sanctum.Door do
 
   defp tally(walked, {:failed, user_id, {:keys_kept, sessions, _refused} = reason})
        when sessions > 0,
-       do: %{walked | signed_out: walked.signed_out + 1, failed: walked.failed ++ [{user_id, reason}]}
+       do: %{
+         walked
+         | signed_out: walked.signed_out + 1,
+           failed: walked.failed ++ [{user_id, reason}]
+       }
 
   defp tally(walked, {:failed, user_id, reason}),
     do: %{walked | failed: walked.failed ++ [{user_id, reason}]}
@@ -253,7 +257,8 @@ defmodule Sanctum.Door do
 
   # Sessions first, then keys: two writes, each said for what it did.
   defp eject(instance, user) do
-    with {:ok, sessions} <- refused_as(Sanctum.Session.revoke_all_for_user(instance, user.id), user),
+    with {:ok, sessions} <-
+           refused_as(Sanctum.Session.revoke_all_for_user(instance, user.id), user),
          {:ok, keys} <-
            refused_as(Sanctum.ApiKey.revoke_all_created_by(instance, user.id), user, sessions) do
       if sessions + keys > 0, do: :signed_out, else: :untouched

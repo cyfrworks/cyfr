@@ -386,6 +386,7 @@ defmodule Sanctum.ProviderTest do
 
       {:ok, result} =
         key_tool(ctx, %{"action" => "revoke", "name" => "revoke-key", "key_id" => key_id})
+
       assert result.revoked == true
       # The owner says what went; the command line asks for the name typed first.
       assert result.message == "The API key revoke-key is revoked."
