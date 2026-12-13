@@ -1747,7 +1747,18 @@ defmodule PrismWeb.ProgramsLiveTest do
       |> LazyHTML.query("#add-a-program")
       |> LazyHTML.attribute("phx-mounted")
 
-    assert mounted =~ "#add-program"
+    # Focus goes to the first control of the browser's form, which is there
+    # and whose first control is its one button.
+    assert [["focus_first", %{"to" => "#add-program"}]] = Jason.decode!(mounted)
+    assert has_element?(view, "#add-a-program form#add-program")
+
+    assert view
+           |> element("form#add-program")
+           |> render()
+           |> LazyHTML.from_fragment()
+           |> LazyHTML.query(~s{button, input:not([type="hidden"]), select, textarea, a[href]})
+           |> Enum.flat_map(&LazyHTML.tag/1)
+           |> Enum.take(1) == ["button"]
 
     form = view |> element("form#add-program") |> render()
     refute form =~ "github"
