@@ -626,7 +626,10 @@ defmodule PrismWeb.CoreComponents do
   # textarea. Escape is the dialog's own — bound to its root, which holds
   # focus when it opens — so a dialog on a page under another dialog keeps
   # its Escape. `size="wide"` is for an editor: wider, tall, the content
-  # laying itself out (no padding of its own).
+  # laying itself out (no padding of its own). Either sheet stands within
+  # the screen with a margin, and a default sheet taller than the screen
+  # scrolls inside itself, so its last control (a Submit) is reached on a
+  # phone.
   attr :id, :string, required: true
   attr :show, :boolean, default: false
   attr :on_cancel, JS, default: %JS{}
@@ -638,7 +641,7 @@ defmodule PrismWeb.CoreComponents do
     <div
       :if={@show}
       id={@id}
-      class="fixed inset-0 z-50 flex items-center justify-center"
+      class="fixed inset-0 z-50 flex items-center justify-center p-4"
       phx-mounted={JS.transition({"ease-out duration-200", "opacity-0", "opacity-100"}) |> JS.focus()}
       phx-keydown={@on_cancel}
       phx-key="Escape"
@@ -648,11 +651,14 @@ defmodule PrismWeb.CoreComponents do
         class="fixed inset-0 bg-black/60"
         phx-click={@on_cancel}
       />
-      <div class={[
-        "relative z-10 w-full rounded-lg bg-gray-900 border border-gray-800 shadow-xl",
-        @size == "wide" && "max-w-2xl max-h-[80vh] flex flex-col",
-        @size == "default" && "max-w-lg p-6"
-      ]}>
+      <div
+        data-sheet
+        class={[
+          "relative z-10 w-full rounded-lg bg-gray-900 border border-gray-800 shadow-xl",
+          @size == "wide" && "max-w-2xl max-h-[80vh] flex flex-col",
+          @size == "default" && "max-w-lg max-h-full overflow-y-auto p-6"
+        ]}
+      >
         {render_slot(@inner_block)}
       </div>
     </div>
