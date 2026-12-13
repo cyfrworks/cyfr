@@ -332,6 +332,39 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     )
   end
 
+  # The slot taken over as the shares' revocation commits, in the deleting
+  # process: the removal of the version's bytes, next, verifies the slot
+  # and finds it another member's.
+  defp take_over_after_revocation!(slot) do
+    test = self()
+    handler = "cascade-takeover-#{System.unique_integer([:positive])}"
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    :telemetry.attach(
+      handler,
+      [:arca, :repo, :query],
+      fn _event, _measurements, meta, _config ->
+        query = meta[:query]
+
+        cond do
+          self() != test or not is_binary(query) ->
+            :ok
+
+          meta[:source] == "shares" and String.starts_with?(query, "UPDATE") ->
+            Process.put(handler, :revoked)
+
+          Process.get(handler) == :revoked and query == "commit" ->
+            :telemetry.detach(handler)
+            take_over!(slot)
+
+          true ->
+            :ok
+        end
+      end,
+      nil
+    )
+  end
+
   defp take_over!(%{node: node, generation: generation}) do
     {1, _} =
       Arca.Repo.update_all(
@@ -409,10 +442,95 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     assert Arca.Test.UnitFixtures.unit_exists?(ctx, tincture, "index.html")
   end
 
+  @shelf "t:local.shared-shelf:1.0.0"
+
   # A tincture shared and then uninstalled takes its shares with it: the
   # removal names each before the person confirms, and the uninstall
   # revokes them, so a person it was shared with no longer has it listed.
   test "uninstalling a tincture's last version names its share and revokes it: Shared with you no longer lists it" do
+    %{owner: owner, visitor: visitor} = shelf!()
+    share_id = share_shelf!(owner)
+    assert {:ok, [%{id: ^share_id}]} = Sanctum.Shares.offered(visitor)
+
+    ref = @shelf
+    {:ok, preview} = Compendium.removal_preview(owner, ref)
+    assert %{id: share_id, kind: "share", name: "with everyone"} in preview.related
+
+    assert "Its share with everyone is revoked, so no one visits it through it." in preview.sentences
+
+    assert {:ok, %{removed_with: removed}} = delete(owner, ref, shown(owner, ref))
+    assert %{kind: "share", name: "with everyone"} in removed
+
+    assert {:ok, []} = Sanctum.Shares.offered(visitor)
+  end
+
+  # The press binds what the card showed: a share made between the card
+  # and the press would outlive the tincture as an offer of nothing, so
+  # the removal is refused as changed with nothing taken, and the card
+  # read again names the share.
+  test "a share made after the card refuses the removal as changed, and the card read again names it" do
+    %{owner: owner, visitor: visitor} = shelf!()
+    card = shown(owner, @shelf)
+    assert card["registrations"] == []
+    late = share_shelf!(owner)
+
+    assert {:error, {:conflict, message}} = delete(owner, @shelf, card)
+    assert message =~ "changed since"
+    assert {:ok, _} = Compendium.Registry.get(owner, "shared-shelf", "1.0.0", "local", "t")
+    assert {:ok, [%{id: ^late}]} = Sanctum.Shares.offered(visitor)
+
+    again = shown(owner, @shelf)
+    assert again["registrations"] == [late]
+    assert {:ok, %{removed_with: [%{kind: "share"}]}} = delete(owner, @shelf, again)
+    assert {:ok, []} = Sanctum.Shares.offered(visitor)
+  end
+
+  # The shares go before the entry: a revocation the store refuses
+  # refuses the removal, and the entry and its share stay as they were.
+  test "a share revocation that fails refuses the removal, and the entry and its share stay" do
+    %{owner: owner, visitor: visitor} = shelf!()
+    id = share_shelf!(owner)
+    card = shown(owner, @shelf)
+
+    result =
+      try do
+        Arca.Repo.query!("ALTER TABLE shares RENAME TO shares_away")
+        delete(owner, @shelf, card)
+      after
+        Arca.Repo.query!("ALTER TABLE shares_away RENAME TO shares")
+      end
+
+    assert {:error, message} = result
+    assert message =~ "was not removed"
+    assert message =~ "could not be revoked"
+    assert {:ok, _} = Compendium.Registry.get(owner, "shared-shelf", "1.0.0", "local", "t")
+    assert {:ok, [%{id: ^id}]} = Sanctum.Shares.offered(visitor)
+  end
+
+  # A delete that fails once the shares went says both: the shares it
+  # took, and that the entry stays.
+  test "a delete that fails after the shares went names the shares taken and the entry kept" do
+    %{owner: owner, visitor: visitor} = shelf!()
+    share_shelf!(owner)
+    card = shown(owner, @shelf)
+    slot = claimant!()
+
+    # The slot taken over once the shares' revocation has run, before the
+    # version's bytes are deleted: the delete is refused as not this
+    # member's, with the shares already gone.
+    take_over_after_revocation!(slot)
+    result = delete(owner, @shelf, card)
+
+    assert {:error, message} = result
+    assert message =~ "was not removed"
+    assert message =~ "its share with everyone was revoked"
+    assert {:ok, _} = Compendium.Registry.get(owner, "shared-shelf", "1.0.0", "local", "t")
+    assert {:ok, []} = Sanctum.Shares.offered(visitor)
+  end
+
+  # A tincture shared-shelf 1.0.0 in a person's own athanor, and another
+  # person a share of it may be offered to.
+  defp shelf! do
     n = System.unique_integer([:positive])
     {owner, owner_user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
     owner = %{owner | athanor_id: Sanctum.Test.People.athanor!(owner_user).id}
@@ -433,26 +551,18 @@ defmodule Compendium.RegistryRemoveCascadeTest do
       )
 
     {:ok, _} = Compendium.Registry.register_from_arca(owner, tincture)
+    %{owner: owner, visitor: visitor}
+  end
 
+  # The shelf shared with everyone, as its person confirms it: the share's id.
+  defp share_shelf!(owner) do
     {:ok, share} =
       Sanctum.TestContext.confirming(
         owner,
         &Sanctum.Shares.create(&1, %{tincture: "t:local.shared-shelf", audience: "everyone"})
       )
 
-    share_id = share.id
-    assert {:ok, [%{id: ^share_id}]} = Sanctum.Shares.offered(visitor)
-
-    ref = "t:local.shared-shelf:1.0.0"
-    {:ok, preview} = Compendium.removal_preview(owner, ref)
-    assert %{id: share_id, kind: "share", name: "with everyone"} in preview.related
-
-    assert "Its share with everyone is revoked, so no one visits it through it." in preview.sentences
-
-    assert {:ok, %{removed_with: removed}} = delete(owner, ref, shown(owner, ref))
-    assert %{kind: "share", name: "with everyone"} in removed
-
-    assert {:ok, []} = Sanctum.Shares.offered(visitor)
+    share.id
   end
 
   # The uninstall reaches every registration of its component, however

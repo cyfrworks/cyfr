@@ -316,6 +316,44 @@ defmodule PrismWeb.CompendiumLiveTest do
       assert ask_card(right) == nil
     end
 
+    # A share made after the card opened would outlive the tincture
+    # unseen: the press is refused as changed with nothing removed, and
+    # the card asks again naming the share.
+    test "a share made after it opened refuses the press, and the card asks again naming it",
+         %{conn: conn, ctx: ctx} do
+      {:ok, _} = Compendium.Scaffold.create(ctx, "own-shelf", "t", "1.0.0")
+      {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
+      {view, _html} = mount_athanor(conn, "/compendium")
+      render_click(view, "toggle_expand", %{"ref" => "t:local.own-shelf"})
+
+      view
+      |> element(~s(button[phx-click="ask_remove"][phx-value-ref="t:local.own-shelf:1.0.0"]))
+      |> render_click()
+
+      assert ask_card(view).sentence =~ "Nothing else goes with it."
+
+      {:ok, _share} =
+        Arca.Test.Shares.create(
+          %{Sanctum.Context.actor(ctx) | user_id: seated_athanor().owner_user_id},
+          %{
+            publisher: "local",
+            name: "own-shelf",
+            audience: "everyone"
+          }
+        )
+
+      html = answer_ask(view)
+
+      assert html =~ "shares changed since you were shown them, so nothing was removed."
+      assert ask_card(view).sentence =~ "Its share with everyone is revoked"
+      assert {:ok, _} = Compendium.Registry.get(ctx, "own-shelf", "1.0.0", "local", "t")
+
+      answer_ask(view)
+
+      assert {:error, :not_found} =
+               Compendium.Registry.get(ctx, "own-shelf", "1.0.0", "local", "t")
+    end
+
     # A version another tab already removed is answered as gone, with no
     # second offer to remove it.
     test "a version already removed is said to be gone", %{conn: conn, ctx: ctx} do
