@@ -302,7 +302,8 @@ defmodule Arca.UnitSuccessorMembersTest do
     expire(actor)
     successor = publish_on_other_member(actor, 2)
 
-    assert {:error, :stale_writer} = finish(old)
+    # Its commit landed, so it answers as landed; the successor stands.
+    assert {:ok, _written} = finish(old)
     {root, key} = UnitLocator.unit_key(@unit)
 
     assert {:ok, %{current_revision: ^successor, draft_writer_token: nil}} =
