@@ -315,6 +315,73 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
              )
   end
 
+  # A root holds no charge of its own budget and names no other
+  # dispatch's: a hold passed to its public entry is dropped before its
+  # admission, whose barrier would otherwise stamp that hold admitted.
+  test "a root started with another dispatch's charge id leaves that dispatch's pending charge as it was",
+       %{ctx: ctx, auth: auth, child_id: child_id, attempt: attempt} do
+    start_supervised!({ScriptedWorker, ref: @scripted, script: [%{"content" => []}]})
+    actor = Sanctum.Context.actor(ctx)
+    pending = %{id: "chg_pending", attempt: attempt, generation: 0, holder_execution_id: child_id}
+    :ok = Sanctum.Authority.guarded_acquire_invoke(ctx.instance, auth, pending.id)
+
+    try do
+      :ok = Sanctum.Authority.take_charge(actor, auth, pending, pending.id, nil)
+
+      assert {:ok, _} =
+               Opus.run_root(ctx, "#{@scripted}:1.0.0", @call,
+                 charge: %{reservation_id: auth.budget.id, id: pending.id}
+               )
+
+      assert {:ok, [%{id: "chg_pending", admitted_at: nil}]} =
+               Arca.BudgetReservations.charges(actor, auth.budget.id)
+
+      assert %{charged: 1} = Arca.BudgetReservations.lookup(actor, auth.budget.id)
+      assert Sanctum.TestContext.invoke_budget(auth).in_flight == 1
+    after
+      Sanctum.Authority.release_invoke(ctx.instance, auth.budget.id, pending.id)
+      Sanctum.Authority.give_back_charge(actor, auth.budget.id, pending.id)
+    end
+  end
+
+  # A root holds no slot of another's budget: a slot key passed to its
+  # public entry is dropped, so a root whose admission is refused gives
+  # back nothing. The root names the other chain's budget (`:budget_id`, a
+  # resumed turn's) and its slot's key; its input names no canonical
+  # function, so its admission refuses it before any row is written.
+  test "a root started with another dispatch's held slot, whose admission is refused, leaves that slot held",
+       %{ctx: ctx, auth: auth} do
+    start_supervised!({ScriptedWorker, ref: @scripted, script: [%{"content" => []}]})
+    test = self()
+
+    holder =
+      spawn(fn ->
+        :ok = Sanctum.Authority.guarded_acquire_invoke(ctx.instance, auth, "chg_held")
+        send(test, :held)
+
+        receive do
+          :never -> :ok
+        end
+      end)
+
+    on_exit(fn -> Process.exit(holder, :kill) end)
+    assert_receive :held
+
+    assert {:error, {:invalid_argument, _}} =
+             Opus.run_root(
+               ctx,
+               "#{@scripted}:1.0.0",
+               %{"function" => "not a function", "args" => %{}},
+               budget_id: auth.budget.id,
+               held_invoke: "chg_held"
+             )
+
+    assert Sanctum.TestContext.invoke_budget(auth).in_flight == 1
+
+    assert {^holder, nil, _ref} =
+             Sanctum.Authority.BudgetCounter.lookup(ctx.instance, auth.budget.id, "chg_held")
+  end
+
   test "an expired hold refuses admission before anything is dispatched", fx do
     %{ctx: ctx, auth: auth, child_id: child_id} = fx
     athanor_id = ctx.athanor_id
