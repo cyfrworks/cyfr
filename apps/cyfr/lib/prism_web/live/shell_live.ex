@@ -1116,8 +1116,8 @@ defmodule PrismWeb.ShellLive do
   end
 
   # A launch from the picker stands in no layout, so its minimise is no
-  # gesture: it leaves the screen with its frame kept, and the launch
-  # before it, or the picker, shows (`Prism.Frames.minimise_launch/3`).
+  # gesture: it leaves the screen with its frame kept, and the canvas, or
+  # the picker, shows (`Prism.Frames.minimise_launch/3`).
   defp launch_minimised(socket, "frame_minimise", %{"frame" => frame_id})
        when is_binary(frame_id) do
     case Enum.find(Frames.list(socket.assigns.frames), &(&1.id == frame_id)) do
@@ -1132,13 +1132,15 @@ defmodule PrismWeb.ShellLive do
   defp launch_minimised(_socket, _event, _params), do: :not_a_launch
 
   # A press on the shelf's item of an app over the canvas switches to it:
-  # a launch shown above the canvas goes out of sight first, its frame
-  # kept, so the app raised or restored is what shows
-  # (`Prism.Frames.lower_launch/2`).
+  # a launch shown above the canvas is minimised first, its frame kept, so
+  # the app raised or restored is what shows.
   defp switched_from_launch(socket, event) when event in ["frame_raise", "app_restore"] do
     case Frames.active(socket.assigns.frames) do
-      %{key: {:full, _}} -> frames(socket, &Frames.lower_launch(socket.assigns.context, &1))
-      _none -> socket
+      %{key: {:full, _} = key} ->
+        frames(socket, &Frames.minimise_launch(socket.assigns.context, &1, key))
+
+      _none ->
+        socket
     end
   end
 

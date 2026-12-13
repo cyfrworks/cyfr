@@ -683,27 +683,17 @@ defmodule Prism.Frames do
   def activate(%__MODULE__{} = t, _key), do: t
 
   @doc """
-  Put the active launch under `key` out of sight with its frame kept: the
-  latest other launch held becomes active, or none, and visibility
-  settles, which freezes it. Launched again (`launch/3`), it shows as it
-  was. Any other key, or a launch that is not active, changes nothing.
+  Put the active launch under `key` out of sight with its frame kept, so
+  the visible canvas and its apps show, every other launch staying out of
+  sight too, and settle visibility, which freezes it. Launched again
+  (`launch/3`, `visit/4`), it shows as it was. Any other key, or a launch
+  that is not active, changes nothing.
   """
   @spec minimise_launch(Context.t(), t(), key()) :: t()
-  def minimise_launch(%Context{} = ctx, %__MODULE__{active: key} = t, {:full, _} = key) do
-    others = t.order |> Enum.filter(&match?({:full, _}, &1)) |> List.delete(key)
-    settle(ctx, %{t | active: List.last(others)})
-  end
+  def minimise_launch(%Context{} = ctx, %__MODULE__{active: key} = t, {:full, _} = key),
+    do: settle(ctx, %{t | active: nil})
 
   def minimise_launch(%Context{}, %__MODULE__{} = t, _key), do: t
-
-  @doc """
-  Put every launch out of sight with its frame kept, so the visible
-  canvas and its apps show, and settle visibility, which freezes the
-  launch that showed. Launched again (`launch/3`, `visit/4`), one shows
-  as it was.
-  """
-  @spec lower_launch(Context.t(), t()) :: t()
-  def lower_launch(%Context{} = ctx, %__MODULE__{} = t), do: settle(ctx, %{t | active: nil})
 
   @doc """
   Each frame's visibility: with a frame active (`active/1`), it alone is

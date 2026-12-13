@@ -530,6 +530,27 @@ defmodule PrismWeb.CanvasChromeTest do
       assert %{id: ^id, visible: true} = Frames.get(frames(view), {:full, "t:local.tile-dash"})
     end
 
+    test "minimising a launch shows the canvas, a launch minimised before it staying minimised",
+         %{conn: conn, ctx: ctx, user: user} do
+      installed!(ctx)
+      lay_out!(ctx, user, "t:local.markets", "hand", [full("slot-dash", 0)])
+      {view, _html} = mount_desktop(conn)
+      view |> element("#canvas-hook") |> render_hook("posture", %{"posture" => "hand"})
+      settled!(view, fn -> match?(%{visible: true}, app_frame(view, "slot-dash")) end)
+
+      render_click(view, "select_tincture", %{"tincture" => "t:local.tile-dash"})
+      first = Frames.get(frames(view), {:full, "t:local.tile-dash"})
+      render_click(view, "frame_minimise", %{"frame" => first.id})
+      render_click(view, "select_tincture", %{"tincture" => "t:local.hidden-dash"})
+      second = Frames.get(frames(view), {:full, "t:local.hidden-dash"})
+      render_click(view, "frame_minimise", %{"frame" => second.id})
+
+      assert {false, false, true} ==
+               {Frames.get(frames(view), {:full, "t:local.tile-dash"}).visible,
+                Frames.get(frames(view), {:full, "t:local.hidden-dash"}).visible,
+                app_frame(view, "slot-dash").visible}
+    end
+
     test "an app's item pressed while a launch shows switches to that app, the launch kept " <>
            "on the shelf",
          %{conn: conn, ctx: ctx, user: user} do
