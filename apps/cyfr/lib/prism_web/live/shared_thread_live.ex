@@ -917,8 +917,11 @@ defmodule PrismWeb.SharedThreadLive do
           id="shared-invite-form"
           phx-change="invite_form_changed"
           phx-submit="invite_link"
-          class="flex gap-2"
+          class="flex flex-wrap gap-2"
         >
+          <%!-- The form follows the width it is given: beside the docked
+              panel its fields and its button wrap onto lines of their
+              own. --%>
           <input
             type="text"
             name="name"
@@ -926,7 +929,7 @@ defmodule PrismWeb.SharedThreadLive do
             maxlength="39"
             placeholder="Their name (optional)"
             aria-label="Their name (optional)"
-            class="flex-1 rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-white"
+            class="min-w-0 flex-[1_1_10rem] rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-white"
           />
           <input
             :if={@linkable?}
@@ -935,7 +938,7 @@ defmodule PrismWeb.SharedThreadLive do
             value={@invite_typed["request"]}
             placeholder="Their CYFR app's request (optional)"
             aria-label="Their CYFR app's request (optional)"
-            class="flex-1 rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-white"
+            class="min-w-0 flex-[1_1_10rem] rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-white"
           />
           <button type="submit" class="rounded bg-blue-600 px-2 py-1 text-xs text-white">
             Make the link
