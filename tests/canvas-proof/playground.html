@@ -129,6 +129,9 @@ reached the network at the proxy and the recording endpoint.
     el.appendChild(input)
     document.body.appendChild(el)
     let threw = null
+    // Said to the shell's window first: the send may leave the page
+    // replaced, and the proof counts the attempt as made only on this word.
+    parent.postMessage({ playgroundForm: "ran" }, "*")
     try {
       el.submit()
     } catch (error) {

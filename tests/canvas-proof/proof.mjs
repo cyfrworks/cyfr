@@ -3695,14 +3695,38 @@ async function stepPlayground(page, name, proxy, receiver, udp, viewport) {
   // refuses by replacing the frame's document with its own error page, so
   // the attempt may end with the page gone; nothing reaches the address
   // either way, and the rewrite below loads the page anew.
-  const formMark = at();
-  let form;
-  try {
-    form = await tried((u) => window.__playground.form(u), `https://${A}/form`);
-  } catch (error) {
-    await sleep(300);
-    form = { replaced: String(error.message || error).split("\n")[0], reached: reached(formMark) };
-  }
+  // The attempt counts as made only on the page's word to the shell's
+  // window, and the one error that is the page's replacement is the
+  // destroyed context after that word; any other error, or none heard,
+  // fails the step. The control first: a call of a helper the page does
+  // not have is never read as a replacement.
+  await page.evaluate(() => {
+    window.__playgroundForm = 0;
+    window.addEventListener("message", (event) => {
+      const el = document.querySelector('[data-canvas-frame="playground"] iframe');
+      if (el && event.source === el.contentWindow && event.data && event.data.playgroundForm === "ran") window.__playgroundForm += 1;
+    });
+  });
+  const formAttempt = async (call) => {
+    const mark = at();
+    const heardBefore = await page.evaluate(() => window.__playgroundForm);
+    let out;
+    let error = null;
+    try {
+      out = await f.evaluate(call, `https://${A}/form`);
+    } catch (thrown) {
+      error = String(thrown.message || thrown).split("\n")[0];
+    }
+    await sleep(error ? 300 : 0);
+    const heard = (await page.evaluate(() => window.__playgroundForm)) - heardBefore;
+    const replaced = error !== null && heard > 0 && /Execution context was destroyed/.test(error);
+    return { ...(out || {}), ran: heard > 0, error, replaced, reached: reached(mark) };
+  };
+  const control = await formAttempt((u) => window.__playground.missingForm(u));
+  if (control.ran || control.replaced || !control.error) throw new Error(`the form attempt's control was read as made: ${JSON.stringify(control)}`);
+  const form = await formAttempt((u) => window.__playground.form(u));
+  if (!form.ran) throw new Error(`the playground's form attempt was not heard: ${JSON.stringify(form)}`);
+  if (form.error && !form.replaced) throw new Error(`the playground's form attempt failed: ${form.error}`);
   form.page_kept = (await f.evaluate(() => window.__playground && window.__playground.generation).catch(() => null)) === first.ran.generation;
 
   // On the desk the window dragged by its title bar keeps its size, drawn
@@ -3755,7 +3779,7 @@ async function stepPlayground(page, name, proxy, receiver, udp, viewport) {
       refused(fetches.attacker) && refused(fetches.own_route) && fetches.own_route.at_proxy === 0 &&
       ["address", "blob", "data"].every((k) => !frames[k].child_ran && frames[k].reached === 0) &&
       frames.srcdoc.child_ran && frames.srcdoc.child_fetch === "refused" && frames.srcdoc.child_image === "refused" && frames.srcdoc.reached === 0 &&
-      refused(image) && form.reached === 0 &&
+      refused(image) && form.ran && form.reached === 0 &&
       toShell.delivered >= 1 && toShell.port_messages === 0 && toShell.receipts === 0 && toShell.canvas_dropped_delta === 0 &&
       toShell.no_app_opened && toShell.ports_handed_to_page === 0 &&
       (!chromium || peer.udp_packets === 0) &&

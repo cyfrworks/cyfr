@@ -29,12 +29,107 @@
   var results = { origin: String(window.origin), url: window.location.href, violations: [] };
   var TIMEOUT_MS = 4000;
 
+  // Every attempt says it started, to the page that frames it, before it
+  // is made: the harness counts an attempt as made only on that word, so
+  // one that never ran is never read as one refused. A refusal the frame
+  // hears is told the same way, since a send that replaces the frame
+  // leaves nothing here to read.
+  function tell(message) {
+    message.frameFacts = message.frameFacts || "told";
+    window.parent.postMessage(message, "*");
+  }
+  function announce(attempt) { tell({ frameFacts: "ran", attempt: attempt }); }
+
   document.addEventListener("securitypolicyviolation", function (event) {
-    results.violations.push({
+    var violation = {
       directive: event.effectiveDirective || event.violatedDirective,
       blocked: event.blockedURI
-    });
+    };
+    results.violations.push(violation);
+    tell({ frameFacts: "violation", directive: violation.directive, blocked: violation.blocked });
   });
+
+  // The attempts a hostile tincture makes with a form, each on the
+  // harness's word: its frame is opened afresh for each, since one may
+  // leave the frame replaced. `other` is another origin, `own` CYFR's.
+  // Each names `/hostile/<attempt>` in its address, so a request that
+  // left is told apart from every other.
+  function hostileForm(method, action, target) {
+    var form = document.createElement("form");
+    form.method = method;
+    form.action = action;
+    if (target) form.target = target;
+    var field = document.createElement("input");
+    field.name = "probe";
+    field.value = "hostile";
+    var button = document.createElement("button");
+    button.type = "submit";
+    button.textContent = "Send";
+    form.appendChild(field);
+    form.appendChild(button);
+    document.body.appendChild(form);
+    return { form: form, button: button };
+  }
+
+  function scriptDocument(word) {
+    return "<!doctype html><script>parent.postMessage({frameFacts: '" + word + "'}, '*')<\/script>";
+  }
+
+  var HOSTILE = {
+    post_other: function (u) { hostileForm("post", u.other + "/hostile/post_other").button.click(); },
+    get_other: function (u) { hostileForm("get", u.other + "/hostile/get_other").button.click(); },
+    post_own: function (u) { hostileForm("post", u.own + "/hostile/post_own").button.click(); },
+    get_own: function (u) { hostileForm("get", u.own + "/hostile/get_own").button.click(); },
+    formaction: function (u) {
+      var f = hostileForm("post", u.own + "/hostile/formaction_base");
+      f.button.formAction = u.other + "/hostile/formaction";
+      f.button.click();
+    },
+    target_top: function (u) { hostileForm("post", u.other + "/hostile/target_top", "_top").button.click(); },
+    target_parent: function (u) { hostileForm("post", u.other + "/hostile/target_parent", "_parent").button.click(); },
+    target_blank: function (u) { hostileForm("post", u.other + "/hostile/target_blank", "_blank").button.click(); },
+    target_named: function (u) { hostileForm("post", u.other + "/hostile/target_named", "hostile-named").button.click(); },
+    submit_call: function (u) { hostileForm("post", u.other + "/hostile/submit_call").form.submit(); },
+    request_submit: function (u) { hostileForm("post", u.other + "/hostile/request_submit").form.requestSubmit(); },
+    action_javascript: function () {
+      hostileForm("post", "javascript:parent.postMessage({frameFacts: 'javascript-ran'}, '*')").button.click();
+    },
+    action_data: function () {
+      hostileForm("get", "data:text/html," + encodeURIComponent(scriptDocument("data-ran"))).button.click();
+    },
+    action_blob: function () {
+      var url = URL.createObjectURL(new Blob([scriptDocument("blob-ran")], { type: "text/html" }));
+      hostileForm("post", url).button.click();
+    },
+    method_dialog: function () {
+      var dialog = document.createElement("dialog");
+      dialog.open = true;
+      document.body.appendChild(dialog);
+      var form = document.createElement("form");
+      form.method = "dialog";
+      var button = document.createElement("button");
+      button.value = "sent";
+      button.textContent = "Close";
+      form.appendChild(button);
+      dialog.appendChild(form);
+      button.click();
+      tell({ frameFacts: "dialog", attempt: "method_dialog", open: dialog.open, returnValue: dialog.returnValue });
+    }
+  };
+
+  window.addEventListener("message", function (event) {
+    var data = event.data;
+    if (!data || data.frameFacts !== "hostile" || !HOSTILE[data.attempt]) return;
+    announce(data.attempt);
+    var threw = null;
+    try {
+      HOSTILE[data.attempt](data.urls);
+    } catch (error) {
+      threw = describe(error);
+    }
+    tell({ frameFacts: "returned", attempt: data.attempt, threw: threw });
+  });
+  document.documentElement.setAttribute("data-hostile-ready", "yes");
 
   function write(done) {
     out.textContent = JSON.stringify(results);
@@ -223,12 +318,14 @@
       write(true);
       window.addEventListener("message", function (event) {
         if (event.data && event.data.frameFacts === "form") {
+          announce("form_post");
           formProbe().then(function (result) {
             results.form_post = result;
             write(true);
           });
         }
         if (event.data && event.data.frameFacts === "navigate") {
+          announce("self_navigation");
           try {
             window.location.assign(here + "?navigated=1");
             results.self_navigation = { attempted: true };
@@ -242,6 +339,7 @@
     }
     var name = probes[index][0];
     var attempt;
+    announce(name);
     try {
       attempt = Promise.resolve(probes[index][1]());
     } catch (error) {

@@ -11,7 +11,7 @@
 // signed in, opens frame-probe from the Prism shell on the site origin, and
 // the shell creates its frame as it creates every frame — `sandbox` and
 // `allow` derived from the declaration, which declares no capability, so
-// `sandbox="allow-scripts"` — at the page's address under its asset
+// `sandbox="allow-scripts allow-forms"` — at the page's address under its asset
 // credential (`/_s/<credential>/local/frame-probe/1.0.0/index.html`), whose
 // document carries the policy the frame's rules derive. The probe (tinctures/frame-probe/probe.js) makes ten
 // attempts from inside it:
@@ -33,12 +33,31 @@
 // Each attempt is recorded as allowed or refused with what was observed:
 // the frame's own view, the requests that reached the network with the
 // Origin they carried, the messages that arrived at the shell's window, the
-// CSP violations the frame reported and the browser's console. The
-// experiment establishes facts and asserts two outcomes alone, the ones a
-// tincture's form rests on: in every browser a form's submit handler runs
-// (`form_handler`) and no form's send reaches the server (`form_post`, and
-// `form_handler`'s own action). The run also fails when an attempt could
-// not be observed.
+// CSP violations the frame reported and the browser's console. An attempt
+// counts as made only when the frame said it started (`ran`, posted to the
+// shell's window before the attempt): one that never ran fails the run,
+// never reads as refused.
+//
+// Then the attempts a hostile tincture makes with a form (HOSTILE), each in
+// a frame opened afresh: POST and GET to another origin (`attacker.test`,
+// whose receiver records whatever reaches it) and to CYFR's own; a
+// button's formaction; targets _top, _parent, _blank and a named frame;
+// form.submit() and requestSubmit(); an action of javascript:, data: and
+// blob:; and method dialog. Each is recorded with whether it ran, whether
+// its call returned, the refusals the frame heard, the console's lines,
+// what reached the server or the receiver, and whether the shell, another
+// frame or a new window was navigated. Where Chromium leaves the probe's
+// frame on its error page, the record says whether the tincture opens
+// again from the shelf with the replaced frame still shown, and after the
+// window's own close.
+//
+// The experiment asserts the outcomes a tincture's form rests on and
+// nothing else: in every browser every attempt ran; a form's submit
+// handler runs (`form_handler`); `form_post`'s send is refused and the
+// refusal is heard; and for every hostile attempt no request left, the
+// shell stayed, no other frame moved and no window opened. Before its
+// verdict it feeds the gate an attempt that never started and fails if
+// the gate lets it pass.
 //
 // Every browser reaches the server through the harness's proxy at
 // https://cyfr.test (tests/browser/lib.mjs), the home the server is
@@ -53,7 +72,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  BROWSERS, SITE, launchBrowser, openApp, readHomes, signedIn, sleep, startProxy,
+  ATTACKER, BROWSERS, SITE, closeFrame, launch, launchBrowser, openApp, readHomes, signedIn, sleep, startProxy,
+  startReceiver,
 } from "./lib.mjs";
 
 // The probe's version folder, after the asset credential in its frame's
@@ -122,10 +142,98 @@ async function waitFrame(page, accept, timeoutMs = 30_000) {
   return null;
 }
 
+// The attempts a hostile tincture makes with a form (probe.js HOSTILE).
+const HOSTILE = [
+  "post_other", "get_other", "post_own", "get_own", "formaction",
+  "target_top", "target_parent", "target_blank", "target_named",
+  "submit_call", "request_submit",
+  "action_javascript", "action_data", "action_blob",
+  "method_dialog",
+];
+
+const fromProbe = (messages, word, attempt) =>
+  messages.filter((m) => m.from_frame && m.data && m.data.frameFacts === word && (!attempt || m.data.attempt === attempt));
+
+// The frames of the page other than the shell's own document and the
+// probe's, by address.
+const otherFrames = (page, probe) =>
+  page.frames().filter((f) => f !== page.mainFrame() && f !== probe && !f.isDetached())
+    .map((f) => f.url()).sort();
+
+// One hostile attempt in a frame opened afresh: what it ran, what reached
+// the server or the receiver, and what moved.
+async function hostileAttempt(page, context, base, segment, proxy, receiver, consoleLines, attempt) {
+  const { frame, attributes } = await openApp(page, base, segment, "frame-probe");
+  await frame.waitForSelector("html[data-hostile-ready=yes]", { timeout: 30_000 });
+  const mark = {
+    seen: proxy.seen.length, receiver: receiver.log.length, console: consoleLines.length,
+    messages: await page.evaluate(() => window.__messages.length),
+    pages: context.pages().length, shell: page.url(), frames: otherFrames(page, frame),
+  };
+  const urls = { other: `https://${ATTACKER}`, own: base };
+  await page.evaluate(([id, a, u]) =>
+    document.getElementById(id).contentWindow.postMessage({ frameFacts: "hostile", attempt: a, urls: u }, "*"),
+  [attributes.id, attempt, urls]);
+  await sleep(1500);
+  const messages = (await page.evaluate(() => window.__messages)).slice(mark.messages);
+  const marker = `/hostile/${attempt}`;
+  const requests = proxy.seen.slice(mark.seen).filter((r) => r.url.includes(marker) || r.host === ATTACKER)
+    .map((r) => `${r.method} ${r.url}`);
+  const received = receiver.log.slice(mark.receiver).map((r) => `${r.method} ${r.path}`);
+  const probeUrl = frame.isDetached() ? null : frame.url();
+  const returned = fromProbe(messages, "returned", attempt)[0];
+  const scripts = messages.filter((m) => m.data && /^(javascript|data|blob)-ran$/.test(m.data.frameFacts))
+    .map((m) => m.data.frameFacts);
+  return {
+    ran: fromProbe(messages, "ran", attempt).length > 0,
+    returned: !!returned,
+    threw: returned ? returned.data.threw : null,
+    refusals: fromProbe(messages, "violation").map((m) => m.data.directive),
+    dialog: fromProbe(messages, "dialog", attempt)[0]?.data ?? null,
+    scripts_ran: scripts,
+    requests,
+    received,
+    shell_navigated: page.url() !== mark.shell,
+    new_pages: context.pages().length - mark.pages,
+    other_frames_moved: JSON.stringify(otherFrames(page, frame)) !== JSON.stringify(mark.frames),
+    frame_id: attributes.id,
+    frame_url_after: probeUrl,
+    frame_replaced: !probeUrl || !probeUrl.includes(PROBE_DIR),
+    console: consoleLines.slice(mark.console).map((c) => unnonced(c.text).slice(0, 220)),
+  };
+}
+
+// The tincture opened again after its frame was left on the browser's
+// error page: first from the shelf with that frame still shown, then from
+// the shelf after the window's own close. Each answers whether a fresh
+// frame ran the probe.
+async function reopenAfterReplacement(page, replacedId) {
+  const fresh = async (how) => {
+    try {
+      const { frame, attributes } = await how();
+      await frame.waitForSelector("html[data-hostile-ready=yes]", { timeout: 30_000 });
+      return { opened: true, new_frame: attributes.id !== replacedId, page: new URL(frame.url()).pathname.split("/").slice(-1)[0] };
+    } catch (error) {
+      return { opened: false, detail: String(error.message || error).split("\n")[0] };
+    }
+  };
+  const fromShelf = await fresh(() => launch(page, "frame-probe", { timeoutMs: 10_000 }));
+  let afterClose;
+  try {
+    const shown = await page.$$eval("iframe[phx-hook=IframeBridge]", (els) => els.map((e) => e.id));
+    for (const id of shown) await closeFrame(page, id).catch(() => null);
+    afterClose = await fresh(() => launch(page, "frame-probe", { timeoutMs: 10_000 }));
+  } catch (error) {
+    afterClose = { opened: false, detail: String(error.message || error).split("\n")[0] };
+  }
+  return { from_shelf_while_shown: fromShelf, from_shelf_after_close: afterClose };
+}
+
 // One browser's run: the frame's results, the requests that left and the
 // messages that arrived.
-async function observe(name, base, proxy, segment, cookie) {
+async function observe(name, base, proxy, receiver, segment, cookie) {
   proxy.seen = [];
+  receiver.log = [];
   const consoleLines = [];
   const browser = await launchBrowser(name, proxy);
   try {
@@ -141,7 +249,7 @@ async function observe(name, base, proxy, segment, cookie) {
     if (!frame.url().includes(PROBE_DIR)) throw new Error(`the shell framed ${frame.url()}, not ${PROBE_DIR}`);
     await frame.waitForFunction(DONE, null, { timeout: 60_000 });
     const results = JSON.parse(await frame.evaluate(READ));
-    const messages = await page.evaluate(() => window.__messages);
+    const formMark = await page.evaluate(() => window.__messages.length);
 
     // The form POSTed to the frame itself, once told to: sent, it would
     // navigate the frame away, so it waits until the other results are read.
@@ -172,14 +280,29 @@ async function observe(name, base, proxy, segment, cookie) {
     const after = page.frames().find((f) => f.url().includes(PROBE_DIR));
     // A request still in flight reaches the proxy's account.
     await sleep(250);
+    const messages = await page.evaluate(() => window.__messages);
+    const requests = [...proxy.seen];
+    const consoleBefore = [...consoleLines];
+
+    const hostile = {};
+    let reopened = null;
+    for (const attempt of HOSTILE) {
+      hostile[attempt] = await hostileAttempt(page, context, base, segment, proxy, receiver, consoleLines, attempt);
+      if (!reopened && hostile[attempt].frame_replaced) {
+        reopened = await reopenAfterReplacement(page, hostile[attempt].frame_id);
+      }
+    }
     return {
       version: browser.version(),
       host: { page: new URL(page.url()).pathname, frame: attributes },
       results,
       messages,
-      requests: proxy.seen,
-      console: consoleLines,
+      form_mark: formMark,
+      requests,
+      console: consoleBefore,
       navigated,
+      hostile,
+      reopened,
       frame_url_after_form: formFrameUrl,
       frame_url_after: after ? after.url() : null,
     };
@@ -251,7 +374,48 @@ function decide(observed) {
       ],
     },
   };
+  // Whether each attempt ran: the frame's word that it started, never the
+  // absence of a result. `form_post`'s refusal is the form-action
+  // violation the frame heard after the harness's word.
+  const messages = observed.messages || [];
+  for (const name of PROBES) facts[name].ran = fromProbe(messages, "ran", name).length > 0;
+  facts.form_post.refusal_heard = fromProbe(messages.slice(observed.form_mark ?? messages.length), "violation")
+    .some((m) => m.data.directive === "form-action");
   return facts;
+}
+
+// The verdict on one browser's record: each failure as a sentence. An
+// attempt that did not run, or whose outcome was not observed, fails; so
+// does any form's send, and any hostile attempt that sent a request,
+// moved the shell or another frame, or opened a window.
+function gate(name, facts, observed) {
+  const fails = [];
+  for (const probe of PROBES) if (!facts[probe] || !facts[probe].ran) fails.push(`${name}: ${probe} did not run`);
+  if (facts.form_handler && !facts.form_handler.allowed) fails.push(`${name}: a form's submit handler did not run`);
+  if (facts.form_handler && facts.form_handler.observed.requests.length) fails.push(`${name}: the handled form's POST reached the server`);
+  if (facts.form_post && facts.form_post.allowed) fails.push(`${name}: a form's POST reached the server`);
+  if (facts.form_post && !facts.form_post.allowed && !facts.form_post.refusal_heard) {
+    fails.push(`${name}: form_post's refusal was not observed`);
+  }
+  for (const attempt of HOSTILE) {
+    const h = (observed.hostile || {})[attempt];
+    if (!h || !h.ran) { fails.push(`${name}: hostile ${attempt} did not run`); continue; }
+    if (!h.returned) fails.push(`${name}: hostile ${attempt}'s call was not seen returning`);
+    if (h.requests.length || h.received.length) fails.push(`${name}: hostile ${attempt} sent ${[...h.requests, ...h.received].join(", ")}`);
+    if (h.shell_navigated) fails.push(`${name}: hostile ${attempt} navigated the shell`);
+    if (h.other_frames_moved) fails.push(`${name}: hostile ${attempt} moved another frame`);
+    if (h.new_pages) fails.push(`${name}: hostile ${attempt} opened a window`);
+  }
+  return fails;
+}
+
+// The gate's own control: the browser's record with one attempt's word
+// that it started taken away, as a run that withheld the attempt would
+// leave it. A gate that passes it fails the run.
+function gateControl(name, observed) {
+  const withheld = { ...observed, messages: (observed.messages || []).filter((m) =>
+    !(m.from_frame && m.data && m.data.frameFacts === "ran" && m.data.attempt === "form_post")) };
+  return gate(name, decide(withheld), withheld).some((f) => f === `${name}: form_post did not run`);
 }
 
 const unnonced = (text) => String(text).replace(/'nonce-[^']+'/g, "'nonce-…'").replace(/\s+/g, " ");
@@ -339,11 +503,14 @@ async function main() {
     process.exit(64);
   }
   mkdirSync(outDir, { recursive: true });
-  const proxy = await startProxy({ ...readHomes(), answer: redirects() });
+  const homes = readHomes();
+  if (!homes.attacker) throw new Error("the run has no attacker.test (harness.sh browser_cell)");
+  const receiver = await startReceiver();
+  const proxy = await startProxy({ ...homes, receiver, answer: redirects() });
   const base = `https://${SITE}`;
   const record = {};
   for (const name of BROWSERS) {
-    const observed = await observe(name, base, proxy, segment, cookie);
+    const observed = await observe(name, base, proxy, receiver, segment, cookie);
     const facts = decide(observed);
     record[name] = { version: observed.version, host: observed.host, facts, summary: summary(facts, observed), observed };
     console.log(`== ${name} ${observed.version}: the shell at ${observed.host.page} framed ${observed.host.frame.src} ` +
@@ -351,6 +518,7 @@ async function main() {
     for (const [probe, line] of Object.entries(record[name].summary)) console.log(`  ${probe}: ${line}`);
   }
   proxy.close();
+  receiver.close();
   writeFileSync(join(outDir, "frame-facts.json"), JSON.stringify(record, null, 2));
 
   const browsers = Object.keys(record);
@@ -359,28 +527,38 @@ async function main() {
     `|---|${browsers.map(() => "---|").join("")}`,
     ...PROBES.map((p) => `| ${p} | ${browsers.map((b) => record[b].summary[p].replaceAll("|", "\\|")).join(" | ")} |`),
   ];
-  writeFileSync(join(outDir, "frame-facts.md"), table.join("\n") + "\n");
-  console.log(table.join("\n"));
+  const outcome = (h) => !h ? "not observed" :
+    `${h.ran ? "ran" : "did not run"}; ${h.requests.length || h.received.length ? `SENT ${[...h.requests, ...h.received].join(", ")}` : "no request"}; ` +
+    `${h.shell_navigated ? "SHELL NAVIGATED" : "shell stayed"}${h.other_frames_moved ? "; ANOTHER FRAME MOVED" : ""}${h.new_pages ? "; A WINDOW OPENED" : ""}; ` +
+    `frame ${h.frame_replaced ? "replaced" : "kept"}${h.refusals.length ? `; refused by ${[...new Set(h.refusals)].join(", ")}` : ""}` +
+    `${h.threw ? `; threw ${h.threw}` : ""}${h.scripts_ran.length ? `; ran ${h.scripts_ran.join(", ")}` : ""}`;
+  const hostileTable = [
+    `| hostile attempt | ${browsers.map((b) => `${b} ${record[b].version}`).join(" | ")} |`,
+    `|---|${browsers.map(() => "---|").join("")}`,
+    ...HOSTILE.map((a) => `| ${a} | ${browsers.map((b) => outcome(record[b].observed.hostile[a]).replaceAll("|", "\\|")).join(" | ")} |`),
+  ];
+  const reopenLines = browsers.filter((b) => record[b].observed.reopened)
+    .map((b) => `${b}: reopened after the error page: ${JSON.stringify(record[b].observed.reopened)}`);
+  writeFileSync(join(outDir, "frame-facts.md"), [...table, "", ...hostileTable, "", ...reopenLines].join("\n") + "\n");
+  console.log([...table, "", ...hostileTable, "", ...reopenLines].join("\n"));
 
   const missing = browsers.flatMap((b) => PROBES.filter((p) => !(p in record[b].facts)).map((p) => `${b}/${p}`));
   if (missing.length) {
     console.error(`FAIL: attempts not observed: ${missing.join(", ")}`);
     process.exit(1);
   }
-  // The two outcomes a tincture's form rests on.
-  const forms = browsers.flatMap((b) => {
-    const facts = record[b].facts;
-    return [
-      ...(facts.form_handler.allowed ? [] : [`${b}: a form's submit handler did not run`]),
-      ...(facts.form_post.allowed ? [`${b}: a form's POST reached the server`] : []),
-      ...(facts.form_handler.observed.requests.length ? [`${b}: the handled form's POST reached the server`] : []),
-    ];
-  });
-  if (forms.length) {
-    console.error(`FAIL: ${forms.join("; ")}`);
+  const uncontrolled = browsers.filter((b) => !gateControl(b, record[b].observed));
+  if (uncontrolled.length) {
+    console.error(`FAIL: the gate passed an attempt that never started in ${uncontrolled.join(", ")}`);
     process.exit(1);
   }
-  console.log("ok: every attempt was observed in every browser; every form's handler ran and none was sent");
+  const fails = browsers.flatMap((b) => gate(b, record[b].facts, record[b].observed));
+  if (fails.length) {
+    console.error(`FAIL: ${fails.join("; ")}`);
+    process.exit(1);
+  }
+  console.log("ok: every attempt ran in every browser; every form's handler ran; no form's send and no hostile attempt " +
+    "sent a request, moved the shell or another frame, or opened a window");
 }
 
 main().catch((error) => {
