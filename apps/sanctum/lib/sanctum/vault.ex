@@ -711,7 +711,7 @@ defmodule Sanctum.Vault do
       {:ok,
        %{
          name: entry.name,
-         shares: Enum.map(shares, &shared(ctx, &1)),
+         shares: shared(ctx, shares),
          affected: affected(ctx, id)
        }}
     end
@@ -763,13 +763,42 @@ defmodule Sanctum.Vault do
   defp took(ctx, id, name, ended) do
     %{
       name: name,
-      shares: Enum.map(ended, &shared(ctx, &1)),
+      shares: shared(ctx, ended),
       affected: affected(ctx, id)
     }
   end
 
-  defp shared(ctx, %{id: id} = share),
-    do: %{id: id, audience: Sanctum.Shares.audience_named(ctx, share)}
+  # An entry's shares, each by who it is offered to
+  # (`Sanctum.Shares.audience_named/2`), in the order they were made; two
+  # that read alike, chats the owner has left, are told apart by the day
+  # each was made and then by their order, from the share rows alone.
+  defp shared(ctx, shares) do
+    named =
+      shares
+      |> Enum.sort_by(&{DateTime.to_unix(&1.inserted_at, :microsecond), &1.id})
+      |> Enum.map(&{&1, Sanctum.Shares.audience_named(ctx, &1)})
+
+    for {share, words} <- named do
+      %{id: share.id, audience: apart(share, words, named)}
+    end
+  end
+
+  defp apart(share, words, named) do
+    case for({other, ^words} <- named, do: other) do
+      [_one] ->
+        words
+
+      alike ->
+        made = Calendar.strftime(share.inserted_at, "%-d %B")
+        same = Enum.filter(alike, &(Calendar.strftime(&1.inserted_at, "%-d %B") == made))
+        told = "#{words}, shared on #{made}"
+
+        case same do
+          [_one] -> told
+          _ -> "#{told} (#{Enum.find_index(same, &(&1.id == share.id)) + 1} of #{length(same)})"
+        end
+    end
+  end
 
   # The reagents whose standing answer names the entry, by name-level ref,
   # sorted, or `:unread` when the answers could not be read.

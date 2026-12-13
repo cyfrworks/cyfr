@@ -503,13 +503,11 @@ defmodule PrismWeb.VaultLive do
 
     case call_tool(socket, "vault/" <> act, args) do
       {:ok, answer} ->
-        named = &ended_named(&1, socket, ended_shares(answer))
-
         {:noreply,
          socket
          |> fetch_entries()
          |> fetch_shares()
-         |> put_flash(:info, done(socket, "vault." <> act, args, answer, named))}
+         |> put_flash(:info, done(socket, "vault." <> act, args, answer))}
 
       {:error, reason} ->
         {:noreply, socket |> fetch_entries() |> put_flash(:error, fmt(reason))}
@@ -877,8 +875,6 @@ defmodule PrismWeb.VaultLive do
 
     case Sanctum.Catalog.describe(socket.assigns.context, operation, %{"id" => id}) do
       {:ok, %{details: details}} ->
-        details = ended_named(details, socket, entry_shares(socket, id, details))
-
         SystemLayer.ask(socket, %{
           title: "#{title} #{entry_name(entry)}?",
           sentence:
@@ -900,57 +896,16 @@ defmodule PrismWeb.VaultLive do
   # What an act took, as its owner answers it: its receipt's facts
   # (`Sanctum.Catalog.receipt/4`) or, for an act that declares none, the
   # fields of its answer its words label, each by its label.
-  defp done(socket, operation, args, answer, named \\ & &1) do
+  defp done(socket, operation, args, answer) do
     words = Sanctum.Catalog.words(operation)
 
     details =
       case Sanctum.Catalog.receipt(socket.assigns.context, operation, args, answer) do
-        {:ok, %{details: details}} -> named.(details)
+        {:ok, %{details: details}} -> details
         _none_or_unread -> Map.new(answer, fn {field, value} -> {to_string(field), value} end)
       end
 
     Enum.join(["Done." | facts(words, details)], " ")
-  end
-
-  # The shares an entry's revoke or delete ends, each `{id, words}`, named
-  # on its card and in its answer as the list and the revoke dialog name
-  # them (`share_name/4`); one the page has not read keeps the owner's
-  # words. The card's are the entry's active shares the page holds, when
-  # they are as many as the owner reads; the answer's the shares the act
-  # answers it ended.
-  defp ended_named(details, _socket, []), do: details
-
-  defp ended_named(details, socket, ended) do
-    %{shares: shares, entries: entries, threads: threads} = socket.assigns
-
-    names =
-      for {id, words} <- ended do
-        case Enum.find(shares, &(&1.id == id)) do
-          nil -> words
-          share -> share_name(share, shares, entries, threads)
-        end
-      end
-
-    Map.put(details, "shares", names)
-  end
-
-  defp entry_shares(socket, id, %{"shares" => read}) when is_list(read) do
-    held =
-      for share <- socket.assigns.shares,
-          share.entry_id == id,
-          share.status == "active",
-          do: share
-
-    if length(held) == length(read),
-      do: Enum.zip_with(held, read, fn share, words -> {share.id, words} end),
-      else: []
-  end
-
-  defp entry_shares(_socket, _id, _details), do: []
-
-  defp ended_shares(answer) do
-    for share <- Map.get(answer, :shares) || Map.get(answer, "shares") || [],
-        do: {share[:id] || share["id"], share[:audience] || share["audience"]}
   end
 
   # Each fact the operation's words label, as "Label: value.", what was

@@ -2252,8 +2252,8 @@ defmodule PrismWeb.VaultLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # The entry's delete names the shares it ends as the list and the
-    # dialog name them (`share_name/4`), on its card and in its answer.
+    # The entry's delete names the shares it ends as their owner names
+    # them (`Sanctum.Vault`), on its card and in its answer, as answered.
     test "deleting an entry shared with two threads its owner has left tells the two apart on " <>
            "the card and in the answer, without reading either thread" do
       %{terry: terry, traders: traders, alice: alice} = traders!()
@@ -2277,8 +2277,7 @@ defmodule PrismWeb.VaultLiveTest do
       made = Calendar.strftime(first.created_at, "%-d %B")
 
       named =
-        for nth <- [1, 2],
-            do: "market key, shared on #{made} with a thread you are no longer in (#{nth} of 2)"
+        for nth <- [1, 2], do: "a chat you are no longer in, shared on #{made} (#{nth} of 2)"
 
       render_click(view, "ask_delete", %{"id" => market.id})
       card = ask_card(view).sentence

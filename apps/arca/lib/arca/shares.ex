@@ -189,8 +189,16 @@ defmodule Arca.Shares do
   """
   @type revoked :: %{shares: [ended()], frames: [{String.t(), String.t()}]}
 
-  @typedoc "A share a revocation ended: its id and the audience it held then."
-  @type ended :: %{id: String.t(), audience: String.t(), thread_id: String.t() | nil}
+  @typedoc """
+  A share a revocation ended: its id, the audience it held then, and when
+  it was made.
+  """
+  @type ended :: %{
+          id: String.t(),
+          audience: String.t(),
+          thread_id: String.t() | nil,
+          inserted_at: DateTime.t()
+        }
 
   @doc """
   Whether `audience`, `%{audience: _, thread_id: _}`, is one a share may
@@ -1002,7 +1010,12 @@ defmodule Arca.Shares do
     {_count, ended} =
       from(s in Share,
         where: s.id in ^ids,
-        select: %{id: s.id, audience: s.audience, thread_id: s.thread_id}
+        select: %{
+          id: s.id,
+          audience: s.audience,
+          thread_id: s.thread_id,
+          inserted_at: s.inserted_at
+        }
       )
       |> Arca.QueryHelpers.where_athanor(athanor_id)
       |> Arca.Repo.update_all(set: [status: "revoked", updated_at: now()])
