@@ -130,6 +130,7 @@ defmodule Arca.VaultStorage do
   @typedoc "What `commit_payload/3` is asked to write, all of it decided by the caller."
   @type payload_plan :: %{
           expected_rev: non_neg_integer(),
+          field_names: String.t(),
           sealed_payload: binary(),
           status: String.t() | nil,
           rebind: rebind() | nil
@@ -499,6 +500,13 @@ defmodule Arca.VaultStorage do
     * `:expected_rev` — the `payload_rev` the caller read; the write lands
       only while the row still reads it, and only on a row that is
       `active` once the status flip below has run.
+    * `:field_names` — the stored field list the material was decided
+      over, as the caller read it. The transaction's first read compares
+      it, as a set of names, with the row's list under the store's write
+      lock, so a rebind that changed the fields after the caller's read
+      refuses the commit `{:error, :field_names_changed}` with nothing
+      written, one that only reordered them does not, and one that
+      starts later waits for the commit.
     * `:sealed_payload` — the ciphertext to store.
     * `:status` — `"active"`, to reactivate an entry the caller read at
       `needs_reauth`, or `nil`. It is written only as `needs_reauth` →
@@ -537,6 +545,7 @@ defmodule Arca.VaultStorage do
            }}
           | {:error,
              :payload_conflict
+             | :field_names_changed
              | :binding_moved
              | :endpoints_immutable
              | {:entry_unavailable, String.t()}
@@ -551,6 +560,7 @@ defmodule Arca.VaultStorage do
         id,
         %{
           expected_rev: expected_rev,
+          field_names: field_names,
           sealed_payload: sealed,
           status: status,
           rebind: rebind
@@ -558,11 +568,11 @@ defmodule Arca.VaultStorage do
         opts
       )
       when resolved(athanor_id) and is_binary(id) and is_integer(expected_rev) and
-             expected_rev >= 0 and is_binary(sealed) and
+             expected_rev >= 0 and is_binary(field_names) and is_binary(sealed) and
              (is_binary(status) or is_nil(status)) and (is_map(rebind) or is_nil(rebind)) and
              is_list(opts) do
     commit = fn ->
-      with :ok <- still_living(athanor_id, id),
+      with :ok <- still_living(athanor_id, id, field_names),
            :ok <- maybe_status(athanor_id, id, status),
            {:ok, moved} <- maybe_rebind(actor, id, rebind),
            :ok <- cas_payload(athanor_id, id, expected_rev, sealed) do
@@ -583,6 +593,7 @@ defmodule Arca.VaultStorage do
         id,
         %{
           expected_rev: expected_rev,
+          field_names: field_names,
           sealed_payload: sealed,
           status: status,
           rebind: rebind
@@ -590,7 +601,8 @@ defmodule Arca.VaultStorage do
         opts
       )
       when is_binary(id) and is_integer(expected_rev) and expected_rev >= 0 and
-             is_binary(sealed) and (is_binary(status) or is_nil(status)) and
+             is_binary(field_names) and is_binary(sealed) and
+             (is_binary(status) or is_nil(status)) and
              (is_map(rebind) or is_nil(rebind)) and is_list(opts),
       do: {:error, :no_athanor}
 
@@ -655,12 +667,39 @@ defmodule Arca.VaultStorage do
   defp plan_status(status), do: {:error, {:invalid_status, status}}
 
   # A delete or a revoke that landed after the caller's read is never
-  # undone: such a row is refused before anything is written. An absent
-  # row is left to the writes below, which say so in their own words.
-  defp still_living(athanor_id, id) do
-    case current_status(athanor_id, id) do
-      status when status in ["tombstoned", "revoked"] -> {:error, {:entry_unavailable, status}}
-      _living_or_absent -> :ok
+  # undone: such a row is refused before anything is written, and so is a
+  # living row whose field list is no longer, as a set, the one the
+  # material was decided over (`:field_names_changed`). The transaction
+  # holds the store's write lock from its start (`Arca.Repo`), so a rebind
+  # cannot land between this read and the writes below. An absent row is
+  # left to those writes, which say so in their own words.
+  defp still_living(athanor_id, id, field_names) do
+    row =
+      from(v in VaultEntry, where: v.id == ^id, select: {v.status, v.field_names})
+      |> Arca.QueryHelpers.where_athanor(athanor_id)
+      |> Arca.Repo.one()
+
+    case row do
+      nil ->
+        :ok
+
+      {status, _fields} when status in ["tombstoned", "revoked"] ->
+        {:error, {:entry_unavailable, status}}
+
+      {_living, stored} ->
+        case {field_set(stored), field_set(field_names)} do
+          {%MapSet{} = same, same} -> :ok
+          _changed_or_unread -> {:error, :field_names_changed}
+        end
+    end
+  end
+
+  # A stored field list as a set of names; one that does not read as a
+  # list of names is no set, and matches nothing.
+  defp field_set(text) do
+    case Jason.decode(text) do
+      {:ok, names} when is_list(names) -> MapSet.new(names)
+      _unread -> :unread
     end
   end
 

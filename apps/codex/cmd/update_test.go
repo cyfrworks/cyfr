@@ -472,6 +472,33 @@ func (s *updateScenario) answer(name, content string) {
 	}
 }
 
+// signalDuring has the stand-in's step key send SIGTERM to the update and
+// answer only once ctx, the update's signal context, has heard it, so the
+// signal lands in that step and no later one. The signal reaches ctx
+// through the runtime's signal goroutine and the context's own, which the
+// scheduler runs when it will: a step that answered at once could be past
+// the update's look at ctx before they ran. The release after ten seconds
+// only ends a stand-in whose signal never arrived; the test says so. The
+// test's end waits for the release, which its own stop of ctx brings, so
+// nothing writes to the scenario's folder once it is gone.
+func (s *updateScenario) signalDuring(ctx context.Context, key string) {
+	s.t.Helper()
+	s.answer(key+".signal", "")
+	s.answer(key+".block", "")
+	released := make(chan struct{})
+	s.t.Cleanup(func() { <-released })
+	go func() {
+		defer close(released)
+		select {
+		case <-ctx.Done():
+		case <-time.After(10 * time.Second):
+		}
+		if err := os.WriteFile(filepath.Join(s.fake, key+".release"), nil, 0644); err != nil {
+			s.t.Error(err)
+		}
+	}()
+}
+
 // stackServices are the services the scenarios' started stack runs, as
 // `docker compose config --services` names them under the head.
 var stackServices = []string{"caddy", "cyfr", "locus", "locus-guard"}
@@ -2316,9 +2343,9 @@ func TestUpdateOnASignal(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.at, func(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
-			s.answer(c.at+".signal", "")
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 			defer stop()
+			s.signalDuring(ctx, c.at)
 			out, err := s.run(ctx)
 			select {
 			case <-ctx.Done():
@@ -2358,9 +2385,9 @@ func TestUpdateOnASignal(t *testing.T) {
 // update reports the interrupt beside its outcome.
 func TestUpdateFinishesTheSwitchOnASignal(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
-	s.answer("up.signal", "")
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	defer stop()
+	s.signalDuring(ctx, "up")
 	out, err := s.run(ctx)
 	select {
 	case <-ctx.Done():

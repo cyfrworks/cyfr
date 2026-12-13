@@ -248,6 +248,111 @@ defmodule Sanctum.VaultTest do
       assert {:ok, %{"key" => "before"}} = read(person, view.id)
     end
 
+    test "a rebind that lands after a rotation read the entry refuses the rotation in its write",
+         %{person: person} do
+      entry = create!(person)
+
+      params = %{
+        id: entry.id,
+        fields: %{"anon_key" => "after", "url" => "https://db.example"},
+        expected_payload_rev: entry.payload_rev
+      }
+
+      assert {:error, {:confirmation_required, %{id: id}}} = Vault.rotate(person, params)
+      Sanctum.TestContext.prove!(person, id)
+
+      # The rebind lands once the rotation has read the row: the field list
+      # it checked is gone by its write.
+      race!(
+        fn %{source: source, query: query} ->
+          source == "vault_entries" and String.starts_with?(query, "SELECT")
+        end,
+        fn -> {:ok, _} = Vault.rebind(person, %{id: entry.id, field_names: ["url"]}) end
+      )
+
+      assert {:error, :field_names_changed} =
+               Vault.rotate(%{person | confirmation_id: id}, params)
+
+      assert Process.get(:rebind_race) == :fired
+      assert row!(person, entry.id).payload_rev == entry.payload_rev
+      assert Jason.decode!(row!(person, entry.id).field_names) == ["url"]
+    end
+
+    # Field names are a set: a rebind that only reorders them, landing
+    # after the rotation read the row, changes no field.
+    test "a rebind that only reorders the field names leaves the rotation to land",
+         %{person: person} do
+      entry = create!(person)
+
+      params = %{
+        id: entry.id,
+        fields: %{"url" => "after", "anon_key" => "other"},
+        expected_payload_rev: entry.payload_rev
+      }
+
+      assert {:error, {:confirmation_required, %{id: id}}} = Vault.rotate(person, params)
+      Sanctum.TestContext.prove!(person, id)
+
+      race!(
+        fn %{source: source, query: query} ->
+          source == "vault_entries" and String.starts_with?(query, "SELECT")
+        end,
+        fn ->
+          {:ok, _} = Vault.rebind(person, %{id: entry.id, field_names: ["url", "anon_key"]})
+        end
+      )
+
+      assert {:ok, 1} = Vault.rotate(%{person | confirmation_id: id}, params)
+      assert Process.get(:rebind_race) == :fired
+    end
+
+    test "a repeat refused for its field names ends the request it carried, pending or confirmed",
+         %{person: person} do
+      own = Sanctum.Test.People.athanor!(person.user_id)
+      person = %{person | athanor_id: own.id}
+      device = Sanctum.Test.Devices.paired!(person.user_id)
+      {:ok, verified} = Sanctum.DeviceCerts.verify_request(device.certificate, device.ctx)
+      ctx = Sanctum.TestContext.via(verified, :device)
+
+      for proof <- [:pending, :confirmed] do
+        entry = create!(person)
+
+        args = %{
+          "action" => "rotate",
+          "id" => entry.id,
+          "fields" => %{"url" => "https://db.example", "anon_key" => "new"},
+          "expected_payload_rev" => entry.payload_rev
+        }
+
+        assert {:error, {:confirmation_required, %{id: id}}} =
+                 Sanctum.Gate.call_external("vault", ctx, args)
+
+        if proof == :confirmed, do: Sanctum.TestContext.prove!(person, id)
+        {:ok, _} = Vault.rebind(person, %{id: entry.id, field_names: ["url"]})
+
+        assert {:error, refusal} =
+                 Sanctum.Gate.call_external("vault", %{ctx | confirmation_id: id}, args)
+
+        assert inspect(refusal) =~ "field_names_changed"
+        assert confirmation!(person, id).state == "cancelled"
+        assert row!(person, entry.id).payload_rev == entry.payload_rev
+      end
+
+      assert {:ok, []} = Arca.PendingConfirmations.list_open(actor(person), person.user_id)
+    end
+
+    test "a rotation that renames a field is refused before anything is asked",
+         %{person: person} do
+      view = create!(person, %{fields: %{"key" => "before"}})
+      params = %{id: view.id, fields: %{"other" => "after"}, expected_payload_rev: 0}
+
+      # A change the write would refuse is not worth a passkey: nothing
+      # waits on a confirmation, and the refusal names no rebind.
+      assert {:error, :field_names_changed} = Vault.rotate(person, params)
+      assert {:ok, []} = Arca.PendingConfirmations.list_open(actor(person), person.user_id)
+      assert {:ok, %{"key" => "before"}} = read(person, view.id)
+    end
+
     test "a grant started, or client credentials stored, from a session with no proof ask first; " <>
            "a grant for a provider with no client is refused for it before anything is asked",
          %{person: person} do
@@ -769,7 +874,7 @@ defmodule Sanctum.VaultTest do
     test "a schema change is not a rotation", %{ctx: ctx} do
       view = create!(ctx, %{fields: %{"key" => "v"}})
 
-      assert {:error, :schema_change_requires_rebind} =
+      assert {:error, :field_names_changed} =
                rotate(ctx, %{
                  id: view.id,
                  fields: %{"other" => "v"},
@@ -897,6 +1002,25 @@ defmodule Sanctum.VaultTest do
       view = create!(ctx)
 
       assert {:error, :no_binding_changes} = Vault.rebind(ctx, %{id: view.id})
+    end
+
+    test "a rebind that names one field twice is refused at the rebind, nothing written",
+         %{ctx: ctx} do
+      view = create!(ctx)
+      before = row!(ctx, view.id)
+
+      assert {:error, :field_named_twice} =
+               Vault.rebind(ctx, %{id: view.id, field_names: ["url", "url"]})
+
+      assert {:error, {:invalid_argument, "field_named_twice: " <> words}} =
+               Sanctum.Gate.call_external("vault", ctx, %{
+                 "action" => "rebind",
+                 "id" => view.id,
+                 "field_names" => ["url", "anon_key", "url"]
+               })
+
+      assert words =~ "names a field twice"
+      assert row!(ctx, view.id) == before
     end
 
     test "rebind refuses changed OAuth endpoints before unsealing", %{ctx: ctx} do
@@ -1064,20 +1188,20 @@ defmodule Sanctum.VaultTest do
       refute Enum.any?(open, &(&1.operation == "vault.rebind"))
     end
 
-    test "disclosed fields are compared as sets: a repeated name is no new field",
+    test "disclosed fields are compared as sets: fewer is the session's, a new name is growth",
          %{person: person} do
       view = create!(person, %{fields: %{"key" => "material", "url" => "https://db.example"}})
       assert view.field_names == ["key", "url"]
 
-      # `url` dropped and `key` named twice: fewer fields, the session alone.
-      assert {:ok, _} = Vault.rebind(person, %{id: view.id, field_names: ["key", "key"]})
+      # `url` dropped: fewer fields, the session alone.
+      assert {:ok, _} = Vault.rebind(person, %{id: view.id, field_names: ["key"]})
       narrowed = row!(person, view.id)
-      assert MapSet.new(Jason.decode!(narrowed.field_names)) == MapSet.new(["key"])
+      assert Jason.decode!(narrowed.field_names) == ["key"]
 
-      # A name the entry does not disclose is growth, however often the
-      # names it does disclose are repeated beside it.
+      # A name the entry does not disclose is growth, whatever order the
+      # names it does disclose stand in beside it.
       assert {:error, {:confirmation_required, %{operation: "vault.rebind"}}} =
-               Vault.rebind(person, %{id: view.id, field_names: ["key", "key", "region"]})
+               Vault.rebind(person, %{id: view.id, field_names: ["region", "key"]})
 
       assert row!(person, view.id) == narrowed
     end
@@ -1528,7 +1652,8 @@ defmodule Sanctum.VaultTest do
       revoked =
         Arca.Test.Shares.share!(terry.actor, view.id, %{audience: "thread", thread_id: traders.id})
 
-      {:ok, _} = Arca.Shares.revoke(terry.actor, revoked.id)
+      {:ok, _} =
+        Arca.Shares.revoke(terry.actor, revoked.id, Map.take(revoked, [:audience, :thread_id]))
 
       other = create!(ctx, %{fields: %{"key" => "v1"}, destination: @shared, disclose: false})
       elsewhere = Arca.Test.Shares.share!(terry.actor, other.id)

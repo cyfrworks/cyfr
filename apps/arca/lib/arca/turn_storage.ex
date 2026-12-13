@@ -98,8 +98,11 @@ defmodule Arca.TurnStorage do
     * a skip of a turn's steps, a turn's end there or in a crew thread
       under it, and a row landing there (a crew member's answer among
       them), reporting nothing;
-    * a person's message there, or a further opening, which is new work:
-      how its work ended no longer ends it;
+    * a person's message there, or a further opening the person wrote,
+      which is new work of theirs: how its work ended no longer ends it.
+      A further opening Aqua wrote from its daily turn runs as work and
+      leaves how the work ended as it was, as does any opening's
+      delivery, whoever wrote it;
     * a write of a card's rows there, Aqua's put or a canvas's send
       (`Arca.Cards`), reporting nothing.
 
@@ -234,7 +237,9 @@ defmodule Arca.TurnStorage do
   - `:reply_address` — `%{asking_thread_id, request_id}` on a turn a
     delivered crew request opens, or steers when the turn has none yet (a
     turn a direct post opened): the turn then replies to it. A turn's
-    `sent_by` is its opening message's.
+    `sent_by` is its send's: the message's own, and on an opening
+    (`:opening_id`) the delivery's, the person who asked, whoever wrote
+    the opening.
   - `:request` — the row is a request to a crew member: `%{member, task,
     options, person_id, origin}`, recorded as its `crew_request`
     outbox record in this transaction (`Prima.OutboxRecord.crew_request/1`);
@@ -368,7 +373,14 @@ defmodule Arca.TurnStorage do
                  (steered && not page_call?(athanor_id, steered)),
                do: new_work!(actor, thread)
 
-            thread = posted!(athanor_id, thread, message)
+            # An opening's delivery lands a row already written, whose new
+            # work its writing recorded (`open_workspace/2`): the send is
+            # the person's, the line may be Aqua's, and neither clears how
+            # the work ended since.
+            thread =
+              if Map.get(attrs, :opening_id),
+                do: thread,
+                else: posted!(athanor_id, thread, message)
 
             row =
               case Map.get(attrs, :opening_id) do
@@ -388,8 +400,18 @@ defmodule Arca.TurnStorage do
 
             turn =
               case opens do
-                nil -> steered
-                %{} = t -> open_turn!(actor, thread, row, t, Map.get(attrs, :reply_address))
+                nil ->
+                  steered
+
+                %{} = t ->
+                  open_turn!(
+                    actor,
+                    thread,
+                    row,
+                    Map.fetch!(message, :sent_by),
+                    t,
+                    Map.get(attrs, :reply_address)
+                  )
               end
 
             if batch, do: Arca.Cards.carried!(actor, thread, row, batch)
@@ -571,6 +593,7 @@ defmodule Arca.TurnStorage do
          %Prima.Actor{athanor_id: athanor_id} = actor,
          %Thread{} = thread,
          %Message{} = row,
+         sent_by,
          attrs,
          reply_address
        ) do
@@ -587,7 +610,7 @@ defmodule Arca.TurnStorage do
           message_id: row.id,
           agent: Map.get(attrs, :agent),
           requested_by: Map.get(attrs, :requested_by),
-          sent_by: row.sent_by,
+          sent_by: sent_by,
           asking_thread_id: Map.get(address, :asking_thread_id),
           request_id: Map.get(address, :request_id),
           model: Map.get(attrs, :model),
@@ -717,8 +740,12 @@ defmodule Arca.TurnStorage do
     turn of `:daily_id` that must still be open and hold that fence
     (`{:error, :superseded}`, `{:error, :not_open}`); absent when the
     person opens it.
-  - `:opening` — the opening row: `:id`, `:author`, `:content` (the
-    ask) and `:payload` (its envelope). It is sent by the person.
+  - `:opening` — the opening row: `:id`, `:author` and `:sent_by` (who
+    wrote it: the person in their own session, or the soul from its
+    daily turn), `:content` (the ask) and `:payload` (its envelope,
+    whose `"asked_by"` names the person who asked). A further opening
+    the person wrote clears how the thread's work ended, as their post
+    does (`posted!/3`); one the soul wrote leaves it as it was.
   - `:pointer` — the pointer row on the daily thread: `:author`,
     `:sent_by`, `:content`, `:payload`.
   - `:files` — called with the workspace thread's and the opening's ids
@@ -801,7 +828,7 @@ defmodule Arca.TurnStorage do
           case locked_thread!(athanor_id, workspace_id) do
             %Thread{kind: "workspace"} = workspace ->
               new_work!(actor, workspace)
-              {reopened!(athanor_id, workspace), files!(attrs, workspace.id, opening.id)}
+              {posted!(athanor_id, workspace, opening), files!(attrs, workspace.id, opening.id)}
 
             %Thread{} ->
               Arca.Repo.rollback(:not_a_workspace)
@@ -818,7 +845,7 @@ defmodule Arca.TurnStorage do
         id: opening.id,
         kind: "opening",
         author: opening.author,
-        sent_by: "person",
+        sent_by: Map.fetch!(opening, :sent_by),
         content: opening.content,
         payload: payload
       })
@@ -858,7 +885,8 @@ defmodule Arca.TurnStorage do
     end
   end
 
-  # New work in a workspace thread, a person's post or a further opening:
+  # New work in a workspace thread, a person's post or a further opening
+  # the person wrote (`posted!/3`):
   # how its work ended no longer ends it. The caller's transaction asks
   # the rule once the new work's row is written (`settle_work!/2`).
   # arca:db-raise-ok inside the caller's transaction
@@ -1242,9 +1270,11 @@ defmodule Arca.TurnStorage do
   # read in the caller's locking transaction, in the thread's own
   # serialized order and by no clock: a person's post or a further opening
   # stands after it in the thread's sequence, or the thread holds how its
-  # work ended (`workspace_outcome`). Each opening and each post of the
-  # person's clears that (`reopened!/2`), so one present now was written
-  # after the latest of them: Aqua's report, a stop or an error since.
+  # work ended (`workspace_outcome`). Each post and each further opening
+  # of the person's clears that (`posted!/3`), so one present now was
+  # written after the latest of them (Aqua's report, a stop or an error
+  # since) or stands from before an opening Aqua wrote, which leaves it
+  # as it was: a refused line of Aqua's reports nothing over it.
   # arca:db-raise-ok inside the caller's transaction
   defp moved_past?(athanor_id, %Thread{id: workspace_id} = workspace, %Message{} = opening) do
     not is_nil(workspace.workspace_outcome) or
@@ -1703,7 +1733,8 @@ defmodule Arca.TurnStorage do
 
   defp page_call?(_athanor_id, %Turn{}), do: false
 
-  # A person's post in a finished workspace thread opens it again.
+  # A person's post in a finished workspace thread, or a further opening
+  # the person wrote, opens it again; a line Aqua wrote does not.
   # arca:db-raise-ok inside the caller's transaction
   defp posted!(athanor_id, %Thread{kind: "workspace"} = thread, %{sent_by: "person"}),
     do: reopened!(athanor_id, thread)
@@ -1898,7 +1929,10 @@ defmodule Arca.TurnStorage do
           bound!(attrs, work_id)
           if Map.get(attrs, :join_only), do: Arca.Repo.rollback(:nothing_to_join)
           written = row.(nil)
-          turn = open_turn!(actor, thread, written, Map.fetch!(attrs, :turn), nil)
+
+          turn =
+            open_turn!(actor, thread, written, written.sent_by, Map.fetch!(attrs, :turn), nil)
+
           %{message: %{written | turn_id: turn.id}, turn: turn, joined: false}
 
         :busy ->
@@ -3921,8 +3955,10 @@ defmodule Arca.TurnStorage do
 
   # The kinds of row a turn's agent writes that are posts of a turn, never
   # its own words: a workspace thread's report, which Aqua writes on the
-  # daily thread, opening a turn of Aqua's or joining the one that runs.
-  @handed_in ~w(report)
+  # daily thread, opening a turn of Aqua's or joining the one that runs,
+  # and a workspace thread's opening, which Aqua writes from its daily
+  # turn, opening a turn of Aqua's in that workspace thread.
+  @handed_in ~w(report opening)
 
   @doc """
   Whether `row`, of a turn whose agent is `agent`, is a post: written into

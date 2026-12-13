@@ -1161,6 +1161,38 @@ defmodule Aqua.ProgramTest do
       refute_receive {:session, "send", _wire, _fields}, 500
     end
 
+    test "an opening Aqua wrote opens Aqua's turn in the workspace thread, whose program is " <>
+           "handed it once, as the post of the person who asked",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      workspace = workspace!(ctx, thread, %{author: Prima.Author.agent(), sent_by: "aqua"})
+      [opening] = Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), workspace.id)
+
+      {:ok, %{turn: turn}} =
+        Tape.accept(ctx, workspace.id, %{
+          message: %{author: ctx.user_id, sent_by: "person", content: opening.content},
+          opening_id: opening.id,
+          turn: %{agent: "aqua", requested_by: ctx.user_id}
+        })
+
+      assert %{message_id: opening_id, sent_by: "person"} = turn
+      assert opening_id == opening.id
+
+      {:ok, turn} =
+        TurnStorage.pin_program(Sanctum.Context.actor(ctx), turn.id, row.id, %{fence: turn.fence})
+
+      loop = run(ctx, turn)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, turn)
+
+      say(fake, row, accepted(input))
+      say(fake, row, idle(turn, [input.id]))
+
+      assert :completed = Task.await(loop, 30_000)
+      assert [carried] = inputs(ctx, turn)
+      assert step_fields(carried) == input_fields("post", opening.id, "ok")
+    end
+
     test "one the program refused reaches its resumed session as context with the next " <>
            "question, though Aqua wrote it",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
@@ -9329,19 +9361,21 @@ defmodule Aqua.ProgramTest do
 
   # A workspace thread opened from the daily thread `daily`, whose reports
   # land there.
-  defp workspace!(ctx, daily) do
+  defp workspace!(ctx, daily, writer \\ nil) do
+    writer = writer || %{author: ctx.user_id, sent_by: "person"}
+
     {:ok, %{workspace: workspace}} =
       TurnStorage.open_workspace(Sanctum.Context.actor(ctx), %{
         daily_id: daily.id,
         id: Prima.UUID7.generate_id("thread"),
         title: "Tip calculator app",
         opened_from: "msg_ask",
-        opening: %{
-          id: Prima.UUID7.generate_id("msg"),
-          author: ctx.user_id,
-          content: "build a tip calculator",
-          payload: %{"ask" => "build a tip calculator"}
-        },
+        opening:
+          Map.merge(writer, %{
+            id: Prima.UUID7.generate_id("msg"),
+            content: "build a tip calculator",
+            payload: %{"ask" => "build a tip calculator", "asked_by" => ctx.user_id}
+          }),
         pointer: %{author: "aqua", sent_by: "aqua", content: "Tip calculator app", payload: %{}},
         files: fn _thread, _message -> {:ok, []} end,
         person_id: ctx.user_id,

@@ -6,13 +6,20 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
+	"os/signal"
+	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/cyfr/codex/internal/access"
 )
 
 // An interrupt during cyfr up's docker compose up keeps the lock until the
@@ -108,5 +115,70 @@ func TestUpInterruptedOnACYFRNoOneIsSetUpOnNamesTheSetupLink(t *testing.T) {
 		result <- err
 	case <-time.After(5 * time.Second):
 		t.Fatal("cyfr up did not end after compose")
+	}
+}
+
+// A signal that arrives after the reads, during the AppArmor profile's
+// check, is seen as the stop begins: nothing stops, nothing is
+// snapshotted, and the update ends as interrupted before anything stopped.
+func TestUpdateOnASignalBeforeTheStopStopsNothing(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
+		t.Run(sig.String(), func(t *testing.T) {
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			appArmorOn(t, name)
+			loaded := machine.appArmorLoaded
+			machine.appArmorLoaded = func(n string) (bool, bool) {
+				if err := syscall.Kill(os.Getpid(), sig); err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case <-ctx.Done():
+				case <-time.After(10 * time.Second):
+					t.Fatal("the signal never arrived")
+				}
+				return loaded(n)
+			}
+			out, err := s.run(ctx)
+			if ctx.Err() == nil {
+				t.Fatal("the update never checked the profile")
+			}
+			if !errors.Is(err, errUpdateInterrupted) {
+				t.Fatalf("update answered %v\n%s", err, out)
+			}
+			s.nothingStopped()
+			s.noBackups()
+			s.composeUnchanged()
+		})
+	}
+}
+
+// A signal that arrives after the snapshot, while the update lists this
+// project's containers or networks, is seen as the switch begins: the old
+// stack starts again on the compose file as it was, the snapshot kept
+// complete, and the release is not switched.
+func TestUpdateOnASignalBeforeTheSwitchSwitchesNothing(t *testing.T) {
+	for _, step := range []string{"containers-", "network-ls-"} {
+		t.Run(step, func(t *testing.T) {
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+			defer stop()
+			s.signalDuring(ctx, step+access.ProjectName(s.project))
+			out, err := s.run(ctx)
+			if ctx.Err() == nil {
+				t.Fatal("the signal never arrived")
+			}
+			if err == nil || !strings.Contains(err.Error(), "interrupted before the switch") {
+				t.Fatalf("update answered %v\n%s", err, out)
+			}
+			if log := s.log(); !slices.Equal(log[len(log)-2:], started("update")) {
+				t.Errorf("the old stack was not started again:\n%s", strings.Join(log, "\n"))
+			}
+			s.composeUnchanged()
+			if got, err := os.ReadFile(filepath.Join(s.snapshotDir(), "snapshot.json")); err != nil || !bytes.Contains(got, []byte(`"complete": true`)) {
+				t.Errorf("the snapshot is not complete: %s (%v)", got, err)
+			}
+		})
 	}
 }

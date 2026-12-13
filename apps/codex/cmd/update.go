@@ -540,6 +540,14 @@ type serviceStop struct {
 	took    time.Duration
 }
 
+// signalled is whether a signal has ended the update (ctx is Main's signal
+// context). The ceremony asks it after each step before the switch, and
+// last thing before each step that is not taken back cheaply: the stop,
+// before which an interrupt leaves everything running, and the switch,
+// before which it starts the old stack again. From the switch on the
+// update finishes.
+func (u *updater) signalled() bool { return u.ctx.Err() != nil }
+
 // run is the ceremony, from the pre-stop reads to the report, under the
 // stack's lock, with the manifest and the compose plan in hand.
 func (u *updater) run() error {
@@ -549,12 +557,12 @@ func (u *updater) run() error {
 	steps := []func() error{u.readConfig, u.placeDatabase, u.fetchScaffold, u.pull, u.readRoster, u.checkKept, u.checkRoom}
 	for _, step := range steps {
 		if err := step(); err != nil {
-			if u.ctx.Err() != nil {
+			if u.signalled() {
 				return fmt.Errorf("%w; %s", u.interrupted(), u.composeAsRead())
 			}
 			return err
 		}
-		if u.ctx.Err() != nil {
+		if u.signalled() {
 			return fmt.Errorf("%w; %s", u.interrupted(), u.composeAsRead())
 		}
 	}
@@ -569,6 +577,12 @@ func (u *updater) run() error {
 	}
 	if err != nil {
 		return err
+	}
+	// The stop begins here, with the cancel of a waiting join, and is
+	// not taken back cheaply: the last look for an interrupt before it,
+	// so one that arrived during the profile's offer stops nothing.
+	if u.signalled() {
+		return fmt.Errorf("%w; %s", u.interrupted(), u.composeAsRead())
 	}
 	// A join waiting for approval would enrol the machine while the stack
 	// is down for the update, so it is cancelled first.
@@ -590,13 +604,13 @@ func (u *updater) run() error {
 	if err := u.stop(); err != nil {
 		return u.restartOld(err)
 	}
-	if u.ctx.Err() != nil {
+	if u.signalled() {
 		return u.restartOld(errors.New("cyfr update was interrupted during the stop"))
 	}
 	if err := u.rereadOffline(); err != nil {
 		return u.restartOld(err)
 	}
-	if u.ctx.Err() != nil {
+	if u.signalled() {
 		return u.restartOld(errors.New("cyfr update was interrupted during the offline roster read"))
 	}
 	if err := u.planEnv(); err != nil {
@@ -617,7 +631,7 @@ func (u *updater) run() error {
 		}
 		return fmt.Errorf("The snapshot failed: %v.\nThe stack is left stopped and %s; %s. Fix the cause and run 'cyfr update' again, or start the old stack with 'cyfr up'", u.redactor().Text(err.Error()), u.composeAsRead(), where)
 	}
-	if u.ctx.Err() != nil {
+	if u.signalled() {
 		return u.restartOld(fmt.Errorf("cyfr update was interrupted during the snapshot (complete at %s)", u.snapshot))
 	}
 	newCompose, _ := u.scaffold.File("docker-compose.yml")
@@ -626,6 +640,13 @@ func (u *updater) run() error {
 	}
 	if err := u.removeNetworks(newCompose, "release "+u.version); err != nil {
 		return u.restartOld(err)
+	}
+	// The switch begins here, with the release of the hold, and is not
+	// taken back cheaply: the last look for an interrupt before it, so one
+	// that arrived while the containers and networks the new release does
+	// not use were removed starts the old stack again.
+	if u.signalled() {
+		return u.restartOld(fmt.Errorf("cyfr update was interrupted before the switch (the snapshot is complete at %s)", u.snapshot))
 	}
 	// From the switch on the old stack never starts over a database the
 	// new release may have migrated, so no recovery may start it: the hold
@@ -650,7 +671,7 @@ func (u *updater) run() error {
 	}
 	retireAppArmor(u.out, u.oldAppArmor)
 	u.report()
-	if u.ctx.Err() != nil {
+	if u.signalled() {
 		fmt.Fprintln(u.out, "An interrupt arrived during the switch; the switch and the start ran to their end, so the stack is not left half-switched.")
 	}
 	return u.servedLocally

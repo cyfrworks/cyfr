@@ -34,6 +34,20 @@ defmodule PrismWeb.VaultLiveTest do
     |> Enum.map(&(&1 |> LazyHTML.text() |> String.replace(~r/\s+/, " ") |> String.trim()))
   end
 
+  # The create form's name, fields and hosts placeholders, by field name.
+  defp placeholders(view) do
+    view
+    |> element("#vault-create-form")
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query(~s([name="name"], [name="fields"], [name="destination_hosts"]))
+    |> Map.new(fn field ->
+      [name] = LazyHTML.attribute(field, "name")
+      [placeholder] = LazyHTML.attribute(field, "placeholder")
+      {name, placeholder}
+    end)
+  end
+
   # The create form's kinds, as `{value, words}` per option.
   defp kind_options(view) do
     view
@@ -217,6 +231,175 @@ defmodule PrismWeb.VaultLiveTest do
              "CYFR attaches it to requests bound for the entry&#39;s destination"
 
     assert has_element?(view, ~s([data-test="entry-disclosure"]), "disclosed: reagents read it")
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "a need's reference opens the create form with its field, host and reason as hints, " <>
+         "nothing filled in",
+       %{conn: conn} do
+    user = test_user()
+    conn = log_in_user(conn, user)
+
+    {:ok, _} =
+      Compendium.Registry.publish_bytes(
+        seated_ctx(user),
+        Cyfr.Test.Guests.wasm(:chat_fixture),
+        %{
+          name: "hinted",
+          version: "2.0.4",
+          description: "A model reagent",
+          manifest:
+            Jason.encode!(%{
+              "needs" => %{
+                "api_key" => %{
+                  "type" => "api_key:openrouter.ai",
+                  "reason" => "to call the OpenRouter API with your key",
+                  "fields" => ["OPENROUTER_API_KEY"],
+                  "hosts" => ["openrouter.ai"],
+                  "attach" => %{
+                    "in" => "header",
+                    "name" => "Authorization",
+                    "template" => "Bearer {value}"
+                  }
+                }
+              },
+              "caps" => %{"egress" => %{"domains" => ["openrouter.ai"]}}
+            })
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:chat_fixture)
+      )
+
+    {view, _html} = mount_athanor(conn, "/vault?need=r:local.hinted:2.0.4")
+
+    assert texts(view, ~s(#vault-create-form [data-test="need-hint"])) == [
+             "r:local.hinted:2.0.4 asks for a key: to call the OpenRouter API with your key",
+             "It reads the field OPENROUTER_API_KEY.",
+             "It sends the key to openrouter.ai."
+           ]
+
+    # A hint is no value: every field is empty, and disclosure is off.
+    for field <- ~w(name provider_hint destination_hosts destination_port destination_methods
+                    destination_paths) do
+      refute view |> element(~s(#vault-create-form input[name="#{field}"])) |> render() =~
+               ~r/value="[^"]+"/
+    end
+
+    # The placeholders are the need's, never the generic examples.
+    assert placeholders(view) == %{
+             "destination_hosts" => "openrouter.ai",
+             "fields" => "OPENROUTER_API_KEY=…",
+             "name" => "My hinted key"
+           }
+
+    assert texts(view, ~s(#vault-create-form textarea[name="fields"])) == [""]
+    refute has_element?(view, ~s(#vault-create-form input[name="disclose"][checked]))
+
+    # A reference that does not resolve opens the plain form.
+    {plain, _html} = mount_athanor(conn, "/vault?need=r:local.nothing-here:1.0.0")
+    assert has_element?(plain, "#vault-create-form")
+    refute has_element?(plain, ~s([data-test="need-hint"]))
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  # A reagent of `version` whose one need asks for `field` at `host`.
+  defp hinted!(ctx, version, field, host) do
+    {:ok, _} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:chat_fixture),
+        %{
+          name: "hinted",
+          version: version,
+          description: "A model reagent",
+          manifest:
+            Jason.encode!(%{
+              "needs" => %{
+                "api_key" => %{
+                  "type" => "api_key:#{host}",
+                  "reason" => "to call it with your key",
+                  "fields" => [field],
+                  "hosts" => [host],
+                  "attach" => %{
+                    "in" => "header",
+                    "name" => "Authorization",
+                    "template" => "Bearer {value}"
+                  }
+                }
+              },
+              "caps" => %{"egress" => %{"domains" => [host]}}
+            })
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:chat_fixture)
+      )
+
+    :ok
+  end
+
+  test "a reference with no version hints the need of the newest version installed, the one " <>
+         "a run by that name uses",
+       %{conn: conn} do
+    user = test_user()
+    conn = log_in_user(conn, user)
+    :ok = hinted!(seated_ctx(user), "2.0.4", "OLD_API_KEY", "old.example")
+    :ok = hinted!(seated_ctx(user), "2.0.5", "NEW_API_KEY", "new.example")
+
+    {view, _html} = mount_athanor(conn, "/vault?need=r:local.hinted")
+
+    assert texts(view, ~s(#vault-create-form [data-test="need-hint"])) == [
+             "r:local.hinted:2.0.5 asks for a key: to call it with your key",
+             "It reads the field NEW_API_KEY.",
+             "It sends the key to new.example."
+           ]
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "a tincture's reference hints nothing: the form opens plain", %{conn: conn} do
+    user = test_user()
+    conn = log_in_user(conn, user)
+
+    manifest =
+      Jason.encode!(%{
+        "name" => "poster",
+        "version" => "1.0.0",
+        "publisher" => "acme",
+        "tincture" => %{"entry" => "index.html"},
+        "needs" => %{
+          "api_key" => %{
+            "type" => "api_key:poster.example",
+            "reason" => "to post",
+            "fields" => ["POSTER_KEY"],
+            "hosts" => ["poster.example"]
+          }
+        },
+        "caps" => %{"egress" => %{"domains" => ["poster.example"]}}
+      })
+
+    tar = Path.join(System.tmp_dir!(), "vault-poster-#{System.unique_integer([:positive])}.tar")
+    on_exit(fn -> File.rm(tar) end)
+
+    :ok =
+      :erl_tar.create(String.to_charlist(tar), [
+        {~c"cyfr-manifest.json", manifest},
+        {~c"index.html", "<html></html>"}
+      ])
+
+    {:ok, _} =
+      Compendium.Registry.publish_tincture_archive(
+        seated_ctx(user),
+        :zlib.gzip(File.read!(tar)),
+        %{
+          name: "poster",
+          version: "1.0.0",
+          publisher: "acme",
+          manifest: manifest
+        }
+      )
+
+    {view, _html} = mount_athanor(conn, "/vault?need=t:acme.poster:1.0.0")
+    assert has_element?(view, "#vault-create-form")
+    assert texts(view, ~s([data-test="need-hint"])) == []
+    refute render(view) =~ "POSTER_KEY"
     Cyfr.Test.Sandbox.end_views()
   end
 
@@ -1038,13 +1221,25 @@ defmodule PrismWeb.VaultLiveTest do
       assert has_element?(view, share_button(market), "Share")
       refute has_element?(view, share_button(disclosed))
       refute has_element?(view, share_button(open_ended))
-      assert has_element?(view, ~s([data-test="shared-by-you-none"]), "You share no key.")
 
-      # True whatever a recipient uses the key in: no kind is named.
+      assert has_element?(
+               view,
+               ~s([data-test="shared-by-you-none"]),
+               "You share no key or tincture."
+             )
+
+      # Keys and tinctures are both shared here, and the machine's
+      # operator is the one who can read a key (`legal_live.ex`).
       assert has_element?(
                view,
                ~s([data-test="shared-by-you"] p),
-               "Keys of yours that others on this CYFR may use in what they run."
+               "Keys and tinctures of yours that others on this CYFR may use."
+             )
+
+      assert has_element?(
+               view,
+               ~s([data-test="shared-by-you"] p),
+               "No one sees a key but whoever runs the machine this CYFR runs on"
              )
 
       view |> element(share_button(market)) |> render_click()
@@ -1469,7 +1664,7 @@ defmodule PrismWeb.VaultLiveTest do
       terry_view |> element(revoke) |> render_click()
 
       assert ask_card(terry_view) == %{
-               title: "Revoke this share?",
+               title: "Revoke the share of market key, shared with #{traders_name(traders)}?",
                sentence:
                  "The next request through it is refused, and what was allowed to use it asks " <>
                    "again.",
@@ -1530,16 +1725,66 @@ defmodule PrismWeb.VaultLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # A tincture of the owner's own athanor, `t:local.<name>`, as the
+    # A revoke takes the share its dialog named: one moved in another tab
+    # while the dialog stood open, with a new share taking the audience it
+    # left, is refused as changed, nothing is revoked, and the dialog asks
+    # again naming the share as it now is.
+    test "a revoke takes the share its dialog named, and one moved since is refused and " <>
+           "asked again as it is" do
+      %{terry: terry, traders: traders} = traders!()
+      market = key!(terry, "market key", @market)
+      moving = share!(terry, market, %{"audience" => "everyone"})
+      {view, _} = vault!(terry)
+
+      view |> element(by_you(moving) <> ~s( [data-test="share-revoke"])) |> render_click()
+      assert ask_card(view).title == "Revoke the share of market key, shared with everyone?"
+
+      assert {:ok, _} =
+               Sanctum.Gate.call_external("share", terry.ctx, %{
+                 "action" => "set_audience",
+                 "share_id" => moving.id,
+                 "expected" => %{"audience" => "everyone"},
+                 "audience" => "thread",
+                 "thread_id" => traders.id
+               })
+
+      replacement = share!(terry, market, %{"audience" => "everyone"})
+
+      wait_until(
+        fn ->
+          has_element?(view, by_you(replacement)) and
+            has_element?(view, by_you(moving), traders_name(traders))
+        end,
+        2_000,
+        "both shares"
+      )
+
+      assert ask_card(view).title == "Revoke the share of market key, shared with everyone?"
+      answer_ask(view)
+
+      assert render(view) =~ "The share changed since it was shown, so nothing was revoked."
+      refute has_element?(view, by_you(moving) <> ~s([data-status="revoked"]))
+      refute has_element?(view, by_you(replacement) <> ~s([data-status="revoked"]))
+
+      assert ask_card(view).title ==
+               "Revoke the share of market key, shared with #{traders_name(traders)}?"
+
+      answer_ask(view)
+      assert has_element?(view, by_you(moving) <> ~s([data-status="revoked"]))
+      refute has_element?(view, by_you(replacement) <> ~s([data-status="revoked"]))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A tincture of the owner's own athanor, `t:<publisher>.<name>`, as the
     # registry holds one installed.
-    defp vault_tincture!(%{ctx: ctx}, name) do
+    defp vault_tincture!(%{ctx: ctx}, name, publisher \\ "local") do
       actor = Sanctum.Context.actor(ctx)
       now = DateTime.utc_now()
 
       manifest = %{
         "name" => name,
         "version" => "1.0.0",
-        "publisher" => "local",
+        "publisher" => publisher,
         "tincture" => %{"entry" => "index.html"}
       }
 
@@ -1556,15 +1801,99 @@ defmodule PrismWeb.VaultLiveTest do
           size: 100,
           exports: "[]",
           manifest: Jason.encode!(manifest),
-          publisher: "local",
-          publisher_id: "local|local|vault",
+          publisher: publisher,
+          publisher_id: "#{publisher}|#{publisher}|vault",
           source: "filesystem",
           signature_verified: false,
           inserted_at: now,
           updated_at: now
         })
 
-      "t:local." <> name
+      "t:#{publisher}." <> name
+    end
+
+    # The revoke dialog's name for a share: the card Revoke asks on, on a
+    # page of its own.
+    defp revoke_title(person, share) do
+      {view, _} = vault!(person)
+      view |> element(by_you(share) <> ~s( [data-test="share-revoke"])) |> render_click()
+      ask_card(view).title
+    end
+
+    # Two tinctures of one name from two publishers: each share's line and
+    # dialog name its publisher, so neither reads as the other.
+    test "two shared tinctures of one name are told apart by their publishers, the row and " <>
+           "the dialog alike" do
+      %{terry: terry} = traders!()
+
+      [local, acme] =
+        for reference <- [
+              vault_tincture!(terry, "atlas"),
+              vault_tincture!(terry, "atlas", "acme")
+            ] do
+          {:ok, %{share: share}} =
+            Sanctum.TestContext.confirming(
+              terry.ctx,
+              &Sanctum.Gate.call_external("share", &1, %{
+                "action" => "create",
+                "tincture" => reference,
+                "audience" => "everyone"
+              })
+            )
+
+          share
+        end
+
+      {view, _} = vault!(terry)
+
+      for {share, named} <- [{local, "local.atlas"}, {acme, "acme.atlas"}] do
+        assert texts(view, by_you(share) <> ~s( [data-test="share-line"])) ==
+                 ["the tincture #{named}, shared with everyone, 0 today, no cap"]
+
+        assert revoke_title(terry, share) ==
+                 "Revoke the share of the tincture #{named}, shared with everyone?"
+      end
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A key shared with two threads its owner has since left, others still
+    # in them: the owner reads neither thread, so each share is named by
+    # what it recorded when made, and the two never read alike.
+    test "two shares with threads their owner has left are told apart without reading either " <>
+           "thread" do
+      %{terry: terry, traders: traders, alice: alice} = traders!()
+      instance = Arca.Test.SuiteBoot.instance()
+      owner = terry.user.user_id
+      {:ok, buyers} = Sanctum.SharedThreads.create(instance, owner, "Buyers")
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(instance, owner, buyers.id, user_id: alice.user.user_id)
+
+      market = key!(terry, "market key", @market)
+
+      [first, second] =
+        for chat <- [traders, buyers] do
+          share = share!(terry, market, %{"audience" => "thread", "thread_id" => chat.id})
+          {:ok, %{ended: false}} = Sanctum.SharedThreads.leave(instance, owner, chat.id)
+          share
+        end
+
+      {view, _} = vault!(terry)
+      made = Calendar.strftime(first.created_at, "%-d %B")
+
+      for {share, nth} <- [{first, 1}, {second, 2}] do
+        named = "market key, shared on #{made} with a thread you are no longer in (#{nth} of 2)"
+
+        assert texts(view, by_you(share) <> ~s( [data-test="share-line"])) ==
+                 [named <> ", 0 today, no cap"]
+
+        assert revoke_title(terry, share) == "Revoke the share of #{named}?"
+        refute render(view) =~ "Traders"
+        refute render(view) =~ "Buyers"
+      end
+
+      Cyfr.Test.Sandbox.end_views()
     end
 
     test "a tincture's share names its tincture on its row; widened there it is asked with " <>
@@ -1739,19 +2068,48 @@ defmodule PrismWeb.VaultLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "the entries' Name column stays in view while the table scrolls sideways" do
+    test "no column stays over a row's status and actions while the table scrolls sideways" do
       %{terry: terry} = traders!()
       _market = key!(terry, "market key", @market)
       {view, _} = vault!(terry)
 
-      assert texts(view, "table th.sticky") == ["Name"]
+      assert texts(view, "table th") ==
+               ["Name", "Kind", "Holds", "Goes to", "Status", "Actions"]
 
-      assert view
-             |> render()
-             |> LazyHTML.from_fragment()
-             |> LazyHTML.query("table td.sticky [data-test=entry-name] span.font-medium")
-             |> Enum.map(&LazyHTML.text/1) == ["market key"]
+      assert texts(view, "table .sticky") == []
+      Cyfr.Test.Sandbox.end_views()
+    end
 
+    test "Rotate opens its form in the entry's row, focused, and a renamed field is refused " <>
+           "before anything is asked" do
+      %{terry: terry} = traders!()
+      market = key!(terry, "market key", @market)
+      {view, _} = vault!(terry)
+
+      render_click(view, "show_rotate", %{"id" => market.id})
+      row = ~s(table td [data-test="entry-name"][data-id="#{market.id}"])
+      rotate = "#vault-rotate-form-" <> market.id
+      assert has_element?(view, row <> " " <> rotate)
+      # Focus lands on the form's own field: a focus with no target is the
+      # element it is mounted on.
+      [mounted] =
+        view
+        |> element(rotate <> " textarea")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.attribute("phx-mounted")
+
+      assert Jason.decode!(mounted) == [["focus", %{}]]
+      assert texts(view, rotate <> " label") |> hd() =~ "(MARKET_KEY)"
+
+      html = view |> form(rotate, %{"fields" => "API key=mk-renamed"}) |> render_submit()
+
+      assert html =~
+               "Rotate failed: field_names_changed: a rotation replaces values only; each " <>
+                 "field keeps its name"
+
+      refute html =~ "use rebind"
+      assert open_records(terry.ctx) == []
       Cyfr.Test.Sandbox.end_views()
     end
 

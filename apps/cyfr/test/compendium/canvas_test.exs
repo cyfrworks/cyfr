@@ -964,7 +964,12 @@ defmodule Compendium.CanvasTest do
       {:ok, _} = activate(ctx, v1, trial!(ctx, v1).frame)
       v2 = write!(ctx)
       {:ok, _} = activate(ctx, v2, trial!(ctx, v2).frame)
-      {:ok, %{removed_with: []}} = Compendium.Registry.delete(ctx, @name, v1, "local", "t")
+
+      {:ok, %{removed_with: []}} =
+        Compendium.Registry.delete(ctx, @name, v1, "local", "t", %{
+          registrations: [],
+          answers: true
+        })
 
       %{document: before, revision: revision} = versions!(ctx)
       assert %{working: ^v2, kept: ^v1} = before

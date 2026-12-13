@@ -642,9 +642,10 @@ fn args ->
             turn: %{id: turn.id, fence: turn.fence},
             opening: %{
               id: opening_id,
-              author: ctx.user_id,
+              author: Prima.Author.agent(),
+              sent_by: "aqua",
               content: ask,
-              payload: %{"ask" => ask}
+              payload: %{"ask" => ask, "asked_by" => ctx.user_id}
             },
             pointer: %{author: "aqua", sent_by: "aqua", content: title, payload: %{}},
             files: fn _thread, _opening -> {:ok, []} end,
