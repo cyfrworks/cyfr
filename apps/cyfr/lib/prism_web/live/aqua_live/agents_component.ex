@@ -601,7 +601,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           {:noreply,
            socket
            |> assign(:pulling, ref)
-           |> update(:said, &Map.delete(&1, {:canvas, ref}))
+           |> update(:said, &(&1 |> Map.delete({:canvas, ref}) |> Map.delete(:canvas_pulled)))
            |> start_async(
              :canvas_pull,
              fn ->
@@ -795,13 +795,14 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   def handle_async(:judgement, {:exit, _reason}, socket), do: {:noreply, socket}
 
   # A canvas pull ended, in the focus it was pressed in: the settings are
-  # read again, so a canvas it brought is a choice, and a refusal is said
-  # beside the row it was pressed on, the choice left as it was.
+  # read again, so a canvas it brought is a choice, its receipt is said
+  # below the offers, and a refusal is said beside the row it was pressed
+  # on, the choice left as it was.
   def handle_async(:canvas_pull, {:ok, {tag, ref, result}}, socket) do
     CyfrWeb.ContextGuard.deliver(assign(socket, :pulling, nil), tag, fn socket ->
       socket =
         case result do
-          {:ok, _pulled} -> socket
+          {:ok, pulled} -> say(socket, :canvas_pulled, :pulled, PrismWeb.PullReceipt.read(pulled))
           {:error, reason} -> say(socket, {:canvas, ref}, :error, error_message(reason))
         end
 
@@ -2255,7 +2256,16 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   attr :said, :any, default: nil
 
-  # What a press beside it caused, said beside that button.
+  # What a press beside it caused, said beside that button: a pull's
+  # receipt as its owner answered it (`PrismWeb.PullReceipt`), or a line.
+  defp notice(%{said: {:pulled, receipt}} = assigns) do
+    assigns = assign(assigns, :receipt, receipt)
+
+    ~H"""
+    <PrismWeb.PullReceipt.receipt receipt={@receipt} class="text-[11px] text-gray-300" />
+    """
+  end
+
   defp notice(%{said: {kind, _text}} = assigns) do
     assigns = assign(assigns, :kind, kind)
 
@@ -3466,6 +3476,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
               <.notice said={@said[{:canvas, offer.ref}]} />
             </div>
           </div>
+          <%!-- What the last canvas pull pulled, below the offers: the offer
+            it answered leaves the list once its canvas is held. --%>
+          <.notice said={@said[:canvas_pulled]} />
         </div>
       </details>
     </div>

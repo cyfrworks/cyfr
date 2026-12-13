@@ -178,23 +178,37 @@ defmodule Aqua.Loop.CatalogReadThreadsTest do
   end
 
   describe "a registry mutation" do
-    for {action, args} <- [
-          {"tokens_revoke", %{"slug" => "acme", "token_id" => "tok_1"}},
-          {"report", %{"category" => "spam", "details" => "junk", "target_namespace" => "acme"}}
-        ] do
-      test "registry.#{action} the soul is offered is made", %{ctx: ctx, thread: thread} do
-        action = unquote(action)
-        args = unquote(Macro.escape(args))
-        soul!(ctx, %{"tools_add" => ["registry.#{action}"]})
-        script!([calls([{"c1", "registry", Map.put(args, "action", action)}]), reply("done")])
+    test "registry.tokens_revoke the soul is offered is made", %{ctx: ctx, thread: thread} do
+      soul!(ctx, %{"tools_add" => ["registry.tokens_revoke"]})
 
-        # The call is made: no push token is held here, so the registry is
-        # never reached and the handler answers the refusal.
-        ran = accept!(ctx, thread, "@aqua do it")
-        assert :completed = run(ctx, ran)
-        assert %{outcome: "error", content: content} = step_result(ctx, ran, "c1")
-        assert content =~ "no push token"
-      end
+      script!([
+        calls([
+          {"c1", "registry",
+           %{"action" => "tokens_revoke", "slug" => "acme", "token_id" => "tok_1"}}
+        ]),
+        reply("done")
+      ])
+
+      # The call is made: no push token is held here, so the registry is
+      # never reached and the handler answers the refusal.
+      ran = accept!(ctx, thread, "@aqua do it")
+      assert :completed = run(ctx, ran)
+      assert %{outcome: "error", content: content} = step_result(ctx, ran, "c1")
+      assert content =~ "no push token"
+    end
+
+    # A report is filed from a person's own session alone: Aqua's chain,
+    # even with the tool added to the soul, is refused before the handler.
+    test "registry.report from Aqua's chain is refused as not reachable from it",
+         %{ctx: ctx, thread: thread} do
+      soul!(ctx, %{"tools_add" => ["registry.report"]})
+      args = %{"category" => "spam", "details" => "junk", "target_namespace" => "acme"}
+      script!([calls([{"c1", "registry", Map.put(args, "action", "report")}]), reply("done")])
+
+      ran = accept!(ctx, thread, "@aqua do it")
+      assert :completed = run(ctx, ran)
+      assert %{outcome: "error", content: content} = step_result(ctx, ran, "c1")
+      assert content =~ "not reachable from a running chain"
     end
   end
 

@@ -401,10 +401,13 @@ type Destroy struct {
 // Destroys holds each operation that declares what it destroys, by
 // tool.action.
 var Destroys = map[string]Destroy{
-	"door.clear_admin":  {Arg: "person", Sentence: "They no longer change this CYFR's settings for everyone on it, and keep their account here.", Labels: map[string]string{}},
-	"invitation.revoke": {Arg: "invitation_id", Sentence: "Its link admits no one from now on.", Labels: map[string]string{}},
-	"key.revoke":        {Arg: "name", Sentence: "Anything that calls this CYFR with it is refused from now on, and a revoked key never works again.", Labels: map[string]string{}},
-	"webhook.revoke":    {Arg: "name", Sentence: "Its address stops accepting POSTs now, whichever secret signs them, and a revoked webhook is never turned on again.", Labels: map[string]string{}},
+	"door.clear_admin":        {Arg: "person", Sentence: "They no longer change this CYFR's settings for everyone on it, and keep their account here.", Labels: map[string]string{}},
+	"entry.reset":             {Arg: "reference", Sentence: "Its copy is replaced by the version CYFR ships, and every edit made to it is lost.", Labels: map[string]string{"replaced": "Replaced"}},
+	"invitation.revoke":       {Arg: "invitation_id", Sentence: "Its link admits no one from now on.", Labels: map[string]string{}},
+	"key.revoke":              {Arg: "name", Sentence: "Anything that calls this CYFR with it is refused from now on, and a revoked key never works again.", Labels: map[string]string{}},
+	"registry.members_remove": {Arg: "target_personal_slug", Sentence: "They stop being a member of the namespace, and every push token they made for it is revoked.", Labels: map[string]string{"namespace": "Namespace", "removed": "Removed member"}},
+	"registry.tokens_revoke":  {Arg: "token_id", Sentence: "Anything publishing with it to its namespace stops being able to. If it is the token this CYFR holds, sync your push tokens again afterwards.", Labels: map[string]string{"namespace": "Namespace", "revoked": "Revoked token"}},
+	"webhook.revoke":          {Arg: "name", Sentence: "Its address stops accepting POSTs now, whichever secret signs them, and a revoked webhook is never turned on again.", Labels: map[string]string{}},
 }
 
 // AquaCreateArgs carries arguments for aqua.create.
@@ -1591,6 +1594,8 @@ type EntryDeleteArgsShown struct {
 	Registrations []string `json:"registrations"`
 	// Whether it said the standing answers are forgotten.
 	Answers bool `json:"answers"`
+	// The shares digest it answered, when it named a tincture's shares (absent: it showed none). The removal is refused as changed unless the shares stand exactly as shown.
+	Shares Field[string] `json:"shares,omitzero"`
 }
 
 // UnmarshalJSON refuses unknown fields and preserves required presence.

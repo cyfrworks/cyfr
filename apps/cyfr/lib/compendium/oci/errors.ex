@@ -45,23 +45,14 @@ defmodule Compendium.OCI.Errors do
   @doc "Build an error from an HTTP response status and body."
   @spec from_response(integer(), binary(), String.t()) :: t()
   # 400: the registry refused what was sent and says why in its first
-  # error's message, which is the sentence the person reads, with any
-  # credential of a shape the platform issues redacted (`Prima.Sanitizer`).
+  # error's message, which the person reads after CYFR's naming of the
+  # registry (`registry_words/3`), treated as another party's words.
   def from_response(400, body, registry) do
     parsed = parse_errors(body)
 
-    message =
-      case parsed do
-        [%{"message" => msg} | _] when is_binary(msg) and msg != "" ->
-          Prima.Sanitizer.sanitize(msg)
-
-        _ ->
-          "Request refused by #{registry}"
-      end
-
     %__MODULE__{
       reason: :invalid_request,
-      message: message,
+      message: registry_words(parsed, registry, "Request refused by #{registry}"),
       registry: registry,
       status: 400,
       detail: parsed
@@ -88,13 +79,18 @@ defmodule Compendium.OCI.Errors do
     }
   end
 
-  def from_response(404, _body, registry) do
+  # 404: what the registry says it does not hold, in its first error's
+  # message, masked as a 400's is; a body with no message is a bare
+  # "not found".
+  def from_response(404, body, registry) do
+    parsed = parse_errors(body)
+
     %__MODULE__{
       reason: :not_found,
-      message: "Resource not found on #{registry}",
+      message: registry_words(parsed, registry, "Resource not found on #{registry}"),
       registry: registry,
       status: 404,
-      detail: nil
+      detail: parsed
     }
   end
 
@@ -109,18 +105,14 @@ defmodule Compendium.OCI.Errors do
   end
 
   def from_response(409, body, registry) do
-    message =
-      case parse_errors(body) do
-        [%{"message" => msg} | _] when is_binary(msg) -> msg
-        _ -> "Resource conflict on #{registry}"
-      end
+    parsed = parse_errors(body)
 
     %__MODULE__{
       reason: :conflict,
-      message: message,
+      message: registry_words(parsed, registry, "Resource conflict on #{registry}"),
       registry: registry,
       status: 409,
-      detail: parse_errors(body)
+      detail: parsed
     }
   end
 
@@ -195,6 +187,16 @@ defmodule Compendium.OCI.Errors do
       detail: parse_errors(body)
     }
   end
+
+  # The registry's own words, its first error's message, as `parse_errors/1`
+  # treated them, carried after CYFR's sentence on a line of their own
+  # (`Prima.Refusal.said/2`), so neither a page nor a command line draws
+  # them as CYFR's; `otherwise` when it gave none.
+  defp registry_words([%{"message" => msg} | _], registry, _otherwise)
+       when is_binary(msg) and msg != "",
+       do: Prima.Refusal.said(registry, msg)
+
+  defp registry_words(_parsed, _registry, otherwise), do: otherwise
 
   @doc "Build an error for a connection failure."
   @spec connection_error(String.t(), term()) :: t()
@@ -287,7 +289,11 @@ defmodule Compendium.OCI.Errors do
     }
   end
 
-  @doc "Format error for display — includes HTTP status and reason when present."
+  @doc """
+  Format error for display — includes HTTP status and reason when present,
+  as CYFR's note (`Prima.Refusal.noted/2`): in CYFR's naming of the
+  registry, never after the registry's own words.
+  """
   @spec to_string(t()) :: String.t()
   def to_string(%__MODULE__{message: message, status: nil, reason: nil}), do: message
   def to_string(%__MODULE__{message: message, status: nil}), do: message
@@ -298,8 +304,17 @@ defmodule Compendium.OCI.Errors do
       |> Enum.reject(&is_nil/1)
       |> Enum.join(", ")
 
-    if suffix == "", do: message, else: "#{message} (#{suffix})"
+    if suffix == "", do: message, else: Prima.Refusal.noted(message, " (#{suffix})")
   end
+
+  @doc """
+  The sentence a person reads of `err`: `to_string/1` with its
+  `actionable_hint/1` as CYFR's advice (`Prima.Refusal.advised/2`), before
+  the registry's own words when it carries them, never after.
+  """
+  @spec advised(t()) :: String.t()
+  def advised(%__MODULE__{} = err),
+    do: Prima.Refusal.advised(__MODULE__.to_string(err), actionable_hint(err))
 
   @doc "Verbose format for Logger output — includes detail field."
   @spec to_log_string(t()) :: String.t()
@@ -360,12 +375,26 @@ defmodule Compendium.OCI.Errors do
 
   defp entry_not_found_hint, do: "Verify the entry's reference is correct."
 
+  # The registry's words are another party's: treated once, here, where
+  # they are taken (`Prima.Sanitizer.foreign/2`: masked, control
+  # characters out, bounded), so no message, detail or log line downstream
+  # holds the raw form.
   defp parse_errors(body) when is_binary(body) do
     case Jason.decode(body) do
-      {:ok, %{"errors" => errors}} -> errors
-      _ -> body
+      {:ok, %{"errors" => errors}} when is_list(errors) -> Enum.map(errors, &treated/1)
+      _ -> Prima.Sanitizer.foreign(body)
     end
   end
 
   defp parse_errors(other), do: other
+
+  defp treated(%{} = error),
+    do:
+      Map.new(error, fn
+        {key, value} when is_binary(value) -> {key, Prima.Sanitizer.foreign(value)}
+        pair -> pair
+      end)
+
+  defp treated(value) when is_binary(value), do: Prima.Sanitizer.foreign(value)
+  defp treated(_other), do: nil
 end

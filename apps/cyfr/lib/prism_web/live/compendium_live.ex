@@ -7,6 +7,7 @@ defmodule PrismWeb.CompendiumLive do
   on_mount PrismWeb.SystemLayer.Hook
   require Logger
 
+  alias Phoenix.LiveView.JS
   alias PrismWeb.CompendiumLive.Editor
   alias PrismWeb.SystemLayer
 
@@ -53,7 +54,8 @@ defmodule PrismWeb.CompendiumLive do
       |> assign(:pulling, MapSet.new())
       |> assign(:installed_refs, MapSet.new())
       |> assign(:installed_digests, %{})
-      |> assign(:pull_results, %{})
+      |> assign(:pull_receipts, [])
+      |> assign(:entries_refusal, nil)
       |> assign(:progress_log, [])
       |> assign(:progress_id, nil)
       |> assign(:task_timeouts, %{})
@@ -135,9 +137,13 @@ defmodule PrismWeb.CompendiumLive do
      |> assign(:search_results, nil)
      |> assign(:search_note, nil)
      |> assign(:search_registry_empty, false)
-     |> assign(:search_expanded, nil)
-     |> assign(:pull_results, %{})}
+     |> assign(:search_expanded, nil)}
   end
+
+  def handle_event("dismiss_receipt", %{"id" => id}, socket),
+    do:
+      {:noreply,
+       assign(socket, :pull_receipts, Enum.reject(socket.assigns.pull_receipts, &(&1.id == id)))}
 
   def handle_event("toggle_search_expand", %{"name" => name}, socket) do
     current = socket.assigns.search_expanded
@@ -247,12 +253,16 @@ defmodule PrismWeb.CompendiumLive do
      })}
   end
 
+  # The ask and what follows are the owner's words (`entry.reset`'s
+  # declaration and answer): the page writes none of its own.
   def handle_event("ask_reset", %{"ref" => ref}, socket) do
+    %{title: title, sentence: sentence} = Sanctum.Catalog.words("entry.reset")
+
     {:noreply,
      SystemLayer.ask(socket, %{
-       title: "Reset #{named(ref)} to the shipped version?",
-       sentence: "Any edits to it are lost.",
-       label: "Reset to shipped",
+       title: "#{title} #{named(ref)}?",
+       sentence: sentence,
+       label: title,
        event: "reset",
        params: %{"ref" => ref}
      })}
@@ -263,12 +273,8 @@ defmodule PrismWeb.CompendiumLive do
   # `cyfr remove` shows too (`Compendium.removal_preview/2`). The card
   # carries what it showed in its own params, and its confirm takes only
   # that.
-  def handle_event("ask_remove", %{"ref" => ref}, socket) do
-    case call_tool(socket, "entry", %{"action" => "removal", "reference" => ref}) do
-      {:ok, preview} -> {:noreply, ask_remove(socket, ref, preview)}
-      {:error, reason} -> {:noreply, removal_failed(socket, reason)}
-    end
-  end
+  def handle_event("ask_remove", %{"ref" => ref}, socket),
+    do: {:noreply, ask_removal(socket, ref)}
 
   def handle_event("push", %{"ref" => ref}, socket) do
     progress_id = Prima.Hex.short()
@@ -338,6 +344,11 @@ defmodule PrismWeb.CompendiumLive do
          |> fetch_entries()
          |> put_flash(:info, "#{named(ref)} was already removed.")}
 
+      # What goes with it changed since the card (a share made since):
+      # nothing went, and the card asks again with the list as it stands.
+      {:error, {:conflict, sentence}} when is_binary(sentence) ->
+        {:noreply, socket |> put_flash(:error, sentence) |> ask_removal(ref)}
+
       {:error, reason} ->
         {:noreply, removal_failed(socket, reason)}
     end
@@ -345,12 +356,12 @@ defmodule PrismWeb.CompendiumLive do
 
   def handle_event("reset", %{"ref" => ref}, socket) do
     case call_tool(socket, "entry", %{"action" => "reset", "reference" => ref}) do
-      {:ok, _} ->
+      {:ok, %{replaced: replaced}} ->
         {:noreply,
          socket
          |> collapse()
          |> fetch_entries()
-         |> put_flash(:info, "Reset #{named(ref)} to the shipped version")}
+         |> put_flash(:info, "Reset #{named(ref)}: replaced #{replaced}.")}
 
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, "Failed to reset: " <> error_message(reason))}
@@ -428,11 +439,10 @@ defmodule PrismWeb.CompendiumLive do
      socket
      |> assign(:pulling, MapSet.delete(socket.assigns.pulling, ref))
      |> clear_pull_timeout_when_idle()
-     |> assign(:pull_results, Map.put(socket.assigns.pull_results, ref, {:ok, result}))
+     |> keep_receipt(PrismWeb.PullReceipt.read(result))
      |> assign(:progress_id, nil)
      |> assign(:progress_log, [])
-     |> fetch_entries()
-     |> put_flash(:info, "Pulled #{named(ref)}. " <> @kept_words)}
+     |> fetch_entries()}
   end
 
   def handle_info({:pull_complete, ref, {:error, reason}}, socket) do
@@ -442,7 +452,6 @@ defmodule PrismWeb.CompendiumLive do
      socket
      |> assign(:pulling, MapSet.delete(socket.assigns.pulling, ref))
      |> clear_pull_timeout_when_idle()
-     |> assign(:pull_results, Map.put(socket.assigns.pull_results, ref, {:error, reason}))
      |> assign(:progress_id, nil)
      |> assign(:progress_log, [])
      |> put_flash(:error, "Failed to pull #{named(ref)}: #{error_message(reason)}")}
@@ -588,14 +597,12 @@ defmodule PrismWeb.CompendiumLive do
     args = %{"action" => "list", "limit" => 1000}
     args = if assigns.kind_filter, do: Map.put(args, "kind", assigns.kind_filter), else: args
 
-    all_entries =
+    # A list that could not be read is said as that, never drawn as an
+    # athanor holding nothing.
+    {all_entries, refusal} =
       case call_tool(socket, "entry", args) do
-        {:ok, %{entries: list}} ->
-          list
-
-        other ->
-          Logger.warning("[CompendiumLive] entry list failed: #{inspect(other)}")
-          []
+        {:ok, %{entries: list}} -> {list, nil}
+        {:error, reason} -> {[], error_message(reason)}
       end
 
     # Group versions under name-level refs
@@ -608,6 +615,7 @@ defmodule PrismWeb.CompendiumLive do
 
     socket
     |> assign(:all_entries, all_entries)
+    |> assign(:entries_refusal, refusal)
     |> assign(:installed_refs, installed_refs)
     |> assign(:installed_digests, installed_digests)
     |> assign(:entry_groups, groups)
@@ -729,10 +737,15 @@ defmodule PrismWeb.CompendiumLive do
   # The card says the answers are forgotten only for a last version, and
   # its confirm forgets them only then.
   defp ask_remove(socket, ref, preview) do
-    shown = %{
-      "registrations" => Enum.map(preview.related, & &1.id),
-      "answers" => preview.last
-    }
+    shown =
+      Map.reject(
+        %{
+          "registrations" => Enum.map(preview.related, & &1.id),
+          "answers" => preview.last,
+          "shares" => preview.shares
+        },
+        fn {_key, value} -> is_nil(value) end
+      )
 
     SystemLayer.ask(socket, %{
       title: "Remove #{named(ref)}?",
@@ -741,6 +754,20 @@ defmodule PrismWeb.CompendiumLive do
       event: "remove",
       params: %{"ref" => ref, "shown" => shown}
     })
+  end
+
+  # Each pull keeps its own receipt, the newest first, until the person
+  # dismisses it: two pulls that run at once lose neither's warnings.
+  defp keep_receipt(socket, receipt) do
+    kept = %{id: Integer.to_string(System.unique_integer([:positive])), receipt: receipt}
+    assign(socket, :pull_receipts, [kept | socket.assigns.pull_receipts])
+  end
+
+  defp ask_removal(socket, ref) do
+    case call_tool(socket, "entry", %{"action" => "removal", "reference" => ref}) do
+      {:ok, preview} -> ask_remove(socket, ref, preview)
+      {:error, reason} -> removal_failed(socket, reason)
+    end
   end
 
   defp removal_failed(socket, reason),
@@ -1061,7 +1088,16 @@ defmodule PrismWeb.CompendiumLive do
 
       <div :if={@loading} class="text-center text-gray-500 py-12">Loading...</div>
 
-      <div :if={!@loading && @entries == []} class="py-8">
+      <p
+        :if={!@loading && @entries_refusal}
+        role="alert"
+        data-test="entries-refusal"
+        class="py-8 text-sm text-red-400"
+      >
+        Your entries could not be read: {@entries_refusal}
+      </p>
+
+      <div :if={!@loading && !@entries_refusal && @entries == []} class="py-8">
         <.empty_state message="No entries found" />
       </div>
 
@@ -1327,7 +1363,10 @@ defmodule PrismWeb.CompendiumLive do
                           data-test="detail-refused"
                           class="text-sm text-red-300 p-4"
                         >
-                          {error_message(@expanded_detail_refusal)}
+                          <.said_line
+                            id="detail-refused"
+                            line={error_message(@expanded_detail_refusal)}
+                          />
                         </div>
                         <div
                           :if={!@expanded_detail && !@expanded_detail_refusal}
@@ -1343,6 +1382,37 @@ defmodule PrismWeb.CompendiumLive do
             </div>
           </.card>
         </section>
+      </div>
+
+      <%!-- The receipts stand last in the page and stick to the foot of
+      its panel, where a person who pressed Pull on a row far down still
+      is, and scroll inside their own place when there are many. The
+      newest stands first, and each is brought into view as it arrives,
+      wherever the place was scrolled (`phx:reveal`): its own id makes it
+      the element drawn new, never the last one reused. --%>
+      <div
+        :if={@pull_receipts != []}
+        id="pull-receipts"
+        class="sticky bottom-4 z-10 mx-auto max-h-[50vh] max-w-xl space-y-2 overflow-y-auto"
+      >
+        <div
+          :for={kept <- @pull_receipts}
+          id={"receipt-" <> kept.id}
+          data-receipt={kept.receipt.entry}
+          phx-mounted={JS.dispatch("phx:reveal")}
+          class="flex items-start justify-between gap-3 rounded-lg border border-gray-800 bg-gray-900 px-4 py-3 text-sm text-gray-300 shadow-lg"
+        >
+          <PrismWeb.PullReceipt.receipt receipt={kept.receipt} words={kept_words()} />
+          <button
+            type="button"
+            phx-click="dismiss_receipt"
+            phx-value-id={kept.id}
+            aria-label="Dismiss"
+            class="text-gray-500 hover:text-gray-300"
+          >
+            &times;
+          </button>
+        </div>
       </div>
 
       <.live_component

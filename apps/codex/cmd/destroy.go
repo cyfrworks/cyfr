@@ -19,8 +19,8 @@ import (
 // command keeps a list of its own. On a terminal it prints the operation's
 // sentence and asks for the value of the argument that names what goes,
 // typed; anything else typed, or the end of input, runs nothing. With no
-// terminal (destroyTerminal) it runs the call unasked and prints what it
-// destroyed (destroyed).
+// terminal (destroyTerminal) it runs the call unasked and prints what went
+// (destroyed).
 // Ctrl-C at the ask runs nothing and exits 130.
 type destroyAsk struct {
 	out         io.Writer
@@ -63,12 +63,14 @@ func (a *destroyAsk) around(ctx context.Context, name string, args json.RawMessa
 	return call()
 }
 
-// destroyed is the line a call run unasked prints: the name it destroyed,
-// then each field of the owner's answer the operation's words label, by
-// its label. Any other field of the answer is the command's own output,
-// never copied here.
+// destroyed is the line a call run unasked prints: the operation's own
+// declared sentence of what goes, by the name it acted on, then each field
+// of the owner's answer the operation's words label, by its label: what
+// the owner says it took. It never says "destroyed" of its own, as an act
+// such as a reset keeps what it names. Any other field of the answer is
+// the command's own output, never copied here.
 func destroyed(out io.Writer, operation string, mark ops.Destroy, value string, result map[string]any) {
-	fmt.Fprintf(out, "%s destroyed %s %s.\n", operation, mark.Arg, value)
+	fmt.Fprintf(out, "%s %s %s: %s\n", operation, mark.Arg, value, mark.Sentence)
 	fields := make([]string, 0, len(mark.Labels))
 	for field := range mark.Labels {
 		if _, ok := result[field]; ok {

@@ -85,10 +85,12 @@ func FetchFunctions(ctx context.Context, client *mcp.Client, reference string) (
 	return opts, nil
 }
 
-// FetchVersions lists the versions the search finds of the entry
-// kind:namespace.name, newest first.
+// FetchVersions lists the versions of the entry kind:namespace.name this
+// athanor holds, newest first. It asks the local list, never the search,
+// which may reach the registry: a command that names an installed entry
+// needs a version it holds.
 func FetchVersions(ctx context.Context, client *mcp.Client, kind, namespace, name string) ([]string, error) {
-	result, err := client.CallTool(ctx, ops.Entry, ops.EntrySearchArgs{Query: ops.Value(name), Kind: ops.Value(kind)})
+	result, err := client.CallTool(ctx, ops.Entry, ops.EntryListArgs{Kind: ops.Value(kind)})
 	if err != nil {
 		return nil, fmt.Errorf("fetch versions: %w", err)
 	}
@@ -97,12 +99,15 @@ func FetchVersions(ctx context.Context, client *mcp.Client, kind, namespace, nam
 	var versions []string
 	for _, item := range items {
 		m, ok := item.(map[string]any)
-		if !ok || m["name"] != name || m["publisher"] != namespace {
+		if !ok {
 			continue
 		}
-		if v, _ := m["version"].(string); v != "" {
-			versions = append(versions, v)
+		entryRef, _ := m["entry_ref"].(string)
+		held := ref.ParseRef(entryRef)
+		if held.Name != name || held.Namespace != namespace || !held.HasVersion {
+			continue
 		}
+		versions = append(versions, held.Version)
 	}
 	sort.Slice(versions, func(i, j int) bool {
 		return ref.CompareVersions(versions[i], versions[j]) > 0
