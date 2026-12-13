@@ -33,8 +33,9 @@ defmodule Sanctum.Authority.BudgetGuard do
   until it is released or the holder dies, and one that died while no
   guard ran is given back, slot and charge, as the new guard starts. A
   guard that is not running hands out no slot, so none is ever taken
-  unwatched. The root's reservation row (`Arca.BudgetReservations`) is
-  the authority on what is in flight, and the count only its pre-check.
+  unwatched. The root's reservation and its charge rows
+  (`Sanctum.Authority.take_charge/5`) are the authority on what is in
+  flight, and the count only their pre-check.
 
   A slot taken for a call that waits (`waits: true`, `Prima.Operation`)
   is guarded with its charge's row (`acquire/5`): the holder's death
@@ -42,12 +43,12 @@ defmodule Sanctum.Authority.BudgetGuard do
   effect left to finish and its row has no window to pass. The slot is
   held until that give-back has answered and is taken out after it, so a
   guard that dies meanwhile leaves the slot to the guard that starts next,
-  which finds its holder dead and gives the row back again (the store's
-  release is idempotent). A give-back that fails, or cannot be started, is
-  logged and leaves the row to its attempt's end
-  (`Arca.BudgetReservations.sweep/1`). Any other call's row stands at its
-  holder's death until its window passes, so a row reclaimed is never one
-  whose handler can still act.
+  which finds its holder dead and gives the row back again
+  (`Sanctum.Authority.give_back_charge/3` is idempotent). A give-back
+  that fails, or cannot be started, is logged and leaves the row to its
+  attempt's end (`Sanctum.Authority.sweep_charges/1`). Any other call's
+  row stands at its holder's death until its window passes, so a row
+  reclaimed is never one whose handler can still act.
   """
 
   use GenServer
@@ -260,7 +261,7 @@ defmodule Sanctum.Authority.BudgetGuard do
   # Whatever the store does, the task logs one sentence and ends: a raise
   # or an exit is a give-back that failed.
   defp released(actor, reservation_id, id) do
-    Arca.BudgetReservations.release(actor, reservation_id, id)
+    Sanctum.Authority.give_back_charge(actor, reservation_id, id)
   rescue
     exception -> {:raised, exception.__struct__}
   catch

@@ -74,7 +74,6 @@ defmodule Opus do
     Admission,
     Assignments,
     Attempt,
-    Charge,
     Dispatch,
     Events,
     Record,
@@ -362,7 +361,7 @@ defmodule Opus do
     clock = StepSpans.start(reference, input["function"], opts)
 
     try do
-      opts = opts |> Keyword.put(:step_spans, clock) |> Charge.identify()
+      opts = opts |> Keyword.put(:step_spans, clock) |> identify()
 
       with {:ok, decision} <- Admission.step_invoke(authority, reference, need, opts) do
         dispatch_child(decision, input, opts, &Dispatch.run/4)
@@ -450,7 +449,7 @@ defmodule Opus do
   # to an identical admission charged nothing that was not given back
   # (`Opus.Dispatch.claim/4`), and answers the winner's child.
   defp admit_keyed_child(authority, reference, need, input, opts) do
-    opts = Charge.identify(opts)
+    opts = identify(opts)
 
     with {:ok, decision} <- Admission.step_invoke(authority, reference, need, opts),
          {:ok, claimed} <- dispatch_child(decision, input, opts, &Dispatch.claim/4) do
@@ -513,14 +512,47 @@ defmodule Opus do
   defp dispatch_child(decision, input, opts, dispatch) do
     ctx = Keyword.fetch!(opts, :ctx)
 
-    with :ok <- take_charge(decision, opts),
+    with :ok <- take_charge(decision, ctx, opts),
          do: dispatch.(ctx, decision.reference, input, dispatch_opts(decision, opts))
   end
 
+  # A child under a known attempt that names no charge is charged under
+  # one Sanctum names (`Sanctum.Authority.charge_identity/2`), held by the
+  # child: its execution id is minted here when absent, so admission's
+  # hold barrier can name it. A child under no attempt holds the slot
+  # alone.
+  defp identify(opts) do
+    attempt = Keyword.get(opts, :attempt)
+
+    opts =
+      if is_binary(attempt) and is_nil(Keyword.get(opts, :charge)),
+        do:
+          Keyword.put(
+            opts,
+            :execution_id,
+            Keyword.get(opts, :execution_id) || Record.generate_id()
+          ),
+        else: opts
+
+    Sanctum.Authority.charge_identity(opts, attempt)
+  end
+
   # The step took the slot guarded, so this process holds it from that
-  # instant (`Sanctum.Authority.step/4`).
-  defp take_charge(%{slot: nil}, _opts), do: :ok
-  defp take_charge(decision, opts), do: Charge.take(decision.authority, decision.slot, opts)
+  # instant (`Sanctum.Authority.step/5`). A child's row has no window: it
+  # is given back with the slot, at the child's terminal write or when
+  # its attempt stops, else reclaimed once its holder or attempt has
+  # ended.
+  defp take_charge(%{slot: nil}, _ctx, _opts), do: :ok
+
+  defp take_charge(decision, ctx, opts) do
+    Sanctum.Authority.take_charge(
+      Context.actor(ctx),
+      decision.authority,
+      Keyword.get(opts, :charge),
+      decision.slot,
+      nil
+    )
+  end
 
   defp dispatch_opts(decision, opts) do
     [authority: decision.authority]

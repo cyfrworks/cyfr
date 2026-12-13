@@ -58,7 +58,7 @@ defmodule Sanctum.Dispatch do
   refused before its handler starts, and its charge given back. The
   charge's row is held until the same window has passed on the database's
   clock, from inside the transaction that writes it, after that starting
-  instant (`Arca.BudgetReservations.charge/5`): a duration measured on
+  instant (`Sanctum.Authority.take_charge/5`): a duration measured on
   one member carries no skew, so the handler has ended before the row can
   be reclaimed.
 
@@ -66,7 +66,7 @@ defmodule Sanctum.Dispatch do
   read from the operation's one definition) waits as long as it takes: its
   handler has no timeout and its charge no window, so the row has no
   `holder_deadline` and is reclaimed when its attempt ends
-  (`Arca.BudgetReservations.sweep/1`), at its holder's death
+  (`Sanctum.Authority.sweep_charges/1`), at its holder's death
   (`Sanctum.Authority.BudgetGuard`), or at its own end. It is decided,
   admitted and charged as every call is; it ends at its answer, a cancel,
   its caller's end, or a wake (`Sanctum.RunningTasks.wake/1`), which
@@ -205,7 +205,11 @@ defmodule Sanctum.Dispatch do
     opts =
       opts
       |> Keyword.put_new(:runner, :supervised)
-      |> with_charge_identity()
+      # A call under the chain's attempt that names no charge — a guest's
+      # own call, its attempt on the host-stamped lineage — is given one,
+      # held by its outbound execution or else by its window. Under no
+      # attempt, a turn's call among them, the slot alone is the hold.
+      |> Sanctum.Authority.charge_identity(get_in(opts, [:lineage, :attempt]))
       |> with_slot()
       # The authority is conjoined at the gate (`route/5`), after the
       # caller's own authorization and the arguments' cast: one decision.
@@ -298,30 +302,6 @@ defmodule Sanctum.Dispatch do
   defp lineage_standing(_ctx, _lineage),
     do: {:error, {:invalid_argument, "An in-chain call names the execution that makes it"}}
 
-  # A call charges the reservation row beside the slot. The loop names
-  # the charge per dispatch; a call under a chain's attempt without one —
-  # a guest's own call, its attempt on the host-stamped lineage — is given
-  # a charge of its own, with no holder, so the row's deadline is the
-  # dispatcher's timeout. Under no attempt at all, a turn's call among
-  # them, the slot alone is the hold.
-  defp with_charge_identity(opts) do
-    case {Keyword.get(opts, :charge), get_in(opts, [:lineage, :attempt])} do
-      {%{id: _}, _} ->
-        opts
-
-      {nil, attempt} when is_binary(attempt) ->
-        Keyword.put(opts, :charge, %{
-          id: Prima.UUID7.generate_id("chg"),
-          attempt: attempt,
-          generation: 0,
-          holder_execution_id: Keyword.get(opts, :execution_id)
-        })
-
-      _ ->
-        opts
-    end
-  end
-
   # The key the call's budget slot is held under: its charge's id, so the
   # settlement that gives back the charge gives back the slot, or a key of
   # its own for a call under no attempt.
@@ -339,34 +319,10 @@ defmodule Sanctum.Dispatch do
 
   defp hold_of(_authority, _charge), do: nil
 
-  # `opts[:charge]` is `%{id, attempt, generation, holder_execution_id}`;
-  # the row is held for the call's window, counted on database time
-  # where the row is written and swept. A charge whose transaction finds
-  # this member's slot lost is refused as the member that knew it before
-  # routing is (`:control_plane_lost`), never as a spent budget.
-  defp charge_row(%Context{athanor_id: athanor_id} = ctx, authority, opts, window_ms)
-       when is_binary(athanor_id) do
-    case Keyword.get(opts, :charge) do
-      %{id: _} = charge ->
-        case Arca.BudgetReservations.charge(Context.actor(ctx), authority.budget.id, charge, 1,
-               holder_window_ms: window_ms
-             ) do
-          :ok -> :ok
-          {:error, :not_owner} -> {:error, :control_plane_lost}
-          _refused -> {:error, {:invoke_denied, :invoke_budget_exhausted}}
-        end
-
-      _ ->
-        :ok
-    end
-  end
-
-  defp charge_row(_ctx, _authority, _opts, _window_ms), do: :ok
-
   defp release_row(%Context{athanor_id: athanor_id} = ctx, authority, opts)
        when is_binary(athanor_id) do
     case Keyword.get(opts, :charge) do
-      %{id: id} -> Arca.BudgetReservations.release(Context.actor(ctx), authority.budget.id, id)
+      %{id: id} -> Sanctum.Authority.give_back_charge(Context.actor(ctx), authority.budget.id, id)
       _ -> :ok
     end
   end
@@ -949,7 +905,13 @@ defmodule Sanctum.Dispatch do
     started = System.monotonic_time(:millisecond)
     window_ms = window(opts)
 
-    case charge_row(ctx, authority, opts, window_ms) do
+    case Sanctum.Authority.take_charge(
+           Context.actor(ctx),
+           authority,
+           Keyword.get(opts, :charge),
+           Keyword.fetch!(opts, :slot),
+           window_ms
+         ) do
       :ok ->
         dispatch_opts =
           opts
@@ -972,14 +934,8 @@ defmodule Sanctum.Dispatch do
         end
 
       {:error, reason} ->
-        # The slot the transition charged goes back, and its guard with
-        # it: the row refused it, or this member lost its slot.
-        Sanctum.Authority.release_invoke(
-          ctx.instance,
-          authority.budget.id,
-          Keyword.fetch!(opts, :slot)
-        )
-
+        # The row refused the call, and gave back the slot the transition
+        # charged, with its guard.
         refused(opts, args, Refusals.admission(reason))
     end
   end

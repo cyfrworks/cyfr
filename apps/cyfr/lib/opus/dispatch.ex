@@ -85,7 +85,7 @@ defmodule Opus.Dispatch do
 
   require Logger
 
-  alias Opus.{Admission, Assignments, Attempt, Charge, Close, Events, Keys, Record, Telemetry}
+  alias Opus.{Admission, Assignments, Attempt, Close, Events, Keys, Record, Telemetry}
   alias Opus.WorkerClient
   alias Prima.{WorkerAPI, WorkerAuth}
   alias Sanctum.Context
@@ -662,7 +662,9 @@ defmodule Opus.Dispatch do
     with slot when is_binary(slot) <- opts[:held_invoke],
          %Prima.Authority{} = authority <- opts[:authority] do
       Sanctum.Authority.release_invoke(ctx.instance, authority.budget.id, slot)
-      Charge.give_back(authority, charge: opts[:charge], ctx: ctx)
+
+      with %{id: id} <- opts[:charge],
+           do: Sanctum.Authority.give_back_charge(Context.actor(ctx), authority.budget.id, id)
     end
 
     :ok

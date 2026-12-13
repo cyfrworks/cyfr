@@ -1925,7 +1925,15 @@ defmodule Cyfr.Boundaries do
     "Sanctum.Annotations" => [kind: 2, recovery: 2],
     "Sanctum.ApiKey" => [admit_tool: 2, looks_like_key?: 1, permissions: 0, presets: 0],
     "Sanctum.Attach" => [attach: 5, check: 4],
-    "Sanctum.Authority" => [release_invoke: 3, step: 5, take_over_invoke: 4],
+    "Sanctum.Authority" => [
+      charge_identity: 2,
+      give_back_charge: 3,
+      release_invoke: 3,
+      step: 5,
+      sweep_charges: 1,
+      take_charge: 5,
+      take_over_invoke: 4
+    ],
     "Sanctum.Authority.Manifest" => [build: 4],
     "Sanctum.BearerToken" => [read: 1],
     # `stands?/1`: a program's terminal session belongs to a person, not

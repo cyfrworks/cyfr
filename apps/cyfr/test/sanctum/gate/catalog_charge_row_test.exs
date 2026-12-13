@@ -6,8 +6,8 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
   A spawn-shaped in-chain call that carries a charge identity holds a
   reservation row for the call: charged before the handler runs, released
   after it returns, and refused (with the slot given back) when the
-  reservation is full, or as a lost slot when the charge's transaction
-  finds this member's slot taken.
+  reservation is full or released, each as itself, or as a lost slot when
+  the charge's transaction finds this member's slot taken.
   """
 
   use ExUnit.Case, async: false
@@ -320,6 +320,37 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
                Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), @athanor),
                auth.budget.id
              )
+  end
+
+  # The root's reservation closed while its chain still calls: the row
+  # refuses the call as the closed reservation it is, never as a spent
+  # budget, and the slot the transition took goes back.
+  test "a call against a released reservation is refused as released, its slot given back", %{
+    auth: auth,
+    ctx: ctx,
+    charge: charge,
+    lineage: lineage
+  } do
+    actor = Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), @athanor)
+
+    {:ok, _given} =
+      Arca.Repo.transaction(fn ->
+        Arca.BudgetReservations.settle!(actor, [], [lineage.parent_execution_id])
+      end)
+
+    assert %{released_at: %DateTime{}} = Arca.BudgetReservations.lookup(actor, auth.budget.id)
+
+    assert {:error,
+            %Prima.Refusal{
+              stage: :admission,
+              class: :forbidden,
+              reason: {:invoke_denied, :reservation_released},
+              message: msg
+            }} = call(ctx, auth, charge, lineage)
+
+    assert msg =~ "Denied by chain authority"
+    assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
+    assert {:ok, []} = Arca.BudgetReservations.charges(actor, auth.budget.id)
   end
 
   test "a call under the chain's attempt with no identity of its own holds a row of its own", %{
