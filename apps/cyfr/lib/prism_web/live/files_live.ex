@@ -359,8 +359,6 @@ defmodule PrismWeb.FilesLive do
       case Sanctum.SharedThreads.people_in_threads_with(ctx.instance, ctx.user_id) do
         {:ok, people} ->
           people
-          |> Enum.map(&Map.put(&1, :label, Users.public_name(ctx.instance, &1.user_id)))
-          |> Enum.sort_by(&{String.downcase(&1.label), &1.user_id})
 
         {:error, _reason} ->
           :error
@@ -844,9 +842,9 @@ defmodule PrismWeb.FilesLive do
               class="flex items-center gap-2 text-sm text-gray-200"
             >
               <input type="radio" name="to" value={person.user_id} />
-              <span>{person.label}</span>
+              <span>{person.name}</span>
               <span
-                :if={is_binary(person.email) and person.email != person.label}
+                :if={is_binary(person.email) and person.email != person.name}
                 class="text-xs text-gray-500"
               >
                 {person.email}

@@ -300,8 +300,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
         "and bring the deck"
       )
 
-    them = Sanctum.Tenancy.Users.display_name(Arca.Test.SuiteBoot.instance(), other.user_id)
-    mine = Sanctum.Tenancy.Users.display_name(Arca.Test.SuiteBoot.instance(), user.user_id)
+    them = Sanctum.Tenancy.Users.public_name(Arca.Test.SuiteBoot.instance(), other.user_id)
+    mine = Sanctum.Tenancy.Users.public_name(Arca.Test.SuiteBoot.instance(), user.user_id)
 
     {panel, _html} = open_panel(desktop!(conn))
     pane = child!(panel, "aqua-panel-pane")

@@ -2215,7 +2215,6 @@ defmodule Cyfr.Boundaries do
       route_slug: 1
     ],
     "Sanctum.Tenancy.Users" => [
-      display_name: 2,
       get: 2,
       identifier: 2,
       list_by_id: 2,

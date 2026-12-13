@@ -212,9 +212,9 @@ defmodule Sanctum.Invitations do
 
   @doc """
   What the invitation page shows of the invitation `code` opens: who
-  invited (their display name, else their handle, else "a member of this
-  CYFR", never an address), the thread's title when it names one, its
-  expiry, and the name it offers when it offers one; or
+  invited (`Sanctum.Tenancy.Users.public_name/2`, never an address), the
+  thread's title when it names one, its expiry, and the name it offers
+  when it offers one; or
   `:invitation_invalid` under exactly the check redemption makes
   (`redeemable_hash/3`), through the tunnel peer `peer` the page came by
   or none. Reads only.
@@ -224,7 +224,7 @@ defmodule Sanctum.Invitations do
   def lookup(%Prima.Instance{} = instance, code, peer \\ nil) do
     with {:ok, code_hash} <- code_hash(code),
          {:ok, %{row: row, issuer: issuer, title: title}} <- standing(instance, code_hash, peer) do
-      shown = %{inviter: inviter(issuer), expires_at: row.expires_at}
+      shown = %{inviter: Users.public_name(instance, issuer), expires_at: row.expires_at}
       shown = if is_binary(title), do: Map.put(shown, :thread, title), else: shown
       {:ok, if(is_binary(row.name), do: Map.put(shown, :name, row.name), else: shown)}
     end
@@ -711,11 +711,6 @@ defmodule Sanctum.Invitations do
       {:error, _unanswered} -> {:error, :unavailable}
     end
   end
-
-  # A name a person reads: never an address.
-  defp inviter(%{display_name: name}) when is_binary(name) and name != "", do: name
-  defp inviter(%{namespace: handle}) when is_binary(handle) and handle != "", do: "@" <> handle
-  defp inviter(_issuer), do: "someone on this CYFR"
 
   # ---- shared ----------------------------------------------------------------
 

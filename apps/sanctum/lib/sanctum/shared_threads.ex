@@ -427,19 +427,24 @@ defmodule Sanctum.SharedThreads do
 
   @doc """
   The people `user_id` sits with in an active thread, as `%{user_id,
-  display_name, email}`, each once and never `user_id` themself, ordered
-  by name: whom a person may pair with or offer a copy of a file to. An
-  invitation is no seat and an archived thread is no place to share. A
-  read the store cannot answer is `{:error, :database_error}`, never a
-  shorter list.
+  name, email}`, each once and never `user_id` themself, named
+  (`Sanctum.Tenancy.Users.public_name/2`) and ordered by that name: whom
+  a person may pair with or offer a copy of a file to. An invitation is
+  no seat and an archived thread is no place to share. A read the store
+  cannot answer is `{:error, :database_error}`, never a shorter list.
   """
   @spec people_in_threads_with(Prima.Instance.t(), String.t()) ::
-          {:ok, [%{user_id: String.t(), display_name: String.t() | nil, email: String.t() | nil}]}
+          {:ok, [%{user_id: String.t(), name: String.t(), email: String.t() | nil}]}
           | {:error, :database_error}
   def people_in_threads_with(instance, user_id) when is_binary(user_id) and user_id != "" do
     case Arca.SharedThreadMembers.people_with(server(instance), user_id) do
       {:ok, people} ->
-        {:ok, Enum.sort_by(people, &{&1.display_name || &1.email || "", &1.user_id})}
+        {:ok,
+         people
+         |> Enum.map(
+           &%{user_id: &1.user_id, name: Users.public_name(instance, &1.user_id), email: &1.email}
+         )
+         |> Enum.sort_by(&{String.downcase(&1.name), &1.user_id})}
 
       {:error, reason} ->
         Logger.error("[Sanctum.SharedThreads] the store did not answer: #{inspect(reason)}")
@@ -1523,15 +1528,21 @@ defmodule Sanctum.SharedThreads do
   defp pair_with(_instance, _thread, _user_id), do: nil
 
   defp person(instance, %{status: "active", user_id: user_id} = row) do
-    handle =
+    user =
       case Users.get(instance, user_id) do
-        {:ok, %{namespace: handle}} when is_binary(handle) and handle != "" -> handle
+        {:ok, user} -> user
+        _unread -> nil
+      end
+
+    handle =
+      case user do
+        %{namespace: handle} when is_binary(handle) and handle != "" -> handle
         _none -> nil
       end
 
     %{
       user_id: user_id,
-      name: Users.display_name(instance, user_id),
+      name: Users.public_name(instance, user),
       handle: handle,
       status: "active",
       since: row.created_at

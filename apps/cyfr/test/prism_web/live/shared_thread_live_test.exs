@@ -113,7 +113,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     {:ok, own} = SharedThreads.post(instance, alice.user_id, thread.id, "And bring the deck.")
 
-    alice_name = Sanctum.Tenancy.Users.display_name(instance, alice.user_id)
+    alice_name = Sanctum.Tenancy.Users.public_name(instance, alice.user_id)
     bob_pane = open!(build_conn(), bob, thread.id)
     alice_pane = open!(conn, alice, thread.id)
 
@@ -131,6 +131,9 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
   test "the pane shows what was said, by whom, with its files, and a post reaches another person's open pane",
        %{conn: conn, alice: alice, bob: bob, thread: thread} do
+    # Bob is named by his recorded name before either pane reads it.
+    record_namespace!(bob)
+
     {:ok, said} =
       SharedThreads.post(
         Arca.Test.SuiteBoot.instance(),
@@ -147,7 +150,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     html = render(alice_pane)
     assert html =~ "hello from bob"
-    assert html =~ Sanctum.Tenancy.Users.display_name(Arca.Test.SuiteBoot.instance(), bob.user_id)
+    assert html =~ Sanctum.Tenancy.Users.public_name(Arca.Test.SuiteBoot.instance(), bob.user_id)
 
     assert has_element?(
              alice_pane,
@@ -390,7 +393,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
       )
 
     {panel, pane} = panel!(conn, alice, thread.id)
-    bob_name = Sanctum.Tenancy.Users.display_name(Arca.Test.SuiteBoot.instance(), bob.user_id)
+    bob_name = Sanctum.Tenancy.Users.public_name(Arca.Test.SuiteBoot.instance(), bob.user_id)
 
     assert has_element?(pane, "#shared-people", bob_name)
 
@@ -550,6 +553,24 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     assert {:ok, %{status: "active", archived_by_you: false}} =
              SharedThreads.get(instance, bob.user_id, pair.id)
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "a pair names its other person one way in its title, its people and their lines, never by their email",
+       %{conn: conn, alice: alice, bob: bob} do
+    instance = Arca.Test.SuiteBoot.instance()
+    record_namespace!(bob)
+    for person <- [alice.user_id, bob.user_id], do: Sanctum.Test.People.admit!(person, instance)
+    {:ok, pair} = SharedThreads.pair(instance, alice.user_id, bob.user_id)
+    {:ok, _said} = SharedThreads.post(instance, bob.user_id, pair.id, "hello")
+    {_panel, pane} = panel!(conn, alice, pair.id)
+
+    name = "@" <> bob.namespace
+    assert has_element?(pane, "#shared-title", name)
+    assert has_element?(pane, "#shared-people", name)
+    assert has_element?(pane, "#shared-messages", name)
+    refute render(pane) =~ bob.email
 
     Cyfr.Test.Sandbox.end_views()
   end

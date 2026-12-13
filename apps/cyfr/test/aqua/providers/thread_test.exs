@@ -1490,7 +1490,7 @@ defmodule Aqua.Providers.ThreadTest do
       assert {:ok, %{messages: page, cursor: cursor}} =
                in_turn(ctx, turn, %{"action" => "events", "thread" => work.id, "limit" => 500})
 
-      name = Sanctum.Tenancy.Users.display_name(Instances.a(), ctx.user_id)
+      name = Sanctum.Tenancy.Users.public_name(Instances.a(), ctx.user_id)
       assert length(page) == 50 and hd(page).content == "#{name}: step 1"
 
       assert {:ok, %{messages: rest}} =
@@ -1525,7 +1525,7 @@ defmodule Aqua.Providers.ThreadTest do
           outcome: "failed"
         })
 
-      name = Sanctum.Tenancy.Users.display_name(Instances.a(), ctx.user_id)
+      name = Sanctum.Tenancy.Users.public_name(Instances.a(), ctx.user_id)
       args = %{"action" => "events", "thread" => work.id}
 
       assert {:ok, %{messages: read}} = in_turn(ctx, running!(ctx, daily), args)

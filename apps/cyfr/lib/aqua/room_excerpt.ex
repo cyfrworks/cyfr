@@ -165,7 +165,7 @@ defmodule Aqua.RoomExcerpt do
         {name, names}
 
       _ ->
-        name = Sanctum.Tenancy.Users.display_name(instance, user_id)
+        name = Sanctum.Tenancy.Users.public_name(instance, user_id)
         {name, Map.put(names, user_id, name)}
     end
   end

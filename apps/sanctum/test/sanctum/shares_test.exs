@@ -1445,7 +1445,7 @@ defmodule Sanctum.SharesTest do
   defp line_words(ctx, reference, share) do
     "t:local." <> name = reference
 
-    Sanctum.Tenancy.Users.display_name(ctx.instance, ctx.user_id) <>
+    Sanctum.Tenancy.Users.public_name(ctx.instance, ctx.user_id) <>
       " shared " <> name <> " here: " <> Shares.link(ctx.instance, share.id)
   end
 

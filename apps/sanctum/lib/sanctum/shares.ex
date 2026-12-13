@@ -69,6 +69,7 @@ defmodule Sanctum.Shares do
   alias Prima.Question.Caller
   alias Sanctum.Consent.Authz
   alias Sanctum.Context
+  alias Sanctum.Tenancy.Users
   alias Sanctum.VaultReader
 
   @kinds Prima.ShareKinds.all()
@@ -215,7 +216,7 @@ defmodule Sanctum.Shares do
         people
         |> Enum.map(& &1.user_id)
         |> Enum.uniq()
-        |> Map.new(&{&1, display_name(ctx.instance, &1)})
+        |> Map.new(&{&1, Users.public_name(ctx.instance, &1)})
 
       people = Enum.map(people, &Map.put(&1, :display_name, names[&1.user_id]))
       {:ok, %{people: people, totals: totals}}
@@ -793,7 +794,7 @@ defmodule Sanctum.Shares do
        id: share.id,
        publisher: share.publisher,
        name: share.name,
-       owner_name: display_name(instance, owner),
+       owner_name: Users.public_name(instance, owner),
        audience: share.audience,
        thread_id: share.thread_id
      }}
@@ -813,7 +814,7 @@ defmodule Sanctum.Shares do
       {:ok,
        %{
          id: share.id,
-         owner: display_name(instance, owner),
+         owner: Users.public_name(instance, owner),
          audience: share.audience,
          thread_id: share.thread_id,
          kind: source.kind,
@@ -1146,7 +1147,7 @@ defmodule Sanctum.Shares do
   # share writes none.
   defp line_words(ctx, {:tincture, _publisher, name}, share_id),
     do:
-      display_name(ctx.instance, ctx.user_id) <>
+      Users.public_name(ctx.instance, ctx.user_id) <>
         " shared " <> name <> " here: " <> link(ctx.instance, share_id)
 
   defp line_words(_ctx, {:entry, _id}, _share_id), do: nil
@@ -1288,8 +1289,6 @@ defmodule Sanctum.Shares do
       created_at: share.inserted_at
     }
   end
-
-  defp display_name(instance, user_id), do: Sanctum.Tenancy.Users.display_name(instance, user_id)
 
   defp decode_destination(text) when is_binary(text) do
     case Prima.Json.decode(text) do

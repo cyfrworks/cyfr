@@ -416,7 +416,7 @@ defmodule Sanctum.SharedThreadsTest do
       assert %{kind: "pair", with: %{user_id: ^bob, name: bob_name}} =
                Enum.find(threads, &(&1.id == pair.id))
 
-      assert bob_name == Users.display_name(instance(), bob)
+      assert bob_name == Users.public_name(instance(), bob)
       refute Map.has_key?(Enum.find(threads, &(&1.id == plans.id)), :with)
 
       assert {:ok, bobs} = SharedThreads.list(instance(), bob)
@@ -510,7 +510,7 @@ defmodule Sanctum.SharedThreadsTest do
       assert [%{with: nil}, %{with: %{user_id: ^bob} = other}] = listed
       assert other == Enum.find(threads, &(&1.id == pair.id)).with
 
-      assert Users.display_name(instance(), nameless.id) == "nameless@example.com"
+      assert {:ok, %{email: "nameless@example.com"}} = Users.get(instance(), nameless.id)
       refute inspect(listed) =~ "@example.com"
       refute inspect(listed) =~ "SAID-IN-PLANS"
     end
@@ -664,6 +664,29 @@ defmodule Sanctum.SharedThreadsTest do
       assert [pair_name, one_name, two_name] = names
       assert pair_name == Users.public_name(instance(), bob)
       refute one_name == two_name
+    end
+
+    # A person is one name wherever a chat names them: the pair's name and
+    # its people read the same, and an address never.
+    test "a pair's people name its other person as the pair does, never by an address",
+         %{alice: alice} do
+      n = System.unique_integer([:positive])
+
+      {:ok, peer} =
+        Sanctum.Test.People.linked(%{
+          id: "github|https://github.com|st-peer-#{n}",
+          provider: "github",
+          email: "peer-#{n}@example.com",
+          verified: true
+        })
+
+      Sanctum.Test.People.admit!(peer)
+      {:ok, peer} = Users.set_namespace(instance(), peer, "peer-#{n}")
+      {:ok, pair} = SharedThreads.pair(instance(), alice, peer.id)
+
+      assert {:ok, %{name: "@peer-" <> _ = name}} = SharedThreads.get(instance(), alice, pair.id)
+      assert %{name: ^name} = Enum.find(people!(alice, pair), &(&1[:user_id] == peer.id))
+      refute inspect(people!(alice, pair)) =~ "@example.com"
     end
 
     test "listings tells each person, in their own athanor, what they list of the thread now",
@@ -824,7 +847,7 @@ defmodule Sanctum.SharedThreadsTest do
       assert {:ok, people} = SharedThreads.people_in_threads_with(instance(), alice)
       assert Enum.map(people, & &1.user_id) == [aaron, dave]
 
-      assert [%{display_name: "aaron-" <> _, email: "aaron-" <> _} | _] = people
+      assert [%{name: "aaron-" <> _, email: "aaron-" <> _} | _] = people
       assert {:ok, [%{user_id: ^carol}]} = SharedThreads.people_in_threads_with(instance(), bob)
     end
   end

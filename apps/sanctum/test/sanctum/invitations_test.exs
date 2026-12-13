@@ -417,7 +417,7 @@ defmodule Sanctum.InvitationsTest do
 
       for {issuer, expected} <- [
             {handled, "@" <> handled.namespace},
-            {plain, "someone on this CYFR"}
+            {plain, "someone"}
           ] do
         {:ok, %{code: code}} = Invitations.create(ctx(issuer), thread!(issuer).id)
         assert {:ok, %{inviter: ^expected}} = Invitations.lookup(instance(), code)
@@ -426,7 +426,7 @@ defmodule Sanctum.InvitationsTest do
 
       {:ok, %{code: code}} = Invitations.create(ctx(admin), nil)
       assert {:ok, shown} = Invitations.lookup(instance(), code)
-      assert shown.inviter == "someone on this CYFR"
+      assert shown.inviter == "someone"
       refute Map.has_key?(shown, :thread)
     end
 
