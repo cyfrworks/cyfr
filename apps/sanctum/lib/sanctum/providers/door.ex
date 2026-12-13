@@ -446,7 +446,9 @@ defmodule Sanctum.Providers.Door do
   # The owner's one sentence of what a write did, which every caller shows
   # as it is: `done`, then the restore's note when the write let someone
   # back in.
-  defp said(%{note: note} = result, done), do: Map.put(result, :message, "#{done} #{note}.")
+  defp said(%{restored: _, note: note} = result, done),
+    do: Map.put(result, :message, "#{done} #{note}.")
+
   defp said(result, done), do: Map.put(result, :message, done)
 
   defp removed("allow", ejected),
