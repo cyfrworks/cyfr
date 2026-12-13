@@ -20,7 +20,7 @@ func TestRevokePickers_AskOnlyTheCatalogsQuestion(t *testing.T) {
 	for _, c := range []struct {
 		command, list, own string
 	}{
-		{"key", `{"keys":[{"name":"ci"}]}`, "Revoke key"},
+		{"key", `{"keys":[{"name":"ci","id":"selected_key"}]}`, "Revoke key"},
 		{"webhook", `{"webhooks":[{"name":"ci"}]}`, "Revoke webhook"},
 	} {
 		t.Run(c.command, func(t *testing.T) {
@@ -61,6 +61,9 @@ func TestRevokePickers_AskOnlyTheCatalogsQuestion(t *testing.T) {
 			}
 			if args := srv.arguments(1); args["action"] != "revoke" || args["name"] != "ci" {
 				t.Errorf("revoked with %v", args)
+			}
+			if args := srv.arguments(1); c.command == "key" && args["key_id"] != "selected_key" {
+				t.Errorf("key.list showed selected_key, but revoke sent %v", args)
 			}
 			if strings.Contains(drawn.String(), c.own) {
 				t.Errorf("the picker asked a question of its own: %q", drawn.String())

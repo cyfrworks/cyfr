@@ -169,6 +169,20 @@ defmodule Arca.ApiKeyStorageTest do
       assert {:error, :not_found} = ApiKeyStorage.revoke_key(actor, "again", second)
     end
 
+    test "an omitted id names no key: nothing is revoked", %{athanor_id: athanor_id} do
+      actor = Arca.Test.Actor.in_athanor(athanor_id)
+
+      :ok =
+        ApiKeyStorage.create_key(
+          Arca.Test.SuiteBoot.instance(),
+          key_attrs("unnamed", athanor_id),
+          Arca.Test.Actor.issuance()
+        )
+
+      assert {:error, :not_found} = ApiKeyStorage.revoke_key(actor, "unnamed", nil)
+      assert {:ok, _still} = ApiKeyStorage.get_key(actor, "unnamed")
+    end
+
     test "returns not_found for missing key", %{athanor_id: athanor_id} do
       assert {:error, :not_found} =
                ApiKeyStorage.revoke_key(Arca.Test.Actor.in_athanor(athanor_id), "nope", nil)

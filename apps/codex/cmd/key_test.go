@@ -30,42 +30,51 @@ func TestKeyCreateHelpNamesSanctumsPermissions(t *testing.T) {
 
 // cyfr key revoke asks nothing of its own: at a terminal the catalog's ask
 // shows the owner's sentence and wants the key's name typed, a name given
-// on the command line included; a wrong one reaches nothing.
+// on the command line included; a wrong one reaches nothing past the read
+// of the key it names, and the right one revokes that key by its id.
 func TestKeyRevoke_AtATerminalAsksForTheNameTyped(t *testing.T) {
 	mark, ok := ops.Destroys["key.revoke"]
 	if !ok || mark.Arg != "name" {
 		t.Fatalf("key.revoke is not marked as destroying its name: %+v", mark)
 	}
 	term := onDestroyTerminal(t, true)
-	srv := newCLIServer(t, "", `{"revoked":true,"name":"ci","message":"The API key ci is revoked."}`)
+	read := `{"name":"ci","id":"key_read"}`
+	srv := newCLIServer(t, "", read, read, `{"revoked":true,"name":"ci","message":"The API key ci is revoked."}`)
 
 	term.lines <- []byte("cj")
 	out, err := runCLI(t, srv, "key", "revoke", "ci")
 	if err == nil || !strings.Contains(err.Error(), "Nothing was destroyed") {
 		t.Fatalf("a wrong name: err = %v", err)
 	}
-	if !strings.Contains(out, mark.Sentence) || srv.count() != 0 {
+	if !strings.Contains(out, mark.Sentence) || srv.count() != 1 || srv.arguments(0)["action"] != "get" {
 		t.Fatalf("a wrong name: %d calls, printed %q", srv.count(), out)
 	}
 
 	term.lines <- []byte("ci")
 	out, err = runCLI(t, srv, "key", "revoke", "ci")
-	if err != nil || srv.count() != 1 {
+	if err != nil || srv.count() != 3 {
 		t.Fatalf("the right name: %d calls, err = %v", srv.count(), err)
+	}
+	if args := srv.arguments(2); args["action"] != "revoke" || args["name"] != "ci" || args["key_id"] != "key_read" {
+		t.Errorf("revoked with %v, not the key it read", args)
 	}
 	if !strings.Contains(out, "The API key ci is revoked.") {
 		t.Errorf("the owner's answer is not shown: %q", out)
 	}
 }
 
-// With no terminal cyfr key revoke runs unasked and prints what went.
+// With no terminal cyfr key revoke reads the key it names, revokes that key
+// by its id unasked, and prints what went.
 func TestKeyRevoke_WithNoTerminalPrintsWhatWent(t *testing.T) {
 	onDestroyTerminal(t, false)
-	srv := newCLIServer(t, "", `{"revoked":true,"name":"ci","message":"The API key ci is revoked."}`)
+	srv := newCLIServer(t, "", `{"name":"ci","id":"key_read"}`, `{"revoked":true,"name":"ci","message":"The API key ci is revoked."}`)
 
 	out, err := runCLI(t, srv, "key", "revoke", "ci")
-	if err != nil || srv.count() != 1 {
+	if err != nil || srv.count() != 2 {
 		t.Fatalf("%d calls, err = %v", srv.count(), err)
+	}
+	if args := srv.arguments(1); args["action"] != "revoke" || args["key_id"] != "key_read" {
+		t.Errorf("revoked with %v, not the key it read", args)
 	}
 	for _, want := range []string{"key.revoke destroyed name ci.", "The API key ci is revoked."} {
 		if !strings.Contains(out, want) {

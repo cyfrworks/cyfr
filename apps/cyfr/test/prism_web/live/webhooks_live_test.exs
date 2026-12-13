@@ -236,6 +236,17 @@ defmodule PrismWeb.WebhooksLiveTest do
       refute Enum.any?(hooks, &(&1.name == name))
     end
 
+    test "a refused Revoke reads the list again: a webhook revoked meanwhile offers no Revoke",
+         %{view: view, name: name, ctx: ctx} do
+      render_click(view, "ask_revoke", %{"id" => name})
+      :ok = Sanctum.Webhook.revoke(ctx, name)
+
+      html = answer_ask(view)
+      refute html =~ "Failed to revoke:"
+      assert html =~ "not found"
+      refute has_element?(view, ~s(button[phx-click="ask_revoke"][phx-value-id="#{name}"]))
+    end
+
     test "an edit that empties a replay header clears it, and sends nothing it did not change",
          %{view: view, name: name, ctx: ctx} do
       render_click(view, "edit", %{"id" => name})
@@ -346,6 +357,65 @@ defmodule PrismWeb.WebhooksLiveTest do
 
       assert {hook.description, hook.timestamp_header, hook.rate_limit, hook.args_template} ==
                {"", "x-time", "20/1m", %{"other" => 2}}
+    end
+
+    test "accept replays, ticked when the form opened and left so, stays out of a description edit",
+         %{view: view, ctx: ctx, name: name} do
+      {:ok, _} =
+        Sanctum.Webhook.update(ctx, name, %{
+          timestamp_header: "",
+          idempotency_key_header: "",
+          replay_protection: "none"
+        })
+
+      send(view.pid, :load_data)
+      render(view)
+      render_click(view, "edit", %{"id" => name})
+      assert has_element?(view, "#webhook-form [name=accept_replays][checked]")
+
+      view |> form("#webhook-form", %{"description" => "only-this"}) |> render_submit()
+
+      assert {:ok, %{description: "only-this"}} = Sanctum.Webhook.get(ctx, name)
+
+      [input] =
+        for row <- Arca.Repo.all(Arca.Schemas.CallLog),
+            row.tool == "webhook" and row.action == "update",
+            do: row.input
+
+      refute input =~ "replay_protection"
+    end
+
+    test "accept replays unticked beside a description edit is a change: with no header to " <>
+           "refuse replays by, the form says so and saves nothing",
+         %{view: view, ctx: ctx, name: name} do
+      {:ok, _} =
+        Sanctum.Webhook.update(ctx, name, %{
+          timestamp_header: "",
+          idempotency_key_header: "",
+          replay_protection: "none"
+        })
+
+      send(view.pid, :load_data)
+      render(view)
+      render_click(view, "edit", %{"id" => name})
+      assert has_element?(view, "#webhook-form [name=accept_replays][checked]")
+
+      params = %{
+        "description" => "new description",
+        "args_template" => ~s({"n":1}),
+        "target_ref" => "r:local.edited-target",
+        "function" => "api#run",
+        "rate_limit" => "100/1m",
+        "timestamp_header" => "",
+        "idempotency_key_header" => ""
+      }
+
+      render_change(view, "form_changed", params)
+      refute has_element?(view, "#webhook-form [name=accept_replays][checked]")
+      render_submit(view, "submit", params)
+
+      assert has_element?(view, "#webhook-form .text-red-400", "replays")
+      assert {:ok, %{description: "before"}} = Sanctum.Webhook.get(ctx, name)
     end
   end
 end

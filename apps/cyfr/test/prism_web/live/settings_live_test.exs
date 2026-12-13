@@ -230,6 +230,30 @@ defmodule PrismWeb.SettingsLiveTest do
       refute has_element?(view, ~s([data-test="invitation-copy"]))
     end
 
+    test "a link used while its Revoke was asked says it was used and offers no Revoke after",
+         %{conn: conn} do
+      ops = test_user()
+      {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+      ctx = Sanctum.TestContext.session!(ops.user_id)
+      {:ok, %{invitation: link}} = Sanctum.Invitations.create(ctx, nil, "uj-used")
+
+      {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+      revoke = ~s([data-test="invitation-revoke"][phx-value-id="#{link.id}"])
+      view |> element(revoke) |> render_click()
+      assert ask_card(view) == revoke_ask("uj-used")
+
+      Arca.Repo.query!(
+        "UPDATE invitations SET redeemed_by = ?, redeemed_at = '2026-10-01 00:00:00.000000' " <>
+          "WHERE id = ?",
+        [ops.user_id, link.id]
+      )
+
+      html = answer_ask(view)
+      assert html =~ "was used already"
+      refute html =~ "Could not revoke:"
+      refute has_element?(view, revoke)
+    end
+
     test "a person who is not the administrator sees their own thread links with Revoke, and makes none here",
          %{conn: conn} do
       person = test_user()
@@ -660,6 +684,90 @@ defmodule PrismWeb.SettingsLiveTest do
 
     refute allowed =~ "Allowed."
     refute allowed =~ "Could not change the allowlist"
+  end
+
+  test "the administrators the page could not read are said at Administrators, never nobody",
+       %{conn: conn} do
+    ops = test_user()
+    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+
+    {:ok, _} =
+      Sanctum.Door.Store.allow(Arca.Test.SuiteBoot.instance(), "wildcard", "*", ops.user_id)
+
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+    assert has_element?(view, "#admins [data-test=admin]")
+
+    Arca.Repo.query!("ALTER TABLE server_allowlist RENAME TO server_allowlist_unavailable")
+
+    ExUnit.CaptureLog.capture_log(fn ->
+      send(view.pid, :load)
+      render(view)
+    end)
+
+    Arca.Repo.query!("ALTER TABLE server_allowlist_unavailable RENAME TO server_allowlist")
+
+    assert has_element?(view, ~s([data-test="door-unread"]))
+    refute has_element?(view, "#admins [data-test=admin]")
+    assert has_element?(view, ~s(#admins [data-test="admins-unread"]), "could not be read")
+  end
+
+  test "an allow asks with the owner's words before it writes, as a deny and a removal do",
+       %{conn: conn} do
+    instance = Arca.Test.SuiteBoot.instance()
+    ops = test_user()
+    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+    id = "per_" <> Prima.Digest.sha256_hex("asked-allow-#{System.unique_integer([:positive])}")
+
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+    door_entry(view, "door_allow", id)
+
+    assert ask_card(view) == owner_ask("door.allow", id, "Allow")
+    assert ask_card(view).sentence =~ "the thread seats the deny removed are not restored"
+    assert {:error, :not_allowed} = Sanctum.Door.admit_identifier(instance, id)
+
+    assert answer_ask(view) =~ "Sign-in is allowed."
+    assert {:ok, :allowed} = Sanctum.Door.admit_identifier(instance, id)
+  end
+
+  test "a deny asked about a name denies the account the name named when it was asked: the " <>
+         "name's next holder is not denied, and the page says the name moved",
+       %{conn: conn} do
+    instance = Arca.Test.SuiteBoot.instance()
+    ops = test_user()
+    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+
+    tls = Sanctum.Test.DirectoryServer.tls()
+    Sanctum.Test.DirectoryServer.listen!()
+    Sanctum.Test.DirectoryServer.seam!(tls)
+    directory = Sanctum.Test.DirectoryServer.start!(tls)
+
+    [first, second] =
+      for _name <- 1..2,
+          do: Sanctum.Test.DirectoryServer.account!(directory.dir, directory.url).identifier
+
+    # The registry's holder of @robin, which the test moves between the
+    # question and its answer.
+    holder = start_supervised!({Agent, fn -> first end})
+
+    RegistryStub.start!(fn
+      %{method: "GET", path: "/v1/handles/robin"} ->
+        {200, handle_answer("robin", Agent.get(holder, & &1), directory.url)}
+
+      _other ->
+        RegistryStub.refusal(:handle_not_found)
+    end)
+
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+    door_entry(view, "door_deny", "@robin")
+    assert ask_card(view).title =~ "@robin"
+
+    Agent.update(holder, fn _first -> second end)
+    html = answer_ask(view)
+
+    {:ok, rows} = Sanctum.Door.Store.list(instance)
+    refute Enum.any?(rows, &(&1.value == second))
+    refute Enum.any?(rows, &(&1.value == first and &1.effect == "deny"))
+    assert html =~ "@robin names another account now"
   end
 
   test "a Remove asked about an allow removes that allow alone: a deny another administrator " <>

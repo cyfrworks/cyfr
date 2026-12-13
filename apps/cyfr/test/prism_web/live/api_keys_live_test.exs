@@ -187,6 +187,27 @@ defmodule PrismWeb.ApiKeysLiveTest do
     refute html =~ "Failed to revoke"
   end
 
+  test "a revoke names its key: one that names only the name revokes nothing, and one naming " <>
+         "the key a rotation replaced leaves the replacement",
+       %{conn: _conn} do
+    user = test_user()
+    ctx = %{Sanctum.TestContext.local() | athanor_id: seated_athanor().id, user_id: user.user_id}
+    {:ok, _} = Sanctum.TestContext.create_key(ctx, %{name: "nightly", scope: ["execute"]})
+    {:ok, old} = Sanctum.ApiKey.get(ctx, "nightly")
+    {:ok, _} = Sanctum.TestContext.rotate_key(Sanctum.TestContext.issuer!(ctx), "nightly")
+    {:ok, new} = Sanctum.ApiKey.get(ctx, "nightly")
+    refute old.id == new.id
+
+    revoke = %{"action" => "revoke", "name" => "nightly"}
+
+    assert {:error, _replaced} =
+             Sanctum.Gate.call_external("key", ctx, Map.put(revoke, "key_id", old.id))
+
+    assert {:error, _unnamed} = Sanctum.Gate.call_external("key", ctx, revoke)
+    assert {:ok, %{id: still}} = Sanctum.ApiKey.get(ctx, "nightly")
+    assert still == new.id
+  end
+
   test "a key's Created is shown in the person's own zone", %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
