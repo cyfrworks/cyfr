@@ -48,7 +48,7 @@ defmodule Compendium.Registry.IdentityTest do
 
   describe "identity/1" do
     test "a home that holds no push token lists none", %{ctx: ctx} do
-      assert Identity.identity(ctx) == %{push_tokens: [], damaged_credentials: []}
+      assert Identity.identity(ctx) == %{name: nil, push_tokens: [], damaged_credentials: []}
     end
 
     # The registry's namespace read is public and answers 200 for any
@@ -80,7 +80,7 @@ defmodule Compendium.Registry.IdentityTest do
       assert %{push_tokens: held, damaged_credentials: [%{id: id, status: :corrupt}]} =
                result = Identity.identity(ctx)
 
-      assert Map.keys(result) |> Enum.sort() == [:damaged_credentials, :push_tokens]
+      assert Map.keys(result) |> Enum.sort() == [:damaged_credentials, :name, :push_tokens]
       assert is_binary(id)
 
       assert [

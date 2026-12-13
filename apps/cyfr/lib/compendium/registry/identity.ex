@@ -9,9 +9,13 @@ defmodule Compendium.Registry.Identity do
   tokens were minted for (`Compendium.RegistryHost.canonical_host/0`).
 
       %{
+        name: String.t() | nil,
         push_tokens: [%{namespace: String.t(), label: String.t() | nil, issued_at: String.t() | nil}],
         damaged_credentials: [%{id: String.t(), status: :corrupt}]
       }
+
+  `name` is the person's name at the registry as this CYFR recorded it
+  (`users.namespace`, `Sanctum.Tenancy.Users`), nil until one is recorded.
 
   `push_tokens` is in the store's order, the personal namespace first and
   then publishers alphabetically; a token's secret is never in it. A
@@ -25,7 +29,8 @@ defmodule Compendium.Registry.Identity do
 
   A credential store that cannot be read is
   `{:error, {:unavailable, "Registry credentials"}}`, never an empty list,
-  which would say this CYFR holds nothing.
+  which would say this CYFR holds nothing; an account row that cannot be
+  read is `{:error, {:unavailable, "Your account"}}`.
 
   Consumed by `Compendium.Provider.registry.whoami`. Not exposed via
   `Sanctum.Provider.session.whoami` — that action is local-user-only, so the
@@ -35,29 +40,37 @@ defmodule Compendium.Registry.Identity do
   alias Compendium.Registry.CredentialStore
 
   @doc """
-  The push tokens this CYFR holds for the caller, by namespace, and the
-  stored rows that do not open.
+  The caller's name at the registry as recorded here, the push tokens this
+  CYFR holds for them, by namespace, and the stored rows that do not open.
   """
   @spec identity(Sanctum.Context.t()) ::
-          %{push_tokens: [map()], damaged_credentials: [map()]}
+          %{name: String.t() | nil, push_tokens: [map()], damaged_credentials: [map()]}
           | {:error, {:unavailable, String.t()}}
   def identity(%Sanctum.Context{user_id: user_id} = ctx)
       when is_binary(user_id) and user_id != "" do
-    case CredentialStore.list_for_user(ctx, Compendium.RegistryHost.canonical_host()) do
-      {:ok, entries} ->
-        {damaged, held} = Enum.split_with(entries, &match?(%{status: :corrupt}, &1))
-
-        %{
-          push_tokens: Enum.map(held, &held/1),
-          damaged_credentials: damaged
-        }
-
-      {:error, _unreadable} ->
-        {:error, {:unavailable, "Registry credentials"}}
+    with {:ok, name} <- recorded_name(ctx),
+         {:ok, entries} <- credentials(ctx) do
+      {damaged, held} = Enum.split_with(entries, &match?(%{status: :corrupt}, &1))
+      %{name: name, push_tokens: Enum.map(held, &held/1), damaged_credentials: damaged}
     end
   end
 
-  def identity(%Sanctum.Context{}), do: %{push_tokens: [], damaged_credentials: []}
+  def identity(%Sanctum.Context{}), do: %{name: nil, push_tokens: [], damaged_credentials: []}
+
+  defp recorded_name(%Sanctum.Context{instance: instance, user_id: user_id}) do
+    case Sanctum.Tenancy.Users.get(instance, user_id) do
+      {:ok, user} -> {:ok, user.namespace}
+      {:error, :not_found} -> {:ok, nil}
+      {:error, _unreadable} -> {:error, {:unavailable, "Your account"}}
+    end
+  end
+
+  defp credentials(ctx) do
+    case CredentialStore.list_for_user(ctx, Compendium.RegistryHost.canonical_host()) do
+      {:ok, entries} -> {:ok, entries}
+      {:error, _unreadable} -> {:error, {:unavailable, "Registry credentials"}}
+    end
+  end
 
   defp held(credential) do
     %{

@@ -218,8 +218,15 @@ defmodule Compendium.Providers.RegistryTest do
   test "whoami names the registry this CYFR is configured with", %{ctx: ctx} do
     Prima.Test.Env.put_app_env(:cyfr, :registry_url, "dir.test")
 
-    assert {:ok, %{registry: "dir.test", push_tokens: [], damaged_credentials: []}} ==
+    assert {:ok, %{registry: "dir.test", push_tokens: [], damaged_credentials: []} = answer} =
              RegistryProvider.handle(ctx, %{"action" => "whoami"})
+
+    assert Map.keys(answer) |> Enum.sort() == [
+             :damaged_credentials,
+             :name,
+             :push_tokens,
+             :registry
+           ]
   end
 
   # A push token is a credential issued (`Sanctum.Pairing`'s
