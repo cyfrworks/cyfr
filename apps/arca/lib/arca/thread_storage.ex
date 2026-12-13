@@ -1326,19 +1326,25 @@ defmodule Arca.ThreadStorage do
   crew members' threads, each as `%{id, kind, title, agent}`; the
   readers, every other thread with a turn that read one of them, whose
   memory of it is reset and whose open turns there stop, each the same
-  shape; and whether it ends work (`ends_work?/4`): work going on in the
-  threads that go, or a reader's open turn there. The deletion takes all
-  three back (`shown`) and is refused when the threads or the readers
-  moved, or when it would end work where none was shown.
+  shape; and the work it ends (`ending_work/4`), each piece as `%{id,
+  thread_id}`: work going on in the threads that go, or a reader's open
+  turn there. The deletion takes all three back (`shown`), the work by
+  its ids, and is refused when the threads or the readers moved, or when
+  it would end a piece of work it was not shown.
   """
   @typedoc """
   What a deletion was shown it takes (`deletion/2`): the ids of its
-  threads and its readers, and whether it ends work.
+  threads, of its readers and of the work it ends.
   """
-  @type shown :: %{threads: [String.t()], readers: [String.t()], working: boolean()}
+  @type shown :: %{threads: [String.t()], readers: [String.t()], working: [String.t()]}
 
   @spec deletion(Prima.Actor.t(), String.t()) ::
-          {:ok, %{threads: [map()], readers: [map()], working: boolean()}}
+          {:ok,
+           %{
+             threads: [map()],
+             readers: [map()],
+             working: [%{id: String.t(), thread_id: String.t()}]
+           }}
           | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
   def deletion(%Prima.Actor{athanor_id: athanor_id} = actor, id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) do
@@ -1355,7 +1361,7 @@ defmodule Arca.ThreadStorage do
             %{
               threads: named_threads(athanor_id, ids),
               readers: named_threads(athanor_id, Enum.map(readers, &elem(&1, 0))),
-              working: ends_work?(actor, thread, ids, readers)
+              working: ending_work(actor, thread, ids, readers)
             }
         end
       end)
@@ -1365,22 +1371,27 @@ defmodule Arca.ThreadStorage do
 
   def deletion(%Prima.Actor{}, _id), do: {:error, :no_athanor}
 
-  # Whether a deletion of `thread`, taking the threads `ids`, ends work:
-  # work going on in them (`Arca.TurnStorage.work_remains?/2`, the one
-  # reading of it), an open turn of theirs a page's call opened, or an
-  # open turn of a reader (`readers/2`) that read one of them, which the
-  # deletion stops as a stop does. Every turn the deletion ends is one of
-  # these, so a card that says none runs is never followed by an end.
+  # The work a deletion of `thread`, taking the threads `ids`, ends, each
+  # piece by its id and its thread's: work going on in them
+  # (`Arca.TurnStorage.work/2`, the one reading of it), an open turn of
+  # theirs a page's call opened, and an open turn of a reader
+  # (`readers/2`) that read one of them, which the deletion stops as a
+  # stop does. Every turn the deletion ends is one of these, so a card
+  # that names the work it ends is never followed by the end of another.
   # arca:db-raise-ok inside the caller's transaction
-  defp ends_work?(%Prima.Actor{athanor_id: athanor_id} = actor, thread, ids, readers) do
-    Arca.TurnStorage.work_remains?(actor, thread) or
-      Enum.any?(readers, fn {_thread_id, _since, open} -> open != [] end) or
-      Repo.exists?(
-        from(t in Arca.Schemas.Turn,
-          where: t.athanor_id == ^athanor_id and t.thread_id in ^ids,
-          where: t.status in ^Prima.TurnState.open_statuses()
-        )
+  defp ending_work(%Prima.Actor{athanor_id: athanor_id} = actor, thread, ids, readers) do
+    open =
+      from(t in Arca.Schemas.Turn,
+        where: t.athanor_id == ^athanor_id and t.thread_id in ^ids,
+        where: t.status in ^Prima.TurnState.open_statuses(),
+        select: %{id: t.id, thread_id: t.thread_id}
       )
+      |> Repo.all()
+
+    (Arca.TurnStorage.work(actor, thread) ++
+       open ++
+       for({reader, _since, turns} <- readers, turn <- turns, do: %{id: turn, thread_id: reader}))
+    |> Enum.uniq_by(& &1.id)
   end
 
   # The threads `ids` as a deletion names them, in the order made.
@@ -1420,9 +1431,9 @@ defmodule Arca.ThreadStorage do
   recorded, and answered with the others.
 
   `shown` is what the person was shown it takes (`deletion/2`): the ids
-  of the threads that go and of the readers, and whether it ends work.
+  of the threads that go, of the readers and of the work it ends.
   Read again under the locks, a set that moved since, a crew thread made
-  or a reader added, or work to end where none was shown, is
+  or a reader added, or a piece of work to end that was not shown, is
   `{:error, :moved}` with nothing written, never a deletion of more. Work
   shown that ended since is no refusal: the deletion ends less.
   The turns it stops or
@@ -1468,7 +1479,7 @@ defmodule Arca.ThreadStorage do
         attrs
       )
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) and is_list(threads) and
-             is_list(readers) and is_boolean(working) and is_map(attrs) do
+             is_list(readers) and is_list(working) and is_map(attrs) do
     Arca.Repo.Errors.on_file(actor, "ThreadStorage.delete", fn ->
       do_delete(actor, id, shown, attrs)
     end)
@@ -1522,8 +1533,9 @@ defmodule Arca.ThreadStorage do
   end
 
   # The threads a deletion takes and its readers, read under its locks,
-  # are those the person was shown (`deletion/2`), and it ends work only
-  # where work was shown, or nothing is written.
+  # are those the person was shown (`deletion/2`), and each piece of work
+  # it ends is one it was shown, or nothing is written. Work shown that
+  # ended since is no refusal.
   defp as_shown!(
          %{threads: threads, readers: shown_readers, working: shown},
          ids,
@@ -1532,7 +1544,7 @@ defmodule Arca.ThreadStorage do
        ) do
     if Enum.sort(Enum.uniq(threads)) == Enum.sort(ids) and
          Enum.sort(Enum.uniq(shown_readers)) == Enum.sort(Enum.map(readers, &elem(&1, 0))) and
-         (shown or not working),
+         Enum.all?(working, &(&1.id in shown)),
        do: :ok,
        else: Repo.rollback(:moved)
   end
@@ -1552,7 +1564,7 @@ defmodule Arca.ThreadStorage do
          children = child_ids(actor, thread),
          ids = [thread.id | children],
          readers = readers(athanor_id, ids),
-         :ok <- as_shown!(shown, ids, readers, ends_work?(actor, thread, ids, readers)),
+         :ok <- as_shown!(shown, ids, readers, ending_work(actor, thread, ids, readers)),
          :ok <- still_chosen!(removed_turns(athanor_id, ids, readers), chosen) do
       # Before anything clears or deletes them: the sessions of the
       # threads that go and of those that read one, read from the rows

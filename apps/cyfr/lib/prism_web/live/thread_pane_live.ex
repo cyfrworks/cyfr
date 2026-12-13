@@ -835,7 +835,7 @@ defmodule PrismWeb.ThreadPaneLive do
              "thread" => id,
              "shown_threads" => Enum.map(field(deletion, :threads), &field(&1, :id)),
              "shown_readers" => Enum.map(field(deletion, :readers), &field(&1, :id)),
-             "shown_working" => field(deletion, :working)
+             "shown_working" => Enum.map(field(deletion, :working), &field(&1, :id))
            }
          })}
 
@@ -3118,11 +3118,31 @@ defmodule PrismWeb.ThreadPaneLive do
           [] -> nil
           readers -> "#{labels["forgets"]}: #{names.(readers)}."
         end,
-        if(field(deletion, :working), do: "#{labels["work"]}: running, and it stops.")
+        case field(deletion, :working) do
+          [] ->
+            nil
+
+          working ->
+            "#{labels["work"]}: running in #{working_names(deletion, working)}, and it stops."
+        end
       ]
       |> Enum.reject(&is_nil/1)
 
     Enum.join([sentence | facts], " ")
+  end
+
+  # The threads whose work a delete ends, each named once as the delete
+  # names it among the threads that go and those that read them.
+  defp working_names(deletion, working) do
+    names =
+      Map.new(field(deletion, :threads) ++ field(deletion, :readers), fn thread ->
+        {field(thread, :id), field(thread, :name)}
+      end)
+
+    working
+    |> Enum.map(&Map.get(names, field(&1, :thread), field(&1, :thread)))
+    |> Enum.uniq()
+    |> and_list()
   end
 
   # A field of a tool's answer, which a call through the gate gives with

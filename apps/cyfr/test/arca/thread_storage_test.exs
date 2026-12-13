@@ -527,7 +527,8 @@ defmodule Arca.ThreadStorageTest do
     assert hd(Threads.blob_root("thread_x")) in Arca.Storage.tenant_roots()
   end
 
-  test "delete removes the messages, the attachment blobs and the playground page too",
+  test "delete removes the messages, and its caller's erase the attachment blobs and the " <>
+         "playground page",
        %{ctx: ctx} do
     {:ok, thread} = Days.thread(ctx)
 
@@ -541,9 +542,11 @@ defmodule Arca.ThreadStorageTest do
     kept = Prima.TinctureUrl.playground_file("daily")
     :ok = Arca.put(ctx, kept, "<p>today's")
 
-    {:ok, %{cancelled: []}} = Arca.Test.Deletion.delete(ctx, thread.id)
+    {:ok, %{deleted: deleted, cancelled: []}} = Arca.Test.Deletion.delete(ctx, thread.id)
     assert Threads.messages(ctx, thread.id) == []
     assert {:error, :not_found} = Threads.get(ctx, thread.id)
+    assert Arca.exists?(ctx, blob)
+    assert :ok = Threads.erase(ctx, deleted)
     refute Arca.exists?(ctx, blob)
     refute Arca.exists?(ctx, page)
     assert Arca.exists?(ctx, kept)
@@ -555,12 +558,12 @@ defmodule Arca.ThreadStorageTest do
     {:ok, room} = Days.thread(ctx)
     {:ok, planner} = Threads.crew_thread(ctx, room.id, "planner")
 
-    assert {:ok, %{threads: threads, readers: [], working: false}} =
+    assert {:ok, %{threads: threads, readers: [], working: []}} =
              Threads.deletion(ctx, room.id)
 
     assert Enum.map(threads, & &1.id) == [room.id, planner.id]
     assert [%{kind: "crew", agent: "planner"}] = Enum.filter(threads, &(&1.id == planner.id))
-    shown = Arca.Test.Deletion.shown(%{threads: threads, readers: [], working: false})
+    shown = Arca.Test.Deletion.shown(%{threads: threads, readers: [], working: []})
 
     # A second screen's work makes another crew thread before the press.
     {:ok, builder} = Threads.crew_thread(ctx, room.id, "builder")

@@ -22,6 +22,6 @@ defmodule Arca.Test.Deletion do
     do: %{
       threads: Enum.map(threads, & &1.id),
       readers: Enum.map(readers, & &1.id),
-      working: working
+      working: Enum.map(working, & &1.id)
     }
 end

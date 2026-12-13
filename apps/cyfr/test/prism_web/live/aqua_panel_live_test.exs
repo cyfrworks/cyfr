@@ -2999,7 +2999,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
                ask_card(panel, "system-layer-panel")
 
       assert String.starts_with?(sentence, Sanctum.Catalog.words("thread.delete").sentence)
-      assert String.ends_with?(sentence, "Work: running, and it stops.")
+      assert String.ends_with?(sentence, "Work: running in #{today.title}, and it stops.")
 
       assert {:ok, _} = Threads.get(Sanctum.Context.actor(me), today.id)
       answer_ask(panel, "system-layer-panel")

@@ -1590,6 +1590,21 @@ defmodule Arca.TurnStorage do
     work!(athanor_id, room)
   end
 
+  @doc false
+  # The work of `work_remains?/2`, each piece by its id and its thread's:
+  # an open turn's, an opening's or a request's still waiting. What a
+  # deletion names and takes back (`Arca.ThreadStorage.deletion/2`). An
+  # in-transaction helper.
+  @spec work(Prima.Actor.t(), Thread.t()) :: [%{id: String.t(), thread_id: String.t()}]
+  # arca:db-raise-ok inside the caller's transaction
+  def work(%Prima.Actor{athanor_id: athanor_id} = actor, %Thread{kind: kind} = room)
+      when is_binary(athanor_id) and athanor_id != "" and kind in ["daily", "workspace", "crew"] do
+    Arca.Repo.Errors.bound!(actor)
+
+    Arca.Repo.all(from(t in work_turns(athanor_id, room, nil), select: %{id: t.id, thread_id: t.thread_id})) ++
+      Arca.Repo.all(from(m in waiting(athanor_id, room.id), select: %{id: m.id, thread_id: m.thread_id}))
+  end
+
   @doc """
   Whether the person's stop in the workspace thread `workspace_id` would
   end anything (`stop_work/3`), read from the rows the stop acts on: an
@@ -1628,12 +1643,15 @@ defmodule Arca.TurnStorage do
   # though it were not there.
   # arca:db-raise-ok inside the caller's transaction
   defp work!(athanor_id, %Thread{} = room, except \\ nil) do
-    turns =
-      from(t in room_turns(athanor_id, room_threads(athanor_id, room.id)),
-        where: t.athanor_id == ^athanor_id and t.status in ^@open and t.id != ^(except || "")
-      )
+    Arca.Repo.exists?(work_turns(athanor_id, room, except)) or
+      Arca.Repo.exists?(waiting(athanor_id, room.id))
+  end
 
-    Arca.Repo.exists?(turns) or Arca.Repo.exists?(waiting(athanor_id, room.id))
+  # The open turns that are a room's work (`work!/3`).
+  defp work_turns(athanor_id, %Thread{} = room, except) do
+    from(t in room_turns(athanor_id, room_threads(athanor_id, room.id)),
+      where: t.athanor_id == ^athanor_id and t.status in ^@open and t.id != ^(except || "")
+    )
   end
 
   # The threads of a room, a daily or a workspace thread, and the crew

@@ -670,10 +670,10 @@ defmodule Aqua.Providers.Thread do
               description:
                 "delete: the ids of the threads that read them, as thread.deletion answers them; the delete is refused when they moved"
             ),
-            Arg.new("shown_working", :boolean,
+            Arg.new("shown_working", {:array, Arg.new(nil, :string)},
               required: true,
               description:
-                "delete: whether it ends work, as thread.deletion answers it (working); the delete is refused when it would end work where none was shown"
+                "delete: the ids of the work it ends, as thread.deletion answers them (working); the delete is refused when it would end work not among them"
             )
           ],
           kind: :destructive,
@@ -1125,8 +1125,9 @@ defmodule Aqua.Providers.Thread do
   end
 
   # What a deletion takes, read before the person is asked: the threads
-  # that go, the readers that forget them and whether work goes on there
-  # (`Aqua.Tape.deletion/2`), each thread by its id and its name.
+  # that go, the readers that forget them and the work it ends
+  # (`Aqua.Tape.deletion/2`), each thread by its id and its name, each
+  # piece of work by its id and the thread it runs in.
   defp act("deletion", ctx, id, _args) do
     case Tape.deletion(ctx, id) do
       {:ok, %{threads: threads, readers: readers, working: working}} ->
@@ -1135,7 +1136,7 @@ defmodule Aqua.Providers.Thread do
            thread: id,
            threads: Enum.map(threads, &deleted_thread/1),
            readers: Enum.map(readers, &deleted_thread/1),
-           working: working
+           working: Enum.map(working, &%{id: &1.id, thread: &1.thread_id})
          }}
 
       {:error, reason} ->
@@ -1158,7 +1159,7 @@ defmodule Aqua.Providers.Thread do
          "shown_readers" => readers,
          "shown_working" => working
        })
-       when is_list(threads) and is_list(readers) and is_boolean(working) do
+       when is_list(threads) and is_list(readers) and is_list(working) do
     shown = %{threads: threads, readers: readers, working: working}
     task = Task.Supervisor.async_nolink(Aqua.TaskSupervisor, fn -> delete(ctx, id, shown) end)
 
@@ -1358,7 +1359,7 @@ defmodule Aqua.Providers.Thread do
   @doc """
   What a delete takes, read before the person approves it
   (`Prima.Operation`'s `describe`): the threads that go, the threads that
-  forget them and whether work runs there, by name
+  forget them and the threads whose work it ends, by name
   (`Aqua.Tape.deletion/2`); what it read is bound into the call
   (`shown_threads`, `shown_readers`, `shown_working`), so the delete
   takes what the person was shown or is refused. What it took, after: how many threads went,
@@ -1374,13 +1375,13 @@ defmodule Aqua.Providers.Thread do
            details:
              %{
                "goes" => Enum.map(threads, &thread_name/1),
-               "work" => if(working, do: "Running, and it stops", else: "None running")
+               "work" => work_line(threads ++ readers, working)
              }
              |> put_lines("forgets", Enum.map(readers, &thread_name/1)),
            takes: %{
              "shown_threads" => Enum.map(threads, & &1.id),
              "shown_readers" => Enum.map(readers, & &1.id),
-             "shown_working" => working
+             "shown_working" => Enum.map(working, & &1.id)
            }
          }}
 
@@ -1410,6 +1411,18 @@ defmodule Aqua.Providers.Thread do
         else: Map.put(details, "not_stopped", counted(length(not_stopped), "turn"))
 
     {:ok, %{details: details, kept: kept}}
+  end
+
+  # The work a delete ends, by the threads it runs in, each named once.
+  defp work_line(_threads, []), do: "None running"
+
+  defp work_line(threads, working) do
+    names = Map.new(threads, &{&1.id, thread_name(&1)})
+
+    running =
+      working |> Enum.map(&Map.get(names, &1.thread_id, &1.thread_id)) |> Enum.uniq()
+
+    "Running in #{Enum.join(running, ", ")}, and it stops"
   end
 
   defp put_lines(details, _key, []), do: details

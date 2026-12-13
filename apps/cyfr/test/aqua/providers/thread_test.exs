@@ -1153,7 +1153,7 @@ defmodule Aqua.Providers.ThreadTest do
 
       thread_id = thread.id
 
-      assert {:ok, %{threads: [%{id: ^thread_id}], readers: [], working: false}} =
+      assert {:ok, %{threads: [%{id: ^thread_id}], readers: [], working: []}} =
                call(ctx, %{"action" => "deletion", "thread" => thread.id})
 
       assert {:ok, %{deleted: [^thread_id], readers: [], stopped: []}} =
@@ -1178,7 +1178,10 @@ defmodule Aqua.Providers.ThreadTest do
           turn: %{agent: "planner", requested_by: actor.user_id, origin: :interactive}
         })
 
-      assert {:ok, %{threads: threads, readers: [], working: true}} =
+      turn_id = turn.id
+      planner_id = planner.id
+
+      assert {:ok, %{threads: threads, readers: [], working: [%{id: ^turn_id, thread: ^planner_id}]}} =
                call(ctx, %{"action" => "deletion", "thread" => room.id})
 
       assert Enum.map(threads, & &1.name) == [room.title, "planner's thread"]
@@ -1187,15 +1190,13 @@ defmodule Aqua.Providers.ThreadTest do
       # Another screen's work makes a crew thread before the press.
       {:ok, builder} = Threads.crew_thread(actor, room.id, "builder")
 
-      assert {:error, {:conflict, moved}} = call(ctx, deleting(room.id, shown, [], true))
+      assert {:error, {:conflict, moved}} = call(ctx, deleting(room.id, shown, [], [turn_id]))
       assert moved =~ "changed since it was shown"
       assert {:ok, %{id: _}} = Threads.get(actor, builder.id)
       assert {:ok, %{status: "accepted"}} = Arca.TurnStorage.get(actor, turn.id)
 
-      turn_id = turn.id
-
       assert {:ok, %{deleted: deleted, stopped: [^turn_id]}} =
-               call(ctx, deleting(room.id, shown ++ [builder.id], [], true))
+               call(ctx, deleting(room.id, shown ++ [builder.id], [], [turn_id]))
 
       assert Enum.sort(deleted) == Enum.sort([room.id, planner.id, builder.id])
     end
@@ -1204,7 +1205,7 @@ defmodule Aqua.Providers.ThreadTest do
          %{ctx: ctx, thread: room} do
       actor = Sanctum.Context.actor(ctx)
 
-      assert {:ok, %{working: false, readers: [], threads: [shown]}} =
+      assert {:ok, %{working: [], readers: [], threads: [shown]}} =
                Sanctum.Gate.call_external("thread", ctx, %{
                  "action" => "deletion",
                  "thread" => room.id
@@ -1217,11 +1218,42 @@ defmodule Aqua.Providers.ThreadTest do
         })
 
       assert {:error, refused} =
-               Sanctum.Gate.call_external("thread", ctx, deleting(room.id, [shown.id], [], false))
+               Sanctum.Gate.call_external("thread", ctx, deleting(room.id, [shown.id], []))
 
       assert Sanctum.Refusals.render(refused) =~ "changed since it was shown"
       assert {:ok, %{status: "accepted"}} = Arca.TurnStorage.get(actor, turn.id)
       assert {:ok, %{id: _}} = Threads.get(actor, room.id)
+    end
+
+    # The card named the work it saw by its turns: another turn since, in
+    # place of the one named or beside it, refuses the press as moved and
+    # ends nothing; the named turn alone ending since is no refusal.
+    for movement <- [:replaced, :added, :ended] do
+      test "a delete whose card named running work, the work #{movement} since, " <>
+             "#{if movement == :ended, do: "deletes", else: "is refused as moved"}",
+           %{ctx: ctx, thread: room} do
+        movement = unquote(movement)
+        named = accepted!(ctx, room, "old")
+
+        {:ok, %{takes: takes}} =
+          Sanctum.Catalog.describe(ctx, "thread.delete", %{"thread" => room.id})
+
+        if movement != :added,
+          do: {:ok, _} = Aqua.Tape.finish(ctx, named, "cancelled", %{ended_by: :person, error: "stopped"})
+
+        unseen = if movement != :ended, do: accepted!(ctx, room, "new")
+        args = Map.merge(%{"action" => "delete", "thread" => room.id}, takes)
+
+        case unseen do
+          nil ->
+            assert {:ok, %{deleted: [_]}} = Sanctum.Gate.call_external("thread", ctx, args)
+
+          unseen ->
+            assert {:error, refused} = Sanctum.Gate.call_external("thread", ctx, args)
+            assert Sanctum.Refusals.render(refused) =~ "changed since it was shown"
+            assert {:ok, %{status: "accepted"}} = Aqua.Tape.turn(ctx, unseen.id)
+        end
+      end
     end
 
     test "a reader's running turn the delete ends is named on the card and in the answer",
@@ -1243,16 +1275,17 @@ defmodule Aqua.Providers.ThreadTest do
 
       {:ok, _} = Aqua.Tape.join_read(ctx, turn, [target.id], [])
 
-      assert {:ok, %{details: %{"work" => "Running, and it stops"}, takes: takes}} =
+      assert {:ok, %{details: %{"work" => work}, takes: takes}} =
                Sanctum.Catalog.describe(ctx, "thread.delete", %{"thread" => target.id})
+
+      assert work == "Running in #{reader.title}, and it stops"
+      turn_id = turn.id
 
       assert takes == %{
                "shown_threads" => [target.id],
                "shown_readers" => [reader.id],
-               "shown_working" => true
+               "shown_working" => [turn_id]
              }
-
-      turn_id = turn.id
 
       assert {:ok, %{stopped: [^turn_id], readers: [_]}} =
                call(ctx, Map.merge(%{"action" => "delete", "thread" => target.id}, takes))
@@ -1261,11 +1294,12 @@ defmodule Aqua.Providers.ThreadTest do
     end
 
     # Deletion chooses the turns it stops before its transaction, and asks
-    # again under it: a turn that starts in a crew thread in between, on
-    # each of its three rounds, leaves the thread whole and the caller a
-    # refusal of its own, never the turn queue's. The turn is committed
-    # from the repo's query telemetry, which runs in the deleting process
-    # just after the selection.
+    # again under it: a turn made in a crew thread in between, on each of
+    # its three rounds, leaves the thread whole and the caller a refusal of
+    # its own, never the turn queue's. Each such turn has ended before the
+    # lock (an open one would be work the card did not name, refused as
+    # moved). The turn is committed from the repo's query telemetry, which
+    # runs in the deleting task just after the selection.
     test "a deletion that turns keep starting under refuses as the thread in use, the thread whole",
          %{ctx: ctx, thread: room} do
       actor = Sanctum.Context.actor(ctx)
@@ -1299,7 +1333,12 @@ defmodule Aqua.Providers.ThreadTest do
               Process.put(:committing, true)
 
               try do
-                send(test, {:started, turn!.().id})
+                started = turn!.()
+
+                {:ok, _} =
+                  Aqua.Tape.finish(ctx, started, "cancelled", %{ended_by: :person, error: "stopped"})
+
+                send(test, {:started, started.id})
               after
                 Process.put(:committing, false)
               end
@@ -1310,7 +1349,7 @@ defmodule Aqua.Providers.ThreadTest do
 
       result =
         try do
-          call(ctx, deleting(room.id, [room.id, child.id], [], true))
+          call(ctx, deleting(room.id, [room.id, child.id], [], [first.id]))
         after
           :telemetry.detach(handler)
         end
@@ -1362,7 +1401,18 @@ defmodule Aqua.Providers.ThreadTest do
     thread
   end
 
-  defp deleting(id, threads, readers, working \\ false),
+  # Aqua's turn on the person's line in `room`, accepted and not started.
+  defp accepted!(ctx, room, text) do
+    {:ok, %{turn: turn}} =
+      Aqua.Tape.accept(ctx, room.id, %{
+        message: %{author: ctx.user_id, sent_by: "person", content: text},
+        turn: %{agent: "aqua", requested_by: ctx.user_id, model: "scripted-small"}
+      })
+
+    turn
+  end
+
+  defp deleting(id, threads, readers, working \\ []),
     do: %{
       "action" => "delete",
       "thread" => id,
