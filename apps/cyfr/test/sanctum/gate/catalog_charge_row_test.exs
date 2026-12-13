@@ -443,4 +443,69 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
     assert Sanctum.TestContext.invoke_budget(child_auth).in_flight == 0
     assert %{"error" => "guest_error", "message" => ^sentence} = result
   end
+
+  # A dead waiting holder's row is given back by a task of the guard's:
+  # one that dies before its write leaves the row to the sweep, and its
+  # slot comes back all the same.
+  test "a dead waiting holder's slot is reclaimed if its give-back task dies",
+       %{ctx: ctx, auth: auth, charge: charge} do
+    actor = Context.actor(ctx)
+    test = self()
+    id = charge.id
+    budget = auth.budget.id
+    hold = {actor, budget, id}
+    on_exit(fn -> Sanctum.Authority.release_invoke(actor.instance, budget, id) end)
+
+    holder =
+      Task.async(fn ->
+        :ok = Sanctum.Authority.guarded_acquire_invoke(actor.instance, auth, id, hold)
+        :ok = Sanctum.Authority.take_charge(actor, auth, charge, id, nil)
+        send(test, {:charged, self()})
+
+        receive do
+          :stop -> :ok
+        after
+          10_000 -> :ok
+        end
+      end)
+
+    pid = holder.pid
+    assert_receive {:charged, ^pid}, 5_000
+    assert Sanctum.TestContext.invoke_budget(auth).in_flight == 1
+
+    # The test holds the store, so the give-back's write waits on it while
+    # its task is killed.
+    Arca.Repo.checkout(fn ->
+      tasks = fn ->
+        for {:budget_give_back, p} <- Sanctum.Outstanding.outstanding(actor.instance), do: p
+      end
+
+      assert tasks.() == []
+      Task.shutdown(holder, :brutal_kill)
+      Prima.Test.Wait.wait_until(fn -> tasks.() != [] end, 5_000)
+      [cleanup] = tasks.()
+      ref = Process.monitor(cleanup)
+      Process.exit(cleanup, :kill)
+      assert_receive {:DOWN, ^ref, :process, ^cleanup, :killed}, 5_000
+      Prima.Test.Wait.wait_until(fn -> tasks.() == [] end, 5_000)
+    end)
+
+    assert :ok =
+             Arca.ExecutionAttempts.close(
+               actor,
+               charge.attempt,
+               "completed",
+               "ok",
+               Cyfr.Test.AttemptFixtures.stored()
+             )
+
+    assert {:ok, 1} = Sanctum.Authority.sweep_charges(actor)
+    assert {:ok, []} = Arca.BudgetReservations.charges(actor, budget)
+
+    Prima.Test.Wait.wait_until(
+      fn -> Sanctum.TestContext.invoke_budget(auth).in_flight == 0 end,
+      2_000,
+      "the slot of a holder whose give-back task died to come back"
+    )
+  end
 end
