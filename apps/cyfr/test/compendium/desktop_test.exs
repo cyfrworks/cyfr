@@ -54,6 +54,86 @@ defmodule Compendium.DesktopTest do
     end
   end
 
+  describe "an app's request its operation's owner describes" do
+    setup do
+      base = Path.join(System.tmp_dir!(), "desktop_offer_#{System.unique_integer([:positive])}")
+      # The restore is registered before the change.
+      Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
+      on_exit(fn -> File.rm_rf(base) end)
+
+      n = System.unique_integer([:positive])
+      sender = person!("s", n)
+      recipient = person!("r", n)
+      Arca.Test.Shares.thread!([sender.id, recipient.id])
+      :ok = Arca.put(sender.actor, ["data", "docs", "a.txt"], "alpha")
+      :ok = Arca.put(sender.actor, ["data", "docs", "b.txt"], "beta-bytes")
+
+      {:ok, %{offer_id: offer_id}} =
+        Sanctum.Gate.call_external("file", sender.ctx, %{
+          "action" => "offer",
+          "paths" => ["data/docs/a.txt", "data/docs/b.txt"],
+          "to" => recipient.id
+        })
+
+      {:ok, sender: sender, recipient: recipient, offer_id: offer_id}
+    end
+
+    test "an acceptance shows the offer's sender, its files and the folder, which the call takes",
+         %{sender: sender, recipient: recipient, offer_id: offer_id} do
+      folder = "data/inbox/#{sender.id}"
+
+      assert {:ok, {:asks, ask}} =
+               Compendium.desktop_request(recipient.ctx, "file.accept", %{"offer_id" => offer_id})
+
+      # The folder the person is shown is the one the call runs with.
+      assert ask.args == %{"offer_id" => offer_id, "folder" => folder}
+
+      assert ask.preview.details == %{
+               "offer_id" => offer_id,
+               "folder" => folder,
+               "sender" => sender.id,
+               "files" => ["a.txt (5 B)", "b.txt (10 B)"]
+             }
+
+      # A folder the app names is the one shown and taken.
+      assert {:ok, {:asks, named}} =
+               Compendium.desktop_request(recipient.ctx, "file.accept", %{
+                 "offer_id" => offer_id,
+                 "folder" => "data/from-ada"
+               })
+
+      assert named.args["folder"] == "data/from-ada"
+      assert named.preview.details["folder"] == "data/from-ada"
+    end
+
+    test "a request its owner refuses is refused before the person is asked",
+         %{sender: sender, recipient: recipient, offer_id: offer_id} do
+      assert Compendium.desktop_request(recipient.ctx, "file.accept", %{"offer_id" => "off_none"}) ==
+               {:error, {:not_found, "Offer", "off_none"}}
+
+      # The sender's own offer is no offer to them, and an offer is never
+      # made to oneself.
+      assert Compendium.desktop_request(sender.ctx, "file.decline", %{"offer_id" => offer_id}) ==
+               {:error, {:not_found, "Offer", offer_id}}
+
+      assert {:error, {:invalid_argument, _sentence}} =
+               Compendium.desktop_request(sender.ctx, "file.offer", %{
+                 "paths" => ["data/docs/a.txt"],
+                 "to" => sender.id
+               })
+
+      # One declined since is refused as declined.
+      assert {:ok, _declined} =
+               Sanctum.Gate.call_external("file", recipient.ctx, %{
+                 "action" => "decline",
+                 "offer_id" => offer_id
+               })
+
+      assert Compendium.desktop_request(recipient.ctx, "file.accept", %{"offer_id" => offer_id}) ==
+               {:error, {:conflict, "Offer #{offer_id} was declined"}}
+    end
+  end
+
   describe "a canvas's acts on cards" do
     test "a canvas bound to no thread is answered invalid_argument before its version is read",
          %{ctx: ctx} do
@@ -278,5 +358,31 @@ defmodule Compendium.DesktopTest do
   defp copy_manifest!(thread, digest) do
     {:ok, dir} = Arca.SharedThreads.page_dir(thread.id, digest)
     dir ++ ["manifest.json"]
+  end
+
+  defp person!(label, n) do
+    id = "usr_d0#{label}#{n}"
+
+    {:ok, home} =
+      Arca.Athanors.insert(Arca.Test.Actor.platform(), %{
+        name: "D0 #{label} #{n}",
+        slug: "d0-#{label}-#{n}",
+        owner_user_id: id,
+        created_by: "system"
+      })
+
+    ctx =
+      Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
+        user_id: id,
+        namespace: "d0#{label}#{n}",
+        athanor_id: home.id,
+        permissions: Sanctum.Context.person_permissions(),
+        scope: :athanor,
+        auth_method: :session,
+        authenticated: true
+      )
+
+    %{id: id, ctx: ctx, actor: Sanctum.Context.actor(ctx)}
   end
 end

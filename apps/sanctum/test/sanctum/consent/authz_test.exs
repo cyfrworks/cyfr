@@ -1253,7 +1253,7 @@ defmodule Sanctum.Consent.AuthzTest do
   describe "a request's preview" do
     setup [:checkout, :standing_session]
 
-    test "names the home, the athanor, the operation, its resource and every argument as it runs",
+    test "names the home, the athanor, the operation, its resource, every argument as it runs and its owner's details",
          %{session_ctx: ctx, athanor: athanor} do
       args = %{
         "name" => "digest",
@@ -1266,7 +1266,10 @@ defmodule Sanctum.Consent.AuthzTest do
       }
 
       assert {:ok, %Prima.Confirmation.Preview{} = preview} =
-               Authz.request_preview(ctx, "schedule.create", args, "digest")
+               Authz.request_preview(ctx, "schedule.create", args, %{
+                 resource: "digest",
+                 details: %{"sender" => "Ada", "files" => ["q3.csv (1 KB)", "q4.csv (2 KB)"]}
+               })
 
       assert preview.operation == "schedule.create"
       assert preview.resource == "digest"
@@ -1279,7 +1282,9 @@ defmodule Sanctum.Consent.AuthzTest do
                "input" => ~s({"a":[true,null],"z":1}),
                "catch_up_limit" => "3",
                "note" => ~s("two\\nlines"),
-               "label" => ~s("")
+               "label" => ~s(""),
+               "sender" => "Ada",
+               "files" => ["q3.csv (1 KB)", "q4.csv (2 KB)"]
              }
     end
 
@@ -1295,7 +1300,7 @@ defmodule Sanctum.Consent.AuthzTest do
             too_many
           ] do
         assert {:error, {:invalid_argument, sentence}} =
-                 Authz.request_preview(ctx, "feed.bind", args, nil),
+                 Authz.request_preview(ctx, "feed.bind", args, %{resource: nil, details: %{}}),
                inspect(Map.keys(args))
 
         assert is_binary(sentence)

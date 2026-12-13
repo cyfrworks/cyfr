@@ -253,6 +253,13 @@ func clientAt(address string) *mcp.Client {
 		interrupts:  nextInterrupt,
 		bound:       withdrawalBound,
 	}).wait
+	// A call of an operation that declares what it destroys is asked about
+	// here, for every command alike.
+	client.Destroy = (&destroyAsk{
+		out:         os.Stderr,
+		interactive: confirmationTerminal,
+		lines:       confirmationInput,
+	}).around
 
 	if flagToken != "" {
 		client.SessionID = flagToken

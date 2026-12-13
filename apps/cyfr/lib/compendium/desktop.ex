@@ -37,10 +37,13 @@ defmodule Compendium.Desktop do
   `request/3` reads an app's request (`Prima.TinctureWire`'s `request`):
   one of the person's own acts the request rule admits
   (`Compendium.Tincture.Rules.request_operation/1`) with arguments its
-  declaration takes. An act the person approves comes with the preview
+  declaration takes, described by the operation's owner when it declares
+  `describe` (`Sanctum.Catalog.describe/3`): the owner's refusal refuses
+  the request before the person is asked, and the values it takes
+  replace the app's. An act the person approves comes with the preview
   the system layer shows them
   (`Sanctum.Consent.request_preview/4`), built from exactly the call that
-  runs. Nothing is run here either: the shell runs the call as the person
+  runs and the owner's details of it. Nothing is run here either: the shell runs the call as the person
   once they approve it, through the gate, which holds it to the
   operation's own rules.
 
@@ -271,7 +274,8 @@ defmodule Compendium.Desktop do
   on `ask`'s preview. Refused `{:invalid_argument, sentence}` for an
   operation the request rule does not admit, arguments its declaration
   does not take (an `action` among them: the operation names its action)
-  or a call the preview cannot show in full.
+  or a call the preview cannot show in full; refused as its owner refuses
+  a call it describes.
   """
   @spec request(Context.t(), String.t(), map()) :: {:ok, {:asks, ask()}} | {:error, term()}
   def request(%Context{} = ctx, operation, args)
@@ -283,12 +287,21 @@ defmodule Compendium.Desktop do
   end
 
   # An act the person approves: its arguments held to its declaration
-  # before the person is asked, so an approval never meets a refusal
-  # the request could have had, and the preview of exactly that call.
+  # and described by its owner before the person is asked, so an
+  # approval never meets a refusal the request could have had; the
+  # owner's values bound into the call, so the change takes what the
+  # person is shown; and the preview of exactly that call.
   defp asking(ctx, operation, args) do
     with :ok <- takes(operation, args),
+         {:ok, %{details: details, takes: owned}} <-
+           Sanctum.Catalog.describe(ctx, operation, args),
+         args = Map.merge(args, owned),
+         :ok <- takes(operation, args),
          {:ok, preview} <-
-           Sanctum.Consent.request_preview(ctx, operation, args, resource(operation, args)) do
+           Sanctum.Consent.request_preview(ctx, operation, args, %{
+             resource: resource(operation, args),
+             details: details
+           }) do
       {:ok,
        {:asks, %{operation: operation, tool: tool_path(operation), args: args, preview: preview}}}
     end

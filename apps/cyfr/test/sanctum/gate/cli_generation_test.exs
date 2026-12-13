@@ -43,6 +43,31 @@ defmodule Sanctum.Gate.CliGenerationTest do
     refute Cli.current?({:ok, rendered}, Cli.render([changed]))
   end
 
+  test "an operation that declares what it destroys is in Destroys with its argument and sentence" do
+    destroying =
+      Operation.new(
+        "example",
+        "delete",
+        "Delete example",
+        [Arg.new("name", :string, required: true)],
+        kind: :destructive,
+        planes: [:external],
+        destroys: "name",
+        words: %{title: "Delete the example", sentence: "The example and its \"files\" are gone."}
+      )
+
+    kept = Operation.new("example", "list", "List", [], kind: :read, planes: [:external])
+
+    rendered = Cli.render([destroying, kept])
+
+    assert rendered =~
+             ~s("example.delete": {Arg: "name", Sentence: "The example and its \\"files\\" are gone."},)
+
+    refute rendered =~ ~s("example.list": {Arg:)
+    assert Cli.render([kept]) =~ "var Destroys = map[string]Destroy{"
+    refute Cli.render([kept]) =~ "{Arg:"
+  end
+
   test "drift comparison preserves literals, tokens and comment boundaries" do
     assert Cli.current?(
              {:ok, "type Example struct {\n Count int\n}"},

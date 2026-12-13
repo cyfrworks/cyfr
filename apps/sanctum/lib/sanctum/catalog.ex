@@ -755,6 +755,103 @@ defmodule Sanctum.Catalog do
   end
 
   @doc """
+  What a call of the action `name` (`tool.action`) with `args` takes,
+  as its owner describes it (`Prima.Operation`'s `describe`) before a
+  person approves it: `{:ok, %{details: details, takes: takes}}`, facts
+  for the preview beside the call's own arguments and values that
+  replace the caller's for the action's own arguments. The owner's
+  function is called with what its handler is handed (the provider's
+  `context_kind`), and its refusal is answered as it gave it. An action
+  that declares no `describe` takes what it was given:
+  `{:ok, %{details: %{}, takes: %{}}}`. An answer outside that shape, a
+  detail named as an argument or a value for an argument the action
+  lacks, is `{:error, {:unavailable, what}}`: nothing is shown on it.
+  """
+  @spec describe(Context.t(), String.t(), map()) ::
+          {:ok, %{details: map(), takes: map()}} | {:error, term()}
+  def describe(%Context{} = ctx, name, args) when is_binary(name) and is_map(args) do
+    case described(name) do
+      {:ok, module, %Operation{describe: {owner, function}} = operation} ->
+        names = Enum.map(operation.args, & &1.name)
+
+        case apply(owner, function, [handler_subject(module, ctx), args]) do
+          {:ok, %{details: details, takes: takes}} = described when is_map(takes) ->
+            if details?(details, names) and Enum.all?(Map.keys(takes), &(&1 in names)),
+              do: described,
+              else: undescribed(name)
+
+          {:error, _refusal} = refused ->
+            refused
+
+          _malformed ->
+            undescribed(name)
+        end
+
+      _undeclared ->
+        {:ok, %{details: %{}, takes: %{}}}
+    end
+  end
+
+  @doc """
+  What a call of the action `name` with `args` took, as its owner
+  answers it from the call's success `result` (`Prima.Operation`'s
+  `describe`): `{:ok, details}`, what a person is shown of it, each
+  detail text or a list of text. `:none` for an action that declares no
+  `describe`; `{:error, {:unavailable, what}}` for an answer outside
+  that shape.
+  """
+  @spec receipt(Context.t(), String.t(), map(), term()) ::
+          {:ok, map()} | :none | {:error, term()}
+  def receipt(%Context{} = ctx, name, args, result) when is_binary(name) and is_map(args) do
+    case described(name) do
+      {:ok, module, %Operation{describe: {owner, function}}} ->
+        case apply(owner, function, [handler_subject(module, ctx), args, result]) do
+          {:ok, details} = receipt ->
+            if details?(details, []), do: receipt, else: undescribed(name)
+
+          _malformed ->
+            undescribed(name)
+        end
+
+      _undeclared ->
+        :none
+    end
+  end
+
+  defp described(name) do
+    with {tool, action} <- split_action(name),
+         {:ok, {module, meta}} <- lookup(tool),
+         %Operation{describe: {_owner, _function}} = operation <-
+           declared_operation(meta, action) do
+      {:ok, module, operation}
+    end
+  end
+
+  # What a provider's handler is handed, so its owner describes a call
+  # with the same subject it runs it with (`Sanctum.Dispatch`).
+  defp handler_subject(module, ctx) do
+    case Prima.Provider.context_kind(module) do
+      :actor -> Context.actor(ctx)
+      :context -> ctx
+    end
+  end
+
+  defp details?(%{} = details, names) when not is_struct(details),
+    do:
+      Enum.all?(details, fn {key, value} ->
+        is_binary(key) and key not in names and detail_text?(value)
+      end)
+
+  defp details?(_details, _names), do: false
+
+  defp detail_text?(value) when is_binary(value), do: true
+  defp detail_text?([_ | _] = values), do: Enum.all?(values, &is_binary/1)
+  defp detail_text?(_value), do: false
+
+  defp undescribed(name),
+    do: {:error, {:unavailable, "What #{name} takes"}}
+
+  @doc """
   A call's arguments as the request log records them: every argument
   its action declares as bulk content replaced by its size and digest
   (`Prima.Operation.logged/2`). A tool the catalog does not hold, a

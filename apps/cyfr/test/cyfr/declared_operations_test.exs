@@ -17,7 +17,8 @@ defmodule Cyfr.DeclaredOperationsTest do
   @seed String.duplicate("A", 43)
 
   # Every action that can ask the person for a fresh confirmation, as its
-  # call sites open one (`Sanctum.Consent.Authz.confirm/3` and `check/3`).
+  # call sites open one (`Sanctum.Consent.Authz.confirm/3` and `check/3`):
+  # the sites decide it, not the declarations, so they are named here.
   @confirmed ~w(
     vault.create vault.rotate vault.rebind vault.authorize oauth.set_client
     key.create key.rotate key.reenable webhook.create webhook.rotate webhook.reenable
@@ -35,14 +36,30 @@ defmodule Cyfr.DeclaredOperationsTest do
   end
 
   describe "the declared operations" do
-    test "each that can ask a confirmation declares what a person reads of it, and no other" do
-      worded =
+    test "each a person is asked about on CYFR's card declares what they read of it" do
+      operations =
         for {tool, {_provider, %{operations: operations}}} <- Sanctum.Catalog.operations(),
-            %Prima.Operation{words: %{}} = op <- operations,
-            do: "#{tool}.#{op.action}"
+            op <- operations,
+            into: %{},
+            do: {"#{tool}.#{op.action}", op}
 
-      assert length(@confirmed) == 25
-      assert Enum.sort(worded) == Enum.sort(@confirmed)
+      for name <- @confirmed do
+        assert %Prima.Operation{words: %{}} = operations[name], name
+      end
+
+      # A tincture's request whose owner describes it, and an act the
+      # command line asks about before it destroys, are drawn in their
+      # words: the declaration refuses either without them.
+      described =
+        for {name, %Prima.Operation{} = op} <- operations,
+            op.describe != nil or op.destroys != nil,
+            do: {name, op}
+
+      assert Enum.any?(described, fn {name, _op} -> name == "file.accept" end)
+
+      for {name, op} <- described do
+        assert %{title: _, sentence: _} = op.words, name
+      end
     end
 
     test "no mcp_servers operation is on the table: a program's are the programs tool's" do

@@ -1144,17 +1144,16 @@ defmodule Compendium.Tincture.RulesTest do
       assert Rules.request_operation("thread.send") == :ok
     end
 
-    test "no app's request asks for a reagent's questions and standing answers, a device's removal, a vault entry's deletion or Aqua's browser" do
+    test "no app's request asks for an act the person makes on CYFR's own page, one whose answer a request would drop among them" do
       refused =
-        ~w(question.answer question.set question.forget browser.turn_on vault.delete pairing.remove)
+        ~w(question.answer question.set question.forget browser.turn_on vault.delete pairing.remove
+           registry.tokens_issue registry.sync registry.claim_publisher registry.verify_publisher
+           registry.appeal confirmation.request vault.authorize)
 
-      why =
-        "which no frame asks for: a reagent's questions and standing answers, a device's " <>
-          "removal, a vault entry's deletion and Aqua's browser are the person's own, on " <>
-          "CYFR's pages"
+      why = "which no frame asks for: the person does it on CYFR's own page"
 
       # A positive control: each is a person's own act every other rule
-      # admits, an operation outside a run, a change, asking for the
+      # admits, an operation outside a run, no read, asking for the
       # person's confirmation, no administrator's and no step of the walk.
       operations =
         for {tool, {_provider, %{operations: operations}}} <- Sanctum.Catalog.operations(),
@@ -1167,7 +1166,7 @@ defmodule Compendium.Tincture.RulesTest do
                  op = operations[operation],
                operation
 
-        assert :external in op.planes and op.kind in [:write, :destructive], operation
+        assert :external in op.planes and op.kind != :read, operation
         assert scope != :platform and permission != :admin, operation
       end
 

@@ -598,6 +598,50 @@ defmodule PrismWeb.ShellDesktopTest do
       assert waiting(ctx, user) == []
     end
 
+    test "an approved acceptance says on its card what landed and where, the frame told only approved",
+         %{conn: conn, user: user} do
+      sender = test_user()
+
+      {:ok, sender_home} = Arca.Athanors.get_by_owner(Arca.Test.Actor.platform(), sender.user_id)
+
+      sender_ctx = person(sender, sender_home)
+      Arca.Test.Shares.thread!([sender.user_id, user.user_id])
+      :ok = Arca.put(Sanctum.Context.actor(sender_ctx), ["data", "docs", "a.txt"], "alpha")
+
+      {:ok, %{offer_id: offer_id}} =
+        Sanctum.Gate.call_external("file", sender_ctx, %{
+          "action" => "offer",
+          "paths" => ["data/docs/a.txt"],
+          "to" => user.user_id
+        })
+
+      view = shell!(conn)
+      app = planner!(view)
+
+      verb!(view, app, :request, %{
+        "operation" => "file.accept",
+        "args" => %{"offer_id" => offer_id},
+        "call" => 30
+      })
+
+      assert %{"call" => 30} = answer!(view, app, "requested")
+
+      # Before the approval, the files the person accepts, open on the card.
+      assert has_element?(view, ~s([data-test="confirmation-facts"]), "a.txt (5 B)")
+
+      click!(view, "request-approve")
+      assert answer!(view, app, "decided") == %{"call" => 30, "outcome" => "approved"}
+
+      # After it, what landed and where, until the person closes the card.
+      assert has_element?(view, ~s([data-test="request-receipt"]), "a.txt: landed")
+      assert has_element?(view, ~s([data-test="request-receipt"]), "data/inbox/")
+      refute has_element?(view, ~s(button[data-test="request-approve"]))
+
+      click!(view, "prompt-dismiss")
+      refute has_element?(view, prompt())
+      refute_push_event(view, "canvas_answer", %{verb: "decided"})
+    end
+
     test "refused by the person, it runs nothing and says how it ended; put away, it decides " <>
            "nothing and still waits",
          %{conn: conn, ctx: ctx, user: user, digest: digest} do

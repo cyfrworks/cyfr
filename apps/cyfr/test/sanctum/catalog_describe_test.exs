@@ -1,0 +1,120 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+defmodule Sanctum.CatalogDescribeTest.Probe do
+  @moduledoc false
+  # An action whose owner describes what a call takes and what it took,
+  # one answer per `name`, and one that describes nothing.
+  @behaviour Prima.Provider
+
+  alias Prima.{Arg, Operation}
+
+  @impl true
+  def service, do: "probe"
+
+  @impl true
+  def context_kind, do: :actor
+
+  @impl true
+  def tools do
+    [
+      Operation.tool([
+        Operation.new(
+          "describe_probe",
+          "take",
+          "Take it",
+          [Arg.new("name", :string, required: true), Arg.new("folder", :string)],
+          kind: :write,
+          planes: [:external],
+          words: %{title: "Take it", sentence: "It is taken."},
+          describe: {__MODULE__, :described}
+        ),
+        Operation.new("describe_probe", "plain", "Plain", [Arg.new("name", :string)],
+          kind: :write,
+          planes: [:external]
+        )
+      ])
+    ]
+  end
+
+  @impl true
+  def handle(_tool, _actor, _args), do: {:ok, %{}}
+
+  def described(%Prima.Actor{}, %{"name" => "folded"}),
+    do:
+      {:ok,
+       %{details: %{"owner" => "Ada", "files" => ["a.txt"]}, takes: %{"folder" => "data/in"}}}
+
+  # A detail named as an argument would show one value while the call
+  # runs with another.
+  def described(_actor, %{"name" => "shadow"}),
+    do: {:ok, %{details: %{"folder" => "data/elsewhere"}, takes: %{}}}
+
+  def described(_actor, %{"name" => "stranger"}),
+    do: {:ok, %{details: %{}, takes: %{"other" => "x"}}}
+
+  def described(_actor, %{"name" => "refused"}), do: {:error, {:conflict, "Not now"}}
+  def described(_actor, %{"name" => "numbers"}), do: {:ok, %{details: %{"n" => 1}, takes: %{}}}
+  def described(_actor, _args), do: :malformed
+
+  def described(%Prima.Actor{}, _args, %{took: took}), do: {:ok, %{"took" => took}}
+  def described(_actor, _args, _result), do: {:ok, %{"took" => 1}}
+end
+
+defmodule Sanctum.CatalogDescribeTest do
+  @moduledoc """
+  The owner's description of a call (`Sanctum.Catalog.describe/3`) and of
+  what it took (`receipt/4`): handed what the handler is handed, its
+  refusal answered as it gave it, and an answer outside the shape, a
+  detail named as an argument among them, never shown.
+  """
+
+  use ExUnit.Case, async: false
+
+  alias Sanctum.CatalogDescribeTest.Probe
+
+  setup tags do
+    Cyfr.Test.Sandbox.setup!(tags)
+    {:ok, ctx: Sanctum.TestContext.local()}
+  end
+
+  defp described(fun), do: Sanctum.Catalog.with_providers([Probe], fun)
+
+  test "an owner's details and the values it takes, handed the actor its handler is", %{ctx: ctx} do
+    described(fn ->
+      assert Sanctum.Catalog.describe(ctx, "describe_probe.take", %{"name" => "folded"}) ==
+               {:ok,
+                %{
+                  details: %{"owner" => "Ada", "files" => ["a.txt"]},
+                  takes: %{"folder" => "data/in"}
+                }}
+
+      assert Sanctum.Catalog.describe(ctx, "describe_probe.take", %{"name" => "refused"}) ==
+               {:error, {:conflict, "Not now"}}
+
+      # An action that declares none takes what it was given.
+      assert Sanctum.Catalog.describe(ctx, "describe_probe.plain", %{"name" => "x"}) ==
+               {:ok, %{details: %{}, takes: %{}}}
+
+      assert Sanctum.Catalog.receipt(ctx, "describe_probe.take", %{}, %{took: "two files"}) ==
+               {:ok, %{"took" => "two files"}}
+
+      assert Sanctum.Catalog.receipt(ctx, "describe_probe.plain", %{}, %{}) == :none
+    end)
+  end
+
+  test "a detail named as an argument, a value for an argument the action lacks or any other " <>
+         "shape is shown on nothing",
+       %{ctx: ctx} do
+    described(fn ->
+      for name <- ~w(shadow stranger numbers malformed) do
+        assert Sanctum.Catalog.describe(ctx, "describe_probe.take", %{"name" => name}) ==
+                 {:error, {:unavailable, "What describe_probe.take takes"}},
+               name
+      end
+
+      assert Sanctum.Catalog.receipt(ctx, "describe_probe.take", %{}, %{}) ==
+               {:error, {:unavailable, "What describe_probe.take takes"}}
+    end)
+  end
+end

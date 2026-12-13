@@ -83,8 +83,33 @@ defmodule Prima.Operation do
   waiting confirmation's entry carries them
   (`Sanctum.Providers.Confirmation`), never its preview, and the
   attention label reads the title (`Cyfr.Providers.Attention`). Every
-  action that can open a confirmation declares them. It is metadata for
-  the surfaces, absent from the annotation view and from discovery.
+  action that can open a confirmation declares them, and so does every
+  action that declares `describe` or `destroys`. It is metadata for the
+  surfaces, absent from the annotation view and from discovery.
+
+  `describe` is `{module, function}` for an action whose owner says what
+  a call of it takes before a person approves it on CYFR's card, and
+  what it took after (`Sanctum.Catalog.describe/3`, `receipt/4`). Both
+  are called with what the provider's handler is handed (its
+  `context_kind`). `function/2`, with the call's arguments, answers
+  `{:ok, %{details: details, takes: takes}}` or a refusal: `details` are
+  facts the preview carries beside the call's own arguments, each text
+  or a list of text under a name no argument has, and `takes` are values
+  of the action's own arguments that replace the caller's, so the change
+  takes what the person was shown. A refusal stops the request before
+  the person is asked. `function/3`, with the arguments and the call's
+  success, answers `{:ok, details}`, what the card shows the person of
+  what was done. The preview's and the card's details are read by the
+  `labels` of `words`. It is metadata for the surfaces, absent from the
+  annotation view and from discovery.
+
+  `destroys` names the argument whose value names what a call of the
+  action destroys, one of its own required string arguments. The command
+  line reads it from the generated catalog and, at a terminal, shows the
+  action's `words` sentence and asks for that argument's value typed
+  before it calls; with no terminal it calls unasked and prints what the
+  owner answers. It is metadata for the command line, absent from the
+  annotation view and from discovery.
   """
 
   alias Prima.Arg
@@ -104,6 +129,8 @@ defmodule Prima.Operation do
     :resource,
     :threads,
     :words,
+    :describe,
+    :destroys,
     auth: :required,
     resource_schemes: [],
     reduces_authority: false,
@@ -131,7 +158,9 @@ defmodule Prima.Operation do
           recorded: boolean(),
           waits: boolean(),
           threads: {module(), atom()} | nil,
-          words: words() | nil
+          words: words() | nil,
+          describe: {module(), atom()} | nil,
+          destroys: String.t() | nil
         }
 
   @typedoc "What a person reads of a change waiting for their confirmation."
@@ -205,7 +234,9 @@ defmodule Prima.Operation do
           :recorded,
           :waits,
           :threads,
-          :words | @annotation_fields
+          :words,
+          :describe,
+          :destroys | @annotation_fields
         ]
 
     if unknown != [], do: raise(ArgumentError, "unknown operation annotations")
@@ -264,7 +295,43 @@ defmodule Prima.Operation do
     validate_resource!(op)
     validate_threads!(op)
     validate_words!(op)
+    validate_describe!(op)
+    validate_destroys!(op)
   end
+
+  defp validate_describe!(%__MODULE__{describe: nil}), do: :ok
+
+  defp validate_describe!(%__MODULE__{describe: {module, function}, words: words})
+       when is_atom(module) and is_atom(function) do
+    if is_nil(words),
+      do: raise(ArgumentError, "an action that declares describe declares its words"),
+      else: :ok
+  end
+
+  defp validate_describe!(%__MODULE__{}),
+    do: raise(ArgumentError, "describe must be {module, function}")
+
+  defp validate_destroys!(%__MODULE__{destroys: nil}), do: :ok
+
+  defp validate_destroys!(%__MODULE__{destroys: name, args: args, words: words})
+       when is_binary(name) do
+    case Enum.find(args, &(&1.name == name)) do
+      %Arg{type: :string, required: true} when not is_nil(words) ->
+        :ok
+
+      %Arg{type: :string, required: true} ->
+        raise ArgumentError, "an action that declares destroys declares its words"
+
+      %Arg{} ->
+        raise ArgumentError, "the destroyed argument #{name} must be a required string"
+
+      nil ->
+        raise ArgumentError, "destroys names an argument the action lacks: #{name}"
+    end
+  end
+
+  defp validate_destroys!(%__MODULE__{}),
+    do: raise(ArgumentError, "destroys names one of the action's arguments")
 
   defp validate_words!(%__MODULE__{words: nil}), do: :ok
 
