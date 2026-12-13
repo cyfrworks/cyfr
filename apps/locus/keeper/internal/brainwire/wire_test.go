@@ -342,8 +342,8 @@ func TestACallIsTheHarnesssIdOrOneDerivedFromIt(t *testing.T) {
 
 // A reason is the driver's kind and the program's own words after it, the
 // whole at most the detail bound, the words kept from their end, where a
-// program says why it stopped; a program that said nothing leaves the kind
-// alone, ended.
+// program says why it stopped, from a word's start after a mark of the
+// cut; a program that said nothing leaves the kind alone, ended.
 func TestAReasonIsTheKindAndTheProgramsLastWordsWithinTheBound(t *testing.T) {
 	if got := Reason("Stand-in did not answer CYFR's check", []byte("  \n")); got != "Stand-in did not answer CYFR's check." {
 		t.Fatalf("no words, the kind alone: %q", got)
@@ -352,9 +352,42 @@ func TestAReasonIsTheKindAndTheProgramsLastWordsWithinTheBound(t *testing.T) {
 		t.Fatalf("the kind, then the words: %q", got)
 	}
 	long := Reason("Stand-in reported a limit", []byte(strings.Repeat("é", MaxDetailBytes)+" Resets at 12:35 AM"))
-	if len(long) > MaxDetailBytes || !utf8.ValidString(long) || !strings.HasPrefix(long, "Stand-in reported a limit: é") ||
-		!strings.HasSuffix(long, "Resets at 12:35 AM") {
-		t.Fatalf("cut between characters to the bound, its end kept: %d %q", len(long), long[len(long)-40:])
+	if long != "Stand-in reported a limit: …Resets at 12:35 AM" {
+		t.Fatalf("a word the bound cuts is left out whole, its end kept after the mark: %d %q", len(long), long[len(long)-40:])
+	}
+	words := strings.Repeat("é ", MaxDetailBytes) + "Resets at 12:35 AM"
+	long = Reason("Stand-in reported a limit", []byte(words))
+	if len(long) > MaxDetailBytes || !utf8.ValidString(long) || !strings.HasPrefix(long, "Stand-in reported a limit: …é é") ||
+		!strings.HasSuffix(long, "é Resets at 12:35 AM") {
+		t.Fatalf("cut between words to the bound, the mark in it, its end kept: %d %q", len(long), long[len(long)-40:])
+	}
+}
+
+// A credential the bound cuts is left out whole, never kept without its
+// head, which is what the holder knows it by: the driver cannot mask it.
+func TestAReasonKeepsACredentialWholeOrLeavesItOut(t *testing.T) {
+	const kind = "Stand-in reported a limit"
+	secret := "whsec_" + strings.Repeat("A", 32)
+	got := Reason(kind, []byte(secret+" "+strings.Repeat("x", MaxDetailBytes-len(kind)-2-1-32)))
+	if strings.Contains(got, strings.Repeat("A", 8)) && !strings.Contains(got, secret) {
+		t.Fatalf("the credential lost its head: %d bytes, %.61s", len(got), got)
+	}
+	if len(got) > MaxDetailBytes || !utf8.ValidString(got) || got != kind+": …"+strings.Repeat("x", MaxDetailBytes-len(kind)-2-1-32) {
+		t.Fatalf("its partial word is left out, the rest kept within the bound: %d bytes, %.61s", len(got), got)
+	}
+}
+
+// A reason holds the program's words as plain text: a terminal's control
+// sequences, its colours and a window title among them, and every control
+// character but a newline and a tab are taken out before the bound.
+func TestAReasonIsPlainText(t *testing.T) {
+	got := Reason("Stand-in failed", []byte("\x1b[1;31mquota\x1b[0m exhausted\r\n\x07line\ttwo\x1b]0;title\x07 three\x1b]2;t\x1b\\ four\x1b(B\x7f\u009b\u0085"))
+	if got != "Stand-in failed: quota exhausted\nline\ttwo three four" {
+		t.Fatalf("plain text, its newline and tab kept: %q", got)
+	}
+	coloured := strings.Repeat("\x1b[31mx\x1b[0m ", MaxDetailBytes)
+	if got := Reason("Stand-in failed", []byte(coloured)); len(got) > MaxDetailBytes || strings.Contains(got, "\x1b") || strings.Count(got, "x") < MaxDetailBytes/3 {
+		t.Fatalf("the bound holds the plain words: %d %q", len(got), got[:40])
 	}
 }
 

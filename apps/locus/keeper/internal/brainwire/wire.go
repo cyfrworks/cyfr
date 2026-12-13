@@ -26,6 +26,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -249,24 +250,88 @@ func UntilWords(resets int64) string {
 // Reason is the text of a refusal or a turn's error: the driver's one-line
 // `kind`, then the program's own words, its output's last lines, after a
 // colon; the kind alone, ended, when the program said nothing. The words
-// are kept from their end, where a program says why it stopped, and the
-// whole is cut between two characters to at most MaxDetailBytes bytes.
-// Text that is not UTF-8 reads with each stray byte as U+FFFD.
+// are plain text (plain), kept from their end, where a program says why it
+// stopped, and the whole is at most MaxDetailBytes bytes. A cut never
+// splits a word: the words the bound reaches into are kept from the next
+// word's start, after cutMark. The driver cannot mask a credential and the
+// holder knows one by its head, so a cut credential is left out whole,
+// never kept without its head. Text that is not UTF-8 reads with each
+// stray byte as U+FFFD.
 func Reason(kind string, words []byte) string {
-	text := strings.TrimSpace(strings.ToValidUTF8(string(words), "\uFFFD"))
+	text := strings.TrimSpace(plain(strings.ToValidUTF8(string(words), "\uFFFD")))
 	if text == "" {
 		return kind + "."
 	}
 	lead := kind + ": "
-	room := MaxDetailBytes - len(lead)
-	if len(text) > room {
-		cut := len(text) - room
-		for cut < len(text) && !utf8.RuneStart(text[cut]) {
-			cut++
+	if room := MaxDetailBytes - len(lead); len(text) > room {
+		cut := len(text) - room + len(cutMark)
+		if before, _ := utf8.DecodeLastRuneInString(text[:cut]); !unicode.IsSpace(before) {
+			// The cut is inside a word, which goes whole.
+			if next := strings.IndexFunc(text[cut:], unicode.IsSpace); next < 0 {
+				cut = len(text)
+			} else {
+				cut += next
+			}
 		}
-		text = text[cut:]
+		text = cutMark + strings.TrimLeftFunc(text[cut:], unicode.IsSpace)
 	}
 	return lead + text
+}
+
+// cutMark stands in a reason for the words a cut left out.
+const cutMark = "…"
+
+// plain is a program's words with a terminal's control sequences taken
+// out, a CSI (ESC [, its parameters, its final byte), an OSC (ESC ], to a
+// BEL or ESC \) and any other escape (ESC, its intermediates, its final
+// byte), and every control character but a newline and a tab (C0, DEL,
+// C1), so no reader of a reason has to.
+func plain(text string) string {
+	var b strings.Builder
+	for i := 0; i < len(text); {
+		r, size := utf8.DecodeRuneInString(text[i:])
+		switch {
+		case r == 0x1b:
+			size = escape(text[i:])
+		case r == '\n' || r == '\t':
+			b.WriteRune(r)
+		case r < 0x20 || r >= 0x7f && r <= 0x9f:
+		default:
+			b.WriteString(text[i : i+size])
+		}
+		i += size
+	}
+	return b.String()
+}
+
+// escape is the length of the terminal sequence `s` starts with, its ESC
+// first: an unended one runs to the end of `s`.
+func escape(s string) int {
+	j := 1
+	switch {
+	case len(s) > 1 && s[1] == '[':
+		for j = 2; j < len(s) && s[j] >= 0x20 && s[j] <= 0x3f; j++ {
+		}
+		if j < len(s) && s[j] >= 0x40 && s[j] <= 0x7e {
+			j++
+		}
+	case len(s) > 1 && s[1] == ']':
+		for j = 2; j < len(s); j++ {
+			if s[j] == 0x07 {
+				return j + 1
+			}
+			if s[j] == 0x1b && j+1 < len(s) && s[j+1] == '\\' {
+				return j + 2
+			}
+		}
+	default:
+		for ; j < len(s) && s[j] >= 0x20 && s[j] <= 0x2f; j++ {
+		}
+		if j < len(s) && s[j] >= 0x30 && s[j] <= 0x7e {
+			j++
+		}
+	}
+	return j
 }
 
 // Str is a member a read message holds as a string, or "".

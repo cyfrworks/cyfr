@@ -1003,13 +1003,13 @@ func (d *driver) ended(t *nativeTurn, p *prompt, m rpc) error {
 	switch {
 	case m.Error != nil:
 		kind = errorKind(d.p, m.Error)
-		words = brainwire.Reason(errorSentence(d.p, kind), []byte(m.Error.Message))
+		words = brainwire.Reason(errorSentence(d.p, kind, m.Error), []byte(m.Error.Message))
 	case result.StopReason == "end_turn":
 	case result.StopReason == "max_tokens" || result.StopReason == "max_turn_requests":
 		stop = stopLimit
 	case result.StopReason == "refusal":
 		kind = "invalid_request"
-		words = brainwire.Reason(errorSentence(d.p, kind), nil)
+		words = brainwire.Reason(errorSentence(d.p, kind, nil), nil)
 	default:
 		// A cancel CYFR sends only as Stop's farewell, whose answer is never
 		// read: any other is the program's own.
