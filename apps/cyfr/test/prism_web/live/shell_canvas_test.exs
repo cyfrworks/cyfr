@@ -187,7 +187,7 @@ defmodule PrismWeb.ShellCanvasTest do
     {:ok, :deleted} =
       Arca.Overlay.drop_unit(actor, ["entries", "local", "t", name, version])
 
-    :ok = Arca.EntryStorage.delete_entry(actor, name, version, "local", "t")
+    {:ok, _} = Arca.EntryStorage.delete_entry(actor, name, version, "local", "t")
     Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
   end
 

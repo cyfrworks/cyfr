@@ -1182,7 +1182,7 @@ defmodule PrismWeb.EntryLiveTest do
 
       render(view)
 
-      :ok =
+      {:ok, _} =
         Arca.EntryStorage.delete_entry(
           Sanctum.Context.actor(person),
           "tables",

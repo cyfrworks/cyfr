@@ -1945,7 +1945,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       {:ok, :deleted} =
         Arca.Overlay.drop_unit(actor, ["entries", "alice", "t", "garden", "1.0.0"])
 
-      :ok = Arca.EntryStorage.delete_entry(actor, "garden", "1.0.0", "alice", "t")
+      {:ok, _} = Arca.EntryStorage.delete_entry(actor, "garden", "1.0.0", "alice", "t")
       reload_registry(ctx.athanor_id)
       send(view.pid, :tinctures_refreshed)
 

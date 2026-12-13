@@ -605,7 +605,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     # boot registers no new bundle versions, and the closure still heals.
     {:ok, below} = Compendium.Registry.get_latest(ctx, "below", "someone", "r")
 
-    :ok =
+    {:ok, _} =
       Arca.EntryStorage.delete_entry(
         Sanctum.Context.actor(ctx),
         "below",
