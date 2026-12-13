@@ -147,7 +147,9 @@ func TestScheduleDelete_AsksForTheNameTypedAndSaysWhatWent(t *testing.T) {
 }
 
 // cyfr schedule update reads the schedule first and sends the definition
-// it read, so a change made since is refused, never overwritten.
+// it read against the schedule's id it read, never the name again, so a
+// change made since, or a schedule made since under the name, is refused,
+// never overwritten.
 func TestScheduleUpdate_SendsTheDefinitionItRead(t *testing.T) {
 	srv := newCLIServer(t, "", `{"schedule_id":"sched_1","name":"nightly","definition":"DEF-READ"}`)
 	if _, err := runCLI(t, srv, "schedule", "update", "nightly", "--cron", "0 * * * *"); err != nil {
@@ -159,8 +161,9 @@ func TestScheduleUpdate_SendsTheDefinitionItRead(t *testing.T) {
 	if _, read := srv.call(0); read["action"] != "get" {
 		t.Errorf("first call %v, want the get", read)
 	}
-	if _, sent := srv.call(1); sent["action"] != "update" || sent["definition"] != "DEF-READ" {
-		t.Errorf("update sent %v, want the definition read", sent)
+	if _, sent := srv.call(1); sent["action"] != "update" || sent["definition"] != "DEF-READ" ||
+		sent["schedule_id"] != "sched_1" {
+		t.Errorf("update sent %v, want the definition and the id read", sent)
 	}
 }
 

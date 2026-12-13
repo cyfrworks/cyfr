@@ -551,6 +551,71 @@ defmodule PrismWeb.SchedulesLiveTest do
         assert {:ok, %{missed_runs: "skip", catch_up_limit: nil}} = schedule(ctx, params)
       end
     end
+
+    test "a row's form another tab's save draws again is drawn whole: no field stays under " <>
+           "the definition it moved from",
+         %{conn: conn, view: view, ctx: ctx, params: params} do
+      render_submit(
+        view,
+        "create",
+        Map.merge(params, %{"missed_runs" => "catch_up", "catch_up_limit" => "4"})
+      )
+
+      assert {:ok, %{id: id} = row} = schedule(ctx, params)
+      drawn = Arca.CronSchedule.definition(row)
+
+      # Each field of the row's form is the one drawn with its definition.
+      for name <- ~w(missed_runs catch_up_limit) do
+        assert has_element?(view, ~s(#missed-#{id} [name="#{name}"][id$="-#{drawn}"])), name
+      end
+
+      # Another tab saves 8.
+      {other, _html} = mount_athanor(conn, "/schedules")
+
+      other
+      |> form("#missed-#{id}", %{"missed_runs" => "catch_up", "catch_up_limit" => "8"})
+      |> render_submit()
+
+      assert {:ok, %{catch_up_limit: 8} = saved} = schedule(ctx, params)
+      now = Arca.CronSchedule.definition(saved)
+
+      # This tab draws the row again from the store: every field is a new
+      # one under the new definition, so a value typed into the old one
+      # is gone with it, and none is sent against what it never drew.
+      Prima.Test.Wait.wait_until(
+        fn -> has_element?(view, ~s(#missed-#{id} input[name="definition"][value="#{now}"])) end,
+        5_000,
+        "the row drawn again"
+      )
+
+      refute has_element?(view, ~s(#missed-#{id} [id$="-#{drawn}"]))
+
+      for name <- ~w(missed_runs catch_up_limit) do
+        assert has_element?(view, ~s(#missed-#{id} [name="#{name}"][id$="-#{now}"])), name
+      end
+
+      assert has_element?(view, ~s(#missed-#{id} input[name="catch_up_limit"][value="8"]))
+    end
+
+    test "a cleared catch-up limit is refused, never saved as the limit it had",
+         %{view: view, ctx: ctx, params: params} do
+      render_submit(
+        view,
+        "create",
+        Map.merge(params, %{"missed_runs" => "catch_up", "catch_up_limit" => "4"})
+      )
+
+      assert {:ok, %{id: id}} = schedule(ctx, params)
+
+      view
+      |> form("#missed-#{id}", %{"missed_runs" => "catch_up", "catch_up_limit" => ""})
+      |> render_submit()
+
+      flash = :sys.get_state(view.pid).socket.assigns.flash
+      assert flash["error"], inspect(flash)
+      refute flash["info"]
+      assert {:ok, %{missed_runs: "catch_up", catch_up_limit: 4}} = schedule(ctx, params)
+    end
   end
 
   describe "deleting a schedule" do
@@ -884,6 +949,40 @@ defmodule PrismWeb.SchedulesLiveTest do
       assert form_error(view) =~ "A line for Aqua must say something"
       {:ok, unchanged} = Arca.CronSchedule.get(Sanctum.Context.actor(ctx), before.id)
       same_but(now, unchanged, [])
+    end
+
+    test "a line renamed in the form keeps its line and the chat it was made beside",
+         %{view: view, ctx: ctx, params: params} do
+      render_change(view, "change", %{"target" => "aqua"})
+
+      aqua = %{
+        "name" => params["name"],
+        "target" => "aqua",
+        "line" => "look at the studio",
+        "cron_custom" => "0 0 1 1 *",
+        "missed_runs" => "skip"
+      }
+
+      made = made!(view, ctx, aqua)
+      room = %{"shared_thread_id" => "studio", "title" => "Bo studio"}
+
+      {:ok, before} =
+        Arca.CronSchedule.update(
+          Sanctum.Context.actor(ctx),
+          made.id,
+          %{beside: Arca.CronSchedule.beside(room)},
+          by_person: true
+        )
+
+      edit!(view, before.id)
+      renamed = params["name"] <> "-renamed"
+      render_submit(view, "save", %{aqua | "name" => renamed})
+
+      {:ok, now} = Arca.CronSchedule.get(Sanctum.Context.actor(ctx), before.id)
+      assert now.name == renamed
+      assert now.input == before.input
+      assert Arca.CronSchedule.reach(now.beside) == {:ok, {:beside, room}}
+      same_but(before, now, [:name])
     end
 
     test "a reagent's schedule becomes a line for Aqua and back",

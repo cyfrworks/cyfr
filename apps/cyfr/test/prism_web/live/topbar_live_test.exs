@@ -197,6 +197,41 @@ defmodule PrismWeb.TopbarLiveTest do
     refute render(bar) =~ "No requests in flight."
   end
 
+  test "the next schedule follows the store's announcement: one deleted is named no more",
+       %{conn: conn} do
+    ops = test_user()
+    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+    conn = log_in_user(conn, ops)
+
+    ctx = %{
+      Sanctum.TestContext.local(:prism)
+      | athanor_id: seated_athanor().id,
+        user_id: ops.user_id
+    }
+
+    {:ok, %{schedule_id: id}} =
+      Opus.Schedules.Provider.handle("schedule", ctx, %{
+        "action" => "create",
+        "name" => "morning",
+        "reference" => "agent:local.aqua",
+        "input" => %{"line" => "hello"},
+        "cron_expression" => "0 5 * * *"
+      })
+
+    {view, _html} = mount_athanor(conn, "")
+    bar = topbar(view)
+    assert attribute(bar, "schedules", "title") == ["Next schedule: morning"]
+
+    {:ok, _} =
+      Opus.Schedules.Provider.handle("schedule", ctx, %{"action" => "delete", "schedule_id" => id})
+
+    wait_until(
+      fn -> attribute(bar, "schedules", "title") != ["Next schedule: morning"] end,
+      5_000,
+      "the deleted schedule named no more"
+    )
+  end
+
   test "a list the bar keeps at its limit is counted as that many or more", %{conn: conn} do
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)

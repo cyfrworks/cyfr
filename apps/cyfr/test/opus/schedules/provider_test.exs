@@ -1416,6 +1416,163 @@ defmodule Opus.Schedules.ProviderTest do
                  Enum.find(meta.operations, &(&1.action == action))
       end
     end
+
+    test "an update writes nothing it repeats: a line sent again keeps the chat it was made beside",
+         %{ctx: ctx} do
+      {:ok, %{schedule_id: id}} =
+        Provider.handle(
+          "schedule",
+          ctx,
+          Map.merge(schedule_args("beside"), %{
+            "reference" => "agent:local.aqua",
+            "input" => %{"line" => "look at the studio"}
+          })
+        )
+
+      room = %{"shared_thread_id" => "studio", "title" => "Bo studio"}
+
+      {:ok, made} =
+        Arca.CronSchedule.update(
+          Context.actor(ctx),
+          id,
+          %{beside: Arca.CronSchedule.beside(room)},
+          by_person: true
+        )
+
+      # The person's own session renames it and sends the line again: no
+      # chat is named, so the one it was made beside stands.
+      assert {:ok, %{name: "renamed"}} =
+               update!(ctx, id, %{
+                 "name" => "renamed",
+                 "input" => %{"line" => "look at the studio"},
+                 "definition" => read!(ctx, id)
+               })
+
+      {:ok, now} = Arca.CronSchedule.get(Context.actor(ctx), id)
+      assert now.input == made.input
+      assert Arca.CronSchedule.reach(now.beside) == {:ok, {:beside, room}}
+    end
+
+    test "a name-only update leaves the cursor, so a catch-up already due still runs",
+         %{ctx: ctx} do
+      {:ok, %{schedule_id: id}} =
+        Provider.handle(
+          "schedule",
+          ctx,
+          Map.merge(schedule_args("due"), %{
+            "cron_expression" => "* * * * *",
+            "missed_runs" => "catch_up",
+            "catch_up_limit" => 3
+          })
+        )
+
+      now = DateTime.utc_now()
+      due = DateTime.add(%{now | second: 0, microsecond: {0, 6}}, -120, :second)
+      {:ok, before} = Arca.CronSchedule.update(Context.actor(ctx), id, %{next_run_at: due})
+
+      assert {:ok, _} =
+               update!(ctx, id, %{"name" => "renamed", "definition" => read!(ctx, id)})
+
+      {:ok, after_rename} = Arca.CronSchedule.get(Context.actor(ctx), id)
+      assert after_rename.next_run_at == before.next_run_at
+    end
+
+    test "an update is compared on every field it may write, and on the schedule it read",
+         %{ctx: ctx} do
+      {:ok, %{schedule_id: id}} = Provider.handle("schedule", ctx, schedule_args("compared"))
+
+      for {first, second} <- [
+            {%{"metadata" => %{"note_name" => "A"}}, %{"metadata" => %{"note_name" => "B"}}},
+            {%{"concurrency" => "allow"}, %{"concurrency" => "forbid"}}
+          ] do
+        read = read!(ctx, id)
+        assert {:ok, _} = update!(ctx, id, Map.put(first, "definition", read))
+
+        assert {:error, :schedule_changed} =
+                 update!(ctx, id, Map.put(second, "definition", read)),
+               inspect(second)
+      end
+
+      # One deleted and made again under its name is another schedule: an
+      # update read from the first does not rename the second.
+      read = read!(ctx, id)
+      {:ok, _} = Provider.handle("schedule", ctx, %{"action" => "delete", "schedule_id" => id})
+      {:ok, %{schedule_id: again}} = Provider.handle("schedule", ctx, schedule_args("compared"))
+
+      assert {:error, :schedule_changed} =
+               update!(ctx, "compared", %{"name" => "renamed", "definition" => read})
+
+      assert {:ok, %{name: "compared"}} =
+               Provider.handle("schedule", ctx, %{"action" => "get", "schedule_id" => again})
+    end
+
+    test "a delete answers the schedule as the deleting write found it", %{ctx: ctx} do
+      {:ok, %{schedule_id: id, definition: read}} =
+        Provider.handle("schedule", ctx, schedule_args("morning"))
+
+      # Renamed between the delete's lookup and its write.
+      race(fn ->
+        {:ok, _} = update!(ctx, id, %{"name" => "evening", "definition" => read})
+      end)
+
+      assert {:ok, answer} =
+               Provider.handle("schedule", ctx, %{"action" => "delete", "schedule_id" => id})
+
+      assert Process.get(:race) == :fired
+      assert {:ok, %{status: "deleted", name: "evening"}} = Arca.CronSchedule.get(Context.actor(ctx), id)
+      assert %{schedule_id: ^id, name: "evening"} = answer
+    end
+
+    test "a list refuses a limit below one and an offset below zero" do
+      for args <- [%{"limit" => 0}, %{"limit" => -1}, %{"limit" => -2}, %{"offset" => -1}] do
+        assert {:error, {:invalid_argument, _}} = cast(Map.put(args, "action", "list")),
+               inspect(args)
+      end
+    end
+
+    test "a create's request is refused before the card by the create's own whole check",
+         %{ctx: ctx} do
+      base = %{
+        "name" => "requested",
+        "reference" => "r:local.test:1.0.0",
+        "input" => @call,
+        "cron_expression" => "0 8 * * *"
+      }
+
+      for args <- [
+            Map.put(base, "name", "sched_reserved"),
+            Map.put(base, "reference", "r:local.missing:1.0.0")
+          ] do
+        assert {:error, _} =
+                 refused = Provider.handle("schedule", ctx, Map.put(args, "action", "create"))
+
+        assert ^refused = Compendium.desktop_request(ctx, "schedule.create", args), inspect(args)
+      end
+
+      # The request is held to what the gate makes of the same arguments:
+      # a whole number written 3.0 is 3 by both roads.
+      whole = Map.merge(base, %{"missed_runs" => "catch_up", "catch_up_limit" => 3.0})
+      assert {:ok, {:asks, _}} = Compendium.desktop_request(ctx, "schedule.create", whole)
+    end
+  end
+
+  # Runs `action` once, in this process, when the next query of the
+  # schedules' table this process makes is answered: a change made
+  # between a handler's lookup and its write.
+  def interleave(_event, _measurements, meta, {test, action}) do
+    if self() == test and meta[:source] == "cron_schedules" and Process.get(:race) == :armed do
+      Process.put(:race, :fired)
+      action.()
+    end
+
+    :ok
+  end
+
+  defp race(action) do
+    id = make_ref()
+    :ok = :telemetry.attach(id, [:arca, :repo, :query], &__MODULE__.interleave/4, {self(), action})
+    on_exit(fn -> :telemetry.detach(id) end)
+    Process.put(:race, :armed)
   end
 
   # The definition the schedule `id` holds now, as a caller reads it
