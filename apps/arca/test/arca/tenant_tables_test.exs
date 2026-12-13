@@ -283,7 +283,8 @@ defmodule Arca.TenantTablesTest do
   defp person do
     Arca.Test.Actor.local(
       athanor_id: "ath_tt_#{System.unique_integer([:positive])}",
-      user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix())
+      # A person admitted here: a pair is made only of two.
+      user_id: Arca.Test.Shares.person!().id
     )
   end
 
