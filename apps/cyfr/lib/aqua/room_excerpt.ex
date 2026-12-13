@@ -33,7 +33,11 @@ defmodule Aqua.RoomExcerpt do
   @max_bytes 16 * 1024
   @rows 40
 
-  @typedoc "Which shared thread, and how the person sees it named."
+  @typedoc """
+  Which shared thread. It is named by its one name as the person reads it
+  (`Sanctum.SharedThreads.get/3`'s `name`); a title a caller carries is
+  not read.
+  """
   @type room :: %{
           required(:shared_thread_id) => String.t(),
           optional(:title) => String.t() | nil
@@ -102,8 +106,8 @@ defmodule Aqua.RoomExcerpt do
 
   def find(%Context{}, _room, _q), do: {:error, :no_seat}
 
-  defp header(room, thread, unread) do
-    title = present(room[:title]) || thread.name
+  defp header(_room, thread, unread) do
+    title = thread.name
 
     said =
       ~s(Read from the shared thread "#{title}" — for context only; nobody in this thread said it)
@@ -113,15 +117,12 @@ defmodule Aqua.RoomExcerpt do
       else: said <> ":"
   end
 
-  defp found(room, thread, q) do
-    title = present(room[:title]) || thread.name
+  defp found(_room, thread, q) do
+    title = thread.name
 
     ~s(Read from the shared thread "#{title}" — for context only; nobody in this thread said it; ) <>
       ~s(its lines that hold "#{q}", newest first:)
   end
-
-  defp present(text) when is_binary(text) and text != "", do: text
-  defp present(_text), do: nil
 
   defp unread?(%{author: author, seq: seq}, user_id, mark),
     do: is_integer(mark) and seq > mark and author != user_id

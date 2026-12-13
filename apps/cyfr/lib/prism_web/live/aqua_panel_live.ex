@@ -235,6 +235,7 @@ defmodule PrismWeb.AquaPanelLive do
       |> assign(:externals, nil)
       |> assign(:people, [])
       |> assign(:people_more, 0)
+      |> assign(:people_unread, false)
       # The External thread picked, `%{id, kind, label}`; the tab it shows,
       # "chat" or "aqua"; and a pick waiting on the shell, `{id, tab}`.
       |> assign(:external, nil)
@@ -393,7 +394,7 @@ defmodule PrismWeb.AquaPanelLive do
   # `ref`, or one naming no thread of theirs, on the thread on screen.
   # Whether a daily card waits is read when it opens.
   defp open_on(socket, ref) do
-    socket = assign(socket, :open, true)
+    socket = socket |> assign(:open, true) |> read_people()
 
     case own_thread(socket, ref) do
       nil -> show_screen(socket)
@@ -836,7 +837,7 @@ defmodule PrismWeb.AquaPanelLive do
             end
             |> Enum.sort_by(&{not &1.pair?, String.downcase(&1.label)})
 
-          socket |> assign(:externals, rows) |> keep_chats(rows)
+          socket |> assign(:externals, rows) |> keep_chats(rows) |> relabel(rows)
 
         {:error, reason} ->
           socket
@@ -844,14 +845,43 @@ defmodule PrismWeb.AquaPanelLive do
           |> keep_chats([])
       end
 
+    read_people(socket)
+  end
+
+  # The chat picked takes its name from the rows just read: a name that
+  # depends on the others (two chats of one title) is read again whenever
+  # any of them changes, so the header and Paste say what the list says.
+  defp relabel(%{assigns: %{external: %{id: id} = picked}} = socket, rows) do
+    case Enum.find(rows, &(&1.id == id)) do
+      %{label: label} -> assign(socket, :external, %{picked | label: label})
+      nil -> socket
+    end
+  end
+
+  defp relabel(socket, _rows), do: socket
+
+  # Today's name, before its thread is made too: the title its making
+  # writes (`Arca.ThreadStorage.day_title/1`).
+  defp daily_name(%{title: title}, _day) when is_binary(title), do: title
+  defp daily_name(_today, %Date{} = day), do: Threads.day_title(day)
+  defp daily_name(_today, _day), do: nil
+
+  # The people the door admits, read whenever the list is shown (at each
+  # opening and each reading of the External rows), so a person admitted
+  # since shows without a reload; a read that fails says so and keeps no
+  # earlier list as if it were true.
+  defp read_people(socket) do
+    ctx = socket.assigns.context
+
     case Sanctum.SharedThreads.people_here(ctx.instance, ctx.user_id) do
       {:ok, %{people: people, more: more}} ->
         socket
         |> assign(:people, Enum.map(people, &Map.put(&1, :ref, person_ref())))
         |> assign(:people_more, more)
+        |> assign(:people_unread, false)
 
       {:error, _unread} ->
-        socket
+        socket |> assign(:people, []) |> assign(:people_more, 0) |> assign(:people_unread, true)
     end
   end
 
@@ -1840,7 +1870,7 @@ defmodule PrismWeb.AquaPanelLive do
                 aria-current={@today && @marked == @today.id && "true"}
                 class={row_class(@today && @marked == @today.id)}
               >
-                <span class="min-w-0 truncate font-semibold">{@today && @today.title}</span>
+                <span class="min-w-0 truncate font-semibold">{daily_name(@today, @day)}</span>
                 <span :if={@daily_waits} class="shrink-0 text-amber-300">Needs you</span>
                 <span
                   :if={@unread > 0}
@@ -1933,13 +1963,6 @@ defmodule PrismWeb.AquaPanelLive do
                 class="flex items-center gap-2 px-3 py-1 text-xs text-text-muted"
               >
                 No active chats.
-                <button
-                  type="button"
-                  phx-click="all_threads"
-                  class="min-h-6 rounded px-1 text-text-secondary underline hover:text-text-primary"
-                >
-                  All threads
-                </button>
               </p>
               <ul :if={@externals not in [nil, []]}>
                 <li :for={row <- @externals} id={"shared-thread-" <> row.id}>
@@ -1976,7 +1999,7 @@ defmodule PrismWeb.AquaPanelLive do
             </section>
 
             <section
-              :if={@people != []}
+              :if={@people != [] or @people_unread}
               id="aqua-panel-people"
               aria-labelledby="aqua-panel-people-heading"
             >
@@ -1994,6 +2017,9 @@ defmodule PrismWeb.AquaPanelLive do
                   </button>
                 </li>
               </ul>
+              <p :if={@people_unread} id="aqua-panel-people-unread" class="px-3 py-1 text-xs">
+                Who is on this CYFR could not be read just now.
+              </p>
               <p :if={@people_more > 0} id="aqua-panel-people-more" class="px-3 py-1 text-xs">
                 And {@people_more} more on this CYFR. To reach one, start a thread with
                 people and add them by name.
@@ -2451,7 +2477,7 @@ defmodule PrismWeb.AquaPanelLive do
 
   # A pair is the two people's, and its messages are kept on the machine
   # this CYFR runs on, whose operator can read them (Legal's Privacy).
-  defp dm_note, do: "Direct message. Whoever runs the machine this CYFR runs on can read it."
+  defp dm_note, do: SharedThreadLive.dm_note()
 
   # A crew member's thread by its member, any other by its title, its one
   # name (a daily thread's is its day in words).

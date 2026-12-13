@@ -1005,9 +1005,10 @@ defmodule Aqua.ScheduleTurnsTest do
       %{thread_id: made} = await_status(ctx, turn_of(ctx, first).id, "completed")
       ended!(ctx, first, "completed")
 
-      # The day had no thread: the fire made the day's, titled with its date.
+      # The day had no thread: the fire made the day's, titled with its day
+      # in words, as every list names it.
       day = Aqua.Day.today(ctx)
-      date = Date.to_iso8601(day)
+      date = Threads.day_title(day)
 
       assert {:ok, %{kind: "daily", day: ^day, title: ^date, created_by: user_id}} =
                Threads.get(actor(ctx), made)

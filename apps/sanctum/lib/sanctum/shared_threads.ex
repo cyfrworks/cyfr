@@ -171,14 +171,24 @@ defmodule Sanctum.SharedThreads do
 
   @doc """
   The threads `user_id` sits in, active and closed, the latest message
-  first, each with whether they archived it (`archived_by_you`); a pair
-  names the other person (`with`).
+  first, each with whether they archived it (`archived_by_you`) and its
+  one name (`name`, the moduledoc's Names; `title` is what a rename
+  writes); a pair names the other person (`with`).
   """
   @spec list(Prima.Instance.t(), String.t()) :: {:ok, [thread()]} | {:error, term()}
   def list(instance, user_id) when is_binary(user_id) do
     case Arca.SharedThreads.list_for(server(instance), user_id) do
-      {:ok, rows} -> {:ok, Enum.map(rows, &view(instance, &1, user_id))}
-      {:error, reason} -> unavailable(reason)
+      {:ok, rows} ->
+        names = names(instance, rows)
+
+        {:ok,
+         for thread <- rows do
+           name = name(names, thread, thread.people, user_id, thread.title in alike_titles(rows))
+           names |> view(thread, user_id) |> Map.put(:name, name)
+         end}
+
+      {:error, reason} ->
+        unavailable(reason)
     end
   end
 
@@ -245,16 +255,10 @@ defmodule Sanctum.SharedThreads do
   def listed(instance, user_id) when is_binary(user_id) do
     case Arca.SharedThreads.list_for(server(instance), user_id) do
       {:ok, rows} ->
-        alike = alike_titles(rows)
+        names = names(instance, rows)
 
         {:ok,
-         for %{archived_at: nil} = thread <- rows do
-           name = name(instance, thread, thread.people, user_id, thread.title in alike)
-
-           instance
-           |> listing(thread, name, seated(thread.people), thread.unread, thread.seat_archived_at)
-           |> Map.put(:with, pair_with(instance, thread, user_id))
-         end}
+         for(%{archived_at: nil} = thread <- rows, do: listed_one(names, rows, thread, user_id))}
 
       {:error, reason} ->
         unavailable(reason)
@@ -274,12 +278,28 @@ defmodule Sanctum.SharedThreads do
   @spec listings(Prima.Instance.t(), String.t(), [String.t()]) ::
           [{String.t(), String.t(), listing() | :removed}]
   def listings(instance, thread_id, user_ids) when is_binary(thread_id) and is_list(user_ids) do
-    for user_id <- Enum.uniq(user_ids),
-        {:ok, %{id: athanor_id, status: "active"}} <- [Athanors.get_by_owner(instance, user_id)],
-        {:ok, listed} <- [listed(instance, user_id)] do
-      case Enum.find(listed, &(&1.id == thread_id)) do
-        nil -> {user_id, athanor_id, :removed}
-        listing -> {user_id, athanor_id, Map.delete(listing, :with)}
+    readers =
+      for user_id <- Enum.uniq(user_ids),
+          {:ok, %{id: athanor_id, status: "active"}} <- [Athanors.get_by_owner(instance, user_id)],
+          {:ok, rows} <- [Arca.SharedThreads.list_for(server(instance), user_id)],
+          do: {user_id, athanor_id, rows}
+
+    # The chat's people named once for the publication, not once for each
+    # reader and each of their chats: only this thread's listing is made.
+    names =
+      names(
+        instance,
+        for({_, _, rows} <- readers, %{id: ^thread_id} = thread <- rows, do: thread)
+        |> Enum.take(1)
+      )
+
+    for {user_id, athanor_id, rows} <- readers do
+      case Enum.find(rows, &match?(%{id: ^thread_id, archived_at: nil}, &1)) do
+        nil ->
+          {user_id, athanor_id, :removed}
+
+        thread ->
+          {user_id, athanor_id, Map.delete(listed_one(names, rows, thread, user_id), :with)}
       end
     end
   end
@@ -1310,13 +1330,39 @@ defmodule Sanctum.SharedThreads do
       id: thread.id,
       title: name,
       tags: [],
-      people: Enum.map(seated, &Users.public_name(instance, &1)),
+      people: Enum.map(seated, &called(instance, &1)),
       last_activity: thread.last_message_at || thread.inserted_at,
       waits_on_you: false,
       unread: unread,
       archived: not is_nil(archived_at)
     }
   end
+
+  # One thread of a reader's `rows` as their list lists it, by its one
+  # name, its people called by `names` (`names/2`).
+  defp listed_one(names, rows, thread, reader) do
+    name = name(names, thread, thread.people, reader, thread.title in alike_titles(rows))
+
+    names
+    |> listing(thread, name, seated(thread.people), thread.unread, thread.seat_archived_at)
+    |> Map.put(:with, pair_with(names, thread, reader))
+  end
+
+  # What each person seated or invited in `threads` is called
+  # (`Sanctum.Tenancy.Users.public_name/2`), read once each: a pair's
+  # other person is among its seats. `called/2` reads it.
+  defp names(instance, threads) do
+    ids =
+      for(%{people: people} <- threads, %{user_id: id} <- people, is_binary(id), do: id)
+      |> Enum.uniq()
+
+    {:names, Map.new(ids, &{&1, Users.public_name(instance, &1)}), instance}
+  end
+
+  defp called({:names, names, instance}, id),
+    do: Map.get_lazy(names, id, fn -> Users.public_name(instance, id) end)
+
+  defp called(instance, id), do: Users.public_name(instance, id)
 
   # The titles two or more of the open threads with people in `rows` hold:
   # the reader's list names each of those with its people and day.
@@ -1361,7 +1407,7 @@ defmodule Sanctum.SharedThreads do
     others =
       for %{status: "active", user_id: id} <- Enum.reverse(people),
           id != reader,
-          do: fitted(Users.public_name(instance, id), @name_bytes)
+          do: fitted(called(instance, id), @name_bytes)
 
     {named, rest} = Enum.split(others, @named_people)
     shown = if rest == [], do: named, else: named ++ ["#{length(rest)} more"]
@@ -1454,7 +1500,7 @@ defmodule Sanctum.SharedThreads do
   # with people.
   defp pair_with(instance, %{kind: "pair", pair_of: pair_of}, user_id) when is_binary(pair_of) do
     other = pair_of |> String.split(":") |> Enum.find(&(&1 != user_id))
-    %{user_id: other, name: Users.public_name(instance, other)}
+    %{user_id: other, name: called(instance, other)}
   end
 
   defp pair_with(_instance, _thread, _user_id), do: nil

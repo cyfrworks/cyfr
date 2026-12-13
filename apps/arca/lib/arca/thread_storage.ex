@@ -300,9 +300,13 @@ defmodule Arca.ThreadStorage do
 
   def day(%Prima.Actor{}, _day), do: {:error, :no_athanor}
 
-  # A daily thread's title, written once at its making: its day in words,
-  # "Sat 12 Dec 2026", the one name every list, title and search reads.
-  defp day_title(%Date{} = day), do: Calendar.strftime(day, "%a %-d %b %Y")
+  @doc """
+  A daily thread's title, written once at its making: its day in words,
+  "Sat 12 Dec 2026", the one name every list, title and search reads, and
+  what a page names a day by before its thread is made.
+  """
+  @spec day_title(Date.t()) :: String.t()
+  def day_title(%Date{} = day), do: Calendar.strftime(day, "%a %-d %b %Y")
 
   defp day_or_new(actor, day) do
     lock_athanor(actor)

@@ -560,7 +560,7 @@ defmodule Sanctum.Invitations do
   # invitations may show. An unanswered read shows none.
   defp seats(instance, user_id) do
     case SharedThreads.list(instance, user_id) do
-      {:ok, threads} -> Map.new(threads, &{&1.id, &1.title})
+      {:ok, threads} -> Map.new(threads, &{&1.id, &1.name})
       {:error, _unanswered} -> %{}
     end
   end

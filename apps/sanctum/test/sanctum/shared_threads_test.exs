@@ -616,6 +616,56 @@ defmodule Sanctum.SharedThreadsTest do
       assert more == 3
     end
 
+    # A publication names the chat's people once for the publication: its
+    # reads of people grow with the chat's people, never with its people
+    # times the other chats each of them sits in.
+    test "listings names the chat's people once: another chat of the same people reads no one more",
+         %{alice: alice} do
+      n = System.unique_integer([:positive])
+      others = for k <- 1..8, do: person!("pub-#{n}-#{k}")
+      everyone = [alice | others]
+      chat = thread!(alice, "Team") |> seated!(alice, others)
+
+      reads = fn ->
+        {rows, %{by_source: by}} =
+          Arca.Test.QueryCounter.count(fn ->
+            SharedThreads.listings(instance(), chat.id, everyone)
+          end)
+
+        assert length(rows) == length(everyone)
+        Map.get(by, "users", 0)
+      end
+
+      first = reads.()
+      assert first <= length(everyone)
+
+      thread!(alice, "Elsewhere") |> seated!(alice, others)
+      assert reads.() == first
+    end
+
+    # One name, one place: list, listed and get give a thread the one
+    # name, a pair its other person's and two chats of one title apart.
+    test "list, listed and get give one name: a pair its other person's, two chats of one title apart",
+         %{alice: alice, bob: bob, carol: carol} do
+      {:ok, pair} = SharedThreads.pair(instance(), alice, bob)
+      one = thread!(alice, "Studio") |> seated!(alice, [bob])
+      two = thread!(alice, "Studio") |> seated!(alice, [carol])
+      {:ok, listed} = SharedThreads.listed(instance(), alice)
+      {:ok, list} = SharedThreads.list(instance(), alice)
+
+      names =
+        for id <- [pair.id, one.id, two.id] do
+          {:ok, %{name: name}} = SharedThreads.get(instance(), alice, id)
+          assert Enum.find(listed, &(&1.id == id)).title == name
+          assert Enum.find(list, &(&1.id == id)).name == name
+          name
+        end
+
+      assert [pair_name, one_name, two_name] = names
+      assert pair_name == Users.public_name(instance(), bob)
+      refute one_name == two_name
+    end
+
     test "listings tells each person, in their own athanor, what they list of the thread now",
          %{alice: alice, bob: bob} do
       thread = thread!(alice, "Plans") |> seated!(alice, [bob])

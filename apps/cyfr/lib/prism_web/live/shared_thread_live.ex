@@ -334,8 +334,8 @@ defmodule PrismWeb.SharedThreadLive do
     do: {:noreply, update(socket, :renaming?, &(not &1))}
 
   def handle_event("rename", %{"title" => title}, socket) do
-    tool(socket, "shared_thread/rename", %{"title" => title}, fn socket, thread ->
-      socket |> assign(:thread, thread) |> assign(:renaming?, false)
+    tool(socket, "shared_thread/rename", %{"title" => title}, fn socket, _renamed ->
+      socket |> assign(:renaming?, false) |> load_thread()
     end)
   end
 
@@ -625,12 +625,19 @@ defmodule PrismWeb.SharedThreadLive do
     do: match?(%{tell_aqua: true}, Enum.find(people, &match?(%{user_id: ^user_id}, &1)))
 
   @doc """
-  The title a shared thread is shown under, as its header reads it: a
-  pair's, the other person's name; any other's, its own title.
+  What a pair is, said wherever one is opened, in words a keyboard and a
+  phone read as well as a pointer's hover.
+  """
+  @spec dm_note() :: String.t()
+  def dm_note, do: "Direct message. Whoever runs the machine this CYFR runs on can read it."
+
+  @doc """
+  The title a shared thread is shown under, its header, its composer and
+  the canvas alike: its one name, as `Sanctum.SharedThreads.get/3` reads
+  it (`name`).
   """
   @spec title(map()) :: String.t()
-  def title(%{kind: "pair", with: %{name: name}}), do: name
-  def title(%{title: title}) when is_binary(title), do: title
+  def title(%{name: name}) when is_binary(name), do: name
   def title(_thread), do: "Thread"
 
   defp pair?(%{kind: "pair"}), do: true
@@ -996,6 +1003,13 @@ defmodule PrismWeb.SharedThreadLive do
         phx-change="validate"
         class="flex min-h-0 flex-col gap-2 border-t border-gray-800 p-3"
       >
+        <p
+          :if={@thread.kind == "pair"}
+          id="shared-pair-note"
+          class="text-[11px] leading-tight text-gray-500"
+        >
+          {dm_note()}
+        </p>
         <%!-- The waiting files and the insert's list scroll; attach, Insert,
              the box and Send below them never leave the panel. --%>
         <div

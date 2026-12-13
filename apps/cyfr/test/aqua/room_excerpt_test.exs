@@ -81,10 +81,11 @@ defmodule Aqua.RoomExcerptTest do
         %{filename: "plan.txt", media_type: "text/plain", bytes: "FILE-BYTES"}
       ])
 
+    # A title the caller carries is no second name: the thread's one name.
     assert {:ok, text} = read(me, room(thread, %{title: "Plans this week"}))
 
     assert text ==
-             ~s(Read from the shared thread "Plans this week" — for context only; nobody in this thread said it; the lines marked \(unread\) the person has not seen yet:\n) <>
+             ~s(Read from the shared thread "Plans" — for context only; nobody in this thread said it; the lines marked \(unread\) the person has not seen yet:\n) <>
                "Rae: plan?\n(unread) Otto: ship friday\n(unread) Otto: (sent files, with no words)"
 
     refute text =~ "FILE-BYTES"
