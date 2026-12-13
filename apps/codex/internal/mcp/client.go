@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cyfr/codex/internal/refusal"
 	"github.com/cyfr/codex/internal/version"
 )
 
@@ -62,6 +63,10 @@ const ConfirmationIDKey = "cyfr/confirmationId"
 // ConfirmationIDKey, makes a tools/call withdraw the request that secret
 // names rather than repeat it: the asker leaving its wait.
 const ConfirmationWithdrawKey = "cyfr/confirmationWithdraw"
+
+// RefusalClassKey is the result metadata key a CYFR's tool error carries
+// its refusal's class under (Prima.MCP.Protocol's meta_refusal_class_key).
+const RefusalClassKey = "cyfr/refusalClass"
 
 // The JSON-RPC codes a withdrawal is answered with: the cancelled refusal
 // when the request was withdrawn now, and the confirmation not found when
@@ -437,10 +442,14 @@ func (c *Client) callTool(ctx context.Context, name string, encoded json.RawMess
 	}
 
 	if toolResult.IsError {
+		// A tool's refusal, with the class its _meta names, or "" when it
+		// names none.
+		class, _ := toolResult.Meta[RefusalClassKey].(string)
+		message := "tool returned error"
 		if len(toolResult.Content) > 0 {
-			return nil, fmt.Errorf("%s", toolResult.Content[0].Text)
+			message = toolResult.Content[0].Text
 		}
-		return nil, fmt.Errorf("tool returned error")
+		return nil, &refusal.Error{Class: class, Message: message}
 	}
 
 	// MCP 2025-11-25: prefer structuredContent when available

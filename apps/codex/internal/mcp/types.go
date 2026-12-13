@@ -38,11 +38,13 @@ type ToolCallParams struct {
 	Arguments json.RawMessage `json:"arguments"`
 }
 
-// ToolCallResult is the result of tools/call.
+// ToolCallResult is the result of tools/call. A CYFR's tool error carries
+// its refusal's class in Meta under RefusalClassKey.
 type ToolCallResult struct {
 	Content           []ContentBlock `json:"content"`
 	StructuredContent any            `json:"structuredContent,omitempty"`
 	IsError           bool           `json:"isError,omitempty"`
+	Meta              map[string]any `json:"_meta,omitempty"`
 }
 
 // ContentBlock is a content block in a tool result.

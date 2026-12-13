@@ -37,6 +37,10 @@ defmodule Prima.MCP.Protocol do
   @meta_confirmation_id "cyfr/confirmationId"
   @meta_confirmation_withdraw "cyfr/confirmationWithdraw"
 
+  # CYFR's own `_meta` key on a `tools/call` result its handler refused
+  # (`isError: true`): the refusal's class (`Prima.Refusal`), as its string.
+  @meta_refusal_class "cyfr/refusalClass"
+
   # Every result declares its type so a client can tell a finished answer from
   # one that is asking for more input. `:input_required` is the multi-round-trip
   # half and has no producer yet; it is named here so the vocabulary is complete
@@ -68,6 +72,10 @@ defmodule Prima.MCP.Protocol do
   """
   @spec meta_confirmation_withdraw_key() :: String.t()
   def meta_confirmation_withdraw_key, do: @meta_confirmation_withdraw
+
+  @doc "The `_meta` key carrying the class of the refusal a failed tool result answers."
+  @spec meta_refusal_class_key() :: String.t()
+  def meta_refusal_class_key, do: @meta_refusal_class
 
   # Headers a conforming client sends on every request, lower-cased because
   # `Plug.Conn` down-cases and RFC 9110 makes field names case-insensitive.

@@ -666,7 +666,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
     ],
     "mcp_wire.json" => [
       {"apps/codex/internal/mcp/wire_vectors_test.go",
-       ~w(protocol_version supported meta header_values named_subject error_codes consent_tags consent_errors)},
+       ~w(protocol_version supported meta header_values named_subject error_codes consent_tags consent_errors tool_errors)},
       {"apps/prima/test/prima/mcp/wire_vectors_test.exs",
        ~w(protocol_version supported meta error_codes consent_tags)}
     ],

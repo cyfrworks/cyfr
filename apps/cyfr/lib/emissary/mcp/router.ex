@@ -23,9 +23,10 @@ defmodule Emissary.MCP.Router do
   receives the access refusal rather than a schema-detail error. What the
   gate refused before any handler ran (`stage: :admission`) is answered
   as a JSON-RPC error by its class; what the tool itself answered is a
-  failed tool result, except an authentication or permission refusal or
-  a pending confirmation, which keeps its JSON-RPC code wherever it was
-  raised. Discovery reads the same annotations through
+  failed tool result carrying its refusal's class in `_meta`
+  (`Prima.MCP.Protocol.meta_refusal_class_key/0`), except an
+  authentication or permission refusal or a pending confirmation, which
+  keeps its JSON-RPC code wherever it was raised. Discovery reads the same annotations through
   `Sanctum.Visibility`. Handlers keep only the residual checks an
   annotation cannot express (tenant presence, ownership, definition
   authority, the domain's finer consent arms).
@@ -349,10 +350,15 @@ defmodule Emissary.MCP.Router do
         if protocol_refusal?(reason) do
           protocol_error(ctx, reason, :tools_call)
         else
+          refusal = Sanctum.Refusals.classify(reason)
+
           {:ok,
            %{
-             "content" => [%{"type" => "text", "text" => Sanctum.Refusals.render(reason)}],
-             "isError" => true
+             "content" => [%{"type" => "text", "text" => refusal.message}],
+             "isError" => true,
+             "_meta" => %{
+               Protocol.meta_refusal_class_key() => Atom.to_string(refusal.class)
+             }
            }}
         end
     end
