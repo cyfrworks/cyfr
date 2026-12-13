@@ -111,10 +111,9 @@ defmodule Compendium.Registry.CredentialStore do
 
   @doc """
   Every credential the caller holds for a registry, one per namespace,
-  personal first then publisher-alphabetical. Used by:
-  - `Compendium.Registry.Client` to pick a bearer for non-namespace-scoped
-    calls (e.g. `/v1/entries`).
-  - Registry `whoami` to present personal + membership identity.
+  personal first then publisher-alphabetical. Registry `whoami` lists it
+  (`Compendium.Registry.Identity`), and the registry tool picks the bearer
+  of a call no namespace scopes from it.
   """
   @spec list_for_user(Context.t(), String.t()) ::
           {:ok, [RegistryCredentials.credential() | RegistryCredentials.corrupt()]}
