@@ -3341,9 +3341,10 @@ defmodule PrismWeb.SystemLayer do
   # reaches, everyone on this CYFR or its chat, a move of its audience
   # (the change, from whom and to whom: `Sanctum.Shares.change_details/1`),
   # what a sign-in app's change does to its stored secret
-  # (`Sanctum.ProviderCredentials.set_change/4`), and a share's "Before
-  # you share" lines. Details holds the rest, a long list among them.
-  @open_details ~w(audience chat direction from to stored warnings)
+  # (`Sanctum.ProviderCredentials.set_change/4`), a share's "Before you
+  # share" lines, and a removal's What goes list (`consequences`). Details
+  # holds the rest, a long list among them.
+  @open_details ~w(audience chat direction from to stored warnings consequences)
 
   # A frame's request: CYFR's preview of the call that runs, every value
   # it binds open, the values its operation's owner bound first
@@ -3412,7 +3413,6 @@ defmodule PrismWeb.SystemLayer do
 
   attr :preview, :map, required: true
   attr :words, :map, default: nil
-  attr :consequence, :string, default: nil
   attr :asker, :map, default: nil
   attr :asked_by, :string, default: nil
   attr :reference, :string, default: nil
@@ -3421,8 +3421,8 @@ defmodule PrismWeb.SystemLayer do
   attr :open, :list, default: @open_details
 
   # A change as CYFR stored or built it: the facts its approval binds
-  # open (what it concerns, where, a share's chat and its warnings, and a
-  # program's consequence), and under Details each other detail by the
+  # open (what it concerns, where, a share's chat and its warnings, and
+  # what goes with a removal, as its owner lists it), and under Details each other detail by the
   # label its operation's words give it, the operation's name only when it
   # declares no words, and the frame that asked. Details is closed as each
   # card opens and left as the person sets it: a share's confirm is the
@@ -3469,9 +3469,6 @@ defmodule PrismWeb.SystemLayer do
           <dd class="[overflow-wrap:anywhere]"><.lines value={value} /></dd>
         <% end %>
       </dl>
-      <p :if={@consequence} class="text-sm" data-test="confirmation-consequence">
-        {@consequence}
-      </p>
       <details
         :if={@details != [] or is_nil(@words) or @asker}
         id={"#{@id}-details"}
@@ -3555,8 +3552,7 @@ defmodule PrismWeb.SystemLayer do
     assigns =
       assign(assigns,
         preview: entry && entry[:preview],
-        words: words_of(%{subject: entry || %{}}),
-        consequence: consequence(entry)
+        words: words_of(%{subject: entry || %{}})
       )
 
     ~H"""
@@ -3570,7 +3566,6 @@ defmodule PrismWeb.SystemLayer do
         :if={@preview && @kind != :request}
         preview={@preview}
         words={@words}
-        consequence={@consequence}
         asked_by={if @kind == :confirmation, do: asked_by(@panel.entry[:asker])}
         reference={if @kind == :confirmation, do: @panel.ref}
         id={"#{@id}-#{@panel.ref}"}
@@ -3899,19 +3894,6 @@ defmodule PrismWeb.SystemLayer do
 
   defp waiting([_one]), do: "One more prompt is waiting."
   defp waiting(queue), do: "#{length(queue)} more prompts are waiting."
-
-  # What a program's removal does beyond its row, said before it is
-  # confirmed: it ends its sessions and its folder.
-  defp consequence(%{
-         action: "program_definition",
-         preview: %{"operation" => "programs.delete", "details" => details}
-       }) do
-    if details["folder"] == "scratch",
-      do: "Removing it ends its sessions.",
-      else: "Removing it ends its sessions and removes its folder with everything kept there."
-  end
-
-  defp consequence(_entry), do: nil
 
   defp status_name({:refused, _reason}), do: "refused"
   defp status_name({:uncertain, _reason}), do: "uncertain"

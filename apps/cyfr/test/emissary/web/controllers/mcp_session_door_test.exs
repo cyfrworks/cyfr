@@ -215,10 +215,11 @@ defmodule Emissary.Web.MCPSessionDoorTest do
 
         assert text =~ "private IP", text
 
-        assert %{"status" => "error", "error" => error} =
-                 as_person
-                 |> call("connections", %{"action" => "test", "name" => name})
-                 |> result!()
+        # A failed probe is a refusal, whoever asked.
+        error =
+          as_person
+          |> call("connections", %{"action" => "test", "name" => name})
+          |> refusal!()
 
         assert error =~ "private IP", error
       end
@@ -262,10 +263,10 @@ defmodule Emissary.Web.MCPSessionDoorTest do
       # egress pin on every request it sends (`Opus.ToolServers.Server`).
       # Weakening either alone leaves the answer standing, so this proves
       # the pair, not the first check by itself.
-      assert %{"status" => "error", "error" => error} =
-               as_person
-               |> call("connections", %{"action" => "test", "name" => "relay"})
-               |> result!()
+      error =
+        as_person
+        |> call("connections", %{"action" => "test", "name" => "relay"})
+        |> refusal!()
 
       assert error == "private IP 127.0.0.1 blocked (resolved from 127.0.0.1)"
     end

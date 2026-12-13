@@ -298,23 +298,14 @@ defmodule PrismWeb.ProgramsLiveTest do
   # however the test ends.
   defp controller!, do: elem(box!(), 0)
 
-  # What a button asks before it acts, pressed: the page's ask card
-  # (`ask_card/1`), then closed with Cancel, so nothing it asked runs.
-  defp question(view, selector) do
+  # A Disable pressed: it asks nothing, whatever runs, and acts at once;
+  # the owner answers the sessions it ended, which the page says.
+  defp disabled!(view, selector) do
     view |> element(selector) |> render_click()
-    asked = ask_card(view)
-    assert asked, "#{selector} asked nothing"
-    view |> element(~s(#system-layer [data-test="prompt-dismiss"])) |> render_click()
     assert ask_card(view) == nil
-    asked
+    answered(view)
+    flash(view, "info")
   end
-
-  # What Disable asks of the program `name` when something of it runs.
-  defp disable_ask(
-         name,
-         sentence \\ "Everything running in it ends now, and work in its terminals is lost."
-       ),
-       do: %{title: "Disable #{name}?", sentence: sentence, label: "Disable"}
 
   # The scripted service and the controller, which checks its rows again
   # when a test sends it `:tick`.
@@ -1012,19 +1003,23 @@ defmodule PrismWeb.ProgramsLiveTest do
     refute log =~ canary
   end
 
-  test "Reset folder empties the program's own folder", %{conn: conn, athanor: athanor} do
+  # The ask and the answer are the owner's: the reset's declared words,
+  # filled with the program's name, and what it says it emptied.
+  test "Reset folder empties the program's own folder, in the owner's words",
+       %{conn: conn, athanor: athanor} do
     controller!()
-
-    home =
-      Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), driven_row!(athanor).id)
+    %{id: id} = driven_row!(athanor)
+    home = Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), id)
 
     {view, _html} = mount_athanor(conn, "/programs", athanor)
     settings!(view, "claude")
     view |> element(~s([data-test="reset-folder"])) |> render_click()
 
     assert ask_card(view) == %{
-             title: "Empty claude's folder?",
-             sentence: "Its sign-in and everything it kept there are removed.",
+             title: "Empty the folder of claude?",
+             sentence:
+               "Its sessions end, and its sign-in and everything it kept in its folder are " <>
+                 "removed for good.",
              label: "Empty folder"
            }
 
@@ -1033,7 +1028,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     answered(view)
 
     assert_receive {:control, "home", %{"op" => "reset", "home_id" => ^home}, _fields}, 2_000
-    assert flash(view, "info") == "The folder is empty again."
+    assert flash(view, "info") == "Emptied claude's folder (#{id})."
     assert render(view) =~ "Reset folder"
     refute render(view) =~ "Reset home"
   end
@@ -1376,8 +1371,10 @@ defmodule PrismWeb.ProgramsLiveTest do
       view |> element(~s([data-test="reset-folder"])) |> render_click()
 
       assert ask_card(view) == %{
-               title: "Empty claude-code's folder?",
-               sentence: "Its sign-in and everything it kept there are removed.",
+               title: "Empty the folder of claude-code?",
+               sentence:
+                 "Its sessions end, and its sign-in and everything it kept in its folder are " <>
+                   "removed for good.",
                label: "Empty folder"
              }
 
@@ -1388,7 +1385,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       send(held, :go)
       answered(view)
 
-      assert flash(view, "info") == "The folder is empty again."
+      assert flash(view, "info") == "Emptied claude-code's folder (#{row.id})."
       assert cell(view, "claude-code", "version") == "—"
       assert cell(view, "claude-code", "state") == "Not checked"
     end
@@ -1802,7 +1799,8 @@ defmodule PrismWeb.ProgramsLiveTest do
   end
 
   # A removal is asked through the confirmation, which says what goes with
-  # the program before it is given.
+  # the program before it is given: the owner's preview lists it, from the
+  # row it removes, and the card draws it as it draws every detail.
   test "Remove asks before a program goes, saying its folder goes with it",
        %{conn: conn, athanor: athanor, user: user} do
     controller!()
@@ -1820,14 +1818,20 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     assert folder == row.id
     refute Map.has_key?(details, "grants_asking_again")
+    assert details["consequences"] == "its sessions, and its folder with everything kept there"
 
-    assert view
-           |> element(~s([data-test="confirmation-consequence"]))
-           |> render()
-           |> LazyHTML.from_fragment()
-           |> LazyHTML.text()
-           |> String.trim() ==
-             "Removing it ends its sessions and removes its folder with everything kept there."
+    facts =
+      view
+      |> element(~s(#system-layer [data-test="confirmation-facts"]))
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.text()
+      |> String.split()
+      |> Enum.join(" ")
+
+    assert facts =~ "What goes"
+    assert facts =~ "its sessions, and its folder with everything kept there"
+    refute has_element?(view, ~s([data-test="confirmation-consequence"]))
 
     confirm!(view, user, athanor, "programs.delete")
 
@@ -2063,7 +2067,7 @@ defmodule PrismWeb.ProgramsLiveTest do
              asked(user, athanor, "programs.update")
 
     refute Map.has_key?(details, "grants_asking_again")
-    refute has_element?(view, ~s([data-test="confirmation-consequence"]))
+    refute has_element?(view, ~s(#system-layer [data-test="confirmation-facts"]), "What goes")
     assert {:ok, ^row} = Arca.ProgramStorage.get(ctx(athanor), "gh")
 
     confirm!(view, user, athanor, "programs.update")
@@ -2185,13 +2189,10 @@ defmodule PrismWeb.ProgramsLiveTest do
     assert has_element?(view, ~s([data-test="open-terminal"]))
     refute has_element?(view, ~s(tr[data-name="claude"] [data-test="status"]), "disabled")
 
-    # A terminal of it is listed, so the row's Disable asks first, though
-    # no read names the program yet.
-    view |> element(~s([data-test="toggle-enabled"])) |> render_click()
-    assert ask_card(view) == disable_ask("claude")
-    refute has_element?(view, ~s(tr[data-name="claude"] [data-test="status"]), "disabled")
-    answer_ask(view)
-    answered(view)
+    # A terminal of it runs: the row's Disable asks nothing more, ends it
+    # and says so, as the owner answered.
+    assert disabled!(view, ~s([data-test="toggle-enabled"])) ==
+             "Disabled claude: it ended one session."
 
     assert has_element?(view, ~s(tr[data-name="claude"] [data-test="status"]), "disabled")
     refute has_element?(view, ~s([data-test="open-terminal"]))
@@ -2564,9 +2565,9 @@ defmodule PrismWeb.ProgramsLiveTest do
                ~s([data-test="memory-show"][phx-value-session="#{third.session}"])
              )
 
-      # Disable asks first, of the whole program, and counts nothing.
-      assert question(view, ~s([data-test="memory-disable"])) ==
-               disable_ask("claude")
+      # Disable asks nothing and names the sessions it ended.
+      assert disabled!(view, ~s([data-test="memory-disable"])) ==
+               "Disabled claude: it ended 3 sessions."
     end
 
     test "a tool with a terminal says which part its terminals are, and no session carries a size",
@@ -2621,11 +2622,11 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert has_element?(view, ~s([data-test="memory-close"][phx-value-session="#{session}"]))
       refute panel =~ "only Disable"
 
-      assert question(view, ~s([data-test="memory-disable"])) ==
-               disable_ask("everything")
+      assert disabled!(view, ~s([data-test="memory-disable"])) ==
+               "Disabled everything: it ended one session."
     end
 
-    test "Disable asks on both buttons whenever the read names the program, and nothing when nothing of it runs",
+    test "Disable asks nothing on either button, whether or not the read names the program",
          %{conn: conn, athanor: athanor} do
       _fake = controller!()
       row = driven_row!(athanor)
@@ -2646,8 +2647,8 @@ defmodule PrismWeb.ProgramsLiveTest do
       refute has_element?(view, status, "disabled")
 
       # The read names it, with a terminal of someone else's in the athanor
-      # and none of this person's listed: both buttons ask, of the whole
-      # program, and the terminals' size stays at the program's level.
+      # and none of this person's listed: the panel's Disable asks nothing
+      # either, and the terminals' size stays at the program's level.
       recorded!(
         [
           held(1, athanor, "program", row.id, 300),
@@ -2666,10 +2667,8 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       refute has_element?(view, ~s([data-test="memory-session"]))
 
-      asked = disable_ask("claude")
-
-      assert question(view, ~s([data-test="memory-disable"])) == asked
-      assert question(view, ~s([data-test="toggle-enabled"])) == asked
+      disabled!(view, ~s([data-test="memory-disable"]))
+      assert has_element?(view, status, "disabled")
     end
 
     # A connected mcp program named github: CYFR is ready to call it.
@@ -2809,23 +2808,6 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert line.(view) == "program starts when used 1 crash"
     end
 
-    test "Disable speaks of terminals only where one of the program is listed or counted",
-         %{conn: conn, athanor: athanor} do
-      controller!()
-      row = ready_tool!(athanor)
-
-      recorded!([held(1, athanor, "program", row.id, 247)], %{
-        {athanor.id, row.id} => %{name: "github", shown: "tool"}
-      })
-
-      {view, _html} = mount_athanor(conn, "/programs", athanor)
-      settings!(view, "github")
-
-      asked = disable_ask("github", "Everything running in it ends now.")
-      assert question(view, ~s([data-test="memory-disable"])) == asked
-      assert question(view, ~s([data-test="toggle-enabled"])) == asked
-    end
-
     test "Show moves to the terminal, whose heading carries the second its line does",
          %{conn: conn, athanor: athanor, user: user} do
       _fake = controller!()
@@ -2873,7 +2855,7 @@ defmodule PrismWeb.ProgramsLiveTest do
              |> Enum.join(" ") =~ "Terminal " <> opened
     end
 
-    test "below the medium width a row is its name and kind, its state, its buttons, and who " <>
+    test "below the table's width a row is its name and kind, its state, its buttons, and who " <>
            "uses it and its memory, each named",
          %{conn: conn, athanor: athanor} do
       _row = driven_row!(athanor)
@@ -2904,7 +2886,7 @@ defmodule PrismWeb.ProgramsLiveTest do
              ]
 
       # With no header above them, who uses it and its memory are named,
-      # by the page's style alone, up to the medium width.
+      # by the page's style alone, while the page is narrower than the table.
       for {test, name} <- [{"used-by", "Used_by"}, {"memory-used", "Memory"}] do
         class =
           list
@@ -2914,15 +2896,15 @@ defmodule PrismWeb.ProgramsLiveTest do
           |> String.split()
 
         assert "before:content-['#{name}']" in class
-        assert "md:before:content-none" in class
+        assert "@4xl:before:content-none" in class
       end
 
-      # What is hidden shows again from the medium width.
+      # What is hidden shows again once the page holds the table.
       for selector <- ["thead th", ~s(tr[data-name="claude"] td)],
           cell <- LazyHTML.query(list, selector),
           class = hd(LazyHTML.attribute(cell, "class")),
           class =~ "hidden" do
-        assert class =~ "md:table-cell"
+        assert class =~ "@4xl:table-cell"
       end
 
       # The kind stands under the name there.
@@ -3110,6 +3092,250 @@ defmodule PrismWeb.ProgramsLiveTest do
       after
         Arca.Repo.query!("ALTER TABLE memory_endpoints_unavailable RENAME TO memory_endpoints")
       end
+    end
+  end
+
+  describe "an update keeps what it was not told, and a list that cannot be read says so" do
+    test "A Save hosts whose submit carries no hosts control writes nothing", %{
+      conn: conn,
+      user: u,
+      athanor: a
+    } do
+      controller!()
+      full_program!(u, a)
+      {view, _} = mount_athanor(conn, "/programs", a)
+      settings!(view, "gh")
+      render_submit(view, "set_hosts", %{"name" => "gh"})
+      answered(view)
+      assert open_confirmations(u, a) == []
+    end
+
+    test "an Edit whose submit carries no hosts, disk or filter control keeps all three", %{
+      conn: conn,
+      user: u,
+      athanor: a
+    } do
+      controller!()
+      before = full_program!(u, a)
+      {view, _} = mount_athanor(conn, "/programs", a)
+      settings!(view, "gh")
+      view |> element(~s(button[data-test="edit"])) |> render_click()
+
+      render_submit(view, "add_program", %{
+        "command" => "gh mcp --read-only",
+        "env" => "GH_TOKEN=vault:gh\nNODE_ENV=production",
+        "home" => "kept",
+        "timeout_ms" => "60000",
+        "console" => "true"
+      })
+
+      answered(view)
+      confirm!(view, u, a, "programs.update")
+      {:ok, saved} = Arca.ProgramStorage.get(ctx(a), "gh")
+
+      assert {saved.hosts, saved.home_max_bytes, saved.tool_patterns} ==
+               {before.hosts, before.home_max_bytes, before.tool_patterns}
+    end
+
+    test "a filter cleared beside a command change: the card says every tool", %{
+      conn: conn,
+      user: u,
+      athanor: a
+    } do
+      controller!()
+      full_program!(u, a)
+      {view, _} = mount_athanor(conn, "/programs", a)
+      settings!(view, "gh")
+      view |> element(~s(button[data-test="edit"])) |> render_click()
+
+      view
+      |> form("#add-program", %{"tool_patterns" => "", "command" => "gh mcp --read-only"})
+      |> render_submit()
+
+      answered(view)
+      details = asked(u, a, "programs.update")["details"]
+      confirm!(view, u, a, "programs.update")
+      assert {:ok, %{tool_patterns: nil}} = Arca.ProgramStorage.get(ctx(a), "gh")
+      assert inspect(details) =~ "every tool"
+    end
+
+    test "a Save hosts of the box as it was drawn writes nothing", %{
+      conn: conn,
+      user: u,
+      athanor: a
+    } do
+      controller!()
+      before = full_program!(u, a)
+      {view, _} = mount_athanor(conn, "/programs", a)
+      settings!(view, "gh")
+      view |> form("#hosts-gh") |> render_submit()
+      answered(view)
+      {:ok, saved} = Arca.ProgramStorage.get(ctx(a), "gh")
+      assert saved.epoch == before.epoch
+    end
+
+    test "a program list that cannot be read says so, never that there are none", %{
+      conn: conn,
+      athanor: a
+    } do
+      driven_row!(a)
+      {view, _} = mount_athanor(conn, "/programs", a)
+      assert has_element?(view, ~s(tr[data-name="claude"]))
+
+      ExUnit.CaptureLog.with_log(fn ->
+        Arca.Repo.query!("ALTER TABLE programs RENAME TO programs_unavailable")
+
+        try do
+          send(view.pid, :load)
+          render(view)
+        after
+          Arca.Repo.query!("ALTER TABLE programs_unavailable RENAME TO programs")
+        end
+      end)
+
+      assert has_element?(view, ~s([data-test="programs-unread"]), "could not be read")
+      refute render(view) =~ "No programs yet"
+    end
+
+    test "Set up's refused second check moves the row from Ready to Check failed", %{
+      conn: conn,
+      athanor: a
+    } do
+      fake = controller!()
+      row = brain_row!(a)
+      known!(a, row, :account, :signed_in)
+      known!(a, row, :checked, %{at: DateTime.utc_now(), ready: false})
+      {view, _} = mount_athanor(conn, "/programs", a)
+      view |> element(~s(tr[data-name="claude-code"] button[data-test="check"])) |> render_click()
+
+      drives!(
+        fake,
+        row,
+        fn ->
+          has_element?(view, "#set-up-check", "Answered") and
+            cell(view, "claude-code", "state") == "Ready"
+        end,
+        %{
+          "check" => &%{"t" => "ready", "id" => &1["id"]}
+        }
+      )
+
+      view |> element(~s(#set-up-check button[phx-click="check"])) |> render_click()
+
+      drives!(fake, row, fn -> has_element?(view, "#set-up-check", "Check turned down") end, %{
+        "check" => &%{"t" => "refused", "reason" => "Check turned down", "id" => &1["id"]}
+      })
+
+      view |> element(~s(#set-up-window button[phx-click="close"]), "Close") |> render_click()
+
+      assert %{checked: %{ready: false}} =
+               Opus.Brain.known(
+                 :sys.get_state(view.pid).socket.assigns.context,
+                 row.id,
+                 row.epoch
+               )
+
+      _ = eventually(fn -> cell(view, "claude-code", "state") == "Check failed" end)
+      assert cell(view, "claude-code", "state") == "Check failed"
+    end
+
+    test "a running list that cannot be read whole says so", %{conn: conn, athanor: a} do
+      controller!()
+      row = driven_row!(a)
+      {view, _} = mount_athanor(conn, "/programs", a)
+      current = :sys.get_state(view.pid).socket.assigns.context
+      {:ok, id} = Opus.Programs.start(current, row.id, %{args: [], rows: 24, cols: 80})
+      [{pid, _}] = Registry.lookup(Opus.Programs.Registry, {:terminal, id})
+      settings!(view, "claude")
+      assert eventually(fn -> has_element?(view, ~s([data-test="running-session"])) end)
+      :ok = :sys.suspend(pid, 2000)
+
+      try do
+        send(view.pid, struct(Cyfr.Bus.Program))
+        :sys.get_state(view.pid, 10000)
+        assert has_element?(view, ~s([data-test="running-unread"]), "could not be read")
+      after
+        :sys.resume(pid, 2000)
+      end
+    end
+
+    test "a filter cleared alone saves at once, and the receipt says every tool", %{
+      conn: conn,
+      user: u,
+      athanor: a
+    } do
+      controller!()
+      full_program!(u, a)
+      {view, _} = mount_athanor(conn, "/programs", a)
+      settings!(view, "gh")
+      view |> element(~s(button[data-test="edit"])) |> render_click()
+      view |> form("#add-program", %{"tool_patterns" => ""}) |> render_submit()
+      answered(view)
+      assert {:ok, %{tool_patterns: nil}} = Arca.ProgramStorage.get(ctx(a), "gh")
+      assert open_confirmations(u, a) == []
+      assert flash(view, "info") =~ "every tool"
+    end
+
+    test "a restart whose program is not ready says so, with the program's words", %{
+      conn: conn,
+      athanor: a
+    } do
+      fake = controller!()
+
+      {:ok, row} =
+        Arca.ProgramStorage.insert(ctx(a), %{
+          cap: 0,
+          name: "listfail",
+          talk: "mcp",
+          command: "mcp",
+          env: %{}
+        })
+
+      Scripted.set(fake, :refuse_initialize, %{row.id => "Peer declined"})
+      {view, _} = mount_athanor(conn, "/programs", a)
+      render_click(view, "restart", %{"name" => row.name})
+      answered(view)
+      assert {sentence, said} = Prima.Refusal.words(flash(view, "error"))
+      assert sentence =~ "but it is not ready"
+      assert said =~ "Peer declined"
+      assert_receive {:session, "open", _, _}, 2000
+      refute_received {:session, "open", _, _}
+    end
+
+    test "an Edit opened on a removed program never saves onto its replacement", %{
+      conn: conn,
+      athanor: a
+    } do
+      controller!()
+
+      row = %{
+        cap: 0,
+        name: "filtered",
+        talk: "mcp",
+        command: "mcp",
+        home: "kept",
+        env: %{},
+        enabled: false,
+        tool_patterns: ["search"]
+      }
+
+      {:ok, old} = Arca.ProgramStorage.insert(ctx(a), row)
+      {view, _} = mount_athanor(conn, "/programs", a)
+      settings!(view, row.name)
+      view |> element(~s(button[data-test="edit"])) |> render_click()
+      {:ok, _} = Arca.ProgramStorage.delete(ctx(a), row.name)
+      {:ok, new} = Arca.ProgramStorage.insert(ctx(a), %{row | tool_patterns: ["fetch"]})
+      assert old.id != new.id and old.epoch == new.epoch
+      send(view.pid, Cyfr.Bus.ProgramRows.new(ctx(a), :changed))
+      render(view)
+
+      if has_element?(view, "#add-program") do
+        view |> form("#add-program", %{"tool_patterns" => ""}) |> render_submit()
+        answered(view)
+      end
+
+      {:ok, saved} = Arca.ProgramStorage.get(ctx(a), row.name)
+      assert {saved.id == new.id, saved.tool_patterns} == {true, ["fetch"]}
     end
   end
 end

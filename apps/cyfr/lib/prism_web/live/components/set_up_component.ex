@@ -336,13 +336,12 @@ defmodule PrismWeb.SetUpComponent do
     assign(socket, :check, {:done, DateTime.utc_now()})
   end
 
-  defp answered(socket, {:ok, %{error: sentence}}) when is_binary(sentence) do
+  # A check that failed is a refusal (`programs.test`), and it moved what
+  # the store knows of the program as much as one that answered ready.
+  defp answered(socket, {:error, reason}) do
     moved(socket)
-    assign(socket, :check, {:refused, sentence})
+    assign(socket, :check, {:refused, error_message(reason)})
   end
-
-  defp answered(socket, {:error, reason}),
-    do: assign(socket, :check, {:refused, error_message(reason)})
 
   # A sign-in that ended is said, and its page and code leave the window.
   defp ended(socket, sentence),

@@ -44,9 +44,13 @@ defmodule Opus.Programs.Operations do
   the caller and the login under names every log redacts
   (`Prima.Sanitizer`), and nothing keeps them. Each is a person's act:
   interactive, admin. `test` of a brain's row sends the program one short
-  message (`Opus.Brain.check/3`) and answers `ready` or `refused`; `test`
-  and `refresh` of an `mcp` program connect it again, and no other is
-  tested or refreshed.
+  message (`Opus.Brain.check/3`) and answers `ready`; `test` and
+  `refresh` of an `mcp` program connect it again, and no other is tested
+  or refreshed. A test whose program refused or did not answer is a
+  refusal, in the program's own words: one signal says a probe failed,
+  whoever asked. A `restart` raises the epoch whatever follows, and
+  answers the epoch it moved to with its readiness apart: `status` ready,
+  or error with the reason.
 
   `remove_disk` is a platform administrator's (`scope: :platform`): the
   removal of an archived person's disk, every kept folder of theirs and
@@ -90,13 +94,23 @@ defmodule Opus.Programs.Operations do
   counts both tables and inserts in one transaction under the athanor's
   row lock.
 
-  Every write raises the row's epoch. `update` names the epoch it read and
-  is refused when the row has moved on. A write that changes what runs —
-  update, delete, disable, restart — stops the program's MCP client, which
+  Every write raises the row's epoch, but an enable of an enabled program
+  or a disable of a disabled one, which changes nothing and answers
+  `changed: false`. `update` names the epoch it read and is refused when
+  the row has moved on; its `hosts`, `tool_patterns` and `home_max_bytes`
+  left out keep what stands, and named null are the default; its answer's
+  `widened` names what it opened that the row held closed (every tool,
+  every public host, no bound). A write that changes what runs — update,
+  delete, disable, restart — stops the program's MCP client, which
   releases the program on the backends service; the next use starts it
-  again at the new epoch. A deleted program's sessions end and its kept
-  home is retired. Each write publishes `Cyfr.Bus.ProgramRows` `:changed`,
-  the stream `programs.changes`.
+  again at the new epoch. A disable ends the program's sessions, asking
+  its own terminals each within a bound, and answers those it ended and,
+  apart, those that did not confirm their end in time. A deleted
+  program's sessions end and its kept home is retired, which its
+  confirmation lists as what goes, from the row it removes. `update`,
+  `delete` and `reset_home` that name the row's id act on that row alone.
+  Each write publishes `Cyfr.Bus.ProgramRows` `:changed`, the stream
+  `programs.changes`.
   """
 
   @behaviour Prima.Provider
@@ -143,11 +157,13 @@ defmodule Opus.Programs.Operations do
   # confirmation carries (`definition_change/3`).
   @program_labels %{
     "command" => "Command",
+    "consequences" => "What goes",
     "environment" => "Environment",
     "folder" => "Folder",
     "home_max_bytes" => "Folder size limit",
     "hosts" => "Hosts it may reach",
-    "talk" => "How CYFR talks to it"
+    "talk" => "How CYFR talks to it",
+    "tool_patterns" => "Tools it may offer"
   }
 
   @name_description "The program's name (required for every action but list; refresh takes it or all)"
@@ -183,7 +199,8 @@ defmodule Opus.Programs.Operations do
               required: true,
               description:
                 "The epoch the caller read with get (refused when the program has changed since)"
-            )
+            ),
+            shown_id_arg()
           ],
           kind: :write,
           planes: [:external],
@@ -195,11 +212,15 @@ defmodule Opus.Programs.Operations do
             labels: @program_labels
           }
         ),
-        Operation.new("programs", "delete", "Remove a program", [name],
+        Operation.new("programs", "delete", "Remove a program", [name, shown_id_arg()],
           kind: :destructive,
           planes: [:external],
           permission: :admin,
-          words: %{title: "Remove the program", sentence: "It stops.", labels: @program_labels}
+          words: %{
+            title: "Remove the program",
+            sentence: "It stops, and what goes with it is listed.",
+            labels: @program_labels
+          }
         ),
         Operation.new("programs", "list", "List programs", [], kind: :read, planes: [:external]),
         Operation.new("programs", "get", "Get a program", [name],
@@ -257,6 +278,10 @@ defmodule Opus.Programs.Operations do
             Arg.new("rows", :integer, description: "The terminal's rows, 1 to 1000 (default 24)"),
             Arg.new("cols", :integer,
               description: "The terminal's columns, 1 to 1000 (default 80)"
+            ),
+            Arg.new("reuse", :boolean,
+              description:
+                "true attaches to the caller's own running session of the program when one runs, and starts one when none does; the answer's attached says which. Refused when the running sessions cannot be read, or while the caller's session is still starting"
             )
           ],
           kind: :execute,
@@ -308,12 +333,20 @@ defmodule Opus.Programs.Operations do
             Arg.new("name", :string,
               required: true,
               description: "The program's name; its kept home is emptied, under the same uid"
-            )
+            ),
+            shown_id_arg()
           ],
           kind: :destructive,
           planes: [:external],
           consent: :interactive,
-          permission: :admin
+          permission: :admin,
+          destroys: "name",
+          words: %{
+            title: "Empty the folder of",
+            sentence:
+              "Its sessions end, and its sign-in and everything it kept in its folder are removed for good.",
+            labels: %{"emptied" => "Emptied"}
+          }
         ),
         Operation.new(
           "programs",
@@ -376,7 +409,9 @@ defmodule Opus.Programs.Operations do
         description: "Request timeout in milliseconds (default: 30000)"
       ),
       Arg.new("tool_patterns", {:array, Arg.new(nil, :string)},
-        description: "The tools an mcp program may offer (default: all)"
+        nullable: true,
+        description:
+          "The tools an mcp program may offer (default: all). An update without it keeps what stands; null is the default."
       ),
       Arg.new("home", :string,
         description:
@@ -384,17 +419,30 @@ defmodule Opus.Programs.Operations do
         enum: ["scratch", "kept"]
       ),
       Arg.new("home_max_bytes", :integer,
-        description: "A kept home's disk bound in bytes (default: none beyond the homes volume)."
+        nullable: true,
+        description:
+          "A kept home's disk bound in bytes (default: none beyond the homes volume). An update without it keeps what stands; null is the default."
       ),
       Arg.new("hosts", {:array, Arg.new(nil, :string)},
+        nullable: true,
         description:
-          "The program's network list: the only hosts it reaches beside the deployment's private hosts, at most 32 exact hostnames (no wildcard, scheme or port), resolved each time it starts. A name sharing an address with another admits that other. Default: every public host."
+          "The program's network list: the only hosts it reaches beside the deployment's private hosts, at most 32 exact hostnames (no wildcard, scheme or port), resolved each time it starts. A name sharing an address with another admits that other. Default: every public host. An update without it keeps what stands; null is the default."
       )
     ]
 
     Arg.new("config", {:record, fields},
       required: true,
-      description: "The program's configuration (update replaces it whole)"
+      description:
+        "The program's configuration (update replaces it whole, but hosts, tool_patterns and home_max_bytes: absent keeps what stands, null is the default)"
+    )
+  end
+
+  # The row a card or a page was drawn for, by its id: a call that names
+  # it acts on that row alone, and on none made since under its name.
+  defp shown_id_arg do
+    Prima.Arg.new("id", :string,
+      description:
+        "The program's id (prg_…) as the caller read it: another program of the name is refused and nothing is taken"
     )
   end
 
@@ -468,25 +516,33 @@ defmodule Opus.Programs.Operations do
     end
   end
 
-  # The definition is replaced whole, at the epoch the caller read; whether
-  # the program is enabled, and how CYFR talks to it, are kept.
+  # The definition is replaced whole, at the epoch the caller read, but
+  # for the settings an update takes as a patch (`patched/2`); whether the
+  # program is enabled, and how CYFR talks to it, are kept.
   defp handle_update(ctx, args) do
     with {:ok, epoch} <- epoch_arg(args),
          :ok <- talk_given(args, :update),
-         {:ok, name, attrs} <- program_args(ctx, args),
+         {:ok, name} <- name_arg(args),
          {:ok, stored} <- stored_at(ctx, name, epoch),
+         :ok <- still_shown(stored, args),
+         {:ok, name, attrs} <- program_args(ctx, patched(args, stored)),
          :ok <- confirm_change(ctx, name, stored, attrs) do
       case Arca.ProgramStorage.update(actor(ctx), name, attrs, %{id: stored.id, epoch: epoch}) do
         {:ok, %{enabled: true} = row} ->
           stop_process(ctx, name)
           after_change(ctx, stored, row)
-          {:ok, ctx |> connect(row) |> with_warnings(row)}
+          {:ok, ctx |> connect(row) |> with_warnings(row) |> with_widened(stored, row)}
 
         {:ok, row} ->
           stop_process(ctx, name)
           after_change(ctx, stored, row)
           changed(ctx)
-          {:ok, row |> summary(%{status: "disabled"}) |> with_warnings(row)}
+
+          {:ok,
+           row
+           |> summary(%{status: "disabled"})
+           |> with_warnings(row)
+           |> with_widened(stored, row)}
 
         {:error, :not_found} ->
           {:error, {:not_found, "Program", name}}
@@ -512,6 +568,54 @@ defmodule Opus.Programs.Operations do
       end
     end
   end
+
+  # The settings an update takes as a patch: one the update leaves out
+  # keeps what the row stores, and one it names null is the default (every
+  # public host, every tool, no bound beyond the folders' volume). A
+  # missing key never widens what a program may reach.
+  @patched ~w(hosts tool_patterns home_max_bytes)
+
+  defp patched(%{"config" => config} = args, stored) when is_map(config) do
+    standing =
+      stored
+      |> Definition.settings()
+      |> Map.put("tool_patterns", stored.tool_patterns)
+      |> Map.take(@patched)
+
+    kept =
+      standing
+      |> Map.take(Enum.reject(@patched, &Map.has_key?(config, &1)))
+      |> unbound(config)
+
+    %{args | "config" => Map.merge(config, kept)}
+  end
+
+  defp patched(args, _stored), do: args
+
+  # What an update opened that the row it replaced held closed, as the
+  # person reads it: a confirmation's card says the same, and an update
+  # that asks none (its tools' filter alone) says it here, as it saves.
+  defp with_widened(result, stored, row) do
+    was = stored |> Definition.settings() |> Map.put("tool_patterns", stored.tool_patterns)
+    now = row |> Definition.settings() |> Map.put("tool_patterns", row.tool_patterns)
+
+    widened =
+      for {key, words} <- [
+            {"tool_patterns", "every tool"},
+            {"hosts", "every public host"},
+            {"home_max_bytes", "no bound"}
+          ],
+          was[key] not in [nil, []] and now[key] == nil,
+          not (key == "home_max_bytes" and row.home != "kept"),
+          do: words
+
+    Map.put(result, :widened, widened)
+  end
+
+  # A bound is a kept home's alone: the row's is not kept for an update
+  # that takes the home from kept, which then reads as that change.
+  defp unbound(kept, %{"home" => "kept"}), do: kept
+  defp unbound(kept, _config), do: Map.delete(kept, "home_max_bytes")
 
   # A kept program's folder holds the records of the sessions its driver's
   # harness ran, which only that driver removes (`Arca.ProgramStorage.update/4`).
@@ -713,6 +817,17 @@ defmodule Opus.Programs.Operations do
   # table's sentence — a start failure can carry the row's configuration,
   # and a term is never spelled back.
   defp error_text(reason) when is_binary(reason), do: reason
+
+  # Another party's words get the one treatment wherever they are taken:
+  # treated as foreign (`Prima.Sanitizer.foreign/2`) and carried on a line
+  # of their own under CYFR's (`Prima.Refusal.said/2`), which a page draws
+  # with `said_line` and a command line prints as it is.
+  defp error_text(%Prima.Refusal{reason: {:outside_error, _words} = reason}),
+    do: error_text(reason)
+
+  defp error_text({:outside_error, words}) when is_binary(words),
+    do: Prima.Refusal.said("The program", Prima.Sanitizer.foreign(words))
+
   defp error_text(reason), do: Sanctum.Refusals.render(reason)
 
   # The row is deleted first; stopping its client then releases what it
@@ -721,6 +836,7 @@ defmodule Opus.Programs.Operations do
   defp handle_delete(ctx, args) do
     with {:ok, name} <- name_arg(args),
          {:ok, stored} <- program_row(ctx, name),
+         :ok <- still_shown(stored, args),
          :ok <- confirm_change(ctx, name, stored, nil) do
       case Arca.ProgramStorage.delete(actor(ctx), name, %{id: stored.id, epoch: stored.epoch}) do
         {:ok, row} ->
@@ -745,6 +861,23 @@ defmodule Opus.Programs.Operations do
       end
     end
   end
+
+  # A call that names the row it was drawn for (`shown_id_arg/0`) acts on
+  # that row: another row under the name is no longer the program it was
+  # asked for. The act's own statement compares the row's id again, so one
+  # made after this read is refused there.
+  defp still_shown(%{id: id}, %{"id" => id}), do: :ok
+
+  defp still_shown(%{name: name}, %{"id" => shown}) when is_binary(shown),
+    do: {:error, no_longer_shown(name)}
+
+  defp still_shown(_row, _args), do: :ok
+
+  defp no_longer_shown(name),
+    do:
+      {:conflict,
+       "'#{name}' is no longer the program this was asked for, so nothing was taken. " <>
+         "Read it again and retry."}
 
   # A deleted program's terminals and brain sessions end, then its kept
   # home, when it kept one, is retired, in a task so the answer does not
@@ -827,7 +960,10 @@ defmodule Opus.Programs.Operations do
   entry it names (`TOKEN=vault:personal`), a literal by its name alone,
   and its settings: the folder (a kept program's is the row's own,
   `"new"` until it is made; a scratch program's is `"scratch"`), the
-  hosts, and the disk bound; and beside it how CYFR talks to it. The
+  hosts (every public host when it names none), the disk bound (no bound
+  beyond the folders' volume when it names none) and, for a program CYFR
+  speaks MCP to, the tools it may offer (every tool when it names none);
+  and beside it how CYFR talks to it. The
   arguments are the same definition with the row's stored definition
   beside it, so a literal's value is bound without being shown, and the
   row's id and epoch, so an approval given for one row admits no other
@@ -847,10 +983,14 @@ defmodule Opus.Programs.Operations do
         "hosts" => record["hosts"] || "every public host",
         "home_max_bytes" =>
           if(kept?,
-            do: bound(record["home_max_bytes"], "the folders' volume"),
+            do: bound(record["home_max_bytes"], "no bound beyond the folders' volume"),
             else: "scratch folder"
           )
       }
+
+      shown = with_tools(shown, row)
+
+      shown = with_consequences(shown, operation, kept?)
 
       {:ok,
        %{
@@ -864,6 +1004,31 @@ defmodule Opus.Programs.Operations do
        }}
     end
   end
+
+  # The tools a program CYFR speaks MCP to may offer, beside its hosts and
+  # its bound: its filter, or every tool when it names none.
+  defp with_tools(shown, %{talk: "mcp"} = row),
+    do: Map.put(shown, "tool_patterns", tools_shown(Map.get(row, :tool_patterns)))
+
+  defp with_tools(shown, _row), do: shown
+
+  defp tools_shown([_ | _] = patterns), do: patterns
+  defp tools_shown(_none), do: "every tool"
+
+  # What a removal takes beyond its row, said by the row it removes: its
+  # sessions, and a kept program's folder with everything kept there.
+  defp with_consequences(shown, "programs.delete", kept?),
+    do:
+      Map.put(
+        shown,
+        "consequences",
+        if(kept?,
+          do: "its sessions, and its folder with everything kept there",
+          else: "its sessions"
+        )
+      )
+
+  defp with_consequences(shown, _operation, _kept?), do: shown
 
   # The definition as the row stores it, every value with it, a literal's
   # included: what the confirmation binds and does not show.
@@ -931,18 +1096,55 @@ defmodule Opus.Programs.Operations do
   # A person's start of a program on a terminal: the session is the
   # caller's athanor's and person's (`Opus.Programs.start/3`), which every
   # later act on it reaches directly, under the same person's standing.
+  # With `reuse`, the person's own oldest running session of the row is
+  # attached instead when one runs, so one kept folder never runs two of
+  # it from Set up; sessions that cannot be read refuse the open, and so
+  # does one still opening, which runs nothing yet to attach to.
   defp handle_open(ctx, args) do
     with {:ok, name} <- name_arg(args),
          {:ok, words} <- open_args(args),
          {:ok, rows} <- open_size(args, "rows", 24),
          {:ok, cols} <- open_size(args, "cols", 80),
-         {:ok, row} <- program_row(ctx, name) do
-      case Opus.Programs.start(ctx, row.id, %{rows: rows, cols: cols, args: words}) do
-        {:ok, session} -> {:ok, %{session: session, program: name}}
-        {:error, reason} -> {:error, open_refusal(reason, name)}
+         {:ok, row} <- program_row(ctx, name),
+         {:ok, running} <- own_running(ctx, row, args["reuse"] == true) do
+      case running do
+        %{session: session} ->
+          {:ok, %{session: session, program: name, attached: true}}
+
+        nil ->
+          case Opus.Programs.start(ctx, row.id, %{rows: rows, cols: cols, args: words}) do
+            {:ok, session} -> {:ok, %{session: session, program: name, attached: false}}
+            {:error, reason} -> {:error, open_refusal(reason, name)}
+          end
       end
     end
   end
+
+  defp own_running(_ctx, _row, false), do: {:ok, nil}
+
+  defp own_running(ctx, %{id: row_id}, true) do
+    case Opus.Programs.running(ctx) do
+      {:ok, sessions} ->
+        case Enum.filter(sessions, &match?(%{by: :person, row_id: ^row_id}, &1)) do
+          [] ->
+            {:ok, nil}
+
+          own ->
+            case Enum.find(own, &(&1[:opening] != true)) do
+              nil -> {:error, still_opening()}
+              running -> {:ok, running}
+            end
+        end
+
+      {:error, reason} ->
+        {:error, programs_refusal(reason, "Your running sessions")}
+    end
+  end
+
+  # A reuse that finds only the person's sessions still opening attaches
+  # to none, since none runs yet, and starts none beside them.
+  defp still_opening,
+    do: {:conflict, "Your session of this program is still starting: try again in a moment."}
 
   # The words are wrapped as they enter, so nothing that prints this
   # process's state or a message of it prints them.
@@ -985,13 +1187,17 @@ defmodule Opus.Programs.Operations do
   # the same uid. A home the service is still making, for a program's start
   # or an earlier change, is `conflict`: busy, told apart from a service
   # that does not answer.
+  # A call that names the row it was drawn for resets that row's home
+  # alone, the home being the row's by its id. Its answer names the
+  # folder it emptied, by the program and the row the reset acted on.
   defp handle_reset_home(ctx, args) do
     with {:ok, name} <- name_arg(args),
          {:ok, row} <- program_row(ctx, name),
+         :ok <- still_shown(row, args),
          :ok <- kept(row) do
       case Opus.Programs.home(ctx.instance, ctx.athanor_id, row.id, :reset) do
         :ok ->
-          {:ok, %{reset: name}}
+          {:ok, %{reset: name, id: row.id, emptied: "#{name}'s folder (#{row.id})"}}
 
         {:error, :conflict} ->
           {:error,
@@ -1312,7 +1518,7 @@ defmodule Opus.Programs.Operations do
         row.talk == "brain" -> check(ctx, row)
         row.talk != "mcp" -> {:error, untalked(row)}
         not row.enabled -> {:error, disabled(name)}
-        true -> {:ok, reconnected(ctx, row)}
+        true -> reconnected(ctx, row)
       end
     end
   end
@@ -1322,23 +1528,23 @@ defmodule Opus.Programs.Operations do
          {:ok, _status} <- Mcp.reinitialize(ctx.instance, name, ctx.athanor_id) do
       status = Mcp.status(ctx.instance, name, ctx.athanor_id)
 
-      %{
-        name: name,
-        status: format_status(status),
-        tool_count: format_tool_count(status),
-        server_info: format_server_info(status)
-      }
+      {:ok,
+       %{
+         name: name,
+         status: format_status(status),
+         tool_count: format_tool_count(status),
+         server_info: format_server_info(status)
+       }}
     else
-      {:error, reason} -> %{name: name, status: "error", error: error_text(reason)}
+      {:error, reason} -> {:error, error_text(reason)}
     end
   end
 
   # A brain's program is tested by one short message of its own: ready, or
-  # refused with the driver's words.
+  # a refusal in the driver's words.
   defp check(ctx, %{name: name} = row) do
     case Opus.Brain.check(ctx, row.id, row.epoch) do
       :ok -> {:ok, %{name: name, status: "ready"}}
-      {:error, {:refused, reason}} -> {:ok, %{name: name, status: "refused", error: reason}}
       {:error, reason} -> {:error, brain_refusal(reason, name, :check)}
     end
   end
@@ -1448,19 +1654,28 @@ defmodule Opus.Programs.Operations do
   # digest asks (`confirm_change/4`). Disabling only stops the program;
   # enabling brings back exactly the definition last confirmed, since
   # every change made while it was disabled was confirmed itself.
+  # A program already in the state asked for changes nothing: no epoch,
+  # no stop, answered `changed: false`. A disable that moves it ends what
+  # runs in it, asks nothing more, and answers the sessions it ended, as
+  # each answered its end, and apart those that did not confirm it in
+  # time (`Opus.Programs.end_sessions/3`).
   defp handle_enable_disable(ctx, args, enabled) do
     action_name = if enabled, do: "enable", else: "disable"
 
     with {:ok, name} <- name_arg(args) do
-      case Arca.ProgramStorage.update(actor(ctx), name, %{enabled: enabled}) do
-        {:ok, row} ->
-          # The row's epoch moved either way, so a running client no longer
-          # matches it; a disabled program is not started again.
+      case Arca.ProgramStorage.set_enabled(actor(ctx), name, enabled) do
+        {:ok, {row, false}} ->
+          {:ok, toggled(row, action_name, false)}
+
+        {:ok, {row, true}} ->
           stop_process(ctx, name)
+          {ended, unconfirmed} = if enabled, do: {[], []}, else: ended_sessions(ctx, row)
           changed(ctx)
 
           {:ok,
-           %{name: row.name, enabled: row.enabled, epoch: row.epoch, action: "#{action_name}d"}}
+           row
+           |> toggled(action_name, true)
+           |> Map.merge(%{ended: ended, unconfirmed: unconfirmed})}
 
         {:error, :not_found} ->
           {:error, {:not_found, "Program", name}}
@@ -1469,6 +1684,22 @@ defmodule Opus.Programs.Operations do
           {:error, "Failed to #{action_name} the program: #{error_text(reason)}"}
       end
     end
+  end
+
+  defp toggled(row, action_name, changed?),
+    do: %{
+      name: row.name,
+      enabled: row.enabled,
+      epoch: row.epoch,
+      action: "#{action_name}d",
+      changed: changed?
+    }
+
+  defp ended_sessions(ctx, row) do
+    {ended, unconfirmed} = Opus.Programs.end_sessions(ctx.instance, ctx.athanor_id, row.id)
+
+    {for(session <- ended, do: %{session: session.session, by: Atom.to_string(session.by)}),
+     unconfirmed}
   end
 
   defp name_arg(%{"name" => name}) when is_binary(name) and name != "", do: {:ok, name}

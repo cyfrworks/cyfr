@@ -255,7 +255,7 @@ defmodule Opus.Programs.McpTest do
        %{ctx: ctx, fake: fake, row: row} do
     Scripted.set(fake, :refuse_initialize, %{row.id => "cannot initialize"})
 
-    assert {:error, "cannot initialize"} = Mcp.ensure_started(row, ctx)
+    assert {:error, "gh said:\ncannot initialize"} = Mcp.ensure_started(row, ctx)
     assert [{ended, %{running: false}}] = Map.to_list(Scripted.sessions(fake, row.id))
 
     assert %{status: :error, tool_count: 0} = Mcp.status(ctx.instance, row.name, ctx.athanor_id)
@@ -523,6 +523,32 @@ defmodule Opus.Programs.McpTest do
                   "isError" => true,
                   "_meta" => %{Prima.MCP.Protocol.meta_refusal_class_key() => "internal"}
                 }}
+    end
+  end
+
+  # A program's words for why it failed reach the person once, treated
+  # as another party's (`Prima.Sanitizer.foreign/2`) and carried under
+  # CYFR's sentence on a line of their own (`Prima.Refusal.said/2`),
+  # whether a test or a restart asked.
+  for action <- ~w(test restart) do
+    test "a #{action} carries a refusing program's words treated, under CYFR's sentence",
+         %{ctx: ctx, row: row, fake: fake} do
+      words = "Peer declined.\rReason: " <> String.duplicate("x", 3000)
+      Scripted.set(fake, :refuse_initialize, %{row.id => words})
+
+      message =
+        case Opus.Programs.Operations.handle("programs", ctx, %{
+               "action" => unquote(action),
+               "name" => row.name
+             }) do
+          {:error, reason} -> Sanctum.Refusals.render(reason)
+          {:ok, %{status: "error", error: sentence}} -> sentence
+        end
+
+      assert {_sentence, said} = Prima.Refusal.words(message)
+      assert said =~ "Peer declined"
+      refute message =~ "\r"
+      assert byte_size(said) <= byte_size(Prima.Sanitizer.foreign(String.duplicate("x", 3000)))
     end
   end
 end

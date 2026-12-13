@@ -4,9 +4,14 @@
 package cmd
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/cyfr/codex/internal/ops"
 )
 
 // Programs and connections are two families: each list sends one request to
@@ -56,6 +61,106 @@ func TestProgramsAndConnectionsRefreshNameTheirScope(t *testing.T) {
 			if name, args := srv.call(0); name != family || !reflect.DeepEqual(args, c.want) {
 				t.Fatalf("cyfr %s refresh %q asked %s %v, want %v", family, c.args, name, args, c.want)
 			}
+		}
+	}
+}
+
+// A probe the owner answers as failed fails the command: cyfr programs test
+// and cyfr connections test print the owner's own words and exit non-zero,
+// never a success with an error inside.
+func TestProgramsAndConnectionsTestAFailedProbeExitsNonZero(t *testing.T) {
+	for _, c := range []struct{ family, name string }{{"programs", "gh"}, {"connections", "notion"}} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"isError":true,"content":[{"type":"text","text":"the server hung up"}]}}`)
+		}))
+		t.Cleanup(srv.Close)
+		t.Setenv("HOME", t.TempDir())
+		t.Setenv("CYFR_TOKEN", "cyfr-test-session")
+
+		_, err := runCLIAt(t, srv.URL, c.family, "test", c.name)
+		if err == nil || !strings.Contains(err.Error(), "the server hung up") {
+			t.Fatalf("cyfr %s test of a failed probe: err = %v, want the owner's words", c.family, err)
+		}
+	}
+}
+
+// A restart moved the epoch whatever followed: one whose program is not
+// ready says so, with the owner's reason, and exits non-zero; a ready one
+// succeeds.
+func TestProgramsRestartThatIsNotReadyExitsNonZero(t *testing.T) {
+	srv := newCLIServer(t, "", `{"status":"error","error":"no tools answered","epoch":4,"action":"restarted"}`)
+	_, err := runCLI(t, srv, "programs", "restart", "gh")
+	if err == nil || !strings.Contains(err.Error(), "epoch 4") || !strings.Contains(err.Error(), "not ready: no tools answered") {
+		t.Fatalf("a restart that is not ready: err = %v", err)
+	}
+	if srv.count() != 1 {
+		t.Fatalf("a restart sent %d requests, want 1: nothing is retried", srv.count())
+	}
+
+	ready := newCLIServer(t, "", `{"status":"ready","epoch":5,"action":"restarted"}`)
+	if _, err := runCLI(t, ready, "programs", "restart", "gh"); err != nil {
+		t.Fatalf("a ready restart: %v", err)
+	}
+}
+
+// cyfr connections delete is asked as every destroying act is: at a
+// terminal the owner's sentence and the name typed, a positional name
+// included, and nothing else asks; with no terminal it runs unasked and
+// prints what the owner says it removed.
+func TestConnectionsDeleteAsksForTheNameTyped(t *testing.T) {
+	mark, ok := ops.Destroys["connections.delete"]
+	if !ok {
+		t.Fatal("connections.delete declares nothing it destroys")
+	}
+
+	term := onDestroyTerminal(t, true)
+	srv := newCLIServer(t, "", `{"deleted":"notion","id":"cnx_1"}`)
+	term.lines <- []byte("notio")
+	out, err := runCLI(t, srv, "connections", "delete", "notion")
+	if err == nil || !strings.Contains(err.Error(), "Nothing was destroyed") || srv.count() != 0 {
+		t.Fatalf("a wrong name: err = %v, %d calls", err, srv.count())
+	}
+	if !strings.Contains(out, mark.Sentence) {
+		t.Fatalf("the ask shows no sentence: %q", out)
+	}
+
+	term.lines <- []byte("notion")
+	if _, err := runCLI(t, srv, "connections", "delete", "notion"); err != nil {
+		t.Fatalf("the right name: %v", err)
+	}
+	if name, args := srv.call(0); srv.count() != 1 || name != "connections" ||
+		!reflect.DeepEqual(args, map[string]any{"action": "delete", "name": "notion"}) {
+		t.Fatalf("the right name: %d calls, %s %v", srv.count(), name, args)
+	}
+
+	onDestroyTerminal(t, false)
+	unasked := newCLIServer(t, "", `{"deleted":"notion","id":"cnx_1"}`)
+	out, err = runCLI(t, unasked, "connections", "delete", "notion")
+	if err != nil || unasked.count() != 1 {
+		t.Fatalf("with no terminal: err = %v, %d calls", err, unasked.count())
+	}
+	want := "connections.delete name notion: " + mark.Sentence + "\n  Removed: notion\n"
+	if !strings.Contains(out, want) {
+		t.Fatalf("with no terminal printed %q, want %q", out, want)
+	}
+}
+
+// An enable or a disable prints what the owner says it changed: nothing,
+// for what was already so, a connection's as a program's; the sessions a
+// disable ended, and each it could not confirm ended, by name.
+func TestProgramsAndConnectionsToggleReceipts(t *testing.T) {
+	for _, sample := range []struct{ family, action, answer, message string }{
+		{"programs", "enable", `{"name":"shell","changed":false,"enabled":true,"epoch":1}`, "nothing changed"},
+		{"programs", "disable", `{"name":"shell","changed":true,"enabled":false,"epoch":2,"ended":[{"session":"terminal-sample","by":"person"}],"unconfirmed":[]}`, "terminal-sample (person)"},
+		{"programs", "disable", `{"name":"shell","changed":true,"enabled":false,"epoch":2,"ended":[],"unconfirmed":[{"session":"terminal-paused"}]}`, "not confirmed ended"},
+		{"connections", "enable", `{"name":"relay","changed":false,"enabled":true,"epoch":1}`, "nothing changed"},
+		{"connections", "disable", `{"name":"relay","changed":false,"enabled":false,"epoch":1}`, "nothing changed"},
+	} {
+		srv := newCLIServer(t, "", sample.answer)
+		out, err := runCLI(t, srv, sample.family, sample.action, "shell")
+		if err != nil || srv.count() != 1 || !strings.Contains(out, sample.message) {
+			t.Errorf("%s %s printed %q, %v, %d calls", sample.family, sample.action, out, err, srv.count())
 		}
 	}
 }

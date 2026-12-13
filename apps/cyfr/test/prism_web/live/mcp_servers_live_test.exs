@@ -468,7 +468,7 @@ defmodule PrismWeb.McpServersLiveTest do
 
       tested = answered(view)
 
-      assert flash(view, "error") == "Test echo: rejected credential [REDACTED]"
+      assert flash(view, "error") == "Test echo: echo said:\nrejected credential [REDACTED]"
       refute tested =~ @echoed
     end
   end
@@ -522,7 +522,10 @@ defmodule PrismWeb.McpServersLiveTest do
     row
   end
 
-  test "Remove on a connection asks first, then removes it",
+  # The ask is the owner's sentence (`connections.delete`'s words), filled
+  # with the connection's name, and its confirm removes the row it was
+  # drawn for: one made meanwhile under the name stays.
+  test "Remove on a connection asks in the owner's words, then removes the row it was drawn for",
        %{conn: conn, athanor: athanor, user: user} do
     relay!(user, athanor)
 
@@ -532,8 +535,9 @@ defmodule PrismWeb.McpServersLiveTest do
     view |> element(~s([data-test="remove-connection"])) |> render_click()
 
     assert ask_card(view) == %{
-             title: "Remove the MCP server relay?",
-             sentence: "It is removed from this athanor.",
+             title: "Delete the connection relay?",
+             sentence:
+               "It is removed with its address and headers, and its tools stop being offered.",
              label: "Remove"
            }
 
@@ -543,6 +547,33 @@ defmodule PrismWeb.McpServersLiveTest do
 
     assert {:error, :not_found} = Arca.ConnectionStorage.get(ctx(athanor), "relay")
     assert open_confirmations(user, athanor) == []
+
+    # Asked again of a new relay, then replaced under its name while the
+    # card is up: the confirm removes nothing and says so.
+    {:ok, %{id: drawn}} =
+      Arca.ConnectionStorage.insert(ctx(athanor), %{
+        cap: 0,
+        name: "relay",
+        url: "https://127.0.0.1:9/mcp"
+      })
+
+    {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+    settings!(view, "relay")
+    view |> element(~s([data-test="remove-connection"])) |> render_click()
+    {:ok, _} = Arca.ConnectionStorage.delete(ctx(athanor), "relay")
+
+    {:ok, %{id: replacement}} =
+      Arca.ConnectionStorage.insert(ctx(athanor), %{
+        cap: 0,
+        name: "relay",
+        url: "https://127.0.0.1:9/mcp"
+      })
+
+    answer_ask(view)
+    answered(view)
+    assert replacement != drawn
+    assert {:ok, %{id: ^replacement}} = Arca.ConnectionStorage.get(ctx(athanor), "relay")
+    assert flash(view, "error") =~ "no longer the connection this was asked for"
   end
 
   test "Edit on a connection shows its address and headers, a literal as [set] and never its value",
@@ -661,7 +692,9 @@ defmodule PrismWeb.McpServersLiveTest do
 
     # The masker's stated limit: a stored value under eight bytes is shown as
     # the upstream sent it (a secret belongs in a vault entry).
-    assert flash(view, "error") == "'relay' saved — rejected headers [REDACTED] seven77"
+    assert flash(view, "error") ==
+             "'relay' saved — relay said:\nrejected headers [REDACTED] seven77"
+
     refute log =~ "hub-literal-0123"
     assert log =~ "[REDACTED] seven77"
 
@@ -1024,5 +1057,125 @@ defmodule PrismWeb.McpServersLiveTest do
       view |> element(~s(button[data-test="edit"])) |> render_click()
       assert has_element?(view, ~s(#edit-connection input[name="url"][value="#{url}"]))
     end
+  end
+
+  describe "an edit sends what the person changed in the form they were shown" do
+    # A control the submit does not carry is absent from the update, so the
+    # connection keeps what stands: a timeout's change never clears the
+    # filter.
+    test "a timeout's change without the filter's control keeps the filter",
+         %{conn: conn, athanor: a} do
+      {:ok, _} =
+        Arca.ConnectionStorage.insert(ctx(a), %{
+          cap: 0,
+          name: "filtered",
+          url: "https://127.0.0.1:9/mcp",
+          enabled: false,
+          tool_patterns: ["search"]
+        })
+
+      {view, _} = mount_athanor(conn, "/mcp-servers", a)
+      edit!(view, "filtered")
+
+      render_submit(view, "save_connection", %{
+        "url" => "https://127.0.0.1:9/mcp",
+        "headers" => "",
+        "timeout_ms" => "1300"
+      })
+
+      answered(view)
+      {:ok, saved} = Arca.ConnectionStorage.get(ctx(a), "filtered")
+      assert {saved.timeout_ms, saved.tool_patterns} == {1300, ["search"]}
+    end
+
+    # A filter the person cleared allows every tool, and the receipt says
+    # so as the change saves.
+    test "a cleared filter allows every tool, and the receipt says it", %{conn: conn, athanor: a} do
+      {:ok, _} =
+        Arca.ConnectionStorage.insert(ctx(a), %{
+          cap: 0,
+          name: "filtered",
+          url: "https://127.0.0.1:9/mcp",
+          enabled: false,
+          tool_patterns: ["search"]
+        })
+
+      {view, _} = mount_athanor(conn, "/mcp-servers", a)
+      edit!(view, "filtered")
+      view |> form("#edit-connection", %{"tool_patterns" => ""}) |> render_submit()
+      answered(view)
+      assert {:ok, %{tool_patterns: nil}} = Arca.ConnectionStorage.get(ctx(a), "filtered")
+      assert flash(view, "info") =~ "every tool"
+    end
+
+    # The edit names the row it opened on: a connection made since under
+    # the name is another, and the save is refused, its filter kept.
+    test "an edit opened on a removed connection never saves onto its replacement",
+         %{conn: conn, athanor: a} do
+      row = %{
+        cap: 0,
+        name: "filtered",
+        url: "https://127.0.0.1:9/mcp",
+        enabled: false,
+        tool_patterns: ["search"]
+      }
+
+      {:ok, old} = Arca.ConnectionStorage.insert(ctx(a), row)
+      {view, _} = mount_athanor(conn, "/mcp-servers", a)
+      edit!(view, "filtered")
+      {:ok, _} = Arca.ConnectionStorage.delete(ctx(a), row.name)
+      {:ok, new} = Arca.ConnectionStorage.insert(ctx(a), %{row | tool_patterns: ["fetch"]})
+      assert old.id != new.id and old.epoch == new.epoch
+      send(view.pid, Cyfr.Bus.ProgramRows.new(ctx(a), :changed))
+      render(view)
+
+      if has_element?(view, "#edit-connection") do
+        view |> form("#edit-connection", %{"tool_patterns" => ""}) |> render_submit()
+        answered(view)
+      end
+
+      {:ok, saved} = Arca.ConnectionStorage.get(ctx(a), row.name)
+      assert {saved.id == new.id, saved.tool_patterns} == {true, ["fetch"]}
+    end
+  end
+
+  # A server's words for a failed test reach the person once, treated as
+  # another party's and carried on a line of their own.
+  test "a connection's test carries the server's words treated", %{conn: conn, athanor: a} do
+    stub = HTTPStub.open()
+    words = "Peer declined.\rReason: " <> String.duplicate("x", 3000)
+
+    HTTPStub.stub(stub, "POST", "/mcp", fn conn ->
+      {:ok, body, conn} = Plug.Conn.read_body(conn)
+
+      conn
+      |> Plug.Conn.put_resp_content_type("application/json")
+      |> Plug.Conn.resp(
+        200,
+        Jason.encode!(%{
+          "jsonrpc" => "2.0",
+          "id" => Jason.decode!(body)["id"],
+          "error" => %{"code" => -32001, "message" => words}
+        })
+      )
+    end)
+
+    {:ok, _} =
+      Arca.ConnectionStorage.insert(ctx(a), %{
+        cap: 0,
+        name: "review",
+        url: "http://127.0.0.1:#{stub.port}/mcp"
+      })
+
+    stop_on_exit(a, ["review"])
+    {view, _} = mount_athanor(conn, "/mcp-servers", a)
+    settings!(view, "review")
+    render_click(view, "test", %{"name" => "review"})
+    answered(view)
+    sentence = flash(view, "error")
+    assert {_cyfr, said} = Prima.Refusal.words(sentence)
+    assert said =~ "Peer declined"
+    refute sentence =~ "\r"
+    assert byte_size(said) <= byte_size(Prima.Sanitizer.foreign(String.duplicate("x", 3000)))
   end
 end
