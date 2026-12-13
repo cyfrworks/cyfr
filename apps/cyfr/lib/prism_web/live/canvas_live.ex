@@ -882,7 +882,7 @@ defmodule PrismWeb.CanvasLive do
         id={@menu}
         role="menu"
         aria-label="More options"
-        class="hidden absolute right-0 top-10 min-w-[12rem] max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-var(--canvas-shelf-height)-4.5rem)] overflow-y-auto overflow-x-hidden overscroll-contain rounded-lg border border-white/10 bg-gray-950 py-1 text-sm text-text-secondary shadow-xl"
+        class="hidden absolute right-0 top-10 min-w-[12rem] max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-var(--canvas-shelf-height)-7.5rem)] overflow-y-auto overflow-x-hidden overscroll-contain rounded-lg border border-white/10 bg-gray-950 py-1 text-sm text-text-secondary shadow-xl"
       >
         <button
           type="button"
