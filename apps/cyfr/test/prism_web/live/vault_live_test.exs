@@ -3155,7 +3155,7 @@ defmodule PrismWeb.VaultLiveTest do
            "offered everyone" do
       %{terry: owner, traders: chat} = traders!()
       key = key!(owner, "Camera", @market)
-      share = share!(owner, key, %{"audience" => "thread", "thread_id" => chat.id})
+      share!(owner, key, %{"audience" => "thread", "thread_id" => chat.id})
       hide_table!("thread_members")
 
       {view, _} =
