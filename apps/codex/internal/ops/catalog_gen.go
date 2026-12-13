@@ -388,11 +388,13 @@ var Glossary = map[string]string{
 }
 
 // Destroy is what an operation declares it destroys (Prima.Operation's
-// destroys): the argument whose value names it, and the operation's
-// words sentence, what a person reads before they type that value.
+// destroys): the argument whose value names it; the operation's words
+// sentence, what a person reads before they type that value; and its
+// words labels, the fields of its answer said after it ran, by label.
 type Destroy struct {
 	Arg      string
 	Sentence string
+	Labels   map[string]string
 }
 
 // Destroys holds each operation that declares what it destroys, by

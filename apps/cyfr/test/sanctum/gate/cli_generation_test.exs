@@ -53,7 +53,11 @@ defmodule Sanctum.Gate.CliGenerationTest do
         kind: :destructive,
         planes: [:external],
         destroys: "name",
-        words: %{title: "Delete the example", sentence: "The example and its \"files\" are gone."}
+        words: %{
+          title: "Delete the example",
+          sentence: "The example and its \"files\" are gone.",
+          labels: %{"name" => "Example", "count" => "Files removed"}
+        }
       )
 
     kept = Operation.new("example", "list", "List", [], kind: :read, planes: [:external])
@@ -61,7 +65,8 @@ defmodule Sanctum.Gate.CliGenerationTest do
     rendered = Cli.render([destroying, kept])
 
     assert rendered =~
-             ~s("example.delete": {Arg: "name", Sentence: "The example and its \\"files\\" are gone."},)
+             ~s("example.delete": {Arg: "name", Sentence: "The example and its \\"files\\" are gone.", ) <>
+               ~s(Labels: map[string]string{"count": "Files removed", "name": "Example"}},)
 
     refute rendered =~ ~s("example.list": {Arg:)
     assert Cli.render([kept]) =~ "var Destroys = map[string]Destroy{"

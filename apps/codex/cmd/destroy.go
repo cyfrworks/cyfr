@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sort"
 
 	"github.com/cyfr/codex/internal/ops"
 	"github.com/cyfr/codex/internal/prompt"
@@ -18,8 +19,8 @@ import (
 // command keeps a list of its own. On a terminal it prints the operation's
 // sentence and asks for the value of the argument that names what goes,
 // typed; anything else typed, or the end of input, runs nothing. With no
-// terminal (--no-interactive or CYFR_NO_INTERACTIVE say there is none) it
-// runs the call unasked and prints what the owner answered it destroyed.
+// terminal (destroyTerminal) it runs the call unasked and prints what it
+// destroyed (destroyed).
 // Ctrl-C at the ask runs nothing and exits 130.
 type destroyAsk struct {
 	out         io.Writer
@@ -43,8 +44,7 @@ func (a *destroyAsk) around(ctx context.Context, name string, args json.RawMessa
 	if !a.interactive() {
 		result, err := call()
 		if err == nil {
-			answer, _ := json.Marshal(result)
-			fmt.Fprintf(a.out, "%s destroyed %s %s: %s\n", operation, mark.Arg, value, answer)
+			destroyed(a.out, operation, mark, value, result)
 		}
 		return result, err
 	}
@@ -61,4 +61,22 @@ func (a *destroyAsk) around(ctx context.Context, name string, args json.RawMessa
 		}
 	}
 	return call()
+}
+
+// destroyed is the line a call run unasked prints: the name it destroyed,
+// then each field of the owner's answer the operation's words label, by
+// its label. Any other field of the answer is the command's own output,
+// never copied here.
+func destroyed(out io.Writer, operation string, mark ops.Destroy, value string, result map[string]any) {
+	fmt.Fprintf(out, "%s destroyed %s %s.\n", operation, mark.Arg, value)
+	fields := make([]string, 0, len(mark.Labels))
+	for field := range mark.Labels {
+		if _, ok := result[field]; ok {
+			fields = append(fields, field)
+		}
+	}
+	sort.Strings(fields)
+	for _, field := range fields {
+		fmt.Fprintf(out, "  %s: %v\n", mark.Labels[field], result[field])
+	}
 }

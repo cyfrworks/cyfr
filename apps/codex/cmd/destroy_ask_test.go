@@ -23,11 +23,25 @@ func destroying(t *testing.T) map[string]ops.Destroy {
 	saved := ops.Destroys
 	marked := maps.Clone(saved)
 	if _, ok := marked[plantedDestroy]; !ok {
-		marked[plantedDestroy] = ops.Destroy{Arg: "name", Sentence: "The entry and its value are gone."}
+		marked[plantedDestroy] = ops.Destroy{
+			Arg:      "name",
+			Sentence: "The entry and its value are gone.",
+			Labels:   map[string]string{"destroyed": "Destroyed"},
+		}
 	}
 	ops.Destroys = marked
 	t.Cleanup(func() { ops.Destroys = saved })
 	return marked
+}
+
+// onDestroyTerminal makes every client in this test ask on term, or not.
+func onDestroyTerminal(t *testing.T, interactive bool) *terminal {
+	t.Helper()
+	term := onTerminal(t, interactive)
+	saved := destroyTerminal
+	destroyTerminal = func() bool { return term.interactive }
+	t.Cleanup(func() { destroyTerminal = saved })
+	return term
 }
 
 // callArgs is cyfr call's JSON for operation, naming target by mark's
@@ -48,7 +62,7 @@ func callArgs(t *testing.T, operation string, mark ops.Destroy, target string) (
 func TestDestroyAsk_OnATerminalActsOnlyOnTheNameTyped(t *testing.T) {
 	for operation, mark := range destroying(t) {
 		t.Run(operation, func(t *testing.T) {
-			term := onTerminal(t, true)
+			term := onDestroyTerminal(t, true)
 			srv := newCLIServer(t, "", `{"destroyed":"ledger"}`)
 			tool, args := callArgs(t, operation, mark, "ledger")
 
@@ -83,8 +97,8 @@ func TestDestroyAsk_OnATerminalActsOnlyOnTheNameTyped(t *testing.T) {
 func TestDestroyAsk_WithNoTerminalRunsAndPrintsWhatWent(t *testing.T) {
 	for operation, mark := range destroying(t) {
 		t.Run(operation, func(t *testing.T) {
-			onTerminal(t, false)
-			srv := newCLIServer(t, "", `{"destroyed":"ledger"}`)
+			onDestroyTerminal(t, false)
+			srv := newCLIServer(t, "", `{"destroyed":"ledger","api_key":"CANARY"}`)
 			tool, args := callArgs(t, operation, mark, "ledger")
 
 			out, err := runCLI(t, srv, "call", tool, args)
@@ -94,8 +108,14 @@ func TestDestroyAsk_WithNoTerminalRunsAndPrintsWhatWent(t *testing.T) {
 			if srv.count() != 1 {
 				t.Fatalf("with no terminal: %d calls, want 1", srv.count())
 			}
-			if !strings.Contains(out, operation+" destroyed "+mark.Arg+` ledger: {"destroyed":"ledger"}`) {
-				t.Errorf("printed %q, want what the owner answered", out)
+			// The name destroyed, then each labelled field of the answer;
+			// an unlabelled field is the command's own output alone.
+			block := operation + " destroyed " + mark.Arg + " ledger.\n"
+			if label, ok := mark.Labels["destroyed"]; ok {
+				block += "  " + label + ": ledger\n"
+			}
+			if !strings.HasSuffix(out, block) || strings.Contains(block, "CANARY") {
+				t.Errorf("printed %q, want it to end %q", out, block)
 			}
 		})
 	}
@@ -105,7 +125,7 @@ func TestDestroyAsk_WithNoTerminalRunsAndPrintsWhatWent(t *testing.T) {
 // or off one.
 func TestDestroyAsk_AnUnmarkedOperationIsAskedNothing(t *testing.T) {
 	destroying(t)
-	onTerminal(t, true)
+	onDestroyTerminal(t, true)
 	srv := newCLIServer(t, "", `{"entries":[]}`)
 
 	if _, err := runCLI(t, srv, "call", "vault", `{"action":"list"}`); err != nil {

@@ -159,10 +159,21 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
       end)
 
     destroys =
-      for %Prima.Operation{destroys: arg, words: %{sentence: sentence}} = operation <- operations,
+      for %Prima.Operation{destroys: arg, words: %{sentence: sentence} = words} = operation <-
+            operations,
           is_binary(arg) do
         name = Jason.encode!("#{operation.tool}.#{operation.action}")
-        ~s(\t#{name}: {Arg: #{Jason.encode!(arg)}, Sentence: #{Jason.encode!(sentence)}},)
+
+        labels =
+          words
+          |> Map.get(:labels, %{})
+          |> Enum.sort()
+          |> Enum.map_join(", ", fn {field, label} ->
+            "#{Jason.encode!(field)}: #{Jason.encode!(label)}"
+          end)
+
+        ~s(\t#{name}: {Arg: #{Jason.encode!(arg)}, Sentence: #{Jason.encode!(sentence)}, ) <>
+          ~s(Labels: map[string]string{#{labels}}},)
       end
       |> Enum.join("\n")
 
@@ -214,11 +225,13 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
     }
 
     // Destroy is what an operation declares it destroys (Prima.Operation's
-    // destroys): the argument whose value names it, and the operation's
-    // words sentence, what a person reads before they type that value.
+    // destroys): the argument whose value names it; the operation's words
+    // sentence, what a person reads before they type that value; and its
+    // words labels, the fields of its answer said after it ran, by label.
     type Destroy struct {
       Arg      string
       Sentence string
+      Labels   map[string]string
     }
 
     // Destroys holds each operation that declares what it destroys, by
