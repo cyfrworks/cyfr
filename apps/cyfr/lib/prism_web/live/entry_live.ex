@@ -83,6 +83,7 @@ defmodule PrismWeb.EntryLive do
      |> assign(:running, false)
      |> assign(:run_for, nil)
      |> assign(:permissions, nil)
+     |> assign(:permissions_refusal, nil)
      |> assign(:permission_error, nil)
      |> assign(:loading, true)}
   end
@@ -165,8 +166,9 @@ defmodule PrismWeb.EntryLive do
     with {:ok, %{namespace: publisher, name: name}} <-
            Prima.EntryRef.parse(socket.assigns.ref),
          {:ok, manifest} <- Prima.Manifest.decode_strict(entry["manifest"]),
-         {:ok, %{answers: answers, callers: callers}} <-
-           call_tool(socket, "question/answers", %{"publisher" => publisher, "name" => name}) do
+         {:answers, {:ok, %{answers: answers, callers: callers}}} <-
+           {:answers,
+            call_tool(socket, "question/answers", %{"publisher" => publisher, "name" => name})} do
       declared = Asks.from_manifest(manifest)
 
       permissions =
@@ -181,13 +183,22 @@ defmodule PrismWeb.EntryLive do
             entries: entry_names(socket, answers)
           }
 
-      assign(socket, :permissions, permissions)
+      socket |> assign(:permissions, permissions) |> assign(:permissions_refusal, nil)
     else
-      _unread -> assign(socket, :permissions, nil)
+      # The answers could not be read: said as that, never as a reagent
+      # that declares nothing and keeps nothing.
+      {:answers, {:error, reason}} ->
+        socket
+        |> assign(:permissions, nil)
+        |> assign(:permissions_refusal, error_message(reason))
+
+      _unread ->
+        socket |> assign(:permissions, nil) |> assign(:permissions_refusal, nil)
     end
   end
 
-  defp load_permissions(socket), do: assign(socket, :permissions, nil)
+  defp load_permissions(socket),
+    do: socket |> assign(:permissions, nil) |> assign(:permissions_refusal, nil)
 
   # The names of the own entries and shares the answers allow, by id, read
   # only when an answer names one: an own entry by its name, a share by
@@ -560,6 +571,13 @@ defmodule PrismWeb.EntryLive do
           <.permissions permissions={@permissions} error={@permission_error} />
         </.card>
 
+        <.card :if={@permissions_refusal}>
+          <h3 class="text-sm font-medium text-gray-400 mb-2">Permissions</h3>
+          <p role="alert" data-test="permissions-refusal" class="text-sm text-red-400">
+            Your answers for it could not be read: {@permissions_refusal}
+          </p>
+        </.card>
+
         <!-- README -->
         <.card :if={@readme}>
           <h3 class="text-sm font-medium text-gray-400 mb-2">README</h3>
@@ -619,7 +637,7 @@ defmodule PrismWeb.EntryLive do
       </div>
 
       <p :if={@error} role="alert" class="text-sm text-red-300" data-test="permission-error">
-        {@error}
+        <.said_line id="permission-error" line={@error} />
       </p>
 
       <div

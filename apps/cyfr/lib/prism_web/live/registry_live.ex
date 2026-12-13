@@ -79,6 +79,9 @@ defmodule PrismWeb.RegistryLive do
       |> assign(:error, nil)
       |> assign(:deprecate_pending, nil)
       |> assign(:yank_pending, nil)
+      # What the open Deprecate or Yank sheet says of its refusal, inside
+      # itself: a page's flash stands behind an open sheet.
+      |> assign(:sheet_error, nil)
       # What a change is sent for (a reference, a token id, a member's
       # handle), until the registry answers.
       |> assign(:acting, nil)
@@ -124,19 +127,19 @@ defmodule PrismWeb.RegistryLive do
       do: {:noreply, socket}
 
   def handle_event("open-deprecate", %{"reference" => reference}, socket) do
-    {:noreply, assign(socket, :deprecate_pending, reference)}
+    {:noreply, assign(socket, deprecate_pending: reference, sheet_error: nil)}
   end
 
   def handle_event("close-deprecate", _params, socket) do
-    {:noreply, assign(socket, :deprecate_pending, nil)}
+    {:noreply, assign(socket, deprecate_pending: nil, sheet_error: nil)}
   end
 
   def handle_event("open-yank", %{"reference" => reference}, socket) do
-    {:noreply, assign(socket, :yank_pending, reference)}
+    {:noreply, assign(socket, yank_pending: reference, sheet_error: nil)}
   end
 
   def handle_event("close-yank", _params, socket) do
-    {:noreply, assign(socket, :yank_pending, nil)}
+    {:noreply, assign(socket, yank_pending: nil, sheet_error: nil)}
   end
 
   # ---- Appeal flow ----
@@ -230,22 +233,20 @@ defmodule PrismWeb.RegistryLive do
   def handle_event("dismiss-issued", _params, socket),
     do: {:noreply, assign(socket, :issued, nil)}
 
+  # A revoke and a removal are asked in the owner's words (each
+  # operation's declared `words`), and the yes takes the namespace the ask
+  # was shown under: one that is no longer the namespace being managed is
+  # refused, nothing sent.
   def handle_event("ask-revoke", %{"id" => id}, socket) do
-    {:noreply,
-     SystemLayer.ask(socket, %{
-       title: "Revoke this push token?",
-       sentence:
-         "Anything publishing with it to #{socket.assigns.managing} stops being able to. If " <>
-           "it is the token this CYFR holds, sync your push tokens again afterwards.",
-       label: "Revoke token",
-       event: "revoke-token",
-       params: %{"id" => id}
-     })}
+    {:noreply, ask_destroy(socket, "registry.tokens_revoke", id, "revoke-token", %{"id" => id})}
   end
 
-  def handle_event("revoke-token", %{"id" => id}, socket) when is_binary(id) do
-    args = %{"slug" => socket.assigns.managing, "token_id" => id}
-    {:noreply, act(socket, :revoke, id, "registry/tokens_revoke", args)}
+  def handle_event("revoke-token", %{"id" => id, "slug" => slug}, socket) when is_binary(id) do
+    {:noreply,
+     shown_namespace(socket, slug, fn socket ->
+       args = %{"slug" => slug, "token_id" => id}
+       act(socket, :revoke, id, "registry/tokens_revoke", args)
+     end)}
   end
 
   def handle_event("add-member", %{"handle" => handle, "role" => role}, socket) do
@@ -271,20 +272,18 @@ defmodule PrismWeb.RegistryLive do
 
   def handle_event("ask-remove", %{"handle" => handle}, socket) do
     {:noreply,
-     SystemLayer.ask(socket, %{
-       title: "Remove #{handle}?",
-       sentence:
-         "They stop being a member of #{socket.assigns.managing}, and every push token they " <>
-           "made for it is revoked.",
-       label: "Remove member",
-       event: "remove-member",
-       params: %{"handle" => handle}
+     ask_destroy(socket, "registry.members_remove", handle, "remove-member", %{
+       "handle" => handle
      })}
   end
 
-  def handle_event("remove-member", %{"handle" => handle}, socket) when is_binary(handle) do
-    args = %{"slug" => socket.assigns.managing, "target_personal_slug" => handle}
-    {:noreply, act(socket, :remove_member, handle, "registry/members_remove", args)}
+  def handle_event("remove-member", %{"handle" => handle, "slug" => slug}, socket)
+      when is_binary(handle) do
+    {:noreply,
+     shown_namespace(socket, slug, fn socket ->
+       args = %{"slug" => slug, "target_personal_slug" => handle}
+       act(socket, :remove_member, handle, "registry/members_remove", args)
+     end)}
   end
 
   # ---- Reporting a namespace ----
@@ -305,14 +304,18 @@ defmodule PrismWeb.RegistryLive do
 
     cond do
       !is_binary(reference) or reference == "" ->
-        {:noreply, put_flash(socket, :error, "No entry selected for deprecation.")}
+        {:noreply, assign(socket, :sheet_error, "No entry selected for deprecation.")}
 
       reason == "" ->
-        {:noreply, put_flash(socket, :error, "Deprecate requires a reason.")}
+        {:noreply, assign(socket, :sheet_error, "Deprecate requires a reason.")}
 
       true ->
         args = %{"reference" => reference, "reason" => reason}
-        {:noreply, act(socket, :deprecate, reference, "entry/deprecate", args)}
+
+        {:noreply,
+         socket
+         |> assign(:sheet_error, nil)
+         |> act(:deprecate, reference, "entry/deprecate", args)}
     end
   end
 
@@ -321,11 +324,11 @@ defmodule PrismWeb.RegistryLive do
     reason = Map.get(params, "reason", "") |> String.trim()
 
     if !is_binary(reference) or reference == "" do
-      {:noreply, put_flash(socket, :error, "No entry selected for yank.")}
+      {:noreply, assign(socket, :sheet_error, "No entry selected for yank.")}
     else
       args = %{"reference" => reference}
       args = if reason == "", do: args, else: Map.put(args, "reason", reason)
-      {:noreply, act(socket, :yank, reference, "entry/yank", args)}
+      {:noreply, socket |> assign(:sheet_error, nil) |> act(:yank, reference, "entry/yank", args)}
     end
   end
 
@@ -398,9 +401,9 @@ defmodule PrismWeb.RegistryLive do
     |> load_registry()
   end
 
-  defp acted(socket, :revoke, _id, {:ok, _}) do
+  defp acted(socket, :revoke, _id, {:ok, %{revoked: id, namespace: slug}}) do
     socket
-    |> put_flash(:info, "Push token revoked.")
+    |> put_flash(:info, "Revoked push token #{id} of #{slug}.")
     |> load_managed()
   end
 
@@ -410,14 +413,52 @@ defmodule PrismWeb.RegistryLive do
   defp acted(socket, :update_member, handle, {:ok, _}),
     do: socket |> put_flash(:info, "Changed #{handle}'s role.") |> load_managed()
 
-  defp acted(socket, :remove_member, handle, {:ok, _}) do
+  defp acted(socket, :remove_member, _handle, {:ok, %{removed: handle, namespace: slug}}) do
     socket
-    |> put_flash(:info, "Removed #{handle}.")
+    |> put_flash(:info, "Removed #{handle} from #{slug}.")
     |> load_managed()
   end
 
-  defp acted(socket, act, _reference, {:error, err}),
-    do: put_flash(socket, :error, "#{failed(act)} failed: #{error_message(err)}")
+  # A sheet still open on the reference it sent says the refusal inside
+  # itself; closed meanwhile, the page's flash says it.
+  defp acted(socket, act, reference, {:error, err}) do
+    said = "#{failed(act)} failed: #{error_message(err)}"
+
+    if sheet_open?(socket, act, reference),
+      do: assign(socket, :sheet_error, said),
+      else: put_flash(socket, :error, said)
+  end
+
+  defp sheet_open?(socket, :deprecate, reference),
+    do: socket.assigns.deprecate_pending == reference
+
+  defp sheet_open?(socket, :yank, reference), do: socket.assigns.yank_pending == reference
+  defp sheet_open?(_socket, _act, _reference), do: false
+
+  # The ask of a destroying act, in its owner's declared words: the title
+  # followed by the name of what goes, and the sentence. The namespace
+  # being managed rides on the yes.
+  defp ask_destroy(socket, operation, named, event, params) do
+    %{title: title, sentence: sentence} = Sanctum.Catalog.words(operation)
+
+    SystemLayer.ask(socket, %{
+      title: "#{title} #{named}?",
+      sentence: sentence,
+      label: title,
+      event: event,
+      params: Map.put(params, "slug", socket.assigns.managing)
+    })
+  end
+
+  defp shown_namespace(%{assigns: %{managing: slug}} = socket, slug, act), do: act.(socket)
+
+  defp shown_namespace(socket, _shown, _act),
+    do:
+      put_flash(
+        socket,
+        :error,
+        "The namespace being managed changed since you were asked, so nothing was done."
+      )
 
   defp failed(:deprecate), do: "Deprecate"
   defp failed(:yank), do: "Yank"
@@ -802,7 +843,7 @@ defmodule PrismWeb.RegistryLive do
           :if={@error}
           class="rounded-lg bg-red-900/40 border border-red-800 px-4 py-3 text-sm text-red-300"
         >
-          {@error}
+          <.said_line id="registry-error" line={@error} />
         </div>
 
         <p :if={@damaged != []} id="registry-damaged" class="mt-3 text-sm text-amber-300">
@@ -942,7 +983,7 @@ defmodule PrismWeb.RegistryLive do
           <h4 class="mt-4 text-xs font-semibold text-gray-300 uppercase">Push tokens</h4>
           <.spinner :if={is_nil(@tokens)} class="h-4 w-4 mt-2 text-gray-400" />
           <p :if={match?({:error, _}, @tokens)} class="mt-2 text-xs text-red-300">
-            {elem(@tokens, 1)}
+            <.said_line id="tokens-error" line={elem(@tokens, 1)} />
           </p>
           <ul :if={match?({:ok, _}, @tokens)} class="mt-2 divide-y divide-gray-800">
             <li :if={elem(@tokens, 1) == []} class="py-2 text-xs text-gray-500">
@@ -995,7 +1036,7 @@ defmodule PrismWeb.RegistryLive do
             <h4 class="mt-6 text-xs font-semibold text-gray-300 uppercase">Members</h4>
             <.spinner :if={is_nil(@members)} class="h-4 w-4 mt-2 text-gray-400" />
             <p :if={match?({:error, _}, @members)} class="mt-2 text-xs text-red-300">
-              {elem(@members, 1)}
+              <.said_line id="members-error" line={elem(@members, 1)} />
             </p>
             <ul :if={match?({:ok, _}, @members)} class="mt-2 divide-y divide-gray-800">
               <li
@@ -1113,6 +1154,15 @@ defmodule PrismWeb.RegistryLive do
               Reversible by re-publishing a fresh version.
             </p>
           </div>
+          <div
+            :if={@sheet_error}
+            id="yank-error"
+            class="rounded-lg border border-red-900/40 bg-red-950/20 p-3 text-xs text-red-300"
+            role="alert"
+          >
+            <.said_line id="yank-error" line={@sheet_error} />
+          </div>
+
           <form phx-submit="yank" class="space-y-3">
             <input type="hidden" name="reference" value={@yank_pending} />
             <div>
@@ -1167,7 +1217,7 @@ defmodule PrismWeb.RegistryLive do
             :if={@appeal_error}
             class="rounded-lg border border-red-900/40 bg-red-950/20 p-3 text-xs text-red-300"
           >
-            {@appeal_error}
+            <.said_line id="appeal-error" line={@appeal_error} />
           </div>
 
           <form phx-submit="submit-appeal" class="space-y-3">
@@ -1220,6 +1270,15 @@ defmodule PrismWeb.RegistryLive do
               to migrate. Reversible by re-publishing a fresh version.
             </p>
           </div>
+          <div
+            :if={@sheet_error}
+            id="deprecate-error"
+            class="rounded-lg border border-red-900/40 bg-red-950/20 p-3 text-xs text-red-300"
+            role="alert"
+          >
+            <.said_line id="deprecate-error" line={@sheet_error} />
+          </div>
+
           <form phx-submit="deprecate" class="space-y-3">
             <input type="hidden" name="reference" value={@deprecate_pending} />
             <div>

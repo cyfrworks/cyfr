@@ -177,7 +177,7 @@ defmodule Compendium.Tincture.Rules do
   @frames_refused ~w(question.answer question.set question.forget browser.turn_on
                      vault.delete pairing.remove registry.tokens_issue registry.sync
                      registry.claim_publisher registry.verify_publisher registry.appeal
-                     confirmation.request vault.authorize)
+                     registry.report confirmation.request vault.authorize)
 
   # The person's own acts: each tool only an agent asks for, which binds
   # or ends a feed, schedules or rearranges the screen, and, beside them,

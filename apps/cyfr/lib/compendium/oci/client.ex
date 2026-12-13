@@ -135,9 +135,7 @@ defmodule Compendium.OCI.Client do
           "[Compendium.OCI.Client] Pull failed for #{oci_ref}: #{Errors.to_log_string(err)}"
         )
 
-        hint = Errors.actionable_hint(err)
-        msg = Errors.to_string(err)
-        {:error, if(hint != "", do: "#{msg}. #{hint}", else: msg)}
+        {:error, Errors.advised(err)}
 
       {:error, reason} when is_binary(reason) ->
         Logger.error("[Compendium.OCI.Client] Pull failed for #{oci_ref}: #{reason}")
@@ -335,9 +333,7 @@ defmodule Compendium.OCI.Client do
       "[Compendium.OCI.Client] Push failed for #{entry_ref_str} to #{registry}: #{Errors.to_log_string(err)}"
     )
 
-    hint = Errors.actionable_hint(err)
-    msg = Errors.to_string(err)
-    {:error, if(hint != "", do: "#{msg}. #{hint}", else: msg)}
+    {:error, Errors.advised(err)}
   end
 
   defp pushed({:error, reason}, entry_ref_str, registry) when is_binary(reason) do

@@ -252,3 +252,30 @@ func TestInspect_PrintsTheDigest(t *testing.T) {
 		t.Errorf("cyfr inspect printed no line %q:\n%s", want, out)
 	}
 }
+
+// A pull prints what CYFR answers it pulled: the reference it landed, the
+// dependencies pulled with it, and each one that could not be pulled as a
+// warning, never left out.
+func TestPull_PrintsWhatCYFRPulled(t *testing.T) {
+	answer := `{"status":"pulled","entry_ref":"r:acme.weather:1.2.0",` +
+		`"pulled_dependencies":["r:acme.http:1.0.0"],"failed_pulls":["r:acme.geo:2.0.0"],` +
+		`"optional_missing":["r:acme.maps:0.3.0"]}`
+	srv := newCLIServer(t, "", answer)
+	out, err := runCLI(t, srv, "pull", "r:acme.weather")
+	if err != nil {
+		t.Fatalf("cyfr pull: %v", err)
+	}
+	for _, want := range []string{
+		"Pulled r:acme.weather:1.2.0.",
+		"Pulled 1 dependency: r:acme.http:1.0.0",
+		"Warning: 1 dependency could not be pulled: r:acme.geo:2.0.0",
+		"Warning: 1 optional dependency not available: r:acme.maps:0.3.0",
+	} {
+		if !slices.Contains(strings.Split(out, "\n"), want) {
+			t.Errorf("cyfr pull printed no line %q:\n%s", want, out)
+		}
+	}
+	if _, args := srv.call(0); args["reference"] != "r:acme.weather" {
+		t.Errorf("cyfr pull sent %v, want the reference as typed", args["reference"])
+	}
+}

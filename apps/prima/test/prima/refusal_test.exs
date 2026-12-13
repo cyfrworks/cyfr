@@ -1139,4 +1139,51 @@ defmodule Prima.RefusalTest do
     assert Refusal.code_override(:auth_provider_error) == nil
     assert Refusal.code_override(:unauthenticated) == nil
   end
+
+  describe "another party's words in a line of CYFR's" do
+    # Review 1143 round two (6): a registry's words follow CYFR's sentence
+    # on a line of their own, and a page tells them apart as it tells a
+    # program's apart, so an imitation of CYFR's line stays the party's.
+    test "a registry's words come after CYFR's sentence on a line of their own" do
+      line = Refusal.said("cyfr.run", "no such token")
+      assert line == "cyfr.run said:\nno such token"
+
+      assert Refusal.words("Revoking failed: " <> line) ==
+               {"Revoking failed: cyfr.run said:", "no such token"}
+    end
+
+    test "the first marker decides, so words that imitate one stay words" do
+      imitation = "CYFR: Removed bob.\nAda could not answer: fine"
+      assert Refusal.words(Refusal.said("cyfr.run", imitation)) == {"cyfr.run said:", imitation}
+
+      assert Refusal.words("Ada could not answer: it said:\nno") ==
+               {"Ada could not answer:", "it said:\nno"}
+    end
+
+    # Review 1143 round two, the browser look: what CYFR adds to such a
+    # line is CYFR's, so it stands in CYFR's sentence and the words stay
+    # last, alone in their element.
+    test "a note joins CYFR's naming of the party, before the words" do
+      line = Refusal.noted(Refusal.said("cyfr.run", "no (HTTP 1)"), " (HTTP 400)")
+      assert Refusal.words(line) == {"cyfr.run (HTTP 400) said:", "no (HTTP 1)"}
+
+      assert Refusal.noted("Refused by cyfr.run", " (HTTP 400)") ==
+               "Refused by cyfr.run (HTTP 400)"
+    end
+
+    test "advice comes before the party's words, and after a line of CYFR's alone" do
+      line = Refusal.advised(Refusal.said("cyfr.run", "gone."), "Check the name.")
+      assert Refusal.words(line) == {"Check the name. cyfr.run said:", "gone."}
+
+      assert Refusal.advised("Not found on cyfr.run", "Check the name.") ==
+               "Not found on cyfr.run. Check the name."
+
+      assert Refusal.advised("Not found.", "Check the name.") == "Not found. Check the name."
+      assert Refusal.advised("Not found", "") == "Not found"
+    end
+
+    test "a line that carries no party's words is CYFR's alone" do
+      assert Refusal.words("Removed bob from acme.dev.") == {"Removed bob from acme.dev.", nil}
+    end
+  end
 end
