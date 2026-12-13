@@ -195,10 +195,10 @@ var scheduleDeleteCmd = &cobra.Command{
 			return handleToolError(err)
 		}
 
-		// What went is the destroying call's own to say (destroy.go): the
-		// command adds no line of its own beside it.
 		if flagJSON {
 			output.JSON(result)
+		} else {
+			fmt.Printf("Deleted the schedule %s.\n", str(result["name"]))
 		}
 		return nil
 	},

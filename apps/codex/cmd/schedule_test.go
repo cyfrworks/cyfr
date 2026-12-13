@@ -112,7 +112,8 @@ func TestScheduleGet_JSONPrintsJSON(t *testing.T) {
 // catalog's mark: at a terminal it shows the owner's sentence and acts only
 // on the schedule's name typed; with no terminal it runs unasked and prints
 // the act's sentence and the schedule the owner answered it deleted, its
-// name and id by their labels. It keeps no ask, and no line, of its own.
+// name and id by their labels. It keeps no ask of its own; its own line
+// says what went on both roads.
 func TestScheduleDelete_AsksForTheNameTypedAndSaysWhatWent(t *testing.T) {
 	mark, marked := ops.Destroys["schedule.delete"]
 	if !marked || mark.Arg != "schedule_id" {
@@ -131,8 +132,12 @@ func TestScheduleDelete_AsksForTheNameTypedAndSaysWhatWent(t *testing.T) {
 		t.Errorf("the ask shows no owner's sentence: %q", out)
 	}
 	term.lines <- []byte("nightly")
-	if _, err := runCLI(t, srv, "schedule", "delete", "nightly"); err != nil || srv.count() != 1 {
+	out, err = runCLI(t, srv, "schedule", "delete", "nightly")
+	if err != nil || srv.count() != 1 {
 		t.Fatalf("the right name: err = %v, %d calls", err, srv.count())
+	}
+	if !strings.Contains(out, "Deleted the schedule nightly.") {
+		t.Errorf("at a terminal the delete said nothing of what went: %q", out)
 	}
 
 	onDestroyTerminal(t, false)
@@ -145,13 +150,11 @@ func TestScheduleDelete_AsksForTheNameTypedAndSaysWhatWent(t *testing.T) {
 		"schedule.delete schedule_id nightly: " + mark.Sentence,
 		mark.Labels["name"] + ": nightly",
 		mark.Labels["schedule_id"] + ": sched_1",
+		"Deleted the schedule nightly.",
 	} {
 		if !strings.Contains(out, line) {
 			t.Errorf("with no terminal it printed %q, without %q", out, line)
 		}
-	}
-	if strings.Contains(out, "Deleted the schedule") {
-		t.Errorf("with no terminal it said what went twice: %q", out)
 	}
 }
 
