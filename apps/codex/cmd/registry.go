@@ -10,6 +10,8 @@
 package cmd
 
 import (
+	"fmt"
+
 	"github.com/cyfr/codex/internal/ops"
 	"github.com/cyfr/codex/internal/output"
 	"github.com/spf13/cobra"
@@ -30,19 +32,20 @@ func init() {
 }
 
 // ----------------------------------------------------------------------------
-// registry whoami — registry identity and memberships
+// registry whoami — the push tokens this CYFR holds
 // ----------------------------------------------------------------------------
 
 var registryWhoamiCmd = &cobra.Command{
 	Use:   "whoami",
-	Short: "Show your identity at the registry this CYFR is configured with (personal + memberships)",
-	Long: `Queries the registry.whoami MCP action and prints your identity at the
-registry this CYFR is configured with, which the answer names: whether this
-session holds a push token for this user, which personal namespace is
-claimed, and which publisher namespaces the user is a member of.
+	Short: "Show the push tokens this CYFR holds for you at the registry, by namespace",
+	Long: `Queries the registry.whoami MCP action and prints the namespaces whose push
+tokens this CYFR holds for you at the registry it is configured with, which
+the answer names, and any stored token that no longer opens, by its id.
 
-Alias for the registry half of ` + "`cyfr whoami`" + ` — use this form when
-you only want the registry state.`,
+It asks the registry nothing: a token held here may have been revoked
+there, and a protected registry operation reports that when it is made.
+The registry half of ` + "`cyfr whoami`" + ` — use this form when you only
+want what this CYFR holds.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
 		result, err := client.CallTool(cmd.Context(), ops.Registry, ops.RegistryWhoamiArgs{})
@@ -53,7 +56,13 @@ you only want the registry state.`,
 			output.JSON(result)
 			return nil
 		}
-		output.KeyValue(result)
+		lines := heldTokenLines(result)
+		if len(lines) == 0 {
+			lines = []string{registryLabel(result) + " push tokens held here: none"}
+		}
+		for _, line := range lines {
+			fmt.Println(line)
+		}
 		return nil
 	},
 }

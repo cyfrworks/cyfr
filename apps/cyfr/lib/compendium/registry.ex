@@ -54,9 +54,10 @@ defmodule Compendium.Registry do
 
   ## Delete vs reset — provenance decides
 
-  `delete/5` asks `Compendium.Provenance` first: a `:bundled` entry is
-  the release's, not the athanor's (refused, edited or not — "delete"
-  never means "revert"); the revert is `reset/5`, which copies what ships
+  `delete/6` asks `Compendium.Provenance` first (`removable/5`, which the
+  removal read asks too): a `:bundled` entry is the release's, not the
+  athanor's (refused, edited or not — "delete" never means "revert"); the
+  revert is `reset/5`, which copies what ships
   over the athanor's copy (`Arca.Overlay.pull_shipped/2`). A
   `:user`/`:remote` entry deletes bytes FIRST, then rows, so the DB can
   never claim a deletion the tree didn't make.
@@ -64,7 +65,7 @@ defmodule Compendium.Registry do
   ## Reads pass the projection barrier
 
   The rows are the `entries` root's projection, so `search/2`, `get/5`,
-  `get_latest/4`, `latest_row/4`, `get_blob/2`, `delete/5` and `reset/5`
+  `get_latest/4`, `latest_row/4`, `get_blob/2`, `delete/6` and `reset/5`
   first wait for it (`Compendium.ProjectionReconciler.await/2`): a read
   after a successful write to the tree observes that write, or answers
   `{:error, :projection_unavailable}` — never a silently stale row.
@@ -87,7 +88,7 @@ defmodule Compendium.Registry do
   feeds and webhooks aimed at it stay, each fire, read or call of a version
   that is not registered refused as the entry not found, and the person's
   standing answers for it stay, so the same version registering again
-  works with nothing done. A person's uninstall (`delete/5`) of a name's
+  works with nothing done. A person's uninstall (`delete/6`) of a name's
   last version takes them with it: its schedules and feeds removed, its
   webhooks disabled (`Compendium.Cascade`), and the standing answers given
   for it in the athanor forgotten (`Arca.EntryStorage`).
@@ -916,36 +917,61 @@ defmodule Compendium.Registry do
   answers them, by kind and name, as `removed_with`; a version removed
   while another remains takes nothing.
 
-  `shown:`, what the person's card showed (`Compendium.Cascade.related/2`
-  read before they confirmed), `%{registrations: ids, answers: boolean}`:
-  only those registrations are taken, each only while it still points at
-  the component, and the standing answers are forgotten only when the card
-  said so and no release of the name remains. Whatever else is related by
-  then stays, under its own governance. A caller that shows nothing sends
-  none: all that is related goes, and is answered.
+  `shown`, what the person was shown before confirming
+  (`Compendium.Cascade.related/2`), `%{registrations: ids, answers:
+  boolean}`: only those registrations are taken, each only while it still
+  points at the component, and the standing answers are forgotten only
+  when it said so and no release of the name remains. Whatever else is
+  related by then stays, under its own governance.
   """
-  @spec delete(Context.t(), String.t(), String.t(), String.t() | nil, String.t(), keyword()) ::
+  @spec delete(
+          Context.t(),
+          String.t(),
+          String.t(),
+          String.t() | nil,
+          String.t(),
+          %{registrations: [String.t()], answers: boolean()}
+        ) ::
           {:ok, %{removed_with: [Compendium.Cascade.registration()]}}
           | {:error, :not_found | :bundled | :not_owner | term()}
-  def delete(%Context{} = ctx, name, version, publisher, kind, opts \\ [])
-      when is_binary(name) and is_binary(version) and is_binary(kind) do
+  def delete(
+        %Context{} = ctx,
+        name,
+        version,
+        publisher,
+        kind,
+        %{registrations: ids, answers: answers} = shown
+      )
+      when is_binary(name) and is_binary(version) and is_binary(kind) and is_list(ids) and
+             is_boolean(answers) do
     publisher = EntryPath.normalize_publisher(publisher)
 
     with :ok <- ProjectionReconciler.await(ctx, @root),
-         do: delete_row(ctx, name, version, publisher, kind, Keyword.get(opts, :shown))
+         do: delete_row(ctx, name, version, publisher, kind, shown)
+  end
+
+  @doc """
+  Whether the release named by its key can be uninstalled here: its row,
+  when it exists and is not one CYFR ships (`{:error, :bundled}`, which
+  `reset/5` restores instead), or `{:error, :not_found}`. The one check
+  `delete/6` runs and `Compendium.Cascade.related/2` asks before it names
+  anything as going, so a preview never promises what the delete refuses.
+  """
+  @spec removable(Context.t(), String.t(), String.t(), String.t() | nil, String.t()) ::
+          {:ok, map()} | {:error, :not_found | :bundled | term()}
+  def removable(%Context{} = ctx, name, version, publisher, kind) do
+    publisher = EntryPath.normalize_publisher(publisher)
+
+    with {:ok, entry} <-
+           Arca.EntryStorage.get_entry(Sanctum.Context.actor(ctx), name, version, publisher, kind),
+         :ok <- delete_disposition(ctx, entry),
+         do: {:ok, entry}
   end
 
   defp delete_row(ctx, name, version, publisher, kind, shown) do
-    case Arca.EntryStorage.get_entry(
-           Sanctum.Context.actor(ctx),
-           name,
-           version,
-           publisher,
-           kind
-         ) do
+    case removable(ctx, name, version, publisher, kind) do
       {:ok, entry} ->
-        with :ok <- delete_disposition(ctx, entry),
-             :ok <- cleanup_entry_associations(ctx, entry) do
+        with :ok <- cleanup_entry_associations(ctx, entry) do
           # Delete exactly the row that was dispositioned and whose bytes
           # were just removed: its whole key, kind included.
           Arca.EntryStorage.delete_entry(
@@ -954,11 +980,10 @@ defmodule Compendium.Registry do
             version,
             publisher,
             kind,
-            forget_answers: shown == nil or shown.answers
+            forget_answers: shown.answers
           )
 
-          removed_with =
-            Compendium.Cascade.name_removed(ctx, entry, shown && shown.registrations)
+          removed_with = Compendium.Cascade.name_removed(ctx, entry, shown.registrations)
 
           invalidate_executor_caches(ctx)
 
@@ -1002,7 +1027,7 @@ defmodule Compendium.Registry do
   Restore a bundled entry to exactly what the release ships: copy the
   shipped unit over the athanor's copy, whatever was written into it, and
   re-register so the row matches the shipped bytes. The entry is named by
-  its key, as `delete/5` names it.
+  its key, as `delete/6` names it.
   `{:error, :not_bundled}` for the athanor's own or a pulled one — nothing
   shipped to restore.
   """

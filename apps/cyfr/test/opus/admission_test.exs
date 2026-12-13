@@ -103,7 +103,8 @@ defmodule Opus.AdmissionTest do
                "chain-root",
                "0.1.0",
                "local",
-               "r"
+               "r",
+               %{registrations: [], answers: true}
              )
 
     assert {:ok, _} =

@@ -172,26 +172,14 @@ describe("on the desk", () => {
     }
   })
 
-  test("on the desk, it is see-through while the pointer and the focus are outside it, and solid " +
-    "with either on it; in the hand it is never see-through", () => {
+  test("it is never marked see-through, on the desk with the pointer away or in the hand", () => {
     const p = panel({x: "100", y: "100", w: "400", h: "500"})
-    const inside = {}
-    p.el.contains = (node) => node === inside
-    assert.equal(p.el.dataset.aquaIdle, "true")
-
-    p.fire("pointerenter")
-    assert.equal(p.el.dataset.aquaIdle, undefined)
-    p.fire("focusin")
-    p.fire("pointerleave")
-    assert.equal(p.el.dataset.aquaIdle, undefined, "the focus inside keeps it solid")
-    p.fire("focusout", {relatedTarget: inside})
-    assert.equal(p.el.dataset.aquaIdle, undefined, "the focus moved inside it")
-    p.fire("focusout", {relatedTarget: null})
-    assert.equal(p.el.dataset.aquaIdle, "true")
+    const marks = [p.el.dataset.aquaIdle]
 
     window.innerWidth = 390
     windowListeners.resize()
-    assert.equal(p.el.dataset.aquaIdle, undefined, "in the hand")
+    marks.push(p.el.dataset.aquaIdle)
+    assert.deepEqual(marks, [undefined, undefined])
   })
 
   test("a smaller window brings it inside", () => {

@@ -515,6 +515,22 @@ defmodule Sanctum.WebhookTest do
       assert rotated.previous_expires_at == DateTime.to_iso8601(stored)
     end
 
+    # The card is read before the rotation: its sentence names the grace
+    # the rotation then grants, never a cutover.
+    test "the rotate card's sentence names the grace the old secret keeps", %{ctx: ctx} do
+      {:ok, _} = create(ctx, %{name: "graced", target_ref: "r:local.handler"})
+      assert {:ok, rotated} = rotate(ctx, "graced")
+      {:ok, rotated_at, _} = DateTime.from_iso8601(rotated.rotated_at)
+      {:ok, expires_at, _} = DateTime.from_iso8601(rotated.previous_expires_at)
+      hours = round(DateTime.diff(expires_at, rotated_at, :second) / 3600)
+
+      assert Sanctum.Catalog.words("webhook.rotate").sentence ==
+               "Deliveries signed with the old secret keep running for #{hours} hours. " <>
+                 "To end them now, revoke the webhook."
+
+      assert hours == 24
+    end
+
     test "returns not_found for missing webhook", %{ctx: ctx} do
       assert {:error, :not_found} = Webhook.rotate(ctx, "ghost")
     end

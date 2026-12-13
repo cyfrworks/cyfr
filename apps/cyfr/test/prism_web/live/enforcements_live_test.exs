@@ -56,6 +56,16 @@ defmodule PrismWeb.EnforcementsLiveTest do
     settled_render(view)
   end
 
+  test "an empty list says whether a filter or the log is empty", %{conn: conn} do
+    {view, _html} = mount_athanor(conn, "/enforcements")
+    assert settled_render(view) =~ "No enforcement decisions yet."
+
+    {view, _html} = mount_athanor(conn, "/enforcements?decision=denied")
+    html = settled_render(view)
+    assert html =~ "No decisions match this filter."
+    refute html =~ "No enforcement decisions yet."
+  end
+
   test "clearing every filter patches back to the bare path", %{view: view} do
     filter(view, %{"decision" => "denied"})
     assert_patch(view)

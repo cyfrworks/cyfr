@@ -209,7 +209,12 @@ defmodule Arca.StaleMemberUnitRemovalTest do
       assert {:ok, manifest} = Arca.get(actor, unit ++ [@sentinel])
       :ok = take_over!(slot)
 
-      args = %{"action" => "delete", "reference" => "r:local.#{name}:1.0.0"}
+      args = %{
+        "action" => "delete",
+        "reference" => "r:local.#{name}:1.0.0",
+        "shown" => %{"registrations" => [], "answers" => true}
+      }
+
       assert {:error, :not_owner} = Compendium.Providers.Entry.handle(api, args)
       assert_ownership_refusal(ctx, "entry", args)
 

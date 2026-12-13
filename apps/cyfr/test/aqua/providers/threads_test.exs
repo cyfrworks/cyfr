@@ -453,6 +453,7 @@ defmodule Aqua.Providers.ThreadsTest do
         opening: %{
           id: Prima.UUID7.generate_id("msg"),
           author: ctx.user_id,
+          sent_by: "person",
           content: "the board",
           payload: %{"ask" => "the board"}
         },

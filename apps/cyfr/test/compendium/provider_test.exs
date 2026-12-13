@@ -592,7 +592,7 @@ defmodule Compendium.ProviderTest do
       assert {:error, {:corrupt, :registry_credential} = reason} =
                Provider.handle("entry", ctx, %{
                  "action" => "pull",
-                 "reference" => "#{registry}/cyfr/reagents/test:1.0.0"
+                 "reference" => "#{registry}/cyfr/r/test:1.0.0"
                })
 
       assert err_msg(reason) ==
@@ -605,14 +605,15 @@ defmodule Compendium.ProviderTest do
          %{ctx: ctx} do
       Arca.Repo.query!("ALTER TABLE registry_tokens RENAME TO registry_tokens_unavailable")
 
-      assert {:error, {:unavailable, "Your registry credential"} = reason} =
+      # The OCI path reads the credential for its request and refuses
+      # when the store cannot answer: nothing is asked of the registry.
+      assert {:error, message} =
                Provider.handle("entry", ctx, %{
                  "action" => "pull",
-                 "reference" =>
-                   "#{Compendium.RegistryHost.canonical_host()}/cyfr/reagents/test:1.0.0"
+                 "reference" => "#{Compendium.RegistryHost.canonical_host()}/cyfr/r/test:1.0.0"
                })
 
-      assert err_msg(reason) == "Your registry credential is unavailable — retry shortly"
+      assert message == "Your registry credentials could not be read — retry shortly"
     end
   end
 
@@ -1267,7 +1268,8 @@ defmodule Compendium.ProviderTest do
       {:ok, result} =
         Provider.handle("entry", ctx, %{
           "action" => "delete",
-          "reference" => "r:local.remove-test:1.0.0"
+          "reference" => "r:local.remove-test:1.0.0",
+          "shown" => %{"registrations" => [], "answers" => true}
         })
 
       assert result.status == "deleted"
@@ -1300,7 +1302,8 @@ defmodule Compendium.ProviderTest do
       {:ok, result} =
         Provider.handle("entry", ctx, %{
           "action" => "delete",
-          "reference" => "r:local.remove-fs-test:1.0.0"
+          "reference" => "r:local.remove-fs-test:1.0.0",
+          "shown" => %{"registrations" => [], "answers" => true}
         })
 
       assert result.status == "deleted"
@@ -1310,7 +1313,8 @@ defmodule Compendium.ProviderTest do
       {:error, msg} =
         Provider.handle("entry", ctx, %{
           "action" => "delete",
-          "reference" => "r:local.nonexistent-remove:1.0.0"
+          "reference" => "r:local.nonexistent-remove:1.0.0",
+          "shown" => %{"registrations" => [], "answers" => true}
         })
 
       assert err_msg(msg) =~ "not found"
@@ -1683,6 +1687,19 @@ defmodule Compendium.ProviderTest do
               %Prima.Refusal{stage: :admission, reason: {:missing_permission, :entry_manage}}} =
                Sanctum.Gate.call_external("entry", restricted_ctx, %{
                  "action" => "delete",
+                 "reference" => "r:local.test:0.1.0",
+                 "shown" => %{"registrations" => [], "answers" => true}
+               })
+    end
+
+    # What an uninstall would take is the delete's to read: the same
+    # permission, so a caller who may not remove learns nothing of a
+    # component's schedules and webhooks by asking.
+    test "entry.removal denied without :entry_manage", %{restricted_ctx: restricted_ctx} do
+      assert {:error,
+              %Prima.Refusal{stage: :admission, reason: {:missing_permission, :entry_manage}}} =
+               Sanctum.Gate.call_external("entry", restricted_ctx, %{
+                 "action" => "removal",
                  "reference" => "r:local.test:0.1.0"
                })
     end

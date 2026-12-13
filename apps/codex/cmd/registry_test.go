@@ -44,3 +44,35 @@ func TestRegistryDiscover_AsksByNamespace(t *testing.T) {
 		t.Errorf("expected entry %v, got %s %v", want, name, args)
 	}
 }
+
+// `cyfr registry whoami` says what this CYFR holds: the namespaces of its
+// push tokens and a stored row that does not open, never a claim of
+// authentication; holding none, it says so.
+func TestRegistryWhoami_SaysWhatThisCYFRHolds(t *testing.T) {
+	srv := newCLIServer(t, "",
+		`{"registry":"cyfr.run","push_tokens":[{"namespace":"alice","label":"box","issued_at":"2026-12-01T10:00:00Z"},{"namespace":"acme.com","label":"box","issued_at":"2026-12-02T10:00:00Z"}],"damaged_credentials":[{"id":"rtk_9","status":"corrupt"}]}`,
+		`{"registry":"cyfr.run","push_tokens":[],"damaged_credentials":[]}`,
+	)
+
+	out, err := runCLI(t, srv, "registry", "whoami")
+	if err != nil {
+		t.Fatalf("cyfr registry whoami failed: %v\n%s", err, out)
+	}
+	want := "cyfr.run push tokens held here: alice, acme.com\n" +
+		"cyfr.run push tokens that do not open: rtk_9\n"
+	if out != want {
+		t.Errorf("cyfr registry whoami printed %q, want %q", out, want)
+	}
+
+	out, err = runCLI(t, srv, "registry", "whoami")
+	if err != nil {
+		t.Fatalf("cyfr registry whoami failed: %v\n%s", err, out)
+	}
+	if want := "cyfr.run push tokens held here: none\n"; out != want {
+		t.Errorf("cyfr registry whoami holding none printed %q, want %q", out, want)
+	}
+
+	if name, args := srv.call(0); name != "registry" || !reflect.DeepEqual(args, map[string]any{"action": "whoami"}) {
+		t.Errorf("expected registry whoami, got %s %v", name, args)
+	}
+}

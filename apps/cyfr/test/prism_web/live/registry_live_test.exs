@@ -66,9 +66,9 @@ defmodule PrismWeb.RegistryLiveTest do
     registry
   end
 
-  # `registry.whoami` names the person's publisher namespaces, and the page
-  # lists each beside the personal one. The test registry is a closed
-  # port, so the namespace is kept unconfirmed and its listing is refused.
+  # `registry.whoami` names the namespaces whose push tokens this CYFR
+  # holds, and the page lists each beside the personal one, asking the
+  # registry nothing about the token.
   test "a publisher namespace the person holds a push token for is one the page reads",
        %{conn: conn, user: user} do
     ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: seated_athanor().id}
@@ -87,6 +87,159 @@ defmodule PrismWeb.RegistryLiveTest do
 
     render_async(view, 5_000)
     assert "acme.dev" in :sys.get_state(view.pid).socket.assigns.namespaces
+  end
+
+  # A stored row that does not open is named by its id; nothing it held
+  # can be read, so no namespace is listed for it.
+  test "a push token stored here that does not open is named on the page",
+       %{conn: conn, user: user} do
+    registry = Compendium.RegistryHost.canonical_host()
+    aad = Sanctum.CipherAAD.registry_token(user.user_id, registry, "acme.dev")
+    {:ok, ciphertext} = Sanctum.Cipher.encrypt(Arca.Test.SuiteBoot.instance(), "not json", aad)
+
+    :ok =
+      Arca.RegistryTokenStorage.put(Arca.Test.SuiteBoot.instance(), %{
+        user_id: user.user_id,
+        registry: registry,
+        namespace_slug: "acme.dev",
+        credential_ciphertext: ciphertext
+      })
+
+    {:ok, [%{id: id}]} =
+      Arca.RegistryTokenStorage.list(Arca.Test.SuiteBoot.instance(), user.user_id, registry)
+
+    {view, _html} = mount_athanor(conn, "/registry")
+    render_async(view, 5_000)
+
+    assert view |> element("#registry-damaged") |> render() =~
+             "A push token stored here does not open: #{id}."
+
+    refute "acme.dev" in :sys.get_state(view.pid).socket.assigns.namespaces
+  end
+
+  # The page's read of what this CYFR holds is refused when the store
+  # cannot be read: the page says so, rather than that no namespace is
+  # held. The person claimed no name, so nothing else hides the claim.
+  @tag :capture_log
+  test "a credential store that cannot be read is the page's error" do
+    conn = log_in_user(build_conn(), test_user(), claim: false)
+    Arca.Repo.query!("ALTER TABLE registry_tokens RENAME TO registry_tokens_unavailable")
+
+    {view, _html} = mount_athanor(conn, "/registry")
+    render_async(view, 5_000)
+    html = render(view)
+
+    assert html =~ PrismWeb.Ops.error_message({:unavailable, "Registry credentials"})
+    refute html =~ "You haven&#39;t claimed a namespace"
+  end
+
+  test "a person with no name and no push token here is told they have claimed no namespace" do
+    conn = log_in_user(build_conn(), test_user(), claim: false)
+
+    {view, _html} = mount_athanor(conn, "/registry")
+    render_async(view, 5_000)
+    html = render(view)
+
+    assert html =~ "You haven&#39;t claimed a namespace on the registry yet."
+    refute html =~ "registry-damaged"
+  end
+
+  # A damaged row is a credential this CYFR holds that does not open: the
+  # person is told of it, and never that they claimed nothing.
+  test "a person whose only row is a damaged publisher credential is told of the damage alone" do
+    user = test_user()
+    conn = log_in_user(build_conn(), user, claim: false)
+    registry = Compendium.RegistryHost.canonical_host()
+    aad = Sanctum.CipherAAD.registry_token(user.user_id, registry, "acme.dev")
+    {:ok, ciphertext} = Sanctum.Cipher.encrypt(Arca.Test.SuiteBoot.instance(), "not json", aad)
+
+    :ok =
+      Arca.RegistryTokenStorage.put(Arca.Test.SuiteBoot.instance(), %{
+        user_id: user.user_id,
+        registry: registry,
+        namespace_slug: "acme.dev",
+        credential_ciphertext: ciphertext
+      })
+
+    {view, _html} = mount_athanor(conn, "/registry")
+    render_async(view, 5_000)
+    html = render(view)
+
+    assert html =~ "A push token stored here does not open"
+    refute html =~ "You haven&#39;t claimed a namespace"
+    refute html =~ "This CYFR holds no push token of yours"
+  end
+
+  # The name is read again at Refresh, as everything the page shows is:
+  # a person named after the page was opened sees the name beside the
+  # token, without reopening the page.
+  test "Refresh reads the person's name recorded after the page was opened" do
+    user = test_user()
+    conn = log_in_user(build_conn(), user, claim: false)
+    ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: seated_athanor().id}
+
+    {view, _html} = mount_athanor(conn, "/registry")
+    render_async(view, 5_000)
+    refute render(view) =~ "Your name at the registry"
+
+    {:ok, %{namespace: slug}} =
+      Sanctum.SignIn.record_namespace(ctx.instance, ctx.user_id, user.namespace)
+
+    registry = Compendium.RegistryHost.canonical_host()
+
+    :ok =
+      Compendium.Registry.CredentialStore.put_push_token(
+        ctx,
+        registry,
+        slug,
+        "cyfr_pt_named",
+        "personal"
+      )
+
+    view |> element("button[phx-click=reload]") |> render_click()
+    render_async(view, 5_000)
+
+    assert view |> element("#registry-held") |> render() =~
+             "Your name at the registry: <span class=\"font-mono\">#{slug}</span>"
+
+    assert has_element?(view, "#registry-held button[phx-value-slug='#{slug}']")
+  end
+
+  # The person's name and the push tokens this CYFR holds are two facts,
+  # each said as what it is; a token added here shows after Refresh.
+  test "the page names the person's name and the push tokens held here, and Refresh reads them again",
+       %{conn: conn, user: user} do
+    {view, _html} = mount_athanor(conn, "/registry")
+    render_async(view, 5_000)
+
+    held = fn -> view |> element("#registry-held") |> render() end
+
+    assert held.() =~
+             "Your name at the registry: <span class=\"font-mono\">#{user.namespace}</span>"
+
+    assert held.() =~
+             "This CYFR holds no push token of yours: Sync push tokens asks the registry for them."
+
+    refute has_element?(view, "#registry-held button[phx-value-slug]")
+
+    ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: seated_athanor().id}
+    registry = Compendium.RegistryHost.canonical_host()
+
+    :ok =
+      Compendium.Registry.CredentialStore.put_push_token(
+        ctx,
+        registry,
+        user.namespace,
+        "cyfr_pt_fixture",
+        "personal"
+      )
+
+    view |> element("button[phx-click=reload]") |> render_click()
+    render_async(view, 5_000)
+
+    refute held.() =~ "This CYFR holds no push token of yours"
+    refute held.() =~ "cyfr_pt_fixture"
+    assert has_element?(view, "#registry-held button[phx-value-slug='#{user.namespace}']")
   end
 
   # cyfr.run filters a listing by `namespace`: asked by any other key it
@@ -530,6 +683,13 @@ defmodule PrismWeb.RegistryLiveTest do
     defp no_change(%{method: method, path: path}),
       do: flunk("the page sent #{method} #{path} unasked")
 
+    defp refresh!(view) do
+      view |> element("button[phx-click=reload]") |> render_click()
+      render_async(view, 5_000)
+      render_async(view, 5_000)
+      render(view)
+    end
+
     defp manage!(conn, slug) do
       {view, _html} = mount_athanor(conn, "/registry")
       render_async(view, 5_000)
@@ -616,13 +776,105 @@ defmodule PrismWeb.RegistryLiveTest do
       refute Enum.any?(registry_paths(), &String.ends_with?(&1, "/members"))
     end
 
-    test "a namespace this CYFR holds no push token for says to sync", %{conn: conn, user: user} do
+    # The person's own name with no push token held for it is not
+    # managed: the page says no token is held, and how to get them.
+    test "a namespace this CYFR holds no push token for is not managed, and the page says to sync",
+         %{conn: conn, user: user} do
       view = manage!(conn, user.namespace)
 
-      assert render(view) =~
-               "This CYFR holds no push token for #{user.namespace}: sync your push tokens on the Registry page."
+      refute has_element?(view, "form#issue-token")
+
+      assert view |> element("#registry-held") |> render() =~
+               "This CYFR holds no push token of yours: Sync push tokens asks the registry for them."
 
       refute_received {:registry_request, %{path: "/v1/namespaces/" <> _}}
+    end
+
+    # Refresh reads again the namespace Manage holds open: its push token
+    # gone from the store, Manage closes and says why.
+    test "Refresh closes Manage for a namespace whose push token is gone from the store",
+         %{conn: conn, user: user} do
+      ctx = managed!(user, &no_change/1)
+      view = manage!(conn, "acme.dev")
+      assert render(view) =~ "build server"
+
+      :ok =
+        Sanctum.RegistryCredentials.delete_push_token(
+          ctx,
+          Compendium.RegistryHost.canonical_host(),
+          "acme.dev",
+          "cyfr_pt_acme"
+        )
+
+      html = refresh!(view)
+
+      refute has_element?(view, "form#issue-token")
+      refute has_element?(view, "button[phx-click=ask-revoke]")
+      refute html =~ "build server"
+
+      assert view |> element("#registry-manage-closed") |> render() =~
+               "Manage for acme.dev closed: this CYFR holds no push token for it that opens."
+    end
+
+    test "Refresh closes Manage for a namespace whose push token no longer opens",
+         %{conn: conn, user: user} do
+      _ctx = managed!(user, &no_change/1)
+      view = manage!(conn, "acme.dev")
+      assert render(view) =~ "build server"
+
+      registry = Compendium.RegistryHost.canonical_host()
+      aad = Sanctum.CipherAAD.registry_token(user.user_id, registry, "acme.dev")
+      {:ok, bad} = Sanctum.Cipher.encrypt(Arca.Test.SuiteBoot.instance(), "not json", aad)
+
+      :ok =
+        Arca.RegistryTokenStorage.put(Arca.Test.SuiteBoot.instance(), %{
+          user_id: user.user_id,
+          registry: registry,
+          namespace_slug: "acme.dev",
+          credential_ciphertext: bad
+        })
+
+      html = refresh!(view)
+
+      refute has_element?(view, "form#issue-token")
+      refute html =~ "build server"
+      assert html =~ "A push token stored here does not open"
+
+      assert view |> element("#registry-manage-closed") |> render() =~
+               "Manage for acme.dev closed: this CYFR holds no push token for it that opens."
+    end
+
+    # A token revoked at the registry is still held here: Refresh reads the
+    # open namespace's tokens again, and the registry's refusal replaces
+    # the old list without Manage being pressed again.
+    test "Refresh reads the open namespace's tokens again, and shows the registry's refusal",
+         %{conn: conn, user: user} do
+      revoked = start_supervised!({Agent, fn -> false end})
+
+      managed!(user, &no_change/1)
+
+      RegistryStub.start!(fn
+        %{method: "GET", path: "/v1/namespaces/acme.dev/tokens"} ->
+          if Agent.get(revoked, & &1),
+            do: {401, Jason.encode!(%{"error" => "unauthorized"})},
+            else: {200, Jason.encode!(%{"tokens" => [@token]})}
+
+        %{method: "GET", path: "/v1/namespaces/acme.dev/members"} ->
+          {200, Jason.encode!(%{"members" => @members})}
+
+        _request ->
+          {404, ""}
+      end)
+
+      view = manage!(conn, "acme.dev")
+      assert has_element?(view, "button[phx-click=ask-revoke][phx-value-id='#{@token["id"]}']")
+
+      Agent.update(revoked, fn _ -> true end)
+      html = refresh!(view)
+
+      refute has_element?(view, "button[phx-click=ask-revoke]")
+      assert html =~ "401"
+      assert has_element?(view, "#registry-held button[phx-value-slug='acme.dev']")
     end
 
     test "a namespace the person does not hold is not managed", %{conn: conn, user: user} do

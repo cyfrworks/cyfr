@@ -389,7 +389,7 @@ defmodule Cyfr.Test.SeedBundleTest do
     # vault.status is its read; vault.create is the credential prompt's
     # write, which the shell honours only for a tincture that declares it.
     # Every other vault act needs an interactive session, which a frame
-    # never is: those are the console's vault page's.
+    # never is: those are CYFR's Vault page's.
     assert Enum.sort(declaration.actions) == ~w(vault.create vault.status)
     assert declaration.streams == []
     assert declaration.frame.capabilities == []
@@ -412,7 +412,7 @@ defmodule Cyfr.Test.SeedBundleTest do
 
     assert {:ok, _size} = Compendium.Tincture.check_version(vault.manifest, files)
 
-    # The page reads names and standing, adds through the shell's prompt,
+    # The page reads names and standing, adds through CYFR's prompt,
     # changes and removes nothing, and sets every text as text.
     script = File.read!(Path.join(dir, "vault.js"))
     refute script =~ "innerHTML"
@@ -423,7 +423,7 @@ defmodule Cyfr.Test.SeedBundleTest do
 
     page = File.read!(Path.join(dir, "index.html"))
     refute page =~ ~r/https?:\/\//
-    assert page =~ "Entries are changed and removed on the console's vault page."
+    assert page =~ "Entries are changed and removed on CYFR's Vault page."
   end
 
   test "the artisan scroll names a tincture with its plain sentence, and tells Aqua never to name a tool or an operation to them" do

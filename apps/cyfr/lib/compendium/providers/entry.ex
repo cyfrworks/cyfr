@@ -28,9 +28,6 @@ defmodule Compendium.Providers.Entry do
   alias Compendium.Registry
   alias Compendium.Providers.Shared
 
-  # Where a person without push tokens gets them.
-  @sync "Sync your push tokens on the Registry page."
-
   # ============================================================================
   # Tool Handlers - Action-based dispatch
   # ============================================================================
@@ -223,14 +220,29 @@ defmodule Compendium.Providers.Entry do
                    description: "Whether it said the standing answers are forgotten."
                  )
                ]},
+              required: true,
               description:
-                "What the person's card showed goes with the entry: only those " <>
-                  "registrations are taken, and the standing answers are forgotten only " <>
-                  "when it said so and no version of the name remains. Omit to delete " <>
-                  "all that is related and be answered what went."
+                "What the person was shown goes with the entry (read it with " <>
+                  "action=removal first): only those registrations are taken, and the " <>
+                  "standing answers are forgotten only when it said so and no version of " <>
+                  "the name remains."
             )
           ],
           kind: :destructive,
+          planes: [:external],
+          permission: :entry_manage
+        ),
+        Operation.new(
+          "entry",
+          "removal",
+          "What deleting an entry takes",
+          [
+            Arg.new("reference", :string,
+              required: true,
+              description: @reference_doc
+            )
+          ],
+          kind: :read,
           planes: [:external],
           permission: :entry_manage
         ),
@@ -401,7 +413,7 @@ defmodule Compendium.Providers.Entry do
     case local_result do
       {:error, :projection_unavailable} -> index_unavailable()
       {:error, _} = refused -> refused
-      _answered -> search_with(ctx, filters, source, local_result)
+      _answered -> search_with(filters, source, local_result)
     end
   end
 
@@ -614,24 +626,18 @@ defmodule Compendium.Providers.Entry do
         end
 
       {:ok, cref} ->
-        shown = shown(args["shown"])
+        %{"registrations" => ids, "answers" => answers} = args["shown"]
+        shown = %{registrations: ids, answers: answers}
 
-        case Registry.delete(ctx, cref.name, cref.version, cref.namespace, cref.kind,
-               shown: shown
-             ) do
+        case Registry.delete(ctx, cref.name, cref.version, cref.namespace, cref.kind, shown) do
           # A name's last version takes its schedules, feeds and webhooks
           # with it, and the answer names each (`Compendium.Cascade`).
           {:ok, %{removed_with: removed_with}} ->
             broadcast_entries_changed(ctx)
             {:ok, %{status: "deleted", reference: reference, removed_with: removed_with}}
 
-          {:error, :not_found} ->
-            {:error, {:not_found, "Entry", reference}}
-
-          {:error, :bundled} ->
-            {:error,
-             "#{reference} ships with the server and cannot be deleted — " <>
-               "edit it, or use action=reset to restore it"}
+          {:error, reason} when reason in [:not_found, :bundled] ->
+            not_removable(reference, reason)
 
           {:error, :projection_unavailable} ->
             index_unavailable()
@@ -649,6 +655,16 @@ defmodule Compendium.Providers.Entry do
 
       {:error, reason} ->
         {:error, {:invalid_argument, "Invalid reference: #{reason}"}}
+    end
+  end
+
+  # Removal action - what deleting the release would take with it and the
+  # sentences that say so, read before the person confirms; the delete
+  # sends back what was shown and takes only that (`Compendium.Cascade`).
+  def handle(%Context{} = ctx, %{"action" => "removal", "reference" => reference}) do
+    case Compendium.removal_preview(ctx, reference) do
+      {:error, reason} when reason in [:not_found, :bundled] -> not_removable(reference, reason)
+      answer -> answer
     end
   end
 
@@ -819,10 +835,10 @@ defmodule Compendium.Providers.Entry do
 
   # Discover action - list entries on the configured registry (cyfr.run
   # REST API), the one this deployment names (CYFR_REGISTRY_URL).
-  def handle(%Context{} = ctx, %{"action" => "discover"} = args) do
+  def handle(%Context{}, %{"action" => "discover"} = args) do
     params = %{namespace: args["namespace"], kind: args["kind"]}
 
-    case Compendium.Registry.Client.discover(ctx, params) do
+    case Compendium.Registry.Client.discover(params) do
       {:ok, result} ->
         {:ok, result}
 
@@ -832,9 +848,6 @@ defmodule Compendium.Providers.Entry do
         )
 
         {:error, Shared.refusal(err)}
-
-      {:error, {:corrupt, :registry_credential}} = corrupt ->
-        corrupt
     end
   end
 
@@ -924,9 +937,9 @@ defmodule Compendium.Providers.Entry do
   end
 
   # The local rows beside cyfr.run's, as `source` asks.
-  defp search_with(ctx, filters, source, local_result) do
+  defp search_with(filters, source, local_result) do
     if source != "local" do
-      case Compendium.Registry.Client.search(ctx, filters) do
+      case Compendium.Registry.Client.search(filters) do
         {:ok, remote} ->
           if local_result do
             merge_search_results(local_result, remote)
@@ -966,8 +979,7 @@ defmodule Compendium.Providers.Entry do
     end
   end
 
-  # Why the registry's half of a search is missing: the registry's refusal,
-  # or a stored push token that does not open (no request was sent).
+  # Why the registry's half of a search is missing: the registry's refusal.
   defp remote_search_refusal(%Errors{} = err) do
     Logger.error(
       "[Compendium.Providers.Entry] REGISTRY SEARCH FAILED — #{Errors.to_log_string(err)}. " <>
@@ -976,9 +988,6 @@ defmodule Compendium.Providers.Entry do
 
     Shared.refusal(err)
   end
-
-  defp remote_search_refusal({:corrupt, :registry_credential} = corrupt),
-    do: Prima.Refusal.classify(corrupt)
 
   # A refusal's message ends with one full stop: a hint already brings its own.
   defp sentence(message) do
@@ -1164,95 +1173,28 @@ defmodule Compendium.Providers.Entry do
     end
   end
 
-  # Shared OCI pull logic used by both explicit OCI refs and converted entry refs.
+  # Shared OCI pull logic used by both explicit OCI refs and converted
+  # entry refs. A pull's refusal reads as itself: the OCI path reads the
+  # caller's credential for each request and says when the registry
+  # refused it (`Compendium.OCI.Errors.actionable_hint/1`), or when it
+  # could not be read.
   defp do_oci_pull(ctx, reference) do
+    with {:ok, ref} <- oci_reference(reference),
+         :ok <- Compendium.RegistryHost.validate_host(ref.registry),
+         {:ok, result} <- Compendium.OCI.Client.pull(ctx, reference) do
+      if result[:warning],
+        do: Logger.warning("[Compendium.Providers.Entry] #{result.warning}")
+
+      maybe_auto_pull_oci_deps(ctx, result)
+    end
+  end
+
+  defp oci_reference(reference) do
     case Compendium.OCI.Reference.parse(reference) do
-      {:ok, ref} ->
-        case Compendium.RegistryHost.validate_host(ref.registry) do
-          :ok ->
-            namespace_slug =
-              case String.split(ref.repository, "/", parts: 2) do
-                [slug | _] when slug != "" -> slug
-                _ -> ""
-              end
-
-            case Compendium.OCI.Auth.fetch_credential(
-                   Compendium.RegistryHost.canonical_host(),
-                   namespace_slug,
-                   ctx
-                 ) do
-              # A token that cannot be read is not a missing sign-in: the
-              # pull is refused rather than sent anonymously, where its 401
-              # would read as one. An outage passes; a damaged row does not,
-              # so it says what the person does about it instead.
-              {:error, :unavailable} ->
-                {:error, {:unavailable, "Your registry credential"}}
-
-              {:error, {:corrupt, :registry_credential}} = corrupt ->
-                corrupt
-
-              credential ->
-                oci_pull(ctx, reference, credential == :anonymous)
-            end
-
-          {:error, msg} ->
-            {:error, msg}
-        end
-
-      {:error, reason} ->
-        {:error, {:invalid_argument, "Invalid OCI reference: #{reason}"}}
+      {:ok, ref} -> {:ok, ref}
+      {:error, reason} -> {:error, {:invalid_argument, "Invalid OCI reference: #{reason}"}}
     end
   end
-
-  defp oci_pull(ctx, reference, anonymous?) do
-    if anonymous? do
-      Logger.warning(
-        "[Compendium.Providers.Entry] No credentials for #{Compendium.RegistryHost.canonical_host()} — " <>
-          "pull may fail for non-public entries. #{@sync}"
-      )
-    end
-
-    case Compendium.OCI.Client.pull(ctx, reference) do
-      {:ok, result} ->
-        if result[:warning],
-          do: Logger.warning("[Compendium.Providers.Entry] #{result.warning}")
-
-        result =
-          if anonymous? do
-            Map.put(
-              result,
-              :auth_note,
-              "You are pulling anonymously from #{Compendium.RegistryHost.canonical_host()}. " <>
-                "Private entries will not be accessible. #{@sync}"
-            )
-          else
-            result
-          end
-
-        maybe_auto_pull_oci_deps(ctx, result)
-
-      # This server's slot is not live: nothing was stored, whatever the
-      # pull's credentials, and the refusal reads as itself.
-      {:error, :not_owner} = refused ->
-        refused
-
-      {:error, reason} ->
-        if anonymous? do
-          {:error,
-           pull_failure_text(reason) <>
-             " — No credentials configured for #{Compendium.RegistryHost.canonical_host()}. " <>
-             @sync}
-        else
-          {:error, reason}
-        end
-    end
-  end
-
-  # A pull's refusal as the sentence the sign-in note follows. A typed
-  # refusal of the shared table, which `Compendium.OCI.Client.pull/2`
-  # answers as itself, reads as its sentence.
-  defp pull_failure_text(reason) when is_binary(reason), do: reason
-  defp pull_failure_text(reason), do: Sanctum.Refusals.render(reason)
 
   # Enrich an OCI pull result with auto-pulled dependencies.
   # After OCI pull, the entry should be in the local registry.
@@ -1615,9 +1557,13 @@ defmodule Compendium.Providers.Entry do
     shape
   end
 
-  # The delete's `shown`, as the registry takes it.
-  defp shown(nil), do: nil
+  # A release the registry will not uninstall (`Compendium.Registry.removable/5`),
+  # said the same way to the preview and to the delete.
+  defp not_removable(reference, :not_found), do: {:error, {:not_found, "Entry", reference}}
 
-  defp shown(%{"registrations" => ids, "answers" => answers}),
-    do: %{registrations: ids, answers: answers}
+  defp not_removable(reference, :bundled),
+    do:
+      {:error,
+       "#{reference} ships with the server and cannot be deleted — " <>
+         "edit it, or use action=reset to restore it"}
 end
