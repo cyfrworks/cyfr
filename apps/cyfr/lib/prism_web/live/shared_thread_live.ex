@@ -36,7 +36,7 @@ defmodule PrismWeb.SharedThreadLive do
   its only control is Archive: it has no leave. The composer's words,
   "Write to" the thread, are its box's label too.
 
-  Under the title, one switch, "Tell my Aqua about state changes", the
+  Under the title, one switch, "Tell my Aqua when a card or the canvas changes", the
   person's own (`shared_thread.tell_aqua`), drawn from their own entry
   among the people: on, any member's change to the thread's state, the
   person's own among them, reaches their Aqua. It stays out of `line/1`,
@@ -177,7 +177,30 @@ defmodule PrismWeb.SharedThreadLive do
   def handle_event("add", _params, %{assigns: %{adding?: true}} = socket),
     do: {:noreply, socket}
 
+  # An add asks first, on the panel's layer, with what it gives: the
+  # person added can open the tinctures shared with this chat. The ask
+  # overlays the chat, read whole at any width by keyboard and by touch.
   def handle_event("add", %{"person" => person}, socket) do
+    case person_name(person) do
+      {:ok, name} ->
+        {:noreply,
+         ask(socket, %{
+           title: "Add #{name} to this chat?",
+           sentence: "Someone you add can open the tinctures shared with this chat.",
+           label: "Add to chat",
+           event: "add_confirmed",
+           params: %{"person" => name}
+         })}
+
+      {:error, sentence} ->
+        {:noreply, put_flash(socket, :error, sentence)}
+    end
+  end
+
+  def handle_event("add_confirmed", _params, %{assigns: %{adding?: true}} = socket),
+    do: {:noreply, socket}
+
+  def handle_event("add_confirmed", %{"person" => person}, socket) do
     case person_name(person) do
       {:ok, name} -> {:noreply, add(socket, name)}
       {:error, sentence} -> {:noreply, put_flash(socket, :error, sentence)}
@@ -758,33 +781,35 @@ defmodule PrismWeb.SharedThreadLive do
           </div>
         </div>
 
-        <%!-- One line at every width, not wrapping: the chat below
-      follows its newest post through a narrowing only while this
-      header's height holds. Its note shows only while the switch is
-      pointed at or focused, adding no height at rest. --%>
+        <%!-- One line at every width, not wrapping, its words within a
+      phone's 288 pixels: the chat below follows its newest post through
+      a narrowing only while this header's height holds, so nothing more
+      is drawn here on point, focus or tap; the rest of what it means is
+      the switch's described-by text. --%>
         <button
           :if={@thread != nil and is_nil(@gone)}
           type="button"
           id="shared-tell-aqua"
           role="switch"
           aria-checked={to_string(tell_aqua?(assigns))}
+          aria-describedby="shared-tell-aqua-note"
           phx-click="tell_aqua"
           class={[
-            "peer truncate whitespace-nowrap rounded px-2 py-0.5 text-xs",
+            "truncate whitespace-nowrap rounded px-2 py-0.5 text-xs",
             if(tell_aqua?(assigns),
               do: "bg-blue-600 text-white",
               else: "border border-gray-700 text-gray-400 hover:bg-gray-800"
             )
           ]}
         >
-          Tell my Aqua about state changes
+          Tell my Aqua when a card or the canvas changes
         </button>
         <p
           :if={@thread != nil and is_nil(@gone)}
           id="shared-tell-aqua-note"
-          class="hidden truncate whitespace-nowrap text-xs text-gray-500 peer-hover:block peer-focus:block"
+          class="sr-only"
         >
-          A state change is a card's or the canvas's data changing; Aqua gets CYFR's note, never anyone's words.
+          Aqua gets CYFR's note that it changed, never anyone's words.
         </p>
 
         <form
@@ -916,7 +941,7 @@ defmodule PrismWeb.SharedThreadLive do
           :if={@thread != nil and is_nil(@gone) and not pair?(@thread)}
           id="shared-add"
           phx-submit="add"
-          class="peer flex gap-2"
+          class="flex gap-2"
         >
           <input
             type="text"
@@ -933,13 +958,6 @@ defmodule PrismWeb.SharedThreadLive do
             {if @adding?, do: "Adding…", else: "Add"}
           </button>
         </form>
-        <p
-          :if={@thread != nil and is_nil(@gone) and not pair?(@thread)}
-          id="shared-add-note"
-          class="hidden text-xs text-gray-500 peer-focus-within:block"
-        >
-          Someone you add can open the tinctures shared with this chat.
-        </p>
 
         <%!-- The chat is nested in the panel, whose page draws no flash of
            the chat's own: its messages are drawn here. --%>

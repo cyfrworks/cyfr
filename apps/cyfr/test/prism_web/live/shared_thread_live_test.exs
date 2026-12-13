@@ -371,15 +371,19 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     assert has_element?(pane, "#shared-people", waiting)
 
-    # Before an add, the pane says what it gives: the tinctures shared with
+    # An add asks first, saying what it gives: the tinctures shared with
     # this chat are the added person's to open.
-    assert has_element?(
-             pane,
-             "#shared-add-note",
-             "Someone you add can open the tinctures shared with this chat."
-           )
-
     pane |> form("#shared-add", %{"person" => "@#{carol.namespace}"}) |> render_submit()
+    render(panel)
+
+    assert ask_card(panel, "system-layer-panel") == %{
+             title: "Add #{carol.namespace} to this chat?",
+             sentence: "Someone you add can open the tinctures shared with this chat.",
+             label: "Add to chat"
+           }
+
+    assert seated(alice, thread) == Enum.sort([alice.user_id, bob.user_id])
+    answer_ask(panel, "system-layer-panel")
     render_async(pane, 5_000)
     assert seated(alice, thread) == Enum.sort([alice.user_id, bob.user_id, carol.user_id])
 
@@ -469,7 +473,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
              Sanctum.Tenancy.Users.display_name(instance, bob.user_id)
            )
 
-    for control <- ~w(#shared-rename #shared-invite #shared-leave #shared-add #shared-add-note),
+    for control <- ~w(#shared-rename #shared-invite #shared-leave #shared-add),
         do: refute(has_element?(pane, control), "a pair shows #{control}")
 
     refute has_element?(pane, "#shared-people button")
@@ -575,7 +579,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "one switch, Tell my Aqua about state changes, sets the person's own, off at first",
+  test "one switch, Tell my Aqua when a card or the canvas changes, sets the person's own, off at first",
        %{conn: conn, alice: alice, bob: bob, thread: thread} do
     instance = Arca.Test.SuiteBoot.instance()
     bob_id = bob.user_id
@@ -585,18 +589,23 @@ defmodule PrismWeb.SharedThreadLiveTest do
     assert has_element?(
              pane,
              ~s(#shared-tell-aqua[role="switch"][aria-checked="false"]),
-             "Tell my Aqua about state changes"
+             "Tell my Aqua when a card or the canvas changes"
            )
 
     assert length(Regex.scan(~r/role="switch"/, render(pane))) == 1
     refute render(pane) =~ "Other people's"
 
-    # It says what a state change is, and that what reaches Aqua is CYFR's
-    # note, not someone's words.
+    # Its words say what it does; its described-by text, drawn in no
+    # height, that what reaches Aqua is CYFR's note, not someone's words.
     assert has_element?(
              pane,
-             "#shared-tell-aqua-note",
-             "A state change is a card's or the canvas's data changing; Aqua gets CYFR's note, never anyone's words."
+             ~s(#shared-tell-aqua[aria-describedby="shared-tell-aqua-note"])
+           )
+
+    assert has_element?(
+             pane,
+             "#shared-tell-aqua-note.sr-only",
+             "Aqua gets CYFR's note that it changed, never anyone's words."
            )
 
     pane |> element("#shared-tell-aqua") |> render_click()

@@ -659,7 +659,7 @@ defmodule Aqua.Providers.ThreadsTest do
   test "the card tool says what Aqua is told of a canvas's change in each kind of thread: in a shared one only under the person's switch" do
     %{description: words} = Aqua.Providers.Card.definition()
     assert words =~ "in a shared thread"
-    assert words =~ "Tell my Aqua about state changes"
+    assert words =~ "Tell my Aqua when a card or the canvas changes"
     refute words =~ "Other people's"
   end
 
