@@ -201,6 +201,23 @@ defmodule Sanctum.SharedThreads do
   end
 
   @doc """
+  A thread's one name `name` (as `get/3` answers it) parted at what tells
+  it from another thread of its title `title`: `{head, tells}`, `head <>
+  tells` the name whole, `tells` its people and day (`""` when the title
+  alone names it, and for a pair, whose title is nil). A header too narrow
+  for the whole name cuts the head and keeps `tells` read.
+  """
+  @spec name_parts(String.t() | nil, String.t()) :: {String.t(), String.t()}
+  def name_parts(title, name) when is_binary(title) and is_binary(name) do
+    case String.split_at(name, String.length(title) + 1) do
+      {head, tells} when head == title <> "," and tells != "" -> {head, tells}
+      _whole -> {name, ""}
+    end
+  end
+
+  def name_parts(_title, name) when is_binary(name), do: {name, ""}
+
+  @doc """
   The name a share's card and the sharing sheet give `thread` (as `get/3`
   or `list/2` answer it) for `user_id`, who sits in it: a pair's other
   person, and a thread with people by its title, its other people and its

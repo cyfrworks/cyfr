@@ -925,7 +925,12 @@ defmodule PrismWeb.AquaPanelLive do
     case read_shared(socket, id) do
       {:ok, thread} ->
         socket
-        |> assign(:external, %{id: thread.id, kind: thread.kind, label: thread.name})
+        |> assign(:external, %{
+          id: thread.id,
+          kind: thread.kind,
+          title: thread.title,
+          label: thread.name
+        })
         |> assign(:to, pending_tab(socket.assigns, "chat"))
         |> assign(:pending, nil)
         |> assign(:showing, "thread")
@@ -1027,7 +1032,7 @@ defmodule PrismWeb.AquaPanelLive do
   defp reread(socket, id) do
     case PrismWeb.Ops.call_tool(socket, "shared_thread/get", %{"thread" => id}) do
       {:ok, %{status: "active"} = thread} ->
-        update(socket, :external, &%{&1 | label: thread.name})
+        update(socket, :external, &%{&1 | title: thread.title, label: thread.name})
 
       {:ok, _archived} ->
         socket |> drop_external() |> assign(:error, "That thread has been archived.")
@@ -2098,13 +2103,7 @@ defmodule PrismWeb.AquaPanelLive do
           </button>
           <span class="aqua-panel-orb" aria-hidden="true"></span>
           <%= if @external do %>
-            <span
-              id="aqua-panel-external-name"
-              class="min-w-0 line-clamp-2 break-words text-sm font-semibold"
-              title={@external.label}
-            >
-              {@external.label}
-            </span>
+            <.external_name external={@external} />
             <span
               :if={@external.kind == "pair"}
               class="shrink-0 text-[10px] text-text-muted"
@@ -2442,6 +2441,30 @@ defmodule PrismWeb.AquaPanelLive do
   defp chat_line?(row), do: is_map_key(row, :chat)
 
   # Whom the box sends to now: an External thread on its chat tab, or Aqua.
+  # The open chat's name in the header: the title cut on its line, what
+  # tells it from another chat of its title (people, day) on the next
+  # (`Sanctum.SharedThreads.name_parts/2`), so a narrow header never cuts
+  # the part that tells two apart. Its text is the name whole.
+  attr :external, :map, required: true
+
+  defp external_name(assigns) do
+    {head, tells} =
+      Sanctum.SharedThreads.name_parts(assigns.external.title, assigns.external.label)
+
+    assigns = assign(assigns, head: head, tells: tells)
+
+    ~H"""
+    <span id="aqua-panel-external-name" class="flex min-w-0 flex-col" title={@external.label}><span class={[
+      "truncate text-sm font-semibold",
+      if(@tells == "", do: "leading-5", else: "leading-4")
+    ]}>{@head}</span><span
+      :if={@tells != ""}
+      id="aqua-panel-external-tells"
+      class="line-clamp-2 break-words text-[11px] leading-3 text-text-secondary"
+    >{@tells}</span></span>
+    """
+  end
+
   defp sends_to(%{label: label}, "chat"), do: label
   defp sends_to(_external, _to), do: "Aqua"
 

@@ -3876,6 +3876,40 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # The header holds its name in two lines at 320 by 480: the title cut
+    # on its own line and what tells it from another chat of that title
+    # (its people and day) on the next, so a long title never cuts the
+    # part that tells the two apart. The whole name stays its text.
+    test "two chats of one title: the header gives what tells the open one apart a line of its own",
+         %{conn: conn, user: user, team: team} do
+      {:ok, second} = Sanctum.SharedThreads.create(instance(), user.user_id, "Other")
+      {:ok, _} = Sanctum.SharedThreads.rename(instance(), user.user_id, second.id, team.title)
+      {:ok, %{name: name}} = Sanctum.SharedThreads.get(instance(), user.user_id, team.id)
+      tells = String.replace_prefix(name, team.title <> ",", "")
+      refute tells == name
+
+      {panel, _html} = open_panel(desktop!(conn))
+      panel |> element("#shared-thread-#{team.id} button") |> render_click()
+      external!(panel, team)
+
+      assert has_element?(panel, "#aqua-panel-external-name", name)
+      assert has_element?(panel, "#aqua-panel-external-name > span.truncate", team.title)
+      assert has_element?(panel, "#aqua-panel-external-tells.line-clamp-2", String.trim(tells))
+      refute has_element?(panel, "#aqua-panel-external-tells", team.title)
+
+      # A chat its title alone names has no second line.
+      panel |> element("#shared-thread-#{second.id} button") |> render_click()
+      {:ok, _} = Sanctum.SharedThreads.rename(instance(), user.user_id, second.id, "Lone")
+
+      wait_until(fn ->
+        render(panel) && has_element?(panel, "#aqua-panel-external-name", "Lone")
+      end)
+
+      refute has_element?(panel, "#aqua-panel-external-tells")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # Today has a name before its row: the daily button reads the title
     # the day's making will write, never blank.
     test "the daily button names today before today's thread is made", %{conn: conn, me: me} do
