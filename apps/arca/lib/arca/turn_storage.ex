@@ -1666,15 +1666,13 @@ defmodule Arca.TurnStorage do
   # ended: the thread's state asked again. A turn of the workspace thread
   # itself that ended without a report of its own records how its work
   # ended first (`ending/2`): an `error` report with its error as the
-  # summary, or `stopped` with none. A thread whose work has ended reads
-  # how it ended (`workspace_outcome`) and is left as it is; one that
-  # reads anything else is still at it, a pause's `stopped` among them
-  # (`work!/3`).
+  # summary, or `stopped` with none. Whether work ends is read from the
+  # work's own rows by the one rule (`work!/3`), never from the state the
+  # thread last wrote: a pause reads `stopped` as an ended work does.
   # arca:db-raise-ok inside the caller's transaction
   defp ended_work!(%Prima.Actor{athanor_id: athanor_id} = actor, %Turn{} = turn, status, attrs) do
     case work_of(athanor_id, thread!(athanor_id, turn.thread_id)) do
-      %Thread{id: id, workspace_state: state, workspace_outcome: outcome} = workspace
-      when id == turn.thread_id and state != outcome ->
+      %Thread{id: id} = workspace when id == turn.thread_id ->
         ending =
           if page_call?(athanor_id, turn) or reported?(athanor_id, workspace.id, turn.id),
             do: :none,
@@ -1699,11 +1697,10 @@ defmodule Arca.TurnStorage do
               else: settle_work!(actor, ended_as!(athanor_id, workspace, "error"))
         end
 
-      %Thread{workspace_state: state, workspace_outcome: outcome} = workspace
-      when state != outcome ->
+      %Thread{} = workspace ->
         settle_work!(actor, workspace)
 
-      _finished_or_none ->
+      nil ->
         :ok
     end
   end
