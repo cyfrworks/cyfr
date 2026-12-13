@@ -590,6 +590,70 @@ defmodule PrismWeb.CompendiumLiveTest do
            )
   end
 
+  # The owner's optional dependencies missing and its note are the
+  # receipt's too, beside the reference it resolved.
+  test "a pull's receipt names its optional dependencies missing and the owner's note",
+       %{conn: conn} do
+    {view, _html} = expanded_html(conn)
+
+    send(
+      view.pid,
+      {:pull_complete, "r:acme.asked",
+       {:ok,
+        %{
+          entry_ref: "r:acme.actual:2.3.0",
+          optional_missing: ["t:acme.optional:2.0.0"],
+          warning: "Check this copy"
+        }}}
+    )
+
+    assert has_element?(view, ~s([data-test="pull-receipt"]), "Pulled actual 2.3.0.")
+
+    assert has_element?(
+             view,
+             ~s([data-test="pull-receipt-optional"]),
+             "Optional dependency not here: optional 2.0.0."
+           )
+
+    assert has_element?(view, ~s([data-test="pull-receipt-note"]), "Check this copy")
+  end
+
+  # Two pulls may run at once: each answer keeps its own receipt, the
+  # first's failed dependency still said when the second lands, and each
+  # is dismissed on its own.
+  test "two pulls each keep their own receipt, and each is dismissed on its own", %{conn: conn} do
+    {view, _html} = expanded_html(conn)
+
+    send(
+      view.pid,
+      {:pull_complete, "r:acme.first",
+       {:ok, %{entry_ref: "r:acme.first:1.0.0", failed_pulls: ["r:acme.geo:2.0.0"]}}}
+    )
+
+    send(view.pid, {:pull_complete, "r:acme.second", {:ok, %{entry_ref: "r:acme.second:3.0.0"}}})
+
+    assert has_element?(view, ~s([data-test="pull-receipt"]), "Pulled first 1.0.0.")
+    assert has_element?(view, ~s([data-test="pull-receipt"]), "Pulled second 3.0.0.")
+    assert has_element?(view, ~s([data-test="pull-receipt-failed"]), "geo 2.0.0")
+
+    view
+    |> element(~s([data-receipt="r:acme.second:3.0.0"] button[phx-click="dismiss_receipt"]))
+    |> render_click()
+
+    refute has_element?(view, ~s([data-test="pull-receipt"]), "Pulled second 3.0.0.")
+    assert has_element?(view, ~s([data-test="pull-receipt-failed"]), "geo 2.0.0")
+  end
+
+  # A pull is pressed on a row far down the list: its receipt stands in
+  # the screen's own fixed place, seen wherever the page is scrolled.
+  test "a pull's receipt stands fixed on the screen, wherever the page is scrolled",
+       %{conn: conn} do
+    {view, _html} = expanded_html(conn)
+    send(view.pid, {:pull_complete, "r:acme.asked", {:ok, %{entry_ref: "r:acme.asked:1.0.0"}}})
+
+    assert has_element?(view, ~s(#pull-receipts.fixed [data-test="pull-receipt"]), "asked 1.0.0")
+  end
+
   test "a list of entries that cannot be read is said as that, never as no entries", %{
     conn: conn,
     ctx: ctx

@@ -774,7 +774,7 @@ defmodule CyfrWeb.ContextGuardTest do
       {conn, _token, _hash} = signed_in(conn, test_user())
       {view, _html} = mount_athanor(conn, "/compendium")
 
-      pulled = fn -> :sys.get_state(view.pid).socket.assigns.pull_receipt end
+      pulled = fn -> :sys.get_state(view.pid).socket.assigns.pull_receipts end
       answer = fn ref -> {:ok, %{entry_ref: ref}} end
 
       elsewhere = {"ath_elsewhere", DateTime.utc_now()}
@@ -785,7 +785,7 @@ defmodule CyfrWeb.ContextGuardTest do
       )
 
       _ = render(view)
-      assert pulled.() == nil
+      assert pulled.() == []
 
       here = ContextGuard.capture(:sys.get_state(view.pid).socket)
 
@@ -795,7 +795,7 @@ defmodule CyfrWeb.ContextGuardTest do
       )
 
       _ = render(view)
-      assert %{entry: "r:local.b:1.0.0"} = pulled.()
+      assert [%{receipt: %{entry: "r:local.b:1.0.0"}}] = pulled.()
     end
   end
 
