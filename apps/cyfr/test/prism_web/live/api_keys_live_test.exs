@@ -183,6 +183,8 @@ defmodule PrismWeb.ApiKeysLiveTest do
     assert still == replacement.id
     refute html =~ "The API key nightly is revoked."
     assert html =~ "no longer"
+    # The owner's sentence is the whole notice: nothing over it says it failed.
+    refute html =~ "Failed to revoke"
   end
 
   test "a key's Created is shown in the person's own zone", %{conn: conn} do
