@@ -135,3 +135,31 @@ func TestDestroyAsk_AnUnmarkedOperationIsAskedNothing(t *testing.T) {
 		t.Fatalf("%d calls, want 1", srv.count())
 	}
 }
+
+// Revoking a share and removing a sign-in app are a person's own acts,
+// which the home refuses to a key (the interactive consent class): at a
+// terminal the command line asks nothing first, and the home's refusal is
+// the first thing the person reads.
+func TestDestroyAsk_APersonsOwnActIsRefusedBeforeAnyAsk(t *testing.T) {
+	for _, call := range []struct{ tool, args string }{
+		{"share", `{"action":"revoke","share_id":"shr_1","expected":{"audience":"everyone"}}`},
+		{"oauth", `{"action":"delete_client","provider":"google","id":"opc_1"}`},
+	} {
+		t.Run(call.tool, func(t *testing.T) {
+			term := onDestroyTerminal(t, true)
+			srv := newCLIServer(t, "", "error:-32001")
+			term.lines <- []byte("never typed")
+
+			out, err := runCLI(t, srv, "call", call.tool, call.args)
+			if strings.Contains(out, "Type the") {
+				t.Errorf("asked before the home answered: %q", out)
+			}
+			if srv.count() != 1 {
+				t.Fatalf("%d calls, want the one the home refuses", srv.count())
+			}
+			if err == nil || !strings.Contains(err.Error(), "answered -32001") {
+				t.Errorf("err = %v, want the home's refusal", err)
+			}
+		})
+	}
+}

@@ -1709,6 +1709,39 @@ defmodule Sanctum.VaultTest do
       assert {:ok, %{shares: [%{id: ^again_id}], affected: []}} = Vault.delete(ctx, other.id)
     end
 
+    for act <- [:revoke, :delete] do
+      test "a #{act} names each share it ended by the audience of the row it revoked, read in " <>
+             "its own transaction: a share moved after an earlier read is named where it went",
+           %{ctx: ctx, terry: terry, view: view, share: share} do
+        traders = Cyfr.Test.ShareFixtures.thread!([terry.user.id])
+        moved = %{audience: "thread", thread_id: traders.id}
+        named = Sanctum.Shares.audience_named(ctx, moved)
+
+        race!(
+          fn meta -> meta.source == "shares" and String.starts_with?(meta.query, "SELECT") end,
+          fn ->
+            {:ok, _} =
+              Arca.Shares.set_audience(
+                terry.actor,
+                share.id,
+                %{audience: "everyone", thread_id: nil},
+                moved
+              )
+          end
+        )
+
+        assert {:ok, %{shares: [%{audience: ^named}]}} =
+                 apply(Vault, unquote(act), [ctx, view.id])
+
+        assert Process.get(:rebind_race) == :fired
+
+        assert {:ok, %{status: "revoked", audience: "thread", thread_id: thread_id}} =
+                 Arca.Shares.get(terry.actor, share.id)
+
+        assert thread_id == traders.id
+      end
+    end
+
     test "a revoke whose read of the answers fails after its commit answers the revocation, " <>
            "its uses unread, never an error",
          %{ctx: ctx, terry: terry, view: view, share: share} do
