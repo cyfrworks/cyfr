@@ -21,6 +21,16 @@ defmodule Compendium.DesktopTest do
   describe "an app's request" do
     test "names a person-only act with arguments its declaration takes, previewed as it runs",
          %{ctx: ctx} do
+      # The reagent the schedule runs is there: its owner checks it before
+      # the person is asked, as the create does.
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{name: "digest", version: "1.0.0", description: "Digest"},
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
+
       args = %{
         "name" => "digest",
         "cron_expression" => "0 8 * * *",
