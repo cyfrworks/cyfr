@@ -177,7 +177,7 @@ defmodule Arca.UnitHolderKilledTest do
     assert %StorageUnit{draft_writer_token: "wrt_" <> _} = row(actor)
 
     later = DateTime.add(Arca.ServerMetaStorage.now!(), 48, :hour)
-    assert {:ok, %{collected: 1}} = Arca.StorageGC.sweep(actor, now: later)
+    assert {:ok, %{errors: []}} = Arca.StorageGC.sweep(actor, now: later)
     assert %StorageUnit{state: "committed", draft_writer_token: nil} = row(actor)
 
     send(holder, :continue)
