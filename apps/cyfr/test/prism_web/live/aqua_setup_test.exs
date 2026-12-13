@@ -160,7 +160,13 @@ defmodule PrismWeb.AquaSetupTest do
     ]
 
     assert {:ok, %{accepted: true, admitted: :turn, turn_id: turn_id}} =
-             Aqua.Runner.send_message(person, thread.id, Fixture.message(script, "@aqua hello"))
+             Aqua.Runner.send_message(
+               person,
+               thread.id,
+               Fixture.message(script, "@aqua hello"),
+               :no_chat,
+               []
+             )
 
     wait_until(
       fn ->
@@ -289,7 +295,13 @@ defmodule PrismWeb.AquaSetupTest do
     ]
 
     assert {:ok, %{accepted: true, admitted: :turn, turn_id: turn_id}} =
-             Aqua.Runner.send_message(person, thread.id, Fixture.message(script, "@aqua hello"))
+             Aqua.Runner.send_message(
+               person,
+               thread.id,
+               Fixture.message(script, "@aqua hello"),
+               :no_chat,
+               []
+             )
 
     wait_until(
       fn ->

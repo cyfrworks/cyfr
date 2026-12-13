@@ -63,7 +63,7 @@ defmodule Aqua.SeedContractTest do
     storage.delete storage.list storage.read
     system.status
     thread.events thread.post thread.search
-    threads.list threads.page threads.put threads.read threads.state
+    threads.list threads.page threads.put threads.read threads.search threads.state
     workspace.canvas workspace.list workspace.open workspace.report
   )
 
@@ -91,7 +91,7 @@ defmodule Aqua.SeedContractTest do
     {:ok, soul} = Aqua.Files.Agent.parse("aqua", File.read!(soul_file()))
 
     assert soul.tools == @shipped_tools
-    assert length(soul.tools) == 103
+    assert length(soul.tools) == 104
     # The browser's switch is the person's alone: no member is offered it.
     refute "browser.turn_on" in soul.tools
   end

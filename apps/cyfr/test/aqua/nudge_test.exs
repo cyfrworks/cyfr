@@ -394,7 +394,7 @@ defmodule Aqua.NudgeTest do
     {:ok, today} = Aqua.Day.current(ctx)
 
     assert {:ok, %{admitted: :turn, turn_id: persons}} =
-             Aqua.Runner.send_message(ctx, today.id, "What is on today?")
+             Aqua.Runner.send_message(ctx, today.id, "What is on today?", :no_chat, [])
 
     assert_receive {:scripted_probe, player, _}, 60_000
     on_exit(fn -> send(player, :continue) end)
@@ -702,7 +702,7 @@ defmodule Aqua.NudgeTest do
     assert tick(ctx) == %{}
 
     assert {:ok, %{turn_id: later}} =
-             Aqua.Runner.send_message(ctx, today.id, "Anything for me?")
+             Aqua.Runner.send_message(ctx, today.id, "Anything for me?", :no_chat, [])
 
     await_status(ctx, later, "completed")
     assert ids(posts(ctx, today.id)) == [post.id]
@@ -717,7 +717,7 @@ defmodule Aqua.NudgeTest do
     {:ok, today} = Aqua.Day.current(ctx)
 
     assert {:ok, %{turn_id: persons}} =
-             Aqua.Runner.send_message(ctx, today.id, "What is on today?")
+             Aqua.Runner.send_message(ctx, today.id, "What is on today?", :no_chat, [])
 
     assert_receive {:scripted_probe, player, _}, 60_000
     on_exit(fn -> send(player, :continue) end)
@@ -812,16 +812,34 @@ defmodule Aqua.NudgeTest do
     elem(Threads.get(actor(ctx), thread.id), 1)
   end
 
+  # A workspace thread with its opening, as every one has: this one its
+  # person's own, asked beside no chat, and ended.
   defp workspace!(ctx, title, state) do
-    Arca.Repo.insert!(%Thread{
-      id: Prima.UUID7.generate_id("thread"),
-      athanor_id: ctx.athanor_id,
-      created_by: ctx.user_id,
-      kind: "workspace",
-      title: title,
-      workspace_state: state,
-      workspace_outcome: if(state != "open", do: state)
-    })
+    thread =
+      Arca.Repo.insert!(%Thread{
+        id: Prima.UUID7.generate_id("thread"),
+        athanor_id: ctx.athanor_id,
+        created_by: ctx.user_id,
+        kind: "workspace",
+        title: title,
+        workspace_state: state,
+        workspace_outcome: if(state != "open", do: state)
+      })
+
+    {:ok, _opening} =
+      Arca.Instance.bind(ctx.instance, fn ->
+        Arca.Repo.locking_transaction(fn ->
+          Threads.insert_message!(actor(ctx), thread, %{
+            kind: "opening",
+            author: ctx.user_id,
+            sent_by: "person",
+            status: "error",
+            content: title
+          })
+        end)
+      end)
+
+    thread
   end
 
   # The person's answer in `thread`: their canvas dismisses each card that
@@ -918,5 +936,127 @@ defmodule Aqua.NudgeTest do
       )
 
     {:ok, _} = Aqua.Files.Index.sync(ctx)
+  end
+
+  test "a quiet workspace's nudge is bound to the chat its opening was asked beside", %{
+    ctx: ctx,
+    daily: daily
+  } do
+    other = Cyfr.Test.ShareFixtures.person!("Bo")
+    board = Cyfr.Test.ShareFixtures.thread!([other.user.id, ctx.user_id], "Bo studio")
+    {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
+    {:ok, _} = Sanctum.SharedThreads.post(Instances.a(), other.user.id, dm.id, "private-bird-312")
+    beside = %{"shared_thread_id" => board.id, "title" => "Bo studio"}
+
+    script!([
+      call("o", "workspace", %{
+        "action" => "open",
+        "title" => "Studio report",
+        "ask" => "What did Bo say?"
+      }),
+      reply("Working."),
+      reply("On it."),
+      call("l", "threads", %{"action" => "list"}),
+      call("rd", "threads", %{"action" => "read", "thread" => dm.id}),
+      reply("Noted.")
+    ])
+
+    {:ok, %{turn_id: id}} =
+      Aqua.Runner.send_message(
+        ctx,
+        daily.id,
+        "Have the workspace report on this chat.",
+        {:beside, beside},
+        []
+      )
+
+    await_status(ctx, id, "completed")
+    [workspace] = Threads.list(actor(ctx), kind: "workspace")
+    assert {:ok, %{"applied" => 1}} = Crew.drain(Instances.a(), ctx.athanor_id)
+    opening = Enum.find(rows(ctx, workspace.id), &(&1.kind == "opening"))
+    await_status(ctx, opening.turn_id, "completed")
+    assert state(ctx, workspace.id) == "open"
+    :ok = aged!(ctx)
+    assert %{"opened" => 1} = tick(ctx)
+    [%{turn_id: continuation}] = nudges(ctx, workspace.id)
+    await_status(ctx, continuation, "completed")
+    {:ok, afterwards} = Tape.turn(ctx, continuation)
+
+    results =
+      for r <- rows(ctx, afterwards.thread_id),
+          r.kind == "tool_result",
+          r.turn_id == continuation,
+          do: r.content
+
+    refute inspect(results) =~ "private-bird-312"
+    assert Tape.asked_beside(afterwards) == beside
+  end
+
+  test "a waiting workspace's reminder is bound to the chat its opening was asked beside", %{
+    ctx: ctx,
+    daily: daily
+  } do
+    other = Cyfr.Test.ShareFixtures.person!("Bo")
+    board = Cyfr.Test.ShareFixtures.thread!([other.user.id, ctx.user_id], "Bo studio")
+    {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
+    {:ok, _} = Sanctum.SharedThreads.post(Instances.a(), other.user.id, dm.id, "private-bird-312")
+    beside = %{"shared_thread_id" => board.id, "title" => "Bo studio"}
+
+    script!([
+      call("o", "workspace", %{
+        "action" => "open",
+        "title" => "Studio report",
+        "ask" => "What did Bo say?"
+      }),
+      reply("Working."),
+      call("c", "card", %{
+        "action" => "put",
+        "cards" => [%{"title" => "Which day?", "asks" => "words"}]
+      }),
+      call("r", "workspace", %{
+        "action" => "report",
+        "outcome" => "done",
+        "summary" => "Asked the day."
+      }),
+      reply("Asked."),
+      reply("Waiting."),
+      call("l", "threads", %{"action" => "list"}),
+      call("rd", "threads", %{"action" => "read", "thread" => dm.id}),
+      reply("Noted.")
+    ])
+
+    {:ok, %{turn_id: id}} =
+      Aqua.Runner.send_message(
+        ctx,
+        daily.id,
+        "Have the workspace report on this chat.",
+        {:beside, beside},
+        []
+      )
+
+    await_status(ctx, id, "completed")
+    [workspace] = Threads.list(actor(ctx), kind: "workspace")
+    assert {:ok, %{"applied" => 1}} = Crew.drain(Instances.a(), ctx.athanor_id)
+    opening = Enum.find(rows(ctx, workspace.id), &(&1.kind == "opening"))
+    await_status(ctx, opening.turn_id, "completed")
+    assert state(ctx, workspace.id) == "needs_you"
+    assert {:ok, %{"applied" => 1}} = Crew.drain(Instances.a(), ctx.athanor_id)
+    {:ok, today} = Aqua.Day.current(ctx)
+    report = Enum.find(rows(ctx, today.id), &(&1.kind == "report"))
+    await_status(ctx, report.turn_id, "completed")
+    :ok = aged!(ctx)
+    assert %{"reminded:opened" => 1} = tick(ctx)
+    [%{turn_id: continuation}] = posts(ctx, today.id)
+    await_status(ctx, continuation, "completed")
+    {:ok, afterwards} = Tape.turn(ctx, continuation)
+
+    results =
+      for r <- rows(ctx, afterwards.thread_id),
+          r.kind == "tool_result",
+          r.turn_id == continuation,
+          do: r.content
+
+    refute inspect(results) =~ "private-bird-312"
+    assert Tape.asked_beside(afterwards) == beside
   end
 end

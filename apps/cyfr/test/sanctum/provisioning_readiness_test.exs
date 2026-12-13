@@ -91,7 +91,8 @@ defmodule Sanctum.ProvisioningReadinessTest do
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
     _held = held_elsewhere!(own.id)
 
-    assert {:error, :not_provisioned} = Aqua.Runner.send_message(ctx, thread.id, "@aqua hello")
+    assert {:error, :not_provisioned} =
+             Aqua.Runner.send_message(ctx, thread.id, "@aqua hello", :no_chat, [])
 
     # Before acceptance: the thread holds no message, so nothing was taken
     # in and left to fail later.

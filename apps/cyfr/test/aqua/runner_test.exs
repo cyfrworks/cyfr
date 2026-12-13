@@ -327,13 +327,15 @@ defmodule Aqua.RunnerTest do
     ctx: ctx,
     thread: thread
   } do
-    assert {:error, :empty} = Runner.send_message(ctx, thread.id, "   ")
+    assert {:error, :empty} = Runner.send_message(ctx, thread.id, "   ", :no_chat, [])
 
     assert {:error, :message_too_long} =
-             Runner.send_message(ctx, thread.id, String.duplicate("x", 33_000))
+             Runner.send_message(ctx, thread.id, String.duplicate("x", 33_000), :no_chat, [])
 
     stranger = %{ctx | user_id: "usr_nobody"}
-    assert {:error, :not_member} = Runner.send_message(stranger, thread.id, "@aqua hi")
+
+    assert {:error, :not_member} =
+             Runner.send_message(stranger, thread.id, "@aqua hi", :no_chat, [])
 
     # An athanor whose Aqua cannot be seeded yet, another attempt holding
     # its claim (`Aqua.Files.Seed`), refuses an addressed send before any row.
@@ -351,7 +353,7 @@ defmodule Aqua.RunnerTest do
       )
 
     assert {:error, :not_provisioned} =
-             Runner.send_message(fresh_ctx, fresh_thread.id, "@aqua hi")
+             Runner.send_message(fresh_ctx, fresh_thread.id, "@aqua hi", :no_chat, [])
 
     assert [] = Threads.messages(Sanctum.Context.actor(fresh_ctx), fresh_thread.id)
 
@@ -365,7 +367,7 @@ defmodule Aqua.RunnerTest do
     script!([reply("hello back")])
 
     assert {:ok, %{accepted: true, turn_id: turn_id, admitted: :turn, replayed: false} = sent} =
-             Runner.send_message(ctx, thread.id, "@aqua say hello", client_id: "c-1")
+             Runner.send_message(ctx, thread.id, "@aqua say hello", :no_chat, client_id: "c-1")
 
     assert_receive %ThreadEvent{kind: :turn_starting, data: user}, 5_000
     assert user == ctx.user_id
@@ -377,7 +379,7 @@ defmodule Aqua.RunnerTest do
 
     # The same client id answers the same identity, and writes nothing new.
     assert {:ok, %{message_id: mid, turn_id: ^turn_id, replayed: true}} =
-             Runner.send_message(ctx, thread.id, "@aqua say hello", client_id: "c-1")
+             Runner.send_message(ctx, thread.id, "@aqua say hello", :no_chat, client_id: "c-1")
 
     assert mid == sent.message_id
     assert %{running: false, queued: 0} = Runner.state(Instances.a(), thread.id, ctx.athanor_id)
@@ -413,7 +415,7 @@ defmodule Aqua.RunnerTest do
       assert {:error, :tool_policy_retired} = Aqua.Files.Index.snapshot(ctx, "aqua")
 
       assert {:ok, %{admitted: :turn, turn_id: turn_id}} =
-               Runner.send_message(ctx, thread.id, "hello")
+               Runner.send_message(ctx, thread.id, "hello", :no_chat, [])
 
       assert_receive %ThreadEvent{kind: :turn_finished}, 60_000
       line = Prima.AgentRef.tool_policy_retired()
@@ -453,7 +455,7 @@ defmodule Aqua.RunnerTest do
       script!([reply("hello back")])
 
       assert {:ok, %{admitted: :turn, turn_id: turn_id}} =
-               Runner.send_message(ctx, thread.id, "hello")
+               Runner.send_message(ctx, thread.id, "hello", :no_chat, [])
 
       assert_receive %ThreadEvent{kind: :turn_finished}, 60_000
 
@@ -495,11 +497,11 @@ defmodule Aqua.RunnerTest do
   } do
     script!([{:probe, self()}, reply("first"), reply("steered")])
 
-    {:ok, %{turn_id: first}} = Runner.send_message(ctx, thread.id, "@aqua go")
+    {:ok, %{turn_id: first}} = Runner.send_message(ctx, thread.id, "@aqua go", :no_chat, [])
     assert_receive {:scripted_probe, worker, _}, 30_000
 
     assert {:ok, %{admitted: :steer, turn_id: ^first}} =
-             Runner.send_message(ctx, thread.id, "@aqua also this")
+             Runner.send_message(ctx, thread.id, "@aqua also this", :no_chat, [])
 
     assert %{running: true, queued: 0} = Runner.state(Instances.a(), thread.id, ctx.athanor_id)
 
@@ -518,16 +520,88 @@ defmodule Aqua.RunnerTest do
     assert %{turn_id: ^first} = Enum.find(rows, &(&1.content == "steered"))
   end
 
+  test "a running turn asked beside a chat is steered only by a send beside the same chat: one beside another chat, or none, is a turn of its own",
+       %{ctx: ctx, thread: thread} do
+    script!([{:probe, self()}, reply("about a"), reply("about b"), reply("about none")])
+    room_a = %{"shared_thread_id" => "sth_a", "title" => "A"}
+    room_b = %{"shared_thread_id" => "sth_b", "title" => "B"}
+
+    {:ok, %{turn_id: beside_a}} =
+      Runner.send_message(ctx, thread.id, "@aqua go", {:beside, room_a}, [])
+
+    assert_receive {:scripted_probe, worker, _}, 30_000
+
+    assert {:ok, %{admitted: :steer, turn_id: ^beside_a}} =
+             Runner.send_message(ctx, thread.id, "@aqua and here too", {:beside, room_a}, [])
+
+    assert {:ok, %{admitted: :turn, turn_id: beside_b}} =
+             Runner.send_message(ctx, thread.id, "@aqua what about B?", {:beside, room_b}, [])
+
+    assert {:ok, %{admitted: :turn, turn_id: beside_none}} =
+             Runner.send_message(ctx, thread.id, "@aqua and in general?", :no_chat, [])
+
+    assert Enum.uniq([beside_a, beside_b, beside_none]) == [beside_a, beside_b, beside_none]
+
+    send(worker, :continue)
+
+    wait_until(fn ->
+      match?(%{running: false, queued: 0}, Runner.state(Instances.a(), thread.id, ctx.athanor_id))
+    end)
+
+    rows = Threads.messages(Sanctum.Context.actor(ctx), thread.id)
+    assert %{turn_id: ^beside_a} = Enum.find(rows, &(&1.content == "@aqua and here too"))
+    assert %{turn_id: ^beside_b} = Enum.find(rows, &(&1.content == "@aqua what about B?"))
+    assert %{turn_id: ^beside_none} = Enum.find(rows, &(&1.content == "@aqua and in general?"))
+  end
+
+  test "a queued question keeps the chat it was asked beside when a send beside another chat arrives: each is a turn of its own",
+       %{ctx: ctx, thread: thread} do
+    script!([{:probe, self()}, reply("first"), reply("about a"), reply("about b")])
+    room_a = %{"shared_thread_id" => "sth_a", "title" => "A"}
+    room_b = %{"shared_thread_id" => "sth_b", "title" => "B"}
+
+    {:ok, %{turn_id: first}} = Runner.send_message(ctx, thread.id, "@aqua go", :no_chat, [])
+    assert_receive {:scripted_probe, worker, _}, 30_000
+
+    assert {:ok, %{admitted: :turn, turn_id: beside_a}} =
+             Runner.send_message(
+               ctx,
+               thread.id,
+               "@aqua what did Pell say?",
+               {:beside, room_a},
+               []
+             )
+
+    assert {:ok, %{admitted: :turn, turn_id: beside_b}} =
+             Runner.send_message(ctx, thread.id, "@aqua and here?", {:beside, room_b}, [])
+
+    assert Enum.uniq([first, beside_a, beside_b]) == [first, beside_a, beside_b]
+    assert %{running: true, queued: 2} = Runner.state(Instances.a(), thread.id, ctx.athanor_id)
+
+    send(worker, :continue)
+
+    wait_until(fn ->
+      match?(%{running: false, queued: 0}, Runner.state(Instances.a(), thread.id, ctx.athanor_id))
+    end)
+
+    assert {:ok, %{status: "completed"} = a} = Tape.turn(ctx, beside_a)
+    assert {:ok, %{status: "completed"} = b} = Tape.turn(ctx, beside_b)
+    assert {:ok, none} = Tape.turn(ctx, first)
+    assert Jason.decode!(a.options)["room"] == room_a
+    assert Jason.decode!(b.options)["room"] == room_b
+    refute Map.has_key?(Jason.decode!(none.options), "room")
+  end
+
   test "the sender's line naming a crew member steers Aqua's running turn, and asks the member nothing",
        %{ctx: ctx, thread: thread} do
     member!(ctx, "planner")
     script!([{:probe, self()}, reply("first"), reply("first, and the planner")])
 
-    {:ok, %{turn_id: first}} = Runner.send_message(ctx, thread.id, "@aqua go")
+    {:ok, %{turn_id: first}} = Runner.send_message(ctx, thread.id, "@aqua go", :no_chat, [])
     assert_receive {:scripted_probe, worker, _}, 30_000
 
     assert {:ok, %{admitted: :steer, turn_id: ^first, message_id: line}} =
-             Runner.send_message(ctx, thread.id, "@planner also this")
+             Runner.send_message(ctx, thread.id, "@planner also this", :no_chat, [])
 
     assert {:ok, %{addressee: "aqua", status: nil, turn_id: ^first}} = Tape.message(ctx, line)
 
@@ -555,7 +629,7 @@ defmodule Aqua.RunnerTest do
       reply("Hello")
     ])
 
-    {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread.id, "@aqua go")
+    {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread.id, "@aqua go", :no_chat, [])
     assert_receive {:scripted_probe, worker, _}, 30_000
 
     wait_until(fn ->
@@ -615,7 +689,7 @@ defmodule Aqua.RunnerTest do
        ]}
     )
 
-    {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread.id, "@aqua fetch")
+    {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread.id, "@aqua fetch", :no_chat, [])
     assert_receive {:scripted_probe, worker, _}, 30_000
 
     wait_until(fn ->
@@ -652,7 +726,7 @@ defmodule Aqua.RunnerTest do
        ]}
     )
 
-    {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread.id, "@aqua fetch")
+    {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread.id, "@aqua fetch", :no_chat, [])
     assert_receive {:scripted_probe, worker, _}, 30_000
 
     wait_until(fn ->
@@ -690,17 +764,23 @@ defmodule Aqua.RunnerTest do
   test "a steer offered again is the same steer", %{ctx: ctx, thread: thread} do
     script!([{:probe, self()}, reply("done")])
 
-    {:ok, %{turn_id: first}} = Runner.send_message(ctx, thread.id, "@aqua go")
+    {:ok, %{turn_id: first}} = Runner.send_message(ctx, thread.id, "@aqua go", :no_chat, [])
     assert_receive {:scripted_probe, worker, _}, 30_000
 
     assert {:ok, %{admitted: :steer, turn_id: ^first, replayed: false, message_id: mid}} =
-             Runner.send_message(ctx, thread.id, "@aqua also this", client_id: "steer-1")
+             Runner.send_message(ctx, thread.id, "@aqua also this", :no_chat,
+               client_id: "steer-1"
+             )
 
     assert {:ok, %{admitted: :steer, turn_id: ^first, replayed: true, message_id: ^mid}} =
-             Runner.send_message(ctx, thread.id, "@aqua also this", client_id: "steer-1")
+             Runner.send_message(ctx, thread.id, "@aqua also this", :no_chat,
+               client_id: "steer-1"
+             )
 
     assert {:error, :client_id_reused} =
-             Runner.send_message(ctx, thread.id, "@aqua something else", client_id: "steer-1")
+             Runner.send_message(ctx, thread.id, "@aqua something else", :no_chat,
+               client_id: "steer-1"
+             )
 
     send(worker, :continue)
     assert_receive %ThreadEvent{kind: :turn_finished}, 60_000
@@ -731,7 +811,7 @@ defmodule Aqua.RunnerTest do
     other = api_line(ctx)
 
     assert {:ok, %{admitted: :turn, turn_id: second}} =
-             Runner.send_message(other, thread.id, "@aqua me too")
+             Runner.send_message(other, thread.id, "@aqua me too", :no_chat, [])
 
     assert second != turn.id
 
@@ -751,7 +831,7 @@ defmodule Aqua.RunnerTest do
        ]}
     )
 
-    {:ok, %{turn_id: first}} = Runner.send_message(ctx, thread.id, "@aqua go")
+    {:ok, %{turn_id: first}} = Runner.send_message(ctx, thread.id, "@aqua go", :no_chat, [])
 
     # A pause names its turn alone: an unknown outcome is the one pause.
     assert_receive %ThreadEvent{kind: :turn_paused, data: %{turn_id: ^first} = paused}, 60_000
@@ -764,7 +844,7 @@ defmodule Aqua.RunnerTest do
     assert {:ok, %{status: "paused"}} = Tape.turn(ctx, first)
 
     assert {:ok, %{admitted: :steer, turn_id: ^first}} =
-             Runner.send_message(ctx, thread.id, "@aqua go on")
+             Runner.send_message(ctx, thread.id, "@aqua go on", :no_chat, [])
 
     assert_receive %ThreadEvent{kind: :turn_finished}, 60_000
     assert {:ok, %{status: "completed"}} = Tape.turn(ctx, first)
@@ -783,7 +863,7 @@ defmodule Aqua.RunnerTest do
        ]}
     )
 
-    {:ok, %{turn_id: first}} = Runner.send_message(ctx, thread.id, "@aqua go")
+    {:ok, %{turn_id: first}} = Runner.send_message(ctx, thread.id, "@aqua go", :no_chat, [])
     assert_receive %ThreadEvent{kind: :turn_paused, data: %{turn_id: ^first}}, 60_000
 
     runner = Runner.whereis(Instances.a(), thread.id)
@@ -800,7 +880,7 @@ defmodule Aqua.RunnerTest do
     assert {:ok, %{status: "paused"}} = Tape.turn(ctx, first)
 
     assert {:ok, %{admitted: :steer, turn_id: ^first}} =
-             Runner.send_message(ctx, thread.id, "@aqua go on")
+             Runner.send_message(ctx, thread.id, "@aqua go on", :no_chat, [])
 
     assert_receive %ThreadEvent{kind: :turn_finished}, 60_000
     assert {:ok, %{status: "completed"}} = Tape.turn(ctx, first)
@@ -832,7 +912,9 @@ defmodule Aqua.RunnerTest do
              Runner.state(Instances.a(), thread.id, ctx.athanor_id)
 
     # The acknowledging line, and the turn goes on to its end.
-    assert {:ok, %{admitted: :steer}} = Runner.send_message(ctx, thread.id, "@aqua go on")
+    assert {:ok, %{admitted: :steer}} =
+             Runner.send_message(ctx, thread.id, "@aqua go on", :no_chat, [])
+
     assert_receive %ThreadEvent{kind: :turn_finished}, 60_000
     assert {:ok, %{status: "completed"}} = Tape.turn(ctx, turn.id)
   end
@@ -876,18 +958,20 @@ defmodule Aqua.RunnerTest do
     script!([{:probe, self()}, reply("done")])
 
     {:ok, %{message_id: mid, turn_id: turn_id, admitted: :turn}} =
-      Runner.send_message(ctx, thread.id, "@aqua go", client_id: "c-open")
+      Runner.send_message(ctx, thread.id, "@aqua go", :no_chat, client_id: "c-open")
 
     assert_receive {:scripted_probe, worker, _}, 30_000
 
     # The sender's own line would steer — but this is the line that opened
     # the turn, retried: the identity it was given, nothing attached.
     assert {:ok, %{message_id: ^mid, turn_id: ^turn_id, admitted: :turn, replayed: true}} =
-             Runner.send_message(ctx, thread.id, "@aqua go", client_id: "c-open")
+             Runner.send_message(ctx, thread.id, "@aqua go", :no_chat, client_id: "c-open")
 
     # A different line under that client id is a reuse, never a steer.
     assert {:error, :client_id_reused} =
-             Runner.send_message(ctx, thread.id, "@aqua something else", client_id: "c-open")
+             Runner.send_message(ctx, thread.id, "@aqua something else", :no_chat,
+               client_id: "c-open"
+             )
 
     send(worker, :continue)
     assert_receive %ThreadEvent{kind: :turn_finished}, 60_000
@@ -975,7 +1059,8 @@ defmodule Aqua.RunnerTest do
           sent_by: "aqua",
           addressee: "planner",
           status: "pending",
-          content: "plan"
+          content: "plan",
+          payload: %{"from_turn" => Cyfr.Test.Asking.turn!(ctx)}
         },
         request: %{
           member: "planner",
@@ -1012,9 +1097,11 @@ defmodule Aqua.RunnerTest do
     other = api_line(ctx)
     script!([{:probe, self()}])
 
-    {:ok, %{turn_id: first}} = Runner.send_message(ctx, thread.id, "@aqua go")
+    {:ok, %{turn_id: first}} = Runner.send_message(ctx, thread.id, "@aqua go", :no_chat, [])
     assert_receive {:scripted_probe, _worker, _}, 30_000
-    {:ok, %{turn_id: second}} = Runner.send_message(other, thread.id, "@aqua me too")
+
+    {:ok, %{turn_id: second}} =
+      Runner.send_message(other, thread.id, "@aqua me too", :no_chat, [])
 
     assert :ok = Runner.stop_turn(ctx, thread.id)
     assert_receive %ThreadEvent{kind: :turn_finished}, 10_000
@@ -1024,7 +1111,7 @@ defmodule Aqua.RunnerTest do
     assert Prima.Slots.status(Aqua.Slots).root_active == 0
 
     ScriptedWorker.script([reply("new work")])
-    {:ok, %{turn_id: fresh}} = Runner.send_message(ctx, thread.id, "@aqua again")
+    {:ok, %{turn_id: fresh}} = Runner.send_message(ctx, thread.id, "@aqua again", :no_chat, [])
     refute fresh in [first, second]
     wait_until(fn -> match?({:ok, %{status: "completed"}}, Tape.turn(ctx, fresh)) end, 60_000)
     assert {:ok, %{status: "completed"}} = Tape.turn(ctx, fresh)
@@ -1034,7 +1121,7 @@ defmodule Aqua.RunnerTest do
        %{ctx: ctx, thread: thread} do
     script!([keep("c1", "first"), reply("kept it")])
 
-    {:ok, %{turn_id: kept}} = Runner.send_message(ctx, thread.id, "@aqua keep it")
+    {:ok, %{turn_id: kept}} = Runner.send_message(ctx, thread.id, "@aqua keep it", :no_chat, [])
     assert_receive %ThreadEvent{kind: :turn_finished}, 60_000
     refute_received %ThreadEvent{kind: :turn_paused}
     assert {:ok, %{status: "completed"}} = Tape.turn(ctx, kept)
@@ -1124,7 +1211,7 @@ defmodule Aqua.RunnerTest do
        %{ctx: ctx, thread: thread} do
     script!([{:hold, self()}, reply("taken over")])
 
-    {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread.id, "@aqua go")
+    {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread.id, "@aqua go", :no_chat, [])
     pids = running!(thread)
     {:ok, before} = Tape.turn(ctx, turn_id)
 
@@ -1201,7 +1288,9 @@ defmodule Aqua.RunnerTest do
     :ok = Arca.Test.Lease.take_over!(slot)
     assert Arca.ControlPlane.owner?(Instances.a(), Instances.a().activation)
 
-    assert {:error, :control_plane_lost} = Runner.send_message(ctx, thread.id, "@aqua go")
+    assert {:error, :control_plane_lost} =
+             Runner.send_message(ctx, thread.id, "@aqua go", :no_chat, [])
+
     assert_receive {:DOWN, ^ref, :process, ^runner, :normal}, 5_000
     assert Threads.messages(Sanctum.Context.actor(ctx), thread.id) == before
   end
@@ -1209,7 +1298,9 @@ defmodule Aqua.RunnerTest do
   test "a pause on an unknown outcome keeps the thread's claim", %{ctx: ctx, thread: thread} do
     script_http!([fetch("c1"), {:crash, :before_response}])
 
-    {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread.id, "@aqua fetch it")
+    {:ok, %{turn_id: turn_id}} =
+      Runner.send_message(ctx, thread.id, "@aqua fetch it", :no_chat, [])
+
     wait_until(fn -> match?({:ok, %{status: "paused"}}, Tape.turn(ctx, turn_id)) end, 60_000)
 
     # Stopped on its call: still this member's work, so still its thread.
@@ -1225,7 +1316,7 @@ defmodule Aqua.RunnerTest do
   } do
     script!([{:probe, self()}, reply("never sent")])
 
-    {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread.id, "@aqua go")
+    {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread.id, "@aqua go", :no_chat, [])
     pids = running!(thread)
     frame = {Aqua.Loop, :step, [%{key: @crash_value}], [file: ~c"lib/aqua/loop.ex", line: 1]}
 
@@ -1251,7 +1342,7 @@ defmodule Aqua.RunnerTest do
       supervisor = Process.whereis(Aqua.RunnerSupervisor)
       script!([{:probe, self()}, reply("taken over")])
 
-      {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread.id, "@aqua go")
+      {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread.id, "@aqua go", :no_chat, [])
       pids = running!(thread)
       :ok = kill_and_await!(pids)
       assert Process.whereis(Aqua.RunnerSupervisor) == supervisor
@@ -1293,7 +1384,9 @@ defmodule Aqua.RunnerTest do
          ]}
       )
 
-      {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread.id, "@aqua fetch")
+      {:ok, %{turn_id: turn_id}} =
+        Runner.send_message(ctx, thread.id, "@aqua fetch", :no_chat, [])
+
       pids = running!(thread)
       :ok = kill_and_await!(pids)
 
@@ -1321,7 +1414,7 @@ defmodule Aqua.RunnerTest do
          %{ctx: ctx, thread: thread} do
       script!([{:probe, self()}, reply("taken over")])
 
-      {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread.id, "@aqua go")
+      {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread.id, "@aqua go", :no_chat, [])
       pids = running!(thread)
 
       Cyfr.Test.Lease.keep!()
@@ -1355,14 +1448,14 @@ defmodule Aqua.RunnerTest do
          %{ctx: ctx, thread: thread} do
       script!([{:probe, self()}, reply("taken over"), reply("queued one")])
 
-      {:ok, %{turn_id: first}} = Runner.send_message(ctx, thread.id, "@aqua go")
+      {:ok, %{turn_id: first}} = Runner.send_message(ctx, thread.id, "@aqua go", :no_chat, [])
       pids = running!(thread)
 
       # A script's line over the HTTP API, behind the running turn.
       script = api_line(ctx)
 
       assert {:ok, %{turn_id: queued, admitted: :turn}} =
-               Runner.send_message(script, thread.id, "@aqua after that")
+               Runner.send_message(script, thread.id, "@aqua after that", :no_chat, [])
 
       assert %{queued: 1} = Runner.state(Instances.a(), thread.id, ctx.athanor_id)
       assert {:ok, %{status: "accepted", origin: "programmatic"}} = Tape.turn(ctx, queued)
@@ -1431,7 +1524,7 @@ defmodule Aqua.RunnerTest do
          %{ctx: ctx, thread: thread} do
       script!([{:probe, self()}, reply("answered"), reply("never")])
 
-      {:ok, %{turn_id: first}} = Runner.send_message(ctx, thread.id, "@aqua go")
+      {:ok, %{turn_id: first}} = Runner.send_message(ctx, thread.id, "@aqua go", :no_chat, [])
       pids = running!(thread)
 
       # The same sender, over the API, to the same agent: no steer, a turn
@@ -1439,7 +1532,7 @@ defmodule Aqua.RunnerTest do
       api = %{ctx | origin: :programmatic}
 
       assert {:ok, %{admitted: :turn, turn_id: queued}} =
-               Runner.send_message(api, thread.id, "@aqua do it my way")
+               Runner.send_message(api, thread.id, "@aqua do it my way", :no_chat, [])
 
       assert queued != first
       refute Tape.steer_pending?(ctx, %{id: first})
@@ -1467,13 +1560,19 @@ defmodule Aqua.RunnerTest do
          ]}
       )
 
-      {:ok, %{turn_id: first}} = Runner.send_message(ctx, thread.id, "@aqua go")
+      {:ok, %{turn_id: first}} = Runner.send_message(ctx, thread.id, "@aqua go", :no_chat, [])
       assert_receive %ThreadEvent{kind: :turn_paused, data: %{turn_id: ^first}}, 60_000
 
       # The sender's line over the API neither steers nor continues it: a
       # turn of its own, queued, while the stopped turn stays stopped.
       assert {:ok, %{admitted: :turn, turn_id: api_turn}} =
-               Runner.send_message(%{ctx | origin: :programmatic}, thread.id, "@aqua go on")
+               Runner.send_message(
+                 %{ctx | origin: :programmatic},
+                 thread.id,
+                 "@aqua go on",
+                 :no_chat,
+                 []
+               )
 
       assert api_turn != first
 
@@ -1483,7 +1582,7 @@ defmodule Aqua.RunnerTest do
 
       # The sender's line in Prism continues it; the API's turn runs after.
       assert {:ok, %{admitted: :steer, turn_id: ^first}} =
-               Runner.send_message(ctx, thread.id, "@aqua go on")
+               Runner.send_message(ctx, thread.id, "@aqua go on", :no_chat, [])
 
       assert_receive %ThreadEvent{kind: :turn_finished}, 60_000
       assert_receive %ThreadEvent{kind: :turn_finished}, 60_000
@@ -1524,7 +1623,7 @@ defmodule Aqua.RunnerTest do
   describe "the athanor archived" do
     test "a running turn ends cancelled, its runs ended", %{ctx: ctx, thread: thread} do
       script!([{:hold, self()}, reply("never read")])
-      {:ok, %{turn_id: id}} = Runner.send_message(ctx, thread.id, "@aqua hold on")
+      {:ok, %{turn_id: id}} = Runner.send_message(ctx, thread.id, "@aqua hold on", :no_chat, [])
       assert_receive {:scripted_probe, _model, _}, 60_000
       assert [_ | _] = open_runs(id)
 
@@ -1536,7 +1635,7 @@ defmodule Aqua.RunnerTest do
 
     test "a paused turn ends cancelled, its runs ended", %{ctx: ctx, thread: thread} do
       script_http!([fetch("c1"), {:crash, :before_response}])
-      {:ok, %{turn_id: id}} = Runner.send_message(ctx, thread.id, "@aqua fetch it")
+      {:ok, %{turn_id: id}} = Runner.send_message(ctx, thread.id, "@aqua fetch it", :no_chat, [])
       assert_receive %ThreadEvent{kind: :turn_paused, data: %{turn_id: ^id}}, 60_000
       assert %{status: "paused"} = Arca.Repo.get(Arca.Schemas.Turn, id)
       assert [_ | _] = runs_named(id)
@@ -1575,9 +1674,12 @@ defmodule Aqua.RunnerTest do
            %{ctx: ctx, thread: thread} do
         other = api_line(ctx)
         script!([{:probe, self()}, reply("first"), reply("second")])
-        {:ok, %{turn_id: first}} = Runner.send_message(ctx, thread.id, "@aqua go")
+        {:ok, %{turn_id: first}} = Runner.send_message(ctx, thread.id, "@aqua go", :no_chat, [])
         pids = running!(thread)
-        {:ok, %{turn_id: second}} = Runner.send_message(other, thread.id, "@aqua me too")
+
+        {:ok, %{turn_id: second}} =
+          Runner.send_message(other, thread.id, "@aqua me too", :no_chat, [])
+
         %{live: %{task: %Aqua.Loop.Worker.Handle{ref: task_ref}}} = :sys.get_state(pids.runner)
 
         :sys.replace_state(pids.runner, fn state ->
@@ -1647,7 +1749,9 @@ defmodule Aqua.RunnerTest do
            ]}
         )
 
-        {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread.id, "@aqua fetch")
+        {:ok, %{turn_id: turn_id}} =
+          Runner.send_message(ctx, thread.id, "@aqua fetch", :no_chat, [])
+
         pids = running!(thread)
         runner_ref = Process.monitor(pids.runner)
         worker_refs = for pid <- [pids.loop, pids.call], do: Process.monitor(pid)
@@ -1727,11 +1831,13 @@ defmodule Aqua.RunnerTest do
          "hears a moment with nothing to stop between them",
        %{ctx: ctx, thread: thread} do
     script!([{:probe, self()}, reply("first"), reply("second")])
-    {:ok, _first} = Runner.send_message(ctx, thread.id, "@aqua first")
+    {:ok, _first} = Runner.send_message(ctx, thread.id, "@aqua first", :no_chat, [])
     %{call: call} = running!(thread)
     assert_receive %ThreadEvent{kind: :turn_starting}, 10_000
 
-    {:ok, %{turn_id: second}} = Runner.send_message(api_line(ctx), thread.id, "@aqua second")
+    {:ok, %{turn_id: second}} =
+      Runner.send_message(api_line(ctx), thread.id, "@aqua second", :no_chat, [])
+
     assert_receive %ThreadEvent{kind: :queued, data: 1}, 10_000
     send(call, :continue)
 
@@ -1752,7 +1858,7 @@ defmodule Aqua.RunnerTest do
   test "a person's stop of a daily turn leaves the line that names them",
        %{ctx: ctx, thread: thread} do
     script!([{:probe, self()}, reply("never sent")])
-    {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread.id, "@aqua go")
+    {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread.id, "@aqua go", :no_chat, [])
     %{call: call} = running!(thread)
 
     assert :ok = Runner.stop_turn(ctx, thread.id)
@@ -1813,7 +1919,7 @@ defmodule Aqua.RunnerTest do
     {:ok, runner} = Runner.ensure(Instances.a(), thread.id, ctx.athanor_id)
 
     {:ok, %{turn_id: queued}} =
-      Runner.send_message(api_line(ctx), thread.id, "@aqua queued")
+      Runner.send_message(api_line(ctx), thread.id, "@aqua queued", :no_chat, [])
 
     %{held: held} = :sys.get_state(runner)
     %{ref: held_ref} = Map.fetch!(held, turn.id)
@@ -1868,11 +1974,11 @@ defmodule Aqua.RunnerTest do
       thread: thread
     } do
       script!([{:probe, self()}, reply("first"), reply("queued")])
-      {:ok, %{turn_id: first}} = Runner.send_message(ctx, thread.id, "@aqua first")
+      {:ok, %{turn_id: first}} = Runner.send_message(ctx, thread.id, "@aqua first", :no_chat, [])
       pids = running!(thread)
 
       {:ok, %{turn_id: queued}} =
-        Runner.send_message(api_line(ctx), thread.id, "@aqua queued")
+        Runner.send_message(api_line(ctx), thread.id, "@aqua queued", :no_chat, [])
 
       request =
         case unquote(operation) do
@@ -1905,7 +2011,7 @@ defmodule Aqua.RunnerTest do
          thread: thread
        } do
     script!([{:probe, self()}, reply("never resumed")])
-    {:ok, %{turn_id: id}} = Runner.send_message(ctx, thread.id, "@aqua first")
+    {:ok, %{turn_id: id}} = Runner.send_message(ctx, thread.id, "@aqua first", :no_chat, [])
     pids = running!(thread)
     {:ok, running} = Tape.turn(ctx, id)
     :ok = :sys.suspend(Aqua.Loop.Worker)
@@ -1936,7 +2042,7 @@ defmodule Aqua.RunnerTest do
   test "a loop that died ends its turn under the fence it acquired, never its successor's",
        %{ctx: ctx, thread: thread} do
     script!([{:probe, self()}, reply("never resumed")])
-    {:ok, %{turn_id: id}} = Runner.send_message(ctx, thread.id, "@aqua first")
+    {:ok, %{turn_id: id}} = Runner.send_message(ctx, thread.id, "@aqua first", :no_chat, [])
     pids = running!(thread)
 
     # The turn is taken between the loop's death and the runner's hearing it.
@@ -1968,7 +2074,7 @@ defmodule Aqua.RunnerTest do
          ]}
       )
 
-      {:ok, %{turn_id: id}} = Runner.send_message(ctx, thread.id, "@aqua go")
+      {:ok, %{turn_id: id}} = Runner.send_message(ctx, thread.id, "@aqua go", :no_chat, [])
       assert_receive %ThreadEvent{kind: :turn_paused, data: %{turn_id: ^id}}, 60_000
 
       wait_until(fn ->
@@ -1999,7 +2105,9 @@ defmodule Aqua.RunnerTest do
 
       on_exit(fn -> :telemetry.detach(read) end)
 
-      assert {:ok, %{admitted: :steer}} = Runner.send_message(ctx, thread.id, "@aqua go on")
+      assert {:ok, %{admitted: :steer}} =
+               Runner.send_message(ctx, thread.id, "@aqua go on", :no_chat, [])
+
       assert_receive {:read, loop}, 10_000
       runner = Runner.whereis(Instances.a(), thread.id)
       :ok = :sys.suspend(runner)
@@ -2038,12 +2146,12 @@ defmodule Aqua.RunnerTest do
          thread: thread
        } do
     script!([{:probe, self()}, {:probe, self()}, reply("never resumed")])
-    {:ok, %{turn_id: first}} = Runner.send_message(ctx, thread.id, "@aqua first")
+    {:ok, %{turn_id: first}} = Runner.send_message(ctx, thread.id, "@aqua first", :no_chat, [])
     %{runner: stopped} = running!(thread)
     watched = Process.monitor(stopped)
 
     {:ok, %{turn_id: queued}} =
-      Runner.send_message(api_line(ctx), thread.id, "@aqua queued")
+      Runner.send_message(api_line(ctx), thread.id, "@aqua queued", :no_chat, [])
 
     refuse_turn_writes(queued)
     assert {:error, :database_error} = Runner.stop_turn(ctx, thread.id)
@@ -2077,7 +2185,7 @@ defmodule Aqua.RunnerTest do
       thread: thread
     } do
       script!([{:probe, self()}, reply("never resumed")])
-      {:ok, %{turn_id: id}} = Runner.send_message(ctx, thread.id, "@aqua first")
+      {:ok, %{turn_id: id}} = Runner.send_message(ctx, thread.id, "@aqua first", :no_chat, [])
       pids = running!(thread)
       before = tape_snapshot(ctx, thread.id, [id])
       :ok = :sys.suspend(pids.runner)
@@ -2145,7 +2253,7 @@ defmodule Aqua.RunnerTest do
 
     # A turn accepted meanwhile waits behind the held one.
     assert {:ok, %{admitted: :turn, turn_id: second}} =
-             Runner.send_message(other, thread.id, "@aqua me too")
+             Runner.send_message(other, thread.id, "@aqua me too", :no_chat, [])
 
     assert %{running: true, queued: 1} = Runner.state(Instances.a(), thread.id, ctx.athanor_id)
     assert {:ok, %{status: "accepted"}} = Tape.turn(ctx, second)
@@ -2188,7 +2296,7 @@ defmodule Aqua.RunnerTest do
        ]}
     )
 
-    {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread.id, "@aqua fetch")
+    {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread.id, "@aqua fetch", :no_chat, [])
     pids = running!(thread)
     {:ok, turn} = Tape.turn(ctx, turn_id)
     {:ok, steps} = Tape.steps(ctx, turn)
@@ -2261,7 +2369,7 @@ defmodule Aqua.RunnerTest do
          %{ctx: ctx, workspace: ws} do
       script!([reply("put"), {:hold, self()}, reply("done")])
       put = put!(ctx, ws)
-      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua look around")
+      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua look around", :no_chat, [])
       assert_receive {:scripted_probe, model, _}, 60_000
       runner = Runner.whereis(Instances.a(), ws.id)
       call = page_call(ctx, put, "entry.list")
@@ -2294,7 +2402,7 @@ defmodule Aqua.RunnerTest do
       ])
 
       put = put!(ctx, ws)
-      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua wait here")
+      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua wait here", :no_chat, [])
       assert_receive {:scripted_probe, model, _}, 60_000
       call = page_call(ctx, put, "http.get", %{"url" => "https://example.test/x"})
       assert {:ok, _runner} = Runner.page_call(Instances.a(), ws.id, ctx.athanor_id, call)
@@ -2339,7 +2447,7 @@ defmodule Aqua.RunnerTest do
       ])
 
       put = put!(ctx, ws)
-      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua fetch it")
+      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua fetch it", :no_chat, [])
 
       # The fetch's outcome is unknown: the turn is paused on it.
       assert_receive %ThreadEvent{kind: :turn_paused, data: %{turn_id: ^id}}, 60_000
@@ -2355,7 +2463,7 @@ defmodule Aqua.RunnerTest do
       # step of it by then, and the line skips it as it skips every step
       # not yet run, since the model answers the newer message.
       assert {:ok, %{admitted: :steer, turn_id: ^id}} =
-               Runner.send_message(ctx, ws.id, "@aqua go on")
+               Runner.send_message(ctx, ws.id, "@aqua go on", :no_chat, [])
 
       assert_receive {:scripted_probe, model, _}, 60_000
 
@@ -2488,7 +2596,7 @@ defmodule Aqua.RunnerTest do
       assert %{running: true, turn_id: work} = Runner.state(Instances.a(), ws.id, ctx.athanor_id)
 
       assert {:ok, %{admitted: :turn, turn_id: line}} =
-               Runner.send_message(ctx, ws.id, "@aqua hi")
+               Runner.send_message(ctx, ws.id, "@aqua hi", :no_chat, [])
 
       assert ^runner = Runner.whereis(Instances.a(), ws.id)
 
@@ -2516,7 +2624,7 @@ defmodule Aqua.RunnerTest do
          %{ctx: ctx, workspace: ws} do
       script_http!([reply("put"), fetch("c1"), {:crash, :before_response}])
       put = put!(ctx, ws)
-      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua look around")
+      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua look around", :no_chat, [])
 
       # The turn pauses on its call's unknown outcome, with nothing of it
       # running: the calls wait behind it.
@@ -2633,7 +2741,7 @@ defmodule Aqua.RunnerTest do
     } do
       script!([reply("put"), {:hold, self()}, reply("never read")])
       put = put!(ctx, ws)
-      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua look around")
+      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua look around", :no_chat, [])
       assert_receive {:scripted_probe, _model, _}, 60_000
       runner = Runner.whereis(Instances.a(), ws.id)
 
@@ -2655,7 +2763,7 @@ defmodule Aqua.RunnerTest do
       script_http!([reply("put"), fetch("c1"), {:crash, :before_response}, reply("again")])
 
       put = put!(ctx, ws)
-      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua fetch it")
+      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua fetch it", :no_chat, [])
 
       assert_receive %ThreadEvent{kind: :turn_paused, data: %{turn_id: ^id}}, 60_000
 
@@ -2692,7 +2800,7 @@ defmodule Aqua.RunnerTest do
 
       assert reports(ctx) == []
 
-      {:ok, %{turn_id: next}} = Runner.send_message(ctx, ws.id, "@aqua again")
+      {:ok, %{turn_id: next}} = Runner.send_message(ctx, ws.id, "@aqua again", :no_chat, [])
       assert thread_state(ctx, ws.id) == "open"
       await_ended!(ctx, next)
 
@@ -2707,7 +2815,7 @@ defmodule Aqua.RunnerTest do
          %{ctx: ctx, workspace: ws} do
       script!([reply("put"), {:hold, self()}, reply("never recorded")])
       put = put!(ctx, ws)
-      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua look around")
+      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua look around", :no_chat, [])
       assert_receive {:scripted_probe, model, _}, 60_000
 
       # The turn's row ends before its loop's end reaches the runner.
@@ -2733,7 +2841,7 @@ defmodule Aqua.RunnerTest do
       script_http!([reply("put"), fetch("c1"), {:crash, :before_response}, reply("carried on")])
 
       put = put!(ctx, ws)
-      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua fetch it")
+      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua fetch it", :no_chat, [])
 
       assert_receive %ThreadEvent{kind: :turn_paused, data: %{turn_id: ^id}}, 60_000
 
@@ -2743,7 +2851,7 @@ defmodule Aqua.RunnerTest do
       assert :ok = Runner.page_call_ended(Instances.a(), ws.id, ctx.athanor_id, call.request)
 
       assert {:ok, %{admitted: :steer, turn_id: ^id}} =
-               Runner.send_message(ctx, ws.id, "@aqua go on")
+               Runner.send_message(ctx, ws.id, "@aqua go on", :no_chat, [])
 
       await_ended!(ctx, id)
       assert {:ok, %{status: "completed"}} = Tape.turn(ctx, id)
@@ -2777,7 +2885,7 @@ defmodule Aqua.RunnerTest do
       ])
 
       put = put!(ctx, ws)
-      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua fetch it")
+      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua fetch it", :no_chat, [])
       assert_receive {:scripted_probe, http, _}, 60_000
 
       # The turn's own call is held: the page's call is proposed in the
@@ -2867,7 +2975,7 @@ defmodule Aqua.RunnerTest do
       worker_down!()
 
       assert {:ok, %{admitted: :turn, turn_id: turn_id}} =
-               Runner.send_message(ctx, thread.id, "@aqua hello")
+               Runner.send_message(ctx, thread.id, "@aqua hello", :no_chat, [])
 
       idle_driver!(fake, row, turn_id)
       assert_receive %ThreadEvent{kind: :turn_finished}, 60_000
@@ -2974,7 +3082,7 @@ defmodule Aqua.RunnerTest do
            "with one report saying why",
          %{ctx: ctx, workspace: ws} do
       script!([{:error, "the model could not be reached"}])
-      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua go")
+      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua go", :no_chat, [])
       await_ended!(ctx, id)
 
       assert {:ok, %{status: "failed", error: error}} = Tape.turn(ctx, id)
@@ -3020,7 +3128,7 @@ defmodule Aqua.RunnerTest do
            "report saying why",
          %{ctx: ctx, workspace: ws} do
       script!([{:probe, self()}, reply("never sent")])
-      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua go")
+      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua go", :no_chat, [])
       pids = running!(ws)
 
       ExUnit.CaptureLog.capture_log(fn ->
@@ -3053,7 +3161,9 @@ defmodule Aqua.RunnerTest do
 
   # The turn that put the page into the workspace thread's window, ended.
   defp put!(ctx, workspace) do
-    {:ok, %{turn_id: id}} = Runner.send_message(ctx, workspace.id, "@aqua put the page")
+    {:ok, %{turn_id: id}} =
+      Runner.send_message(ctx, workspace.id, "@aqua put the page", :no_chat, [])
+
     await_ended!(ctx, id)
     {:ok, %{status: "completed"} = put} = Tape.turn(ctx, id)
     put

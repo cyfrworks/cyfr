@@ -100,7 +100,7 @@ defmodule Aqua.TurnCeilingTest do
     start_supervised!({ScriptedWorker, ref: @model, script: [reply("hello back")]})
 
     assert {:ok, %{admitted: :turn, turn_id: turn_id}} =
-             Runner.send_message(ctx, thread.id, "@aqua say hello")
+             Runner.send_message(ctx, thread.id, "@aqua say hello", :no_chat, [])
 
     assert_receive %ThreadEvent{kind: :turn_finished}, 60_000
     assert {:ok, %{status: "completed", error: nil}} = Tape.turn(ctx, turn_id)

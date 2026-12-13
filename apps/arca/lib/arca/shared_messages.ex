@@ -303,6 +303,83 @@ defmodule Arca.SharedMessages do
 
   def read_tail(%Prima.Actor{}, _thread_id, _user_id, _count), do: {:error, :cross_tenant}
 
+  @doc """
+  The thread's lines whose text holds `needle`, newest first, at most
+  `limit` (at most `max_page/0`), for `user_id` while the thread is open
+  and their seat in it active and not archived: the one comparison
+  `Prima.TextMatch.match/2` makes, which the excerpt that shows a found
+  line cuts it by, made here over the lines read a page at a time,
+  newest first, as
+  `Arca.ThreadStorage.search/3` scans an athanor's posts, so no character
+  of `needle` is a pattern. Each page is one statement that reads the
+  seat with the lines, so a removal, an archive or a close that committed
+  first shows nothing more. `{:error, :not_found}` when the first page
+  finds no such seat.
+  """
+  @spec search(Prima.Actor.t(), String.t(), String.t(), String.t(), pos_integer()) ::
+          {:ok, [row()]}
+          | {:error, :not_found | :cross_tenant | :database_error | :instance_closed}
+  def search(%Prima.Actor{scope: :platform} = actor, thread_id, user_id, needle, limit)
+      when is_binary(thread_id) and is_binary(user_id) and is_binary(needle) and needle != "" and
+             is_integer(limit) and limit > 0 do
+    limit = min(limit, @max_page)
+
+    Arca.Repo.Errors.on_file(actor, "Arca.SharedMessages.search", fn ->
+      search_pages(thread_id, user_id, needle, limit, nil, [])
+    end)
+    |> decoded()
+  end
+
+  def search(%Prima.Actor{}, _thread_id, _user_id, _needle, _limit), do: {:error, :cross_tenant}
+
+  @search_batch 200
+
+  # One page of the lines older than `before`, newest first, joined to the
+  # reader's open seat: no row at all is no such seat, and a row with no
+  # line is a seat with nothing older.
+  # arca:unscoped-ok a shared thread is no athanor's; its lines are read through the reader's own seat.
+  # arca:db-raise-ok inside the caller's rescue.
+  defp search_pages(thread_id, user_id, needle, limit, before, found) do
+    line = dynamic([m, _t, s], s.thread_id == m.thread_id and s.kind == "text")
+    line = if before, do: dynamic([_m, _t, s], ^line and s.seq < ^before), else: line
+
+    rows =
+      from(m in SharedThreadMember,
+        join: t in Thread,
+        on: t.id == m.thread_id and is_nil(t.archived_at),
+        left_join: s in Message,
+        on: ^line,
+        where:
+          m.thread_id == ^thread_id and m.user_id == ^user_id and m.status == "active" and
+            is_nil(m.archived_at),
+        order_by: [desc: s.seq],
+        limit: ^@search_batch,
+        select: s
+      )
+      |> Arca.Repo.all()
+
+    lines = Enum.filter(rows, &match?(%Message{}, &1))
+
+    hits =
+      for line <- lines, Prima.TextMatch.match(line.content || "", needle) != nil, do: line
+
+    found = found ++ hits
+
+    cond do
+      rows == [] and before == nil ->
+        {:error, :not_found}
+
+      length(found) >= limit ->
+        {:ok, Enum.take(found, limit)}
+
+      length(lines) == @search_batch ->
+        search_pages(thread_id, user_id, needle, limit, List.last(lines).seq, found)
+
+      true ->
+        {:ok, found}
+    end
+  end
+
   defp fields(attrs) do
     author = attrs[:author]
     id = attrs[:id]

@@ -12,7 +12,7 @@ defmodule Cyfr.ModelContractTest do
   run by the runtime over the wire as the soul's model. It reports what it
   was given as the last event on its run's stream, `fixture.report`
   (`Cyfr.Test.ChatFixture.report/2`). Every case is a turn a person
-  sends (`Aqua.Runner.send_message/4`) on an athanor filled from a seed
+  sends (`Aqua.Runner.send_message/5`) on an athanor filled from a seed
   (`Sanctum.Provisioning.provision/2`), and is read where a person or
   another node could read it: the thread's topic, the executions topic and
   each execution's event stream (`Cyfr.Test.ChatFixture.observe!/2`), the
@@ -1064,7 +1064,7 @@ defmodule Cyfr.ModelContractTest do
     {turn_id, log} =
       with_every_log(fn ->
         assert {:ok, %{accepted: true, admitted: :turn, turn_id: turn_id}} =
-                 Runner.send_message(sender, thread.id, text)
+                 Runner.send_message(sender, thread.id, text, :no_chat, [])
 
         await_turn(turn_id)
         turn_id

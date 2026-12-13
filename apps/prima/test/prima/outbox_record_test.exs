@@ -231,12 +231,21 @@ defmodule Prima.OutboxRecordTest do
   end
 
   test "only the server's error report may name no turn" do
-    assert %{snapshot: %{"turn_id" => nil, "outcome" => "error"}} =
-             OutboxRecord.workspace_report(report(%{turn_id: nil, outcome: "error"}))
+    assert %{snapshot: %{"turn_id" => nil, "opening_id" => "msg_opening", "outcome" => "error"}} =
+             OutboxRecord.workspace_report(
+               report(%{turn_id: nil, opening_id: "msg_opening", outcome: "error"})
+             )
+
+    # Naming no turn, it names the refused opening whose report it is.
+    assert_raise FunctionClauseError, fn ->
+      OutboxRecord.workspace_report(report(%{turn_id: nil, outcome: "error"}))
+    end
 
     for outcome <- OutboxRecord.report_outcomes() -- ["error"] do
       assert_raise FunctionClauseError, fn ->
-        OutboxRecord.workspace_report(report(%{turn_id: nil, outcome: outcome}))
+        OutboxRecord.workspace_report(
+          report(%{turn_id: nil, opening_id: "msg_opening", outcome: outcome})
+        )
       end
     end
 

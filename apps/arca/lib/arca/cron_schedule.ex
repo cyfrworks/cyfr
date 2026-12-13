@@ -676,7 +676,8 @@ defmodule Arca.CronSchedule do
   (`Row.aqua_line/0`), oldest due first: what that opening's turn consumer (`Aqua.ScheduleTurns`) has to
   start or end. Each is the occurrence's `id`, `athanor_id`,
   `schedule_id`, `scheduled_for` and `claimed_by`, with its schedule's
-  `user_id`, `name`, `input` (the line), `maker` and `thread_id`. A
+  `user_id`, `name`, `input` (the line), `maker`, `thread_id` and
+  `beside`. A
   paused or deleted schedule has none: its pause or delete ended them
   (`update/4`, `soft_delete/2`).
 
@@ -708,7 +709,8 @@ defmodule Arca.CronSchedule do
             name: s.name,
             input: s.input,
             maker: s.maker,
-            thread_id: s.thread_id
+            thread_id: s.thread_id,
+            beside: s.beside
           }
         )
         |> Arca.Repo.all()
@@ -716,6 +718,34 @@ defmodule Arca.CronSchedule do
       {:ok, rows}
     end)
   end
+
+  @doc "An Aqua line's `beside` for the room a writing turn was asked beside, or none."
+  @spec beside(%{String.t() => String.t()} | nil) :: String.t()
+  def beside(nil), do: "none"
+
+  def beside(%{"shared_thread_id" => id} = room) when is_binary(id) and id != "",
+    do: room |> Map.take(["shared_thread_id", "title"]) |> Jason.encode!()
+
+  @doc """
+  The reach an Aqua line's fire states, read from its `beside`:
+  `{:beside, room}`, `:no_chat` for "none", and an error for a row that
+  states neither, which fires nothing.
+  """
+  @spec reach(String.t() | nil) ::
+          {:ok, :no_chat | {:beside, map()}} | {:error, :no_cause}
+  def reach("none"), do: {:ok, :no_chat}
+
+  def reach(json) when is_binary(json) do
+    case Jason.decode(json) do
+      {:ok, %{"shared_thread_id" => id} = room} when is_binary(id) and id != "" ->
+        {:ok, {:beside, Map.take(room, ["shared_thread_id", "title"])}}
+
+      _unread ->
+        {:error, :no_cause}
+    end
+  end
+
+  def reach(_none), do: {:error, :no_cause}
 
   # ---- feeds ------------------------------------------------------------------
 

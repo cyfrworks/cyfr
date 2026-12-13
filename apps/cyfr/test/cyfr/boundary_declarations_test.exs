@@ -186,7 +186,7 @@ defmodule Cyfr.BoundaryDeclarationsTest do
          "ceremony, rostered for it in `Cyfr.Boundaries`' surface rows"},
       {~w(SharedThreads),
        "a shared thread read under the person's own seat: the download's seat check, the " <>
-         "assistant's excerpt and say-aloud, and the people a person shares a thread with, " <>
+         "assistant's reads and say-aloud, and the people a person shares a thread with, " <>
          "rostered for their callers in `Cyfr.Boundaries`' surface rows"}
     ],
     Compendium => [

@@ -489,9 +489,15 @@ defmodule Aqua.Runner do
 
   @doc """
   Send a message: accepted on the tape and shown to every viewer; a turn
-  is opened when it addresses an agent. `opts`: `:id` (a pre-minted
-  message id), `:client_id`, `:attachments` (refs), `:model`, `:room`
-  (the room the sender had open, `%{"athanor_id", "thread_id", ...}`).
+  is opened when it addresses an agent. `reach` is stated at every send,
+  never defaulted (`t:Aqua.Tape.reach/0`): `{:beside, room}`, the shared thread the
+  question or the work it continues was asked beside (`%{"shared_thread_id",
+  "title"}`), bound into the turn's options and read back by
+  `Aqua.Tape.asked_beside/1`; or `:no_chat`, only where that is true: a
+  person's own message typed outside any chat, and work whose stored
+  cause was itself beside no chat (`Aqua.Tape.reach/2`). A send stating
+  neither matches no clause and writes nothing. `opts`: `:id` (a
+  pre-minted message id), `:client_id`, `:attachments` (refs), `:model`.
 
   The crew's delivery consumer (`Aqua.Crew`) sends with `:sent_by` (the
   sender's name; `"person"` when absent), `:request` (the request row a
@@ -539,16 +545,26 @@ defmodule Aqua.Runner do
   `:claim` the sending job's claim and slot, all judged in the acceptance
   (`Arca.TurnStorage.accept_message/3`).
   """
-  @spec send_message(Context.t(), String.t(), String.t(), keyword()) ::
+  @spec send_message(Context.t(), String.t(), String.t(), Tape.reach(), keyword()) ::
           {:ok, send_result()} | {:error, term()}
-  def send_message(%Context{} = ctx, thread_id, text, opts \\ []) do
+  def send_message(%Context{} = ctx, thread_id, text, reach, opts) when is_list(opts) do
+    room = room!(reach)
+    opts = Keyword.put(opts, :room, room)
     with :ok <- acting(ctx.instance), do: call(ctx, thread_id, {:send, ctx, text, opts})
   end
+
+  # The room a reach binds into the turn's options; any other value is
+  # no reach and raises before anything is written.
+  defp room!(:no_chat), do: nil
+
+  defp room!({:beside, %{"shared_thread_id" => id} = room}) when is_binary(id) and id != "",
+    do: Map.take(room, ["shared_thread_id", "title"])
 
   @doc """
   The server's nudge of a quiet workspace thread (`Aqua.Nudge`), as the
   context's person under its origin, which are the thread's current
-  work's (`attrs`: `:content`, `:options`, `:work`, `:quiet`, `:claim`). It is
+  work's (`attrs`: `:content`, `:options`, `:work`, `:quiet`, `:claim`),
+  bound to `reach` as a send is (`send_message/5`). It is
   decided and accepted in storage under the thread's lock
   (`Aqua.Tape.nudge/3`): it joins the turn that holds the thread when that
   turn is Aqua's and asks a model, whose next model round reads it from
@@ -558,8 +574,15 @@ defmodule Aqua.Runner do
   is joined there in storage alone, since that turn reads it from storage
   wherever it runs.
   """
-  @spec nudge(Context.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
-  def nudge(%Context{} = ctx, thread_id, attrs) when is_map(attrs) do
+  @spec nudge(Context.t(), String.t(), Tape.reach(), map()) :: {:ok, map()} | {:error, term()}
+  def nudge(%Context{} = ctx, thread_id, reach, %{options: options} = attrs)
+      when is_map(options) do
+    attrs =
+      case room!(reach) do
+        nil -> %{attrs | options: Map.delete(options, "room")}
+        room -> %{attrs | options: Map.put(options, "room", room)}
+      end
+
     with :ok <- acting(ctx.instance) do
       case call(ctx, thread_id, {:nudge, ctx, attrs}) do
         {:error, :held_elsewhere} -> Tape.nudge(ctx, thread_id, Map.put(attrs, :join_only, true))
@@ -964,15 +987,17 @@ defmodule Aqua.Runner do
       sent_by: Keyword.get(opts, :sent_by, @person),
       agent: name,
       origin: ctx.origin,
-      job: job(Keyword.get(opts, :crew))
+      job: job(Keyword.get(opts, :crew), Keyword.get(opts, :room))
     }
   end
 
   @doc """
   Whether a send steers `turn`, the running or paused turn as the runner
-  holds it from its row: the user, sender, agent, origin and job options
-  all match. Each job Aqua hands over opens its own turn. A paused or
-  recovered turn uses the same rule.
+  holds it from its row: the user, sender, agent, origin and job (its
+  options and the chat it was asked beside) all match. Each job Aqua
+  hands over opens its own turn, and a question asked beside another
+  chat, or beside none, is a turn of its own, never part of one bound to
+  another chat. A paused or recovered turn uses the same rule.
   """
   @spec steer?(map(), %{
           user_id: String.t(),
@@ -993,23 +1018,29 @@ defmodule Aqua.Runner do
 
   @typedoc """
   What a turn was asked to work under beyond its agent: the brain options
-  a crew request set. Every member is offered the same tools on every
-  job (`Aqua.Offered`).
+  a crew request set, and the shared thread its question was asked beside
+  (`room`, its id, `Aqua.Tape.asked_beside/1`). Every member is offered
+  the same tools on every job (`Aqua.Offered`).
   """
-  @type job :: %{options: map()}
+  @type job :: %{options: map(), room: String.t() | nil}
 
   # The job a send carries, or a turn's row names in its options.
-  defp job(nil), do: %{options: %{}}
-  defp job(%{} = crew), do: %{options: crew[:options] || %{}}
+  defp job(crew, room), do: %{options: (crew || %{})[:options] || %{}, room: room_id(room)}
 
-  defp job_of(%{options: json}) when is_binary(json) do
+  defp room_id(%{"shared_thread_id" => id}) when is_binary(id), do: id
+  defp room_id(_none), do: nil
+
+  defp job_of(%{options: json} = turn) when is_binary(json) do
     case Jason.decode(json) do
-      {:ok, %{} = options} -> %{options: options["brain_options"] || %{}}
-      _ -> job(nil)
+      {:ok, %{} = options} ->
+        %{options: options["brain_options"] || %{}, room: room_id(Tape.asked_beside(turn))}
+
+      _ ->
+        job(nil, nil)
     end
   end
 
-  defp job_of(_turn), do: job(nil)
+  defp job_of(_turn), do: job(nil, nil)
 
   # Whether a line's admission origin is the one the turn's row records
   # (its wire spelling). A context with no origin drives nothing.
@@ -1240,8 +1271,8 @@ defmodule Aqua.Runner do
   defp put_present(attrs, _key, nil), do: attrs
   defp put_present(attrs, key, value), do: Map.put(attrs, key, value)
 
-  # The turn's options: its agent, the room the sender had open, and for a
-  # delivered request the brain options it sets.
+  # The turn's options: its agent, the shared thread its question was asked
+  # beside, and for a delivered request the brain options it sets.
   defp options(name, opts) do
     crew = Keyword.get(opts, :crew, %{})
 
