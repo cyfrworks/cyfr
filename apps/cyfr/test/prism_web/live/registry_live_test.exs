@@ -1095,6 +1095,23 @@ defmodule PrismWeb.RegistryLiveTest do
   end
 
   describe "reporting a namespace" do
+    # The copyright report is the tallest sheet: on a screen shorter than
+    # it, the sheet scrolls inside itself, so its Submit is reached.
+    test "the copyright sheet scrolls inside itself, within the screen", %{conn: conn} do
+      {view, _html} = mount_athanor(conn, "/registry")
+      render_async(view, 5_000)
+      view |> form("#report-namespace", %{"slug" => "spam.example"}) |> render_submit()
+      view |> form("#report-form", %{"category" => "dmca"}) |> render_change()
+
+      assert has_element?(
+               view,
+               "#report-modal [data-sheet].overflow-y-auto",
+               "Report this namespace"
+             )
+
+      assert has_element?(view, "#report-modal [data-sheet] button[type=submit]")
+    end
+
     test "the report sheet opens on the namespace and sends it as the report's target",
          %{conn: conn, user: user} do
       RegistryStub.start!(fn
