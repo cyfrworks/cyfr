@@ -252,15 +252,10 @@ defmodule Sanctum.Shares do
   @spec audience_change(Context.t(), String.t(), map(), map()) ::
           {:ok, audience_change()} | {:error, term()}
   def audience_change(%Context{} = ctx, share_id, audience, expected)
-      when is_binary(share_id) do
-    actor = Context.actor(ctx)
-
-    with :ok <- owner(ctx),
-         {:ok, audience} <- audience_param(audience),
-         {:ok, expected} <- expected_param(%{expected: expected}),
-         {:ok, share} <- Store.get(actor, share_id),
-         :ok <- as_expected(share, expected),
-         {:ok, visitors} <- left_out(actor, share_id, expected, audience) do
+      when is_binary(share_id) and is_map(audience) do
+    with {:ok, share, expected, audience} <-
+           moving(ctx, share_id, Map.put(audience, :expected, expected)),
+         {:ok, visitors} <- left_out(Context.actor(ctx), share_id, expected, audience) do
       line = if lines?(share, audience), do: audience_named(ctx, audience)
       {:ok, change(ctx, expected, audience, line, visitors)}
     end
@@ -285,13 +280,7 @@ defmodule Sanctum.Shares do
   """
   @spec set_audience(Context.t(), map()) :: {:ok, audience_change()} | {:error, term()}
   def set_audience(%Context{} = ctx, %{share_id: id} = params) when is_binary(id) do
-    actor = Context.actor(ctx)
-
-    with :ok <- owner(ctx),
-         {:ok, audience} <- audience_param(params),
-         {:ok, expected} <- expected_param(params),
-         {:ok, share} <- Store.get(actor, id),
-         :ok <- as_expected(share, expected) do
+    with {:ok, share, expected, audience} <- moving(ctx, id, params) do
       cond do
         audience == expected ->
           {:ok, change(ctx, expected, audience, nil, [])}
@@ -300,7 +289,6 @@ defmodule Sanctum.Shares do
           arguments = %{share_id: id, audience: audience, expected: expected}
 
           with {:ok, shown} <- shown(ctx, share_source(share)),
-               {:ok, _to} <- audience_shown(ctx, audience),
                {:ok, moving} <- audience_change(ctx, id, audience, expected),
                :ok <-
                  Authz.confirm(
@@ -330,6 +318,33 @@ defmodule Sanctum.Shares do
       visitors = moved.frames |> Enum.map(&elem(&1, 0)) |> Enum.uniq() |> Enum.sort()
       {:ok, change(ctx, expected, audience, line, visitors)}
     end
+  end
+
+  # The one resolve of a move, for what it would take
+  # (`audience_change/4`) and for the move itself (`set_audience/2`), so
+  # nothing is described that the move refuses: the owner's athanor, the
+  # audience and `expected` as named, the share held, still at `expected`
+  # and active, and a chat it moves to one the owner sits in. The store's
+  # compare-and-set decides again in the move's transaction.
+  defp moving(ctx, id, params) do
+    with :ok <- owner(ctx),
+         {:ok, audience} <- audience_param(params),
+         {:ok, expected} <- expected_param(params),
+         {:ok, share} <- Store.get(Context.actor(ctx), id),
+         :ok <- as_expected(share, expected),
+         :ok <- movable(share),
+         :ok <- admits(ctx, expected, audience) do
+      {:ok, share, expected, audience}
+    end
+  end
+
+  defp movable(%{status: "active"}), do: :ok
+  defp movable(%{status: status}), do: {:error, {:share_unavailable, status}}
+
+  defp admits(_ctx, same, same), do: :ok
+
+  defp admits(ctx, _expected, audience) do
+    with {:ok, _shown} <- audience_shown(ctx, audience), do: :ok
   end
 
   defp left_out(_actor, _share_id, same, same), do: {:ok, []}
@@ -368,9 +383,9 @@ defmodule Sanctum.Shares do
       "direction" => direction_words(to_string(direction)),
       "from" => from,
       "to" => to,
-      "line" => line || "none",
       "visits" => if(visits == [], do: "none", else: visits)
     }
+    |> then(&if line, do: Map.put(&1, "line", line), else: &1)
   end
 
   defp direction_words("unchanged"), do: "none: it is offered to them already"
@@ -454,9 +469,7 @@ defmodule Sanctum.Shares do
   """
   @spec revoke(Context.t(), String.t(), map()) :: {:ok, revoked()} | {:error, term()}
   def revoke(%Context{} = ctx, share_id, expected) when is_binary(share_id) do
-    with :ok <- owner(ctx),
-         {:ok, expected} <- expected_param(%{expected: expected}),
-         {:ok, share} <- Store.get(Context.actor(ctx), share_id),
+    with {:ok, share, expected} <- revoking(ctx, share_id, expected),
          {:ok, revoked} <- revoke_as_shown(ctx, share_id, expected) do
       announce(ctx.instance, ctx, :revoked, share_id)
       frames_revoked(ctx.instance, revoked.frames)
@@ -472,17 +485,34 @@ defmodule Sanctum.Shares do
   end
 
   @doc """
-  What revoking the share `share_id` of the context's own athanor would
-  take now: the thing it shares, by its name (`source_named/2`), and who
-  it is offered to (`audience`, as `audience_named/2` says it). A share
-  the athanor does not hold is `{:error, :not_found}`.
+  What revoking the share `share_id` of the context's own athanor, shown
+  at `expected`, would take now: the thing it shares, by its name
+  (`source_named/2`), and who it is offered to (`audience`, as
+  `audience_named/2` says it). It refuses what `revoke/3` refuses before
+  its transaction: a share the athanor does not hold
+  (`{:error, :not_found}`), one moved from `expected`
+  (`{:error, {:conflict, sentence}}`), an absent or malformed `expected`.
   """
-  @spec revocation(Context.t(), String.t()) ::
+  @spec revocation(Context.t(), String.t(), map()) ::
           {:ok, %{shared: String.t(), audience: String.t()}} | {:error, term()}
-  def revocation(%Context{} = ctx, share_id) when is_binary(share_id) do
+  def revocation(%Context{} = ctx, share_id, expected) when is_binary(share_id) do
+    with {:ok, share, expected} <- revoking(ctx, share_id, expected) do
+      {:ok, %{shared: source_named(ctx, share), audience: audience_named(ctx, expected)}}
+    end
+  end
+
+  # The one resolve of a revoke, for what it would take (`revocation/3`)
+  # and for the revoke itself (`revoke/3`): the owner's athanor, `expected`
+  # as named, the share held and still at `expected`. A revoked share at
+  # `expected` resolves, so a retry finishes the job; the store compares
+  # `expected` again in the revoke's transaction.
+  defp revoking(ctx, share_id, expected) do
     with :ok <- owner(ctx),
+         {:ok, expected} <- expected_param(%{expected: expected}),
          {:ok, share} <- Store.get(Context.actor(ctx), share_id) do
-      {:ok, %{shared: source_named(ctx, share), audience: audience_named(ctx, share)}}
+      if %{audience: share.audience, thread_id: share.thread_id} == expected,
+        do: {:ok, share, expected},
+        else: {:error, {:conflict, @revoke_conflict}}
     end
   end
 
@@ -501,7 +531,7 @@ defmodule Sanctum.Shares do
   def source_named(%Context{} = ctx, share) do
     case share_source(share) do
       {:entry, id} -> entry_name(ctx, id) || "a key whose name could not be read"
-      {:tincture, _publisher, name} -> name
+      {:tincture, publisher, name} -> publisher <> "." <> name
     end
   end
 

@@ -161,8 +161,8 @@ defmodule Sanctum.Providers.Share do
             words: %{
               title: "Change who may use",
               sentence:
-                "Who it is offered to changes as listed; each of them acts as you within " <>
-                  "its daily caps.",
+                "Who it is offered to changes as listed, within its daily caps: a key is " <>
+                  "used by what each of them allows, and a tincture they visit runs as you.",
               labels:
                 Map.merge(card_labels(), %{
                   "warnings" => "Before you share",
@@ -373,13 +373,15 @@ defmodule Sanctum.Providers.Share do
   @doc false
   # What revoking the share would take now: the thing shared, by its name,
   # and who it is offered to; and, after, what the revoke took.
-  def described_revoke(%Context{} = ctx, %{"share_id" => id}) when is_binary(id) do
-    case Shares.revocation(ctx, id) do
-      {:ok, %{shared: shared, audience: offered_to}} ->
-        {:ok, %{details: %{"shared" => shared, "offered_to" => offered_to}, takes: %{}}}
+  def described_revoke(%Context{} = ctx, %{"share_id" => id} = args) when is_binary(id) do
+    with {:ok, expected} <- expected("revoke", args) do
+      case Shares.revocation(ctx, id, expected) do
+        {:ok, %{shared: shared, audience: offered_to}} ->
+          {:ok, %{details: %{"shared" => shared, "offered_to" => offered_to}, takes: %{}}}
 
-      {:error, reason} ->
-        {:error, fmt(reason)}
+        {:error, reason} ->
+          {:error, fmt(reason)}
+      end
     end
   end
 
