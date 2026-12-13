@@ -951,7 +951,7 @@ defmodule Arca.QuestionsTest do
       others = admit_turn!(%{turn_id: elsewhere.id})
 
       assert {:ok, _} =
-               Arca.ThreadStorage.delete(threads, day.id, %{
+               Arca.Test.Deletion.delete(threads, day.id, %{
                  grant: :stored,
                  verify: &Arca.Test.Actor.admits/1
                })

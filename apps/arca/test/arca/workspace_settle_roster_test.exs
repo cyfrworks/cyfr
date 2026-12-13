@@ -54,8 +54,7 @@ defmodule Arca.WorkspaceSettleRosterTest do
               {"Arca.Cards", "send/3"},
               {"Arca.SecurityTransitions", "restore/2"},
               {"Arca.ThreadStorage", "append/3"},
-              {"Arca.ThreadStorage", "delete/3"},
-              {"Arca.ThreadStorage", "retire/3"},
+              {"Arca.ThreadStorage", "delete/4"},
               {"Arca.ThreadStorage", "update/3"},
               {"Arca.ThreadStorage", "update_message/3"},
               {"Arca.TurnStorage", "accept_message/3"},
@@ -100,7 +99,8 @@ defmodule Arca.WorkspaceSettleRosterTest do
     {"Arca.SharedMessages", "append/3"} => @shared,
     {"Arca.SharedMessages", "insert!/3"} => @shared,
     {"Arca.SharedThreadMembers", "activate/3"} => @shared,
-    {"Arca.SharedThreadMembers", "leave/3"} => @shared,
+    {"Arca.SharedThreadMembers", "leave/4"} =>
+      "a person's leave, which closes the thread when it was the last seat: " <> @shared,
     {"Arca.SharedThreadMembers", "seat!/4"} => @shared,
     {"Arca.SharedThreads", "closed!/1"} => @shared,
     {"Arca.SharedThreads", "create/2"} => @shared,
@@ -135,6 +135,9 @@ defmodule Arca.WorkspaceSettleRosterTest do
       "the person's read mark: no turn and no row's kind, sender or status",
     {"Arca.ThreadStorage", "name_workspace/4"} =>
       "a workspace thread's canvas, title and tags: no column the rule reads",
+    {"Arca.ThreadStorage", "retire/2"} =>
+      "an idle crew thread's retired_at, refused while work remains in it: no turn ends, " <>
+        "and the rule reads no retirement",
     {"Arca.ThreadStorage", "tag_workspace/3"} =>
       "a workspace thread's tags, or a thread made with no turn: no column the rule reads",
     {"Arca.TurnStorage", "carry/3"} => "a step carried by a brain's session: no turn's status",
@@ -233,9 +236,42 @@ defmodule Arca.WorkspaceSettleRosterTest do
 
   defp tree_defs(tree) do
     for file <- Path.wildcard(Path.join([@apps, tree, "**", "*.ex"])),
-        d <- file |> File.read!() |> Code.string_to_quoted!() |> defs(),
+        d <- file |> File.read!() |> Code.string_to_quoted!() |> expand_aliases() |> defs(),
         do: d
   end
+
+  # A call through an alias is read as a call of the module it names: the
+  # file's `alias A.B`, `alias A.B, as: C` and `alias A.{B, C}`, resolved.
+  defp expand_aliases(ast) do
+    {_, aliases} =
+      Macro.prewalk(ast, %{}, fn
+        {:alias, _, [target | opts]} = node, acc ->
+          {node, Map.merge(acc, aliased(target, List.first(opts) || []))}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    Macro.prewalk(ast, fn
+      {:__aliases__, meta, [first | rest]} when is_map_key(aliases, first) ->
+        {:__aliases__, meta, Map.fetch!(aliases, first) ++ rest}
+
+      node ->
+        node
+    end)
+  end
+
+  defp aliased({:__aliases__, _, parts}, opts) do
+    case Keyword.get(opts, :as) do
+      {:__aliases__, _, [as]} -> %{as => parts}
+      _none -> %{List.last(parts) => parts}
+    end
+  end
+
+  defp aliased({{:., _, [{:__aliases__, _, base}, :{}]}, _, names}, _opts),
+    do: for({:__aliases__, _, parts} <- names, into: %{}, do: {List.last(parts), base ++ parts})
+
+  defp aliased(_target, _opts), do: %{}
 
   defp defs(ast) do
     {_, acc} =

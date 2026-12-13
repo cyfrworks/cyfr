@@ -329,8 +329,6 @@ defmodule Aqua.Runner do
 
   No local runner is not "no turn": the thread row is asked, and a claim
   another live opening's turn holds is a turn that is running, there.
-  A caller that acts on this — `thread.delete` refusing under a running
-  turn — must be told the truth wherever the turn is.
   """
   @spec turn_running?(Context.t(), String.t()) :: boolean()
   def turn_running?(%Context{athanor_id: athanor_id} = ctx, thread_id) do
@@ -642,8 +640,7 @@ defmodule Aqua.Runner do
 
   @doc """
   Stop what still runs of turns storage cancelled with their thread, as
-  a crew thread's retirement (`Aqua.Tape.retire/2`) or a room's deletion
-  (`Aqua.Tape.delete_thread/2`) answers them: `%{turn_id, thread_id,
+  a thread's deletion (`Aqua.Tape.delete_thread/3`) answers them: `%{turn_id, thread_id,
   steps, settled}`. The thread's runner on this boot aborts each through
   the path a cancel takes for an ended turn — its loop and every worker
   under it, then each dispatched step's child execution and catalog
@@ -656,6 +653,14 @@ defmodule Aqua.Runner do
   row ended and answered a worker waiting on it before that: the worker's
   turn has ended, so what it does then writes nothing a person or a later
   turn reads.
+
+  A runner that does not answer that it stopped them — none on this
+  boot, one that died before the call, one an earlier turn's finish
+  stopped first when it found the thread gone, or one whose stop failed
+  — leaves its turns to the caller, which stops what may still run of
+  each itself, with the steps the end answered (`Aqua.Loop.abort_ended/4`).
+  Answers `{:error, {:not_stopped, turn_ids}}` naming each turn neither
+  stopped, never counted as stopped.
   """
   @spec stop_cancelled(Prima.Instance.t(), [
           %{
@@ -668,23 +673,31 @@ defmodule Aqua.Runner do
             optional(atom()) => term()
           }
         ]) ::
-          :ok | {:error, term()}
+          :ok | {:error, {:not_stopped, [String.t()]}}
   def stop_cancelled(%Prima.Instance{} = instance, cancelled) when is_list(cancelled) do
-    stopped =
+    not_stopped =
       cancelled
       |> Enum.group_by(& &1.thread_id)
-      |> Enum.reduce(:ok, fn {thread_id, entries}, result ->
-        stopped =
+      |> Enum.flat_map(fn {thread_id, entries} ->
+        held =
           if pid = whereis(instance, thread_id),
             do: safe_call(pid, {:stop_cancelled, entries}),
-            else: :ok
+            else: :no_runner
 
-        if result == :ok, do: stopped, else: result
+        if held == :ok,
+          do: [],
+          else: for(entry <- entries, not stopped_here?(instance, entry), do: entry.turn_id)
       end)
 
     ends_settled(instance, cancelled)
-    stopped
+    if not_stopped == [], do: :ok, else: {:error, {:not_stopped, not_stopped}}
   end
+
+  # What may still run of an ended turn its runner did not stop, stopped
+  # in the caller's process: its harness, its loop if one still lives,
+  # and each step's child execution and catalog handler.
+  defp stopped_here?(instance, %{turn_id: id, athanor_id: athanor_id, steps: steps}),
+    do: Aqua.Loop.abort_ended(internal_context(instance, athanor_id), id, steps) == :ok
 
   # After the cancels committed: the descendants each turn's end settled
   # are stopped, and the step questions it closed announced.

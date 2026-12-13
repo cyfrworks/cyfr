@@ -331,7 +331,7 @@ defmodule Aqua.NotesStoreTest do
 
       # A kept note from the same thread survives it, and is no mark.
       assert {:ok, _} = Notes.keep(ctx, "ramen", "Menya Kouji", thread: work.id)
-      assert {:ok, _} = Arca.ThreadStorage.delete(actor, work.id)
+      assert {:ok, _} = Arca.Test.Deletion.delete(actor, work.id)
 
       assert {:ok, %{content: "Likes ramen.", revision: ^revision, from_deleted_thread: true}} =
                Notes.read(ctx, "about-you")

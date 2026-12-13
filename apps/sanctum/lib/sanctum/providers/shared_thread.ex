@@ -55,7 +55,20 @@ defmodule Sanctum.Providers.SharedThread do
         op("rename", "Rename shared thread", [thread(), title(true)], :write),
         op("archive", "Archive shared thread", [thread()], :write),
         op("unarchive", "Bring back shared thread", [thread()], :write),
-        op("leave", "Leave shared thread", [thread()], :write, reduces_authority: true),
+        op(
+          "leave",
+          "Leave shared thread",
+          [
+            thread(),
+            Arg.new("last", :boolean,
+              required: true,
+              description:
+                "leave: true when you are the last person in it, as people shows, so leaving closes it for everyone; false when others remain. The leave is refused when that moved"
+            )
+          ],
+          :write,
+          reduces_authority: true
+        ),
         op("people", "People of shared thread", [thread()], :read),
         op(
           "people_here",
@@ -88,10 +101,10 @@ defmodule Sanctum.Providers.SharedThread do
           [
             thread(),
             Arg.new("user_id", :string,
-              description: "The person's user id, when already on this CYFR (add, remove)"
+              description: "The person's user id, when already on this CYFR (add)"
             ),
             Arg.new("identifier", :string,
-              description: "The person's identifier (per_…), in place of a user id (add, remove)"
+              description: "The person's identifier (per_…), in place of a user id (add)"
             ),
             Arg.new("handle", :string,
               description:
@@ -106,14 +119,20 @@ defmodule Sanctum.Providers.SharedThread do
           [
             thread(),
             Arg.new("user_id", :string,
-              description: "The person's user id, when already on this CYFR (add, remove)"
-            ),
-            Arg.new("identifier", :string,
-              description: "The person's identifier (per_…), in place of a user id (add, remove)"
+              required: true,
+              description:
+                "remove: the user id of the person to take out, someone else seated in it; an invitation goes by withdraw, and you go by leave"
             )
           ],
           :destructive,
-          reduces_authority: true
+          reduces_authority: true,
+          destroys: "user_id",
+          words: %{
+            title: "Remove the seat of",
+            sentence:
+              "They no longer read this thread or post in it, and the windows of it they have open close; what they said stays.",
+            labels: %{"user_id" => "Person id", "person" => "Removed"}
+          }
         ),
         op(
           "withdraw",
@@ -178,7 +197,7 @@ defmodule Sanctum.Providers.SharedThread do
         )
       ],
       description:
-        "Threads people talk in, which no athanor holds. Every person in one is equal: any of them may rename it, add someone by user id, identifier or handle, remove someone or leave it. Archive takes a thread or a pair out of your own list alone: it goes on for the others, no one is told, and unarchive brings it back. A pair is a thread of two, made with anyone on this CYFR; it never gains or loses anyone, and has no leave.",
+        "Threads people talk in, which no athanor holds. Every person in one is equal: any of them may rename it, add someone by user id, identifier or handle, remove someone else by user id, or leave it, saying whether they are its last person (leaving then closes it). Archive takes a thread or a pair out of your own list alone: it goes on for the others, no one is told, and unarchive brings it back. A pair is a thread of two, made with anyone on this CYFR; it never gains or loses anyone, and has no leave.",
       title: "Shared threads"
     )
   end
@@ -266,9 +285,10 @@ defmodule Sanctum.Providers.SharedThread do
   defp act(ctx, %{"action" => "unarchive", "thread" => id}),
     do: SharedThreads.unarchive(ctx.instance, ctx.user_id, id)
 
-  defp act(ctx, %{"action" => "leave", "thread" => id}) do
-    with {:ok, %{ended: ended}} <- SharedThreads.leave(ctx.instance, ctx.user_id, id),
-         do: {:ok, %{thread: id, state: "left", ended: ended}}
+  defp act(ctx, %{"action" => "leave", "thread" => id, "last" => last}) when is_boolean(last) do
+    with {:ok, %{ended: ended, visits_revoked: revoked}} <-
+           SharedThreads.leave(ctx.instance, ctx.user_id, id, last),
+         do: {:ok, %{thread: id, state: "left", ended: ended, visits_revoked: revoked}}
   end
 
   defp act(ctx, %{"action" => "tell_aqua", "thread" => id, "on" => on}),
@@ -292,10 +312,19 @@ defmodule Sanctum.Providers.SharedThread do
          do: {:ok, %{thread: id, person: Map.new(target), state: "added"}}
   end
 
-  defp act(ctx, %{"action" => "remove", "thread" => id} = args) do
-    with {:ok, target} <- target(args, "user_id or identifier"),
-         :ok <- SharedThreads.remove(ctx.instance, ctx.user_id, id, target),
-         do: {:ok, %{thread: id, person: Map.new(target), state: "removed"}}
+  # The person removed, answered by their one name, the name every page
+  # gives them (`Sanctum.Tenancy.Users.public_name/2`).
+  defp act(ctx, %{"action" => "remove", "thread" => id, "user_id" => member})
+       when is_binary(member) do
+    with :ok <- SharedThreads.remove(ctx.instance, ctx.user_id, id, user_id: member),
+         do:
+           {:ok,
+            %{
+              thread: id,
+              user_id: member,
+              person: Sanctum.Tenancy.Users.public_name(ctx.instance, member),
+              state: "removed"
+            }}
   end
 
   defp act(ctx, %{"action" => "withdraw", "thread" => id, "identifier" => identifier}) do
@@ -328,8 +357,7 @@ defmodule Sanctum.Providers.SharedThread do
   defp act(_ctx, _args), do: {:error, :action_missing}
 
   # A handle names a person through the registry, and stands alone like an
-  # identifier. It is the add's alone: a removal names someone this CYFR
-  # already holds a row for.
+  # identifier.
   defp add_target(%{"handle" => handle} = args) when is_binary(handle) and handle != "" do
     if Map.has_key?(args, "user_id") or Map.has_key?(args, "identifier"),
       do: {:error, {:invalid_argument, "Name one of user_id, identifier or handle, not two"}},

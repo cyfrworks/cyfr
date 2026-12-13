@@ -27,4 +27,16 @@ defmodule Arca.Test.SharedThreads do
 
     revoked
   end
+
+  @doc """
+  `user_id` leaves the thread `thread_id` as a person's leave does: told
+  first whether they are its last seat (`Arca.SharedThreadMembers.leaving/3`),
+  then leaving with what they were told (`Arca.SharedThreadMembers.leave/4`).
+  For a test whose subject is what a leave leaves, not what it was shown.
+  """
+  @spec leave(Prima.Actor.t(), String.t(), String.t()) :: {:ok, map()} | {:error, term()}
+  def leave(actor, thread_id, user_id) do
+    with {:ok, %{last: last}} <- Arca.SharedThreadMembers.leaving(actor, thread_id, user_id),
+         do: Arca.SharedThreadMembers.leave(actor, thread_id, user_id, last)
+  end
 end

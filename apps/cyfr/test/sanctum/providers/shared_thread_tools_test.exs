@@ -180,7 +180,7 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
       "rename" => Map.put(t, "title", "Key"),
       "archive" => t,
       "unarchive" => t,
-      "leave" => t,
+      "leave" => Map.put(t, "last", false),
       "people" => t,
       "people_here" => %{},
       "tell_aqua" => Map.put(t, "on", true),
@@ -254,7 +254,14 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
     assert {:ok, %{thread: ^id, identifier: ^invited, state: "withdrawn"}} =
              call(a, %{"action" => "withdraw", "thread" => id, "identifier" => invited})
 
-    assert {:ok, %{thread: ^id, person: %{user_id: ^carol}, state: "removed"}} =
+    # A removal answers whom it removed by their one name, and a person
+    # does not remove themselves: they leave.
+    assert {:error, {:invalid_argument, _}} =
+             call(a, %{"action" => "remove", "thread" => id, "user_id" => alice})
+
+    carol_name = Sanctum.Tenancy.Users.public_name(a.instance, carol)
+
+    assert {:ok, %{thread: ^id, user_id: ^carol, person: ^carol_name, state: "removed"}} =
              call(a, %{"action" => "remove", "thread" => id, "user_id" => carol})
 
     assert {:ok, %{id: ^id, status: "active", archived_by_you: true}} =
@@ -270,10 +277,10 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
              call(a, %{"action" => "unarchive", "thread" => id})
 
     assert {:ok, %{thread: ^id, state: "left", ended: false}} =
-             call(a, %{"action" => "leave", "thread" => id})
+             call(a, %{"action" => "leave", "thread" => id, "last" => false})
 
     assert {:ok, %{thread: ^id, state: "left", ended: true}} =
-             call(b, %{"action" => "leave", "thread" => id})
+             call(b, %{"action" => "leave", "thread" => id, "last" => true})
 
     assert {:ok, %{threads: [], count: 0}} = call(b, %{"action" => "list"})
   end

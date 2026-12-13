@@ -317,7 +317,7 @@ defmodule Aqua.Providers.ThreadsTest do
              {:error, {:not_found, "Thread", theirs_id}}
 
     say(other, thread, "before you left")
-    {:ok, _} = SharedThreads.leave(Instances.a(), reader, thread.id)
+    {:ok, _} = SharedThreads.leave(Instances.a(), reader, thread.id, false)
     thread_id = thread.id
 
     assert threads(me, %{"action" => "read", "thread" => thread_id}, turn) ==
@@ -1251,7 +1251,7 @@ defmodule Aqua.Providers.ThreadsTest do
 
     assert hall.by["title"] == %{by: reader, via: "aqua"}
 
-    {:ok, _} = SharedThreads.leave(Instances.a(), reader, thread.id)
+    {:ok, _} = SharedThreads.leave(Instances.a(), reader, thread.id, false)
 
     assert card(
              me,

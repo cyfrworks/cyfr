@@ -404,7 +404,7 @@ defmodule Arca.OneStoreFenceTest do
            &Threads.tag_workspace(a, &1, ["taken"])},
           {"crew_thread/3", daily, {:error, :not_found}, &Threads.crew_thread(a, &1, "planner")},
           {"children/2", daily, [], &Threads.children(a, &1)},
-          {"retire/3", ann_crew.id, {:error, :not_found}, &Threads.retire(a, &1)},
+          {"retire/2", ann_crew.id, {:error, :not_found}, &Threads.retire(a, &1)},
           # Each claim names the sequence its thread reads; each release
           # names the turn that holds its thread.
           {"claim/4", daily, {:error, :not_found},
@@ -425,7 +425,9 @@ defmodule Arca.OneStoreFenceTest do
           {"archive/2", daily, {:error, :not_found}, &Threads.archive(a, &1)},
           {"unarchive!/2", daily, {:ok, :ok},
            fn id -> in_transaction(fn -> Threads.unarchive!(a, id) end) end},
-          {"delete/3", workspace, {:error, :not_found}, &Threads.delete(a, &1)}
+          {"deletion/2", workspace, {:error, :not_found}, &Threads.deletion(a, &1)},
+          {"delete/4", workspace, {:error, :not_found},
+           &Threads.delete(a, &1, %{threads: [&1], readers: [], working: []})}
         ],
         ii_a_ids(ctx, bob_crew)
       )
@@ -1288,6 +1290,8 @@ defmodule Arca.OneStoreFenceTest do
            {:error, :not_found}, &match?({:ok, :moved}, &1)},
           {"unread/2", &SharedThreadMembers.unread(server(), thread_id: &1), {:ok, []},
            &match?({:ok, [_, _]}, &1)},
+          {"leaving/3", &SharedThreadMembers.leaving(server(), &1, ann), {:error, :not_found},
+           &match?({:ok, %{last: false, windows: 0}}, &1)},
           {"people/3", &SharedThreadMembers.people(server(), &1, ann), {:ok, []},
            &match?({:ok, [_, _]}, &1)},
           {"list/2", &SharedThreadMembers.list(server(), &1), {:ok, []},
@@ -1301,7 +1305,7 @@ defmodule Arca.OneStoreFenceTest do
              in_transaction(fn -> SharedThreadMembers.seat!(id, [newcomer], ann, now) end)
            end, {:ok, {:error, :not_found}}, &match?({:ok, {:error, :conflict}}, &1)},
           # Last: its control takes Ann's seat.
-          {"leave/3", &SharedThreadMembers.leave(server(), &1, ann), {:error, :not_found},
+          {"leave/4", &SharedThreadMembers.leave(server(), &1, ann, false), {:error, :not_found},
            &match?({:ok, %{seat: %{user_id: ^ann}, ended: false}}, &1)}
         ],
         i_threads(ctx),

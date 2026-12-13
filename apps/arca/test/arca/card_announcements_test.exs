@@ -375,10 +375,10 @@ defmodule Arca.CardAnnouncementsTest do
     [%{id: _}] = aqua!(actor, day, [%{"title" => "Note"}])
     flush(ref)
 
-    {:ok, _} = Threads.delete(actor, workspace.id, @grant)
+    {:ok, _} = Arca.Test.Deletion.delete(actor, workspace.id, @grant)
     assert_told(ref, actor, workspace)
 
-    {:ok, _} = Threads.delete(actor, day.id, @grant)
+    {:ok, _} = Arca.Test.Deletion.delete(actor, day.id, @grant)
     assert_told(ref, actor, day)
   end
 

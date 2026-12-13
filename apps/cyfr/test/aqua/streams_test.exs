@@ -130,7 +130,7 @@ defmodule Aqua.StreamsTest do
       assert later_or_same?(moved, made)
       refute inspect(said) =~ @said
 
-      {:ok, %{deleted: true}} = call(ada.ctx, %{"action" => "delete", "thread" => id})
+      {:ok, %{deleted: [_]}} = delete!(ada.ctx, id)
       assert_receive %ThreadListed{kind: :removed, id: ^id} = removed
 
       assert read_as(removed) == %{
@@ -319,7 +319,7 @@ defmodule Aqua.StreamsTest do
       assert %{"last_activity" => ^posted} = heard(bob, thread.id)
       refute inspect(said) =~ @said
 
-      {:ok, _} = SharedThreads.leave(Instances.a(), bob.user.id, thread.id)
+      {:ok, _} = SharedThreads.leave(Instances.a(), bob.user.id, thread.id, false)
       assert %{"kind" => "removed", "id" => id, "title" => nil} = heard(bob, thread.id)
       assert id == thread.id
       assert %{"kind" => "shared", "people" => ["Ada"]} = heard(ada, thread.id)
@@ -439,7 +439,7 @@ defmodule Aqua.StreamsTest do
       {:ok, _} = say(ada, own, "hello")
       {:ok, alone} = SharedThreads.create(Instances.a(), ada.user.id, "Alone")
       {:ok, _} = SharedThreads.post(Instances.a(), ada.user.id, alone.id, "hi")
-      {:ok, %{deleted: true}} = call(ada.ctx, %{"action" => "delete", "thread" => own})
+      {:ok, %{deleted: [_]}} = delete!(ada.ctx, own)
 
       refute_receive %ThreadListed{}, 300
 
@@ -644,22 +644,25 @@ defmodule Aqua.StreamsTest do
       assert %{"asked_by" => "scout"} = read_as(by_member)
     end
 
-    test "a retirement and a room's deletion end the jobs they cancelled", %{
-      ada: ada,
-      room: room,
-      planner: planner,
-      scout: scout
-    } do
+    test "a person's stop and a room's deletion end the jobs they cancelled; an archive " <>
+           "after the stop ends nothing",
+         %{
+           ada: ada,
+           room: room,
+           planner: planner,
+           scout: scout
+         } do
       {:ok, _} = job!(ada, planner, "planner")
       {:ok, _} = job!(ada, scout, "scout")
       assert_receive %CrewActivity{kind: :started, member: "planner"}
       assert_receive %CrewActivity{kind: :started, member: "scout"}
 
+      {:ok, _} = Tape.stop_work(ada.ctx, planner.id)
+      assert_receive %CrewActivity{kind: :ended, member: "planner"} = stopped
+      assert %{"status" => "cancelled", "asked_by" => "Ada"} = read_as(stopped)
       {:ok, %{retired: true}} = call(ada.ctx, %{"action" => "archive", "thread" => planner.id})
-      assert_receive %CrewActivity{kind: :ended, member: "planner"} = retired
-      assert %{"status" => "cancelled", "asked_by" => "Ada"} = read_as(retired)
 
-      {:ok, %{deleted: true}} = call(ada.ctx, %{"action" => "delete", "thread" => room.id})
+      {:ok, %{deleted: _}} = delete!(ada.ctx, room.id)
       assert_receive %CrewActivity{kind: :ended, member: "scout"} = deleted
       assert %{"status" => "cancelled"} = read_as(deleted)
       refute_received %CrewActivity{}
@@ -683,9 +686,9 @@ defmodule Aqua.StreamsTest do
 
       {:ok, _} = requested_job!(ada, room, scout, "scout", "Scout it")
       assert_receive %CrewActivity{kind: :started, member: "scout"}
-      {:ok, %{retired: true}} = call(ada.ctx, %{"action" => "archive", "thread" => scout.id})
-      assert_receive %CrewActivity{kind: :ended, member: "scout"} = retired
-      assert %{"title" => "Scout it", "status" => "cancelled"} = read_as(retired)
+      {:ok, _} = Tape.stop_work(ada.ctx, scout.id)
+      assert_receive %CrewActivity{kind: :ended, member: "scout"} = stopped
+      assert %{"title" => "Scout it", "status" => "cancelled"} = read_as(stopped)
 
       {:ok, _} = job!(ada, planner, "planner")
       assert_receive %CrewActivity{kind: :started, member: "planner"} = untitled
@@ -755,6 +758,12 @@ defmodule Aqua.StreamsTest do
   # ---------------------------------------------------------------------------
 
   defp call(ctx, args), do: Provider.handle("thread", ctx, args)
+
+  # The person's delete of what the owner read it takes (`thread.deletion`).
+  defp delete!(ctx, id) do
+    {:ok, read} = call(ctx, %{"action" => "deletion", "thread" => id})
+    call(ctx, Map.merge(%{"action" => "delete", "thread" => id}, Cyfr.Test.Deletion.args(read)))
+  end
 
   defp listen(person) do
     actor = Sanctum.Context.actor(person.ctx)

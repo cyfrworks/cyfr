@@ -424,9 +424,12 @@ defmodule PrismWeb.SharedThreadLiveTest do
     # The chat's ask reaches the panel's layer a round trip after the press.
     render(panel)
 
+    # The owner's words (`shared_thread.remove`'s), naming the person.
     assert ask_card(panel, "system-layer-panel") == %{
-             title: "Remove #{bob_name} from this thread?",
-             sentence: "They no longer read it or post in it.",
+             title: "Remove the seat of #{bob_name}?",
+             sentence:
+               "They no longer read this thread or post in it, and the windows of it they " <>
+                 "have open close; what they said stays.",
              label: "Remove from thread"
            }
 
@@ -435,7 +438,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
     render(pane)
 
     assert seated(alice, thread) == Enum.sort([alice.user_id, carol.user_id])
-    assert has_element?(pane, "#shared-flash-info", "Removed.")
+    assert has_element?(pane, "#shared-flash-info", "#{bob_name} was removed.")
 
     pane
     |> element(~s(#shared-people button[phx-click=withdraw][phx-value-identifier="#{waiting}"]))
@@ -571,6 +574,60 @@ defmodule PrismWeb.SharedThreadLiveTest do
     assert has_element?(pane, "#shared-people", name)
     assert has_element?(pane, "#shared-messages", name)
     refute render(pane) =~ bob.email
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "Leave says what it takes as the owner reads it: the last person is told it closes " <>
+         "the thread, a leave told otherwise is refused, and the leave says what it did",
+       %{conn: conn, alice: alice, bob: bob, thread: thread} do
+    instance = Arca.Test.SuiteBoot.instance()
+    {panel, pane} = panel!(conn, alice, thread.id)
+
+    pane |> element("#shared-leave") |> render_click()
+    render(panel)
+
+    assert %{sentence: "Your messages stay in it for the people who remain."} =
+             ask_card(panel, "system-layer-panel")
+
+    # Bob leaves while alice's card, drawn for a thread that goes on, is open.
+    {:ok, %{ended: false}} = SharedThreads.leave(instance, bob.user_id, thread.id, false)
+    answer_ask(panel, "system-layer-panel")
+    render(pane)
+
+    assert :sys.get_state(pane.pid).socket.assigns.flash["error"] =~
+             "You are the last person in this thread now, so leaving closes it."
+
+    assert {:ok, %{status: "active"}} = SharedThreads.get(instance, alice.user_id, thread.id)
+
+    pane |> element("#shared-leave") |> render_click()
+    render(panel)
+
+    assert %{
+             sentence:
+               "You are the last person in it: leaving closes it. Your messages stay in it."
+           } = ask_card(panel, "system-layer-panel")
+
+    answer_ask(panel, "system-layer-panel")
+    render(pane)
+
+    assert {:error, _} = SharedThreads.get(instance, alice.user_id, thread.id)
+    assert status_of(thread.id) == "archived"
+
+    # The leave's own sentence is what the person reads, in the panel that
+    # held the chat, never the line a lost seat reads: it names the chat
+    # left, and it is no error.
+    html = render(panel)
+
+    assert has_element?(
+             panel,
+             ~s(#aqua-panel-notice[role="status"]),
+             "You left Plans #{alice.namespace}, and it closed."
+           )
+
+    refute has_element?(panel, ~s(#aqua-panel-notice[role="alert"]))
+    refute has_element?(panel, ~s(#aqua-panel-notice[class*="red"]))
+    refute html =~ "You are no longer in that thread."
 
     Cyfr.Test.Sandbox.end_views()
   end
@@ -1027,5 +1084,13 @@ defmodule PrismWeb.SharedThreadLiveTest do
       authenticated: true,
       via: :screen
     )
+  end
+
+  # The thread's own status, read from its row.
+  defp status_of(thread_id) do
+    {:ok, %{archived_at: at}} =
+      Arca.SharedThreads.get(Prima.Actor.system(Arca.Test.SuiteBoot.instance()), thread_id)
+
+    if at, do: "archived", else: "active"
   end
 end

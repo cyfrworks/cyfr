@@ -14,6 +14,28 @@ defmodule Aqua.CrewTest.ReadOutage do
   end
 end
 
+# A store whose erasure of a thread's folder waits for the test's word,
+# telling the process registered under this module's name who erases:
+# the deleting caller's death falls there.
+defmodule Aqua.CrewTest.HeldErase do
+  @moduledoc false
+  use Arca.Storage.TestDouble
+
+  def delete_tree(actor, path) do
+    if test = Process.whereis(__MODULE__) do
+      send(test, {:erasing, self(), path})
+
+      receive do
+        :forward -> :ok
+      after
+        10_000 -> exit(:no_word)
+      end
+    end
+
+    Arca.Adapters.Local.delete_tree(actor, path)
+  end
+end
+
 defmodule Aqua.CrewTest do
   @moduledoc """
   The crew on the thread layer: a request in a room is delivered into its
@@ -34,7 +56,14 @@ defmodule Aqua.CrewTest do
   import Phoenix.ConnTest, only: [get: 2, response: 2]
 
   import Phoenix.LiveViewTest,
-    only: [live_isolated: 3, has_element?: 2, element: 2, render: 1, render_click: 1]
+    only: [
+      live_isolated: 3,
+      has_element?: 2,
+      has_element?: 3,
+      element: 2,
+      render: 1,
+      render_click: 1
+    ]
 
   import Prima.Test.Wait
 
@@ -1835,7 +1864,8 @@ defmodule Aqua.CrewTest do
     assert Enum.uniq(callers) == ["agent:aqua"]
   end
 
-  test "retiring cancels every open turn in its own transaction, the running one included, and leaves none open",
+  test "a working member's thread is not retired: the archive is refused and its running " <>
+         "turn goes on until the person stops it",
        %{ctx: ctx, room: room} do
     script!([{:probe, self()}])
     request = soul_request!(ctx, room, "planner", "take a while")
@@ -1845,47 +1875,333 @@ defmodule Aqua.CrewTest do
     turn_id = delivered_turn(ctx, child, request.id)
 
     assert {:ok, %{status: "running"}} = Tape.turn(ctx, turn_id)
+    assert {:error, :working} = Tape.retire(ctx, child.id)
+    assert {:ok, %{status: "running"}} = Tape.turn(ctx, turn_id)
 
-    # The store's write alone, as a crash before the runner's stop leaves it.
-    assert {:ok, %{thread: %{retired_at: %DateTime{}}, cancelled: cancelled}} =
-             Tape.retire(ctx, child.id)
+    assert {:ok, %{retired_at: nil}} =
+             Arca.ThreadStorage.get(Sanctum.Context.actor(ctx), child.id)
 
-    assert {:ok, %{status: "cancelled"}} = Tape.turn(ctx, turn_id)
-    assert {:ok, []} = Tape.open_turns(ctx, child.id)
-    assert [%{snapshot: %{"outcome" => "cancelled"}}] = replies_of(ctx, turn_id)
-
-    # Then the runner's stop, as the retirement's caller makes it: no attempt
-    # of what the turn ran outlives the case.
-    executions =
-      Arca.Repo.all(
-        from(e in Arca.Schemas.Execution, where: e.athanor_id == ^ctx.athanor_id, select: e.id)
-      )
-
+    # The person's stop ends it; the archive then retires the thread.
+    assert {:ok, %{cancelled: cancelled}} = Tape.stop_work(ctx, child.id)
     assert :ok = Runner.stop_cancelled(Instances.a(), cancelled)
-
-    wait_until(
-      fn -> Enum.all?(executions, &is_nil(Opus.Attempt.whereis(Instances.a(), &1))) end,
-      30_000
-    )
-
-    assert {:ok, %{"applied" => 1}} = drain(ctx)
-    assert %{status: "answered"} = row(ctx, request.id)
+    assert {:ok, %{status: "cancelled"}} = Tape.turn(ctx, turn_id)
+    assert {:ok, %{retired_at: %DateTime{}}} = Tape.retire(ctx, child.id)
   end
 
-  test "retiring a working member's thread aborts its loop through the runner, the call's independent catalog handler with it",
+  test "deleting a working member's thread aborts its loop through the runner, the call's " <>
+         "independent catalog handler with it, where its archive was refused",
        %{ctx: ctx, room: room} do
-    start_supervised!(
-      {ScriptedWorker,
-       ref: [@model, "r:local.http"],
-       script: [
-         call("c1", "http", %{"action" => "get", "url" => "https://example.test/x"}),
-         {:probe, self()},
-         reply("never sent")
-       ]}
-    )
+    %{child: child, turn_id: turn_id, loop: loop, handler: handler} = held_call!(ctx, room)
+    handler_ref = Process.monitor(handler)
+    loop_ref = Process.monitor(loop)
+
+    assert {:error, {:conflict, _working}} =
+             Aqua.Providers.Thread.handle("thread", ctx, %{
+               "action" => "archive",
+               "thread" => child.id
+             })
+
+    refute_received {:DOWN, ^handler_ref, :process, ^handler, _}
+    assert {:ok, %{status: "running"}} = Tape.turn(ctx, turn_id)
+
+    assert {:ok, %{stopped: [^turn_id]} = answer} = deleting(ctx, child)
+
+    assert_receive {:DOWN, ^handler_ref, :process, ^handler, :cancelled}, 5_000
+    assert_receive {:DOWN, ^loop_ref, :process, ^loop, _}, 5_000
+    assert answer.not_stopped == []
+    assert [%{snapshot: %{"outcome" => "cancelled"}}] = replies_of(ctx, turn_id)
+  end
+
+  # The runner dies after the deletion committed, before it hears the
+  # stop: the deleting caller stops the call's handler itself, with the
+  # steps the deletion answered, before it answers the work stopped.
+  test "a delete whose runner dies before it hears the stop still stops the call's handler " <>
+         "before answering it stopped",
+       %{ctx: ctx, room: room} do
+    %{child: child, turn_id: turn_id, runner: runner, handler: handler} = held_call!(ctx, room)
+    handler_ref = Process.monitor(handler)
+    runner_ref = Process.monitor(runner)
+    :ok = :sys.suspend(runner, 5_000)
+    deletion = Task.async(fn -> deleting(ctx, child) end)
+
+    try do
+      stop_queued!(runner)
+    after
+      Process.exit(runner, :kill)
+    end
+
+    assert_receive {:DOWN, ^runner_ref, :process, ^runner, :killed}, 5_000
+    assert {:ok, %{stopped: [^turn_id]} = answer} = Task.await(deletion, 10_000)
+    assert {:error, :not_found} = Tape.thread(ctx, child.id)
+    assert_receive {:DOWN, ^handler_ref, :process, ^handler, :cancelled}, 5_000
+    assert answer.not_stopped == []
+  end
+
+  # An earlier turn's finish reaches the runner before the deletion's
+  # stop: it finds its thread gone and stops, its running turn's loop
+  # with it, and the deleting caller stops the call's handler, whose step
+  # went with the thread's rows.
+  test "a delete that an earlier turn's finish overtakes still stops the call's handler",
+       %{ctx: ctx, room: room} do
+    {:ok, child} = Threads.crew_thread(actor(ctx), room.id, "planner")
+    :ok = Runner.subscribe(Instances.a(), child.id, ctx.athanor_id)
+    earlier = soul_request!(ctx, room, "planner", "earlier job")
+
+    %{turn_id: turn_id, runner: runner, handler: handler, earlier: finished} =
+      held_call!(ctx, room, fn ->
+        assert {:ok, %{"applied" => 1}} = drain(ctx)
+        id = child.id
+        assert_receive %ThreadEvent{thread_id: ^id, kind: :turn_finished} = finished, 15_000
+
+        assert {:ok, %{status: "completed"}} =
+                 Tape.turn(ctx, delivered_turn(ctx, child, earlier.id))
+
+        # Its answer opens Aqua's turn in the room, which ends before the
+        # held job starts: running beside it, that turn would take the
+        # held job's answers, and as a reader of the member's thread the
+        # delete would end it too.
+        assert {:ok, %{"applied" => 1}} = drain(ctx)
+        room_id = room.id
+        assert_receive %ThreadEvent{thread_id: ^room_id, kind: :turn_finished}, 15_000
+        assert [%{status: "completed"}] = room_turns(ctx, room)
+
+        finished
+      end)
+
+    handler_ref = Process.monitor(handler)
+    :ok = :sys.suspend(runner, 5_000)
+
+    deletion =
+      try do
+        send(runner, finished)
+        deletion = Task.async(fn -> deleting(ctx, child) end)
+        stop_queued!(runner)
+        deletion
+      after
+        :ok = :sys.resume(runner, 5_000)
+      end
+
+    assert {:ok, %{stopped: stopped} = answer} = Task.await(deletion, 10_000)
+    assert turn_id in stopped
+    assert {:error, :not_found} = Tape.thread(ctx, child.id)
+    assert_receive {:DOWN, ^handler_ref, :process, ^handler, :cancelled}, 5_000
+    assert answer.not_stopped == []
+  end
+
+  # The holder's stop cannot be confirmed (its loop and the worker server
+  # held): the call's handler is still stopped on its own, and the turn is
+  # answered unconfirmed, never stopped.
+  test "a delete whose holder's stop times out still stops the call's handler, " <>
+         "the turn answered unconfirmed",
+       %{ctx: ctx, room: room} do
+    %{child: child, handler: handler, turn_id: turn_id, loop: loop} = held_call!(ctx, room)
+    handler_ref = Process.monitor(handler)
+    true = :erlang.suspend_process(loop)
+    :ok = :sys.suspend(Aqua.Loop.Worker, 5_000)
+
+    result =
+      try do
+        deleting(ctx, child)
+      after
+        :ok = :sys.resume(Aqua.Loop.Worker, 5_000)
+        if Process.alive?(loop), do: :erlang.resume_process(loop)
+      end
+
+    assert {:ok, %{not_stopped: [^turn_id], stopped: []}} = result
+    assert_receive {:DOWN, ^handler_ref, :process, ^handler, :cancelled}, 5_000
+  end
+
+  # The gate's caller of a delete is killed once the rows are gone, as it
+  # erases the thread's files: the work the delete ended was stopped
+  # before anything was erased, and a retry finds the thread gone.
+  test "a delete whose caller dies as it erases the thread's files has stopped the call's " <>
+         "handler first",
+       %{ctx: ctx, room: room} do
+    %{child: child, handler: handler, execution: execution} = held_call!(ctx, room)
+    handler_ref = Process.monitor(handler)
+    Process.register(self(), Aqua.CrewTest.HeldErase)
+    Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Aqua.CrewTest.HeldErase)
+    {:ok, shown} = Tape.deletion(ctx, child.id)
+
+    args =
+      Map.merge(%{"action" => "delete", "thread" => child.id}, Cyfr.Test.Deletion.args(shown))
+
+    _caller =
+      Task.Supervisor.async_nolink(Sanctum.Gate.TaskSupervisor, fn ->
+        Sanctum.Gate.call_external("thread", ctx, args)
+      end)
+
+    child_id = child.id
+    assert_receive {:erasing, eraser, ["threads", ^child_id]}, 5_000
+    assert {:error, :not_found} = Tape.thread(ctx, child_id)
+    Process.exit(eraser, :kill)
+
+    assert {:error, _gone} = Sanctum.Gate.call_external("thread", ctx, args)
+    assert_receive {:DOWN, ^handler_ref, :process, ^handler, _}, 5_000
+    ended!(execution)
+  end
+
+  # The deleting caller is killed the moment the transaction that
+  # deletes the thread commits: what stops the work the deletion ended
+  # does not depend on that caller living.
+  test "a delete whose caller dies as the deletion commits still stops the call's handler",
+       %{ctx: ctx, room: room} do
+    %{child: child, handler: handler, execution: execution} = held_call!(ctx, room)
+    handler_ref = Process.monitor(handler)
+    key = {__MODULE__, make_ref()}
+
+    :ok =
+      :telemetry.attach(
+        key,
+        [:arca, :repo, :query],
+        fn _event, _measurements, metadata, _config ->
+          query = to_string(metadata[:query])
+
+          case Enum.find([self() | Process.get(:"$callers", [])], &doomed?/1) do
+            nil ->
+              :ok
+
+            caller ->
+              if String.starts_with?(query, ~s(DELETE FROM "threads")),
+                do: Process.put(:deleted_threads, true)
+
+              if String.downcase(query) == "commit" and Process.get(:deleted_threads),
+                do: Process.exit(caller, :kill)
+          end
+        end,
+        nil
+      )
+
+    on_exit(fn -> :telemetry.detach(key) end)
+    Process.register(self(), Aqua.CrewTest.HeldErase)
+    Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Aqua.CrewTest.HeldErase)
+    {:ok, shown} = Tape.deletion(ctx, child.id)
+
+    args =
+      Map.merge(%{"action" => "delete", "thread" => child.id}, Cyfr.Test.Deletion.args(shown))
+
+    caller =
+      Task.Supervisor.async_nolink(Sanctum.Gate.TaskSupervisor, fn ->
+        Process.put(:doomed, true)
+        Sanctum.Gate.call_external("thread", ctx, args)
+      end)
+
+    assert {:exit, :killed} = Task.yield(caller, 15_000)
+    assert {:error, :not_found} = Tape.thread(ctx, child.id)
+    assert_receive {:DOWN, ^handler_ref, :process, ^handler, _}, 5_000
+
+    # The deletion goes on to erase the thread's files, and ends.
+    child_id = child.id
+    assert_receive {:erasing, eraser, ["threads", ^child_id]}, 5_000
+    eraser_ref = Process.monitor(eraser)
+    send(eraser, :forward)
+    assert_receive {:DOWN, ^eraser_ref, :process, ^eraser, _}, 5_000
+    ended!(execution)
+  end
+
+  # A process this case marked to die with its deletion's commit.
+  defp doomed?(pid) do
+    case Process.info(pid, :dictionary) do
+      {:dictionary, dictionary} -> Keyword.get(dictionary, :doomed, false)
+      nil -> false
+    end
+  end
+
+  # The delete pressed in the member's pane, its catalog cancel timing
+  # out: the pane says the work could not be confirmed stopped, and still
+  # says it once its host has turned it to the room.
+  test "a delete pressed in the member's pane whose stop is unconfirmed says so there",
+       %{ctx: ctx, room: room} do
+    %{child: child, execution: execution} = held_call!(ctx, room)
+    {:ok, session} = Sanctum.TestContext.create_session(ctx)
+
+    conn =
+      Phoenix.ConnTest.build_conn()
+      |> Sanctum.ClientIp.put_ingress(:loopback)
+      |> CyfrWeb.ConnCase.admitted(ctx.instance)
+      |> Plug.Test.init_test_session(%{
+        CyfrWeb.SignInResponse.session_key() => session.token,
+        instance: ctx.instance.id
+      })
+
+    {:ok, pane, _html} =
+      live_isolated(conn, PrismWeb.ThreadPaneLive,
+        session:
+          PrismWeb.ConnCase.view_session(%{
+            "athanor_id" => ctx.athanor_id,
+            "thread_id" => child.id
+          })
+      )
+
+    {:ok, shown} = Tape.deletion(ctx, child.id)
+    :ok = :sys.suspend(Sanctum.RunningTasks, 5_000)
+
+    try do
+      send(
+        pane.pid,
+        {:system_layer_ask, "delete", Map.put(Cyfr.Test.Deletion.args(shown), "thread", child.id)}
+      )
+
+      # Answered once the pane has handled the yes.
+      _ = :sys.get_state(pane.pid, 60_000)
+    after
+      :ok = :sys.resume(Sanctum.RunningTasks, 5_000)
+    end
+
+    assert {:error, :not_found} = Tape.thread(ctx, child.id)
+    %{labels: labels} = Sanctum.Catalog.words("thread.delete")
+    unconfirmed = "#{labels["not_stopped"]}: 1 turn"
+    # A warning, never the pane's word of an ordinary success.
+    warning = ~s([id$="-flash-error"])
+    assert has_element?(pane, warning, unconfirmed)
+    refute has_element?(pane, ~s([id$="-flash-info"]))
+
+    send(pane.pid, {:switch_thread, room.id})
+    assert has_element?(pane, warning, unconfirmed)
+    ended!(execution)
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  # The catalog's cancel times out after the commit: the deleting caller
+  # answers the turn unconfirmed rather than exiting.
+  test "a delete whose catalog cancel times out answers the turn unconfirmed",
+       %{ctx: ctx, room: room} do
+    %{child: child, turn_id: turn_id} = held_call!(ctx, room)
+    :ok = :sys.suspend(Sanctum.RunningTasks, 5_000)
+
+    result =
+      try do
+        deleting(ctx, child)
+      catch
+        :exit, reason -> {:exit, reason}
+      after
+        :ok = :sys.resume(Sanctum.RunningTasks, 5_000)
+      end
+
+    assert {:error, :not_found} = Tape.thread(ctx, child.id)
+    assert {:ok, %{not_stopped: [^turn_id], stopped: []}} = result
+  end
+
+  # A member's turn held at a dispatched catalog call, `before` run first
+  # (an earlier job of the member's, whose answer Aqua's turn in the room
+  # takes, say). The call is held until the test ends: the cases' order
+  # rests on it. The call's handler is independent of the Aqua worker
+  # tree, claimed and registered under the call's handle as a catalog
+  # dispatch's is (`Aqua.RunnerTest`'s restarted-runner case): only the
+  # handle's cancel stops it.
+  defp held_call!(ctx, room, before \\ nil) do
+    held = [
+      call("c1", "http", %{"action" => "get", "url" => "https://example.test/x"}),
+      {:hold, self()},
+      reply("never sent")
+    ]
+
+    script = if before, do: [reply("first done"), reply("Noted.") | held], else: held
+    start_supervised!({ScriptedWorker, ref: [@model, "r:local.http"], script: script})
+    earlier = if before, do: before.()
 
     request = soul_request!(ctx, room, "planner", "fetch x")
-    assert {:ok, %{"applied" => 1}} = drain(ctx)
+    assert {:ok, %{"applied" => _}} = drain(ctx)
     assert_receive {:scripted_probe, _call, _}, 60_000
     child = child!(ctx, room, "planner")
     turn_id = delivered_turn(ctx, child, request.id)
@@ -1898,10 +2214,6 @@ defmodule Aqua.CrewTest do
     handle = {turn_id, get.id, get.generation}
     test = self()
 
-    # The handler is independent of the Aqua worker tree, claimed and
-    # registered under the call's handle as a catalog dispatch's is
-    # (`Aqua.RunnerTest`'s restarted-runner case): only the handle's
-    # cancel stops it.
     claimer =
       spawn(fn ->
         :ok = Sanctum.RunningTasks.claim(Instances.a(), handle)
@@ -1922,20 +2234,51 @@ defmodule Aqua.CrewTest do
     end)
 
     assert_receive {:handler_registered, handler}, 5_000
-    handler_ref = Process.monitor(handler)
-    loop_ref = Process.monitor(loop)
 
-    assert {:ok, %{retired: true}} =
-             Aqua.Providers.Thread.handle("thread", ctx, %{
-               "action" => "archive",
-               "thread" => child.id
-             })
+    %{
+      child: child,
+      turn_id: turn_id,
+      runner: runner,
+      loop: loop,
+      handler: handler,
+      earlier: earlier,
+      execution: get.child_execution_id
+    }
+  end
 
-    assert_receive {:DOWN, ^handler_ref, :process, ^handler, :cancelled}, 5_000
-    assert_receive {:DOWN, ^loop_ref, :process, ^loop, _}, 5_000
-    assert {:ok, %{status: "cancelled"}} = Tape.turn(ctx, turn_id)
-    assert %{running: false} = Runner.state(Instances.a(), child.id, ctx.athanor_id)
-    assert [%{snapshot: %{"outcome" => "cancelled"}}] = replies_of(ctx, turn_id)
+  # The case ends once the call's child execution, stopped with its turn,
+  # has finished ending: its attempt's last writes land in the case.
+  defp ended!(nil), do: :ok
+
+  defp ended!(execution),
+    do:
+      wait_until(
+        fn -> Opus.Attempt.whereis(Instances.a(), execution) == nil end,
+        10_000,
+        "the stopped call's child execution ending"
+      )
+
+  # The person's delete of a member's thread as its read showed it.
+  defp deleting(ctx, child) do
+    {:ok, shown} = Tape.deletion(ctx, child.id)
+
+    Aqua.Providers.Thread.handle(
+      "thread",
+      ctx,
+      Map.merge(%{"action" => "delete", "thread" => child.id}, Cyfr.Test.Deletion.args(shown))
+    )
+  end
+
+  # The committed deletion's stop waits in the suspended runner's queue.
+  defp stop_queued!(runner) do
+    wait_until(
+      fn ->
+        {:messages, queued} = Process.info(runner, :messages)
+        Enum.any?(queued, &match?({:"$gen_call", _, {:stop_cancelled, _}}, &1))
+      end,
+      5_000,
+      "the committed delete calling the runner"
+    )
   end
 
   # This member holds a real slot, its lease row in the case's sandbox;
@@ -2334,7 +2677,7 @@ defmodule Aqua.CrewTest do
 
     _request = filed_request!(ctx, room, "what is this?", message_id, refs)
 
-    assert {:ok, _} = Tape.delete_thread(ctx, room.id)
+    assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, room.id)
     assert {:ok, outcome} = drain(ctx)
     refute Map.has_key?(outcome, "pending")
     assert pending(ctx, "crew_request") == []
@@ -2988,11 +3331,7 @@ defmodule Aqua.CrewTest do
          %{ctx: ctx, room: daily} do
       workspace = workspace!(ctx, daily)
 
-      assert {:ok, %{deleted: true}} =
-               Aqua.Providers.Thread.handle("thread", ctx, %{
-                 "action" => "delete",
-                 "thread" => workspace.id
-               })
+      assert {:ok, %{deleted: [_ | _]}} = Cyfr.Test.Deletion.delete_thread(ctx, workspace.id)
 
       assert {:ok, %{"refused" => 1}} = drain(ctx)
       assert pending(ctx, "workspace_open") == []
@@ -3759,7 +4098,7 @@ defmodule Aqua.CrewTest do
         "the day's turns to end"
       )
 
-      {:ok, _} = Threads.delete(actor(ctx), today.id)
+      {:ok, _} = Arca.Test.Deletion.delete(actor(ctx), today.id)
 
       assert {:ok, %{"refused" => 1}} = drain(ctx)
       assert receipt_of(ctx, deleted) == "refused"
@@ -4686,7 +5025,7 @@ defmodule Aqua.CrewTest do
       assert marks(board, ctx.user_id) == {1, 1}
 
       server = Prima.Actor.system(Instances.a())
-      {:ok, _left} = Arca.SharedThreadMembers.leave(server, board.id, ctx.user_id)
+      {:ok, _left} = Arca.Test.SharedThreads.leave(server, board.id, ctx.user_id)
       {:ok, _seat} = Arca.SharedThreadMembers.seat(server, board.id, ctx.user_id, other.user.id)
       switch!(board, ctx.user_id)
 

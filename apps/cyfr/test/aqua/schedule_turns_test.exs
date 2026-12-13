@@ -1053,7 +1053,7 @@ defmodule Aqua.ScheduleTurnsTest do
       ended!(ctx, second, "completed")
       assert threads(ctx) == [made]
 
-      assert {:ok, _} = Tape.delete_thread(ctx, made)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, made)
       third = fire!(ctx, id)
       assert ScheduleTurns.drain(Instances.a()) == %{third.id => :sent}
       %{thread_id: again} = await_status(ctx, turn_of(ctx, third).id, "completed")

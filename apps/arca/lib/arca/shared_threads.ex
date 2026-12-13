@@ -794,16 +794,33 @@ defmodule Arca.SharedThreads do
   def revoke_frames!(thread_id, filters) when is_binary(thread_id) and is_list(filters) do
     Arca.Repo.Errors.bound!()
 
-    query =
-      Enum.reduce(filters, framed(thread_id, Keyword.has_key?(filters, :digest)), fn
-        {:user_id, user_id}, query -> where(query, [f], f.user_id == ^user_id)
-        {:digest, digest}, query -> where(query, [f], f.version_digest == ^digest)
-      end)
-
+    query = framed_by(thread_id, filters)
     owners = Arca.FrameCredentials.owners(query)
     Arca.FrameCredentials.revoke_all(query)
     owners
   end
+
+  @doc false
+  # The frames `revoke_frames!/2` would revoke for the same `filters` that
+  # are open windows (`Arca.FrameCredentials.open/1`), read and left as
+  # they stand: their owners, `{user_id, id}` each.
+  @spec frames!(String.t(), keyword()) :: [{String.t(), String.t()}]
+  # arca:db-raise-ok a step inside the caller's transaction.
+  def frames!(thread_id, filters) when is_binary(thread_id) and is_list(filters) do
+    Arca.Repo.Errors.bound!()
+
+    thread_id
+    |> framed_by(filters)
+    |> Arca.FrameCredentials.open()
+    |> Arca.FrameCredentials.owners()
+  end
+
+  defp framed_by(thread_id, filters),
+    do:
+      Enum.reduce(filters, framed(thread_id, Keyword.has_key?(filters, :digest)), fn
+        {:user_id, user_id}, query -> where(query, [f], f.user_id == ^user_id)
+        {:digest, digest}, query -> where(query, [f], f.version_digest == ^digest)
+      end)
 
   # The frames bound to the thread, and unless a page alone is replaced,
   # the visits through a share to its people: each names the share, a

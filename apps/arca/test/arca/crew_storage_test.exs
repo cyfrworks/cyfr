@@ -283,6 +283,27 @@ defmodule Arca.CrewStorageTest do
   end
 
   describe "the end of a member's work" do
+    test "a member's thread with work in it is not retired: the archive is refused, ends " <>
+           "nothing, and retires the thread once the person stopped its work",
+         %{actor: actor, room: room} do
+      first = request!(actor, room, "planner", "first", "aqua")
+      {:ok, child} = Threads.crew_thread(actor, room.id, "planner")
+      running = start!(actor, delivered!(actor, room, child, first))
+
+      assert {:error, :working} = Threads.retire(actor, child.id)
+      assert {:ok, %{status: "running"}} = TurnStorage.get(actor, running.id)
+      assert {:ok, %{retired_at: nil}} = Threads.get(actor, child.id)
+
+      {:ok, _} =
+        TurnStorage.stop_work(actor, child.id, %{
+          error: "the person stopped it",
+          grant: :stored,
+          verify: &Arca.Test.Actor.admits/1
+        })
+
+      assert {:ok, %{retired_at: %DateTime{}}} = Threads.retire(actor, child.id)
+    end
+
     test "the person's stop of a member's thread ends each job there with the request it " <>
            "answers: each reply is recorded and lands as a row that opens no turn",
          %{actor: actor, room: room} do
@@ -594,7 +615,10 @@ defmodule Arca.CrewStorageTest do
         )
 
       assert {:ok, %{cancelled: cancelled}} =
-               Threads.delete(actor, room.id, %{grant: :stored, verify: &Arca.Test.Actor.admits/1})
+               Arca.Test.Deletion.delete(actor, room.id, %{
+                 grant: :stored,
+                 verify: &Arca.Test.Actor.admits/1
+               })
 
       assert Enum.sort(Enum.map(cancelled, & &1.turn_id)) == Enum.sort([waiting.id, working.id])
 
@@ -632,7 +656,7 @@ defmodule Arca.CrewStorageTest do
       nested = delivered!(actor, room, child, request!(actor, room, "planner", "plan"))
       outside_before = Threads.get(actor, outside.id)
 
-      assert {:ok, %{cancelled: cancelled}} = Threads.delete(actor, room.id)
+      assert {:ok, %{cancelled: cancelled}} = Arca.Test.Deletion.delete(actor, room.id)
       assert Enum.sort(Enum.map(cancelled, & &1.turn_id)) == Enum.sort([own.id, nested.id])
       assert Threads.get(actor, outside.id) == outside_before
       assert {:error, :not_found} = Threads.get(actor, room.id)
@@ -644,7 +668,8 @@ defmodule Arca.CrewStorageTest do
       assert reply.snapshot["text"] == "the room was deleted"
     end
 
-    test "decides before any byte goes: a refusal keeps every blob",
+    test "decides before any byte goes: a refusal keeps every blob, and a deletion leaves " <>
+           "them to its caller's erase",
          %{actor: actor, room: room} do
       {:ok, planner} = Threads.crew_thread(actor, room.id, "planner")
 
@@ -658,18 +683,32 @@ defmodule Arca.CrewStorageTest do
 
       # The child's running turn ends only under its own standing: a
       # deletion that carries none is refused in its transaction.
-      assert {:error, :missing_grant} = Threads.delete(actor, room.id)
+      assert {:error, :missing_grant} = Arca.Test.Deletion.delete(actor, room.id)
       for blob <- blobs, do: assert(Arca.exists?(actor, blob))
 
+      {:ok, deletion} = Threads.deletion(actor, room.id)
+
       assert {:ok, %{cancelled: [%{turn_id: turn_id}]}} =
-               Threads.delete(actor, room.id, %{grant: :stored, verify: &Arca.Test.Actor.admits/1})
+               Threads.delete(actor, room.id, Arca.Test.Deletion.shown(deletion), %{
+                 grant: :stored,
+                 verify: &Arca.Test.Actor.admits/1
+               })
 
       assert turn_id == running.id
 
       for thread <- [room, planner],
           do: assert({:error, :not_found} = Threads.get(actor, thread.id))
 
+      # The deletion erases nothing: its caller erases once it stopped
+      # the work the deletion ended, and a thread still there keeps its
+      # files.
+      for blob <- blobs, do: assert(Arca.exists?(actor, blob))
+      {:ok, standing} = Threads.daily(actor, ~D[2026-01-01])
+      kept = Threads.blob_root(standing.id) ++ ["msg", "b.txt"]
+      :ok = Arca.put(actor, kept, "bytes")
+      assert :ok = Threads.erase(actor, [room.id, planner.id, standing.id])
       for blob <- blobs, do: refute(Arca.exists?(actor, blob))
+      assert Arca.exists?(actor, kept)
     end
   end
 
@@ -899,9 +938,9 @@ defmodule Arca.CrewStorageTest do
       {:ok, %{id: other}} = Threads.crew_thread(actor, room.id, "builder")
       assert other != child.id
 
-      {:ok, %{thread: retired, cancelled: []}} = Threads.retire(actor, child.id)
+      {:ok, retired} = Threads.retire(actor, child.id)
       assert retired.retired_at
-      assert {:ok, %{thread: ^retired, cancelled: []}} = Threads.retire(actor, child.id)
+      assert {:ok, ^retired} = Threads.retire(actor, child.id)
       {:ok, fresh} = Threads.crew_thread(actor, room.id, "planner")
       assert fresh.id not in [child.id, other]
 
@@ -940,7 +979,7 @@ defmodule Arca.CrewStorageTest do
       end
 
       # The workspace's member thread goes with it.
-      assert {:ok, %{cancelled: []}} = Threads.delete(actor, workspace.id)
+      assert {:ok, %{cancelled: []}} = Arca.Test.Deletion.delete(actor, workspace.id)
       assert {:error, :not_found} = Threads.get(actor, child.id)
     end
 

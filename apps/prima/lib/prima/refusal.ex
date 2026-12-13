@@ -1068,7 +1068,7 @@ defmodule Prima.Refusal do
     do: {:unavailable, "#{member}'s brain cannot be read right now — retry shortly"}
 
   # A deletion that turns kept starting or reading while it chose the
-  # ones it stops (`Arca.ThreadStorage.delete/3`): the thread is in use,
+  # ones it stops (`Arca.ThreadStorage.delete/4`): the thread is in use,
   # and nothing about the queue or a send caused it.
   defp row(:thread_in_use),
     do: {:conflict, "This thread is in use — try deleting it again in a moment"}

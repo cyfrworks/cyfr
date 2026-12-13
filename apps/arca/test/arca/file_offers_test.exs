@@ -391,7 +391,7 @@ defmodule Arca.FileOffersTest do
         Arca.SharedThreads.create(server, %{title: "Again", created_by: sender.user_id})
 
       {:ok, _} = Arca.SharedThreadMembers.seat(server, other.id, stranger.user_id, sender.user_id)
-      {:ok, _} = Arca.SharedThreadMembers.leave(server, other.id, stranger.user_id)
+      {:ok, _} = Arca.Test.SharedThreads.leave(server, other.id, stranger.user_id)
 
       assert {:error, :not_shared} =
                FileOffers.offer(sender, stranger.user_id, ["data/docs/a.txt"])

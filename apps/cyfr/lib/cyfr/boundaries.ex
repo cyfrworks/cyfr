@@ -2172,6 +2172,9 @@ defmodule Cyfr.Boundaries do
     "Sanctum.SharedThreads" => [
       attachment: 5,
       get: 3,
+      # What a leave takes, read by the chat's page before the person is
+      # asked (`PrismWeb.SharedThreadLive`'s Leave).
+      leave_effect: 3,
       limits: 0,
       listed: 2,
       listings: 3,
@@ -2192,7 +2195,11 @@ defmodule Cyfr.Boundaries do
       # names alone).
       people_here: 3,
       people_in_threads_with: 2,
-      post: 6,
+      # A paste's line, under the paste's identity (`Aqua.Aloud`).
+      post: 7,
+      # Whether the chat can take a line, asked of every line of a paste
+      # before its first is posted (`Aqua.Aloud`): the one rule a post holds to.
+      postable: 2,
       # Aqua's `threads.search` of the chat a question was asked beside.
       search: 4,
       set_page: 4,

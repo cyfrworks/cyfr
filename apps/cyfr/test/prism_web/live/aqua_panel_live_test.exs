@@ -2964,7 +2964,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
   describe "deleting a thread from its menu" do
     @delete ~s([id$="-menu"] button[phx-click="ask_delete"])
 
-    test "work running in it is stopped first, the thread goes, and the panel and another " <>
+    test "work running in it ends with the delete, the thread goes, and the panel and another " <>
            "screen on it land on the blank slate today's thread is made from, with no error",
          %{conn: conn, mine: mine, me: me} do
       # The model is held mid-answer, so the turn runs until it is stopped.
@@ -2990,16 +2990,16 @@ defmodule PrismWeb.AquaPanelLiveTest do
       other_pane = on_thread!(child!(other, "aqua-panel-pane"), today.id)
       render(pane)
 
-      # Asked in the panel's own layer first, saying the work stops; the
-      # yes deletes it.
+      # Asked in the panel's own layer first, in the owner's words, saying
+      # the work stops; the yes deletes it.
       pane |> element(@delete) |> render_click()
       render(panel)
 
-      assert %{
-               title: "Delete this thread?",
-               sentence: "The work running in it stops. " <> _,
-               label: "Delete thread"
-             } = ask_card(panel, "system-layer-panel")
+      assert %{title: "Delete this thread?", sentence: sentence, label: "Delete thread"} =
+               ask_card(panel, "system-layer-panel")
+
+      assert String.starts_with?(sentence, Sanctum.Catalog.words("thread.delete").sentence)
+      assert String.ends_with?(sentence, "Work: running in #{today.title}, and it stops.")
 
       assert {:ok, _} = Threads.get(Sanctum.Context.actor(me), today.id)
       answer_ask(panel, "system-layer-panel")

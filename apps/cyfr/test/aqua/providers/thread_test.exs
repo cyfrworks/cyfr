@@ -1,6 +1,21 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
+# A store whose write of a shared thread's file named late.txt fails, as
+# a store that cannot be reached answers, while the writing process (the
+# test's own, which calls the handler directly) holds the outage; every
+# other write goes through.
+defmodule Aqua.Providers.ThreadTest.SharedWriteOutage do
+  @moduledoc false
+  use Arca.Storage.TestDouble
+
+  def put(actor, path, content) do
+    if List.last(path) == "0-late.txt" and Process.get(__MODULE__, false),
+      do: {:error, :timeout},
+      else: Arca.Adapters.Local.put(actor, path, content)
+  end
+end
+
 defmodule Aqua.Providers.ThreadTest do
   # Chat on the wire. The gates are the interesting part: what a client may
   # do, and — more to the point — what a running agent and a standing
@@ -22,6 +37,19 @@ defmodule Aqua.Providers.ThreadTest do
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
     {:ok, ctx: ctx, thread: thread}
   end
+
+  # The handler, called directly, past the gate that holds a send and a
+  # paste to their required client id: one here that names none is given
+  # its own, as every caller through the gate gives one (the refusal of
+  # one with none is held through the gate, in "one send, one identity"
+  # and "a paste carries the caller's own client id").
+  defp call(ctx, %{"action" => action} = args) when action in ["send", "aloud"],
+    do:
+      Tool.handle(
+        "thread",
+        ctx,
+        Map.put_new(args, "client_id", "#{action}-#{System.unique_integer([:positive])}")
+      )
 
   defp call(ctx, args), do: Tool.handle("thread", ctx, args)
 
@@ -209,7 +237,7 @@ defmodule Aqua.Providers.ThreadTest do
            "post is a chain's alone, and the two reads are the person's and a chain's" do
       actions = Tool.definition().annotations.actions
 
-      assert map_size(actions) == 14
+      assert map_size(actions) == 15
 
       for {name, spec} <- Map.drop(actions, ["post", "search", "events"]) do
         assert spec.planes == [:external], "#{name} is reachable in-chain"
@@ -314,7 +342,11 @@ defmodule Aqua.Providers.ThreadTest do
       # A send that names no line: the declaration lets a press go without
       # one, and the handler refuses every other send that says nothing.
       assert {:error, {:invalid_argument, _}} =
-               admission(ctx, "thread", %{"action" => "send", "thread" => thread.id})
+               admission(ctx, "thread", %{
+                 "action" => "send",
+                 "thread" => thread.id,
+                 "client_id" => "says-nothing"
+               })
 
       assert {:refused, {:unknown_action, "thread.dance"}} =
                admission(ctx, "thread", %{"action" => "dance", "thread" => thread.id})
@@ -459,6 +491,166 @@ defmodule Aqua.Providers.ThreadTest do
       assert msg =~ "your own lines"
     end
 
+    test "a paste's private words reach the person's card alone: the owner describes the " <>
+           "lines to them, and the answer, a refusal and the receipt carry none of the words",
+         %{ctx: ctx, thread: thread, shared: shared} do
+      secret = "the surprise party is at Pell's on Friday"
+
+      {:ok, mine} =
+        Threads.append(Sanctum.Context.actor(ctx), thread.id, %{
+          author: ctx.user_id,
+          sent_by: "person",
+          kind: "text",
+          content: secret
+        })
+
+      args = %{"thread" => thread.id, "message_ids" => [mine.id], "target_thread" => shared.id}
+      name = Sanctum.Tenancy.Users.public_name(Instances.a(), ctx.user_id)
+
+      # The person's card: the line, by its author, and the chat.
+      assert {:ok, %{details: %{"lines" => [line], "chat" => chat}, takes: %{}}} =
+               Sanctum.Catalog.describe(ctx, "thread.aloud", args)
+
+      assert chat =~ "Trip"
+
+      assert line == "#{name}: #{secret}"
+
+      # A selection with an id that is no line of the thread is refused
+      # before anything is said, in words that hold none of the lines.
+      mixed = Map.put(args, "message_ids", [mine.id, "msg_gone"])
+      assert {:error, described} = Sanctum.Catalog.describe(ctx, "thread.aloud", mixed)
+      assert {:error, refused} = call(ctx, Map.put(mixed, "action", "aloud"))
+
+      for refusal <- [described, refused],
+          do: refute(inspect(refusal) =~ "surprise")
+
+      assert {:ok, []} = Sanctum.SharedThreads.messages(Instances.a(), ctx.user_id, shared.id)
+
+      # What a tincture learns of the paste: the answer and the receipt.
+      paste = Map.merge(args, %{"action" => "aloud", "client_id" => "pst_private"})
+      assert {:ok, answer} = call(ctx, paste)
+      assert {:ok, receipt} = Sanctum.Catalog.receipt(ctx, "thread.aloud", args, answer)
+      assert receipt.details == %{"pasted" => "1 line"}
+
+      # The same paste again lands nothing: the answer and the receipt say
+      # the line was already there, and still none of its words.
+      assert {:ok, again} = call(ctx, paste)
+      assert %{said_aloud: 0, already_there: 1} = again
+      assert {:ok, receipt_again} = Sanctum.Catalog.receipt(ctx, "thread.aloud", args, again)
+      assert receipt_again.details == %{"pasted" => "0 lines", "already there" => "1 line"}
+
+      for said <- [answer, receipt, again, receipt_again],
+          do: refute(inspect(said) =~ "surprise")
+    end
+
+    test "everything a paste can refuse is refused before its first line: a line over the " <>
+           "bound and a missing file each post nothing, and say nothing was said",
+         %{ctx: ctx, thread: thread, shared: shared} do
+      first = mine!(ctx, thread, "first", %{})
+      long = mine!(ctx, thread, String.duplicate("x", 32_769), %{})
+
+      gone =
+        mine!(ctx, thread, "second", %{
+          "attachments" => [
+            %{
+              "filename" => "gone.txt",
+              "media_type" => "text/plain",
+              "size" => 4,
+              "stored_name" => "0-gone.txt"
+            }
+          ]
+        })
+
+      for second <- [long, gone], _again <- 1..2 do
+        assert {:error, {:invalid_argument, refused}} =
+                 call(ctx, pasting(thread, shared, [first, second], "pst_#{second}"))
+
+        assert refused =~ "nothing was said aloud"
+        refute refused =~ "posted:"
+      end
+
+      assert {:ok, []} = Sanctum.SharedThreads.messages(Instances.a(), ctx.user_id, shared.id)
+    end
+
+    test "one paste, one identity: a line refused partway answers what landed and only that, " <>
+           "and the same paste sent again replays it and posts the rest once",
+         %{ctx: ctx, thread: thread, shared: shared} do
+      first = mine!(ctx, thread, "first", %{})
+      message_id = Prima.UUID7.generate_id("msg")
+      file = %{"filename" => "late.txt", "media_type" => "text/plain", "bytes" => "late"}
+      {:ok, refs} = Aqua.Attachments.store(ctx, thread.id, message_id, [file])
+      second = mine!(ctx, thread, "second", %{"attachments" => refs}, message_id)
+      paste = pasting(thread, shared, [first, second], "pst_once")
+
+      Process.put(__MODULE__.SharedWriteOutage, true)
+
+      partly =
+        Prima.Test.Env.with_app_env(
+          :arca,
+          :test_storage_adapter,
+          __MODULE__.SharedWriteOutage,
+          fn ->
+            call(ctx, paste)
+          end
+        )
+
+      Process.delete(__MODULE__.SharedWriteOutage)
+
+      assert {:error, {:conflict, said}} = partly
+      assert said =~ "posted: 1"
+      refute said =~ "nothing was said"
+      assert said(ctx, shared) == ["first"]
+
+      assert {:ok, %{said_aloud: 1, already_there: 1}} = call(ctx, paste)
+      assert {:ok, %{said_aloud: 0, already_there: 2}} = call(ctx, paste)
+      assert said(ctx, shared) == ["first", "second"]
+
+      # A new paste of the same lines is a paste of its own.
+      assert {:ok, %{said_aloud: 2}} =
+               call(ctx, pasting(thread, shared, [first, second], "pst_twice"))
+
+      assert said(ctx, shared) == ["first", "second", "first", "second"]
+    end
+
+    test "a paste sent again answers its lines as already there and none as landed, and the " <>
+           "chat holds one copy",
+         %{ctx: ctx, thread: thread, shared: shared} do
+      first = mine!(ctx, thread, "first", %{})
+      paste = pasting(thread, shared, [first], "pst_again")
+
+      assert {:ok, %{said_aloud: 1, already_there: 0}} = call(ctx, paste)
+      assert {:ok, %{said_aloud: 0, already_there: 1}} = call(ctx, paste)
+      assert said(ctx, shared) == ["first"]
+    end
+
+    test "a paste of two lines of which one was pasted before answers one landed and one " <>
+           "already there",
+         %{ctx: ctx, thread: thread, shared: shared} do
+      first = mine!(ctx, thread, "first", %{})
+      second = mine!(ctx, thread, "second", %{})
+
+      assert {:ok, %{said_aloud: 1, already_there: 0}} =
+               call(ctx, pasting(thread, shared, [first], "pst_mix"))
+
+      assert {:ok, %{said_aloud: 1, already_there: 1}} =
+               call(ctx, pasting(thread, shared, [first, second], "pst_mix"))
+
+      assert said(ctx, shared) == ["first", "second"]
+    end
+
+    test "a paste carries the caller's own client id: none or an empty one is refused at the gate",
+         %{ctx: ctx, thread: thread, shared: shared} do
+      first = mine!(ctx, thread, "first", %{})
+      paste = pasting(thread, shared, [first], "pst_gate")
+
+      for args <- [Map.delete(paste, "client_id"), Map.put(paste, "client_id", "")] do
+        assert {:refused, {:invalid_argument, refused}} = admission(ctx, "thread", args)
+        assert refused =~ "client_id"
+      end
+
+      assert {:ok, []} = Sanctum.SharedThreads.messages(Instances.a(), ctx.user_id, shared.id)
+    end
+
     test "a shared thread the caller does not sit in is a missing one", %{
       ctx: ctx,
       thread: thread
@@ -505,6 +697,57 @@ defmodule Aqua.Providers.ThreadTest do
       assert msg == "aloud reads only threads of your own athanor"
       refute msg =~ "member"
       assert {:ok, []} = Sanctum.SharedThreads.messages(Instances.a(), ctx.user_id, shared.id)
+    end
+
+    # Two people seated in one chat each paste under the same paste id: the
+    # identity is each author's own, so both lines land, once each.
+    test "two seated people pasting under equal paste ids each post their line once" do
+      alice = Cyfr.Test.ShareFixtures.person!("Alice").ctx
+      bob = Cyfr.Test.ShareFixtures.person!("Bob").ctx
+      {:ok, chat} = Sanctum.SharedThreads.create(alice.instance, alice.user_id, "Study")
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(alice.instance, alice.user_id, chat.id, user_id: bob.user_id)
+
+      for {who, text} <- [{alice, "Alice line"}, {bob, "Bob line"}] do
+        args = own_paste(who, chat, text, "one")
+
+        assert {:ok, %{said_aloud: 1, already_there: 0}} =
+                 Sanctum.Gate.call_external("thread", who, args)
+
+        assert {:ok, %{said_aloud: 0, already_there: 1}} =
+                 Sanctum.Gate.call_external("thread", who, args)
+      end
+
+      {:ok, rows} = Sanctum.SharedThreads.messages(alice.instance, alice.user_id, chat.id)
+      assert Enum.map(rows, & &1.content) == ["Alice line", "Bob line"]
+    end
+
+    # A paste id used once is that paste's: another approved selection under
+    # it is refused as the id's other use, and nothing is said to have landed.
+    test "a paste id used for one paste refuses another selection, claiming nothing" do
+      alice = Cyfr.Test.ShareFixtures.person!("Alice").ctx
+      {:ok, chat} = Sanctum.SharedThreads.create(alice.instance, alice.user_id, "Study")
+      first = own_paste(alice, chat, "first", "one")
+      second = own_paste(alice, chat, "second", "one")
+
+      assert {:ok, %{said_aloud: 1}} = Sanctum.Gate.call_external("thread", alice, first)
+      assert {:error, refused} = Sanctum.Gate.call_external("thread", alice, second)
+      assert Sanctum.Refusals.render(refused) =~ "used for another paste"
+
+      {:ok, rows} = Sanctum.SharedThreads.messages(alice.instance, alice.user_id, chat.id)
+      assert Enum.map(rows, & &1.content) == ["first"]
+    end
+
+    # What describe shows for approval is what the act would post: a line
+    # the act refuses is refused before the question, not after it.
+    test "a line too long to post is refused before the approval question" do
+      alice = Cyfr.Test.ShareFixtures.person!("Alice").ctx
+      {:ok, chat} = Sanctum.SharedThreads.create(alice.instance, alice.user_id, "Study")
+      args = own_paste(alice, chat, String.duplicate("x", 32_769), "one")
+
+      assert {:error, _refused} =
+               Compendium.desktop_request(alice, "thread.aloud", Map.delete(args, "action"))
     end
   end
 
@@ -922,6 +1165,87 @@ defmodule Aqua.Providers.ThreadTest do
       assert [%{id: ^id}] = under(ctx, "snd_plain")
     end
 
+    test "one send, one identity: a send with no client id is refused at the gate, a retry " <>
+           "under its id answers the same message, and a new id is a second message",
+         %{ctx: ctx, thread: thread} do
+      send = %{"action" => "send", "thread" => thread.id, "message" => "once"}
+
+      assert {:refused, {:invalid_argument, missing}} = admission(ctx, "thread", send)
+      assert missing =~ "client_id"
+
+      assert {:refused, {:invalid_argument, empty}} =
+               admission(ctx, "thread", Map.put(send, "client_id", ""))
+
+      assert empty =~ "client_id"
+      assert under_thread(ctx, thread.id) == []
+
+      with_id = Map.put(send, "client_id", "snd_once")
+
+      assert {:ok, %{message_id: id, replayed: false}} =
+               Sanctum.Gate.call_external("thread", ctx, with_id)
+
+      assert {:ok, %{message_id: ^id, replayed: true}} =
+               Sanctum.Gate.call_external("thread", ctx, with_id)
+
+      assert {:ok, %{message_id: second, replayed: false}} =
+               Sanctum.Gate.call_external("thread", ctx, Map.put(send, "client_id", "snd_twice"))
+
+      assert second != id
+      assert length(under_thread(ctx, thread.id)) == 2
+    end
+
+    # An id of white space names no send: refused at the gate for a send
+    # and a paste, so no retry under it makes a second message.
+    test "a client id of white space is refused for a send and for a paste",
+         %{ctx: ctx, thread: thread} do
+      send = %{
+        "action" => "send",
+        "thread" => thread.id,
+        "message" => "hello",
+        "client_id" => "  "
+      }
+
+      assert {:refused, {:invalid_argument, blank}} = admission(ctx, "thread", send)
+      assert blank =~ "client_id"
+
+      paste = %{
+        "action" => "aloud",
+        "thread" => thread.id,
+        "message_ids" => ["msg_x"],
+        "target_thread" => "thread_x",
+        "client_id" => " \t"
+      }
+
+      assert {:refused, {:invalid_argument, blank}} = admission(ctx, "thread", paste)
+      assert blank =~ "client_id"
+      assert under_thread(ctx, thread.id) == []
+    end
+
+    test "archiving a crew member's thread never ends its work: refused while it runs, " <>
+           "retired once it ended",
+         %{ctx: ctx, thread: room} do
+      actor = Sanctum.Context.actor(ctx)
+      {:ok, planner} = Threads.crew_thread(actor, room.id, "planner")
+
+      {:ok, %{turn: turn}} =
+        Arca.TurnStorage.accept_message(actor, planner.id, %{
+          message: %{author: actor.user_id, sent_by: "person", content: "go"},
+          turn: %{agent: "planner", requested_by: actor.user_id, origin: :interactive}
+        })
+
+      assert {:error, {:conflict, working}} =
+               call(ctx, %{"action" => "archive", "thread" => planner.id})
+
+      assert working =~ "Stop its work first"
+      assert {:ok, %{status: "accepted"}} = Arca.TurnStorage.get(actor, turn.id)
+      assert {:ok, %{retired_at: nil}} = Threads.get(actor, planner.id)
+
+      {:ok, _} = Aqua.Tape.stop_work(ctx, planner.id)
+
+      assert {:ok, %{retired: true}} = call(ctx, %{"action" => "archive", "thread" => planner.id})
+      assert {:ok, %{retired_at: %DateTime{}}} = Threads.get(actor, planner.id)
+    end
+
     test "a line under a new client id after midnight lands in today's thread",
          %{ctx: ctx, thread: thread} do
       assert {:ok, %{thread: first}} = line(ctx, "hello", "snd_one")
@@ -940,22 +1264,204 @@ defmodule Aqua.Providers.ThreadTest do
           content: "bye"
         })
 
-      assert {:ok, %{deleted: true}} =
-               call(ctx, %{"action" => "delete", "thread" => thread.id})
+      thread_id = thread.id
+
+      assert {:ok, %{threads: [%{id: ^thread_id}], readers: [], working: []}} =
+               call(ctx, %{"action" => "deletion", "thread" => thread.id})
+
+      assert {:ok, %{deleted: [^thread_id], readers: [], stopped: []}} =
+               call(ctx, deleting(thread.id, [thread.id], []))
 
       assert {:error, {:not_found, "thread", _}} =
                call(ctx, %{"action" => "get", "thread" => thread.id})
 
       assert {:error, {:not_found, "thread", _}} =
-               call(ctx, %{"action" => "delete", "thread" => thread.id})
+               call(ctx, deleting(thread.id, [thread.id], []))
+    end
+
+    test "a delete takes back what its read named: a crew thread made since refuses it, and " <>
+           "the work it named running ends with it",
+         %{ctx: ctx, thread: room} do
+      actor = Sanctum.Context.actor(ctx)
+      {:ok, planner} = Threads.crew_thread(actor, room.id, "planner")
+
+      {:ok, %{turn: turn}} =
+        Arca.TurnStorage.accept_message(actor, planner.id, %{
+          message: %{author: actor.user_id, sent_by: "person", content: "go"},
+          turn: %{agent: "planner", requested_by: actor.user_id, origin: :interactive}
+        })
+
+      turn_id = turn.id
+      planner_id = planner.id
+
+      assert {:ok,
+              %{threads: threads, readers: [], working: [%{id: ^turn_id, thread: ^planner_id}]}} =
+               call(ctx, %{"action" => "deletion", "thread" => room.id})
+
+      assert Enum.map(threads, & &1.name) == [room.title, "planner's thread"]
+      shown = Enum.map(threads, & &1.id)
+
+      # Another screen's work makes a crew thread before the press.
+      {:ok, builder} = Threads.crew_thread(actor, room.id, "builder")
+
+      assert {:error, {:conflict, moved}} = call(ctx, deleting(room.id, shown, [], [turn_id]))
+      assert moved =~ "changed since it was shown"
+      assert {:ok, %{id: _}} = Threads.get(actor, builder.id)
+      assert {:ok, %{status: "accepted"}} = Arca.TurnStorage.get(actor, turn.id)
+
+      assert {:ok, %{deleted: deleted, stopped: [^turn_id]}} =
+               call(ctx, deleting(room.id, shown ++ [builder.id], [], [turn_id]))
+
+      assert Enum.sort(deleted) == Enum.sort([room.id, planner.id, builder.id])
+    end
+
+    test "a delete whose card showed no work running is refused once work starts, ending nothing",
+         %{ctx: ctx, thread: room} do
+      actor = Sanctum.Context.actor(ctx)
+
+      assert {:ok, %{working: [], readers: [], threads: [shown]}} =
+               Sanctum.Gate.call_external("thread", ctx, %{
+                 "action" => "deletion",
+                 "thread" => room.id
+               })
+
+      {:ok, %{turn: turn}} =
+        Arca.TurnStorage.accept_message(actor, room.id, %{
+          message: %{author: ctx.user_id, sent_by: "person", content: "new work"},
+          turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
+        })
+
+      assert {:error, refused} =
+               Sanctum.Gate.call_external("thread", ctx, deleting(room.id, [shown.id], []))
+
+      assert Sanctum.Refusals.render(refused) =~ "changed since it was shown"
+      assert {:ok, %{status: "accepted"}} = Arca.TurnStorage.get(actor, turn.id)
+      assert {:ok, %{id: _}} = Threads.get(actor, room.id)
+    end
+
+    # The card named the work it saw by its turns: another turn since, in
+    # place of the one named or beside it, refuses the press as moved and
+    # ends nothing; the named turn alone ending since is no refusal.
+    for movement <- [:replaced, :added, :ended] do
+      test "a delete whose card named running work, the work #{movement} since, " <>
+             "#{if movement == :ended, do: "deletes", else: "is refused as moved"}",
+           %{ctx: ctx, thread: room} do
+        # Read at run time: each case's movement is one atom, known when
+        # it compiles.
+        movement = Function.identity(unquote(movement))
+        named = accepted!(ctx, room, "old")
+
+        {:ok, %{takes: takes}} =
+          Sanctum.Catalog.describe(ctx, "thread.delete", %{"thread" => room.id})
+
+        if movement != :added,
+          do:
+            {:ok, _} =
+              Aqua.Tape.finish(ctx, named, "cancelled", %{ended_by: :person, error: "stopped"})
+
+        unseen = if movement != :ended, do: accepted!(ctx, room, "new")
+        args = Map.merge(%{"action" => "delete", "thread" => room.id}, takes)
+
+        case unseen do
+          nil ->
+            assert {:ok, %{deleted: [_]}} = Sanctum.Gate.call_external("thread", ctx, args)
+
+          unseen ->
+            assert {:error, refused} = Sanctum.Gate.call_external("thread", ctx, args)
+            assert Sanctum.Refusals.render(refused) =~ "changed since it was shown"
+            assert {:ok, %{status: "accepted"}} = Aqua.Tape.turn(ctx, unseen.id)
+        end
+      end
+    end
+
+    test "a reader's running turn the delete ends is named on the card and in the answer",
+         %{ctx: ctx, thread: reader} do
+      actor = Sanctum.Context.actor(ctx)
+      {:ok, target} = Threads.daily(actor, Date.add(reader.day, -1))
+
+      {:ok, %{turn: turn}} =
+        Aqua.Tape.accept(ctx, reader.id, %{
+          message: %{author: ctx.user_id, sent_by: "person", content: "working"},
+          turn: %{agent: "aqua", requested_by: ctx.user_id, model: "scripted-small"}
+        })
+
+      {:ok, turn} =
+        Aqua.Tape.start_turn(ctx, turn, %{
+          grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
+          recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
+        })
+
+      {:ok, _} = Aqua.Tape.join_read(ctx, turn, [target.id], [])
+
+      assert {:ok, %{details: %{"work" => work}, takes: takes}} =
+               Sanctum.Catalog.describe(ctx, "thread.delete", %{"thread" => target.id})
+
+      assert work == "Running in #{reader.title}, and it stops"
+      turn_id = turn.id
+
+      assert takes == %{
+               "shown_threads" => [target.id],
+               "shown_readers" => [reader.id],
+               "shown_working" => [turn_id]
+             }
+
+      assert {:ok, %{stopped: [^turn_id], readers: [_]}} =
+               call(ctx, Map.merge(%{"action" => "delete", "thread" => target.id}, takes))
+
+      assert {:ok, %{status: "cancelled"}} = Aqua.Tape.turn(ctx, turn_id)
+    end
+
+    # The card named its readers: a thread that read the one deleted since,
+    # its turn already over so no work moved, refuses the press as moved
+    # all the same, and nothing of the reader is forgotten.
+    test "a delete whose card named no reader, a reader joined since, is refused as moved",
+         %{ctx: ctx, thread: reader} do
+      actor = Sanctum.Context.actor(ctx)
+      {:ok, target} = Threads.daily(actor, Date.add(reader.day, -1))
+
+      assert {:ok, %{takes: takes}} =
+               Sanctum.Catalog.describe(ctx, "thread.delete", %{"thread" => target.id})
+
+      assert %{"shown_readers" => [], "shown_working" => []} = takes
+
+      {:ok, %{turn: turn}} =
+        Aqua.Tape.accept(ctx, reader.id, %{
+          message: %{author: ctx.user_id, sent_by: "person", content: "reading"},
+          turn: %{agent: "aqua", requested_by: ctx.user_id, model: "scripted-small"}
+        })
+
+      {:ok, turn} =
+        Aqua.Tape.start_turn(ctx, turn, %{
+          grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
+          recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
+        })
+
+      {:ok, _} = Aqua.Tape.join_read(ctx, turn, [target.id], [])
+      {:ok, _} = Aqua.Tape.finish(ctx, turn, "cancelled", %{ended_by: :person, error: "stopped"})
+
+      assert {:error, refused} =
+               Sanctum.Gate.call_external(
+                 "thread",
+                 ctx,
+                 Map.merge(%{"action" => "delete", "thread" => target.id}, takes)
+               )
+
+      assert Sanctum.Refusals.render(refused) =~ "changed since it was shown"
+      assert {:ok, %{id: _}} = Threads.get(actor, target.id)
+
+      assert {:ok, %{takes: %{"shown_readers" => [reader_id]}}} =
+               Sanctum.Catalog.describe(ctx, "thread.delete", %{"thread" => target.id})
+
+      assert reader_id == reader.id
     end
 
     # Deletion chooses the turns it stops before its transaction, and asks
-    # again under it: a turn that starts in a crew thread in between, on
-    # each of its three rounds, leaves the thread whole and the caller a
-    # refusal of its own, never the turn queue's. The turn is committed
-    # from the repo's query telemetry, which runs in the deleting process
-    # just after the selection.
+    # again under it: a turn made in a crew thread in between, on each of
+    # its three rounds, leaves the thread whole and the caller a refusal of
+    # its own, never the turn queue's. Each such turn has ended before the
+    # lock (an open one would be work the card did not name, refused as
+    # moved). The turn is committed from the repo's query telemetry, which
+    # runs in the deleting task just after the selection.
     test "a deletion that turns keep starting under refuses as the thread in use, the thread whole",
          %{ctx: ctx, thread: room} do
       actor = Sanctum.Context.actor(ctx)
@@ -981,15 +1487,23 @@ defmodule Aqua.Providers.ThreadTest do
           [:arca, :repo, :query],
           fn _event, _measurements, metadata, _config ->
             # The selection of the turns a deletion stops, outside its
-            # transaction, in this process alone; the turn's own queries
-            # never start another.
-            if self() == test and not Process.get(:committing, false) and
+            # transaction, in the deleting task this case's call awaits
+            # alone; the turn's own queries never start another.
+            if test in Process.get(:"$callers", []) and not Process.get(:committing, false) and
                  not Arca.Repo.in_transaction?() and metadata[:source] == "turns" and
                  String.starts_with?(metadata[:query], ~s(SELECT t0."id" FROM "turns")) do
               Process.put(:committing, true)
 
               try do
-                send(test, {:started, turn!.().id})
+                started = turn!.()
+
+                {:ok, _} =
+                  Aqua.Tape.finish(ctx, started, "cancelled", %{
+                    ended_by: :person,
+                    error: "stopped"
+                  })
+
+                send(test, {:started, started.id})
               after
                 Process.put(:committing, false)
               end
@@ -1000,7 +1514,7 @@ defmodule Aqua.Providers.ThreadTest do
 
       result =
         try do
-          call(ctx, %{"action" => "delete", "thread" => room.id})
+          call(ctx, deleting(room.id, [room.id, child.id], [], [first.id]))
         after
           :telemetry.detach(handler)
         end
@@ -1052,8 +1566,89 @@ defmodule Aqua.Providers.ThreadTest do
     thread
   end
 
+  # A paste of a line of `who`'s own, made in their daily thread, onto
+  # `chat` under the paste id `client_id`.
+  defp own_paste(who, chat, text, client_id) do
+    actor = Sanctum.Context.actor(who)
+    {:ok, room} = Arca.Test.Days.thread(actor)
+
+    {:ok, row} =
+      Threads.append(actor, room.id, %{
+        author: who.user_id,
+        sent_by: "person",
+        kind: "text",
+        content: text
+      })
+
+    %{
+      "action" => "aloud",
+      "thread" => room.id,
+      "message_ids" => [row.id],
+      "target_thread" => chat.id,
+      "client_id" => client_id
+    }
+  end
+
+  # Aqua's turn on the person's line in `room`, accepted and not started.
+  defp accepted!(ctx, room, text) do
+    {:ok, %{turn: turn}} =
+      Aqua.Tape.accept(ctx, room.id, %{
+        message: %{author: ctx.user_id, sent_by: "person", content: text},
+        turn: %{agent: "aqua", requested_by: ctx.user_id, model: "scripted-small"}
+      })
+
+    turn
+  end
+
+  defp deleting(id, threads, readers, working \\ []),
+    do: %{
+      "action" => "delete",
+      "thread" => id,
+      "shown_threads" => threads,
+      "shown_readers" => readers,
+      "shown_working" => working
+    }
+
+  # A line of the person's own in `thread`, under `id` when given.
+  defp mine!(ctx, thread, content, payload, id \\ nil) do
+    row =
+      %{author: ctx.user_id, sent_by: "person", kind: "text", content: content, payload: payload}
+
+    {:ok, row} =
+      Threads.append(
+        Sanctum.Context.actor(ctx),
+        thread.id,
+        if(id, do: Map.put(row, :id, id), else: row)
+      )
+
+    row.id
+  end
+
+  defp pasting(thread, shared, ids, client_id),
+    do: %{
+      "action" => "aloud",
+      "thread" => thread.id,
+      "message_ids" => ids,
+      "target_thread" => shared.id,
+      "client_id" => client_id
+    }
+
+  defp said(ctx, shared) do
+    {:ok, rows} = Sanctum.SharedThreads.messages(Instances.a(), ctx.user_id, shared.id)
+    Enum.map(rows, & &1.content)
+  end
+
   defp line(ctx, text, client_id),
     do: call(ctx, %{"action" => "send", "message" => text, "client_id" => client_id})
+
+  defp under_thread(ctx, thread_id),
+    do:
+      Arca.Repo.all(
+        Ecto.Query.from(m in Arca.Schemas.Message,
+          where: m.athanor_id == ^ctx.athanor_id and m.thread_id == ^thread_id,
+          where: m.sent_by == "person"
+        )
+      )
 
   defp under(ctx, client_id),
     do:
@@ -1581,7 +2176,7 @@ defmodule Aqua.Providers.ThreadTest do
           payload: %{"read_threads" => [gone.id]}
         })
 
-      assert {:ok, _} = Aqua.Tape.delete_thread(ctx, gone.id)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, gone.id)
 
       assert {:ok, %{results: [], read_threads: []}} =
                in_turn(ctx, searcher, %{"action" => "search", "q" => "fares rise"})
@@ -1631,7 +2226,7 @@ defmodule Aqua.Providers.ThreadTest do
         })
 
       withheld.(62)
-      assert {:ok, _} = Aqua.Tape.delete_thread(ctx, gone.id)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, gone.id)
       reader = running!(ctx, daily)
       args = %{"action" => "events", "thread" => work.id, "limit" => 2}
 
@@ -1668,7 +2263,7 @@ defmodule Aqua.Providers.ThreadTest do
         })
       end
 
-      assert {:ok, _} = Aqua.Tape.delete_thread(ctx, gone.id)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, gone.id)
       reader = running!(ctx, workspace!(ctx, "Searching"))
       args = %{"action" => "search", "q" => "needle", "limit" => 1}
 

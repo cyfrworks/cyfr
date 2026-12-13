@@ -362,6 +362,37 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  # One paste has one identity, made from the line and the chat chosen:
+  # a second press of the same Paste replays the first and lands nothing
+  # more.
+  test "a Paste pressed twice lands the line once on the chat, and the second press says it is already there",
+       %{conn: conn, user: user, athanor: athanor, here: here, thread: thread} do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, chat} = Sanctum.SharedThreads.create(instance, user.user_id, "Plans")
+
+    {:ok, answer} =
+      Threads.append(Sanctum.Context.actor(here), thread.id, %{
+        author: Prima.Author.agent(),
+        sent_by: "aqua",
+        content: "They mean Friday."
+      })
+
+    pane = open_pane(conn, athanor, thread, %{"paste_to" => [room(chat.id, "Plans")]})
+    paste = ~s([id$="-m-#{answer.id}"] details button[phx-click="paste"])
+
+    assert pane |> element(paste, "Paste to Plans") |> render_click() =~
+             "Pasted onto Plans — attributed to you."
+
+    again = pane |> element(paste, "Paste to Plans") |> render_click()
+    assert again =~ "That line is already on Plans; nothing new was posted."
+    refute again =~ "Pasted onto"
+
+    {:ok, said} = Sanctum.SharedThreads.messages(instance, user.user_id, chat.id)
+    assert [_] = Enum.filter(said, &(&1.content == "They mean Friday."))
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "beside a room there is no box to tick: the pane says Aqua reads this chat when the question needs it, and with no room says nothing of it",
        %{conn: conn, athanor: athanor, thread: thread} do
     plans = room("sthr_beside", "Plans")
@@ -619,7 +650,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     # Deleted, its pointer and reports go from a pane that shows them.
     {_panel, pane} = panel_pane(conn, thread)
     assert has_element?(pane, card.(pointer))
-    {:ok, _} = Aqua.Tape.delete_thread(here, workspace.id)
+    {:ok, _} = Cyfr.Test.Deletion.delete_thread(here, workspace.id)
 
     Prima.Test.Wait.wait_until(fn ->
       not has_element?(pane, card.(pointer)) and not has_element?(pane, card.(report))
@@ -2873,10 +2904,38 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       # While that turn is open the thread works, and the archive is refused.
       pane |> element(archive) |> render_click()
-      assert :sys.get_state(pane.pid).socket.assigns.flash["error"] =~ "still working"
+
+      assert :sys.get_state(pane.pid).socket.assigns.flash["error"] =~
+               "Work is still running in this thread. Stop its work first, then archive it."
+
       assert {:ok, %{archived_at: nil}} = Threads.get(actor, thread.id)
       assert has_element?(pane, archive, "Archive")
 
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "archiving a crew member's thread with work in it shows the refusal, and the work " <>
+           "goes on",
+         %{conn: conn, athanor: athanor, here: here, thread: room} do
+      actor = Sanctum.Context.actor(here)
+      {:ok, explorer} = Threads.crew_thread(actor, room.id, "explorer")
+      pane = open_pane(conn, athanor, explorer)
+
+      # Work the store holds open there once the pane stands.
+      {:ok, %{turn: turn}} =
+        Arca.TurnStorage.accept_message(actor, explorer.id, %{
+          message: %{author: here.user_id, sent_by: "person", content: "go"},
+          turn: %{agent: "explorer", requested_by: here.user_id, origin: :interactive}
+        })
+
+      send(pane.pid, {:system_layer_ask, "archive", %{"thread" => explorer.id}})
+      render(pane)
+
+      assert :sys.get_state(pane.pid).socket.assigns.flash["error"] =~
+               "Work is still running in this thread. Stop its work first, then archive it."
+
+      assert {:ok, %{retired_at: nil}} = Threads.get(actor, explorer.id)
+      assert {:ok, %{status: "accepted"}} = Arca.TurnStorage.get(actor, turn.id)
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -2900,11 +2959,23 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     @delete ~s([id$="-menu"] button[phx-click="ask_delete"])
 
     # A pane mounted on its own has no host to show its Delete's ask:
-    # the yes that ask names, sent to the pane as the host's layer sends it.
+    # the yes that ask names, sent to the pane as the host's layer sends it,
+    # with what the owner read the delete takes (`thread.deletion`).
     defp delete_yes!(pane, thread) do
-      send(pane.pid, {:system_layer_ask, "delete", %{"thread" => thread.id}})
+      ctx = :sys.get_state(pane.pid).socket.assigns.context
+      {:ok, deletion} = Aqua.Tape.deletion(ctx, thread.id)
+
+      send(
+        pane.pid,
+        {:system_layer_ask, "delete",
+         Map.put(Cyfr.Test.Deletion.args(deletion), "thread", thread.id)}
+      )
+
       render(pane)
     end
+
+    # The owner's sentence of what a delete takes (`thread.delete`'s words).
+    defp deletes, do: Sanctum.Catalog.words("thread.delete").sentence
 
     test "deleting a member's queued job answers the request in its surviving room",
          %{conn: conn, athanor: athanor, here: here, thread: room} do
@@ -3034,10 +3105,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       listed = Threads.list(actor)
 
       sentence =
-        "Its posts, files and turns go, with explorer's and reviewer's " <>
-          "threads under it, and any record a program keeps of them. The records of what ran " <>
-          "stay on the Executions page and in the logs, as do a program's sign-in and every " <>
-          "other thread. This cannot be undone."
+        deletes() <>
+          " Goes: #{room.title}, explorer's thread and reviewer's thread."
 
       assert has_element?(pane, @delete, "Delete")
       pane |> element(@delete) |> render_click()
@@ -3084,10 +3153,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       {:ok, explorer} = Threads.crew_thread(actor, room.id, "explorer")
       {panel, pane} = panel_pane(conn, explorer)
 
-      alone =
-        "Its posts, files and turns go, and any record a program keeps " <>
-          "of it. The records of what ran stay on the Executions page and in the logs, as do " <>
-          "a program's sign-in and every other thread. This cannot be undone."
+      alone = deletes() <> " Goes: explorer's thread."
 
       pane |> element(@delete) |> render_click()
       render(panel)
@@ -3103,18 +3169,15 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       assert ask_card(panel, "system-layer-panel") == nil
       assert {:ok, _} = Threads.get(actor, explorer.id)
 
-      send(pane.pid, %Cyfr.Bus.ThreadEvent{
-        athanor_id: explorer.athanor_id,
-        thread_id: explorer.id,
-        kind: :turn_starting,
-        data: here.user_id
-      })
+      # Work the store holds open there, whatever the pane has heard of it.
+      {:ok, %{turn: _turn}} =
+        Arca.TurnStorage.accept_message(actor, explorer.id, %{
+          message: %{author: here.user_id, sent_by: "person", content: "go"},
+          turn: %{agent: "explorer", requested_by: here.user_id, origin: :interactive}
+        })
 
       running =
-        "The work running in it stops. Its posts, files and turns go, " <>
-          "and any record a program keeps of it. The records of what ran stay on the " <>
-          "Executions page and in the logs, as do a program's sign-in and every other thread. " <>
-          "This cannot be undone."
+        deletes() <> " Goes: explorer's thread. Work: running in explorer's thread, and it stops."
 
       pane |> element(@delete) |> render_click()
       render(panel)
@@ -3170,11 +3233,11 @@ defmodule PrismWeb.ThreadPaneLiveTest do
          %{conn: conn, athanor: athanor, here: here, thread: room} do
       actor = Sanctum.Context.actor(here)
       pane = open_pane(conn, athanor, room)
-      {:ok, _} = Aqua.Tape.delete_thread(here, room.id)
+      {:ok, deletion} = Aqua.Tape.deletion(here, room.id)
+      {:ok, _} = Aqua.Tape.delete_thread(here, room.id, Arca.Test.Deletion.shown(deletion))
       listed = Threads.list(actor)
 
       pane |> element(@delete) |> render_click()
-      delete_yes!(pane, room)
 
       assert :sys.get_state(pane.pid).socket.assigns.flash["error"] ==
                "Could not delete it: " <>
@@ -3440,7 +3503,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       assert ask_card(panel, "system-layer-panel") == %{
                title: "Archive explorer's thread?",
-               sentence: "Its work here stops.",
+               sentence: Sanctum.Catalog.words("thread.archive").sentence,
                label: "Archive thread"
              }
 

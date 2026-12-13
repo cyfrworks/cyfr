@@ -40,7 +40,7 @@ defmodule Aqua.Providers.Thread do
   threads, a copied file's) and the read threads of the turns whose words
   it is. A post of which one no longer stands is not answered and records
   nothing. So deleting a thread a turn read finds that turn, and
-    blanks the read's result (`Arca.ThreadStorage.delete/3`); a thread
+    blanks the read's result (`Arca.ThreadStorage.delete/4`); a thread
   deleted before the join is not answered.
 
   `crew` is the second tool this provider serves: `ask` and `list`, the
@@ -360,8 +360,12 @@ defmodule Aqua.Providers.Thread do
               description: "send: the refs `attach` answered for this message id"
             ),
             Arg.new("client_id", :string,
+              required: true,
+              min: 1,
+              # An id of white space names nothing a retry could find.
+              pattern: "\\S",
               description:
-                "send: the sender's own id for this send, so a retry answers the same message"
+                "send: the sender's own id for this send, kept for every retry of it, so a retry answers the same message; a second message carries a new one"
             ),
             Arg.new("id", :string,
               description:
@@ -517,11 +521,34 @@ defmodule Aqua.Providers.Thread do
             Arg.new("target_thread", :string,
               required: true,
               description: "aloud: the shared thread (sth_…) to say them in, which you sit in"
+            ),
+            Arg.new("client_id", :string,
+              required: true,
+              min: 1,
+              # An id of white space names nothing a retry could find.
+              pattern: "\\S",
+              description:
+                "aloud: the caller's own id for this paste, kept for every retry of it, so a retry posts no line twice; a new paste carries a new one"
             )
           ],
           kind: :write,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          describe: {__MODULE__, :described_aloud},
+          words: %{
+            title: "Paste aloud into the chat",
+            sentence:
+              "These lines are posted in the chat under your name, with their files, for everyone in it to read; they cannot be taken back.",
+            labels: %{
+              "thread" => "From thread",
+              "message_ids" => "Lines",
+              "target_thread" => "Chat id",
+              "client_id" => "Paste id",
+              "lines" => "Says",
+              "chat" => "Into",
+              "pasted" => "Pasted"
+            }
+          }
         ),
         Operation.new(
           "thread",
@@ -535,7 +562,13 @@ defmodule Aqua.Providers.Thread do
           ],
           kind: :write,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          words: %{
+            title: "Archive the thread",
+            sentence:
+              "A daily or workspace thread goes behind your list's Archived filter; a crew member's thread is retired, and its member's next job opens a new one. Nothing is archived while work runs in it: stop the work first.",
+            labels: %{"thread" => "Thread"}
+          }
         ),
         Operation.new(
           "thread",
@@ -610,21 +643,70 @@ defmodule Aqua.Providers.Thread do
         ),
         Operation.new(
           "thread",
-          "delete",
-          "Delete thread",
+          "deletion",
+          "What deleting a thread takes",
           [
             Arg.new("thread", :string,
               required: true,
               description: "Thread id (all actions except today and list)"
             )
           ],
-          kind: :destructive,
+          kind: :read,
           planes: [:external],
           consent: :interactive
+        ),
+        Operation.new(
+          "thread",
+          "delete",
+          "Delete thread",
+          [
+            Arg.new("thread", :string,
+              required: true,
+              description: "Thread id (all actions except today and list)"
+            ),
+            Arg.new("shown_threads", {:array, Arg.new(nil, :string)},
+              required: true,
+              description:
+                "delete: the ids of the threads that go, as thread.deletion answers them; the delete is refused when they moved"
+            ),
+            Arg.new("shown_readers", {:array, Arg.new(nil, :string)},
+              required: true,
+              description:
+                "delete: the ids of the threads that read them, as thread.deletion answers them; the delete is refused when they moved"
+            ),
+            Arg.new("shown_working", {:array, Arg.new(nil, :string)},
+              required: true,
+              description:
+                "delete: the ids of the work it ends, as thread.deletion answers them (working); the delete is refused when it would end work not among them"
+            )
+          ],
+          kind: :destructive,
+          planes: [:external],
+          consent: :interactive,
+          describe: {__MODULE__, :described_delete},
+          destroys: "thread",
+          words: %{
+            title: "Delete the thread",
+            sentence:
+              "Its posts, files and turns go, with every crew thread under it and any record a program keeps of them; each thread that read it forgets what it read, and work running in any of them stops. This cannot be undone.",
+            labels: %{
+              "thread" => "Thread",
+              "shown_threads" => "Thread ids",
+              "shown_readers" => "Reader ids",
+              "shown_working" => "Ends work",
+              "goes" => "Goes",
+              "forgets" => "Forgets it",
+              "work" => "Work",
+              "deleted" => "Deleted",
+              "readers" => "Forgot it",
+              "stopped" => "Stopped",
+              "not_stopped" => "Not confirmed stopped"
+            }
+          }
         )
       ],
       description:
-        "Talk to an agent: find today's thread or list threads, send a message, follow the reply, stop a turn, archive a thread (a daily or workspace thread goes behind the list's Archived filter until new work there, nothing else changing; a crew member's thread is retired, which stops its work there), change a workspace thread's tags, and say one of your own private lines aloud into a shared thread you sit in; a running turn posts into its own thread, with files and links. A send with no thread joins today's daily thread and is addressed to the athanor's assistant, which hands a job to a crew member when one is named or fits; the member works in a thread of its own under it, which can be read and not sent to, and what the member replies goes to the assistant. A send may carry a pre-minted id with files attached under it, a model, the sender's own client id, and the shared thread open beside it. Wraps the same runner and the same verbs the console drives, with the same gates — this is not a second way to run an agent.",
+        "Talk to an agent: find today's thread or list threads, send a message, follow the reply, stop a turn, archive a thread (a daily or workspace thread goes behind the list's Archived filter until new work there, nothing else changing; a crew member's thread is retired; neither while work runs in it), read what deleting a thread takes and delete exactly that, change a workspace thread's tags, and say one of your own private lines aloud into a shared thread you sit in; a running turn posts into its own thread, with files and links. A send with no thread joins today's daily thread and is addressed to the athanor's assistant, which hands a job to a crew member when one is named or fits; the member works in a thread of its own under it, which can be read and not sent to, and what the member replies goes to the assistant. A send carries the sender's own client id, kept for its retries, and may carry a pre-minted id with files attached under it, a model, and the shared thread open beside it. Wraps the same runner and the same verbs the console drives, with the same gates — this is not a second way to run an agent.",
       title: "Threads"
     )
   end
@@ -930,8 +1012,6 @@ defmodule Aqua.Providers.Thread do
     end
   end
 
-  defp daily_lands(ctx, _none), do: today_id(ctx)
-
   defp sends_to(ctx, id, files, client_id) when is_binary(id) and id != "" do
     case Arca.ThreadStorage.get(Sanctum.Context.actor(ctx), id) do
       {:ok, %{kind: "daily", day: day}} when files != [] ->
@@ -990,8 +1070,7 @@ defmodule Aqua.Providers.Thread do
       end
 
     opts =
-      [id: message_id, attachments: attachments]
-      |> put_opt(:client_id, args["client_id"])
+      [id: message_id, attachments: attachments, client_id: args["client_id"]]
       |> put_opt(:model, args["model"])
 
     with {:ok, reach} <- send_reach(args["room"]) do
@@ -1049,37 +1128,56 @@ defmodule Aqua.Providers.Thread do
     end
   end
 
+  # What a deletion takes, read before the person is asked: the threads
+  # that go, the readers that forget them and the work it ends
+  # (`Aqua.Tape.deletion/2`), each thread by its id and its name, each
+  # piece of work by its id and the thread it runs in.
+  defp act("deletion", ctx, id, _args) do
+    case Tape.deletion(ctx, id) do
+      {:ok, %{threads: threads, readers: readers, working: working}} ->
+        {:ok,
+         %{
+           thread: id,
+           threads: Enum.map(threads, &deleted_thread/1),
+           readers: Enum.map(readers, &deleted_thread/1),
+           working: Enum.map(working, &%{id: &1.id, thread: &1.thread_id})
+         }}
+
+      {:error, reason} ->
+        {:error, refusal(reason, id)}
+    end
+  end
+
   # A thread is deleted whole — its rows and its blobs, and a room's crew
-  # threads with it, their open turns cancelled and the runtime still
-  # holding them stopped after — and never under a running turn.
-  defp act("delete", ctx, id, _args) do
-    cond do
-      Runner.turn_running?(ctx, id) ->
-        {:error, {:conflict, "a turn is running in this thread — stop it first"}}
+  # threads with it, the work in them and the open turns of the threads
+  # that read them cancelled and the runtime still holding them stopped
+  # (`Aqua.Tape.delete_thread/3`) — exactly as the person was shown it takes (`shown_threads`,
+  # `shown_readers`, `shown_working`, read by `thread.deletion`), refused when that moved.
+  # The deletion runs in a task of `Aqua.TaskSupervisor`, linked to no
+  # caller: a caller that dies once the rows are gone (a gate's caller
+  # killed, a closed page) leaves the task to stop the work they ended
+  # and erase their files. Only the worker tree's own end, which takes
+  # every loop with it, ends the task first.
+  defp act("delete", ctx, id, %{
+         "shown_threads" => threads,
+         "shown_readers" => readers,
+         "shown_working" => working
+       })
+       when is_list(threads) and is_list(readers) and is_list(working) do
+    shown = %{threads: threads, readers: readers, working: working}
+    task = Task.Supervisor.async_nolink(Aqua.TaskSupervisor, fn -> delete(ctx, id, shown) end)
 
-      true ->
-        case Tape.delete_thread(ctx, id) do
-          # The rows are gone either way; a runner that cannot stop its
-          # work retires with it.
-          {:ok, %{cancelled: cancelled}} ->
-            _ = Runner.stop_cancelled(ctx.instance, cancelled)
-            {:ok, %{deleted: true, thread: id}}
-
-          {:error, :not_found} ->
-            {:error, {:not_found, "thread", id}}
-
-          {:error, reason} ->
-            {:error, refusal(reason, id)}
-        end
+    case Task.yield(task, :infinity) do
+      {:ok, answer} -> answer
+      {:exit, _reason} -> {:error, refusal(:unconfirmed, id)}
     end
   end
 
   # A daily or a workspace thread is archived: behind the list's Archived
-  # filter, with nothing else about it changed, and never while work
-  # remains in it. A crew member's thread is retired: it admits nothing
-  # more, its open turns end cancelled with their replies in the
-  # retirement's own transaction, the runtime still holding them is
-  # stopped after, and the next request to the member opens a new one.
+  # filter, with nothing else about it changed. A crew member's thread is
+  # retired: it admits nothing more and the next request to the member
+  # opens a new one. Neither while work remains in it, which the person
+  # stops first: an archive never cancels work.
   defp act("archive", ctx, id, _args) do
     case Tape.archive(ctx, id) do
       {:ok, archived} ->
@@ -1087,9 +1185,6 @@ defmodule Aqua.Providers.Thread do
 
       {:error, :not_a_room} ->
         retire(ctx, id)
-
-      {:error, :working} ->
-        {:error, {:conflict, "this thread is still working — archive it once nothing runs in it"}}
 
       {:error, reason} ->
         {:error, refusal(reason, id)}
@@ -1150,46 +1245,216 @@ defmodule Aqua.Providers.Thread do
   # that matters is decided in `Aqua.Aloud.post/4` — the source athanor's
   # owner, the target's seat, author-only, byte-copied attachments —
   # this wraps it exactly as every other action wraps the runner.
-  defp act("aloud", ctx, id, %{"message_ids" => ids, "target_thread" => target_thread})
-       when is_list(ids) and is_binary(target_thread) do
+  defp act("aloud", ctx, id, %{
+         "message_ids" => ids,
+         "target_thread" => target_thread,
+         "client_id" => client_id
+       })
+       when is_list(ids) and is_binary(target_thread) and is_binary(client_id) and
+              client_id != "" do
     # Bounded in number too: every selected message copies bytes into
     # the shared thread.
     if length(ids) > @aloud_max,
       do: {:error, {:invalid_argument, "aloud takes at most #{@aloud_max} messages at a time"}},
-      else: say_aloud(ctx, id, ids, target_thread)
+      else: say_aloud(ctx, id, ids, target_thread, client_id)
   end
 
-  defp say_aloud(ctx, id, ids, target_thread) do
-    case Aqua.Aloud.post(ctx, id, ids, target_thread) do
+  defp say_aloud(ctx, id, ids, target_thread, client_id) do
+    case Aqua.Aloud.post(ctx, id, ids, target_thread, client_id) do
+      # A line its identity landed already is answered as there, never
+      # as said now.
       {:ok, rows} ->
-        {:ok, %{said_aloud: length(rows), target_thread: target_thread}}
+        already = Enum.count(rows, &Map.get(&1, :replayed, false))
 
-      {:error, :not_a_member} ->
-        {:error, {:invalid_argument, "aloud reads only threads of your own athanor"}}
+        {:ok,
+         %{
+           said_aloud: length(rows) - already,
+           already_there: already,
+           target_thread: target_thread
+         }}
 
-      {:error, :not_the_author} ->
-        {:error,
-         {:invalid_argument,
-          "only your own lines can be said aloud — or your own assistant's, from your own athanor"}}
+      {:error, reason} ->
+        {:error, aloud_refusal(reason, id)}
+    end
+  end
 
-      {:error, :same_thread} ->
-        {:error, {:invalid_argument, "that line is already in this thread"}}
+  # What a paste aloud is refused with, here and before the person is
+  # asked (`described_aloud/2`): never a word of the selected lines, which
+  # are the person's alone until the paste is made. A refusal partway says
+  # what landed and why the next did not, never that nothing was said.
+  defp aloud_refusal({:partly_posted, posted, reason}, id) do
+    {:conflict,
+     "posted: #{length(posted)} of the selected lines landed in the chat and stay there; " <>
+       "the next was refused, and nothing after it was said: " <>
+       Sanctum.Refusals.render(refusal(reason, id))}
+  end
 
-      {:error, :nothing_to_say} ->
-        {:error, {:invalid_argument, "aloud requires at least one message id"}}
+  # A selected line the chat cannot take (`Sanctum.SharedThreads.postable/2`),
+  # refused before the first post.
+  defp aloud_refusal({:invalid_argument, why}, _id) when is_binary(why),
+    do: {:invalid_argument, why <> " — nothing was said aloud"}
 
-      {:error, :not_found} ->
-        {:error, {:invalid_argument, "the selected messages could not be found"}}
+  defp aloud_refusal(reason, id) do
+    case reason do
+      :not_a_member ->
+        {:invalid_argument, "aloud reads only threads of your own athanor"}
 
-      {:error, :attachment_missing} ->
-        {:error,
-         {:invalid_argument,
-          "an attachment on the selected lines is missing — nothing was said aloud"}}
+      :not_the_author ->
+        {:invalid_argument,
+         "only your own lines can be said aloud — or your own assistant's, from your own athanor"}
+
+      :same_thread ->
+        {:invalid_argument, "that line is already in this thread"}
+
+      :nothing_to_say ->
+        {:invalid_argument, "aloud requires at least one message id"}
+
+      :not_found ->
+        {:invalid_argument,
+         "a selected message is not a line of this thread — nothing was said aloud"}
+
+      :attachment_missing ->
+        {:invalid_argument,
+         "an attachment on the selected lines is missing — nothing was said aloud"}
+
+      :identity_used ->
+        {:conflict,
+         "this paste id was used for another paste — nothing was said aloud; a new paste carries a new id"}
+
+      reason ->
+        refusal(reason, id)
+    end
+  end
+
+  @doc """
+  What a paste aloud says, for the person's own eyes on CYFR's card
+  before they approve it (`Prima.Operation`'s `describe`): each line by
+  its author, an excerpt of its words and its files' names and sizes,
+  and the chat it goes into (`Aqua.Aloud.selection/4`), refused as the
+  paste refuses. What it did, after: how many lines it pasted, and how
+  many a paste sent again found already there. Neither
+  reaches the tincture that asked, which is told only that it was
+  approved.
+  """
+  @spec described_aloud(Context.t(), map()) :: {:ok, map()} | {:error, term()}
+  def described_aloud(%Context{} = ctx, %{
+        "thread" => id,
+        "message_ids" => ids,
+        "target_thread" => target
+      })
+      when is_binary(id) and is_list(ids) and is_binary(target) do
+    cond do
+      length(ids) > @aloud_max ->
+        {:error, {:invalid_argument, "aloud takes at most #{@aloud_max} messages at a time"}}
+
+      true ->
+        case Aqua.Aloud.selection(ctx, id, ids, target) do
+          {:ok, %{lines: lines, chat: chat}} ->
+            {:ok, %{details: %{"lines" => said(lines), "chat" => chat}, takes: %{}}}
+
+          {:error, reason} ->
+            {:error, aloud_refusal(reason, id)}
+        end
+    end
+  end
+
+  @spec described_aloud(Context.t(), map(), map()) :: {:ok, map()}
+  def described_aloud(_ctx, _args, %{said_aloud: count} = answer) do
+    details =
+      case Map.get(answer, :already_there, 0) do
+        0 -> %{"pasted" => lines_said(count)}
+        there -> %{"pasted" => lines_said(count), "already there" => lines_said(there)}
+      end
+
+    {:ok, %{details: details, kept: %{said_aloud: count}}}
+  end
+
+  defp lines_said(1), do: "1 line"
+  defp lines_said(count), do: "#{count} lines"
+
+  # Each line as the card lists it: its author and words, then each file
+  # it carries, by name and size (`Sanctum.Catalog`'s `line`).
+  defp said(lines) do
+    Enum.flat_map(lines, fn %{author: author, excerpt: excerpt, files: files} ->
+      words = if excerpt == "", do: "#{author}:", else: "#{author}: #{excerpt}"
+      [words | Enum.map(files, &{:file, &1.name, &1.size})]
+    end)
+  end
+
+  @doc """
+  What a delete takes, read before the person approves it
+  (`Prima.Operation`'s `describe`): the threads that go, the threads that
+  forget them and the threads whose work it ends, by name
+  (`Aqua.Tape.deletion/2`); what it read is bound into the call
+  (`shown_threads`, `shown_readers`, `shown_working`), so the delete
+  takes what the person was shown or is refused. What it took, after: how many threads went,
+  forgot it and how many turns it stopped, and how many it could not
+  confirm stopped when any.
+  """
+  @spec described_delete(Context.t(), map()) :: {:ok, map()} | {:error, term()}
+  def described_delete(%Context{} = ctx, %{"thread" => id}) when is_binary(id) do
+    case Tape.deletion(ctx, id) do
+      {:ok, %{threads: threads, readers: readers, working: working}} ->
+        {:ok,
+         %{
+           details:
+             %{
+               "goes" => Enum.map(threads, &thread_name/1),
+               "work" => work_line(threads ++ readers, working)
+             }
+             |> put_lines("forgets", Enum.map(readers, &thread_name/1)),
+           takes: %{
+             "shown_threads" => Enum.map(threads, & &1.id),
+             "shown_readers" => Enum.map(readers, & &1.id),
+             "shown_working" => Enum.map(working, & &1.id)
+           }
+         }}
 
       {:error, reason} ->
         {:error, refusal(reason, id)}
     end
   end
+
+  @spec described_delete(Context.t(), map(), map()) :: {:ok, map()}
+  def described_delete(
+        _ctx,
+        _args,
+        %{deleted: deleted, readers: readers, stopped: stopped, not_stopped: not_stopped} = ran
+      ) do
+    kept = Map.take(ran, [:deleted, :readers, :stopped, :not_stopped])
+
+    details =
+      %{
+        "deleted" => counted(length(deleted), "thread"),
+        "readers" => counted(length(readers), "thread"),
+        "stopped" => counted(length(stopped), "turn")
+      }
+
+    details =
+      if not_stopped == [],
+        do: details,
+        else: Map.put(details, "not_stopped", counted(length(not_stopped), "turn"))
+
+    {:ok, %{details: details, kept: kept}}
+  end
+
+  # The work a delete ends, by the threads it runs in, each named once.
+  defp work_line(_threads, []), do: "None running"
+
+  defp work_line(threads, working) do
+    names = Map.new(threads, &{&1.id, thread_name(&1)})
+
+    running =
+      working |> Enum.map(&Map.get(names, &1.thread_id, &1.thread_id)) |> Enum.uniq()
+
+    "Running in #{Enum.join(running, ", ")}, and it stops"
+  end
+
+  defp put_lines(details, _key, []), do: details
+  defp put_lines(details, key, lines), do: Map.put(details, key, lines)
+
+  defp counted(1, noun), do: "1 #{noun}"
+  defp counted(count, noun), do: "#{count} #{noun}s"
 
   # ---------------------------------------------------------------------------
   # Internal
@@ -1273,17 +1538,62 @@ defmodule Aqua.Providers.Thread do
   # the thread store, not the storage-unit outcome `Prima.Refusal` maps.
   # A crew member's thread `thread.archive` names is retired.
   defp retire(ctx, id) do
-    with {:ok, %{thread: retired, cancelled: cancelled}} <- Tape.retire(ctx, id),
-         :ok <- Runner.stop_cancelled(ctx.instance, cancelled) do
-      {:ok, Map.put(render_thread(retired), :retired, true)}
-    else
+    case Tape.retire(ctx, id) do
+      {:ok, retired} -> {:ok, Map.put(render_thread(retired), :retired, true)}
       {:error, reason} -> {:error, refusal(reason, id)}
+    end
+  end
+
+  defp deleted_thread(%{id: id} = thread), do: %{id: id, name: thread_name(thread)}
+
+  # A thread as a deletion names it: a crew member's by its member, any
+  # other by its title, the one name it is listed by.
+  defp thread_name(%{kind: "crew", agent: agent}) when is_binary(agent), do: "#{agent}'s thread"
+  defp thread_name(%{title: title}) when is_binary(title), do: title
+  defp thread_name(%{id: id}), do: id
+
+  # The deletion, then the stop of the work it ended, with the steps it
+  # answered, before any thread hears its turn finished, and only then the
+  # erasure of the files: nothing is erased while what it ended may still
+  # run. A turn whose stop could not be confirmed is answered as such,
+  # never as stopped.
+  defp delete(ctx, id, shown) do
+    case Tape.delete_thread(ctx, id, shown) do
+      {:ok, %{deleted: deleted, readers: forgot, cancelled: cancelled}} ->
+        not_stopped =
+          case Runner.stop_cancelled(ctx.instance, cancelled) do
+            :ok -> []
+            {:error, {:not_stopped, turn_ids}} -> turn_ids
+          end
+
+        :ok = Tape.ended(ctx, cancelled)
+        :ok = Arca.ThreadStorage.erase(Sanctum.Context.actor(ctx), deleted)
+
+        {:ok,
+         %{
+           thread: id,
+           deleted: deleted,
+           readers: forgot,
+           stopped: Enum.map(cancelled, & &1.turn_id) -- not_stopped,
+           not_stopped: not_stopped
+         }}
+
+      {:error, reason} ->
+        {:error, refusal(reason, id)}
     end
   end
 
   defp refusal(reason, id), do: translate(reason, id)
 
   defp translate(:not_found, id), do: {:not_found, "thread", id}
+
+  defp translate(:working, _id),
+    do: {:conflict, "Work is still running in this thread. Stop its work first, then archive it."}
+
+  defp translate(:moved, _id),
+    do:
+      {:conflict,
+       "What this delete takes changed since it was shown: a thread was made or read it, or work started. Read what it takes again (thread.deletion) and ask again."}
 
   defp translate(:empty, _id), do: {:invalid_argument, @says_nothing}
 
@@ -1294,6 +1604,11 @@ defmodule Aqua.Providers.Thread do
 
   defp translate(:files_need_thread, _id),
     do: {:invalid_argument, "A send with files names the thread they were attached to."}
+
+  defp translate(:unconfirmed, _id),
+    do:
+      {:conflict,
+       "The delete ended before it answered: whether the thread went, and its work with it, is not confirmed. Read the thread list again."}
 
   defp translate(:unavailable, _id), do: {:unavailable, "Threads"}
   defp translate(:database_error, _id), do: {:unavailable, "Storage"}

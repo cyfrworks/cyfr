@@ -61,12 +61,13 @@ defmodule PrismWeb.ThreadPaneLive do
   out. A member's thread names its member and leads back to its room; it
   has no composer, since the person speaks to Aqua, who hands the member
   its jobs, and offers only Stop while a turn runs, waits or is queued
-  there and, while it stands, archiving (`thread.archive`). The pane
+  there and, while it stands, archiving (`thread.archive`), refused while
+  work runs there. The pane
   opens none of them: it asks its host to open the thread, `{:open_thread,
   id}`. Any thread it shows is deleted from its menu (`thread.delete`), a
-  room with its crew threads, once the person says yes to what goes and
-  what stays; the host leaves a thread the person's list announces
-  removed.
+  room with its crew threads, once the person says yes to what the
+  owner's read names goes (`thread.deletion`), and exactly that; the host
+  leaves a thread the person's list announces removed.
 
   The pane sits on the panel's Aqua tab beside the External thread the
   panel picked, when it picked one: the panel hands it `room`, that
@@ -197,6 +198,7 @@ defmodule PrismWeb.ThreadPaneLive do
     |> assign(:paste_to, List.wrap(session["paste_to"]))
     |> assign(:in_sight, session["in_sight"] != false)
     |> assign(:reads_notice?, not reads_notice_seen?(socket.assigns.context))
+    |> assign(:after_delete, nil)
   end
 
   @reads_notice_seen "aqua_reads_threads_seen"
@@ -349,6 +351,7 @@ defmodule PrismWeb.ThreadPaneLive do
       socket
       |> unsubscribe_thread()
       |> clear_flash()
+      |> carry_after_delete()
       |> assign(:thread, thread)
       |> assign(:assistant, nil)
       |> assign(:input, "")
@@ -804,26 +807,43 @@ defmodule PrismWeb.ThreadPaneLive do
 
   # The pane's yes or no on its host's layer: its act comes back as
   # `{:system_layer_ask, event, params}`, naming the thread it was asked of.
+  # A crew member's thread is archived in the owner's words
+  # (`thread.archive`); one with work running is refused, never stopped.
   def handle_event("ask_archive", _params, %{assigns: %{thread: %{id: id} = thread}} = socket) do
     {:noreply,
      ask(socket, %{
        title: "Archive #{thread.agent}'s thread?",
-       sentence: "Its work here stops.",
+       sentence: Sanctum.Catalog.words("thread.archive").sentence,
        label: "Archive thread",
        event: "archive",
        params: %{"thread" => id}
      })}
   end
 
+  # What a delete takes is the owner's read (`thread.deletion`): the
+  # threads that go, those that forget them and whether work runs there,
+  # in the owner's words (`thread.delete`'s), and the delete takes back
+  # exactly the ids it read, refused when they moved.
   def handle_event("ask_delete", _params, %{assigns: %{thread: %{id: id}}} = socket) do
-    {:noreply,
-     ask(socket, %{
-       title: "Delete this thread?",
-       sentence: delete_sentence(socket.assigns.children, socket.assigns.running),
-       label: "Delete thread",
-       event: "delete",
-       params: %{"thread" => id}
-     })}
+    case PrismWeb.Ops.call_tool(socket, "thread/deletion", %{"thread" => id}) do
+      {:ok, deletion} ->
+        {:noreply,
+         ask(socket, %{
+           title: "Delete this thread?",
+           sentence: delete_sentence(deletion),
+           label: "Delete thread",
+           event: "delete",
+           params: %{
+             "thread" => id,
+             "shown_threads" => Enum.map(field(deletion, :threads), &field(&1, :id)),
+             "shown_readers" => Enum.map(field(deletion, :readers), &field(&1, :id)),
+             "shown_working" => Enum.map(field(deletion, :working), &field(&1, :id))
+           }
+         })}
+
+      {:error, reason} ->
+        {:noreply, put_flash(socket, :error, "Could not delete it: #{error_message(reason)}")}
+    end
   end
 
   def handle_event(event, _params, socket) when event in ["ask_archive", "ask_delete"],
@@ -831,8 +851,8 @@ defmodule PrismWeb.ThreadPaneLive do
 
   # Archiving a daily or a workspace thread puts it behind the list's
   # Archived filter and changes nothing else; on a crew thread it retires
-  # it, which stops its member's work there. The row read again says
-  # whether it took.
+  # it. Neither while work runs there: the refusal says to stop it first.
+  # The row read again says whether it took.
   def handle_event("archive", params, %{assigns: %{thread: %{id: id} = thread}} = socket)
       when not is_map_key(params, "thread") or :erlang.map_get("thread", params) == id do
     socket = run(socket, &PrismWeb.Ops.call_tool(&1, "thread/archive", %{"thread" => id}))
@@ -842,21 +862,31 @@ defmodule PrismWeb.ThreadPaneLive do
   def handle_event("archive", _params, socket), do: {:noreply, socket}
 
   # The person's delete of the thread shown, and with a room the crew
-  # threads under it (`thread.delete`), asked first by the menu's
-  # question. The tool refuses a thread whose turn still runs, so work the
-  # pane sees running is the person's stop first (`thread.stop`). The
-  # removal reaches every screen as the person's list announces it, and
-  # each host leaves the thread there, this one included.
-  def handle_event("delete", %{"thread" => id}, %{assigns: %{thread: %{id: id}}} = socket) do
-    stopped =
-      if socket.assigns.running,
-        do: PrismWeb.Ops.call_tool(socket, "thread/stop", %{"thread" => id}),
-        else: {:ok, :idle}
+  # threads under it (`thread.delete`), of exactly what the menu's
+  # question showed: the delete ends the work it named and is refused when
+  # what it takes moved. The removal reaches every screen as the person's
+  # list announces it, and each host leaves the thread there, this one
+  # included. Work it could not confirm stopped is said in the owner's
+  # words, and still said on the thread the host turns the pane to next.
+  def handle_event(
+        "delete",
+        %{"thread" => id, "shown_threads" => _, "shown_readers" => _, "shown_working" => _} =
+          params,
+        %{assigns: %{thread: %{id: id}}} = socket
+      ) do
+    args = Map.take(params, ["thread", "shown_threads", "shown_readers", "shown_working"])
 
-    with {:ok, _} <- stopped,
-         {:ok, _} <- PrismWeb.Ops.call_tool(socket, "thread/delete", %{"thread" => id}) do
-      {:noreply, socket}
-    else
+    case PrismWeb.Ops.call_tool(socket, "thread/delete", args) do
+      {:ok, answer} ->
+        case field(answer, :not_stopped) do
+          [_ | _] = unconfirmed ->
+            said = unconfirmed_sentence(unconfirmed)
+            {:noreply, socket |> put_flash(:error, said) |> assign(:after_delete, said)}
+
+          _all_stopped ->
+            {:noreply, socket}
+        end
+
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, "Could not delete it: #{error_message(reason)}")}
     end
@@ -874,6 +904,9 @@ defmodule PrismWeb.ThreadPaneLive do
   # A line from this thread onto the chat the person chose among those the
   # panel offers (`paste_to`), through `thread.aloud`. `Aqua.Aloud`
   # decides what may be said, checks the seat and attributes the copy.
+  # The paste's id is made from the line chosen, so every press of it is
+  # one paste: a second press replays the first, lands nothing more, and
+  # the owner's answer says the line was already there.
   def handle_event("paste", %{"id" => msg_id, "to" => to}, socket) do
     case {Enum.find(socket.assigns.paste_to, &(shared_id(&1) == to)), socket.assigns.thread} do
       {%{} = chat, %{} = thread} ->
@@ -881,13 +914,14 @@ defmodule PrismWeb.ThreadPaneLive do
           call_tool(socket.assigns.context, "thread/aloud", %{
             "thread" => thread.id,
             "message_ids" => [msg_id],
-            "target_thread" => to
+            "target_thread" => to,
+            "client_id" => "pst:" <> msg_id
           })
 
         case result do
-          {:ok, _} ->
-            {:noreply,
-             put_flash(socket, :info, "Pasted onto #{label(chat)} — attributed to you.")}
+          {:ok, answer} ->
+            said = pasted(field(answer, :said_aloud), field(answer, :already_there), label(chat))
+            {:noreply, put_flash(socket, :info, said)}
 
           {:error, reason} ->
             {:noreply, put_flash(socket, :error, "Could not paste: #{error_message(reason)}")}
@@ -3083,25 +3117,79 @@ defmodule PrismWeb.ThreadPaneLive do
     |> JS.set_attribute({"hidden", ""}, to: "#" <> dom <> "-menu")
   end
 
-  # What the menu's Delete asks before anything goes: what a delete
-  # removes (`Arca.ThreadStorage.delete/3`) and what it leaves, the crew
-  # threads under a room named, and the stop the pane makes first when it
-  # sees work running.
-  defp delete_sentence(children, running) do
-    stops = if running, do: "The work running in it stops. ", else: ""
+  # What the menu's Delete asks before anything goes: the owner's sentence
+  # of what a delete takes (`thread.delete`'s words), then the facts its
+  # read names (`thread.deletion`), each under the owner's label.
+  defp delete_sentence(deletion) do
+    %{sentence: sentence, labels: labels} = Sanctum.Catalog.words("thread.delete")
+    names = &(&1 |> Enum.map(fn thread -> field(thread, :name) end) |> and_list())
 
-    {under, of} =
-      case Enum.map(children, &"#{&1.agent}'s") do
-        [] -> {"", "it"}
-        [one] -> {", with #{one} thread under it", "them"}
-        many -> {", with #{and_list(many)} threads under it", "them"}
-      end
+    facts =
+      [
+        "#{labels["goes"]}: #{names.(field(deletion, :threads))}.",
+        case field(deletion, :readers) do
+          [] -> nil
+          readers -> "#{labels["forgets"]}: #{names.(readers)}."
+        end,
+        case field(deletion, :working) do
+          [] ->
+            nil
 
-    "#{stops}Its posts, files and turns go#{under}, " <>
-      "and any record a program keeps of #{of}. The records of what ran stay on the " <>
-      "Executions page and in the logs, as do a program's sign-in and every other thread. " <>
-      "This cannot be undone."
+          working ->
+            "#{labels["work"]}: running in #{working_names(deletion, working)}, and it stops."
+        end
+      ]
+      |> Enum.reject(&is_nil/1)
+
+    Enum.join([sentence | facts], " ")
   end
+
+  # The threads whose work a delete ends, each named once as the delete
+  # names it among the threads that go and those that read them.
+  defp working_names(deletion, working) do
+    names =
+      Map.new(field(deletion, :threads) ++ field(deletion, :readers), fn thread ->
+        {field(thread, :id), field(thread, :name)}
+      end)
+
+    working
+    |> Enum.map(&Map.get(names, field(&1, :thread), field(&1, :thread)))
+    |> Enum.uniq()
+    |> and_list()
+  end
+
+  # What a delete could not confirm stopped, under the owner's labels.
+  defp unconfirmed_sentence(turns) do
+    %{labels: labels} = Sanctum.Catalog.words("thread.delete")
+    count = if length(turns) == 1, do: "1 turn", else: "#{length(turns)} turns"
+    "#{labels["deleted"]}. #{labels["not_stopped"]}: #{count}; its work may still be running."
+  end
+
+  # A delete's word of work it could not confirm stopped outlives the one
+  # turn to another thread that the delete itself causes, then goes.
+  defp carry_after_delete(socket) do
+    case socket.assigns.after_delete do
+      nil -> socket
+      said -> socket |> put_flash(:error, said) |> assign(:after_delete, nil)
+    end
+  end
+
+  # A field of a tool's answer, which a call through the gate gives with
+  # string keys and a direct one with atom keys.
+  defp field(map, key) when is_map(map), do: Map.get(map, key, Map.get(map, Atom.to_string(key)))
+
+  # What a paste did, by the owner's counts (`thread.aloud`): lines said
+  # now, lines a paste sent again found already there.
+  defp pasted(_said, 0, chat), do: "Pasted onto #{chat} — attributed to you."
+  defp pasted(0, 1, chat), do: "That line is already on #{chat}; nothing new was posted."
+  defp pasted(0, _there, chat), do: "Those lines are already on #{chat}; nothing new was posted."
+
+  defp pasted(said, there, chat),
+    do:
+      "Pasted #{said} onto #{chat} — attributed to you; #{there} " <>
+        "#{if there == 1, do: "was", else: "were"} already there."
+
+  defp and_list([one]), do: one
 
   defp and_list(names) do
     {init, [last]} = Enum.split(names, -1)

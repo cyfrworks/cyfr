@@ -2040,7 +2040,7 @@ defmodule Opus.BrainTest do
       later = next_turn!(ctx, thread.id, turn, "planner")
       set_turn(later, status: "completed")
 
-      assert {:ok, %{cancelled: []}} = Aqua.Tape.delete_thread(ctx, thread.id)
+      assert {:ok, %{cancelled: []}} = Cyfr.Test.Deletion.delete_thread(ctx, thread.id)
       {:ok, [record]} = Arca.Outbox.pending(actor, "brain_cleanup", "brain_forget")
       flush_opens_and_closes()
       flush_reads()
@@ -3365,7 +3365,7 @@ defmodule Opus.BrainTest do
       {{room, room_turn}, {crew, crew_turn}, {read, read_turn}} = held
       for turn <- [room_turn, crew_turn, read_turn], do: set_turn(turn, status: "completed")
 
-      assert {:ok, %{cancelled: []}} = Aqua.Tape.delete_thread(ctx, thread.id)
+      assert {:ok, %{cancelled: []}} = Cyfr.Test.Deletion.delete_thread(ctx, thread.id)
 
       # Told before the deletion answers: no consumer runs under the suite
       # (`:brain_cleanup_enabled`), so no tick ended them.
@@ -3394,7 +3394,7 @@ defmodule Opus.BrainTest do
       running!(ctx, crew_turn)
 
       assert {:error, :missing_grant} =
-               Arca.ThreadStorage.delete(Sanctum.Context.actor(ctx), thread.id)
+               Arca.Test.Deletion.delete(Sanctum.Context.actor(ctx), thread.id)
 
       for {pid, ref} <- [room, crew, read] do
         refute_received {Brain, ^ref, {:ended, _reason}}

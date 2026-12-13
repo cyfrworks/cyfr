@@ -61,7 +61,8 @@ defmodule Aqua.DayTest do
     assert {:ok, %{accepted: true, message_id: message_id, thread: thread_id}} =
              Tool.handle("thread", ctx, %{
                "action" => "send",
-               "message" => text
+               "message" => text,
+               "client_id" => "day-#{System.unique_integer([:positive])}"
              })
 
     {thread_id, message_id}

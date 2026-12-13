@@ -156,12 +156,12 @@ defmodule Arca.WorkspaceStorageTest do
     {:ok, %{message: landed}} =
       TurnStorage.accept_message(actor, daily.id, %{message: report.(first)})
 
-    {:ok, _} = Threads.delete(actor, first.id)
+    {:ok, _} = Arca.Test.Deletion.delete(actor, first.id)
     refute Enum.any?(Threads.messages(actor, daily.id), &(&1.id == landed.id))
 
     # The deletion, then the report: it lands nothing.
     second = open!(actor, daily)
-    {:ok, _} = Threads.delete(actor, second.id)
+    {:ok, _} = Arca.Test.Deletion.delete(actor, second.id)
 
     assert {:error, :workspace_gone} =
              TurnStorage.accept_message(actor, daily.id, %{message: report.(second)})
@@ -209,7 +209,7 @@ defmodule Arca.WorkspaceStorageTest do
     # Forgetting it would stop the open turn that read it, and stopping a
     # started turn passes on its stamp: a deletion that names none is
     # refused.
-    assert {:error, :missing_grant} = Threads.delete(actor, workspace.id)
+    assert {:error, :missing_grant} = Arca.Test.Deletion.delete(actor, workspace.id)
 
     # Once that turn has ended, a deletion by hand forgets the thread.
     {:ok, _} =
@@ -220,7 +220,7 @@ defmodule Arca.WorkspaceStorageTest do
         verify: &Arca.Test.Actor.admits/1
       })
 
-    assert {:ok, %{cancelled: []}} = Threads.delete(actor, workspace.id)
+    assert {:ok, %{cancelled: []}} = Arca.Test.Deletion.delete(actor, workspace.id)
     assert {:error, :not_found} = Threads.get(actor, workspace.id)
   end
 
@@ -283,7 +283,7 @@ defmodule Arca.WorkspaceStorageTest do
 
     assert id == workspace.id
 
-    {:ok, _} = Threads.delete(actor, workspace.id)
+    {:ok, _} = Arca.Test.Deletion.delete(actor, workspace.id)
 
     assert {:error, :workspace_gone} =
              TurnStorage.accept_message(actor, daily.id, %{message: report})

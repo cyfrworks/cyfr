@@ -386,21 +386,60 @@ defmodule Arca.SharedThreadMembers do
   end
 
   @doc """
+  What the person `user_id` leaving the thread would take, read before
+  they are asked: whether they are its last seat, so leaving closes it
+  (`last`), and how many open windows of theirs bound to it, frames and
+  visits through a share, it ends (`windows`). `:not_found` when they sit
+  there no longer, `:pair` for a pair, which has no leave.
+  """
+  @spec leaving(Prima.Actor.t(), String.t(), String.t()) ::
+          {:ok, %{last: boolean(), windows: non_neg_integer()}}
+          | {:error, :not_found | :pair}
+          | refusal()
+  def leaving(%Prima.Actor{scope: :platform} = actor, thread_id, user_id)
+      when is_binary(thread_id) and is_binary(user_id) do
+    Arca.Repo.owned(actor.instance, "Arca.SharedThreadMembers.leaving", fn ->
+      case SharedThreads.lock!(thread_id) do
+        nil ->
+          {:error, :not_found}
+
+        %Thread{kind: "pair"} ->
+          if seated?(thread_id, user_id), do: {:error, :pair}, else: {:error, :not_found}
+
+        %Thread{} = thread ->
+          if seated?(thread_id, user_id),
+            do:
+              {:ok,
+               %{
+                 last: last?(thread, user_id),
+                 windows: length(SharedThreads.frames!(thread_id, user_id: user_id))
+               }},
+            else: {:error, :not_found}
+      end
+    end)
+  end
+
+  def leaving(%Prima.Actor{}, _thread_id, _user_id), do: {:error, :cross_tenant}
+
+  @doc """
   The person `user_id` leaves the thread: their seat removed under the
   thread's lock, with their frames bound to the thread revoked, then the
   thread closed when no one is left seated in it (`Arca.SharedThreads.closed!/1`).
-  Answers the seat, whether the thread
+  `last` is what they were shown (`leaving/3`): whether they were its
+  last seat. Read again under the lock, a thread where that moved since
+  is `{:error, :moved}`, so a leave never closes a thread the person was
+  told goes on, nor the reverse. Answers the seat, whether the thread
   ended and the frames it revoked, `{user_id, id}` each, read before the
   revocation (`Arca.FrameCredentials.owners/1`); `:not_found` when they
   sit there no longer, and `:pair` for a pair, which has no leave: one of
-  its two puts it away by their own archive. Either writes nothing.
+  its two puts it away by their own archive. Each refusal writes nothing.
   """
-  @spec leave(Prima.Actor.t(), String.t(), String.t()) ::
+  @spec leave(Prima.Actor.t(), String.t(), String.t(), boolean()) ::
           {:ok, %{seat: row(), ended: boolean(), revoked: [{String.t(), String.t()}]}}
-          | {:error, :not_found | :pair}
+          | {:error, :not_found | :pair | :moved}
           | refusal()
-  def leave(%Prima.Actor{scope: :platform} = actor, thread_id, user_id)
-      when is_binary(thread_id) and is_binary(user_id) do
+  def leave(%Prima.Actor{scope: :platform} = actor, thread_id, user_id, last)
+      when is_binary(thread_id) and is_binary(user_id) and is_boolean(last) do
     Arca.Repo.owned(actor.instance, "Arca.SharedThreadMembers.leave", fn ->
       case SharedThreads.lock!(thread_id) do
         nil ->
@@ -410,28 +449,41 @@ defmodule Arca.SharedThreadMembers do
           if seated?(thread_id, user_id), do: {:error, :pair}, else: {:error, :not_found}
 
         %Thread{} = thread ->
-          with {:ok, seat} <- drop(seat_of(thread_id, user_id)) do
-            theirs = SharedThreads.revoke_frames!(thread_id, user_id: user_id)
-            ended = ended(thread)
-            all = if ended, do: SharedThreads.closed!(thread_id), else: []
-            {:ok, %{seat: seat, ended: ended, revoked: Enum.sort(theirs ++ all)}}
+          cond do
+            not seated?(thread_id, user_id) ->
+              {:error, :not_found}
+
+            last?(thread, user_id) != last ->
+              {:error, :moved}
+
+            true ->
+              # The last seat's leave ends the thread: `last` was read
+              # under this lock, and nothing seats anyone while it holds.
+              with {:ok, seat} <- drop(seat_of(thread_id, user_id)) do
+                theirs = SharedThreads.revoke_frames!(thread_id, user_id: user_id)
+                all = if last, do: SharedThreads.closed!(thread_id), else: []
+                {:ok, %{seat: seat, ended: last, revoked: Enum.sort(theirs ++ all)}}
+              end
           end
       end
     end)
   end
 
-  def leave(%Prima.Actor{}, _thread_id, _user_id), do: {:error, :cross_tenant}
+  def leave(%Prima.Actor{}, _thread_id, _user_id, _last), do: {:error, :cross_tenant}
 
-  # The thread the leave holds, ended when no one is seated in it any
-  # longer: a leave's cleanup, bounded by the one thread it locked.
-  # arca:unscoped-ok a leave's cleanup: the one thread it locked, read by its id.
-  defp ended(%Thread{archived_at: nil, id: id}) do
+  # Whether `user_id`, seated in the open thread, is the last seated
+  # there, so their leave ends it, read under the lock the leave and its
+  # read take.
+  # arca:unscoped-ok a leave's own read: the one thread it locked, read by its id.
+  defp last?(%Thread{archived_at: nil, id: id}, user_id) do
     not Arca.Repo.exists?(
-      from(m in SharedThreadMember, where: m.thread_id == ^id and m.status == "active")
+      from(m in SharedThreadMember,
+        where: m.thread_id == ^id and m.status == "active" and m.user_id != ^user_id
+      )
     )
   end
 
-  defp ended(%Thread{}), do: false
+  defp last?(%Thread{}, _user_id), do: false
 
   @doc """
   Remove the person `user_id`'s seat from the thread, as `by`, who sits

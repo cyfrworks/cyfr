@@ -574,21 +574,51 @@ defmodule Sanctum.SharedThreads do
   defp own(_instance, {:error, reason}, _user_id, thread_id), do: refused(reason, thread_id)
 
   @doc """
-  `user_id` leaves the thread: their seat, nothing else. The last leave
-  closes the thread for everyone. A pair has no leave (`:pair`): one of
-  its two archives it. Answers whether the thread ended.
+  What `user_id` leaving the thread would take, read before they are
+  asked (`Arca.SharedThreadMembers.leaving/3`): whether they are its last
+  seat, so leaving closes it for everyone (`last`), and how many open
+  windows of theirs bound to it the leave ends (`windows`). Nothing is
+  erased: their messages stay. A pair has no leave (`:pair`).
   """
-  @spec leave(Prima.Instance.t(), String.t(), String.t()) ::
-          {:ok, %{ended: boolean()}} | {:error, term()}
-  def leave(instance, user_id, thread_id) when is_binary(user_id) and is_binary(thread_id) do
-    case Arca.SharedThreadMembers.leave(server(instance), thread_id, user_id) do
+  @spec leave_effect(Prima.Instance.t(), String.t(), String.t()) ::
+          {:ok, %{last: boolean(), windows: non_neg_integer()}} | {:error, term()}
+  def leave_effect(instance, user_id, thread_id)
+      when is_binary(user_id) and is_binary(thread_id) do
+    case Arca.SharedThreadMembers.leaving(server(instance), thread_id, user_id) do
+      {:ok, effect} -> {:ok, effect}
+      {:error, :not_found} -> missing(thread_id)
+      {:error, reason} -> refused(reason, thread_id)
+    end
+  end
+
+  @doc """
+  `user_id` leaves the thread: their seat and their open windows bound to
+  it, nothing else. The last leave closes the thread for everyone. `last`
+  is what they were shown of that (`leave_effect/3`): a leave where it
+  moved since is refused, nothing written. A pair has no leave (`:pair`):
+  one of its two archives it. Answers whether the thread ended and how
+  many open windows of theirs it ended (`visits_revoked`).
+  """
+  @spec leave(Prima.Instance.t(), String.t(), String.t(), boolean()) ::
+          {:ok, %{ended: boolean(), visits_revoked: non_neg_integer()}} | {:error, term()}
+  def leave(instance, user_id, thread_id, last)
+      when is_binary(user_id) and is_binary(thread_id) and is_boolean(last) do
+    case Arca.SharedThreadMembers.leave(server(instance), thread_id, user_id, last) do
       {:ok, %{ended: ended, revoked: revoked}} ->
         frames_revoked(instance, revoked)
         announce(instance, :changed, thread_id, [user_id])
-        {:ok, %{ended: ended}}
+        {:ok, %{ended: ended, visits_revoked: Enum.count(revoked, &(elem(&1, 0) == user_id))}}
 
       {:error, :not_found} ->
         missing(thread_id)
+
+      {:error, :moved} ->
+        {:error,
+         {:conflict,
+          if(last,
+            do: "Someone else is in this thread now, so leaving no longer closes it. Ask again.",
+            else: "You are the last person in this thread now, so leaving closes it. Ask again."
+          )}}
 
       {:error, reason} ->
         refused(reason, thread_id)
@@ -684,63 +714,39 @@ defmodule Sanctum.SharedThreads do
   end
 
   @doc """
-  Remove a member (`user_id:`) from the thread, or the person who holds an
-  identifier (`identifier:`) once their invitation is no longer there to
-  withdraw; a person removing themselves leaves. A pair loses no one.
+  Remove the member `user_id:` from the thread, as `by`, who sits in it:
+  their seat and their frames bound to it. A person leaves a thread by
+  their own leave (`leave/4`), never by removing themselves; an
+  invitation goes by its withdrawal (`withdraw/4`). A pair loses no one.
   """
-  @spec remove(
-          Prima.Instance.t(),
-          String.t(),
-          String.t(),
-          [user_id: String.t()] | [identifier: String.t()]
-        ) ::
+  @spec remove(Prima.Instance.t(), String.t(), String.t(), user_id: String.t()) ::
           :ok | {:error, term()}
-  def remove(instance, user_id, thread_id, user_id: user_id),
-    do: left(leave(instance, user_id, thread_id))
+  def remove(instance, by, thread_id, user_id: member)
+      when is_binary(by) and is_binary(thread_id) and is_binary(member) do
+    with {:ok, thread} <- seated(instance, by, thread_id),
+         :ok <- not_pair(thread),
+         :ok <- someone_else(by, member) do
+      case Arca.SharedThreadMembers.remove(server(instance), thread.id, member, by) do
+        {:ok, %{revoked: revoked}} ->
+          frames_revoked(instance, revoked)
+          announce(instance, :changed, thread.id, [member])
+          :ok
 
-  def remove(instance, user_id, thread_id, target)
-      when is_binary(user_id) and is_binary(thread_id) do
-    with {:ok, thread} <- seated(instance, user_id, thread_id),
-         :ok <- not_pair(thread) do
-      removed(instance, user_id, thread, target)
+        {:error, :not_found} ->
+          {:error, {:not_found, "Member", member}}
+
+        {:error, reason} ->
+          refused(reason, thread.id)
+      end
     end
   end
 
-  defp removed(instance, by, thread, user_id: member) when is_binary(member) do
-    case Arca.SharedThreadMembers.remove(server(instance), thread.id, member, by) do
-      {:ok, %{revoked: revoked}} ->
-        frames_revoked(instance, revoked)
-        announce(instance, :changed, thread.id, [member])
-        :ok
+  defp someone_else(by, by),
+    do:
+      {:error,
+       {:invalid_argument, "You leave a thread by leaving it; remove takes out someone else."}}
 
-      {:error, :not_found} ->
-        {:error, {:not_found, "Member", member}}
-
-      {:error, reason} ->
-        refused(reason, thread.id)
-    end
-  end
-
-  defp removed(instance, by, thread, identifier: identifier) when is_binary(identifier) do
-    case withdrawn(instance, by, thread, identifier) do
-      {:error, {:not_found, "Invitation", _}} ->
-        case Users.get_by_identifier(instance, identifier) do
-          {:ok, %{id: ^by}} -> left(leave(instance, by, thread.id))
-          {:ok, %{id: member}} -> removed(instance, by, thread, user_id: member)
-          {:error, :not_found} -> {:error, {:not_found, "Member", identifier}}
-          {:error, reason} -> unavailable(reason)
-        end
-
-      other ->
-        other
-    end
-  end
-
-  defp removed(_instance, _by, _thread, _target),
-    do: {:error, {:invalid_argument, "Name one of user_id or identifier"}}
-
-  defp left({:ok, _ended}), do: :ok
-  defp left(error), do: error
+  defp someone_else(_by, _member), do: :ok
 
   @doc """
   Withdraw the invitation `identifier` holds in the thread, and nothing
@@ -793,17 +799,37 @@ defmodule Sanctum.SharedThreads do
   `aloud`, given by `Aqua.Aloud` alone, is the provenance of a line said
   aloud from the person's own thread (`"aloud_from"`, and `"shared_agent"`
   when the words were their assistant's), kept in the message's payload.
-  Words over `max_line_bytes/0` are refused before any file is stored.
+  What `postable/2` refuses is refused before any file is stored. A
+  `client_id:` is the poster's own identity for the line: a line of theirs
+  under it that landed already is answered as it landed, marked
+  `replayed: true`, and the files stored for the repeat are not kept;
+  one that landed with other words or
+  from another line is `:identity_used`, and nothing is posted.
   """
-  @spec post(Prima.Instance.t(), String.t(), String.t(), String.t() | nil, [file()], map()) ::
+  @spec post(
+          Prima.Instance.t(),
+          String.t(),
+          String.t(),
+          String.t() | nil,
+          [file()],
+          map(),
+          keyword()
+        ) ::
           {:ok, map()} | {:error, term()}
-  def post(%Prima.Instance{} = instance, user_id, thread_id, content, files \\ [], aloud \\ %{})
-      when is_binary(user_id) and is_binary(thread_id) and is_list(files) and is_map(aloud) do
+  def post(
+        %Prima.Instance{} = instance,
+        user_id,
+        thread_id,
+        content,
+        files \\ [],
+        aloud \\ %{},
+        opts \\ []
+      )
+      when is_binary(user_id) and is_binary(thread_id) and is_list(files) and is_map(aloud) and
+             is_list(opts) do
     message_id = Prima.UUID7.generate_id("shm")
 
-    with :ok <- said(content, files),
-         :ok <- short(content),
-         :ok <- bounded(files),
+    with :ok <- postable(content, files),
          {:ok, _thread} <- seated(instance, user_id, thread_id),
          {:ok, refs} <- store(instance, thread_id, message_id, files) do
       payload =
@@ -816,17 +842,35 @@ defmodule Sanctum.SharedThreads do
              id: message_id,
              author: user_id,
              content: content || "",
-             payload: payload
+             payload: payload,
+             client_id: opts[:client_id]
            }) do
-        {:ok, row} ->
+        {:ok, %{id: ^message_id} = row} ->
           posted(instance, thread_id)
           {:ok, message(row)}
+
+        {:ok, landed} ->
+          discard(instance, thread_id, message_id, refs)
+          {:ok, Map.put(message(landed), :replayed, true)}
 
         {:error, reason} ->
           discard(instance, thread_id, message_id, refs)
           refused(reason, thread_id)
       end
     end
+  end
+
+  @doc """
+  Whether a line of `content` with `files` may be posted (`post/7`): it
+  says words or carries a file, its words are text within
+  `max_line_bytes/0`, and each file is within its bound. What a paste
+  aloud asks of every line before its first is posted (`Aqua.Aloud`).
+  """
+  @spec postable(String.t() | nil, [file()]) :: :ok | {:error, term()}
+  def postable(content, files) when is_list(files) do
+    with :ok <- said(content, files),
+         :ok <- short(content),
+         do: bounded(files)
   end
 
   defp said(content, []) when not is_binary(content) or content == "",
@@ -1595,6 +1639,7 @@ defmodule Sanctum.SharedThreads do
   defp refused({:limit_reached, _key, _cap} = reason, _thread_id), do: {:error, reason}
   defp refused({:cap_unverifiable, _key} = reason, _thread_id), do: {:error, reason}
   defp refused(:not_owner, _thread_id), do: {:error, :not_owner}
+  defp refused(:identity_used, _thread_id), do: {:error, :identity_used}
 
   defp refused({:invalid, _errors}, _thread_id),
     do: {:error, {:invalid_argument, "That is not a thread or a person"}}

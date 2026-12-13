@@ -27,7 +27,7 @@ defmodule Arca.SharesTest do
 
   defp leave!(thread_id, user_id) do
     {:ok, %{ended: false}} =
-      Arca.SharedThreadMembers.leave(Arca.Test.Actor.platform(), thread_id, user_id)
+      Arca.Test.SharedThreads.leave(Arca.Test.Actor.platform(), thread_id, user_id)
 
     :ok
   end

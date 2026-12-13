@@ -1181,7 +1181,7 @@ defmodule Aqua.Providers.CardTest do
       turn = running!(ctx, daily)
       work_id = work.id
 
-      on_snapshot!(fn -> {:ok, _} = Tape.delete_thread(ctx, work.id) end)
+      on_snapshot!(fn -> {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, work.id) end)
 
       assert {:error, {:not_found, "thread", ^work_id}} = read(ctx, turn, %{"thread" => work.id})
       assert_received :after_snapshot
@@ -1203,7 +1203,7 @@ defmodule Aqua.Providers.CardTest do
       assert Enum.sort(named) == Enum.sort([work.id, elsewhere.id])
 
       reader = running!(ctx, today!(ctx))
-      on_snapshot!(fn -> {:ok, _} = Tape.delete_thread(ctx, elsewhere.id) end)
+      on_snapshot!(fn -> {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, elsewhere.id) end)
 
       assert {:error, {:conflict, said}} = read(ctx, reader, %{"thread" => work.id})
       assert_received :after_snapshot
@@ -1220,7 +1220,7 @@ defmodule Aqua.Providers.CardTest do
       step = read_step!(ctx, turn, work.id)
 
       assert {:ok, %{cards: [_]}} = read(ctx, turn, %{"thread" => work.id})
-      assert {:ok, %{cancelled: [_ | _]}} = Tape.delete_thread(ctx, work.id)
+      assert {:ok, %{cancelled: [_ | _]}} = Cyfr.Test.Deletion.delete_thread(ctx, work.id)
       assert {:ok, %{status: "cancelled"}} = Tape.turn(ctx, turn.id)
 
       assert {:error, _} =

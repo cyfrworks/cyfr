@@ -45,8 +45,8 @@ defmodule Arca.ThreadStorage do
   admits everything but the server's nudge and reminder (`Aqua.Nudge`),
   and keeps its files. New work there takes
   it out again (`unarchive!/2`). A crew member's thread is never
-  archived: it is retired (`retire/3`), which stops its work. No thread
-  is deleted by age; a deletion is the person's (`delete/3`).
+  archived: it is retired (`retire/2`), never while work runs in it. No thread
+  is deleted by age; a deletion is the person's (`delete/4`).
 
   ## Read threads
 
@@ -54,7 +54,7 @@ defmodule Arca.ThreadStorage do
   whose posts they came to hold, as the JSON text of the sorted list
   (`threads_text/1`, read back by `threads_of/1`), so that a deletion
   finds every turn that read a thread by the exact JSON string of its id
-  in that text (`delete/3`).
+  in that text (`delete/4`).
   """
 
   import Ecto.Query
@@ -834,71 +834,48 @@ defmodule Arca.ThreadStorage do
   def children(%Prima.Actor{}, _room_id), do: {:error, :no_athanor}
 
   @doc """
-  Retire the child thread `id`: from now on it admits nothing, and the
-  next request to its member opens a new one. Every open turn of it —
-  accepted, running, paused or suspended — is cancelled in the same
-  transaction that marks it, each with its reply recorded
-  (`Arca.TurnStorage.cancel_open!/4`, under the turn's standing `attrs`
-  carry), so a crash after the commit leaves nothing to recover. Answers
-  the thread and the cancelled turns with the steps their holders'
-  runtime cancels; retiring one already retired answers it unchanged
-  with none; a thread of the person's own is `{:error, :not_crew}` (it is
-  archived, `archive/2`); one a deletion removed while the retirement
-  waited on its turns is `{:error, :not_found}`, with nothing written.
+  Retire the child thread `id`, the person's archive of a crew member's
+  thread: from now on it admits nothing, and the next request to its
+  member opens a new one. A retirement cancels nothing: it is refused
+  `{:error, :working}` while work remains in the thread
+  (`Arca.TurnStorage.work_remains?/2`, the archive's one reading), which
+  the person stops first. Decided under the thread's row, held to the
+  commit, as an archive decides it (`archive/2`); a turn accepted after it
+  is refused its claim (`Arca.TurnStorage.start/3`). Answers the thread;
+  retiring one already retired answers it unchanged; a thread of the
+  person's own is `{:error, :not_crew}` (it is archived, `archive/2`).
   """
-  @spec retire(Prima.Actor.t(), String.t(), map()) ::
-          {:ok, %{thread: map(), cancelled: [map()]}}
-          | {:error, :no_athanor | :not_found | :not_crew | :database_error | :instance_closed}
-  def retire(actor, id, attrs \\ %{})
-
-  def retire(%Prima.Actor{athanor_id: athanor_id} = actor, id, attrs)
-      when is_binary(athanor_id) and athanor_id != "" and is_binary(id) and is_map(attrs) do
+  @spec retire(Prima.Actor.t(), String.t()) ::
+          {:ok, map()}
+          | {:error,
+             :no_athanor | :not_found | :not_crew | :working | :database_error | :instance_closed}
+  def retire(%Prima.Actor{athanor_id: athanor_id} = actor, id)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(id) do
     Arca.Repo.Errors.on_file(actor, "ThreadStorage.retire", fn ->
       Repo.locking_transaction(fn ->
-        case thread_row(actor, id) do
-          # The turns first and the thread after them, the order a turn's
-          # own writers take them in. A turn accepted after the scan is
-          # refused its claim (`Arca.TurnStorage.start/3`).
-          {:ok, %Thread{kind: "crew", retired_at: nil}} ->
-            cancel = Map.put_new(attrs, :error, "the thread was retired")
+        case held_row(actor, id) do
+          nil ->
+            Repo.rollback(:not_found)
 
-            cancelled =
-              Arca.TurnStorage.settle_reservations!(
-                actor,
-                Arca.TurnStorage.cancel_open!(actor, id, cancel, :reply)
-              )
+          %Thread{kind: "crew", retired_at: nil} = thread ->
+            if Arca.TurnStorage.work_remains?(actor, thread), do: Repo.rollback(:working)
 
-            # Read again under the thread's own lock: a deletion that went
-            # while the retirement waited on the thread's turns leaves
-            # nothing to retire, which is a refusal with nothing written.
-            case held_row(actor, id) do
-              %Thread{} = thread ->
-                retired =
-                  thread
-                  |> Ecto.Changeset.change(retired_at: DateTime.utc_now())
-                  |> Repo.update!()
+            thread
+            |> Ecto.Changeset.change(retired_at: DateTime.utc_now())
+            |> Repo.update!()
 
-                %{thread: retired, cancelled: cancelled}
+          %Thread{kind: "crew"} = thread ->
+            thread
 
-              nil ->
-                Repo.rollback(:not_found)
-            end
-
-          {:ok, %Thread{kind: "crew"} = thread} ->
-            %{thread: thread, cancelled: []}
-
-          {:ok, %Thread{}} ->
+          %Thread{} ->
             Repo.rollback(:not_crew)
-
-          {:error, reason} ->
-            Repo.rollback(reason)
         end
       end)
     end)
     |> Arca.Data.project()
   end
 
-  def retire(%Prima.Actor{}, _id, _attrs), do: {:error, :no_athanor}
+  def retire(%Prima.Actor{}, _id), do: {:error, :no_athanor}
 
   # The thread's row, held until the caller's transaction ends, or nil
   # when it is gone.
@@ -1344,6 +1321,93 @@ defmodule Arca.ThreadStorage do
   end
 
   @doc """
+  What a deletion of the thread `id` takes (`delete/4`), read before the
+  person is asked: the threads that go, the thread and with a room its
+  crew members' threads, each as `%{id, kind, title, agent}`; the
+  readers, every other thread with a turn that read one of them, whose
+  memory of it is reset and whose open turns there stop, each the same
+  shape; and the work it ends (`ending_work/4`), each piece as `%{id,
+  thread_id}`: work going on in the threads that go, or a reader's open
+  turn there. The deletion takes all three back (`shown`), the work by
+  its ids, and is refused when the threads or the readers moved, or when
+  it would end a piece of work it was not shown.
+  """
+  @typedoc """
+  What a deletion was shown it takes (`deletion/2`): the ids of its
+  threads, of its readers and of the work it ends.
+  """
+  @type shown :: %{threads: [String.t()], readers: [String.t()], working: [String.t()]}
+
+  @spec deletion(Prima.Actor.t(), String.t()) ::
+          {:ok,
+           %{
+             threads: [map()],
+             readers: [map()],
+             working: [%{id: String.t(), thread_id: String.t()}]
+           }}
+          | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
+  def deletion(%Prima.Actor{athanor_id: athanor_id} = actor, id)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(id) do
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.deletion", fn ->
+      Repo.transaction(fn ->
+        case held_row(actor, id) do
+          nil ->
+            Repo.rollback(:not_found)
+
+          %Thread{} = thread ->
+            ids = [thread.id | child_ids(actor, thread)]
+            readers = readers(athanor_id, ids)
+
+            %{
+              threads: named_threads(athanor_id, ids),
+              readers: named_threads(athanor_id, Enum.map(readers, &elem(&1, 0))),
+              working: ending_work(actor, thread, ids, readers)
+            }
+        end
+      end)
+    end)
+    |> Arca.Data.project()
+  end
+
+  def deletion(%Prima.Actor{}, _id), do: {:error, :no_athanor}
+
+  # The work a deletion of `thread`, taking the threads `ids`, ends, each
+  # piece by its id and its thread's: work going on in them
+  # (`Arca.TurnStorage.work/2`, the one reading of it), an open turn of
+  # theirs a page's call opened, and an open turn of a reader
+  # (`readers/2`) that read one of them, which the deletion stops as a
+  # stop does. Every turn the deletion ends is one of these, so a card
+  # that names the work it ends is never followed by the end of another.
+  # arca:db-raise-ok inside the caller's transaction
+  defp ending_work(%Prima.Actor{athanor_id: athanor_id} = actor, thread, ids, readers) do
+    open =
+      from(t in Arca.Schemas.Turn,
+        where: t.athanor_id == ^athanor_id and t.thread_id in ^ids,
+        where: t.status in ^Prima.TurnState.open_statuses(),
+        select: %{id: t.id, thread_id: t.thread_id}
+      )
+      |> Repo.all()
+
+    (Arca.TurnStorage.work(actor, thread) ++
+       open ++
+       for({reader, _since, turns} <- readers, turn <- turns, do: %{id: turn, thread_id: reader}))
+    |> Enum.uniq_by(& &1.id)
+  end
+
+  # The threads `ids` as a deletion names them, in the order made.
+  # arca:db-raise-ok inside the caller's transaction
+  defp named_threads(_athanor_id, []), do: []
+
+  defp named_threads(athanor_id, ids) do
+    from(c in Thread,
+      where: c.athanor_id == ^athanor_id and c.id in ^ids,
+      order_by: [asc: c.inserted_at, asc: c.id],
+      select: %{id: c.id, kind: c.kind, title: c.title, agent: c.agent}
+    )
+    |> Repo.all()
+  end
+
+  @doc """
   Delete a thread and its messages, and with a room its crew members'
   child threads, read under the transaction's write lock, which a
   child's creation (`crew_thread/3`) takes as well, so a child made
@@ -1364,58 +1428,76 @@ defmodule Arca.ThreadStorage do
   the compactions written since the first such turn was accepted and the
   brain's session, whose generation is raised;
   an open turn that read it is cancelled as a stop cancels it, its reply
-  recorded, and answered with the others. The turns it stops or
+  recorded, and answered with the others.
+
+  `shown` is what the person was shown it takes (`deletion/2`): the ids
+  of the threads that go, of the readers and of the work it ends.
+  Read again under the locks, a set that moved since, a crew thread made
+  or a reader added, or a piece of work to end that was not shown, is
+  `{:error, :moved}` with nothing written, never a deletion of more. Work
+  shown that ended since is no refusal: the deletion ends less.
+  The turns it stops or
   removes are chosen and held first, then the athanor's row and the
   thread's (`lock_threads!/2`), and the turns asked again under those
-  locks: one that opened or read the thread in between sends the
+  locks: one that opened in the threads shown in between sends the
   deletion round again, at most three times, and then it is
   `{:error, :thread_in_use}`. So a delivery from it
   (`Arca.TurnStorage.accept_message/3` for a row naming it) lands before
   the deletion and goes with it, or finds it gone.
 
   The attachment blobs (`blob_root/1` under the athanor's storage) and
-  the thread's playground folder (`Prima.TinctureUrl.playground_file/1`) go
-  after the commit, never before the transaction that decides: a refused
-  deletion keeps every byte, and a crash or a failed blob delete after the
-  commit leaves blobs no row backs, which the retention sweep reclaims
-  (`sweep_orphaned_blobs/1`), and the playground folder to the person's
-  files. Answers the cancelled turns with the steps
+  the thread's playground folder (`Prima.TinctureUrl.playground_file/1`)
+  are not touched here: they are the caller's to erase (`erase/2`) once
+  it stopped the work the deletion ended, never before. A refused
+  deletion keeps every byte. Answers the cancelled turns with the steps
   their holders' runtime cancels, and the brain sessions it cleared or
   deleted that a program's transcript may back, each owed its removal
   first in the same transaction (`Prima.OutboxRecord.brain_forget/1`), for the caller to
   close their holders after the commit.
   """
-  @spec delete(Prima.Actor.t(), String.t(), map()) ::
-          {:ok, %{cancelled: [map()], forgotten: [forgotten()]}}
+  @spec delete(Prima.Actor.t(), String.t(), shown(), map()) ::
+          {:ok,
+           %{
+             deleted: [String.t()],
+             readers: [String.t()],
+             cancelled: [map()],
+             forgotten: [forgotten()]
+           }}
           | {:error,
              :no_athanor
              | :not_found
+             | :moved
              | :thread_in_use
              | :database_error
              | :instance_closed}
-  def delete(actor, id, attrs \\ %{})
+  def delete(actor, id, shown, attrs \\ %{})
 
-  def delete(%Prima.Actor{athanor_id: athanor_id} = actor, id, attrs)
-      when is_binary(athanor_id) and athanor_id != "" and is_binary(id) and is_map(attrs) do
+  def delete(
+        %Prima.Actor{athanor_id: athanor_id} = actor,
+        id,
+        %{threads: threads, readers: readers, working: working} = shown,
+        attrs
+      )
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(id) and is_list(threads) and
+             is_list(readers) and is_list(working) and is_map(attrs) do
     Arca.Repo.Errors.on_file(actor, "ThreadStorage.delete", fn ->
-      do_delete(actor, id, attrs)
+      do_delete(actor, id, shown, attrs)
     end)
     |> Arca.Data.project()
   end
 
-  def delete(%Prima.Actor{}, _id, _attrs), do: {:error, :no_athanor}
+  def delete(%Prima.Actor{}, _id, _shown, _attrs), do: {:error, :no_athanor}
 
-  defp do_delete(actor, id, attrs, tries \\ 3) do
+  defp do_delete(actor, id, shown, attrs, tries \\ 3) do
     with {:ok, thread} <- thread_row(actor, id) do
       chosen = stopped_turns(actor, thread)
 
-      case Repo.locking_transaction(fn -> delete_rows(actor, id, attrs, chosen) end) do
-        {:ok, %{ids: ids, cancelled: cancelled, forgotten: forgotten}} ->
-          Enum.each(ids, &delete_blobs_after(actor, &1))
-          {:ok, %{cancelled: cancelled, forgotten: forgotten}}
+      case Repo.locking_transaction(fn -> delete_rows(actor, id, shown, attrs, chosen) end) do
+        {:ok, %{ids: ids, readers: readers, cancelled: cancelled, forgotten: forgotten}} ->
+          {:ok, %{deleted: ids, readers: readers, cancelled: cancelled, forgotten: forgotten}}
 
         {:error, :turns_moved} when tries > 1 ->
-          do_delete(actor, id, attrs, tries - 1)
+          do_delete(actor, id, shown, attrs, tries - 1)
 
         {:error, :turns_moved} ->
           {:error, :thread_in_use}
@@ -1450,6 +1532,23 @@ defmodule Arca.ThreadStorage do
     |> Repo.all()
   end
 
+  # The threads a deletion takes and its readers, read under its locks,
+  # are those the person was shown (`deletion/2`), and each piece of work
+  # it ends is one it was shown, or nothing is written. Work shown that
+  # ended since is no refusal.
+  defp as_shown!(
+         %{threads: threads, readers: shown_readers, working: shown},
+         ids,
+         readers,
+         working
+       ) do
+    if Enum.sort(Enum.uniq(threads)) == Enum.sort(ids) and
+         Enum.sort(Enum.uniq(shown_readers)) == Enum.sort(Enum.map(readers, &elem(&1, 0))) and
+         Enum.all?(working, &(&1.id in shown)),
+       do: :ok,
+       else: Repo.rollback(:moved)
+  end
+
   # The turns chosen before the locks still cover those under them; a turn
   # that opened or read the thread in between sends the deletion round
   # again, choosing it first.
@@ -1458,13 +1557,14 @@ defmodule Arca.ThreadStorage do
 
   # arca:unscoped-ok thread_row(actor, id) establishes the thread's
   # ownership, and every child id is read from it under the actor.
-  defp delete_rows(%Prima.Actor{athanor_id: athanor_id} = actor, id, attrs, chosen) do
+  defp delete_rows(%Prima.Actor{athanor_id: athanor_id} = actor, id, shown, attrs, chosen) do
     _held = Arca.TurnStorage.hold_turns!(actor, chosen)
 
     with [thread] <- lock_threads!(actor, [id]),
          children = child_ids(actor, thread),
          ids = [thread.id | children],
          readers = readers(athanor_id, ids),
+         :ok <- as_shown!(shown, ids, readers, ending_work(actor, thread, ids, readers)),
          :ok <- still_chosen!(removed_turns(athanor_id, ids, readers), chosen) do
       # Before anything clears or deletes them: the sessions of the
       # threads that go and of those that read one, read from the rows
@@ -1524,7 +1624,12 @@ defmodule Arca.ThreadStorage do
           noted(thread, actor)
       end
 
-      %{ids: ids, cancelled: cancelled, forgotten: forgotten}
+      %{
+        ids: ids,
+        readers: Enum.map(readers, &elem(&1, 0)),
+        cancelled: cancelled,
+        forgotten: forgotten
+      }
     else
       # No such thread: the athanor's row and none of its threads held.
       [] -> Repo.rollback(:not_found)
@@ -1666,7 +1771,7 @@ defmodule Arca.ThreadStorage do
 
   @doc """
   The sentence a read's result holds once the thread it read is deleted
-  (`delete/3`): what the model reads in its place.
+  (`delete/4`): what the model reads in its place.
   """
   @spec forgotten_read() :: String.t()
   def forgotten_read,
@@ -1769,9 +1874,37 @@ defmodule Arca.ThreadStorage do
 
   defp child_ids(_actor, %Thread{}), do: []
 
-  # What a failed delete leaves no row backs, and the retention sweep
-  # reclaims it.
-  defp delete_blobs_after(actor, thread_id) do
+  @doc """
+  Erase the files of the deleted threads `ids` (`delete/4`): each one's
+  attachment blobs and its playground's folder. A thread whose row is
+  still there keeps them. What a crash or a failed erase leaves, no row
+  backs, and the retention sweep reclaims (`sweep_orphaned_blobs/1`), the
+  playground folder the person's files.
+  """
+  @spec erase(Prima.Actor.t(), [String.t()]) :: :ok
+  def erase(%Prima.Actor{athanor_id: athanor_id} = actor, ids)
+      when is_binary(athanor_id) and athanor_id != "" and is_list(ids) do
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.erase", fn ->
+      standing =
+        from(c in Thread, where: c.id in ^ids, select: c.id)
+        |> QueryHelpers.where_tenant(actor)
+        |> Repo.all()
+
+      Enum.each(ids -- standing, &erase_one(actor, &1))
+    end)
+    |> case do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning(
+          "[ThreadStorage] the blobs of deleted threads #{inspect(ids)} wait for the sweep: " <>
+            inspect(reason)
+        )
+    end
+  end
+
+  defp erase_one(actor, thread_id) do
     case delete_blobs(actor, thread_id) do
       :ok ->
         :ok
@@ -2419,7 +2552,7 @@ defmodule Arca.ThreadStorage do
   archive runs after work under way and finds it, or before the work's
   clear, which undoes it. One already archived answers as it stands. A
   crew member's thread is `{:error, :not_a_room}`: it is retired
-  (`retire/3`). `:archived` is announced after the commit
+  (`retire/2`). `:archived` is announced after the commit
   (`[:cyfr, :arca, :thread, :archived]`).
   """
   @spec archive(Prima.Actor.t(), String.t()) ::

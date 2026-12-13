@@ -134,10 +134,10 @@ defmodule Arca.SeatSeamTest do
        "one of a pair's two people's open pairs counted by that person's own seats, " <>
          "which may be pairs the caller never joined; bound: the one person, a count alone",
        [threads: [:kind, :archived_at, :athanor_id, :user_id, :status]]},
-    "Arca.SharedThreadMembers.ended/1" =>
+    "Arca.SharedThreadMembers.last?/2" =>
       {:cleanup,
-       "the one thread the leave locked, read for any seat left; bound: that thread's id",
-       [thread_members: [:thread_id, :status]]},
+       "the one thread the leave or its read locked, read for any seat but the leaver's; " <>
+         "bound: that thread's id", [thread_members: [:thread_id, :status, :user_id]]},
     "Arca.SharedThreads.closed!/1" =>
       {:cleanup,
        "the close of the one thread the last leave or a denial locked, its archived_at " <>
@@ -242,7 +242,7 @@ defmodule Arca.SeatSeamTest do
        "the thread's newest lines and its unread count, by the seated row's thread, mark " <>
          "and person",
        [messages: [:thread_id, :kind], messages: [:thread_id, :kind, :seq, :author]]},
-    "Arca.ThreadStorage.delete_rows/4" =>
+    "Arca.ThreadStorage.delete_rows/5" =>
       {:athanor_side,
        "a deleted thread's messages, by the ids read under the actor's athanor first",
        [messages: [:thread_id]]},

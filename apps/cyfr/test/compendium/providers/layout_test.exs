@@ -519,7 +519,7 @@ defmodule Compendium.Providers.LayoutTest do
       thread = workspace!(actor).id
       {:ok, %{revision: 1}} = arrange(ctx, thread, @arrangement, 0)
 
-      assert {:ok, _} = Arca.ThreadStorage.delete(actor, thread)
+      assert {:ok, _} = Arca.Test.Deletion.delete(actor, thread)
 
       assert {:error, {:not_found, "Workspace thread", ^thread}} =
                get(ctx, %{"thread" => thread})

@@ -1578,14 +1578,38 @@ defmodule Arca.TurnStorage do
 
   @doc false
   # Whether work goes on in the daily or workspace thread `room` or in a
-  # crew thread under it (`work!/3`), what an archive asks
-  # (`Arca.ThreadStorage.archive/2`). An in-transaction helper.
+  # crew thread under it, or in the crew thread `room` itself (`work!/3`),
+  # what an archive and a retirement ask (`Arca.ThreadStorage.archive/2`,
+  # `retire/2`) and a deletion names (`Arca.ThreadStorage.deletion/2`).
+  # An in-transaction helper.
   @spec work_remains?(Prima.Actor.t(), Thread.t()) :: boolean()
   # arca:db-raise-ok inside the caller's transaction
   def work_remains?(%Prima.Actor{athanor_id: athanor_id} = actor, %Thread{kind: kind} = room)
-      when is_binary(athanor_id) and athanor_id != "" and kind in ["daily", "workspace"] do
+      when is_binary(athanor_id) and athanor_id != "" and kind in ["daily", "workspace", "crew"] do
     Arca.Repo.Errors.bound!(actor)
     work!(athanor_id, room)
+  end
+
+  @doc false
+  # The work of `work_remains?/2`, each piece by its id and its thread's:
+  # an open turn's, an opening's or a request's still waiting. What a
+  # deletion names and takes back (`Arca.ThreadStorage.deletion/2`). An
+  # in-transaction helper.
+  @spec work(Prima.Actor.t(), Thread.t()) :: [%{id: String.t(), thread_id: String.t()}]
+  # arca:db-raise-ok inside the caller's transaction
+  def work(%Prima.Actor{athanor_id: athanor_id} = actor, %Thread{kind: kind} = room)
+      when is_binary(athanor_id) and athanor_id != "" and kind in ["daily", "workspace", "crew"] do
+    Arca.Repo.Errors.bound!(actor)
+
+    Arca.Repo.all(
+      from(t in work_turns(athanor_id, room, nil),
+        where: t.athanor_id == ^athanor_id,
+        select: %{id: t.id, thread_id: t.thread_id}
+      )
+    ) ++
+      Arca.Repo.all(
+        from(m in waiting(athanor_id, room.id), select: %{id: m.id, thread_id: m.thread_id})
+      )
   end
 
   @doc """
@@ -1617,7 +1641,7 @@ defmodule Arca.TurnStorage do
     do: Arca.QueryHelpers.no_athanor!("Arca.TurnStorage.stop_ends?/2")
 
   # Whether work goes on in a room, a daily or a workspace thread, and the
-  # crew threads under it: a turn there that is queued, running or
+  # crew threads under it, or in a crew thread alone: a turn there that is queued, running or
   # paused, whatever it reported, or an opening or a request still
   # waiting there, what the person's stop ends (`stop_work/3`) but a
   # page's call's turn, which is no work of the room's (`room_turns/2`).
@@ -1626,12 +1650,16 @@ defmodule Arca.TurnStorage do
   # though it were not there.
   # arca:db-raise-ok inside the caller's transaction
   defp work!(athanor_id, %Thread{} = room, except \\ nil) do
-    turns =
-      from(t in room_turns(athanor_id, room_threads(athanor_id, room.id)),
-        where: t.athanor_id == ^athanor_id and t.status in ^@open and t.id != ^(except || "")
-      )
-
+    turns = from(t in work_turns(athanor_id, room, except), where: t.athanor_id == ^athanor_id)
     Arca.Repo.exists?(turns) or Arca.Repo.exists?(waiting(athanor_id, room.id))
+  end
+
+  # The open turns that are a room's work (`work!/3`), each reader
+  # scoping them to its athanor.
+  defp work_turns(athanor_id, %Thread{} = room, except) do
+    from(t in room_turns(athanor_id, room_threads(athanor_id, room.id)),
+      where: t.status in ^@open and t.id != ^(except || "")
+    )
   end
 
   # The threads of a room, a daily or a workspace thread, and the crew
@@ -6272,7 +6300,7 @@ defmodule Arca.TurnStorage do
   # A result row's payload: the call's own, the step it closes, and the
   # threads its answer carried, as the step joins them, which a deletion
   # of one of them finds the row by to blank it
-  # (`Arca.ThreadStorage.delete/3`). The wire's id and name of the call it
+  # (`Arca.ThreadStorage.delete/4`). The wire's id and name of the call it
   # answers come from the call's row where the caller gives none, as a
   # step skipped before it ran has no call in hand: a result that names no
   # call is one no brain can pair with its call.

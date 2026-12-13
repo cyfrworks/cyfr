@@ -2726,11 +2726,18 @@ defmodule Aqua.RunnerTest do
       assert {:ok, ^runner} = Runner.page_call(Instances.a(), ws.id, ctx.athanor_id, waiting)
       watched = Process.monitor(runner)
 
-      assert {:ok, %{deleted: true}} =
-               Aqua.Providers.Thread.handle("thread", ctx, %{
-                 "action" => "delete",
-                 "thread" => ws.id
-               })
+      {:ok, read} =
+        Aqua.Providers.Thread.handle("thread", ctx, %{"action" => "deletion", "thread" => ws.id})
+
+      assert {:ok, %{deleted: [_ | _]}} =
+               Aqua.Providers.Thread.handle(
+                 "thread",
+                 ctx,
+                 Map.merge(
+                   %{"action" => "delete", "thread" => ws.id},
+                   Cyfr.Test.Deletion.args(read)
+                 )
+               )
 
       await_retired(runner, watched)
       # The registry lets a name go on its own monitor of the runner.
