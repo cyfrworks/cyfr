@@ -251,7 +251,8 @@ defmodule Aqua.Providers.CardTest do
           addressee: "planner",
           status: "pending",
           content: task,
-          card_id: card_id
+          card_id: card_id,
+          payload: %{"from_turn" => Cyfr.Test.Asking.turn!(ctx, room.id)}
         },
         request: %{
           member: "planner",

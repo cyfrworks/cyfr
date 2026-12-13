@@ -188,6 +188,9 @@ defmodule Aqua.Crew do
   @title_control ~r/[\x{0}-\x{1F}\x{7F}-\x{9F}\x{2028}\x{2029}]/u
 
   @undeliverable [
+    # A request, opening or report whose asking work cannot be read
+    # (`Aqua.Tape.reach/2`) is never sent unbound.
+    :no_cause,
     :archived,
     :thread_retired,
     :not_addressable,

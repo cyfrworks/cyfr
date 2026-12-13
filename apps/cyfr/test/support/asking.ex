@@ -12,6 +12,7 @@ defmodule Cyfr.Test.Asking do
   @spec turn!(Sanctum.Context.t(), String.t(), map() | nil) :: String.t()
   def turn!(ctx, thread_id, room \\ nil) do
     options = if room, do: %{"agent" => "aqua", "room" => room}, else: %{"agent" => "aqua"}
+    ctx = %{ctx | origin: ctx.origin || :interactive}
 
     {:ok, %{turn: turn}} =
       Aqua.Tape.accept(ctx, thread_id, %{
@@ -19,7 +20,7 @@ defmodule Cyfr.Test.Asking do
         turn: %{
           agent: "aqua",
           requested_by: ctx.user_id,
-          origin: ctx.origin || :interactive,
+          origin: ctx.origin,
           options: options
         }
       })
