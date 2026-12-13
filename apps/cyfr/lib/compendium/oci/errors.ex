@@ -192,11 +192,10 @@ defmodule Compendium.OCI.Errors do
     }
   end
 
-  # The registry's own words, its first error's message, with any
-  # credential of a shape the platform issues redacted
-  # (`Prima.Sanitizer`); `otherwise` when it gave none.
+  # The registry's own words, its first error's message, as `parse_errors/1`
+  # treated them; `otherwise` when it gave none.
   defp registry_words([%{"message" => msg} | _], _otherwise) when is_binary(msg) and msg != "",
-    do: Prima.Sanitizer.sanitize(msg)
+    do: msg
 
   defp registry_words(_parsed, otherwise), do: otherwise
 
@@ -364,12 +363,26 @@ defmodule Compendium.OCI.Errors do
 
   defp entry_not_found_hint, do: "Verify the entry's reference is correct."
 
+  # The registry's words are another party's: treated once, here, where
+  # they are taken (`Prima.Sanitizer.foreign/2`: masked, control
+  # characters out, bounded), so no message, detail or log line downstream
+  # holds the raw form.
   defp parse_errors(body) when is_binary(body) do
     case Jason.decode(body) do
-      {:ok, %{"errors" => errors}} -> errors
-      _ -> body
+      {:ok, %{"errors" => errors}} when is_list(errors) -> Enum.map(errors, &treated/1)
+      _ -> Prima.Sanitizer.foreign(body)
     end
   end
 
   defp parse_errors(other), do: other
+
+  defp treated(%{} = error),
+    do:
+      Map.new(error, fn
+        {key, value} when is_binary(value) -> {key, Prima.Sanitizer.foreign(value)}
+        pair -> pair
+      end)
+
+  defp treated(value) when is_binary(value), do: Prima.Sanitizer.foreign(value)
+  defp treated(_other), do: nil
 end
