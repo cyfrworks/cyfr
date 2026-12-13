@@ -118,6 +118,11 @@ defmodule PrismWeb.VaultLive do
   @readers_unread "Who reads this entry by its name could not be read, so nothing is " <>
                     "renamed until it can be. Try again shortly."
 
+  # Said on the page, and when a share or a change of audience is asked,
+  # while the chats a share may be offered to cannot be read.
+  @chats_unread "The chats could not be read, so who a share is offered to cannot be " <>
+                  "chosen or changed until they can. Try again shortly."
+
   @share_kinds Prima.ShareKinds.all()
 
   @impl true
@@ -524,10 +529,7 @@ defmodule PrismWeb.VaultLive do
     case Enum.find(socket.assigns.entries, &(&1.id == id)) do
       %{} = entry ->
         if socket.assigns.own and Share.shareable?(entry) do
-          socket = fetch_threads(socket)
-          SystemLayer.show(SystemLayer.layer_id(), Share.prompt(entry, socket.assigns.threads))
-
-          {:noreply, socket}
+          {:noreply, share_sheet(fetch_threads(socket), entry)}
         else
           {:noreply, socket}
         end
@@ -557,13 +559,22 @@ defmodule PrismWeb.VaultLive do
         "thread_id" => params["expected_thread_id"]
       })
 
-    case Share.audience(chosen, socket.assigns.threads) do
-      {:ok, audience} ->
-        args = Map.merge(audience, %{"share_id" => id, "expected" => expected})
-        share_call(socket, {:share_audience, id}, "share/set_audience", args)
+    cond do
+      chosen == Share.audience_value(expected) ->
+        {:noreply, socket}
 
-      {:error, sentence} ->
-        {:noreply, put_flash(socket, :error, sentence)}
+      socket.assigns.threads == :unread ->
+        {:noreply, put_flash(socket, :error, @chats_unread)}
+
+      true ->
+        case Share.audience(chosen, socket.assigns.threads) do
+          {:ok, audience} ->
+            args = Map.merge(audience, %{"share_id" => id, "expected" => expected})
+            share_call(socket, {:share_audience, id}, "share/set_audience", args)
+
+          {:error, sentence} ->
+            {:noreply, put_flash(socket, :error, sentence)}
+        end
     end
   end
 
@@ -790,10 +801,30 @@ defmodule PrismWeb.VaultLive do
 
   # The active shared threads the person sits in, pairs included, each
   # named as the person reads it: the audiences a share of theirs may name.
-  # A list that cannot be read offers everyone alone.
+  # A list that cannot be read is `:unread`, never none: no share is then
+  # said to be in a chat its owner left, and no audience is offered.
   defp fetch_threads(%{assigns: %{own: false}} = socket), do: socket
 
-  defp fetch_threads(socket), do: assign(socket, :threads, Share.threads(socket))
+  defp fetch_threads(socket) do
+    case Sanctum.Shares.chats(socket.assigns.context) do
+      {:ok, chats} ->
+        assign(socket, :threads, chats)
+
+      {:error, reason} ->
+        Logger.warning("[VaultLive] the chats could not be read: #{fmt(reason)}")
+        assign(socket, :threads, :unread)
+    end
+  end
+
+  # A sheet needs the chats it offers: while they cannot be read it is not
+  # drawn, and the page says why.
+  defp share_sheet(%{assigns: %{threads: :unread}} = socket, _entry),
+    do: put_flash(socket, :error, @chats_unread)
+
+  defp share_sheet(socket, entry) do
+    SystemLayer.show(SystemLayer.layer_id(), Share.prompt(entry, socket.assigns.threads))
+    socket
+  end
 
   # Whether this is the person's own athanor's vault, where a key is
   # shared and a share granted.
@@ -984,7 +1015,7 @@ defmodule PrismWeb.VaultLive do
     do: "the tincture #{published_name(reference)}, #{audience_words(share, threads)}"
 
   defp told_name(share, entries, threads) do
-    if share.audience == "thread" and not Enum.any?(threads, &(&1.id == share.thread_id)) do
+    if share.audience == "thread" and left?(share, threads) do
       "#{source_words(share, entries)}, shared on #{Calendar.strftime(share.created_at, "%-d %B")} " <>
         "with a thread you are no longer in"
     else
@@ -1015,12 +1046,21 @@ defmodule PrismWeb.VaultLive do
 
   defp audience_words(%{audience: "everyone"}, _threads), do: "shared with everyone"
 
+  defp audience_words(_share, :unread), do: "shared with a chat whose name could not be read"
+
   defp audience_words(%{thread_id: id}, threads) do
     case Enum.find(threads, &(&1.id == id)) do
       %{name: name} -> "shared with #{name}"
       nil -> "shared with a thread you are no longer in"
     end
   end
+
+  # Whether a thread share's chat is one its owner no longer sits in; while
+  # the chats cannot be read, none is said to be.
+  defp left?(_share, :unread), do: false
+  defp left?(share, threads), do: not Enum.any?(threads, &(&1.id == share.thread_id))
+
+  defp chats_unread, do: @chats_unread
 
   defp caps_words(nil, nil), do: "no cap"
 
@@ -1672,6 +1712,14 @@ defmodule PrismWeb.VaultLive do
           >
             Your shares could not be read: {@shares_error}
           </p>
+          <p
+            :if={@threads == :unread}
+            role="alert"
+            class="text-xs text-red-400"
+            data-test="chats-unread"
+          >
+            {chats_unread()}
+          </p>
           <div
             :if={!@loading && is_nil(@shares_error) && @shares == []}
             class="text-xs text-gray-500"
@@ -1701,6 +1749,7 @@ defmodule PrismWeb.VaultLive do
               </div>
               <div :if={share.status == "active"} class="flex flex-wrap items-end gap-4">
                 <form
+                  :if={@threads != :unread}
                   id={"share-audience-" <> share.id}
                   phx-submit="share_audience"
                   class="flex items-end gap-2"
@@ -1715,6 +1764,18 @@ defmodule PrismWeb.VaultLive do
                       name="audience"
                       class="mt-1 block rounded-md border-gray-600 bg-transparent text-sm"
                     >
+                      <option
+                        :if={share.audience == "thread" and left?(share, @threads)}
+                        value={
+                          Share.audience_value(%{
+                            "audience" => "thread",
+                            "thread_id" => share.thread_id
+                          })
+                        }
+                        selected
+                      >
+                        {share_name(share, @shares, @entries, @threads)}
+                      </option>
                       <option value="everyone" selected={share.audience == "everyone"}>
                         Everyone on this CYFR
                       </option>
