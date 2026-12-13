@@ -55,8 +55,10 @@ defmodule PrismWeb.SystemLayer.Prompt do
       lists it: its public `ref`, the `operation` and `action` it confirms,
       the `preview` the CYFR stored, its `expires_at`, the
       `methods` this client proves it by, the `words` its operation
-      declares for a person (`Prima.Operation`), and `own`, whether this
-      client asked for it. A client that asked but cannot read the list carries
+      declares for a person (`Prima.Operation`), the `asker`, the client
+      that asked as the record names it (its `kind` and, where the record
+      holds one, its `name`), and `own`, whether this client asked for it.
+      A client that asked but cannot read the list carries
       the ref, operation and expiry alone, the rest `nil`. The secret the
       asking request was answered never enters a prompt;
     * `:question` — a question to its person, under the action
@@ -73,9 +75,12 @@ defmodule PrismWeb.SystemLayer.Prompt do
       `Prima.Question.Caller`), the `deadline` it waits until, and whether
       a credential was `masked`, the `visitor`'s name when the run is a
       visit of a shared tincture (else nil) and whether the tincture is
-      `shared`. While it is held the layer keeps the
+      `shared`; and `caller_name`, the name the person reads for the
+      schedule, webhook or API key that started the run (else nil).
+      While it is held the layer keeps the
       card's choice on it as `choice` (`PrismWeb.SystemLayer.Question`),
-      and as `said` why its answer was refused;
+      as `said` why its answer was refused or its choice cleared, and
+      `unread` while its last read failed;
     * `:ask` — a page's own yes or no, with no record and no passkey
       (`ask/2`): the `title`, `sentence` and `label` the card says, the
       last on its one act, and what that act sends back, held here and
@@ -183,7 +188,8 @@ defmodule PrismWeb.SystemLayer.Prompt do
         :preview,
         :expires_at,
         :methods,
-        :words
+        :words,
+        :asker
       ])
       |> Map.put(:action, Map.get(entry, :action))
       |> Map.put(:own, own)
@@ -208,12 +214,17 @@ defmodule PrismWeb.SystemLayer.Prompt do
   `{:error, :invalid_prompt}` for anything else.
   """
   @spec question(map()) :: {:ok, t()} | {:error, :invalid_prompt}
-  def question(%{ref: ref, state: state, entries: entries, preview: %{} = preview})
+  def question(%{ref: ref, state: state, entries: entries, preview: %{} = preview} = entry)
       when is_binary(ref) do
     subject =
       @question_fields
       |> Map.new(&{&1, Map.get(preview, Atom.to_string(&1))})
-      |> Map.merge(%{ref: ref, state: state, entries: entries})
+      |> Map.merge(%{
+        ref: ref,
+        state: state,
+        entries: entries,
+        caller_name: Map.get(entry, :caller_name)
+      })
       |> Map.update!(:deadline, &instant/1)
 
     validate(%{id: question_id(ref), kind: :question, action: :approval, subject: subject})
@@ -337,7 +348,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
        do:
          {:ok,
           Map.merge(
-            %{action: nil, preview: nil, methods: nil, words: nil},
+            %{action: nil, preview: nil, methods: nil, words: nil, asker: nil},
             subject
           )},
        else: {:error, :invalid_prompt}
@@ -352,12 +363,14 @@ defmodule PrismWeb.SystemLayer.Prompt do
            deadline: %DateTime{},
            masked: masked,
            visitor: visitor,
-           shared: shared
+           shared: shared,
+           caller_name: caller_name
          } = subject
        )
-       when map_size(subject) == length(@question_fields) + 3 and is_binary(ref) and
+       when map_size(subject) == length(@question_fields) + 4 and is_binary(ref) and
               state in ["open", "left"] and is_list(entries) and is_boolean(masked) and
-              (is_nil(visitor) or is_binary(visitor)) and is_boolean(shared) do
+              (is_nil(visitor) or is_binary(visitor)) and is_boolean(shared) and
+              (is_nil(caller_name) or is_binary(caller_name)) do
     named = Map.take(subject, [:publisher, :name, :title, :caller])
 
     if Regex.match?(@question_ref, ref) and Enum.all?(named, fn {_key, text} -> ref?(text) end) and
@@ -451,6 +464,9 @@ defmodule PrismWeb.SystemLayer.Prompt do
   defp optional_field?({_key, nil}), do: true
   defp optional_field?({:action, action}), do: is_binary(action)
   defp optional_field?({:preview, %{"operation" => op}}), do: is_binary(op)
+
+  defp optional_field?({:asker, %{"kind" => kind} = asker}),
+    do: is_binary(kind) and (not is_map_key(asker, "name") or is_binary(asker["name"]))
 
   defp optional_field?({:methods, methods}),
     do: is_list(methods) and Enum.all?(methods, &(&1 in @methods))

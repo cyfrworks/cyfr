@@ -1567,6 +1567,42 @@ defmodule PrismWeb.SystemLayerTest do
   describe "a confirmation another client of the person asked for" do
     setup :signed_in
 
+    # The command line that asked prints the record's ref and says the
+    # card names the key or client asking: the card names both.
+    test "names the API key that asked and the record's ref, before any proof",
+         %{view: view, ctx: ctx} do
+      name = "asking-key-#{System.unique_integer([:positive])}"
+      opts = %{name: name, scope: ["admin"]}
+
+      issuing =
+        Sanctum.TestContext.confirmed(
+          other_session!(ctx),
+          :credential_issuance,
+          Sanctum.TestContext.key_creation(opts)
+        )
+
+      {:ok, %{api_key: raw}} = Sanctum.ApiKey.create(issuing, opts)
+      {:ok, key_ctx} = Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), {:api_key, raw})
+
+      assert {:error, {:confirmation_required, %{id: id}}} =
+               Sanctum.ApiKey.create(key_ctx, %{
+                 name: "minted-#{System.unique_integer([:positive])}"
+               })
+
+      ref = Prima.Confirmation.ref(id)
+      wait_until(fn -> open_prompt(view) == Prompt.confirmation_id(ref) end, 2_000, "opened")
+
+      assert has_element?(
+               view,
+               ~s([data-test="confirmation-preview"] [data-test="confirmation-asker"]),
+               "the API key #{name}"
+             )
+
+      assert has_element?(view, ~s([data-test="confirmation-ref"]), ref)
+      refute render(view) =~ id
+      end_views()
+    end
+
     test "a program's definition is titled in its operation's words, never its operation",
          %{view: view, ctx: ctx} do
       other = other_session!(ctx)
@@ -2097,6 +2133,39 @@ defmodule PrismWeb.SystemLayerTest do
 
       # Sent ahead of the fact, so already here had it been handed on.
       refute_received {:phoenix, :send_update, {{PrismWeb.SystemLayer, ^layer}, %{fact: _}}}
+
+      monitor = Process.monitor(pid)
+      :ok = PrismWeb.SystemLayer.Listener.stop(pid)
+      assert_receive {:DOWN, ^monitor, :process, ^pid, _reason}, 2_000
+      end_views()
+    end
+
+    # What a question's card offers may change with a vault entry or a
+    # share: the layer is told so under its tag, and nothing of the change.
+    test "tells the layer a vault entry or a share changed, and nothing of either",
+         %{view: view} do
+      ctx = view_context(view)
+      tag = CyfrWeb.ContextGuard.capture(ctx)
+      layer = "listener-stale"
+      {:ok, grant} = Sanctum.Gate.open_stream(ctx, "prompt.changes", nil)
+      {:ok, pid} = PrismWeb.SystemLayer.Listener.start(self(), layer, ctx, grant, tag)
+      actor = Context.actor(ctx)
+
+      for {topic, changed, publish} <- [
+            {:vault_changed,
+             Cyfr.Bus.VaultEntryChanged.new(actor, :delete, entry_id: "vlt_stale", name: "gone"),
+             &Cyfr.Bus.broadcast(actor, Cyfr.Bus.vault_changed(actor), &1)},
+            {:shares, Cyfr.Bus.ShareChanged.new(:revoked, "shr_stale"),
+             &Cyfr.Bus.broadcast_global(actor.instance, Cyfr.Bus.shares(), &1)}
+          ] do
+        :ok = publish.(changed)
+
+        assert_receive {:phoenix, :send_update, {{PrismWeb.SystemLayer, ^layer}, update}},
+                       2_000,
+                       "#{topic} reached the layer"
+
+        assert update == %{id: layer, stale: :questions, tag: tag}
+      end
 
       monitor = Process.monitor(pid)
       :ok = PrismWeb.SystemLayer.Listener.stop(pid)

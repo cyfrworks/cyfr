@@ -439,6 +439,28 @@ describe("what a layer put away, kept for the tab", () => {
     assert.equal(shows(), 1)
     assert.equal(storage.getItem(key), null)
   })
+
+  test("a reply that comes after the connection was lost hands nothing over: the set stays and " +
+       "nothing shows", async () => {
+    storage.setItem(key, JSON.stringify(["r1"]))
+    const {answer} = mountLayer({open: "true", promptId: "question-r1", away: ""})
+    hook.disconnected()
+    answer()
+    await flush()
+    assert.deepEqual([storage.getItem(key), shows()], [JSON.stringify(["r1"]), 0])
+  })
+
+  test("a reply the layer refused hands nothing over: the set stays and nothing shows", async () => {
+    storage.setItem(key, JSON.stringify(["r1"]))
+    mountLayer({open: "true", promptId: "question-r1", away: ""}, {
+      pushEventTo(target, event, payload) {
+        pushed.push({target, event, payload})
+        return Promise.resolve([{status: "rejected", reason: "timeout"}])
+      }
+    })
+    await flush()
+    assert.deepEqual([storage.getItem(key), shows()], [JSON.stringify(["r1"]), 0])
+  })
 })
 
 describe("a prompt's buttons hold as it is drawn", () => {
