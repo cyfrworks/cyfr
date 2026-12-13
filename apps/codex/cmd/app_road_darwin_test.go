@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // macApp makes a CYFR.app in dir whose own cyfr answers version, signed
@@ -43,9 +44,23 @@ func macDMG(t *testing.T, app, target string) *staged {
 	t.Helper()
 	dir := t.TempDir()
 	dmg := filepath.Join(dir, "cyfr-desktop.dmg")
-	if out, err := exec.Command("hdiutil", "create", "-volname", "CYFR", "-srcfolder", filepath.Dir(app), "-format", "UDRO", "-ov", dmg).CombinedOutput(); err != nil {
-		info, _ := exec.Command("hdiutil", "info").CombinedOutput() // what was attached when create was refused, a detach that failed included
-		t.Fatalf("hdiutil create: %v: %s\nhdiutil info:\n%s", err, out, info)
+	// hdiutil create answers "Resource busy" now and then on GitHub's
+	// macOS hosts (issue 405), though these tests make one image at a time,
+	// each into a folder of its own. That answer alone is tried again, up
+	// to five times two seconds apart; any other failure ends the test at
+	// once. A refusal shows what hdiutil holds attached, a detach that
+	// failed included.
+	for try := 1; ; try++ {
+		out, err := exec.Command("hdiutil", "create", "-volname", "CYFR", "-srcfolder", filepath.Dir(app), "-format", "UDRO", "-ov", dmg).CombinedOutput()
+		if err == nil {
+			break
+		}
+		if !bytes.Contains(out, []byte("Resource busy")) || try == 5 {
+			info, _ := exec.Command("hdiutil", "info").CombinedOutput()
+			t.Fatalf("hdiutil create (try %d): %v: %s\nhdiutil info:\n%s", try, err, out, info)
+		}
+		t.Logf("hdiutil create was busy (try %d), so it is tried again", try)
+		time.Sleep(2 * time.Second) // sleep-ok: hdiutil offers no event to wait on for its device to be free
 	}
 	return &staged{target: target, dir: dir, file: dmg}
 }
