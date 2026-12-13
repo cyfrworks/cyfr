@@ -322,6 +322,61 @@ defmodule Arca.TurnStorageTest do
                  summary: "finished"
                })
     end
+
+    test "a further opening Aqua wrote before a report, delivered after it, clears no report " <>
+           "as the person's post",
+         %{actor: actor, daily: daily} do
+      workspace = open!(actor, daily, %{author: Prima.Author.agent(), sent_by: "aqua"})
+      [opening] = Threads.messages(actor, workspace.id)
+      turn = start!(actor, opening_turn!(actor, workspace, opening))
+      further = open_again!(actor, daily, workspace)
+      assert %{author: "aqua", sent_by: "aqua"} = further
+
+      {:ok, _} =
+        TurnStorage.report_workspace(actor, turn.id, "done", %{
+          fence: turn.fence,
+          summary: "finished"
+        })
+
+      {:ok, _} =
+        TurnStorage.finish(actor, turn.id, "completed", Map.put(@grant, :fence, turn.fence))
+
+      assert %{workspace_state: "open", workspace_outcome: "done"} = thread(actor, workspace)
+
+      next = start!(actor, opening_turn!(actor, workspace, further))
+      assert %{workspace_state: "open", workspace_outcome: "done"} = thread(actor, workspace)
+
+      {:ok, _} =
+        TurnStorage.finish(actor, next.id, "completed", Map.put(@grant, :fence, next.fence))
+
+      refute TurnStorage.at_work?(actor, workspace.id)
+      assert %{workspace_state: "done", workspace_outcome: "done"} = thread(actor, workspace)
+    end
+  end
+
+  # A further opening of `workspace`, written by Aqua from its daily turn:
+  # its opening row.
+  defp open_again!(actor, daily, workspace) do
+    {:ok, %{opening: opening}} =
+      TurnStorage.open_workspace(actor, %{
+        daily_id: daily.id,
+        workspace_id: workspace.id,
+        id: Prima.UUID7.generate_id("thread"),
+        title: "Moon report",
+        opening: %{
+          id: Prima.UUID7.generate_id("msg"),
+          author: Prima.Author.agent(),
+          sent_by: "aqua",
+          content: "and the tides",
+          payload: %{"ask" => "and the tides", "asked_by" => actor.user_id}
+        },
+        pointer: %{author: "aqua", sent_by: "aqua", content: "Moon report", payload: %{}},
+        files: fn _thread, _message -> {:ok, []} end,
+        person_id: actor.user_id,
+        origin: :interactive
+      })
+
+    opening
   end
 
   defp person_turn!(actor, workspace, words) do

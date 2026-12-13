@@ -98,10 +98,11 @@ defmodule Arca.TurnStorage do
       `stopped`, and an opening whose delivery is refused for good
       (`refuse_opening/4`), which records an `error` report with no turn;
     * a skip of a turn's steps, a turn's start, end, pause or resume
-      there or in a crew thread under it, and a row landing there (a crew member's answer among
-      them), reporting nothing;
-    * a person's message there, or a further opening, which is new work:
-      how its work ended no longer ends it;
+      there or in a crew thread under it, and a row landing there (a crew
+      member's answer among them), reporting nothing;
+    * a person's message there, or a further opening as it is written,
+      which is new work: how its work ended no longer ends it. An
+      opening's delivery is no new work, whoever wrote it;
     * a write of a card's rows there, Aqua's put or a canvas's send
       (`Arca.Cards`), reporting nothing.
 
@@ -372,7 +373,14 @@ defmodule Arca.TurnStorage do
                  (steered && not page_call?(athanor_id, steered)),
                do: new_work!(actor, thread)
 
-            thread = posted!(athanor_id, thread, message)
+            # An opening's delivery lands a row already written, whose new
+            # work its writing recorded (`open_workspace/2`): the send is
+            # the person's, the line may be Aqua's, and neither clears how
+            # the work ended since.
+            thread =
+              if Map.get(attrs, :opening_id),
+                do: thread,
+                else: posted!(athanor_id, thread, message)
 
             row =
               case Map.get(attrs, :opening_id) do
