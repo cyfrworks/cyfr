@@ -1732,7 +1732,11 @@ defmodule PrismWeb.AquaPanelLive do
                   aria-current={listed_marked?(listed, @screen, @marked) && "true"}
                   class="flex min-h-6 w-full min-w-0 items-center gap-1.5 px-3 text-left text-xs text-text-secondary hover:text-text-primary"
                 >
-                  <span class="min-w-0 truncate font-semibold">{listed.title}</span>
+                  <%!-- A name wraps, never cut: two places of one title read
+                        apart only by its end. --%>
+                  <span class="min-w-0 break-words font-semibold" title={listed.title}>
+                    {listed.title}
+                  </span>
                   <span :if={listed_kind(listed)} class="shrink-0 text-text-muted">
                     {listed_kind(listed)}
                   </span>
@@ -1929,10 +1933,13 @@ defmodule PrismWeb.AquaPanelLive do
                     aria-current={@screen == row.id && "true"}
                     class={row_class(@screen == row.id)}
                   >
-                    <span class={[
-                      "min-w-0 truncate",
-                      row.unread > 0 && "font-semibold text-text-primary"
-                    ]}>
+                    <span
+                      title={row.label}
+                      class={[
+                        "min-w-0 break-words",
+                        row.unread > 0 && "font-semibold text-text-primary"
+                      ]}
+                    >
                       {row.label}
                     </span>
                     <span :if={row.pair?} class="text-[10px] text-text-muted" title={dm_note()}>
@@ -2044,7 +2051,11 @@ defmodule PrismWeb.AquaPanelLive do
           </button>
           <span class="aqua-panel-orb" aria-hidden="true"></span>
           <%= if @external do %>
-            <span id="aqua-panel-external-name" class="min-w-0 truncate text-sm font-semibold">
+            <span
+              id="aqua-panel-external-name"
+              class="min-w-0 line-clamp-2 break-words text-sm font-semibold"
+              title={@external.label}
+            >
               {@external.label}
             </span>
             <span

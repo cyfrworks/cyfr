@@ -177,7 +177,7 @@ defmodule PrismWeb.CommandPaletteTest do
     item = ~s(#command-palette [phx-value-to="/?publisher=local&tincture_name=palette-bird"])
 
     assert view |> element(item) |> render() =~
-             ~r{<span class="flex-1 truncate">\s*palette-bird\s*</span>}
+             ~r{<span class="min-w-0 flex-1 break-words"[^>]*>\s*palette-bird\s*</span>}
 
     refute html =~ "flying between pipes"
     assert html =~ "Enter opens the first"
@@ -234,7 +234,7 @@ defmodule PrismWeb.CommandPaletteTest do
         ~s(#command-palette [phx-value-to="/?publisher=#{publisher}&tincture_name=twin-dash"])
 
       assert view |> element(item) |> render() =~
-               ~r{<span class="flex-1 truncate">\s*#{publisher}\.twin-dash\s*</span>}
+               ~r{<span class="min-w-0 flex-1 break-words"[^>]*>\s*#{publisher}\.twin-dash\s*</span>}
     end
   end
 
