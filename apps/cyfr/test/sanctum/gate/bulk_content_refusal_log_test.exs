@@ -144,6 +144,7 @@ defmodule Sanctum.Gate.BulkContentRefusalLogTest do
     } do
       content = "BULK_NOTE_BODY_MARKER"
       args = %{"action" => @action, "name" => "../not-a-note", "content" => content}
+      args = if @action == "pin", do: Map.put(args, "revision", 0), else: args
       {:ok, {_provider, definition}} = Sanctum.Catalog.lookup("notes")
       assert {:ok, ^args} = Prima.Operation.cast(definition, args)
       call_id = Prima.UUID7.generate_id("call")

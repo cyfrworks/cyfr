@@ -121,9 +121,11 @@ var programsRefreshCmd = &cobra.Command{
   cyfr programs refresh gh    # refresh one`,
 	Args: cobra.RangeArgs(0, 1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		toolArgs := ops.ProgramsRefreshArgs{}
+		// No name is the batch, sent named: the tool refreshes nothing for
+		// a call that names neither one program nor all.
+		toolArgs := ops.ProgramsRefreshArgs{All: ops.Value(true)}
 		if len(args) >= 1 {
-			toolArgs.Name = ops.Value(args[0])
+			toolArgs = ops.ProgramsRefreshArgs{Name: ops.Value(args[0])}
 		}
 		result, err := newClient().CallTool(cmd.Context(), ops.Programs, toolArgs)
 		if err != nil {

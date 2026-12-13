@@ -15,10 +15,10 @@ defmodule Aqua.Providers.Notes do
 
   The actions are reachable in-chain too, which is how an agent keeps a
   note at all: decided as any offered call, inside the chain under
-  the turn's authority. Of the writes, `pin` is the about-you page. A
-  turn's `pin` names the revision of the page it read, and one the person
-  changed since is refused, so a turn never writes over what it did not
-  read. Whether a write comes from a turn is read from the lineage the
+  the turn's authority. Of the writes, `pin` is the about-you page. Every
+  `pin`, a turn's or a device's at the door, names the revision of the
+  page it read, and one changed since is refused, so no caller writes
+  over what it did not read. Whether a write comes from a turn is read from the lineage the
   gate stamped: a `pin` in a chain, and a `keep` whose lineage
   names a turn, writes only while the turn the lineage names
   holds its fence, asked again where the write commits; a turn that ended,
@@ -116,9 +116,10 @@ defmodule Aqua.Providers.Notes do
                 "keep, pin, at the external entry: provenance — the execution the note was kept from. In a chain the host stamps it and this is ignored."
             ),
             Arg.new("revision", :integer,
+              required: true,
               min: 0,
               description:
-                "pin: the revision the page stood at when it was read (read answers it, and a turn's Notes section shows it); a page written since is refused and left as it is. A turn always names it."
+                "pin: the revision the page stood at when it was read (read answers it, and a turn's Notes section shows it); a page written since is refused and left as it is."
             )
           ],
           kind: :write,
@@ -204,13 +205,13 @@ defmodule Aqua.Providers.Notes do
   end
 
   # What a turn's pin is told when the page is not the one it read, and
-  # when it names no revision at all.
+  # what any pin is told when it names no revision at all.
   @page_moved "The about-you page changed since this turn read it, so nothing was written. " <>
                 "Read it again with notes.read and write it whole over the revision that " <>
                 "answers, keeping what the person wrote."
   @turn_moved "The turn's owner changed. Retry the operation."
-  @page_unread "notes.pin in a turn names, as revision, the revision of the page it read: " <>
-                 "the one the Notes section shows beside the page, or notes.read answers; " <>
+  @page_unread "notes.pin names, as revision, the revision of the page it read: the one " <>
+                 "notes.read answers, or a turn's Notes section shows beside the page; " <>
                  "0 when none is pinned."
 
   @impl true
@@ -238,8 +239,8 @@ defmodule Aqua.Providers.Notes do
 
   # The pinned page, whole: in a chain Aqua's, written only over the
   # revision the turn read, so a page the person changed since is never
-  # written over by a turn that did not read it; at the door the person's.
-  # A `revision` writes only over the page as it was read.
+  # written over by a turn that did not read it; at the door the person's,
+  # over the revision it read as well.
   defp dispatch(
          %Context{plane: :guest} = ctx,
          %{"action" => "pin", "name" => name, "content" => content} = args
@@ -254,8 +255,10 @@ defmodule Aqua.Providers.Notes do
   end
 
   defp dispatch(ctx, %{"action" => "pin", "name" => name, "content" => content} = args)
-       when is_binary(name) and is_binary(content),
-       do: Notes.pin(ctx, name, content, provenance(args, ctx), revision: args["revision"])
+       when is_binary(name) and is_binary(content) do
+    with {:ok, revision} <- revision_read(args),
+         do: Notes.pin(ctx, name, content, provenance(args, ctx), revision: revision)
+  end
 
   defp dispatch(ctx, %{"action" => "forget", "name" => name}) when is_binary(name),
     do: Notes.forget(ctx, name)
@@ -279,7 +282,7 @@ defmodule Aqua.Providers.Notes do
   defp run(%{"root_execution_id" => root}) when is_binary(root) and root != "", do: root
   defp run(_args), do: nil
 
-  # A turn's pin names the revision it read.
+  # Every pin names the revision it read.
   defp revision_read(%{"revision" => revision}) when is_integer(revision) and revision >= 0,
     do: {:ok, revision}
 

@@ -803,6 +803,61 @@ defmodule PrismWeb.SettingsLiveTest do
              {:error, :not_found}
   end
 
+  # A form drawn before another administrator's save carries the revision
+  # it was drawn at, and its save or reset is refused: the other save stands.
+  for act <- ["setting_save", "setting_reset"] do
+    test "a #{act} from a card drawn before another administrator's save leaves that save" do
+      instance = Arca.Test.SuiteBoot.instance()
+      on_exit(fn -> Arca.PlatformSettings.invalidate(instance, :all) end)
+
+      [a, b] =
+        for _ <- 1..2 do
+          ops = test_user()
+          {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+          {view, _} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings")
+          view
+        end
+
+      a |> form("#setting-frame_invocation_max", %{"value" => "241"}) |> render_submit()
+
+      wait_until(
+        fn -> has_element?(b, "#setting-frame_invocation_max input[value='241']") end,
+        2_000,
+        "241 shown on the second card"
+      )
+
+      # What A's card holds now is what its next press sends.
+      drawn = settings_revision!(a)
+
+      event =
+        case unquote(act) do
+          "setting_save" -> %{"key" => "frame_invocation_max", "value" => "200"}
+          "setting_reset" -> %{"key" => "frame_invocation_max"}
+        end
+        |> Map.put("revision", Integer.to_string(drawn))
+
+      b |> form("#setting-frame_invocation_max", %{"value" => "242"}) |> render_submit()
+      assert Arca.PlatformSettings.effective(instance, "frame_invocation_max") == {:ok, 242}
+
+      wait_until(fn -> settings_revision!(a) != drawn end, 2_000, "A's card heard B's save")
+
+      case unquote(act) do
+        "setting_save" -> render_submit(a, "setting_save", event)
+        "setting_reset" -> render_click(a, "setting_reset", event)
+      end
+
+      assert Arca.PlatformSettings.effective(instance, "frame_invocation_max") == {:ok, 242}
+      assert render(a) =~ "changed since they were read"
+    end
+  end
+
+  defp settings_revision!(view) do
+    [_, revision] =
+      Regex.run(~r/Store revision (\d+)/, view |> element("#settings-revision") |> render())
+
+    String.to_integer(revision)
+  end
+
   test "the mode preference is written to the person's row", %{conn: conn} do
     person = test_user()
     {view, _} = conn |> log_in_user(person) |> mount_athanor("/settings")

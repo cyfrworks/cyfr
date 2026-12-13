@@ -478,16 +478,17 @@ defmodule PrismWeb.SettingsLive do
   def handle_event("host_decision_close", _params, socket),
     do: {:noreply, assign(socket, :host_decision, nil)}
 
-  # A change is made against the store revision the card was listed at,
-  # so an administrator who saved on another page since is not overwritten:
-  # the write is refused and the card lists again.
-  def handle_event("setting_save", %{"key" => key, "value" => value}, socket) do
-    args = %{"key" => key, "value" => value, "revision" => socket.assigns.settings_revision}
+  # A change is made against the store revision the card was drawn at,
+  # which its form carries, so an administrator who saved since is not
+  # overwritten: the write is refused in the owner's words and the card
+  # lists again.
+  def handle_event("setting_save", %{"key" => key, "value" => value} = params, socket) do
+    args = %{"key" => key, "value" => value, "revision" => drawn(params)}
     setting_call(socket, "settings/set", args, "#{key} saved.")
   end
 
-  def handle_event("setting_reset", %{"key" => key}, socket) do
-    args = %{"key" => key, "revision" => socket.assigns.settings_revision}
+  def handle_event("setting_reset", %{"key" => key} = params, socket) do
+    args = %{"key" => key, "revision" => drawn(params)}
     setting_call(socket, "settings/reset", args, "#{key} reset to its default.")
   end
 
@@ -944,6 +945,17 @@ defmodule PrismWeb.SettingsLive do
       {"Remove the allow for #{entry_name(entry)}?",
        "Unless * admits them, the person can no longer sign in, and their sessions and API " <>
          "keys here end.", "Remove allow"}
+
+  # The revision the card was drawn at, as its form sent it; none sent is
+  # none named, which the owner refuses.
+  defp drawn(%{"revision" => revision}) when is_binary(revision) do
+    case Integer.parse(revision) do
+      {number, ""} -> number
+      _not_a_revision -> revision
+    end
+  end
+
+  defp drawn(_params), do: nil
 
   defp setting_call(socket, tool, args, ok_message) do
     args = if is_nil(args["revision"]), do: Map.delete(args, "revision"), else: args
@@ -1660,6 +1672,7 @@ defmodule PrismWeb.SettingsLive do
                 class="flex gap-2 items-end"
               >
                 <input type="hidden" name="key" value={s.key} />
+                <input type="hidden" name="revision" value={@settings_revision} />
                 <.input name="value" value={input_text(s.value)} />
                 <.button type="submit" variant="ghost">Save</.button>
                 <.button
@@ -1668,6 +1681,7 @@ defmodule PrismWeb.SettingsLive do
                   variant="ghost"
                   phx-click="setting_reset"
                   phx-value-key={s.key}
+                  phx-value-revision={@settings_revision}
                 >
                   Reset
                 </.button>
