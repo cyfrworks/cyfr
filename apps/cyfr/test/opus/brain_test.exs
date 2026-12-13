@@ -392,12 +392,13 @@ defmodule Opus.BrainTest do
       assert [_one] = running_sessions(fake, row)
     end
 
-    test "a driver whose hello names another version is ended before anything is written to it",
+    test "a driver whose hello names an older version is ended as an old driver before " <>
+           "anything is written to it",
          %{fake: fake, row: row, binding: binding} do
       {:ok, {pid, ref} = brain} = Brain.open(binding)
       monitor = Process.monitor(pid)
       say(fake, row, %{hello() | "v" => Wire.version() - 1})
-      assert_receive {Brain, ^ref, {:ended, :unreadable}}, 5_000
+      assert_receive {Brain, ^ref, {:ended, :old_driver}}, 5_000
       assert_receive {:DOWN, ^monitor, :process, ^pid, _}, 5_000
       refute_received {Brain, ^ref, {:lines, _boot, _lines}}
 
