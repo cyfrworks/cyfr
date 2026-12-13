@@ -1398,6 +1398,7 @@ defmodule Arca.TurnStorage do
           agent: c.agent,
           kind: c.kind,
           status: t.status,
+          request_id: t.request_id,
           ended_as: t.ended_as,
           ended_seq: t.ended_seq
         }
@@ -1412,8 +1413,7 @@ defmodule Arca.TurnStorage do
           (m.kind == "opening" and is_nil(m.turn_id) and is_nil(m.status)) or
             (not is_nil(m.addressee) and m.status == "pending") or
             ((m.kind == "opening" or not is_nil(m.addressee)) and
-               m.status in ["error", "expired"] and m.seq >= ^window),
-        select: %{kind: m.kind, addressee: m.addressee, status: m.status, seq: m.seq}
+               m.status in ["error", "expired"] and m.seq >= ^window)
       )
       |> Arca.Repo.all()
 
@@ -1434,34 +1434,80 @@ defmodule Arca.TurnStorage do
           %{} -> false
         end)
 
-    # Each ending as {position, standing, ending}: a refused opening's row
-    # 0, a crew member's ending or an expired request 1, the room's own 2.
+    # Each ending as {position, standing, ending, what it ended}: a refused
+    # opening's row 0, a crew member's ending or an expired request 1, the
+    # room's own 2.
     endings =
       for(
-        %{ended_as: ending, ended_seq: seq, thread_id: id} <- turns,
+        %{ended_as: ending, ended_seq: seq, thread_id: id} = turn <- turns,
         is_binary(ending),
         seq >= window,
-        do: {seq, if(id == room_id, do: 2, else: 1), ending}
+        do: {seq, if(id == room_id, do: 2, else: 1), ending, {:turn, turn}}
       ) ++
-        for %{kind: kind, status: status, seq: seq} <- rows, status in ["error", "expired"] do
+        for %{kind: kind, status: status, seq: seq} = row <- rows,
+            status in ["error", "expired"] do
           case {status, kind} do
-            {"error", _kind} -> {seq, 0, "error"}
-            {"expired", "opening"} -> {seq, 2, "stopped"}
-            {"expired", _request} -> {seq, 1, "stopped"}
+            {"error", _kind} -> {seq, 0, "error", {:row, row}}
+            {"expired", "opening"} -> {seq, 2, "stopped", {:row, row}}
+            {"expired", _request} -> {seq, 1, "stopped", {:row, row}}
           end
         end
+
+    newest =
+      Enum.max_by(
+        endings,
+        fn {seq, standing, ending, _ended} -> {seq, standing, rank(ending)} end,
+        fn -> nil end
+      )
 
     %{
       live?: live,
       paused?: MapSet.size(paused) > 0,
-      ending:
-        case Enum.max_by(endings, fn {seq, row, ending} -> {seq, row, rank(ending)} end, fn ->
-               nil
-             end) do
-          {_seq, _row, ending} -> ending
-          nil -> nil
-        end
+      paused: for(%{status: "paused"} = turn <- turns, do: turn),
+      ending: if(newest, do: elem(newest, 2)),
+      ended: if(newest, do: elem(newest, 3))
     }
+  end
+
+  # What the room's wait is about, the fact its state was read from
+  # (`work_state!/3`), as a send about it names its cause
+  # (`Aqua.Tape.reach/2`): the turn whose card waits; the paused turn, the
+  # room's own before a crew member's; the newest ending's turn, or its
+  # opening's or request's row; a crew member's turn as the request it
+  # answers. Nil while nothing waits on the person.
+  # arca:db-raise-ok inside the caller's transaction
+  defp wait_cause!(athanor_id, %Thread{kind: "workspace"} = workspace) do
+    card =
+      from(m in Message,
+        where: m.athanor_id == ^athanor_id and m.thread_id == ^workspace.id,
+        where: m.kind == "card" and is_nil(m.card_id) and m.status == "pending",
+        order_by: [desc: m.seq],
+        limit: 1,
+        select: m.turn_id
+      )
+      |> Arca.Repo.one()
+
+    room = if is_nil(card), do: room!(athanor_id, workspace, nil)
+
+    cond do
+      is_binary(card) -> {:turn, card}
+      room.live? -> nil
+      room.paused != [] -> cause(athanor_id, Enum.min_by(room.paused, &(&1.kind != "workspace")))
+      room.ended -> room.ended |> then(fn {_kind, ended} -> cause(athanor_id, ended) end)
+      true -> nil
+    end
+  end
+
+  defp cause(_athanor_id, %Message{kind: "opening"} = row), do: {:opening, row}
+  defp cause(_athanor_id, %Message{} = request), do: {:request, request}
+  defp cause(_athanor_id, %{kind: "workspace", id: id}), do: {:turn, id}
+
+  defp cause(athanor_id, %{request_id: request_id, id: id}) do
+    case is_binary(request_id) &&
+           Arca.Repo.get_by(Message, athanor_id: athanor_id, id: request_id) do
+      %Message{} = request -> {:request, request}
+      _none -> {:turn, id}
+    end
   end
 
   # Ties at one position and standing: `error`, then `stopped`, then `done`.
@@ -2371,8 +2417,11 @@ defmodule Arca.TurnStorage do
   @doc """
   What a workspace thread's work continues (`Aqua.Tape.reach/2`): its
   newest work in the thread's own order, as the state's rule reads work
-  (`room_turns/2`): a turn no page's call opened, `{:turn, id}`, or an
-  opening no turn took, as one refused or still waiting, `{:opening, row}`.
+  (`room_turns/2`): a turn no page's call opened, by its newest row (the
+  one that opened it or a steer), `{:turn, id}`, or an opening no turn
+  took, as one refused or still waiting, `{:opening, row}`. It is what a
+  send about the room as a whole reads; a send about one piece of work
+  names that work (`nudge_view/3`'s `cause` and `about`).
   A workspace thread the athanor does not hold, or one with neither, is
   not found.
   """
@@ -2387,10 +2436,11 @@ defmodule Arca.TurnStorage do
           select: c.id
         )
 
-      # A turn's row is the message that opened it, in the thread's order.
+      # A turn's rows are every row it holds, the one that opened it and
+      # each steer, in the thread's order.
       from(m in Message,
         left_join: t in subquery(room_turns(athanor_id, thread)),
-        on: t.message_id == m.id,
+        on: t.id == m.turn_id,
         where: m.athanor_id == ^athanor_id and m.thread_id == ^workspace_id,
         where: not is_nil(t.id) or (m.kind == "opening" and is_nil(m.turn_id)),
         order_by: [desc: m.seq],
@@ -2417,7 +2467,12 @@ defmodule Arca.TurnStorage do
   and the turn a nudge is bound to now (`work`, as `%{id, person, origin,
   options}`): the turn of Aqua's it would join, or the one whose person,
   origin and options a turn it would open keeps (`nudge/3`); nil when it
-  would do neither.
+  would do neither. What each send is about, as `Aqua.Tape.reach/2` reads
+  its chat: `cause`, what the wait a reminder tells of is about (the
+  fact the state was read from: a waiting card's turn, a paused turn, the
+  newest ending's turn, opening or request), nil while nothing waits; and
+  `about`, a due nudge's (the turn it joins, or the room as a whole for a
+  turn it opens), nil when `work` is.
   """
   @spec nudge_view(Prima.Actor.t(), String.t(), pos_integer()) ::
           {:ok, map()} | {:error, term()}
@@ -2441,8 +2496,9 @@ defmodule Arca.TurnStorage do
              waits_since: thread.waits_since,
              archived?: not is_nil(thread.archived_at),
              due?: due?,
-             work: if(due?, do: bound_work(athanor_id, nudge_work(athanor_id, thread.id)))
-           }}
+             cause: wait_cause!(athanor_id, thread)
+           }
+           |> Map.merge(nudge_bound(athanor_id, thread, due?))}
 
         nil ->
           {:error, :not_found}
@@ -2451,6 +2507,26 @@ defmodule Arca.TurnStorage do
   end
 
   def nudge_view(%Prima.Actor{}, _workspace_id, _seconds), do: {:error, :no_athanor}
+
+  # What a due nudge is bound to: `work`, the turn whose person, origin
+  # and options it keeps, and `about`, what its send is about
+  # (`Aqua.Tape.reach/2`): the turn it joins, or, opening a turn of its
+  # own, the room as a whole (`workspace_cause/2`).
+  # arca:db-raise-ok inside the caller's transaction
+  defp nudge_bound(athanor_id, thread, true) do
+    case nudge_work(athanor_id, thread.id) do
+      {:join, id} = choice ->
+        %{work: bound_work(athanor_id, choice), about: {:turn, id}}
+
+      {:open, _id} = choice ->
+        %{work: bound_work(athanor_id, choice), about: {:workspace, thread.id}}
+
+      :busy ->
+        %{work: nil, about: nil}
+    end
+  end
+
+  defp nudge_bound(_athanor_id, _thread, false), do: %{work: nil, about: nil}
 
   # The turn a nudge's choice names, as the caller binds to it.
   # arca:db-raise-ok inside the caller's transaction
@@ -2461,8 +2537,6 @@ defmodule Arca.TurnStorage do
     )
     |> Arca.Repo.one()
   end
-
-  defp bound_work(_athanor_id, :busy), do: nil
 
   # The thread's current work with nothing open there: none while an
   # opening still waits for its turn, since the opening is the work;
