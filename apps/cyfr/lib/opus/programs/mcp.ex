@@ -125,9 +125,9 @@ defmodule Opus.Programs.Mcp do
   # timeout below this with slack for dispatch overhead.
   @call_timeout_ms 120_000
   @max_upstream_timeout_ms @call_timeout_ms - 10_000
-  # Upstream calls run in detached tasks so one slow server never blocks its
-  # process; the cap keeps a stalled upstream from accumulating an unbounded
-  # task pile.
+  # Upstream calls run in tasks of their own, linked to their process, so
+  # one slow server never blocks its process; the cap keeps a stalled
+  # upstream from accumulating an unbounded task pile.
   @max_in_flight 8
   # Matched in a pattern, so it has to be a compile-time literal — but it is
   # initialized from the one place the vocabulary is defined.
@@ -1008,8 +1008,8 @@ defmodule Opus.Programs.Mcp do
       # initialized again, so it keeps what that program declared.
       offers: [],
       request_id: 0,
-      # Detached upstream calls currently running:
-      # %{task_pid => {monitor_ref, from, caller_ref}}.
+      # Upstream calls currently running, each in a task linked to this
+      # process: %{task_pid => {monitor_ref, from, caller_ref}}.
       in_flight: %{},
       # What each running call asked, so a refused one can be sent again:
       # %{task_pid => {asked, attempt}}.
@@ -1107,7 +1107,8 @@ defmodule Opus.Programs.Mcp do
   defp offered(:get_tools, state), do: state.tools
   defp offered(:offerings, state), do: %{tools: state.tools, declared: state.offers -- [:tools]}
 
-  # Runs a call in a detached task, or answers why it cannot run. What is
+  # Runs a call in a task linked to this process, or answers why it cannot
+  # run. What is
   # checked is what the process the call is sent to declared: a session the
   # call itself opens may be a new process of the program, initialized
   # afresh, so the call is admitted again once it is open, before anything

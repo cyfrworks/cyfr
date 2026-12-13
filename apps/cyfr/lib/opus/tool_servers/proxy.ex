@@ -10,10 +10,11 @@ defmodule Opus.ToolServers.Proxy do
   across both tables, so `<name>:<tool>` resolves in whichever holds it.
 
   They appear in `tools/list` as `server_name:tool_name` (e.g.
-  `notion:create_page`) and are reachable only `:in_chain` — see
-  `Sanctum.Proxy`. An upstream catalogue is unbounded and
-  changes without us, so it carries no compile-time annotation; what bounds
-  it instead is what a chain's authority holds.
+  `notion:create_page`) and are reachable `:in_chain`, and from the
+  external plane only on a server whose row opts in with its `console`
+  column (`resolve/4`) — see `Sanctum.Proxy`. An upstream catalogue is
+  unbounded and changes without us, so it carries no compile-time
+  annotation; what bounds it instead is what a chain's authority holds.
 
   A server's resources and prompts, when it declares them, are two more
   names of it, its reserved names `server:@resources` and `server:@prompts`
@@ -168,8 +169,9 @@ defmodule Opus.ToolServers.Proxy do
   def invalidate_external_tools_cache(%Context{} = ctx) do
     # The consent-matching digest of a server is never cached: it is
     # derived from the row at every read, so a configuration change is
-    # its own invalidation. The clearing is `Opus.Programs.Mcp`'s, which
-    # a program's moved tools call where Opus cannot name this module.
+    # its own invalidation. The one clearing of the listing is
+    # `Opus.Programs.Mcp.listing_moved/2`, which the programs tool and a
+    # program's moved tools call too.
     Opus.Programs.Mcp.listing_moved(ctx.instance, ctx.athanor_id)
   end
 

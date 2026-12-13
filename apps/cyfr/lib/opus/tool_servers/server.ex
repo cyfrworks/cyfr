@@ -41,7 +41,8 @@ defmodule Opus.ToolServers.Server do
   answer; any other is read as JSON.
 
   A server's resources and prompts, when it declares them, are read as a
-  tool is called (`offering/2`), in a detached task: `resources/list` with
+  tool is called (`offering/2`), in a task linked to this process:
+  `resources/list` with
   `resources/templates/list` and `prompts/list`, each paged and bounded as
   `tools/list` is, `resources/read` and `prompts/get`. An offering the
   server did not declare is never asked of it.
@@ -302,8 +303,8 @@ defmodule Opus.ToolServers.Server do
       # `:resources` and `:tools`: what it is asked for, and nothing else.
       offers: [],
       request_id: 0,
-      # Detached upstream calls currently running:
-      # %{task_pid => {monitor_ref, from, caller_ref}}.
+      # Upstream calls currently running, each in a task linked to this
+      # process: %{task_pid => {monitor_ref, from, caller_ref}}.
       in_flight: %{},
       # What each running call asked: %{task_pid => call}.
       calls: %{}
@@ -400,7 +401,8 @@ defmodule Opus.ToolServers.Server do
   defp offered(:get_tools, state), do: state.tools
   defp offered(:offerings, state), do: %{tools: state.tools, declared: state.offers -- [:tools]}
 
-  # Runs a call in a detached task, or answers why it cannot run: a tool's
+  # Runs a call in a task linked to this process, or answers why it cannot
+  # run: a tool's
   # (`{:tool, name, arguments}`) or a read of the server's resources or
   # prompts (`t:offering/0`), each only of a server that declared it
   # (`Opus.Programs.Mcp.admit/2`). A not-yet-ready server is brought up
@@ -418,14 +420,16 @@ defmodule Opus.ToolServers.Server do
     end
   end
 
-  # Runs one call's upstream round trips in a detached task, so one slow
-  # server never head-of-line-blocks every other caller of the same server
-  # for up to their full call timeout. The task gets a snapshot of state
-  # (resolved headers, masking material) and replies directly; config
-  # (re)resolution stays serialized in the GenServer above. The tool
-  # catalogue is dropped from the snapshot — the call doesn't read it, and
-  # it would otherwise be copied into every task heap. What the server
-  # answers is masked before it is handed back (`mask_credentials/2`).
+  # Runs one call's upstream round trips in a task of its own, linked to
+  # this process (`Opus.Programs.Mcp.start_call/5`), so one slow server
+  # never head-of-line-blocks every other caller of the same server for up
+  # to their full call timeout, and a call ends with this process. The task
+  # gets a snapshot of state (resolved headers, masking material) and
+  # replies directly; config (re)resolution stays serialized in the
+  # GenServer above. The tool catalogue is dropped from the snapshot — the
+  # call doesn't read it, and it would otherwise be copied into every task
+  # heap. What the server answers is masked before it is handed back
+  # (`mask_credentials/2`).
   defp start_call(state, from, {asked, _attempt} = call) do
     snapshot = %{state | tools: [], in_flight: %{}, calls: %{}}
     exchange = fn request, wait_ms -> http_post(%{snapshot | timeout_ms: wait_ms}, request) end
@@ -515,7 +519,7 @@ defmodule Opus.ToolServers.Server do
     # @initialize_timeout_ms — clamp the wire timeout to match, so a
     # stalling upstream cannot head-of-line-block the server process for
     # the full per-call budget. The operator's timeout applies to tool
-    # calls, which run detached.
+    # calls, which run in tasks of their own.
     handshake_timeout = min(state.timeout_ms, @initialize_timeout_ms)
     call_timeout = state.timeout_ms
 
