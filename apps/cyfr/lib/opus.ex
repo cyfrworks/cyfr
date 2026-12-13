@@ -232,9 +232,12 @@ defmodule Opus do
          {:ok, _worker} <- Dispatch.worker(reference),
          {:ok, %{authority: authority, stamp: stamp}} <-
            Admission.root(ctx, reference, Keyword.take(opts, [:connection, :budget_id])) do
+      # A root holds no charge and no slot of its own budget: a hold or a
+      # slot key the caller passes is discarded, so none can name
+      # another dispatch's.
       exec_opts =
         opts
-        |> Keyword.delete(:budget_id)
+        |> Keyword.drop([:budget_id, :charge, :held_invoke])
         |> Keyword.merge(
           authority: authority,
           activation_stamp: stamp,
@@ -265,11 +268,12 @@ defmodule Opus do
          {:ok, %{root: root, decision: decision}} <-
            Admission.root_edge(ctx, source_ref, reference, opts) do
       # The dependency runs as the root: its decision holds no slot of its
-      # own budget (`Opus.Admission.root_edge/4`).
+      # own budget (`Opus.Admission.root_edge/4`), nor any charge a caller
+      # passes.
       dispatch_child(
         decision,
         input,
-        Keyword.merge(opts, ctx: ctx, activation_stamp: root.stamp),
+        opts |> Keyword.delete(:charge) |> Keyword.merge(ctx: ctx, activation_stamp: root.stamp),
         &Dispatch.run/4
       )
     end
@@ -345,8 +349,9 @@ defmodule Opus do
   `:retained_input` is the call document the payload store keeps as the
   execution's input in place of `input`, for a request that carries
   transient content; the row's `input_hash` and envelope still describe
-  `input`. `:charge` and `:step_id` name the hold and the loop step the
-  child is admitted under.
+  `input`. `:step_id` names the loop step the child is admitted under.
+  The child's charge is Sanctum's to mint: a `:charge` the caller passes
+  is discarded.
 
   Answers `{:ok, result}` for a run that completed, `result.output` the
   reagent's result in its JSON form (an `err` case is a result, never a
@@ -516,16 +521,16 @@ defmodule Opus do
          do: dispatch.(ctx, decision.reference, input, dispatch_opts(decision, opts))
   end
 
-  # A child under a known attempt that names no charge is charged under
-  # one Sanctum names (`Sanctum.Authority.charge_identity/2`), held by the
-  # child: its execution id is minted here when absent, so admission's
-  # hold barrier can name it. A child under no attempt holds the slot
-  # alone.
+  # A child under a known attempt is charged under a charge Sanctum mints
+  # (`Sanctum.Authority.charge_identity/2`), whatever the caller passed,
+  # held by the child: its execution id is minted here when absent, so
+  # admission's hold barrier can name it. A child under no attempt holds
+  # the slot alone.
   defp identify(opts) do
     attempt = Keyword.get(opts, :attempt)
 
     opts =
-      if is_binary(attempt) and is_nil(Keyword.get(opts, :charge)),
+      if is_binary(attempt),
         do:
           Keyword.put(
             opts,

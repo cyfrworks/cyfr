@@ -857,22 +857,15 @@ defmodule Cyfr.Test.TwoServices do
   def run_child!(ctx, %Authority{} = authority, root, reference, call, opts \\ []) do
     child_id = Keyword.get_lazy(opts, :execution_id, &Prima.UUID7.execution_id/0)
 
-    charge = %{
-      id: "call:t:1:c#{System.unique_integer([:positive])}:g0",
-      attempt: root.attempt,
-      generation: 0,
-      holder_execution_id: child_id
-    }
-
     result =
       Opus.run_child(authority, reference, nil, call,
         ctx: ctx,
         execution_id: child_id,
         parent_execution_id: root.id,
         root_execution_id: root.id,
+        attempt: root.attempt,
         declared_needs: [],
-        retention_class: "chat_step",
-        charge: charge
+        retention_class: "chat_step"
       )
 
     {result, child_id}

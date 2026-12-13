@@ -152,27 +152,27 @@ defmodule Sanctum.Authority do
           | :unavailable
 
   @doc """
-  The call's options with its charge's identity
-  (`%{id, attempt, generation, holder_execution_id}`): the one `opts`
-  names under `:charge`, or, for a call under `attempt` that names none,
-  a fresh one, held by `opts[:execution_id]` (none for a call its window
-  holds). A call under no attempt is left unchanged: its slot alone is
-  its hold.
+  The call's options with the charge this module mints for it
+  (`%{id, attempt, generation, holder_execution_id}`): for a call under
+  `attempt`, a fresh one, held by `opts[:execution_id]` (none for a call
+  its window holds); a call under no attempt has none, its slot alone its
+  hold. A charge `opts` already carries is discarded either way: a
+  charge's id is minted here alone, once per dispatch, so no two
+  dispatches hold one key.
   """
   @spec charge_identity(keyword(), String.t() | nil) :: keyword()
   def charge_identity(opts, attempt) when is_list(opts) do
-    case {Keyword.get(opts, :charge), attempt} do
-      {nil, attempt} when is_binary(attempt) ->
+    opts = Keyword.delete(opts, :charge)
+
+    if is_binary(attempt),
+      do:
         Keyword.put(opts, :charge, %{
           id: Prima.UUID7.generate_id("chg"),
           attempt: attempt,
           generation: 0,
           holder_execution_id: Keyword.get(opts, :execution_id)
-        })
-
-      _ ->
-        opts
-    end
+        }),
+      else: opts
   end
 
   @doc """

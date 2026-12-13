@@ -3,11 +3,10 @@
 
 defmodule Opus.ChargeTest do
   @moduledoc """
-  A child under a known attempt charges the root's reservation row
-  whether or not the caller named the charge: Sanctum's authority gives
-  an unnamed one an identity (`Sanctum.Authority.charge_identity/2`),
-  held by the child's pre-minted id, and the row refuses the run when the
-  reservation is full. A charge whose transaction finds this member's
+  A child under a known attempt charges the root's reservation row under
+  a charge Sanctum's authority mints (`Sanctum.Authority.charge_identity/2`),
+  whatever the caller passed, held by the child's pre-minted id, and the
+  row refuses the run when the reservation is full. A charge whose transaction finds this member's
   slot lost refuses the run as a lost slot, never as a budget.
   """
 
@@ -48,7 +47,7 @@ defmodule Opus.ChargeTest do
   # The child's caller mints the holder's id before it asks for the
   # identity; that an admitted child's row names it is
   # `Opus.Host.ChildrenTest`'s.
-  test "charge_identity/2 names an unnamed call under its attempt, held by its execution", %{
+  test "charge_identity/2 mints a call's charge under its attempt, held by its execution", %{
     attempt: attempt
   } do
     opts = Sanctum.Authority.charge_identity([execution_id: "exec_child"], attempt)
@@ -56,15 +55,13 @@ defmodule Opus.ChargeTest do
     assert %{id: "chg_" <> _, attempt: ^attempt, generation: 0, holder_execution_id: "exec_child"} =
              Keyword.fetch!(opts, :charge)
 
-    # A given identity is kept; no attempt, no identity.
-    given = %{
-      id: "call:t:1:c1:g0",
-      attempt: attempt,
-      generation: 0,
-      holder_execution_id: "exec_x"
-    }
-
-    assert [charge: ^given] = Sanctum.Authority.charge_identity([charge: given], attempt)
+    # A charge the options carry is discarded: under an attempt one is
+    # minted in its place, under none there is none.
+    named = %{id: "chg_named", attempt: attempt, generation: 0, holder_execution_id: "exec_x"}
+    opts = Sanctum.Authority.charge_identity([charge: named], attempt)
+    assert %{id: "chg_" <> minted, attempt: ^attempt} = Keyword.fetch!(opts, :charge)
+    refute "chg_" <> minted == named.id
+    assert [] = Sanctum.Authority.charge_identity([charge: named], nil)
     assert [ctx: nil] = Sanctum.Authority.charge_identity([ctx: nil], nil)
   end
 

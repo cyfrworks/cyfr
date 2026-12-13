@@ -105,14 +105,8 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
 
     child_id = Prima.UUID7.execution_id()
 
-    charge = %{
-      id: "call:t:1:c1:g0",
-      attempt: root_attempt.attempt,
-      generation: 0,
-      holder_execution_id: child_id
-    }
-
-    {:ok, ctx: ctx, auth: auth, root_id: root_id, child_id: child_id, charge: charge}
+    {:ok,
+     ctx: ctx, auth: auth, root_id: root_id, child_id: child_id, attempt: root_attempt.attempt}
   end
 
   # A newer version of the reagent declaring a disclose-only key `key`, and
@@ -148,29 +142,32 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     {reference, authority}
   end
 
-  # The hold's admission window has passed.
-  defp expire_hold(athanor_id, charge_id) do
-    import Ecto.Query, only: [from: 2]
-    past = DateTime.add(DateTime.utc_now(), -1, :second)
-
-    {1, _} =
-      from(c in Arca.Schemas.BudgetCharge,
-        where: c.athanor_id == ^athanor_id and c.id == ^charge_id
-      )
-      |> Arca.Repo.update_all(set: [admit_by: past])
+  # Every hold the store writes from here on has already passed its
+  # admission window: the row Sanctum mints for the child is expired
+  # before its admission reads it. A trigger, test state gone with the
+  # sandbox.
+  defp expire_holds! do
+    Arca.Repo.query!("""
+    CREATE TRIGGER test_expired_hold AFTER INSERT ON budget_charges
+    WHEN NEW.admit_by IS NOT NULL
+    BEGIN
+      UPDATE budget_charges SET admit_by = '2000-01-01T00:00:00.000000Z'
+      WHERE reservation_id = NEW.reservation_id AND id = NEW.id;
+    END
+    """)
 
     :ok
   end
 
-  defp run(%{ctx: ctx, auth: auth, root_id: root_id, child_id: child_id, charge: charge}) do
+  defp run(%{ctx: ctx, auth: auth, root_id: root_id, child_id: child_id, attempt: attempt}) do
     Opus.run_child(auth, "#{@scripted}:1.0.0", nil, @call,
       ctx: ctx,
       execution_id: child_id,
       parent_execution_id: root_id,
       root_execution_id: root_id,
+      attempt: attempt,
       declared_needs: [],
-      retention_class: "chat_step",
-      charge: charge
+      retention_class: "chat_step"
     )
   end
 
@@ -319,20 +316,11 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
   end
 
   test "an expired hold refuses admission before anything is dispatched", fx do
-    %{ctx: ctx, auth: auth, child_id: child_id, charge: charge} = fx
+    %{ctx: ctx, auth: auth, child_id: child_id} = fx
     athanor_id = ctx.athanor_id
 
     start_supervised!({ScriptedWorker, ref: @scripted, script: [%{"content" => []}]})
-
-    :ok =
-      Arca.BudgetReservations.charge(
-        Prima.Actor.in_athanor(ctx.instance, athanor_id),
-        auth.budget.id,
-        charge,
-        1
-      )
-
-    expire_hold(athanor_id, charge.id)
+    expire_holds!()
 
     assert {:error, :hold_expired} = run(fx)
 

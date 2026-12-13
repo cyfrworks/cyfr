@@ -49,8 +49,9 @@ defmodule Sanctum.Dispatch do
   `Sanctum.RunningTasks` so a cancel stops it (`call_external/4`'s
   `:runner`).
 
-  An in-chain call with a charge identity holds its budget
-  charge for one window, the handler's timeout (`:holder_window_ms`, five
+  An in-chain call under its chain's attempt holds a budget charge
+  Sanctum mints for it (`Sanctum.Authority.charge_identity/2`; a charge
+  the caller passes is discarded) for one window, the handler's timeout (`:holder_window_ms`, five
   minutes by default), and that window is one deadline: it is measured
   from just before the charge is taken, on this member's monotonic clock,
   and the handler is given what is left of it less a fixed margin for the
@@ -205,10 +206,11 @@ defmodule Sanctum.Dispatch do
     opts =
       opts
       |> Keyword.put_new(:runner, :supervised)
-      # A call under the chain's attempt that names no charge — a guest's
-      # own call, its attempt on the host-stamped lineage — is given one,
-      # held by its outbound execution or else by its window. Under no
-      # attempt, a turn's call among them, the slot alone is the hold.
+      # A call under the chain's attempt, its attempt on the host-stamped
+      # lineage, is given a charge Sanctum mints, held by its outbound
+      # execution or else by its window; a charge the caller passed is
+      # discarded. Under no attempt, a turn's call among them, the slot
+      # alone is the hold.
       |> Sanctum.Authority.charge_identity(get_in(opts, [:lineage, :attempt]))
       |> with_slot()
       # The authority is conjoined at the gate (`route/5`), after the

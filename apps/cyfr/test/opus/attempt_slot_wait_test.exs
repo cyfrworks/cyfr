@@ -600,14 +600,9 @@ defmodule Opus.AttemptSlotWaitTest do
       execution_id: id,
       parent_execution_id: root.id,
       root_execution_id: root.id,
+      attempt: root.attempt,
       declared_needs: [],
       retention_class: "chat_step",
-      charge: %{
-        id: "call:t:1:c#{System.unique_integer([:positive])}:g0",
-        attempt: root.attempt,
-        generation: 0,
-        holder_execution_id: id
-      },
       parent_deadline: System.system_time(:millisecond) + ms
     )
   end

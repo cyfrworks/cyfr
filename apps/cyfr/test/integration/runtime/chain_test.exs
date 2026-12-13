@@ -247,6 +247,22 @@ defmodule Cyfr.ChainTest do
 
     # A child inherits the grant its parent's attempt stores: the parent is
     # a real row.
+    # Every hold the store writes from here on has already passed its
+    # admission window: the row Sanctum mints for a child is expired before
+    # its admission reads it. A trigger, test state gone with the sandbox.
+    defp expire_holds! do
+      Arca.Repo.query!("""
+      CREATE TRIGGER test_expired_hold AFTER INSERT ON budget_charges
+      WHEN NEW.admit_by IS NOT NULL
+      BEGIN
+        UPDATE budget_charges SET admit_by = '2000-01-01T00:00:00.000000Z'
+        WHERE reservation_id = NEW.reservation_id AND id = NEW.id;
+      END
+      """)
+
+      :ok
+    end
+
     defp child_opts(ctx, overrides \\ []) do
       Keyword.merge(
         [
@@ -469,12 +485,11 @@ defmodule Cyfr.ChainTest do
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
     end
 
-    test "with a charge identity the hold is a row, taken before the run and given back after", %{
-      ctx: ctx
-    } do
+    test "a child under its parent's attempt holds a row, taken before the run and given back after",
+         %{ctx: ctx} do
       auth = authority_with_edges(%{@target_node => %{}})
 
-      {:ok, %{attempt: root_attempt}} =
+      {:ok, %{execution: root, attempt: root_attempt}} =
         Arca.Execution.admit(
           ctx.instance,
           %{
@@ -490,12 +505,11 @@ defmodule Cyfr.ChainTest do
           verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
         )
 
-      charge = %{
-        id: "call:t:1:c1:g0",
-        attempt: root_attempt.attempt,
-        generation: 0,
-        holder_execution_id: nil
-      }
+      under_root = [
+        parent_execution_id: root.id,
+        root_execution_id: root.id,
+        attempt: root_attempt.attempt
+      ]
 
       _result =
         Opus.run_child(
@@ -503,7 +517,7 @@ defmodule Cyfr.ChainTest do
           "#{@target_node}:0.1.0",
           nil,
           @run,
-          child_opts(ctx, charge: charge)
+          child_opts(ctx, under_root)
         )
 
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
@@ -519,7 +533,7 @@ defmodule Cyfr.ChainTest do
         Arca.BudgetReservations.charge(
           Sanctum.Context.actor(ctx),
           auth.budget.id,
-          %{charge | id: "other"},
+          %{id: "other", attempt: root_attempt.attempt, generation: 0, holder_execution_id: nil},
           1
         )
 
@@ -529,18 +543,16 @@ defmodule Cyfr.ChainTest do
                  "#{@target_node}:0.1.0",
                  nil,
                  @run,
-                 child_opts(ctx, charge: charge)
+                 child_opts(ctx, under_root)
                )
 
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
     end
 
     test "a hold past its admission window refuses the child before it runs", %{ctx: ctx} do
-      import Ecto.Query, only: [from: 2]
-
       auth = authority_with_edges(%{@target_node => %{}})
 
-      {:ok, %{attempt: root_attempt}} =
+      {:ok, %{execution: root, attempt: root_attempt}} =
         Arca.Execution.admit(
           ctx.instance,
           %{
@@ -557,22 +569,7 @@ defmodule Cyfr.ChainTest do
         )
 
       child_id = Prima.UUID7.execution_id()
-
-      charge = %{
-        id: "call:t:1:c2:g0",
-        attempt: root_attempt.attempt,
-        generation: 0,
-        holder_execution_id: child_id
-      }
-
-      :ok = Arca.BudgetReservations.charge(Sanctum.Context.actor(ctx), auth.budget.id, charge, 1)
-      past = DateTime.add(DateTime.utc_now(), -1, :second)
-
-      {1, _} =
-        from(c in Arca.Schemas.BudgetCharge,
-          where: c.athanor_id == ^ctx.athanor_id and c.id == ^charge.id
-        )
-        |> Arca.Repo.update_all(set: [admit_by: past])
+      expire_holds!()
 
       assert {:error, _} =
                Opus.run_child(
@@ -580,7 +577,12 @@ defmodule Cyfr.ChainTest do
                  "#{@target_node}:0.1.0",
                  nil,
                  @run,
-                 child_opts(ctx, charge: charge, execution_id: child_id)
+                 child_opts(ctx,
+                   parent_execution_id: root.id,
+                   root_execution_id: root.id,
+                   attempt: root_attempt.attempt,
+                   execution_id: child_id
+                 )
                )
 
       assert Arca.Repo.get(Arca.Schemas.Execution, child_id) == nil

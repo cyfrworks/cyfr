@@ -3,8 +3,8 @@
 
 defmodule Sanctum.Gate.CatalogChargeRowTest do
   @moduledoc """
-  A spawn-shaped in-chain call that carries a charge identity holds a
-  reservation row for the call: charged before the handler runs, released
+  An in-chain call under its chain's attempt holds a reservation row for
+  the call, under a charge Sanctum mints: charged before the handler runs, released
   after it returns, and refused (with the slot given back) when the
   reservation is full or released, each as itself, or as a lost slot when
   the charge's transaction finds this member's slot taken.
@@ -81,8 +81,10 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
         request_id: "req_charge_row"
       })
 
-    charge = %{
-      id: "call:t:1:c1:g0",
+    # A charge for rows a test takes directly, in the store or through
+    # Sanctum.Authority: a gate call is charged under one Sanctum mints.
+    seed = %{
+      id: "chg_seed",
       attempt: root_attempt.attempt,
       generation: 0,
       holder_execution_id: nil
@@ -92,16 +94,16 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
     # that owns it, as the host stamps them.
     lineage = %{parent_execution_id: root.id, attempt: root_attempt.attempt}
 
-    {:ok, auth: auth, ctx: ctx, charge: charge, lineage: lineage}
+    {:ok, auth: auth, ctx: ctx, seed: seed, lineage: lineage}
   end
 
-  defp call(ctx, auth, charge, lineage, opts \\ []) do
+  defp call(ctx, auth, lineage, opts \\ []) do
     Sanctum.Gate.call_in_chain(
       "webhook",
       ctx,
       %{"action" => "list"},
       auth,
-      [charge: charge, lineage: lineage] ++ opts
+      [lineage: lineage] ++ opts
     )
   end
 
@@ -111,7 +113,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
   # one whose handler can still run. A short window stands in for the five
   # minutes (`:holder_window_ms`).
   test "a call whose window ran out before its handler started is refused, its charge given back",
-       %{auth: auth, ctx: ctx, charge: charge, lineage: lineage} do
+       %{auth: auth, ctx: ctx, lineage: lineage} do
     test = self()
     id = {__MODULE__, :held_before_handler, make_ref()}
     on_exit(fn -> :telemetry.detach(id) end)
@@ -134,7 +136,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
         test
       )
 
-    task = Task.async(fn -> call(ctx, auth, charge, lineage, holder_window_ms: 2_000) end)
+    task = Task.async(fn -> call(ctx, auth, lineage, holder_window_ms: 2_000) end)
     assert_receive {:before_handler, holder}, 10_000
     actor = Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), @athanor)
 
@@ -161,10 +163,9 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
   test "a call with its window left runs its handler", %{
     auth: auth,
     ctx: ctx,
-    charge: charge,
     lineage: lineage
   } do
-    case call(ctx, auth, charge, lineage, holder_window_ms: 30_000) do
+    case call(ctx, auth, lineage, holder_window_ms: 30_000) do
       {:ok, _} -> :ok
       {:error, msg} when is_binary(msg) -> refute msg =~ "ran out of its time"
     end
@@ -173,10 +174,9 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
   test "the row is charged for the call and released after it", %{
     auth: auth,
     ctx: ctx,
-    charge: charge,
     lineage: lineage
   } do
-    case call(ctx, auth, charge, lineage) do
+    case call(ctx, auth, lineage) do
       {:ok, _} -> :ok
       {:error, msg} when is_binary(msg) -> refute msg =~ "Denied by chain authority"
     end
@@ -202,7 +202,6 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
   test "a member that lost its slot takes no budget for the call", %{
     auth: auth,
     ctx: ctx,
-    charge: charge,
     lineage: lineage
   } do
     Cyfr.Test.Lease.keep!()
@@ -212,7 +211,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
     # A stale owner admits no work: the gate's own refusal, before any handler.
     assert {:error,
             %Prima.Refusal{stage: :admission, class: :not_owner, reason: :control_plane_lost}} =
-             call(ctx, auth, charge, lineage)
+             call(ctx, auth, lineage)
 
     Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
     assert Sanctum.TestContext.invoke_budget(auth) == before
@@ -237,7 +236,6 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
   test "a charge under a slot a successor took is refused as a lost slot, not as a budget", %{
     auth: auth,
     ctx: ctx,
-    charge: charge,
     lineage: lineage
   } do
     slot = Arca.Test.Lease.hold!()
@@ -245,7 +243,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
 
     assert {:error,
             %Prima.Refusal{stage: :admission, class: :not_owner, reason: :control_plane_lost}} =
-             call(ctx, auth, charge, lineage)
+             call(ctx, auth, lineage)
 
     assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
 
@@ -267,18 +265,18 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
   test "a refused call writes its one row", %{
     auth: auth,
     ctx: ctx,
-    charge: charge,
+    seed: seed,
     lineage: lineage
   } do
     :ok =
       Arca.BudgetReservations.charge(
         Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), @athanor),
         auth.budget.id,
-        %{charge | id: "other"},
+        %{seed | id: "other"},
         1
       )
 
-    assert {:error, %Prima.Refusal{stage: :admission}} = call(ctx, auth, charge, lineage)
+    assert {:error, %Prima.Refusal{stage: :admission}} = call(ctx, auth, lineage)
 
     {:ok, rows} =
       Arca.CallLog.list(Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), @athanor),
@@ -293,14 +291,14 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
   test "a full reservation refuses the call and gives the slot back", %{
     auth: auth,
     ctx: ctx,
-    charge: charge,
+    seed: seed,
     lineage: lineage
   } do
     :ok =
       Arca.BudgetReservations.charge(
         Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), @athanor),
         auth.budget.id,
-        %{charge | id: "other"},
+        %{seed | id: "other"},
         1
       )
 
@@ -310,7 +308,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
               class: :forbidden,
               reason: {:invoke_denied, :invoke_budget_exhausted},
               message: msg
-            }} = call(ctx, auth, charge, lineage)
+            }} = call(ctx, auth, lineage)
 
     assert msg =~ "Denied by chain authority"
     assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
@@ -328,7 +326,6 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
   test "a call against a released reservation is refused as released, its slot given back", %{
     auth: auth,
     ctx: ctx,
-    charge: charge,
     lineage: lineage
   } do
     actor = Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), @athanor)
@@ -346,7 +343,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
               class: :forbidden,
               reason: {:invoke_denied, :reservation_released},
               message: msg
-            }} = call(ctx, auth, charge, lineage)
+            }} = call(ctx, auth, lineage)
 
     assert msg =~ "Denied by chain authority"
     assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
@@ -356,7 +353,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
   test "a call under the chain's attempt with no identity of its own holds a row of its own", %{
     auth: auth,
     ctx: ctx,
-    charge: charge,
+    seed: seed,
     lineage: lineage
   } do
     result =
@@ -391,7 +388,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
       Arca.BudgetReservations.charge(
         Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), @athanor),
         auth.budget.id,
-        %{charge | id: "other"},
+        %{seed | id: "other"},
         1
       )
 
@@ -438,7 +435,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
     assert Arca.BudgetReservations.lookup(actor, auth.budget.id).root_execution_id ==
              first.parent_execution_id
 
-    assert {:ok, _} = call(ctx, second_auth, nil, second)
+    assert {:ok, _} = call(ctx, second_auth, second)
 
     assert {:error,
             %Prima.Refusal{
@@ -446,7 +443,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
               class: :forbidden,
               reason: {:invoke_denied, :foreign_reservation},
               message: msg
-            }} = call(ctx, auth, nil, second)
+            }} = call(ctx, auth, second)
 
     assert msg ==
              "Denied by chain authority: the invocation's budget reservation belongs to " <>
@@ -455,6 +452,34 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
     assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
     assert {:ok, []} = Arca.BudgetReservations.charges(actor, auth.budget.id)
     assert %{charged: 0} = Arca.BudgetReservations.lookup(actor, auth.budget.id)
+  end
+
+  # No caller names the charge a call is held under: Sanctum mints one per
+  # dispatch and discards any the caller passes, so a second dispatch can
+  # neither take another's charge nor, at its end, give it back.
+  test "a call that names another's charge id is charged under one of Sanctum's own, the other's left standing",
+       %{auth: auth, ctx: ctx, seed: seed, lineage: lineage} do
+    actor = Context.actor(ctx)
+    live = %{seed | holder_execution_id: Prima.UUID7.execution_id()}
+    :ok = Sanctum.Authority.guarded_acquire_invoke(actor.instance, auth, live.id)
+
+    try do
+      assert :ok = Sanctum.Authority.take_charge(actor, auth, live, live.id, nil)
+
+      # The reservation's one place is the live charge's: the call, charged
+      # under an id of its own, is refused, and gives back nothing of it.
+      answer = Task.await(Task.async(fn -> call(ctx, auth, lineage, charge: live) end), 10_000)
+
+      assert {:error, %Prima.Refusal{reason: {:invoke_denied, :invoke_budget_exhausted}}} =
+               answer
+
+      assert %{charged: 1} = Arca.BudgetReservations.lookup(actor, auth.budget.id)
+      assert {:ok, [%{id: "chg_seed"}]} = Arca.BudgetReservations.charges(actor, auth.budget.id)
+      assert Sanctum.TestContext.invoke_budget(auth).in_flight == 1
+    after
+      Sanctum.Authority.release_invoke(actor.instance, auth.budget.id, live.id)
+      Sanctum.Authority.give_back_charge(actor, auth.budget.id, live.id)
+    end
   end
 
   # A store that cannot take the charge answers the service's sentence,
@@ -479,7 +504,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
     sentence = Prima.Refusal.message(:unavailable)
 
     assert {:error, %Prima.Refusal{class: :unavailable, message: ^sentence}} =
-             call(ctx, auth, nil, lineage)
+             call(ctx, auth, lineage)
 
     result =
       Cyfr.Test.AttemptFixtures.call(fixture, "admit_child", %{
@@ -497,7 +522,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
   # one that dies before its write leaves the row to the sweep, and its
   # slot comes back all the same.
   test "a dead waiting holder's slot is reclaimed if its give-back task dies",
-       %{ctx: ctx, auth: auth, charge: charge} do
+       %{ctx: ctx, auth: auth, seed: charge} do
     actor = Context.actor(ctx)
     test = self()
     id = charge.id
