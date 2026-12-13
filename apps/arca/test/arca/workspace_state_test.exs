@@ -339,8 +339,8 @@ defmodule Arca.WorkspaceStateTest do
       assert state(a, w) == "done"
     end
 
-    test "deleting a stopped crew member's thread with nothing else ended reads Working, " <>
-           "and the archive refuses it",
+    test "deleting a stopped crew member's thread with nothing else ended reads Working; " <>
+           "nothing can run, so the Stop and the archive find no work",
          %{actor: a, w: w, t: t} do
       {_, c} = ask!(a, w)
       c = start!(a, c)
@@ -351,10 +351,13 @@ defmodule Arca.WorkspaceStateTest do
       assert state(a, w) == "stopped"
 
       {:ok, _} = Arca.ThreadStorage.delete(a, c.thread_id, grant(c))
-      assert {state(a, w), archived(a, w)} == {"open", {:error, :working}}
+
+      assert {state(a, w), TurnStorage.at_work?(a, w.id), archived(a, w)} ==
+               {"open", false, :archived}
     end
 
-    test "a person's line appended to a finished room is new work, and the archive refuses it",
+    test "a person's line appended to a finished room is new work and reads Working; no turn " <>
+           "of it can run, so the Stop and the archive find no work",
          %{actor: a, w: w, t: t} do
       {:ok, _} = report(a, t)
       finish!(a, t)
@@ -367,7 +370,22 @@ defmodule Arca.WorkspaceStateTest do
           content: "again"
         })
 
-      assert {state(a, w), archived(a, w)} == {"open", {:error, :working}}
+      assert {state(a, w), TurnStorage.at_work?(a, w.id), archived(a, w)} ==
+               {"open", false, :archived}
+    end
+  end
+
+  describe "work goes on while a turn of the room can run, whatever it reported" do
+    test "a running turn that reported Done reads Done, and both the Stop's reading and the " <>
+           "archive say work goes on",
+         %{actor: a, w: w, t: t} do
+      {:ok, _} = report(a, t)
+      assert state(a, w) == "done"
+      assert TurnStorage.at_work?(a, w.id) == true
+      assert archived(a, w) == {:error, :working}
+
+      finish!(a, t)
+      assert {TurnStorage.at_work?(a, w.id), archived(a, w)} == {false, :archived}
     end
   end
 

@@ -669,7 +669,8 @@ defmodule Arca.WorkspaceStorageTest do
       refute TurnStorage.at_work?(actor, daily.id)
     end
 
-    test "a turn a stop would end is work though it reported or a page's call opened it",
+    test "a turn a stop would end is work though it reported; a page's call is none, and the " <>
+           "stop ends it with the rest",
          %{actor: actor, daily: daily} do
       workspace = open!(actor, daily)
       [opening] = Threads.messages(actor, workspace.id)
@@ -692,7 +693,7 @@ defmodule Arca.WorkspaceStorageTest do
           turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
         })
 
-      assert TurnStorage.at_work?(actor, workspace.id)
+      refute TurnStorage.at_work?(actor, workspace.id)
       assert {:ok, %{cancelled: [%{turn_id: ^page}]}} = stop!(actor, workspace)
       refute TurnStorage.at_work?(actor, workspace.id)
     end

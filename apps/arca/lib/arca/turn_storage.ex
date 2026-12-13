@@ -1149,7 +1149,7 @@ defmodule Arca.TurnStorage do
   end
 
   # The open turns of a workspace thread and of the crew threads under it:
-  # what the person's stop there cancels, and what `at_work?/2` reads.
+  # what the person's stop there cancels.
   defp work_turns(athanor_id, workspace_id) do
     from(t in Turn,
       join: c in Thread,
@@ -1577,8 +1577,8 @@ defmodule Arca.TurnStorage do
   end
 
   @doc false
-  # Whether work remains in the daily or workspace thread `room` or in a
-  # crew thread under it (`work!/3`), the rule an archive asks
+  # Whether work goes on in the daily or workspace thread `room` or in a
+  # crew thread under it (`work!/3`), what an archive asks
   # (`Arca.ThreadStorage.archive/2`). An in-transaction helper.
   @spec work_remains?(Prima.Actor.t(), Thread.t()) :: boolean()
   # arca:db-raise-ok inside the caller's transaction
@@ -1590,18 +1590,17 @@ defmodule Arca.TurnStorage do
 
   @doc """
   Whether the person's stop in the workspace thread `workspace_id` would
-  end anything (`stop_work/3`): an open turn of it or of a crew thread
-  under it, or a request or opening still waiting there, read by the
-  same selections the stop ends. Any other thread, or none, is false.
+  end anything (`stop_work/3`): work goes on there, the one reading the
+  archive asks too (`work_remains?/2`). Any other thread, or none, is
+  false.
   """
   @spec at_work?(Prima.Actor.t(), String.t()) :: boolean() | {:error, term()}
   def at_work?(%Prima.Actor{athanor_id: athanor_id} = actor, workspace_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(workspace_id) do
     Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.at_work?", fn ->
       case Arca.Repo.get_by(Thread, athanor_id: athanor_id, id: workspace_id) do
-        %Thread{kind: "workspace"} ->
-          Arca.Repo.exists?(work_turns(athanor_id, workspace_id)) or
-            Arca.Repo.exists?(waiting(athanor_id, workspace_id))
+        %Thread{kind: "workspace"} = workspace ->
+          work!(athanor_id, workspace)
 
         _other_or_none ->
           false
@@ -1613,15 +1612,23 @@ defmodule Arca.TurnStorage do
   def at_work?(%Prima.Actor{}, _workspace_id),
     do: Arca.QueryHelpers.no_athanor!("Arca.TurnStorage.at_work?/2")
 
-  # Whether work remains in a room, a daily or a workspace thread, and the
-  # crew threads under it, from its one read (`room!/3`): work that can
-  # run there, or a paused turn waiting on its person. What the archive
-  # and a nudge ask. `except` names one open turn read as though it were
-  # not there.
+  # Whether work goes on in a room, a daily or a workspace thread, and the
+  # crew threads under it: a turn there that is queued, running or
+  # paused, whatever it reported, or an opening or a request still
+  # waiting there, what the person's stop ends (`stop_work/3`) but a
+  # page's call's turn, which is no work of the room's (`room_turns/2`).
+  # The one reading the archive (`work_remains?/2`), the Stop
+  # (`at_work?/2`) and a nudge ask; never the state, which reads Done
+  # once a running turn reported. `except` names one open turn read as
+  # though it were not there.
   # arca:db-raise-ok inside the caller's transaction
   defp work!(athanor_id, %Thread{} = room, except \\ nil) do
-    %{live?: live, paused?: paused} = room!(athanor_id, room, except)
-    live or paused
+    turns =
+      from(t in room_turns(athanor_id, room_threads(athanor_id, room.id)),
+        where: t.status in ^@open and t.id != ^(except || "")
+      )
+
+    Arca.Repo.exists?(turns) or Arca.Repo.exists?(waiting(athanor_id, room.id))
   end
 
   # The threads of a room, a daily or a workspace thread, and the crew

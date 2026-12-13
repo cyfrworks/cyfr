@@ -492,10 +492,14 @@ defmodule Arca.NudgeStorageTest do
       workspace = at_rest!(actor, daily)
       turn = running!(actor, workspace)
       needs_you!(actor, turn)
+      # The report is the turn's last word; its loop then ends it, and the
+      # thread only waits on its person.
+      cancel!(actor, turn)
       :ok = aged!(actor)
       assert {:error, {:workspace_state, "needs_you"}} = nudge(actor, workspace, held)
 
       answer!(actor, workspace)
+      turn = running!(actor, workspace)
       :ok = aged!(actor)
       step = model_step!(actor, turn, "k2")
       {:ok, _} = TurnStorage.dispatch_step(actor, step.id, Map.put(@grant, :fence, turn.fence))

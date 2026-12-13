@@ -2401,10 +2401,11 @@ defmodule Arca.ThreadStorage do
   nothing else about it changes: no turn is cancelled, nothing is
   refused, its posts stay searchable and its files stay. It is
   refused `{:error, :working}` while work remains in it or in a crew
-  thread under it (`Arca.TurnStorage.work_remains?/2`), whatever it
-  reads, or while a workspace thread reads working (`workspace_state`
-  `open`). Decided under the transaction's write lock, which every write
-  that starts new work there or in a crew thread under it holds as well,
+  thread under it (`Arca.TurnStorage.work_remains?/2`): a turn there
+  that can run or runs, whatever it reported or the thread reads, or an
+  opening or a request still waiting there. Decided under the
+  transaction's write lock, which every write that starts new work there
+  or in a crew thread under it holds as well,
   archived or not, from its clear to its commit (`unarchive!/2`): the
   archive runs after work under way and finds it, or before the work's
   clear, which undoes it. One already archived answers as it stands. A
@@ -2436,7 +2437,7 @@ defmodule Arca.ThreadStorage do
             {thread, false}
 
           %Thread{} = thread ->
-            if at_work?(actor, thread), do: Repo.rollback(:working)
+            if Arca.TurnStorage.work_remains?(actor, thread), do: Repo.rollback(:working)
             {%{thread | archived_at: archived!(actor, [thread.id])}, true}
         end
       end)
@@ -2558,15 +2559,6 @@ defmodule Arca.ThreadStorage do
     now
   end
 
-  # Whether a daily or a workspace thread may not be archived now: work
-  # remains in it or in a crew thread under it, or a workspace thread
-  # reads working by the one rule, never its stored copy.
-  # arca:db-raise-ok inside the caller's transaction
-  defp at_work?(actor, %Thread{} = thread),
-    do:
-      (thread.kind == "workspace" and Arca.TurnStorage.state!(actor, thread) == "open") or
-        Arca.TurnStorage.work_remains?(actor, thread)
-
   # The daily and workspace threads `archive_idle/2` archives: none
   # archived, the newest activity of each and of its crew threads before
   # `cutoff`, no work remaining, and no card of it waiting on its person,
@@ -2590,7 +2582,9 @@ defmodule Arca.ThreadStorage do
     )
     |> QueryHelpers.where_tenant(actor)
     |> Repo.all()
-    |> Enum.reject(&(at_work?(actor, &1) or Arca.TurnStorage.card_waits?(actor, &1)))
+    |> Enum.reject(
+      &(Arca.TurnStorage.work_remains?(actor, &1) or Arca.TurnStorage.card_waits?(actor, &1))
+    )
     |> Enum.map(& &1.id)
   end
 
