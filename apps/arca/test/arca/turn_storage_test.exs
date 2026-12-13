@@ -228,6 +228,93 @@ defmodule Arca.TurnStorageTest do
 
       assert %{workspace_state: "error", workspace_outcome: "error"} = thread(actor, workspace)
     end
+
+    test "a turn that starts while a crew member is paused sets the thread to work, and its " <>
+           "report lands",
+         %{actor: actor, daily: daily} do
+      workspace = open!(actor, daily, %{author: Prima.Author.agent(), sent_by: "aqua"})
+      [opening] = Threads.messages(actor, workspace.id)
+      turn = start!(actor, opening_turn!(actor, workspace, opening))
+      pause!(actor, start!(actor, crew_turn!(actor, workspace)))
+      assert state(actor, workspace) == "open"
+
+      {:ok, _} =
+        TurnStorage.finish(actor, turn.id, "completed", Map.put(@grant, :fence, turn.fence))
+
+      assert state(actor, workspace) == "stopped"
+
+      next = start!(actor, person_turn!(actor, workspace, "finish my report"))
+      assert state(actor, workspace) == "open"
+
+      assert {:ok, _} =
+               TurnStorage.report_workspace(actor, next.id, "done", %{
+                 fence: next.fence,
+                 summary: "done"
+               })
+    end
+
+    test "a crew member's turn that starts after its room paused sets the room to work",
+         %{actor: actor, daily: daily} do
+      workspace = open!(actor, daily, %{author: Prima.Author.agent(), sent_by: "aqua"})
+      [opening] = Threads.messages(actor, workspace.id)
+      turn = start!(actor, opening_turn!(actor, workspace, opening))
+      queued = crew_turn!(actor, workspace)
+      pause!(actor, turn)
+      assert state(actor, workspace) == "stopped"
+
+      start!(actor, queued)
+      assert state(actor, workspace) == "open"
+    end
+  end
+
+  defp person_turn!(actor, workspace, words) do
+    {:ok, %{turn: turn}} =
+      TurnStorage.accept_message(actor, workspace.id, %{
+        message: %{author: actor.user_id, sent_by: "person", content: words},
+        turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
+      })
+
+    turn
+  end
+
+  # Aqua's request of a crew member in `workspace`, delivered into the
+  # member's thread as the crew's consumer delivers it: the turn it opens.
+  defp crew_turn!(actor, workspace) do
+    {:ok, %{message: request}} =
+      TurnStorage.accept_message(actor, workspace.id, %{
+        message: %{
+          author: "aqua",
+          sent_by: "aqua",
+          addressee: "planner",
+          status: "pending",
+          content: "plan it"
+        },
+        request: %{
+          member: "planner",
+          task: "plan it",
+          tools: nil,
+          options: %{},
+          person_id: actor.user_id,
+          origin: :interactive
+        }
+      })
+
+    {:ok, crew} = Threads.crew_thread(actor, workspace.id, "planner")
+
+    {:ok, %{turn: turn}} =
+      TurnStorage.accept_message(actor, crew.id, %{
+        message: %{
+          author: "aqua",
+          sent_by: request.sent_by,
+          addressee: crew.agent,
+          content: request.content,
+          payload: %{"request_id" => request.id}
+        },
+        turn: %{agent: crew.agent, requested_by: actor.user_id, origin: :interactive},
+        reply_address: %{asking_thread_id: workspace.id, request_id: request.id}
+      })
+
+    turn
   end
 
   defp open!(actor, daily, writer) do
@@ -277,8 +364,8 @@ defmodule Arca.TurnStorageTest do
     started
   end
 
-  # A call of the turn dispatched and its outcome lost: the turn paused.
-  defp pause!(actor, turn) do
+  # A call of the turn dispatched: its step.
+  defp dispatched!(actor, turn) do
     {:ok, step} =
       TurnStorage.put_step(actor, turn.id, %{
         kind: "model",
@@ -288,6 +375,12 @@ defmodule Arca.TurnStorageTest do
       })
 
     {:ok, _} = TurnStorage.dispatch_step(actor, step.id, Map.put(@grant, :fence, turn.fence))
+    step
+  end
+
+  # A call of the turn dispatched and its outcome lost: the turn paused.
+  defp pause!(actor, turn) do
+    step = dispatched!(actor, turn)
 
     {:ok, %{turn: paused}} =
       TurnStorage.pause_uncertain(

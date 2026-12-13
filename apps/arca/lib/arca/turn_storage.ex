@@ -97,8 +97,8 @@ defmodule Arca.TurnStorage do
       that remains to run there and in its crew threads and records
       `stopped`, and an opening whose delivery is refused for good
       (`refuse_opening/4`), which records an `error` report with no turn;
-    * a skip of a turn's steps, a turn's end, pause or resume there or
-      in a crew thread under it, and a row landing there (a crew member's answer among
+    * a skip of a turn's steps, a turn's start, end, pause or resume
+      there or in a crew thread under it, and a row landing there (a crew member's answer among
       them), reporting nothing;
     * a person's message there, or a further opening, which is new work:
       how its work ended no longer ends it;
@@ -1585,8 +1585,8 @@ defmodule Arca.TurnStorage do
     end)
   end
 
-  # A turn's steps skipped, or a turn paused or resumed: the thread's
-  # state asked again, reporting nothing.
+  # A turn's steps skipped, or a turn started, paused or resumed: the
+  # thread's state asked again, reporting nothing.
   # arca:db-raise-ok inside the caller's transaction
   defp settled!(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id) do
     case work_of(athanor_id, thread!(athanor_id, thread_id)) do
@@ -2354,6 +2354,11 @@ defmodule Arca.TurnStorage do
   answers `{:error, {:held_elsewhere, turn_id}}`. Without `:turn_seq` the sequence
   the transaction reads is used, which checks the holder and not the
   caller's view of the thread.
+
+  A turn of a workspace thread, or of a crew member's thread under it,
+  asks the workspace thread's state again as it starts (the moduledoc's
+  "Workspace threads"): a turn that runs beside a paused one sets it to
+  work.
   """
   @spec start(Prima.Actor.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
   def start(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, attrs)
@@ -2363,6 +2368,7 @@ defmodule Arca.TurnStorage do
         Arca.Repo.locking_transaction(fn ->
           turn = own!(athanor_id, turn_id, attrs)
           if turn.status != "accepted", do: Arca.Repo.rollback(:not_accepted)
+          work_lock!(actor, turn)
           grant = standing!(actor, turn, attrs, :required)
           limit = recovery_limit!(turn, attrs)
           claim_thread!(athanor_id, turn, attrs)
@@ -2388,6 +2394,7 @@ defmodule Arca.TurnStorage do
 
           if moved != 1, do: Arca.Repo.rollback(:not_accepted)
           occurrence_started!(actor, turn_id, Map.get(attrs, :occurrence_id))
+          settled!(actor, turn.thread_id)
           turn!(athanor_id, turn_id)
         end)
       end)
@@ -6339,8 +6346,8 @@ defmodule Arca.TurnStorage do
   # (`new_work!/2`), takes a second thread row, so it takes the athanor's
   # row after its turn and before any thread row: the order
   # `Arca.ThreadStorage.lock_threads!/2` states. Its callers are those
-  # writes alone, a skip, a turn's end, its cancel, its set-downs and its
-  # resume (an acceptance that opens or steers a turn there takes
+  # writes alone, a skip, a turn's start, its end, its cancel, its
+  # set-downs and its resume (an acceptance that opens or steers a turn there takes
   # `work_rows!/2`); any other write of a turn takes no second
   # thread row and no athanor lock, nor does a write of a turn that is
   # over, which skips and ends nothing. A thread's kind and room never
