@@ -254,8 +254,17 @@ defmodule Sanctum.WebhookMCPTest do
         "function" => "api#on-push"
       })
 
-      {:ok, %{revoked: true}} =
+      {:ok, %{revoked: true, message: said}} =
         handle(ctx, %{"action" => "revoke", "name" => "r"})
+
+      # The owner says what went; the command line asks for the name typed first.
+      assert said == "The webhook r is revoked."
+
+      assert %Prima.Operation{destroys: "name", words: %{title: _}} =
+               Enum.find(
+                 Sanctum.Providers.Webhook.definition().operations,
+                 &(&1.action == "revoke")
+               )
 
       {:ok, %{webhooks: hooks}} = handle(ctx, %{"action" => "list"})
       refute Enum.any?(hooks, &(&1.name == "r"))

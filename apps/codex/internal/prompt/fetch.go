@@ -124,6 +124,16 @@ func FetchKeys(ctx context.Context, client *mcp.Client) ([]Option, error) {
 	return extractOptions(result, "keys", "name", "name")
 }
 
+// FetchKeyIDs calls key list and returns each key as an option labelled
+// with its name, whose value is the key's id: a revoke names its key.
+func FetchKeyIDs(ctx context.Context, client *mcp.Client) ([]Option, error) {
+	result, err := client.CallTool(ctx, ops.Key, ops.KeyListArgs{})
+	if err != nil {
+		return nil, fmt.Errorf("fetch keys: %w", err)
+	}
+	return extractOptions(result, "keys", "name", "id")
+}
+
 // FetchGuides calls aqua list and returns options for selection.
 func FetchGuides(ctx context.Context, client *mcp.Client) ([]Option, error) {
 	result, err := client.CallTool(ctx, ops.Aqua, ops.AquaListArgs{})

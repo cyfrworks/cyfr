@@ -45,6 +45,13 @@ defmodule Sanctum.Providers.Door do
   (`platform_admin_marking`): the administrator's fresh confirmation names
   the person as the allowlist does, by their name here or else by their
   account's identifier, never by their id (`Sanctum.Consent.Authz.confirm/3`).
+
+  Each change declares the `words` a person is asked with before it, and
+  answers `message`, its one sentence of what it did and took (who was
+  signed out, what was withdrawn, that removed thread seats are not
+  restored), which every caller shows as it is. A change written whose
+  people did not all move answers a refusal whose sentence says what was
+  written and what was not.
   """
 
   require Logger
@@ -85,11 +92,21 @@ defmodule Sanctum.Providers.Door do
               description:
                 "A person identifier (per_…), a handle (@name) or * to allow; a person's id (usr_…), a person identifier or a handle to deny. A handle is resolved at the registry and its identifier written, labelled with the handle (allow, deny)"
             ),
-            Arg.new("note", :string, nullable: true, description: "Why (allow, deny)")
+            Arg.new("note", :string, nullable: true, description: "Why (allow, deny)"),
+            Arg.new("resolved", :string,
+              description:
+                "What value named when the change was asked about: the identifier a handle named, else value itself. A value that names something else now is refused and nothing is written (allow, deny)"
+            )
           ],
           scope: :platform,
           kind: :write,
-          planes: [:external]
+          planes: [:external],
+          words: %{
+            title: "Allow sign-in for",
+            sentence:
+              "They may sign in here. A person denied before gets their own athanor back; " <>
+                "the thread seats the deny removed are not restored."
+          }
         ),
         Operation.new(
           "door",
@@ -101,21 +118,46 @@ defmodule Sanctum.Providers.Door do
               description:
                 "A person identifier (per_…), a handle (@name) or * to allow; a person's id (usr_…), a person identifier or a handle to deny. A handle is resolved at the registry and its identifier written, labelled with the handle (allow, deny)"
             ),
-            Arg.new("note", :string, nullable: true, description: "Why (allow, deny)")
+            Arg.new("note", :string, nullable: true, description: "Why (allow, deny)"),
+            Arg.new("resolved", :string,
+              description:
+                "What value named when the change was asked about: the identifier a handle named, else value itself. A value that names something else now is refused and nothing is written (allow, deny)"
+            )
           ],
           scope: :platform,
           reduces_authority: true,
           kind: :destructive,
-          planes: [:external]
+          planes: [:external],
+          words: %{
+            title: "Deny sign-in for",
+            sentence:
+              "Their sessions and API keys here end and their athanor is archived; their seats " <>
+                "in shared threads are removed for good and the invitations they hold are withdrawn."
+          }
         ),
         Operation.new(
           "door",
           "remove",
           "Remove a sign-in allowlist entry",
-          [Arg.new("id", :string, required: true, description: "Entry id (remove, resolve)")],
+          [
+            Arg.new("id", :string, required: true, description: "Entry id (remove, resolve)"),
+            Arg.new("effect", :string,
+              required: true,
+              description:
+                "The entry's effect as door.list shows it: only an entry still of that effect is removed (remove)",
+              enum: ["allow", "deny"]
+            )
+          ],
           scope: :platform,
           kind: :write,
-          planes: [:external]
+          planes: [:external],
+          words: %{
+            title: "Remove the allowlist entry for",
+            sentence:
+              "Removing an allow signs out everyone the door no longer admits, ending their " <>
+                "sessions and API keys here. Removing a deny lets the person sign in again " <>
+                "wherever * or an allow admits them; the thread seats it removed are not restored."
+          }
         ),
         Operation.new(
           "door",
@@ -167,9 +209,12 @@ defmodule Sanctum.Providers.Door do
           reduces_authority: true,
           kind: :write,
           planes: [:external],
+          destroys: "person",
           words: %{
             title: "Take administrator rights from",
-            sentence: "They no longer change this CYFR's settings for everyone on it."
+            sentence:
+              "They no longer change this CYFR's settings for everyone on it, and keep their " <>
+                "account here."
           }
         )
       ],
@@ -180,9 +225,8 @@ defmodule Sanctum.Providers.Door do
   end
 
   def handle(%Context{instance: instance}, %{"action" => "list"}) do
-    entries = Store.list(instance)
-
-    with {:ok, admins} <- admins(instance) do
+    with {:ok, entries} <- stored(Store.list(instance)),
+         {:ok, admins} <- admins(instance) do
       {:ok,
        %{
          entries: Enum.map(entries, &render(instance, &1)),
@@ -193,13 +237,15 @@ defmodule Sanctum.Providers.Door do
   end
 
   def handle(%Context{instance: instance}, %{"action" => "requests"}) do
-    requests = Store.requests(instance)
-    {:ok, %{requests: Enum.map(requests, &render(instance, &1)), count: length(requests)}}
+    with {:ok, requests} <- stored(Store.requests(instance)) do
+      {:ok, %{requests: Enum.map(requests, &render(instance, &1)), count: length(requests)}}
+    end
   end
 
   def handle(%Context{} = ctx, %{"action" => "allow", "value" => value} = args)
       when is_binary(value) do
-    with {:ok, kind, value, label} <- Door.entry(ctx.instance, value, "allow") do
+    with {:ok, kind, value, label} <- Door.entry(ctx.instance, value, "allow"),
+         :ok <- as_asked(args, value, label, "allow") do
       case Store.allow(ctx.instance, kind, value, ctx.user_id,
              note: Map.get(args, "note"),
              label: label
@@ -214,13 +260,24 @@ defmodule Sanctum.Providers.Door do
             {:ok, restored} ->
               failed = refused(restored, &Users.allow(ctx.instance, &1))
 
-              partial(
-                failed,
-                restored,
-                "Sign-in is allowed",
-                @not_restored,
-                with_restore_note(render(ctx.instance, entry), restored)
-              )
+              with {:ok, done} <-
+                     admitted(
+                       ctx.instance,
+                       kind,
+                       value,
+                       "Sign-in is allowed",
+                       "The allow is written"
+                     ) do
+                partial(
+                  failed,
+                  restored,
+                  done,
+                  @not_restored,
+                  render(ctx.instance, entry)
+                  |> with_restore_note(restored)
+                  |> said(done <> ".")
+                )
+              end
 
             {:error, :unavailable} ->
               unread(
@@ -237,7 +294,8 @@ defmodule Sanctum.Providers.Door do
 
   def handle(%Context{} = ctx, %{"action" => "deny", "value" => value} = args)
       when is_binary(value) do
-    with {:ok, kind, value, label} <- Door.entry(ctx.instance, value, "deny") do
+    with {:ok, kind, value, label} <- Door.entry(ctx.instance, value, "deny"),
+         :ok <- as_asked(args, value, label, "deny") do
       case Store.deny(ctx.instance, kind, value, ctx.user_id,
              note: Map.get(args, "note"),
              label: label
@@ -248,25 +306,34 @@ defmodule Sanctum.Providers.Door do
           # An identifier nobody here holds can still hold invitations in
           # shared threads. `Users.deny/2` withdraws them for a person it
           # knows; for an identifier it does not, this is the whole eject.
+          # The invitations are withdrawn first, so the count is of what this
+          # call withdrew, whoever the deny names.
           with {:ok, denied} <- known_users(ctx.instance, kind, value),
                {:ok, withdrawn} <- withdraw_pending(ctx.instance, kind, value) do
-            failed = refused(denied, &Users.deny(ctx.instance, &1))
-            ejected = length(denied) - length(failed)
+            results = Enum.map(denied, &{&1, Users.deny(ctx.instance, &1)})
+
+            failed =
+              for {user, {:error, reason}} <- results,
+                  do: {user, Sanctum.Refusals.classify(reason)}
+
+            # Signed out: the people whose sessions or keys this call ended,
+            # never one an earlier deny already took them from.
+            signed_out = Enum.count(results, &match?({_user, {:ok, %{ended: n}}} when n > 0, &1))
+
+            done =
+              "Sign-in is denied: #{counted(signed_out)} signed out and " <>
+                "#{invitations(withdrawn)} withdrawn"
 
             rendered =
               render(ctx.instance, entry)
-              |> Map.put(:ejected, ejected)
+              |> Map.put(:ejected, signed_out)
               |> Map.put(:invites_withdrawn, withdrawn)
+              |> Map.put(:message, done <> ".")
 
             # The entry is written (the door is shut) but a person's sessions,
-            # keys or rows may survive — say so rather than report a clean eject.
-            partial(
-              failed,
-              denied,
-              "Sign-in is denied",
-              "known people were not ejected",
-              rendered
-            )
+            # keys or rows may survive — say so rather than report a clean
+            # eject, and say what did happen beside it.
+            partial(failed, denied, done, "known people were not ejected", rendered)
           else
             {:error, :unavailable} ->
               unread(
@@ -281,11 +348,12 @@ defmodule Sanctum.Providers.Door do
     end
   end
 
-  def handle(%Context{instance: instance}, %{"action" => "remove", "id" => id})
-      when is_binary(id) do
+  def handle(%Context{instance: instance}, %{"action" => "remove", "id" => id, "effect" => effect})
+      when is_binary(id) and effect in ["allow", "deny"] do
     # What follows the removal is decided by the entry as it stood when it
-    # was removed, read in the removal's own transaction.
-    with {:ok, entry} <- Store.remove(instance, id) do
+    # was removed, read in the removal's own transaction, which removes it
+    # only while it is the effect its remover was shown.
+    with {:ok, entry} <- Store.remove(instance, id, effect) do
       # Removing a deny is letting the person back through: undo what the
       # deny did to their account, exactly as `allow` does — otherwise they
       # stay `denied` with no entry left to explain why.
@@ -300,7 +368,10 @@ defmodule Sanctum.Providers.Door do
       # which entry admitted whom — the only way `*` is covered, since it
       # names nobody. Standing is untouched: this closes a door, it does not
       # deny a person.
-      {:ok, ejected} = if entry.effect == "allow", do: Door.reconcile(instance), else: {:ok, 0}
+      {:ok, walked} =
+        if entry.effect == "allow",
+          do: Door.reconcile(instance),
+          else: {:ok, %{signed_out: 0, failed: [], unchecked: 0, unread: false}}
 
       Sanctum.Notify.allowlist_changed(instance)
 
@@ -308,13 +379,18 @@ defmodule Sanctum.Providers.Door do
         {:ok, restored} ->
           failed = refused(restored, &Users.allow(instance, &1))
 
-          partial(
-            failed,
-            restored,
-            "The entry is removed",
-            @not_restored,
-            with_restore_note(%{id: id, removed: true, ejected: ejected}, restored)
-          )
+          with :ok <- signed_out(walked),
+               {:ok, done} <- removal_said(instance, entry, walked.signed_out) do
+            partial(
+              failed,
+              restored,
+              String.trim_trailing(done, "."),
+              @not_restored,
+              %{id: id, removed: true, ejected: walked.signed_out}
+              |> with_restore_note(restored)
+              |> said(done)
+            )
+          end
 
         {:error, :unavailable} ->
           unread(
@@ -363,7 +439,13 @@ defmodule Sanctum.Providers.Door do
       case result do
         {:ok, row} ->
           Sanctum.Notify.allowlist_changed(ctx.instance)
-          {:ok, %{user_id: row.id, platform_admin: not is_nil(row.platform_admin_at)}}
+
+          {:ok,
+           %{
+             user_id: row.id,
+             platform_admin: not is_nil(row.platform_admin_at),
+             message: marked(action, shown)
+           }}
 
         {:error, reason} ->
           refusal(action, value, reason)
@@ -378,13 +460,32 @@ defmodule Sanctum.Providers.Door do
     do: {:error, {:invalid_argument, "Missing required argument: value"}}
 
   def handle(_ctx, %{"action" => "remove"}),
-    do: {:error, {:invalid_argument, "Missing required argument: id"}}
+    do: {:error, {:invalid_argument, "Missing required arguments: id, effect (allow | deny)"}}
 
   def handle(_ctx, %{"action" => "resolve"}),
     do: {:error, {:invalid_argument, "Missing required arguments: id, decision (allow | reject)"}}
 
   def handle(_ctx, %{"action" => action}), do: {:error, {:unknown_action, "door.#{action}"}}
   def handle(_ctx, _args), do: {:error, :action_missing}
+
+  # A change asked about one account acts on that account alone: the page
+  # resolves a handle once, at the question, and sends what it resolved;
+  # a handle the registry has given someone else since is refused here,
+  # before anything is written.
+  defp as_asked(%{"resolved" => shown}, value, _label, _effect)
+       when not is_binary(shown) or shown == value,
+       do: :ok
+
+  defp as_asked(%{"resolved" => _shown}, _value, label, effect) do
+    named = if is_binary(label), do: "@" <> label, else: "That value"
+
+    {:error,
+     {:conflict,
+      "#{named} names another account now than the one you were asked about: nothing was " <>
+        if(effect == "allow", do: "allowed", else: "denied")}}
+  end
+
+  defp as_asked(_args, _value, _label, _effect), do: :ok
 
   # The people an entry names, when they are already known here.
   # Allowing a denied person back reopens their own athanor only; the
@@ -398,6 +499,43 @@ defmodule Sanctum.Providers.Door do
       note: "Their own athanor is reopened; thread seats removed by the deny are not restored"
     })
   end
+
+  # The owner's one sentence of what a write did, which every caller shows
+  # as it is: `done`, then the restore's note when the write let someone
+  # back in.
+  defp said(%{restored: _, note: note} = result, done),
+    do: Map.put(result, :message, "#{done} #{note}.")
+
+  defp said(result, done), do: Map.put(result, :message, done)
+
+  # What a removal says it did: an allow's, who it signed out; a deny's,
+  # whether the person it named may sign in now, read from the door after
+  # the removal and its restore, naming the deny that still holds.
+  defp removal_said(_instance, %{effect: "allow"}, ejected),
+    do: {:ok, "The entry is removed: #{counted(ejected)} the door no longer admits signed out."}
+
+  defp removal_said(instance, entry, _ejected) do
+    with {:ok, done} <-
+           admitted(
+             instance,
+             entry.kind,
+             entry.value,
+             "The entry is removed",
+             "The entry is removed"
+           ),
+         do: {:ok, done <> "."}
+  end
+
+  defp marked("mark_admin", shown), do: "#{shown} is an administrator here."
+
+  defp marked("clear_admin", shown),
+    do: "#{shown} is no longer an administrator here and keeps their account."
+
+  defp counted(1), do: "1 person"
+  defp counted(count), do: "#{count} people"
+
+  defp invitations(1), do: "1 invitation"
+  defp invitations(count), do: "#{count} invitations"
 
   # `transition` (`Users.deny/2` or `Users.allow/2`) run for each person,
   # answering the ones it refused, each with its refusal.
@@ -443,7 +581,122 @@ defmodule Sanctum.Providers.Door do
     end
   end
 
+  defp withdraw_pending(instance, "person", user_id) do
+    case Users.identifier(instance, user_id) do
+      {:ok, identifier} -> withdraw_pending(instance, "identifier", identifier)
+      {:error, :not_found} -> {:ok, 0}
+      {:error, _unanswered} -> {:error, :unavailable}
+    end
+  end
+
   defp withdraw_pending(_instance, _kind, _value), do: {:ok, 0}
+
+  # What a change says of the people its entry names, read from the door
+  # after the write by the one admission rule (`Sanctum.Door`): `allowed`
+  # when they may sign in; else `lead` and that they stay denied, naming
+  # the deny that still holds when one does (a person whose own restore was
+  # refused stays denied by their standing alone), or that they still may
+  # not sign in. A clause, without its full stop.
+  defp admitted(instance, kind, value, allowed, lead) do
+    admission =
+      case known_users(instance, kind, value) do
+        {:ok, [user]} ->
+          {Door.admit_person(instance, user), user.id, value}
+
+        {:ok, []} when kind == "identifier" ->
+          {Door.admit_identifier(instance, value), nil, value}
+
+        {:ok, []} ->
+          {{:ok, :allowed}, nil, value}
+
+        {:error, :unavailable} ->
+          {{:error, :unavailable}, nil, value}
+      end
+
+    case admission do
+      {{:ok, :allowed}, _user_id, _identifier} ->
+        {:ok, allowed}
+
+      {{:error, :denied}, user_id, identifier} ->
+        with {:ok, deny} <- deny_naming(instance, user_id, identifier),
+             do: {:ok, stay_denied(lead, deny)}
+
+      {{:error, :not_allowed}, _user_id, _identifier} ->
+        {:ok, "#{lead}; they still may not sign in here"}
+
+      {{:error, :unavailable}, _user_id, _identifier} ->
+        unread(lead, "whether they may sign in now is not known")
+    end
+  end
+
+  defp stay_denied(lead, nil), do: "#{lead}; they stay denied"
+
+  defp stay_denied(lead, deny),
+    do: "#{lead}; they stay denied: the deny of #{deny} still holds, remove it to let them in"
+
+  # The deny entry naming the person `user_id` or the identifier, as the
+  # allowlist names it, or nil when none does.
+  defp deny_naming(instance, user_id, identifier) do
+    with {:ok, entries} <- stored(Store.list(instance)) do
+      case Enum.find(entries, fn entry ->
+             entry.effect == "deny" and
+               entry.value in Enum.reject([user_id, identifier], &is_nil/1)
+           end) do
+        %{label: label, value: value} when is_binary(label) -> {:ok, "@#{label} (#{value})"}
+        %{value: value} -> {:ok, value}
+        nil -> {:ok, nil}
+      end
+    end
+  end
+
+  # A removal whose walk did not all happen says the entry is removed and
+  # each part that did not: who could not be signed out, whose keys could
+  # not be retired after their sessions ended, and how many people could
+  # not be checked (or that it is not known how many), who stay signed in
+  # until the door is asked about them again. None of it is counted as done.
+  defp signed_out(%{failed: [], unchecked: 0, unread: false}), do: :ok
+
+  defp signed_out(walked) do
+    parts =
+      Enum.map(walked.failed, &not_signed_out/1) ++
+        if(walked.unchecked > 0,
+          do: ["#{counted(walked.unchecked)} could not be checked"],
+          else: []
+        ) ++
+        if(walked.unread,
+          do: [
+            "the people here could not all be read, so it is not known how many could not be checked"
+          ],
+          else: []
+        )
+
+    stay =
+      if walked.unchecked > 0 or walked.unread,
+        do: "; those not checked stay signed in until the door is asked about them again",
+        else: ""
+
+    refusal = Sanctum.Refusals.classify({:unavailable, "Signing out"})
+
+    {:error,
+     %{
+       refusal
+       | message:
+           "The entry is removed, but " <>
+             Enum.join(parts, "; ") <> stay <> " (#{counted(walked.signed_out)} signed out)"
+     }}
+  end
+
+  defp not_signed_out({user_id, {:keys_kept, sessions, reason}}) when sessions > 0,
+    do:
+      "#{user_id}: signed out, but their API keys could not be retired: " <>
+        Sanctum.Refusals.classify(reason).message
+
+  defp not_signed_out({user_id, {:keys_kept, _sessions, reason}}),
+    do:
+      "#{user_id}: their API keys could not be retired: #{Sanctum.Refusals.classify(reason).message}"
+
+  defp not_signed_out({user_id, reason}),
+    do: "#{user_id} could not be signed out: #{Sanctum.Refusals.classify(reason).message}"
 
   # The people an entry names here, or `{:error, :unavailable}` when they
   # could not be read: never none for a read that failed.
@@ -517,6 +770,14 @@ defmodule Sanctum.Providers.Door do
       )
 
   defp refusal("remove", id, :not_found), do: {:error, {:not_found, "Allowlist entry", id}}
+
+  defp refusal("remove", _id, :changed),
+    do:
+      {:error,
+       {:conflict,
+        "The allowlist entry you were shown has changed since (another administrator wrote " <>
+          "over it): nothing was removed"}}
+
   defp refusal("resolve", id, :not_found), do: {:error, {:not_found, "Request", id}}
 
   defp refusal(action, _subject, :not_found) when action in @marking,
@@ -554,6 +815,10 @@ defmodule Sanctum.Providers.Door do
 
   defp invalid(message), do: {:error, {:invalid_argument, message}}
 
+  # A read of the door that did not answer is its refusal, never none.
+  defp stored({:ok, entries}), do: {:ok, entries}
+  defp stored({:error, :unavailable}), do: {:error, {:unavailable, "The sign-in allowlist"}}
+
   # The label is a key only when the entry was made from a handle; a name
   # only when one is known.
   defp render(instance, entry) do
@@ -581,10 +846,18 @@ defmodule Sanctum.Providers.Door do
   defp denied_person(_entry, _holder), do: nil
 
   # The administrators as `list` answers them: each one's id and how they
-  # are shown (`shown_name/2`). One whose identity cannot be read fails the
-  # list rather than being shown by their id.
+  # are shown (`shown_name/2`). A roster that could not be read, or one
+  # administrator whose identity could not be, fails the list rather than
+  # showing nobody or someone by their id.
   defp admins(instance) do
-    Users.platform_admins(instance)
+    case Users.platform_admins(instance) do
+      {:ok, users} -> shown_admins(instance, users)
+      {:error, reason} -> refusal("list", nil, reason)
+    end
+  end
+
+  defp shown_admins(instance, users) do
+    users
     |> Enum.reduce_while({:ok, []}, fn user, {:ok, admins} ->
       case shown_name(instance, user) do
         {:ok, shown} -> {:cont, {:ok, [%{user_id: user.id, shown: shown} | admins]}}

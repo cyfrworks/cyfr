@@ -402,10 +402,16 @@ type Destroy struct {
 // tool.action.
 var Destroys = map[string]Destroy{
 	"connections.delete":      {Arg: "name", Sentence: "It is removed with its address and headers, and its tools stop being offered.", Labels: map[string]string{"deleted": "Removed"}},
+	"door.clear_admin":        {Arg: "person", Sentence: "They no longer change this CYFR's settings for everyone on it, and keep their account here.", Labels: map[string]string{}},
 	"entry.reset":             {Arg: "reference", Sentence: "Its copy is replaced by the version CYFR ships, and every edit made to it is lost.", Labels: map[string]string{"replaced": "Replaced"}},
+	"feed.remove":             {Arg: "binding", Sentence: "It stops running, and no result of it arrives again.", Labels: map[string]string{"binding": "Binding", "feed": "Feed"}},
+	"invitation.revoke":       {Arg: "invitation_id", Sentence: "Its link admits no one from now on.", Labels: map[string]string{}},
+	"key.revoke":              {Arg: "name", Sentence: "Anything that calls this CYFR with it is refused from now on, and a revoked key never works again.", Labels: map[string]string{}},
 	"programs.reset_home":     {Arg: "name", Sentence: "Its sessions end, and its sign-in and everything it kept in its folder are removed for good.", Labels: map[string]string{"emptied": "Emptied"}},
 	"registry.members_remove": {Arg: "target_personal_slug", Sentence: "They stop being a member of the namespace, and every push token they made for it is revoked.", Labels: map[string]string{"namespace": "Namespace", "removed": "Removed member"}},
 	"registry.tokens_revoke":  {Arg: "token_id", Sentence: "Anything publishing with it to its namespace stops being able to. If it is the token this CYFR holds, sync your push tokens again afterwards.", Labels: map[string]string{"namespace": "Namespace", "revoked": "Revoked token"}},
+	"schedule.delete":         {Arg: "schedule_id", Sentence: "It never runs again, and a run of it not yet started does not start.", Labels: map[string]string{"name": "Schedule", "schedule": "Schedule", "schedule_id": "Id"}},
+	"webhook.revoke":          {Arg: "name", Sentence: "Its address stops accepting POSTs now, whichever secret signs them, and a revoked webhook is never turned on again.", Labels: map[string]string{}},
 }
 
 // AquaCreateArgs carries arguments for aqua.create.
@@ -1416,6 +1422,8 @@ type DoorAllowArgs struct {
 	Value string `json:"value"`
 	// Why (allow, deny)
 	Note Field[*string] `json:"note,omitzero"`
+	// What value named when the change was asked about: the identifier a handle named, else value itself. A value that names something else now is refused and nothing is written (allow, deny)
+	Resolved Field[string] `json:"resolved,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -1448,6 +1456,8 @@ type DoorDenyArgs struct {
 	Value string `json:"value"`
 	// Why (allow, deny)
 	Note Field[*string] `json:"note,omitzero"`
+	// What value named when the change was asked about: the identifier a handle named, else value itself. A value that names something else now is refused and nothing is written (allow, deny)
+	Resolved Field[string] `json:"resolved,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -1491,6 +1501,8 @@ func (args DoorMarkAdminArgs) MarshalJSON() ([]byte, error) {
 type DoorRemoveArgs struct {
 	// Entry id (remove, resolve)
 	Id string `json:"id"`
+	// The entry's effect as door.list shows it: only an entry still of that effect is removed (remove)
+	Effect string `json:"effect"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -2368,6 +2380,8 @@ func (args KeyReenableArgs) MarshalJSON() ([]byte, error) {
 type KeyRevokeArgs struct {
 	// Human-readable name for the key
 	Name string `json:"name"`
+	// The key's id, as key.list answers it: only that key is revoked, and nothing when the name now names another key
+	KeyId string `json:"key_id"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -3692,15 +3706,15 @@ type ScheduleCreateArgs struct {
 	// The reagent's reference (e.g. 'r:local.http'), or agent:local.aqua for a line for Aqua (create/update)
 	Reference string `json:"reference"`
 	// For a reagent, the call each fire runs: {"function": name, "args": {…}}, the function by its canonical name (e.g. 'api#fetch') and its arguments; for a line for Aqua (reference agent:local.aqua), {"line": text} (create/update)
-	Input Field[map[string]any] `json:"input,omitzero"`
+	Input map[string]any `json:"input"`
 	// Optional metadata (create/update); an empty object is none, and clears it at update. `keep_outcome: true` files every completed run's output as a note in the schedule's athanor, named by `note_name` or, when unset, by the schedule's id; each run replaces the note before it.
 	Metadata Field[map[string]any] `json:"metadata,omitzero"`
 	// Whether a due occurrence runs while another of this schedule is still open (default forbid)
 	Concurrency Field[string] `json:"concurrency,omitzero"`
 	// What becomes of due times the server missed (create/update): skip them (default), or catch_up on up to catch_up_limit of them, oldest first
 	MissedRuns Field[string] `json:"missed_runs,omitzero"`
-	// How many missed times one catch-up fires, 1 to 24 (create/update; required with catch_up, refused with skip)
-	CatchUpLimit Field[int] `json:"catch_up_limit,omitzero"`
+	// How many missed times one catch-up fires, 1 to 24 (create/update; required with catch_up, refused with skip; null is no limit)
+	CatchUpLimit Field[*int] `json:"catch_up_limit,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -3744,10 +3758,12 @@ func (args ScheduleGetArgs) MarshalJSON() ([]byte, error) {
 
 // ScheduleListArgs carries arguments for schedule.list.
 type ScheduleListArgs struct {
-	// Maximum results to return (list), at most 1000
+	// Maximum results to return (list), at least 1 and at most 1000
 	Limit Field[int] `json:"limit,omitzero"`
-	// How many of the newest schedules to pass over before the first one listed (list)
+	// How many schedules to pass over before the first one listed (list); a list that has more answers more: true and the next_offset to ask for
 	Offset Field[int] `json:"offset,omitzero"`
+	// made (default): newest made first; next_run: the active schedules that will run, soonest first (list)
+	Order Field[string] `json:"order,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -3824,10 +3840,10 @@ type ScheduleUpdateArgs struct {
 	Concurrency Field[string] `json:"concurrency,omitzero"`
 	// What becomes of due times the server missed (create/update): skip them (default), or catch_up on up to catch_up_limit of them, oldest first
 	MissedRuns Field[string] `json:"missed_runs,omitzero"`
-	// How many missed times one catch-up fires, 1 to 24 (create/update; required with catch_up, refused with skip)
-	CatchUpLimit Field[int] `json:"catch_up_limit,omitzero"`
-	// The schedule's definition as read (get/list answer it): the update is refused as changed when its name, time, reference, input or missed-run policy moved since; a fire or a pause does not move it
-	Definition Field[string] `json:"definition,omitzero"`
+	// How many missed times one catch-up fires, 1 to 24 (create/update; required with catch_up, refused with skip; null is no limit)
+	CatchUpLimit Field[*int] `json:"catch_up_limit,omitzero"`
+	// The schedule's definition as read: get or list it first and send the definition it answers. The update is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, chat, metadata, overlapping runs or missed-run policy; a fire or a pause does not move it
+	Definition string `json:"definition"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.

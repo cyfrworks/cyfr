@@ -115,6 +115,118 @@ defmodule PrismWeb.ApiKeysLiveTest do
   # A key's Created is the person's own time, as Settings and Chat show
   # one: an element the page's `LocalTimes` hook shows in the browser's
   # zone, never the stored instant printed raw.
+  test "Revoke asks in the owner's words and says what the owner answers; a list that could " <>
+         "not be read says so, never that there are none",
+       %{conn: conn} do
+    user = test_user()
+    conn = log_in_user(conn, user)
+    ctx = %{Sanctum.TestContext.local() | athanor_id: seated_athanor().id, user_id: user.user_id}
+    {:ok, _key} = Sanctum.TestContext.create_key(ctx, %{name: "to-revoke", scope: ["execute"]})
+    {view, _html} = mount_athanor(conn, "/api-keys")
+    wait_until(fn -> render(view) =~ "to-revoke" end, 2_000, "the list")
+
+    view
+    |> element(~s(button[phx-click="ask_revoke"][phx-value-id="to-revoke"]))
+    |> render_click()
+
+    %{title: title, sentence: sentence} = Sanctum.Catalog.words("key.revoke")
+
+    assert ask_card(view) == %{
+             title: "#{title} to-revoke?",
+             sentence: sentence,
+             label: "Revoke key"
+           }
+
+    html = answer_ask(view)
+    assert html =~ "The API key to-revoke is revoked."
+    refute html =~ "API key revoked."
+    assert {:error, :not_found} = Sanctum.ApiKey.get(ctx, "to-revoke")
+
+    Arca.Repo.query!("ALTER TABLE api_keys RENAME TO api_keys_unavailable")
+
+    # The page reads its list again; its process answers the render only
+    # after that read.
+    ExUnit.CaptureLog.capture_log(fn ->
+      send(view.pid, :load)
+      render(view)
+    end)
+
+    assert has_element?(view, ~s([data-test="keys-unread"]), "Your API keys could not be read: ")
+    refute render(view) =~ "No API keys created"
+  end
+
+  test "a card drawn for a key revokes that key alone: a key made since under its name is left, " <>
+         "and the page says the one it asked about is gone",
+       %{conn: conn} do
+    user = test_user()
+    conn = log_in_user(conn, user)
+    ctx = %{Sanctum.TestContext.local() | athanor_id: seated_athanor().id, user_id: user.user_id}
+    {:ok, _old} = Sanctum.TestContext.create_key(ctx, %{name: "nightly", scope: ["execute"]})
+    {view, _html} = mount_athanor(conn, "/api-keys")
+    wait_until(fn -> render(view) =~ "nightly" end, 2_000, "the list")
+
+    view
+    |> element(~s(button[phx-click="ask_revoke"][phx-value-id="nightly"]))
+    |> render_click()
+
+    assert ask_card(view).title =~ "nightly"
+
+    # Meanwhile, elsewhere: that key revoked and another made under its name.
+    {:ok, first} = Sanctum.ApiKey.get(ctx, "nightly")
+    :ok = Sanctum.TestContext.revoke_key(ctx, "nightly")
+    {:ok, _} = Sanctum.TestContext.create_key(ctx, %{name: "nightly", scope: ["execute"]})
+    {:ok, replacement} = Sanctum.ApiKey.get(ctx, "nightly")
+    refute replacement.id == first.id
+
+    html = answer_ask(view)
+    assert {:ok, %{id: still}} = Sanctum.ApiKey.get(ctx, "nightly")
+    assert still == replacement.id
+    refute html =~ "The API key nightly is revoked."
+    assert html =~ "no longer"
+    # The owner's sentence is the whole notice: nothing over it says it failed.
+    refute html =~ "Failed to revoke"
+  end
+
+  test "a card drawn for a key revoked meanwhile says it is no longer there", %{conn: conn} do
+    user = test_user()
+    conn = log_in_user(conn, user)
+    ctx = %{Sanctum.TestContext.local() | athanor_id: seated_athanor().id, user_id: user.user_id}
+    {:ok, _} = Sanctum.TestContext.create_key(ctx, %{name: "nightly", scope: ["execute"]})
+    {view, _html} = mount_athanor(conn, "/api-keys")
+    wait_until(fn -> render(view) =~ "nightly" end, 2_000, "the list")
+
+    view
+    |> element(~s(button[phx-click="ask_revoke"][phx-value-id="nightly"]))
+    |> render_click()
+
+    :ok = Sanctum.TestContext.revoke_key(ctx, "nightly")
+    html = answer_ask(view)
+    assert html =~ "The API key nightly you were shown is no longer there: nothing was revoked"
+    refute html =~ "Failed to revoke"
+  end
+
+  test "a revoke names its key: one that names only the name revokes nothing, and one naming " <>
+         "the key a rotation replaced leaves the replacement",
+       %{conn: conn} do
+    user = test_user()
+    _conn = log_in_user(conn, user)
+    ctx = %{Sanctum.TestContext.local() | athanor_id: seated_athanor().id, user_id: user.user_id}
+    {:ok, _} = Sanctum.TestContext.create_key(ctx, %{name: "nightly", scope: ["execute"]})
+    {:ok, old} = Sanctum.ApiKey.get(ctx, "nightly")
+    {:ok, _} = Sanctum.TestContext.rotate_key(Sanctum.TestContext.issuer!(ctx), "nightly")
+    {:ok, new} = Sanctum.ApiKey.get(ctx, "nightly")
+    refute old.id == new.id
+
+    revoke = %{"action" => "revoke", "name" => "nightly"}
+
+    assert {:error, _replaced} =
+             Sanctum.Gate.call_external("key", ctx, Map.put(revoke, "key_id", old.id))
+
+    assert {:error, _unnamed} = Sanctum.Gate.call_external("key", ctx, revoke)
+    assert {:ok, %{id: still}} = Sanctum.ApiKey.get(ctx, "nightly")
+    assert still == new.id
+  end
+
   test "a key's Created is shown in the person's own zone", %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)

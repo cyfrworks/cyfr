@@ -25,6 +25,12 @@ defmodule PrismWeb.WebhooksLive do
   parameter named `webhook` receives the delivery there, so the template
   may not name it; one that names it is refused here and saves nothing.
 
+  Revoking one is asked in the owner's words (`PrismWeb.Ops.asked/2`) and
+  shows its answer. Saving an edit sends only the fields changed since
+  the form opened, an emptied one as `""`, and the owner checks the
+  result. A list that could not be read says so with the refusal's
+  sentence, never that there are none.
+
   A delivery's run records the `webhook` origin.
   """
 
@@ -38,6 +44,9 @@ defmodule PrismWeb.WebhooksLive do
   require Logger
 
   @default_signature_header Prima.Webhook.default_signature_header()
+
+  # The form's text fields an update may change.
+  @fields ~w(target_ref function signature_header timestamp_header idempotency_key_header description rate_limit)
 
   defp default_signature_header, do: @default_signature_header
 
@@ -58,6 +67,8 @@ defmodule PrismWeb.WebhooksLive do
      |> assign(:loading, true)
      |> assign(:show_form, false)
      |> assign(:editing_name, nil)
+     |> assign(:form_opened, nil)
+     |> assign(:webhooks_unread, nil)
      |> assign(:form_name, "")
      |> assign(:form_target_ref, "")
      |> assign(:form_signature_header, @default_signature_header)
@@ -145,6 +156,7 @@ defmodule PrismWeb.WebhooksLive do
          |> assign(:form_rate_limit, hook[:rate_limit] || "")
          |> assign(:form_function, hook[:function] || "")
          |> assign(:form_args_template, encode_template_for_form(hook[:args_template]))
+         |> assign(:form_opened, opened(hook))
          |> assign(:form_error, nil)
          |> assign(:new_secret, nil)}
     end
@@ -197,25 +209,26 @@ defmodule PrismWeb.WebhooksLive do
 
   def handle_event("ask_revoke", %{"id" => name}, socket) do
     {:noreply,
-     SystemLayer.ask(socket, %{
-       title: "Revoke the webhook #{name}?",
-       sentence: "Its address stops accepting POSTs.",
-       label: "Revoke webhook",
-       event: "revoke",
-       params: %{"id" => name}
-     })}
+     SystemLayer.ask(
+       socket,
+       Map.merge(PrismWeb.Ops.asked("webhook.revoke", name), %{
+         label: "Revoke webhook",
+         event: "revoke",
+         params: %{"id" => name}
+       })
+     )}
   end
 
   def handle_event("revoke", %{"id" => name}, socket) do
     case call_tool(socket, "webhook/revoke", %{"name" => name}) do
-      {:ok, _} ->
+      {:ok, %{message: message}} ->
         {:noreply,
          socket
          |> fetch_webhooks()
-         |> put_flash(:info, "Webhook revoked.")}
+         |> put_flash(:info, message)}
 
       {:error, reason} ->
-        {:noreply, put_flash(socket, :error, "Failed to revoke: #{error_message(reason)}")}
+        {:noreply, socket |> fetch_webhooks() |> put_flash(:error, error_message(reason))}
     end
   end
 
@@ -276,8 +289,52 @@ defmodule PrismWeb.WebhooksLive do
     end
   end
 
+  # An update sends only what changed since the form opened, a field
+  # emptied as `""`, which the owner reads as clearing it; the owner checks
+  # the webhook that results. "Accept replays" is a change too when it
+  # differs from how the form opened: ticked, the person's stated decision
+  # is sent; cleared, the webhook refuses replays only by a header, so a
+  # form that names none says so and sends nothing.
   defp submit_update(socket, params, template_map) do
-    args = build_args(params, template_map) |> Map.put("name", socket.assigns.editing_name)
+    opened = socket.assigns.form_opened
+
+    case replays(params, opened) do
+      {:error, sentence} -> {:noreply, assign(socket, :form_error, sentence)}
+      decision -> send_update(socket, params, template_map, opened, decision)
+    end
+  end
+
+  defp replays(params, opened) do
+    ticked = params["accept_replays"] == "on"
+
+    cond do
+      ticked == opened["accept_replays"] ->
+        %{}
+
+      ticked ->
+        %{"replay_protection" => "none"}
+
+      blank?(params["timestamp_header"] || opened["timestamp_header"]) and
+          blank?(params["idempotency_key_header"] || opened["idempotency_key_header"]) ->
+        {:error,
+         "To stop accepting replays, name a timestamp or idempotency header to refuse them " <>
+           "by: nothing was saved"}
+
+      true ->
+        %{}
+    end
+  end
+
+  defp send_update(socket, params, template_map, opened, decision) do
+    args =
+      for {field, value} <- Map.put(Map.take(params, @fields), "args_template", template_map),
+          not is_nil(value),
+          # Exactly: a template's 1 rewritten as 1.0 is a change.
+          value !== Map.fetch!(opened, field),
+          into: %{"name" => socket.assigns.editing_name},
+          do: {field, value}
+
+    args = Map.merge(args, decision)
 
     case call_tool(socket, "webhook/update", args) do
       {:ok, _result} ->
@@ -313,6 +370,18 @@ defmodule PrismWeb.WebhooksLive do
     |> Map.new()
   end
 
+  # The webhook's fields as its form showed them when it opened, the
+  # "accept replays" box among them.
+  defp opened(hook) do
+    @fields
+    |> Map.new(&{&1, to_string(hook[String.to_existing_atom(&1)] || "")})
+    |> Map.put("args_template", hook[:args_template] || %{})
+    |> Map.put(
+      "accept_replays",
+      blank?(hook[:timestamp_header]) and blank?(hook[:idempotency_key_header])
+    )
+  end
+
   defp default_or_value(nil), do: nil
   defp default_or_value(""), do: nil
   defp default_or_value(value), do: value
@@ -321,6 +390,7 @@ defmodule PrismWeb.WebhooksLive do
     socket
     |> assign(:show_form, show)
     |> assign(:editing_name, nil)
+    |> assign(:form_opened, nil)
     |> assign(:form_name, "")
     |> assign(:form_target_ref, "")
     |> assign(:form_signature_header, @default_signature_header)
@@ -362,18 +432,21 @@ defmodule PrismWeb.WebhooksLive do
   defp encode_template_for_form(other) when is_binary(other), do: other
   defp encode_template_for_form(_), do: "{}"
 
+  # A list that could not be read says so with the refusal's sentence,
+  # never that there are none.
   defp fetch_webhooks(socket) do
-    list =
-      case call_tool(socket, "webhook/list", %{}) do
-        {:ok, %{webhooks: webhooks}} ->
-          webhooks
+    case fetch_list(socket, "webhook/list", :webhooks) do
+      {:ok, webhooks} ->
+        assign(socket, webhooks: webhooks, webhooks_unread: nil)
 
-        other ->
-          Logger.warning("[WebhooksLive] webhook/list failed: #{inspect(other)}")
-          []
-      end
+      {:error, message} ->
+        Logger.warning("[WebhooksLive] webhook/list failed: #{message}")
 
-    assign(socket, :webhooks, list)
+        assign(socket,
+          webhooks: [],
+          webhooks_unread: "Your webhooks could not be read: #{message}"
+        )
+    end
   end
 
   # Display the URL exactly as the server returned it. The LiveView never
@@ -568,7 +641,15 @@ defmodule PrismWeb.WebhooksLive do
       <!-- List -->
       <.card>
         <div :if={@loading} class="py-8 text-center text-gray-500">Loading...</div>
-        <div :if={!@loading && @webhooks == []} class="py-8">
+        <p
+          :if={!@loading && @webhooks_unread}
+          class="py-8 text-sm"
+          role="alert"
+          data-test="webhooks-unread"
+        >
+          {@webhooks_unread}
+        </p>
+        <div :if={!@loading && @webhooks == [] && is_nil(@webhooks_unread)} class="py-8">
           <.empty_state message="No webhooks created" />
         </div>
         <.table :if={!@loading && @webhooks != []} id="webhooks" rows={@webhooks}>

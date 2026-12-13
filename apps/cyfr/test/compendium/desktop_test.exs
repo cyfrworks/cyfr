@@ -21,17 +21,29 @@ defmodule Compendium.DesktopTest do
   describe "an app's request" do
     test "names a person-only act with arguments its declaration takes, previewed as it runs",
          %{ctx: ctx} do
+      # The reagent the schedule runs is there: its owner checks it before
+      # the person is asked, as the create does.
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{name: "digest", version: "1.0.0", description: "Digest"},
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
+
       args = %{
         "name" => "digest",
         "cron_expression" => "0 8 * * *",
         "reference" => "r:local.digest",
-        "input" => %{"b" => [1, 2], "a" => "x"}
+        # A reagent's schedule's input is the call each fire runs: its owner
+        # refuses any other before the person is asked.
+        "input" => %{"function" => "api#run", "args" => %{"b" => [1, 2], "a" => "x"}}
       }
 
       assert {:ok, {:asks, ask}} = Compendium.desktop_request(ctx, "schedule.create", args)
       assert ask.tool == "schedule/create"
       assert ask.args == args
-      assert ask.preview.details["input"] == ~s({"a":"x","b":[1,2]})
+      assert ask.preview.details["input"] == ~s({"args":{"a":"x","b":[1,2]},"function":"api#run"})
       assert ask.preview.athanor != nil
     end
 

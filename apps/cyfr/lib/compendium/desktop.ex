@@ -298,12 +298,14 @@ defmodule Compendium.Desktop do
   # owner's values bound into the call, so the change takes what the
   # person is shown; the preview of exactly that call; and the owner's
   # details beside it.
+  # The arguments are the declaration's cast of them, as the gate makes
+  # it at the act: the owner describes, and the person is shown, the call
+  # that runs, so a request means what the act means.
   defp asking(ctx, operation, args) do
-    with :ok <- takes(operation, args),
+    with {:ok, args} <- takes(operation, args),
          {:ok, %{details: details, takes: owned}} <-
            Sanctum.Catalog.describe(ctx, operation, args),
-         args = Map.merge(args, owned),
-         :ok <- takes(operation, args),
+         {:ok, args} <- takes(operation, Map.merge(args, owned)),
          {:ok, preview} <-
            Sanctum.Consent.request_preview(ctx, operation, args, resource(operation, args)) do
       {:ok,
@@ -326,8 +328,8 @@ defmodule Compendium.Desktop do
     [tool, action] = String.split(operation, ".", parts: 2)
 
     case Sanctum.Catalog.validate_arguments(tool, Map.put(args, "action", action)) do
-      {:ok, _cast} ->
-        :ok
+      {:ok, cast} ->
+        {:ok, Map.delete(cast, "action")}
 
       {:error, {:invalid_argument, sentence}} ->
         {:error, {:invalid_argument, sentence}}

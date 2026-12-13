@@ -140,6 +140,36 @@ defmodule Opus.Feeds do
   end
 
   @doc """
+  What a `feed.remove` takes before a person approves it
+  (`Prima.Operation`'s `describe`): the live feed its binding names, by
+  its name, or the refusal the removal would meet. A binding id is never
+  used again, so the call already names that feed and binds nothing.
+  What it took is that feed's name, read again by its binding id each
+  time, removed or not.
+  """
+  @spec described_remove(Context.t(), map()) :: {:ok, map()} | {:error, term()}
+  def described_remove(%Context{} = ctx, %{"binding" => binding_id}) when is_binary(binding_id) do
+    case CronSchedule.get_feed(Context.actor(ctx), binding_id) do
+      {:ok, row} -> {:ok, %{details: %{"feed" => row.name}, takes: %{}}}
+      {:error, reason} -> {:error, store_refusal(reason, binding_id)}
+    end
+  end
+
+  @spec described_remove(Context.t(), map(), map()) :: {:ok, map()} | {:error, term()}
+  def described_remove(%Context{} = ctx, _args, %{binding: binding_id}) do
+    case CronSchedule.get(Context.actor(ctx), binding_id) do
+      {:ok, %{kind: "feed"} = row} ->
+        {:ok, %{details: %{"feed" => row.name}, kept: %{binding: row.id}}}
+
+      {:ok, _schedule} ->
+        {:error, store_refusal(:not_found, binding_id)}
+
+      {:error, reason} ->
+        {:error, store_refusal(reason, binding_id)}
+    end
+  end
+
+  @doc """
   Remove the caller's athanor's live feed `binding_id` and tell the
   scheduler. An id that is not a live binding of the athanor is
   `not_found`; a fire in flight then finds the row gone at its accept and
