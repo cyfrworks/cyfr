@@ -150,7 +150,15 @@ defmodule Compendium.Providers.Registry do
           kind: :destructive,
           consent: :interactive,
           planes: [:external, :in_chain],
-          permission: :entry_manage
+          permission: :entry_manage,
+          destroys: "token_id",
+          words: %{
+            title: "Revoke the push token",
+            sentence:
+              "Anything publishing with it to its namespace stops being able to. If it is the " <>
+                "token this CYFR holds, sync your push tokens again afterwards.",
+            labels: %{"revoked" => "Revoked token", "namespace" => "Namespace"}
+          }
         ),
         Operation.new(
           "registry",
@@ -230,7 +238,18 @@ defmodule Compendium.Providers.Registry do
           kind: :destructive,
           consent: :interactive,
           planes: [:external],
-          permission: :entry_manage
+          permission: :entry_manage,
+          destroys: "target_personal_slug",
+          # The registry revokes the removed member's push tokens for the
+          # namespace in the removal's own transaction
+          # (`Compendium.Registry.Client.remove_member/3`).
+          words: %{
+            title: "Remove the member",
+            sentence:
+              "They stop being a member of the namespace, and every push token they made for " <>
+                "it is revoked.",
+            labels: %{"removed" => "Removed member", "namespace" => "Namespace"}
+          }
         ),
         Operation.new(
           "registry",
@@ -292,9 +311,13 @@ defmodule Compendium.Providers.Registry do
                 "Whether the person ticked the report sheet's three acknowledgements; a dmca report is refused without it, and no other category carries it"
             )
           ],
+          # Filed by a person from their own session alone: the external
+          # plane and the interactive consent class refuse a chain and an
+          # API key, and no tincture may request it
+          # (`Compendium.Tincture.Rules.request_operation/1`).
           kind: :external,
           consent: :interactive,
-          planes: [:external, :in_chain]
+          planes: [:external]
         ),
         Operation.new(
           "registry",
@@ -797,7 +820,7 @@ defmodule Compendium.Providers.Registry do
        }) do
     with {:ok, bearer} <- Shared.namespace_bearer(ctx, slug),
          :ok <- Compendium.Registry.Client.revoke_token(slug, token_id, bearer) do
-      {:ok, %{revoked: token_id}}
+      {:ok, %{revoked: token_id, namespace: slug}}
     else
       {:error, err} -> refuse(err)
     end
@@ -838,7 +861,7 @@ defmodule Compendium.Providers.Registry do
        }) do
     with {:ok, bearer} <- Shared.namespace_bearer(ctx, slug),
          :ok <- Compendium.Registry.Client.remove_member(slug, target, bearer) do
-      {:ok, %{removed: target}}
+      {:ok, %{removed: target, namespace: slug}}
     else
       {:error, err} -> refuse(err)
     end

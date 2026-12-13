@@ -225,14 +225,13 @@ var pullCmd = &cobra.Command{
 	Use:     "pull <reference>",
 	Short:   "Fetch an entry from the registry",
 	GroupID: "entries",
-	Long:    "Fetch an entry from the registry and install it here, with the dependencies its manifest requires. Leave the version out to fetch the newest.",
+	Long:    "Fetch an entry from the registry and install it here, with the dependencies its manifest requires. Leave the version out to fetch the newest: CYFR resolves it, and the reference it pulled is printed.",
 	Example: `  cyfr pull r:acme.weather
   cyfr pull r:acme.sentiment:1.0.0`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
-		originalInput := args[0]
-		normalized, err := resolveRef(cmd.Context(), client, args[0])
+		normalized, err := checkedRef(args[0])
 		if err != nil {
 			return err
 		}
@@ -243,12 +242,10 @@ var pullCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err, "Pull failed")
 		}
-		printResolutionFeedback(result, originalInput)
 		if flagJSON {
 			output.JSON(result)
 		} else {
-			output.KeyValue(result)
-			printDependencyInfo(result)
+			printPullReceipt(result)
 		}
 		return nil
 	},
@@ -334,7 +331,9 @@ Copies its source, manifest and built files. The entry must carry its source
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
-		normalized, err := resolveRef(cmd.Context(), client, args[0])
+		// A reference with no version is sent as typed, and CYFR refuses
+		// it: a fork copies the version it names.
+		normalized, err := checkedRef(args[0])
 		if err != nil {
 			return err
 		}
@@ -424,31 +423,36 @@ func anyFromRegistry(entries []any) bool {
 	return false
 }
 
-// printDependencyInfo displays auto-pulled dependencies and warnings after a pull.
-func printDependencyInfo(result map[string]any) {
-	if pulled, ok := result["pulled_dependencies"].([]any); ok && len(pulled) > 0 {
-		refs := make([]string, 0, len(pulled))
-		for _, p := range pulled {
-			if s, ok := p.(string); ok {
-				refs = append(refs, s)
-			}
-		}
-		if len(refs) > 0 {
-			fmt.Printf("\nPulled %d %s: %s\n", len(refs), pluralize("dependency", len(refs)), strings.Join(refs, ", "))
-		}
+// printPullReceipt prints what a pull pulled, as CYFR answers it: the
+// reference it landed (resolved by CYFR when none was named), the
+// dependencies pulled with it, and as warnings those that could not be
+// pulled, the optional ones missing and CYFR's note.
+func printPullReceipt(result map[string]any) {
+	fmt.Printf("Pulled %s.\n", strVal(result, "entry_ref"))
+	if refs := strList(result["pulled_dependencies"]); len(refs) > 0 {
+		fmt.Printf("Pulled %d %s: %s\n", len(refs), pluralize("dependency", len(refs)), strings.Join(refs, ", "))
 	}
+	if refs := strList(result["failed_pulls"]); len(refs) > 0 {
+		fmt.Printf("Warning: %d %s could not be pulled: %s\n", len(refs), pluralize("dependency", len(refs)), strings.Join(refs, ", "))
+	}
+	if refs := strList(result["optional_missing"]); len(refs) > 0 {
+		fmt.Printf("Warning: %d optional %s not available: %s\n", len(refs), pluralize("dependency", len(refs)), strings.Join(refs, ", "))
+	}
+	if note := strVal(result, "warning"); note != "" {
+		fmt.Printf("Warning: %s\n", note)
+	}
+}
 
-	if optMissing, ok := result["optional_missing"].([]any); ok && len(optMissing) > 0 {
-		refs := make([]string, 0, len(optMissing))
-		for _, p := range optMissing {
-			if s, ok := p.(string); ok {
-				refs = append(refs, s)
-			}
-		}
-		if len(refs) > 0 {
-			fmt.Fprintf(os.Stderr, "\nWarning: %d optional %s not available: %s\n", len(refs), pluralize("dependency", len(refs)), strings.Join(refs, ", "))
+// strList is the strings of a list in an answer.
+func strList(value any) []string {
+	items, _ := value.([]any)
+	refs := make([]string, 0, len(items))
+	for _, item := range items {
+		if s, ok := item.(string); ok {
+			refs = append(refs, s)
 		}
 	}
+	return refs
 }
 
 // printInspectDependencies displays an entry's dependencies.
@@ -592,18 +596,29 @@ func newKind(word string) (string, error) {
 	return "", fmt.Errorf("cyfr new makes a reagent or a tincture, not %q: cyfr new reagent <name> or cyfr new tincture <name>", word)
 }
 
-// resolveRef checks a reference a person typed and fills in an
-// omitted version. A reference that is not kind:namespace.name[:version]
-// is refused here, before anything is asked of CYFR. Explicit versions
-// pass through unchanged. Non-interactive mode leaves resolution to the
-// server; interactive mode uses the newest version the search finds,
-// falling back to server resolution when it finds none.
-func resolveRef(ctx context.Context, client *mcp.Client, s string) (string, error) {
+// checkedRef checks a reference a person typed: one that is not
+// kind:namespace.name[:version] is refused here, before anything is asked
+// of CYFR. It fills in nothing: an omitted version is the owner's to
+// resolve or refuse (cyfr pull, cyfr fork).
+func checkedRef(s string) (string, error) {
 	s = strings.TrimSpace(s)
-	parsed := ref.ParseRef(s)
-	if err := ref.Validate(parsed); err != nil {
+	if err := ref.Validate(ref.ParseRef(s)); err != nil {
 		return "", err
 	}
+	return s, nil
+}
+
+// resolveRef checks a reference a person typed and, at a terminal, fills
+// an omitted version with the newest one this athanor holds, for the
+// commands that act on an installed entry (inspect, run, build, remove).
+// Explicit versions pass through unchanged, as does a reference with no
+// version in a script or with none held, for the server to resolve.
+func resolveRef(ctx context.Context, client *mcp.Client, s string) (string, error) {
+	s, err := checkedRef(s)
+	if err != nil {
+		return "", err
+	}
+	parsed := ref.ParseRef(s)
 	if parsed.HasVersion || !prompt.IsInteractive(flagNoInteractive) {
 		return s, nil
 	}
@@ -614,12 +629,8 @@ func resolveRef(ctx context.Context, client *mcp.Client, s string) (string, erro
 	}
 
 	if len(versions) == 0 {
-		// No known versions — pass through for server-side resolution (e.g. pull from registry).
 		return s, nil
 	}
-
-	// Auto-resolve to latest version (versions are sorted descending).
-	resolved := parsed.WithVersion(versions[0])
-	fmt.Printf("Resolved to latest: %s\n", resolved)
-	return resolved, nil
+	// The newest held (versions are sorted descending).
+	return parsed.WithVersion(versions[0]), nil
 }

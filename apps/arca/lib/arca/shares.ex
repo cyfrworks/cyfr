@@ -794,6 +794,37 @@ defmodule Arca.Shares do
     do: {:error, :no_athanor}
 
   @doc """
+  Revoke the active shares among `ids` of the tincture `publisher` and
+  `name` of the actor's athanor, in one transaction: the uninstall of the
+  tincture's last version (`Compendium.Cascade`), which takes the shares
+  its person was shown and no other. A share of another tincture or
+  already revoked is left as it is; answers the shares revoked and their
+  visits.
+  """
+  @spec revoke_tincture(Prima.Actor.t(), String.t(), String.t(), [String.t()]) ::
+          {:ok, revoked()} | {:error, :no_athanor | term()}
+  def revoke_tincture(%Prima.Actor{athanor_id: athanor_id} = actor, publisher, name, ids)
+      when resolved(athanor_id) and is_binary(publisher) and is_binary(name) and is_list(ids) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Shares.revoke_tincture", fn ->
+      Arca.Repo.locking_transaction(fn ->
+        actor
+        |> revoking(
+          from(s in Share,
+            where:
+              s.id in ^ids and s.publisher == ^publisher and s.name == ^name and
+                s.status == "active"
+          )
+        )
+        |> Arca.Repo.committed()
+      end)
+    end)
+  end
+
+  def revoke_tincture(%Prima.Actor{}, publisher, name, ids)
+      when is_binary(publisher) and is_binary(name) and is_list(ids),
+      do: {:error, :no_athanor}
+
+  @doc """
   Revoke every active share of the actor's athanor, in the caller's
   transaction: a denial, a retirement or an archive
   (`Arca.SecurityTransitions`), which hold the owner's person and athanor

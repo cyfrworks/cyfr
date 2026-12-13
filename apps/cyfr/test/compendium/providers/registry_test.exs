@@ -840,6 +840,49 @@ defmodule Compendium.Providers.RegistryTest do
       assert bodies_sent() == [sent, sent]
     end
 
+    # Who may file a report: a person from their own session. A key, a
+    # run and a tincture's request are each refused before the registry.
+    test "a report sent with an API key is refused, and nothing reaches the registry",
+         %{ctx: ctx} do
+      assert {:error, reason} = report(%{ctx | auth_method: :api_key}, %{"category" => "dmca"})
+      assert %Prima.Refusal{class: :forbidden} = Refusals.classify(reason)
+      assert bodies_sent() == []
+    end
+
+    test "a report asked from inside a run is refused at the plane, and nothing reaches the registry",
+         %{ctx: ctx} do
+      auth = reporting_authority()
+
+      guest =
+        Sanctum.Context.enter_guest(%{
+          ctx
+          | permissions: MapSet.new([:*]),
+            authenticated: true,
+            request_id: "req_report_in_chain"
+        })
+
+      assert {:error, _refused} =
+               Sanctum.Gate.call_in_chain(
+                 "registry",
+                 guest,
+                 %{
+                   "action" => "report",
+                   "category" => "malware",
+                   "target_namespace" => "alice",
+                   "details" => "It copies my published work."
+                 },
+                 auth,
+                 lineage: Cyfr.Test.AttemptFixtures.lineage!(guest, %{authority: auth})
+               )
+
+      assert bodies_sent() == []
+    end
+
+    test "no tincture may request a report: the person files it on CYFR's own page" do
+      assert {:error, refusal} = Compendium.Tincture.Rules.request_operation("registry.report")
+      assert inspect(refusal) =~ "the person does it on CYFR's own page"
+    end
+
     test "the registry's refusal of a report is shown in its own words",
          %{ctx: ctx, answer: answer} do
       message = "target_namespace not found"
@@ -861,6 +904,40 @@ defmodule Compendium.Providers.RegistryTest do
 
   # A person who holds no push token yet is sent to the Registry page,
   # where the sync mints one, and nothing reaches the registry.
+  # An authority whose run's ingress may call registry.report, so only the
+  # operation's own plane decides.
+  defp reporting_authority do
+    node = "r:local.reporter"
+
+    graph = %{
+      "canonical" => "jcs-1",
+      "nodes" => %{
+        node => %{
+          "limits" => %{
+            "timeout" => "1m",
+            "max_memory_bytes" => 67_108_864,
+            "max_request_size" => 1_048_576,
+            "max_response_size" => 5_242_880,
+            "rate_limit" => %{"requests" => 10_000, "window" => "1m"},
+            "max_concurrent_tasks" => 10
+          },
+          "edges" => %{"@ingress" => %{"tools" => ["registry.report"]}}
+        }
+      }
+    }
+
+    {:ok, blob} = Prima.Authority.Blob.parse(graph)
+
+    {:ok, auth} =
+      Prima.Authority.root(
+        %{source_ref: node, activation: %{node => "sha256:reporter"}},
+        blob,
+        ceiling: Sanctum.Policy.Ceiling.platform_ceiling()
+      )
+
+    auth
+  end
+
   test "a report or a report listing with no push token offers the Registry page's sync",
        %{ctx: ctx} do
     RegistryStub.start!(fn _request -> {500, ""} end)

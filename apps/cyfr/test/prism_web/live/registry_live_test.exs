@@ -895,13 +895,18 @@ defmodule PrismWeb.RegistryLiveTest do
       view = manage!(conn, "acme.dev")
       render_click(view, "ask-revoke", %{"id" => @token["id"]})
 
+      # The owner's words (registry.tokens_revoke's declaration), naming
+      # the token: the page writes none of its own.
       assert ask_card(view) == %{
-               title: "Revoke this push token?",
+               title: "Revoke the push token #{@token["id"]}?",
                sentence:
-                 "Anything publishing with it to acme.dev stops being able to. If it is the " <>
+                 "Anything publishing with it to its namespace stops being able to. If it is the " <>
                    "token this CYFR holds, sync your push tokens again afterwards.",
-               label: "Revoke token"
+               label: "Revoke the push token"
              }
+
+      assert %{sentence: sentence} = Sanctum.Catalog.words("registry.tokens_revoke")
+      assert ask_card(view).sentence == sentence
 
       refute_received {:registry_request, %{method: "DELETE"}}
 
@@ -910,8 +915,9 @@ defmodule PrismWeb.RegistryLiveTest do
       assert delete.path == "/v1/namespaces/acme.dev/tokens/#{@token["id"]}"
       assert bearer?(delete, "cyfr_pt_acme")
 
+      # What the owner answered it revoked, and under which namespace.
       Prima.Test.Wait.wait_until(
-        fn -> render(view) =~ "Push token revoked." end,
+        fn -> render(view) =~ "Revoked push token #{@token["id"]} of acme.dev." end,
         5_000,
         "the revoke's answer"
       )
@@ -924,10 +930,26 @@ defmodule PrismWeb.RegistryLiveTest do
       view = manage!(conn, "acme.dev")
       render_click(view, "ask-revoke", %{"id" => @token["id"]})
 
-      assert %{title: "Revoke this push token?"} = ask_card(view)
+      assert %{title: "Revoke the push token " <> _} = ask_card(view)
       view |> element(~s(#system-layer [data-test="prompt-dismiss"]), "Cancel") |> render_click()
 
       assert ask_card(view) == nil
+      refute_received {:registry_request, %{method: "DELETE"}}
+    end
+
+    test "a revoke asked under one namespace and confirmed after another is managed sends nothing",
+         %{conn: conn, user: user} do
+      managed!(user, &no_change/1)
+      view = manage!(conn, "acme.dev")
+      render_click(view, "ask-revoke", %{"id" => @token["id"]})
+
+      render_click(view, "manage", %{"slug" => user.namespace})
+      render_async(view, 5_000)
+      answer_ask(view)
+
+      assert render(view) =~
+               "The namespace being managed changed since you were asked, so nothing was done."
+
       refute_received {:registry_request, %{method: "DELETE"}}
     end
 
@@ -1016,18 +1038,23 @@ defmodule PrismWeb.RegistryLiveTest do
       render_click(view, "ask-remove", %{"handle" => "bob"})
 
       assert ask_card(view) == %{
-               title: "Remove bob?",
+               title: "Remove the member bob?",
                sentence:
-                 "They stop being a member of acme.dev, and every push token they made for it " <>
-                   "is revoked.",
-               label: "Remove member"
+                 "They stop being a member of the namespace, and every push token they made for " <>
+                   "it is revoked.",
+               label: "Remove the member"
              }
 
       refute_received {:registry_request, %{method: "DELETE"}}
 
       answer_ask(view)
       assert sent("DELETE").path == "/v1/namespaces/acme.dev/members/bob"
-      Prima.Test.Wait.wait_until(fn -> render(view) =~ "Removed bob." end, 5_000, "the removal")
+
+      Prima.Test.Wait.wait_until(
+        fn -> render(view) =~ "Removed bob from acme.dev." end,
+        5_000,
+        "the removal"
+      )
     end
 
     test "a change the registry refuses says why, and the members stay as read",

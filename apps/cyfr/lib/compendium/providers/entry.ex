@@ -248,6 +248,8 @@ defmodule Compendium.Providers.Entry do
         ),
         # Reverts a bundled entry's local edits to exactly what the
         # release shipped — destructive to the edits, mirror of aqua.reset.
+        # Its words are the one sentence every page and the command line
+        # show of it, and its answer names what it replaced.
         Operation.new(
           "entry",
           "reset",
@@ -260,7 +262,14 @@ defmodule Compendium.Providers.Entry do
           ],
           kind: :destructive,
           planes: [:external],
-          permission: :entry_manage
+          permission: :entry_manage,
+          destroys: "reference",
+          words: %{
+            title: "Reset",
+            sentence:
+              "Its edited copy is replaced by the version CYFR ships, and every edit made to it is lost.",
+            labels: %{"replaced" => "Replaced"}
+          }
         ),
         Operation.new(
           "entry",
@@ -676,7 +685,13 @@ defmodule Compendium.Providers.Entry do
       case Registry.reset(ctx, cref.name, cref.version, cref.namespace, cref.kind) do
         {:ok, :reset} ->
           broadcast_entries_changed(ctx)
-          {:ok, %{status: "reset", reference: reference}}
+
+          {:ok,
+           %{
+             status: "reset",
+             reference: reference,
+             replaced: "its edited copy, by the version CYFR ships"
+           }}
 
         {:error, :not_found} ->
           {:error, {:not_found, "Entry", reference}}

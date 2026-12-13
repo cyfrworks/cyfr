@@ -436,14 +436,20 @@ defmodule PrismWeb.CompendiumLiveTest do
     assert html =~ ~r/>\s*bundled\s*</
     refute has_element?(view, ~s(button[phx-click="ask_remove"]))
 
-    # Reset asks first, naming the copy by its name and version.
+    # Reset asks first, naming the copy by its name and version, in the
+    # owner's words (entry.reset's declaration), which the page writes none
+    # of.
     view |> element(@reset, "Reset") |> render_click()
 
     assert ask_card(view) == %{
-             title: "Reset shelf-tool 1.0.0 to the shipped version?",
-             sentence: "Any edits to it are lost.",
-             label: "Reset to shipped"
+             title: "Reset shelf-tool 1.0.0?",
+             sentence:
+               "Its edited copy is replaced by the version CYFR ships, and every edit made to it is lost.",
+             label: "Reset"
            }
+
+    assert %{sentence: sentence} = Sanctum.Catalog.words("entry.reset")
+    assert ask_card(view).sentence == sentence
   end
 
   test "Reset restores the shipped bytes over an edit", %{conn: conn, ctx: ctx} do
@@ -452,7 +458,10 @@ defmodule PrismWeb.CompendiumLiveTest do
 
     {view, _html} = expanded_html(conn)
     render_click(view, "reset", %{"ref" => "r:local.shelf-tool:1.0.0"})
-    assert render(view) =~ "Reset shelf-tool 1.0.0 to the shipped version"
+
+    # What it replaced, as the owner answered it.
+    assert render(view) =~
+             "Reset shelf-tool 1.0.0: replaced its edited copy, by the version CYFR ships."
 
     # The edit is gone; the copy matches the shipped version again, and a
     # fresh mount agrees.
@@ -501,6 +510,56 @@ defmodule PrismWeb.CompendiumLiveTest do
 
     assert {:ok, %{version: "1.1.0"}} =
              Compendium.Registry.get_latest(ctx, "shelf-tool", "local", "r")
+  end
+
+  # A pull's receipt is the owner's answer: the reference it resolved, and
+  # a dependency it could not pull said as a warning beside what it did
+  # pull, never a bare success.
+  test "a pull that could not pull one dependency says so beside what it pulled", %{conn: conn} do
+    {view, _html} = expanded_html(conn)
+
+    send(
+      view.pid,
+      {:pull_complete, "r:acme.weather",
+       {:ok,
+        %{
+          status: "pulled",
+          entry_ref: "r:acme.weather:1.2.0",
+          pulled_dependencies: ["r:acme.http:1.0.0"],
+          failed_pulls: ["r:acme.geo:2.0.0"],
+          optional_missing: []
+        }}}
+    )
+
+    assert has_element?(view, ~s([data-test="pull-receipt"]), "Pulled weather 1.2.0.")
+    assert has_element?(view, ~s([data-test="pull-receipt-pulled"]), "http 1.0.0")
+
+    assert has_element?(
+             view,
+             ~s([data-test="pull-receipt-failed"][role="alert"]),
+             "Could not pull its dependency geo 2.0.0"
+           )
+  end
+
+  test "a list of entries that cannot be read is said as that, never as no entries", %{
+    conn: conn
+  } do
+    {view, _html} = expanded_html(conn)
+
+    {_html, _log} =
+      ExUnit.CaptureLog.with_log(fn ->
+        Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unread")
+
+        try do
+          send(view.pid, %Cyfr.Bus.Entries{})
+          render(view)
+        after
+          Arca.Repo.query!("ALTER TABLE entries_unread RENAME TO entries")
+        end
+      end)
+
+    assert has_element?(view, ~s([data-test="entries-refusal"][role="alert"]))
+    refute render(view) =~ "No entries found"
   end
 
   # A release that ships 1.1.0 and retires 1.0.0 from the bundle: the

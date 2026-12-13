@@ -966,6 +966,27 @@ defmodule PrismWeb.EntryLiveTest do
              |> has_element?()
     end
 
+    test "answers that cannot be read are said as that, never as nothing declared", %{
+      conn: conn
+    } do
+      {_html, _log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          Arca.Repo.query!("ALTER TABLE question_answers RENAME TO question_answers_unread")
+
+          try do
+            {view, html} = mount_athanor(conn, @page)
+            send(self(), {:view, view, html})
+          after
+            Arca.Repo.query!("ALTER TABLE question_answers_unread RENAME TO question_answers")
+          end
+        end)
+
+      assert_received {:view, view, html}
+      assert has_element?(view, ~s([data-test="permissions-refusal"][role="alert"]))
+      assert html =~ "Your answers for it could not be read"
+      refute has_element?(view, ~s([data-test="permission"]))
+    end
+
     test "sets an answer for anyone before any question, changes it, and removes it", %{
       conn: conn,
       person: person

@@ -450,6 +450,10 @@ defmodule PrismWeb.AquaLiveTest do
       assert versions_held(ctx, "kanban") == ["1.0.0"]
       refute has_element?(view, offer)
 
+      # What the pull pulled is said below the offers, as its owner
+      # answered it, once its row has gone.
+      assert has_element?(view, ~s(#aqua-canvases [data-test="pull-receipt"]), "Pulled kanban 1.0.0.")
+
       for key <- ["daily", "workspace"],
           do: assert({"t:local.kanban", "kanban"} in canvas_choices(view, key), key)
 
@@ -2349,12 +2353,25 @@ defmodule PrismWeb.AquaLiveTest do
         }
       })
 
-      # The install task answers under the focus it started with.
+      # The install task answers under the focus it started with, with the
+      # owner's receipt: the version it resolved and a dependency it could
+      # not pull, which the page says as a warning.
       tag = CyfrWeb.ContextGuard.capture(:sys.get_state(view.pid).socket)
-      send(view.pid, {:brain_installed, tag, ref, {:ok, %{}}})
+
+      send(
+        view.pid,
+        {:brain_installed, tag, ref,
+         {:ok, %{entry_ref: "r:local.openai:1.0.0", failed_pulls: ["r:local.tokenizer:2.0.0"]}}}
+      )
 
       html = settled_render(view)
-      assert html =~ "Installed #{ref}."
+      assert html =~ "Pulled openai 1.0.0."
+
+      assert has_element?(
+               view,
+               ~s(#aqua-card-aqua [data-test="pull-receipt-failed"][role="alert"]),
+               "Could not pull its dependency tokenizer 2.0.0"
+             )
       refute has_element?(view, "#aqua-card-aqua", "not installed here yet")
       assert has_element?(view, "#aqua-card-aqua", "the model has no key yet")
       refute has_element?(view, "#aqua-card-aqua button[phx-click=install_brain]")

@@ -53,7 +53,8 @@ defmodule PrismWeb.CompendiumLive do
       |> assign(:pulling, MapSet.new())
       |> assign(:installed_refs, MapSet.new())
       |> assign(:installed_digests, %{})
-      |> assign(:pull_results, %{})
+      |> assign(:pull_receipt, nil)
+      |> assign(:entries_refusal, nil)
       |> assign(:progress_log, [])
       |> assign(:progress_id, nil)
       |> assign(:task_timeouts, %{})
@@ -135,9 +136,11 @@ defmodule PrismWeb.CompendiumLive do
      |> assign(:search_results, nil)
      |> assign(:search_note, nil)
      |> assign(:search_registry_empty, false)
-     |> assign(:search_expanded, nil)
-     |> assign(:pull_results, %{})}
+     |> assign(:search_expanded, nil)}
   end
+
+  def handle_event("dismiss_receipt", _params, socket),
+    do: {:noreply, assign(socket, :pull_receipt, nil)}
 
   def handle_event("toggle_search_expand", %{"name" => name}, socket) do
     current = socket.assigns.search_expanded
@@ -247,12 +250,16 @@ defmodule PrismWeb.CompendiumLive do
      })}
   end
 
+  # The ask and what follows are the owner's words (`entry.reset`'s
+  # declaration and answer): the page writes none of its own.
   def handle_event("ask_reset", %{"ref" => ref}, socket) do
+    %{title: title, sentence: sentence} = Sanctum.Catalog.words("entry.reset")
+
     {:noreply,
      SystemLayer.ask(socket, %{
-       title: "Reset #{named(ref)} to the shipped version?",
-       sentence: "Any edits to it are lost.",
-       label: "Reset to shipped",
+       title: "#{title} #{named(ref)}?",
+       sentence: sentence,
+       label: title,
        event: "reset",
        params: %{"ref" => ref}
      })}
@@ -345,12 +352,12 @@ defmodule PrismWeb.CompendiumLive do
 
   def handle_event("reset", %{"ref" => ref}, socket) do
     case call_tool(socket, "entry", %{"action" => "reset", "reference" => ref}) do
-      {:ok, _} ->
+      {:ok, %{replaced: replaced}} ->
         {:noreply,
          socket
          |> collapse()
          |> fetch_entries()
-         |> put_flash(:info, "Reset #{named(ref)} to the shipped version")}
+         |> put_flash(:info, "Reset #{named(ref)}: replaced #{replaced}.")}
 
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, "Failed to reset: " <> error_message(reason))}
@@ -428,11 +435,10 @@ defmodule PrismWeb.CompendiumLive do
      socket
      |> assign(:pulling, MapSet.delete(socket.assigns.pulling, ref))
      |> clear_pull_timeout_when_idle()
-     |> assign(:pull_results, Map.put(socket.assigns.pull_results, ref, {:ok, result}))
+     |> assign(:pull_receipt, PrismWeb.PullReceipt.read(result))
      |> assign(:progress_id, nil)
      |> assign(:progress_log, [])
-     |> fetch_entries()
-     |> put_flash(:info, "Pulled #{named(ref)}. " <> @kept_words)}
+     |> fetch_entries()}
   end
 
   def handle_info({:pull_complete, ref, {:error, reason}}, socket) do
@@ -442,7 +448,6 @@ defmodule PrismWeb.CompendiumLive do
      socket
      |> assign(:pulling, MapSet.delete(socket.assigns.pulling, ref))
      |> clear_pull_timeout_when_idle()
-     |> assign(:pull_results, Map.put(socket.assigns.pull_results, ref, {:error, reason}))
      |> assign(:progress_id, nil)
      |> assign(:progress_log, [])
      |> put_flash(:error, "Failed to pull #{named(ref)}: #{error_message(reason)}")}
@@ -588,14 +593,12 @@ defmodule PrismWeb.CompendiumLive do
     args = %{"action" => "list", "limit" => 1000}
     args = if assigns.kind_filter, do: Map.put(args, "kind", assigns.kind_filter), else: args
 
-    all_entries =
+    # A list that could not be read is said as that, never drawn as an
+    # athanor holding nothing.
+    {all_entries, refusal} =
       case call_tool(socket, "entry", args) do
-        {:ok, %{entries: list}} ->
-          list
-
-        other ->
-          Logger.warning("[CompendiumLive] entry list failed: #{inspect(other)}")
-          []
+        {:ok, %{entries: list}} -> {list, nil}
+        {:error, reason} -> {[], error_message(reason)}
       end
 
     # Group versions under name-level refs
@@ -608,6 +611,7 @@ defmodule PrismWeb.CompendiumLive do
 
     socket
     |> assign(:all_entries, all_entries)
+    |> assign(:entries_refusal, refusal)
     |> assign(:installed_refs, installed_refs)
     |> assign(:installed_digests, installed_digests)
     |> assign(:entry_groups, groups)
@@ -820,6 +824,21 @@ defmodule PrismWeb.CompendiumLive do
         <p data-glossary="compendium">{Prima.Glossary.sentence(:compendium)}</p>
         <p data-glossary="entry">{Prima.Glossary.sentence(:entry)}</p>
         <p data-glossary="reference">{Prima.Glossary.sentence(:reference)}</p>
+      </div>
+
+      <div
+        :if={@pull_receipt}
+        class="flex items-start justify-between gap-3 rounded-lg border border-gray-800 bg-gray-900/60 px-4 py-3 text-sm text-gray-300"
+      >
+        <PrismWeb.PullReceipt.receipt receipt={@pull_receipt}>{kept_words()}</PrismWeb.PullReceipt.receipt>
+        <button
+          type="button"
+          phx-click="dismiss_receipt"
+          aria-label="Dismiss"
+          class="text-gray-500 hover:text-gray-300"
+        >
+          &times;
+        </button>
       </div>
 
       <!-- Registry Search -->
@@ -1061,7 +1080,16 @@ defmodule PrismWeb.CompendiumLive do
 
       <div :if={@loading} class="text-center text-gray-500 py-12">Loading...</div>
 
-      <div :if={!@loading && @entries == []} class="py-8">
+      <p
+        :if={!@loading && @entries_refusal}
+        role="alert"
+        data-test="entries-refusal"
+        class="py-8 text-sm text-red-400"
+      >
+        Your entries could not be read: {@entries_refusal}
+      </p>
+
+      <div :if={!@loading && !@entries_refusal && @entries == []} class="py-8">
         <.empty_state message="No entries found" />
       </div>
 

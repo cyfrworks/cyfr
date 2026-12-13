@@ -409,6 +409,51 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     assert Arca.Test.UnitFixtures.unit_exists?(ctx, tincture, "index.html")
   end
 
+  # A tincture shared and then uninstalled takes its shares with it: the
+  # removal names each before the person confirms, and the uninstall
+  # revokes them, so a person it was shared with no longer has it listed.
+  test "uninstalling a tincture's last version names its share and revokes it: Shared with you no longer lists it" do
+    n = System.unique_integer([:positive])
+    {owner, owner_user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
+    owner = %{owner | athanor_id: Sanctum.Test.People.athanor!(owner_user).id}
+
+    {visitor, visitor_user} =
+      Sanctum.TestContext.person!(%{
+        Sanctum.TestContext.local(:prism)
+        | user_id: "local|local|visitor-#{n}",
+          namespace: "visitor#{n}"
+      })
+
+    visitor = %{visitor | athanor_id: Sanctum.Test.People.athanor!(visitor_user).id}
+
+    tincture =
+      Arca.Test.UnitFixtures.tenant_entry!(owner, "t", "local", "shared-shelf", "1.0.0",
+        manifest: %{"name" => "shared-shelf", "version" => "1.0.0", "tincture" => %{}},
+        files: [{"index.html", "<p>shelf</p>"}]
+      )
+
+    {:ok, _} = Compendium.Registry.register_from_arca(owner, tincture)
+
+    {:ok, share} =
+      Sanctum.TestContext.confirming(
+        owner,
+        &Sanctum.Shares.create(&1, %{tincture: "t:local.shared-shelf", audience: "everyone"})
+      )
+
+    share_id = share.id
+    assert {:ok, [%{id: ^share_id}]} = Sanctum.Shares.offered(visitor)
+
+    ref = "t:local.shared-shelf:1.0.0"
+    {:ok, preview} = Compendium.removal_preview(owner, ref)
+    assert %{id: share_id, kind: "share", name: "with everyone"} in preview.related
+    assert "Its share with everyone is revoked, so no one visits it through it." in preview.sentences
+
+    assert {:ok, %{removed_with: removed}} = delete(owner, ref, shown(owner, ref))
+    assert %{kind: "share", name: "with everyone"} in removed
+
+    assert {:ok, []} = Sanctum.Shares.offered(visitor)
+  end
+
   # The uninstall reaches every registration of its component, however
   # many the athanor holds.
   test "a feed behind a thousand other schedules is named and removed too", %{ctx: ctx} do

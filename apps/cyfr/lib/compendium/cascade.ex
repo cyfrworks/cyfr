@@ -4,10 +4,12 @@
 defmodule Compendium.Cascade do
   @moduledoc """
   What a person's uninstall of an entry's last version takes with it: the
-  schedules and feeds of its kind, publisher and name are removed and its
-  webhooks revoked, so removing `t:alice.weather` leaves
-  `r:alice.weather`'s registrations alone. A webhook targets a reagent
-  (`r:`), so a tincture's removal disables none. Vault entries remain. A
+  schedules and feeds of its kind, publisher and name are removed, its
+  webhooks revoked and a tincture's shares revoked, so removing
+  `t:alice.weather` leaves `r:alice.weather`'s registrations alone. A
+  webhook targets a reagent (`r:`), so a tincture's removal disables none;
+  a share offers a tincture, so a reagent's removal revokes none. Vault
+  entries remain. A
   registration whose removal is refused is logged by its id and the
   reason, and the uninstall still completes.
 
@@ -28,7 +30,7 @@ defmodule Compendium.Cascade do
 
   @root hd(Prima.EntryPath.base_prefix())
 
-  @typedoc "A schedule, feed or webhook, by its kind and its name."
+  @typedoc "A schedule, feed, webhook or share, by its kind and its name."
   @type registration :: %{kind: String.t(), name: String.t()}
 
   @typedoc "A registration as the person is shown it: its id beside its kind and name."
@@ -44,14 +46,16 @@ defmodule Compendium.Cascade do
   @doc """
   What uninstalling the release `reference` names would take with it:
   nothing while another version of its kind, publisher and name remains
-  (`last: false`); otherwise its name's schedules, feeds and enabled
-  webhooks, each by its id, kind and name, which `name_removed/3` removes
-  once the release is gone. A release the delete would refuse
+  (`last: false`); otherwise its name's schedules, feeds, enabled
+  webhooks and a tincture's active shares (named by their audience,
+  `Sanctum.Shares.of_tincture/3`), each by its id, kind and name, which
+  `name_removed/3` removes once the release is gone. A release the delete would refuse
   (`Compendium.Registry.removable/5`: not here, or shipped) is refused
   the same way, naming nothing. `sentences` says it, as the store will do it:
   a schedule or feed is deleted, a webhook is revoked and its name is not
-  used again (`Arca.WebhookStorage`), and a last version's standing
-  answers are forgotten.
+  used again (`Arca.WebhookStorage`), a share is revoked so no one visits
+  the tincture through it, and a last version's standing answers are
+  forgotten.
   """
   @spec related(Context.t(), String.t()) :: {:ok, preview()} | {:error, term()}
   def related(%Context{} = ctx, reference) when is_binary(reference) do
@@ -76,8 +80,13 @@ defmodule Compendium.Cascade do
         name_ref = Prima.EntryRef.build(ref.kind, publisher, ref.name)
 
         with {:ok, schedules} <- schedules_of(ctx, name_ref),
-             {:ok, hooks} <- Sanctum.Webhook.for_entry(ctx, name_ref) do
-          related = Enum.map(schedules, &with_id/1) ++ Enum.map(hooks, &with_id(&1, "webhook"))
+             {:ok, hooks} <- Sanctum.Webhook.for_entry(ctx, name_ref),
+             {:ok, shares} <- shares_of(ctx, ref.kind, publisher, ref.name) do
+          related =
+            Enum.map(schedules, &with_id/1) ++
+              Enum.map(hooks, &with_id(&1, "webhook")) ++
+              Enum.map(shares, &%{id: &1.id, kind: "share", name: &1.audience})
+
           {:ok, %{last: true, related: related, sentences: sentences(true, related)}}
         end
       end
@@ -90,14 +99,15 @@ defmodule Compendium.Cascade do
 
   # A version removed while another remains takes nothing; a name's last
   # version takes its schedules and feeds, revokes its webhooks for good
-  # and forgets the standing answers given for it.
+  # and its shares, and forgets the standing answers given for it.
   defp sentences(false, []),
     do: [
       "It is deleted from this athanor. Its other versions stay, and nothing else goes with it."
     ]
 
   defp sentences(true, related) do
-    {hooks, schedules} = Enum.split_with(related, &(&1.kind == "webhook"))
+    {hooks, rest} = Enum.split_with(related, &(&1.kind == "webhook"))
+    {shares, schedules} = Enum.split_with(rest, &(&1.kind == "share"))
 
     deleted =
       case schedules do
@@ -112,9 +122,17 @@ defmodule Compendium.Cascade do
         _ -> ["Its " <> listed(hooks) <> " are revoked, and their names are not used again."]
       end
 
+    unshared =
+      case shares do
+        [] -> []
+        [_one] -> ["Its " <> listed(shares) <> " is revoked, so no one visits it through it."]
+        _ -> ["Its " <> listed(shares) <> " are revoked, so no one visits it through them."]
+      end
+
     nothing = if related == [], do: ["Nothing else goes with it."], else: []
 
     [deleted | revoked] ++
+      unshared ++
       nothing ++ ["The standing answers given for it in this athanor are forgotten."]
   end
 
@@ -149,7 +167,9 @@ defmodule Compendium.Cascade do
       name_ref = Prima.EntryRef.build(entry.kind, publisher, entry.name)
 
       removed =
-        disable_schedules(ctx, name_ref, shown) ++ disable_webhooks(ctx, name_ref, shown)
+        disable_schedules(ctx, name_ref, shown) ++
+          disable_webhooks(ctx, name_ref, shown) ++
+          revoke_shares(ctx, entry.kind, publisher, entry.name, shown)
 
       Logger.debug(
         "[Compendium.Cascade] Cleaned up name-level state for #{name_ref} (last version removed)"
@@ -173,6 +193,28 @@ defmodule Compendium.Cascade do
         []
     end
   end
+
+  # A tincture's shares, as the share store reads them; a reagent has none.
+  defp shares_of(ctx, "t", publisher, name), do: Sanctum.Shares.of_tincture(ctx, publisher, name)
+  defp shares_of(_ctx, _kind, _publisher, _name), do: {:ok, []}
+
+  # The shares the person was shown, revoked by the share store; what it
+  # revoked is what is said.
+  defp revoke_shares(ctx, "t", publisher, name, shown) do
+    case Sanctum.Shares.revoke_tincture(ctx, publisher, name, shown) do
+      {:ok, revoked} ->
+        Enum.map(revoked, &%{kind: "share", name: &1.audience})
+
+      {:error, reason} ->
+        Logger.warning(
+          "[Compendium.Cascade] share cascade skipped for t:#{publisher}.#{name}: #{inspect(reason)}"
+        )
+
+        []
+    end
+  end
+
+  defp revoke_shares(_ctx, _kind, _publisher, _name, _shown), do: []
 
   # Every schedule and feed of the athanor whose reference or pinned
   # release names the entry's name, its kind included.

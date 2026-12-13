@@ -230,22 +230,20 @@ defmodule PrismWeb.RegistryLive do
   def handle_event("dismiss-issued", _params, socket),
     do: {:noreply, assign(socket, :issued, nil)}
 
+  # A revoke and a removal are asked in the owner's words (each
+  # operation's declared `words`), and the yes takes the namespace the ask
+  # was shown under: one that is no longer the namespace being managed is
+  # refused, nothing sent.
   def handle_event("ask-revoke", %{"id" => id}, socket) do
-    {:noreply,
-     SystemLayer.ask(socket, %{
-       title: "Revoke this push token?",
-       sentence:
-         "Anything publishing with it to #{socket.assigns.managing} stops being able to. If " <>
-           "it is the token this CYFR holds, sync your push tokens again afterwards.",
-       label: "Revoke token",
-       event: "revoke-token",
-       params: %{"id" => id}
-     })}
+    {:noreply, ask_destroy(socket, "registry.tokens_revoke", id, "revoke-token", %{"id" => id})}
   end
 
-  def handle_event("revoke-token", %{"id" => id}, socket) when is_binary(id) do
-    args = %{"slug" => socket.assigns.managing, "token_id" => id}
-    {:noreply, act(socket, :revoke, id, "registry/tokens_revoke", args)}
+  def handle_event("revoke-token", %{"id" => id, "slug" => slug}, socket) when is_binary(id) do
+    {:noreply,
+     shown_namespace(socket, slug, fn socket ->
+       args = %{"slug" => slug, "token_id" => id}
+       act(socket, :revoke, id, "registry/tokens_revoke", args)
+     end)}
   end
 
   def handle_event("add-member", %{"handle" => handle, "role" => role}, socket) do
@@ -271,20 +269,18 @@ defmodule PrismWeb.RegistryLive do
 
   def handle_event("ask-remove", %{"handle" => handle}, socket) do
     {:noreply,
-     SystemLayer.ask(socket, %{
-       title: "Remove #{handle}?",
-       sentence:
-         "They stop being a member of #{socket.assigns.managing}, and every push token they " <>
-           "made for it is revoked.",
-       label: "Remove member",
-       event: "remove-member",
-       params: %{"handle" => handle}
+     ask_destroy(socket, "registry.members_remove", handle, "remove-member", %{
+       "handle" => handle
      })}
   end
 
-  def handle_event("remove-member", %{"handle" => handle}, socket) when is_binary(handle) do
-    args = %{"slug" => socket.assigns.managing, "target_personal_slug" => handle}
-    {:noreply, act(socket, :remove_member, handle, "registry/members_remove", args)}
+  def handle_event("remove-member", %{"handle" => handle, "slug" => slug}, socket)
+      when is_binary(handle) do
+    {:noreply,
+     shown_namespace(socket, slug, fn socket ->
+       args = %{"slug" => slug, "target_personal_slug" => handle}
+       act(socket, :remove_member, handle, "registry/members_remove", args)
+     end)}
   end
 
   # ---- Reporting a namespace ----
@@ -398,9 +394,9 @@ defmodule PrismWeb.RegistryLive do
     |> load_registry()
   end
 
-  defp acted(socket, :revoke, _id, {:ok, _}) do
+  defp acted(socket, :revoke, _id, {:ok, %{revoked: id, namespace: slug}}) do
     socket
-    |> put_flash(:info, "Push token revoked.")
+    |> put_flash(:info, "Revoked push token #{id} of #{slug}.")
     |> load_managed()
   end
 
@@ -410,14 +406,39 @@ defmodule PrismWeb.RegistryLive do
   defp acted(socket, :update_member, handle, {:ok, _}),
     do: socket |> put_flash(:info, "Changed #{handle}'s role.") |> load_managed()
 
-  defp acted(socket, :remove_member, handle, {:ok, _}) do
+  defp acted(socket, :remove_member, _handle, {:ok, %{removed: handle, namespace: slug}}) do
     socket
-    |> put_flash(:info, "Removed #{handle}.")
+    |> put_flash(:info, "Removed #{handle} from #{slug}.")
     |> load_managed()
   end
 
   defp acted(socket, act, _reference, {:error, err}),
     do: put_flash(socket, :error, "#{failed(act)} failed: #{error_message(err)}")
+
+  # The ask of a destroying act, in its owner's declared words: the title
+  # followed by the name of what goes, and the sentence. The namespace
+  # being managed rides on the yes.
+  defp ask_destroy(socket, operation, named, event, params) do
+    %{title: title, sentence: sentence} = Sanctum.Catalog.words(operation)
+
+    SystemLayer.ask(socket, %{
+      title: "#{title} #{named}?",
+      sentence: sentence,
+      label: title,
+      event: event,
+      params: Map.put(params, "slug", socket.assigns.managing)
+    })
+  end
+
+  defp shown_namespace(%{assigns: %{managing: slug}} = socket, slug, act), do: act.(socket)
+
+  defp shown_namespace(socket, _shown, _act),
+    do:
+      put_flash(
+        socket,
+        :error,
+        "The namespace being managed changed since you were asked, so nothing was done."
+      )
 
   defp failed(:deprecate), do: "Deprecate"
   defp failed(:yank), do: "Yank"

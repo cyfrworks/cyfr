@@ -339,6 +339,50 @@ defmodule Sanctum.Shares do
     end
   end
 
+  @doc """
+  The active shares of the tincture `publisher` and `name` in the
+  context's athanor, each `%{id, audience}` by its audience's words
+  ("with everyone", "with one chat"): what uninstalling the tincture's
+  last version takes with it, read before the person confirms
+  (`Compendium.Cascade.related/2`). A store that cannot answer is
+  `{:error, :unavailable}`, never a shorter list.
+  """
+  @spec of_tincture(Context.t(), String.t(), String.t()) ::
+          {:ok, [%{id: String.t(), audience: String.t()}]} | {:error, term()}
+  def of_tincture(%Context{} = ctx, publisher, name)
+      when is_binary(publisher) and is_binary(name) do
+    with {:ok, shares} <- unavailable(Store.list(Context.actor(ctx))) do
+      {:ok,
+       for(
+         %{status: "active", publisher: ^publisher, name: ^name} = share <- shares,
+         do: %{id: share.id, audience: audience_words(share)}
+       )}
+    end
+  end
+
+  defp audience_words(%{audience: "everyone"}), do: "with everyone"
+  defp audience_words(_thread), do: "with one chat"
+
+  @doc """
+  Revoke the active shares among `only` of the tincture `publisher` and
+  `name` in the context's athanor: the uninstall of its last version,
+  which the gate admitted (`Compendium.Cascade.name_removed/3`), takes the
+  shares its person was shown, and a share made since stays. Each revoked
+  share is announced and its visits end as `revoke/3`'s do. Answers the
+  shares revoked, each as `of_tincture/3` names it.
+  """
+  @spec revoke_tincture(Context.t(), String.t(), String.t(), [String.t()]) ::
+          {:ok, [%{id: String.t(), audience: String.t()}]} | {:error, term()}
+  def revoke_tincture(%Context{} = ctx, publisher, name, only)
+      when is_binary(publisher) and is_binary(name) and is_list(only) do
+    with {:ok, named} <- of_tincture(ctx, publisher, name),
+         {:ok, revoked} <- Store.revoke_tincture(Context.actor(ctx), publisher, name, only) do
+      Enum.each(revoked.share_ids, &announce(ctx.instance, ctx, :revoked, &1))
+      frames_revoked(ctx.instance, revoked.frames)
+      {:ok, Enum.filter(named, &(&1.id in revoked.share_ids))}
+    end
+  end
+
   defp revoke_as_shown(ctx, share_id, expected) do
     case Store.revoke(Context.actor(ctx), share_id, expected) do
       {:error, :conflict} -> {:error, {:conflict, @revoke_conflict}}
