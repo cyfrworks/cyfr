@@ -134,10 +134,6 @@ defmodule Arca.SeatSeamTest do
        "one of a pair's two people's open pairs counted by that person's own seats, " <>
          "which may be pairs the caller never joined; bound: the one person, a count alone",
        [threads: [:kind, :archived_at, :athanor_id, :user_id, :status]]},
-    "Arca.SharedThreadMembers.ended/1" =>
-      {:cleanup,
-       "the one thread the leave locked, read for any seat left; bound: that thread's id",
-       [thread_members: [:thread_id, :status]]},
     "Arca.SharedThreadMembers.last?/2" =>
       {:cleanup,
        "the one thread the leave or its read locked, read for any seat but the leaver's; " <>

@@ -457,11 +457,12 @@ defmodule Arca.SharedThreadMembers do
               {:error, :moved}
 
             true ->
+              # The last seat's leave ends the thread: `last` was read
+              # under this lock, and nothing seats anyone while it holds.
               with {:ok, seat} <- drop(seat_of(thread_id, user_id)) do
                 theirs = SharedThreads.revoke_frames!(thread_id, user_id: user_id)
-                ended = ended(thread)
-                all = if ended, do: SharedThreads.closed!(thread_id), else: []
-                {:ok, %{seat: seat, ended: ended, revoked: Enum.sort(theirs ++ all)}}
+                all = if last, do: SharedThreads.closed!(thread_id), else: []
+                {:ok, %{seat: seat, ended: last, revoked: Enum.sort(theirs ++ all)}}
               end
           end
       end
@@ -471,8 +472,8 @@ defmodule Arca.SharedThreadMembers do
   def leave(%Prima.Actor{}, _thread_id, _user_id, _last), do: {:error, :cross_tenant}
 
   # Whether `user_id`, seated in the open thread, is the last seated
-  # there, so their leave ends it (`ended/1`), read under the lock the
-  # leave takes.
+  # there, so their leave ends it, read under the lock the leave and its
+  # read take.
   # arca:unscoped-ok a leave's own read: the one thread it locked, read by its id.
   defp last?(%Thread{archived_at: nil, id: id}, user_id) do
     not Arca.Repo.exists?(
@@ -483,17 +484,6 @@ defmodule Arca.SharedThreadMembers do
   end
 
   defp last?(%Thread{}, _user_id), do: false
-
-  # The thread the leave holds, ended when no one is seated in it any
-  # longer: a leave's cleanup, bounded by the one thread it locked.
-  # arca:unscoped-ok a leave's cleanup: the one thread it locked, read by its id.
-  defp ended(%Thread{archived_at: nil, id: id}) do
-    not Arca.Repo.exists?(
-      from(m in SharedThreadMember, where: m.thread_id == ^id and m.status == "active")
-    )
-  end
-
-  defp ended(%Thread{}), do: false
 
   @doc """
   Remove the person `user_id`'s seat from the thread, as `by`, who sits
