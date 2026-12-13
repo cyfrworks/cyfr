@@ -43,6 +43,31 @@ defmodule Opus.Programs.McpCallTest do
              )
   end
 
+  test "a tool's result the server marked an error is its own words, as its error is" do
+    marked = fn content ->
+      run(
+        fn req, _ -> response(req["id"], %{"isError" => true, "content" => content}) end,
+        {:tool, "t", %{}}
+      )
+    end
+
+    assert {:error, {:outside_error, "no such repo\n[image]"}} =
+             marked.([
+               %{"type" => "text", "text" => "no such repo"},
+               %{"type" => "image", "data" => "AAAA", "mimeType" => "image/png"}
+             ])
+
+    for none <- [[], nil] do
+      assert {:error, {:outside_error, "the server marked its answer an error"}} = marked.(none)
+    end
+
+    assert {:ok, %{"isError" => false}} =
+             run(
+               fn req, _ -> response(req["id"], %{"isError" => false, "content" => []}) end,
+               {:tool, "t", %{}}
+             )
+  end
+
   test "a refusal of the backends service and an era signal pass as they are read" do
     assert {:backends_refused, :lapsed, "b1"} =
              run(fn _req, _ -> {:backends_refused, :lapsed, "b1"} end, {:tool, "t", %{}})

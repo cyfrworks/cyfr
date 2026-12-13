@@ -677,7 +677,8 @@ defmodule Opus.Programs.Mcp do
 
   @doc """
   One call's round trips through `exchange`, from the call's task: a
-  `tools/call`, or the read of an offering (`resources/list` with
+  `tools/call`, whose result the server marked an error (`isError`)
+  answers `{:error, {:outside_error, words}}`, or the read of an offering (`resources/list` with
   `resources/templates/list`, each to its last page, `prompts/list` to its
   last page, `resources/read`, `prompts/get`). Its requests carry the ids
   from `first_id` upward, at most `requests/1` of them; each waits
@@ -709,7 +710,7 @@ defmodule Opus.Programs.Mcp do
         "arguments" => arguments || %{}
       })
 
-    answered(run.name, request, run.exchange.(request, run.timeout_ms))
+    run.name |> answered(request, run.exchange.(request, run.timeout_ms)) |> tool_answer()
   end
 
   defp upstream_asked(run, {:resources, :list}) do
@@ -737,6 +738,21 @@ defmodule Opus.Programs.Mcp do
     with {:ok, result, _run} <- read_request(run, "prompts/get", params, run.timeout_ms),
          do: {:ok, result}
   end
+
+  # A tool's result the server marked an error (`isError`) is its refusal,
+  # in its own words as `server_error/1` tags them: the result's text
+  # blocks, each other block named by its type.
+  defp tool_answer({:ok, %{"isError" => true} = result}),
+    do: {:error, {:outside_error, error_words(result["content"])}}
+
+  defp tool_answer(answer), do: answer
+
+  defp error_words([_ | _] = blocks), do: Enum.map_join(blocks, "\n", &block_words/1)
+  defp error_words(_none), do: "the server marked its answer an error"
+
+  defp block_words(%{"type" => "text", "text" => text}) when is_binary(text), do: text
+  defp block_words(%{"type" => type}) when is_binary(type), do: "[#{type}]"
+  defp block_words(_block), do: "[content]"
 
   defp read_listing(run, {method, key}),
     do:
