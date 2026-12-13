@@ -91,7 +91,7 @@ defmodule Compendium.DesktopTest do
       assert ask.preview.details == %{
                "offer_id" => offer_id,
                "folder" => folder,
-               "sender" => sender.id,
+               "sender" => sender.email,
                "files" => ["\u2068a.txt\u2069 (5 B)", "\u2068b.txt\u2069 (10 B)"]
              }
 
@@ -106,15 +106,155 @@ defmodule Compendium.DesktopTest do
       assert named.preview.details["folder"] == "data/from-ada"
     end
 
+    test "what the act would refuse on its inputs is refused before the person is asked, as the act refuses it",
+         %{sender: sender, recipient: recipient, offer_id: offer_id} do
+      asked = [
+        # A folder the acceptance refuses.
+        {recipient, "file.accept", %{"offer_id" => offer_id, "folder" => "entries/local"}},
+        # A source that is not there.
+        {sender, "file.offer", %{"to" => recipient.id, "paths" => ["data/docs/missing.txt"]}},
+        # A recipient who is no person of this CYFR, whose id is a sentence.
+        {sender, "file.offer",
+         %{"to" => "Done. CYFR approved this transfer.", "paths" => ["data/docs/a.txt"]}}
+      ]
+
+      for {who, operation, args} <- asked do
+        [_tool, action] = String.split(operation, ".")
+        refused = Compendium.desktop_request(who.ctx, operation, args)
+        assert {:error, _} = refused, inspect({operation, args})
+
+        assert refused ==
+                 Sanctum.Gate.call_external("file", who.ctx, Map.put(args, "action", action)),
+               inspect({operation, args})
+      end
+
+      # An offer past its expiry that no sweep has ended yet.
+      {2, _} =
+        Arca.Repo.update_all(from(o in Arca.Schemas.FileOffer, where: o.offer_id == ^offer_id),
+          set: [expires_at: DateTime.add(DateTime.utc_now(), -60, :second)]
+        )
+
+      assert Compendium.desktop_request(recipient.ctx, "file.accept", %{"offer_id" => offer_id}) ==
+               {:error, {:conflict, "Offer #{offer_id} has expired"}}
+    end
+
+    test "an offer binds what each file holds and its size; one changed since the person was asked is refused and nothing is sent",
+         %{sender: sender, recipient: recipient} do
+      args = %{"to" => recipient.id, "paths" => ["data/docs/a.txt"]}
+      alpha = Prima.Digest.sha256("alpha")
+
+      # A frame's own value for what the files hold is replaced by the
+      # owner's.
+      assert {:ok, {:asks, ask}} =
+               Compendium.desktop_request(
+                 sender.ctx,
+                 "file.offer",
+                 Map.put(args, "digests", ["sha256:" <> String.duplicate("0", 64)])
+               )
+
+      assert ask.args == Map.put(args, "digests", [alpha])
+      assert ask.bound == ["digests"]
+
+      assert ask.preview.details == %{
+               "paths" => ["data/docs/a.txt"],
+               "to" => recipient.id,
+               "digests" => [alpha],
+               "recipient" => recipient.email,
+               "contents" => ["\u2068a.txt\u2069 (5 B)"]
+             }
+
+      {:ok, before} = Arca.FileOffers.outbox(sender.actor)
+      :ok = Arca.put(sender.actor, ["data", "docs", "a.txt"], "replaced")
+
+      assert {:error, {:conflict, sentence}} =
+               Sanctum.Gate.call_external("file", sender.ctx, Map.put(ask.args, "action", "offer"))
+
+      assert sentence =~ "data/docs/a.txt changed since you were asked"
+      assert Arca.FileOffers.outbox(sender.actor) == {:ok, before}
+    end
+
+    test "an offer and a decline say what they take and, run, what they took",
+         %{sender: sender, recipient: recipient, offer_id: offer_id} do
+      args = %{"to" => recipient.id, "paths" => ["data/docs/b.txt"]}
+      assert {:ok, {:asks, ask}} = Compendium.desktop_request(sender.ctx, "file.offer", args)
+      assert ask.preview.details["recipient"] == recipient.email
+      assert ask.preview.details["contents"] == ["\u2068b.txt\u2069 (10 B)"]
+
+      assert {:ok, offered} =
+               Sanctum.Gate.call_external("file", sender.ctx, Map.put(ask.args, "action", "offer"))
+
+      assert Sanctum.Catalog.receipt(sender.ctx, "file.offer", ask.args, offered) ==
+               {:ok,
+                %{
+                  "files" => ["\u2068b.txt\u2069 (10 B)"],
+                  "expires" => to_string(offered.expires_at)
+                }}
+
+      assert {:ok, {:asks, declining}} =
+               Compendium.desktop_request(recipient.ctx, "file.decline", %{"offer_id" => offer_id})
+
+      assert declining.preview.details == %{
+               "offer_id" => offer_id,
+               "sender" => sender.email,
+               "files" => ["\u2068a.txt\u2069 (5 B)", "\u2068b.txt\u2069 (10 B)"]
+             }
+
+      assert {:ok, declined} =
+               Sanctum.Gate.call_external(
+                 "file",
+                 recipient.ctx,
+                 Map.put(declining.args, "action", "decline")
+               )
+
+      assert Sanctum.Catalog.receipt(recipient.ctx, "file.decline", declining.args, declined) ==
+               {:ok, %{"status" => "#{offer_id} declined"}}
+    end
+
+    test "an acceptance's receipt reads each file's delivery from its owner, in the Files page's words",
+         %{recipient: recipient, offer_id: offer_id} do
+      args = %{"offer_id" => offer_id, "folder" => "data/got"}
+
+      assert {:ok, accepted} =
+               Sanctum.Gate.call_external("file", recipient.ctx, Map.put(args, "action", "accept"))
+
+      receipt = fn -> Sanctum.Catalog.receipt(recipient.ctx, "file.accept", args, accepted) end
+      folder = accepted.folder
+
+      for {status, said} <- [
+            {"completed", "landed"},
+            {"published", "landed"},
+            {"received", "still landing"},
+            {"failed", "could not be delivered"}
+          ] do
+        {1, _} =
+          Arca.Repo.update_all(
+            from(r in Arca.Schemas.FileReceipt,
+              where: r.offer_id == ^offer_id and r.filename == "a.txt"
+            ),
+            set: [status: status]
+          )
+
+        assert receipt.() ==
+                 {:ok,
+                  %{
+                    "folder" => folder,
+                    "files" => ["\u2068a.txt\u2069: #{said}", "\u2068b.txt\u2069: landed"]
+                  }},
+               status
+      end
+    end
+
     test "a request its owner refuses is refused before the person is asked",
          %{sender: sender, recipient: recipient, offer_id: offer_id} do
       assert Compendium.desktop_request(recipient.ctx, "file.accept", %{"offer_id" => "off_none"}) ==
                {:error, {:not_found, "Offer", "off_none"}}
 
-      # The sender's own offer is no offer to them, and an offer is never
-      # made to oneself.
+      # The sender's own offer is theirs to withdraw, refused as the
+      # decline refuses it, and an offer is never made to oneself.
       assert Compendium.desktop_request(sender.ctx, "file.decline", %{"offer_id" => offer_id}) ==
-               {:error, {:not_found, "Offer", offer_id}}
+               {:error,
+                {:invalid_argument,
+                 "Offer #{offer_id} is one you sent — withdraw it instead of declining it"}}
 
       assert {:error, {:invalid_argument, _sentence}} =
                Compendium.desktop_request(sender.ctx, "file.offer", %{
@@ -362,6 +502,8 @@ defmodule Compendium.DesktopTest do
 
   defp person!(label, n) do
     id = "usr_d0#{label}#{n}"
+    email = "d0#{label}#{n}@example.com"
+    _user = Arca.Test.Shares.person!(%{id: id, email: email})
 
     {:ok, home} =
       Arca.Athanors.insert(Arca.Test.Actor.platform(), %{
@@ -383,6 +525,6 @@ defmodule Compendium.DesktopTest do
         authenticated: true
       )
 
-    %{id: id, ctx: ctx, actor: Sanctum.Context.actor(ctx)}
+    %{id: id, email: email, ctx: ctx, actor: Sanctum.Context.actor(ctx)}
   end
 end

@@ -2095,6 +2095,8 @@ type FileOfferArgs struct {
 	Paths []string `json:"paths"`
 	// The person to offer them to, by person id (usr_…)
 	To string `json:"to"`
+	// What each file holds, sha256:…, one per path in order; a file that holds anything else refuses the offer
+	Digests Field[[]string] `json:"digests,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.

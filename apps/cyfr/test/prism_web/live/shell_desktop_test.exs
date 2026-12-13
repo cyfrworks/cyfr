@@ -17,6 +17,7 @@ defmodule PrismWeb.ShellDesktopTest do
   use PrismWeb.ConnCase, async: false
 
   import Prima.Test.Wait
+  require Ecto.Query
 
   alias Prism.Frames
 
@@ -755,6 +756,69 @@ defmodule PrismWeb.ShellDesktopTest do
       click!(view, "prompt-dismiss")
       refute has_element?(view, prompt())
       refute_push_event(view, "canvas_answer", %{verb: "decided"})
+    end
+
+    test "an offer's card names its recipient as the Files page does and each file with its size, before the press",
+         %{conn: conn, user: user, athanor: athanor} do
+      recipient = test_user()
+      Arca.Test.Shares.thread!([user.user_id, recipient.user_id])
+      own = person(user, athanor)
+      :ok = Arca.put(Sanctum.Context.actor(own), ["data", "docs", "a.txt"], "alpha")
+      name = PrismWeb.People.label(recipient.user_id, own)
+      refute name == recipient.user_id
+
+      view = shell!(conn)
+      app = planner!(view)
+
+      verb!(view, app, :request, %{
+        "operation" => "file.offer",
+        "args" => %{"to" => recipient.user_id, "paths" => ["data/docs/a.txt"]},
+        "call" => 57
+      })
+
+      assert %{"call" => 57} = answer!(view, app, "requested")
+      assert has_element?(view, ~s([data-test="confirmation-facts"] bdi), name)
+      assert has_element?(view, ~s([data-test="confirmation-facts"] bdi), "\u2068a.txt\u2069 (5 B)")
+    end
+
+    test "an acceptance's card reads its delivery again from its owner when the owner says it moved",
+         %{conn: conn, user: user} do
+      {offer_id, sender} = offered!(user)
+      view = shell!(conn)
+      app = planner!(view)
+
+      verb!(view, app, :request, %{
+        "operation" => "file.accept",
+        "args" => %{"offer_id" => offer_id},
+        "call" => 58
+      })
+
+      assert %{"call" => 58} = answer!(view, app, "requested")
+      click!(view, "request-approve")
+      assert answer!(view, app, "decided") == %{"call" => 58, "outcome" => "approved"}
+      assert has_element?(view, ~s([data-test="request-receipt"]), "a.txt\u2069: landed")
+
+      {1, _} =
+        Arca.Repo.update_all(
+          Ecto.Query.where(Arca.Schemas.FileReceipt, offer_id: ^offer_id),
+          set: [status: "failed"]
+        )
+
+      :ok =
+        Cyfr.Bus.broadcast_global(
+          Arca.Test.SuiteBoot.instance(),
+          Cyfr.Bus.file_offers(user.user_id),
+          %Cyfr.Bus.FileOffer{
+            kind: :failed,
+            offer_id: offer_id,
+            from_user_id: sender.user_id,
+            filename: "a.txt"
+          }
+        )
+
+      wait_until(fn ->
+        has_element?(view, ~s([data-test="request-receipt"]), "a.txt\u2069: could not be delivered")
+      end)
     end
 
     test "refused by the person, it runs nothing and says how it ended; put away, it decides " <>

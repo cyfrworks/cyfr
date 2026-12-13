@@ -761,7 +761,11 @@ defmodule Sanctum.Catalog do
   for the preview beside the call's own arguments and values that
   replace the caller's for the action's own arguments. The owner's
   function is called with what its handler is handed (the provider's
-  `context_kind`), and its refusal is answered as it gave it. An action
+  `context_kind`), and its refusal is answered as it gave it. A detail
+  is text, a list of text, or `{:person, id}`, a person of this CYFR,
+  answered by the name people are shown each other by
+  (`Sanctum.Tenancy.Users.display_name/2`, the Files page's own), so no
+  owner names a person and no caller's string is drawn as one. An action
   that declares no `describe` takes what it was given:
   `{:ok, %{details: %{}, takes: %{}}}`. An answer outside that shape, a
   detail named as an argument or a value for an argument the action
@@ -776,9 +780,9 @@ defmodule Sanctum.Catalog do
         names = Enum.map(operation.args, & &1.name)
 
         case owned(owner, function, [handler_subject(module, ctx), args]) do
-          {:ok, %{details: details, takes: takes}} = described when is_map(takes) ->
+          {:ok, %{details: details, takes: takes}} when is_map(takes) ->
             if details?(details, names) and Enum.all?(Map.keys(takes), &(&1 in names)),
-              do: described,
+              do: {:ok, %{details: named(ctx, details), takes: takes}},
               else: undescribed(name)
 
           {:error, _refusal} = refused ->
@@ -797,7 +801,7 @@ defmodule Sanctum.Catalog do
   What a call of the action `name` with `args` took, as its owner
   answers it from the call's success `result` (`Prima.Operation`'s
   `describe`): `{:ok, details}`, what a person is shown of it, each
-  detail text or a list of text. `:none` for an action that declares no
+  detail as `describe/3` reads one. `:none` for an action that declares no
   `describe`; `{:error, {:unavailable, what}}` for an answer outside
   that shape.
   """
@@ -807,8 +811,8 @@ defmodule Sanctum.Catalog do
     case described(name) do
       {:ok, module, %Operation{describe: {owner, function}}} ->
         case owned(owner, function, [handler_subject(module, ctx), args, result]) do
-          {:ok, details} = receipt ->
-            if details?(details, []), do: receipt, else: undescribed(name)
+          {:ok, details} ->
+            if details?(details, []), do: {:ok, named(ctx, details)}, else: undescribed(name)
 
           _malformed ->
             undescribed(name)
@@ -869,9 +873,17 @@ defmodule Sanctum.Catalog do
 
   defp details?(_details, _names), do: false
 
+  defp detail_text?({:person, id}) when is_binary(id), do: true
   defp detail_text?(value) when is_binary(value), do: true
   defp detail_text?([_ | _] = values), do: Enum.all?(values, &is_binary/1)
   defp detail_text?(_value), do: false
+
+  defp named(%Context{instance: instance}, details),
+    do:
+      Map.new(details, fn
+        {key, {:person, id}} -> {key, Sanctum.Tenancy.Users.display_name(instance, id)}
+        detail -> detail
+      end)
 
   defp undescribed(name),
     do: {:error, {:unavailable, "What #{name} takes"}}

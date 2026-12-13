@@ -750,6 +750,17 @@ defmodule PrismWeb.SystemLayer do
     {:ok, socket}
   end
 
+  # A file offer of the person's moved (`Listener`): a request's card that
+  # says what its act did reads its owner's receipt again.
+  def update(%{stale: :receipts, tag: tag}, socket) do
+    {:noreply, socket} =
+      CyfrWeb.ContextGuard.deliver(socket, tag, fn socket ->
+        CyfrWeb.ContextGuard.guard(socket, &{:noreply, receipt_stale(&1)})
+      end)
+
+    {:ok, socket}
+  end
+
   def update(%{ask: ask}, socket) do
     {:noreply, socket} = CyfrWeb.ContextGuard.guard(socket, &{:noreply, on_ask(&1, ask)})
     {:ok, socket}
@@ -2441,7 +2452,10 @@ defmodule PrismWeb.SystemLayer do
   # A success the operation's owner describes (`Sanctum.Catalog.receipt/4`)
   # stays on the card, saying what was done, until the person closes it;
   # the frame is told it was approved, and nothing more. One it describes
-  # but whose receipt cannot be read says so, never an empty Done.
+  # but whose receipt cannot be read says so, never an empty Done. The
+  # card keeps the act's answer, never its own copy of the receipt: it
+  # reads the receipt from the owner again when the owner says something
+  # moved (`receipt_stale/1`).
   defp request_ran(socket, %{subject: subject} = prompt, {:ok, result}) do
     case Sanctum.Catalog.receipt(
            socket.assigns.context,
@@ -2452,16 +2466,9 @@ defmodule PrismWeb.SystemLayer do
       :none ->
         settle(socket, prompt, :confirmed)
 
-      {:ok, details} ->
+      receipt ->
         report(prompt.id, :confirmed)
-        assign(socket, :current, put_in(prompt.subject[:done], details))
-
-      {:error, reason} ->
-        report(prompt.id, :confirmed)
-
-        socket
-        |> assign(:current, put_in(prompt.subject[:done], %{}))
-        |> assign(:error, Ops.error_message(reason))
+        receipt_shown(socket, put_in(prompt.subject[:ran], result), receipt)
     end
   end
 
@@ -2470,6 +2477,26 @@ defmodule PrismWeb.SystemLayer do
     |> assign(:current, put_in(prompt.subject[:refused], true))
     |> refuse(prompt, reason, Ops.error_message(reason))
   end
+
+  defp receipt_shown(socket, prompt, {:ok, details}),
+    do: socket |> assign(:current, put_in(prompt.subject[:done], details)) |> assign(:error, nil)
+
+  defp receipt_shown(socket, prompt, {:error, reason}) do
+    socket
+    |> assign(:current, put_in(prompt.subject[:done], %{}))
+    |> assign(:error, Ops.error_message(reason))
+  end
+
+  # The card on top that says what its act did reads its owner's receipt
+  # of that act again; nothing else moves.
+  defp receipt_stale(%{assigns: %{current: %{kind: :request, subject: %{ran: ran} = subject} = prompt}} = socket) do
+    case Sanctum.Catalog.receipt(socket.assigns.context, subject.operation, subject.args, ran) do
+      :none -> socket
+      receipt -> receipt_shown(socket, prompt, receipt)
+    end
+  end
+
+  defp receipt_stale(socket), do: socket
 
   # The layer's own change that waited for a fresh confirmation lets go of
   # its secret once the confirmation ended unproven (`kind`: cancelled,
@@ -3908,7 +3935,9 @@ defmodule PrismWeb.SystemLayer.Listener do
   # (`Cyfr.Bus.vault_changed/1`) and any share change (`Cyfr.Bus.shares/0`),
   # each a fact with no material, and tells the layer only that what a
   # question's card offers may have changed (`stale: :questions`): the
-  # layer reads the store again under its own session.
+  # layer reads the store again under its own session. It hears the
+  # person's file offers move (`Cyfr.Bus.file_offers/1`) and tells the
+  # layer only that a request's receipt may have (`stale: :receipts`).
   #
   # A listener whose mailbox holds more than 1,000 messages has fallen too
   # far behind to hand its facts on faithfully: it ends as at its deadline,
@@ -3967,7 +3996,8 @@ defmodule PrismWeb.SystemLayer.Listener do
 
     with :ok <- Cyfr.Bus.subscribe(actor, Cyfr.Bus.granted_topic(actor, grant)),
          :ok <- Cyfr.Bus.subscribe(actor, Cyfr.Bus.vault_changed(actor)),
-         :ok <- Cyfr.Bus.subscribe_global(actor.instance, Cyfr.Bus.shares()) do
+         :ok <- Cyfr.Bus.subscribe_global(actor.instance, Cyfr.Bus.shares()),
+         :ok <- file_offers(actor) do
       send(starter, {ready, :subscribed})
       remaining = max(DateTime.diff(grant.deadline, DateTime.utc_now(), :millisecond), 0)
       Process.send_after(self(), {__MODULE__, :deadline}, remaining)
@@ -4019,20 +4049,31 @@ defmodule PrismWeb.SystemLayer.Listener do
       %Cyfr.Bus.ShareChanged{} ->
         stale(to, monitor, grant, tag, payload)
 
+      %Cyfr.Bus.FileOffer{} ->
+        stale(to, monitor, grant, tag, payload, :receipts)
+
       _other ->
         loop(to, monitor, grant, tag, payload)
     end
   end
 
-  # What a question's card offers may have changed: the layer is told so,
-  # and nothing of the change.
-  defp stale({view, layer} = to, monitor, grant, tag, payload) do
+  # The person's own topic of file offers; a context with no person has
+  # none.
+  defp file_offers(%Prima.Actor{user_id: user_id} = actor)
+       when is_binary(user_id) and user_id != "",
+       do: Cyfr.Bus.subscribe_global(actor.instance, Cyfr.Bus.file_offers(user_id))
+
+  defp file_offers(_actor), do: :ok
+
+  # What a question's card offers, or a request's receipt, may have
+  # changed: the layer is told so, and nothing of the change.
+  defp stale({view, layer} = to, monitor, grant, tag, payload, what \\ :questions) do
     if overflowing?() do
       Phoenix.LiveView.send_update(view, PrismWeb.SystemLayer, id: layer, listen: :ended)
     else
       Phoenix.LiveView.send_update(view, PrismWeb.SystemLayer,
         id: layer,
-        stale: :questions,
+        stale: what,
         tag: tag
       )
 

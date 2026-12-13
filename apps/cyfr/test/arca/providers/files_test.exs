@@ -651,14 +651,16 @@ defmodule Arca.Providers.FilesTest do
                  filename: "a.txt",
                  size: 5,
                  status: "completed",
-                 attempt_state: "issued"
+                 attempt_state: "issued",
+                 delivery: "landed"
                },
                %{
                  offer_id: offer_id,
                  filename: "b.txt",
                  size: 10,
                  status: "completed",
-                 attempt_state: "issued"
+                 attempt_state: "issued",
+                 delivery: "landed"
                }
              ]
 
@@ -1058,14 +1060,16 @@ defmodule Arca.Providers.FilesTest do
                  filename: "a.txt",
                  size: 5,
                  status: "received",
-                 attempt_state: "chosen"
+                 attempt_state: "chosen",
+                 delivery: "landing"
                },
                %{
                  offer_id: lost,
                  filename: "b.txt",
                  size: 4,
                  status: "failed",
-                 attempt_state: "chosen"
+                 attempt_state: "chosen",
+                 delivery: "failed"
                }
              ]
 
