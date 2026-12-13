@@ -13,15 +13,15 @@ defmodule Sanctum.Authority do
       outcome into `{:deny, :invoke_budget_exhausted}`. A denied or
       malformed step consumes nothing. The slot is taken guarded, its
       holder the calling process, and goes back once: by its key
-      (`release_invoke/3`), when the work settles or the descendant that
-      holds it is settled, or by its holder's death.
+      (`release_invoke/3`) when the work settles, by its charge once a
+      settlement of the descendant that holds it has deleted the charge's
+      row (`release_settled/2`), or by its holder's death.
     * The invoke-budget slots (`Sanctum.Authority.BudgetCounter`) behind
       the budget id, whose count is the slots held, reached only through
-      the guard:
-      `guarded_acquire_invoke/4`, `take_over_invoke/4` and
-      `release_invoke/3`. A budget is one CYFR's state, so each takes the
-      opening it charges first (`Prima.Instance`), and its slots are held
-      under that CYFR's id. The id names the root's
+      the guard: `guarded_acquire_invoke/4`, `take_over_invoke/4`,
+      `release_invoke/3` and `release_settled/2`. A budget is one CYFR's
+      state, so each takes the opening it charges first (`Prima.Instance`),
+      and its slots are held under that CYFR's id. The id names the root's
       reservation row (`Arca.BudgetReservations`), which is the authority
       on what is in flight; the count on this node is a pre-check.
     * The charge rows held against that reservation, one per child or
@@ -29,7 +29,9 @@ defmodule Sanctum.Authority do
       No caller names who owns a place: a charge's id, its holder, the
       hold an admission stamps, a slot's key and a budget's id are minted
       here or in Opus from the admitted attempt and its authority, or
-      checked by the store in the transaction that takes or admits them.
+      checked by the store in the transaction that takes or admits them;
+      a settlement's list of charges gives back only the slots whose rows
+      the store no longer holds.
   """
 
   alias Prima.Authority
@@ -55,7 +57,7 @@ defmodule Sanctum.Authority do
   holder stopped at any point after leaves no slot behind; it goes back
   with `release_invoke/3` under the same key. The key is the call's
   charge id where it has one, so a settlement that gives back the charge
-  gives back the slot (`Opus.Dispatch.settled/1`). With
+  gives back the slot (`release_settled/2`). With
   `{:guarded, key, charge}`, a call that waits, its charge's row is given
   back at the holder's death too (`Sanctum.Authority.BudgetGuard`).
   """
@@ -139,6 +141,40 @@ defmodule Sanctum.Authority do
   @spec release_invoke(Instance.t(), String.t(), BudgetGuard.key()) :: :ok
   def release_invoke(%Instance{} = instance, budget_id, key),
     do: BudgetGuard.release(instance, budget_id, key)
+
+  @doc """
+  Give back the slot of each of `charges` (`%{reservation_id, id}`, as a
+  settlement answers them, `Arca.Execution.settle_descendants!/2`) whose
+  row the store no longer holds: the settlement deleted it in its
+  transaction, so its slot is owed back. A charge whose row stands is a
+  live holder's, and a reservation `actor`'s athanor does not hold names
+  no charge of its own (a charge stands only in its reservation's
+  athanor): neither gives back anything. A store that cannot answer
+  gives back nothing of that reservation and answers its error; each of
+  its slots then goes back with its holder.
+  """
+  @spec release_settled(Prima.Actor.t(), [%{reservation_id: String.t(), id: String.t()}]) ::
+          :ok | {:error, term()}
+  def release_settled(%Prima.Actor{} = actor, charges) when is_list(charges) do
+    charges
+    |> Enum.group_by(& &1.reservation_id, & &1.id)
+    |> Enum.map(fn {budget_id, ids} -> release_gone(actor, budget_id, ids) end)
+    |> Enum.find(:ok, &match?({:error, _}, &1))
+  end
+
+  defp release_gone(actor, budget_id, ids) do
+    with %{} <- Arca.BudgetReservations.lookup(actor, budget_id),
+         {:ok, live} <- Arca.BudgetReservations.charges(actor, budget_id) do
+      standing = MapSet.new(live, & &1.id)
+
+      ids
+      |> Enum.reject(&MapSet.member?(standing, &1))
+      |> Enum.each(&release_invoke(actor.instance, budget_id, &1))
+    else
+      nil -> :ok
+      {:error, _} = error -> error
+    end
+  end
 
   # ============================================================================
   # Charge rows

@@ -1931,6 +1931,7 @@ defmodule Cyfr.Boundaries do
       charge_identity: 2,
       give_back_charge: 3,
       release_invoke: 3,
+      release_settled: 2,
       step: 5,
       sweep_charges: 1,
       take_charge: 5,

@@ -744,4 +744,33 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
     assert {:ok, _} = Task.await(task, 5_000)
     assert {1, 1, false} = counts
   end
+
+  # A settlement gives back the slots of the charges it deleted, and only
+  # those: a settled descendant handed over with a list naming a live
+  # holder's charge, whose row the store still holds, gives back neither
+  # that charge's slot nor its row.
+  test "a settled descendant whose list names a live holder's charge gives back nothing", %{
+    ctx: ctx,
+    auth: auth,
+    seed: seed
+  } do
+    actor = Context.actor(ctx)
+    {other, _sibling, _} = other_with_child!(Sanctum.TestContext.local(:api))
+    live = %{seed | holder_execution_id: Prima.UUID7.execution_id()}
+    on_exit(fn -> Sanctum.Authority.release_invoke(ctx.instance, auth.budget.id, live.id) end)
+    :ok = Sanctum.Authority.guarded_acquire_invoke(ctx.instance, auth, live.id)
+    :ok = Sanctum.Authority.take_charge(actor, auth, live, live.id, nil)
+
+    {:ok, [settled]} =
+      Arca.Repo.transaction(fn ->
+        Arca.Execution.settle_descendants!(actor, other.root_execution_id)
+      end)
+
+    forged = %{settled | charges: [%{reservation_id: auth.budget.id, id: live.id}]}
+    :ok = Opus.descendants_settled(ctx.instance, [forged])
+
+    assert {1, 1} =
+             {Arca.BudgetReservations.lookup(actor, auth.budget.id).charged,
+              Sanctum.TestContext.invoke_budget(auth).in_flight}
+  end
 end

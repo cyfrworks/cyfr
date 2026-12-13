@@ -613,8 +613,9 @@ defmodule Opus do
   @doc """
   What follows the commit of a turn's end, for the runs its one terminal
   write cancelled (`Arca.TurnStorage.finish/4`'s `settled`): each
-  announced, its budget slot given back by its charge and what runs it
-  stopped (`Opus.Dispatch.settled/2`). `instance` is the CYFR the turn ran in.
+  announced, its budget slot given back by its charge once the store no
+  longer holds that charge's row, and what runs it stopped
+  (`Opus.Dispatch.settled/2`). `instance` is the CYFR the turn ran in.
   """
   @spec descendants_settled(Prima.Instance.t(), [map()]) :: :ok
   defdelegate descendants_settled(instance, settled), to: Dispatch, as: :settled
