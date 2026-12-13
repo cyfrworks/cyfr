@@ -326,7 +326,7 @@ defmodule Arca.DecisionLog do
   end
 
   defp projection!(_actor, _attrs),
-    do: raise(ArgumentError, "an call_log projection is filed under the actor's athanor")
+    do: raise(ArgumentError, "a call_log projection is filed under the actor's athanor")
 
   @completion_columns [:status, :duration_ms, :routed_to, :output, :error]
 
@@ -340,12 +340,12 @@ defmodule Arca.DecisionLog do
 
       extra ->
         raise ArgumentError,
-              "not completion columns of an call_log: #{Prima.LoggerContext.shape(extra)}"
+              "not completion columns of a call_log: #{Prima.LoggerContext.shape(extra)}"
     end
   end
 
   defp completion_projection!(_actor, _attrs),
-    do: raise(ArgumentError, "an call_log projection is filed under the actor's athanor")
+    do: raise(ArgumentError, "a call_log projection is filed under the actor's athanor")
 
   defp completion_row!(completion) do
     case Decision.validate_completion(completion) do

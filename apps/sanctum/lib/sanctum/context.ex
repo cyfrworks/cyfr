@@ -888,7 +888,7 @@ defmodule Sanctum.Context do
   @doc """
   The one permission gate, which takes the plane the CALL is on.
 
-  Used by MCP tool handlers in `with` chains.
+  Used by operation handlers in `with` chains.
 
   An `:external` call (the default) never authorizes from inside a WASM
   closure — a guest-planed context is refused regardless of permissions,

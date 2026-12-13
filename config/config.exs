@@ -15,7 +15,7 @@ config :mime, :types, %{
   "text/event-stream" => ["event-stream"]
 }
 
-# MCP tool providers - each service registers its tools
+# The operation providers - each service registers its tools
 # Order doesn't matter, tools are indexed by name
 config :sanctum,
   tool_providers: [

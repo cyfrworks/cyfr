@@ -6,7 +6,8 @@ defmodule Aqua.Ops do
   The assistant's adapter onto the operation catalog — Aqua's
   `PrismWeb.Ops`.
 
-  Provides the MCP dispatch operations used by the assistant domain.
+  Makes the assistant's own calls through the gate: an external one
+  under the door `assistant`, an in-chain one under `turn` (`Prima.Via`).
 
   One deliberate exception lives outside this module: `Aqua.Intents`'
   read of the console route table, rostered in `Cyfr.Boundaries`. The

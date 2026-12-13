@@ -326,7 +326,7 @@ defmodule Emissary.Web.MCPControllerTest do
                Arca.Repo.get(Arca.Schemas.DecisionLog, log.id)
     end
 
-    test "a resources/read row keeps the wire method", %{conn: conn} do
+    test "a resources/read row names the door it came in by", %{conn: conn} do
       read_conn =
         conn
         |> recycle()

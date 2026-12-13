@@ -35,7 +35,8 @@ defmodule PrismWeb.Ops do
   require Logger
 
   @doc """
-  Call an MCP tool with the socket's context, or with a context directly.
+  Call a tool with the socket's context, or with a context directly, as the
+  console's call: it comes in by the door `screen` (`Prima.Via`).
 
   The context form supports supervised tasks that have no LiveView socket.
   Either way the context passes `CyfrWeb.ContextGuard.check/1` first: one

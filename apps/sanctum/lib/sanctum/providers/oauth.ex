@@ -3,7 +3,7 @@
 
 defmodule Sanctum.Providers.OAuth do
   @moduledoc """
-  OAuth provider configuration for the Sanctum MCP provider.
+  OAuth provider configuration for Sanctum's provider.
 
   `set_client` stores an OAuth app's client credentials for a provider in
   the athanor's provider-credential store, `list` names the providers that
