@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Emissary.External.ReconcilerTest do
+defmodule Opus.ToolServers.ReconcilerTest do
   use ExUnit.Case, async: false
 
   # Where the cases' entries may go: an external server's credential is
@@ -10,7 +10,7 @@ defmodule Emissary.External.ReconcilerTest do
 
   import ExUnit.CaptureLog
 
-  alias Emissary.External.Reconciler
+  alias Opus.ToolServers.Reconciler
   alias Sanctum.Vault
 
   setup tags do
@@ -26,20 +26,20 @@ defmodule Emissary.External.ReconcilerTest do
 
     :telemetry.attach(
       handler_id,
-      [:cyfr, :emissary, :external_server, :reconciled],
+      [:cyfr, :opus, :tool_servers, :reconciled],
       fn _event, _measure, metadata, _cfg -> send(test_pid, {:reconciled, metadata}) end,
       nil
     )
 
     on_exit(fn -> :telemetry.detach(handler_id) end)
 
-    original = Application.get_env(:cyfr, :external_server_reconciler_enabled)
-    Application.put_env(:cyfr, :external_server_reconciler_enabled, true)
+    original = Application.get_env(:cyfr, :tool_server_reconciler_enabled)
+    Application.put_env(:cyfr, :tool_server_reconciler_enabled, true)
 
     on_exit(fn ->
       if original == nil,
-        do: Application.delete_env(:cyfr, :external_server_reconciler_enabled),
-        else: Application.put_env(:cyfr, :external_server_reconciler_enabled, original)
+        do: Application.delete_env(:cyfr, :tool_server_reconciler_enabled),
+        else: Application.put_env(:cyfr, :tool_server_reconciler_enabled, original)
     end)
 
     start_supervised!(Reconciler)
@@ -162,7 +162,7 @@ defmodule Emissary.External.ReconcilerTest do
 
       :telemetry.attach(
         handler_id,
-        [:cyfr, :emissary, :external_server, :reconcile_failed],
+        [:cyfr, :opus, :tool_servers, :reconcile_failed],
         fn _event, _measure, metadata, _cfg -> send(test_pid, {:reconcile_failed, metadata}) end,
         nil
       )
@@ -303,7 +303,7 @@ defmodule Emissary.External.ReconcilerTest do
     athanor_id = "ath_archive_#{System.unique_integer([:positive])}"
 
     {:ok, pid} =
-      Emissary.External.ServerSupervisor.ensure_started(
+      Opus.ToolServers.ServerSupervisor.ensure_started(
         name: "archivedsrv",
         url: "https://127.0.0.1:9/mcp",
         instance: Arca.Test.SuiteBoot.instance(),
@@ -353,7 +353,7 @@ defmodule Emissary.External.ReconcilerTest do
     admin_ctx = %{ctx | permissions: MapSet.new([:*])}
 
     on_exit(fn ->
-      Emissary.External.ServerSupervisor.stop(
+      Opus.ToolServers.ServerSupervisor.stop(
         Arca.Test.SuiteBoot.instance(),
         "vaultref",
         ctx.athanor_id
@@ -371,7 +371,7 @@ defmodule Emissary.External.ReconcilerTest do
     # Unreachable URL: creation validates and persists the row, and the
     # connect it then makes is what fails.
     assert {:ok, %{name: "vaultref"}} =
-             Emissary.External.Provider.handle("connections", admin_ctx, %{
+             Opus.ToolServers.Provider.handle("connections", admin_ctx, %{
                "action" => "create",
                "name" => "vaultref",
                "config" => %{
@@ -414,7 +414,7 @@ defmodule Emissary.External.ReconcilerTest do
     admin_ctx = %{ctx | permissions: MapSet.new([:*])}
 
     on_exit(fn ->
-      Emissary.External.ServerSupervisor.stop(
+      Opus.ToolServers.ServerSupervisor.stop(
         Arca.Test.SuiteBoot.instance(),
         "movedsrv",
         ctx.athanor_id
@@ -431,7 +431,7 @@ defmodule Emissary.External.ReconcilerTest do
 
     # The URL matches at create: the row is stored and its process started.
     assert {:ok, %{name: "movedsrv"}} =
-             Emissary.External.Provider.handle("connections", admin_ctx, %{
+             Opus.ToolServers.Provider.handle("connections", admin_ctx, %{
                "action" => "create",
                "name" => "movedsrv",
                "config" => %{
@@ -444,8 +444,8 @@ defmodule Emissary.External.ReconcilerTest do
 
     [{pid, _digest}] =
       Registry.lookup(
-        Emissary.External.ServerRegistry,
-        Emissary.External.Server.key(ctx.instance, "movedsrv", ctx.athanor_id)
+        Opus.ToolServers.ServerRegistry,
+        Opus.ToolServers.Server.key(ctx.instance, "movedsrv", ctx.athanor_id)
       )
 
     watched = Process.monitor(pid)
@@ -466,7 +466,7 @@ defmodule Emissary.External.ReconcilerTest do
     actor = Sanctum.Context.actor(ctx)
     {:ok, %{last_used_at: used}} = Arca.VaultStorage.get(actor, entry.id)
     {:ok, row} = Arca.ConnectionStorage.get(actor, "movedsrv")
-    assert {:error, sentence} = Emissary.External.Servers.ensure_started(row, ctx)
+    assert {:error, sentence} = Opus.ToolServers.Servers.ensure_started(row, ctx)
     assert sentence == Sanctum.Refusals.render(:destination_mismatch)
     assert {:ok, %{last_used_at: ^used}} = Arca.VaultStorage.get(actor, entry.id)
   end
@@ -485,7 +485,7 @@ defmodule Emissary.External.ReconcilerTest do
         })
 
       {:ok, pid} =
-        Emissary.External.ServerSupervisor.ensure_started(
+        Opus.ToolServers.ServerSupervisor.ensure_started(
           name: name,
           url: "https://127.0.0.1:9/mcp",
           headers: %{"authorization" => "vault:" <> entry_name},
@@ -606,7 +606,7 @@ defmodule Emissary.External.ReconcilerTest do
         })
 
       {:ok, pid} =
-        Emissary.External.ServerSupervisor.ensure_started(
+        Opus.ToolServers.ServerSupervisor.ensure_started(
           name: "idlesrv",
           url: "https://127.0.0.1:9/mcp",
           headers: %{"authorization" => "vault:idle-token"},
@@ -614,11 +614,11 @@ defmodule Emissary.External.ReconcilerTest do
           athanor_id: ctx.athanor_id
         )
 
-      assert Emissary.External.Server.vault_revisions(pid) == :none
+      assert Opus.ToolServers.Server.vault_revisions(pid) == :none
       watched = Process.monitor(pid)
       sweep!()
       refute_received {:DOWN, ^watched, :process, ^pid, _}
-      DynamicSupervisor.terminate_child(Emissary.External.ServerSupervisor, pid)
+      DynamicSupervisor.terminate_child(Opus.ToolServers.ServerSupervisor, pid)
     end
   end
 

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Emissary.External.ServerSseTest do
+defmodule Opus.ToolServers.ServerSseTest do
   @moduledoc """
   Reading a JSON-RPC reply out of an `text/event-stream` response.
 
@@ -23,7 +23,7 @@ defmodule Emissary.External.ServerSseTest do
   import Prima.Test.Wait, only: [wait_until: 2]
 
   alias Cyfr.Test.HTTPStub
-  alias Emissary.External.Server
+  alias Opus.ToolServers.Server
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)

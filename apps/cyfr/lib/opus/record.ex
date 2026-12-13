@@ -62,7 +62,7 @@ defmodule Opus.Record do
 
   @typedoc """
   What a row is (`Arca.Schemas.Execution`): a reagent's run or an
-  outbound tool call (`Emissary.External.Proxy`).
+  outbound tool call (`Opus.ToolServers.Proxy`).
   """
   @type kind :: String.t()
 
@@ -680,7 +680,8 @@ defmodule Opus.Record do
   that closes the attempt. A result that cannot be kept
   closes the attempt `result_lost` and the row failed — durably, so
   nothing retries an effect that already happened — and answers
-  `{:error, {:result_lost, reason}}`.
+  `{:error, {:result_lost, reason}}`; when that ending cannot be written
+  either, it answers `{:error, {:not_recorded, sentence}}`.
 
   `opts`: `:retention_class`, the class the run's input was staged under
   (`write_started/3`), required; and `:grant`, the grant the run was
@@ -826,11 +827,15 @@ defmodule Opus.Record do
         publish(record, "execution.result_lost", execution.event_seq, execution.event_data)
         |> settled(record, execution)
 
-      _ ->
-        :ok
-    end
+        {:error, {:result_lost, reason}}
 
-    {:error, {:result_lost, reason}}
+      {:error, why} ->
+        Logger.error(
+          "[Opus.Record] the result_lost ending of #{record.id} not recorded: #{inspect(why)}"
+        )
+
+        {:error, {:not_recorded, "the run's result and its ending could not be kept"}}
+    end
   end
 
   @doc """

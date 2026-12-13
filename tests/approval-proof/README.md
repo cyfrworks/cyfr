@@ -276,7 +276,7 @@ proof does not run. Each test named here is in the tree.
 | Always covers the same caller's next run, another caller asks; a host outside the manifest is refused with no question | `apps/cyfr/test/opus/host_egress_test.exs` | "always covers the next run of the same caller unasked, and another caller's run asks"; "a host the edge does not declare is refused with no question" | `Opus.Host.Egress`, `Sanctum.Questions` |
 | A card's entries are ranked by the need's provider label, an unlabelled one listed by its kind and destination; a dismissed card is a no, once | `apps/cyfr/test/sanctum/questions_test.exs` | "a card ranks its entries by the need's provider label first, and lists an unlabelled one of the need's kind and destination, which an answer may allow"; "a dismissed card is don't allow, once" | `Sanctum.Questions` |
 | A run's connection names one of the person's own entries, any other refused at admission | `apps/cyfr/test/opus/provider_test.exs` | "a connection names one of the person's own vault entries: any other name is refused at admission, whatever entry they hold, and nothing runs" | `Opus.Admission` |
-| External definitions cannot redirect material | `apps/cyfr/test/emissary/external/provider_test.exs` | "an external definition cannot send an entry outside its destination" | `Emissary.External.Provider` |
+| External definitions cannot redirect material | `apps/cyfr/test/opus/tool_servers/provider_test.exs` | "an external definition cannot send an entry outside its destination" | `Opus.ToolServers.Provider` |
 
 ## Declared coverage limit
 

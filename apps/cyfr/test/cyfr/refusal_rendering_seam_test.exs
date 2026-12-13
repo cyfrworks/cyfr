@@ -48,7 +48,7 @@ defmodule Cyfr.RefusalRenderingSeamTest do
       "the log filter's rendering of a caught reason, frames and calls reduced; " <>
         "each caller's `Prima.LogFilter.inspect_reason` is held to a log line here " <>
         "as an `inspect` is",
-    {"apps/cyfr/lib/emissary/external/server.ex", :log_reason} =>
+    {"apps/cyfr/lib/opus/tool_servers/server.ex", :log_reason} =>
       "an external server's reason as its log prints it, the injected header values " <>
         "masked in the term before it is rendered, interpolated only into its four " <>
         "`Logger` calls: a failed connect, a raised tool call, a transport failure " <>

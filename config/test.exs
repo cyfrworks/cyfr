@@ -149,7 +149,7 @@ config :cyfr, retention_scheduler_enabled: false
 # The reconciler reacts to vault broadcasts with DB reads from its own
 # process, which races the shared sandbox connection; its own suite
 # starts it explicitly.
-config :cyfr, external_server_reconciler_enabled: false
+config :cyfr, tool_server_reconciler_enabled: false
 
 # Start the cron scheduler only within its tests so its database work
 # stays within the owning test's sandbox lifetime.

@@ -3,11 +3,11 @@
 
 defmodule Emissary do
   @moduledoc """
-  CYFR's external application protocols: MCP in both directions, inbound
-  (the JSON-RPC router, a request's response stream and its progress, and
-  `subscriptions/listen`, with no session) and outbound to the external
-  MCP servers it supervises; the other routes `Emissary.Router` lists;
-  and the device channel.
+  CYFR's external application protocols: MCP inbound, CYFR's operations
+  served (the JSON-RPC router, a request's response stream and its
+  progress, and `subscriptions/listen`, with no session); the other
+  routes `Emissary.Router` lists; and the device channel. The outside
+  tool servers CYFR calls are Opus's (`Opus.ToolServers`).
 
   Each adapter carries declared operations and streams through the gate,
   but for the entries `Cyfr.Admission` names as admitting for
@@ -27,28 +27,20 @@ defmodule Emissary do
   """
 
   use Boundary,
-    deps: [Sanctum, Arca, Cyfr, Opus, CyfrWeb],
+    deps: [Sanctum, Cyfr, CyfrWeb],
     exports: [
-      External.Proxy,
       MCP,
       MCP.Progress,
       MCP.Router,
-      MCP.Subscriptions,
-      Supervisor
+      MCP.Subscriptions
     ],
     check: [aliases: true]
 
   @doc """
   Every module of Emissary that holds work for a CYFR between requests
-  (`Prima.InstanceParticipant`): the external server processes, their
-  reconciler and the MCP subscriptions. Its web layer's are
-  `Emissary.Web.participants/0`.
+  (`Prima.InstanceParticipant`): the MCP subscriptions. Its web layer's
+  are `Emissary.Web.participants/0`.
   """
   @spec participants() :: [module()]
-  def participants,
-    do: [
-      Emissary.External.ServerSupervisor,
-      Emissary.External.Reconciler,
-      Emissary.MCP.Subscriptions
-    ]
+  def participants, do: [Emissary.MCP.Subscriptions]
 end

@@ -28,7 +28,7 @@ defmodule Emissary.MCP.Subscriptions do
 
   Each acknowledged type is carried by declared streams, `toolsListChanged`
   by two: `programs.changes` (`Opus.Programs.Operations`') and
-  `connections.changes` (`Emissary.External.Provider`'s). Each is opened
+  `connections.changes` (`Opus.ToolServers.Provider`'s). Each is opened
   through the gate's one stream entry (`Sanctum.Gate.open_stream/3`) before
   anything is subscribed: one decision per open, and a refusal of any
   refuses the listen. The listener subscribes to

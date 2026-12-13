@@ -79,15 +79,16 @@ defmodule Opus.Programs.Mcp do
 
   ## The call code both kinds share
 
-  `admit/2`, `start_call/5`, `call_down/4`, `forget_call/2` and
-  `stop_calls/2` keep a serving process's calls: each runs its upstream
-  round trips in a detached task, so one slow server never blocks every
-  other caller, at most 8 at once. `call_upstream/3` is one call's round
+  `call_server/3` is a caller's call into a serving process. `admit/2`,
+  `start_call/5`, `call_down/4`, `forget_call/2` and `stop_calls/2` keep a
+  serving process's calls: each runs its upstream round trips in a task
+  linked to that process, so one slow server never blocks every other
+  caller, at most 8 at once, and a call ends with its process. `call_upstream/3` is one call's round
   trips, `list_pages/4` a paged listing, `answered/3` the reading of one
   reply, `declared/1` what a server says it offers and `server_error/1` its
   own words. Each takes the transport's one exchange from its caller: a
   line on a program's session here, an HTTP POST for a connection
-  (`Emissary.External.Server`). None of them masks: a caller whose
+  (`Opus.ToolServers.Server`). None of them masks: a caller whose
   requests carry credentials masks what they answer.
   """
 
@@ -102,7 +103,7 @@ defmodule Opus.Programs.Mcp do
 
   @registry Opus.Programs.Mcp.Registry
   @supervisor Opus.Programs.Mcp.Supervisor
-  @tasks Opus.Programs.Mcp.TaskSupervisor
+  @tasks Opus.ToolServers.TaskSupervisor
 
   @default_timeout_ms 30_000
   @initialize_timeout_ms 15_000
@@ -124,9 +125,9 @@ defmodule Opus.Programs.Mcp do
   # timeout below this with slack for dispatch overhead.
   @call_timeout_ms 120_000
   @max_upstream_timeout_ms @call_timeout_ms - 10_000
-  # Upstream calls run in detached tasks so one slow server never blocks its
-  # process; the cap keeps a stalled upstream from accumulating an unbounded
-  # task pile.
+  # Upstream calls run in tasks of their own, linked to their process, so
+  # one slow server never blocks its process; the cap keeps a stalled
+  # upstream from accumulating an unbounded task pile.
   @max_in_flight 8
   # Matched in a pattern, so it has to be a compile-time literal — but it is
   # initialized from the one place the vocabulary is defined.
@@ -448,7 +449,7 @@ defmodule Opus.Programs.Mcp do
   @doc """
   The outside tools of `instance`'s athanor `athanor_id` moved, a
   program or a connection written or an `mcp` program's tools: the
-  athanor's cached listing of outside tools (`Emissary.External.Proxy`'s)
+  athanor's cached listing of outside tools (`Opus.ToolServers.Proxy`'s)
   is read again. Its epoch moves first, so a listing read before it is
   never stored as an answer to a later read. The one clearing of that
   listing: the proxy's `invalidate_external_tools_cache/1` calls it.
@@ -474,15 +475,30 @@ defmodule Opus.Programs.Mcp do
     )
   end
 
-  # Every call into a client is answered, never carried out as an exit of
-  # the caller: a client is stopped from outside it (a vault change, an
-  # archived athanor, a changed row, a claim moved), so a call in flight
-  # when one lands sees its process go.
-  defp call_server(pid, message, timeout) do
+  @doc """
+  `message` sent to the serving process `pid`, a program's client or a
+  connection's server, and its answer, never an exit of the caller: a
+  serving process is stopped from outside it (a vault change, an archived
+  athanor, a changed row, a claim moved), so a call in flight when one
+  lands sees its process go. A call (`{:call, asked}`) that meets the
+  process's exit may have reached its server, so it answers
+  `{:error, {:uncertain, sentence}}`, never a failure. Any other message,
+  a listing or a reconnect, may itself have opened or dropped a session,
+  but dispatches no person's tool call: what meeting the exit loses is a
+  catalogue or a connection's answer, and it answers
+  `{:error, {:server_exited, reason}}`.
+  """
+  @spec call_server(pid(), term(), timeout()) :: term()
+  def call_server(pid, message, timeout) do
     GenServer.call(pid, message, timeout)
   catch
-    :exit, reason -> {:error, {:server_exited, reason}}
+    :exit, reason -> exited(message, reason)
   end
+
+  defp exited({:call, _asked}, _reason),
+    do: {:error, {:uncertain, "External call did not complete"}}
+
+  defp exited(_message, reason), do: {:error, {:server_exited, reason}}
 
   defp lookup(instance, name, athanor_id) do
     # A process of an earlier opening of the CYFR is not this opening's.
@@ -677,7 +693,8 @@ defmodule Opus.Programs.Mcp do
 
   @doc """
   One call's round trips through `exchange`, from the call's task: a
-  `tools/call`, or the read of an offering (`resources/list` with
+  `tools/call`, whose result the server marked an error (`isError`)
+  answers `{:error, {:outside_error, words}}`, or the read of an offering (`resources/list` with
   `resources/templates/list`, each to its last page, `prompts/list` to its
   last page, `resources/read`, `prompts/get`). Its requests carry the ids
   from `first_id` upward, at most `requests/1` of them; each waits
@@ -709,7 +726,7 @@ defmodule Opus.Programs.Mcp do
         "arguments" => arguments || %{}
       })
 
-    answered(run.name, request, run.exchange.(request, run.timeout_ms))
+    run.name |> answered(request, run.exchange.(request, run.timeout_ms)) |> tool_answer()
   end
 
   defp upstream_asked(run, {:resources, :list}) do
@@ -737,6 +754,21 @@ defmodule Opus.Programs.Mcp do
     with {:ok, result, _run} <- read_request(run, "prompts/get", params, run.timeout_ms),
          do: {:ok, result}
   end
+
+  # A tool's result the server marked an error (`isError`) is its refusal,
+  # in its own words as `server_error/1` tags them: the result's text
+  # blocks, each other block named by its type.
+  defp tool_answer({:ok, %{"isError" => true} = result}),
+    do: {:error, {:outside_error, error_words(result["content"])}}
+
+  defp tool_answer(answer), do: answer
+
+  defp error_words([_ | _] = blocks), do: Enum.map_join(blocks, "\n", &block_words/1)
+  defp error_words(_none), do: "the server marked its answer an error"
+
+  defp block_words(%{"type" => "text", "text" => text}) when is_binary(text), do: text
+  defp block_words(%{"type" => type}) when is_binary(type), do: "[#{type}]"
+  defp block_words(_block), do: "[content]"
 
   defp read_listing(run, {method, key}),
     do:
@@ -814,6 +846,9 @@ defmodule Opus.Programs.Mcp do
   Start the call `call` of the caller `from` as a task under `supervisor`
   that runs `run` over the call's request ids, taken from the process's
   count (`state.request_id`) so no two requests of the process share one.
+  The task links itself to the process, so a process killed outright,
+  which runs no `terminate/2`, takes its calls with it, and its callers
+  hear `call_server/3`'s uncertain answer.
   The task and the caller are watched (`call_down/4`), and the call is kept
   in `state`'s `in_flight` and `calls`. In the task: a raise is logged
   through `log` and answered as the call failing; a refusal of the
@@ -835,6 +870,7 @@ defmodule Opus.Programs.Mcp do
     logger_metadata = Prima.LoggerContext.capture()
 
     task = fn ->
+      Process.link(server)
       Prima.LoggerContext.restore(logger_metadata)
 
       reply =
@@ -975,8 +1011,8 @@ defmodule Opus.Programs.Mcp do
       # initialized again, so it keeps what that program declared.
       offers: [],
       request_id: 0,
-      # Detached upstream calls currently running:
-      # %{task_pid => {monitor_ref, from, caller_ref}}.
+      # Upstream calls currently running, each in a task linked to this
+      # process: %{task_pid => {monitor_ref, from, caller_ref}}.
       in_flight: %{},
       # What each running call asked, so a refused one can be sent again:
       # %{task_pid => {asked, attempt}}.
@@ -1074,7 +1110,8 @@ defmodule Opus.Programs.Mcp do
   defp offered(:get_tools, state), do: state.tools
   defp offered(:offerings, state), do: %{tools: state.tools, declared: state.offers -- [:tools]}
 
-  # Runs a call in a detached task, or answers why it cannot run. What is
+  # Runs a call in a task linked to this process, or answers why it cannot
+  # run. What is
   # checked is what the process the call is sent to declared: a session the
   # call itself opens may be a new process of the program, initialized
   # afresh, so the call is admitted again once it is open, before anything

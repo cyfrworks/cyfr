@@ -5,7 +5,7 @@ defmodule Arca.ConnectionStorage do
   @moduledoc """
   Storage of an athanor's connections (`connections`,
   `Arca.Schemas.Connection`), each a remote MCP server reached at its URL,
-  owned by `Emissary.External`.
+  owned by `Opus.ToolServers`.
 
   Every query is scoped by `where_tenant(actor)`.
 

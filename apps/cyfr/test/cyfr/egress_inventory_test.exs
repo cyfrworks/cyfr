@@ -116,9 +116,18 @@ defmodule Cyfr.EgressInventoryTest do
   # guest's target: it is the control plane's own caller of its backends
   # service, which the operator's private targets name (compose's
   # `locus`): the backends wire's control calls and the pool wire's ask
-  # (`Opus.Programs.Box.pool/3`). Exactly these files, and only for those
+  # (`Opus.Programs.Box.pool/3`). Nor do the outside tool servers: a
+  # connection's URL is the one its admin defined, which may be among the
+  # operator's private targets, checked when it is defined
+  # (`Opus.ToolServers.Provider`) and pinned when its server posts to it
+  # (`Opus.ToolServers.Server`). Exactly these files, and only for those
   # calls.
-  @control_plane_callers ~w(apps/cyfr/lib/opus/programs/box.ex apps/cyfr/lib/opus/programs/session.ex)
+  @control_plane_callers ~w(
+    apps/cyfr/lib/opus/programs/box.ex
+    apps/cyfr/lib/opus/programs/session.ex
+    apps/cyfr/lib/opus/tool_servers/provider.ex
+    apps/cyfr/lib/opus/tool_servers/server.ex
+  )
 
   defp root, do: Path.expand("../../../..", __DIR__)
 
@@ -183,7 +192,7 @@ defmodule Cyfr.EgressInventoryTest do
            "the guest side names the operator's private targets"
 
     assert @control_plane_callers -- guest_side == [],
-           "a programs controller file no longer names the operator's targets: drop it"
+           "a control-plane caller no longer names the operator's targets: drop it"
 
     # The scan sees the control plane's own reader, so its silence above is
     # a finding rather than a pattern that matches nothing.

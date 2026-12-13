@@ -22,7 +22,7 @@ defmodule Emissary.MCP.DefinitionsInteractiveTest do
   # Each tool, its declaring module, its defining (interactive) actions and
   # its operating ones.
   @families [
-    {"connections", Emissary.External.Provider, ~w(create update),
+    {"connections", Opus.ToolServers.Provider, ~w(create update),
      ~w(delete list get test refresh enable disable)},
     {"programs", Opus.Programs.Operations,
      ~w(create update open reset_home upgrade sign_in sign_in_code),

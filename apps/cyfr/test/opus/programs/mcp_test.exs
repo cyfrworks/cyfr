@@ -414,8 +414,8 @@ defmodule Opus.Programs.McpTest do
         })
 
       Scripted.set(fake, :tools, %{row.id => @tools})
-      Prima.Test.Env.put_app_env(:cyfr, :external_server_reconciler_enabled, true)
-      start_supervised!(Emissary.External.Reconciler)
+      Prima.Test.Env.put_app_env(:cyfr, :tool_server_reconciler_enabled, true)
+      start_supervised!(Opus.ToolServers.Reconciler)
 
       assert {:ok, pid} = Mcp.started(row, ctx)
       assert {:ok, _tools} = Mcp.get_tools(ctx.instance, row.name, ctx.athanor_id)
@@ -443,8 +443,8 @@ defmodule Opus.Programs.McpTest do
     end
 
     defp sweep! do
-      send(Emissary.External.Reconciler, :sweep)
-      :sys.get_state(Emissary.External.Reconciler)
+      send(Opus.ToolServers.Reconciler, :sweep)
+      :sys.get_state(Opus.ToolServers.Reconciler)
     end
   end
 
@@ -479,12 +479,12 @@ defmodule Opus.Programs.McpTest do
     end
 
     setup %{ctx: ctx, row: row} do
-      Emissary.External.Proxy.invalidate_external_tools_cache(ctx)
+      Opus.ToolServers.Proxy.invalidate_external_tools_cache(ctx)
 
       on_exit(fn ->
         Mcp.stop(Arca.Test.SuiteBoot.instance(), row.name, ctx.athanor_id)
 
-        Emissary.External.Proxy.invalidate_external_tools_cache(ctx)
+        Opus.ToolServers.Proxy.invalidate_external_tools_cache(ctx)
       end)
     end
 

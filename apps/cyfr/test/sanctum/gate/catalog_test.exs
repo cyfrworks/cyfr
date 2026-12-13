@@ -217,10 +217,17 @@ defmodule Sanctum.Gate.CatalogTest do
       # The system tool doesn't expose context directly, but we can verify
       # the call succeeds with valid context
       {:ok, result} =
-        Sanctum.Gate.call_external("system", ctx, %{"action" => "status", "scope" => "emissary"})
+        Sanctum.Gate.call_external("system", ctx, %{"action" => "status", "scope" => "opus"})
 
       assert result.status == "ok"
-      assert result.services["emissary"] == "ok"
+      assert result.services["opus"] == "ok"
+    end
+
+    # A status scope is a provider's service, and the connections are
+    # Opus's: no provider answers to Emissary.
+    test "emissary is no status scope" do
+      assert "opus" in Sanctum.Services.service_names()
+      refute "emissary" in Sanctum.Services.service_names()
     end
   end
 
