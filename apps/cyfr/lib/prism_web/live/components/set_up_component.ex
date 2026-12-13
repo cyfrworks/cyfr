@@ -615,6 +615,7 @@ defmodule PrismWeb.SetUpComponent do
         :own_terminal,
         match?(%{panel: "set-up", name: ^program_name}, assigns.terminal)
       )
+      |> assign(:terminal_running?, terminal_running?(assigns.terminal, program_name))
 
     ~H"""
     <div id={@id}>
@@ -856,7 +857,9 @@ defmodule PrismWeb.SetUpComponent do
                 data-test="set-up-terminal-close"
                 class="rounded border border-gray-700 hover:bg-gray-800 px-3 py-1.5 font-medium text-gray-100"
               >
-                Close; its terminal keeps running on the shelf
+                {if @terminal_running?,
+                  do: "Close; its terminal keeps running on the shelf",
+                  else: "Close"}
               </button>
             </div>
           </div>
@@ -865,6 +868,11 @@ defmodule PrismWeb.SetUpComponent do
     </div>
     """
   end
+
+  # Whether Set up's own terminal of the program runs now: shown in the
+  # window and not ended, refused or closed.
+  defp terminal_running?(%{panel: "set-up", name: name, ended: nil}, name), do: true
+  defp terminal_running?(_terminal, _name), do: false
 
   # What the sign-in asks of the person once its page is named.
   defp sign_in_words({:waiting, %{way: "link_code"}}), do: " It shows a code: paste it here."
