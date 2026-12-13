@@ -1227,6 +1227,131 @@ defmodule PrismWeb.VaultLiveTest do
 
       Cyfr.Test.Sandbox.end_views()
     end
+
+    test "a public sign-in app's first secret is said as a secret added, never one replaced" do
+      %{ctx: ctx} = terry = named!("Terry")
+      :ok = Sanctum.TestContext.put_provider_credentials(ctx, "google", "public-id", nil)
+      assert nil == client_secret(ctx)
+      {view, _} = vault!(terry)
+      render_click(view, "show_add", %{"mode" => "client"})
+
+      render_submit(view, "set_client", %{
+        "provider" => "google",
+        "client_id" => "public-id",
+        "client_secret" => "demo-private-marker"
+      })
+
+      [%{ref: ref}] = open_asks(ctx)
+      card = waiting_card(view, ref)
+      Cyfr.Test.Sandbox.end_views()
+      refute card =~ "demo-private-marker"
+      refute card =~ "replaces the stored one"
+    end
+
+    test "an empty secret sent through the gate is refused at the owner, the stored one kept" do
+      %{ctx: ctx} = named!("Terry")
+
+      :ok =
+        Sanctum.TestContext.put_provider_credentials(
+          ctx,
+          "google",
+          "private-id",
+          "demo-stored-marker"
+        )
+
+      args = %{
+        "action" => "set_client",
+        "provider" => "google",
+        "client_id" => "private-id",
+        "client_secret" => ""
+      }
+
+      assert {:error, _} =
+               Sanctum.TestContext.confirming(ctx, &Sanctum.Gate.call_external("oauth", &1, args))
+
+      assert client_secret(ctx) == "demo-stored-marker"
+    end
+
+    test "a stored secret made public says its removal on the card as drawn, Details closed" do
+      %{ctx: ctx} = owner = named!("Terry")
+      :ok = Sanctum.TestContext.put_provider_credentials(ctx, "google", "client", "demo-marker")
+      {view, _} = vault!(owner)
+      render_click(view, "show_add", %{"mode" => "client"})
+
+      render_submit(view, "set_client", %{
+        "provider" => "google",
+        "client_id" => "client",
+        "public_client" => "true",
+        "client_secret" => ""
+      })
+
+      [%{ref: ref}] = open_asks(ctx)
+      assert waiting_card(view, ref) =~ "the stored one is removed"
+      visible = view |> texts("[data-test=confirmation-facts]") |> Enum.join(" ")
+      Cyfr.Test.Sandbox.end_views()
+      assert visible =~ "removed"
+    end
+
+    test "the secret box is required until the public choice, and a secret left out is " <>
+           "refused in a person's words" do
+      %{ctx: ctx} = owner = named!("Terry")
+      {view, _} = vault!(owner)
+      render_click(view, "show_add", %{"mode" => "client"})
+      assert has_element?(view, "#vault-client-form input[name=client_secret][required]")
+      assert has_element?(view, "#vault-client-form [data-test=client-public][phx-click]")
+
+      html =
+        render_submit(view, "set_client", %{
+          "provider" => "google",
+          "client_id" => "demo-id",
+          "client_secret" => ""
+        })
+
+      Cyfr.Test.Sandbox.end_views()
+      assert open_asks(ctx) == []
+      assert html =~ "A sign-in app needs its secret"
+      refute html =~ "Missing required field"
+    end
+
+    test "a public client's card never says a secret is kept sealed" do
+      %{ctx: ctx} = owner = named!("Terry")
+      {view, _} = vault!(owner)
+      render_click(view, "show_add", %{"mode" => "client"})
+
+      render_submit(view, "set_client", %{
+        "provider" => "google",
+        "client_id" => "public-id",
+        "public_client" => "true"
+      })
+
+      [%{ref: ref}] = open_asks(ctx)
+      card = waiting_card(view, ref)
+      Cyfr.Test.Sandbox.end_views()
+      refute card =~ "kept sealed"
+      assert card =~ "a public client"
+    end
+
+    test "a sign-in app's row names who set it by the name people are shown each other by" do
+      %{ctx: ctx} = owner = named!("Terry")
+      :ok = Sanctum.TestContext.put_provider_credentials(ctx, "google", "demo-id", "demo")
+      {view, _} = vault!(owner)
+      set_by = texts(view, "[data-test=client-set-by]")
+      Cyfr.Test.Sandbox.end_views()
+      assert set_by == ["set by Terry"]
+    end
+
+    test "removing a sign-in app answers what went" do
+      %{ctx: ctx} = named!("Terry")
+      :ok = Sanctum.TestContext.put_provider_credentials(ctx, "google", "demo-id", "demo")
+      {:ok, [app]} = Sanctum.ProviderCredentials.list(ctx)
+      args = %{"provider" => "google", "id" => app.id}
+
+      {:ok, ran} =
+        Sanctum.Gate.call_external("oauth", ctx, Map.put(args, "action", "delete_client"))
+
+      assert {:ok, %{details: %{"provider" => "google"}}} =
+               Sanctum.Catalog.receipt(ctx, "oauth.delete_client", args, ran)
+    end
   end
 
   # ---------------------------------------------------------------------------
@@ -2930,6 +3055,324 @@ defmodule PrismWeb.VaultLiveTest do
 
       wait_until(fn -> has_element?(view, share_button(market)) end, 2_000, "Share again")
       Cyfr.Test.Sandbox.end_views()
+    end
+
+    for action <- [:delete, :revoke], timing <- [:before_ask, :before_press] do
+      test "a #{action}'s receipt names the audience its transaction took, the share moved " <>
+             "#{timing}, never the page's rows" do
+        %{terry: owner, traders: chat} = traders!()
+        key = key!(owner, "Camera", @market)
+        share = share!(owner, key, %{"audience" => "everyone"})
+        {view, _} = vault!(owner)
+        actor = Sanctum.Context.actor(owner.ctx)
+
+        move = fn ->
+          {:ok, _} =
+            Arca.Shares.set_audience(
+              actor,
+              share.id,
+              %{audience: "everyone", thread_id: nil},
+              %{audience: "thread", thread_id: chat.id}
+            )
+        end
+
+        if unquote(timing) == :before_ask, do: move.()
+        render_click(view, "ask_#{unquote(action)}", %{"id" => key.id})
+        card = ask_card(view).sentence
+        if unquote(timing) == :before_press, do: move.()
+        answer_ask(view)
+
+        assert {:ok, %{status: "revoked", audience: "thread", thread_id: thread_id}} =
+                 Arca.Shares.get(actor, share.id)
+
+        assert thread_id == chat.id
+        flash = :sys.get_state(view.pid).socket.assigns.flash["info"]
+        Cyfr.Test.Sandbox.end_views()
+        if unquote(timing) == :before_ask, do: assert(card =~ "Traders")
+        assert flash =~ "Traders"
+        refute flash =~ "everyone"
+      end
+    end
+
+    for action <- [:delete, :revoke] do
+      test "a #{action} answers the audience its transaction revoked, a move landing inside " <>
+             "the act's own read" do
+        %{terry: owner, traders: chat} = traders!()
+        key = key!(owner, "Camera", @market)
+        share = share!(owner, key, %{"audience" => "everyone"})
+        {view, _} = vault!(owner)
+        render_click(view, "ask_#{unquote(action)}", %{"id" => key.id})
+        assert ask_card(view).sentence =~ "everyone"
+        handler = "vault-move-#{System.unique_integer([:positive])}"
+        on_exit(fn -> :telemetry.detach(handler) end)
+        me = self()
+        pid = view.pid
+
+        :ok =
+          :telemetry.attach(
+            handler,
+            [:arca, :repo, :query],
+            fn _, _, meta, _ ->
+              if self() == pid and meta.source == "vault_entries" and
+                   String.starts_with?(meta.query, "SELECT") and Process.get(:moving) == nil do
+                Process.put(:moving, true)
+
+                send(
+                  me,
+                  {:moved,
+                   Sanctum.Shares.set_audience(owner.ctx, %{
+                     share_id: share.id,
+                     expected: %{audience: "everyone", thread_id: nil},
+                     audience: "thread",
+                     thread_id: chat.id
+                   })}
+                )
+              end
+            end,
+            nil
+          )
+
+        answer_ask(view)
+        assert_received {:moved, {:ok, %{direction: :narrower}}}
+
+        assert {:ok, %{status: "revoked", audience: "thread"}} =
+                 Arca.Shares.get(Sanctum.Context.actor(owner.ctx), share.id)
+
+        flash = :sys.get_state(view.pid).socket.assigns.flash["info"]
+        Cyfr.Test.Sandbox.end_views()
+        assert flash =~ "Traders"
+        refute flash =~ "everyone"
+      end
+    end
+
+    test "while the chats cannot be read, a share to a chat is never said to be left, nor " <>
+           "offered everyone" do
+      %{terry: owner, traders: chat} = traders!()
+      key = key!(owner, "Camera", @market)
+      share = share!(owner, key, %{"audience" => "thread", "thread_id" => chat.id})
+      hide_table!("thread_members")
+
+      {view, _} =
+        try do
+          vault!(owner)
+        after
+          restore_table!("thread_members")
+        end
+
+      render_click(view, "ask_revoke", %{"id" => key.id})
+      card = ask_card(view).sentence
+      Cyfr.Test.Sandbox.end_views()
+      refute card =~ "no longer in"
+      assert card =~ "Traders"
+    end
+
+    test "two publishers' tinctures of one name are told apart on the revoke's card, its " <>
+           "facts and its receipt" do
+      %{terry: terry} = traders!()
+
+      shares =
+        for ref <- [vault_tincture!(terry, "atlas"), vault_tincture!(terry, "atlas", "acme")] do
+          {:ok, %{share: share}} =
+            Sanctum.TestContext.confirming(
+              terry.ctx,
+              &Sanctum.Gate.call_external("share", &1, %{
+                "action" => "create",
+                "tincture" => ref,
+                "audience" => "everyone"
+              })
+            )
+
+          share
+        end
+
+      shown =
+        for share <- shares do
+          args = %{"share_id" => share.id, "expected" => %{"audience" => "everyone"}}
+          {:ok, %{details: details}} = Sanctum.Catalog.describe(terry.ctx, "share.revoke", args)
+          {view, _} = vault!(terry)
+          view |> element(by_you(share) <> ~s( [data-test="share-revoke"])) |> render_click()
+          title = ask_card(view).title
+          answer_ask(view)
+          flash = :sys.get_state(view.pid).socket.assigns.flash["info"]
+          {title, details, flash}
+        end
+
+      Cyfr.Test.Sandbox.end_views()
+      [{title1, details1, flash1}, {title2, details2, flash2}] = shown
+      assert title1 != title2
+      assert details1 != details2
+      assert flash1 != flash2
+    end
+
+    test "a revoked share is described as no move, as the move refuses it" do
+      %{terry: owner, traders: chat} = traders!()
+      key = key!(owner, "Camera", @market)
+      share = share!(owner, key, %{"audience" => "everyone"})
+
+      {:ok, _} =
+        Sanctum.Shares.revoke(owner.ctx, share.id, %{audience: "everyone", thread_id: nil})
+
+      args = %{
+        "share_id" => share.id,
+        "expected" => %{"audience" => "everyone"},
+        "audience" => "thread",
+        "thread_id" => chat.id
+      }
+
+      assert {:error, _} =
+               Sanctum.Gate.call_external(
+                 "share",
+                 owner.ctx,
+                 Map.put(args, "action", "set_audience")
+               )
+
+      assert {:error, _} = Sanctum.Catalog.describe(owner.ctx, "share.set_audience", args)
+    end
+
+    test "a share moved since its revoke was asked is described as no revoke, as the revoke " <>
+           "refuses it" do
+      %{terry: owner, traders: chat} = traders!()
+      key = key!(owner, "Camera", @market)
+      share = share!(owner, key, %{"audience" => "everyone"})
+      args = %{"share_id" => share.id, "expected" => %{"audience" => "everyone"}}
+
+      {:ok, _} =
+        Sanctum.Shares.set_audience(owner.ctx, %{
+          share_id: share.id,
+          expected: %{audience: "everyone"},
+          audience: "thread",
+          thread_id: chat.id
+        })
+
+      assert {:error, _} =
+               Sanctum.Gate.call_external("share", owner.ctx, Map.put(args, "action", "revoke"))
+
+      assert {:ok, %{status: "active"}} =
+               Arca.Shares.get(Sanctum.Context.actor(owner.ctx), share.id)
+
+      assert {:error, _} = Sanctum.Catalog.describe(owner.ctx, "share.revoke", args)
+    end
+
+    test "a connection made after the page opened is named on the delete's card and receipt" do
+      %{terry: owner} = traders!()
+      entry = key!(owner, "bridge-token", %{"hosts" => ["example.com"]})
+      {view, _} = vault!(owner)
+      connection!(owner, "bridge", "bridge-token")
+      render_click(view, "ask_delete", %{"id" => entry.id})
+      card = ask_card(view)
+      answer_ask(view)
+      flash = :sys.get_state(view.pid).socket.assigns.flash["info"]
+      Cyfr.Test.Sandbox.end_views()
+      assert card.sentence =~ "connection bridge"
+      assert flash =~ "bridge"
+    end
+
+    test "a key's audience card says what is true of the people it reaches" do
+      %{terry: owner, traders: chat} = traders!()
+      key = key!(owner, "Camera", @market)
+      share = share!(owner, key, %{"audience" => "thread", "thread_id" => chat.id})
+      {view, _} = vault!(owner)
+
+      view
+      |> element(by_you(share) <> " form[data-test=share-audience-form]")
+      |> render_submit(%{"audience" => "everyone"})
+
+      [%{ref: ref}] = open_asks(owner.ctx)
+      card = waiting_card(view, ref)
+      Cyfr.Test.Sandbox.end_views()
+      refute card =~ "each of them acts as you"
+    end
+
+    test "a share to a chat its owner has left opens its audience menu at that chat, never " <>
+           "at everyone" do
+      %{terry: terry, traders: traders} = traders!()
+      instance = Arca.Test.SuiteBoot.instance()
+      market = key!(terry, "market key", @market)
+      share = share!(terry, market, %{"audience" => "thread", "thread_id" => traders.id})
+
+      {:ok, %{ended: false}} =
+        Sanctum.SharedThreads.leave(instance, terry.user.user_id, traders.id)
+
+      {view, _} = vault!(terry)
+      selected = texts(view, by_you(share) <> " select[name=audience] option[selected]")
+      Cyfr.Test.Sandbox.end_views()
+      assert [own] = selected
+      refute own =~ "Everyone"
+      assert own =~ "no longer in"
+    end
+
+    test "while the chats cannot be read, the page says so and offers no change of audience" do
+      %{terry: owner, traders: chat} = traders!()
+      key = key!(owner, "Camera", @market)
+      share = share!(owner, key, %{"audience" => "thread", "thread_id" => chat.id})
+      hide_table!("thread_members")
+
+      {view, _} =
+        try do
+          vault!(owner)
+        after
+          restore_table!("thread_members")
+        end
+
+      unread = texts(view, "[data-test=chats-unread]")
+      form? = has_element?(view, by_you(share) <> " [data-test=share-audience-form]")
+      line = texts(view, by_you(share) <> ~s( [data-test="share-line"]))
+      Cyfr.Test.Sandbox.end_views()
+      assert [_said] = unread
+      refute form?
+      refute Enum.join(line) =~ "no longer in"
+    end
+
+    test "a key's audience card has no line of a tincture's link" do
+      %{terry: owner, traders: chat} = traders!()
+      key = key!(owner, "Camera", @market)
+      share = share!(owner, key, %{"audience" => "thread", "thread_id" => chat.id})
+      {view, _} = vault!(owner)
+
+      view
+      |> element(by_you(share) <> " form[data-test=share-audience-form]")
+      |> render_submit(%{"audience" => "everyone"})
+
+      [%{ref: ref}] = open_asks(owner.ctx)
+      card = waiting_card(view, ref)
+      Cyfr.Test.Sandbox.end_views()
+      refute card =~ "Its link is posted in"
+    end
+
+    test "a card's title wraps a long name within the card" do
+      %{terry: owner} = traders!()
+      key = key!(owner, String.duplicate("a", 120), @market)
+      {view, _} = vault!(owner)
+      render_click(view, "ask_delete", %{"id" => key.id})
+
+      [class] =
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("#system-layer-title")
+        |> LazyHTML.attribute("class")
+
+      Cyfr.Test.Sandbox.end_views()
+      assert class =~ "[overflow-wrap:anywhere]"
+    end
+
+    test "a key's widening is read on the card as drawn, Details closed" do
+      %{terry: owner, traders: chat} = traders!()
+      key = key!(owner, "Camera", @market)
+      share = share!(owner, key, %{"audience" => "thread", "thread_id" => chat.id})
+      {view, _} = vault!(owner)
+
+      view
+      |> element(by_you(share) <> " form[data-test=share-audience-form]")
+      |> render_submit(%{"audience" => "everyone"})
+
+      [%{ref: ref}] = open_asks(owner.ctx)
+      assert waiting_card(view, ref) =~ "wider: more people"
+      visible = view |> texts("[data-test=confirmation-facts]") |> Enum.join(" ")
+      Cyfr.Test.Sandbox.end_views()
+      assert visible =~ "Traders"
+      assert visible =~ "everyone on this CYFR"
+      assert visible =~ "more people"
     end
   end
 

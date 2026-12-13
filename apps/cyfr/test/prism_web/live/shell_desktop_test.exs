@@ -575,6 +575,28 @@ defmodule PrismWeb.ShellDesktopTest do
     defp waiting(ctx, user),
       do: Cyfr.Requests.waiting(Arca.Test.SuiteBoot.instance(), ctx.athanor_id, user.user_id)
 
+    test "a tincture's approved removal of a sign-in app keeps the receipt of what went",
+         %{conn: conn, user: user, athanor: athanor} do
+      ctx = Sanctum.TestContext.via(person(user, athanor), :prism)
+      :ok = Sanctum.TestContext.put_provider_credentials(ctx, "google", "demo-id", "demo")
+      {:ok, [client]} = Sanctum.ProviderCredentials.list(ctx)
+      view = shell!(conn)
+      app = planner!(view)
+
+      verb!(view, app, :request, %{
+        "operation" => "oauth.delete_client",
+        "args" => %{"provider" => "google", "id" => client.id},
+        "call" => 11
+      })
+
+      assert %{"call" => 11, "request" => _} = answer!(view, app, "requested")
+      assert has_element?(view, ~s([data-test="request-preview"]), "google")
+      click!(view, "request-approve")
+      assert answer!(view, app, "decided") == %{"call" => 11, "outcome" => "approved"}
+      assert {:ok, []} == Sanctum.ProviderCredentials.list(ctx)
+      assert has_element?(view, ~s([data-test="request-receipt"]), "google")
+    end
+
     test "asks the person above every frame on CYFR's preview, naming the frame, and runs only once approved",
          %{conn: conn, ctx: ctx, user: user, digest: digest} do
       view = shell!(conn)

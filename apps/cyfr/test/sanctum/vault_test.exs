@@ -1758,6 +1758,24 @@ defmodule Sanctum.VaultTest do
       assert Arca.Test.Shares.share_status(terry.actor, share_id) == "revoked"
     end
 
+    for action <- [:delete, :revoke] do
+      test "a #{action} answers the entry's name as its transaction found it, renamed after " <>
+             "the read before it",
+           %{ctx: ctx, view: entry} do
+        race!(
+          fn meta ->
+            meta.source == "vault_entries" and String.starts_with?(meta.query, "SELECT")
+          end,
+          fn -> :ok = Vault.rename(ctx, entry.id, "Travel vouchers") end
+        )
+
+        {:ok, receipt} = apply(Vault, unquote(action), [ctx, entry.id])
+        assert Process.get(:rebind_race) == :fired
+        assert row!(ctx, entry.id).name == "Travel vouchers"
+        assert receipt.name == "Travel vouchers"
+      end
+    end
+
     test "a rotation announces rotated for each active share of the entry, and no other",
          %{ctx: ctx, terry: terry, view: view, share: share} do
       traders = Cyfr.Test.ShareFixtures.thread!([terry.user.id])
