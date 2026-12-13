@@ -20,14 +20,7 @@ defmodule PrismWeb.WorkspaceStateLiveTest do
 
   setup %{conn: conn} do
     test_path = Path.join(System.tmp_dir!(), "aqua_panel_#{System.unique_integer([:positive])}")
-    original_base_path = Application.get_env(:arca, :test_storage)
-    Application.put_env(:arca, :test_storage, {:local, test_path})
-
-    on_exit(fn ->
-      if original_base_path,
-        do: Application.put_env(:arca, :test_storage, original_base_path),
-        else: Application.delete_env(:arca, :test_storage)
-    end)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
 
     user = test_user()
     other = test_user()
@@ -63,22 +56,17 @@ defmodule PrismWeb.WorkspaceStateLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "a crew member's start beside a paused turn moves both desktops to Working",
+  test "a crew member asked beside a paused turn moves both desktops to Working: its turn " <>
+         "can run",
        %{conn: conn, me: me, user: user} do
     a = Sanctum.Context.actor(me)
     w = workspace!(me, "Moon report")
     t = running!(me, w)
-    c = crew_turn!(a, w)
     paused!(me, t)
     views = desktops(conn, user)
     shows!(views, w, "stopped", "Stopped")
 
-    {:ok, _} =
-      Tape.start_turn(me, c, %{
-        grant: Cyfr.Test.AttemptFixtures.grant(me.athanor_id),
-        recovery_limit: 3
-      })
-
+    _queued = crew_turn!(a, w)
     assert {:ok, %{workspace_state: "open"}} = Threads.get(a, w.id)
     shows!(views, w, "open", "Working")
     Cyfr.Test.Sandbox.end_views()

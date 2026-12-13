@@ -841,7 +841,7 @@ defmodule Aqua.StreamsTest do
   # the turn still open as a report leaves it.
   defp reported!(person, title, outcome) do
     work = workspace!(person.actor, title)
-    turn = asked!(person, work)
+    turn = started!(person.ctx, asked!(person, work))
 
     {:ok, %{workspace_state: ^outcome}} =
       Tape.report_workspace(person.ctx, turn, outcome, %{summary: title})
@@ -910,10 +910,23 @@ defmodule Aqua.StreamsTest do
   end
 
   # The next announcement of `id` on `person`'s own list, as a canvas reads it.
+  # The newest announcement of thread `id` the write delivered: a write
+  # that moves a workspace thread's state is told from its commit as well
+  # as by its writer (`[:cyfr, :arca, :thread, :moved]`), each as the
+  # thread reads when it is sent, and both are delivered before the write
+  # returns.
   defp heard(person, id) do
     athanor_id = person.athanor.id
     assert_receive %ThreadListed{athanor_id: ^athanor_id, id: ^id} = payload
-    read_as(payload)
+    read_as(newest(athanor_id, id, payload))
+  end
+
+  defp newest(athanor_id, id, payload) do
+    receive do
+      %ThreadListed{athanor_id: ^athanor_id, id: ^id} = later -> newest(athanor_id, id, later)
+    after
+      0 -> payload
+    end
   end
 
   # A refresh item or a live payload as a canvas reads it on the stream

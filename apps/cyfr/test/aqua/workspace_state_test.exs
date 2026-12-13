@@ -69,7 +69,9 @@ defmodule Aqua.WorkspaceStateTest do
        ]}
     )
 
-    {:ok, %{turn_id: id}} = Aqua.Runner.send_message(ctx, w.id, opening.content, opening: opening)
+    {:ok, %{turn_id: id}} =
+      Aqua.Runner.send_message(ctx, w.id, opening.content, :no_chat, opening: opening)
+
     assert_receive {:scripted_probe, player, _}, 30_000
     send(player, :continue)
 
@@ -79,7 +81,7 @@ defmodule Aqua.WorkspaceStateTest do
       assert %{workspace_state: "stopped"} = thread(ctx, w.id)
 
       assert {:ok, %{turn_id: ^id, admitted: :steer}} =
-               Aqua.Runner.send_message(ctx, w.id, "Add tides")
+               Aqua.Runner.send_message(ctx, w.id, "Add tides", :no_chat, [])
 
       assert %{running: true} = Aqua.Runner.state(ctx.instance, w.id, ctx.athanor_id)
       assert TurnStorage.steer_pending?(actor(ctx), id)
