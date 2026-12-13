@@ -258,6 +258,19 @@ defmodule Arca.CronSchedule do
   defp stopped(_actor, _before, row), do: row
 
   @doc """
+  Whether `name` may name a schedule or a feed, by the rule every insert
+  and update holds (`Arca.Schemas.CronSchedule.name_refusal/1`): `:ok`,
+  else refused as that write would refuse it, `{:validation, errors}`.
+  """
+  @spec name_allowed(String.t()) :: :ok | {:error, {:validation, %{name: [String.t()]}}}
+  def name_allowed(name) do
+    case Row.name_refusal(name) do
+      nil -> :ok
+      said -> {:error, {:validation, %{name: [said]}}}
+    end
+  end
+
+  @doc """
   A digest of which schedule a row is and of every field an update may
   write: its id, name, time (and whether it fires once), reference and
   the version it runs, input, the chat a line was made beside, metadata,

@@ -444,9 +444,8 @@ defmodule Opus.Schedules.Provider do
   def handle("schedule", %Context{} = ctx, %{"action" => "create"} = args) do
     with {:ok, writer} <- writer(ctx, args),
          {:ok, %{timing: timing, missed: missed, input: input_json}} <- preflight(args),
-         {:ok, reference, resolved_reference} <-
-           resolve_for_schedule(ctx, args["reference"], "create schedule"),
-         :ok <- verify_reagent_exists(ctx, resolved_reference) do
+         {:ok, %{reference: reference, resolved_reference: resolved_reference}} <-
+           reagent(ctx, args) do
       attrs = %{
         user_id: ctx.user_id,
         maker: writer.maker,
@@ -828,16 +827,22 @@ defmodule Opus.Schedules.Provider do
 
   @doc """
   What a `create` takes before a person approves it (`Prima.Operation`'s
-  `describe`): the handler's own preflight (`preflight/1`), so a call
-  that names no time, a time that is no time, an input its target cannot
-  run or a missed-run policy out of its range is refused before anyone is
-  asked. Whether the caller may make it, and the reagent it names, are
-  the handler's to decide at the call. It shows nothing beside the call's
-  own arguments and binds none.
+  `describe`): the handler's own checks of what it is asked, the same
+  functions in the same order (`preflight/1`, then the reagent a reagent's
+  schedule runs), so a call that names no time, a time that is no time, a
+  name no schedule may have, an input its target cannot run, a missed-run
+  policy out of its range or a reagent that is not there is refused before
+  anyone is asked. What only the act decides stays the act's: who calls
+  (the writer, and a line's person), and what the store holds when the
+  row is inserted (the schedules' cap and a live schedule's name, counted
+  in the insert's transaction). It shows nothing beside the call's own
+  arguments and binds none.
   """
   @spec described_create(Context.t(), map()) :: {:ok, map()} | {:error, term()}
-  def described_create(%Context{}, args) do
-    with {:ok, _checked} <- preflight(args), do: {:ok, %{details: %{}, takes: %{}}}
+  def described_create(%Context{} = ctx, args) do
+    with {:ok, _checked} <- preflight(args),
+         {:ok, _target} <- reagent(ctx, args),
+         do: {:ok, %{details: %{}, takes: %{}}}
   end
 
   @spec described_create(Context.t(), map(), map()) :: {:ok, map()} | {:error, term()}
@@ -882,16 +887,33 @@ defmodule Opus.Schedules.Provider do
   # Helpers
 
   # What a create must name before it is asked or run, the same for its
-  # describe and its handler: a name, a time (`timing/2`), a missed-run
-  # policy, and an input its target runs, a line for Aqua or a reagent's
-  # call document.
+  # describe and its handler: a name the store takes, a time
+  # (`timing/2`), a missed-run policy, and an input its target runs, a
+  # line for Aqua or a reagent's call document.
   defp preflight(args) do
     with :ok <- validate_required(args, ["name", "reference"]),
+         :ok <- name_allowed(args["name"]),
          {:ok, timing} <- timing(args, nil),
          {:ok, missed} <- missed_runs(args, %{missed_runs: "skip", catch_up_limit: nil}),
          {:ok, input} <- target_input(args) do
       {:ok, %{timing: timing, missed: missed, input: input}}
     end
+  end
+
+  defp name_allowed(name) do
+    with {:error, reason} <- Arca.CronSchedule.name_allowed(name),
+         do: {:error, format_store_error(reason)}
+  end
+
+  # The version a reagent's schedule runs, resolved as the create binds
+  # it, and that the reagent is there; a line for Aqua runs none.
+  defp reagent(_ctx, %{"reference" => @aqua_line}), do: {:ok, %{}}
+
+  defp reagent(ctx, args) do
+    with {:ok, reference, resolved} <-
+           resolve_for_schedule(ctx, args["reference"], "create schedule"),
+         :ok <- verify_reagent_exists(ctx, resolved),
+         do: {:ok, %{reference: reference, resolved_reference: resolved}}
   end
 
   defp target_input(%{"reference" => @aqua_line} = args), do: aqua_input(args)
