@@ -546,38 +546,46 @@ defmodule PrismWeb.SchedulesLive do
 
   # `schedule.update`'s arguments for the form as submitted, against the
   # definition the form was opened with, which the store compares in its
-  # write's transaction. The name, the time, the missed-run policy and the input
-  # or line are always sent; the reference only when it changed, as naming
-  # it binds the schedule again (and resolves an unversioned reference
-  # anew). Emptied arguments call the function with none.
+  # write's transaction. Only what the person changed is sent: the name,
+  # the time, the missed-run policy, the input or line and the reference
+  # each when it differs from the schedule the form was opened for, so a
+  # rename leaves a line, and the chat it was made beside, as they were;
+  # naming the reference binds the schedule again (and resolves an
+  # unversioned reference anew). Emptied arguments call the function
+  # with none.
   defp update_args(sched, %{"target" => "aqua"} = params, cron) do
     {:ok,
-     params
-     |> missed_input()
-     |> Map.merge(update_base(sched, params, cron))
-     |> Map.put("input", %{"line" => params["line"] || ""})
+     sched
+     |> update_base(params, cron)
+     |> changed("input", %{"line" => params["line"] || ""}, f(sched, :input))
      |> changed("reference", @aqua_line, f(sched, :reference))}
   end
 
   defp update_args(sched, params, cron) do
     with {:ok, input_args} <- create_input(params) do
       {:ok,
-       params
-       |> missed_input()
-       |> Map.merge(update_base(sched, params, cron))
-       |> Map.put("input", input_args["input"])
+       sched
+       |> update_base(params, cron)
+       |> changed("input", input_args["input"], f(sched, :input))
        |> changed("reference", params["reference"], f(sched, :reference))}
     end
   end
 
   defp update_base(sched, params, cron) do
+    missed =
+      for {key, value} <- missed_input(params),
+          value != f(sched, String.to_existing_atom(key)),
+          into: %{},
+          do: {key, value}
+
     %{
       "action" => "update",
       "schedule_id" => f(sched, :schedule_id),
-      "definition" => f(sched, :definition),
-      "name" => params["name"]
+      "definition" => f(sched, :definition)
     }
+    |> changed("name", params["name"], f(sched, :name))
     |> changed("cron_expression", cron, f(sched, :cron_expression))
+    |> Map.merge(missed)
   end
 
   defp changed(args, _key, value, value), do: args

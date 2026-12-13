@@ -510,6 +510,8 @@ defmodule Opus.Schedules.Provider do
          timing = moved_timing(timing, schedule),
          {:ok, missed} <- missed_runs(args, schedule),
          {:ok, line} <- aqua_update(writer, schedule, args) do
+      line = repeated_line(line, schedule)
+
       update_attrs = Map.merge(missed, timing)
 
       update_attrs =
@@ -1433,6 +1435,23 @@ defmodule Opus.Schedules.Provider do
       {:ok, {:aqua, pinned}}
     end
   end
+
+  # What an update writes of a line it keeps: its input only when that
+  # is another line, and its chat only when the writer names another
+  # one. A line sent again, as a rename's form sends it, and a write from
+  # a session, which names no chat, leave the chat it was made beside.
+  defp repeated_line({:aqua, attrs}, %{reference: @aqua_line} = schedule) do
+    attrs =
+      attrs
+      |> Map.reject(fn {key, value} -> key == :input and value == schedule.input end)
+      |> Map.reject(fn {key, value} ->
+        key == :beside and (value == schedule.beside or value == Arca.CronSchedule.beside(nil))
+      end)
+
+    {:aqua, attrs}
+  end
+
+  defp repeated_line(line, _schedule), do: line
 
   # The reference and input an update writes, as its target is a
   # reagent's (re-resolved as at create, and its input a call) or an Aqua
