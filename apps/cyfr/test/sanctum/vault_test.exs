@@ -1004,6 +1004,25 @@ defmodule Sanctum.VaultTest do
       assert {:error, :no_binding_changes} = Vault.rebind(ctx, %{id: view.id})
     end
 
+    test "a rebind that names one field twice is refused at the rebind, nothing written",
+         %{ctx: ctx} do
+      view = create!(ctx)
+      before = row!(ctx, view.id)
+
+      assert {:error, :field_named_twice} =
+               Vault.rebind(ctx, %{id: view.id, field_names: ["url", "url"]})
+
+      assert {:error, {:invalid_argument, "field_named_twice: " <> words}} =
+               Sanctum.Gate.call_external("vault", ctx, %{
+                 "action" => "rebind",
+                 "id" => view.id,
+                 "field_names" => ["url", "anon_key", "url"]
+               })
+
+      assert words =~ "names a field twice"
+      assert row!(ctx, view.id) == before
+    end
+
     test "rebind refuses changed OAuth endpoints before unsealing", %{ctx: ctx} do
       view = create!(ctx, oauth_params(%{oauth: %{"access_token" => "tok-live"}}))
       before = row!(ctx, view.id)
@@ -1169,20 +1188,20 @@ defmodule Sanctum.VaultTest do
       refute Enum.any?(open, &(&1.operation == "vault.rebind"))
     end
 
-    test "disclosed fields are compared as sets: a repeated name is no new field",
+    test "disclosed fields are compared as sets: fewer is the session's, a new name is growth",
          %{person: person} do
       view = create!(person, %{fields: %{"key" => "material", "url" => "https://db.example"}})
       assert view.field_names == ["key", "url"]
 
-      # `url` dropped and `key` named twice: fewer fields, the session alone.
-      assert {:ok, _} = Vault.rebind(person, %{id: view.id, field_names: ["key", "key"]})
+      # `url` dropped: fewer fields, the session alone.
+      assert {:ok, _} = Vault.rebind(person, %{id: view.id, field_names: ["key"]})
       narrowed = row!(person, view.id)
-      assert MapSet.new(Jason.decode!(narrowed.field_names)) == MapSet.new(["key"])
+      assert Jason.decode!(narrowed.field_names) == ["key"]
 
-      # A name the entry does not disclose is growth, however often the
-      # names it does disclose are repeated beside it.
+      # A name the entry does not disclose is growth, whatever order the
+      # names it does disclose stand in beside it.
       assert {:error, {:confirmation_required, %{operation: "vault.rebind"}}} =
-               Vault.rebind(person, %{id: view.id, field_names: ["key", "key", "region"]})
+               Vault.rebind(person, %{id: view.id, field_names: ["region", "key"]})
 
       assert row!(person, view.id) == narrowed
     end

@@ -629,6 +629,11 @@ defmodule Sanctum.Providers.Vault do
   defp fmt(:field_names_changed),
     do: "field_names_changed: a rotation replaces values only; each field keeps its name"
 
+  defp fmt(:field_named_twice),
+    do:
+      {:invalid_argument,
+       "field_named_twice: the field list names a field twice; name each field once"}
+
   defp fmt(:not_found), do: "not_found"
 
   defp fmt({:invalid_argument, message} = refusal) when is_binary(message), do: refusal

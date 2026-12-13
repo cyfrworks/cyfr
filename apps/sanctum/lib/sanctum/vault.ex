@@ -479,7 +479,8 @@ defmodule Sanctum.Vault do
   Change the binding fields: `:field_names`, the material's field schema;
   `:destination`, where the material may go (held to the grammar as at
   `create/2`); and `:disclose`, whether a reagent may read the fields.
-  `provider_hint` cannot change — it lives in the AAD — and neither can
+  A field schema that names one field twice is refused
+  `:field_named_twice` before the entry is read. `provider_hint` cannot change — it lives in the AAD — and neither can
   an entry's OAuth endpoints or scopes, each refused before the entry is
   read: a params map naming `:oauth_endpoints` is refused
   `:endpoints_immutable`, since a new endpoint is a new entry, and one
@@ -826,7 +827,8 @@ defmodule Sanctum.Vault do
   defp rebind_changes(params) do
     changes = put_change(%{}, :field_names, params, &encode_optional_list/1)
 
-    with {:ok, changes} <- put_destination(changes, params) do
+    with :ok <- each_field_once(params),
+         {:ok, changes} <- put_destination(changes, params) do
       case Map.fetch(params, :disclose) do
         {:ok, disclose} when is_boolean(disclose) ->
           {:ok, Map.put(changes, :attach_only, not disclose)}
@@ -839,6 +841,14 @@ defmodule Sanctum.Vault do
       end
     end
   end
+
+  # A field schema names each field once: a list that repeats one is
+  # refused here, so no entry holds it and a rotation never meets one.
+  defp each_field_once(%{field_names: names}) when is_list(names) do
+    if Enum.uniq(names) == names, do: :ok, else: {:error, :field_named_twice}
+  end
+
+  defp each_field_once(_params), do: :ok
 
   defp put_destination(changes, params) do
     case Map.fetch(params, :destination) do
