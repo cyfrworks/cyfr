@@ -909,23 +909,25 @@ defmodule Aqua.StreamsTest do
     })
   end
 
-  # The next announcement of `id` on `person`'s own list, as a canvas reads it.
-  # The newest announcement of thread `id` the write delivered: a write
-  # that moves a workspace thread's state is told from its commit as well
-  # as by its writer (`[:cyfr, :arca, :thread, :moved]`), each as the
+  # What every announcement of thread `id` the write delivered on
+  # `person`'s own list says, as a canvas reads it: each must say the same.
+  # A write that moves a workspace thread's state is told by its writer
+  # and from its commit (`[:cyfr, :arca, :thread, :moved]`), each as the
   # thread reads when it is sent, and both are delivered before the write
   # returns.
   defp heard(person, id) do
     athanor_id = person.athanor.id
     assert_receive %ThreadListed{athanor_id: ^athanor_id, id: ^id} = payload
-    read_as(newest(athanor_id, id, payload))
+    said = Enum.uniq(Enum.map([payload | delivered(athanor_id, id)], &read_as/1))
+    assert [one] = said, "the announcements of #{id} differ: #{inspect(said)}"
+    one
   end
 
-  defp newest(athanor_id, id, payload) do
+  defp delivered(athanor_id, id) do
     receive do
-      %ThreadListed{athanor_id: ^athanor_id, id: ^id} = later -> newest(athanor_id, id, later)
+      %ThreadListed{athanor_id: ^athanor_id, id: ^id} = later -> [later | delivered(athanor_id, id)]
     after
-      0 -> payload
+      0 -> []
     end
   end
 
