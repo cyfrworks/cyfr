@@ -655,22 +655,22 @@ defmodule Arca.WorkspaceStorageTest do
            "while a crew member works under it, never in a daily thread",
          %{actor: actor, daily: daily} do
       {workspace, turn} = at_work!(actor, daily)
-      assert TurnStorage.at_work?(actor, workspace.id)
+      assert TurnStorage.stop_ends?(actor, workspace.id)
 
       {:ok, _} = ended!(actor, turn, "completed")
       assert state(actor, workspace.id) == "open"
-      refute TurnStorage.at_work?(actor, workspace.id)
+      refute TurnStorage.stop_ends?(actor, workspace.id)
 
       {:ok, child} = Threads.crew_thread(actor, workspace.id, "planner")
       _member = running!(actor, child)
-      assert TurnStorage.at_work?(actor, workspace.id)
+      assert TurnStorage.stop_ends?(actor, workspace.id)
 
       _daily_turn = running!(actor, daily)
-      refute TurnStorage.at_work?(actor, daily.id)
+      refute TurnStorage.stop_ends?(actor, daily.id)
     end
 
-    test "a turn a stop would end is work though it reported; a page's call is none, and the " <>
-           "stop ends it with the rest",
+    test "the Stop is offered for every turn it ends, one that reported and a page's call " <>
+           "alike; a page's call alone keeps no archive back",
          %{actor: actor, daily: daily} do
       workspace = open!(actor, daily)
       [opening] = Threads.messages(actor, workspace.id)
@@ -682,10 +682,10 @@ defmodule Arca.WorkspaceStorageTest do
           summary: "done"
         })
 
-      assert TurnStorage.at_work?(actor, workspace.id)
+      assert TurnStorage.stop_ends?(actor, workspace.id)
       assert {:ok, %{cancelled: [%{turn_id: id}]}} = stop!(actor, workspace)
       assert id == reported.id
-      refute TurnStorage.at_work?(actor, workspace.id)
+      refute TurnStorage.stop_ends?(actor, workspace.id)
 
       {:ok, %{turn: %{id: page}}} =
         TurnStorage.accept_message(actor, workspace.id, %{
@@ -693,9 +693,10 @@ defmodule Arca.WorkspaceStorageTest do
           turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
         })
 
-      refute TurnStorage.at_work?(actor, workspace.id)
+      assert TurnStorage.stop_ends?(actor, workspace.id)
+      assert {:ok, %{archived_at: %DateTime{}}} = Threads.archive(actor, workspace.id)
       assert {:ok, %{cancelled: [%{turn_id: ^page}]}} = stop!(actor, workspace)
-      refute TurnStorage.at_work?(actor, workspace.id)
+      refute TurnStorage.stop_ends?(actor, workspace.id)
     end
 
     test "with an opening queued: it starts nothing after, and the thread reads stopped",

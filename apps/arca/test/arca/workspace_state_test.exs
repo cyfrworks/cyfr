@@ -52,7 +52,7 @@ defmodule Arca.WorkspaceStateTest do
       pause!(a, t)
       f = open_again!(a, d, w)
       {:ok, _} = stop(a, w.id)
-      refute TurnStorage.at_work?(a, w.id)
+      refute TurnStorage.stop_ends?(a, w.id)
       assert state(a, w) == "stopped"
 
       assert {:error, :opening_ended} =
@@ -127,7 +127,7 @@ defmodule Arca.WorkspaceStateTest do
 
       {:ok, %{cancelled: stopped}} = stop(a, w.id)
       assert Enum.sort(Enum.map(stopped, & &1.turn_id)) == Enum.sort([t.id, c1.id])
-      refute TurnStorage.at_work?(a, w.id)
+      refute TurnStorage.stop_ends?(a, w.id)
     end
   end
 
@@ -352,7 +352,7 @@ defmodule Arca.WorkspaceStateTest do
 
       {:ok, _} = Arca.ThreadStorage.delete(a, c.thread_id, grant(c))
 
-      assert {state(a, w), TurnStorage.at_work?(a, w.id), archived(a, w)} ==
+      assert {state(a, w), TurnStorage.stop_ends?(a, w.id), archived(a, w)} ==
                {"open", false, :archived}
     end
 
@@ -370,7 +370,7 @@ defmodule Arca.WorkspaceStateTest do
           content: "again"
         })
 
-      assert {state(a, w), TurnStorage.at_work?(a, w.id), archived(a, w)} ==
+      assert {state(a, w), TurnStorage.stop_ends?(a, w.id), archived(a, w)} ==
                {"open", false, :archived}
     end
   end
@@ -381,11 +381,11 @@ defmodule Arca.WorkspaceStateTest do
          %{actor: a, w: w, t: t} do
       {:ok, _} = report(a, t)
       assert state(a, w) == "done"
-      assert TurnStorage.at_work?(a, w.id) == true
+      assert TurnStorage.stop_ends?(a, w.id) == true
       assert archived(a, w) == {:error, :working}
 
       finish!(a, t)
-      assert {TurnStorage.at_work?(a, w.id), archived(a, w)} == {false, :archived}
+      assert {TurnStorage.stop_ends?(a, w.id), archived(a, w)} == {false, :archived}
     end
   end
 

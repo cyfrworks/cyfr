@@ -1298,7 +1298,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       [_, %{turn_id: follow_up}] = Enum.filter(rows(ctx, workspace.id), &(&1.kind == "opening"))
       await_status(ctx, follow_up, "completed")
 
-      refute TurnStorage.at_work?(actor(ctx), workspace.id)
+      refute TurnStorage.stop_ends?(actor(ctx), workspace.id)
       assert %{workspace_state: "done"} = thread(ctx, workspace.id)
     end
   end

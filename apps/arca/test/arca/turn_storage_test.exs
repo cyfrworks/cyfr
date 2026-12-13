@@ -201,7 +201,7 @@ defmodule Arca.TurnStorageTest do
       {:ok, _} =
         TurnStorage.finish(actor, next.id, "completed", Map.put(@grant, :fence, next.fence))
 
-      refute TurnStorage.at_work?(actor, workspace.id)
+      refute TurnStorage.stop_ends?(actor, workspace.id)
       assert %{workspace_state: "done"} = thread(actor, workspace)
     end
 
@@ -231,7 +231,7 @@ defmodule Arca.TurnStorageTest do
       {:ok, _} =
         TurnStorage.finish(actor, next.id, "completed", Map.put(@grant, :fence, next.fence))
 
-      refute TurnStorage.at_work?(actor, workspace.id)
+      refute TurnStorage.stop_ends?(actor, workspace.id)
       assert %{workspace_state: "done"} = thread(actor, workspace)
 
       _mine = open_again!(actor, daily, workspace, %{author: actor.user_id, sent_by: "person"})

@@ -16,9 +16,9 @@ defmodule PrismWeb.ThreadPaneLive do
 
   The composer's Stop (`thread.stop`) stands only while it ends
   something: while a turn of the thread runs, waits or is queued and, on
-  a workspace thread, while work remains in it or in a crew thread under
-  it (`Aqua.at_work?/2`), so it stops a crew member's work
-  there too. The line a stopped turn leaves says who stopped it; a turn
+  a workspace thread, while the stop would end anything in it or in a
+  crew thread under it, a page's call included (`Aqua.stop_ends?/2`), so
+  it stops a crew member's work there too. The line a stopped turn leaves says who stopped it; a turn
   the server took over when it restarted says only that it restarted.
 
   The host names the thread at mount and turns the pane to another with
@@ -327,18 +327,18 @@ defmodule PrismWeb.ThreadPaneLive do
   defp crew?(%{kind: "crew"}), do: true
   defp crew?(_thread), do: false
 
-  # Whether work remains in a workspace thread or in a crew thread under
-  # it, which its Stop ends (`Aqua.at_work?/2`): a crew member's job runs
-  # on while no turn of the pane's own does. A thread of another kind, or
-  # a read that fails, is none.
-  defp at_work(ctx, %{kind: "workspace", id: id}), do: Aqua.at_work?(ctx, id) == true
+  # Whether a workspace thread's Stop would end anything in it or in a
+  # crew thread under it (`Aqua.stop_ends?/2`): a crew member's job, or a
+  # page's call, runs on while no turn of the pane's own does. A thread of
+  # another kind, or a read that fails, is none.
+  defp stop_ends(ctx, %{kind: "workspace", id: id}), do: Aqua.stop_ends?(ctx, id) == true
 
-  defp at_work(_ctx, _thread), do: false
+  defp stop_ends(_ctx, _thread), do: false
 
   # Whether the pane's Stop ends something: a turn of the thread running,
-  # paused or queued, or work that remains under a workspace thread.
-  defp stoppable?(%{running: running, paused: paused, queued: queued, at_work: at_work}),
-    do: running or paused or queued > 0 or at_work
+  # paused or queued, or what the stop ends under a workspace thread.
+  defp stoppable?(%{running: running, paused: paused, queued: queued, stop_ends: stop_ends}),
+    do: running or paused or queued > 0 or stop_ends
 
   # Everything the pane knows of one thread — its rows, the runner's live
   # state and the subscription that keeps them current — replacing what it
@@ -361,7 +361,7 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:any_messages, false)
       |> assign(:cards, %{})
       |> assign(:works, %{})
-      |> assign(:at_work, false)
+      |> assign(:stop_ends, false)
       |> reset_live()
 
     case {connected?(socket), thread} do
@@ -372,7 +372,7 @@ defmodule PrismWeb.ThreadPaneLive do
 
         socket
         |> apply_live(live)
-        |> assign(:at_work, at_work(socket.assigns.context, thread))
+        |> assign(:stop_ends, stop_ends(socket.assigns.context, thread))
         |> relatives(thread)
         |> seen(rows |> Enum.map(& &1.seq) |> Enum.max(fn -> nil end))
 
@@ -969,7 +969,7 @@ defmodule PrismWeb.ThreadPaneLive do
     socket =
       socket
       |> assign(:thread, thread)
-      |> assign(:at_work, at_work(socket.assigns.context, thread))
+      |> assign(:stop_ends, stop_ends(socket.assigns.context, thread))
 
     socket = update(socket, :cancel_requested, &(&1 and stoppable?(socket.assigns)))
 
@@ -2262,7 +2262,7 @@ defmodule PrismWeb.ThreadPaneLive do
             Send
           </button>
           <.stop_button
-            :if={@running or @paused or @queued > 0 or @at_work}
+            :if={@running or @paused or @queued > 0 or @stop_ends}
             cancel_requested={@cancel_requested}
           />
         </div>

@@ -1161,13 +1161,13 @@ defmodule Aqua.Tape do
     do: TurnStorage.thread_steps(Sanctum.Context.actor(ctx), thread_id, opts)
 
   @doc """
-  Whether work remains under the workspace thread `thread_id`, in it or in
-  a crew thread under it: what the person's stop there ends
-  (`Arca.TurnStorage.at_work?/2`).
+  Whether the person's stop in the workspace thread `thread_id` would end
+  anything, in it or in a crew thread under it, a page's call among it
+  (`Arca.TurnStorage.stop_ends?/2`).
   """
-  @spec at_work?(Context.t(), String.t()) :: boolean() | {:error, term()}
-  def at_work?(%Context{} = ctx, thread_id),
-    do: TurnStorage.at_work?(Sanctum.Context.actor(ctx), thread_id)
+  @spec stop_ends?(Context.t(), String.t()) :: boolean() | {:error, term()}
+  def stop_ends?(%Context{} = ctx, thread_id),
+    do: TurnStorage.stop_ends?(Sanctum.Context.actor(ctx), thread_id)
 
   @doc "The requests of a thread still waiting on a crew member's reply, oldest first."
   @spec pending_requests(Context.t(), String.t()) :: [row()] | {:error, term()}
