@@ -613,10 +613,7 @@ defmodule Compendium.ProviderTest do
                  "reference" => "#{Compendium.RegistryHost.canonical_host()}/cyfr/r/test:1.0.0"
                })
 
-      assert String.starts_with?(
-               message,
-               "Your registry credentials could not be read — retry shortly."
-             )
+      assert message == "Your registry credentials could not be read — retry shortly"
     end
   end
 

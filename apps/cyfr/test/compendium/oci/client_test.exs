@@ -722,6 +722,29 @@ defmodule Compendium.OCI.ClientTest do
     end
   end
 
+  # A credential store that cannot answer is a local failure: the pull is
+  # refused before anything is asked of the registry, in words that say
+  # the store could not be read and give no advice about the network.
+  describe "a pull whose credential store cannot answer" do
+    setup {RegistryStub, :start}
+
+    @tag :capture_log
+    test "says the store could not be read, and asks the registry nothing", ctx do
+      Arca.Repo.query!("ALTER TABLE registry_tokens RENAME TO registry_tokens_unavailable")
+
+      assert {:error, reason} =
+               Compendium.Provider.handle("entry", ctx.a, %{
+                 "action" => "pull",
+                 "reference" => "#{ctx.registry}/alice/r/pinned:1.0.0"
+               })
+
+      assert requests(ctx.agent) == []
+
+      assert Sanctum.Refusals.render(reason) ==
+               "Your registry credentials could not be read — retry shortly"
+    end
+  end
+
   # A reference with no version takes the newest release the registry
   # holds eligible, whatever version is already installed, and never a
   # yanked one: the registry's REST answer names it, served here by the
