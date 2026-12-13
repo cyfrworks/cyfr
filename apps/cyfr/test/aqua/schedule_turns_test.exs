@@ -1672,9 +1672,13 @@ defmodule Aqua.ScheduleTurnsTest do
       {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, room.id, "set a wake", :no_chat, [])
       await_status(ctx, turn_id, "completed")
 
+      # Its turn's work ended done, as its report leaves it: the turn's own
+      # record, at the thread's position.
+      at = from(m in Arca.Schemas.Message, where: m.thread_id == ^room.id, select: max(m.seq))
+
       {1, _} =
-        Arca.Repo.update_all(from(t in Arca.Schemas.Thread, where: t.id == ^room.id),
-          set: [workspace_state: "done"]
+        Arca.Repo.update_all(from(t in Arca.Schemas.Turn, where: t.id == ^turn_id),
+          set: [ended_as: "done", ended_seq: Arca.Repo.one(at)]
         )
 
       assert {:ok, %{archived_at: %DateTime{}}} = Threads.archive(actor(ctx), room.id)

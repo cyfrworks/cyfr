@@ -4156,13 +4156,28 @@ defmodule Aqua.CrewTest do
       |> Arca.Repo.one()
     end
 
-    # The workspace thread's work ended done, as its report leaves it.
+    # The workspace thread's work ended done, as its report leaves it: its
+    # newest turn's own record, at the thread's position.
     defp done!(ctx, workspace) do
-      {1, _} =
-        from(t in Arca.Schemas.Thread,
-          where: t.athanor_id == ^ctx.athanor_id and t.id == ^workspace.id
+      at =
+        from(m in Arca.Schemas.Message,
+          where: m.athanor_id == ^ctx.athanor_id and m.thread_id == ^workspace.id,
+          select: max(m.seq)
         )
-        |> Arca.Repo.update_all(set: [workspace_state: "done"])
+
+      newest =
+        from(t in Arca.Schemas.Turn,
+          where: t.athanor_id == ^ctx.athanor_id and t.thread_id == ^workspace.id,
+          order_by: [desc: t.id],
+          limit: 1,
+          select: t.id
+        )
+
+      {1, _} =
+        from(t in Arca.Schemas.Turn,
+          where: t.athanor_id == ^ctx.athanor_id and t.id == ^Arca.Repo.one(newest)
+        )
+        |> Arca.Repo.update_all(set: [ended_as: "done", ended_seq: Arca.Repo.one(at)])
 
       :ok
     end
@@ -4721,7 +4736,7 @@ defmodule Aqua.CrewTest do
       thread = workspace_thread!(ctx)
       canvas_sent!(ctx, thread.id, 1)
       quiet!(thread.id)
-      :ok = done!(ctx, thread)
+      # Its opening ended in error, which ends its work.
       {:ok, _} = Threads.archive(actor(ctx), thread.id)
 
       assert {:ok, %{"refused" => 1}} = drain(ctx)

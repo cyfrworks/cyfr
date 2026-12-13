@@ -997,11 +997,12 @@ defmodule Aqua.Providers.CardTest do
       archived = workspace!(ctx, daily)
       [%{key: kept}] = cards!(ctx, archived, [%{"title" => "Kept"}])
 
-      # Its work is done, so it may be archived.
-      Arca.Schemas.Thread
-      |> Arca.Repo.get!(archived.id)
-      |> Ecto.Changeset.change(workspace_state: "done")
-      |> Arca.Repo.update!()
+      # Its work is done, so it may be archived: a turn of it reports Done
+      # and ends.
+      done = running!(ctx, archived)
+      {:ok, _} = Tape.report_workspace(ctx, done, "done", %{summary: "Kept."})
+      {:ok, current} = Tape.turn(ctx, done.id)
+      {:ok, _} = Tape.finish(ctx, current, "completed")
 
       assert {:ok, %{archived_at: %DateTime{}}} = Threads.archive(actor(ctx), archived.id)
 

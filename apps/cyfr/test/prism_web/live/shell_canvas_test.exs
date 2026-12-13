@@ -292,8 +292,28 @@ defmodule PrismWeb.ShellCanvasTest do
     do: send(view.pid, Cyfr.Bus.ThreadListed.new(Sanctum.Context.actor(ctx), :workspace, id: id))
 
   # Workspace thread `id` archived, which takes it off the list, and the
-  # change announced.
+  # change announced. Its work ended done first, as a report leaves it: a
+  # turn's own record, which the archive reads.
   defp archive!(view, ctx, id) do
+    now = DateTime.utc_now()
+
+    {1, _} =
+      Arca.Repo.insert_all(Arca.Schemas.Turn, [
+        %{
+          id: Prima.UUID7.generate_id("trn"),
+          athanor_id: ctx.athanor_id,
+          thread_id: id,
+          agent: "aqua",
+          status: "completed",
+          accepted_at: now,
+          ended_at: now,
+          fence: 1,
+          origin: "interactive",
+          ended_as: "done",
+          ended_seq: 0
+        }
+      ])
+
     {:ok, _} = Arca.ThreadStorage.archive(Sanctum.Context.actor(ctx), id)
     listed!(view, ctx, id)
   end

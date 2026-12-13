@@ -1234,11 +1234,12 @@ defmodule Aqua.Providers.ThreadTest do
         assert tags(ctx, moon.id) == kept
       end
 
-      # Its work is done, so it may be archived.
-      Arca.Schemas.Thread
-      |> Arca.Repo.get!(moon.id)
-      |> Ecto.Changeset.change(workspace_state: "done")
-      |> Arca.Repo.update!()
+      # Its work is done, so it may be archived: a turn of it reports Done
+      # and ends.
+      done = running!(ctx, moon)
+      {:ok, _} = Aqua.Tape.report_workspace(ctx, done, "done", %{summary: "Done."})
+      {:ok, current} = Aqua.Tape.turn(ctx, done.id)
+      {:ok, _} = Aqua.Tape.finish(ctx, current, "completed")
 
       {:ok, %{archived: true}} = call(ctx, %{"action" => "archive", "thread" => moon.id})
 

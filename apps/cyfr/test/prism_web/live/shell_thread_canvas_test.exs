@@ -1139,6 +1139,29 @@ defmodule PrismWeb.ShellThreadCanvasTest do
 
       assert length(held) == 4
 
+      # Its work ended done, as a report leaves it: a turn's own record,
+      # which the archive reads.
+      now = DateTime.utc_now()
+
+      {1, _} =
+        Arca.Instance.bind(actor.instance, fn ->
+          Arca.Repo.insert_all(Arca.Schemas.Turn, [
+            %{
+              id: Prima.UUID7.generate_id("trn"),
+              athanor_id: athanor.id,
+              thread_id: moon.id,
+              agent: "aqua",
+              status: "completed",
+              accepted_at: now,
+              ended_at: now,
+              fence: 1,
+              origin: "interactive",
+              ended_as: "done",
+              ended_seq: 0
+            }
+          ])
+        end)
+
       {:ok, _} = Arca.ThreadStorage.archive(actor, moon.id)
 
       for view <- [second, again] do
