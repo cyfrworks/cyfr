@@ -225,15 +225,15 @@ defmodule Sanctum.Gate.TurnLineageTest do
         "step_id" => lineage.step_id
       }
 
-      assert {:ok, target} = Emissary.External.Proxy.resolve("upstream:probe", ctx, :in_chain)
+      assert {:ok, target} = Opus.ToolServers.Proxy.resolve("upstream:probe", ctx, :in_chain)
 
       assert {:ok, %{"content" => [_]}} =
-               Emissary.External.Proxy.dispatch(target, ctx, args, :in_chain, [])
+               Opus.ToolServers.Proxy.dispatch(target, ctx, args, :in_chain, [])
 
       assert_received {:tools_call, %{"params" => %{"name" => "probe", "arguments" => sent}}}
       assert sent == %{"q" => 1}
 
-      Emissary.External.ServerSupervisor.stop(
+      Opus.ToolServers.ServerSupervisor.stop(
         Arca.Test.SuiteBoot.instance(),
         "upstream",
         ctx.athanor_id

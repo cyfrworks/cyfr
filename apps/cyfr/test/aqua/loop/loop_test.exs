@@ -1384,6 +1384,87 @@ defmodule Aqua.LoopTest do
     end
   end
 
+  # A connection's tool the soul is offered runs in the turn: its answer is
+  # the step's result, and an answer its server marked an error is the
+  # step's error, handed to the model as an error in the server's words.
+  test "an outside server's tool the soul is offered answers the turn, and its error as an error",
+       %{ctx: ctx, thread: thread} do
+    stub = Cyfr.Test.HTTPStub.open()
+
+    Cyfr.Test.HTTPStub.stub(stub, "POST", "/mcp", fn conn ->
+      {:ok, raw, conn} = Plug.Conn.read_body(conn)
+      body = Jason.decode!(raw)
+
+      result =
+        case body do
+          %{"method" => "server/discover"} ->
+            %{"capabilities" => %{"tools" => %{}}}
+
+          %{"method" => "tools/list"} ->
+            %{"tools" => [%{"name" => "hello"}, %{"name" => "fail"}]}
+
+          %{"method" => "tools/call", "params" => %{"name" => "hello"}} ->
+            %{"content" => [%{"type" => "text", "text" => "hello back"}]}
+
+          %{"method" => "tools/call", "params" => %{"name" => "fail"}} ->
+            %{"content" => [%{"type" => "text", "text" => "no such person"}], "isError" => true}
+        end
+
+      conn
+      |> Plug.Conn.put_resp_content_type("application/json")
+      |> Plug.Conn.resp(
+        200,
+        Jason.encode!(%{"jsonrpc" => "2.0", "id" => body["id"], "result" => result})
+      )
+    end)
+
+    {:ok, _} =
+      Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
+        cap: 0,
+        name: "greeter",
+        url: "http://127.0.0.1:#{stub.port}/mcp"
+      })
+
+    Opus.ToolServers.Proxy.invalidate_external_tools_cache(ctx)
+
+    on_exit(fn ->
+      Opus.ToolServers.ServerSupervisor.stop(Instances.a(), "greeter", ctx.athanor_id)
+      Opus.ToolServers.Proxy.invalidate_external_tools_cache(ctx)
+    end)
+
+    {:ok, _} =
+      Cyfr.Test.AquaTool.call(ctx, %{
+        "action" => "update",
+        "name" => "aqua",
+        "tools_add" => ["greeter:hello", "greeter:fail"]
+      })
+
+    turn = accept!(ctx, thread, "@aqua greet them")
+
+    script!([
+      calls([{"c1", "greeter__hello", %{"who" => "Oren"}}, {"c2", "greeter__fail", %{}}]),
+      reply("greeted")
+    ])
+
+    assert :completed = Task.await(run(ctx, turn), 60_000)
+    {:ok, steps} = Tape.steps(ctx, turn)
+    [hello, fail] = Enum.filter(steps, &(&1.tool in ["greeter:hello", "greeter:fail"]))
+
+    assert {hello.tool, hello.outcome} == {"greeter:hello", "ok"}
+    assert {fail.tool, fail.outcome} == {"greeter:fail", "error"}
+    assert fail.error =~ "no such person"
+
+    assert [_first, messages] = chat_messages()
+    %{"role" => "tool", "content" => results} = Enum.at(messages, 2)
+
+    assert [
+             %{"tool-result" => %{"tool-call-id" => "c1", "is-error" => false}},
+             %{"tool-result" => %{"tool-call-id" => "c2", "is-error" => true, "content" => said}}
+           ] = results
+
+    assert said =~ "no such person"
+  end
+
   test "each call a response records runs as its own row says, though two calls share an id: " <>
          "the second of the same id is not recorded and runs nothing",
        %{ctx: ctx, thread: thread} do

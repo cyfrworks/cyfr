@@ -9,11 +9,10 @@ defmodule Sanctum.Proxy do
 
   The table cannot declare those tools. An upstream catalogue is
   unbounded and changes without us, so a lookup miss on a namespaced
-  name asks this port, and the transport that speaks to the servers
-  answers it. The contract is written here, in the gate that depends on
-  it; the one implementation is `Emissary.External.Proxy`, and
-  `Cyfr.Application` writes it in at boot with `install!/1`. Nothing in
-  the gate names the transport.
+  name asks this port, and the outside tool servers' owner answers it.
+  The contract is written here, in the gate that depends on it; the one
+  implementation is `Opus.ToolServers.Proxy`, and `Cyfr.Application`
+  writes it in at boot with `install!/1`. Nothing in the gate names it.
 
   ## Planes
 

@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Emissary.External.ProviderTest do
+defmodule Opus.ToolServers.ProviderTest do
   use ExUnit.Case, async: false
 
   alias Cyfr.Test.HTTPStub
-  alias Emissary.External.Provider
+  alias Opus.ToolServers.Provider
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -171,7 +171,7 @@ defmodule Emissary.External.ProviderTest do
       on_exit(fn ->
         for name <- ["kept", "absent"],
             do:
-              Emissary.External.ServerSupervisor.stop(
+              Opus.ToolServers.ServerSupervisor.stop(
                 Arca.Test.SuiteBoot.instance(),
                 name,
                 ctx.athanor_id
@@ -302,7 +302,7 @@ defmodule Emissary.External.ProviderTest do
       on_exit(fn ->
         for name <- ["relay", "local", "kept"],
             do:
-              Emissary.External.ServerSupervisor.stop(
+              Opus.ToolServers.ServerSupervisor.stop(
                 Arca.Test.SuiteBoot.instance(),
                 name,
                 ctx.athanor_id
@@ -528,7 +528,7 @@ defmodule Emissary.External.ProviderTest do
         })
 
       on_exit(fn ->
-        Emissary.External.ServerSupervisor.stop(
+        Opus.ToolServers.ServerSupervisor.stop(
           Arca.Test.SuiteBoot.instance(),
           "echo",
           ctx.athanor_id
@@ -638,8 +638,8 @@ defmodule Emissary.External.ProviderTest do
       {:ok, row} = Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), attrs)
 
       {:ok, pid} =
-        Emissary.External.ServerSupervisor.ensure_started(
-          Emissary.External.Servers.server_config(row, ctx)
+        Opus.ToolServers.ServerSupervisor.ensure_started(
+          Opus.ToolServers.Servers.server_config(row, ctx)
         )
 
       watched = Process.monitor(pid)
@@ -693,8 +693,8 @@ defmodule Emissary.External.ProviderTest do
       assert server.status == "disconnected"
 
       assert Registry.lookup(
-               Emissary.External.ServerRegistry,
-               Emissary.External.Server.key(ctx.instance, "lazy-1", ctx.athanor_id)
+               Opus.ToolServers.ServerRegistry,
+               Opus.ToolServers.Server.key(ctx.instance, "lazy-1", ctx.athanor_id)
              ) == []
     end
 
@@ -752,7 +752,7 @@ defmodule Emissary.External.ProviderTest do
       end
 
       on_exit(fn ->
-        Emissary.External.ServerSupervisor.stop(
+        Opus.ToolServers.ServerSupervisor.stop(
           Arca.Test.SuiteBoot.instance(),
           "hdr-vault",
           ctx.athanor_id
@@ -805,6 +805,79 @@ defmodule Emissary.External.ProviderTest do
     end
   end
 
+  describe "handle/3 - create refuses a plaintext credential header, naming the way in" do
+    defp create_args(headers) do
+      %{
+        "action" => "create",
+        "name" => "hdr-test-#{System.unique_integer([:positive])}",
+        "config" => %{"url" => "https://example.com/mcp", "headers" => headers}
+      }
+    end
+
+    test "a literal authorization header is rejected with an actionable error" do
+      ctx = Sanctum.TestContext.local()
+
+      assert {:error, message} =
+               Provider.handle(
+                 "connections",
+                 ctx,
+                 create_args(%{"Authorization" => "Bearer sk-live-plaintext"})
+               )
+
+      assert message =~ "vault:ENTRY"
+      assert message =~ "Authorization"
+    end
+
+    test "credential-shaped custom headers are rejected too" do
+      ctx = Sanctum.TestContext.local()
+
+      for header <- ["X-Api-Key", "X-Access-Token", "My-Secret"] do
+        assert {:error, _} =
+                 Provider.handle(
+                   "connections",
+                   ctx,
+                   create_args(%{header => "literal-value"})
+                 )
+      end
+    end
+
+    test "vault references and innocuous literals are accepted; secret: refs are not" do
+      ctx = Sanctum.TestContext.local()
+
+      # The entry the header names, bound to where the connection is.
+      {:ok, _} =
+        Sanctum.TestContext.create_vault(ctx, %{
+          name: "my-token",
+          kind: "api_key",
+          fields: %{"token" => "t-my-token"},
+          destination: %{"hosts" => ["example.com"]}
+        })
+
+      assert {:ok, _} =
+               Provider.handle(
+                 "connections",
+                 ctx,
+                 create_args(%{
+                   "Authorization" => "vault:my-token",
+                   "Content-Type" => "application/json",
+                   "X-Client-Version" => "1.2.3"
+                 })
+               )
+
+      for unresolved <- ["secret:my-token", "Token secret:my-token", "Bearer vault:"] do
+        assert {:error, message} =
+                 Provider.handle(
+                   "connections",
+                   ctx,
+                   create_args(%{"X-Client-Version" => unresolved})
+                 )
+
+        assert message =~ "does not resolve"
+        assert message =~ "vault:ENTRY"
+      end
+    end
+  end
+
   describe "handle/3 - a disabled server" do
     test "is neither tested nor refreshed by name, and a refresh of all skips it", %{ctx: ctx} do
       {:ok, _} =
@@ -834,8 +907,8 @@ defmodule Emissary.External.ProviderTest do
       refute Enum.any?(failed, &(&1.name == "dormant"))
 
       assert Registry.lookup(
-               Emissary.External.ServerRegistry,
-               Emissary.External.Server.key(ctx.instance, "dormant", ctx.athanor_id)
+               Opus.ToolServers.ServerRegistry,
+               Opus.ToolServers.Server.key(ctx.instance, "dormant", ctx.athanor_id)
              ) ==
                []
     end
@@ -871,22 +944,22 @@ defmodule Emissary.External.ProviderTest do
     test "a row deleted and recreated under its name is served by a new process", %{ctx: ctx} do
       attrs = %{name: "reborn", url: "https://127.0.0.1:9/mcp", cap: 0}
       {:ok, first} = Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), attrs)
-      config = Emissary.External.Servers.server_config(first, ctx)
-      {:ok, old_pid} = Emissary.External.ServerSupervisor.ensure_started(config)
+      config = Opus.ToolServers.Servers.server_config(first, ctx)
+      {:ok, old_pid} = Opus.ToolServers.ServerSupervisor.ensure_started(config)
 
       {:ok, _} = Arca.ConnectionStorage.delete(Sanctum.Context.actor(ctx), "reborn")
       {:ok, second} = Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), attrs)
       refute second.id == first.id
 
       {:ok, new_pid} =
-        Emissary.External.ServerSupervisor.ensure_started(
-          Emissary.External.Servers.server_config(second, ctx)
+        Opus.ToolServers.ServerSupervisor.ensure_started(
+          Opus.ToolServers.Servers.server_config(second, ctx)
         )
 
       refute new_pid == old_pid
       refute Process.alive?(old_pid)
 
-      Emissary.External.ServerSupervisor.stop(
+      Opus.ToolServers.ServerSupervisor.stop(
         Arca.Test.SuiteBoot.instance(),
         "reborn",
         ctx.athanor_id

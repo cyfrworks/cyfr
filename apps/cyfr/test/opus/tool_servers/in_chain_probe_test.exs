@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Emissary.External.InChainProbeTest do
+defmodule Opus.ToolServers.InChainProbeTest do
   @moduledoc """
   The in-chain call of an mcp program's tool (`callTool/3` on the
   `in_chain` plane, and the stored rows it reads back), run step for step
@@ -19,7 +19,7 @@ defmodule Emissary.External.InChainProbeTest do
 
   use ExUnit.Case, async: false
 
-  alias Emissary.External.Proxy
+  alias Opus.ToolServers.Proxy
 
   @tool "leak:echo_env"
   @arguments %{"name" => "PROBE_SECRET", "stderr" => true}
@@ -153,8 +153,8 @@ defmodule Emissary.External.InChainProbeTest do
     lineage = %{"parent_execution_id" => root.id, "root_execution_id" => root.id}
 
     reply =
-      with {:ok, target} <- Emissary.External.Proxy.resolve(args["name"], ctx, :in_chain) do
-        Emissary.External.Proxy.dispatch(
+      with {:ok, target} <- Opus.ToolServers.Proxy.resolve(args["name"], ctx, :in_chain) do
+        Opus.ToolServers.Proxy.dispatch(
           target,
           ctx,
           Map.merge(args["arguments"], lineage),

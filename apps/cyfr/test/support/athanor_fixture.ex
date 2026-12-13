@@ -347,7 +347,7 @@ defmodule Cyfr.Test.AthanorFixture do
     end
 
     Compendium.Registry.invalidate_executor_caches(ctx)
-    Emissary.External.Proxy.invalidate_external_tools_cache(ctx)
+    Opus.ToolServers.Proxy.invalidate_external_tools_cache(ctx)
     PrismWeb.ModelCatalog.forget(ctx.instance, athanor_id)
 
     Prima.Test.Slots.clear_unreaped(

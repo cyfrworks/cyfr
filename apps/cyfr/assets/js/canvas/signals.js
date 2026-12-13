@@ -18,6 +18,15 @@ export const RECONNECTED = "reconnected"
 
 const FRAME_ID = /^[A-Za-z0-9_-]{8,64}$/
 
+// A frame_focus payload, the window the shell names to take the keyboard
+// once an item of the open tinctures brought it back: a frame id and
+// nothing else, or null.
+export function focusSignal(payload) {
+  if (payload === null || typeof payload !== "object") return null
+  const {frame} = payload
+  return typeof frame === "string" && FRAME_ID.test(frame) ? {frame} : null
+}
+
 // A `frame_state` payload read back: `{frame, state}` for a frame id and a
 // shell state, `null` for anything else.
 export function frameSignal(payload) {

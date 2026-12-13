@@ -470,13 +470,13 @@ defmodule Cyfr.Telemetry.Catalog do
         "a delivery finished but its idempotency claim could not be marked succeeded or " <>
           "failed, so a retry may read as a duplicate (or re-run) against a stale claim"
     },
-    [:cyfr, :emissary, :external_server, :reconciled] => %{
+    [:cyfr, :opus, :tool_servers, :reconciled] => %{
       consumers: [:operator],
-      note: "external-server reconciler outcome; the reconciler logs the same fact"
+      note: "the tool servers' reconciler's outcome; the reconciler logs the same fact"
     },
-    [:cyfr, :emissary, :external_server, :reconcile_failed] => %{
+    [:cyfr, :opus, :tool_servers, :reconcile_failed] => %{
       consumers: [:operator],
-      note: "external-server reconciler outcome; the reconciler logs the same fact"
+      note: "the tool servers' reconciler's outcome; the reconciler logs the same fact"
     },
 
     # ——— entries & builds ———

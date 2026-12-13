@@ -21,7 +21,7 @@ defmodule Opus.Programs.Operations do
   reach (none named: every public host). No row names a memory bound: a
   config naming `memory_bytes` is refused. A program is refused when this
   server runs no programs controller (`Opus.Programs`). No operation turns
-  a program into a connection (`Emissary.External.Provider`) or a
+  a program into a connection (`Opus.ToolServers.Provider`) or a
   connection into a program.
 
   `open` starts any program's command, followed by the words the person

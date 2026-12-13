@@ -97,8 +97,8 @@ defmodule Opus.ProgramsMountsTest do
   end
 
   defp start_reconciler do
-    Prima.Test.Env.put_app_env(:cyfr, :external_server_reconciler_enabled, true)
-    start_supervised!(Emissary.External.Reconciler)
+    Prima.Test.Env.put_app_env(:cyfr, :tool_server_reconciler_enabled, true)
+    start_supervised!(Opus.ToolServers.Reconciler)
   end
 
   defp admin(ctx), do: %{ctx | permissions: MapSet.new([:*])}
@@ -233,7 +233,7 @@ defmodule Opus.ProgramsMountsTest do
                  })
                end)
 
-      :sys.get_state(Emissary.External.Reconciler)
+      :sys.get_state(Opus.ToolServers.Reconciler)
       refute_receive {:control, "home", _message, _fields}, 300
     end
   end
@@ -251,7 +251,7 @@ defmodule Opus.ProgramsMountsTest do
       Cyfr.Bus.AthanorArchived.new(ctx.athanor_id)
     )
 
-    :sys.get_state(Emissary.External.Reconciler)
+    :sys.get_state(Opus.ToolServers.Reconciler)
     refute_receive {:control, "home", _message, _fields}, 1_000
   end
 
@@ -319,7 +319,7 @@ defmodule Opus.ProgramsMountsTest do
       athanor = Wire.encode(ctx.instance, ctx.athanor_id)
       Scripted.set(fake, :homes, Map.new([kept_home, scratch_home, gone_home], &{&1, athanor}))
 
-      assert :ok = Emissary.External.Reconciler.sweep_homes()
+      assert :ok = Opus.ToolServers.Reconciler.sweep_homes()
 
       retired =
         for _ <- 1..2 do
@@ -399,7 +399,7 @@ defmodule Opus.ProgramsMountsTest do
         c_home => Wire.encode(closed, ctx.athanor_id)
       })
 
-      assert :ok = Emissary.External.Reconciler.sweep_homes()
+      assert :ok = Opus.ToolServers.Reconciler.sweep_homes()
 
       assert_receive {:control, "home", %{"op" => "retire", "home_id" => ^b_home} = retire, _},
                      3_000
@@ -440,7 +440,7 @@ defmodule Opus.ProgramsMountsTest do
 
       log =
         ExUnit.CaptureLog.capture_log(fn ->
-          assert :ok = Emissary.External.Reconciler.sweep_homes()
+          assert :ok = Opus.ToolServers.Reconciler.sweep_homes()
 
           assert_receive {:control, "home", %{"op" => "retire", "home_id" => ^own}, _fields},
                          3_000
@@ -461,7 +461,7 @@ defmodule Opus.ProgramsMountsTest do
       # The programs' table cannot be read: renamed inside the sandbox's
       # transaction, which rolls it back.
       Arca.Repo.query!("ALTER TABLE programs RENAME TO programs_unavailable")
-      assert :ok = Emissary.External.Reconciler.sweep_homes()
+      assert :ok = Opus.ToolServers.Reconciler.sweep_homes()
 
       refute_receive {:control, "home", _message, _fields}, 300
     end

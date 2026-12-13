@@ -124,7 +124,7 @@
 #          port. The task is a tool call the console makes for that person
 #          through the gate (tests/release-boot/fixture.exs `console`) to an
 #          HTTP MCP server the person created over /mcp, its upstream round
-#          trip a task under Emissary's task supervisor. The run serves that
+#          trip a task under the tool servers' task supervisor. The run serves that
 #          server from a container of the app image on the project's
 #          default network, and it holds every `tools/call` unanswered, so
 #          the call is still running when the stop begins.
@@ -2461,12 +2461,12 @@ assert created["status"] == "ready" and created["tool_names"] == ["hold"], creat
     sleep 1
   done
   [ -n "$task_held" ] || fail "the call never reached the upstream: $(head -c 600 "$WORK/task.out" 2>/dev/null)"
-  # A proxied server's call runs under Emissary's task supervisor, not the
-  # gate's (Sanctum.Gate.TaskSupervisor).
-  tasks="$(cyfr_rpc 'IO.puts("TASKS=#{length(Task.Supervisor.children(Emissary.TaskSupervisor))}")' |
+  # A proxied server's call runs under the tool servers' task supervisor,
+  # not the gate's (Sanctum.Gate.TaskSupervisor).
+  tasks="$(cyfr_rpc 'IO.puts("TASKS=#{length(Task.Supervisor.children(Opus.ToolServers.TaskSupervisor))}")' |
     sed -n 's/^TASKS=//p')"
-  [ "${tasks:-0}" -ge 1 ] || fail "cyfr runs no call: Emissary's task supervisor holds '${tasks:-}'"
-  ok "the upstream holds the call; cyfr runs it as $tasks task(s) under Emissary's task supervisor"
+  [ "${tasks:-0}" -ge 1 ] || fail "cyfr runs no call: the tool servers' task supervisor holds '${tasks:-}'"
+  ok "the upstream holds the call; cyfr runs it as $tasks task(s) under the tool servers' task supervisor"
 
   step "docker compose stop cyfr, timed"
   [ ! -e "$WORK/stream.end" ] || fail "the stream ended before the stop: $(cat "$WORK/stream.end")"

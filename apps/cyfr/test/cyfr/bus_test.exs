@@ -770,7 +770,7 @@ defmodule Cyfr.BusTest do
 
     test "refuses a stream naming no rostered topic, naming the provider, stream and topic" do
       entries = [
-        {Emissary.External.Provider, stream("connections.changes", :connections)},
+        {Opus.ToolServers.Provider, stream("connections.changes", :connections)},
         {Some.Provider, stream("some.stream", :no_such_topic)}
       ]
 

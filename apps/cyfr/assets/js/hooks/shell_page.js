@@ -28,7 +28,8 @@
 // shell takes one reached before its latest move of the page as stale, so
 // whatever crosses within a round trip, the address and the shell end on
 // one thread. A visit's address, `/visit/<share>`, is handed to the shell as
-// `open_visit` naming the share.
+// `open_visit` naming the share, and replaced by the address the shell
+// answers with, as a named one is.
 // Each is read when the hook mounts and after each move of the page.
 //
 // The shell's `download` (a thread's canvas showing a file that is no
@@ -214,6 +215,10 @@ const ShellPage = {
     // replaced under a shell that stays mounted neither mounts nor
     // reconnects it.
     const focus = (href, first) => {
+      if (href !== this._at) {
+        this._at = href
+        this._reached = (this._reached || 0) + 1
+      }
       const asked = focusOf(href, window.location.origin)
       if (asked)
         this.pushEvent("focus_named", asked, (reply) => {
@@ -225,11 +230,30 @@ const ShellPage = {
       if (ask) this.pushEvent("shell_key", ask)
       const thread = first && threadOf(href, window.location.origin)
       if (thread) this.pushEvent("switch_canvas", {canvas: thread, first: true, seen: this._seen})
-      // A navigation stops twice at its address (the move's stop, then the
-      // new page's join's), so a visit is handed once per address reached.
       const share = visitOf(href, window.location.origin)
-      if (share && share !== this._visit) this.pushEvent("open_visit", {share})
-      this._visit = share
+      if (share) openVisit(share)
+    }
+
+    // A visit's address is used once, as a named one is: the shell's answer
+    // names the address of the thread it shows, which takes its place, so
+    // a reload opens nothing and the next press of the same link is a move
+    // to it again. A navigation stops twice at its address (the move's
+    // stop, then the new page's join's), so a visit is not handed again
+    // while the shell has not answered it. The answer is its own
+    // navigation's alone: one that comes after the page reached another
+    // address (`_reached` moved on) is dropped, so it neither replaces a
+    // newer address nor lets a newer visit be handed twice.
+    const openVisit = (share) => {
+      if (share === this._opening) return
+      this._opening = share
+      const reached = this._reached
+      this.pushEvent("open_visit", {share}, (reply) => {
+        if (reached !== this._reached) return
+        this._opening = undefined
+        const desktop = reply && reply.desktop
+        if (typeof desktop === "string" && desktop.startsWith("/") && !desktop.startsWith("//"))
+          this.js().patch(desktop, {replace: true})
+      })
     }
 
     const shown = (href) => {
@@ -306,8 +330,9 @@ const ShellPage = {
       shown(window.location.href)
       const thread = threadOf(window.location.href, window.location.origin)
       if (thread) this.pushEvent("switch_canvas", {canvas: thread, first: true, seen: 0})
-      this._visit = visitOf(window.location.href, window.location.origin)
-      if (this._visit) this.pushEvent("open_visit", {share: this._visit})
+      this._opening = undefined
+      const share = visitOf(window.location.href, window.location.origin)
+      if (share) openVisit(share)
       this._handBack(this._held)
     }
 

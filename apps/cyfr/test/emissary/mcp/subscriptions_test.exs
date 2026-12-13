@@ -69,7 +69,7 @@ defmodule Emissary.MCP.SubscriptionsTest do
 
       actor = Context.actor(ctx)
 
-      # What a connection's write publishes (`Emissary.External.Provider`).
+      # What a connection's write publishes (`Opus.ToolServers.Provider`).
       :ok =
         Cyfr.Bus.broadcast(
           actor,
@@ -359,7 +359,7 @@ defmodule Emissary.MCP.SubscriptionsStreamTest do
     actor = Sanctum.Context.actor(ctx)
 
     # A connection's write, a program's write and a connection's write, as
-    # each publishes it: `Emissary.External.Provider` for a connection,
+    # each publishes it: `Opus.ToolServers.Provider` for a connection,
     # `Opus.Programs.Operations` for a program.
     for {topic, fact} <- [
           {Cyfr.Bus.connections(actor), Cyfr.Bus.Connections.new(actor, :changed)},
