@@ -377,23 +377,24 @@ func toolsLateSentence() string {
 	return fmt.Sprintf("Claude Code did not start CYFR's tools within %d seconds, so the work was not begun; send it again.", int(answerWait/time.Second))
 }
 
-// unsendableSentence is the driver's words for a turn whose request the
+// unsendableSentence is the driver's kind for a turn whose request the
 // API refused for a message of the session's own history: a previous
 // message id it does not take (Claude Code 2.1.323 ended every later turn
 // of such a session so, its request's 400). Nothing the person sent was
 // invalid, and the session cannot go on, so the driver removes it
 // (result): the next message starts a fresh session from the thread's
-// posts.
-const unsendableSentence = "Claude Code's session holds a message its model's API no longer takes, so this session could not go on; nothing you sent was refused. Your next message starts a fresh one from this thread's posts."
+// posts. The API's own words follow it (failure).
+const unsendableSentence = "Claude Code's session holds a message its model's API no longer takes, so this session could not go on; nothing you sent was refused, and your next message starts a fresh one from this thread's posts"
 
 // unsendableWords are the API's words, in a failed result's `result`, for
 // that refusal; they are read there alone, never in what the model said.
 const unsendableWords = "diagnostics.previous_message_id"
 
-// refusalSentence is the driver's words for a turn the model refused to
+// refusalSentence is the driver's kind for a turn the model refused to
 // answer and kept to (a result whose stop is `refusal`, 2.1.323): no
-// request of the person's was invalid, so it is said as what it is.
-const refusalSentence = "Claude Code's model declined to answer this; rephrase the request, or choose another model."
+// request of the person's was invalid, so it is said as what it is. The
+// model's own words follow it (failure).
+const refusalSentence = "Claude Code's model declined to answer this; rephrase the request, or choose another model"
 
 // limitSentence is the driver's kind for a rate limit, with when it lifts
 // when the harness said (rejectedUntil).

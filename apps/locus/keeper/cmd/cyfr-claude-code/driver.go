@@ -822,11 +822,15 @@ func (d *driver) dropSession() error {
 // message's own text, or else the failed result's (brainwire.Reason). A
 // rate limit says when it lifts once the harness said (`rate_limit_event`).
 func (d *driver) failure(l harnessLine) (string, string) {
+	words := d.errWords
+	if words == "" {
+		_ = json.Unmarshal(l.Result, &words)
+	}
 	if l.StopReason == "refusal" {
-		return "invalid_request", refusalSentence
+		return "invalid_request", brainwire.Reason(refusalSentence, []byte(words))
 	}
 	if unsendable(l) {
-		return "invalid_request", unsendableSentence
+		return "invalid_request", brainwire.Reason(unsendableSentence, []byte(words))
 	}
 	kind := d.errKind
 	if l.APIErrorStatus != nil {
@@ -839,10 +843,6 @@ func (d *driver) failure(l harnessLine) (string, string) {
 	}
 	if kind == "" {
 		kind = "provider_error"
-	}
-	words := d.errWords
-	if words == "" {
-		_ = json.Unmarshal(l.Result, &words)
 	}
 	said := errorSentence(kind)
 	if kind == "rate_limited" {

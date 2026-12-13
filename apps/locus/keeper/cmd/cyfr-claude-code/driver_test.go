@@ -775,19 +775,23 @@ func TestTheHarnessesErrorIsTypedAndSaysItsWords(t *testing.T) {
 	}
 }
 
+// poisonedWords are the fake's words for a request whose session history
+// the API refused (fake_test.go, `poisoned`).
+const poisonedWords = "API Error: 400 messages.3.content.0: diagnostics.previous_message_id: String should match pattern '^msg_' (starts with `msg_`) HARNESS-WORDS"
+
 // A turn the harness ended in its model's error is typed by what its result
 // says, its HTTP status before the message's own type, which 2.1.323 gave
 // a 529 as `server_error`: an overload, a refusal the model kept to, a rate
 // limit, with when it lifts when the harness said so in its
-// `rate_limit_event`. One error each, the driver's kind and then the
-// errored message's own text; a refusal and a refused history are the
-// driver's own sentences.
+// `rate_limit_event`, and a refused history. One error each, the driver's
+// kind and then the errored message's own text, a refusal's and a refused
+// history's too.
 func TestATurnsErrorIsTypedByWhatItsResultSays(t *testing.T) {
 	for words, want := range map[string][2]string{
 		"overloaded": {"overloaded", "Claude Code reported its provider overloaded: API Error: HARNESS-WORDS"},
-		"refusing":   {"invalid_request", refusalSentence},
+		"refusing":   {"invalid_request", refusalSentence + ": API Error: HARNESS-WORDS"},
 		"limited":    {"rate_limited", "Claude Code reported a rate limit; it lifts at 11:16 UTC on 24 November 2026: API Error: HARNESS-WORDS"},
-		"poisoned":   {"invalid_request", unsendableSentence},
+		"poisoned":   {"invalid_request", unsendableSentence + ": " + poisonedWords},
 	} {
 		t.Run(words, func(t *testing.T) {
 			s := startDriver(t)
@@ -833,7 +837,7 @@ func TestASessionTheAPIRefusesIsRemovedAndItsNextStartIsGone(t *testing.T) {
 				errs = append(errs, fmt.Sprint(e["message"]))
 			}
 		}
-		if fmt.Sprint(errs) != "["+unsendableSentence+"]" {
+		if fmt.Sprint(errs) != "["+unsendableSentence+": "+poisonedWords+"]" {
 			t.Fatalf("the turn says the session could not go on: %v", errs)
 		}
 		select {
