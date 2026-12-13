@@ -19,7 +19,8 @@ defmodule PrismWeb.AquaPanelLive do
   other person's, marked DM, pairs first, each with its unread count, or
   "No active chats" and the whole list's way in; the people admitted to
   this CYFR (`shared_thread.people_here`), a click on whom finds or makes
-  the pair of the two of them (`shared_thread.pair`) and picks it; and "New thread
+  the pair of the two of them (`shared_thread.pair`) and picks it, and
+  where that list is cut a field that finds any of them by name; and "New thread
   with people", which makes a thread with a title (`shared_thread.create`)
   and adds the people named (`shared_thread.add`), off the view's process,
   saying who could not be added. The list marks the thread the screen
@@ -231,11 +232,13 @@ defmodule PrismWeb.AquaPanelLive do
       # The External rows, nil until a reading of them succeeds; the
       # people the door admits to this CYFR, `%{ref, user_id, name}`, each
       # id held here and only `ref`, drawn fresh at each read, in the page
-      # (a press names a person by it); and how many more it admits.
+      # (a press names a person by it); how many more it admits; and the
+      # name typed to find one, nil for everyone.
       |> assign(:externals, nil)
       |> assign(:people, [])
       |> assign(:people_more, 0)
       |> assign(:people_unread, false)
+      |> assign(:people_name, nil)
       # The External thread picked, `%{id, kind, label}`; the tab it shows,
       # "chat" or "aqua"; and a pick waiting on the shell, `{id, tab}`.
       |> assign(:external, nil)
@@ -873,7 +876,7 @@ defmodule PrismWeb.AquaPanelLive do
   defp read_people(socket) do
     ctx = socket.assigns.context
 
-    case Sanctum.SharedThreads.people_here(ctx.instance, ctx.user_id) do
+    case Sanctum.SharedThreads.people_here(ctx.instance, ctx.user_id, socket.assigns.people_name) do
       {:ok, %{people: people, more: more}} ->
         socket
         |> assign(:people, Enum.map(people, &Map.put(&1, :ref, person_ref())))
@@ -1226,6 +1229,18 @@ defmodule PrismWeb.AquaPanelLive do
       {:error, reason} ->
         {:noreply, assign(socket, :error, "Could not open a pair: #{error_message(reason)}")}
     end
+  end
+
+  # A name typed among People: the people whose name holds it, read now,
+  # so a person past the cut list is found and pressed like any other.
+  def handle_event("find_people", params, socket) do
+    name =
+      case String.trim(params["name"] || "") do
+        "" -> nil
+        text -> text
+      end
+
+    {:noreply, socket |> assign(:people_name, name) |> read_people()}
   end
 
   def handle_event("toggle_with_people", _params, socket) do
@@ -2009,11 +2024,33 @@ defmodule PrismWeb.AquaPanelLive do
             </section>
 
             <section
-              :if={@people != [] or @people_unread}
+              :if={@people != [] or @people_unread or @people_name}
               id="aqua-panel-people"
               aria-labelledby="aqua-panel-people-heading"
             >
               <p id="aqua-panel-people-heading" class={heading_class()}>People</p>
+              <%!-- Where the list is cut, and while a name is typed: everyone
+                    past the cut is found by name. --%>
+              <form
+                :if={@people_more > 0 or @people_name}
+                id="aqua-panel-people-find"
+                phx-change="find_people"
+                phx-submit="find_people"
+                class="px-3 py-1"
+              >
+                <input
+                  id="aqua-panel-people-name"
+                  type="search"
+                  name="name"
+                  maxlength="200"
+                  value={@people_name}
+                  placeholder="Find a person by name"
+                  aria-label="Find a person on this CYFR by name"
+                  autocomplete="off"
+                  phx-debounce="200"
+                  class="w-full min-w-0 rounded-[7px] border border-border-default bg-transparent px-2 py-0.5 text-xs text-text-primary placeholder:text-text-muted focus-visible:border-border-focus focus-visible:outline-none"
+                />
+              </form>
               <ul>
                 <li :for={person <- @people}>
                   <button
@@ -2030,9 +2067,17 @@ defmodule PrismWeb.AquaPanelLive do
               <p :if={@people_unread} id="aqua-panel-people-unread" class="px-3 py-1 text-xs">
                 Who is on this CYFR could not be read just now.
               </p>
+              <p
+                :if={@people_name && @people == [] && !@people_unread}
+                id="aqua-panel-people-none"
+                class="px-3 py-1 text-xs"
+              >
+                No one here by that name.
+              </p>
               <p :if={@people_more > 0} id="aqua-panel-people-more" class="px-3 py-1 text-xs">
-                And {@people_more} more on this CYFR. To reach one, start a thread with
-                people and add them by name.
+                {if @people_name,
+                  do: "And #{@people_more} more by that name: type more of it.",
+                  else: "And #{@people_more} more on this CYFR: type a name to find one."}
               </p>
             </section>
           <% end %>

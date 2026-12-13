@@ -3799,6 +3799,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
       refute html =~ newcomer.user_id
       refute render(panel) =~ newcomer.user_id
       refute render(panel) =~ "phx-value-user-id"
+      # Everyone is listed: no field to find one.
+      refute has_element?(panel, "#aqua-panel-people-find")
 
       # A ref the page did not draw names no one.
       render_click(panel, "open_dm", %{"ref" => "drawn-elsewhere"})
@@ -3847,6 +3849,56 @@ defmodule PrismWeb.AquaPanelLiveTest do
       after
         Arca.Repo.query!("ALTER TABLE server_allowlist_gone RENAME TO server_allowlist")
       end
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A cut list is no wall: where People is cut, a name typed finds
+    # anyone the door admits past the cut, pressed like any other row.
+    @tag timeout: 300_000
+    test "People cut past a page offers a field that finds a person past the cut by name, and Message opens their pair",
+         %{conn: conn, user: user} do
+      n = System.unique_integer([:positive])
+
+      for k <- 1..Arca.Users.max_page() do
+        {:ok, row} =
+          Sanctum.Test.People.linked(%{
+            id: "github|https://github.com|cut-#{n}-#{k}",
+            provider: "github",
+            email: "cut-#{n}-#{k}@example.com",
+            verified: true,
+            name: "Cut #{n} #{k}"
+          })
+
+        Sanctum.Test.People.admit!(row)
+      end
+
+      far = test_user(%{name: "Faraway #{n}"})
+      Sanctum.Test.People.admit!(far.user_id)
+      button = ~s(#aqua-panel-people button[title="Message Faraway #{n}"])
+
+      {panel, _html} = open_panel(desktop!(conn))
+      refute has_element?(panel, button)
+      assert has_element?(panel, "#aqua-panel-people-more", "type a name to find one")
+      refute render(panel) =~ "add them by name"
+
+      find = fn text ->
+        panel |> form("#aqua-panel-people-find", %{"name" => text}) |> render_change()
+      end
+
+      find.("FARAWAY #{n}")
+      assert has_element?(panel, button)
+      refute has_element?(panel, "#aqua-panel-people-more")
+
+      find.("nobody-#{n}")
+      assert has_element?(panel, "#aqua-panel-people-none", "No one here by that name.")
+      assert has_element?(panel, "#aqua-panel-people-find")
+
+      find.("faraway #{n}")
+      panel |> element(button) |> render_click()
+      {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
+      assert [%{with: %{user_id: far_id}}] = for(%{kind: "pair"} = thread <- threads, do: thread)
+      assert far_id == far.user_id
 
       Cyfr.Test.Sandbox.end_views()
     end

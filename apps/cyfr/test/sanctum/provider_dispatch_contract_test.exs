@@ -198,6 +198,16 @@ defmodule Sanctum.ProviderDispatchContractTest do
     end
   end
 
+  describe "shared_thread.people_here — contract" do
+    test "the declaration: a read on the external plane, one optional name" do
+      [shared] = Enum.filter(Provider.tools(), &(&1.name == "shared_thread"))
+      op = Enum.find(shared.operations, &(&1.action == "people_here"))
+
+      assert %{planes: [:external], kind: :read} = op
+      assert [%{name: "name", type: :string, required: false, max: 200}] = op.args
+    end
+  end
+
   defp read(ctx, uri),
     do:
       Sanctum.Gate.call_external("session", ctx, %{

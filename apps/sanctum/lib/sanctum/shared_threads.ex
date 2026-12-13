@@ -402,14 +402,18 @@ defmodule Sanctum.SharedThreads do
   (`more`, past `Arca.Users.max_page/0`): whom a person may start a pair
   with (`pair/3`). A name, never an address or a handle; the id stays in
   the process that asked, which resolves a press on a name to it (the
-  `shared_thread.people_here` operation answers names alone). A read the
-  store cannot answer is refused, never a shorter list.
+  `shared_thread.people_here` operation answers names alone). With
+  `name`, text the person typed, only the people whose name holds it,
+  letters in either case, bounded and counted alike
+  (`Arca.Users.admitted/3`): how a person beyond the page is reached. A
+  read the store cannot answer is refused, never a shorter list.
   """
-  @spec people_here(Prima.Instance.t(), String.t()) ::
+  @spec people_here(Prima.Instance.t(), String.t(), String.t() | nil) ::
           {:ok, %{people: [%{user_id: String.t(), name: String.t()}], more: non_neg_integer()}}
           | {:error, term()}
-  def people_here(instance, user_id) when is_binary(user_id) and user_id != "" do
-    case Arca.Users.admitted(server(instance), user_id) do
+  def people_here(instance, user_id, name \\ nil)
+      when is_binary(user_id) and user_id != "" do
+    case Arca.Users.admitted(server(instance), user_id, name) do
       {:ok, %{people: rows, more: more}} ->
         {:ok,
          %{

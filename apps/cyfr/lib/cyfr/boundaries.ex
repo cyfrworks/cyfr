@@ -2185,7 +2185,7 @@ defmodule Cyfr.Boundaries do
       # The people the door admits, read by the panel in its own process,
       # which holds each id behind a ref it draws (the operation answers
       # names alone).
-      people_here: 2,
+      people_here: 3,
       people_in_threads_with: 2,
       post: 6,
       # Aqua's `threads.search` of the chat a question was asked beside.

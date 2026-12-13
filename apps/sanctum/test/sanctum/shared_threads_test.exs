@@ -616,6 +616,64 @@ defmodule Sanctum.SharedThreadsTest do
       assert more == 3
     end
 
+    # No one past the cut is out of reach: the name typed finds the
+    # people the door admits whose name holds it, past the page too, by
+    # the same rule and bound as the list.
+    @tag timeout: 300_000
+    test "people_here with a name finds anyone admitted past the page whose name holds it",
+         %{alice: alice} do
+      n = System.unique_integer([:positive])
+      for k <- 1..Arca.Users.max_page(), do: person!("member-#{n}-#{k}")
+      last = person!("member-#{n}-last")
+
+      assert {:ok, %{people: page, more: 4}} = SharedThreads.people_here(instance(), alice)
+      refute Enum.any?(page, &(&1.user_id == last))
+
+      assert {:ok, %{people: [%{user_id: ^last, name: "member-" <> _}], more: 0}} =
+               SharedThreads.people_here(instance(), alice, "MEMBER-#{n}-LAST")
+
+      # Bounded and counted as the list is.
+      assert {:ok, %{people: found, more: 1}} =
+               SharedThreads.people_here(instance(), alice, "member-#{n}-")
+
+      assert length(found) == Arca.Users.max_page()
+    end
+
+    # The name matched is the one a person is shown by, and the door's
+    # admission still decides who is found.
+    test "people_here with a name matches the name a person is shown by, admitted people alone",
+         %{alice: alice, bob: bob, dave: dave} do
+      n = System.unique_integer([:positive])
+
+      {:ok, handled} =
+        Sanctum.Test.People.linked(%{
+          id: "github|https://github.com|st-handled-#{n}",
+          provider: "github",
+          email: "hidden-#{n}@example.com",
+          verified: true
+        })
+
+      Sanctum.Test.People.admit!(handled)
+      {:ok, _} = Users.set_namespace(instance(), handled, "found-#{n}")
+      {:ok, named} = Users.get(instance(), bob)
+      {:ok, _} = Users.set_namespace(instance(), named, "unshown-#{n}")
+      {:ok, denied} = Users.get(instance(), dave)
+      {:ok, _denied} = Users.deny(instance(), denied)
+
+      found = fn text ->
+        {:ok, %{people: people}} = SharedThreads.people_here(instance(), alice, text)
+        Enum.map(people, & &1.user_id)
+      end
+
+      assert found.("@found-#{n}") == [handled.id]
+      assert found.("hidden-#{n}") == []
+      assert found.("unshown-#{n}") == []
+      assert found.("dave-") == []
+      assert found.("%") == []
+      assert bob in found.("BOB-")
+      assert length(found.("  ")) == length(found.(nil))
+    end
+
     # A publication names the chat's people once for the publication: its
     # reads of people grow with the chat's people, never with its people
     # times the other chats each of them sits in.

@@ -118,6 +118,10 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
     refute inspect(answer) =~ "usr_"
     refute inspect(answer) =~ "@example.com"
 
+    # A name typed narrows the names to those holding it.
+    assert {:ok, %{people: ["stt-bob"], more: 0}} =
+             call(a, Map.put(args, "name", "STT-B"))
+
     base = [
       instance: Arca.Test.SuiteBoot.instance(),
       user_id: alice,

@@ -16,9 +16,9 @@ defmodule Sanctum.Providers.SharedThread do
   interactive on its annotation: no standing credential makes one. To
   anyone not seated in it a thread answers as a missing one does.
 
-  Who is on this CYFR (`people_here`) answers names, and how many more
-  the door admits past the list, and nothing else: no id, address or
-  handle. By the context that asks: a person signed in, in their session
+  Who is on this CYFR (`people_here`) answers names, only those holding
+  the text in `name` when it is given, and how many more the door admits
+  past the list, and nothing else: no id, address or handle. By the context that asks: a person signed in, in their session
   (`auth_method: :session`, on the external plane, no frame), reads it;
   a paired device (`:device`), an API key (`:api_key`), a schedule
   (`:scheduled`), a webhook (`:webhook`), a page's frame (`:tincture`, or
@@ -57,7 +57,18 @@ defmodule Sanctum.Providers.SharedThread do
         op("unarchive", "Bring back shared thread", [thread()], :write),
         op("leave", "Leave shared thread", [thread()], :write, reduces_authority: true),
         op("people", "People of shared thread", [thread()], :read),
-        op("people_here", "People on this CYFR", [], :read),
+        op(
+          "people_here",
+          "People on this CYFR",
+          [
+            Arg.new("name", :string,
+              max: 200,
+              description:
+                "people_here: only the people whose name holds this text, letters in either case"
+            )
+          ],
+          :read
+        ),
         op(
           "tell_aqua",
           "Tell my Aqua when a card or the canvas changes",
@@ -269,9 +280,9 @@ defmodule Sanctum.Providers.SharedThread do
   end
 
   # Names alone: the ids stay with the page that holds them.
-  defp act(ctx, %{"action" => "people_here"}) do
+  defp act(ctx, %{"action" => "people_here"} = args) do
     with {:ok, %{people: people, more: more}} <-
-           SharedThreads.people_here(ctx.instance, ctx.user_id),
+           SharedThreads.people_here(ctx.instance, ctx.user_id, args["name"]),
          do: {:ok, %{people: Enum.map(people, & &1.name), more: more}}
   end
 

@@ -65,8 +65,9 @@ defmodule Sanctum.Tenancy.Users do
 
   @doc """
   How a person is named to anyone, the one name every place that names a
-  person reads: their display name, else `@` and the name their account
-  holds at cyfr.run once this CYFR recorded it (`users.namespace`), else
+  person reads: the name their users row shows them by
+  (`Arca.Users.shown_name/1`), their display name, else `@` and the name
+  their account holds at cyfr.run once this CYFR recorded it, else
   "someone". Never their email or their id: a row that cannot be read is
   "someone" too.
 
@@ -79,19 +80,15 @@ defmodule Sanctum.Tenancy.Users do
   @spec public_name(Prima.Instance.t(), String.t() | map() | nil) :: String.t()
   def public_name(_instance, nil), do: "someone"
 
-  # A person's row already read (`Arca.Users.admitted/2`'s) names them alike.
-  def public_name(_instance, %{} = user), do: named(user)
+  # A person's row already read (`Arca.Users.admitted/3`'s) names them alike.
+  def public_name(_instance, %{} = user), do: Arca.Users.shown_name(user)
 
   def public_name(instance, user_id) when is_binary(user_id) do
     case get(instance, user_id) do
-      {:ok, user} -> named(user)
+      {:ok, user} -> Arca.Users.shown_name(user)
       {:error, _unread} -> "someone"
     end
   end
-
-  defp named(%{display_name: name}) when is_binary(name) and name != "", do: name
-  defp named(%{namespace: name}) when is_binary(name) and name != "", do: "@" <> name
-  defp named(_row), do: "someone"
 
   @doc """
   Whether `athanor_id` is this person's own athanor: the athanor row's

@@ -28,7 +28,7 @@ defmodule Arca.Users do
   `:cross_tenant`, `:database_error` or `:instance_closed`.
   """
 
-  import Ecto.Query, only: [from: 2]
+  import Ecto.Query, only: [from: 2, dynamic: 2]
 
   alias Arca.Schemas.{DirectoryHead, PersonIdentity, User}
 
@@ -150,18 +150,40 @@ defmodule Arca.Users do
   def platform_admins(%Prima.Actor{}), do: {:error, :cross_tenant}
 
   @doc """
+  The name a person is shown by, from their users row: their display
+  name, else `@` and the name their account holds at cyfr.run once this
+  CYFR recorded it (`namespace`), else "someone"; never their email or
+  their id. The rule every place that names a person reads, through
+  `Sanctum.Tenancy.Users.public_name/2`; `admitted/3` matches typed text
+  against the same name in the store (`shown_name_holds/1`).
+  """
+  @spec shown_name(map()) :: String.t()
+  def shown_name(%{display_name: name}) when is_binary(name) and name != "", do: name
+  def shown_name(%{namespace: name}) when is_binary(name) and name != "", do: "@" <> name
+  def shown_name(_row), do: "someone"
+
+  @doc """
   The people the door admits to this CYFR but `user_id`
   (`Arca.Doors.admitted_people/0`, the door's own rule), each as `%{id,
   display_name, namespace}`, in id order, at most `max_page/0`, and how
   many more it admits beyond them (`more`): what a person reads of who
-  else is here (`Sanctum.SharedThreads.people_here/2`), never an address.
+  else is here (`Sanctum.SharedThreads.people_here/3`), never an address.
+  With `name`, text a person typed, only those whose name
+  (`shown_name/1`) holds it, letters in either case, bounded and counted
+  alike; nil or blank text narrows nothing.
   """
-  @spec admitted(Prima.Actor.t(), String.t()) ::
+  @spec admitted(Prima.Actor.t(), String.t(), String.t() | nil) ::
           {:ok, %{people: [map()], more: non_neg_integer()}} | refusal()
+  def admitted(actor, user_id, name \\ nil)
+
   # arca:unscoped-ok the people admitted to this CYFR are the instance's, held by no athanor.
-  def admitted(%Prima.Actor{scope: :platform} = actor, user_id) when is_binary(user_id) do
+  def admitted(%Prima.Actor{scope: :platform} = actor, user_id, name) when is_binary(user_id) do
     Arca.Repo.Errors.on_file(actor, "Arca.Users.admitted", fn ->
-      others = from([person: u] in Arca.Doors.admitted_people(), where: u.id != ^user_id)
+      others =
+        from([person: u] in Arca.Doors.admitted_people(),
+          where: u.id != ^user_id,
+          where: ^named(name)
+        )
 
       people =
         Arca.Repo.all(
@@ -181,7 +203,41 @@ defmodule Arca.Users do
     end)
   end
 
-  def admitted(%Prima.Actor{}, _user_id), do: {:error, :cross_tenant}
+  def admitted(%Prima.Actor{}, _user_id, _name), do: {:error, :cross_tenant}
+
+  defp named(name) when is_binary(name) do
+    case String.trim(name) do
+      "" -> dynamic([], true)
+      text -> shown_name_holds(text)
+    end
+  end
+
+  defp named(nil), do: dynamic([], true)
+
+  # `shown_name/1` in the store, over the binding `:person`, holding
+  # `text`: ASCII letters folded to lower case on both sides, by SQLite's
+  # `lower/1`, which folds ASCII alone, and `%`, `_` and `\\` escaped so
+  # no character of the text is a pattern.
+  defp shown_name_holds(text) do
+    pattern =
+      text
+      |> String.downcase(:ascii)
+      |> String.replace("\\", "\\\\")
+      |> String.replace("%", "\\%")
+      |> String.replace("_", "\\_")
+
+    dynamic(
+      [person: u],
+      fragment(
+        "lower(CASE WHEN coalesce(?, '') <> '' THEN ? WHEN coalesce(?, '') <> '' THEN '@' || ? ELSE 'someone' END) LIKE ? ESCAPE '\\'",
+        u.display_name,
+        u.display_name,
+        u.namespace,
+        u.namespace,
+        ^("%" <> pattern <> "%")
+      )
+    )
+  end
 
   @doc false
   # Whether each of `user_ids` is a person the door admits now (the

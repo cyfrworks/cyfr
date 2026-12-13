@@ -4328,6 +4328,8 @@ func (args SharedThreadPeopleArgs) MarshalJSON() ([]byte, error) {
 
 // SharedThreadPeopleHereArgs carries arguments for shared_thread.people_here.
 type SharedThreadPeopleHereArgs struct {
+	// people_here: only the people whose name holds this text, letters in either case
+	Name Field[string] `json:"name,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
