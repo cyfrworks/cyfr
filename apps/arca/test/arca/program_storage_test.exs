@@ -605,7 +605,7 @@ defmodule Arca.ProgramStorageTest do
       archived = program(actor_b, "kept", %{talk: "terminal", home: "kept"})
       Arca.Test.Actor.archive!("ath_b")
 
-      ids = [kept.id, scratch.id, connection.id, archived.id, "mcp_no-such-row"]
+      ids = [kept.id, scratch.id, connection.id, archived.id, "prg_no-such-row"]
       assert {:ok, standing} = ProgramStorage.standing(instance(), ids)
       assert Enum.sort(standing) == Enum.sort([kept.id, archived.id])
 

@@ -5213,7 +5213,7 @@ defmodule Aqua.ProgramTest do
           %{kind: "program", subject: row.id, bytes: 734_003_200},
           %{
             kind: "program",
-            subject: "mcp_01a09fee-0000-7000-8000-0000000000aa",
+            subject: "prg_01a09fee-0000-7000-8000-0000000000aa",
             bytes: 104_857_600
           }
         ],
@@ -9950,7 +9950,7 @@ defmodule Aqua.ProgramTest do
   defp as_compared(content) when is_binary(content) do
     case Jason.decode(content) do
       {:ok, %{"execution_id" => _} = run} -> Map.take(run, ["status", "result"])
-      _other -> Regex.replace(~r/mcp_[0-9a-f-]{36}/, content, "mcp_*")
+      _other -> Regex.replace(~r/prg_[0-9a-f-]{36}/, content, "prg_*")
     end
   end
 
@@ -9969,7 +9969,7 @@ defmodule Aqua.ProgramTest do
         {"program", "list", true, "closed", "ok", nil,
          {:outside, "program",
           ~s({\n  "programs": [\n    {\n      "command": "cyfr-claude-code claude",\n      ) <>
-            ~s("id": "mcp_*",\n      "name": "claude-code",\n      "epoch": 1\n    }\n  ]\n})}},
+            ~s("id": "prg_*",\n      "name": "claude-code",\n      "epoch": 1\n    }\n  ]\n})}},
         {"vault", "list", false, "closed", "denied",
          "vault is not one of the tools this work has",
          "vault is not one of the tools this work has"}

@@ -128,7 +128,7 @@ defmodule Arca.ConnectionStorageTest do
 
     test "a missing connection is not found", %{actor: actor} do
       assert {:error, :not_found} = ConnectionStorage.get(actor, "nonexistent")
-      assert {:error, :not_found} = ConnectionStorage.get_by_id(actor, "mcp_no-such-row")
+      assert {:error, :not_found} = ConnectionStorage.get_by_id(actor, "cnx_no-such-row")
     end
   end
 
