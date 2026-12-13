@@ -57,7 +57,7 @@ defmodule Opus.ToolServers.Provider do
   require Logger
 
   @impl true
-  def service, do: "emissary"
+  def service, do: "opus"
 
   alias Opus.ToolServers.Proxy
   alias Opus.ToolServers.Servers

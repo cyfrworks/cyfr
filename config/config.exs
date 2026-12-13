@@ -77,7 +77,7 @@ config :sanctum,
     Compendium.Providers.Canvas,
     # `opus`: an athanor's programs, each with how CYFR talks to it.
     Opus.Programs.Operations,
-    # `emissary`: an athanor's connections, the remote MCP servers.
+    # `opus`: an athanor's connections, the remote MCP servers.
     # `Opus.ToolServers.Proxy` is not here: it owns no tool of its own —
     # the tools it discovers are the connections' and the MCP programs',
     # reached through `Sanctum.Catalog` on a lookup miss.
