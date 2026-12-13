@@ -179,6 +179,15 @@ defmodule Opus.Programs.Terminal do
     instance = Keyword.fetch!(args, :instance)
     :ok = Cyfr.Bus.subscribe_standing(instance)
 
+    # Registered by its row too, so a change of the row asks its own
+    # sessions alone (`Opus.Programs.end_sessions/3`).
+    {:ok, _owner} =
+      Registry.register(
+        Opus.Programs.Registry,
+        {:row_session, Keyword.fetch!(args, :row_id), Keyword.fetch!(args, :id)},
+        instance
+      )
+
     {:ok,
      %{
        instance: instance,
@@ -313,11 +322,26 @@ defmodule Opus.Programs.Terminal do
       else: {:reply, {:error, :not_found}, state}
   end
 
+  # A change of the row that answers which sessions it ended
+  # (`Opus.Programs.end_sessions/3`): a running session of the row answers
+  # its own summary as it ends, and any other answers none.
+  def handle_call({:row_ended, instance, athanor_id, row_id}, _from, state) do
+    if Prima.Instance.same?(instance, state.instance) and state.athanor_id == athanor_id and
+         state.row_id == row_id and state.ended == nil do
+      ended = {:ended, summary(state)}
+      {:stop, reason, state} = finish(state, :row_changed)
+      {:stop, reason, ended, state}
+    else
+      {:reply, :none, state}
+    end
+  end
+
   # A session listed is one still running, its own or its person's
-  # turn's.
+  # turn's, and says whether it is still opening: one is attached to only
+  # once its open answered.
   def handle_call({:summary, principal}, _from, state) do
     if listed?(state, principal) and state.ended == nil,
-      do: {:reply, {:ok, summary(state)}, state},
+      do: {:reply, {:ok, Map.put(summary(state), :opening, state.session == nil)}, state},
       else: {:reply, {:error, :not_found}, state}
   end
 

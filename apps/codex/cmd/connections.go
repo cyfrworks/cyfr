@@ -93,7 +93,7 @@ var connectionsEnableCmd = &cobra.Command{
 	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		result, err := newClient().CallTool(cmd.Context(), ops.Connections, ops.ConnectionsEnableArgs{Name: args[0]})
-		return printDone(result, err, "Connection '%s' enabled.\n", args[0])
+		return printToggled(result, err, "Connection", args[0], "enabled")
 	},
 }
 
@@ -104,7 +104,7 @@ var connectionsDisableCmd = &cobra.Command{
 	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		result, err := newClient().CallTool(cmd.Context(), ops.Connections, ops.ConnectionsDisableArgs{Name: args[0]})
-		return printDone(result, err, "Connection '%s' disabled.\n", args[0])
+		return printToggled(result, err, "Connection", args[0], "disabled")
 	},
 }
 

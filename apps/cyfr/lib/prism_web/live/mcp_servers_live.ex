@@ -140,7 +140,7 @@ defmodule PrismWeb.McpServersLive do
         {:noreply,
          socket
          |> assign(:form_error, nil)
-         |> assign(:editing, %{name: name, epoch: epoch, config: config})
+         |> assign(:editing, %{name: name, id: detail[:id], epoch: epoch, config: config})
          |> assign(
            :prefill,
            Map.merge(reach_prefill(config), %{
@@ -159,9 +159,10 @@ defmodule PrismWeb.McpServersLive do
 
   # Every member the form does not show is kept as it was read, and so is
   # a reach field left as shown; a header line left at [set] keeps its
-  # stored value.
+  # stored value. Its tools are sent as a patch (`patch/3`): left as read,
+  # left out; cleared, null, every tool.
   def handle_event("save_connection", %{"url" => url, "headers" => text} = params, socket) do
-    %{name: name, epoch: epoch, config: read} = socket.assigns.editing
+    %{name: name, epoch: epoch, config: read} = editing = socket.assigns.editing
 
     with {:ok, headers} <- parse_headers(text),
          {:ok, reach} <- reach(params, read) do
@@ -180,8 +181,9 @@ defmodule PrismWeb.McpServersLive do
       else
         args = %{
           "name" => name,
+          "id" => editing[:id],
           "epoch" => epoch,
-          "config" => config,
+          "config" => patch(config, read, ["tool_patterns"]),
           "keep_headers" => Enum.map(kept, &elem(&1, 0))
         }
 
@@ -214,21 +216,28 @@ defmodule PrismWeb.McpServersLive do
          "name" => name
        })}
 
-  def handle_event("ask_delete", %{"name" => name}, socket) do
+  # The ask and what follows are the owner's words (`connections.delete`'s
+  # declaration and answer): the page writes none of its own. The card
+  # carries the row it was drawn for, by its id, and its confirm removes
+  # that row alone.
+  def handle_event("ask_delete", %{"name" => name, "id" => id}, socket) do
+    %{title: title, sentence: sentence} = Sanctum.Catalog.words("connections.delete")
+
     {:noreply,
      SystemLayer.ask(socket, %{
-       title: "Remove the MCP server #{name}?",
-       sentence: "It is removed from this athanor.",
+       title: "#{title} #{name}?",
+       sentence: sentence,
        label: "Remove",
        event: "delete",
-       params: %{"name" => name}
+       params: %{"name" => name, "id" => id}
      })}
   end
 
-  def handle_event("delete", %{"name" => name}, socket) do
+  def handle_event("delete", %{"name" => name, "id" => id}, socket) do
     {:noreply,
      call(socket, working({:delete, name}), {:delete, name}, "connections/delete", %{
-       "name" => name
+       "name" => name,
+       "id" => id
      })}
   end
 
@@ -362,7 +371,7 @@ defmodule PrismWeb.McpServersLive do
   defp answered(socket, {:update, _name}, {:error, reason}),
     do: assign(socket, :form_error, "Failed to save: #{error_message(reason)}")
 
-  defp answered(socket, {:delete, name}, {:ok, _}) do
+  defp answered(socket, {:delete, _name}, {:ok, %{deleted: name}}) do
     socket
     |> assign(expanded_name: nil, detail: nil, editing: nil)
     |> put_flash(:info, "'#{name}' removed.")
@@ -376,14 +385,12 @@ defmodule PrismWeb.McpServersLive do
   defp answered(socket, {:toggle, _name}, {:error, reason}),
     do: put_flash(socket, :error, "Failed: #{error_message(reason)}")
 
-  defp answered(socket, {:test, name}, {:ok, %{error: sentence}}) when is_binary(sentence),
-    do: put_flash(socket, :error, "Test #{name}: #{sentence}")
-
   defp answered(socket, {:test, name}, {:ok, result}),
     do: put_flash(socket, :info, "Test #{name}: #{result[:status] || "unknown"}")
 
-  defp answered(socket, {:test, _name}, {:error, reason}),
-    do: put_flash(socket, :error, "Test failed: #{error_message(reason)}")
+  # A failed probe is the owner's refusal, in its own words.
+  defp answered(socket, {:test, name}, {:error, reason}),
+    do: put_flash(socket, :error, "Test #{name}: #{error_message(reason)}")
 
   defp answered(socket, {:refresh, name}, {:ok, _}),
     do: put_flash(socket, :info, "Refreshed #{name}.")
@@ -395,11 +402,32 @@ defmodule PrismWeb.McpServersLive do
   defp add_cleared(socket), do: assign(socket, form_error: nil, prefill: %{})
 
   # A row saved whose connect was refused says why.
-  defp done_flash(socket, name, done, %{error: sentence}) when is_binary(sentence),
-    do: put_flash(socket, :error, "'#{name}' #{done} — #{sentence}")
+  defp done_flash(socket, name, done, %{error: sentence} = result) when is_binary(sentence),
+    do: put_flash(socket, :error, with_widened("'#{name}' #{done} — #{sentence}", result))
 
   defp done_flash(socket, name, done, result),
-    do: put_flash(socket, :info, "'#{name}' #{done} (#{result[:status] || "saved"}).")
+    do:
+      put_flash(
+        socket,
+        :info,
+        with_widened("'#{name}' #{done} (#{result[:status] || "saved"}).", result)
+      )
+
+  @doc """
+  A save's line with what the save opened that its row held closed, as
+  the owner answered it (an update's `widened`: every tool, every public
+  host, no bound), said after it as a sentence of its own; the line as it
+  is when it opened nothing. Used by this page's connection Edit and the
+  Programs page's saves.
+  """
+  @spec with_widened(String.t(), map()) :: String.t()
+  def with_widened(line, %{widened: [_ | _] = widened}) do
+    line = String.trim_trailing(line)
+    stop = if String.ends_with?(line, [".", "!", "?"]), do: "", else: "."
+    line <> stop <> " Now: " <> Enum.join(widened, ", ") <> "."
+  end
+
+  def with_widened(line, _result), do: line
 
   defp warnings_flash(socket, %{warnings: [_ | _] = warnings}),
     do: put_flash(socket, :warning, Enum.join(warnings, " "))
@@ -542,10 +570,11 @@ defmodule PrismWeb.McpServersLive do
   drew for `read`, the stored config (`%{}` for a new one): `console`,
   true when it may be called from the command line; `tool_patterns`, the
   tool names or patterns it offers, one per line; `timeout_ms`, its
-  request timeout. A field left as `reach_prefill(read)` showed it is
-  `read`'s own, exactly (an empty filter stays empty, an absent one
-  absent); a changed one left empty is left out, which is the stored
-  default: not callable, every tool, the default timeout. Used by this
+  request timeout. A field the submit does not carry, or left as
+  `reach_prefill(read)` showed it, is `read`'s own, exactly (an empty
+  filter stays empty, an absent one absent): a missing control never
+  clears its setting. A changed one left empty is left out, which is the
+  stored default: not callable, every tool, the default timeout. Used by this
   page's connection Edit and the Programs page's form for a program whose
   talk is mcp.
   """
@@ -556,7 +585,7 @@ defmodule PrismWeb.McpServersLive do
     Enum.reduce_while(@reach, {:ok, %{}}, fn key, {:ok, reach} ->
       typed = lines(params[key])
 
-      if typed == lines(shown[key]) do
+      if not Map.has_key?(params, key) or typed == lines(shown[key]) do
         {:cont, {:ok, kept(reach, key, read)}}
       else
         case setting(key, typed) do
@@ -594,6 +623,24 @@ defmodule PrismWeb.McpServersLive do
     end
   end
 
+  @doc """
+  An edit's config with each of `keys`, settings an update takes as a
+  patch, as the update reads it against `read`, the config the edit was
+  drawn from: one left as read is left out, so the update keeps what
+  stands; one cleared is `nil`, the default the box said; one set is its
+  value. Used by this page's connection Edit and the Programs page's.
+  """
+  @spec patch(map(), map(), [String.t()]) :: map()
+  def patch(config, read, keys) do
+    Enum.reduce(keys, config, fn key, config ->
+      case {Map.get(config, key), Map.get(read, key)} do
+        {same, same} -> Map.delete(config, key)
+        {nil, _set} -> Map.put(config, key, nil)
+        {_value, _read} -> config
+      end
+    end)
+  end
+
   @doc "`config` with `reach/2`'s answer in place of its own reach."
   @spec with_reach(map(), map()) :: map()
   def with_reach(config, reach), do: config |> Map.drop(@reach) |> Map.merge(reach)
@@ -623,7 +670,9 @@ defmodule PrismWeb.McpServersLive do
           checked={@prefill["console"] == "true"}
           class="rounded border-gray-700 bg-gray-800"
         />
-        Its tools may be called from the command line (<code class="text-gray-400">cyfr call</code>)
+        <span>
+          Its tools may be called from the command line (<code class="text-gray-400">cyfr call</code>)
+        </span>
       </label>
       <div>
         <label class="block text-xs text-gray-500 uppercase mb-1">
@@ -715,9 +764,18 @@ defmodule PrismWeb.McpServersLive do
         <div :if={!@loading && !@unread && @rows == []} class="py-8">
           <.empty_state message="No MCP servers yet" />
         </div>
-        <div :if={!@loading && @rows != []} class="overflow-x-auto">
-          <table class="min-w-full divide-y divide-gray-800" id="mcp-servers">
-            <thead>
+        <div :if={!@loading && @rows != []}>
+          <%!-- A table only while the page (its main, a size container)
+               holds its four columns, never by the window's width: beside
+               Aqua's docked panel a wide screen's page is narrow. Narrower,
+               a row is a grid: its name and address over its state and
+               tools, Settings beside them, and its Settings flow under it,
+               so nothing scrolls sideways. --%>
+          <table
+            class="block w-full divide-y divide-gray-800 @2xl:table @2xl:min-w-full"
+            id="mcp-servers"
+          >
+            <thead class="hidden @2xl:table-header-group">
               <tr>
                 <th class="px-4 py-3 text-left text-xs font-medium text-gray-500">MCP server</th>
                 <th class="px-4 py-3 text-left text-xs font-medium text-gray-500">State</th>
@@ -725,25 +783,36 @@ defmodule PrismWeb.McpServersLive do
                 <th class="px-4 py-3"><span class="sr-only">Actions</span></th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-gray-800">
+            <tbody class="block divide-y divide-gray-800 @2xl:table-row-group">
               <%= for row <- @rows do %>
-                <tr data-test="mcp-row" data-name={row[:name]} data-kind={row[:kind]}>
-                  <td class="px-4 py-3 text-sm">
+                <tr
+                  class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 py-2 @2xl:table-row @2xl:py-0"
+                  data-test="mcp-row"
+                  data-name={row[:name]}
+                  data-kind={row[:kind]}
+                >
+                  <td class="col-start-1 row-start-1 min-w-0 px-4 py-1 text-sm @2xl:py-3">
                     <span class="font-medium text-gray-100 break-words">{row[:name]}</span>
                     <span class="block text-xs text-gray-500 break-all" data-test="where">
                       {where(row)}
                     </span>
                   </td>
-                  <td class="px-4 py-3 text-sm" data-test="status">
+                  <td
+                    class="col-start-1 row-start-2 inline-block px-4 py-1 text-sm @2xl:table-cell @2xl:py-3"
+                    data-test="status"
+                  >
                     <.badge :if={row[:enabled] == false} color="gray">disabled</.badge>
                     <.badge :if={row[:enabled] != false} color={status_color(row[:status])}>
                       {row[:status] || "unknown"}
                     </.badge>
                   </td>
-                  <td class="px-4 py-3 text-sm text-gray-400" data-test="tool-count">
+                  <td
+                    class="col-start-1 row-start-3 px-4 pb-1 text-xs text-gray-400 before:mr-1 before:text-gray-500 before:content-['Tools'] @2xl:py-3 @2xl:text-sm @2xl:before:content-none"
+                    data-test="tool-count"
+                  >
                     {row[:tool_count] || "—"}
                   </td>
-                  <td class="px-4 py-3 text-right">
+                  <td class="col-start-2 row-span-3 row-start-1 self-center px-4 py-1 text-right @2xl:py-3">
                     <.button
                       variant="ghost"
                       size="sm"
@@ -758,10 +827,10 @@ defmodule PrismWeb.McpServersLive do
                 </tr>
                 <tr
                   :if={@expanded_name == row[:name]}
-                  class="bg-gray-900/60"
+                  class="block bg-gray-900/60 @2xl:table-row"
                   data-settings={row[:name]}
                 >
-                  <td colspan="4" class="px-4 py-4">
+                  <td colspan="4" class="block min-w-0 px-4 py-4 @2xl:table-cell">
                     <.row_settings
                       row={row}
                       detail={@detail}
@@ -805,9 +874,9 @@ defmodule PrismWeb.McpServersLive do
         <div class="space-y-1">
           <div
             :for={tool <- @detail[:tools] || []}
-            class="flex items-baseline gap-2 text-sm px-2 py-1 rounded bg-gray-800/50"
+            class="flex min-w-0 items-baseline gap-2 text-sm px-2 py-1 rounded bg-gray-800/50"
           >
-            <span class="font-mono text-blue-400">{tool["name"]}</span>
+            <span class="max-w-full shrink-0 font-mono text-blue-400 wrap-anywhere">{tool["name"]}</span>
             <span class="text-gray-500 text-xs truncate">{tool["description"]}</span>
           </div>
         </div>
@@ -901,6 +970,7 @@ defmodule PrismWeb.McpServersLive do
           variant="ghost"
           phx-click="ask_delete"
           phx-value-name={@row[:name]}
+          phx-value-id={@row[:id]}
           disabled={@working != nil}
           data-test="remove-connection"
         >

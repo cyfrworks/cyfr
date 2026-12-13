@@ -204,9 +204,79 @@ defmodule Opus.Programs.OperationsTest do
                  {:error,
                   "The program is starting or its folder is being changed. " <>
                     "Try again when that has finished."},
-               after_start: {:ok, %{reset: "claude"}},
+               after_start:
+                 {:ok, %{reset: "claude", id: home, emptied: "claude's folder (#{home})"}},
                service_down: {:error, "The folder reset is unavailable — retry shortly"}
              }
+  end
+
+  test "a reset that names the row it was drawn for resets that row alone: another row " <>
+         "of the name is refused and nothing is sent",
+       %{ctx: ctx} do
+    fake = backends!()
+    actor = Sanctum.Context.actor(ctx)
+    kept = %{name: "claude", talk: "terminal", home: "kept", command: "claude", env: %{}}
+    %{id: drawn} = insert!(ctx, kept)
+    {:ok, _} = Arca.ProgramStorage.delete(actor, "claude")
+    %{id: replacement} = insert!(ctx, kept)
+
+    assert {:error, {:conflict, sentence}} =
+             Operations.handle("programs", ctx, %{
+               "action" => "reset_home",
+               "name" => "claude",
+               "id" => drawn
+             })
+
+    assert sentence =~ "no longer the program this was asked for"
+    refute_received {:control, "home", %{"op" => "reset"}, _fields}
+
+    assert {:ok, %{id: ^replacement}} =
+             Operations.handle("programs", ctx, %{
+               "action" => "reset_home",
+               "name" => "claude",
+               "id" => replacement
+             })
+
+    assert_receive {:control, "home", %{"op" => "reset"}, _fields}, 2_000
+    _ = fake
+  end
+
+  test "a removal that names the row it was drawn for is refused for another row of the " <>
+         "name, which stays",
+       %{ctx: ctx} do
+    actor = Sanctum.Context.actor(ctx)
+    %{id: drawn} = insert!(ctx, Map.merge(@program_row, %{name: "gh", talk: "terminal"}))
+    {:ok, _} = Arca.ProgramStorage.delete(actor, "gh")
+    %{id: replacement} = insert!(ctx, Map.merge(@program_row, %{name: "gh", talk: "terminal"}))
+
+    assert {:error, {:conflict, sentence}} =
+             Operations.handle("programs", ctx, %{
+               "action" => "delete",
+               "name" => "gh",
+               "id" => drawn
+             })
+
+    assert sentence =~ "no longer the program this was asked for"
+    assert {:ok, %{id: ^replacement}} = Arca.ProgramStorage.get(actor, "gh")
+  end
+
+  test "enabling an enabled program, or disabling a disabled one, changes nothing: its " <>
+         "epoch stays and it answers changed false",
+       %{ctx: ctx} do
+    actor = Sanctum.Context.actor(ctx)
+    insert!(ctx, Map.merge(@program_row, %{name: "gh", talk: "terminal"}))
+    {:ok, %{epoch: epoch}} = Arca.ProgramStorage.get(actor, "gh")
+    toggle = &Operations.handle("programs", ctx, %{"action" => &1, "name" => "gh"})
+
+    assert {:ok, %{changed: false, enabled: true, epoch: ^epoch}} = toggle.("enable")
+    assert {:ok, %{epoch: ^epoch}} = Arca.ProgramStorage.get(actor, "gh")
+
+    # A disable that moves it raises the epoch once and names what it
+    # ended: nothing ran here.
+    moved = epoch + 1
+    assert {:ok, %{changed: true, enabled: false, epoch: ^moved, ended: []}} = toggle.("disable")
+    assert {:ok, %{changed: false, enabled: false, epoch: ^moved}} = toggle.("disable")
+    assert {:ok, %{epoch: ^moved, enabled: false}} = Arca.ProgramStorage.get(actor, "gh")
   end
 
   test "restart is for an enabled program only", %{ctx: ctx} do

@@ -390,7 +390,7 @@ defmodule Opus.Programs.BoxRemovalTest do
     if is_pid(held), do: send(held, :go)
 
     assert %{first: Task.await(first, 15_000), second: second} == %{
-             first: {:ok, %{reset: "claude"}},
+             first: {:ok, %{reset: "claude", id: row_id, emptied: "claude's folder (#{row_id})"}},
              second: {:error, @busy}
            }
 

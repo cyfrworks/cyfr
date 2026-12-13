@@ -233,23 +233,21 @@ defmodule Opus.Programs.SignInTest do
     say(fake, row, %{"t" => "ready", "id" => id})
     assert Task.await(task, 10_000) == {:ok, %{name: "claude-code", status: "ready"}}
 
-    # A refused check carries the driver's kind and the program's own
-    # words, and its answer and its record hold them.
+    # A refused check is a refusal in the program's own words: one signal
+    # says the probe failed, and its answer and its record hold them.
     task = Task.async(test)
     assert %{"t" => "check", "id" => id} = driver!(fake, row)
     words = "Claude Code did not answer CYFR's check: Error: 401 Unauthorized"
     say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
     refused = Task.await(task, 10_000)
-    assert refused == {:ok, %{name: "claude-code", status: "refused", error: words}}
+    assert refused == {:error, {:conflict, words}}
 
     {:ok, records} = Sanctum.CallLog.list(ctx, tool: "programs")
 
     refused_records =
-      for %{action: "test", output: output} <- records,
-          output =~ "refused",
-          do: Jason.decode!(output)
+      for %{action: "test", error: error} <- records, is_binary(error), error =~ words, do: error
 
-    assert [%{"status" => "refused", "error" => ^words}] = refused_records
+    assert [_one] = refused_records
 
     # A row has one check at a time: another while one runs is refused,
     # and opens nothing.
@@ -314,12 +312,11 @@ defmodule Opus.Programs.SignInTest do
 
     say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
 
-    assert Task.await(task, 10_000) ==
-             {:ok, %{name: "claude-code", status: "refused", error: said}}
+    assert Task.await(task, 10_000) == {:error, {:conflict, said}}
 
-    {:ok, [%{action: "test", output: output}]} = Sanctum.CallLog.list(ctx, tool: "programs")
-    assert %{"status" => "refused", "error" => ^said} = Jason.decode!(output)
-    refute output =~ "SAMPLE-ONLY"
+    {:ok, [%{action: "test", error: error}]} = Sanctum.CallLog.list(ctx, tool: "programs")
+    assert error =~ said
+    refute error =~ "SAMPLE-ONLY"
   end
 
   # Each carrier `Opus.Brain.detail/1` masks, by its plain rule: a named
@@ -364,7 +361,7 @@ defmodule Opus.Programs.SignInTest do
 
         assert %{"t" => "check", "id" => id} = driver!(fake, row)
         say(fake, row, %{"t" => "refused", "id" => id, "reason" => lead <> words})
-        {:ok, %{name: "claude-code", status: "refused", error: said}} = Task.await(task, 10_000)
+        {:error, {:conflict, said}} = Task.await(task, 10_000)
         String.replace_prefix(said, lead, "")
       end
 
@@ -373,7 +370,7 @@ defmodule Opus.Programs.SignInTest do
     {:ok, records} = Sanctum.CallLog.list(ctx, tool: "programs")
 
     recorded =
-      Enum.map(records, &String.replace_prefix(Jason.decode!(&1.output)["error"], lead, ""))
+      Enum.map(records, &String.replace_prefix(&1.error, lead, ""))
 
     assert Enum.sort(recorded) == Enum.sort(answers)
 

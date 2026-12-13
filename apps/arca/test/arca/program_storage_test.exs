@@ -339,6 +339,26 @@ defmodule Arca.ProgramStorageTest do
     end
   end
 
+  describe "set_enabled/3" do
+    test "a program already in the state asked for is written nothing, its epoch kept; " <>
+           "one that moves raises its epoch once",
+         %{actor: actor} do
+      %{epoch: epoch} = program(actor, "gh")
+
+      assert {:ok, {%{enabled: true, epoch: ^epoch}, false}} =
+               ProgramStorage.set_enabled(actor, "gh", true)
+
+      moved = epoch + 1
+
+      assert {:ok, {%{enabled: false, epoch: ^moved}, true}} =
+               ProgramStorage.set_enabled(actor, "gh", false)
+
+      assert {:ok, {%{epoch: ^moved}, false}} = ProgramStorage.set_enabled(actor, "gh", false)
+      assert {:ok, %{enabled: false, epoch: ^moved}} = ProgramStorage.get(actor, "gh")
+      assert {:error, :not_found} = ProgramStorage.set_enabled(actor, "nobody", true)
+    end
+  end
+
   describe "delete/3" do
     test "removes a program and answers the row it removed", %{actor: actor} do
       %{id: id} = program(actor, "deleteme")
