@@ -2933,6 +2933,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     defp delete_yes!(pane, thread) do
       ctx = :sys.get_state(pane.pid).socket.assigns.context
       {:ok, deletion} = Aqua.Tape.deletion(ctx, thread.id)
+
       send(
         pane.pid,
         {:system_layer_ask, "delete",

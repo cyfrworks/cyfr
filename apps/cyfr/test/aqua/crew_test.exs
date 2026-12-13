@@ -2000,7 +2000,15 @@ defmodule Aqua.CrewTest do
     end)
 
     assert_receive {:handler_registered, handler}, 5_000
-    %{child: child, turn_id: turn_id, runner: runner, loop: loop, handler: handler, earlier: earlier}
+
+    %{
+      child: child,
+      turn_id: turn_id,
+      runner: runner,
+      loop: loop,
+      handler: handler,
+      earlier: earlier
+    }
   end
 
   # The person's delete of a member's thread as its read showed it.

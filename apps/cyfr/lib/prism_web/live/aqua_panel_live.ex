@@ -1268,7 +1268,8 @@ defmodule PrismWeb.AquaPanelLive do
     end
   end
 
-  def handle_event("dismiss_notice", _params, socket), do: {:noreply, assign(socket, :notice, nil)}
+  def handle_event("dismiss_notice", _params, socket),
+    do: {:noreply, assign(socket, :notice, nil)}
 
   def handle_event("dismiss_error", _params, socket),
     do: {:noreply, socket |> assign(:error, nil) |> assign(:unadded, [])}

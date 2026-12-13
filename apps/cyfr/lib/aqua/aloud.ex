@@ -149,7 +149,6 @@ defmodule Aqua.Aloud do
     end
   end
 
-
   # The checks a selection and its post share, in the order they refuse.
   defp checked(ctx, source_id, message_ids, target_id) do
     cond do

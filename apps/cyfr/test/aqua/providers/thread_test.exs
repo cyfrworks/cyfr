@@ -576,9 +576,14 @@ defmodule Aqua.Providers.ThreadTest do
       on_exit(fn -> :persistent_term.erase(__MODULE__.SharedWriteOutage) end)
 
       partly =
-        Prima.Test.Env.with_app_env(:arca, :test_storage_adapter, __MODULE__.SharedWriteOutage, fn ->
-          call(ctx, paste)
-        end)
+        Prima.Test.Env.with_app_env(
+          :arca,
+          :test_storage_adapter,
+          __MODULE__.SharedWriteOutage,
+          fn ->
+            call(ctx, paste)
+          end
+        )
 
       :persistent_term.erase(__MODULE__.SharedWriteOutage)
 
@@ -1200,7 +1205,10 @@ defmodule Aqua.Providers.ThreadTest do
       actor = Sanctum.Context.actor(ctx)
 
       assert {:ok, %{working: false, readers: [], threads: [shown]}} =
-               Sanctum.Gate.call_external("thread", ctx, %{"action" => "deletion", "thread" => room.id})
+               Sanctum.Gate.call_external("thread", ctx, %{
+                 "action" => "deletion",
+                 "thread" => room.id
+               })
 
       {:ok, %{turn: turn}} =
         Arca.TurnStorage.accept_message(actor, room.id, %{
@@ -1369,7 +1377,11 @@ defmodule Aqua.Providers.ThreadTest do
       %{author: ctx.user_id, sent_by: "person", kind: "text", content: content, payload: payload}
 
     {:ok, row} =
-      Threads.append(Sanctum.Context.actor(ctx), thread.id, if(id, do: Map.put(row, :id, id), else: row))
+      Threads.append(
+        Sanctum.Context.actor(ctx),
+        thread.id,
+        if(id, do: Map.put(row, :id, id), else: row)
+      )
 
     row.id
   end

@@ -215,7 +215,9 @@ defmodule Aqua.AloudTest do
 
     in_other = %{alice.ctx | athanor_id: other.id}
 
-    assert {:error, :not_a_member} = Aloud.post(in_other, thread.id, [answer.id], trip.id, "pst_8")
+    assert {:error, :not_a_member} =
+             Aloud.post(in_other, thread.id, [answer.id], trip.id, "pst_8")
+
     assert {:error, :not_a_member} = Aloud.post(in_other, thread.id, [hers.id], trip.id, "pst_9")
     assert contents(alice.user.id, trip) == []
   end
@@ -234,7 +236,9 @@ defmodule Aqua.AloudTest do
     # Refused whole, not filtered: publishing less than the person picked
     # would quietly say less than they chose to say — and publishing the
     # other line would speak someone else's words under their name.
-    assert {:error, :not_the_author} = Aloud.post(ctx, private.id, [mine.id, other.id], trip.id, "pst_10")
+    assert {:error, :not_the_author} =
+             Aloud.post(ctx, private.id, [mine.id, other.id], trip.id, "pst_10")
+
     assert contents(ctx.user_id, trip) == []
   end
 
@@ -265,7 +269,9 @@ defmodule Aqua.AloudTest do
     m = said(ctx, private, "too late")
     Arca.Test.SharedThreads.close!(trip.id, Instances.a())
 
-    assert {:error, {:shared_thread, :archived}} = Aloud.post(ctx, private.id, [m.id], trip.id, "pst_13")
+    assert {:error, {:shared_thread, :archived}} =
+             Aloud.post(ctx, private.id, [m.id], trip.id, "pst_13")
+
     assert contents(ctx.user_id, trip) == []
   end
 

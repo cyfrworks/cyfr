@@ -2733,7 +2733,10 @@ defmodule Aqua.RunnerTest do
                Aqua.Providers.Thread.handle(
                  "thread",
                  ctx,
-                 Map.merge(%{"action" => "delete", "thread" => ws.id}, Cyfr.Test.Deletion.args(read))
+                 Map.merge(
+                   %{"action" => "delete", "thread" => ws.id},
+                   Cyfr.Test.Deletion.args(read)
+                 )
                )
 
       await_retired(runner, watched)

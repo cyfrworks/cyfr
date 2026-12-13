@@ -1527,7 +1527,12 @@ defmodule Arca.ThreadStorage do
   # The threads a deletion takes and its readers, read under its locks,
   # are those the person was shown (`deletion/2`), and it ends work only
   # where work was shown, or nothing is written.
-  defp as_shown!(%{threads: threads, readers: shown_readers, working: shown}, ids, readers, working) do
+  defp as_shown!(
+         %{threads: threads, readers: shown_readers, working: shown},
+         ids,
+         readers,
+         working
+       ) do
     if Enum.sort(Enum.uniq(threads)) == Enum.sort(ids) and
          Enum.sort(Enum.uniq(shown_readers)) == Enum.sort(Enum.map(readers, &elem(&1, 0))) and
          (shown or not working),
