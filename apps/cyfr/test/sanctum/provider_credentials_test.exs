@@ -297,6 +297,49 @@ defmodule Sanctum.ProviderCredentialsTest do
                Arca.ProviderCredentialStorage.get(Context.actor(ctx), "google")
     end
 
+    test "a call that leaves the secret out is refused and keeps the stored one; null " <>
+           "stores a public client",
+         %{ctx: ctx} do
+      stored = %{provider: "google", client_id: "kept-id", client_secret: "kept-secret"}
+      confirmed = Sanctum.TestContext.confirmed_change(ctx, "oauth.set_client", stored, "google")
+
+      assert {:ok, _} =
+               Sanctum.Providers.OAuth.handle(confirmed, %{
+                 "action" => "set_client",
+                 "provider" => "google",
+                 "client_id" => "kept-id",
+                 "client_secret" => "kept-secret"
+               })
+
+      # Proven as a public client's change, so only the omission refuses it.
+      omitted = %{provider: "google", client_id: "kept-id", client_secret: nil}
+      proven = Sanctum.TestContext.confirmed_change(ctx, "oauth.set_client", omitted, "google")
+
+      assert {:error, {:invalid_argument, _sentence}} =
+               Sanctum.Providers.OAuth.handle(proven, %{
+                 "action" => "set_client",
+                 "provider" => "google",
+                 "client_id" => "kept-id"
+               })
+
+      assert {:ok, %{"client_secret" => "kept-secret"}} =
+               ProviderCredentials.fetch_for_oauth(instance(), ctx.athanor_id, "google")
+
+      public = %{provider: "google", client_id: "kept-id", client_secret: nil}
+      confirmed = Sanctum.TestContext.confirmed_change(ctx, "oauth.set_client", public, "google")
+
+      assert {:ok, _} =
+               Sanctum.Providers.OAuth.handle(confirmed, %{
+                 "action" => "set_client",
+                 "provider" => "google",
+                 "client_id" => "kept-id",
+                 "client_secret" => nil
+               })
+
+      assert {:ok, %{"client_secret" => nil}} =
+               ProviderCredentials.fetch_for_oauth(instance(), ctx.athanor_id, "google")
+    end
+
     test "requires provider and client_id" do
       ctx = Sanctum.TestContext.local()
       assert {:error, _} = Sanctum.Providers.OAuth.handle(ctx, %{"action" => "set_client"})

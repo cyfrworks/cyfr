@@ -52,8 +52,11 @@ defmodule Sanctum.Providers.OAuth do
               description: "The OAuth app's client id"
             ),
             Arg.new("client_secret", :string,
+              required: true,
               nullable: true,
-              description: "The OAuth app's client secret (omit for public clients)"
+              description:
+                "The OAuth app's client secret; null for a public client, which has none. " <>
+                  "It replaces the stored one"
             )
           ],
           kind: :write,
@@ -127,7 +130,7 @@ defmodule Sanctum.Providers.OAuth do
         %Context{} = ctx,
         %{"action" => "set_client", "provider" => provider, "client_id" => client_id} = args
       )
-      when is_binary(provider) and is_binary(client_id) do
+      when is_binary(provider) and is_binary(client_id) and is_map_key(args, "client_secret") do
     case Sanctum.ProviderCredentials.put(ctx, provider, client_id, args["client_secret"]) do
       :ok ->
         {:ok,
@@ -142,8 +145,12 @@ defmodule Sanctum.Providers.OAuth do
     end
   end
 
+  # A set replaces the stored client whole, so a secret left out would
+  # clear the one stored: it is named, a secret or null for a public client.
   def handle(_ctx, %{"action" => "set_client"}) do
-    {:error, "set_client requires: provider, client_id (client_secret optional)"}
+    {:error,
+     {:invalid_argument,
+      "set_client requires: provider, client_id and client_secret (null for a public client)"}}
   end
 
   def handle(_ctx, _args) do
