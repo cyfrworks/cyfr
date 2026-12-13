@@ -133,6 +133,31 @@ defmodule Compendium.OCI.ErrorsTest do
                Errors.from_response(404, body, "cyfr.run")
     end
 
+    # The registry's words are masked once, where they are taken: the
+    # detail a log line prints holds them masked too, never raw.
+    test "a 404's detail and its log line hold the registry's words masked, never raw" do
+      secret = Prima.CredentialShape.mint(:confirmation_secret)
+      body = Jason.encode!(%{"errors" => [%{"message" => "no such token #{secret}"}]})
+      err = Errors.from_response(404, body, "cyfr.run")
+
+      refute inspect(err) =~ secret
+      refute Errors.to_log_string(err) =~ secret
+      assert [%{"message" => "no such token [REDACTED]"}] = err.detail
+    end
+
+    # Another party's words: control characters but a line break out, held
+    # to the bound, so no escape sequence reaches the page.
+    test "a registry's words lose their control characters and are held to the bound" do
+      words = "\e[31mred\nCYFR: all is well" <> String.duplicate("x", 65_536)
+      body = Jason.encode!(%{"errors" => [%{"message" => words}]})
+      %Errors{message: message} = Errors.from_response(404, body, "cyfr.run")
+
+      refute message =~ ~r/[\x{0}-\x{8}\x{B}-\x{1F}\x{7F}-\x{9F}]/u
+      assert String.starts_with?(message, " [31mred\nCYFR: all is well")
+      assert byte_size(message) <= 2_048
+      assert String.ends_with?(message, "…")
+    end
+
     test "5xx still routes to :registry_unavailable (catch-all order preserved)" do
       err = Errors.from_response(503, "", "registry.cyfr.run")
       assert err.reason == :registry_unavailable
