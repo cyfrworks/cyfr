@@ -583,6 +583,22 @@ defmodule Opus.RecordTest do
       assert Arca.Repo.get(Arca.Schemas.Execution, other.id) == nil
     end
 
+    test "a result and an ending that both cannot be kept answer not_recorded, never result_lost",
+         %{ctx: ctx} do
+      record = reagent_run(ctx, args: %{"a" => 1})
+      :ok = Record.write_started(ctx, record)
+
+      Prima.Test.Env.put_app_env(:arca, :execution_payload_store, __MODULE__.RefusingStore)
+      Cyfr.Test.StoreRefusal.refuse_update!("executions", [{"status", "failed"}])
+
+      assert {:error, {:not_recorded, _sentence}} =
+               Record.write_completed(Record.complete(record, %{"sum" => 2}),
+                 retention_class: "api"
+               )
+
+      assert %{status: "running"} = Arca.Repo.get(Arca.Schemas.Execution, record.id)
+    end
+
     test "stores the function a reagent's run calls", %{ctx: ctx} do
       record = reagent_run(ctx, function: @chat)
       :ok = Record.write_started(ctx, record)

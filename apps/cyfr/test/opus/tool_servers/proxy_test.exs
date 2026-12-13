@@ -487,7 +487,7 @@ defmodule Opus.ToolServers.ProxyTest do
       assert row.call_id == call_id
 
       # The row keeps an envelope of the input, not the input.
-      assert %{"envelope" => "v1", "server" => "rowed", "tool" => "probe", "keys" => ["x"]} =
+      assert %{"envelope" => "v1", "reference" => "rowed:probe", "keys" => ["x"]} =
                Jason.decode!(row.input)
 
       # Held by this BEAM, not dispatched: its holder is the opening that

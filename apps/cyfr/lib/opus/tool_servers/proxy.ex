@@ -41,6 +41,7 @@ defmodule Opus.ToolServers.Proxy do
 
   @behaviour Sanctum.Proxy
 
+  alias Opus.Record
   alias Opus.ToolServers.Servers
   alias Sanctum.Context
   require Logger
@@ -493,10 +494,10 @@ defmodule Opus.ToolServers.Proxy do
   @doc """
   Run the call a `resolve/4` target names, from `plane`.
 
-  A reagent's in-chain call is an execution of its own, admitted under
-  the caller's lineage before the call and closed after it (the row's
-  admission refuses a caller whose grant no longer stands, and says so
-  in the admission's own class). A turn's call writes no row: the turn's
+  A reagent's in-chain call is an execution of its own, which
+  `Opus.Record` admits under the caller's lineage before the call and
+  closes after it (the row's admission refuses a caller whose grant no
+  longer stands, and says so in the admission's own class). A turn's call writes no row: the turn's
   step is its record, and the gate admitted it while the turn stood at
   its fence. An external-plane call writes no row.
   An upstream server's own error sentence is classified as it arrives.
@@ -548,15 +549,16 @@ defmodule Opus.ToolServers.Proxy do
   # says otherwise.
   defp console_reachable?(server), do: server.console == true
 
-  # An outbound call from a reagent's chain is an execution of its own: a row of
-  # kind `tool_call` with an attempt, admitted under the caller's lineage
-  # before the call — under the id the caller allocated for its step when
-  # it did, the step and the hold the gate charged as admission's
-  # barriers — its input retained with admission, its lease kept while
-  # the call is in flight, its result retained and the row closed after.
-  # A cancel asked of the attempt, or a lease lost, exits the caller
-  # mid-call (`Opus.start_lease_watch/2`) — the step that made the call
-  # closes uncertain, never with a result that arrived after. Once the call
+  # An outbound call from a reagent's chain is an execution of its own: a
+  # row of kind `tool_call` with an attempt, which `Opus.Record` writes as
+  # it writes every run's. It is admitted under the caller's lineage before
+  # the call — under the id the caller allocated for its step when it did,
+  # the step and the hold the gate charged as admission's barriers — its
+  # input retained with admission, its lease kept while the call is in
+  # flight, its result retained and the row closed after. A cancel asked
+  # of the attempt, or a lease lost, exits the caller mid-call
+  # (`Opus.start_lease_watch/3`) — the step that made the call closes
+  # uncertain, never with a result that arrived after. Once the call
   # answers, the keeper is suspended before the row is closed, so no
   # renewal finds the row closed and exits the caller after it. The answer
   # is the caller's only once it is kept and the row is closed: a result
@@ -565,59 +567,38 @@ defmodule Opus.ToolServers.Proxy do
   # writes no row.
   #
   # The row runs under its caller's grant: the stamp its parent's current
-  # attempt stores, inherited unchanged and checked again as it is admitted
-  # and as it completes. A call whose caller's athanor was archived is not
-  # admitted; one whose athanor was archived while the call was in flight
-  # is never recorded as a success — its attempt closes `uncertain` and
-  # the answer is not handed back.
+  # attempt stores, inherited unchanged (`Opus.Record.inherited_grant/3`)
+  # and checked again as it is admitted and as it completes. A call whose
+  # caller's athanor was archived is not admitted; one whose athanor was
+  # archived while the call was in flight is never recorded as a success —
+  # its attempt closes `uncertain` and the answer is not handed back.
   defp attempted(ctx, server, server_name, remote_tool, args, opts, call) do
-    id = Keyword.get(opts, :execution_id) || Prima.UUID7.execution_id()
-    started_at = DateTime.utc_now()
-    input = upstream_args(args)
+    class = Keyword.get(opts, :retention_class) || Record.default_retention_class(ctx)
 
-    class =
-      Keyword.get(opts, :retention_class) || Arca.Retention.default_class(Context.actor(ctx))
-
-    attrs = %{
-      id: id,
-      request_id: ctx.request_id,
-      # The in-chain call this row is the execution of: the gate set its
-      # id on the context it handed the call.
-      call_id: ctx.call_id,
-      reference: "#{server_name}:#{remote_tool}",
-      input_hash: Arca.Execution.hash_input(input),
-      user_id: ctx.user_id,
-      athanor_id: ctx.athanor_id,
-      reference_digest: server_digest(server),
-      started_at: started_at,
-      status: "running",
-      input: Jason.encode!(input_envelope(server_name, remote_tool, input)),
-      parent_execution_id: args["parent_execution_id"],
-      root_execution_id: args["root_execution_id"] || args["parent_execution_id"],
-      kind: "tool_call"
-    }
-
-    with {:ok, grant} <- inherited_grant(ctx, attrs.parent_execution_id),
-         admission =
-           [grant: grant, verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)]
-           |> maybe_put(:charge, Keyword.get(opts, :hold))
-           |> maybe_put(:step, Keyword.get(opts, :step)),
-         {:ok, staged} <- stage(ctx, id, "input", input, class),
-         {:ok, attempt} <-
-           admit(ctx.instance, attrs, [{:payloads, [staged]} | admission], staged) do
-      {:ok, watch} = Opus.start_lease_watch(ctx.instance, id, attempt)
+    with {:ok, parent} <- parent_of(args),
+         {:ok, grant} <- Record.inherited_grant(ctx.instance, ctx.athanor_id, parent),
+         record = tool_call(ctx, server, server_name, remote_tool, args, opts, parent),
+         :ok <-
+           Record.write_started(
+             ctx,
+             record,
+             [grant: grant, retention_class: class]
+             |> maybe_put(:charge, Keyword.get(opts, :hold))
+             |> maybe_put(:step, Keyword.get(opts, :step))
+           ) do
+      {:ok, watch} = Opus.start_lease_watch(ctx.instance, record.id, record.attempt)
 
       try do
         answer = call.()
         Opus.suspend_lease_watch(watch)
-        close(ctx, id, {attempt, grant}, started_at, class, answer)
+        close(record, grant, class, answer)
       after
         Opus.stop_lease_watch(watch)
       end
     else
       # Nothing ran: the refusal keeps the admission's own class, and says
       # which call it was.
-      {:error, {:refused, reason}} ->
+      {:error, reason} ->
         refusal = Sanctum.Refusals.classify(reason)
 
         {:error,
@@ -630,182 +611,66 @@ defmodule Opus.ToolServers.Proxy do
     end
   end
 
-  # A call row is a child of the chain that made it: it inherits the stamp
-  # its parent's current attempt stores. A call with no parent row has no
-  # grant to run under and is not admitted.
-  defp inherited_grant(_ctx, nil), do: {:error, {:refused, :missing_grant}}
+  # A call row is a child of the chain that made it. A call with no parent
+  # row has no grant to run under and is not admitted.
+  defp parent_of(%{"parent_execution_id" => parent}) when is_binary(parent), do: {:ok, parent}
+  defp parent_of(_args), do: {:error, :missing_grant}
 
-  defp inherited_grant(ctx, parent_execution_id) do
-    case Arca.ExecutionAttempts.grant(Sanctum.Context.actor(ctx), parent_execution_id) do
-      {:ok, grant} -> {:ok, grant}
-      {:error, :database_error} -> {:error, {:refused, :unavailable}}
-      {:error, _none} -> {:error, {:refused, :not_standing}}
-    end
+  # The call's row: under the id the caller allocated when it did, its
+  # root the lineage's, else its parent, and its digest that of the server
+  # row the call was resolved on.
+  defp tool_call(ctx, server, server_name, remote_tool, args, opts, parent) do
+    record =
+      Record.new(ctx, "#{server_name}:#{remote_tool}", upstream_args(args),
+        kind: "tool_call",
+        execution_id: Keyword.get(opts, :execution_id),
+        parent_execution_id: parent,
+        root_execution_id: args["root_execution_id"] || parent
+      )
+
+    %{record | reference_digest: row_digest(server)}
   end
 
-  defp stage(ctx, id, kind, value, class) do
-    case Arca.ExecutionPayloads.stage(
-           Sanctum.Context.actor(ctx),
-           id,
-           kind,
-           Jason.encode!(value),
-           class
+  # The answer is kept as the row's result and the row closed completed,
+  # and handed back only once both are written. A refusal from the server
+  # closes the row failed with its sentence and its class; an uncertain
+  # one closes its attempt uncertain too.
+  defp close(record, grant, class, {:ok, answer} = result) do
+    case Record.write_completed(Record.complete(record, answer),
+           grant: grant,
+           retention_class: class
          ) do
-      {:ok, staged} -> {:ok, staged}
-      {:error, reason} -> {:error, {:refused, {:payload_not_retained, reason}}}
-    end
-  end
+      {:ok, _read_threads} ->
+        result
 
-  defp admit(instance, attrs, admission, staged) do
-    case Arca.Execution.admit(instance, attrs, admission) do
-      {:ok, %{attempt: %{attempt: attempt}}} ->
-        {:ok, attempt}
+      {:error, :not_standing} ->
+        {:error, {:not_recorded, "the call answered, but its athanor is no longer active"}}
 
-      {:error, reason} ->
-        _ = Arca.ExecutionPayloads.discard(staged)
-        {:error, {:refused, reason}}
-    end
-  end
-
-  defp input_envelope(server_name, remote_tool, input) do
-    encoded = Jason.encode!(input)
-
-    %{
-      "envelope" => "v1",
-      "server" => server_name,
-      "tool" => remote_tool,
-      "input_hash" => Arca.Execution.hash_input(input),
-      "bytes" => byte_size(encoded),
-      "keys" => input |> Map.keys() |> Enum.map(&to_string/1) |> Enum.sort()
-    }
-  end
-
-  defp server_digest(server) do
-    case Sanctum.ToolServerDigest.from_server(server) do
-      {:ok, digest} -> digest
-      _ -> nil
-    end
-  end
-
-  # The row keeps an envelope of the answer and the store keeps the
-  # answer, committed as the row closes; a refusal from the server closes
-  # the row failed with its sentence. The answer is handed back only
-  # once both are written.
-  defp close(ctx, id, {attempt, grant}, started_at, class, {:ok, answer} = result) do
-    encoded = Jason.encode!(answer)
-    now = DateTime.utc_now()
-
-    attrs = %{
-      output:
-        Jason.encode!(%{
-          "envelope" => "v1",
-          "output_hash" => Prima.Digest.sha256(encoded),
-          "bytes" => byte_size(encoded)
-        }),
-      completed_at: now,
-      duration_ms: DateTime.diff(now, started_at, :millisecond)
-    }
-
-    case Arca.ExecutionPayloads.stage(Sanctum.Context.actor(ctx), id, "result", encoded, class) do
-      {:ok, staged} ->
-        case Arca.Execution.record_end(
-               Sanctum.Context.actor(ctx),
-               id,
-               "completed",
-               Map.put(attrs, :payloads, [staged]),
-               attempt,
-               grant: grant,
-               verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
-             ) do
-          {:ok, _} ->
-            result
-
-          {:error, :not_standing} ->
-            _ = Arca.ExecutionPayloads.discard(staged)
-            retired(ctx, id, {attempt, grant}, started_at)
-
-          {:error, {:payload_not_retained, reason}} ->
-            _ = Arca.ExecutionPayloads.discard(staged)
-            result_lost(ctx, id, {attempt, grant}, started_at, reason)
-
-          {:error, reason} ->
-            _ = Arca.ExecutionPayloads.discard(staged)
-
-            {:error,
-             {:not_recorded,
-              "the call's ending could not be recorded: " <> Sanctum.Refusals.render(reason)}}
-        end
-
-      {:error, reason} ->
-        result_lost(ctx, id, {attempt, grant}, started_at, reason)
-    end
-  end
-
-  defp close(ctx, id, {attempt, grant}, started_at, _class, {:error, reason} = result) do
-    now = DateTime.utc_now()
-
-    attrs = %{
-      error_message: Sanctum.Refusals.render(reason),
-      completed_at: now,
-      duration_ms: DateTime.diff(now, started_at, :millisecond)
-    }
-
-    _ = end_failed(ctx, id, attempt, grant, attrs)
-    result
-  end
-
-  # A failure retires work: it needs the attempt's stored stamp, never a
-  # grant that still stands.
-  defp end_failed(ctx, id, attempt, grant, attrs) do
-    Arca.Execution.record_end(Sanctum.Context.actor(ctx), id, "failed", attrs, attempt,
-      grant: grant,
-      verify: &Sanctum.ExecutionStanding.stamp_only/1
-    )
-  end
-
-  # The call answered after its athanor was archived: what it did may have
-  # happened, so its attempt closes `uncertain`, never `ok`, and the
-  # answer is not handed back.
-  defp retired(ctx, id, {attempt, grant}, started_at) do
-    now = DateTime.utc_now()
-
-    attrs = %{
-      error_message: "the call's athanor is no longer active",
-      outcome: "uncertain",
-      completed_at: now,
-      duration_ms: DateTime.diff(now, started_at, :millisecond)
-    }
-
-    _ = end_failed(ctx, id, attempt, grant, attrs)
-    {:error, {:not_recorded, "the call answered, but its athanor is no longer active"}}
-  end
-
-  # The call happened and answered; its answer could not be kept. The
-  # attempt closes `result_lost`, durably where it can, and the answer
-  # is never handed back — a caller that retried would run the effect
-  # twice.
-  defp result_lost(ctx, id, {attempt, grant}, started_at, reason) do
-    now = DateTime.utc_now()
-
-    attrs = %{
-      error_message: "result not retained",
-      outcome: "result_lost",
-      completed_at: now,
-      duration_ms: DateTime.diff(now, started_at, :millisecond)
-    }
-
-    case end_failed(ctx, id, attempt, grant, attrs) do
-      {:ok, _} ->
+      {:error, {:result_lost, _reason}} ->
         {:error, {:result_lost, "the call answered, but its result could not be kept"}}
 
-      {:error, why} ->
-        Logger.error(
-          "[Opus.ToolServers.Proxy] execution #{id} result lost (#{inspect(reason)}) and its ending not recorded: #{inspect(why)}"
-        )
-
+      {:error, {:not_recorded, _reason}} ->
         {:error,
          {:not_recorded, "the call answered, but neither its result nor its ending could be kept"}}
+
+      {:error, reason} ->
+        {:error,
+         {:not_recorded,
+          "the call's ending could not be recorded: " <> Sanctum.Refusals.render(reason)}}
     end
+  end
+
+  defp close(record, grant, _class, {:error, reason} = refused) do
+    %Prima.Refusal{message: message, class: class} = Sanctum.Refusals.classify(reason)
+    failed = Record.fail(record, message, class)
+
+    _ =
+      case reason do
+        {:uncertain, _sentence} -> Record.write_uncertain(failed, grant: grant)
+        _refused -> Record.write_failed(failed, grant: grant)
+      end
+
+    refused
   end
 
   defp dispatch_external(server, server_name, remote_tool, ctx, args) do
