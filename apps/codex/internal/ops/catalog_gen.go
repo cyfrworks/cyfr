@@ -387,6 +387,20 @@ var Glossary = map[string]string{
 	"reference":  "An entry's name begins with its kind: r: for a reagent, t: for a tincture.",
 }
 
+// Destroy is what an operation declares it destroys (Prima.Operation's
+// destroys): the argument whose value names it; the operation's words
+// sentence, what a person reads before they type that value; and its
+// words labels, the fields of its answer said after it ran, by label.
+type Destroy struct {
+	Arg      string
+	Sentence string
+	Labels   map[string]string
+}
+
+// Destroys holds each operation that declares what it destroys, by
+// tool.action.
+var Destroys = map[string]Destroy{}
+
 // AquaCreateArgs carries arguments for aqua.create.
 type AquaCreateArgs struct {
 	// Soul ('aqua'), crew member or guide (for get/update/delete/reset), a scroll by its pack and its name, like 'mine:research' (for the other skill_* actions), or a pack's own name, like 'review' (for skill_pack)
@@ -2083,6 +2097,8 @@ type FileOfferArgs struct {
 	Paths []string `json:"paths"`
 	// The person to offer them to, by person id (usr_…)
 	To string `json:"to"`
+	// What each file holds, sha256:…, one per path in order; a file that holds anything else refuses the offer
+	Digests Field[[]string] `json:"digests,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.

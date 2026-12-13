@@ -15,8 +15,11 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
   (`Prima.Manifest.Needs.binding_kinds/0`) and the permissions a key
   made without any holds (`Sanctum.ApiKey.presets/0`'s first); each
   permission an API key may hold with what it lets the key do
-  (`Sanctum.ApiKey.permissions/0`); and the plain sentence for each of
-  CYFR's words its help shows (`Prima.Glossary.sentence/1`).
+  (`Sanctum.ApiKey.permissions/0`); the plain sentence for each of
+  CYFR's words its help shows (`Prima.Glossary.sentence/1`); and each
+  operation that declares what it destroys, with the argument that names
+  it and its words sentence (`Prima.Operation`'s `destroys`), which every
+  command asks for at a terminal before it calls.
 
       mix ops.gen.cli
       mix ops.gen.cli --check
@@ -155,6 +158,25 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
         ~s(\t#{Jason.encode!(word)}: #{Jason.encode!(sentence)},)
       end)
 
+    destroys =
+      for %Prima.Operation{destroys: arg, words: %{sentence: sentence} = words} = operation <-
+            operations,
+          is_binary(arg) do
+        name = Jason.encode!("#{operation.tool}.#{operation.action}")
+
+        labels =
+          words
+          |> Map.get(:labels, %{})
+          |> Enum.sort()
+          |> Enum.map_join(", ", fn {field, label} ->
+            "#{Jason.encode!(field)}: #{Jason.encode!(label)}"
+          end)
+
+        ~s(\t#{name}: {Arg: #{Jason.encode!(arg)}, Sentence: #{Jason.encode!(sentence)}, ) <>
+          ~s(Labels: map[string]string{#{labels}}},)
+      end
+      |> Enum.join("\n")
+
     key_permissions =
       Enum.map_join(permissions, "\n", fn {name, label} ->
         ~s(\t{#{Jason.encode!(name)}, #{Jason.encode!(label)}},)
@@ -200,6 +222,22 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
     // shows, by word (Prima.Glossary).
     var Glossary = map[string]string{
     #{sentences}
+    }
+
+    // Destroy is what an operation declares it destroys (Prima.Operation's
+    // destroys): the argument whose value names it; the operation's words
+    // sentence, what a person reads before they type that value; and its
+    // words labels, the fields of its answer said after it ran, by label.
+    type Destroy struct {
+      Arg      string
+      Sentence string
+      Labels   map[string]string
+    }
+
+    // Destroys holds each operation that declares what it destroys, by
+    // tool.action.
+    var Destroys = map[string]Destroy{
+    #{destroys}
     }
 
     #{Enum.map_join(operations, "\n", &operation_struct/1)}

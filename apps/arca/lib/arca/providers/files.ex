@@ -43,8 +43,17 @@ defmodule Arca.Providers.Files do
   refuses `:not_member` unless it is the caller. `offers` lists the
   receipts of the focused athanor that are the caller's own, never
   another person's: those still landing and those that failed to. Each
+  receipt it or an acceptance answers carries its `delivery`, landed,
+  landing or failed, as the store reads it
+  (`Arca.FileOffers.delivery/1`). Each
   incoming offer it lists names the `folder` an acceptance without one
-  lands in, by the one rule the acceptance uses. A refusal names the
+  lands in, by the one rule the acceptance uses.
+
+  `offer`, `accept` and `decline` declare `describe`: what a tincture's
+  request of one takes is read by the act's own first step
+  (`Arca.FileOffers.offering/3`, `acceptance/3`, `declinable/2`) and
+  refused as the act refuses it, and an offer binds what each file
+  holds (`digests`), which the offer then copies or refuses as changed. A refusal names the
   caller's own path, folder or offer and never another person's tree.
   The lifecycle's telemetry is the store's, emitted once after each
   transition commits; these handlers emit none.
@@ -159,12 +168,32 @@ defmodule Arca.Providers.Files do
             Arg.new("to", :string,
               required: true,
               description: "The person to offer them to, by person id (usr_…)"
+            ),
+            Arg.new("digests", {:array, Arg.new(nil, :string)},
+              max: @max_offer_files,
+              description:
+                "What each file holds, sha256:…, one per path in order; " <>
+                  "a file that holds anything else refuses the offer"
             )
           ],
           kind: :write,
           planes: [:external],
           permission: :storage_write,
-          consent: :interactive
+          consent: :interactive,
+          describe: {__MODULE__, :described_offer},
+          words: %{
+            title: "Send a copy of the files",
+            sentence: "The person gets a copy to accept or decline; your files stay as they are.",
+            labels: %{
+              "paths" => "Files",
+              "to" => "Person id",
+              "digests" => "Exactly",
+              "recipient" => "To",
+              "contents" => "Sending",
+              "files" => "Sent",
+              "expires" => "Open until"
+            }
+          }
         ),
         Operation.new(
           "file",
@@ -195,13 +224,35 @@ defmodule Arca.Providers.Files do
           kind: :write,
           planes: [:external],
           permission: :storage_write,
-          consent: :interactive
+          consent: :interactive,
+          describe: {__MODULE__, :described_accept},
+          words: %{
+            title: "Accept the files",
+            sentence: "A copy of each file lands in the folder; the sender keeps theirs.",
+            labels: %{
+              "offer_id" => "Offer",
+              "folder" => "Folder",
+              "sender" => "From",
+              "files" => "Files"
+            }
+          }
         ),
         Operation.new("file", "decline", "Decline an offer sent to you", [offer_id],
           kind: :write,
           planes: [:external],
           permission: :storage_write,
-          consent: :interactive
+          consent: :interactive,
+          describe: {__MODULE__, :described_decline},
+          words: %{
+            title: "Decline the files",
+            sentence: "Nothing lands, and the sender sees the offer declined.",
+            labels: %{
+              "offer_id" => "Offer",
+              "sender" => "From",
+              "files" => "Files",
+              "status" => "Offer"
+            }
+          }
         ),
         Operation.new(
           "file",
@@ -258,9 +309,9 @@ defmodule Arca.Providers.Files do
        when is_binary(path) and is_binary(to),
        do: Files.move(actor, path, to)
 
-  defp dispatch(actor, %{"action" => "offer", "paths" => paths, "to" => to})
+  defp dispatch(actor, %{"action" => "offer", "paths" => paths, "to" => to} = args)
        when is_list(paths) and is_binary(to),
-       do: offer(actor, paths, to)
+       do: offer(actor, paths, to, Map.get(args, "digests"))
 
   defp dispatch(actor, %{"action" => "offers"}), do: offers(actor)
 
@@ -295,14 +346,156 @@ defmodule Arca.Providers.Files do
   defp dispatch(_actor, _args), do: {:error, :action_missing}
 
   # ---------------------------------------------------------------------------
+  # What a person approves on CYFR's card (`Prima.Operation`'s `describe`)
+  # ---------------------------------------------------------------------------
+
+  @doc """
+  What an offer takes before the person approves it, read by
+  `Arca.FileOffers.offering/3`, the offer's own first step, and refused
+  as the offer refuses it: the person it goes to (`{:person, id}`, named
+  by the catalog) and each file with its size, and, bound into the call,
+  what each file holds (`digests`), so the offer copies those bytes or
+  is refused as changed. What it took after, read from the offer's rows
+  each time: its files with their sizes, and how long it stays open.
+  """
+  @spec described_offer(Prima.Actor.t(), map()) :: {:ok, map()} | {:error, term()}
+  def described_offer(%Prima.Actor{} = actor, %{"paths" => paths, "to" => to})
+      when is_list(paths) and is_binary(to),
+      do:
+        Arca.Instance.bind(actor.instance, fn ->
+          with :ok <- offerable(actor, paths, to),
+               {:ok, files} <- offering(actor, paths, to) do
+            {:ok,
+             %{
+               details: %{"recipient" => {:person, to}, "contents" => sized(files)},
+               takes: %{"digests" => Enum.map(files, & &1.digest)}
+             }}
+          end
+        end)
+
+  @spec described_offer(Prima.Actor.t(), map(), map()) :: {:ok, map()} | {:error, term()}
+  def described_offer(actor, _args, %{offer_id: offer_id}) do
+    case FileOffers.outbox(actor) do
+      {:ok, rows} ->
+        case Enum.filter(rows, &(&1.offer_id == offer_id)) do
+          [] ->
+            {:error, {:not_found, "Offer", offer_id}}
+
+          [%{expires_at: expires_at} | _] = files ->
+            {:ok,
+             %{
+               details: %{"files" => sized(files), "expires" => to_string(expires_at)},
+               kept: %{offer_id: offer_id}
+             }}
+        end
+
+      {:error, reason} ->
+        refusal("offer #{offer_id}", reason)
+    end
+  end
+
+  @doc """
+  What an acceptance takes before the person approves it, read by
+  `Arca.FileOffers.acceptance/3`, the acceptance's own first step, and
+  refused as the acceptance refuses it: the offer's sender
+  (`{:person, id}`), its files with their sizes, and the folder it lands
+  in, bound into the call when the request names none
+  (`data/inbox/<sender>/`, the rule `offers` lists). The offer's files
+  are its rows, which never change once offered. What it took after,
+  read from its receipts each time: where its files landed
+  (`Arca.FileOffers.landed_in/1`) and each file's delivery
+  (`Arca.FileOffers.delivery/1`).
+  """
+  @spec described_accept(Prima.Actor.t(), map()) :: {:ok, map()} | {:error, term()}
+  def described_accept(%Prima.Actor{} = actor, %{"offer_id" => offer_id} = args)
+      when is_binary(offer_id),
+      do:
+        Arca.Instance.bind(actor.instance, fn ->
+          with :ok <- person(actor),
+               :ok <- owner(actor),
+               {:ok, folder} <- destination(actor, offer_id, Map.get(args, "folder")),
+               {:ok, %{rows: rows}} <- acceptance(actor, offer_id, folder) do
+            {:ok, %{details: offer_details(rows), takes: %{"folder" => folder}}}
+          end
+        end)
+
+  @spec described_accept(Prima.Actor.t(), map(), map()) :: {:ok, map()} | {:error, term()}
+  def described_accept(actor, _args, %{offer_id: offer_id}) do
+    case FileOffers.receipts(actor, offer_id: offer_id) do
+      {:ok, []} ->
+        {:error, {:not_found, "Offer", offer_id}}
+
+      {:ok, receipts} ->
+        {:ok,
+         %{
+           details: %{
+             "folder" => FileOffers.landed_in(receipts),
+             "files" =>
+               receipts
+               |> Enum.sort_by(& &1.filename)
+               |> Enum.map(&{:file, &1.filename, FileOffers.delivery(&1.status)})
+           },
+           kept: %{offer_id: offer_id}
+         }}
+
+      {:error, reason} ->
+        refusal("receipts of offer #{offer_id}", reason)
+    end
+  end
+
+  @doc """
+  What a decline takes before the person approves it, read by
+  `Arca.FileOffers.declinable/2`, the reading the decline answers with,
+  and refused as the decline refuses it: the offer's sender
+  (`{:person, id}`) and its files with their sizes. What it took after:
+  the offer, declined.
+  """
+  @spec described_decline(Prima.Actor.t(), map()) :: {:ok, map()} | {:error, term()}
+  def described_decline(%Prima.Actor{} = actor, %{"offer_id" => offer_id})
+      when is_binary(offer_id),
+      do:
+        Arca.Instance.bind(actor.instance, fn ->
+          with :ok <- person(actor) do
+            case FileOffers.declinable(actor, offer_id) do
+              {:ok, rows} -> {:ok, %{details: offer_details(rows), takes: %{}}}
+              {:error, reason} -> decline_refusal(actor, reason, offer_id)
+            end
+          end
+        end)
+
+  @spec described_decline(Prima.Actor.t(), map(), map()) :: {:ok, map()}
+  def described_decline(_actor, _args, %{offer_id: offer_id}),
+    do: {:ok, %{details: %{"status" => "#{offer_id} declined"}, kept: %{offer_id: offer_id}}}
+
+  defp offer_details([%{sender_user_id: sender} | _] = rows),
+    do: %{"sender" => {:person, sender}, "files" => sized(rows)}
+
+  # Each file by its name and its size, two values (`Sanctum.Catalog`'s
+  # `line`).
+  defp sized(files), do: Enum.map(files, &{:file, &1.filename, &1.size})
+
+  # ---------------------------------------------------------------------------
   # Sending a copy
   # ---------------------------------------------------------------------------
 
-  defp offer(actor, paths, to) do
+  # What the offer's describe and the offer itself check before the store
+  # reads anything.
+  defp offerable(actor, paths, to) do
     with :ok <- person(actor),
          :ok <- offer_paths(paths),
-         :ok <- not_self(actor, to) do
-      case FileOffers.offer(actor, to, paths) do
+         do: not_self(actor, to)
+  end
+
+  defp offering(actor, paths, to) do
+    case FileOffers.offering(actor, to, paths) do
+      {:ok, files} -> {:ok, files}
+      {:error, reason} -> offer_refusal(actor, reason, paths, to)
+    end
+  end
+
+  defp offer(actor, paths, to, digests) do
+    with :ok <- offerable(actor, paths, to) do
+      case FileOffers.offer(actor, to, paths, digests) do
         {:ok, %{offer_id: offer_id, expires_at: expires_at, files: files}} ->
           {:ok,
            %{
@@ -380,17 +573,24 @@ defmodule Arca.Providers.Files do
          :ok <- owner(actor),
          {:ok, folder} <- destination(actor, offer_id, folder) do
       case FileOffers.accept(actor, offer_id, folder) do
-        {:ok, %{offer_id: offer_id, folder: folder, receipts: receipts}} ->
+        {:ok, %{offer_id: offer_id, receipts: receipts}} ->
           {:ok,
            %{
              offer_id: offer_id,
-             folder: landed_in(receipts, folder, offer_id),
+             folder: FileOffers.landed_in(receipts),
              receipts: Enum.map(receipts, &receipt_item/1)
            }}
 
         {:error, reason} ->
           accept_refusal(reason, offer_id, folder)
       end
+    end
+  end
+
+  defp acceptance(actor, offer_id, folder) do
+    case FileOffers.acceptance(actor, offer_id, folder) do
+      {:ok, accepting} -> {:ok, accepting}
+      {:error, reason} -> accept_refusal(reason, offer_id, folder)
     end
   end
 
@@ -444,39 +644,26 @@ defmodule Arca.Providers.Files do
       name != "" and not String.contains?(name, "/") and
         Prima.PathSafety.validate_segments([name]) == :ok
 
-  # The folder the first receipt to record a path chose (which carries a
-  # `-<n>` suffix when the offer's folder already existed), or the offer's
-  # own folder under the destination while none has.
-  defp landed_in(receipts, folder, offer_id) do
-    case Enum.find(receipts, &is_binary(&1.attempt_path)) do
-      %{attempt_path: path} ->
-        (path |> String.split("/") |> Enum.drop(-1) |> Enum.join("/")) <> "/"
-
-      nil ->
-        String.trim_trailing(folder, "/") <> "/" <> offer_id <> "/"
-    end
-  end
-
   defp decline(actor, offer_id) do
     with :ok <- person(actor) do
       case FileOffers.decline(actor, offer_id) do
-        :ok ->
-          {:ok, %{offer_id: offer_id, status: "declined"}}
-
-        # The sender's own offer is theirs to withdraw, not to decline.
-        {:error, :not_found} ->
-          if listed?(FileOffers.outbox(actor), offer_id),
-            do:
-              {:error,
-               {:invalid_argument,
-                "Offer #{offer_id} is one you sent — withdraw it instead of declining it"}},
-            else: {:error, {:not_found, "Offer", offer_id}}
-
-        {:error, reason} ->
-          ended_refusal(reason, offer_id)
+        :ok -> {:ok, %{offer_id: offer_id, status: "declined"}}
+        {:error, reason} -> decline_refusal(actor, reason, offer_id)
       end
     end
   end
+
+  # The sender's own offer is theirs to withdraw, not to decline.
+  defp decline_refusal(actor, :not_found, offer_id) do
+    if listed?(FileOffers.outbox(actor), offer_id),
+      do:
+        {:error,
+         {:invalid_argument,
+          "Offer #{offer_id} is one you sent — withdraw it instead of declining it"}},
+      else: {:error, {:not_found, "Offer", offer_id}}
+  end
+
+  defp decline_refusal(_actor, reason, offer_id), do: ended_refusal(reason, offer_id)
 
   defp withdraw(actor, offer_id) do
     with :ok <- person(actor) do
@@ -518,8 +705,13 @@ defmodule Arca.Providers.Files do
     |> Map.put(role, person)
   end
 
+  # A receipt as the wire shows it, with its delivery as the store reads
+  # it (`Arca.FileOffers.delivery/1`): landed, landing or failed.
   defp receipt_item(receipt),
-    do: Map.take(receipt, [:offer_id, :filename, :size, :status, :attempt_state])
+    do:
+      receipt
+      |> Map.take([:offer_id, :filename, :size, :status, :attempt_state])
+      |> Map.put(:delivery, Atom.to_string(FileOffers.delivery(receipt.status)))
 
   # ---------------------------------------------------------------------------
   # Refusals, in the door's words
@@ -567,6 +759,11 @@ defmodule Arca.Providers.Files do
 
       :no_files ->
         offer_paths([])
+
+      {:changed, path} ->
+        {:error,
+         {:conflict,
+          "#{path} changed since you were asked — nothing was sent; ask again to send it as it is now"}}
 
       reason ->
         refusal("offer", reason)
