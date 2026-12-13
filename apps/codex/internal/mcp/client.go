@@ -437,14 +437,17 @@ func (c *Client) callTool(ctx context.Context, name string, encoded json.RawMess
 	}
 
 	// A failed result is read before the rest of it, so no shape of its
-	// content or _meta passes it off as a success; an isError that is not a
-	// boolean is no answer to read either way.
-	switch raw["isError"] {
-	case nil, false:
-	case true:
-		return nil, toolRefusal(raw)
-	default:
-		return nil, errors.New("unmarshal result: isError is not a boolean")
+	// content or _meta passes it off as a success. Only a result without
+	// isError, or with it false, succeeded; one that is not a boolean, null
+	// among them, is no answer to read either way.
+	if flag, present := raw["isError"]; present {
+		failed, ok := flag.(bool)
+		switch {
+		case !ok:
+			return nil, errors.New("unmarshal result: isError is not a boolean")
+		case failed:
+			return nil, toolRefusal(raw)
+		}
 	}
 
 	var toolResult ToolCallResult

@@ -169,6 +169,14 @@ func TestCallTool_IsError(t *testing.T) {
 			"content": []map[string]any{{"type": "text", "text": 7}}, "isError": true,
 		}, "", "tool returned error"},
 		{"no content", map[string]any{"isError": true}, "", "tool returned error"},
+		{"null content", map[string]any{"content": nil, "isError": true}, "", "tool returned error"},
+		{"a null _meta", map[string]any{
+			"content": []map[string]any{{"type": "text", "text": "permission denied"}}, "isError": true, "_meta": nil,
+		}, "", "permission denied"},
+		{"a null class", map[string]any{
+			"content": []map[string]any{{"type": "text", "text": "permission denied"}}, "isError": true,
+			"_meta": map[string]any{RefusalClassKey: nil},
+		}, "", "permission denied"},
 	}
 
 	for _, c := range cases {
@@ -189,18 +197,21 @@ func TestCallTool_IsError(t *testing.T) {
 	}
 }
 
-// An isError that is not a boolean is no answer to read, never a success.
+// An isError that is not a boolean, null among them, is no answer to read,
+// never a success.
 func TestCallTool_IsErrorNotABoolean(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(JSONRPCResponse{JSONRPC: "2.0", ID: 1, Result: map[string]any{
-			"content": []map[string]any{{"type": "text", "text": `{"status":"ok"}`}}, "isError": "true",
-		}})
-	}))
-	defer srv.Close()
+	for _, flag := range []any{"true", nil} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			json.NewEncoder(w).Encode(JSONRPCResponse{JSONRPC: "2.0", ID: 1, Result: map[string]any{
+				"content": []map[string]any{{"type": "text", "text": `{"status":"ok"}`}}, "isError": flag,
+			}})
+		}))
+		result, err := NewClient(srv.URL).CallTool(t.Context(), "test-tool", nil)
+		srv.Close()
 
-	result, err := NewClient(srv.URL).CallTool(t.Context(), "test-tool", nil)
-	if err == nil || result != nil {
-		t.Fatalf("answered %v, %v, not an error", result, err)
+		if err == nil || result != nil {
+			t.Errorf("isError %#v: answered %v, %v, not an error", flag, result, err)
+		}
 	}
 }
 
