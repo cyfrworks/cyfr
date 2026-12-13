@@ -1320,7 +1320,7 @@ defmodule Opus.ProgramsTest do
     assert {:error, connect_sentence} = Mcp.ensure_started(underneath, ctx)
     assert connect_sentence == Sanctum.Refusals.render(:disclosure_refused)
 
-    assert {:ok, %{status: "error", error: sentence}} =
+    assert {:error, sentence} =
              Operations.handle("programs", admin, %{"action" => "test", "name" => "underneath"})
 
     assert sentence == Sanctum.Refusals.render(:disclosure_refused)
@@ -1955,14 +1955,28 @@ defmodule Opus.ProgramsTest do
         assert sentence =~ "config.hosts", inspect(hosts)
       end
 
-      # No list is every public host: more than the list, so it is confirmed.
+      # An update that leaves the hosts out keeps them: no missing key
+      # widens what the program reaches, and its definition did not move, so
+      # nothing is asked.
+      assert {:ok, _} =
+               Operations.handle("programs", admin, %{
+                 "action" => "update",
+                 "name" => "claude",
+                 "epoch" => row.epoch,
+                 "config" => config.(nil)
+               })
+
+      assert {:ok, %{hosts: kept} = row} = Arca.ProgramStorage.get(actor, "claude")
+      assert Jason.decode!(kept) == ["api.anthropic.com", "statsig.anthropic.com"]
+
+      # Null is every public host: more than the list, so it is confirmed.
       assert {:ok, _} =
                Sanctum.TestContext.confirming(admin, fn person ->
                  Operations.handle("programs", person, %{
                    "action" => "update",
                    "name" => "claude",
                    "epoch" => row.epoch,
-                   "config" => config.(nil)
+                   "config" => Map.put(config.(nil), "hosts", nil)
                  })
                end)
 
@@ -2280,7 +2294,7 @@ defmodule Opus.ProgramsTest do
       for {why, config} <- [
             {"a host removed", Map.put(wide, "hosts", ["a.example"])},
             {"a host added", Map.put(wide, "hosts", ["a.example", "b.example", "c.example"])},
-            {"no host list", Map.delete(wide, "hosts")},
+            {"no host list", Map.put(wide, "hosts", nil)},
             {"a smaller disk bound", Map.put(wide, "home_max_bytes", 1_073_741_824)},
             {"a binding removed", Map.put(wide, "env", %{"NODE_ENV" => "production"})},
             {"a binding changed", put_in(wide, ["env", "TOKEN"], "vault:work")},

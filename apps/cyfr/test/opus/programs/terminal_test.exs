@@ -893,6 +893,38 @@ defmodule Opus.Programs.TerminalTest do
                }
     end
 
+    # Set up's open: the owner attaches the person's own running session
+    # of the program, or starts one when none runs, and says which; a
+    # plain Open always asks for a new terminal.
+    test "with reuse it attaches the person's running session, and starts one when none runs",
+         %{ctx: ctx, row: row} do
+      open = &Operations.handle("programs", ctx, Map.merge(%{"action" => "open", "name" => "claude"}, &1))
+
+      assert {:ok, %{session: first, attached: false}} = open.(%{"reuse" => true})
+      assert_receive {:session, "open", %{"mode" => "terminal"}, _fields}, 2_000
+
+      assert {:ok, %{session: ^first, attached: true}} = open.(%{"reuse" => true})
+      refute_received {:session, "open", _message, _fields}
+
+      assert {:ok, %{session: second, attached: false}} = open.(%{})
+      assert_receive {:session, "open", %{"mode" => "terminal"}, _fields}, 2_000
+      assert second != first
+      assert {:ok, [%{row_id: row_id}, %{row_id: row_id}]} = Programs.running(ctx)
+      assert row_id == row.id
+    end
+
+    # A disable asks nothing more and answers the sessions it ended, as
+    # each ended: no caller reads the running list before it disables.
+    test "a disable ends the program's sessions and answers each it ended", %{ctx: ctx, row: row} do
+      {id, _session} = start!(ctx, row)
+
+      assert {:ok, %{changed: true, ended: [%{session: ^id, by: "person"}]}} =
+               Operations.handle("programs", ctx, %{"action" => "disable", "name" => "claude"})
+
+      assert eventually(fn -> gone?(id) end, "the terminal ends")
+      assert {:ok, []} = Programs.running(ctx)
+    end
+
     test "refuses a missing program, a connection's name and a bad size", %{ctx: ctx} do
       remote_row(ctx)
 

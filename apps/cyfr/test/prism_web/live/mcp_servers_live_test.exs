@@ -522,7 +522,10 @@ defmodule PrismWeb.McpServersLiveTest do
     row
   end
 
-  test "Remove on a connection asks first, then removes it",
+  # The ask is the owner's sentence (`connections.delete`'s words), filled
+  # with the connection's name, and its confirm removes the row it was
+  # drawn for: one made meanwhile under the name stays.
+  test "Remove on a connection asks in the owner's words, then removes the row it was drawn for",
        %{conn: conn, athanor: athanor, user: user} do
     relay!(user, athanor)
 
@@ -532,8 +535,9 @@ defmodule PrismWeb.McpServersLiveTest do
     view |> element(~s([data-test="remove-connection"])) |> render_click()
 
     assert ask_card(view) == %{
-             title: "Remove the MCP server relay?",
-             sentence: "It is removed from this athanor.",
+             title: "Delete the connection relay?",
+             sentence:
+               "It is removed with its address and headers, and its tools stop being offered.",
              label: "Remove"
            }
 
@@ -543,6 +547,32 @@ defmodule PrismWeb.McpServersLiveTest do
 
     assert {:error, :not_found} = Arca.ConnectionStorage.get(ctx(athanor), "relay")
     assert open_confirmations(user, athanor) == []
+
+    # Asked again of a new relay, then replaced under its name while the
+    # card is up: the confirm removes nothing and says so.
+    {:ok, %{id: drawn}} =
+      Arca.ConnectionStorage.insert(ctx(athanor), %{
+        cap: 0,
+        name: "relay",
+        url: "https://127.0.0.1:9/mcp"
+      })
+    {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+    settings!(view, "relay")
+    view |> element(~s([data-test="remove-connection"])) |> render_click()
+    {:ok, _} = Arca.ConnectionStorage.delete(ctx(athanor), "relay")
+
+    {:ok, %{id: replacement}} =
+      Arca.ConnectionStorage.insert(ctx(athanor), %{
+        cap: 0,
+        name: "relay",
+        url: "https://127.0.0.1:9/mcp"
+      })
+
+    answer_ask(view)
+    answered(view)
+    assert replacement != drawn
+    assert {:ok, %{id: ^replacement}} = Arca.ConnectionStorage.get(ctx(athanor), "relay")
+    assert flash(view, "error") =~ "no longer the connection this was asked for"
   end
 
   test "Edit on a connection shows its address and headers, a literal as [set] and never its value",

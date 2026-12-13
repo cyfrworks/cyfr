@@ -387,8 +387,9 @@ defmodule PrismWeb.McpServersLive do
   defp answered(socket, {:test, name}, {:ok, result}),
     do: put_flash(socket, :info, "Test #{name}: #{result[:status] || "unknown"}")
 
-  defp answered(socket, {:test, _name}, {:error, reason}),
-    do: put_flash(socket, :error, "Test failed: #{error_message(reason)}")
+  # A failed probe is the owner's refusal, in its own words.
+  defp answered(socket, {:test, name}, {:error, reason}),
+    do: put_flash(socket, :error, "Test #{name}: #{error_message(reason)}")
 
   defp answered(socket, {:refresh, name}, {:ok, _}),
     do: put_flash(socket, :info, "Refreshed #{name}.")

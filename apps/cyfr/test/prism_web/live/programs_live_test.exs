@@ -298,23 +298,14 @@ defmodule PrismWeb.ProgramsLiveTest do
   # however the test ends.
   defp controller!, do: elem(box!(), 0)
 
-  # What a button asks before it acts, pressed: the page's ask card
-  # (`ask_card/1`), then closed with Cancel, so nothing it asked runs.
-  defp question(view, selector) do
+  # A Disable pressed: it asks nothing, whatever runs, and acts at once;
+  # the owner answers the sessions it ended, which the page says.
+  defp disabled!(view, selector) do
     view |> element(selector) |> render_click()
-    asked = ask_card(view)
-    assert asked, "#{selector} asked nothing"
-    view |> element(~s(#system-layer [data-test="prompt-dismiss"])) |> render_click()
     assert ask_card(view) == nil
-    asked
+    answered(view)
+    flash(view, "info")
   end
-
-  # What Disable asks of the program `name` when something of it runs.
-  defp disable_ask(
-         name,
-         sentence \\ "Everything running in it ends now, and work in its terminals is lost."
-       ),
-       do: %{title: "Disable #{name}?", sentence: sentence, label: "Disable"}
 
   # The scripted service and the controller, which checks its rows again
   # when a test sends it `:tick`.
@@ -1012,19 +1003,23 @@ defmodule PrismWeb.ProgramsLiveTest do
     refute log =~ canary
   end
 
-  test "Reset folder empties the program's own folder", %{conn: conn, athanor: athanor} do
+  # The ask and the answer are the owner's: the reset's declared words,
+  # filled with the program's name, and what it says it emptied.
+  test "Reset folder empties the program's own folder, in the owner's words",
+       %{conn: conn, athanor: athanor} do
     controller!()
-
-    home =
-      Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), driven_row!(athanor).id)
+    %{id: id} = driven_row!(athanor)
+    home = Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), id)
 
     {view, _html} = mount_athanor(conn, "/programs", athanor)
     settings!(view, "claude")
     view |> element(~s([data-test="reset-folder"])) |> render_click()
 
     assert ask_card(view) == %{
-             title: "Empty claude's folder?",
-             sentence: "Its sign-in and everything it kept there are removed.",
+             title: "Empty the folder of claude?",
+             sentence:
+               "Its sessions end, and its sign-in and everything it kept in its folder are " <>
+                 "removed for good.",
              label: "Empty folder"
            }
 
@@ -1033,7 +1028,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     answered(view)
 
     assert_receive {:control, "home", %{"op" => "reset", "home_id" => ^home}, _fields}, 2_000
-    assert flash(view, "info") == "The folder is empty again."
+    assert flash(view, "info") == "Emptied claude's folder (#{id})."
     assert render(view) =~ "Reset folder"
     refute render(view) =~ "Reset home"
   end
@@ -1376,8 +1371,10 @@ defmodule PrismWeb.ProgramsLiveTest do
       view |> element(~s([data-test="reset-folder"])) |> render_click()
 
       assert ask_card(view) == %{
-               title: "Empty claude-code's folder?",
-               sentence: "Its sign-in and everything it kept there are removed.",
+               title: "Empty the folder of claude-code?",
+               sentence:
+                 "Its sessions end, and its sign-in and everything it kept in its folder are " <>
+                   "removed for good.",
                label: "Empty folder"
              }
 
@@ -1388,7 +1385,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       send(held, :go)
       answered(view)
 
-      assert flash(view, "info") == "The folder is empty again."
+      assert flash(view, "info") == "Emptied claude-code's folder (#{row.id})."
       assert cell(view, "claude-code", "version") == "—"
       assert cell(view, "claude-code", "state") == "Not checked"
     end
@@ -1802,7 +1799,8 @@ defmodule PrismWeb.ProgramsLiveTest do
   end
 
   # A removal is asked through the confirmation, which says what goes with
-  # the program before it is given.
+  # the program before it is given: the owner's preview lists it, from the
+  # row it removes, and the card draws it as it draws every detail.
   test "Remove asks before a program goes, saying its folder goes with it",
        %{conn: conn, athanor: athanor, user: user} do
     controller!()
@@ -1820,14 +1818,20 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     assert folder == row.id
     refute Map.has_key?(details, "grants_asking_again")
+    assert details["consequences"] == "its sessions, and its folder with everything kept there"
 
-    assert view
-           |> element(~s([data-test="confirmation-consequence"]))
-           |> render()
-           |> LazyHTML.from_fragment()
-           |> LazyHTML.text()
-           |> String.trim() ==
-             "Removing it ends its sessions and removes its folder with everything kept there."
+    facts =
+      view
+      |> element(~s(#system-layer [data-test="confirmation-facts"]))
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.text()
+      |> String.split()
+      |> Enum.join(" ")
+
+    assert facts =~ "What goes"
+    assert facts =~ "its sessions, and its folder with everything kept there"
+    refute has_element?(view, ~s([data-test="confirmation-consequence"]))
 
     confirm!(view, user, athanor, "programs.delete")
 
@@ -2063,7 +2067,7 @@ defmodule PrismWeb.ProgramsLiveTest do
              asked(user, athanor, "programs.update")
 
     refute Map.has_key?(details, "grants_asking_again")
-    refute has_element?(view, ~s([data-test="confirmation-consequence"]))
+    refute has_element?(view, ~s(#system-layer [data-test="confirmation-facts"]), "What goes")
     assert {:ok, ^row} = Arca.ProgramStorage.get(ctx(athanor), "gh")
 
     confirm!(view, user, athanor, "programs.update")
@@ -2185,13 +2189,10 @@ defmodule PrismWeb.ProgramsLiveTest do
     assert has_element?(view, ~s([data-test="open-terminal"]))
     refute has_element?(view, ~s(tr[data-name="claude"] [data-test="status"]), "disabled")
 
-    # A terminal of it is listed, so the row's Disable asks first, though
-    # no read names the program yet.
-    view |> element(~s([data-test="toggle-enabled"])) |> render_click()
-    assert ask_card(view) == disable_ask("claude")
-    refute has_element?(view, ~s(tr[data-name="claude"] [data-test="status"]), "disabled")
-    answer_ask(view)
-    answered(view)
+    # A terminal of it runs: the row's Disable asks nothing more, ends it
+    # and says so, as the owner answered.
+    assert disabled!(view, ~s([data-test="toggle-enabled"])) ==
+             "Disabled claude: it ended one session."
 
     assert has_element?(view, ~s(tr[data-name="claude"] [data-test="status"]), "disabled")
     refute has_element?(view, ~s([data-test="open-terminal"]))
@@ -2564,9 +2565,9 @@ defmodule PrismWeb.ProgramsLiveTest do
                ~s([data-test="memory-show"][phx-value-session="#{third.session}"])
              )
 
-      # Disable asks first, of the whole program, and counts nothing.
-      assert question(view, ~s([data-test="memory-disable"])) ==
-               disable_ask("claude")
+      # Disable asks nothing and names the sessions it ended.
+      assert disabled!(view, ~s([data-test="memory-disable"])) ==
+               "Disabled claude: it ended 3 sessions."
     end
 
     test "a tool with a terminal says which part its terminals are, and no session carries a size",
@@ -2621,11 +2622,11 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert has_element?(view, ~s([data-test="memory-close"][phx-value-session="#{session}"]))
       refute panel =~ "only Disable"
 
-      assert question(view, ~s([data-test="memory-disable"])) ==
-               disable_ask("everything")
+      assert disabled!(view, ~s([data-test="memory-disable"])) ==
+               "Disabled everything: it ended one session."
     end
 
-    test "Disable asks on both buttons whenever the read names the program, and nothing when nothing of it runs",
+    test "Disable asks nothing on either button, whether or not the read names the program",
          %{conn: conn, athanor: athanor} do
       _fake = controller!()
       row = driven_row!(athanor)
@@ -2646,8 +2647,8 @@ defmodule PrismWeb.ProgramsLiveTest do
       refute has_element?(view, status, "disabled")
 
       # The read names it, with a terminal of someone else's in the athanor
-      # and none of this person's listed: both buttons ask, of the whole
-      # program, and the terminals' size stays at the program's level.
+      # and none of this person's listed: the panel's Disable asks nothing
+      # either, and the terminals' size stays at the program's level.
       recorded!(
         [
           held(1, athanor, "program", row.id, 300),
@@ -2666,10 +2667,8 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       refute has_element?(view, ~s([data-test="memory-session"]))
 
-      asked = disable_ask("claude")
-
-      assert question(view, ~s([data-test="memory-disable"])) == asked
-      assert question(view, ~s([data-test="toggle-enabled"])) == asked
+      disabled!(view, ~s([data-test="memory-disable"]))
+      assert has_element?(view, status, "disabled")
     end
 
     # A connected mcp program named github: CYFR is ready to call it.
@@ -2807,23 +2806,6 @@ defmodule PrismWeb.ProgramsLiveTest do
       settings!(view, "github")
       settings!(view, "github")
       assert line.(view) == "program starts when used 1 crash"
-    end
-
-    test "Disable speaks of terminals only where one of the program is listed or counted",
-         %{conn: conn, athanor: athanor} do
-      controller!()
-      row = ready_tool!(athanor)
-
-      recorded!([held(1, athanor, "program", row.id, 247)], %{
-        {athanor.id, row.id} => %{name: "github", shown: "tool"}
-      })
-
-      {view, _html} = mount_athanor(conn, "/programs", athanor)
-      settings!(view, "github")
-
-      asked = disable_ask("github", "Everything running in it ends now.")
-      assert question(view, ~s([data-test="memory-disable"])) == asked
-      assert question(view, ~s([data-test="toggle-enabled"])) == asked
     end
 
     test "Show moves to the terminal, whose heading carries the second its line does",

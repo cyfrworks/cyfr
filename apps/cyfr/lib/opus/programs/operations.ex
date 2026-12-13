@@ -418,6 +418,7 @@ defmodule Opus.Programs.Operations do
           "A kept home's disk bound in bytes (default: none beyond the homes volume). An update without it keeps what stands; null is the default."
       ),
       Arg.new("hosts", {:array, Arg.new(nil, :string)},
+        nullable: true,
         description:
           "The program's network list: the only hosts it reaches beside the deployment's private hosts, at most 32 exact hostnames (no wildcard, scheme or port), resolved each time it starts. A name sharing an address with another admits that other. Default: every public host. An update without it keeps what stands; null is the default."
       )
@@ -569,11 +570,20 @@ defmodule Opus.Programs.Operations do
       |> Map.put("tool_patterns", stored.tool_patterns)
       |> Map.take(@patched)
 
-    kept = Map.take(standing, Enum.reject(@patched, &Map.has_key?(config, &1)))
+    kept =
+      standing
+      |> Map.take(Enum.reject(@patched, &Map.has_key?(config, &1)))
+      |> unbound(config)
+
     %{args | "config" => Map.merge(config, kept)}
   end
 
   defp patched(args, _stored), do: args
+
+  # A bound is a kept home's alone: the row's is not kept for an update
+  # that takes the home from kept, which then reads as that change.
+  defp unbound(kept, %{"home" => "kept"}), do: kept
+  defp unbound(kept, _config), do: Map.delete(kept, "home_max_bytes")
 
   # A kept program's folder holds the records of the sessions its driver's
   # harness ran, which only that driver removes (`Arca.ProgramStorage.update/4`).
