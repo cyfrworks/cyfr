@@ -875,6 +875,75 @@ defmodule Compendium.Providers.RegistryTest do
       end
     end
 
+    # Review 1143 round two (13): an Aqua turn's and a schedule's context
+    # carry the person's session (`Sanctum.Tenancy.continuation/5`), so the
+    # session alone does not say the person filed it. A report comes in by
+    # the screen's door, which the console stamps on its own call
+    # (`PrismWeb.Ops`); every other door is refused, with the sentence the
+    # refusal has, and nothing reaches the registry.
+    @session_required "A report is filed from your own signed-in session on CYFR, never from a " <>
+                        "paired device, a key or a run."
+
+    test "a report from an Aqua turn or a schedule is refused, though their context carries the session",
+         %{ctx: ctx} do
+      # A person who holds a push token, so nothing but the door refuses.
+      person = Cyfr.Test.ShareFixtures.person!("Ro")
+
+      :ok =
+        CredentialStore.put_push_token(
+          person.ctx,
+          Compendium.RegistryHost.canonical_host(),
+          "ro",
+          "cyfr_pt_ro",
+          "personal"
+        )
+
+      for {via, origin} <- [turn: "interactive", schedule: "schedule"] do
+        {:ok, caller} =
+          Sanctum.Tenancy.continuation(
+            ctx.instance,
+            person.user.id,
+            person.athanor.id,
+            origin,
+            via
+          )
+
+        assert caller.auth_method == :session
+
+        assert {:error, reason} =
+                 report(caller, %{"category" => "dmca", "attestations_signed" => true})
+
+        assert %Prima.Refusal{class: :forbidden, message: @session_required} =
+                 Refusals.classify(reason),
+               "#{via}"
+
+        assert bodies_sent() == [], "#{via} reached the registry"
+      end
+    end
+
+    test "a session's report is refused by every door but the screen's, and the sheet's own call passes",
+         %{ctx: ctx} do
+      for via <- Prima.Via.doors() -- [:screen] do
+        assert {:error, reason} = report(%{ctx | via: via}, %{"category" => "malware"})
+        assert %Prima.Refusal{message: @session_required} = Refusals.classify(reason), "#{via}"
+        assert bodies_sent() == [], "#{via} reached the registry"
+      end
+
+      # The report sheet's call (`PrismWeb.ReportComponent`) goes through
+      # the console, which stamps its door on whatever context it holds.
+      args = %{
+        "action" => "report",
+        "category" => "malware",
+        "target_namespace" => "alice",
+        "details" => "It copies my published work."
+      }
+
+      assert {:ok, %{"id" => "rep_1"}} =
+               PrismWeb.Ops.call_tool(%{ctx | via: :turn}, "registry", args)
+
+      assert [_sent] = bodies_sent()
+    end
+
     test "a report asked from inside a run is refused at the plane, and nothing reaches the registry",
          %{ctx: ctx} do
       auth = reporting_authority()
@@ -914,12 +983,17 @@ defmodule Compendium.Providers.RegistryTest do
 
       assert {:error, reason} = report(ctx, %{"category" => "spam"})
 
-      assert Refusals.classify(reason) == %Prima.Refusal{
+      # The registry's words come last, alone; CYFR's naming of the
+      # registry carries the answer's status.
+      assert %Prima.Refusal{
                class: :invalid_argument,
                reason: {:registry, :invalid_request},
-               message: "#{message} (HTTP 400, invalid_request)",
+               message: said,
                stage: :execution
-             }
+             } = Refusals.classify(reason)
+
+      assert {naming, ^message} = Prima.Refusal.words(said)
+      assert naming =~ ~r/\A\S+ \(HTTP 400, invalid_request\) said:\z/
     end
   end
 

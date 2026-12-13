@@ -558,6 +558,97 @@ defmodule PrismWeb.RegistryLiveTest do
     end
   end
 
+  describe "a sheet the registry refuses while it is open" do
+    @words "reason must be 1-256 printable chars"
+
+    # The registry, refusing every deprecate and yank with its own words,
+    # and the person's push token for their namespace.
+    defp refusing_registry!(user) do
+      RegistryStub.start!(fn
+        %{method: "POST", path: "/v1/entries/" <> _} ->
+          {400, Jason.encode!(%{"errors" => [%{"message" => @words}]})}
+
+        %{method: "GET"} ->
+          {404, ""}
+      end)
+
+      ctx = %{
+        Sanctum.TestContext.local()
+        | user_id: user.user_id,
+          athanor_id: seated_athanor().id
+      }
+
+      :ok =
+        Compendium.Registry.CredentialStore.put_push_token(
+          ctx,
+          Compendium.RegistryHost.canonical_host(),
+          user.namespace,
+          "cyfr_pt_refused",
+          "personal"
+        )
+    end
+
+    defp text_of(view, selector),
+      do: view |> element(selector) |> render() |> LazyHTML.from_fragment() |> LazyHTML.text()
+
+    # Review 1143 round two, the browser look: at 320 a refusal flashed
+    # behind its still open sheet could not be read. The sheet that made
+    # the call shows the refusal inside itself (`said_line`), and CYFR's
+    # status of the answer stands in CYFR's sentence, never inside the
+    # element that holds the registry's words.
+    for {act, open, sheet, extra} <- [
+          {"deprecate", "open-deprecate", "deprecate-modal", %{"reason" => "superseded"}},
+          {"yank", "open-yank", "yank-modal", %{"reason" => ""}}
+        ] do
+      test "a refused #{act} is said inside its open sheet, the registry's words alone in their element",
+           %{conn: conn, user: user} do
+        refusing_registry!(user)
+        reference = "r:#{user.namespace}.held:1.0.0"
+        {view, _html} = mount_athanor(conn, "/registry")
+        render_async(view, 5_000)
+        render_click(view, unquote(open), %{"reference" => reference})
+
+        render_submit(
+          view,
+          unquote(act),
+          Map.put(unquote(Macro.escape(extra)), "reference", reference)
+        )
+
+        words = "##{unquote(sheet)} ##{unquote(act)}-error-words"
+
+        Prima.Test.Wait.wait_until(
+          fn -> has_element?(view, words) end,
+          5_000,
+          "the refusal inside the sheet"
+        )
+
+        assert text_of(view, words) == @words
+        sentence = text_of(view, "##{unquote(sheet)} ##{unquote(act)}-error")
+        host = Compendium.RegistryHost.canonical_rest_host()
+        assert sentence =~ "#{host} (HTTP 400, invalid_request) said:"
+        refute has_element?(view, "#flash-error")
+        refute has_element?(view, "#flash-error-said-words")
+      end
+    end
+
+    test "a deprecate with no reason is said inside its sheet", %{conn: conn, user: user} do
+      refusing_registry!(user)
+      reference = "r:#{user.namespace}.held:1.0.0"
+      {view, _html} = mount_athanor(conn, "/registry")
+      render_async(view, 5_000)
+      render_click(view, "open-deprecate", %{"reference" => reference})
+      render_submit(view, "deprecate", %{"reference" => reference, "reason" => "  "})
+
+      assert text_of(view, "#deprecate-modal #deprecate-error") =~ "Deprecate requires a reason."
+      refute has_element?(view, "#flash-error")
+
+      # Closed and opened again, the sheet starts with nothing said.
+      render_click(view, "close-deprecate", %{})
+      render_click(view, "open-deprecate", %{"reference" => reference})
+      refute has_element?(view, "#deprecate-modal #deprecate-error")
+    end
+  end
+
   test "a sync asks a passkey to sign the mint and sends nothing until it is signed",
        %{conn: conn, user: user} do
     {view, _html} = mount_athanor(conn, "/registry")
@@ -1141,7 +1232,7 @@ defmodule PrismWeb.RegistryLiveTest do
 
       # CYFR's sentence names who said what follows; the words, the
       # imitation of CYFR's line among them, are in their own element.
-      assert flash =~ "Removing failed: #{host} said:"
+      assert flash =~ "Removing failed: #{host} (HTTP 404, not_found) said:"
       assert said =~ "FIRST [REDACTED] &lt;b&gt;markup&lt;/b&gt;\nCYFR: Removed bob."
       refute flash =~ secret
       refute flash =~ "\e"

@@ -1160,6 +1160,28 @@ defmodule Prima.RefusalTest do
                {"Ada could not answer:", "it said:\nno"}
     end
 
+    # Review 1143 round two, the browser look: what CYFR adds to such a
+    # line is CYFR's, so it stands in CYFR's sentence and the words stay
+    # last, alone in their element.
+    test "a note joins CYFR's naming of the party, before the words" do
+      line = Refusal.noted(Refusal.said("cyfr.run", "no (HTTP 1)"), " (HTTP 400)")
+      assert Refusal.words(line) == {"cyfr.run (HTTP 400) said:", "no (HTTP 1)"}
+
+      assert Refusal.noted("Refused by cyfr.run", " (HTTP 400)") ==
+               "Refused by cyfr.run (HTTP 400)"
+    end
+
+    test "advice comes before the party's words, and after a line of CYFR's alone" do
+      line = Refusal.advised(Refusal.said("cyfr.run", "gone."), "Check the name.")
+      assert Refusal.words(line) == {"Check the name. cyfr.run said:", "gone."}
+
+      assert Refusal.advised("Not found on cyfr.run", "Check the name.") ==
+               "Not found on cyfr.run. Check the name."
+
+      assert Refusal.advised("Not found.", "Check the name.") == "Not found. Check the name."
+      assert Refusal.advised("Not found", "") == "Not found"
+    end
+
     test "a line that carries no party's words is CYFR's alone" do
       assert Refusal.words("Removed bob from acme.dev.") == {"Removed bob from acme.dev.", nil}
     end

@@ -201,6 +201,39 @@ defmodule Compendium.OCI.ErrorsTest do
     end
   end
 
+  # Review 1143 round two, the browser look: CYFR's status of the answer
+  # and its advice are CYFR's, so they stand in CYFR's sentence; the
+  # element a page draws the registry's words in holds those words alone.
+  describe "CYFR's text beside a registry's words" do
+    test "the status stands in CYFR's naming of the registry, the words last and alone" do
+      body =
+        Jason.encode!(%{"errors" => [%{"message" => "reason must be 1-256 printable chars"}]})
+
+      line = Errors.to_string(Errors.from_response(400, body, "cyfr.run"))
+
+      assert Prima.Refusal.words(line) ==
+               {"cyfr.run (HTTP 400, invalid_request) said:",
+                "reason must be 1-256 printable chars"}
+    end
+
+    test "the advice comes before the registry's words, never after them" do
+      body = Jason.encode!(%{"errors" => [%{"message" => "version exists"}]})
+      line = Errors.advised(Errors.from_response(409, body, "cyfr.run"))
+
+      assert Prima.Refusal.words(line) ==
+               {"Publish with a new version number instead. cyfr.run (HTTP 409, conflict) said:",
+                "version exists"}
+    end
+
+    test "a line with no registry's words keeps the status and the advice after it" do
+      err = Errors.from_response(503, "", "cyfr.run")
+
+      assert Errors.advised(err) ==
+               "Registry cyfr.run returned server error 503 (HTTP 503, registry_unavailable). " <>
+                 Errors.actionable_hint(err)
+    end
+  end
+
   describe "to_string/1" do
     test ":taken_down formats as message + status + reason suffix" do
       err = Errors.from_response(410, "", "registry.cyfr.run")
