@@ -624,14 +624,14 @@ defmodule PrismWeb.SchedulesLive do
 
   # What the form says of missed runs, as the tool's arguments: `skip`
   # takes no limit, and `catch_up` the limit entered, a whole number as a
-  # number and anything else as typed, none when empty. The tool decides
-  # what a limit may be and refuses the rest in its words.
+  # number and anything else as typed, an emptied one too, which is no
+  # limit the policy may keep. The tool decides what a limit may be and
+  # refuses the rest in its words.
   defp missed_input(%{"missed_runs" => "catch_up"} = params) do
     typed = String.trim(params["catch_up_limit"] || "")
 
-    case {typed, Integer.parse(typed)} do
-      {"", _} -> %{"missed_runs" => "catch_up"}
-      {_, {limit, ""}} -> %{"missed_runs" => "catch_up", "catch_up_limit" => limit}
+    case Integer.parse(typed) do
+      {limit, ""} -> %{"missed_runs" => "catch_up", "catch_up_limit" => limit}
       _not_whole -> %{"missed_runs" => "catch_up", "catch_up_limit" => typed}
     end
   end
