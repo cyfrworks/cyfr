@@ -134,7 +134,7 @@ defmodule PrismWeb.ApiKeysLive do
         {:noreply, socket |> fetch_keys() |> put_flash(:info, message)}
 
       {:error, reason} ->
-        {:noreply, put_flash(socket, :error, "Failed to revoke: #{error_message(reason)}")}
+        {:noreply, socket |> fetch_keys() |> put_flash(:error, error_message(reason))}
     end
   end
 

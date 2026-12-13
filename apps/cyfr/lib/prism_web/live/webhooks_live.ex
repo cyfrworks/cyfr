@@ -228,7 +228,7 @@ defmodule PrismWeb.WebhooksLive do
          |> put_flash(:info, message)}
 
       {:error, reason} ->
-        {:noreply, put_flash(socket, :error, "Failed to revoke: #{error_message(reason)}")}
+        {:noreply, socket |> fetch_webhooks() |> put_flash(:error, error_message(reason))}
     end
   end
 
