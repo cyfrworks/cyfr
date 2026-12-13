@@ -899,8 +899,12 @@ defmodule PrismWeb.FilesLive do
         </form>
       </.card>
 
-      <div class="grid grid-cols-1 gap-6 lg:grid-cols-5">
-        <.card class={if @open, do: "lg:col-span-2", else: "lg:col-span-5"}>
+      <%!-- The listing and the preview beside it follow the page's width (the
+            page's main, a size container), and the rows follow the
+            listing's (a size container too), never the window's: beside
+            Aqua's docked panel the page is narrow on a wide screen. --%>
+      <div class="grid grid-cols-1 gap-6 @3xl:grid-cols-5">
+        <.card class={if @open, do: "@container @3xl:col-span-2", else: "@container @3xl:col-span-5"}>
           <div :if={@path != "" and writable?(@listing)} class="mb-3 space-y-2">
             <.button
               :if={is_nil(@naming)}
@@ -942,15 +946,17 @@ defmodule PrismWeb.FilesLive do
           <table
             :if={!@loading && @listing && entries(@listing, @path, @new_folders) != []}
             id="files-entries"
-            class="block w-full sm:table"
+            class="block w-full @xl:table"
           >
-            <tbody class="block divide-y divide-gray-800/50 sm:table-row-group">
-              <%!-- At phone width a row wraps: its actions take a line of their own under the name. --%>
+            <tbody class="block divide-y divide-gray-800/50 @xl:table-row-group">
+              <%!-- In a narrow listing a row wraps: its actions take a line of their own
+                    under the name. A long name breaks in a wide one too, so it never
+                    widens the table past the page. --%>
               <tr
                 :for={entry <- entries(@listing, @path, @new_folders)}
-                class="flex flex-wrap items-center hover:bg-gray-800/30 sm:table-row"
+                class="flex flex-wrap items-center hover:bg-gray-800/30 @xl:table-row"
               >
-                <td :if={in_data?(@path)} class="w-6 pl-3 py-2 sm:table-cell">
+                <td :if={in_data?(@path)} class="w-6 pl-3 py-2 @xl:table-cell">
                   <input
                     :if={entry.kind == :file}
                     type="checkbox"
@@ -961,7 +967,7 @@ defmodule PrismWeb.FilesLive do
                     class="rounded border-gray-600 bg-gray-800"
                   />
                 </td>
-                <td class="min-w-0 flex-1 px-3 py-2 text-sm sm:table-cell">
+                <td class="min-w-0 flex-1 px-3 py-2 text-sm @xl:table-cell">
                   <button
                     :if={entry.kind == :dir}
                     type="button"
@@ -970,7 +976,7 @@ defmodule PrismWeb.FilesLive do
                     class="flex items-center gap-2 text-gray-200 hover:text-white"
                   >
                     <.icon name="folder" class="h-4 w-4 shrink-0 text-gray-500" />
-                    <span class="font-mono break-all text-left sm:break-normal">{entry.name}/</span>
+                    <span class="font-mono break-all text-left @xl:break-normal @xl:wrap-anywhere">{entry.name}/</span>
                   </button>
                   <button
                     :if={entry.kind == :file}
@@ -980,15 +986,15 @@ defmodule PrismWeb.FilesLive do
                     class="flex items-center gap-2 text-gray-300 hover:text-white"
                   >
                     <.icon name="document" class="h-4 w-4 shrink-0 text-gray-600" />
-                    <span class="font-mono break-all text-left sm:break-normal">{entry.name}</span>
+                    <span class="font-mono break-all text-left @xl:break-normal @xl:wrap-anywhere">{entry.name}</span>
                   </button>
                 </td>
-                <td class="px-3 py-2 text-xs text-gray-500 text-right whitespace-nowrap sm:table-cell">
+                <td class="px-3 py-2 text-xs text-gray-500 text-right whitespace-nowrap @xl:table-cell">
                   {size_label(entry.size)}
                 </td>
                 <td
                   data-row-actions
-                  class="w-full px-3 pb-2 text-left sm:table-cell sm:w-auto sm:pt-2 sm:text-right sm:whitespace-nowrap"
+                  class="w-full px-3 pb-2 text-left @xl:table-cell @xl:w-auto @xl:pt-2 @xl:text-right @xl:whitespace-nowrap"
                 >
                   <a
                     :if={entry.kind == :file}
@@ -1078,7 +1084,7 @@ defmodule PrismWeb.FilesLive do
           </form>
         </.card>
 
-        <.card :if={@open} class="lg:col-span-3">
+        <.card :if={@open} class="@3xl:col-span-3">
           <div id="files-open" class="space-y-3">
             <div class="flex items-center justify-between gap-2">
               <span class="min-w-0 font-mono text-sm text-gray-200 truncate">{@open.path}</span>
