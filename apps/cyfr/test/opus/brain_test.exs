@@ -2835,6 +2835,38 @@ defmodule Opus.BrainTest do
                String.starts_with?(cut, said <> " xxx")
     end
 
+    test "a removal's refusal in the program's words is masked and cut to the wire's detail " <>
+           "bound, between two characters",
+         %{fake: fake, ctx: ctx, row: row, thread: thread} do
+      record = owed!(ctx, thread.id, row)
+      task = Task.async(fn -> Brain.forget(ctx.instance, record) end)
+      %{"t" => "forget", "id" => id} = once_driver!(fake, row)
+      words = Prima.CredentialShape.mint(:api_key) <> ". " <> String.duplicate("界", 1200)
+      say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
+      assert {:error, {:refused, cut}} = Task.await(task, 10_000)
+      assert String.valid?(cut) and String.starts_with?(cut, "[REDACTED]. 界界")
+      assert byte_size(cut) <= Wire.max_detail_bytes()
+    end
+
+    test "a listing's signed-out refusal in the program's words is masked and cut to the " <>
+           "wire's detail bound, between two characters",
+         %{fake: fake, ctx: ctx, row: row} do
+      task = Task.async(fn -> Brain.models(ctx, row.id) end)
+      %{"t" => "models", "id" => id} = once_driver!(fake, row)
+      words = Prima.CredentialShape.mint(:api_key) <> ". " <> String.duplicate("界", 1200)
+
+      say(fake, row, %{
+        "t" => "refused",
+        "id" => id,
+        "reason" => words,
+        "account" => "signed_out"
+      })
+
+      assert {:error, {:signed_out, cut}} = Task.await(task, 10_000)
+      assert String.valid?(cut) and String.starts_with?(cut, "[REDACTED]. 界界")
+      assert byte_size(cut) <= Wire.max_detail_bytes()
+    end
+
     test "an update sets its deadline, a version read, the updater and a version read, and an answer after it " <>
            "is lost, the version known staying the one before",
          %{fake: fake, ctx: ctx, row: row} do
