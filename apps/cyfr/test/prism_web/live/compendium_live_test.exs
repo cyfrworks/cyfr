@@ -444,12 +444,23 @@ defmodule PrismWeb.CompendiumLiveTest do
     assert ask_card(view) == %{
              title: "Reset shelf-tool 1.0.0?",
              sentence:
-               "Its edited copy is replaced by the version CYFR ships, and every edit made to it is lost.",
+               "Its copy is replaced by the version CYFR ships, and every edit made to it is lost.",
              label: "Reset"
            }
 
     assert %{sentence: sentence} = Sanctum.Catalog.words("entry.reset")
     assert ask_card(view).sentence == sentence
+  end
+
+  # A copy reset with no edit says what was replaced as it was: never an
+  # edited copy.
+  test "Reset of an unedited copy says it replaced the copy, never an edited one", %{conn: conn} do
+    {view, _html} = expanded_html(conn)
+    render_click(view, "reset", %{"ref" => "r:local.shelf-tool:1.0.0"})
+
+    html = render(view)
+    assert html =~ "Reset shelf-tool 1.0.0: replaced its copy, by the version CYFR ships."
+    refute html =~ "edited copy"
   end
 
   test "Reset restores the shipped bytes over an edit", %{conn: conn, ctx: ctx} do
@@ -461,7 +472,7 @@ defmodule PrismWeb.CompendiumLiveTest do
 
     # What it replaced, as the owner answered it.
     assert render(view) =~
-             "Reset shelf-tool 1.0.0: replaced its edited copy, by the version CYFR ships."
+             "Reset shelf-tool 1.0.0: replaced its copy, by the version CYFR ships."
 
     # The edit is gone; the copy matches the shipped version again, and a
     # fresh mount agrees.
