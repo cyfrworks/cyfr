@@ -1862,18 +1862,112 @@ defmodule Aqua.CrewTest do
   test "deleting a working member's thread aborts its loop through the runner, the call's " <>
          "independent catalog handler with it, where its archive was refused",
        %{ctx: ctx, room: room} do
-    start_supervised!(
-      {ScriptedWorker,
-       ref: [@model, "r:local.http"],
-       script: [
-         call("c1", "http", %{"action" => "get", "url" => "https://example.test/x"}),
-         {:probe, self()},
-         reply("never sent")
-       ]}
-    )
+    %{child: child, turn_id: turn_id, loop: loop, handler: handler} = held_call!(ctx, room)
+    handler_ref = Process.monitor(handler)
+    loop_ref = Process.monitor(loop)
+
+    assert {:error, {:conflict, _working}} =
+             Aqua.Providers.Thread.handle("thread", ctx, %{
+               "action" => "archive",
+               "thread" => child.id
+             })
+
+    refute_received {:DOWN, ^handler_ref, :process, ^handler, _}
+    assert {:ok, %{status: "running"}} = Tape.turn(ctx, turn_id)
+
+    assert {:ok, %{stopped: [^turn_id]} = answer} = deleting(ctx, child)
+
+    assert_receive {:DOWN, ^handler_ref, :process, ^handler, :cancelled}, 5_000
+    assert_receive {:DOWN, ^loop_ref, :process, ^loop, _}, 5_000
+    assert answer.not_stopped == []
+    assert [%{snapshot: %{"outcome" => "cancelled"}}] = replies_of(ctx, turn_id)
+  end
+
+  # The runner dies after the deletion committed, before it hears the
+  # stop: the deleting caller stops the call's handler itself, with the
+  # steps the deletion answered, before it answers the work stopped.
+  test "a delete whose runner dies before it hears the stop still stops the call's handler " <>
+         "before answering it stopped",
+       %{ctx: ctx, room: room} do
+    %{child: child, turn_id: turn_id, runner: runner, handler: handler} = held_call!(ctx, room)
+    handler_ref = Process.monitor(handler)
+    runner_ref = Process.monitor(runner)
+    :ok = :sys.suspend(runner, 5_000)
+    deletion = Task.async(fn -> deleting(ctx, child) end)
+
+    try do
+      stop_queued!(runner)
+    after
+      Process.exit(runner, :kill)
+    end
+
+    assert_receive {:DOWN, ^runner_ref, :process, ^runner, :killed}, 5_000
+    assert {:ok, %{stopped: [^turn_id]} = answer} = Task.await(deletion, 10_000)
+    assert {:error, :not_found} = Tape.thread(ctx, child.id)
+    assert_receive {:DOWN, ^handler_ref, :process, ^handler, :cancelled}, 5_000
+    assert answer.not_stopped == []
+  end
+
+  # An earlier turn's finish reaches the runner before the deletion's
+  # stop: it finds its thread gone and stops, its running turn's loop
+  # with it, and the deleting caller stops the call's handler, whose step
+  # went with the thread's rows.
+  test "a delete that an earlier turn's finish overtakes still stops the call's handler",
+       %{ctx: ctx, room: room} do
+    {:ok, child} = Threads.crew_thread(actor(ctx), room.id, "planner")
+    :ok = Runner.subscribe(Instances.a(), child.id, ctx.athanor_id)
+    earlier = soul_request!(ctx, room, "planner", "earlier job")
+
+    %{turn_id: turn_id, runner: runner, handler: handler, earlier: finished} =
+      held_call!(ctx, room, fn ->
+        assert {:ok, %{"applied" => 1}} = drain(ctx)
+        id = child.id
+        assert_receive %ThreadEvent{thread_id: ^id, kind: :turn_finished} = finished, 15_000
+
+        assert {:ok, %{status: "completed"}} =
+                 Tape.turn(ctx, delivered_turn(ctx, child, earlier.id))
+
+        finished
+      end)
+
+    handler_ref = Process.monitor(handler)
+    :ok = :sys.suspend(runner, 5_000)
+
+    deletion =
+      try do
+        send(runner, finished)
+        deletion = Task.async(fn -> deleting(ctx, child) end)
+        stop_queued!(runner)
+        deletion
+      after
+        :ok = :sys.resume(runner, 5_000)
+      end
+
+    assert {:ok, %{stopped: stopped} = answer} = Task.await(deletion, 10_000)
+    assert turn_id in stopped
+    assert {:error, :not_found} = Tape.thread(ctx, child.id)
+    assert_receive {:DOWN, ^handler_ref, :process, ^handler, :cancelled}, 5_000
+    assert answer.not_stopped == []
+  end
+
+  # A member's turn held at a dispatched catalog call, `before` run first
+  # (an earlier job of the member's, say). The call's handler is
+  # independent of the Aqua worker tree, claimed and registered under the
+  # call's handle as a catalog dispatch's is (`Aqua.RunnerTest`'s
+  # restarted-runner case): only the handle's cancel stops it.
+  defp held_call!(ctx, room, before \\ nil) do
+    held = [
+      call("c1", "http", %{"action" => "get", "url" => "https://example.test/x"}),
+      {:probe, self()},
+      reply("never sent")
+    ]
+
+    script = if before, do: [reply("first done") | held], else: held
+    start_supervised!({ScriptedWorker, ref: [@model, "r:local.http"], script: script})
+    earlier = if before, do: before.()
 
     request = soul_request!(ctx, room, "planner", "fetch x")
-    assert {:ok, %{"applied" => 1}} = drain(ctx)
+    assert {:ok, %{"applied" => _}} = drain(ctx)
     assert_receive {:scripted_probe, _call, _}, 60_000
     child = child!(ctx, room, "planner")
     turn_id = delivered_turn(ctx, child, request.id)
@@ -1886,10 +1980,6 @@ defmodule Aqua.CrewTest do
     handle = {turn_id, get.id, get.generation}
     test = self()
 
-    # The handler is independent of the Aqua worker tree, claimed and
-    # registered under the call's handle as a catalog dispatch's is
-    # (`Aqua.RunnerTest`'s restarted-runner case): only the handle's
-    # cancel stops it.
     claimer =
       spawn(fn ->
         :ok = Sanctum.RunningTasks.claim(Instances.a(), handle)
@@ -1910,29 +2000,30 @@ defmodule Aqua.CrewTest do
     end)
 
     assert_receive {:handler_registered, handler}, 5_000
-    handler_ref = Process.monitor(handler)
-    loop_ref = Process.monitor(loop)
+    %{child: child, turn_id: turn_id, runner: runner, loop: loop, handler: handler, earlier: earlier}
+  end
 
-    assert {:error, {:conflict, _working}} =
-             Aqua.Providers.Thread.handle("thread", ctx, %{
-               "action" => "archive",
-               "thread" => child.id
-             })
+  # The person's delete of a member's thread as its read showed it.
+  defp deleting(ctx, child) do
+    {:ok, shown} = Tape.deletion(ctx, child.id)
 
-    refute_received {:DOWN, ^handler_ref, :process, ^handler, _}
-    assert {:ok, %{status: "running"}} = Tape.turn(ctx, turn_id)
+    Aqua.Providers.Thread.handle(
+      "thread",
+      ctx,
+      Map.merge(%{"action" => "delete", "thread" => child.id}, Cyfr.Test.Deletion.args(shown))
+    )
+  end
 
-    assert {:ok, %{stopped: [^turn_id]}} =
-             Aqua.Providers.Thread.handle("thread", ctx, %{
-               "action" => "delete",
-               "thread" => child.id,
-               "shown_threads" => [child.id],
-               "shown_readers" => []
-             })
-
-    assert_receive {:DOWN, ^handler_ref, :process, ^handler, :cancelled}, 5_000
-    assert_receive {:DOWN, ^loop_ref, :process, ^loop, _}, 5_000
-    assert [%{snapshot: %{"outcome" => "cancelled"}}] = replies_of(ctx, turn_id)
+  # The committed deletion's stop waits in the suspended runner's queue.
+  defp stop_queued!(runner) do
+    wait_until(
+      fn ->
+        {:messages, queued} = Process.info(runner, :messages)
+        Enum.any?(queued, &match?({:"$gen_call", _, {:stop_cancelled, _}}, &1))
+      end,
+      5_000,
+      "the committed delete calling the runner"
+    )
   end
 
   # This member holds a real slot, its lease row in the case's sandbox;

@@ -21,4 +21,16 @@ defmodule Cyfr.Test.Deletion do
       deleted
     end
   end
+
+  @doc """
+  What a deletion read showed (`Aqua.Tape.deletion/2`), as `thread.delete`
+  takes it back: `shown_threads`, `shown_readers` and `shown_working`.
+  """
+  @spec args(map()) :: map()
+  def args(%{threads: threads, readers: readers, working: working}),
+    do: %{
+      "shown_threads" => Enum.map(threads, & &1.id),
+      "shown_readers" => Enum.map(readers, & &1.id),
+      "shown_working" => working
+    }
 end

@@ -681,7 +681,8 @@ defmodule Aqua.Providers.Thread do
               "work" => "Work",
               "deleted" => "Deleted",
               "readers" => "Forgot it",
-              "stopped" => "Stopped"
+              "stopped" => "Stopped",
+              "not_stopped" => "Not confirmed stopped"
             }
           }
         )
@@ -1136,11 +1137,16 @@ defmodule Aqua.Providers.Thread do
   defp act("delete", ctx, id, %{"shown_threads" => threads, "shown_readers" => readers})
        when is_list(threads) and is_list(readers) do
     case Tape.delete_thread(ctx, id, %{threads: threads, readers: readers}) do
-      # The rows are gone either way; a runner that cannot stop its work
-      # retires with it. Stopped with the steps the deletion answered
-      # before any thread hears its turn finished.
+      # The rows are gone either way. Stopped with the steps the deletion
+      # answered before any thread hears its turn finished; a turn whose
+      # stop could not be confirmed is answered as such, never as stopped.
       {:ok, %{deleted: deleted, readers: forgot, cancelled: cancelled}} ->
-        _ = Runner.stop_cancelled(ctx.instance, cancelled)
+        not_stopped =
+          case Runner.stop_cancelled(ctx.instance, cancelled) do
+            :ok -> []
+            {:error, {:not_stopped, turn_ids}} -> turn_ids
+          end
+
         :ok = Tape.ended(ctx, cancelled)
 
         {:ok,
@@ -1148,7 +1154,8 @@ defmodule Aqua.Providers.Thread do
            thread: id,
            deleted: deleted,
            readers: forgot,
-           stopped: Enum.map(cancelled, & &1.turn_id)
+           stopped: Enum.map(cancelled, & &1.turn_id) -- not_stopped,
+           not_stopped: not_stopped
          }}
 
       {:error, reason} ->
@@ -1339,7 +1346,8 @@ defmodule Aqua.Providers.Thread do
   (`Aqua.Tape.deletion/2`); the ids it read are bound into the call
   (`shown_threads`, `shown_readers`), so the delete takes what the person
   was shown or is refused. What it took, after: how many threads went,
-  forgot it and how many turns it stopped.
+  forgot it and how many turns it stopped, and how many it could not
+  confirm stopped when any.
   """
   @spec described_delete(Context.t(), map()) :: {:ok, map()} | {:error, term()}
   def described_delete(%Context{} = ctx, %{"thread" => id}) when is_binary(id) do
@@ -1365,18 +1373,26 @@ defmodule Aqua.Providers.Thread do
   end
 
   @spec described_delete(Context.t(), map(), map()) :: {:ok, map()}
-  def described_delete(_ctx, _args, %{deleted: deleted, readers: readers, stopped: stopped} = ran) do
-    kept = Map.take(ran, [:deleted, :readers, :stopped])
+  def described_delete(
+        _ctx,
+        _args,
+        %{deleted: deleted, readers: readers, stopped: stopped, not_stopped: not_stopped} = ran
+      ) do
+    kept = Map.take(ran, [:deleted, :readers, :stopped, :not_stopped])
 
-    {:ok,
-     %{
-       details: %{
-         "deleted" => counted(length(deleted), "thread"),
-         "readers" => counted(length(readers), "thread"),
-         "stopped" => counted(length(stopped), "turn")
-       },
-       kept: kept
-     }}
+    details =
+      %{
+        "deleted" => counted(length(deleted), "thread"),
+        "readers" => counted(length(readers), "thread"),
+        "stopped" => counted(length(stopped), "turn")
+      }
+
+    details =
+      if not_stopped == [],
+        do: details,
+        else: Map.put(details, "not_stopped", counted(length(not_stopped), "turn"))
+
+    {:ok, %{details: details, kept: kept}}
   end
 
   defp put_lines(details, _key, []), do: details
