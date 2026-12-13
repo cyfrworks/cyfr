@@ -207,6 +207,19 @@ const connected = (page) => page.waitForSelector(".phx-connected", { timeout: 60
 // write to land under a read of the person's row, or never.
 const desktopJoined = (page) => page.waitForSelector(".phx-connected #shell", { state: "attached", timeout: 60_000 });
 
+// Allow in Settings asks first, in the door's words (`door.allow`'s title
+// and sentence, `PrismWeb.Ops.asked/2`): the question is read, its yes
+// pressed as a person presses it, and its words answered; nil when no
+// question opened.
+async function confirmAllow(page) {
+  const card = page.locator('[data-kind="ask"]');
+  if (!(await card.waitFor({ timeout: 30_000 }).then(() => true).catch(() => false))) return null;
+  const words = (sel) => card.locator(sel).innerText().then((t) => t.replace(/\s+/g, " ").trim());
+  const asked = { title: await words('[id$="-title"]'), sentence: await words('[id$="-description"]') };
+  await card.locator('[data-test="ask-act"]').click({ timeout: 30_000 });
+  return asked;
+}
+
 // A page done with its CYFR for now, parked on a blank document: an open
 // page's socket asks its CYFR about its session, which past the freshness
 // bound reads the account's log again and moves the cached head, so no
@@ -390,15 +403,18 @@ async function main(chromium) {
   await waitFor(async () => (await allow.getAttribute("phx-value-door")) === `@${HANDLE}`, { timeoutMs: 30_000, what: "the door form taking @proof" });
   from = clock();
   await allow.click();
+  const asked = await confirmAllow(admin);
   // Each entry shows its name; @proof's is the allow just made.
   const labelled = await admin.locator('[data-test="door-entry-name"]', { hasText: new RegExp(`^@${HANDLE}$`) })
     .waitFor({ timeout: 60_000 }).then(() => true).catch(() => false);
   windowed("allow", from, "the allow");
-  row("allow", atB.landed && labelled, "B's administrator sets B up with their own account and allows @proof in Settings", { setup: atB, labelled });
+  const askedRight = asked?.title === `Allow sign-in for @${HANDLE}?` && asked.sentence.startsWith("They may sign in here.");
+  row("allow", atB.landed && askedRight && labelled, "B's administrator sets B up with their own account and allows @proof in Settings, confirming the question Allow asks, titled with @proof and in the door's words", { setup: atB, asked, labelled });
   await entry.fill(namelessId);
   await waitFor(async () => (await allow.getAttribute("phx-value-door")) === namelessId, { timeoutMs: 30_000, what: "the door form taking the nameless account's identifier" });
   from = clock();
   await allow.click();
+  await confirmAllow(admin);
   // An entry with no name shows its identifier.
   const namelessListed = await admin.locator('[data-test="door-entry-name"]', { hasText: new RegExp(`^${namelessId}$`) })
     .waitFor({ timeout: 60_000 }).then(() => true).catch(() => false);
