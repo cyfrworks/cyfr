@@ -132,6 +132,28 @@ defmodule Arca.ConnectionStorageTest do
     end
   end
 
+  describe "set_enabled/3" do
+    test "a connection already in the state asked for is written nothing, its epoch kept; " <>
+           "one that moves raises its epoch once",
+         %{actor: actor} do
+      %{epoch: epoch} = connection(actor, "remote")
+
+      assert {:ok, {%{enabled: true, epoch: ^epoch}, false}} =
+               ConnectionStorage.set_enabled(actor, "remote", true)
+
+      moved = epoch + 1
+
+      assert {:ok, {%{enabled: false, epoch: ^moved}, true}} =
+               ConnectionStorage.set_enabled(actor, "remote", false)
+
+      assert {:ok, {%{epoch: ^moved}, false}} =
+               ConnectionStorage.set_enabled(actor, "remote", false)
+
+      assert {:ok, %{enabled: false, epoch: ^moved}} = ConnectionStorage.get(actor, "remote")
+      assert {:error, :not_found} = ConnectionStorage.set_enabled(actor, "nobody", true)
+    end
+  end
+
   describe "update/4 and delete/3" do
     test "an update writes the URL, the headers and the rest, and raises the epoch",
          %{actor: actor} do

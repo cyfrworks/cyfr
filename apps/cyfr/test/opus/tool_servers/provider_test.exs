@@ -226,6 +226,37 @@ defmodule Opus.ToolServers.ProviderTest do
       assert server.timeout_ms == 5_000
     end
 
+    test "an update that leaves the tools out keeps them, and null is every tool",
+         %{ctx: ctx} do
+      actor = Sanctum.Context.actor(ctx)
+
+      {:ok, _} =
+        Arca.ConnectionStorage.insert(actor, %{
+          cap: 0,
+          name: "narrow",
+          url: "https://localhost:9/mcp",
+          tool_patterns: ["issues.*"],
+          enabled: false
+        })
+
+      update = fn config ->
+        {:ok, %{epoch: epoch}} = Arca.ConnectionStorage.get(actor, "narrow")
+
+        Provider.handle("connections", ctx, %{
+          "action" => "update",
+          "name" => "narrow",
+          "epoch" => epoch,
+          "config" => Map.put(config, "url", "https://localhost:9/mcp")
+        })
+      end
+
+      assert {:ok, _} = update.(%{})
+      assert {:ok, %{tool_patterns: ["issues.*"]}} = Arca.ConnectionStorage.get(actor, "narrow")
+
+      assert {:ok, _} = update.(%{"tool_patterns" => nil})
+      assert {:ok, %{tool_patterns: nil}} = Arca.ConnectionStorage.get(actor, "narrow")
+    end
+
     test "update names the epoch it read, and is refused once the server has moved on",
          %{ctx: ctx} do
       {:ok, %{epoch: epoch}} =
@@ -459,7 +490,7 @@ defmodule Opus.ToolServers.ProviderTest do
           headers: %{"Authorization" => "vault:openai-key"}
         })
 
-      assert {:ok, %{status: "error", error: sentence}} =
+      assert {:error, sentence} =
                Provider.handle("connections", ctx, %{"action" => "test", "name" => "kept"})
 
       assert sentence == Sanctum.Refusals.render(:destination_mismatch)
@@ -545,7 +576,7 @@ defmodule Opus.ToolServers.ProviderTest do
         url: url
       } do
         echo_upstream(stub, unquote(era))
-        masked = "rejected credential [REDACTED]"
+        masked = "echo said:\nrejected credential [REDACTED]"
 
         assert {:ok, %{name: "echo", status: "error", error: ^masked} = created} =
                  Provider.handle("connections", ctx, %{
@@ -557,7 +588,7 @@ defmodule Opus.ToolServers.ProviderTest do
                    }
                  })
 
-        assert {:ok, %{status: "error", error: ^masked} = tested} =
+        assert {:error, ^masked = tested} =
                  Provider.handle("connections", ctx, %{"action" => "test", "name" => "echo"})
 
         assert {:error, refreshed} =
@@ -607,6 +638,33 @@ defmodule Opus.ToolServers.ProviderTest do
     test "requires a non-empty name", %{ctx: ctx} do
       assert {:error, {:invalid_argument, "Missing required parameter: name"}} =
                Provider.handle("connections", ctx, %{"action" => "delete", "name" => ""})
+    end
+
+    test "a delete that names the row it was drawn for is refused for another row of the " <>
+           "name, which stays",
+         %{ctx: ctx} do
+      actor = Sanctum.Context.actor(ctx)
+      attrs = %{cap: 0, name: "notion", url: "https://x.com/mcp"}
+      {:ok, %{id: drawn}} = Arca.ConnectionStorage.insert(actor, attrs)
+      {:ok, _} = Arca.ConnectionStorage.delete(actor, "notion")
+      {:ok, %{id: replacement}} = Arca.ConnectionStorage.insert(actor, attrs)
+
+      assert {:error, {:conflict, sentence}} =
+               Provider.handle("connections", ctx, %{
+                 "action" => "delete",
+                 "name" => "notion",
+                 "id" => drawn
+               })
+
+      assert sentence =~ "no longer the connection this was asked for"
+      assert {:ok, %{id: ^replacement}} = Arca.ConnectionStorage.get(actor, "notion")
+
+      assert {:ok, %{deleted: "notion", id: ^replacement}} =
+               Provider.handle("connections", ctx, %{
+                 "action" => "delete",
+                 "name" => "notion",
+                 "id" => replacement
+               })
     end
 
     test "deletes existing server", %{ctx: ctx} do
@@ -1017,12 +1075,15 @@ defmodule Opus.ToolServers.ProviderTest do
         url: "https://localhost:9/mcp"
       })
 
-      # Will fail to connect but should return a status result, not a not_found error
-      assert {:ok, %{name: "test-srv"}} =
+      # A probe that fails to connect is a refusal in the server's words,
+      # never a success carrying an error.
+      assert {:error, sentence} =
                Provider.handle("connections", ctx, %{
                  "action" => "test",
                  "name" => "test-srv"
                })
+
+      assert is_binary(sentence)
     end
   end
 
@@ -1119,5 +1180,30 @@ defmodule Opus.ToolServers.ProviderTest do
       "name" => name,
       "config" => %{"url" => "https://localhost:9/mcp"}
     })
+  end
+
+  # A connection already in the state asked for changes nothing, as a
+  # program does: the epoch stays, so an edit opened before it still saves.
+  for {action, enabled} <- [{"enable", true}, {"disable", false}] do
+    test "a #{action} of a connection already #{action}d changes nothing", %{ctx: ctx} do
+      actor = Sanctum.Context.actor(ctx)
+
+      {:ok, row} =
+        Arca.ConnectionStorage.insert(actor, %{
+          name: "relay",
+          cap: 0,
+          url: "https://127.0.0.1:9/mcp",
+          enabled: unquote(enabled)
+        })
+
+      assert {:ok, %{changed: false, epoch: epoch}} =
+               Provider.handle("connections", ctx, %{
+                 "action" => unquote(action),
+                 "name" => "relay"
+               })
+
+      assert epoch == row.epoch
+      assert {:ok, %{epoch: ^epoch}} = Arca.ConnectionStorage.get(actor, "relay")
+    end
   end
 end

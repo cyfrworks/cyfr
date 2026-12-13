@@ -401,11 +401,13 @@ type Destroy struct {
 // Destroys holds each operation that declares what it destroys, by
 // tool.action.
 var Destroys = map[string]Destroy{
+	"connections.delete":      {Arg: "name", Sentence: "It is removed with its address and headers, and its tools stop being offered.", Labels: map[string]string{"deleted": "Removed"}},
 	"door.clear_admin":        {Arg: "person", Sentence: "They no longer change this CYFR's settings for everyone on it, and keep their account here.", Labels: map[string]string{}},
 	"entry.reset":             {Arg: "reference", Sentence: "Its copy is replaced by the version CYFR ships, and every edit made to it is lost.", Labels: map[string]string{"replaced": "Replaced"}},
 	"feed.remove":             {Arg: "binding", Sentence: "It stops running, and no result of it arrives again.", Labels: map[string]string{"binding": "Binding", "feed": "Feed"}},
 	"invitation.revoke":       {Arg: "invitation_id", Sentence: "Its link admits no one from now on.", Labels: map[string]string{}},
 	"key.revoke":              {Arg: "name", Sentence: "Anything that calls this CYFR with it is refused from now on, and a revoked key never works again.", Labels: map[string]string{}},
+	"programs.reset_home":     {Arg: "name", Sentence: "Its sessions end, and its sign-in and everything it kept in its folder are removed for good.", Labels: map[string]string{"emptied": "Emptied"}},
 	"registry.members_remove": {Arg: "target_personal_slug", Sentence: "They stop being a member of the namespace, and every push token they made for it is revoked.", Labels: map[string]string{"namespace": "Namespace", "removed": "Removed member"}},
 	"registry.tokens_revoke":  {Arg: "token_id", Sentence: "Anything publishing with it to its namespace stops being able to. If it is the token this CYFR holds, sync your push tokens again afterwards.", Labels: map[string]string{"namespace": "Namespace", "revoked": "Revoked token"}},
 	"schedule.delete":         {Arg: "schedule_id", Sentence: "It never runs again, and a run of it not yet started does not start.", Labels: map[string]string{"name": "Schedule", "schedule": "Schedule", "schedule_id": "Id"}},
@@ -1130,7 +1132,7 @@ func (args ConfirmationRequestArgs) MarshalJSON() ([]byte, error) {
 type ConnectionsCreateArgs struct {
 	// The connection's name (required for every action but list; refresh takes it or all)
 	Name string `json:"name"`
-	// The connection's configuration (required for create; update replaces it whole)
+	// The connection's configuration (required for create; update replaces it whole, but tool_patterns: absent keeps what stands, null is the default)
 	Config ConnectionsCreateArgsConfig `json:"config"`
 }
 
@@ -1150,8 +1152,8 @@ type ConnectionsCreateArgsConfig struct {
 	Headers Field[map[string]string] `json:"headers,omitzero"`
 	// Request timeout in milliseconds (default: 30000)
 	TimeoutMs Field[int] `json:"timeout_ms,omitzero"`
-	// The tools the connection may offer (default: all)
-	ToolPatterns Field[[]string] `json:"tool_patterns,omitzero"`
+	// The tools the connection may offer (default: all). An update without it keeps what stands; null is the default.
+	ToolPatterns Field[*[]string] `json:"tool_patterns,omitzero"`
 	// Allow this connection's tools to be called from the console (external plane). Default false: proxied tools are reachable only from inside a chain.
 	Console Field[bool] `json:"console,omitzero"`
 }
@@ -1171,6 +1173,8 @@ func (args *ConnectionsCreateArgsConfig) UnmarshalJSON(data []byte) error {
 type ConnectionsDeleteArgs struct {
 	// The connection's name (required for every action but list; refresh takes it or all)
 	Name string `json:"name"`
+	// The connection's id (cnx_…) as the caller read it: another connection of the name is refused and nothing is taken
+	Id Field[string] `json:"id,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -1276,12 +1280,14 @@ func (args ConnectionsTestArgs) MarshalJSON() ([]byte, error) {
 type ConnectionsUpdateArgs struct {
 	// The connection's name (required for every action but list; refresh takes it or all)
 	Name string `json:"name"`
-	// The connection's configuration (required for create; update replaces it whole)
+	// The connection's configuration (required for create; update replaces it whole, but tool_patterns: absent keeps what stands, null is the default)
 	Config ConnectionsUpdateArgsConfig `json:"config"`
 	// The epoch the caller read with get (required for update; refused when the connection has changed since)
 	Epoch int `json:"epoch"`
 	// Headers that keep the value stored at that epoch, which get shows as [set] and never answers; a name kept is not also given in config.headers
 	KeepHeaders Field[[]string] `json:"keep_headers,omitzero"`
+	// The connection's id (cnx_…) as the caller read it: another connection of the name is refused and nothing is taken
+	Id Field[string] `json:"id,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -1300,8 +1306,8 @@ type ConnectionsUpdateArgsConfig struct {
 	Headers Field[map[string]string] `json:"headers,omitzero"`
 	// Request timeout in milliseconds (default: 30000)
 	TimeoutMs Field[int] `json:"timeout_ms,omitzero"`
-	// The tools the connection may offer (default: all)
-	ToolPatterns Field[[]string] `json:"tool_patterns,omitzero"`
+	// The tools the connection may offer (default: all). An update without it keeps what stands; null is the default.
+	ToolPatterns Field[*[]string] `json:"tool_patterns,omitzero"`
 	// Allow this connection's tools to be called from the console (external plane). Default false: proxied tools are reachable only from inside a chain.
 	Console Field[bool] `json:"console,omitzero"`
 }
@@ -2814,7 +2820,7 @@ func (args PolicyLogListArgs) MarshalJSON() ([]byte, error) {
 type ProgramsCreateArgs struct {
 	// The program's name (required for every action but list; refresh takes it or all)
 	Name string `json:"name"`
-	// The program's configuration (update replaces it whole)
+	// The program's configuration (update replaces it whole, but hosts, tool_patterns and home_max_bytes: absent keeps what stands, null is the default)
 	Config ProgramsCreateArgsConfig `json:"config"`
 }
 
@@ -2838,14 +2844,14 @@ type ProgramsCreateArgsConfig struct {
 	Console Field[bool] `json:"console,omitzero"`
 	// Request timeout in milliseconds (default: 30000)
 	TimeoutMs Field[int] `json:"timeout_ms,omitzero"`
-	// The tools an mcp program may offer (default: all)
-	ToolPatterns Field[[]string] `json:"tool_patterns,omitzero"`
+	// The tools an mcp program may offer (default: all). An update without it keeps what stands; null is the default.
+	ToolPatterns Field[*[]string] `json:"tool_patterns,omitzero"`
 	// The program's home: scratch (default), scrubbed at retirement, or kept, the program's own folder, kept until the program is deleted.
 	Home Field[string] `json:"home,omitzero"`
-	// A kept home's disk bound in bytes (default: none beyond the homes volume).
-	HomeMaxBytes Field[int] `json:"home_max_bytes,omitzero"`
-	// The program's network list: the only hosts it reaches beside the deployment's private hosts, at most 32 exact hostnames (no wildcard, scheme or port), resolved each time it starts. A name sharing an address with another admits that other. Default: every public host.
-	Hosts Field[[]string] `json:"hosts,omitzero"`
+	// A kept home's disk bound in bytes (default: none beyond the homes volume). An update without it keeps what stands; null is the default.
+	HomeMaxBytes Field[*int] `json:"home_max_bytes,omitzero"`
+	// The program's network list: the only hosts it reaches beside the deployment's private hosts, at most 32 exact hostnames (no wildcard, scheme or port), resolved each time it starts. A name sharing an address with another admits that other. Default: every public host. An update without it keeps what stands; null is the default.
+	Hosts Field[*[]string] `json:"hosts,omitzero"`
 }
 
 // UnmarshalJSON refuses unknown fields and preserves required presence.
@@ -2863,6 +2869,8 @@ func (args *ProgramsCreateArgsConfig) UnmarshalJSON(data []byte) error {
 type ProgramsDeleteArgs struct {
 	// The program's name (required for every action but list; refresh takes it or all)
 	Name string `json:"name"`
+	// The program's id (prg_…) as the caller read it: another program of the name is refused and nothing is taken
+	Id Field[string] `json:"id,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -2942,6 +2950,8 @@ type ProgramsOpenArgs struct {
 	Rows Field[int] `json:"rows,omitzero"`
 	// The terminal's columns, 1 to 1000 (default 80)
 	Cols Field[int] `json:"cols,omitzero"`
+	// true attaches to the caller's own running session of the program when one runs, and starts one when none does; the answer's attached says which. Refused when the running sessions cannot be read, or while the caller's session is still starting
+	Reuse Field[bool] `json:"reuse,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -2989,6 +2999,8 @@ func (args ProgramsRemoveDiskArgs) MarshalJSON() ([]byte, error) {
 type ProgramsResetHomeArgs struct {
 	// The program's name; its kept home is emptied, under the same uid
 	Name string `json:"name"`
+	// The program's id (prg_…) as the caller read it: another program of the name is refused and nothing is taken
+	Id Field[string] `json:"id,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -3074,10 +3086,12 @@ func (args ProgramsTestArgs) MarshalJSON() ([]byte, error) {
 type ProgramsUpdateArgs struct {
 	// The program's name (required for every action but list; refresh takes it or all)
 	Name string `json:"name"`
-	// The program's configuration (update replaces it whole)
+	// The program's configuration (update replaces it whole, but hosts, tool_patterns and home_max_bytes: absent keeps what stands, null is the default)
 	Config ProgramsUpdateArgsConfig `json:"config"`
 	// The epoch the caller read with get (refused when the program has changed since)
 	Epoch int `json:"epoch"`
+	// The program's id (prg_…) as the caller read it: another program of the name is refused and nothing is taken
+	Id Field[string] `json:"id,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -3100,14 +3114,14 @@ type ProgramsUpdateArgsConfig struct {
 	Console Field[bool] `json:"console,omitzero"`
 	// Request timeout in milliseconds (default: 30000)
 	TimeoutMs Field[int] `json:"timeout_ms,omitzero"`
-	// The tools an mcp program may offer (default: all)
-	ToolPatterns Field[[]string] `json:"tool_patterns,omitzero"`
+	// The tools an mcp program may offer (default: all). An update without it keeps what stands; null is the default.
+	ToolPatterns Field[*[]string] `json:"tool_patterns,omitzero"`
 	// The program's home: scratch (default), scrubbed at retirement, or kept, the program's own folder, kept until the program is deleted.
 	Home Field[string] `json:"home,omitzero"`
-	// A kept home's disk bound in bytes (default: none beyond the homes volume).
-	HomeMaxBytes Field[int] `json:"home_max_bytes,omitzero"`
-	// The program's network list: the only hosts it reaches beside the deployment's private hosts, at most 32 exact hostnames (no wildcard, scheme or port), resolved each time it starts. A name sharing an address with another admits that other. Default: every public host.
-	Hosts Field[[]string] `json:"hosts,omitzero"`
+	// A kept home's disk bound in bytes (default: none beyond the homes volume). An update without it keeps what stands; null is the default.
+	HomeMaxBytes Field[*int] `json:"home_max_bytes,omitzero"`
+	// The program's network list: the only hosts it reaches beside the deployment's private hosts, at most 32 exact hostnames (no wildcard, scheme or port), resolved each time it starts. A name sharing an address with another admits that other. Default: every public host. An update without it keeps what stands; null is the default.
+	Hosts Field[*[]string] `json:"hosts,omitzero"`
 }
 
 // UnmarshalJSON refuses unknown fields and preserves required presence.

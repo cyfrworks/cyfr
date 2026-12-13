@@ -1972,25 +1972,30 @@ defmodule Opus.Programs.Mcp do
   defp backends_reason(reason), do: reason
 
   # `state.error` surfaces to callers and the status view: a sentence,
-  # never a term's spelling.
+  # never a term's spelling. The program's own words are another party's,
+  # treated as they are taken (`Prima.Sanitizer.foreign/2`) and carried
+  # under the program's name on a line of their own (`Prima.Refusal.said/2`).
   defp fail_initialize(state, reason) do
-    state = %{state | status: :error, error: failure_sentence(reason), failure: failure(reason)}
+    failure = failure(reason)
+    state = %{state | status: :error, error: error_line(state, failure), failure: failure}
 
     Logger.error("[Opus.Programs.Mcp] Failed to initialize #{state.name}: " <> log_reason(reason))
 
     {:error, state.error, state}
   end
 
-  defp failure_sentence({:outside_error, words}), do: words
   defp failure_sentence({:no_room, sentence}), do: sentence
   defp failure_sentence(reason) when is_binary(reason), do: reason
   defp failure_sentence(%{__exception__: true} = exception), do: Exception.message(exception)
   defp failure_sentence(reason), do: Refusals.render(reason)
 
   # What a caller is answered for a failure: the program's own words still
-  # tagged as its own, any other reason its sentence.
-  defp failure({:outside_error, _words} = own), do: own
+  # tagged as its own, treated, any other reason its sentence.
+  defp failure({:outside_error, words}), do: {:outside_error, Prima.Sanitizer.foreign(words)}
   defp failure(reason), do: failure_sentence(reason)
+
+  defp error_line(state, {:outside_error, words}), do: Prima.Refusal.said(state.name, words)
+  defp error_line(_state, sentence), do: sentence
 
   # A reason as the log prints it; a refusal for room as that alone: its
   # sentence names the person's programs and their sizes, which no log

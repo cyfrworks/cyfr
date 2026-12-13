@@ -239,6 +239,25 @@ defmodule Arca.ProgramStorage do
 
   def update(%Prima.Actor{}, _name, _updates, _expected), do: {:error, :no_athanor}
 
+  @doc """
+  Turn the program named `name` on (`enabled` true) or off
+  (`Arca.Definitions.set_enabled/5`): `{:ok, {row, true}}` with its epoch
+  raised when its state moved, and `{:ok, {row, false}}` with nothing
+  written when it already was so.
+  """
+  @spec set_enabled(Prima.Actor.t(), String.t(), boolean()) ::
+          {:ok, {map(), boolean()}}
+          | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
+  def set_enabled(%Prima.Actor{athanor_id: athanor_id} = actor, name, enabled)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(name) and
+             is_boolean(enabled) do
+    actor
+    |> Definitions.set_enabled(Program, name, enabled, "Arca.ProgramStorage.set_enabled")
+    |> Arca.Data.project()
+  end
+
+  def set_enabled(%Prima.Actor{}, _name, _enabled), do: {:error, :no_athanor}
+
   # Read in the writer's locking transaction, so every writer of a row is
   # held to it.
   defp driver_kept(%Program{home: "kept"} = row, written) do

@@ -990,7 +990,7 @@ defmodule Opus.ToolServers.ServerTest do
         end)
 
         assert {:error, sentence} = GenServer.call(pid, :get_tools, 30_000)
-        assert sentence == "rejected credential [REDACTED]"
+        assert sentence == "#{name} said:\nrejected credential [REDACTED]"
         assert sentence == :sys.get_state(pid).error
 
         assert {:error, again} = Server.reinitialize(ctx.instance, name, ctx.athanor_id)

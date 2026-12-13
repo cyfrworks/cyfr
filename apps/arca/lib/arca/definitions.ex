@@ -133,6 +133,44 @@ defmodule Arca.Definitions do
   @spec now() :: DateTime.t()
   def now, do: DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
+  @doc """
+  Each storage's `set_enabled/3`: turn the row of `schema` named `name`
+  in the actor's athanor on (`enabled` true) or off, in one locking
+  transaction that reads the row and writes it. `{:ok, {row, true}}`,
+  its epoch and revision raised, when its state moved; `{:ok, {row,
+  false}}`, nothing written, when it already was so: an enable of an
+  enabled row, or a disable of a disabled one, changes nothing.
+  """
+  @spec set_enabled(Prima.Actor.t(), module(), String.t(), boolean(), String.t()) ::
+          {:ok, {map(), boolean()}}
+          | {:error, :not_found | :database_error | :instance_closed}
+  def set_enabled(%Prima.Actor{} = actor, schema, name, enabled, tag)
+      when schema in [Program, Connection] and is_binary(name) and is_boolean(enabled) do
+    Arca.Repo.Errors.on_file(actor, tag, fn ->
+      Arca.Repo.locking_transaction(fn ->
+        case from(r in schema, where: r.name == ^name)
+             |> where_tenant(actor)
+             |> Arca.Repo.one() do
+          nil ->
+            Arca.Repo.rollback(:not_found)
+
+          %{enabled: ^enabled} = row ->
+            {row, false}
+
+          %{id: id} ->
+            {1, [updated]} =
+              Arca.Repo.update_all(
+                from(r in schema, where: r.id == ^id, select: r) |> where_tenant(actor),
+                set: [enabled: enabled, updated_at: now()],
+                inc: [epoch: 1, revision: 1]
+              )
+
+            {updated, true}
+        end
+      end)
+    end)
+  end
+
   defp cap(cap) when is_integer(cap) and cap >= 0, do: {:ok, cap}
   defp cap(_cap), do: {:error, {:validation, %{cap: ["must be a non-negative integer"]}}}
 
