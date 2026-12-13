@@ -1362,7 +1362,10 @@ defmodule PrismWeb.CompendiumLive do
                           data-test="detail-refused"
                           class="text-sm text-red-300 p-4"
                         >
-                          {error_message(@expanded_detail_refusal)}
+                          <.said_line
+                            id="detail-refused"
+                            line={error_message(@expanded_detail_refusal)}
+                          />
                         </div>
                         <div
                           :if={!@expanded_detail && !@expanded_detail_refusal}

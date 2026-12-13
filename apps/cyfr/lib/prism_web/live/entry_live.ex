@@ -637,7 +637,7 @@ defmodule PrismWeb.EntryLive do
       </div>
 
       <p :if={@error} role="alert" class="text-sm text-red-300" data-test="permission-error">
-        {@error}
+        <.said_line id="permission-error" line={@error} />
       </p>
 
       <div

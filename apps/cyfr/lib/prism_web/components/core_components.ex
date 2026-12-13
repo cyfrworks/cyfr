@@ -42,7 +42,7 @@ defmodule PrismWeb.CoreComponents do
       ]}
       role="alert"
     >
-      <span>{@message}</span>
+      <span><.said_line id={(@id || "flash-#{@kind}") <> "-said"} line={@message} /></span>
       <%!-- The keyboard's way to the dismissal, which the flash's own
            click sends too. --%>
       <button
@@ -54,6 +54,23 @@ defmodule PrismWeb.CoreComponents do
         &times;
       </button>
     </div>
+    """
+  end
+
+  # A line of CYFR's that may carry another party's words
+  # (`Prima.Refusal.words/1`: a program's, a model provider's or a
+  # registry's): CYFR's sentence, then the words as text in an element of
+  # their own, so words that imitate a line of CYFR's still read as the
+  # party's. A line that carries none is drawn as it is.
+  attr :id, :string, required: true
+  attr :line, :string, required: true
+
+  def said_line(assigns) do
+    {sentence, words} = Prima.Refusal.words(assigns.line)
+    assigns = assign(assigns, sentence: sentence, words: words)
+
+    ~H"""
+    {@sentence}<span :if={@words} id={@id <> "-words"} class="block whitespace-pre-wrap">{@words}</span>
     """
   end
 

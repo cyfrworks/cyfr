@@ -45,14 +45,14 @@ defmodule Compendium.OCI.Errors do
   @doc "Build an error from an HTTP response status and body."
   @spec from_response(integer(), binary(), String.t()) :: t()
   # 400: the registry refused what was sent and says why in its first
-  # error's message, which is the sentence the person reads, with any
-  # credential of a shape the platform issues redacted (`Prima.Sanitizer`).
+  # error's message, which the person reads after CYFR's naming of the
+  # registry (`registry_words/3`), treated as another party's words.
   def from_response(400, body, registry) do
     parsed = parse_errors(body)
 
     %__MODULE__{
       reason: :invalid_request,
-      message: registry_words(parsed, "Request refused by #{registry}"),
+      message: registry_words(parsed, registry, "Request refused by #{registry}"),
       registry: registry,
       status: 400,
       detail: parsed
@@ -87,7 +87,7 @@ defmodule Compendium.OCI.Errors do
 
     %__MODULE__{
       reason: :not_found,
-      message: registry_words(parsed, "Resource not found on #{registry}"),
+      message: registry_words(parsed, registry, "Resource not found on #{registry}"),
       registry: registry,
       status: 404,
       detail: parsed
@@ -105,18 +105,14 @@ defmodule Compendium.OCI.Errors do
   end
 
   def from_response(409, body, registry) do
-    message =
-      case parse_errors(body) do
-        [%{"message" => msg} | _] when is_binary(msg) -> msg
-        _ -> "Resource conflict on #{registry}"
-      end
+    parsed = parse_errors(body)
 
     %__MODULE__{
       reason: :conflict,
-      message: message,
+      message: registry_words(parsed, registry, "Resource conflict on #{registry}"),
       registry: registry,
       status: 409,
-      detail: parse_errors(body)
+      detail: parsed
     }
   end
 
@@ -193,11 +189,14 @@ defmodule Compendium.OCI.Errors do
   end
 
   # The registry's own words, its first error's message, as `parse_errors/1`
-  # treated them; `otherwise` when it gave none.
-  defp registry_words([%{"message" => msg} | _], _otherwise) when is_binary(msg) and msg != "",
-    do: msg
+  # treated them, carried after CYFR's sentence on a line of their own
+  # (`Prima.Refusal.said/2`), so neither a page nor a command line draws
+  # them as CYFR's; `otherwise` when it gave none.
+  defp registry_words([%{"message" => msg} | _], registry, _otherwise)
+       when is_binary(msg) and msg != "",
+       do: Prima.Refusal.said(registry, msg)
 
-  defp registry_words(_parsed, otherwise), do: otherwise
+  defp registry_words(_parsed, _registry, otherwise), do: otherwise
 
   @doc "Build an error for a connection failure."
   @spec connection_error(String.t(), term()) :: t()

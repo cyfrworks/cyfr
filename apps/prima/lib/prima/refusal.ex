@@ -468,22 +468,42 @@ defmodule Prima.Refusal do
   def message(reason), do: classify(reason).message
 
   # What CYFR says before the words of a member's program or model
-  # provider (`{:harness, member, {:provider, type, text}}`), the one
-  # place a sentence carries them: `words/1` tells them apart by it.
+  # provider (`{:harness, member, {:provider, type, text}}`), and before
+  # another party's words it carries whole on a line of their own
+  # (`said/2`: a registry's refusal): `words/1` tells them apart by these.
   @provider_said " could not answer: "
+  @party_said " said:\n"
 
   @doc """
-  A line of a member's turn told apart into CYFR's own sentence and the
-  words of the member's program or model provider it carries
-  (`{:harness, member, {:provider, type, text}}`): `{sentence, words}`, or
-  `{line, nil}` for a line that carries none. A page draws the words as
-  text in an element of their own after the sentence, never as Markdown.
+  CYFR's line that carries another party's words (a registry's refusal):
+  who said them, then the words on a line of their own, which `words/1`
+  tells apart. The words are already treated as another party's
+  (`Prima.Sanitizer.foreign/2`); a command line prints the line as it is,
+  so the words stand under CYFR's sentence, never as one of its lines.
+  """
+  @spec said(String.t(), String.t()) :: String.t()
+  def said(who, words) when is_binary(who) and is_binary(words), do: who <> @party_said <> words
+
+  @doc """
+  A line told apart into CYFR's own sentence and the words of another
+  party it carries: a member's program or model provider
+  (`{:harness, member, {:provider, type, text}}`) or a registry
+  (`said/2`). `{sentence, words}`, or `{line, nil}` for a line that
+  carries none; the first marker in the line decides, so words that
+  imitate one are still words. A page draws the words as text in an
+  element of their own after the sentence, never as Markdown.
   """
   @spec words(String.t()) :: {String.t(), String.t() | nil}
   def words(line) when is_binary(line) do
-    case :binary.split(line, @provider_said) do
-      [member, words] -> {member <> String.trim_trailing(@provider_said), words}
-      [_none] -> {line, nil}
+    case :binary.match(line, [@provider_said, @party_said]) do
+      {at, size} ->
+        marker = binary_part(line, at, size)
+
+        {binary_part(line, 0, at) <> String.trim_trailing(marker),
+         binary_part(line, at + size, byte_size(line) - at - size)}
+
+      :nomatch ->
+        {line, nil}
     end
   end
 

@@ -823,7 +823,7 @@ defmodule PrismWeb.RegistryLive do
           :if={@error}
           class="rounded-lg bg-red-900/40 border border-red-800 px-4 py-3 text-sm text-red-300"
         >
-          {@error}
+          <.said_line id="registry-error" line={@error} />
         </div>
 
         <p :if={@damaged != []} id="registry-damaged" class="mt-3 text-sm text-amber-300">
@@ -963,7 +963,7 @@ defmodule PrismWeb.RegistryLive do
           <h4 class="mt-4 text-xs font-semibold text-gray-300 uppercase">Push tokens</h4>
           <.spinner :if={is_nil(@tokens)} class="h-4 w-4 mt-2 text-gray-400" />
           <p :if={match?({:error, _}, @tokens)} class="mt-2 text-xs text-red-300">
-            {elem(@tokens, 1)}
+            <.said_line id="tokens-error" line={elem(@tokens, 1)} />
           </p>
           <ul :if={match?({:ok, _}, @tokens)} class="mt-2 divide-y divide-gray-800">
             <li :if={elem(@tokens, 1) == []} class="py-2 text-xs text-gray-500">
@@ -1016,7 +1016,7 @@ defmodule PrismWeb.RegistryLive do
             <h4 class="mt-6 text-xs font-semibold text-gray-300 uppercase">Members</h4>
             <.spinner :if={is_nil(@members)} class="h-4 w-4 mt-2 text-gray-400" />
             <p :if={match?({:error, _}, @members)} class="mt-2 text-xs text-red-300">
-              {elem(@members, 1)}
+              <.said_line id="members-error" line={elem(@members, 1)} />
             </p>
             <ul :if={match?({:ok, _}, @members)} class="mt-2 divide-y divide-gray-800">
               <li
@@ -1188,7 +1188,7 @@ defmodule PrismWeb.RegistryLive do
             :if={@appeal_error}
             class="rounded-lg border border-red-900/40 bg-red-950/20 p-3 text-xs text-red-300"
           >
-            {@appeal_error}
+            <.said_line id="appeal-error" line={@appeal_error} />
           </div>
 
           <form phx-submit="submit-appeal" class="space-y-3">
