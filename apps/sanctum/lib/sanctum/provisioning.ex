@@ -959,7 +959,8 @@ defmodule Sanctum.Provisioning do
   # ---- contexts --------------------------------------------------------------
 
   @doc """
-  The person's context, focused on the athanor: their pull credential.
+  The person's context, focused on the athanor, whose entries its pulls
+  write.
 
   Permissions are stated explicitly per `Context.for_scheduled/2`'s
   convention — never `[:*]`, so what provisioning runs with is visible

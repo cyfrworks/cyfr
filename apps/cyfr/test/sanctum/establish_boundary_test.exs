@@ -33,7 +33,7 @@ defmodule Sanctum.EstablishBoundaryTest do
     # already established caller's, or the public identity.
     "apps/sanctum/lib/sanctum.ex" => 1,
     # `Provisioning`'s person context: the server filling an admitted
-    # person's athanor with their pull credential; no credential of its own.
+    # person's athanor; no credential of its own.
     "apps/sanctum/lib/sanctum/provisioning.ex" => 1,
     # `Tenancy.continuation/4`: the person-shaped context a recovered
     # turn continues under, rebuilt from the turn's rows and refused when

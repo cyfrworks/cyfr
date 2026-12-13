@@ -10,9 +10,8 @@ defmodule Cyfr.Test.RegistryStub do
   directory of the test's own and `:oci_registry_url` at the stub, each
   through `Prima.Test.Env`, and answers the context: `registry` (its
   host and port), `agent` (the stub's state), callers `a` and `b` holding
-  push tokens `tok_a` and `tok_b` for the `alice` namespace and an
-  `anonymous` one, and the served release's `wasm`, `wasm_digest`, `wit`,
-  `manifest`, `pin` and `ref`.
+  push tokens `tok_a` and `tok_b` for the `alice` namespace, and the
+  served release's `wasm`, `wasm_digest`, `wit`, `manifest` and `pin`.
 
   It answers as cyfr.run does: a read (GET, HEAD) is served with no
   token, and one that carries any is refused 401, as the registry refuses
@@ -30,10 +29,8 @@ defmodule Cyfr.Test.RegistryStub do
 
   import ExUnit.Callbacks, only: [on_exit: 1, start_supervised!: 1, start_supervised!: 2]
 
-  alias Compendium.OCI.{Cache, Reference}
+  alias Compendium.OCI.Cache
   alias Compendium.Registry.CredentialStore
-
-  @repo "alice/r/pinned"
 
   defmodule Server do
     @moduledoc false
@@ -225,13 +222,11 @@ defmodule Cyfr.Test.RegistryStub do
      agent: agent,
      a: a,
      b: b,
-     anonymous: caller("oci_stub_anonymous"),
      wasm: wasm,
      wasm_digest: wasm_digest,
      wit: wit,
      manifest: manifest_json,
-     pin: pin,
-     ref: %Reference{registry: registry, repository: @repo, tag: "1.0.0"}}
+     pin: pin}
   end
 
   @doc """
