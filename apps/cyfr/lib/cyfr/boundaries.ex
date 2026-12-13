@@ -1509,9 +1509,10 @@ defmodule Cyfr.Boundaries do
     %{
       from: "PrismWeb.AquaPanelLive",
       into: "Arca.ThreadStorage",
-      functions: [:adjacent_day, :day, :get, :messages, :unread],
+      functions: [:adjacent_day, :day, :day_title, :get, :messages, :unread],
       reason:
-        "the panel reads today's daily thread without making it, the day a step either " <>
+        "the panel reads today's daily thread without making it, names today by the title " <>
+          "its making writes before the thread exists, the day a step either " <>
           "way, the thread a destination names, today's unread count and, once, the rows " <>
           "of today's thread past the person's read mark when its announcement is how the " <>
           "closed panel learns of it, so the line that made it floats, all under the " <>
@@ -2178,6 +2179,10 @@ defmodule Cyfr.Boundaries do
       # (`Compendium.frame_version/2`) and Aqua's card read, placed by
       # Aqua's `threads.page`.
       page: 3,
+      # The people the door admits, read by the panel in its own process,
+      # which holds each id behind a ref it draws (the operation answers
+      # names alone).
+      people_here: 2,
       people_in_threads_with: 2,
       post: 6,
       # Aqua's `threads.search` of the chat a question was asked beside.
