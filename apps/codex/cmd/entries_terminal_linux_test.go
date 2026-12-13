@@ -59,3 +59,43 @@ func TestPullAndFork_AtATerminalSendTheBareReference(t *testing.T) {
 		})
 	}
 }
+
+// At a terminal, inspect of a reference with no version takes the newest
+// version this athanor holds of that publisher's entry: it asks the local
+// list, never the search, which may reach the registry and name a version
+// not held.
+func TestInspect_AtATerminalTakesTheNewestVersionHeld(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CYFR_TOKEN", "cyfr-test-session")
+	forgetFlags(t, "inspect")
+	srv := newLookupServer(t, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text",`+
+		`"text":"{\"entries\":[{\"entry_ref\":\"r:acme.weather:1.0.0\"},{\"entry_ref\":\"r:acme.weather:2.0.0\"},`+
+		`{\"entry_ref\":\"r:another.weather:3.0.0\"}]}"}]}}`)
+	onATerminal(t)
+
+	if err := runAtTerminal(context.Background(), "inspect", "r:acme.weather", "--url", srv.URL); err != nil {
+		t.Fatalf("cyfr inspect at a terminal: %v", err)
+	}
+	requests := srv.requests()
+	if len(requests) != 2 {
+		t.Fatalf("the server was asked %d times, want the list and the inspect: %v", len(requests), requests)
+	}
+	sent := make([]map[string]any, len(requests))
+	for i, body := range requests {
+		var req struct {
+			Params struct {
+				Arguments map[string]any `json:"arguments"`
+			} `json:"params"`
+		}
+		if err := json.Unmarshal([]byte(body), &req); err != nil {
+			t.Fatalf("unreadable request: %v", err)
+		}
+		sent[i] = req.Params.Arguments
+	}
+	if sent[0]["action"] != "list" || sent[0]["kind"] != "r" {
+		t.Errorf("the lookup sent %v, want the list of reagents held", sent[0])
+	}
+	if sent[1]["action"] != "inspect" || sent[1]["reference"] != "r:acme.weather:2.0.0" {
+		t.Errorf("inspect sent %v, want the newest version held, r:acme.weather:2.0.0", sent[1])
+	}
+}
