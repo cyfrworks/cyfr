@@ -1475,6 +1475,10 @@ async function stepAquaDocked(page, name, viewport) {
     await page.waitForSelector("#settings-overlay", { state: "detached", timeout: 15_000 });
   }
 
+  // Beside the open panel, the pages and the shelf whose controls it once
+  // covered: no control is under it, cut off or out of reach.
+  const beside = hand ? null : await besideDocked(page);
+
   await page.locator("#aqua-panel-close").click();
   await page.waitForSelector("#aqua-panel-sheet", { state: "detached" });
   await painted();
@@ -1486,15 +1490,139 @@ async function stepAquaDocked(page, name, viewport) {
     : p !== null && p.right === open.width && p.top === open.topbar.bottom && p.bottom === open.height &&
       open.area.right === p.left && open.shelf.right <= p.left && reach.gear && reach.button &&
       settings !== null && settings.page !== null && settings.page.right <= p.left && settings.close &&
-      settings.side_menu !== "flex";
+      settings.side_menu !== "flex" && beside.held;
   const held = closed.area.right === closed.width && docked && after.area.right === after.width;
   note("aqua_docked", name, held, {
     viewport: `${viewport.width}x${viewport.height}`,
     closed: { area_right: closed.area.right },
     open: { panel: p, area_right: open.area.right, shelf_right: open.shelf && open.shelf.right, top_bar_bottom: open.topbar && open.topbar.bottom, reached: reach },
     settings,
+    beside: beside && beside.detail,
     closed_again: { area_right: after.area.right },
   });
+}
+
+// Each control under `root` (a selector) that the page draws, scrolled to
+// as a person would scroll to it: its name and whether the browser's hit
+// test at its middle finds it; and whether the page (the closest element
+// that scrolls) scrolls sideways. A control the hit test misses is under
+// something, the panel or a part of its own page, or cut off.
+const reachedUnder = (page, root, selector) => page.evaluate(([rootSel, sel]) => {
+  const scope = document.querySelector(rootSel);
+  if (!scope) return null;
+  const name = (e) => (e.getAttribute("aria-label") || e.textContent.trim() || e.tagName).slice(0, 40);
+  const shown = [...scope.querySelectorAll(sel)].filter((e) => e.getClientRects().length > 0 && e.offsetWidth > 1 && e.offsetHeight > 1);
+  const controls = shown.map((e) => {
+    e.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+    const r = e.getBoundingClientRect();
+    const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return { control: name(e), hit: !!(at && (at === e || e.contains(at))) };
+  });
+  const main = scope.closest("#settings-overlay") && document.querySelector("#settings-overlay main");
+  return { controls, sideways: main ? main.scrollWidth - main.clientWidth : 0 };
+}, [root, selector]);
+
+// Two boxes that share any area.
+const meet = (a, b) => !!a && !!b && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+
+// The Aqua page's program rows: each program, the boxes of its state's
+// words, its button's box and whether the hit test at its middle finds it.
+const programRows = (page) => page.evaluate(() => [...document.querySelectorAll("[id^=aqua-program-]")].map((row) => {
+  const box = (r) => r && { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+  const state = row.querySelector("[data-test=program-state]");
+  const range = document.createRange();
+  if (state) range.selectNodeContents(state);
+  const button = row.querySelector("button, a");
+  const b = button && button.getBoundingClientRect();
+  const at = b && document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+  return {
+    program: row.id.replace("aqua-program-", ""),
+    words: state ? [...range.getClientRects()].map(box) : [],
+    button: box(b),
+    hit: !!(at && (at === button || button.contains(at))),
+  };
+}));
+
+// Beside the docked panel, at the desk's viewport: Files with a folder of a
+// long name and a file opened in its preview, every row's actions, the
+// preview's own and the page reached, the page scrolling no way sideways;
+// the Aqua page, each program row's state clear of its button, the button
+// reached, and its prompt editor's Close, Cancel and Save reached. The file
+// is a playground page of a thread of the step's own (`playground`), which
+// no frame shows. The shelf beside the panel while a canvas has fallen back
+// is crash_fallback's (`fallenBesideDocked`).
+async function besideDocked(page) {
+  const all = (r) => !!r && r.controls.length > 0 && r.controls.every((c) => c.hit);
+  const files = await makeThread("docked-files", "t:local.canvas");
+  const wrote = await ask({ op: "playground", thread: files.id });
+  if (!wrote || typeof wrote.written !== "string") throw new Error(`the playground page was not written: ${JSON.stringify(wrote)}`);
+  const folder = wrote.written.split("/").slice(0, -1).join("/");
+  const onPage = async (path) => {
+    await page.goto(`${SHELL_URL}${path}`);
+    await page.waitForSelector("#settings-overlay main", { timeout: 30_000 });
+    await page.waitForSelector("#aqua-panel-sheet", { timeout: 30_000 });
+    await page.waitForSelector(".phx-connected", { timeout: 30_000 });
+  };
+
+  await onPage(`/files?${new URLSearchParams({ p: folder.split("/").slice(0, -1).join("/") })}`);
+  await page.waitForSelector("#files-entries");
+  const longName = await reachedUnder(page, "#files-entries", "a, button, input");
+  await onPage(`/files?${new URLSearchParams({ p: folder })}`);
+  await page.click("#files-entries [phx-click=open]");
+  await page.waitForSelector("#files-open");
+  const preview = await reachedUnder(page, "#settings-overlay main", "#files-entries :is(a, button, input), #files-open :is(a, button)");
+
+  await onPage("/aqua");
+  // The program rows at the desk's viewport and at a wider one, where the
+  // page beside the panel once kept two columns too narrow for them.
+  const viewport = page.viewportSize();
+  const programs = [];
+  for (const width of [viewport.width, 1440]) {
+    await page.setViewportSize({ width, height: viewport.height });
+    await page.waitForFunction((w) => window.innerWidth === w, width);
+    for (const row of await programRows(page)) {
+      programs.push({ width, program: row.program, hit: row.hit, clear: !row.words.some((w) => meet(w, row.button)) });
+    }
+  }
+  await page.setViewportSize(viewport);
+  await page.waitForFunction((w) => window.innerWidth === w, viewport.width);
+  await page.click("[phx-click=editor_edit_prompt]");
+  await page.waitForSelector("#prompt-editor button[type=submit]", { state: "visible" });
+  await lib.waitFor(() => page.evaluate(() => getComputedStyle(document.getElementById("prompt-editor")).opacity === "1" || null),
+    { timeoutMs: 5_000, what: "the prompt editor drawn" });
+  const editor = await reachedUnder(page, "#prompt-editor", "button");
+  await page.locator("#prompt-editor button", { hasText: "Cancel" }).click();
+  await page.waitForSelector("#prompt-editor", { state: "detached" });
+
+  await openShell(page);
+  await page.waitForSelector("#aqua-panel-sheet");
+  await showCanvas(page, "start");
+  await archiveThread(page, "docked-files");
+
+  const held = all(longName) && longName.sideways <= 0 && all(preview) && preview.sideways <= 0 &&
+    programs.length > 0 && programs.every((r) => r.hit && r.clear) && all(editor);
+  return { held, detail: { files: { long_name: longName, preview }, aqua: { programs, prompt_editor: editor } } };
+}
+
+// Beside Aqua's docked panel while a canvas has fallen back (crash_fallback,
+// on the desk): the fallback's line standing and `window`, canvas-full's,
+// minimised from its title bar: its chip on the shelf and each of the
+// line's offers reached. The window comes back from its chip and the panel
+// closes after.
+async function fallenBesideDocked(page, window) {
+  const all = (r) => !!r && r.controls.length > 0 && r.controls.every((c) => c.hit);
+  await page.locator("#aqua-panel-button").click();
+  await page.waitForSelector("#aqua-panel-sheet");
+  await page.click(`[data-canvas-frame="${window.id}"] [data-canvas-action="minimise"]`);
+  const chip = '#canvas-shelf-apps [data-canvas-minimised="true"]';
+  await lib.waitFor(async () => ((await page.$$(chip)).length === 1 ? true : null), { timeoutMs: 15_000, what: "canvas-full minimised on the shelf" });
+  const shelf = await reachedUnder(page, "#canvas-shelf", "[data-canvas-shelf-app]");
+  const offers = await reachedUnder(page, "#system-layer-desktop-notice", "button");
+  await page.$eval(chip, (b) => b.click());
+  await lib.waitFor(async () => ((await page.$$(chip)).length === 0 ? true : null), { timeoutMs: 15_000, what: "canvas-full restored from its chip" });
+  await page.locator("#aqua-panel-close").click();
+  await page.waitForSelector("#aqua-panel-sheet", { state: "detached" });
+  return { held: all(shelf) && all(offers), shelf, offers };
 }
 
 // A row of the list of threads pressed: on the desk the list stands beside
@@ -3039,8 +3167,10 @@ async function stepValidationFailures(page, name) {
 // frame dies, not when its page throws), and no `failed` reaches the shell.
 // The shipped canvas shows in its place, the window over it on the desk
 // stays open, the same frame, and Aqua is as it was; one line offers to try
-// again and the kept version. Restoring the kept version restores it, the
-// line goes, and the kept version opens.
+// again and the kept version. On the desk, with Aqua's panel docked and the
+// window minimised, its chip and the line's offers stay in reach
+// (`fallenBesideDocked`). Restoring the kept version restores it, the line
+// goes, and the kept version opens.
 async function stepCrashFallback(page, name, viewport) {
   const written = await ask({ op: "write", canvas: "canvas-broken", kind: "broken-crash", desktop: { feeds: ["broken-crash"] } });
   if (!OK(written)) throw new Error(`canvas.write refused canvas-broken: ${JSON.stringify(written)}`);
@@ -3093,6 +3223,7 @@ async function stepCrashFallback(page, name, viewport) {
   const windowAfter = desk ? await shownWindow(page) : null;
   const aquaAfter = await aquaState(page);
   const kept = line.offers.find((o) => o.offer === "kept");
+  const docked = desk ? await fallenBesideDocked(page, windowAfter) : null;
   await page.click('#system-layer-desktop-notice button[phx-value-offer="kept"]');
   await lib.waitFor(async () => ((await notice(page)) === null ? true : null), { timeoutMs: 20_000, what: "the fallback's notice gone" });
   const shown = await showCanvas(page, "crash");
@@ -3109,6 +3240,7 @@ async function stepCrashFallback(page, name, viewport) {
       line.text.startsWith("Your canvas stopped. Showing the standard one.") && inStrip &&
       !!kept && kept.label === "Restore the last working one" && line.offers.map((o) => o.offer).join(",") === "retry,kept" &&
       drawn.headings.includes(LAUNCHERS) && windowKept && JSON.stringify(aquaAfter) === JSON.stringify(aquaBefore) &&
+      (!desk || (docked !== null && docked.held)) &&
       restored.working === before.working && restored.kept === written.ok.version && text === `broken ${before.working}`,
     {
       activated: { version: written.ok.version, working: activated.working, kept: activated.kept, validation_readies: receiptsOf(marks, from, null, "ready").length },
@@ -3116,6 +3248,7 @@ async function stepCrashFallback(page, name, viewport) {
       fallback_strip: { in_the_shelf_strip: inStrip, nothing_over_it: strip && strip.hit.notice, controls_under_it: under, boxes: s, controls },
       fallback: { line: line.text, offers: line.offers.map((o) => o.offer), kept_offer: kept && kept.label, in_place: drawn.headings.slice(0, 3), window: desk ? { before: windowBefore, after: windowAfter, kept: windowKept } : "none in the hand", aqua: { before: aquaBefore, after: aquaAfter } },
       restored: { working: restored.working, kept: restored.kept, opened: text },
+      beside_docked: docked,
     });
 }
 
