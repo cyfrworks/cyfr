@@ -758,9 +758,18 @@ defmodule PrismWeb.McpServersLive do
         <div :if={!@loading && !@unread && @rows == []} class="py-8">
           <.empty_state message="No MCP servers yet" />
         </div>
-        <div :if={!@loading && @rows != []} class="overflow-x-auto">
-          <table class="min-w-full divide-y divide-gray-800" id="mcp-servers">
-            <thead>
+        <div :if={!@loading && @rows != []}>
+          <%!-- A table only while the page (its main, a size container)
+               holds its four columns, never by the window's width: beside
+               Aqua's docked panel a wide screen's page is narrow. Narrower,
+               a row is a grid: its name and address over its state and
+               tools, Settings beside them, and its Settings flow under it,
+               so nothing scrolls sideways. --%>
+          <table
+            class="block w-full divide-y divide-gray-800 @2xl:table @2xl:min-w-full"
+            id="mcp-servers"
+          >
+            <thead class="hidden @2xl:table-header-group">
               <tr>
                 <th class="px-4 py-3 text-left text-xs font-medium text-gray-500">MCP server</th>
                 <th class="px-4 py-3 text-left text-xs font-medium text-gray-500">State</th>
@@ -768,25 +777,36 @@ defmodule PrismWeb.McpServersLive do
                 <th class="px-4 py-3"><span class="sr-only">Actions</span></th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-gray-800">
+            <tbody class="block divide-y divide-gray-800 @2xl:table-row-group">
               <%= for row <- @rows do %>
-                <tr data-test="mcp-row" data-name={row[:name]} data-kind={row[:kind]}>
-                  <td class="px-4 py-3 text-sm">
+                <tr
+                  class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 py-2 @2xl:table-row @2xl:py-0"
+                  data-test="mcp-row"
+                  data-name={row[:name]}
+                  data-kind={row[:kind]}
+                >
+                  <td class="col-start-1 row-start-1 min-w-0 px-4 py-1 text-sm @2xl:py-3">
                     <span class="font-medium text-gray-100 break-words">{row[:name]}</span>
                     <span class="block text-xs text-gray-500 break-all" data-test="where">
                       {where(row)}
                     </span>
                   </td>
-                  <td class="px-4 py-3 text-sm" data-test="status">
+                  <td
+                    class="col-start-1 row-start-2 inline-block px-4 py-1 text-sm @2xl:table-cell @2xl:py-3"
+                    data-test="status"
+                  >
                     <.badge :if={row[:enabled] == false} color="gray">disabled</.badge>
                     <.badge :if={row[:enabled] != false} color={status_color(row[:status])}>
                       {row[:status] || "unknown"}
                     </.badge>
                   </td>
-                  <td class="px-4 py-3 text-sm text-gray-400" data-test="tool-count">
+                  <td
+                    class="col-start-1 row-start-3 px-4 pb-1 text-xs text-gray-400 before:mr-1 before:text-gray-500 before:content-['Tools'] @2xl:py-3 @2xl:text-sm @2xl:before:content-none"
+                    data-test="tool-count"
+                  >
                     {row[:tool_count] || "—"}
                   </td>
-                  <td class="px-4 py-3 text-right">
+                  <td class="col-start-2 row-span-3 row-start-1 self-center px-4 py-1 text-right @2xl:py-3">
                     <.button
                       variant="ghost"
                       size="sm"
@@ -801,10 +821,10 @@ defmodule PrismWeb.McpServersLive do
                 </tr>
                 <tr
                   :if={@expanded_name == row[:name]}
-                  class="bg-gray-900/60"
+                  class="block bg-gray-900/60 @2xl:table-row"
                   data-settings={row[:name]}
                 >
-                  <td colspan="4" class="px-4 py-4">
+                  <td colspan="4" class="block min-w-0 px-4 py-4 @2xl:table-cell">
                     <.row_settings
                       row={row}
                       detail={@detail}
@@ -848,9 +868,9 @@ defmodule PrismWeb.McpServersLive do
         <div class="space-y-1">
           <div
             :for={tool <- @detail[:tools] || []}
-            class="flex items-baseline gap-2 text-sm px-2 py-1 rounded bg-gray-800/50"
+            class="flex min-w-0 items-baseline gap-2 text-sm px-2 py-1 rounded bg-gray-800/50"
           >
-            <span class="font-mono text-blue-400">{tool["name"]}</span>
+            <span class="font-mono text-blue-400 break-all">{tool["name"]}</span>
             <span class="text-gray-500 text-xs truncate">{tool["description"]}</span>
           </div>
         </div>

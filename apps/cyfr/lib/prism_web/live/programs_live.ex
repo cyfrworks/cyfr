@@ -1316,32 +1316,38 @@ defmodule PrismWeb.ProgramsLive do
         <div :if={!@loading && !@servers_unread && @servers == []} class="py-8">
           <.empty_state message="No programs yet" />
         </div>
-        <div :if={!@loading && @servers != []} class="overflow-x-auto">
-          <table class="block w-full divide-y divide-gray-800 md:table md:min-w-full" id="programs">
-            <%!-- Below the medium width a row is a grid: its name over its
-                 state, its buttons beside them, who uses it and its memory
-                 under both. --%>
-            <thead class="hidden md:table-header-group">
+        <div :if={!@loading && @servers != []}>
+          <table
+            class="block w-full divide-y divide-gray-800 @4xl:table @4xl:min-w-full"
+            id="programs"
+          >
+            <%!-- A table only while the page (its main, a size container)
+                 holds its five columns, never by the window's width: beside
+                 Aqua's docked panel a wide screen's page is narrow. Narrower,
+                 a row is a grid: its name over its state, its buttons beside
+                 them, who uses it and its memory under both, and its
+                 Settings flow under it, so nothing scrolls sideways. --%>
+            <thead class="hidden @4xl:table-header-group">
               <tr>
                 <th class="px-4 py-3 text-left text-xs font-medium text-gray-500">Program</th>
-                <th class="hidden px-4 py-3 text-left text-xs font-medium text-gray-500 md:table-cell">
+                <th class="hidden px-4 py-3 text-left text-xs font-medium text-gray-500 @4xl:table-cell">
                   Used by
                 </th>
                 <th class="px-4 py-3 text-left text-xs font-medium text-gray-500">State</th>
-                <th class="hidden px-4 py-3 text-left text-xs font-medium text-gray-500 md:table-cell">
+                <th class="hidden px-4 py-3 text-left text-xs font-medium text-gray-500 @4xl:table-cell">
                   Memory
                 </th>
                 <th class="px-4 py-3"><span class="sr-only">Actions</span></th>
               </tr>
             </thead>
-            <tbody class="block divide-y divide-gray-800 md:table-row-group">
+            <tbody class="block divide-y divide-gray-800 @4xl:table-row-group">
               <%= for server <- @servers do %>
                 <tr
-                  class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 py-2 md:table-row md:py-0"
+                  class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 py-2 @4xl:table-row @4xl:py-0"
                   data-test="program-row"
                   data-name={server[:name]}
                 >
-                  <td class="col-start-1 row-start-1 px-4 py-1 text-sm md:py-3">
+                  <td class="col-start-1 row-start-1 px-4 py-1 text-sm @4xl:py-3">
                     <span class="font-medium text-gray-100 break-words" data-test="program-name">
                       {title(server)}
                     </span>
@@ -1356,7 +1362,7 @@ defmodule PrismWeb.ProgramsLive do
                   <%!-- Stacked, who uses it and its memory are the row's third
                         line, each named, since no header stands above them. --%>
                   <td
-                    class="col-start-1 row-start-3 px-4 pb-2 text-xs text-gray-400 before:mr-1 before:text-gray-500 before:content-['Used_by'] md:py-3 md:text-sm md:before:content-none"
+                    class="col-start-1 row-start-3 px-4 pb-2 text-xs text-gray-400 before:mr-1 before:text-gray-500 before:content-['Used_by'] @4xl:py-3 @4xl:text-sm @4xl:before:content-none"
                     data-test="used-by"
                   >
                     {used_by(server)}
@@ -1368,7 +1374,7 @@ defmodule PrismWeb.ProgramsLive do
                         so it says only that it runs, while it does, or
                         that it is disabled. --%>
                   <td
-                    class="col-start-1 row-start-2 px-4 py-1 text-sm md:py-3 md:whitespace-nowrap"
+                    class="col-start-1 row-start-2 px-4 py-1 text-sm @4xl:py-3 @4xl:whitespace-nowrap"
                     data-test="status"
                   >
                     <span
@@ -1399,13 +1405,13 @@ defmodule PrismWeb.ProgramsLive do
                     </span>
                   </td>
                   <td
-                    class="col-start-2 row-start-3 px-4 pb-2 text-right text-xs text-gray-400 whitespace-nowrap before:mr-1 before:text-gray-500 before:content-['Memory'] md:py-3 md:text-left md:text-sm md:before:content-none"
+                    class="col-start-2 row-start-3 px-4 pb-2 text-right text-xs text-gray-400 whitespace-nowrap before:mr-1 before:text-gray-500 before:content-['Memory'] @4xl:py-3 @4xl:text-left @4xl:text-sm @4xl:before:content-none"
                     data-test="memory-used"
                   >
                     {memory_of(@memory, server[:name])}
                   </td>
-                  <td class="col-start-2 row-span-2 row-start-1 self-center px-4 py-1 md:py-3">
-                    <div class="flex flex-col items-end gap-1 whitespace-nowrap md:flex-row md:flex-wrap md:items-center md:justify-end md:gap-2">
+                  <td class="col-start-2 row-span-2 row-start-1 self-center px-4 py-1 @4xl:py-3">
+                    <div class="flex flex-col items-end gap-1 whitespace-nowrap @4xl:flex-row @4xl:flex-wrap @4xl:items-center @4xl:justify-end @4xl:gap-2">
                       <SetUpComponent.row_button
                         :if={program = brain_program(server)}
                         program={program}
@@ -1438,10 +1444,10 @@ defmodule PrismWeb.ProgramsLive do
                 </tr>
                 <tr
                   :if={@expanded_name == server[:name]}
-                  class="block bg-gray-900/60 md:table-row"
+                  class="block bg-gray-900/60 @4xl:table-row"
                   data-settings={server[:name]}
                 >
-                  <td colspan="5" class="block px-4 py-4 md:table-cell">
+                  <td colspan="5" class="block px-4 py-4 @4xl:table-cell">
                     <.row_settings
                       server={server}
                       detail={@detail}
@@ -1494,12 +1500,12 @@ defmodule PrismWeb.ProgramsLive do
           <div class="divide-y divide-gray-800 border-t border-gray-800">
             <div
               :for={brain <- unlisted(@servers)}
-              class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-3 sm:grid-cols-[12rem_minmax(0,1fr)_auto]"
+              class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-3 @xl:grid-cols-[12rem_minmax(0,1fr)_auto]"
               data-test="known-program"
               data-name={brain.name}
             >
               <span class="text-sm font-medium text-gray-100">{brain.title}</span>
-              <span class="order-last col-span-2 text-xs text-gray-400 sm:order-none sm:col-span-1">
+              <span class="order-last col-span-2 text-xs text-gray-400 @xl:order-none @xl:col-span-1">
                 {SetUpComponent.need(brain)}
               </span>
               <.button
@@ -1514,9 +1520,9 @@ defmodule PrismWeb.ProgramsLive do
               </.button>
             </div>
             <p class="pt-3 pb-1 text-xs text-gray-500">Something else</p>
-            <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-3 sm:grid-cols-[12rem_minmax(0,1fr)_auto]">
+            <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-3 @xl:grid-cols-[12rem_minmax(0,1fr)_auto]">
               <span class="text-sm font-medium text-gray-100">A program of your own</span>
-              <span class="order-last col-span-2 text-xs text-gray-400 sm:order-none sm:col-span-1">
+              <span class="order-last col-span-2 text-xs text-gray-400 @xl:order-none @xl:col-span-1">
                 you give its command, folder, hosts and environment
               </span>
               <.button
@@ -1668,7 +1674,7 @@ defmodule PrismWeb.ProgramsLive do
         {warning}
       </div>
       <dl
-        class="grid grid-cols-2 gap-x-6 gap-y-1 text-xs md:grid-cols-4"
+        class="grid grid-cols-2 gap-x-6 gap-y-1 text-xs @2xl:grid-cols-4"
         data-test="program-settings"
       >
         <dt class="text-gray-500">Disk bound</dt>
@@ -1684,7 +1690,7 @@ defmodule PrismWeb.ProgramsLive do
             else: "a fresh one each run"}
         </dd>
         <dt class="text-gray-500">Hosts</dt>
-        <dd class="font-mono text-gray-300" data-test="program-hosts">
+        <dd class="font-mono text-gray-300 break-all" data-test="program-hosts">
           {hosts_shown(config(@detail)["hosts"])}
         </dd>
       </dl>
@@ -1744,9 +1750,9 @@ defmodule PrismWeb.ProgramsLive do
         <div class="space-y-1">
           <div
             :for={tool <- @detail[:tools] || []}
-            class="flex items-baseline gap-2 text-sm px-2 py-1 rounded bg-gray-800/50"
+            class="flex min-w-0 items-baseline gap-2 text-sm px-2 py-1 rounded bg-gray-800/50"
           >
-            <span class="font-mono text-blue-400">{tool["name"]}</span>
+            <span class="font-mono text-blue-400 break-all">{tool["name"]}</span>
             <span class="text-gray-500 text-xs truncate">{tool["description"]}</span>
           </div>
         </div>
@@ -1949,7 +1955,7 @@ defmodule PrismWeb.ProgramsLive do
   # A program's settings beside its name, command and talk.
   defp program_fields(assigns) do
     ~H"""
-    <div class="grid gap-3 md:grid-cols-2">
+    <div class="grid gap-3 @2xl:grid-cols-2">
       <div>
         <label class="block text-xs text-gray-500 uppercase mb-1">Folder</label>
         <select

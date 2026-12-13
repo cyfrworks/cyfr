@@ -2855,7 +2855,7 @@ defmodule PrismWeb.ProgramsLiveTest do
              |> Enum.join(" ") =~ "Terminal " <> opened
     end
 
-    test "below the medium width a row is its name and kind, its state, its buttons, and who " <>
+    test "below the table's width a row is its name and kind, its state, its buttons, and who " <>
            "uses it and its memory, each named",
          %{conn: conn, athanor: athanor} do
       _row = driven_row!(athanor)
@@ -2896,15 +2896,15 @@ defmodule PrismWeb.ProgramsLiveTest do
           |> String.split()
 
         assert "before:content-['#{name}']" in class
-        assert "md:before:content-none" in class
+        assert "@4xl:before:content-none" in class
       end
 
-      # What is hidden shows again from the medium width.
+      # What is hidden shows again once the page holds the table.
       for selector <- ["thead th", ~s(tr[data-name="claude"] td)],
           cell <- LazyHTML.query(list, selector),
           class = hd(LazyHTML.attribute(cell, "class")),
           class =~ "hidden" do
-        assert class =~ "md:table-cell"
+        assert class =~ "@4xl:table-cell"
       end
 
       # The kind stands under the name there.
