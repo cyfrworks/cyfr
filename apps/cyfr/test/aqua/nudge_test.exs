@@ -783,21 +783,21 @@ defmodule Aqua.NudgeTest do
         cards: [%{"title" => "Which account?", "asks" => "words"}]
       })
 
-    {:ok, _} =
-      TurnStorage.report_workspace(actor(ctx), turn.id, "done", %{
-        fence: turn.fence,
-        summary: "Asked which account."
-      })
-
-    # Under its athanor's standing, as a start stamps a turn: its end
-    # writes under the stamp.
+    # Running under its athanor's standing, as a start stamps a turn: a
+    # running turn reports, and its end writes under the stamp.
     {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
 
     {1, _} =
       Arca.Repo.update_all(
         from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
-        set: [athanor_generation: grant.generation]
+        set: [status: "running", athanor_generation: grant.generation]
       )
+
+    {:ok, _} =
+      TurnStorage.report_workspace(actor(ctx), turn.id, "done", %{
+        fence: turn.fence,
+        summary: "Asked which account."
+      })
 
     {:ok, current} = Tape.turn(ctx, turn.id)
     {:ok, _} = Tape.finish(ctx, current, "completed")
@@ -822,8 +822,7 @@ defmodule Aqua.NudgeTest do
         created_by: ctx.user_id,
         kind: "workspace",
         title: title,
-        workspace_state: state,
-        workspace_outcome: if(state != "open", do: state)
+        workspace_state: state
       })
 
     {:ok, _opening} =

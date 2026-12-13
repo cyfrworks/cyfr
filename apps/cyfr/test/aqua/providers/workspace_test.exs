@@ -745,7 +745,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       assert {:ok, %{workspace_state: "done"}} =
                Tape.report_workspace(ctx, turn, "done", %{summary: "Done."})
 
-      assert {:error, {:workspace_state, "done"}} =
+      assert {:error, :reported} =
                Tape.report_workspace(ctx, turn, "done", %{summary: "again"})
 
       assert [%{snapshot: %{"outcome" => "done", "summary" => "Done."}}] =
@@ -1251,7 +1251,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       assert {:ok, %{"applied" => 1}} = drain(ctx)
       [%{turn_id: turn_id}] = Enum.filter(rows(ctx, workspace.id), &(&1.kind == "opening"))
       await_status(ctx, turn_id, "completed")
-      assert %{workspace_state: "done", workspace_outcome: "done"} = thread(ctx, workspace.id)
+      assert %{workspace_state: "done"} = thread(ctx, workspace.id)
 
       # The report's delivery wakes Aqua's daily turn, which writes the
       # follow-up into the workspace thread as its own line.
@@ -1266,14 +1266,15 @@ defmodule Aqua.Providers.WorkspaceTest do
       assert [_, %{sent_by: "aqua", author: "aqua"}] =
                Enum.filter(rows(ctx, workspace.id), &(&1.kind == "opening"))
 
-      assert %{workspace_outcome: "done"} = thread(ctx, workspace.id)
+      # Aqua's follow-up waits for its turn: work that can run.
+      assert %{workspace_state: "open"} = thread(ctx, workspace.id)
 
       assert {:ok, %{"applied" => 1}} = drain(ctx)
       [_, %{turn_id: follow_up}] = Enum.filter(rows(ctx, workspace.id), &(&1.kind == "opening"))
       await_status(ctx, follow_up, "completed")
 
       refute TurnStorage.at_work?(actor(ctx), workspace.id)
-      assert %{workspace_state: "done", workspace_outcome: "done"} = thread(ctx, workspace.id)
+      assert %{workspace_state: "done"} = thread(ctx, workspace.id)
     end
   end
 

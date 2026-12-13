@@ -4162,7 +4162,7 @@ defmodule Aqua.CrewTest do
         from(t in Arca.Schemas.Thread,
           where: t.athanor_id == ^ctx.athanor_id and t.id == ^workspace.id
         )
-        |> Arca.Repo.update_all(set: [workspace_state: "done", workspace_outcome: "done"])
+        |> Arca.Repo.update_all(set: [workspace_state: "done"])
 
       :ok
     end

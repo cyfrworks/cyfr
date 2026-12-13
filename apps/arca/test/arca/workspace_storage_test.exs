@@ -69,6 +69,12 @@ defmodule Arca.WorkspaceStorageTest do
         turn: %{agent: thread.agent || "aqua", requested_by: actor.user_id, origin: :interactive}
       })
 
+    start!(actor, turn)
+  end
+
+  # An accepted turn started under its athanor's standing: a running
+  # turn, which alone reports its work.
+  defp start!(actor, turn) do
     {:ok, started} =
       TurnStorage.start(actor, turn.id, %{
         grant: Arca.Test.Actor.grant(actor.athanor_id),
@@ -229,7 +235,7 @@ defmodule Arca.WorkspaceStorageTest do
     [first, second] =
       for %{kind: "opening"} = row <- Threads.messages(actor, workspace.id), do: row
 
-    one = opening_turn!(actor, workspace, first)
+    one = start!(actor, opening_turn!(actor, workspace, first))
 
     {:ok, %{workspace_state: "open"}} =
       TurnStorage.report_workspace(actor, one.id, "done", %{
@@ -247,7 +253,7 @@ defmodule Arca.WorkspaceStorageTest do
              })
 
     finish!(actor, one)
-    two = opening_turn!(actor, workspace, second)
+    two = start!(actor, opening_turn!(actor, workspace, second))
 
     {:ok, %{workspace_state: "done"}} =
       TurnStorage.report_workspace(actor, two.id, "done", %{
@@ -413,7 +419,8 @@ defmodule Arca.WorkspaceStorageTest do
   defp stop!(actor, workspace),
     do: TurnStorage.stop_work(actor, workspace.id, Map.put(@grant, :error, "stopped"))
 
-  defp outcome(actor, id), do: elem(Threads.get(actor, id), 1).workspace_outcome
+  # How the turn ended its room's work, on its own row.
+  defp ended_as(actor, turn), do: elem(TurnStorage.get(actor, turn.id), 1).ended_as
 
   defp open_turns(actor, thread_id) do
     {:ok, turns} = TurnStorage.open_turns(actor, thread_id)
@@ -444,8 +451,8 @@ defmodule Arca.WorkspaceStorageTest do
     assert %{"outcome" => "done", "turn_id" => turn_id} = snapshot
     assert turn_id == turn.id
 
-    # Its work ended, the thread takes no second report.
-    assert {:error, {:workspace_state, "done"}} =
+    # The turn reported, read from its own row: it takes no second report.
+    assert {:error, :reported} =
              TurnStorage.report_workspace(actor, turn.id, "done", %{fence: turn.fence})
 
     {:ok, _} = ended!(actor, turn, "completed")
@@ -502,7 +509,6 @@ defmodule Arca.WorkspaceStorageTest do
 
     again = running!(actor, workspace)
     assert state(actor, workspace.id) == "open"
-    assert outcome(actor, workspace.id) == nil
 
     {:ok, _} = TurnStorage.report_workspace(actor, again.id, "done", %{fence: again.fence})
     {:ok, _} = ended!(actor, again, "completed")
@@ -518,7 +524,7 @@ defmodule Arca.WorkspaceStorageTest do
     {:ok, _} = ended!(actor, turn, "completed")
     assert state(actor, first.id) == "done"
     answer = running!(actor, first)
-    assert outcome(actor, first.id) == nil
+    assert state(actor, first.id) == "open"
     {:ok, _} = ended!(actor, answer, "completed")
     assert state(actor, first.id) == "open"
 
@@ -667,7 +673,7 @@ defmodule Arca.WorkspaceStorageTest do
          %{actor: actor, daily: daily} do
       workspace = open!(actor, daily)
       [opening] = Threads.messages(actor, workspace.id)
-      reported = opening_turn!(actor, workspace, opening)
+      reported = start!(actor, opening_turn!(actor, workspace, opening))
 
       {:ok, _} =
         TurnStorage.report_workspace(actor, reported.id, "done", %{
@@ -731,7 +737,6 @@ defmodule Arca.WorkspaceStorageTest do
 
       assert {:ok, %{cancelled: []}} = stop!(actor, workspace)
       assert state(actor, workspace.id) == "done"
-      assert outcome(actor, workspace.id) == "done"
     end
 
     test "the person's post after a stop is new work", %{actor: actor, daily: daily} do
@@ -740,7 +745,6 @@ defmodule Arca.WorkspaceStorageTest do
 
       _again = running!(actor, workspace)
       assert state(actor, workspace.id) == "open"
-      assert outcome(actor, workspace.id) == nil
     end
 
     test "only a workspace thread's work is stopped this way", %{actor: actor, daily: daily} do
@@ -915,7 +919,7 @@ defmodule Arca.WorkspaceStorageTest do
              })
 
     assert {:ok, %{status: "error"}} = Threads.get_message(actor, opening.id)
-    assert outcome(actor, workspace.id) == "done"
+    assert state(actor, workspace.id) == "done"
     assert report_outcomes(actor) == ["done"]
   end
 
@@ -934,7 +938,7 @@ defmodule Arca.WorkspaceStorageTest do
              })
 
     assert {:ok, _} = ended!(actor, newer, "completed")
-    assert outcome(actor, workspace.id) == "done"
+    assert ended_as(actor, newer) == "done"
 
     assert {:ok, _} =
              TurnStorage.refuse_opening(actor, workspace.id, opening.id, %{
@@ -944,7 +948,6 @@ defmodule Arca.WorkspaceStorageTest do
              })
 
     assert state(actor, workspace.id) == "done"
-    assert outcome(actor, workspace.id) == "done"
   end
 
   test "an answer to a request the stop ended opens no turn after new work reopens the thread",
@@ -1013,7 +1016,7 @@ defmodule Arca.WorkspaceStorageTest do
       })
 
     {:ok, _} = ended!(actor, turn, "completed")
-    assert outcome(actor, workspace.id) == "done"
+    assert ended_as(actor, turn) == "done"
 
     {:ok, _} =
       TurnStorage.refuse_opening(actor, workspace.id, opening.id, %{
@@ -1022,7 +1025,6 @@ defmodule Arca.WorkspaceStorageTest do
         origin: "interactive"
       })
 
-    assert outcome(actor, workspace.id) == "done"
     assert state(actor, workspace.id) == "done"
     assert report_outcomes(actor) == ["done"]
   end
@@ -1056,7 +1058,7 @@ defmodule Arca.WorkspaceStorageTest do
     )
     |> Arca.Repo.update_all(set: [inserted_at: DateTime.add(opening.inserted_at, -300, :second)])
 
-    assert outcome(actor, workspace.id) == nil
+    assert state(actor, workspace.id) == "open"
 
     {:ok, _} =
       TurnStorage.refuse_opening(actor, workspace.id, opening.id, %{
@@ -1065,7 +1067,6 @@ defmodule Arca.WorkspaceStorageTest do
         origin: "interactive"
       })
 
-    assert outcome(actor, workspace.id) == "error"
     assert state(actor, workspace.id) == "error"
     assert report_outcomes(actor) == ["done", "error"]
   end
@@ -1098,10 +1099,10 @@ defmodule Arca.WorkspaceStorageTest do
       {:ok, _} = ended!(actor, turn, "cancelled")
 
       {:ok, _} = refuse(actor, first, older)
-      assert outcome(actor, first.id) == nil
+      assert state(actor, first.id) == "open"
       assert records(actor, "workspace_report") == []
       {:ok, _} = refuse(actor, first, newer)
-      assert outcome(actor, first.id) == "error"
+      assert state(actor, first.id) == "error"
       assert report_outcomes(actor) == ["error"]
 
       # The newer refused first, then the older: its refusal is past.
@@ -1124,10 +1125,10 @@ defmodule Arca.WorkspaceStorageTest do
       {stopped, turn} = at_work!(actor, daily)
       waiting = asked_again!(actor, daily, stopped)
       {:ok, _} = ended!(actor, turn, "cancelled", %{ended_by: :person})
-      assert outcome(actor, stopped.id) == "stopped"
+      assert ended_as(actor, turn) == "stopped"
 
       {:ok, _} = refuse(actor, stopped, waiting)
-      assert outcome(actor, stopped.id) == "stopped"
+      assert state(actor, stopped.id) == "stopped"
       assert records(actor, "workspace_report") == []
 
       # An error no report could tell: its turn's stored origin reads as none.
@@ -1140,11 +1141,11 @@ defmodule Arca.WorkspaceStorageTest do
         |> Arca.Repo.update_all(set: [origin: "hand-edited"])
 
       {:ok, _} = ended!(actor, turn, "cancelled", %{ended_by: :recovery})
-      assert outcome(actor, failed.id) == "error"
+      assert ended_as(actor, turn) == "error"
       assert records(actor, "workspace_report") == []
 
       {:ok, _} = refuse(actor, failed, waiting)
-      assert outcome(actor, failed.id) == "error"
+      assert state(actor, failed.id) == "error"
       assert records(actor, "workspace_report") == []
     end
 
@@ -1154,7 +1155,6 @@ defmodule Arca.WorkspaceStorageTest do
       {first, turn} = at_work!(actor, daily)
       waiting = asked_again!(actor, daily, first)
       {:ok, _} = refuse(actor, first, waiting)
-      assert outcome(actor, first.id) == "error"
       {:ok, _} = TurnStorage.report_workspace(actor, turn.id, "done", %{fence: turn.fence})
       {:ok, _} = ended!(actor, turn, "completed")
       assert state(actor, first.id) == "done"
@@ -1168,7 +1168,6 @@ defmodule Arca.WorkspaceStorageTest do
       {:ok, _} = refuse(actor, second, waiting)
       assert state(actor, second.id) == "error"
       _post = running!(actor, second)
-      assert outcome(actor, second.id) == nil
       assert state(actor, second.id) == "open"
     end
   end

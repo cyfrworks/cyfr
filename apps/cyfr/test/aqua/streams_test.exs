@@ -540,7 +540,6 @@ defmodule Aqua.StreamsTest do
             athanor_id: ada.actor.athanor_id,
             kind: "workspace",
             workspace_state: "done",
-            workspace_outcome: "done",
             title: "#{if archived, do: "Archived", else: "Active"} #{i}",
             created_by: Prima.Author.system(),
             last_message_at: at,

@@ -1,0 +1,348 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+defmodule Arca.WorkspaceStateTest do
+  @moduledoc """
+  A workspace thread's state is read from its room's turns and rows by
+  one rule (`Arca.TurnStorage`'s "Workspace threads"), never set beside
+  them: a turn paused at an unknown outcome reads Stopped with work
+  queued behind it, a crew turn that can run reads Working, and Done,
+  Stopped and Error are each turn's own record. The reviewers'
+  reproductions of the defect, then the table cell by cell.
+  """
+
+  use ExUnit.Case, async: false
+
+  import Arca.Test.Room
+
+  alias Arca.TurnStorage
+
+  setup tags do
+    Arca.Test.Sandbox.setup!(tags)
+    Arca.Test.Actor.athanor!()
+    actor = Arca.Test.Actor.local()
+    {:ok, daily} = Arca.Test.Days.thread(actor)
+    {workspace, turn} = open!(actor, daily)
+    {:ok, actor: actor, daily: daily, w: workspace, t: turn}
+  end
+
+  describe "a pause reads Stopped, whatever waits behind it" do
+    test "an opening Aqua wrote queues behind the pause and the room reads Stopped; the " <>
+           "person's steer leaves it Stopped until the resume",
+         %{actor: a, daily: d, w: w, t: t} do
+      p = pause!(a, t)
+      q = opening_turn!(a, w, open_again!(a, d, w))
+      assert state(a, w) == "stopped"
+      assert {:error, {:held_elsewhere, _}} = start(a, q)
+
+      steer!(a, t)
+      assert state(a, w) == "stopped"
+
+      {:ok, _} = TurnStorage.resume(a, t.id, grant(p))
+      assert state(a, w) == "open"
+
+      {:ok, %{cancelled: stopped}} = stop(a, w.id)
+      assert Enum.sort(Enum.map(stopped, & &1.turn_id)) == Enum.sort([t.id, q.id])
+      assert state(a, w) == "stopped"
+    end
+
+    test "the person's stop of a paused room expires its queued opening; a later opening " <>
+           "can start and report",
+         %{actor: a, daily: d, w: w, t: t} do
+      pause!(a, t)
+      f = open_again!(a, d, w)
+      {:ok, _} = stop(a, w.id)
+      refute TurnStorage.at_work?(a, w.id)
+      assert state(a, w) == "stopped"
+
+      assert {:error, :opening_ended} =
+               TurnStorage.accept_message(a, w.id, %{
+                 message: %{author: a.user_id, sent_by: "person", content: f.content},
+                 opening_id: f.id,
+                 turn: %{agent: "aqua", requested_by: a.user_id, origin: :interactive}
+               })
+
+      next = start!(a, opening_turn!(a, w, open_again!(a, d, w)))
+      assert state(a, w) == "open"
+      assert {:ok, _} = report(a, next)
+      assert state(a, w) == "done"
+    end
+
+    test "two crew threads across start, pause, stop and recovery", %{actor: a, w: w, t: t} do
+      {_, c1} = ask!(a, w)
+      c1 = start!(a, c1)
+      {_, c2} = ask!(a, w, "editor")
+      pause!(a, c1)
+      assert state(a, w) == "open"
+
+      {:ok, p} = recovered(a, t)
+      # The editor's turn is queued in a thread no pause holds: it can run.
+      assert state(a, w) == "open"
+
+      c2 = start!(a, c2)
+      assert state(a, w) == "open"
+      {:ok, _} = stop(a, c1.thread_id)
+      assert state(a, w) == "open"
+      {:ok, _} = stop(a, c2.thread_id)
+      assert state(a, w) == "stopped"
+
+      steer!(a, p)
+      {:ok, _} = TurnStorage.resume(a, t.id, grant(p))
+      assert state(a, w) == "open"
+      assert {:ok, _} = report(a, p)
+      assert state(a, w) == "done"
+    end
+
+    test "a crew member stopped before its parent's pause leaves the recovery's error and " <>
+           "its report",
+         %{actor: a, w: w, t: t} do
+      {_, c} = ask!(a, w)
+      c = start!(a, c)
+      {:ok, _} = stop(a, c.thread_id)
+      assert state(a, w) == "open"
+      pause!(a, t)
+      assert state(a, w) == "stopped"
+
+      {:ok, _} = finish(a, t, "cancelled", %{ended_by: :recovery, error: "lost"})
+      assert state(a, w) == "error"
+      assert [%{snapshot: %{"summary" => "lost", "outcome" => "error"}}] = reports(a)
+    end
+
+    test "the paused parent beside a second crew member is still waiting on its person",
+         %{actor: a, w: w, t: t} do
+      {_, c1} = ask!(a, w)
+      c1 = start!(a, c1)
+      {_, c2} = ask!(a, w, "editor")
+      pause!(a, t)
+      pause!(a, c1)
+      # The editor's turn is queued in a thread no pause holds: it can run.
+      assert state(a, w) == "open"
+
+      c2 = start!(a, c2)
+      assert state(a, w) == "open"
+      assert TurnStorage.unacknowledged_episode?(a, t.id)
+      {:ok, _} = stop(a, c2.thread_id)
+      assert state(a, w) == "stopped"
+      assert TurnStorage.unacknowledged_episode?(a, t.id)
+
+      {:ok, %{cancelled: stopped}} = stop(a, w.id)
+      assert Enum.sort(Enum.map(stopped, & &1.turn_id)) == Enum.sort([t.id, c1.id])
+      refute TurnStorage.at_work?(a, w.id)
+    end
+  end
+
+  describe "a report is admitted by its turn's own row alone" do
+    test "a paused turn's report is refused whatever crew turn starts", %{actor: a, w: w, t: t} do
+      {_, c} = ask!(a, w)
+      p = pause!(a, t)
+      assert {:error, :not_running} = report(a, p)
+      start!(a, c)
+      assert {:error, :not_running} = report(a, p)
+      assert reports(a) == []
+    end
+
+    test "a crew pause hides neither the running turn's report nor its second report's " <>
+           "refusal",
+         %{actor: a, w: w, t: t} do
+      {_, c} = ask!(a, w)
+      pause!(a, start!(a, c))
+      assert {:ok, _} = report(a, t)
+      assert state(a, w) == "stopped"
+      assert {:error, :reported} = report(a, t)
+      assert [_one] = reports(a)
+    end
+
+    test "the person's steer after a report keeps the running parent at work beside a " <>
+           "paused crew member, and its next report is admitted",
+         %{actor: a, w: w, t: t} do
+      {_, c} = ask!(a, w)
+      pause!(a, start!(a, c))
+      assert {:ok, _} = report(a, t)
+      assert state(a, w) == "stopped"
+
+      steer!(a, t)
+      assert {:error, :steer_pending} = finish(a, t, "completed")
+      assert {:ok, [%{status: "running"}]} = TurnStorage.open_turns(a, w.id)
+      assert state(a, w) == "open"
+      assert {:ok, _} = report(a, t)
+      assert [_, _] = reports(a)
+    end
+  end
+
+  describe "an ending is read from the rows that record it" do
+    test "a report Aqua made stays Done once retention prunes its record",
+         %{actor: a, w: w, t: t} do
+      {:ok, _} = report(a, t)
+      finish!(a, t)
+
+      Arca.Repo.delete_all(Arca.Schemas.OutboxRecord)
+      {_, c} = ask!(a, w)
+      c = start!(a, c)
+      assert state(a, w) == "open"
+      finish!(a, c)
+      assert state(a, w) == "open"
+      [request] = requests(a, w)
+      answer!(a, w, request)
+      assert state(a, w) == "done"
+    end
+
+    test "the person's stop of a queued turn reads Stopped once nothing else runs",
+         %{actor: a, w: w, t: t} do
+      q = person_turn!(a, w)
+      {:ok, %{cancelled: cancelled}} = stop(a, w.id)
+      assert Enum.sort(Enum.map(cancelled, & &1.turn_id)) == Enum.sort([t.id, q.id])
+      assert %{ended_as: "stopped"} = turn(a, q)
+      assert state(a, w) == "stopped"
+    end
+
+    test "a page's call is no new work: an ending before it still reads", %{actor: a, w: w, t: t} do
+      {:ok, _} = report(a, t)
+      finish!(a, t)
+      assert state(a, w) == "done"
+
+      {:ok, %{turn: call}} =
+        TurnStorage.accept_message(a, w.id, %{
+          message: %{
+            author: a.user_id,
+            sent_by: "person",
+            kind: "page_call",
+            content: "refresh"
+          },
+          turn: %{agent: "aqua", requested_by: a.user_id, origin: :interactive}
+        })
+
+      assert state(a, w) == "done"
+      finish!(a, start!(a, call))
+      assert state(a, w) == "done"
+    end
+  end
+
+  # The table: the parent turn P's class by the crew member C's, each cell
+  # read after the writes that reach it, then the same cell with a card
+  # that waits, which reads Needs you whatever else holds. C's writes come
+  # first, so an ending of P's is never older than C's; C stopped and an
+  # ending of P's written with no line of the thread between them stand at
+  # one position, where the tie reads `error`, then `stopped`, then `done`.
+  @table %{
+    none: %{none: "open", running: "open", paused: "stopped", stopped: "open", plain: "open"},
+    running: %{none: "open", running: "open", paused: "open", stopped: "open", plain: "open"},
+    behind_pause: %{
+      none: "stopped",
+      running: "open",
+      paused: "stopped",
+      stopped: "stopped",
+      plain: "stopped"
+    },
+    reported: %{
+      none: "done",
+      running: "open",
+      paused: "stopped",
+      stopped: "stopped",
+      plain: "done"
+    },
+    paused: %{
+      none: "stopped",
+      running: "open",
+      paused: "stopped",
+      stopped: "stopped",
+      plain: "stopped"
+    },
+    done: %{none: "done", running: "open", paused: "stopped", stopped: "stopped", plain: "done"},
+    error: %{none: "error", running: "open", paused: "stopped", stopped: "error", plain: "error"},
+    stopped: %{
+      none: "stopped",
+      running: "open",
+      paused: "stopped",
+      stopped: "stopped",
+      plain: "stopped"
+    },
+    plain: %{none: "open", running: "open", paused: "stopped", stopped: "stopped", plain: "open"}
+  }
+
+  describe "the table" do
+    for {parent, row} <- @table, {crew, expected} <- row, card <- [false, true] do
+      @tag parent: parent,
+           crew: crew,
+           card: card,
+           expected: if(card, do: "needs_you", else: expected)
+      test "P #{parent}, C #{crew}#{if card, do: ", a card waiting"}", %{
+        actor: a,
+        w: w,
+        t: t,
+        parent: parent,
+        crew: crew,
+        card: card,
+        expected: expected
+      } do
+        if card, do: card!(a, t)
+        crew!(a, w, crew)
+        parent!(a, w, t, parent)
+        assert state(a, w) == expected
+      end
+    end
+  end
+
+  # C's class, written before P's.
+  defp crew!(_a, _w, :none), do: :ok
+  defp crew!(a, w, :running), do: start!(a, elem(ask!(a, w), 1))
+  defp crew!(a, w, :paused), do: pause!(a, start!(a, elem(ask!(a, w), 1)))
+
+  defp crew!(a, w, :stopped) do
+    c = start!(a, elem(ask!(a, w), 1))
+    {:ok, _} = stop(a, c.thread_id)
+  end
+
+  defp crew!(a, w, :plain) do
+    {request, c} = ask!(a, w)
+    finish!(a, start!(a, c))
+    answer!(a, w, request)
+  end
+
+  # P's class, from P running.
+  defp parent!(a, w, t, :none) do
+    finish!(a, t)
+    post!(a, w)
+  end
+
+  defp parent!(_a, _w, _t, :running), do: :ok
+
+  defp parent!(a, w, t, :behind_pause) do
+    pause!(a, t)
+    person_turn!(a, w)
+  end
+
+  defp parent!(a, _w, t, :reported), do: {:ok, _} = report(a, t)
+  defp parent!(a, _w, t, :paused), do: pause!(a, t)
+
+  defp parent!(a, _w, t, :done) do
+    {:ok, _} = report(a, t)
+    finish!(a, t)
+  end
+
+  defp parent!(a, _w, t, :error), do: {:ok, _} = finish(a, t, "failed", %{error: "boom"})
+
+  defp parent!(a, _w, t, :stopped),
+    do: {:ok, _} = finish(a, t, "cancelled", %{ended_by: :person, error: "stopped"})
+
+  defp parent!(a, _w, t, :plain), do: finish!(a, t)
+
+  # Aqua's card that asks the person, put while P runs.
+  defp card!(a, t) do
+    {:ok, [_]} =
+      Arca.Cards.put(a, t.id, %{
+        fence: t.fence,
+        cards: [%{"title" => "Which date?", "asks" => "words"}]
+      })
+  end
+
+  defp requests(a, w) do
+    import Ecto.Query, only: [from: 2]
+
+    Arca.Repo.all(
+      from(m in Arca.Schemas.Message,
+        where: m.athanor_id == ^a.athanor_id and m.thread_id == ^w.id,
+        where: not is_nil(m.addressee) and m.status == "pending"
+      )
+    )
+  end
+end

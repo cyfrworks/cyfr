@@ -66,7 +66,7 @@ defmodule Arca.ThreadArchiveTest do
     |> Arca.Repo.update_all(set: [status: "expired"])
 
     from(c in Arca.Schemas.Thread, where: c.id == ^workspace.id)
-    |> Arca.Repo.update_all(set: [workspace_state: "done", workspace_outcome: "done"])
+    |> Arca.Repo.update_all(set: [workspace_state: "done"])
 
     workspace
   end

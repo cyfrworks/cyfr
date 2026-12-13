@@ -1237,7 +1237,7 @@ defmodule Aqua.Providers.ThreadTest do
       # Its work is done, so it may be archived.
       Arca.Schemas.Thread
       |> Arca.Repo.get!(moon.id)
-      |> Ecto.Changeset.change(workspace_state: "done", workspace_outcome: "done")
+      |> Ecto.Changeset.change(workspace_state: "done")
       |> Arca.Repo.update!()
 
       {:ok, %{archived: true}} = call(ctx, %{"action" => "archive", "thread" => moon.id})

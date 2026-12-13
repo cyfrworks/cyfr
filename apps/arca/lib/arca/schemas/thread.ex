@@ -21,12 +21,11 @@ defmodule Arca.Schemas.Thread do
   A daily thread is the
   person's thread of one `day`, the date in their own time zone, one per
   date of the athanor. A workspace thread is one Aqua opens for a piece of
-  work, with its `workspace_state` (`workspace_states/0`), the daily
-  thread's post it was `opened_from`, and its `workspace_outcome`
-  (`workspace_outcomes/0`): how its work last ended since it last took
-  new work (Aqua's report, the person's stop, or the server's error),
-  which it becomes once nothing of it remains to run
-  (`Arca.TurnStorage`'s "Workspace threads"), and its `waits_since`:
+  work, with its `workspace_state` (`workspace_states/0`), the room's
+  state as the one rule reads it from its turns and rows, kept here only
+  for readers outside a transaction and written by that rule alone
+  (`Arca.TurnStorage`'s "Workspace threads"), the daily thread's post it
+  was `opened_from`, and its `waits_since`:
   when it last came to wait on its person, reading `needs_you` or
   `error`, or the person last acted on it while it still waited, by the
   database's clock and always later than the value before it, so each
@@ -112,7 +111,6 @@ defmodule Arca.Schemas.Thread do
 
   @kinds ~w(daily workspace crew shared pair)
   @workspace_states ~w(open needs_you done stopped error)
-  @workspace_outcomes ~w(done stopped error)
 
   @doc "The `kind` vocabulary, the `threads_kind_known` check's."
   @spec kinds() :: [String.t()]
@@ -136,10 +134,6 @@ defmodule Arca.Schemas.Thread do
   @spec workspace_states() :: [String.t()]
   def workspace_states, do: @workspace_states
 
-  @doc "How a workspace thread's work last ended, the `threads_workspace_outcome_known` check's."
-  @spec workspace_outcomes() :: [String.t()]
-  def workspace_outcomes, do: @workspace_outcomes
-
   schema "threads" do
     field :athanor_id, :string
     field :kind, :string
@@ -148,7 +142,6 @@ defmodule Arca.Schemas.Thread do
     field :day, :date
     field :opened_from, :string
     field :workspace_state, :string
-    field :workspace_outcome, :string
     field :waits_since, :utc_datetime_usec
     field :arrangement, :string
     field :canvas, :string
@@ -179,7 +172,6 @@ defmodule Arca.Schemas.Thread do
     :day,
     :opened_from,
     :workspace_state,
-    :workspace_outcome,
     :tags,
     :title,
     :created_by,
@@ -195,7 +187,6 @@ defmodule Arca.Schemas.Thread do
     |> validate_required([:id, :athanor_id, :kind, :title, :created_by])
     |> validate_inclusion(:kind, @kinds)
     |> validate_inclusion(:workspace_state, @workspace_states)
-    |> validate_inclusion(:workspace_outcome, @workspace_outcomes)
     |> validate_length(:title, max: 200)
     |> validate_kind_fields()
     # One daily thread per date of an athanor, by its partial unique index.
@@ -213,11 +204,6 @@ defmodule Arca.Schemas.Thread do
     |> then(fn cs ->
       if kind != "workspace" and get_field(cs, :opened_from) != nil,
         do: add_error(cs, :opened_from, "only a workspace thread is opened from a post"),
-        else: cs
-    end)
-    |> then(fn cs ->
-      if kind != "workspace" and get_field(cs, :workspace_outcome) != nil,
-        do: add_error(cs, :workspace_outcome, "only a workspace thread reports"),
         else: cs
     end)
     |> then(fn cs ->

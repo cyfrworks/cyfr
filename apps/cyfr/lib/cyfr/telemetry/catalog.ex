@@ -327,6 +327,11 @@ defmodule Cyfr.Telemetry.Catalog do
     # the thread, never content. The bridge reads the thread as it stands
     # and carries it to its person's `Cyfr.Bus.threads/2` ———
     [:cyfr, :arca, :thread, :named] => %{consumers: [:bridge]},
+    # ——— a workspace thread's state moved: after the commit of the write
+    # that moved it (`Arca.TurnStorage`'s one rule), with the athanor and
+    # the thread, never content. The bridge reads the thread as it stands
+    # and carries it to its person's `Cyfr.Bus.threads/2` ———
+    [:cyfr, :arca, :thread, :moved] => %{consumers: [:bridge]},
     # ——— a row a daily or a workspace thread's cards picture is read
     # from was written: after the commit of the write (`Arca.Cards.note/2`),
     # with the CYFR, the athanor and the thread, never what moved. The

@@ -1000,7 +1000,7 @@ defmodule Aqua.Providers.CardTest do
       # Its work is done, so it may be archived.
       Arca.Schemas.Thread
       |> Arca.Repo.get!(archived.id)
-      |> Ecto.Changeset.change(workspace_state: "done", workspace_outcome: "done")
+      |> Ecto.Changeset.change(workspace_state: "done")
       |> Arca.Repo.update!()
 
       assert {:ok, %{archived_at: %DateTime{}}} = Threads.archive(actor(ctx), archived.id)

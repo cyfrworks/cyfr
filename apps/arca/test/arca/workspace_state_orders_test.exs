@@ -1,0 +1,379 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+defmodule Arca.WorkspaceStateOrdersTest do
+  @moduledoc """
+  Every order of up to four of ten events in a workspace thread's room,
+  each order from a fresh opening whose parent turn P runs, with one crew
+  member C: P's pause, resume, steer, report, end and recovery; C asked
+  and started, and C's pause; the person's stop of the room, and of C.
+  That is 11,110 orders. After each step the stored state is the plan's
+  table over a model of the room this test keeps from the events alone,
+  independent of the code; a write is admitted exactly when the model
+  says it is, and a refused one moves nothing; every admitted report and
+  every error ending has its `workspace_report` record; a room with work
+  that can run never reads Stopped.
+
+  The model takes two facts from the store, never from the rule: the
+  workspace thread's highest `seq` before each event, the position at
+  which an ending that event records stands, and after it, the position
+  of the row the event wrote (a request, or the person's steer).
+  """
+
+  use ExUnit.Case, async: false
+
+  import Arca.Test.Room
+  import Ecto.Query, only: [from: 2]
+
+  alias Arca.TurnStorage
+
+  @moduletag timeout: :infinity
+
+  @events [
+    :p_pause,
+    :p_resume,
+    :p_steer,
+    :p_report,
+    :p_end,
+    :p_recovery,
+    :c_start,
+    :c_pause,
+    :stop_room,
+    :stop_c
+  ]
+
+  setup tags do
+    Arca.Test.Sandbox.setup!(tags)
+    Arca.Test.Actor.athanor!()
+    actor = Arca.Test.Actor.local()
+    {:ok, daily} = Arca.Test.Days.thread(actor)
+    {:ok, actor: actor, daily: daily}
+  end
+
+  for first <- @events do
+    @first first
+    test "every order of up to four events that begins with #{first}", %{actor: a, daily: d} do
+      for order <- orders(@first) do
+        run!(a, d, order)
+      end
+    end
+  end
+
+  # Every order of up to four events whose first is `first`.
+  defp orders(first) do
+    Enum.flat_map(0..3, fn more -> Enum.map(tails(more), &[first | &1]) end)
+  end
+
+  defp tails(0), do: [[]]
+  defp tails(n), do: for(event <- @events, tail <- tails(n - 1), do: [event | tail])
+
+  defp run!(a, d, order) do
+    {w, p} = open!(a, d)
+    before = length(reports(a))
+
+    model = %{
+      turns: %{p.id => %{who: :p, status: "running", ending: nil}},
+      p: p.id,
+      requests: [],
+      window: 0,
+      reports: 0
+    }
+
+    order
+    |> Enum.with_index()
+    |> Enum.reduce(model, fn {event, i}, model ->
+      done = Enum.take(order, i + 1)
+      expected = admitted(model, event)
+      at = position(a, w)
+      {answer, written} = act!(a, w, model, event)
+      model = if expected, do: step(model, event, at, written, answer), else: model
+
+      assert admitted?(answer) == expected,
+             "#{inspect(done)}: #{event} answered #{inspect(answer)}"
+
+      state = state(a, w)
+      oracle = oracle(model)
+      assert state == oracle, "#{inspect(done)}: read #{state}, the table says #{oracle}"
+
+      if live?(model),
+        do: refute(state == "stopped", "#{inspect(done)}: work can run and it reads Stopped")
+
+      assert length(reports(a)) - before == model.reports,
+             "#{inspect(done)}: #{model.reports} reports and error endings, records differ"
+
+      for {id, %{status: status, ending: ending}} <- model.turns do
+        row = turn(a, %{id: id})
+        assert {row.status, ended(row)} == {status, ending}, "#{inspect(done)}: #{id}"
+      end
+
+      model
+    end)
+  end
+
+  # ---- the writes, as their writers send them ------------------------------
+
+  # Each event's write, and the position of the row it wrote in the
+  # workspace thread when it wrote one.
+  defp act!(a, w, model, :p_pause), do: {pause_running(a, p(a, model)), nil}
+
+  defp act!(a, _w, model, :p_resume) do
+    p = p(a, model)
+    {TurnStorage.resume(a, p.id, grant(p)), nil}
+  end
+
+  defp act!(a, w, model, :p_steer) do
+    answer =
+      TurnStorage.accept_message(a, w.id, %{
+        message: %{sent_by: "person", author: a.user_id, content: "go on"},
+        steer_turn_id: model.p
+      })
+
+    {answer, position(a, w)}
+  end
+
+  defp act!(a, _w, model, :p_report), do: {report(a, p(a, model)), nil}
+
+  defp act!(a, _w, model, :p_end),
+    do: {finish(a, p(a, model), "failed", %{error: "the model could not be reached"}), nil}
+
+  defp act!(a, _w, model, :p_recovery) do
+    p = p(a, model)
+
+    case p.status do
+      "running" -> {recovered(a, p), nil}
+      _not_running -> {TurnStorage.pause_recovered(a, p.id, grant(p)), nil}
+    end
+  end
+
+  # Aqua's request delivered into C's thread, its turn started: the
+  # start is refused while another turn of C's holds the thread, and the
+  # request and its turn stay.
+  defp act!(a, w, _model, :c_start) do
+    {_request, c} = ask!(a, w)
+    seq = position(a, w)
+    {{start(a, c), c}, seq}
+  end
+
+  defp act!(a, _w, model, :c_pause) do
+    case Enum.find(crew(model), fn {_id, turn} -> turn.status == "running" end) ||
+           List.last(crew(model)) do
+      {id, _turn} -> {pause_running(a, turn(a, %{id: id})), nil}
+      nil -> {:none, nil}
+    end
+  end
+
+  defp act!(a, w, _model, :stop_room), do: {stop(a, w.id), nil}
+
+  defp act!(a, w, _model, :stop_c) do
+    case Arca.ThreadStorage.children(a, w.id) do
+      [%{id: thread_id}] -> {stop(a, thread_id), nil}
+      [] -> {:none, nil}
+    end
+  end
+
+  # A pause asked of a running turn, its call dispatched first; any other
+  # turn refuses it before anything is written.
+  defp pause_running(a, %{status: "running"} = turn), do: pause(a, turn)
+
+  defp pause_running(a, turn) do
+    TurnStorage.pause_uncertain(
+      a,
+      turn.id,
+      Map.merge(grant(turn), %{step_id: "none", generation: 0})
+    )
+  end
+
+  defp p(a, model), do: turn(a, %{id: model.p})
+
+  # ---- the model -----------------------------------------------------------
+
+  # Whether the model admits `event`.
+  defp admitted(model, event) do
+    p = model.turns[model.p]
+
+    case event do
+      :p_pause ->
+        p.status == "running"
+
+      :p_resume ->
+        p.status == "paused"
+
+      :p_steer ->
+        p.status in ~w(accepted running paused)
+
+      :p_report ->
+        p.status == "running" and not reported?(model, p)
+
+      :p_end ->
+        p.status in ~w(accepted running paused)
+
+      :p_recovery ->
+        p.status == "running"
+
+      :c_start ->
+        true
+
+      :c_pause ->
+        Enum.any?(crew(model), fn {_id, turn} -> turn.status == "running" end)
+
+      :stop_room ->
+        open?(model) or Enum.any?(model.requests, &(&1.status == "pending"))
+
+      :stop_c ->
+        Enum.any?(crew(model), fn {_id, turn} -> turn.status in ~w(accepted running paused) end)
+    end
+  end
+
+  defp admitted?({:ok, %{cancelled: []}}), do: false
+  defp admitted?({:ok, _}), do: true
+  defp admitted?({{:ok, _}, _c}), do: true
+  defp admitted?({{:error, _}, _c}), do: true
+  defp admitted?(_refused), do: false
+
+  # The model after an admitted `event`, which recorded its endings at `at`.
+  defp step(model, :p_pause, _at, _row, _answer), do: put_p(model, status: "paused")
+  defp step(model, :p_resume, _at, _row, _answer), do: put_p(model, status: "running")
+  defp step(model, :p_steer, _at, row, _answer), do: %{model | window: row}
+  defp step(model, :p_recovery, _at, _row, _answer), do: put_p(model, status: "paused")
+
+  defp step(model, :p_report, at, _row, _answer),
+    do: %{put_p(model, ending: {"done", at}) | reports: model.reports + 1}
+
+  # P's end records an error, with its report, unless P reported inside
+  # the window.
+  defp step(model, :p_end, at, _row, _answer) do
+    if reported?(model, model.turns[model.p]),
+      do: put_p(model, status: "failed"),
+      else: %{put_p(model, status: "failed", ending: {"error", at}) | reports: model.reports + 1}
+  end
+
+  # The request lands pending; its turn starts unless another turn of C's
+  # holds the thread.
+  defp step(model, :c_start, _at, row, {started, c}) do
+    status = if match?({:ok, _}, started), do: "running", else: "accepted"
+
+    %{
+      model
+      | turns: Map.put(model.turns, c.id, %{who: :c, status: status, ending: nil}),
+        requests: model.requests ++ [%{turn: c.id, status: "pending", seq: row}]
+    }
+  end
+
+  defp step(model, :c_pause, _at, _row, _answer) do
+    {id, turn} = Enum.find(crew(model), fn {_id, turn} -> turn.status == "running" end)
+    %{model | turns: Map.put(model.turns, id, %{turn | status: "paused"})}
+  end
+
+  # Every open turn is stopped, and every request still waiting expired.
+  defp step(model, :stop_room, at, _row, _answer) do
+    %{
+      model
+      | turns: Map.new(model.turns, fn {id, turn} -> {id, stopped(turn, at)} end),
+        requests: Enum.map(model.requests, &expired/1)
+    }
+  end
+
+  # C's open turns are stopped, and the requests they answer expired.
+  defp step(model, :stop_c, at, _row, _answer) do
+    open = for {id, %{who: :c} = turn} <- model.turns, open?(turn), into: MapSet.new(), do: id
+
+    %{
+      model
+      | turns:
+          Map.new(model.turns, fn {id, turn} ->
+            {id, if(MapSet.member?(open, id), do: stopped(turn, at), else: turn)}
+          end),
+        requests:
+          Enum.map(model.requests, fn request ->
+            if MapSet.member?(open, request.turn), do: expired(request), else: request
+          end)
+    }
+  end
+
+  defp stopped(turn, at) do
+    if open?(turn), do: %{turn | status: "cancelled", ending: {"stopped", at}}, else: turn
+  end
+
+  defp expired(%{status: "pending"} = request), do: %{request | status: "expired"}
+  defp expired(request), do: request
+
+  defp put_p(model, sets),
+    do: %{model | turns: Map.update!(model.turns, model.p, &Map.merge(&1, Map.new(sets)))}
+
+  defp crew(model), do: Enum.sort(for {id, %{who: :c} = turn} <- model.turns, do: {id, turn})
+
+  defp open?(%{turns: turns}), do: Enum.any?(turns, fn {_id, turn} -> open?(turn) end)
+  defp open?(%{status: status}), do: status in ~w(accepted running paused)
+
+  defp reported?(model, %{ending: {"done", at}}), do: at >= model.window
+  defp reported?(_model, _turn), do: false
+
+  # ---- the table, from the plan --------------------------------------------
+
+  # 1 is a card, which no event here writes. 2: work that can run reads
+  # Working; 3: a paused turn reads Stopped, whatever waits behind it; 4:
+  # the newest ending inside the window, ties error, then stopped, then
+  # done; 5: Working when nothing ended it.
+  defp oracle(model) do
+    cond do
+      live?(model) -> "open"
+      paused_c?(model) or paused_p?(model) -> "stopped"
+      ending = newest(model) -> ending
+      true -> "open"
+    end
+  end
+
+  # P is the workspace thread's one turn, C's turns share one thread, and
+  # every request is C's.
+  defp live?(model) do
+    p = model.turns[model.p]
+    c_paused = paused_c?(model)
+
+    (p.status == "running" and not reported?(model, p)) or
+      Enum.any?(crew(model), fn
+        {_id, %{status: "running"}} -> true
+        {_id, %{status: "accepted"}} -> not c_paused
+        _other -> false
+      end) or
+      Enum.any?(model.requests, &(&1.status == "pending" and not c_paused))
+  end
+
+  defp paused_c?(model), do: Enum.any?(crew(model), fn {_id, turn} -> turn.status == "paused" end)
+  defp paused_p?(model), do: model.turns[model.p].status == "paused"
+
+  defp newest(model) do
+    endings =
+      for(
+        %{ending: {ending, at}} <- Map.values(model.turns),
+        at >= model.window,
+        do: {at, ending}
+      ) ++
+        for %{status: "expired", seq: seq} <- model.requests,
+            seq >= model.window,
+            do: {seq, "stopped"}
+
+    case Enum.max_by(endings, fn {at, ending} -> {at, rank(ending)} end, fn -> nil end) do
+      {_at, ending} -> ending
+      nil -> nil
+    end
+  end
+
+  defp rank("error"), do: 3
+  defp rank("stopped"), do: 2
+  defp rank("done"), do: 1
+
+  # ---- facts from the store ------------------------------------------------
+
+  defp ended(%{ended_as: nil}), do: nil
+  defp ended(%{ended_as: ending, ended_seq: at}), do: {ending, at}
+
+  # The workspace thread's highest `seq`.
+  defp position(a, w) do
+    Arca.Repo.one(
+      from(m in Arca.Schemas.Message,
+        where: m.athanor_id == ^a.athanor_id and m.thread_id == ^w.id,
+        select: coalesce(max(m.seq), 0)
+      )
+    )
+  end
+end
