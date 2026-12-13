@@ -161,7 +161,10 @@ defmodule Arca.CronSchedule do
   With `definition:` (the row's `definition/1` as the caller read it), the
   write is refused `:schedule_changed` unless the row under its lock still
   has that definition: a change made since the caller read it is never
-  overwritten by one made against what it replaced.
+  overwritten by one made against what it replaced. `definition: nil` is
+  refused as `as_read/2` refuses it; a write that names no `definition:`
+  at all (a pause, a resume, a re-resolve) is made against the row as its
+  lock holds it.
 
   With `verify:`, the higher owner's check of the row as the write leaves
   it (`ARCHITECTURE.md` §4.4), answering `:ok` or
@@ -193,7 +196,7 @@ defmodule Arca.CronSchedule do
   # arca:unscoped-ok the row was read and locked tenant-scoped by `guarded/4`'s locked_tenant/3.
   def update(%Prima.Actor{} = actor, id, attrs, opts \\ []) do
     by_person = Keyword.get(opts, :by_person, false) == true
-    read = Keyword.get(opts, :definition)
+    read = Keyword.fetch(opts, :definition)
     verify = Keyword.get(opts, :verify, fn _row -> :ok end)
 
     Errors.on_file(actor, "CronSchedule.update", fn ->
@@ -201,7 +204,7 @@ defmodule Arca.CronSchedule do
         changeset =
           Row.update_changeset(schedule, Map.put(attrs, :updated_at, DateTime.utc_now()))
 
-        with :ok <- as_read(schedule, read),
+        with :ok <- read_against(schedule, read),
              :ok <- aqua_target(schedule, attrs, by_person),
              :ok <- verified(changeset, verify),
              {:ok, updated} <- changeset |> Arca.Repo.update() |> mapped_validation() do
@@ -278,17 +281,30 @@ defmodule Arca.CronSchedule do
   end
 
   @doc """
-  Whether `row` still has the definition a caller read (`definition/1`),
-  `:ok` with none given, else `{:error, :schedule_changed}`. `update/4`
-  asks it under the row's lock, which decides; a caller may ask it of a
-  row it read first to refuse sooner.
+  Whether `row` still has the definition a caller read (`definition/1`):
+  `:ok`, else `{:error, :schedule_changed}`. A change made from a read
+  names what it read, so none is refused `{:invalid_argument, said}`.
+  `update/4` asks it under the row's lock, which decides; a caller may
+  ask it of a row it read first to refuse sooner.
   """
-  @spec as_read(map(), String.t() | nil) :: :ok | {:error, :schedule_changed}
-  def as_read(_row, nil), do: :ok
+  @spec as_read(map(), String.t() | nil) ::
+          :ok | {:error, :schedule_changed | {:invalid_argument, String.t()}}
+  def as_read(_row, nil),
+    do:
+      {:error,
+       {:invalid_argument,
+        "An update names the definition it was made against: get or list the schedule " <>
+          "and send the definition it answers"}}
 
   def as_read(%{} = row, read) when is_binary(read) do
     if definition(row) == read, do: :ok, else: {:error, :schedule_changed}
   end
+
+  # A write that names a definition is held to it; one that names none
+  # (`update/4`'s pause, resume and re-resolve) is made against the
+  # locked row.
+  defp read_against(_row, :error), do: :ok
+  defp read_against(row, {:ok, read}), do: as_read(row, read)
 
   @doc "Gets a schedule by ID with tenant-scoped lookup."
   @spec get(Prima.Actor.t(), String.t()) ::
@@ -362,6 +378,9 @@ defmodule Arca.CronSchedule do
   a page's edge never moves between reads). `kind:` lists one kind and
   nil (the default) both; `limit:` bounds the answer (50), and `:infinity`
   answers every live row; `offset:` passes over that many first (0).
+  `order: :next_run` lists instead the active rows that have a next run,
+  soonest first (then by id), ordered before the limit and the offset
+  apply, so the first is the soonest of all.
   """
   @spec list(Prima.Actor.t(), keyword()) ::
           {:ok, [map()]} | {:error, :database_error | :instance_closed}
@@ -370,7 +389,9 @@ defmodule Arca.CronSchedule do
   def list(%Prima.Actor{} = actor, opts) do
     Errors.on_file(actor, "CronSchedule.list", fn ->
       rows =
-        from(s in Row, where: s.status != "deleted", order_by: [desc: s.created_at, desc: s.id])
+        opts
+        |> Keyword.get(:order, :made)
+        |> listed()
         |> limited(Keyword.get(opts, :limit, 50))
         |> passed_over(Keyword.get(opts, :offset, 0))
         |> where_tenant_unless_platform(actor)
@@ -960,6 +981,16 @@ defmodule Arca.CronSchedule do
       schedule -> {:ok, schedule}
     end
   end
+
+  defp listed(:made),
+    do: from(s in Row, where: s.status != "deleted", order_by: [desc: s.created_at, desc: s.id])
+
+  defp listed(:next_run),
+    do:
+      from(s in Row,
+        where: s.status == "active" and not is_nil(s.next_run_at),
+        order_by: [asc: s.next_run_at, asc: s.id]
+      )
 
   defp live_only(query, :any), do: query
   defp live_only(query, :live), do: where(query, [s], s.status != "deleted")

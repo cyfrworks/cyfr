@@ -119,6 +119,84 @@ defmodule PrismWeb.TopbarLiveTest do
     refute html =~ "paused-sooner"
   end
 
+  test "the next schedule is the soonest of all, however many and however old", %{conn: conn} do
+    ops = test_user()
+    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+    conn = log_in_user(conn, ops)
+
+    actor =
+      Sanctum.Context.actor(%{
+        Sanctum.TestContext.local()
+        | athanor_id: seated_athanor().id,
+          user_id: ops.user_id
+      })
+
+    # The first made runs soonest; the 25 made after it are a page of
+    # newer ones that run later.
+    for {name, ahead} <- [{"soonest", 600} | for(i <- 1..25, do: {"later-#{i}", 86_400})] do
+      {:ok, _} =
+        Arca.CronSchedule.create(actor, %{
+          user_id: actor.user_id,
+          athanor_id: actor.athanor_id,
+          name: name,
+          cron_expression: "0 * * * *",
+          reference: "r:local.test:1.0.0",
+          resolved_reference: "r:local.test:1.0.0",
+          input: "{}",
+          next_run_at: DateTime.add(DateTime.utc_now(), ahead, :second),
+          cap: 0
+        })
+    end
+
+    {view, _html} = mount_athanor(conn, "")
+    bar = topbar(view)
+
+    assert attribute(bar, "schedules", "title") == ["Next schedule: soonest"]
+  end
+
+  test "an indicator whose list could not be read says so, never that nothing runs",
+       %{conn: conn} do
+    ops = test_user()
+    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("")
+    bar = topbar(view)
+
+    actor =
+      Sanctum.Context.actor(%{
+        Sanctum.TestContext.local()
+        | athanor_id: seated_athanor().id,
+          user_id: ops.user_id
+      })
+
+    tables = ~w(executions cron_schedules call_logs)
+
+    {_html, _log} =
+      ExUnit.CaptureLog.with_log(fn ->
+        for table <- tables,
+            do: Arca.Repo.query!("ALTER TABLE #{table} RENAME TO #{table}_unavailable")
+
+        try do
+          send(bar.pid, Cyfr.Bus.Execution.new(actor, :started))
+          send(bar.pid, Cyfr.Bus.ScheduleRun.new(actor, :fired))
+          send(bar.pid, :do_refresh)
+          :sys.get_state(bar.pid)
+        after
+          for table <- tables,
+              do: Arca.Repo.query!("ALTER TABLE #{table}_unavailable RENAME TO #{table}")
+        end
+      end)
+
+    for name <- ~w(executions activity schedules) do
+      [label] = attribute(bar, name, "aria-label")
+      assert label =~ "could not be read", name
+    end
+
+    bar |> element(~s(button[phx-value-name="executions"])) |> render_click()
+    refute render(bar) =~ "No executions running."
+    bar |> element(~s(button[phx-value-name="activity"])) |> render_click()
+    refute render(bar) =~ "No requests in flight."
+  end
+
   test "a list the bar keeps at its limit is counted as that many or more", %{conn: conn} do
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)

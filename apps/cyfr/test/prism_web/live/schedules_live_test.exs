@@ -497,6 +497,37 @@ defmodule PrismWeb.SchedulesLiveTest do
       assert has_element?(view, ~s(#missed-#{id} option[value="skip"][selected]))
     end
 
+    test "a row's form saves against the schedule it drew: a change made since is not overwritten",
+         %{view: view, ctx: ctx, params: params} do
+      render_submit(view, "create", params)
+      assert {:ok, %{id: id} = row} = schedule(ctx, params)
+
+      # Another caller changes the policy after the row was drawn.
+      {:ok, _} =
+        Arca.CronSchedule.update(Sanctum.Context.actor(ctx), id, %{
+          missed_runs: "catch_up",
+          catch_up_limit: 4
+        })
+
+      # The row's form as it was drawn before that change, skip, against
+      # the definition it carried then: refused, and the policy stands.
+      assert row.missed_runs == "skip"
+
+      render_submit(view, "missed_runs", %{
+        "schedule_id" => id,
+        "missed_runs" => "skip",
+        "definition" => Arca.CronSchedule.definition(row)
+      })
+
+      assert {:ok, %{missed_runs: "catch_up", catch_up_limit: 4}} = schedule(ctx, params)
+      assert :sys.get_state(view.pid).socket.assigns.flash["error"] =~ "changed"
+      assert has_element?(view, ~s(#missed-#{id} option[value="catch_up"][selected]))
+
+      # The row it draws again carries what it now reads, and saves.
+      view |> form("#missed-#{id}", %{"missed_runs" => "skip"}) |> render_submit()
+      assert {:ok, %{missed_runs: "skip", catch_up_limit: nil}} = schedule(ctx, params)
+    end
+
     test "a catch-up without a whole limit, or with 0, is refused and the schedule stands",
          %{view: view, ctx: ctx, params: params} do
       render_submit(
@@ -519,6 +550,77 @@ defmodule PrismWeb.SchedulesLiveTest do
         assert html =~ "Failed"
         assert {:ok, %{missed_runs: "skip", catch_up_limit: nil}} = schedule(ctx, params)
       end
+    end
+  end
+
+  describe "deleting a schedule" do
+    test "the card says what goes in the owner's words with the schedule's name, and its press " <>
+           "deletes that schedule, never one made under its name since",
+         %{view: view, ctx: ctx, params: params} do
+      render_submit(view, "create", params)
+      assert {:ok, %{id: id}} = schedule(ctx, params)
+      name = params["name"]
+      words = Sanctum.Catalog.words("schedule.delete")
+
+      view
+      |> element(~s(button[phx-click="ask_delete"][phx-value-id="#{id}"]))
+      |> render_click()
+
+      assert ask_card(view) == %{
+               title: "#{words.title} #{name}?",
+               sentence: words.sentence,
+               label: "Delete schedule"
+             }
+
+      # Meanwhile the schedule goes, and another is made under its name.
+      actor = Sanctum.Context.actor(ctx)
+      {:ok, _} = Arca.CronSchedule.soft_delete(actor, id)
+      render_click(view, "toggle_create")
+      render_change(view, "change", %{"cron_preset" => "custom"})
+      render_submit(view, "create", params)
+      assert {:ok, %{id: again}} = schedule(ctx, params)
+      refute again == id
+
+      answer_ask(view)
+      assert {:ok, %{status: "active"}} = Arca.CronSchedule.get(actor, again)
+      assert :sys.get_state(view.pid).socket.assigns.flash["error"] =~ "not found"
+    end
+
+    test "a delete answered says what went, by name", %{view: view, ctx: ctx, params: params} do
+      render_submit(view, "create", params)
+      assert {:ok, %{id: id}} = schedule(ctx, params)
+
+      view
+      |> element(~s(button[phx-click="ask_delete"][phx-value-id="#{id}"]))
+      |> render_click()
+
+      answer_ask(view)
+      assert {:error, :not_found} = schedule(ctx, params)
+
+      assert :sys.get_state(view.pid).socket.assigns.flash["info"] ==
+               "Deleted the schedule #{params["name"]}"
+    end
+  end
+
+  describe "a list that could not be read" do
+    test "says so for the schedules and the feeds, never that there are none",
+         %{view: view} do
+      {_html, _log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          Arca.Repo.query!("ALTER TABLE cron_schedules RENAME TO cron_schedules_unavailable")
+
+          try do
+            send(view.pid, :load)
+            render(view)
+          after
+            Arca.Repo.query!("ALTER TABLE cron_schedules_unavailable RENAME TO cron_schedules")
+          end
+        end)
+
+      assert has_element?(view, ~s([data-test="schedules-unread"]), "could not be read")
+      assert has_element?(view, ~s([data-test="feeds-unread"]), "could not be read")
+      refute render(view) =~ "No schedules found"
+      refute render(view) =~ "No feeds"
     end
   end
 
@@ -561,9 +663,11 @@ defmodule PrismWeb.SchedulesLiveTest do
       |> element(~s(button[phx-click="ask_remove_feed"][phx-value-id="#{feed.id}"]))
       |> render_click()
 
+      words = Sanctum.Catalog.words("feed.remove")
+
       assert ask_card(view) == %{
-               title: "Remove this feed?",
-               sentence: "It stops running, and no result of it arrives again.",
+               title: "#{words.title} btc?",
+               sentence: words.sentence,
                label: "Remove feed"
              }
 
@@ -571,7 +675,7 @@ defmodule PrismWeb.SchedulesLiveTest do
       answer_ask(view)
       refute render(view) =~ feed.id
       assert {:error, :not_found} = Arca.CronSchedule.get_feed(actor, feed.id)
-      assert :sys.get_state(view.pid).socket.assigns.flash["info"] == "Feed removed"
+      assert :sys.get_state(view.pid).socket.assigns.flash["info"] == "Removed the feed btc"
     end
   end
 
@@ -885,7 +989,8 @@ defmodule PrismWeb.SchedulesLiveTest do
           "action" => "update",
           "schedule_id" => opened.id,
           "reference" => "r:local.replacement:0.1.0",
-          "input" => %{"function" => "api#run", "args" => %{"trap" => true}}
+          "input" => %{"function" => "api#run", "args" => %{"trap" => true}},
+          "definition" => Arca.CronSchedule.definition(opened)
         })
 
       {:ok, changed} = Arca.CronSchedule.get(Sanctum.Context.actor(ctx), opened.id)

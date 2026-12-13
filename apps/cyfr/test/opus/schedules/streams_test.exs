@@ -121,7 +121,16 @@ defmodule Opus.Schedules.StreamsTest do
       assert %{"kind" => "changed", "name" => "nightly", "status" => "active", "run_count" => 0} =
                heard(id)
 
-      {:ok, _} = call(ctx, %{"action" => "update", "schedule_id" => id, "name" => "nightlier"})
+      {:ok, row} = Arca.CronSchedule.get(Sanctum.Context.actor(ctx), id)
+
+      {:ok, _} =
+        call(ctx, %{
+          "action" => "update",
+          "schedule_id" => id,
+          "name" => "nightlier",
+          "definition" => Arca.CronSchedule.definition(row)
+        })
+
       assert %{"name" => "nightlier"} = heard(id)
 
       {:ok, _} = call(ctx, %{"action" => "pause", "schedule_id" => id})

@@ -107,3 +107,71 @@ func TestScheduleGet_JSONPrintsJSON(t *testing.T) {
 		t.Fatalf("schedule get --json printed %q, not the schedule as JSON (%v)", out, err)
 	}
 }
+
+// cyfr schedule delete asks as every destroying call does, from the
+// catalog's mark: at a terminal it shows the owner's sentence and acts only
+// on the schedule's name typed; with no terminal it runs unasked and prints
+// what the owner answered it deleted. It keeps no ask of its own.
+func TestScheduleDelete_AsksForTheNameTypedAndSaysWhatWent(t *testing.T) {
+	mark, marked := ops.Destroys["schedule.delete"]
+	if !marked || mark.Arg != "schedule_id" {
+		t.Fatalf("schedule.delete is not marked as destroying its schedule_id: %+v", mark)
+	}
+	answer := `{"deleted":true,"schedule_id":"sched_1","name":"nightly"}`
+
+	term := onDestroyTerminal(t, true)
+	srv := newCLIServer(t, "", answer)
+	term.lines <- []byte("nightyl")
+	out, err := runCLI(t, srv, "schedule", "delete", "nightly")
+	if err == nil || !strings.Contains(err.Error(), "Nothing was destroyed") || srv.count() != 0 {
+		t.Fatalf("a wrong name: err = %v, %d calls", err, srv.count())
+	}
+	if !strings.Contains(out, mark.Sentence) {
+		t.Errorf("the ask shows no owner's sentence: %q", out)
+	}
+	term.lines <- []byte("nightly")
+	if _, err := runCLI(t, srv, "schedule", "delete", "nightly"); err != nil || srv.count() != 1 {
+		t.Fatalf("the right name: err = %v, %d calls", err, srv.count())
+	}
+
+	onDestroyTerminal(t, false)
+	srv = newCLIServer(t, "", answer)
+	out, err = runCLI(t, srv, "schedule", "delete", "nightly")
+	if err != nil || srv.count() != 1 {
+		t.Fatalf("with no terminal: err = %v, %d calls", err, srv.count())
+	}
+	if !strings.Contains(out, "schedule.delete destroyed schedule_id nightly.") ||
+		!strings.Contains(out, mark.Labels["name"]+": nightly") {
+		t.Errorf("with no terminal it printed %q, not what went", out)
+	}
+}
+
+// cyfr schedule update reads the schedule first and sends the definition
+// it read, so a change made since is refused, never overwritten.
+func TestScheduleUpdate_SendsTheDefinitionItRead(t *testing.T) {
+	srv := newCLIServer(t, "", `{"schedule_id":"sched_1","name":"nightly","definition":"DEF-READ"}`)
+	if _, err := runCLI(t, srv, "schedule", "update", "nightly", "--cron", "0 * * * *"); err != nil {
+		t.Fatalf("schedule update: %v", err)
+	}
+	if srv.count() != 2 {
+		t.Fatalf("%d calls, want a get then an update", srv.count())
+	}
+	if _, read := srv.call(0); read["action"] != "get" {
+		t.Errorf("first call %v, want the get", read)
+	}
+	if _, sent := srv.call(1); sent["action"] != "update" || sent["definition"] != "DEF-READ" {
+		t.Errorf("update sent %v, want the definition read", sent)
+	}
+}
+
+// cyfr schedule list says when more schedules remain past the page.
+func TestScheduleList_SaysWhenMoreRemain(t *testing.T) {
+	srv := newCLIServer(t, "", `{"schedules":[{"schedule_id":"sched_1","name":"nightly"}],"more":true,"next_offset":25}`)
+	out, err := runCLI(t, srv, "schedule", "list")
+	if err != nil {
+		t.Fatalf("schedule list: %v", err)
+	}
+	if !strings.Contains(out, "--offset 25") {
+		t.Errorf("list printed %q, saying nothing of the rest", out)
+	}
+}

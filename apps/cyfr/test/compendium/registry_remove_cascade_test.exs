@@ -462,7 +462,14 @@ defmodule Compendium.RegistryRemoveCascadeTest do
                Opus.Schedules.Provider.handle(
                  "schedule",
                  ctx,
-                 Map.merge(%{"action" => "update", "schedule_id" => row.id}, attrs)
+                 Map.merge(
+                   %{
+                     "action" => "update",
+                     "schedule_id" => row.id,
+                     "definition" => definition!(ctx, row.id)
+                   },
+                   attrs
+                 )
                )
 
       send(worker, :continue)
@@ -696,6 +703,7 @@ defmodule Compendium.RegistryRemoveCascadeTest do
              Opus.Schedules.Provider.handle("schedule", ctx, %{
                "action" => "update",
                "schedule_id" => row.id,
+               "definition" => definition!(ctx, row.id),
                "name" => "after"
              })
 
@@ -794,5 +802,12 @@ defmodule Compendium.RegistryRemoveCascadeTest do
       })
 
     row
+  end
+
+  # The definition the schedule `id` holds now, as a caller reads it
+  # (`schedule.get` answers it) before it updates.
+  defp definition!(ctx, id) do
+    {:ok, row} = Arca.CronSchedule.get(Sanctum.Context.actor(ctx), id)
+    Arca.CronSchedule.definition(row)
   end
 end

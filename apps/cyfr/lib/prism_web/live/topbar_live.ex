@@ -47,6 +47,10 @@ defmodule PrismWeb.TopbarLive do
 
   Builds and Tinctures hide entirely when there's nothing to show,
   so the bar stays compact in normal operation. `lite` shows none of them.
+  Schedules is the soonest three active schedules of all, as
+  `schedule/list` orders them (`order: next_run`). An indicator whose list
+  the tool refused says it could not be read, never that nothing runs, until
+  a read answers.
   """
 
   use PrismWeb, :live_view
@@ -112,6 +116,7 @@ defmodule PrismWeb.TopbarLive do
      |> assign(:running_executions, [])
      |> assign(:log_stats, %{total: 0, errors: 0, avg_duration_ms: 0, error_rate: 0.0})
      |> assign(:upcoming_schedules, [])
+     |> assign(:unread, MapSet.new())
      |> assign(:in_flight_builds, [])
      |> assign(:recent_tinctures, [])
      |> assign(:refresh_pending, MapSet.new()), layout: false}
@@ -402,8 +407,11 @@ defmodule PrismWeb.TopbarLive do
            "limit" => @recent_requests_limit,
            "status" => "pending"
          }) do
-      {:ok, %{logs: logs}} when is_list(logs) -> assign(socket, :running_requests, logs)
-      _ -> assign(socket, :running_requests, [])
+      {:ok, %{logs: logs}} when is_list(logs) ->
+        socket |> read(:activity) |> assign(:running_requests, logs)
+
+      _refused ->
+        socket |> unread(:activity) |> assign(:running_requests, [])
     end
   end
 
@@ -413,8 +421,11 @@ defmodule PrismWeb.TopbarLive do
            "status" => "running",
            "limit" => @running_executions_limit
          }) do
-      {:ok, %{executions: list}} when is_list(list) -> assign(socket, :running_executions, list)
-      _ -> assign(socket, :running_executions, [])
+      {:ok, %{executions: list}} when is_list(list) ->
+        socket |> read(:executions) |> assign(:running_executions, list)
+
+      _refused ->
+        socket |> unread(:executions) |> assign(:running_executions, [])
     end
   end
 
@@ -433,21 +444,22 @@ defmodule PrismWeb.TopbarLive do
     end
   end
 
+  # The soonest of all the athanor's schedules that will run, as the tool
+  # orders them before its limit: a paused one runs at no time.
   defp load_upcoming_schedules(socket) do
-    case call_tool(socket, "schedule", %{"action" => "list"}) do
+    case call_tool(socket, "schedule", %{"action" => "list", "order" => "next_run", "limit" => 3}) do
       {:ok, %{schedules: list}} when is_list(list) ->
-        upcoming =
-          list
-          |> Enum.filter(&schedule_active?/1)
-          |> Enum.sort_by(&next_run_sort_key/1)
-          |> Enum.take(3)
+        socket |> read(:schedules) |> assign(:upcoming_schedules, list)
 
-        assign(socket, :upcoming_schedules, upcoming)
-
-      _ ->
-        assign(socket, :upcoming_schedules, [])
+      _refused ->
+        socket |> unread(:schedules) |> assign(:upcoming_schedules, [])
     end
   end
+
+  # Whether an indicator's list could be read, by its name: a refused read
+  # is shown as such until a read answers.
+  defp read(socket, name), do: update(socket, :unread, &MapSet.delete(&1, name))
+  defp unread(socket, name), do: update(socket, :unread, &MapSet.put(&1, name))
 
   # ============================================================================
   # In-memory feeds
@@ -504,19 +516,6 @@ defmodule PrismWeb.TopbarLive do
   defp services_map(nil), do: %{}
   defp services_map(s) when is_map(s), do: s
   defp services_map(_), do: %{}
-
-  # Upcoming is what will run: a paused schedule runs at no time.
-  defp schedule_active?(s), do: f(s, :status) == "active"
-
-  defp next_run_sort_key(s) do
-    next = s[:next_run_at]
-
-    cond do
-      is_binary(next) -> next
-      is_nil(next) -> "9999"
-      true -> to_string(next)
-    end
-  end
 
   # Single dot color summarising overall service health: red if any down,
   # amber if any degraded, green if all OK, gray if unknown.
@@ -577,10 +576,13 @@ defmodule PrismWeb.TopbarLive do
       |> assign(:tincture_count, length(assigns.recent_tinctures))
       |> assign(:builds_text, counted(assigns.in_flight_builds, @max_in_flight_builds))
       |> assign(:tincture_text, counted(assigns.recent_tinctures, @recent_tincture_limit))
-      |> assign(:requests_text, counted(assigns.running_requests, @recent_requests_limit))
+      |> assign(
+        :requests_text,
+        counted(assigns, :activity, assigns.running_requests, @recent_requests_limit)
+      )
       |> assign(
         :executions_text,
-        counted(assigns.running_executions, @running_executions_limit)
+        counted(assigns, :executions, assigns.running_executions, @running_executions_limit)
       )
 
     ~H"""
@@ -750,15 +752,26 @@ defmodule PrismWeb.TopbarLive do
 
           <!-- Schedules -->
           <.indicator
-            :if={@next_schedule}
+            :if={@next_schedule || MapSet.member?(@unread, :schedules)}
             name="schedules"
             open={@open_popover == "schedules"}
-            label={f(@next_schedule, :name)}
-            title={"Next schedule: #{f(@next_schedule, :name)}"}
+            label={
+              if MapSet.member?(@unread, :schedules),
+                do: "Could not be read",
+                else: f(@next_schedule, :name)
+            }
+            title={
+              if MapSet.member?(@unread, :schedules),
+                do: "Next schedule: could not be read",
+                else: "Next schedule: #{f(@next_schedule, :name)}"
+            }
             icon="clock"
           >
             <:popover>
               <h4 class="text-xs font-medium text-gray-400 mb-2">Upcoming schedules</h4>
+              <p :if={MapSet.member?(@unread, :schedules)} class="text-sm text-red-400">
+                The schedules could not be read.
+              </p>
               <ul id="topbar-upcoming-schedules" phx-hook="LocalTimes" class="space-y-1 text-sm">
                 <%= for s <- @upcoming_schedules do %>
                   <li class="flex items-center justify-between gap-2">
@@ -819,7 +832,11 @@ defmodule PrismWeb.TopbarLive do
           <.indicator
             name="executions"
             open={@open_popover == "executions"}
-            label={"#{@executions_text} running"}
+            label={
+              if MapSet.member?(@unread, :executions),
+                do: "Could not be read",
+                else: "#{@executions_text} running"
+            }
             title={"Executions running now: #{@executions_text}"}
             icon="cube"
             dot_class={
@@ -828,9 +845,17 @@ defmodule PrismWeb.TopbarLive do
           >
             <:popover>
               <h4 class="text-xs font-medium text-gray-400 mb-2">
-                Running executions ({@running_executions_count})
+                {if MapSet.member?(@unread, :executions),
+                  do: "Running executions",
+                  else: "Running executions (#{@running_executions_count})"}
               </h4>
-              <.live_empty :if={@running_executions == []} message="No executions running." />
+              <p :if={MapSet.member?(@unread, :executions)} class="text-sm text-red-400">
+                The running executions could not be read.
+              </p>
+              <.live_empty
+                :if={@running_executions == [] && !MapSet.member?(@unread, :executions)}
+                message="No executions running."
+              />
               <ul :if={@running_executions != []} class="space-y-1 text-sm">
                 <%= for exec <- Enum.take(@running_executions, 8) do %>
                   <li class="flex items-center gap-2">
@@ -854,7 +879,11 @@ defmodule PrismWeb.TopbarLive do
           <.indicator
             name="activity"
             open={@open_popover == "activity"}
-            label={"#{@requests_text} in flight"}
+            label={
+              if MapSet.member?(@unread, :activity),
+                do: "Could not be read",
+                else: "#{@requests_text} in flight"
+            }
             title={"Requests in flight now: #{@requests_text}"}
             icon="play"
             dot_class={
@@ -863,9 +892,17 @@ defmodule PrismWeb.TopbarLive do
           >
             <:popover>
               <h4 class="text-xs font-medium text-gray-400 mb-2">
-                In-flight requests ({@running_requests_count})
+                {if MapSet.member?(@unread, :activity),
+                  do: "In-flight requests",
+                  else: "In-flight requests (#{@running_requests_count})"}
               </h4>
-              <.live_empty :if={@running_requests == []} message="No requests in flight." />
+              <p :if={MapSet.member?(@unread, :activity)} class="text-sm text-red-400">
+                The requests in flight could not be read.
+              </p>
+              <.live_empty
+                :if={@running_requests == [] && !MapSet.member?(@unread, :activity)}
+                message="No requests in flight."
+              />
               <ul :if={@running_requests != []} class="space-y-1 text-sm">
                 <%= for log <- @running_requests do %>
                   <li class="flex items-center gap-2">
@@ -983,6 +1020,11 @@ defmodule PrismWeb.TopbarLive do
   # them, so a list at its limit may stand for more.
   defp counted(list, limit) when length(list) >= limit, do: "#{length(list)} or more"
   defp counted(list, _limit), do: "#{length(list)}"
+
+  # An indicator's count, or that its list could not be read.
+  defp counted(assigns, name, list, limit) do
+    if MapSet.member?(assigns.unread, name), do: "could not be read", else: counted(list, limit)
+  end
 
   # ----------------------------------------------------------------------------
   # Indicator function component — button + anchored popover.

@@ -73,7 +73,8 @@ defmodule Opus.Schedules.ProviderTest do
                Provider.handle("schedule", key, %{
                  "action" => "update",
                  "schedule_id" => id,
-                 "cron_expression" => "*/10 * * * *"
+                 "cron_expression" => "*/10 * * * *",
+                 "definition" => read!(ctx, id)
                })
 
       assert {:ok, _deleted} =
@@ -154,9 +155,8 @@ defmodule Opus.Schedules.ProviderTest do
                inspect(stale)
       end
 
-      # Without one, an update is made against whatever the schedule holds.
-      assert {:ok, %{cron_expression: "*/10 * * * *"}} =
-               update.(%{"cron_expression" => "*/10 * * * *"})
+      # Without one, an update is refused: it carries what it read.
+      assert {:error, {:invalid_argument, _}} = update.(%{"cron_expression" => "*/10 * * * *"})
     end
   end
 
@@ -216,6 +216,7 @@ defmodule Opus.Schedules.ProviderTest do
                  "name" => "sometimes",
                  "cron_expression" => "*/5 * * * *",
                  "reference" => "r:local.test:1.0.0",
+                 "input" => @call,
                  "missed_runs" => "sometimes"
                })
 
@@ -231,7 +232,10 @@ defmodule Opus.Schedules.ProviderTest do
         &Provider.handle(
           "schedule",
           ctx,
-          Map.merge(%{"action" => "update", "schedule_id" => id}, &1)
+          Map.merge(
+            %{"action" => "update", "schedule_id" => id, "definition" => read!(ctx, id)},
+            &1
+          )
         )
 
       assert {:ok, %{missed_runs: "catch_up", catch_up_limit: 2}} =
@@ -322,7 +326,13 @@ defmodule Opus.Schedules.ProviderTest do
           Map.put(schedule_args("cleared-metadata"), "metadata", %{"keep_outcome" => true})
         )
 
-      clear = %{"action" => "update", "schedule_id" => id, "metadata" => %{}}
+      clear = %{
+        "action" => "update",
+        "schedule_id" => id,
+        "metadata" => %{},
+        "definition" => read!(ctx, id)
+      }
+
       assert {:ok, _} = cast(clear)
       assert {:ok, %{metadata: nil}} = Provider.handle("schedule", ctx, clear)
       {:ok, row} = Arca.CronSchedule.get_by_id_or_name(Context.actor(ctx), id)
@@ -433,7 +443,10 @@ defmodule Opus.Schedules.ProviderTest do
             do: Map.delete(schedule_args(name), "input"),
             else: Map.put(schedule_args(name), "input", input)
 
-        assert {:ok, _} = cast(args)
+        # A create names its input: the declaration refuses one with none.
+        if input == :none,
+          do: assert({:error, {:invalid_argument, "Missing required field: input"}} = cast(args)),
+          else: assert({:ok, _} = cast(args))
 
         assert Provider.handle("schedule", ctx, args) ==
                  {:error, {:invalid_argument, @call_input}},
@@ -485,7 +498,13 @@ defmodule Opus.Schedules.ProviderTest do
     test "an update that names its input null is refused, and the schedule keeps its call",
          %{ctx: ctx} do
       {:ok, %{schedule_id: id}} = Provider.handle("schedule", ctx, schedule_args("kept-call"))
-      update = %{"action" => "update", "schedule_id" => id, "input" => nil}
+
+      update = %{
+        "action" => "update",
+        "schedule_id" => id,
+        "input" => nil,
+        "definition" => read!(ctx, id)
+      }
 
       assert {:error, _} = cast(update)
 
@@ -510,7 +529,8 @@ defmodule Opus.Schedules.ProviderTest do
       turn = %{
         "action" => "update",
         "schedule_id" => id,
-        "reference" => "r:local.test:1.0.0"
+        "reference" => "r:local.test:1.0.0",
+        "definition" => read!(ctx, id)
       }
 
       assert Provider.handle("schedule", ctx, turn) == {:error, {:invalid_argument, @call_input}}
@@ -585,7 +605,12 @@ defmodule Opus.Schedules.ProviderTest do
                Provider.handle("schedule", ctx, schedule_args("fenced-again"))
 
       for action <- [
-            %{"action" => "update", "schedule_id" => id, "cron_expression" => "*/5 * * * *"},
+            %{
+              "action" => "update",
+              "schedule_id" => id,
+              "cron_expression" => "*/5 * * * *",
+              "definition" => read!(ctx, id)
+            },
             %{"action" => "pause", "schedule_id" => id},
             %{"action" => "resume", "schedule_id" => id},
             %{"action" => "delete", "schedule_id" => id}
@@ -609,8 +634,8 @@ defmodule Opus.Schedules.ProviderTest do
       })
 
       assert {:ok, result} = Provider.handle("schedule", ctx, %{"action" => "list"})
-      assert result.count >= 1
-      assert is_list(result.schedules)
+      assert result.more == false
+      assert [_ | _] = result.schedules
     end
   end
 
@@ -828,7 +853,8 @@ defmodule Opus.Schedules.ProviderTest do
                Provider.handle("schedule", ctx, %{
                  "action" => "update",
                  "schedule_id" => created.schedule_id,
-                 "name" => "renamed-once"
+                 "name" => "renamed-once",
+                 "definition" => read!(ctx, created.schedule_id)
                })
 
       assert %{once: true, next_run_at: ^cursor} = row!(created.schedule_id)
@@ -838,7 +864,8 @@ defmodule Opus.Schedules.ProviderTest do
                Provider.handle("schedule", ctx, %{
                  "action" => "update",
                  "schedule_id" => created.schedule_id,
-                 "cron_expression" => "0 * * * *"
+                 "cron_expression" => "0 * * * *",
+                 "definition" => read!(ctx, created.schedule_id)
                })
 
       assert recurring.once == false
@@ -953,7 +980,8 @@ defmodule Opus.Schedules.ProviderTest do
                Provider.handle("schedule", ctx, %{
                  "action" => "update",
                  "schedule_id" => created.schedule_id,
-                 "reference" => "r:local.test:1.0.0"
+                 "reference" => "r:local.test:1.0.0",
+                 "definition" => read!(ctx, created.schedule_id)
                })
 
       assert updated.resolved_reference == "r:local.test:1.0.0"
@@ -1004,7 +1032,8 @@ defmodule Opus.Schedules.ProviderTest do
                Provider.handle("schedule", ctx, %{
                  "action" => "update",
                  "schedule_id" => created.schedule_id,
-                 "reference" => "r:local.nonexistent-reagent"
+                 "reference" => "r:local.nonexistent-reagent",
+                 "definition" => read!(ctx, created.schedule_id)
                })
 
       assert msg =~ "Cannot update schedule reference"
@@ -1087,7 +1116,8 @@ defmodule Opus.Schedules.ProviderTest do
                Provider.handle("schedule", ctx, %{
                  "action" => "update",
                  "schedule_id" => other.schedule_id,
-                 "reference" => "r:local.torn-root:1.0.0"
+                 "reference" => "r:local.torn-root:1.0.0",
+                 "definition" => read!(ctx, other.schedule_id)
                })
 
       actor = Sanctum.Context.actor(ctx)
@@ -1194,7 +1224,7 @@ defmodule Opus.Schedules.ProviderTest do
     test "a feed is invisible to the schedule tool, by id and by name", %{ctx: ctx} do
       {:ok, feed} = feed!(ctx, "btc")
 
-      assert {:ok, %{schedules: schedules, count: 0}} =
+      assert {:ok, %{schedules: schedules, more: false}} =
                Provider.handle("schedule", ctx, %{"action" => "list"})
 
       assert schedules == []
@@ -1240,6 +1270,159 @@ defmodule Opus.Schedules.ProviderTest do
       assert {:ok, 3} = Arca.Test.CronSlots.occupied(Context.actor(ctx), "schedule")
       assert {:ok, 4} = Arca.Test.CronSlots.occupied(Context.actor(ctx), "feed")
     end
+  end
+
+  describe "one contract for every caller" do
+    defp update!(ctx, id, args),
+      do:
+        Provider.handle(
+          "schedule",
+          ctx,
+          Map.merge(%{"action" => "update", "schedule_id" => id}, args)
+        )
+
+    test "an update carries the definition it read: none is refused, and the schedule stands",
+         %{ctx: ctx} do
+      {:ok, %{schedule_id: id, definition: read}} =
+        Provider.handle("schedule", ctx, schedule_args("carries"))
+
+      for args <- [%{"name" => "renamed"}, %{"definition" => nil, "name" => "renamed"}] do
+        assert {:error, {:invalid_argument, said}} = update!(ctx, id, args), inspect(args)
+        assert said =~ "definition"
+      end
+
+      # The declaration refuses it before any handler, whoever calls.
+      assert {:error, {:invalid_argument, "Missing required field: definition"}} =
+               cast(%{"action" => "update", "schedule_id" => id, "name" => "renamed"})
+
+      assert {:ok, %{name: "carries", definition: ^read}} =
+               Provider.handle("schedule", ctx, %{"action" => "get", "schedule_id" => id})
+    end
+
+    test "the row's missed-runs form against a definition read before a change is refused " <>
+           "and rewrites no policy",
+         %{ctx: ctx} do
+      {:ok, %{schedule_id: id, definition: read}} =
+        Provider.handle("schedule", ctx, schedule_args("row-form"))
+
+      assert {:ok, _} =
+               update!(ctx, id, %{
+                 "missed_runs" => "catch_up",
+                 "catch_up_limit" => 4,
+                 "definition" => read
+               })
+
+      # The row's form as it was drawn before that change: skip, against
+      # what it read then.
+      assert {:error, :schedule_changed} =
+               update!(ctx, id, %{"missed_runs" => "skip", "definition" => read})
+
+      assert {:ok, %{missed_runs: "catch_up", catch_up_limit: 4}} =
+               Provider.handle("schedule", ctx, %{"action" => "get", "schedule_id" => id})
+    end
+
+    test "a list says whether more remain, and next_run lists the soonest first, " <>
+           "however old",
+         %{ctx: ctx} do
+      # The oldest made fires soonest: every minute, against once a year.
+      {:ok, %{schedule_id: soonest}} =
+        Provider.handle(
+          "schedule",
+          ctx,
+          Map.put(schedule_args("soonest"), "cron_expression", "* * * * *")
+        )
+
+      for i <- 1..25 do
+        {:ok, _} =
+          Provider.handle(
+            "schedule",
+            ctx,
+            Map.put(schedule_args("yearly-#{i}"), "cron_expression", "0 0 1 1 *")
+          )
+      end
+
+      assert {:ok, %{schedules: page, more: true, next_offset: 25}} =
+               Provider.handle("schedule", ctx, %{"action" => "list"})
+
+      assert length(page) == 25
+      refute Enum.any?(page, &(&1.schedule_id == soonest))
+
+      assert {:ok, %{schedules: [%{schedule_id: ^soonest}], more: false, next_offset: nil}} =
+               Provider.handle("schedule", ctx, %{"action" => "list", "offset" => 25})
+
+      assert {:ok, %{schedules: [%{schedule_id: ^soonest} | _], more: true}} =
+               Provider.handle("schedule", ctx, %{
+                 "action" => "list",
+                 "order" => "next_run",
+                 "limit" => 3
+               })
+    end
+
+    test "a tincture's request for a schedule that names no time, or no input it can run, " <>
+           "is refused before the person is asked",
+         %{ctx: ctx} do
+      base = %{
+        "name" => "requested",
+        "reference" => "r:local.test:1.0.0",
+        "input" => @call,
+        "cron_expression" => "0 8 * * *"
+      }
+
+      for args <- [
+            Map.delete(base, "cron_expression"),
+            Map.put(base, "cron_expression", "every morning"),
+            Map.put(base, "input", %{"function" => "api#run"}),
+            Map.merge(base, %{"reference" => "agent:local.aqua", "input" => %{"line" => " "}}),
+            Map.put(base, "missed_runs", "catch_up")
+          ] do
+        assert {:error, {:invalid_argument, _}} =
+                 Compendium.desktop_request(ctx, "schedule.create", args),
+               inspect(args)
+      end
+
+      assert {:ok, {:asks, _ask}} = Compendium.desktop_request(ctx, "schedule.create", base)
+    end
+
+    test "a delete and a feed's removal are described by their owner, named, and answer what went",
+         %{ctx: ctx} do
+      {:ok, %{schedule_id: id}} = Provider.handle("schedule", ctx, schedule_args("nightly"))
+
+      # A card drawn for a name carries the schedule's id, so its press
+      # deletes the schedule it named, never one made under that name since.
+      assert {:ok, %{details: %{"schedule" => "nightly"}, takes: %{"schedule_id" => ^id}}} =
+               Sanctum.Catalog.describe(ctx, "schedule.delete", %{"schedule_id" => "nightly"})
+
+      assert %{title: "Delete the schedule", sentence: sentence} =
+               Sanctum.Catalog.words("schedule.delete")
+
+      assert is_binary(sentence)
+
+      assert {:ok, %{deleted: true, schedule_id: ^id, name: "nightly"}} =
+               Provider.handle("schedule", ctx, %{"action" => "delete", "schedule_id" => id})
+
+      {:ok, feed} = feed!(ctx, "btc")
+
+      assert {:ok, %{details: %{"feed" => "btc"}, takes: %{}}} =
+               Sanctum.Catalog.describe(ctx, "feed.remove", %{"binding" => feed.id})
+
+      assert %{title: "Remove the feed"} = Sanctum.Catalog.words("feed.remove")
+
+      # The command line asks for the name typed before either destroys.
+      for {name, arg} <- [{"schedule.delete", "schedule_id"}, {"feed.remove", "binding"}] do
+        [tool, action] = String.split(name, ".")
+        {_provider, meta} = Map.fetch!(Sanctum.Catalog.operations(), tool)
+
+        assert %Prima.Operation{destroys: ^arg} =
+                 Enum.find(meta.operations, &(&1.action == action))
+      end
+    end
+  end
+
+  # The definition the schedule `id` holds now, as a caller reads it
+  # (`get` answers it) before it updates.
+  defp read!(ctx, id) do
+    {:ok, row} = Arca.CronSchedule.get(Context.actor(ctx), id)
+    Arca.CronSchedule.definition(row)
   end
 
   # The gate's cast of a call against the tool's declaration.

@@ -13,6 +13,20 @@ defmodule Opus.Schedules.Provider do
   `Opus.Schedules.Scheduler.max_catch_up/0` — says what becomes of the due
   times the CYFR missed (`Opus.Schedules.Scheduler`).
 
+  One contract for every caller (`ARCHITECTURE.md` §1.2). An `update`
+  names the `definition` it read (`get` and `list` answer it), and is
+  refused when that moved since (`Arca.CronSchedule.update/4`, under the
+  row's lock) or when it names none; what it does not name it does not
+  write. A `create` is described by its own preflight
+  (`described_create/2`), so a request that names no time, or an input
+  its target cannot run, is refused before anyone is asked. A `list`
+  answers whether `more` remain and the `next_offset` to ask for, and
+  `order: next_run` lists the active schedules that will run, soonest of
+  all first. A `delete` is described by the live schedule it names
+  (`described_delete/2`): its name, and its id bound into the call, so a
+  card drawn for a name deletes that schedule and never one made under
+  the name since; it answers the id and the name it took.
+
   Every action reads rows of kind `schedule` only: a feed shares the
   table (`Opus.Feeds`), but its id or name is `not_found` here, `list`
   omits it, and the schedules' cap counts schedules alone. Every write
@@ -135,6 +149,19 @@ defmodule Opus.Schedules.Provider do
                           "`note_name` or, when unset, by the schedule's id; each run replaces " <>
                           "the note before it."
 
+  # What a person reads of a schedule's arguments on a card.
+  @schedule_labels %{
+    "name" => "Name",
+    "cron_expression" => "Time (cron, UTC)",
+    "at" => "Once at",
+    "reference" => "Runs",
+    "input" => "Input",
+    "metadata" => "Metadata",
+    "concurrency" => "Overlapping runs",
+    "missed_runs" => "Missed runs",
+    "catch_up_limit" => "Catch up at most"
+  }
+
   @behaviour Prima.Provider
 
   @impl true
@@ -189,7 +216,10 @@ defmodule Opus.Schedules.Provider do
                 description:
                   "The reagent's reference (e.g. 'r:local.http'), or agent:local.aqua for a line for Aqua (create/update)"
               ),
-              Arg.new("input", {:map, Arg.new(nil, :json)}, description: @input_description),
+              Arg.new("input", {:map, Arg.new(nil, :json)},
+                required: true,
+                description: @input_description
+              ),
               Arg.new("metadata", {:map, Arg.new(nil, :json)},
                 description: @metadata_description
               ),
@@ -210,7 +240,14 @@ defmodule Opus.Schedules.Provider do
             ],
             kind: :write,
             planes: [:external, :in_chain],
-            permission: :execute
+            permission: :execute,
+            describe: {__MODULE__, :described_create},
+            words: %{
+              title: "Create the schedule",
+              sentence:
+                "It runs at the time listed, again and again or once, until it is paused or deleted.",
+              labels: @schedule_labels
+            }
           ),
           Operation.new(
             "schedule",
@@ -223,8 +260,13 @@ defmodule Opus.Schedules.Provider do
               ),
               Arg.new("offset", :integer,
                 description:
-                  "How many of the newest schedules to pass over before the first one listed (list)",
+                  "How many schedules to pass over before the first one listed (list); a list that has more answers more: true and the next_offset to ask for",
                 default: 0
+              ),
+              Arg.new("order", :string,
+                description:
+                  "made (default): newest made first; next_run: the active schedules that will run, soonest first (list)",
+                enum: ["made", "next_run"]
               )
             ],
             kind: :read,
@@ -289,8 +331,9 @@ defmodule Opus.Schedules.Provider do
                   "How many missed times one catch-up fires, 1 to #{Opus.Schedules.Scheduler.max_catch_up()} (create/update; required with catch_up, refused with skip)"
               ),
               Arg.new("definition", :string,
+                required: true,
                 description:
-                  "The schedule's definition as read (get/list answer it): the update is refused as changed when its name, time, reference, input or missed-run policy moved since; a fire or a pause does not move it"
+                  "The schedule's definition as read: get or list it first and send the definition it answers. The update is refused as changed when its name, time, reference, input or missed-run policy moved since; a fire or a pause does not move it"
               )
             ],
             kind: :write,
@@ -337,7 +380,14 @@ defmodule Opus.Schedules.Provider do
             ],
             kind: :destructive,
             planes: [:external, :in_chain],
-            permission: :execute
+            permission: :execute,
+            describe: {__MODULE__, :described_delete},
+            destroys: "schedule_id",
+            words: %{
+              title: "Delete the schedule",
+              sentence: "It never runs again, and a run of it not yet started does not start.",
+              labels: %{"schedule" => "Schedule", "name" => "Schedule", "schedule_id" => "Id"}
+            }
           ),
           Operation.new(
             "schedule",
@@ -370,10 +420,7 @@ defmodule Opus.Schedules.Provider do
       ) do
     with {:ok, writer} <- writer(ctx, args),
          :ok <- person(writer),
-         :ok <- validate_required(args, ["name"]),
-         {:ok, timing} <- timing(args, nil),
-         {:ok, missed} <- missed_runs(args, %{missed_runs: "skip", catch_up_limit: nil}),
-         {:ok, input_json} <- aqua_input(args),
+         {:ok, %{timing: timing, missed: missed, input: input_json}} <- preflight(args),
          :ok <- fire_fits(%{reference: @aqua_line, maker: writer.maker, input: input_json}) do
       attrs = %{
         user_id: ctx.user_id,
@@ -394,14 +441,10 @@ defmodule Opus.Schedules.Provider do
 
   def handle("schedule", %Context{} = ctx, %{"action" => "create"} = args) do
     with {:ok, writer} <- writer(ctx, args),
-         :ok <- validate_required(args, ["name", "reference"]),
-         :ok <- no_other_agent(args["reference"]),
-         {:ok, timing} <- timing(args, nil),
-         {:ok, missed} <- missed_runs(args, %{missed_runs: "skip", catch_up_limit: nil}),
+         {:ok, %{timing: timing, missed: missed, input: input_json}} <- preflight(args),
          {:ok, reference, resolved_reference} <-
            resolve_for_schedule(ctx, args["reference"], "create schedule"),
-         :ok <- verify_reagent_exists(ctx, resolved_reference),
-         {:ok, input_json} <- call_input(args["input"]) do
+         :ok <- verify_reagent_exists(ctx, resolved_reference) do
       attrs = %{
         user_id: ctx.user_id,
         maker: writer.maker,
@@ -419,20 +462,27 @@ defmodule Opus.Schedules.Provider do
   end
 
   # List
+  # One past the page is read, so the answer says whether more remain and
+  # where the next page starts: a page is never passed off as the whole.
   def handle("schedule", %Context{} = ctx, %{"action" => "list"} = args) do
     limit = min(args["limit"] || 25, 1000)
     offset = max(args["offset"] || 0, 0)
+    order = if args["order"] == "next_run", do: :next_run, else: :made
 
     case Arca.CronSchedule.list(Sanctum.Context.actor(ctx),
-           limit: limit,
+           limit: limit + 1,
            offset: offset,
-           kind: @kind
+           kind: @kind,
+           order: order
          ) do
-      {:ok, schedules} ->
+      {:ok, rows} ->
+        more = length(rows) > limit
+
         {:ok,
          %{
-           schedules: Enum.map(schedules, &format_schedule/1),
-           count: length(schedules)
+           schedules: rows |> Enum.take(limit) |> Enum.map(&format_schedule/1),
+           more: more,
+           next_offset: if(more, do: offset + limit)
          }}
 
       {:error, reason} ->
@@ -457,7 +507,7 @@ defmodule Opus.Schedules.Provider do
          {:schedule, {:ok, schedule}} <- {:schedule, schedule(ctx, id)},
          :ok <- Arca.CronSchedule.as_read(schedule, args["definition"]),
          {:ok, timing} <- timing(args, schedule),
-         {:ok, missed} <- missed_runs(args, schedule),
+         {:ok, missed} <- named_missed_runs(args, schedule),
          {:ok, line} <- aqua_update(writer, schedule, args) do
       update_attrs = Map.merge(missed, timing)
 
@@ -770,7 +820,89 @@ defmodule Opus.Schedules.Provider do
     normalized
   end
 
+  @doc """
+  What a `create` takes before a person approves it (`Prima.Operation`'s
+  `describe`): the handler's own preflight (`preflight/1`), so a call
+  that names no time, a time that is no time, an input its target cannot
+  run or a missed-run policy out of its range is refused before anyone is
+  asked. Whether the caller may make it, and the reagent it names, are
+  the handler's to decide at the call. It shows nothing beside the call's
+  own arguments and binds none.
+  """
+  @spec described_create(Context.t(), map()) :: {:ok, map()} | {:error, term()}
+  def described_create(%Context{}, args) do
+    with {:ok, _checked} <- preflight(args), do: {:ok, %{details: %{}, takes: %{}}}
+  end
+
+  @spec described_create(Context.t(), map(), map()) :: {:ok, map()} | {:error, term()}
+  def described_create(%Context{} = ctx, _args, %{schedule_id: id}), do: made(ctx, id)
+
+  @doc """
+  What a `delete` takes, read from the live schedule its `schedule_id`
+  names, by id or name: the schedule's name, and its id bound into the
+  call, so the act deletes the schedule the person was shown, never one
+  made under its name since (the store reads the row by that id under
+  its lock). What a create made or a delete took is read again by the
+  schedule's id each time, deleted or not: its name.
+  """
+  @spec described_delete(Context.t(), map()) :: {:ok, map()} | {:error, term()}
+  def described_delete(%Context{} = ctx, %{"schedule_id" => id}) when is_binary(id) do
+    case schedule(ctx, id) do
+      {:ok, row} ->
+        {:ok, %{details: %{"schedule" => row.name}, takes: %{"schedule_id" => row.id}}}
+
+      {:error, reason} ->
+        {:error, format_store_error(reason, id)}
+    end
+  end
+
+  @spec described_delete(Context.t(), map(), map()) :: {:ok, map()} | {:error, term()}
+  def described_delete(%Context{} = ctx, _args, %{schedule_id: id}), do: made(ctx, id)
+
+  # The schedule a create made or a delete took, by its id, as it stands.
+  defp made(ctx, id) do
+    case Arca.CronSchedule.get(Sanctum.Context.actor(ctx), id) do
+      {:ok, %{kind: @kind} = row} ->
+        {:ok, %{details: %{"schedule" => row.name}, kept: %{schedule_id: row.id}}}
+
+      {:ok, _feed} ->
+        {:error, format_store_error(:not_found, id)}
+
+      {:error, reason} ->
+        {:error, format_store_error(reason, id)}
+    end
+  end
+
   # Helpers
+
+  # What a create must name before it is asked or run, the same for its
+  # describe and its handler: a name, a time (`timing/2`), a missed-run
+  # policy, and an input its target runs, a line for Aqua or a reagent's
+  # call document.
+  defp preflight(args) do
+    with :ok <- validate_required(args, ["name", "reference"]),
+         {:ok, timing} <- timing(args, nil),
+         {:ok, missed} <- missed_runs(args, %{missed_runs: "skip", catch_up_limit: nil}),
+         {:ok, input} <- target_input(args) do
+      {:ok, %{timing: timing, missed: missed, input: input}}
+    end
+  end
+
+  defp target_input(%{"reference" => @aqua_line} = args), do: aqua_input(args)
+
+  defp target_input(args) do
+    with :ok <- no_other_agent(args["reference"]), do: call_input(args["input"])
+  end
+
+  # An update's missed-run policy: only what it names is written, over the
+  # policy of the row it read, which the store holds to the definition the
+  # update names (`Arca.CronSchedule.update/4`); naming neither writes
+  # neither column.
+  defp named_missed_runs(args, schedule) do
+    if Map.has_key?(args, "missed_runs") or Map.has_key?(args, "catch_up_limit"),
+      do: missed_runs(args, schedule),
+      else: {:ok, %{}}
+  end
 
   # A schedule by id or name: a feed's id or name, or one a feed shares
   # with no schedule, is not found here.
