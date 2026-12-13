@@ -509,6 +509,7 @@ defmodule Cyfr.BoundariesTest do
                  Arca.DecisionLog Arca.CallLog Arca.PolicyLog
                  Arca.Invitations Arca.SecurityTransitions
                  Arca.SharedThreads Arca.SharedThreadMembers Arca.SharedMessages
+                 Arca.BudgetReservations
                ))
 
       for name <- Boundaries.sanctum_only_storage() do

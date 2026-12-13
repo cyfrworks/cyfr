@@ -365,6 +365,7 @@ defmodule Cyfr.Boundaries do
     Arca.Invitations Arca.RequestRateWindows Arca.Shares Arca.ShareUsage
     Arca.SharedThreads Arca.SharedThreadMembers Arca.SharedMessages
     Arca.DecisionLog Arca.CallLog Arca.PolicyLog Arca.SecurityTransitions
+    Arca.BudgetReservations
   )
   @security_row_readers ["apps/sanctum/lib", "apps/arca/lib"]
 
@@ -1275,7 +1276,8 @@ defmodule Cyfr.Boundaries do
           "pending confirmations, the installation claim, " <>
           "the pre-authentication rate windows, shares and " <>
           "their use counts, the admission decisions and the call rows " <>
-          "that project them, and the policy consultation log " <>
+          "that project them, the policy consultation log, and a root's budget " <>
+          "reservation with the charge rows held against it " <>
           "are security rows, and the security transitions retire, suspend and " <>
           "answer them. A domain or a surface learns about them only " <>
           "through Sanctum's entries, which scope by the caller's context. Arca holds " <>
