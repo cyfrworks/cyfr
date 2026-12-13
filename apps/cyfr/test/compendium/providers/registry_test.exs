@@ -81,6 +81,17 @@ defmodule Compendium.Providers.RegistryTest do
     refute tool["description"] =~ "cyfr.run"
   end
 
+  # whoami asks the registry nothing: the tool's description says what the
+  # action does, as the action's own does.
+  test "the registry tool's description says whoami lists the push tokens held here" do
+    {:ok, tool} = Sanctum.Catalog.get_tool("registry")
+
+    assert tool["description"] =~
+             "list the push tokens this CYFR holds, asking the registry nothing"
+
+    refute tool["description"] =~ "registry-side identity"
+  end
+
   # Valid mutation arguments reach the credential check.
   # A signed act with no effect of its own beside the registry's answer.
   @appeal %{
@@ -202,13 +213,20 @@ defmodule Compendium.Providers.RegistryTest do
     end
   end
 
-  # The identity names the registry it is held at, so a client never
-  # assumes cyfr.run.
+  # What this CYFR holds names the registry it is held for, so a client
+  # never assumes cyfr.run.
   test "whoami names the registry this CYFR is configured with", %{ctx: ctx} do
     Prima.Test.Env.put_app_env(:cyfr, :registry_url, "dir.test")
 
-    assert {:ok, %{registry: "dir.test", authenticated: false}} =
+    assert {:ok, %{registry: "dir.test", push_tokens: [], damaged_credentials: []} = answer} =
              RegistryProvider.handle(ctx, %{"action" => "whoami"})
+
+    assert Map.keys(answer) |> Enum.sort() == [
+             :damaged_credentials,
+             :name,
+             :push_tokens,
+             :registry
+           ]
   end
 
   # A push token is a credential issued (`Sanctum.Pairing`'s

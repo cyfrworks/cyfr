@@ -271,7 +271,11 @@ defmodule PrismWeb.EnforcementsLive do
       <.live_error :if={!@loading && @error} message={@error} />
       <.live_empty
         :if={!@loading && !@error && @logs == []}
-        message="No enforcement decisions yet. They'll appear here as reagents run."
+        message={
+          if Enum.all?([@event_type_filter, @decision_filter, @entry_filter], &is_nil/1),
+            do: "No enforcement decisions yet. They'll appear here as reagents run.",
+            else: "No decisions match this filter."
+        }
       />
 
       <div

@@ -345,11 +345,15 @@ defmodule Opus.Schedules.StreamsTest do
 
       {late, worker} =
         held_after_first_read(fn ->
-          Compendium.Cascade.name_removed(ctx, %{
-            name: "review",
-            kind: "r",
-            publisher: "local"
-          })
+          Compendium.Cascade.name_removed(
+            ctx,
+            %{
+              name: "review",
+              kind: "r",
+              publisher: "local"
+            },
+            [row.id]
+          )
         end)
 
       assert {:ok, %{deleted: true}} = call(ctx, %{"action" => "delete", "schedule_id" => row.id})
@@ -373,11 +377,15 @@ defmodule Opus.Schedules.StreamsTest do
                 call(ctx, %{"action" => "delete", "schedule_id" => row.id})
 
               :cascade ->
-                Compendium.Cascade.name_removed(ctx, %{
-                  name: "review",
-                  kind: "r",
-                  publisher: "local"
-                })
+                Compendium.Cascade.name_removed(
+                  ctx,
+                  %{
+                    name: "review",
+                    kind: "r",
+                    publisher: "local"
+                  },
+                  [row.id]
+                )
             end
           end)
 

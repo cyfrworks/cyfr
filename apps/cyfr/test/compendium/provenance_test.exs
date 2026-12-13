@@ -188,7 +188,11 @@ defmodule Compendium.ProvenanceTest do
     ctx: ctx,
     bundled: bundled
   } do
-    assert {:error, :bundled} = Registry.delete(ctx, "bundled-tool", "1.0.0", "local", "r")
+    assert {:error, :bundled} =
+             Registry.delete(ctx, "bundled-tool", "1.0.0", "local", "r", %{
+               registrations: [],
+               answers: true
+             })
 
     # Row intact, bytes still visible — nothing half-deleted.
     assert {:ok, _} = Registry.get(ctx, "bundled-tool", "1.0.0", "local", "r")
@@ -202,7 +206,12 @@ defmodule Compendium.ProvenanceTest do
   test "deleting an edited bundled copy refuses and points at reset", %{ctx: ctx} do
     :ok = Arca.put(Sanctum.Context.actor(ctx), @bundled_dir ++ ["notes.txt"], "edited")
 
-    assert {:error, :bundled} = Registry.delete(ctx, "bundled-tool", "1.0.0", "local", "r")
+    assert {:error, :bundled} =
+             Registry.delete(ctx, "bundled-tool", "1.0.0", "local", "r", %{
+               registrations: [],
+               answers: true
+             })
+
     assert {:ok, _} = Registry.get(ctx, "bundled-tool", "1.0.0", "local", "r")
   end
 
@@ -268,7 +277,12 @@ defmodule Compendium.ProvenanceTest do
     # shipped bytes there.
     assert Provenance.of(ctx, own) == {:ok, :bundled}
     assert {:ok, %{provenance: :bundled_modified}} = Provenance.status(ctx, own)
-    assert {:error, :bundled} = Registry.delete(ctx, "mine-first", "1.0.0", "local", "r")
+
+    assert {:error, :bundled} =
+             Registry.delete(ctx, "mine-first", "1.0.0", "local", "r", %{
+               registrations: [],
+               answers: true
+             })
 
     assert {:ok, :reset} = Registry.reset(ctx, "mine-first", "1.0.0", "local", "r")
 
@@ -435,7 +449,12 @@ defmodule Compendium.ProvenanceTest do
         unit_files: @guest_wit
       )
 
-    assert {:ok, _} = Registry.delete(ctx, "gone-tool", "1.0.0", "local", "r")
+    assert {:ok, _} =
+             Registry.delete(ctx, "gone-tool", "1.0.0", "local", "r", %{
+               registrations: [],
+               answers: true
+             })
+
     assert {:error, :not_found} = Registry.get(ctx, "gone-tool", "1.0.0", "local", "r")
 
     refute Arca.exists?(Sanctum.Context.actor(ctx), [

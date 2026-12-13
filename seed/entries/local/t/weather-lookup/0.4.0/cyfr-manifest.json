@@ -1,6 +1,6 @@
 {
   "name": "weather-lookup",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "local",
   "description": "Look up current weather for any city using wttr.in — beautiful glassmorphism UI with sky gradient.",
   "tags": ["weather", "utility", "lookup"],

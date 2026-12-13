@@ -270,7 +270,7 @@ CREDENTIAL_HEADER_REFUSED = refused("credential_header_refused",
 FIELD_NAME_REFUSED = refused("invalid_request", "A field's name is 1 to 256 bytes with no control character")
 # The shipped model reagents, each run as its seed artifact: the seed refs
 # this suite names.
-SHIPPED_MODELS = {name: "2.0.3" for name in ("openai", "openrouter")}
+SHIPPED_MODELS = {"openai": "2.0.3", "openrouter": "2.0.4"}
 SHIPPED = {name: os.path.join(ROOT, "seed", "entries", "local", "r", name, version)
            for name, version in SHIPPED_MODELS.items()}
 SHIPPED_MANIFESTS = {}

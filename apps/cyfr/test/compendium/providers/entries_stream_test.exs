@@ -144,7 +144,11 @@ defmodule Compendium.Providers.EntriesStreamTest do
     assert_receive %Entries{} = installed
     assert %{"kind" => "installed", "ref" => "r:local.fetch"} = read_as(installed)
 
-    assert {:ok, _} = Compendium.Registry.delete(ctx, "fetch", "1.0.0", "local", "r")
+    assert {:ok, _} =
+             Compendium.Registry.delete(ctx, "fetch", "1.0.0", "local", "r", %{
+               registrations: [],
+               answers: true
+             })
 
     assert_receive %Entries{} = removed
     assert %{"kind" => "removed", "ref" => "r:local.fetch"} = read_as(removed)

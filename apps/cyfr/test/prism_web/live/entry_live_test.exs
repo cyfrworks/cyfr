@@ -1331,7 +1331,8 @@ defmodule PrismWeb.EntryLiveTest do
 
       assert {:ok, _deleted} =
                PrismWeb.Ops.call_tool(person, "entry/delete", %{
-                 "reference" => "r:local.removable:1.0.0"
+                 "reference" => "r:local.removable:1.0.0",
+                 "shown" => %{"registrations" => [], "answers" => true}
                })
 
       assert Q.standing(person, "removable") == []
@@ -1358,7 +1359,8 @@ defmodule PrismWeb.EntryLiveTest do
 
       assert {:ok, _deleted} =
                PrismWeb.Ops.call_tool(person, "entry/delete", %{
-                 "reference" => "r:local.deletable:1.0.0"
+                 "reference" => "r:local.deletable:1.0.0",
+                 "shown" => %{"registrations" => [], "answers" => true}
                })
 
       # What a reload shows: the entry not found, no function and no Run.
