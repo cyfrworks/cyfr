@@ -91,6 +91,9 @@ func TestTheVersionIsTheFirstWordThatBeginsWithThreeNumbers(t *testing.T) {
 		"Tip: start it with `agent`\n2026.12.05-a598c04": "2026.12.05-a598c04",
 		"Usage: claude [options]\n":                      "",
 		"1.5 is not three numbers":                       "",
+		// A terminal's sequences and control characters are no part of it.
+		"\x1b[1m2.1.337\x1b[0m (Claude Code)\n":          "2.1.337",
+		"2.1.337\x1b[31m-red\x1b[0m\x07 (Claude Code)\n": "2.1.337-red",
 	} {
 		if got := ReadVersion([]byte(output)); got != want {
 			t.Errorf("%q reads %q, not %q", output, got, want)

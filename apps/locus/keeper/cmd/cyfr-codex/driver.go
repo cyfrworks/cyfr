@@ -291,7 +291,7 @@ func (d *driver) models(id string) error {
 	if d.h == nil {
 		listing, account, plan, err := d.listOnce()
 		if err != nil {
-			return d.c.Refuse(id, "OpenAI Codex did not list its models: "+err.Error()+".")
+			return d.c.Refuse(id, brainwire.Reason("OpenAI Codex did not list its models", []byte(err.Error())))
 		}
 		if account == brainwire.SignedOut {
 			return d.c.RefuseSignedOut(id, signedOutSentence)

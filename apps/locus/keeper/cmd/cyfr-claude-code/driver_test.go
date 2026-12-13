@@ -1783,7 +1783,7 @@ func TestALaunchThatFailsNamesNoFolderOnTheWire(t *testing.T) {
 	s := startDriverWith(t, home, []string{filepath.Join(home, "FOLDER-CANARY", "no-such-claude")})
 	s.expect("hello")
 	s.send(map[string]any{"t": "models", "id": "m1"})
-	if e := s.expect("refused"); e["id"] != "m1" || e["reason"] != "Claude Code did not list its models: it did not start." {
+	if e := s.expect("refused"); e["id"] != "m1" || e["reason"] != "Claude Code did not list its models: it did not start" {
 		t.Fatalf("a listing whose harness did not start is refused in the driver's words: %v", e)
 	}
 	s.send(map[string]any{"t": "start", "gen": 0, "config": map[string]any{}})

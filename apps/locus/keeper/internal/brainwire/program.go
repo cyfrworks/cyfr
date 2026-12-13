@@ -67,12 +67,13 @@ const (
 // versionWord is a word naming a version: three dotted numbers first.
 var versionWord = regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)`)
 
-// ReadVersion reads a program's version from what it printed: the first
-// word that begins with three dotted numbers, a leading `v` dropped and
-// the rest of the word kept, or "" when no word does or the word is no id
-// the wire takes.
+// ReadVersion reads a program's version from what it printed, a
+// terminal's sequences and control characters taken out (plain), since a
+// refusal and `started` carry it to the wire: the first word that begins
+// with three dotted numbers, a leading `v` dropped and the rest of the
+// word kept, or "" when no word does or the word is no id the wire takes.
 func ReadVersion(output []byte) string {
-	for _, word := range strings.Fields(string(output)) {
+	for _, word := range strings.Fields(plain(string(output))) {
 		word = strings.TrimPrefix(word, "v")
 		if versionWord.MatchString(word) && IsID(word) && utf8.ValidString(word) {
 			return word

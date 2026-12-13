@@ -1494,7 +1494,7 @@ func TestASessionWithNoIDIsNotSignedIn(t *testing.T) {
 	s := startDriver(t)
 	s.expect("hello")
 	s.send(map[string]any{"t": "models", "id": "mdl_1"})
-	if e := s.expect("refused"); e["id"] != "mdl_1" || e["account"] != nil {
+	if e := s.expect("refused"); e["id"] != "mdl_1" || e["account"] != nil || e["reason"] != "Antigravity did not list its models: it opened no session CYFR can name" {
 		t.Fatalf("the listing is refused, saying nothing of the account: %v", e)
 	}
 	s.send(startCommand("", map[string]any{}, filesTool))

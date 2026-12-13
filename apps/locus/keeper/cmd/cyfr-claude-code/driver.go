@@ -284,7 +284,7 @@ func (d *driver) models(id string) error {
 	if d.h == nil {
 		var err error
 		if listing, account, plan, err = d.listOnce(); err != nil {
-			return d.c.Refuse(id, "Claude Code did not list its models: "+err.Error()+".")
+			return d.c.Refuse(id, brainwire.Reason("Claude Code did not list its models", []byte(err.Error())))
 		}
 		if account == brainwire.SignedOut {
 			return d.c.RefuseSignedOut(id, signedOutSentence)
