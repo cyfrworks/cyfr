@@ -50,7 +50,7 @@ defmodule Arca.MixProject do
       {:boundary, "~> 0.12.0", runtime: false},
       {:ecto_sql, "~> 3.15"},
       {:ecto_sqlite3, "~> 0.27.0"},
-      {:exqlite, "~> 0.43.0"},
+      {:exqlite, "~> 0.44.0"},
       {:jason, "~> 1.4"},
       # The S3 storage adapter: its transport and its SigV4 signing.
       {:req, "~> 0.5"},
