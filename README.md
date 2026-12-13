@@ -314,8 +314,8 @@ Each part of CYFR has one name: its directory, its binary or image, its compose 
 | Cyfr | the host: boot, ownership, configuration, the endpoint and wiring | `apps/cyfr/lib/cyfr`, `apps/cyfr/lib/cyfr_web` | the `cyfr` release, image `cyfr` | `cyfr`, `caddy`, `tailscale`, `link` | `CYFR_` |
 | Compendium | entries: manifests, the registry, activation and builds | `apps/cyfr/lib/compendium` | the `cyfr` release | — | — |
 | Aqua | the assistant: threads, crew, turns, notes and attachments | `apps/cyfr/lib/aqua` | the `cyfr` release | — | — |
-| Opus | execution: admission, attempts, the host and worker APIs, schedules | `apps/cyfr/lib/opus` | the `cyfr` release | — | `CYFR_OPUS_`, `CYFR_HOST_API_` |
-| Emissary | outside protocols: MCP both ways, the HTTP API, webhooks, tinctures' routes | `apps/cyfr/lib/emissary`, `apps/cyfr/lib/emissary/web` | the `cyfr` release | — | — |
+| Opus | execution: admission, attempts, the host and worker APIs, schedules, programs and the outside tool servers | `apps/cyfr/lib/opus` | the `cyfr` release | — | `CYFR_OPUS_`, `CYFR_HOST_API_` |
+| Emissary | outside protocols: MCP inbound, the HTTP API, webhooks, tinctures' routes | `apps/cyfr/lib/emissary`, `apps/cyfr/lib/emissary/web` | the `cyfr` release | — | — |
 | Prism | the screen | `apps/cyfr/lib/prism`, `apps/cyfr/lib/prism_web` | the `cyfr` release | — | — |
 | Codex | the command line and the CYFR app | `apps/codex` | the `cyfr` binary | — | — |
 | Locus | where untrusted things run: reagents, builds and programs, under the keeper `cyfr-locus` | `apps/locus` | the keeper binary `cyfr-locus`, image `cyfr-locus` | `locus`, `locus-guard` | `LOCUS_RUNTIME_`, `LOCUS_BUILDS_`, `LOCUS_BACKENDS_`, `LOCUS_LOG_`, `KEEPER_`, `RUNTIME_`, `CYFR_LOCUS_RUNTIME_`, `CYFR_LOCUS_BUILDS_`, `CYFR_LOCUS_BACKENDS_` |
