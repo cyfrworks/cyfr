@@ -1245,12 +1245,19 @@ fn a_call_its_guest_drops_stops_its_child_which_closes_abandoned_before_its_pare
 fn a_parent_stopped_while_its_child_runs_stops_the_child_which_closes_abandoned() {
     let mut service = Service::start();
     let mut job = probe("in-turn", json!({"ops": [run("spin", &json!({}))]}));
-    // Long enough for the parent's compile on a loaded host, which its
-    // budget counts.
     job.timeout_ms = 8_000;
     let mut child = child(&job, "spin", json!({}));
     child.timeout_ms = 120_000;
-    service.assign(&job, admitting(vec![child.clone()]));
+    // A budget counts its reagent's fetch and compile, which a loaded host
+    // can stretch past the parent's: the runner keeps the probe's compile
+    // from a run before, so the parent's budget is its run's alone and
+    // ends while its child runs.
+    let warm = job
+        .child(PROBE, &call(&function("echo"), json!({"text": ""})))
+        .bound(json!({}));
+    service.assign(&warm, admitting(vec![child.clone()]));
+    assert_eq!(service.frame(SOON)["clean"], json!(true));
+    support::assign_next(&mut service, &warm, &job);
     let stopped = waited(Duration::from_secs(40), || {
         calls(&service, "fail", &child).first().cloned()
     });
@@ -1835,6 +1842,7 @@ fn a_child_past_the_attempts_one_exit_names_is_not_started_and_is_given_back() {
 /// `writer` and its relay's calls answered by `script` on a thread of the
 /// service end's, each recorded in `calls`: the runner's exit status.
 async fn serve_here<W>(
+    engine: Arc<cyfr_runner::engine::Engine>,
     job: &Job,
     script: support::Script,
     calls: Arc<Mutex<Vec<support::Call>>>,
@@ -1868,7 +1876,7 @@ where
     };
     cyfr_runner::subtree::serve(
         environment,
-        cyfr_runner::engine::Engine::new().expect("an engine"),
+        engine,
         Lines::new(read),
         Writer::start(writer),
         Some(relay),
@@ -1914,6 +1922,7 @@ async fn a_child_whose_frame_is_not_written_runs_nothing_and_is_given_back() {
     let child = child(&parent, "echo", json!({"text": "x"}));
     let calls = Arc::new(Mutex::new(Vec::new()));
     let status = serve_here(
+        cyfr_runner::engine::Engine::new().expect("an engine"),
         &parent,
         admitting(vec![child.clone()]),
         calls.clone(),
@@ -2012,6 +2021,15 @@ async fn a_parent_stopped_while_its_childs_frame_is_written_runs_nothing_of_the_
     );
     parent.timeout_ms = 8_000;
     let child = child(&parent, "echo", json!({"text": "x"}));
+    // A budget counts its reagent's fetch and compile, which a loaded host
+    // can stretch past the parent's: the probe's compile is kept before
+    // the parent starts, so its budget is its run's alone and ends while
+    // its child's frame is held.
+    let engine = cyfr_runner::engine::Engine::new().expect("an engine");
+    engine
+        .compile(&parent.digest(), parent.reagent.clone())
+        .await
+        .expect("the probe compiles");
     let calls = Arc::new(Mutex::new(Vec::new()));
     let written = Arc::new(Mutex::new(Vec::new()));
     let watched = calls.clone();
@@ -2024,6 +2042,7 @@ async fn a_parent_stopped_while_its_childs_frame_is_written_runs_nothing_of_the_
             .any(|call: &support::Call| call.attempt == parent_attempt && call.op == "fail")
     };
     let status = serve_here(
+        engine,
         &parent,
         admitting(vec![child.clone()]),
         calls.clone(),
@@ -2040,7 +2059,7 @@ async fn a_parent_stopped_while_its_childs_frame_is_written_runs_nothing_of_the_
     let ops: Vec<&str> = calls.iter().map(|call| call.op.as_str()).collect();
     assert!(
         ops.contains(&"admit_child"),
-        "the child was admitted: {ops:?}; the parent's fail: {:?}",
+        "the parent never asked for its child: {ops:?}; the parent's fail: {:?}",
         calls
             .iter()
             .filter(|call| call.attempt == parent.attempt && call.op == "fail")
