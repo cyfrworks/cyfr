@@ -87,7 +87,7 @@ defmodule Opus.Programs.Mcp do
   reply, `declared/1` what a server says it offers and `server_error/1` its
   own words. Each takes the transport's one exchange from its caller: a
   line on a program's session here, an HTTP POST for a connection
-  (`Emissary.External.Server`). None of them masks: a caller whose
+  (`Opus.ToolServers.Server`). None of them masks: a caller whose
   requests carry credentials masks what they answer.
   """
 
@@ -102,7 +102,7 @@ defmodule Opus.Programs.Mcp do
 
   @registry Opus.Programs.Mcp.Registry
   @supervisor Opus.Programs.Mcp.Supervisor
-  @tasks Opus.Programs.Mcp.TaskSupervisor
+  @tasks Opus.ToolServers.TaskSupervisor
 
   @default_timeout_ms 30_000
   @initialize_timeout_ms 15_000
@@ -448,7 +448,7 @@ defmodule Opus.Programs.Mcp do
   @doc """
   The outside tools of `instance`'s athanor `athanor_id` moved, a
   program or a connection written or an `mcp` program's tools: the
-  athanor's cached listing of outside tools (`Emissary.External.Proxy`'s)
+  athanor's cached listing of outside tools (`Opus.ToolServers.Proxy`'s)
   is read again. Its epoch moves first, so a listing read before it is
   never stored as an answer to a later read. The one clearing of that
   listing: the proxy's `invalidate_external_tools_cache/1` calls it.

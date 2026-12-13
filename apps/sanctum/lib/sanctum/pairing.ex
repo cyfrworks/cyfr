@@ -98,7 +98,7 @@ defmodule Sanctum.Pairing do
   widened to everyone or to another group (`share.set_audience`), decided
   by `Sanctum.Shares`. Whether a change widens is decided from the stored
   row, and the confirmation is asked only then. `program_definition` is a
-  program row's whole definition, decided by `Emissary.External.Provider`:
+  program row's whole definition, decided by `Opus.ToolServers.Provider`:
   adding one, every update that changes it, and its removal.
   `question_always_any` is a reagent's action allowed always, for every
   caller, decided by `Sanctum.Questions`: the widest answer a person can

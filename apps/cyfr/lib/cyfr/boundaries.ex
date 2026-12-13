@@ -504,6 +504,11 @@ defmodule Cyfr.Boundaries do
           "(`Sanctum.Vault.disclosed?/2`) before it unseals any. A program's definition is a " <>
           "fresh confirmation (`Sanctum.Consent.confirm_program_definition/2`), held to the " <>
           "digest of its row (`Sanctum.ToolServerDigest.definition/1`). " <>
+          "The outside tool servers (`Opus.ToolServers`) post to a connection through " <>
+          "`Sanctum.Network` and `Sanctum.Egress`, check a connection's headers against the " <>
+          "vault entries they name, metadata only (`Sanctum.Vault.destination_matches?/3`), " <>
+          "before unsealing any (`Sanctum.VaultReader`), and are the implementation of " <>
+          "the proxy port (`Sanctum.Proxy`). " <>
           "`Sanctum.Session` is the boot's sweep of the server's addresses before " <>
           "the endpoint serves (`Cyfr.Application`): the end of every session and " <>
           "certificate made at an address the server no longer has " <>
@@ -578,24 +583,16 @@ defmodule Cyfr.Boundaries do
         Sanctum Sanctum.Caller Sanctum.Catalog
         Sanctum.Catalog.NotLoadedError Sanctum.ClientIp Sanctum.Consent
         Sanctum.Context Sanctum.Decisions Sanctum.DeviceCerts
-        Sanctum.DeviceUnlock Sanctum.Egress
-        Sanctum.ExecutionStanding Sanctum.Gate
-        Sanctum.Network Sanctum.Proxy Sanctum.Refusals Sanctum.Resources
+        Sanctum.DeviceUnlock Sanctum.Gate
+        Sanctum.Refusals Sanctum.Resources
         Sanctum.RunningTasks
-        Sanctum.TinctureAuth Sanctum.ToolServerDigest Sanctum.Unauthorized
-        Sanctum.UnauthorizedError Sanctum.Vault Sanctum.Vault.OAuthGrant Sanctum.VaultReader
+        Sanctum.TinctureAuth Sanctum.Unauthorized
+        Sanctum.UnauthorizedError Sanctum.Vault.OAuthGrant
         Sanctum.Visibility Sanctum.Webhook
       ),
       reason:
         "the auth fabric's own entry point, where a wide roster is the entry point doing " <>
-          "its job. The MCP transport carries tenancy, reads a server's vault edge, and " <>
-          "uses Sanctum.Network/Egress for connections, the remote MCP servers. " <>
-          "`Sanctum.Vault` is the check of a connection's headers against the entries " <>
-          "they name, metadata only, which the provider makes before storing one and the " <>
-          "server process makes again before unsealing any: a header's entry's " <>
-          "destination covers the connection's URL (`destination_matches?/3`). " <>
-          "An outbound call's row runs under its caller's grant, checked through " <>
-          "Sanctum.ExecutionStanding as it is admitted and closed, and the MCP " <>
+          "its job. The MCP transport carries tenancy, and the MCP " <>
           "controller answers a `Sanctum.UnauthorizedError` raised in the request " <>
           "process as a JSON-RPC refusal. The HTTP adapters read the bearer token, " <>
           "the caller and the session, the tincture credentials and access policy, the " <>
@@ -615,8 +612,7 @@ defmodule Cyfr.Boundaries do
           "decides on its own records: a webhook's delivery and its outcome, and a " <>
           "refusal the router or the device channel makes before the gate. " <>
           "`Sanctum.RunningTasks` cancels the calls a request whose caller went away still " <>
-          "runs. `Sanctum.Proxy` is the proxy port `Emissary.External.Proxy` implements, and " <>
-          "`Sanctum.Refusals` the gate's refusal classification and renderer the adapters " <>
+          "runs. `Sanctum.Refusals` is the gate's refusal classification and renderer the adapters " <>
           "answer a refusal with. " <>
           "Boundary's exports are global, and `Sanctum` exports more than this roster to " <>
           "every boundary that lists it, so no declaration can say it."
@@ -806,8 +802,8 @@ defmodule Cyfr.Boundaries do
           "holders of the program sessions it owed their removal (`Opus.Brain.forgotten/3`). " <>
           "Boundary's exports are global, and `Opus` exports `Brain`, `Browser`, `Host.Children`, " <>
           "`Keys`, `Packs`, `Programs`, `Programs.Definition`, `Programs.Session`, " <>
-          "`Programs.StatusRedaction`, `Programs.Words`, `Schedules.Scheduler` and " <>
-          "`Supervisor` beside its " <>
+          "`Programs.Words`, `Schedules.Scheduler`, `Supervisor` and `ToolServers.Proxy` " <>
+          "beside its " <>
           "root to every boundary that lists it, so no declaration can say it."
     },
     %{
@@ -871,21 +867,17 @@ defmodule Cyfr.Boundaries do
         "apps/cyfr/lib/emissary.ex"
       ],
       into: "Opus",
-      allow: ~w(Opus Opus.Programs),
+      allow: ~w(Opus),
       reason:
-        "Emissary follows executions, serves webhooks, keeps an outbound call's " <>
-          "lease, reports health and reads an athanor's feeds for a canvas's " <>
-          "validation answers (`Opus.feeds/1`) through the execution domain's " <>
-          "root facade. Its proxy lists and calls the tools of the programs CYFR talks " <>
-          "MCP to through their MCP client (`Opus.Programs.Mcp`) and stops one it started " <>
-          "for a row deleted or replaced meanwhile, a connection's server " <>
-          "makes its calls through the call code that client holds, and the reconciler " <>
-          "stops a program's MCP process there and asks the programs controller which " <>
-          "kept homes no program holds (`Opus.Programs.orphaned_homes/2`). " <>
+        "Emissary follows executions, serves webhooks, reports health and reads an " <>
+          "athanor's feeds for a canvas's validation answers (`Opus.feeds/1`) through " <>
+          "the execution domain's root facade, and names nothing else of it: the outside " <>
+          "tool servers are Opus's (`Opus.ToolServers`), reached as operations through " <>
+          "the gate. " <>
           "Boundary's exports are global, and `Opus` exports `Brain`, `Browser`, `Host.Children`, " <>
-          "`Keys`, `Packs`, `Programs`, `Programs.Definition`, `Programs.Mcp`, " <>
-          "`Programs.Session`, `Programs.StatusRedaction`, `Programs.Words`, " <>
-          "`Schedules.Scheduler` and `Supervisor` beside its " <>
+          "`Keys`, `Packs`, `Programs`, `Programs.Definition`, `Programs.Session`, " <>
+          "`Programs.Words`, `Schedules.Scheduler`, `Supervisor` and `ToolServers.Proxy` " <>
+          "beside its " <>
           "root to every boundary that lists it, so no declaration can say it."
     },
     %{
@@ -911,8 +903,8 @@ defmodule Cyfr.Boundaries do
           "their internals. " <>
           "Boundary's exports are global, and `Opus` exports `Brain`, `Browser`, `Host.Children`, " <>
           "`Keys`, `Packs`, `Programs`, `Programs.Definition`, `Programs.Session`, " <>
-          "`Programs.StatusRedaction`, `Programs.Words`, `Schedules.Scheduler` and " <>
-          "`Supervisor` beside its " <>
+          "`Programs.Words`, `Schedules.Scheduler`, `Supervisor` and `ToolServers.Proxy` " <>
+          "beside its " <>
           "root to every boundary that lists it, so no declaration can say it."
     },
     %{
@@ -2799,7 +2791,7 @@ defmodule Cyfr.Boundaries do
       behaviour: "Sanctum.Proxy",
       what: "proxied tool resolution",
       declared_by: :sanctum,
-      implemented_by: "Emissary.External.Proxy",
+      implemented_by: "Opus.ToolServers.Proxy",
       written_at_boot_by: @boot_writer
     },
     %{
@@ -3096,7 +3088,7 @@ defmodule Cyfr.Boundaries do
       responsibility: "retire execution work under its stored grant",
       modules: ~w(
         Sanctum.ExecutionStanding Opus.Record Opus.Lapse
-        Emissary.External.Proxy Aqua.Tape
+        Opus.ToolServers.Proxy Aqua.Tape
       ),
       check: "Sanctum.ExecutionStanding.stamp_only/1",
       reason:

@@ -833,20 +833,20 @@ defmodule Opus.ProgramsTest do
 
     test "a vault change raises the epoch after releasing in memory", %{ctx: ctx, row: row} do
       Prima.Test.Env.put_app_env(:cyfr, :external_server_reconciler_enabled, true)
-      start_supervised!(Emissary.External.Reconciler)
+      start_supervised!(Opus.ToolServers.Reconciler)
 
       {:ok, entry} = Arca.VaultStorage.get_by_name(Sanctum.Context.actor(ctx), "gh-token")
       {:ok, _} = Sanctum.Vault.revoke(ctx, entry.id)
 
       assert_released(row, 1)
-      :sys.get_state(Emissary.External.Reconciler)
+      :sys.get_state(Opus.ToolServers.Reconciler)
 
       assert {:ok, %{epoch: 2}} = Arca.ProgramStorage.get(Sanctum.Context.actor(ctx), "stoppable")
     end
 
     test "an archived athanor", %{ctx: ctx, row: row} do
       Prima.Test.Env.put_app_env(:cyfr, :external_server_reconciler_enabled, true)
-      start_supervised!(Emissary.External.Reconciler)
+      start_supervised!(Opus.ToolServers.Reconciler)
 
       Cyfr.Bus.broadcast_global(
         ctx.instance,
@@ -1814,7 +1814,7 @@ defmodule Opus.ProgramsTest do
 
       Scripted.refuse_once(fake, "open", {"capacity", held})
 
-      # As the proxy reaches it (`Emissary.External.Proxy.dispatch_external/5`).
+      # As the proxy reaches it (`Opus.ToolServers.Proxy.dispatch_external/5`).
       assert {:ok, pid} = Mcp.started(row, ctx)
 
       assert {:error, reason} = Mcp.call_tool(pid, "search", %{})

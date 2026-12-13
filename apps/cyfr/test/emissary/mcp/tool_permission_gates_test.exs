@@ -44,7 +44,7 @@ defmodule Emissary.MCP.ToolPermissionGatesTest do
       ctx = execute_only_ctx()
 
       assert {:ok, %{connections: _}} =
-               Emissary.External.Provider.handle(
+               Opus.ToolServers.Provider.handle(
                  "connections",
                  ctx,
                  %{"action" => "list"}
@@ -117,7 +117,7 @@ defmodule Emissary.MCP.ToolPermissionGatesTest do
       ctx = Sanctum.TestContext.local()
 
       assert {:error, message} =
-               Emissary.External.Provider.handle(
+               Opus.ToolServers.Provider.handle(
                  "connections",
                  ctx,
                  create_args(%{"Authorization" => "Bearer sk-live-plaintext"})
@@ -132,7 +132,7 @@ defmodule Emissary.MCP.ToolPermissionGatesTest do
 
       for header <- ["X-Api-Key", "X-Access-Token", "My-Secret"] do
         assert {:error, _} =
-                 Emissary.External.Provider.handle(
+                 Opus.ToolServers.Provider.handle(
                    "connections",
                    ctx,
                    create_args(%{header => "literal-value"})
@@ -153,7 +153,7 @@ defmodule Emissary.MCP.ToolPermissionGatesTest do
         })
 
       assert {:ok, _} =
-               Emissary.External.Provider.handle(
+               Opus.ToolServers.Provider.handle(
                  "connections",
                  ctx,
                  create_args(%{
@@ -165,7 +165,7 @@ defmodule Emissary.MCP.ToolPermissionGatesTest do
 
       for unresolved <- ["secret:my-token", "Token secret:my-token", "Bearer vault:"] do
         assert {:error, message} =
-                 Emissary.External.Provider.handle(
+                 Opus.ToolServers.Provider.handle(
                    "connections",
                    ctx,
                    create_args(%{"X-Client-Version" => unresolved})

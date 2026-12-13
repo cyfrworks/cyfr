@@ -78,10 +78,10 @@ config :sanctum,
     # `opus`: an athanor's programs, each with how CYFR talks to it.
     Opus.Programs.Operations,
     # `emissary`: an athanor's connections, the remote MCP servers.
-    # `Emissary.External.Proxy` is not here: it owns no tool of its own —
+    # `Opus.ToolServers.Proxy` is not here: it owns no tool of its own —
     # the tools it discovers are the connections' and the MCP programs',
     # reached through `Sanctum.Catalog` on a lookup miss.
-    Emissary.External.Provider,
+    Opus.ToolServers.Provider,
     # `sanctum`: the gate's own `system` tool.
     Sanctum.Providers.System,
     # `cyfr`: the platform settings, for the server's operators.

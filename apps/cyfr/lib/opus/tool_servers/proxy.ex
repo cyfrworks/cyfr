@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Emissary.External.Proxy do
+defmodule Opus.ToolServers.Proxy do
   @moduledoc """
   The tools of the athanor's MCP servers — its connections (`connections`,
-  each reached at its URL by `Emissary.External.Server`) and its programs
+  each reached at its URL by `Opus.ToolServers.Server`) and its programs
   whose `talk` is `mcp` (`programs`, spoken to by `Opus.Programs.Mcp`):
   discovering them, and dispatching a call to one. A name is held once
   across both tables, so `<name>:<tool>` resolves in whichever holds it.
@@ -34,14 +34,14 @@ defmodule Emissary.External.Proxy do
   implementing one.
 
   Managing the connections themselves is the `connections` tool
-  (`Emissary.External.Provider`), the programs the `programs` tool
+  (`Opus.ToolServers.Provider`), the programs the `programs` tool
   (`Opus.Programs.Operations`); the config a connection's process is built
-  from is `Emissary.External.Servers`.
+  from is `Opus.ToolServers.Servers`.
   """
 
   @behaviour Sanctum.Proxy
 
-  alias Emissary.External.Servers
+  alias Opus.ToolServers.Servers
   alias Sanctum.Context
   require Logger
 
@@ -205,21 +205,21 @@ defmodule Emissary.External.Proxy do
 
           {:ok, {_server, {:error, reason}}} ->
             Logger.warning(
-              "[Emissary.External.Proxy] Failed to get tools from server: #{inspect(reason)}"
+              "[Opus.ToolServers.Proxy] Failed to get tools from server: #{inspect(reason)}"
             )
 
             []
 
           {:exit, reason} ->
             Logger.warning(
-              "[Emissary.External.Proxy] Server tool fetch timed out or crashed: #{Prima.LogFilter.inspect_reason(reason)}"
+              "[Opus.ToolServers.Proxy] Server tool fetch timed out or crashed: #{Prima.LogFilter.inspect_reason(reason)}"
             )
 
             []
         end)
 
       {:error, reason} ->
-        Logger.warning("[Emissary.External.Proxy] Failed to list servers: #{inspect(reason)}")
+        Logger.warning("[Opus.ToolServers.Proxy] Failed to list servers: #{inspect(reason)}")
 
         []
     end
@@ -257,9 +257,9 @@ defmodule Emissary.External.Proxy do
            Opus.Programs.Mcp.key(ctx.instance, server.name, ctx.athanor_id),
            &Opus.Programs.Mcp.offerings/3},
         else:
-          {Emissary.External.ServerRegistry,
-           Emissary.External.Server.key(ctx.instance, server.name, ctx.athanor_id),
-           &Emissary.External.Server.offerings/3}
+          {Opus.ToolServers.ServerRegistry,
+           Opus.ToolServers.Server.key(ctx.instance, server.name, ctx.athanor_id),
+           &Opus.ToolServers.Server.offerings/3}
 
     with {:ok, pid} <- started(server, ctx),
          :ok <- still_current(server, ctx),
@@ -283,7 +283,7 @@ defmodule Emissary.External.Proxy do
     with :replaced <- current(server, ctx) do
       if program?(server),
         do: Opus.Programs.Mcp.stop(ctx.instance, server.name, ctx.athanor_id),
-        else: Emissary.External.ServerSupervisor.stop(ctx.instance, server.name, ctx.athanor_id)
+        else: Opus.ToolServers.ServerSupervisor.stop(ctx.instance, server.name, ctx.athanor_id)
 
       :replaced
     end
@@ -294,7 +294,7 @@ defmodule Emissary.External.Proxy do
   defp started(server, ctx) do
     if program?(server),
       do: Opus.Programs.Mcp.started(server, ctx),
-      else: Emissary.External.ServerSupervisor.ensure_started(Servers.server_config(server, ctx))
+      else: Opus.ToolServers.ServerSupervisor.ensure_started(Servers.server_config(server, ctx))
   end
 
   defp row_digest(server) do
@@ -800,7 +800,7 @@ defmodule Emissary.External.Proxy do
 
       {:error, why} ->
         Logger.error(
-          "[Emissary.External.Proxy] execution #{id} result lost (#{inspect(reason)}) and its ending not recorded: #{inspect(why)}"
+          "[Opus.ToolServers.Proxy] execution #{id} result lost (#{inspect(reason)}) and its ending not recorded: #{inspect(why)}"
         )
 
         {:error,
@@ -809,7 +809,7 @@ defmodule Emissary.External.Proxy do
   end
 
   defp dispatch_external(server, server_name, remote_tool, ctx, args) do
-    client = if program?(server), do: Opus.Programs.Mcp, else: Emissary.External.Server
+    client = if program?(server), do: Opus.Programs.Mcp, else: Opus.ToolServers.Server
 
     case started(server, ctx) do
       {:ok, pid} ->
@@ -838,7 +838,7 @@ defmodule Emissary.External.Proxy do
       # reason's shape, never its value, and the caller is told only that
       # the server is unavailable.
       {:error, reason} ->
-        Logger.warning("[Emissary.External.Proxy] server '#{server_name}' could not be started")
+        Logger.warning("[Opus.ToolServers.Proxy] server '#{server_name}' could not be started")
         Prima.LoggerContext.unexpected(__MODULE__, reason)
         {:error, {:unavailable, "Server '#{server_name}'"}}
     end

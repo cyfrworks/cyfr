@@ -264,7 +264,7 @@ defmodule Cyfr.Bus do
       struct: Connections,
       match: {:exact, "bus:connections"},
       template: "tenant:<athanor_id>:bus:connections",
-      producers: ["Emissary.External.Provider"],
+      producers: ["Opus.ToolServers.Provider"],
       consumers: ["PrismWeb.McpServersLive", "Emissary.MCP.Subscriptions"],
       reason: "the athanor's connections changed"
     },
@@ -522,7 +522,7 @@ defmodule Cyfr.Bus do
       match: {:exact, "sanctum:vault_changed"},
       template: "sanctum:vault_changed",
       producers: ["Cyfr.TelemetryBridge"],
-      consumers: ["Emissary.External.Reconciler"],
+      consumers: ["Opus.ToolServers.Reconciler"],
       reason:
         "server-wide credential reconciliation: one reconciler restarts any external " <>
           "server whose headers named the entry, whichever athanor owns it"
@@ -536,7 +536,7 @@ defmodule Cyfr.Bus do
       producers: ["Cyfr.TelemetryBridge"],
       consumers: [
         "Opus.ArchiveWatch",
-        "Emissary.External.Reconciler",
+        "Opus.ToolServers.Reconciler",
         "CyfrWeb.ContextGuard"
       ],
       reason: "stops the processes serving an archived athanor from outside any tenant topic"
@@ -689,7 +689,7 @@ defmodule Cyfr.Bus do
         "Aqua.ScheduleTurns",
         "Cyfr.RetentionScheduler",
         "Cyfr.StandingWatch",
-        "Emissary.External.Reconciler",
+        "Opus.ToolServers.Reconciler",
         "Opus.ArchiveWatch",
         "Opus.Brain.Cleanup",
         "Opus.Schedules.Scheduler"

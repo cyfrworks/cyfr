@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Emissary.External.ServerSupervisor do
+defmodule Opus.ToolServers.ServerSupervisor do
   @moduledoc """
   DynamicSupervisor for the connections' processes: one
-  `Emissary.External.Server` per `connections` row in use (a program
+  `Opus.ToolServers.Server` per `connections` row in use (a program
   whose `talk` is `mcp` has its own, `Opus.Programs.Mcp`). Servers are started
   on-demand when `tools/list` is called or a tool is invoked — no
   eager startup loading — and are never restarted by this supervisor: one
@@ -35,7 +35,7 @@ defmodule Emissary.External.ServerSupervisor do
   def ensure_started(config) do
     value = registration(config)
 
-    case Registry.lookup(Emissary.External.ServerRegistry, key(config)) do
+    case Registry.lookup(Opus.ToolServers.ServerRegistry, key(config)) do
       # The registry drops a stopped process's entry only when its partition
       # handles the exit, after the stopper and every monitor already saw it
       # go; until then the lookup still lists the dead process, which is
@@ -60,7 +60,7 @@ defmodule Emissary.External.ServerSupervisor do
   defp start_child(config) do
     case DynamicSupervisor.start_child(
            __MODULE__,
-           {Emissary.External.Server, config}
+           {Opus.ToolServers.Server, config}
          ) do
       {:ok, pid} -> {:ok, pid}
       {:error, {:already_started, pid}} -> standing(pid, config)
@@ -73,7 +73,7 @@ defmodule Emissary.External.ServerSupervisor do
   defp standing(pid, config) do
     value = registration(config)
 
-    case Registry.lookup(Emissary.External.ServerRegistry, key(config)) do
+    case Registry.lookup(Opus.ToolServers.ServerRegistry, key(config)) do
       [{^pid, ^value}] -> {:ok, pid}
       _another_configuration -> {:error, :configuration_moved}
     end
@@ -89,7 +89,7 @@ defmodule Emissary.External.ServerSupervisor do
   not the consent's (`Sanctum.ToolServerDigest`), which leaves out the
   epoch and the timeout a process is replaced for. It names no CYFR and
   no opening: the CYFR is the process's registry key
-  (`Emissary.External.Server.key/3`) and the opening its registration
+  (`Opus.ToolServers.Server.key/3`) and the opening its registration
   (`registration/1`).
   """
   def config_digest(config) do
@@ -107,13 +107,13 @@ defmodule Emissary.External.ServerSupervisor do
   """
   @spec registration(keyword() | map()) :: {String.t(), binary()}
   def registration(config),
-    do: {Emissary.External.Server.instance!(config).activation, config_digest(config)}
+    do: {Opus.ToolServers.Server.instance!(config).activation, config_digest(config)}
 
   defp key(config) do
-    Emissary.External.Server.key(
-      Emissary.External.Server.instance!(config),
+    Opus.ToolServers.Server.key(
+      Opus.ToolServers.Server.instance!(config),
       config[:name],
-      Emissary.External.Server.athanor_id!(config)
+      Opus.ToolServers.Server.athanor_id!(config)
     )
   end
 
@@ -124,7 +124,7 @@ defmodule Emissary.External.ServerSupervisor do
   """
   @spec live(Prima.Instance.t()) :: [{String.t(), String.t(), pid()}]
   def live(%Prima.Instance{id: id}) do
-    Registry.select(Emissary.External.ServerRegistry, [
+    Registry.select(Opus.ToolServers.ServerRegistry, [
       {{{id, :"$1", :"$2"}, :"$3", :_}, [], [{{:"$1", :"$2", :"$3"}}]}
     ])
   end
@@ -135,7 +135,7 @@ defmodule Emissary.External.ServerSupervisor do
   """
   @spec stop_athanor(Prima.Instance.t(), String.t()) :: :ok
   def stop_athanor(%Prima.Instance{id: id}, athanor_id) when is_binary(athanor_id) do
-    Emissary.External.ServerRegistry
+    Opus.ToolServers.ServerRegistry
     |> Registry.select([{{{id, :_, athanor_id}, :"$1", :_}, [], [:"$1"]}])
     |> Enum.each(&DynamicSupervisor.terminate_child(__MODULE__, &1))
   end
@@ -163,7 +163,7 @@ defmodule Emissary.External.ServerSupervisor do
   end
 
   defp of_opening(%Prima.Instance{id: id, activation: activation}) do
-    Registry.select(Emissary.External.ServerRegistry, [
+    Registry.select(Opus.ToolServers.ServerRegistry, [
       {{{id, :_, :_}, :"$1", {activation, :_}}, [], [:"$1"]}
     ])
   end
@@ -174,8 +174,8 @@ defmodule Emissary.External.ServerSupervisor do
   @spec stop(Prima.Instance.t(), String.t(), String.t()) :: :ok | {:error, :not_found}
   def stop(instance, name, athanor_id) do
     case Registry.lookup(
-           Emissary.External.ServerRegistry,
-           Emissary.External.Server.key(instance, name, athanor_id)
+           Opus.ToolServers.ServerRegistry,
+           Opus.ToolServers.Server.key(instance, name, athanor_id)
          ) do
       [{pid, _}] ->
         DynamicSupervisor.terminate_child(__MODULE__, pid)

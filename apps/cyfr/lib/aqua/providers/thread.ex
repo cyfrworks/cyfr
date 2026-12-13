@@ -140,7 +140,7 @@ defmodule Aqua.Providers.Thread do
   # Three tools, one service. The service label is the provider's, so
   # `system.status` and the request log's `routed_to` read one label for
   # both; a tool name and a service name are already different things
-  # (`Opus.Provider` answers `"opus"`, `Emissary.External.Provider`
+  # (`Opus.Provider` answers `"opus"`, `Opus.ToolServers.Provider`
   # answers `"emissary"`).
   @impl true
   def tools, do: [definition(), crew_definition(), threads_definition()]

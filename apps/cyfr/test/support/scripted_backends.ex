@@ -600,7 +600,7 @@ defmodule Cyfr.Test.ScriptedBackends do
         {_id, pid, _type, _modules} <- DynamicSupervisor.which_children(holders),
         do: DynamicSupervisor.terminate_child(holders, pid)
 
-    for supervisor <- [Opus.Programs.Mcp.Supervisor, Emissary.External.ServerSupervisor],
+    for supervisor <- [Opus.Programs.Mcp.Supervisor, Opus.ToolServers.ServerSupervisor],
         {_id, pid, _type, _modules} <- DynamicSupervisor.which_children(supervisor) do
       DynamicSupervisor.terminate_child(supervisor, pid)
     end

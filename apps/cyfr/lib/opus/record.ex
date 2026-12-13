@@ -62,7 +62,7 @@ defmodule Opus.Record do
 
   @typedoc """
   What a row is (`Arca.Schemas.Execution`): a reagent's run or an
-  outbound tool call (`Emissary.External.Proxy`).
+  outbound tool call (`Opus.ToolServers.Proxy`).
   """
   @type kind :: String.t()
 

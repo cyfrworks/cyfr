@@ -456,13 +456,6 @@
 1.5	apps/cyfr/test/cyfr_web/upload_channel_test.exs
 0.1	apps/cyfr/test/cyfr_web/wire_dialect_test.exs
 0.7	apps/cyfr/test/emissary/auth_chain_integration_test.exs
-0.1	apps/cyfr/test/emissary/external/in_chain_probe_test.exs
-1.6	apps/cyfr/test/emissary/external/provider_test.exs
-3.7	apps/cyfr/test/emissary/external/proxy_test.exs
-2.1	apps/cyfr/test/emissary/external/reconciler_test.exs
-2.9	apps/cyfr/test/emissary/external/server_era_test.exs
-0.2	apps/cyfr/test/emissary/external/server_sse_test.exs
-3.3	apps/cyfr/test/emissary/external/server_test.exs
 0.7	apps/cyfr/test/emissary/integration_test.exs
 9.2	apps/cyfr/test/emissary/mcp/action_coverage_test.exs
 0.4	apps/cyfr/test/emissary/mcp/chain_logging_test.exs
@@ -625,6 +618,13 @@
 0.8	apps/cyfr/test/opus/telemetry_test.exs
 1.0	apps/cyfr/test/opus/tincture_provider_test.exs
 3.3	apps/cyfr/test/opus/tincture_test.exs
+0.1	apps/cyfr/test/opus/tool_servers/in_chain_probe_test.exs
+1.6	apps/cyfr/test/opus/tool_servers/provider_test.exs
+3.7	apps/cyfr/test/opus/tool_servers/proxy_test.exs
+2.1	apps/cyfr/test/opus/tool_servers/reconciler_test.exs
+2.9	apps/cyfr/test/opus/tool_servers/server_era_test.exs
+0.2	apps/cyfr/test/opus/tool_servers/server_sse_test.exs
+3.3	apps/cyfr/test/opus/tool_servers/server_test.exs
 1.3	apps/cyfr/test/opus/two_cyfrs_test.exs
 3.0	apps/cyfr/test/opus/worker_client_test.exs
 7.2	apps/cyfr/test/opus/worker_watch_test.exs

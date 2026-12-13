@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Emissary.External.Server do
+defmodule Opus.ToolServers.Server do
   @moduledoc """
   GenServer managing a connection to a single remote MCP server: one row
   of `connections`, reached at its URL. A program whose `talk` is `mcp` is
@@ -12,7 +12,7 @@ defmodule Emissary.External.Server do
 
   One process per active connection, keyed by its CYFR, name and athanor
   (`key/3`), its registration naming the opening it serves
-  (`Emissary.External.ServerSupervisor.registration/1`).
+  (`Opus.ToolServers.ServerSupervisor.registration/1`).
   Connects lazily on first access. Discovered tool definitions are cached.
 
   ## HTTP transport
@@ -90,7 +90,7 @@ defmodule Emissary.External.Server do
   # the configured timeout below this with slack for dispatch overhead.
   @call_timeout_ms 120_000
   @max_upstream_timeout_ms @call_timeout_ms - 10_000
-  @registry Emissary.External.ServerRegistry
+  @registry Opus.ToolServers.ServerRegistry
 
   @reinit_cooldown_ms 5_000
   # The header a Streamable HTTP peer names its session in.
@@ -114,8 +114,7 @@ defmodule Emissary.External.Server do
     # earlier opening.
     GenServer.start_link(__MODULE__, config,
       name:
-        {:via, Registry,
-         {@registry, key, Emissary.External.ServerSupervisor.registration(config)}}
+        {:via, Registry, {@registry, key, Opus.ToolServers.ServerSupervisor.registration(config)}}
     )
   end
 
@@ -135,12 +134,12 @@ defmodule Emissary.External.Server do
 
       other ->
         raise ArgumentError,
-              "Emissary.External.Server: config requires :athanor_id, got #{Prima.LoggerContext.shape(other)}"
+              "Opus.ToolServers.Server: config requires :athanor_id, got #{Prima.LoggerContext.shape(other)}"
     end
   end
 
   @doc false
-  # The CYFR a server config belongs to (`Emissary.External.Servers.server_config/2`
+  # The CYFR a server config belongs to (`Opus.ToolServers.Servers.server_config/2`
   # sets it from the context that read the row). Required: every read the
   # process makes is that CYFR's.
   def instance!(config) do
@@ -150,7 +149,7 @@ defmodule Emissary.External.Server do
 
       other ->
         raise ArgumentError,
-              "Emissary.External.Server: config requires :instance, got #{Prima.LoggerContext.shape(other)}"
+              "Opus.ToolServers.Server: config requires :instance, got #{Prima.LoggerContext.shape(other)}"
     end
   end
 
@@ -251,11 +250,11 @@ defmodule Emissary.External.Server do
   # Every call into a server process is answered, never carried out as an
   # exit of the caller. A server is stopped from outside it — a vault
   # revocation and an archived athanor stop it through
-  # `Emissary.External.Reconciler`, a changed row through
-  # `Emissary.External.ServerSupervisor.ensure_started/1` — so a call
+  # `Opus.ToolServers.Reconciler`, a changed row through
+  # `Opus.ToolServers.ServerSupervisor.ensure_started/1` — so a call
   # in flight when one of those lands sees its process go. The contract of
   # `get_tools/3`, `call_tool/3` and `reinitialize/3`, and of
-  # `Emissary.External.Servers.ensure_started/2` above them, is a typed
+  # `Opus.ToolServers.Servers.ensure_started/2` above them, is a typed
   # error; an exit here would instead take down whoever asked, which for
   # `ensure_started/2` is a tool listing, a console read or a dispatch.
   defp call_server(pid, message, timeout) do
@@ -343,7 +342,7 @@ defmodule Emissary.External.Server do
       vault_names: vault_names(config),
       timeout_ms:
         min(
-          config[:timeout_ms] || Emissary.External.Servers.default_timeout_ms(),
+          config[:timeout_ms] || Opus.ToolServers.Servers.default_timeout_ms(),
           @max_upstream_timeout_ms
         ),
       instance: instance!(config),
@@ -458,7 +457,7 @@ defmodule Emissary.External.Server do
     end
 
     case Mcp.start_call(state, from, call, run, %{
-           supervisor: Emissary.TaskSupervisor,
+           supervisor: Opus.ToolServers.TaskSupervisor,
            log: &log_reason(&1, snapshot)
          }) do
       {:ok, _task_pid, _ids, state} -> {:noreply, state}
@@ -492,7 +491,7 @@ defmodule Emissary.External.Server do
   @impl true
   def terminate(reason, state) do
     Logger.info(
-      "[Emissary.External.Server] #{state.name} shutting down: #{log_reason(reason, state)}"
+      "[Opus.ToolServers.Server] #{state.name} shutting down: #{log_reason(reason, state)}"
     )
 
     Mcp.stop_calls(state, "Server #{state.name} stopped mid-call")
@@ -503,7 +502,7 @@ defmodule Emissary.External.Server do
   # ============================================================================
 
   defp do_initialize(state) do
-    Logger.info("[Emissary.External.Server] Connecting to #{state.name} at #{state.url}")
+    Logger.info("[Opus.ToolServers.Server] Connecting to #{state.name} at #{state.url}")
     state = %{state | last_init_attempt: System.monotonic_time(:millisecond)}
 
     case record_revisions(state) do
@@ -564,7 +563,7 @@ defmodule Emissary.External.Server do
           }
 
           Logger.info(
-            "[Emissary.External.Server] Connected to #{state.name} (#{state.era}): " <>
+            "[Opus.ToolServers.Server] Connected to #{state.name} (#{state.era}): " <>
               "#{length(tools)} tools discovered"
           )
 
@@ -595,7 +594,7 @@ defmodule Emissary.External.Server do
     }
 
     Logger.error(
-      "[Emissary.External.Server] Failed to initialize #{state.name}: " <>
+      "[Opus.ToolServers.Server] Failed to initialize #{state.name}: " <>
         log_reason(reason, state)
     )
 
@@ -641,7 +640,7 @@ defmodule Emissary.External.Server do
         end
 
       {:legacy, state} ->
-        Logger.info("[Emissary.External.Server] #{state.name} speaks a pre-2026-07-28 revision")
+        Logger.info("[Opus.ToolServers.Server] #{state.name} speaks a pre-2026-07-28 revision")
         legacy_connect(%{state | era: :legacy})
 
       {:error, reason} ->
@@ -904,7 +903,7 @@ defmodule Emissary.External.Server do
   # known from here.
   defp request_failed(state, reason) do
     Logger.debug(
-      "[Emissary.External.Server] request to #{state.name} failed: " <> log_reason(reason, state)
+      "[Opus.ToolServers.Server] request to #{state.name} failed: " <> log_reason(reason, state)
     )
 
     {:error, {:uncertain, "Request failed"}}
@@ -1016,7 +1015,7 @@ defmodule Emissary.External.Server do
             decoded
 
           why ->
-            Logger.debug("[Emissary.External.Server] #{state.name} reply refused: #{why}")
+            Logger.debug("[Opus.ToolServers.Server] #{state.name} reply refused: #{why}")
             {:error, "The server's reply is not the response to this request"}
         end
     end
@@ -1089,7 +1088,7 @@ defmodule Emissary.External.Server do
         List.keystore(acc, name, 0, {name, value})
       else
         Logger.warning(
-          "[Emissary.External.Server] refusing header #{inspect(name)}: a header name must be an HTTP " <>
+          "[Opus.ToolServers.Server] refusing header #{inspect(name)}: a header name must be an HTTP " <>
             "token and neither name nor value may carry control characters"
         )
 
@@ -1208,7 +1207,7 @@ defmodule Emissary.External.Server do
 
           _ ->
             Logger.debug(
-              "[Emissary.External.Server] vault header ref must name a single-field entry, " <>
+              "[Opus.ToolServers.Server] vault header ref must name a single-field entry, " <>
                 "got #{map_size(fields)} fields"
             )
 
@@ -1220,7 +1219,7 @@ defmodule Emissary.External.Server do
 
       {:error, _} ->
         Logger.debug(
-          "[Emissary.External.Server] vault header reference unresolved for athanor=#{athanor_id}"
+          "[Opus.ToolServers.Server] vault header reference unresolved for athanor=#{athanor_id}"
         )
 
         {:error, :vault_ref_unavailable}

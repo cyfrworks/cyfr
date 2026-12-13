@@ -97,11 +97,14 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
        Opus.HostListener,
        {Opus.Programs,
         [Opus.Programs.Registry, Opus.Programs.Relays, {Opus.Programs.Box, "local"}]},
-       {Opus.Programs.Mcp.Tree,
+       {Opus.ToolServers.Tree,
         [
           Opus.Programs.Mcp.Registry,
           Opus.Programs.Mcp.Supervisor,
-          Opus.Programs.Mcp.TaskSupervisor
+          Opus.ToolServers.ServerRegistry,
+          Opus.ToolServers.ServerSupervisor,
+          Opus.ToolServers.TaskSupervisor,
+          Opus.ToolServers.Reconciler
         ]},
        {Opus.Browser.Tree, [Opus.Browser.Registry, Opus.Browser.Holders]},
        {Opus.Brain.Tree, [Opus.Brain.Registry, Opus.Brain.Holders]},
@@ -122,16 +125,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
        Aqua.Status
      ]},
     Aqua.Files.Index,
-    {Emissary.Supervisor,
-     [
-       {Emissary.External.ServerTree,
-        [
-          Emissary.External.ServerRegistry,
-          Emissary.External.ServerSupervisor,
-          Emissary.External.Reconciler
-        ]},
-       Emissary.TaskSupervisor
-     ]},
+    Emissary.TaskSupervisor,
     Opus.Schedules.TaskSupervisor,
     Opus.Schedules.Scheduler,
     Prism.TinctureRegistry,
@@ -155,14 +149,12 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     Opus.Supervisor => {:rest_for_one, {10, 60}},
     Opus.Tree => {:rest_for_one, {10, 60}},
     Opus.Programs => {:rest_for_one, {10, 60}},
-    Opus.Programs.Mcp.Tree => {:rest_for_one, {10, 60}},
+    Opus.ToolServers.Tree => {:rest_for_one, {10, 60}},
     Opus.Browser.Tree => {:rest_for_one, {10, 60}},
     Opus.Brain.Tree => {:rest_for_one, {10, 60}},
     Aqua.Supervisor => {:rest_for_one, {10, 60}},
     Aqua.WorkerTree => {:rest_for_one, {10, 60}},
-    Aqua.RunnerTree => {:rest_for_one, {10, 60}},
-    Emissary.Supervisor => {:one_for_one, {10, 60}},
-    Emissary.External.ServerTree => {:rest_for_one, {10, 60}}
+    Aqua.RunnerTree => {:rest_for_one, {10, 60}}
   }
 
   @web [Emissary.Web.TaskSupervisor, CyfrWeb.LiveInstances, CyfrWeb.Endpoint]
@@ -185,9 +177,6 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     Opus.Schedules.Scheduler,
     Opus.Schedules.TaskSupervisor,
     Emissary.TaskSupervisor,
-    Emissary.External.Reconciler,
-    Emissary.External.ServerSupervisor,
-    Emissary.External.ServerRegistry,
     Aqua.Files.Index,
     Aqua.Status,
     Aqua.PageCalls,
@@ -208,7 +197,10 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     Opus.Brain.Registry,
     Opus.Browser.Holders,
     Opus.Browser.Registry,
-    Opus.Programs.Mcp.TaskSupervisor,
+    Opus.ToolServers.Reconciler,
+    Opus.ToolServers.TaskSupervisor,
+    Opus.ToolServers.ServerSupervisor,
+    Opus.ToolServers.ServerRegistry,
     Opus.Programs.Mcp.Supervisor,
     Opus.Programs.Mcp.Registry,
     {Opus.Programs.Box, "local"},
@@ -1010,8 +1002,8 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     assert now_backend.epoch == backend.epoch
 
     assert Registry.lookup(
-             Emissary.External.ServerRegistry,
-             Emissary.External.Server.key(actor.instance, backend.name, backend.athanor_id)
+             Opus.ToolServers.ServerRegistry,
+             Opus.ToolServers.Server.key(actor.instance, backend.name, backend.athanor_id)
            ) == []
 
     refute_receive %Cyfr.Bus.Execution{kind: :started}

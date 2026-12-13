@@ -301,7 +301,7 @@ defmodule Sanctum.Gate.StreamsTest do
       assert %Prima.Provider.Stream{topic: :connections, projection: ["kind"], subject: nil} =
                Enum.find(Catalog.streams(), &(&1.name == "connections.changes"))
 
-      assert {:ok, {Emissary.External.Provider, %Prima.Provider.Stream{}}} =
+      assert {:ok, {Opus.ToolServers.Provider, %Prima.Provider.Stream{}}} =
                Catalog.lookup_stream("connections.changes")
 
       assert Catalog.streams() == Enum.sort_by(Catalog.streams(), & &1.name)

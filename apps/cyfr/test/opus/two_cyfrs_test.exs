@@ -192,8 +192,8 @@ defmodule Opus.TwoCyfrsTest do
           {instance, person}
         ),
         stand_in!(
-          Emissary.External.ServerRegistry,
-          Emissary.External.Server.key(instance, "srv_" <> tag, "ath_twin"),
+          Opus.ToolServers.ServerRegistry,
+          Opus.ToolServers.Server.key(instance, "srv_" <> tag, "ath_twin"),
           {instance.activation, "digest"}
         ),
         stand_in!(
@@ -214,7 +214,7 @@ defmodule Opus.TwoCyfrsTest do
           Opus.Browser,
           Opus.Programs.Terminal,
           Opus.Programs.Mcp,
-          Emissary.External.ServerSupervisor
+          Opus.ToolServers.ServerSupervisor
         ],
         do: assert(participant.quiesce(a) == :ok)
 

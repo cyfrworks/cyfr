@@ -275,7 +275,7 @@ defmodule Emissary.MCP.PlaneTaxonomyTest do
     # The bucket default is also enforced at dispatch, not left to the
     # wiring: an external-plane call of a `server:tool` name is refused
     # unless the server row opts in with "console": true. That needs DB
-    # rows, so it is pinned in `Emissary.External.ProxyTest`
+    # rows, so it is pinned in `Opus.ToolServers.ProxyTest`
     # ("call_external refuses a proxied name on the external plane").
   end
 end

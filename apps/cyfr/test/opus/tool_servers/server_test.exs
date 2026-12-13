@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Emissary.External.ServerTest do
+defmodule Opus.ToolServers.ServerTest do
   use ExUnit.Case, async: false
 
   # Where the cases' entries may go: an external server's credential is
@@ -9,9 +9,9 @@ defmodule Emissary.External.ServerTest do
   @destination %{"hosts" => ["api.example.com"]}
 
   alias Cyfr.Test.HTTPStub
-  alias Emissary.External.Server
+  alias Opus.ToolServers.Server
 
-  @registry Emissary.External.ServerRegistry
+  @registry Opus.ToolServers.ServerRegistry
 
   setup do
     # Clean up any leftover test servers
@@ -24,7 +24,7 @@ defmodule Emissary.External.ServerTest do
              Server.key(Arca.Test.SuiteBoot.instance(), name, athanor_id)
            ) do
         [{pid, _}] ->
-          DynamicSupervisor.terminate_child(Emissary.External.ServerSupervisor, pid)
+          DynamicSupervisor.terminate_child(Opus.ToolServers.ServerSupervisor, pid)
 
         [] ->
           :ok
@@ -51,7 +51,7 @@ defmodule Emissary.External.ServerTest do
 
       {:ok, pid} =
         DynamicSupervisor.start_child(
-          Emissary.External.ServerSupervisor,
+          Opus.ToolServers.ServerSupervisor,
           {Server, config}
         )
 
@@ -77,7 +77,7 @@ defmodule Emissary.External.ServerTest do
 
       {:ok, pid} =
         DynamicSupervisor.start_child(
-          Emissary.External.ServerSupervisor,
+          Opus.ToolServers.ServerSupervisor,
           {Server, config}
         )
 
@@ -153,7 +153,7 @@ defmodule Emissary.External.ServerTest do
       end)
 
       :ok =
-        Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), name, athanor_id)
+        Opus.ToolServers.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), name, athanor_id)
 
       assert_receive {:DOWN, ^watched, :process, ^task, :killed}, 5_000
       assert_receive {^tag, {:error, {:uncertain, message}}}, 5_000
@@ -185,7 +185,7 @@ defmodule Emissary.External.ServerTest do
 
       {:ok, pid} =
         DynamicSupervisor.start_child(
-          Emissary.External.ServerSupervisor,
+          Opus.ToolServers.ServerSupervisor,
           {Server, config}
         )
 
@@ -212,7 +212,7 @@ defmodule Emissary.External.ServerTest do
 
       {:ok, _pid} =
         DynamicSupervisor.start_child(
-          Emissary.External.ServerSupervisor,
+          Opus.ToolServers.ServerSupervisor,
           {Server, config}
         )
 
@@ -236,11 +236,11 @@ defmodule Emissary.External.ServerTest do
         athanor_id: athanor_id
       ]
 
-      {:ok, pid1} = Emissary.External.ServerSupervisor.ensure_started(config)
-      {:ok, pid2} = Emissary.External.ServerSupervisor.ensure_started(config)
+      {:ok, pid1} = Opus.ToolServers.ServerSupervisor.ensure_started(config)
+      {:ok, pid2} = Opus.ToolServers.ServerSupervisor.ensure_started(config)
 
       assert pid1 == pid2
-      Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), name, athanor_id)
+      Opus.ToolServers.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), name, athanor_id)
     end
 
     test "changed config replaces the process", %{athanor_id: athanor_id} do
@@ -254,20 +254,20 @@ defmodule Emissary.External.ServerTest do
         athanor_id: athanor_id
       ]
 
-      {:ok, pid1} = Emissary.External.ServerSupervisor.ensure_started(config)
+      {:ok, pid1} = Opus.ToolServers.ServerSupervisor.ensure_started(config)
 
       changed = Keyword.put(config, :headers, %{"authorization" => "vault:NEW_TOKEN"})
-      {:ok, pid2} = Emissary.External.ServerSupervisor.ensure_started(changed)
+      {:ok, pid2} = Opus.ToolServers.ServerSupervisor.ensure_started(changed)
 
       refute pid1 == pid2
       refute Process.alive?(pid1)
       assert Process.alive?(pid2)
 
       # And the replacement is stable for the new config
-      {:ok, pid3} = Emissary.External.ServerSupervisor.ensure_started(changed)
+      {:ok, pid3} = Opus.ToolServers.ServerSupervisor.ensure_started(changed)
       assert pid2 == pid3
 
-      Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), name, athanor_id)
+      Opus.ToolServers.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), name, athanor_id)
     end
   end
 
@@ -338,7 +338,7 @@ defmodule Emissary.External.ServerTest do
         )
 
       on_exit(fn ->
-        Emissary.External.ServerSupervisor.stop(
+        Opus.ToolServers.ServerSupervisor.stop(
           Arca.Test.SuiteBoot.instance(),
           name,
           ctx.athanor_id
@@ -379,7 +379,7 @@ defmodule Emissary.External.ServerTest do
         pid = start_server(server, ctx.athanor_id, url: url, headers: headers)
 
         on_exit(fn ->
-          Emissary.External.ServerSupervisor.stop(
+          Opus.ToolServers.ServerSupervisor.stop(
             Arca.Test.SuiteBoot.instance(),
             server,
             ctx.athanor_id
@@ -403,7 +403,7 @@ defmodule Emissary.External.ServerTest do
         )
 
       on_exit(fn ->
-        Emissary.External.ServerSupervisor.stop(
+        Opus.ToolServers.ServerSupervisor.stop(
           Arca.Test.SuiteBoot.instance(),
           name,
           ctx.athanor_id
@@ -466,7 +466,7 @@ defmodule Emissary.External.ServerTest do
           start_server(server, "ath_test", url: @inside, headers: %{"x-client" => unresolved})
 
         on_exit(fn ->
-          Emissary.External.ServerSupervisor.stop(
+          Opus.ToolServers.ServerSupervisor.stop(
             Arca.Test.SuiteBoot.instance(),
             server,
             "ath_test"
@@ -528,7 +528,7 @@ defmodule Emissary.External.ServerTest do
         )
 
       on_exit(fn ->
-        Emissary.External.ServerSupervisor.stop(
+        Opus.ToolServers.ServerSupervisor.stop(
           Arca.Test.SuiteBoot.instance(),
           name,
           ctx.athanor_id
@@ -648,7 +648,7 @@ defmodule Emissary.External.ServerTest do
 
       {:ok, _pid} =
         DynamicSupervisor.start_child(
-          Emissary.External.ServerSupervisor,
+          Opus.ToolServers.ServerSupervisor,
           {Server, config}
         )
 
@@ -695,7 +695,7 @@ defmodule Emissary.External.ServerTest do
 
       Application.put_env(:cyfr, :external_server_reconciler_enabled, true)
       on_exit(fn -> Application.put_env(:cyfr, :external_server_reconciler_enabled, false) end)
-      start_supervised!(Emissary.External.Reconciler)
+      start_supervised!(Opus.ToolServers.Reconciler)
 
       {:ok, ctx: ctx, entry: entry, row: row}
     end
@@ -719,8 +719,8 @@ defmodule Emissary.External.ServerTest do
       %{ctx: ctx, row: row} = context
 
       {:ok, pid} =
-        Emissary.External.ServerSupervisor.ensure_started(
-          Emissary.External.Servers.server_config(row, ctx)
+        Opus.ToolServers.ServerSupervisor.ensure_started(
+          Opus.ToolServers.Servers.server_config(row, ctx)
         )
 
       :ok = :sys.suspend(pid)
@@ -757,7 +757,7 @@ defmodule Emissary.External.ServerTest do
 
     defp stop_cause(:vault, %{ctx: ctx, entry: entry}) do
       {:ok, _} = Sanctum.Vault.revoke(ctx, entry.id)
-      :sys.get_state(Emissary.External.Reconciler)
+      :sys.get_state(Opus.ToolServers.Reconciler)
     end
 
     defp stop_cause(:archived, %{ctx: ctx}) do
@@ -767,13 +767,13 @@ defmodule Emissary.External.ServerTest do
         Cyfr.Bus.AthanorArchived.new(ctx.athanor_id)
       )
 
-      :sys.get_state(Emissary.External.Reconciler)
+      :sys.get_state(Opus.ToolServers.Reconciler)
     end
 
     defp stop_cause(:restart, %{ctx: ctx, row: row}) do
       {:ok, _replacement} =
-        Emissary.External.ServerSupervisor.ensure_started(
-          Emissary.External.Servers.server_config(%{row | epoch: row.epoch + 1}, ctx)
+        Opus.ToolServers.ServerSupervisor.ensure_started(
+          Opus.ToolServers.Servers.server_config(%{row | epoch: row.epoch + 1}, ctx)
         )
     end
   end
@@ -932,7 +932,7 @@ defmodule Emissary.External.ServerTest do
         )
 
       on_exit(fn ->
-        Emissary.External.ServerSupervisor.stop(
+        Opus.ToolServers.ServerSupervisor.stop(
           Arca.Test.SuiteBoot.instance(),
           missing,
           ctx.athanor_id
@@ -982,7 +982,7 @@ defmodule Emissary.External.ServerTest do
           )
 
         on_exit(fn ->
-          Emissary.External.ServerSupervisor.stop(
+          Opus.ToolServers.ServerSupervisor.stop(
             Arca.Test.SuiteBoot.instance(),
             name,
             ctx.athanor_id
@@ -1068,7 +1068,7 @@ defmodule Emissary.External.ServerTest do
         )
 
       on_exit(fn ->
-        Emissary.External.ServerSupervisor.stop(
+        Opus.ToolServers.ServerSupervisor.stop(
           Arca.Test.SuiteBoot.instance(),
           name,
           ctx.athanor_id
@@ -1120,7 +1120,7 @@ defmodule Emissary.External.ServerTest do
           )
 
         on_exit(fn ->
-          Emissary.External.ServerSupervisor.stop(
+          Opus.ToolServers.ServerSupervisor.stop(
             Arca.Test.SuiteBoot.instance(),
             name,
             ctx.athanor_id
@@ -1306,7 +1306,7 @@ defmodule Emissary.External.ServerTest do
         )
 
       on_exit(fn ->
-        Emissary.External.ServerSupervisor.stop(
+        Opus.ToolServers.ServerSupervisor.stop(
           Arca.Test.SuiteBoot.instance(),
           name,
           ctx.athanor_id
@@ -1349,7 +1349,7 @@ defmodule Emissary.External.ServerTest do
         )
 
       on_exit(fn ->
-        Emissary.External.ServerSupervisor.stop(
+        Opus.ToolServers.ServerSupervisor.stop(
           Arca.Test.SuiteBoot.instance(),
           name,
           ctx.athanor_id
@@ -1370,7 +1370,7 @@ defmodule Emissary.External.ServerTest do
       refute log =~ @listed
 
       assert log =~
-               "shutting down: {:function_clause, [{Emissary.External.Server, :handle_call, 3,"
+               "shutting down: {:function_clause, [{Opus.ToolServers.Server, :handle_call, 3,"
     end
 
     # A codec that read the peer's `jsonrpc` back raised with it in the
@@ -1553,7 +1553,7 @@ defmodule Emissary.External.ServerTest do
       )
 
     on_exit(fn ->
-      Emissary.External.ServerSupervisor.stop(
+      Opus.ToolServers.ServerSupervisor.stop(
         Arca.Test.SuiteBoot.instance(),
         name,
         ctx.athanor_id

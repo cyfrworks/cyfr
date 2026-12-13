@@ -441,7 +441,7 @@ defmodule Prima.Refusal do
   Whether `reason`, bare or refused, is an outside source's own words for
   why it failed, `{:outside_error, message}`: what an MCP server answered
   as its error, tagged where its answer is read
-  (`Emissary.External.Server`). Every other refusal is CYFR's own
+  (`Opus.ToolServers.Server`). Every other refusal is CYFR's own
   sentence.
   """
   @spec outside?(term()) :: boolean()

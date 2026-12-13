@@ -56,7 +56,7 @@ defmodule Cyfr.BoundaryDeclarationsTest do
     Compendium => [Cyfr, Sanctum, Arca],
     Opus => [Compendium, Cyfr, Sanctum, Arca],
     Aqua => [Compendium, Opus, Cyfr, Sanctum, Arca],
-    Emissary => [Sanctum, Arca, Cyfr, Opus, CyfrWeb],
+    Emissary => [Sanctum, Cyfr, CyfrWeb],
     Emissary.Web => [Emissary, Sanctum, Arca, Cyfr, Compendium, Opus, CyfrWeb],
     Emissary.Router => [],
     Prism => [Sanctum, Arca, Cyfr, Compendium, Aqua, Opus, CyfrWeb],
@@ -202,13 +202,11 @@ defmodule Cyfr.BoundaryDeclarationsTest do
       {~w(Keys Schedules.Scheduler Supervisor),
        "the worker root the composition root mints and the trees it starts"},
       {~w(Host.Children), "an admission entry `Cyfr.Boundaries` rosters"},
-      {~w(Programs Programs.Definition Programs.Session Programs.StatusRedaction),
-       "the programs controller and its session client, which Emissary's servers and " <>
-         "the console's program terminal call downward, rostered in `Cyfr.Boundaries`"},
-      {~w(Programs.Mcp),
-       "the MCP client of a program CYFR talks MCP to, and the call code a connection's " <>
-         "server shares, which Emissary's proxy, servers and reconciler call, rostered in " <>
-         "`Cyfr.Boundaries`"},
+      {~w(Programs Programs.Definition Programs.Session),
+       "the programs controller and its session client, which the console's program " <>
+         "terminal calls downward, rostered in `Cyfr.Boundaries`"},
+      {~w(ToolServers.Proxy),
+       "the port the composition root installs, which the outside tool servers implement"},
       {~w(Programs.Words),
        "the words a person typed after a program's command, which the gate's open " <>
          "wraps as they enter so no status or crash report prints them"},

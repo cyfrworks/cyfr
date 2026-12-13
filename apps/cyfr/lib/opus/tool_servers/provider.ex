@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Emissary.External.Provider do
+defmodule Opus.ToolServers.Provider do
   @moduledoc """
   The `connections` tool: the athanor's remote MCP servers, each reached
   at its URL — create, update, delete, list, get, test, refresh, enable,
@@ -47,9 +47,9 @@ defmodule Emissary.External.Provider do
   written there would sit in plaintext. `vault:<name>` is the way in.
 
   What the connections' *tools* then do lives next door:
-  `Emissary.External.Proxy` discovers and dispatches them, and both
+  `Opus.ToolServers.Proxy` discovers and dispatches them, and both
   modules build their connection config from
-  `Emissary.External.Servers`.
+  `Opus.ToolServers.Servers`.
   """
 
   @behaviour Prima.Provider
@@ -59,8 +59,8 @@ defmodule Emissary.External.Provider do
   @impl true
   def service, do: "emissary"
 
-  alias Emissary.External.Proxy
-  alias Emissary.External.Servers
+  alias Opus.ToolServers.Proxy
+  alias Opus.ToolServers.Servers
   alias Prima.VaultRef
   alias Sanctum.Context
 
@@ -244,7 +244,7 @@ defmodule Emissary.External.Provider do
 
         {:error, reason} ->
           Logger.warning(
-            "[Emissary.External.Provider] failed to save a connection: #{inspect(reason)}"
+            "[Opus.ToolServers.Provider] failed to save a connection: #{inspect(reason)}"
           )
 
           {:error, {:unavailable, "The server store"}}
@@ -286,7 +286,7 @@ defmodule Emissary.External.Provider do
 
         {:error, reason} ->
           Logger.warning(
-            "[Emissary.External.Provider] failed to update a connection: #{inspect(reason)}"
+            "[Opus.ToolServers.Provider] failed to update a connection: #{inspect(reason)}"
           )
 
           {:error, {:unavailable, "The server store"}}
@@ -475,9 +475,9 @@ defmodule Emissary.External.Provider do
   defp connect(ctx, connection) do
     changed(ctx)
 
-    case Emissary.External.ServerSupervisor.ensure_started(Servers.server_config(connection, ctx)) do
+    case Opus.ToolServers.ServerSupervisor.ensure_started(Servers.server_config(connection, ctx)) do
       {:ok, _pid} ->
-        case Emissary.External.Server.get_tools(ctx.instance, connection.name, ctx.athanor_id) do
+        case Opus.ToolServers.Server.get_tools(ctx.instance, connection.name, ctx.athanor_id) do
           {:ok, tools} ->
             summary(connection, %{
               status: "ready",
@@ -539,7 +539,7 @@ defmodule Emissary.External.Provider do
 
         {:error, reason} ->
           Logger.warning(
-            "[Emissary.External.Provider] failed to delete a connection: #{inspect(reason)}"
+            "[Opus.ToolServers.Provider] failed to delete a connection: #{inspect(reason)}"
           )
 
           {:error, {:unavailable, "The server store"}}
@@ -576,7 +576,7 @@ defmodule Emissary.External.Provider do
 
       {:error, reason} ->
         Logger.warning(
-          "[Emissary.External.Provider] failed to list connections: #{inspect(reason)}"
+          "[Opus.ToolServers.Provider] failed to list connections: #{inspect(reason)}"
         )
 
         {:error, {:unavailable, "The server store"}}
@@ -588,7 +588,7 @@ defmodule Emissary.External.Provider do
          {:ok, connection} <- stored(ctx, name) do
       # An enabled connection is started, so its status reflects reality.
       if connection.enabled do
-        Emissary.External.ServerSupervisor.ensure_started(Servers.server_config(connection, ctx))
+        Opus.ToolServers.ServerSupervisor.ensure_started(Servers.server_config(connection, ctx))
       end
 
       status = live_status(connection, ctx)
@@ -596,7 +596,7 @@ defmodule Emissary.External.Provider do
       tools =
         with %{status: :ready} <- status,
              {:ok, tools} <-
-               Emissary.External.Server.get_tools(ctx.instance, name, ctx.athanor_id) do
+               Opus.ToolServers.Server.get_tools(ctx.instance, name, ctx.athanor_id) do
           tools
         else
           _ -> []
@@ -619,7 +619,7 @@ defmodule Emissary.External.Provider do
       if connection.enabled do
         case reinitialized(ctx, connection) do
           {:ok, _status} ->
-            status = Emissary.External.Server.status(ctx.instance, name, ctx.athanor_id)
+            status = Opus.ToolServers.Server.status(ctx.instance, name, ctx.athanor_id)
 
             {:ok,
              %{
@@ -671,9 +671,9 @@ defmodule Emissary.External.Provider do
   # The connection's process started from its row, then initialized
   # again; a start that fails is `{:error, {:start, reason}}`.
   defp reinitialized(ctx, connection) do
-    case Emissary.External.ServerSupervisor.ensure_started(Servers.server_config(connection, ctx)) do
+    case Opus.ToolServers.ServerSupervisor.ensure_started(Servers.server_config(connection, ctx)) do
       {:ok, _pid} ->
-        Emissary.External.Server.reinitialize(ctx.instance, connection.name, ctx.athanor_id)
+        Opus.ToolServers.Server.reinitialize(ctx.instance, connection.name, ctx.athanor_id)
 
       {:error, reason} ->
         {:error, {:start, reason}}
@@ -715,7 +715,7 @@ defmodule Emissary.External.Provider do
         failed =
           for {name, {:error, r}} <- results do
             Logger.warning(
-              "[Emissary.External.Provider] refresh failed for #{name}: #{inspect(r)}"
+              "[Opus.ToolServers.Provider] refresh failed for #{name}: #{inspect(r)}"
             )
 
             %{name: name, error: Sanctum.Refusals.render(r)}
@@ -727,7 +727,7 @@ defmodule Emissary.External.Provider do
 
       {:error, reason} ->
         Logger.warning(
-          "[Emissary.External.Provider] failed to list connections: #{inspect(reason)}"
+          "[Opus.ToolServers.Provider] failed to list connections: #{inspect(reason)}"
         )
 
         {:error, {:unavailable, "The server store"}}
@@ -771,7 +771,7 @@ defmodule Emissary.External.Provider do
   defp name_arg(_args), do: {:error, {:invalid_argument, "Missing required parameter: name"}}
 
   defp stop_process(ctx, name),
-    do: Emissary.External.ServerSupervisor.stop(ctx.instance, name, ctx.athanor_id)
+    do: Opus.ToolServers.ServerSupervisor.stop(ctx.instance, name, ctx.athanor_id)
 
   defp changed(ctx) do
     Proxy.invalidate_external_tools_cache(ctx)
@@ -816,7 +816,7 @@ defmodule Emissary.External.Provider do
   defp live_status(%{enabled: false}, _ctx), do: :stopped
 
   defp live_status(connection, ctx),
-    do: Emissary.External.Server.status(ctx.instance, connection.name, ctx.athanor_id)
+    do: Opus.ToolServers.Server.status(ctx.instance, connection.name, ctx.athanor_id)
 
   defp format_status(:stopped), do: "stopped"
   defp format_status(%{status: status}), do: to_string(status)

@@ -17,7 +17,7 @@ defmodule Emissary.TwoCyfrsTest do
 
   alias Cyfr.Test.FrameSocket, as: Socket
   alias Cyfr.Test.Instances
-  alias Emissary.External.{Reconciler, Server, ServerSupervisor}
+  alias Opus.ToolServers.{Reconciler, Server, ServerSupervisor}
   alias Emissary.Web.{DeviceChannel, FrameAdmission}
   alias Prima.TinctureWire
   alias Sanctum.{TinctureAuth, Vault}
@@ -437,7 +437,7 @@ defmodule Emissary.TwoCyfrsTest do
 
       :telemetry.attach(
         handler_id,
-        [:cyfr, :emissary, :external_server, :reconciled],
+        [:cyfr, :opus, :tool_servers, :reconciled],
         fn _event, _measure, metadata, _cfg -> send(test_pid, {:reconciled, metadata}) end,
         nil
       )

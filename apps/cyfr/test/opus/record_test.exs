@@ -1201,7 +1201,7 @@ defmodule Opus.RecordTest do
     ]
   end
 
-  # A row as a writer outside `Opus.Record` stamps it (`Emissary.External.Proxy`
+  # A row as a writer outside `Opus.Record` stamps it (`Opus.ToolServers.Proxy`
   # writes an MCP tool call's), with `attrs` over its columns. With no parent
   # it is a root, and carries its own id as its root, as `Record.new/4` stamps one.
   defp insert_row!(ctx, attrs) do

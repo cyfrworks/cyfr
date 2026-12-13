@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Emissary.External.Reconciler do
+defmodule Opus.ToolServers.Reconciler do
   @moduledoc """
   Makes vault mutations and archives bite immediately for connections and
   programs.
@@ -19,7 +19,7 @@ defmodule Emissary.External.Reconciler do
        (`Opus.Programs.release_referencing/2`), which needs no store;
     2. then the tenant's connections whose header templates and programs
        whose env templates reference one (`Prima.VaultRef.names/1`) have
-       their processes stopped (`Emissary.External.ServerSupervisor.stop/3`,
+       their processes stopped (`Opus.ToolServers.ServerSupervisor.stop/3`,
        `Opus.Programs.Mcp.stop/3`) — which ends their calls in flight and
        releases their programs — and their epochs raised, so no grant
        issued before the change is honoured again; the tenant caches are
@@ -65,16 +65,16 @@ defmodule Emissary.External.Reconciler do
   later sweep.
 
   Reconcile failures are **not** swallowed: a raise or transient storage error
-  emits `[:cyfr, :emissary, :external_server, :reconcile_failed]` telemetry and is
+  emits `[:cyfr, :opus, :tool_servers, :reconcile_failed]` telemetry and is
   retried (fast retries, then a periodic sweep), because dropping one would
   leave a revoked credential flowing until the server process restarts.
 
   A signal can also be lost — delivered to a BEAM that was restarting,
   or dropped by the PubSub itself. The periodic sweep therefore also walks
   every live connection's and MCP program's process on this BEAM
-  (`Emissary.External.ServerSupervisor.live/1`, `Opus.Programs.Mcp.live/1`),
+  (`Opus.ToolServers.ServerSupervisor.live/1`, `Opus.Programs.Mcp.live/1`),
   rereads the revision tokens of the entries it resolved against
-  (`Emissary.External.Server.vault_revisions/1`,
+  (`Opus.ToolServers.Server.vault_revisions/1`,
   `Opus.Programs.Mcp.vault_revisions/1`, `Sanctum.VaultReader.revisions/3`:
   the payload revision and the binding digest) and restarts, as above, any whose token moved — a rotation or a
   rebind — or whose entry is no longer active. A lost signal of any
@@ -143,10 +143,10 @@ defmodule Emissary.External.Reconciler do
   def handle_info(%VaultEntryChanged{}, state), do: {:noreply, state}
 
   def handle_info(%AthanorArchived{instance: %Prima.Instance{} = instance} = archived, state) do
-    Emissary.External.ServerSupervisor.stop_athanor(instance, archived.athanor_id)
+    Opus.ToolServers.ServerSupervisor.stop_athanor(instance, archived.athanor_id)
     Opus.Programs.Mcp.stop_athanor(instance, archived.athanor_id)
 
-    Emissary.External.Proxy.invalidate_external_tools_cache(
+    Opus.ToolServers.Proxy.invalidate_external_tools_cache(
       Sanctum.Context.internal(instance, athanor_id: archived.athanor_id, scope: :athanor)
     )
 
@@ -211,7 +211,7 @@ defmodule Emissary.External.Reconciler do
 
   defp retire_homes(instance, athanor_id, home_ids) do
     {:ok, _task} =
-      Task.Supervisor.start_child(Emissary.TaskSupervisor, fn ->
+      Task.Supervisor.start_child(Opus.ToolServers.TaskSupervisor, fn ->
         Gate.held(instance, fn ->
           for home_id <- home_ids, do: Opus.Programs.home(instance, athanor_id, home_id, :retire)
         end)
@@ -241,7 +241,7 @@ defmodule Emissary.External.Reconciler do
 
       {:error, reason} ->
         :telemetry.execute(
-          [:cyfr, :emissary, :external_server, :reconcile_failed],
+          [:cyfr, :opus, :tool_servers, :reconcile_failed],
           %{count: 1},
           # As data: `Arca.AuditHandler` redacts this metadata by key, and
           # key-based redaction cannot see inside a flattened string.
@@ -252,7 +252,7 @@ defmodule Emissary.External.Reconciler do
           Process.send_after(self(), {:retry, key, meta, attempt_no + 1}, @retry_backoff_ms)
         else
           Logger.warning(
-            "[Emissary.External.Reconciler] reconcile of #{entry_id} still failing after " <>
+            "[Opus.ToolServers.Reconciler] reconcile of #{entry_id} still failing after " <>
               "#{attempt_no} retries; will retry on the next sweep"
           )
         end
@@ -322,7 +322,7 @@ defmodule Emissary.External.Reconciler do
     results =
       Enum.map(affected, fn {kind, server} ->
         Logger.info(
-          "[Emissary.External.Reconciler] restarting '#{server.name}' — " <>
+          "[Opus.ToolServers.Reconciler] restarting '#{server.name}' — " <>
             "a referenced vault entry changed"
         )
 
@@ -333,7 +333,7 @@ defmodule Emissary.External.Reconciler do
         # refused raise is retried, not reported done.
         if match?({:ok, _}, bumped) or bumped == {:error, :not_found} do
           :telemetry.execute(
-            [:cyfr, :emissary, :external_server, :reconciled],
+            [:cyfr, :opus, :tool_servers, :reconciled],
             %{count: 1},
             %{server: server.name, athanor_id: athanor_id, entry_id: entry_id}
           )
@@ -342,7 +342,7 @@ defmodule Emissary.External.Reconciler do
         bumped
       end)
 
-    if affected != [], do: Emissary.External.Proxy.invalidate_external_tools_cache(ctx)
+    if affected != [], do: Opus.ToolServers.Proxy.invalidate_external_tools_cache(ctx)
 
     # A slot lost mid-reconcile is not a failure to report: the reconcile
     # stays pending, and a BEAM that holds its slot does it.
@@ -359,7 +359,7 @@ defmodule Emissary.External.Reconciler do
   end
 
   defp stop(:connection, instance, name, athanor_id),
-    do: Emissary.External.ServerSupervisor.stop(instance, name, athanor_id)
+    do: Opus.ToolServers.ServerSupervisor.stop(instance, name, athanor_id)
 
   defp stop(:program, instance, name, athanor_id),
     do: Opus.Programs.Mcp.stop(instance, name, athanor_id)
@@ -416,8 +416,8 @@ defmodule Emissary.External.Reconciler do
   @spec sweep_revisions(Prima.Instance.t()) :: :ok
   defp sweep_revisions(instance) do
     connections =
-      for {name, athanor_id, pid} <- Emissary.External.ServerSupervisor.live(instance),
-          do: {name, athanor_id, Emissary.External.Server.vault_revisions(pid)}
+      for {name, athanor_id, pid} <- Opus.ToolServers.ServerSupervisor.live(instance),
+          do: {name, athanor_id, Opus.ToolServers.Server.vault_revisions(pid)}
 
     programs =
       for {name, athanor_id, pid} <- Opus.Programs.Mcp.live(instance),
@@ -456,7 +456,7 @@ defmodule Emissary.External.Reconciler do
     |> case do
       {:error, reason} ->
         :telemetry.execute(
-          [:cyfr, :emissary, :external_server, :reconcile_failed],
+          [:cyfr, :opus, :tool_servers, :reconcile_failed],
           %{count: 1},
           %{athanor_id: athanor_id, entry_id: nil, reason: reason}
         )
@@ -467,7 +467,7 @@ defmodule Emissary.External.Reconciler do
   rescue
     error ->
       :telemetry.execute(
-        [:cyfr, :emissary, :external_server, :reconcile_failed],
+        [:cyfr, :opus, :tool_servers, :reconcile_failed],
         %{count: 1},
         %{athanor_id: athanor_id, entry_id: nil, reason: Prima.LogFilter.exception_message(error)}
       )
