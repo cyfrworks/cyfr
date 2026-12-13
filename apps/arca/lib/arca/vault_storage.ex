@@ -501,10 +501,11 @@ defmodule Arca.VaultStorage do
       only while the row still reads it, and only on a row that is
       `active` once the status flip below has run.
     * `:field_names` — the stored field list the material was decided
-      over, as the caller read it. The transaction's first write holds
-      the row only while it still reads that list, so a rebind that moved
-      the fields after the caller's read refuses the commit
-      `{:error, :field_names_changed}` with nothing written, and one that
+      over, as the caller read it. The transaction's first read compares
+      it, as a set of names, with the row's list under the store's write
+      lock, so a rebind that changed the fields after the caller's read
+      refuses the commit `{:error, :field_names_changed}` with nothing
+      written, one that only reordered them does not, and one that
       starts later waits for the commit.
     * `:sealed_payload` — the ciphertext to store.
     * `:status` — `"active"`, to reactivate an entry the caller read at
@@ -571,8 +572,7 @@ defmodule Arca.VaultStorage do
              (is_binary(status) or is_nil(status)) and (is_map(rebind) or is_nil(rebind)) and
              is_list(opts) do
     commit = fn ->
-      with :ok <- still_living(athanor_id, id),
-           :ok <- hold_fields(athanor_id, id, field_names),
+      with :ok <- still_living(athanor_id, id, field_names),
            :ok <- maybe_status(athanor_id, id, status),
            {:ok, moved} <- maybe_rebind(actor, id, rebind),
            :ok <- cas_payload(athanor_id, id, expected_rev, sealed) do
@@ -667,12 +667,39 @@ defmodule Arca.VaultStorage do
   defp plan_status(status), do: {:error, {:invalid_status, status}}
 
   # A delete or a revoke that landed after the caller's read is never
-  # undone: such a row is refused before anything is written. An absent
-  # row is left to the writes below, which say so in their own words.
-  defp still_living(athanor_id, id) do
-    case current_status(athanor_id, id) do
-      status when status in ["tombstoned", "revoked"] -> {:error, {:entry_unavailable, status}}
-      _living_or_absent -> :ok
+  # undone: such a row is refused before anything is written, and so is a
+  # living row whose field list is no longer, as a set, the one the
+  # material was decided over (`:field_names_changed`). The transaction
+  # holds the store's write lock from its start (`Arca.Repo`), so a rebind
+  # cannot land between this read and the writes below. An absent row is
+  # left to those writes, which say so in their own words.
+  defp still_living(athanor_id, id, field_names) do
+    row =
+      from(v in VaultEntry, where: v.id == ^id, select: {v.status, v.field_names})
+      |> Arca.QueryHelpers.where_athanor(athanor_id)
+      |> Arca.Repo.one()
+
+    case row do
+      nil ->
+        :ok
+
+      {status, _fields} when status in ["tombstoned", "revoked"] ->
+        {:error, {:entry_unavailable, status}}
+
+      {_living, stored} ->
+        case {field_set(stored), field_set(field_names)} do
+          {%MapSet{} = same, same} -> :ok
+          _changed_or_unread -> {:error, :field_names_changed}
+        end
+    end
+  end
+
+  # A stored field list as a set of names; one that does not read as a
+  # list of names is no set, and matches nothing.
+  defp field_set(text) do
+    case Jason.decode(text) do
+      {:ok, names} when is_list(names) -> MapSet.new(names)
+      _unread -> :unread
     end
   end
 
@@ -800,27 +827,6 @@ defmodule Arca.VaultStorage do
   # When nothing lands the row is read once to say why: one no longer
   # active (a delete or revoke that won the race) is unavailable, any
   # other moved on.
-  # The row held for the commit while it still reads the field list the
-  # material was decided over: a write that matches it takes the row's lock
-  # for the rest of the transaction on every adapter, so the list is read in
-  # the statement that holds it. A row gone or no longer living is left to
-  # the steps after, which name why.
-  defp hold_fields(athanor_id, id, field_names) do
-    query =
-      from(v in VaultEntry, where: v.id == ^id and v.field_names == ^field_names)
-      |> Arca.QueryHelpers.where_athanor(athanor_id)
-
-    case Arca.Repo.update_all(query, set: [updated_at: now()]) do
-      {1, _} ->
-        :ok
-
-      {0, _} ->
-        if current_status(athanor_id, id) in [nil, "tombstoned", "revoked"],
-          do: :ok,
-          else: {:error, :field_names_changed}
-    end
-  end
-
   defp cas_payload(athanor_id, id, expected_rev, sealed) do
     query =
       from(v in VaultEntry,

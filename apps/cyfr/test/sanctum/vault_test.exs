@@ -278,6 +278,34 @@ defmodule Sanctum.VaultTest do
       assert Jason.decode!(row!(person, entry.id).field_names) == ["url"]
     end
 
+    # Field names are a set: a rebind that only reorders them, landing
+    # after the rotation read the row, changes no field.
+    test "a rebind that only reorders the field names leaves the rotation to land",
+         %{person: person} do
+      entry = create!(person)
+
+      params = %{
+        id: entry.id,
+        fields: %{"url" => "after", "anon_key" => "other"},
+        expected_payload_rev: entry.payload_rev
+      }
+
+      assert {:error, {:confirmation_required, %{id: id}}} = Vault.rotate(person, params)
+      Sanctum.TestContext.prove!(person, id)
+
+      race!(
+        fn %{source: source, query: query} ->
+          source == "vault_entries" and String.starts_with?(query, "SELECT")
+        end,
+        fn ->
+          {:ok, _} = Vault.rebind(person, %{id: entry.id, field_names: ["url", "anon_key"]})
+        end
+      )
+
+      assert {:ok, 1} = Vault.rotate(%{person | confirmation_id: id}, params)
+      assert Process.get(:rebind_race) == :fired
+    end
+
     test "a repeat refused for its field names ends the request it carried, pending or confirmed",
          %{person: person} do
       own = Sanctum.Test.People.athanor!(person.user_id)
