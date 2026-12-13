@@ -2424,6 +2424,121 @@ defmodule PrismWeb.ShellCanvasTest do
       end
     end
 
+    # Review 1135, 8: a minimised window brought back from the shelf while a
+    # visit shows.
+    test "a minimised window's item pressed under a visit brings the window back, the visit " <>
+           "minimised",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor, everyone: share} do
+      two_canvases!(ctx, user, athanor, %{
+        "desk" => posture([app("t:local.clock", "window", 0, true)])
+      })
+
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{id: visit} = Frames.active(frames(view))
+
+      view
+      |> element(~s(#canvas-shelf-apps [data-canvas-shelf-app="t:local.clock"]))
+      |> render_click()
+
+      assert %{visible: true} = Frames.get(frames(view), {:app, "daily", "t:local.clock"})
+      assert %{visible: false} = Frames.find_frame(frames(view), visit)
+    end
+
+    # Review 1135, 8: a launch's More lists a visit, named with its owner.
+    test "a launch's More lists a minimised visit and names its owner",
+         %{conn: conn, everyone: share} do
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{id: visit} = Frames.active(frames(view))
+      render_click(view, "select_tincture", %{"tincture" => "t:local.clock"})
+      %{id: launch} = Frames.active(frames(view))
+
+      assert has_element?(
+               view,
+               ~s(#capsule-menu-#{launch} [data-canvas-menu-app="#{visit}"]),
+               "keeper, Ada's"
+             )
+    end
+
+    # Review 1135, 1: a refused press leaves no item and no owner's name of
+    # what the refusal shows to be gone.
+    test "a minimised visit whose owner's release is gone leaves both lists when its press " <>
+           "is refused",
+         %{conn: conn, ada_person: owner, everyone: share} do
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{id: id} = Frames.active(frames(view))
+      render_click(view, "frame_minimise", %{"frame" => id})
+      item = ~s(#canvas-shelf-apps [data-canvas-shelf-app="#{id}"])
+      unlay!(owner, "keeper")
+
+      view |> element(item) |> render_click()
+
+      assert flash(view) == "This tincture is no longer shared with you."
+      refute Frames.active(frames(view))
+      refute has_element?(view, item)
+    end
+
+    test "a visit revoked while the session waited on verification leaves both lists when " <>
+           "its press is refused",
+         %{conn: conn, user: user, everyone: share, ada_person: ada_person} do
+      stale_identity = pausable_identity!(ada_person.instance, user)
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{id: id} = Frames.active(frames(view))
+      render_click(view, "frame_minimise", %{"frame" => id})
+      item = ~s(#canvas-shelf-apps [data-canvas-shelf-app="#{id}"])
+      assert has_element?(view, item)
+      stale_identity.(true)
+      :ok = Sanctum.Shares.revoke(ada_person, share.id, Map.take(share, [:audience, :thread_id]))
+      render(view)
+      assert flash(view) == Prima.Refusal.message(:identity_stale)
+      stale_identity.(false)
+
+      view |> element(item) |> render_click()
+
+      assert flash(view) == "This tincture is no longer shared with you."
+      assert Frames.active(frames(view)) == nil
+
+      assert {has_element?(view, item, "keeper, Ada's"),
+              has_element?(view, "#shell-shared", "keeper, Ada's")} == {false, false}
+    end
+
+    # Review 1135, 4: the shelf is drawn from the open tinctures alone.
+    test "a minimised launch keeps its item when the first layout read failed",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      canvas!(ctx, "markets")
+      versions!(ctx, "markets", %{working: "1.0.0"})
+      layout!(user, athanor, "t:local.markets")
+      break_layout!(ctx, user, athanor)
+      view = shell!(conn)
+      assert has_element?(view, "#shell-picker")
+      render_click(view, "select_tincture", %{"tincture" => "t:local.clock"})
+      %{id: id, visible: true} = Frames.active(frames(view))
+      render_click(view, "frame_minimise", %{"frame" => id})
+
+      assert %{visible: false} = Frames.find_frame(frames(view), id)
+      assert has_element?(view, ~s(#canvas-shelf-apps [data-canvas-shelf-app="#{id}"]))
+    end
+
+    # Review 1135, 5: nothing moves until the pressed target is admitted.
+    test "a press whose window another tab closed first leaves the launch showing",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor, everyone: share} do
+      two_canvases!(ctx, user, athanor, %{"desk" => posture([app("t:local.clock", "window")])})
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      %{id: visit} = Frames.active(frames(view))
+      %{id: target} = Frames.get(frames(view), {:app, "daily", "t:local.clock"})
+      layout!(user, athanor, "t:local.markets")
+      settle!(view, fn -> is_nil(Frames.find_frame(frames(view), target)) end)
+      assert %{id: ^visit} = Frames.active(frames(view))
+
+      render_click(view, "frame_raise", %{"frame" => target})
+
+      assert %{id: ^visit} = Frames.active(frames(view))
+    end
+
     # R30: a minimised visit came back from neither its chat link nor the
     # shelf.
     test "a minimised visit is an item of Open tinctures naming its owner, and pressing it " <>

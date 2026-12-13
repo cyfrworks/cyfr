@@ -513,6 +513,30 @@ describe("a visit's address", () => {
     )
   })
 
+  // Review 1135, 6: a reply answers only its own navigation.
+  test("answered late, after the page moved on, replaces nothing", () => {
+    const {replies, patches} = mount()
+    arrive("/visit/shr_05")
+    arrive("/a/@alice/workspace/wrk_later")
+    replies[0]({desktop: "/a/@alice"})
+    assert.deepEqual(patches, [])
+  })
+
+  test("answered late, between a newer visit's two stops, does not hand the newer one twice", () => {
+    const {pushed, replies} = mount()
+    arrive("/visit/shr_A")
+    const to = ORIGIN + "/visit/shr_B"
+    window.location.href = to
+    windowListeners["phx:navigate"]({detail: {href: to}})
+    windowListeners["phx:page-loading-stop"]({detail: {kind: "redirect", to}})
+    replies[0]({desktop: "/a/@alice"})
+    windowListeners["phx:page-loading-stop"]({detail: {kind: "initial", to}})
+    assert.deepEqual(
+      pushed.filter(({event}) => event === "open_visit").map(({payload}) => payload.share),
+      ["shr_A", "shr_B"]
+    )
+  })
+
   // A reconnect is a new shell with no window open: it is handed the
   // visit once more, whichever comes first of the rejoin and the stop
   // LiveView replays for it.
