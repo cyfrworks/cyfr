@@ -1025,7 +1025,7 @@ defmodule PrismWeb.AquaLiveTest do
       assert gone == {["No key"], ["Not ready"], ["Not ready"]}
       settled(fn -> read.(view) == gone end, "the open page read again")
 
-      assert :ok = Sanctum.Vault.delete(auth, entry.id)
+      assert {:ok, _took} = Sanctum.Vault.delete(auth, entry.id)
       assert {:ok, []} = Sanctum.Vault.list(ctx)
       settled(fn -> read.(view) == gone end, "after the delete")
     end

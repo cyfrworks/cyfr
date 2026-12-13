@@ -314,7 +314,7 @@ defmodule Arca.VaultStorageTest do
     test "excludes tombstoned rows", %{actor: actor} do
       live = put!(actor)
       dead = put!(actor)
-      {:ok, %{revoked_share_ids: []}} = VaultStorage.tombstone(actor, dead.id)
+      {:ok, %{revoked_shares: []}} = VaultStorage.tombstone(actor, dead.id)
 
       {:ok, rows} = VaultStorage.list(actor)
       ids = Enum.map(rows, & &1.id)
@@ -338,7 +338,7 @@ defmodule Arca.VaultStorageTest do
     test "flips status and erases the sealed payload in one update", %{actor: actor} do
       entry = put!(actor)
 
-      assert {:ok, %{revoked_share_ids: []}} = VaultStorage.tombstone(actor, entry.id)
+      assert {:ok, %{revoked_shares: []}} = VaultStorage.tombstone(actor, entry.id)
 
       row = status_of(actor, entry.id)
       assert row.status == "tombstoned"
@@ -350,13 +350,13 @@ defmodule Arca.VaultStorageTest do
       assert {:ok, %{vault_entry_id: id}} = default_for(actor, "anthropic.com")
       assert id == entry.id
 
-      assert {:ok, %{revoked_share_ids: []}} = VaultStorage.tombstone(actor, entry.id)
+      assert {:ok, %{revoked_shares: []}} = VaultStorage.tombstone(actor, entry.id)
       assert {:error, :not_found} = default_for(actor, "anthropic.com")
     end
 
     test "frees the living-name slot", %{actor: actor} do
       entry = put!(actor, %{name: "unique-name"})
-      {:ok, %{revoked_share_ids: []}} = VaultStorage.tombstone(actor, entry.id)
+      {:ok, %{revoked_shares: []}} = VaultStorage.tombstone(actor, entry.id)
 
       assert {:ok, _} =
                VaultStorage.put(actor, %{
@@ -487,7 +487,7 @@ defmodule Arca.VaultStorageTest do
 
     test "a tombstoned entry has no binding to move", %{actor: actor} do
       entry = put!(actor, %{binding_digest: "sha256:d0"})
-      {:ok, %{revoked_share_ids: []}} = VaultStorage.tombstone(actor, entry.id)
+      {:ok, %{revoked_shares: []}} = VaultStorage.tombstone(actor, entry.id)
 
       assert {:error, :binding_moved} =
                VaultStorage.move_binding(actor, entry.id, "sha256:d0", %{})
@@ -503,7 +503,7 @@ defmodule Arca.VaultStorageTest do
           target <- targets do
         entry = put!(actor)
 
-        {:ok, %{revoked_share_ids: []}} =
+        {:ok, %{revoked_shares: []}} =
           if ended == "tombstoned",
             do: VaultStorage.tombstone(actor, entry.id),
             else: VaultStorage.set_status(actor, entry.id, "revoked")
@@ -519,12 +519,12 @@ defmodule Arca.VaultStorageTest do
          %{actor: actor} do
       entry = put!(actor)
 
-      assert {:ok, %{revoked_share_ids: []}} =
+      assert {:ok, %{revoked_shares: []}} =
                VaultStorage.set_status(actor, entry.id, "needs_reauth")
 
-      assert {:ok, %{revoked_share_ids: []}} = VaultStorage.set_status(actor, entry.id, "active")
-      assert {:ok, %{revoked_share_ids: []}} = VaultStorage.set_status(actor, entry.id, "revoked")
-      assert {:ok, %{revoked_share_ids: []}} = VaultStorage.set_status(actor, entry.id, "revoked")
+      assert {:ok, %{revoked_shares: []}} = VaultStorage.set_status(actor, entry.id, "active")
+      assert {:ok, %{revoked_shares: []}} = VaultStorage.set_status(actor, entry.id, "revoked")
+      assert {:ok, %{revoked_shares: []}} = VaultStorage.set_status(actor, entry.id, "revoked")
 
       for status <- ["tombstoned", "whatever"] do
         assert {:error, {:invalid_status, ^status}} =
@@ -566,7 +566,7 @@ defmodule Arca.VaultStorageTest do
       for {ended, material} <- [{"tombstoned", nil}, {"revoked", "sealed-bytes"}] do
         entry = put!(actor, %{status: "needs_reauth", binding_digest: "sha256:d0"})
 
-        {:ok, %{revoked_share_ids: []}} =
+        {:ok, %{revoked_shares: []}} =
           if ended == "tombstoned",
             do: VaultStorage.tombstone(actor, entry.id),
             else: VaultStorage.set_status(actor, entry.id, "revoked")
@@ -739,7 +739,7 @@ defmodule Arca.VaultStorageTest do
     # when the owner deletes the entry: its write-back lands on nothing.
     test "a write-back after tombstone/2 leaves sealed_payload nil", %{actor: actor} do
       entry = put!(actor)
-      {:ok, %{revoked_share_ids: []}} = VaultStorage.tombstone(actor, entry.id)
+      {:ok, %{revoked_shares: []}} = VaultStorage.tombstone(actor, entry.id)
 
       assert {:error, {:entry_unavailable, "tombstoned"}} =
                VaultStorage.rotate_payload(actor, entry.id, 0, "sealed-late")
@@ -751,7 +751,7 @@ defmodule Arca.VaultStorageTest do
 
     test "a write-back after a revoke writes nothing either", %{actor: actor} do
       entry = put!(actor)
-      {:ok, %{revoked_share_ids: []}} = VaultStorage.set_status(actor, entry.id, "revoked")
+      {:ok, %{revoked_shares: []}} = VaultStorage.set_status(actor, entry.id, "revoked")
 
       assert {:error, {:entry_unavailable, "revoked"}} =
                VaultStorage.rotate_payload(actor, entry.id, 0, "sealed-late")
@@ -892,20 +892,25 @@ defmodule Arca.VaultStorageTest do
       other = Arca.Test.Shares.entry!(terry.actor)
       kept = Arca.Test.Shares.share!(terry.actor, other.id)
 
-      assert {:ok, %{revoked_share_ids: revoked}} =
+      assert {:ok, %{revoked_shares: revoked}} =
                VaultStorage.set_status(terry.actor, entry.id, "revoked")
 
-      # The shares it revoked, for the caller to announce: this entry's
-      # alone.
-      assert revoked == [share.id]
+      # The shares it revoked, for the caller to announce and name: this
+      # entry's alone, each with the audience it held as it was revoked and
+      # when it was made.
+      assert [%{inserted_at: %DateTime{}} = ended] = revoked
+
+      assert Map.delete(ended, :inserted_at) ==
+               %{id: share.id, audience: share.audience, thread_id: share.thread_id}
+
       assert Arca.Test.Shares.share_status(terry.actor, share.id) == "revoked"
       assert Arca.Test.Shares.share_status(terry.actor, kept.id) == "active"
 
       # A revoke again finds no active share, and revokes and answers none.
-      assert {:ok, %{revoked_share_ids: []}} =
+      assert {:ok, %{revoked_shares: []}} =
                VaultStorage.set_status(terry.actor, entry.id, "revoked")
 
-      assert {:ok, %{revoked_share_ids: [kept_id]}} =
+      assert {:ok, %{revoked_shares: [%{id: kept_id}]}} =
                VaultStorage.tombstone(terry.actor, other.id)
 
       assert kept_id == kept.id
@@ -914,7 +919,7 @@ defmodule Arca.VaultStorageTest do
 
     test "needs_reauth leaves the shares, and a rotation leaves them as they are",
          %{terry: terry, entry: entry, share: share} do
-      assert {:ok, %{revoked_share_ids: []}} =
+      assert {:ok, %{revoked_shares: []}} =
                VaultStorage.set_status(terry.actor, entry.id, "needs_reauth")
 
       assert Arca.Test.Shares.share_status(terry.actor, share.id) == "active"

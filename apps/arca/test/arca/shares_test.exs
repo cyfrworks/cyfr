@@ -397,14 +397,14 @@ defmodule Arca.SharesTest do
          %{terry: terry, entry: entry} do
       share = share!(terry.actor, entry.id)
 
-      assert {:ok, %{share_ids: [share_id]}} =
+      assert {:ok, %{shares: [%{id: share_id}]}} =
                Shares.revoke(terry.actor, share.id, Map.take(share, [:audience, :thread_id]))
 
       assert share_id == share.id
       assert share_status(terry.actor, share.id) == "revoked"
 
       # A retry finishes what an earlier attempt left; the row stays.
-      assert {:ok, %{share_ids: [^share_id]}} =
+      assert {:ok, %{shares: [%{id: ^share_id}]}} =
                Shares.revoke(terry.actor, share.id, Map.take(share, [:audience, :thread_id]))
 
       assert {:ok, [%{id: ^share_id, status: "revoked"}]} = Shares.list(terry.actor)
@@ -424,7 +424,7 @@ defmodule Arca.SharesTest do
       assert {:error, {:invalid, %{expected: _}}} =
                Shares.revoke(terry.actor, share.id, %{audience: "thread", thread_id: nil})
 
-      assert {:ok, %{share_ids: [id]}} = Shares.revoke(terry.actor, share.id, everyone)
+      assert {:ok, %{shares: [%{id: id}]}} = Shares.revoke(terry.actor, share.id, everyone)
       assert id == share.id
       assert share_status(terry.actor, share.id) == "revoked"
     end
@@ -717,7 +717,7 @@ defmodule Arca.SharesConcurrencyTest do
       end)
 
     assert {:ok, {:ok, %{person: 1}}} = release(held)
-    assert {:ok, %{share_ids: [id]}} = Task.await(revoke, 15_000)
+    assert {:ok, %{shares: [%{id: id}]}} = Task.await(revoke, 15_000)
     assert id == share.id
 
     assert {:ok, %{people: [%{count: 1}]}} =
@@ -738,7 +738,7 @@ defmodule Arca.SharesConcurrencyTest do
     claim =
       waiting(fn -> Arca.ShareUsage.claim(terry.actor, share.id, "usr_alice", @everyone) end)
 
-    assert {:ok, {:ok, %{share_ids: [_]}}} = release(held)
+    assert {:ok, {:ok, %{shares: [_]}}} = release(held)
     assert Task.await(claim, 15_000) == {:error, {:share_unavailable, "revoked"}}
 
     assert {:ok, %{people: [], totals: []}} =

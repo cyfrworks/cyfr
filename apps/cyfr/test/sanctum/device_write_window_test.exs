@@ -453,12 +453,7 @@ defmodule Sanctum.DeviceWriteWindowTest do
       {client_id, ctx} = paired!(session_ctx)
       args = %{provider: @provider, client_id: "replacement", client_secret: "replaced"}
 
-      confirmed =
-        Sanctum.TestContext.confirmed(ctx, :credential_entry, %{
-          operation: "oauth.set_client",
-          arguments: args,
-          resource: @provider
-        })
+      confirmed = Sanctum.TestContext.confirmed_change(ctx, "oauth.set_client", args, @provider)
 
       assert {:error, :not_standing} =
                revoked_in_window(session_ctx, client_id, &confirmed_point/2, fn ->

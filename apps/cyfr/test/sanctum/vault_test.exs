@@ -20,6 +20,14 @@ defmodule Sanctum.VaultTest do
     {:ok, ctx: Sanctum.TestContext.local(:prism)}
   end
 
+  # A rebind's parameters as a test names them, its destination naming
+  # any method and any path as null where it names none: a rebind names
+  # both (`Sanctum.Vault.rebind/2` refuses one left out).
+  defp bounded(%{destination: %{} = destination} = params),
+    do: %{params | destination: Map.merge(%{"methods" => nil, "paths" => nil}, destination)}
+
+  defp bounded(params), do: params
+
   defp create!(ctx, over \\ %{}) do
     params =
       Map.merge(
@@ -93,7 +101,7 @@ defmodule Sanctum.VaultTest do
   # repeats a change once its person confirmed it
   # (`Sanctum.TestContext.confirming/2`).
   defp rebind_confirmed(ctx, params),
-    do: Sanctum.TestContext.confirming(ctx, &Vault.rebind(&1, params))
+    do: Sanctum.TestContext.confirming(ctx, &Vault.rebind(&1, bounded(params)))
 
   # The pending confirmation whose secret `id` a signal answered.
   defp confirmation!(ctx, id) do
@@ -416,7 +424,7 @@ defmodule Sanctum.VaultTest do
 
       assert :ok = Vault.rename(person, view.id, "renamed-by-session")
       assert {:ok, _} = Vault.revoke(person, view.id)
-      assert :ok = Vault.delete(person, view.id)
+      assert {:ok, _took} = Vault.delete(person, view.id)
     end
   end
 
@@ -748,7 +756,7 @@ defmodule Sanctum.VaultTest do
       _second = create!(ctx, %{provider_hint: "openai.com"})
       kept = create!(ctx, %{provider_hint: "anthropic.com"})
 
-      assert :ok = Vault.delete(ctx, first.id)
+      assert {:ok, _took} = Vault.delete(ctx, first.id)
 
       assert {:ok, %{"anthropic.com" => %{vault_entry_id: kept.id}}} == Vault.defaults(ctx)
     end
@@ -978,7 +986,11 @@ defmodule Sanctum.VaultTest do
       assert {:ok, %{binding_digest: moved}} =
                Vault.rebind(ctx, %{
                  id: view.id,
-                 destination: %{"hosts" => ["db.example"], "paths" => ["/rest/v1/"]}
+                 destination: %{
+                   "hosts" => ["db.example"],
+                   "methods" => nil,
+                   "paths" => ["/rest/v1/"]
+                 }
                })
 
       refute moved == old_digest
@@ -996,6 +1008,34 @@ defmodule Sanctum.VaultTest do
                Vault.rebind(ctx, %{id: view.id, destination: %{"hosts" => []}})
 
       assert {:error, :invalid_disclose} = Vault.rebind(ctx, %{id: view.id, disclose: "no"})
+    end
+
+    test "a rebind's destination names its methods and its paths: one left out is refused, " <>
+           "null admits any",
+         %{ctx: ctx} do
+      view = create!(ctx)
+      before = row!(ctx, view.id).destination
+
+      for omitted <- ["methods", "paths"] do
+        destination =
+          Map.delete(
+            %{"hosts" => ["db.example"], "methods" => ["GET"], "paths" => ["/v1/"]},
+            omitted
+          )
+
+        assert {:error, {:invalid_destination, {:omitted, ^omitted}}} =
+                 Vault.rebind(ctx, %{id: view.id, destination: destination})
+
+        assert row!(ctx, view.id).destination == before
+      end
+
+      assert {:ok, %{binding_digest: _}} =
+               Vault.rebind(ctx, %{
+                 id: view.id,
+                 destination: %{"hosts" => ["db.example"], "methods" => nil, "paths" => nil}
+               })
+
+      assert row!(ctx, view.id).destination == ~s({"hosts":["db.example"],"scheme":"https"})
     end
 
     test "a rebind with no binding fields is refused", %{ctx: ctx} do
@@ -1137,7 +1177,7 @@ defmodule Sanctum.VaultTest do
         before = row!(person, view.id)
 
         assert {:error, {:confirmation_required, %{id: id, operation: "vault.rebind"}}} =
-                 Vault.rebind(person, Map.put(params, :id, view.id)),
+                 Vault.rebind(person, params |> bounded() |> Map.put(:id, view.id)),
                inspect(params)
 
         assert confirmation!(person, id).state == "pending"
@@ -1177,7 +1217,7 @@ defmodule Sanctum.VaultTest do
         before = row!(person, view.id)
 
         assert {:ok, %{binding_digest: digest}} =
-                 Vault.rebind(person, Map.put(params, :id, view.id)),
+                 Vault.rebind(person, params |> bounded() |> Map.put(:id, view.id)),
                inspect(params)
 
         refute digest == before.binding_digest
@@ -1223,7 +1263,7 @@ defmodule Sanctum.VaultTest do
         field_names: ["anon_key", "region", "url"]
       }
 
-      assert {:error, {:confirmation_required, %{id: id}}} = Vault.rebind(person, params)
+      assert {:error, {:confirmation_required, %{id: id}}} = Vault.rebind(person, bounded(params))
 
       record = confirmation!(person, id)
       assert {record.operation, record.action} == {"vault.rebind", "credential_entry"}
@@ -1251,7 +1291,7 @@ defmodule Sanctum.VaultTest do
       Sanctum.TestContext.prove!(person, id)
 
       assert {:ok, %{binding_digest: digest}} =
-               Vault.rebind(%{person | confirmation_id: id}, params)
+               Vault.rebind(%{person | confirmation_id: id}, bounded(params))
 
       assert confirmation!(person, id).state == "consumed"
 
@@ -1290,7 +1330,7 @@ defmodule Sanctum.VaultTest do
       other = create!(person)
       wider = %{id: view.id, destination: %{"hosts" => ["db.example", "files.example"]}}
 
-      assert {:error, {:confirmation_required, %{id: id}}} = Vault.rebind(person, wider)
+      assert {:error, {:confirmation_required, %{id: id}}} = Vault.rebind(person, bounded(wider))
       Sanctum.TestContext.prove!(person, id)
       proven = %{person | confirmation_id: id}
 
@@ -1301,7 +1341,8 @@ defmodule Sanctum.VaultTest do
           ] do
         before = row!(person, params.id)
 
-        assert {:error, {:confirmation_required, %{id: asked}}} = Vault.rebind(proven, params),
+        assert {:error, {:confirmation_required, %{id: asked}}} =
+                 Vault.rebind(proven, bounded(params)),
                inspect(params)
 
         refute asked == id
@@ -1314,7 +1355,9 @@ defmodule Sanctum.VaultTest do
       assert {:ok, _} = Vault.rebind(person, %{id: view.id, field_names: ["url"]})
       moved = row!(person, view.id)
 
-      assert {:error, {:confirmation_required, %{id: asked}}} = Vault.rebind(proven, wider)
+      assert {:error, {:confirmation_required, %{id: asked}}} =
+               Vault.rebind(proven, bounded(wider))
+
       refute asked == id
       assert row!(person, view.id) == moved
       assert confirmation!(person, id).state == "confirmed"
@@ -1326,7 +1369,7 @@ defmodule Sanctum.VaultTest do
       view = create!(person)
       params = %{id: view.id, destination: %{"hosts" => ["db.example", "files.example"]}}
 
-      assert {:error, {:confirmation_required, %{id: id}}} = Vault.rebind(person, params)
+      assert {:error, {:confirmation_required, %{id: id}}} = Vault.rebind(person, bounded(params))
       Sanctum.TestContext.prove!(person, id)
 
       # In the binding move's transaction, once the proof is consumed and
@@ -1347,7 +1390,7 @@ defmodule Sanctum.VaultTest do
       )
 
       assert {:ok, %{binding_digest: digest}} =
-               Vault.rebind(%{person | confirmation_id: id}, params)
+               Vault.rebind(%{person | confirmation_id: id}, bounded(params))
 
       assert Process.get(:rebind_race) == :fired
       assert row!(person, view.id).binding_digest == digest
@@ -1360,7 +1403,7 @@ defmodule Sanctum.VaultTest do
       view = create!(person)
       params = %{id: view.id, destination: %{"hosts" => ["db.example", "files.example"]}}
 
-      assert {:error, {:confirmation_required, %{id: id}}} = Vault.rebind(person, params)
+      assert {:error, {:confirmation_required, %{id: id}}} = Vault.rebind(person, bounded(params))
       Sanctum.TestContext.prove!(person, id)
 
       # Just after the rebind read the entry, another rebind of it commits.
@@ -1372,7 +1415,7 @@ defmodule Sanctum.VaultTest do
       )
 
       assert {:error, {:confirmation_required, %{id: asked}}} =
-               Vault.rebind(%{person | confirmation_id: id}, params)
+               Vault.rebind(%{person | confirmation_id: id}, bounded(params))
 
       assert Process.get(:rebind_race) == :fired
       refute asked == id
@@ -1573,7 +1616,7 @@ defmodule Sanctum.VaultTest do
     test "delete tombstones, erases material, and frees the name", %{ctx: ctx} do
       view = create!(ctx, %{name: "reusable"})
 
-      assert :ok = Vault.delete(ctx, view.id)
+      assert {:ok, _took} = Vault.delete(ctx, view.id)
 
       {:ok, row} = Arca.VaultStorage.get(actor(ctx), view.id)
       assert row.status == "tombstoned"
@@ -1645,6 +1688,94 @@ defmodule Sanctum.VaultTest do
        }}
     end
 
+    test "revoking or deleting a shared entry says first what it takes and answers what it " <>
+           "took: each share by its id and audience, and the reagents no longer served",
+         %{ctx: ctx, terry: terry, view: view, share: share} do
+      asker = allow!(ctx, view.id, "consumer")
+      share_id = share.id
+      ended = [%{id: share_id, audience: "everyone on this CYFR"}]
+
+      for act <- [:revoke, :delete] do
+        assert {:ok, %{shares: ^ended, affected: [^asker]}} = Vault.impact(ctx, view.id, act)
+      end
+
+      assert {:ok, %{shares: ^ended, affected: [^asker]}} = Vault.revoke(ctx, view.id)
+      assert Arca.Test.Shares.share_status(terry.actor, share_id) == "revoked"
+
+      other = create!(ctx, %{fields: %{"key" => "v1"}, destination: @shared, disclose: false})
+      again = Arca.Test.Shares.share!(terry.actor, other.id)
+      again_id = again.id
+
+      assert {:ok, %{shares: [%{id: ^again_id}], affected: []}} = Vault.delete(ctx, other.id)
+    end
+
+    for act <- [:revoke, :delete] do
+      test "a #{act} names each share it ended by the audience of the row it revoked, read in " <>
+             "its own transaction: a share moved after an earlier read is named where it went",
+           %{ctx: ctx, terry: terry, view: view, share: share} do
+        traders = Cyfr.Test.ShareFixtures.thread!([terry.user.id])
+        moved = %{audience: "thread", thread_id: traders.id}
+        named = Sanctum.Shares.audience_named(ctx, moved)
+
+        race!(
+          fn meta -> meta.source == "shares" and String.starts_with?(meta.query, "SELECT") end,
+          fn ->
+            {:ok, _} =
+              Arca.Shares.set_audience(
+                terry.actor,
+                share.id,
+                %{audience: "everyone", thread_id: nil},
+                moved
+              )
+          end
+        )
+
+        assert {:ok, %{shares: [%{audience: ^named}]}} =
+                 apply(Vault, unquote(act), [ctx, view.id])
+
+        assert Process.get(:rebind_race) == :fired
+
+        assert {:ok, %{status: "revoked", audience: "thread", thread_id: thread_id}} =
+                 Arca.Shares.get(terry.actor, share.id)
+
+        assert thread_id == traders.id
+      end
+    end
+
+    test "a revoke whose read of the answers fails after its commit answers the revocation, " <>
+           "its uses unread, never an error",
+         %{ctx: ctx, terry: terry, view: view, share: share} do
+      allow!(ctx, view.id, "consumer")
+      share_id = share.id
+
+      Arca.Repo.query!("ALTER TABLE question_answers RENAME TO question_answers_unavailable")
+
+      {took, _log} = ExUnit.CaptureLog.with_log(fn -> Vault.revoke(ctx, view.id) end)
+      Arca.Repo.query!("ALTER TABLE question_answers_unavailable RENAME TO question_answers")
+
+      assert {:ok, %{shares: [%{id: ^share_id}], affected: :unread}} = took
+      assert row!(ctx, view.id).status == "revoked"
+      assert Arca.Test.Shares.share_status(terry.actor, share_id) == "revoked"
+    end
+
+    for action <- [:delete, :revoke] do
+      test "a #{action} answers the entry's name as its transaction found it, renamed after " <>
+             "the read before it",
+           %{ctx: ctx, view: entry} do
+        race!(
+          fn meta ->
+            meta.source == "vault_entries" and String.starts_with?(meta.query, "SELECT")
+          end,
+          fn -> :ok = Vault.rename(ctx, entry.id, "Travel vouchers") end
+        )
+
+        {:ok, receipt} = apply(Vault, unquote(action), [ctx, entry.id])
+        assert Process.get(:rebind_race) == :fired
+        assert row!(ctx, entry.id).name == "Travel vouchers"
+        assert receipt.name == "Travel vouchers"
+      end
+    end
+
     test "a rotation announces rotated for each active share of the entry, and no other",
          %{ctx: ctx, terry: terry, view: view, share: share} do
       traders = Cyfr.Test.ShareFixtures.thread!([terry.user.id])
@@ -1695,7 +1826,7 @@ defmodule Sanctum.VaultTest do
 
     test "a delete announces revoked for each share it revoked",
          %{ctx: ctx, terry: terry, view: view, share: share} do
-      assert :ok = Vault.delete(ctx, view.id)
+      assert {:ok, _took} = Vault.delete(ctx, view.id)
 
       expected = announced(:revoked, share.id, terry.user.id)
       assert_receive ^expected
@@ -1708,7 +1839,7 @@ defmodule Sanctum.VaultTest do
 
       for {args, sentence} <- [
             {%{"disclose" => true}, "shared: this key is shared, so it stays attach-only"},
-            {%{"destination" => Map.delete(@shared, "methods")},
+            {%{"destination" => Map.put(@shared, "methods", nil)},
              "shared_destination_incomplete: this key is shared, so its destination must " <>
                "name methods and paths"}
           ] do
@@ -1777,7 +1908,7 @@ defmodule Sanctum.VaultTest do
         old_name: ^original_name
       }
 
-      :ok = Vault.delete(ctx, view.id)
+      {:ok, _took} = Vault.delete(ctx, view.id)
       assert_receive %Cyfr.Bus.VaultEntryChanged{kind: :delete, name: "moved"}
     end
 

@@ -1037,6 +1037,17 @@ defmodule Arca.FilesTest do
   # A person working in an athanor of their own, as a session's context.
   defp person!(label, n) do
     id = "usr_files#{label}#{n}"
+    now = DateTime.utc_now()
+
+    {:ok, _user} =
+      Arca.Test.People.mint(Arca.Test.Actor.platform(), %{
+        id: id,
+        first_seen_at: now,
+        last_seen_at: now,
+        created_at: now,
+        updated_at: now
+      })
+
     home = athanor!("home-#{label}", n, id)
 
     ctx =

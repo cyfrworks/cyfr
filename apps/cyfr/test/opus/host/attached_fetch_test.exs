@@ -1832,7 +1832,7 @@ defmodule Opus.Host.AttachedFetchTest do
       assert :ok = fetched(fixture, request("http://127.0.0.1:#{port}/before"))
       assert received_upstream().path == "/before"
 
-      assert :ok = Sanctum.Vault.delete(ctx, entry.id)
+      assert {:ok, _took} = Sanctum.Vault.delete(ctx, entry.id)
 
       assert {:error, :asked} = fetched(fixture, request("http://127.0.0.1:#{port}/after"))
       refute_received {:upstream, _, _}

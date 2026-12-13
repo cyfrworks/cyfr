@@ -128,6 +128,20 @@ defmodule PrismWeb.FlashDismissTest do
     refute desk =~ "top-"
   end
 
+  # A receipt of many shares is longer than a phone's screen: the group
+  # keeps to the screen below its place and scrolls inside itself.
+  test "each group of flashes keeps to the screen's height and scrolls inside itself",
+       %{conn: conn} do
+    {:ok, view, _html} = live_isolated(conn, BothView)
+    doc = view |> render() |> LazyHTML.from_fragment()
+
+    for group <- ["#page-flashes", "#desk-flashes"] do
+      [class] = doc |> LazyHTML.query(group) |> LazyHTML.attribute("class")
+      assert class =~ "max-h-["
+      assert class =~ "overflow-y-auto"
+    end
+  end
+
   test "a dismissal of an unknown kind or with no message clears nothing", %{conn: conn} do
     {:ok, view, _html} = live_isolated(conn, FlashView)
     render_click(view, "put", %{"message" => "A failed"})

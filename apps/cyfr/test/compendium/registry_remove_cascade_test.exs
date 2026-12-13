@@ -557,7 +557,9 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     %{owner: owner} = shelf!()
     id = share_shelf!(owner)
     card = shown(owner, @shelf)
-    assert :ok = Sanctum.Shares.revoke(owner, id, %{audience: "everyone", thread_id: nil})
+
+    assert {:ok, _took} =
+             Sanctum.Shares.revoke(owner, id, %{audience: "everyone", thread_id: nil})
 
     assert {:error, {:conflict, message}} = delete(owner, @shelf, card)
     assert message =~ "changed since"

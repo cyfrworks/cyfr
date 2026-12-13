@@ -225,7 +225,7 @@ defmodule Sanctum.AttachTest do
       gone = entry!(ctx)
       revoked = entry!(ctx)
 
-      assert :ok = Sanctum.Vault.delete(ctx, gone.id)
+      assert {:ok, _took} = Sanctum.Vault.delete(ctx, gone.id)
       assert {:ok, _affected} = Sanctum.Vault.revoke(ctx, revoked.id)
 
       assert {:error, {:entry_unavailable, "tombstoned"}} =

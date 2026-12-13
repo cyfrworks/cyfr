@@ -2403,7 +2403,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
       never = tincture_share!(ada_person, "keeper", %{audience: "thread", thread_id: apart.id})
 
-      :ok =
+      {:ok, _took} =
         Sanctum.Shares.revoke(
           ada_person,
           everyone.id,
@@ -2496,7 +2496,10 @@ defmodule PrismWeb.ShellCanvasTest do
       item = ~s(#canvas-shelf-apps [data-canvas-shelf-app="#{id}"])
       assert has_element?(view, item)
       stale_identity.(true)
-      :ok = Sanctum.Shares.revoke(ada_person, share.id, Map.take(share, [:audience, :thread_id]))
+
+      {:ok, _revoked} =
+        Sanctum.Shares.revoke(ada_person, share.id, Map.take(share, [:audience, :thread_id]))
+
       render(view)
       assert flash(view) == Prima.Refusal.message(:identity_stale)
       stale_identity.(false)
@@ -2692,7 +2695,8 @@ defmodule PrismWeb.ShellCanvasTest do
       listed = ~s(#shell-shared [data-shared-visit="#{share.id}"])
       assert has_element?(view, listed, "keeper, Ada's")
 
-      :ok = Sanctum.Shares.revoke(ada_person, share.id, Map.take(share, [:audience, :thread_id]))
+      {:ok, _revoked} =
+        Sanctum.Shares.revoke(ada_person, share.id, Map.take(share, [:audience, :thread_id]))
 
       # The revocation's announcement reached the shell before this read.
       render(view)
@@ -2730,7 +2734,8 @@ defmodule PrismWeb.ShellCanvasTest do
       render_hook(view, "open_visit", %{"share" => share.id})
       assert %{state: :live, visible: true} = Frames.get(frames(view), {:full, share.id})
 
-      :ok = Sanctum.Shares.revoke(ada_person, share.id, Map.take(share, [:audience, :thread_id]))
+      {:ok, _revoked} =
+        Sanctum.Shares.revoke(ada_person, share.id, Map.take(share, [:audience, :thread_id]))
 
       # The revocation's announcement reached the shell before this read.
       render(view)
@@ -2780,7 +2785,9 @@ defmodule PrismWeb.ShellCanvasTest do
       [attributes] = LazyHTML.attributes(button)
       params = for {"phx-value-" <> key, value} <- attributes, into: %{}, do: {key, value}
 
-      :ok = Sanctum.Shares.revoke(ada_person, share.id, Map.take(share, [:audience, :thread_id]))
+      {:ok, _revoked} =
+        Sanctum.Shares.revoke(ada_person, share.id, Map.take(share, [:audience, :thread_id]))
+
       render_click(view, event, params)
 
       assert Frames.get(frames(view), {:full, share.id}) == nil
@@ -2827,7 +2834,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert_receive {^ref, revoker}, 5_000
       render_hook(view, "focus_named", %{"publisher" => "local", "name" => "clock"})
       send(revoker, {ref, :go})
-      assert :ok = Task.await(revoking, 5_000)
+      assert {:ok, _revoked} = Task.await(revoking, 5_000)
 
       render(view)
       assert Frames.get(frames(view), {:full, share.id}) == nil
@@ -2894,7 +2901,9 @@ defmodule PrismWeb.ShellCanvasTest do
         end
 
       stale_identity.(true)
-      :ok = Sanctum.Shares.revoke(ada_person, share.id, Map.take(share, [:audience, :thread_id]))
+
+      {:ok, _revoked} =
+        Sanctum.Shares.revoke(ada_person, share.id, Map.take(share, [:audience, :thread_id]))
 
       told =
         for view <- views do
@@ -2916,7 +2925,10 @@ defmodule PrismWeb.ShellCanvasTest do
       %{state: :live} = Frames.get(frames(view), {:full, share.id})
 
       stale_identity.(true)
-      :ok = Sanctum.Shares.revoke(ada_person, share.id, Map.take(share, [:audience, :thread_id]))
+
+      {:ok, _revoked} =
+        Sanctum.Shares.revoke(ada_person, share.id, Map.take(share, [:audience, :thread_id]))
+
       render(view)
       assert %{state: :live} = Frames.get(frames(view), {:full, share.id})
       assert flash(view) == Prima.Refusal.message(:identity_stale)
@@ -2991,7 +3003,9 @@ defmodule PrismWeb.ShellCanvasTest do
       # The key as the page's hook sends it: the frame the page names.
       assert shown_frame(view) == visit_id
 
-      :ok = Sanctum.Shares.revoke(ada_person, share.id, Map.take(share, [:audience, :thread_id]))
+      {:ok, _revoked} =
+        Sanctum.Shares.revoke(ada_person, share.id, Map.take(share, [:audience, :thread_id]))
+
       render(view)
       assert shown_frame(view) == clock_id
       render_hook(view, "keynav", %{"key" => "Escape", "frame" => visit_id})
@@ -3406,7 +3420,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
       revoked = tincture_share!(ada_person, "clock", %{audience: "thread", thread_id: thread.id})
 
-      :ok =
+      {:ok, _took} =
         Sanctum.Shares.revoke(ada_person, revoked.id, Map.take(revoked, [:audience, :thread_id]))
 
       made_up = Prima.UUID7.generate_id("shr")

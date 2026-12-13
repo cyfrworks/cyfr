@@ -21,7 +21,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
   @destination %{"hosts" => ["gmail.googleapis.com"]}
   @destination_text ~s({"hosts":["gmail.googleapis.com"],"scheme":"https"})
   # A narrower destination, which the session alone moves.
-  @narrower Map.put(@destination, "paths", ["/gmail/"])
+  @narrower Map.merge(@destination, %{"methods" => nil, "paths" => ["/gmail/"]})
 
   # A provider no shipped preset is (`:sanctum, :scripted_oauth_provider`),
   # standing in for its token endpoint, which a code exchange and a refresh
@@ -544,7 +544,9 @@ defmodule Sanctum.Vault.OAuthGrantTest do
           oauth_scopes: @scopes
         })
 
-      :ok = Sanctum.ProviderCredentials.delete(ctx, @provider)
+      {:ok, clients} = Sanctum.ProviderCredentials.list(ctx)
+      %{id: client} = Enum.find(clients, &(&1.provider == @provider))
+      :ok = Sanctum.ProviderCredentials.delete(ctx, @provider, client)
 
       assert Sanctum.Providers.Vault.handle(ctx, %{"action" => "authorize", "id" => view.id}) ==
                {:error, {:oauth_client_required, @provider}}

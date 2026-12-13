@@ -407,10 +407,12 @@ var Destroys = map[string]Destroy{
 	"feed.remove":             {Arg: "binding", Sentence: "It stops running, and no result of it arrives again.", Labels: map[string]string{"binding": "Binding", "feed": "Feed"}},
 	"invitation.revoke":       {Arg: "invitation_id", Sentence: "Its link admits no one from now on.", Labels: map[string]string{}},
 	"key.revoke":              {Arg: "name", Sentence: "Anything that calls this CYFR with it is refused from now on, and a revoked key never works again.", Labels: map[string]string{}},
+	"oauth.delete_client":     {Arg: "provider", Sentence: "Accounts at this provider that connect through it cannot refresh their tokens until another app is set.", Labels: map[string]string{"client_id": "Its client id", "provider": "Provider", "stored": "Its stored details"}},
 	"programs.reset_home":     {Arg: "name", Sentence: "Its sessions end, and its sign-in and everything it kept in its folder are removed for good.", Labels: map[string]string{"emptied": "Emptied"}},
 	"registry.members_remove": {Arg: "target_personal_slug", Sentence: "They stop being a member of the namespace, and every push token they made for it is revoked.", Labels: map[string]string{"namespace": "Namespace", "removed": "Removed member"}},
 	"registry.tokens_revoke":  {Arg: "token_id", Sentence: "Anything publishing with it to its namespace stops being able to. If it is the token this CYFR holds, sync your push tokens again afterwards.", Labels: map[string]string{"namespace": "Namespace", "revoked": "Revoked token"}},
 	"schedule.delete":         {Arg: "schedule_id", Sentence: "It never runs again, and a run of it not yet started does not start.", Labels: map[string]string{"name": "Schedule", "schedule": "Schedule", "schedule_id": "Id"}},
+	"share.revoke":            {Arg: "share_id", Sentence: "The next request through it is refused, its visits end, and what was allowed to use it asks again.", Labels: map[string]string{"offered_to": "Offered to", "shared": "Shared", "visits": "Visits ended"}},
 	"webhook.revoke":          {Arg: "name", Sentence: "Its address stops accepting POSTs now, whichever secret signs them, and a revoked webhook is never turned on again.", Labels: map[string]string{}},
 }
 
@@ -2577,6 +2579,8 @@ func (args NotesSearchArgs) MarshalJSON() ([]byte, error) {
 type OauthDeleteClientArgs struct {
 	// OAuth provider name (e.g. 'google')
 	Provider string `json:"provider"`
+	// The stored client's id (opc_…), as list answers it: a client set over it since is another and is not removed
+	Id string `json:"id"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -2607,7 +2611,7 @@ type OauthSetClientArgs struct {
 	Provider string `json:"provider"`
 	// The OAuth app's client id
 	ClientId string `json:"client_id"`
-	// The OAuth app's client secret (omit for public clients)
+	// The OAuth app's client secret, never empty; null for a public client, which has none. It replaces the stored one
 	ClientSecret Field[*string] `json:"client_secret,omitzero"`
 }
 
@@ -4899,10 +4903,10 @@ type VaultAuthorizeArgsDestination struct {
 	Scheme Field[string] `json:"scheme,omitzero"`
 	// The port; the scheme's default when absent
 	Port Field[int] `json:"port,omitzero"`
-	// HTTP methods admitted; any when absent
-	Methods Field[[]string] `json:"methods,omitzero"`
-	// Path prefixes admitted, each beginning with /; any when absent
-	Paths Field[[]string] `json:"paths,omitzero"`
+	// HTTP methods admitted; null for any; a rebind names it, a new entry admits any when absent
+	Methods Field[*[]string] `json:"methods,omitzero"`
+	// Path prefixes admitted, each beginning with /; null for any; a rebind names it, a new entry admits any when absent
+	Paths Field[*[]string] `json:"paths,omitzero"`
 }
 
 // UnmarshalJSON refuses unknown fields and preserves required presence.
@@ -4970,10 +4974,10 @@ type VaultCreateArgsDestination struct {
 	Scheme Field[string] `json:"scheme,omitzero"`
 	// The port; the scheme's default when absent
 	Port Field[int] `json:"port,omitzero"`
-	// HTTP methods admitted; any when absent
-	Methods Field[[]string] `json:"methods,omitzero"`
-	// Path prefixes admitted, each beginning with /; any when absent
-	Paths Field[[]string] `json:"paths,omitzero"`
+	// HTTP methods admitted; null for any; a rebind names it, a new entry admits any when absent
+	Methods Field[*[]string] `json:"methods,omitzero"`
+	// Path prefixes admitted, each beginning with /; null for any; a rebind names it, a new entry admits any when absent
+	Paths Field[*[]string] `json:"paths,omitzero"`
 }
 
 // UnmarshalJSON refuses unknown fields and preserves required presence.
@@ -5043,10 +5047,10 @@ type VaultRebindArgsDestination struct {
 	Scheme Field[string] `json:"scheme,omitzero"`
 	// The port; the scheme's default when absent
 	Port Field[int] `json:"port,omitzero"`
-	// HTTP methods admitted; any when absent
-	Methods Field[[]string] `json:"methods,omitzero"`
-	// Path prefixes admitted, each beginning with /; any when absent
-	Paths Field[[]string] `json:"paths,omitzero"`
+	// HTTP methods admitted; null for any; a rebind names it, a new entry admits any when absent
+	Methods Field[*[]string] `json:"methods,omitzero"`
+	// Path prefixes admitted, each beginning with /; null for any; a rebind names it, a new entry admits any when absent
+	Paths Field[*[]string] `json:"paths,omitzero"`
 }
 
 // UnmarshalJSON refuses unknown fields and preserves required presence.
