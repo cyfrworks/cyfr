@@ -2093,12 +2093,10 @@ defmodule PrismWeb.AquaPanelLive do
         </button>
         <%!-- An External thread's header wraps: what tells its chat apart
               takes a line of the header's whole width (`external_name/1`). --%>
-        <header
-          class={[
-            "flex min-h-[42px] shrink-0 items-center border-b border-border-default pl-3 pr-2",
-            if(@external, do: "flex-wrap content-center gap-x-2", else: "gap-2")
-          ]}
-        >
+        <header class={[
+          "flex min-h-[42px] shrink-0 items-center border-b border-border-default pl-3 pr-2",
+          if(@external, do: "flex-wrap content-center gap-x-2", else: "gap-2")
+        ]}>
           <%!-- In the hand, back to the list. --%>
           <button
             id="aqua-panel-back"
