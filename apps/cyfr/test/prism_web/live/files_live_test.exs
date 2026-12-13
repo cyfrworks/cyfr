@@ -914,6 +914,16 @@ defmodule PrismWeb.FilesLiveTest do
           user_id: rita.user_id
         )
 
+      # Someone with no display name is named by the one function that
+      # names a person, never by their email (which the picker shows
+      # beside the name, as its own line).
+      quinn = test_user()
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(Arca.Test.SuiteBoot.instance(), ctx.user_id, thread.id,
+          user_id: quinn.user_id
+        )
+
       {:ok, gone} =
         Sanctum.SharedThreads.create(Arca.Test.SuiteBoot.instance(), ctx.user_id, "Gone")
 
@@ -932,6 +942,12 @@ defmodule PrismWeb.FilesLiveTest do
       view |> element(~s(#files-entries input[phx-value-path="data/a.txt"])) |> render_click()
       html = view |> element("#files-send-copy") |> render_click()
       assert has_element?(view, "#send-copy-form", "Thread Rita")
+
+      quinn_name =
+        Sanctum.Tenancy.Users.public_name(Arca.Test.SuiteBoot.instance(), quinn.user_id)
+
+      refute quinn_name == quinn.email
+      assert has_element?(view, "#send-copy-form label > span:first-of-type", quinn_name)
       refute html =~ "Archived Ola"
 
       view |> form("#send-copy-form", %{"to" => rita.user_id}) |> render_submit()
