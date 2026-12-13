@@ -121,7 +121,7 @@ defmodule Arca.SessionStorageTest do
       # The person's own rows alone: another person's session is neither
       # deleted nor named.
       assert SessionStorage.delete_by_user(Arca.Test.SuiteBoot.instance(), session.user_id) ==
-               {:ok, [hash]}
+               {:ok, %{hashes: [hash], live: 1}}
 
       assert {:error, :not_found} =
                SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), hash)
@@ -131,7 +131,22 @@ defmodule Arca.SessionStorageTest do
 
       # Nothing left: a second delete removes and names nothing.
       assert SessionStorage.delete_by_user(Arca.Test.SuiteBoot.instance(), session.user_id) ==
-               {:ok, []}
+               {:ok, %{hashes: [], live: 0}}
+    end
+
+    test "delete_by_user/1 removes an expired session too and counts it as no live one" do
+      expired = make_token_hash("expired")
+
+      :ok =
+        SessionStorage.create_session(
+          Arca.Test.SuiteBoot.instance(),
+          expired,
+          session_attrs(%{expires_at: DateTime.add(DateTime.utc_now(), -60, :second)}),
+          Arca.Test.Actor.issuance()
+        )
+
+      assert SessionStorage.delete_by_user(Arca.Test.SuiteBoot.instance(), "user_1") ==
+               {:ok, %{hashes: [expired], live: 0}}
     end
   end
 

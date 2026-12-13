@@ -605,25 +605,36 @@ defmodule Arca.SessionStorage do
   end
 
   @doc """
-  Delete every session of one user. Answers the token hashes of the rows
-  this delete removed, from the delete itself, so a caller names exactly
-  the sessions it ended: not one swept before it, and every one inserted
-  before it ran.
+  Delete every session of one user. Answers `hashes`, the token hashes of
+  the rows this delete removed, from the delete itself, so a caller names
+  exactly the sessions it ended: not one swept before it, and every one
+  inserted before it ran; and `live`, how many of them had not expired,
+  read by the same statement: an expired session signed nobody in, so its
+  removal signs nobody out.
   """
   @spec delete_by_user(Prima.Instance.t(), String.t()) ::
-          {:ok, [binary()]} | {:error, :database_error | :instance_closed}
+          {:ok, %{hashes: [binary()], live: non_neg_integer()}}
+          | {:error, :database_error | :instance_closed}
   # arca:unscoped-ok crossing athanors is the point: a person denied at the
   # door loses every session, wherever it was established.
   def delete_by_user(%Prima.Instance{} = instance, user_id) when is_binary(user_id) do
     Arca.Repo.Errors.on_file(instance, "Arca.SessionStorage.delete_by_user", fn ->
-      {_count, hashes} =
+      now = DateTime.utc_now()
+
+      {_count, rows} =
         Arca.Repo.delete_all(
-          from(s in Session, where: s.user_id == ^user_id, select: s.token_hash)
+          from(s in Session,
+            where: s.user_id == ^user_id,
+            select: {s.token_hash, s.expires_at > ^now}
+          )
         )
 
-      {:ok, hashes}
+      {:ok, %{hashes: Enum.map(rows, &elem(&1, 0)), live: Enum.count(rows, &live?/1)}}
     end)
   end
+
+  # A comparison selected from SQLite answers 1 or 0.
+  defp live?({_hash, live}), do: live in [true, 1]
 
   @doc """
   The token hashes of every session of one user — what a user-wide
