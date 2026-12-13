@@ -6,8 +6,10 @@
 # digits zeros, is a placeholder, which each load replaces with cyfr-locus-
 # and the first 12 hex digits of the SHA-256 of this text as it stands
 # (package apparmor's Name; the file name beside it holds the result). It is built into cyfr:
-# `cyfr init` and `update` write it to /etc/apparmor.d/<its name> and load
-# it, so it is loaded at every boot; .env's CYFR_LOCUS_APPARMOR names it to
+# `cyfr up`, `cyfr update`, `cyfr restore` and `cyfr access` write it to
+# /etc/apparmor.d/<its name> and load it at a terminal where the machine
+# lacks it, and `cyfr apparmor-profile` prints it for root to do so, so it
+# is loaded at every boot; .env's CYFR_LOCUS_APPARMOR names it to
 # docker-compose.yml's `security_opt`, Docker refuses a container whose
 # named profile is not loaded, and the keeper proves at its boot that it
 # runs under its image's name (cyfr-locus's stage.Confinement).
