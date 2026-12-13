@@ -2994,7 +2994,9 @@ defmodule PrismWeb.SystemLayer do
                   # phone holds above the choices; a name is one word as long
                   # as the line at most.
                   do: "min-w-0 text-base font-normal [overflow-wrap:anywhere] focus:outline-none",
-                  else: "min-w-0 text-lg font-semibold focus:outline-none"
+                  # A title names what it asks about, a long name wrapping
+                  # within the card rather than widening it.
+                  else: "min-w-0 text-lg font-semibold [overflow-wrap:anywhere] focus:outline-none"
               }
             >
               <%= if @shown.kind == :question do %>
