@@ -64,7 +64,8 @@ defmodule Cyfr.StandingWatchTest do
     hash: hash,
     instance: instance
   } do
-    assert {:ok, %Context{}} = Sanctum.Caller.establish(instance, session.token, entry: :loopback)
+    assert {:ok, %Context{}} =
+             Sanctum.Caller.establish(instance, session.token, entry: :loopback, via: :screen)
 
     Cyfr.Bus.subscribe_global(instance, Cyfr.Bus.caller_invalidated_global())
 
@@ -80,7 +81,7 @@ defmodule Cyfr.StandingWatchTest do
     instance: instance
   } do
     assert {:ok, %Context{athanor_id: cached} = ctx} =
-             Sanctum.Caller.establish(instance, session.token, entry: :loopback)
+             Sanctum.Caller.establish(instance, session.token, entry: :loopback, via: :screen)
 
     assert cached == athanor.id
 
@@ -94,7 +95,7 @@ defmodule Cyfr.StandingWatchTest do
     Arca.Cache.put(Arca.Cache.Keys.established(instance, hash, nil), ctx, 60_000)
 
     assert {:ok, %Context{athanor_id: ^cached}} =
-             Sanctum.Caller.establish(instance, session.token, entry: :loopback),
+             Sanctum.Caller.establish(instance, session.token, entry: :loopback, via: :screen),
            "the memo under test is not the one a cached caller is served from"
 
     # The announcement arrives.
@@ -114,7 +115,7 @@ defmodule Cyfr.StandingWatchTest do
 
     refute match?(
              {:ok, %Context{athanor_id: ^cached}},
-             Sanctum.Caller.establish(instance, session.token, entry: :loopback)
+             Sanctum.Caller.establish(instance, session.token, entry: :loopback, via: :screen)
            )
   end
 
@@ -142,7 +143,7 @@ defmodule Cyfr.StandingWatchTest do
     :sys.get_state(Cyfr.StandingWatch)
 
     assert {:ok, %Context{} = ctx} =
-             Sanctum.Caller.establish(instance, session.token, entry: :loopback)
+             Sanctum.Caller.establish(instance, session.token, entry: :loopback, via: :screen)
 
     Arca.Cache.put(Arca.Cache.Keys.established(instance, hash, nil), ctx, 60_000)
 
@@ -179,7 +180,8 @@ defmodule Cyfr.StandingWatchTest do
       permissions: [:*],
       scope: :athanor,
       auth_method: :session,
-      authenticated: true
+      authenticated: true,
+      via: :screen
     )
   end
 end

@@ -41,7 +41,8 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
         permissions: [:*],
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     mira = test_user()

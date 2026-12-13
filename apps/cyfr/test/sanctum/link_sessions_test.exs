@@ -69,7 +69,8 @@ defmodule Sanctum.LinkSessionsTest do
         user_id: user_id,
         provider: "github",
         permissions: Context.person_permissions(),
-        auth_method: :session
+        auth_method: :session,
+        via: :screen
       )
 
     Session.create(ctx,
@@ -79,7 +80,8 @@ defmodule Sanctum.LinkSessionsTest do
     )
   end
 
-  defp through(token, peer), do: Caller.establish(instance(), token, entry: :tunnel, peer: peer)
+  defp through(token, peer),
+    do: Caller.establish(instance(), token, entry: :tunnel, peer: peer, via: :screen)
 
   describe "a session made through an installation" do
     test "authenticates through it, and is refused on loopback and through another, cold",
@@ -96,7 +98,10 @@ defmodule Sanctum.LinkSessionsTest do
                {:error, :unauthenticated}
 
       assert through(token, nil) == {:error, :unauthenticated}
-      assert Caller.establish(instance(), token, entry: :loopback) == {:error, :unauthenticated}
+
+      assert Caller.establish(instance(), token, entry: :loopback, via: :screen) ==
+               {:error, :unauthenticated}
+
       refute memoized?(token)
     end
 
@@ -108,7 +113,9 @@ defmodule Sanctum.LinkSessionsTest do
       assert {:ok, %Context{entry: :tunnel}} = through(token, a.peer)
       assert memoized?(token)
 
-      assert Caller.establish(instance(), token, entry: :loopback) == {:error, :unauthenticated}
+      assert Caller.establish(instance(), token, entry: :loopback, via: :screen) ==
+               {:error, :unauthenticated}
+
       assert through(token, b.peer) == {:error, :unauthenticated}
 
       # The memo answered and still holds the context: each refusal is the
@@ -161,12 +168,12 @@ defmodule Sanctum.LinkSessionsTest do
       assert through(token, a.peer) == {:error, :unauthenticated}
 
       assert {:ok, %Context{entry: :loopback}} =
-               Caller.establish(instance(), token, entry: :loopback)
+               Caller.establish(instance(), token, entry: :loopback, via: :screen)
 
       warm!()
 
       assert {:ok, %Context{entry: :loopback}} =
-               Caller.establish(instance(), token, entry: :loopback)
+               Caller.establish(instance(), token, entry: :loopback, via: :screen)
 
       assert memoized?(token)
       assert through(token, a.peer) == {:error, :unauthenticated}
@@ -194,13 +201,15 @@ defmodule Sanctum.LinkSessionsTest do
       assert {:ok, %Context{entry: :loopback}} =
                Caller.establish(instance(), {:api_key, raw},
                  client_ip: "127.0.0.1",
-                 entry: :loopback
+                 entry: :loopback,
+                 via: :mcp
                )
 
       assert Caller.establish(instance(), {:api_key, raw},
                client_ip: "link:" <> a.peer,
                entry: :tunnel,
-               peer: a.peer
+               peer: a.peer,
+               via: :mcp
              ) == {:error, :ip_not_allowed}
     end
 
@@ -226,7 +235,9 @@ defmodule Sanctum.LinkSessionsTest do
         |> CyfrWeb.ConnCase.admitted()
         |> Sanctum.ClientIp.put_peer()
 
-      refused = CyfrWeb.Plugs.Authenticate.call(tunnel, CyfrWeb.Plugs.Authenticate.init([]))
+      refused =
+        CyfrWeb.Plugs.Authenticate.call(tunnel, CyfrWeb.Plugs.Authenticate.init(via: :api))
+
       assert refused.halted and refused.status == 403
       assert Jason.decode!(refused.resp_body)["message"] == "Request IP not in API key allowlist"
 
@@ -236,7 +247,7 @@ defmodule Sanctum.LinkSessionsTest do
         |> Plug.Conn.put_req_header("authorization", "Bearer " <> raw)
         |> Sanctum.ClientIp.put_ingress(:loopback)
         |> CyfrWeb.ConnCase.admitted()
-        |> CyfrWeb.Plugs.Authenticate.call(CyfrWeb.Plugs.Authenticate.init([]))
+        |> CyfrWeb.Plugs.Authenticate.call(CyfrWeb.Plugs.Authenticate.init(via: :api))
 
       refute admitted.halted
       assert admitted.assigns[:context].auth_method == :api_key

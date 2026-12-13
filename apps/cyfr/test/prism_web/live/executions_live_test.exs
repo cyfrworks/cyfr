@@ -78,7 +78,8 @@ defmodule PrismWeb.ExecutionsLiveTest do
         permissions: Sanctum.Context.person_permissions(),
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     run = Q.run!(ctx, Q.reagent!(ctx))
@@ -243,7 +244,8 @@ defmodule PrismWeb.ExecutionsLiveTest do
       permissions: Sanctum.Context.person_permissions(),
       scope: :athanor,
       auth_method: :session,
-      authenticated: true
+      authenticated: true,
+      via: :screen
     )
   end
 
@@ -254,7 +256,11 @@ defmodule PrismWeb.ExecutionsLiveTest do
 
     {:ok, grant} =
       Sanctum.ExecutionStanding.capture(
-        Sanctum.Context.internal(ctx.instance, athanor_id: ctx.athanor_id, scope: :athanor)
+        Sanctum.Context.internal(ctx.instance,
+          athanor_id: ctx.athanor_id,
+          scope: :athanor,
+          via: :system
+        )
       )
 
     {:ok, _admitted} =

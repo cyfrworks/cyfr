@@ -19,7 +19,7 @@ defmodule Sanctum.Test.AuthorityFixtures do
 
     {:ok, grant} =
       Sanctum.ExecutionStanding.capture(
-        Sanctum.Context.internal(instance, athanor_id: athanor_id, scope: :athanor)
+        Sanctum.Context.internal(instance, athanor_id: athanor_id, scope: :athanor, via: :system)
       )
 
     {:ok, _} =

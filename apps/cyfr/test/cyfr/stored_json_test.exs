@@ -166,7 +166,8 @@ defmodule Cyfr.StoredJsonTest do
 
     {:ok, key_ctx} =
       Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), {:api_key, raw},
-        client_ip: "127.0.0.1"
+        client_ip: "127.0.0.1",
+        via: :mcp
       )
 
     Arca.Repo.update_all(from(k in Arca.Schemas.ApiKey, where: k.name == ^name),

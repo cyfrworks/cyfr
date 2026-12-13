@@ -38,7 +38,8 @@ defmodule CyfrWeb.SessionCookieTest do
         provider: "local",
         athanor_id: Sanctum.TestContext.athanor_id(),
         permissions: Sanctum.Context.person_permissions(),
-        auth_method: :session
+        auth_method: :session,
+        via: :screen
       )
 
     {:ok, %{token: token}} = Sanctum.TestContext.create_session(ctx, Instances.origin(:b))
@@ -72,7 +73,7 @@ defmodule CyfrWeb.SessionCookieTest do
     assert %{max_age: 0} = conn.resp_cookies["_cyfr_key"]
 
     assert {:ok, %Sanctum.Context{}} =
-             Sanctum.Session.load_by_hash(b, Sanctum.Session.token_hash(token))
+             Sanctum.Session.load_by_hash(b, Sanctum.Session.token_hash(token), :screen)
   end
 
   # The session cookie `instance`'s sign-in writes for `token`, signed as

@@ -810,7 +810,7 @@ defmodule Emissary.Web.FrameSocket do
         action: "stream"
       )
 
-    Sanctum.Decisions.open(subject, decision, %{method: "stream", input: %{}})
+    Sanctum.Decisions.open(subject, decision, %{input: %{}})
   end
 
   # ---------------------------------------------------------------------------

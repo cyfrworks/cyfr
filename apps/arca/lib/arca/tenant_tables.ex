@@ -69,7 +69,7 @@ defmodule Arca.TenantTables do
     "entries",
     "questions",
     "executions",
-    "mcp_logs",
+    "call_logs",
     "policy_logs",
     "decision_logs",
     "retention_settings",

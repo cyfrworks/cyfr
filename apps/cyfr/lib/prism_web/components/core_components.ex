@@ -678,7 +678,7 @@ defmodule PrismWeb.CoreComponents do
   end
 
   # Indicator colors are mapped per semantic state, not per status string,
-  # so /activities (McpLog: pending/success/error) and /executions (Execution:
+  # so /activities (CallLog: pending/success/error) and /executions (Execution:
   # running/completed/failed/cancelled) render the same state identically.
   #
   # Green pulse — in flight (running, pending)

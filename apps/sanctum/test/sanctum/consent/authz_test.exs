@@ -39,7 +39,8 @@ defmodule Sanctum.Consent.AuthzTest do
           instance: SuiteBoot.instance(),
           user_id: "user_1",
           authenticated: true,
-          permissions: [:*]
+          permissions: [:*],
+          via: :screen
         },
         Map.new(attrs)
       )
@@ -83,7 +84,8 @@ defmodule Sanctum.Consent.AuthzTest do
         athanor_id: athanor.id,
         permissions: [:*],
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, session} = Sanctum.TestContext.create_session(built)
@@ -92,7 +94,8 @@ defmodule Sanctum.Consent.AuthzTest do
       Sanctum.Caller.establish(built.instance, session.token,
         focus: athanor.id,
         refresh: false,
-        entry: :loopback
+        entry: :loopback,
+        via: :screen
       )
 
     %{user: user, athanor: athanor, session: session, session_ctx: session_ctx}
@@ -386,7 +389,8 @@ defmodule Sanctum.Consent.AuthzTest do
         Context.build(%{
           instance: SuiteBoot.instance(),
           authenticated: false,
-          auth_method: :session
+          auth_method: :session,
+          via: :screen
         })
 
       assert Authz.authorize_interactive(unauthenticated) == {:error, :not_authenticated}
@@ -462,14 +466,16 @@ defmodule Sanctum.Consent.AuthzTest do
         Sanctum.Caller.establish(SuiteBoot.instance(), session.token,
           focus: athanor.id,
           refresh: false,
-          entry: :loopback
+          entry: :loopback,
+          via: :screen
         )
 
       {:ok, person} =
         Sanctum.Caller.establish(SuiteBoot.instance(), session.token,
           focus: athanor.id,
           refresh: false,
-          entry: :loopback
+          entry: :loopback,
+          via: :screen
         )
 
       assert thief.session_token_hash == person.session_token_hash
@@ -688,7 +694,8 @@ defmodule Sanctum.Consent.AuthzTest do
           athanor_id: athanor.id,
           permissions: [:*],
           auth_method: :session,
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       {:ok, session} = Sanctum.TestContext.create_session(built)
@@ -697,7 +704,8 @@ defmodule Sanctum.Consent.AuthzTest do
         Sanctum.Caller.establish(SuiteBoot.instance(), session.token,
           focus: athanor.id,
           refresh: false,
-          entry: :loopback
+          entry: :loopback,
+          via: :screen
         )
 
       assert {:error, {:confirmation_required, %{id: own}}} =
@@ -721,7 +729,8 @@ defmodule Sanctum.Consent.AuthzTest do
           athanor_id: athanor.id,
           permissions: [:*],
           auth_method: :session,
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       {:ok, session} = Sanctum.TestContext.create_session(built)
@@ -730,7 +739,8 @@ defmodule Sanctum.Consent.AuthzTest do
         Sanctum.Caller.establish(SuiteBoot.instance(), session.token,
           focus: athanor.id,
           refresh: false,
-          entry: :loopback
+          entry: :loopback,
+          via: :screen
         )
 
       assert {:error, {:confirmation_required, %{id: own}}} =
@@ -1002,7 +1012,8 @@ defmodule Sanctum.Consent.AuthzTest do
           athanor_id: athanor.id,
           permissions: [:*],
           auth_method: :session,
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       {:ok, session} = Sanctum.TestContext.create_session(built)
@@ -1011,7 +1022,8 @@ defmodule Sanctum.Consent.AuthzTest do
         Sanctum.Caller.establish(SuiteBoot.instance(), session.token,
           focus: athanor.id,
           refresh: false,
-          entry: :loopback
+          entry: :loopback,
+          via: :screen
         )
 
       refute stolen.session_token_hash == asking.session_token_hash
@@ -1108,7 +1120,7 @@ defmodule Sanctum.Consent.AuthzTest do
         )
 
       {:ok, %{api_key: raw}} = Sanctum.ApiKey.create(confirmed, opts)
-      {:ok, key_ctx} = Sanctum.Caller.establish(SuiteBoot.instance(), {:api_key, raw})
+      {:ok, key_ctx} = Sanctum.Caller.establish(SuiteBoot.instance(), {:api_key, raw}, via: :mcp)
       minted = %{operation: "key.create", arguments: %{name: "minted"}, resource: "minted"}
 
       assert {:error, {:confirmation_required, %{id: id}}} =

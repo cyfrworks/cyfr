@@ -56,7 +56,11 @@ defmodule Sanctum.Authority.BudgetGuardTest do
 
     {:ok, grant} =
       Sanctum.ExecutionStanding.capture(
-        Sanctum.Context.internal(SuiteBoot.instance(), athanor_id: athanor.id, scope: :athanor)
+        Sanctum.Context.internal(SuiteBoot.instance(),
+          athanor_id: athanor.id,
+          scope: :athanor,
+          via: :system
+        )
       )
 
     budget = Budget.new(1)

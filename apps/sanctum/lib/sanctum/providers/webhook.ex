@@ -3,7 +3,7 @@
 
 defmodule Sanctum.Providers.Webhook do
   @moduledoc """
-  Webhook tool handlers for the Sanctum MCP provider — create, list, get,
+  Webhook tool handlers for Sanctum's provider — create, list, get,
   update, revoke, rotate, and re-enable inbound webhooks.
   """
 

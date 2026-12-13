@@ -16,7 +16,7 @@ defmodule Sanctum.Providers.PolicyLog do
   reads: `get` finds a row in any athanor, and `list` and `correlate` read
   one athanor's rows, the actor's.
 
-  The request log's correlation (`Sanctum.Providers.McpLog`) renders a
+  The call log's correlation (`Sanctum.Providers.CallLog`) renders a
   request's policy logs through this door's projection
   (`policy_log_to_map/1`).
   """
@@ -153,7 +153,7 @@ defmodule Sanctum.Providers.PolicyLog do
   # ============================================================================
 
   @doc false
-  # A policy log as the wire carries it. The request log's correlation
+  # A policy log as the wire carries it. The call log's correlation
   # renders a request's policy logs through it.
   @spec policy_log_to_map(map()) :: map()
   def policy_log_to_map(%{id: _} = log) do

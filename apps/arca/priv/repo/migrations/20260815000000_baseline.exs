@@ -1684,13 +1684,23 @@ defmodule Arca.Repo.Migrations.Baseline do
     # One row per recorded call of a tenant, the projection of its
     # admission decision (`decision_logs`), written in the same
     # transaction: `id` is the decision's call id.
-    create table(:mcp_logs, primary_key: false) do
+    # `Prima.Via.doors/0`: a call row names the door its call came in by,
+    # and CYFR's own work (`system`) has no call to record.
+    via_known =
+      known(
+        "call_logs_via_known",
+        "via",
+        ~w(mcp api device frame webhook schedule screen assistant turn run)
+      )
+
+    create table(:call_logs, primary_key: false) do
       add :id, :string, primary_key: true, null: false
       add :user_id, :string
       add :timestamp, :utc_datetime_usec, null: false
       add :tool, :string
       add :action, :string
-      add :method, :string
+      # The door the call came in by (`Prima.Via.doors/0`).
+      add :via, :string, null: false
       add :status, :string, null: false, default: "pending"
       add :duration_ms, :integer
       add :routed_to, :string
@@ -1704,12 +1714,14 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :refusal_class, :string
     end
 
-    create index(:mcp_logs, [:user_id])
-    create index(:mcp_logs, [:timestamp])
-    create index(:mcp_logs, [:status])
-    create index(:mcp_logs, [:request_id])
-    create index(:mcp_logs, [:athanor_id])
-    create index(:mcp_logs, [:athanor_id, :timestamp])
+    check(:call_logs, via_known)
+
+    create index(:call_logs, [:user_id])
+    create index(:call_logs, [:timestamp])
+    create index(:call_logs, [:status])
+    create index(:call_logs, [:request_id])
+    create index(:call_logs, [:athanor_id])
+    create index(:call_logs, [:athanor_id, :timestamp])
 
     create table(:policy_logs, primary_key: false) do
       add :id, :string, primary_key: true, null: false

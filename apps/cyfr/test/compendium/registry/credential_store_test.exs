@@ -24,7 +24,8 @@ defmodule Compendium.Registry.CredentialStoreTest do
         instance: Arca.Test.SuiteBoot.instance(),
         user_id: user_id,
         authenticated: true,
-        auth_method: :session
+        auth_method: :session,
+        via: :screen
       )
 
   defp token, do: "cyfr_pt_#{:crypto.strong_rand_bytes(8) |> Base.encode16(case: :lower)}"

@@ -307,7 +307,10 @@ defmodule Opus.TinctureTest do
         Sanctum.TestContext.create_key(issuer, %{name: name, tools: tools})
 
       {:ok, key_ctx} =
-        Sanctum.Caller.establish(issuer.instance, {:api_key, raw}, client_ip: "127.0.0.1")
+        Sanctum.Caller.establish(issuer.instance, {:api_key, raw},
+          client_ip: "127.0.0.1",
+          via: :mcp
+        )
 
       Sanctum.TestContext.via(key_ctx, :mcp)
     end
@@ -428,7 +431,8 @@ defmodule Opus.TinctureTest do
         permissions: Sanctum.Context.person_permissions(),
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
       |> Sanctum.TestContext.via(path)
     end

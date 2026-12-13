@@ -49,7 +49,10 @@ defmodule Emissary.Web.PulledTinctureTest do
     {:ok, session} = Sanctum.TestContext.create_session(Sanctum.TestContext.issuer!(reader))
 
     {:ok, rctx} =
-      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+        entry: :loopback,
+        via: :screen
+      )
 
     {:ok, rctx: rctx, ctx: reader}
   end

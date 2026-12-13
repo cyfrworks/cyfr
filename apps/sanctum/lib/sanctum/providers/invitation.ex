@@ -18,7 +18,7 @@ defmodule Sanctum.Providers.Invitation do
   the invitation is open, its `invitation_url` this CYFR's link with
   `/invite#<code>` (`Sanctum.Link.link/1`), never `local_only`, refused
   `link_unavailable` while the link service has not connected. The code travels in the fragment,
-  so no server log records it; both keys are ones the request log redacts
+  so no server log records it; both keys are ones the call log redacts
   (`Prima.Sanitizer`), and the code is never stored or shown again. A
   CYFR with no browser address shares its private address, which names
   this computer alone: the answer carries `local_only: true`, since the

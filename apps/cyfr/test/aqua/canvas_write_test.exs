@@ -6,7 +6,7 @@ defmodule Aqua.CanvasWriteTest do
   Aqua writes a canvas itself, through `canvas.write`. A scripted turn's
   call runs as the model made it: the new version is laid whole, the card
   pieces among its files, registered and allocated, while the turn opens
-  no stream and the request log holds each file as its size and digest.
+  no stream and the call log holds each file as its size and digest.
   What the canvas reads of a card's params and the acts it sends are
   written in its block, and inspecting the version answers a manifest
   that holds them. A React
@@ -128,12 +128,12 @@ defmodule Aqua.CanvasWriteTest do
 
     assert result =~ "t:local.#{@canvas}:0.1.0"
 
-    # No stream was opened by anything the turn ran, and the request log
+    # No stream was opened by anything the turn ran, and the call log
     # holds each file as its size and digest, never its text.
     logs =
-      Arca.Repo.all(from(l in Arca.Schemas.McpLog, where: l.athanor_id == ^ctx.athanor_id))
+      Arca.Repo.all(from(l in Arca.Schemas.CallLog, where: l.athanor_id == ^ctx.athanor_id))
 
-    refute Enum.any?(logs, &(&1.method == "streams/open"))
+    refute Enum.any?(logs, &String.starts_with?(&1.tool || "", "stream:"))
     assert [write] = Enum.filter(logs, &({&1.tool, &1.action} == {"canvas", "write"}))
     refute write.input =~ "CANVAS_FILE_MARKER"
 

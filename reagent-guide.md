@@ -1138,9 +1138,9 @@ Every CLI command has a tool equivalent that a reagent, an agent or an HTTP clie
 | `cyfr schedule delete` | `schedule` | `delete` | `schedule_id` |
 | — | `vault` | `list` / `create` / `rotate` / `rebind` / `authorize` / `revoke` / `delete` | `id`, `name`, `kind`, `fields`, `destination`, `disclose` |
 | — | `oauth` | `set_client` | `provider`, `client_id`, `client_secret` |
-| `cyfr log list` | `mcp_log` | `list` | `tool`, `status`, `limit`, `since` |
-| `cyfr log get` | `mcp_log` | `get` | `id` |
-| `cyfr log correlate` | `mcp_log` | `correlate` | `request_id` |
+| `cyfr log list` | `call_log` | `list` | `tool`, `status`, `limit`, `since` |
+| `cyfr log get` | `call_log` | `get` | `id` |
+| `cyfr log correlate` | `call_log` | `correlate` | `request_id` |
 
 **Notes:**
 - `build.compile` registers the reagent — no separate register step is needed.
@@ -1343,7 +1343,7 @@ Patterns are `"*"`, exact (`"execution.run"`), or prefix globs (`"entry.*"`). Pa
 
 > **Restricted tools** — permanently blocked for reagents even with `"tools": ["*"]`:
 > `session.*`, `key.*`, `vault.*`, `question.*`,
-> `mcp_log.*`, `policy_log.*`, `retention.*`, `record.*` except `record.payload`, `entry.push/delete`,
+> `call_log.*`, `policy_log.*`, `retention.*`, `record.*` except `record.payload`, `entry.push/delete`,
 > registry identity mutation, webhook/schedule mutation,
 > `system.notify`, and MCP-server management.
 > A reagent cannot touch auth, credentials, or the person's answers.

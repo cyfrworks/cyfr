@@ -61,7 +61,8 @@ defmodule Sanctum.CredentialRetirementTest do
         provider: "github",
         permissions: Context.person_permissions(),
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
       |> Sanctum.Tenancy.resolve_status(force: true)
 
@@ -71,7 +72,7 @@ defmodule Sanctum.CredentialRetirementTest do
   # A session signed in and established, as a console request holds it.
   defp signed_in!(user) do
     {:ok, session} = Session.create(admitted!(user), address: Sanctum.private_address(instance()))
-    {:ok, ctx} = Caller.establish(instance(), session.token, entry: :loopback)
+    {:ok, ctx} = Caller.establish(instance(), session.token, entry: :loopback, via: :screen)
     {session, ctx}
   end
 
@@ -97,7 +98,7 @@ defmodule Sanctum.CredentialRetirementTest do
       assert ctx.athanor_id == own.id
 
       {:ok, %{api_key: key}} = issue(ctx, %{name: "bound-#{uniq()}"})
-      {:ok, key_ctx} = Caller.establish(instance(), {:api_key, key})
+      {:ok, key_ctx} = Caller.establish(instance(), {:api_key, key}, via: :mcp)
       assert key_ctx.credential_binding.source_kind == :api_key
       assert key_ctx.credential_binding.source_id == key_ctx.api_key_id
       assert key_ctx.athanor_id == own.id
@@ -114,7 +115,8 @@ defmodule Sanctum.CredentialRetirementTest do
           permissions: [:*],
           athanor_id: Sanctum.TestContext.athanor_id(),
           auth_method: :session,
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       assert {:error, :missing_generation} =
@@ -174,7 +176,8 @@ defmodule Sanctum.CredentialRetirementTest do
           athanor_id: own.id,
           permissions: [:*],
           auth_method: :session,
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       {:ok, snapshot} = Sanctum.Tenancy.generation_snapshot(instance(), user.id, own.id)
@@ -190,7 +193,7 @@ defmodule Sanctum.CredentialRetirementTest do
           set: [created_by: "system"]
         )
 
-      {:ok, orphan_ctx} = Caller.establish(instance(), {:api_key, raw})
+      {:ok, orphan_ctx} = Caller.establish(instance(), {:api_key, raw}, via: :mcp)
       assert orphan_ctx.credential_binding == nil
 
       # No person stands behind it to confirm what it would issue.
@@ -229,7 +232,7 @@ defmodule Sanctum.CredentialRetirementTest do
 
       # And the session itself stays retired: the allow restores no
       # credential, and signing in again mints a different one.
-      assert {:error, _} = Session.load(instance(), session.token)
+      assert {:error, _} = Session.load(instance(), session.token, :screen)
       {fresh, _ctx} = signed_in!(user)
       refute fresh.token == session.token
     end
@@ -294,7 +297,7 @@ defmodule Sanctum.CredentialRetirementTest do
       refute_received {:telemetry, _, _}
       assert {:ok, %{status: "active"}} = Users.get(instance(), user.id)
       assert {:ok, %{status: "active"}} = Athanors.get(instance(), own.id)
-      assert {:ok, _} = Session.load(instance(), session.token)
+      assert {:ok, _} = Session.load(instance(), session.token, :screen)
 
       clear!(failure)
     end
@@ -414,7 +417,8 @@ defmodule Sanctum.CredentialRetirementLockTest do
             provider: "github",
             permissions: Context.person_permissions(),
             auth_method: :session,
-            authenticated: true
+            authenticated: true,
+            via: :screen
           )
           |> Sanctum.Tenancy.resolve_status(force: true)
 

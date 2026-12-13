@@ -588,7 +588,8 @@ defmodule Cyfr.StorageReserveTest do
         athanor_id: athanor.id,
         permissions: [:*],
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, session} =
@@ -598,7 +599,8 @@ defmodule Cyfr.StorageReserveTest do
       Sanctum.Caller.establish(instance, session.token,
         focus: athanor.id,
         refresh: false,
-        entry: :loopback
+        entry: :loopback,
+        via: :screen
       )
 
     %{user: user, athanor: athanor, session_ctx: session_ctx}

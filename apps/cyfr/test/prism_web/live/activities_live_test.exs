@@ -99,7 +99,7 @@ defmodule PrismWeb.ActivitiesLiveTest do
     html = settled_render(view)
 
     # The expansion is the request's: its decision, the execution it
-    # started, and the call's input from its request-log row.
+    # started, and the call's input from its call row.
     assert html =~ "Decisions (1)"
     assert html =~ "Executions (1)"
     assert html =~ "lineage-fixture"
@@ -189,9 +189,10 @@ defmodule PrismWeb.ActivitiesLiveTest do
 
   for {who, kind} <- [{"feed", "feed"}, {"schedule", "schedule"}] do
     test "a #{who}'s fire shows its decision without a reload", %{view: view} do
-      ctx = athanor_context()
+      # A fire comes in by the schedule's door.
+      ctx = %{athanor_context() | origin: :schedule, via: :schedule}
       fire = decision(ctx, tool: "schedule", action: "fire")
-      :ok = Sanctum.Decisions.open(ctx, fire, %{method: "cron/fire", input: %{}})
+      :ok = Sanctum.Decisions.open(ctx, fire, %{input: %{}})
       row = ~s(tr[data-call-id="#{fire.call_id}"])
 
       # Nothing told the page yet: the row it read at mount stands.

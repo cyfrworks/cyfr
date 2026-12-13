@@ -1987,7 +1987,7 @@ defmodule Cyfr.DocsDriftTest do
           "apps/sanctum/lib/sanctum/webhook.ex",
           "apps/prima/lib/prima/tincture_wire.ex",
           "apps/cyfr/lib/aqua/providers/browser.ex",
-          "apps/sanctum/lib/sanctum/request_log.ex",
+          "apps/sanctum/lib/sanctum/call_log.ex",
           "apps/cyfr/lib/prism_web/display_helpers.ex"
         ]
 

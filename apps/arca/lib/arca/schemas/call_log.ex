@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Arca.Schemas.McpLog do
+defmodule Arca.Schemas.CallLog do
   @moduledoc """
-  One MCP request log row. The facade is `Arca.McpLog`.
+  One call log row. The facade is `Arca.CallLog`.
 
-  Stores the complete MCP request lifecycle including input/output payloads.
+  Each row is one recorded call: what was called, the door it came in by,
+  its sanitized input and output, and how it ended.
 
   ## Schema
 
@@ -22,7 +23,7 @@ defmodule Arca.Schemas.McpLog do
   - `timestamp` - When the request was received
   - `tool` - Tool name (e.g., "execution", "storage")
   - `action` - Action within tool (e.g., "run", "get")
-  - `method` - MCP method (e.g., "tools/call")
+  - `via` - The door the call came in by (`Prima.Via.doors/0`), required
   - `status` - pending/success/error
   - `duration_ms` - Request duration in milliseconds
   - `routed_to` - Service that handled the request
@@ -37,7 +38,7 @@ defmodule Arca.Schemas.McpLog do
 
   @type t :: %__MODULE__{}
 
-  # The request-log status vocabulary, in one place like its sibling stores.
+  # The call log status vocabulary, in one place like its sibling stores.
   @statuses ~w(pending success error)
 
   @doc "Every status a log row can carry."
@@ -46,14 +47,14 @@ defmodule Arca.Schemas.McpLog do
   @primary_key {:id, :string, autogenerate: false}
   @timestamps_opts []
 
-  schema "mcp_logs" do
+  schema "call_logs" do
     field :request_id, :string
     field :user_id, :string
     field :athanor_id, :string
     field :timestamp, :utc_datetime_usec
     field :tool, :string
     field :action, :string
-    field :method, :string
+    field :via, :string
     field :status, :string, default: "pending"
     field :duration_ms, :integer
     field :routed_to, :string
@@ -63,12 +64,11 @@ defmodule Arca.Schemas.McpLog do
     field :refusal_class, :string
   end
 
-  @required_fields [:id, :user_id, :athanor_id, :timestamp, :status]
+  @required_fields [:id, :user_id, :athanor_id, :timestamp, :via, :status]
   @optional_fields [
     :request_id,
     :tool,
     :action,
-    :method,
     :duration_ms,
     :routed_to,
     :input,
@@ -78,12 +78,13 @@ defmodule Arca.Schemas.McpLog do
   ]
 
   @doc """
-  Creates a changeset for inserting a new MCP log entry.
+  Creates a changeset for inserting a new call log entry.
   """
   def create_changeset(attrs) do
     %__MODULE__{}
     |> cast(attrs, @required_fields ++ @optional_fields)
     |> validate_required(@required_fields)
     |> validate_inclusion(:status, @statuses)
+    |> validate_inclusion(:via, Enum.map(Prima.Via.doors(), &Prima.Via.to_wire/1))
   end
 end

@@ -36,7 +36,8 @@ defmodule Opus.ProviderTest do
         scope: :athanor,
         auth_method: :session,
         namespace: "testns",
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
       |> Sanctum.TestContext.via(:api)
 
@@ -1315,6 +1316,7 @@ defmodule Opus.ProviderTest do
     setup do
       restricted_ctx = %Context{
         instance: Arca.Test.SuiteBoot.instance(),
+        via: :mcp,
         user_id: "restricted_user",
         athanor_id: Sanctum.TestContext.athanor_id(),
         permissions: MapSet.new([:execute]),
@@ -1325,6 +1327,7 @@ defmodule Opus.ProviderTest do
 
       no_execute_ctx = %Context{
         instance: Arca.Test.SuiteBoot.instance(),
+        via: :mcp,
         user_id: "no_exec_user",
         athanor_id: Sanctum.TestContext.athanor_id(),
         permissions: MapSet.new([:entry_read]),

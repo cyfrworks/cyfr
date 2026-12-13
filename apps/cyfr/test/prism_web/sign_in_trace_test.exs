@@ -128,7 +128,8 @@ defmodule PrismWeb.SignInTraceTest do
     reader =
       Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
         athanor_id: athanor_id,
-        scope: :athanor
+        scope: :athanor,
+        via: :system
       )
 
     # Aqua's brains, the two seeded model reagents.

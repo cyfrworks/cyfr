@@ -136,7 +136,7 @@ defmodule Arca.StorageTest do
       prefixes = Storage.global_prefixes()
       assert "cache" in prefixes
       assert "system" in prefixes
-      refute "mcp_logs" in prefixes
+      refute "call_logs" in prefixes
     end
 
     test "returns a list" do

@@ -59,7 +59,8 @@ defmodule Compendium.OCI.BlobTest do
       scope: :athanor,
       auth_method: :session,
       namespace: @namespace,
-      authenticated: true
+      authenticated: true,
+      via: :screen
     )
   end
 

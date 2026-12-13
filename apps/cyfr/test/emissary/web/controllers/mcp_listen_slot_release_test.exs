@@ -24,7 +24,7 @@ defmodule Emissary.Web.McpListenSlotReleaseTest do
       |> CyfrWeb.ConnCase.admitted()
       |> CyfrWeb.Plugs.CallIdentity.call([])
       |> CyfrWeb.Plugs.Authenticate.call(
-        CyfrWeb.Plugs.Authenticate.init(errors: Emissary.Web.MCPError)
+        CyfrWeb.Plugs.Authenticate.init(via: :mcp, errors: Emissary.Web.MCPError)
       )
 
     refute authenticated.halted

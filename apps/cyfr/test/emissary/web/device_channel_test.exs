@@ -32,7 +32,7 @@ defmodule Emissary.Web.DeviceChannelTest do
 
   A refused connection is one decision, counted by the connection's
   request id, under the call id the channel assigned the refused message,
-  with its refusal class, no request-log row of the transport's, and the
+  with its refusal class, no call row of the transport's, and the
   socket closes `4400` for a frame the protocol refuses by its shape or
   size, `4401` for a connection that has not proven its key, `4403` for a
   client whose standing ended and `4408` for a certificate to renew, the
@@ -357,7 +357,7 @@ defmodule Emissary.Web.DeviceChannelTest do
       # Its row records what was refused: the message's type, its field
       # names and its argument names.
       assert [row] =
-               Arca.Repo.all(from(l in Arca.Schemas.McpLog, where: l.id == ^decision.call_id))
+               Arca.Repo.all(from(l in Arca.Schemas.CallLog, where: l.id == ^decision.call_id))
 
       assert Jason.decode!(row.input) == %{
                "type" => "intent",
@@ -869,7 +869,7 @@ defmodule Emissary.Web.DeviceChannelTest do
       assert Arca.Repo.get(Arca.Schemas.Session, session_id) == nil
 
       assert {:error, :invalid_session} =
-               Sanctum.Session.load(Arca.Test.SuiteBoot.instance(), token)
+               Sanctum.Session.load(Arca.Test.SuiteBoot.instance(), token, :screen)
     end
 
     test "a channel that stays open but stops reporting slides nothing, and its session ends at the bound",
@@ -902,7 +902,7 @@ defmodule Emissary.Web.DeviceChannelTest do
       Process.sleep(1_100)
 
       assert {:error, :invalid_session} =
-               Sanctum.Session.load(Arca.Test.SuiteBoot.instance(), token)
+               Sanctum.Session.load(Arca.Test.SuiteBoot.instance(), token, :screen)
     end
 
     test "a ticket the channel's end leaves unspent redeems nothing", %{session_ctx: session_ctx} do
@@ -1843,7 +1843,7 @@ defmodule Emissary.Web.DeviceChannelTest do
       assert Arca.Repo.all(Arca.Schemas.PairedClient) == []
     end
 
-    test "no value of a hello's exchange reaches a log line, a decision or a request-log row",
+    test "no value of a hello's exchange reaches a log line, a decision or a call row",
          %{account: account, key: key} do
       closed_token = String.duplicate("0f", 32)
       hello = hello_message(account, key, {:setup, @token})
@@ -1894,10 +1894,13 @@ defmodule Emissary.Web.DeviceChannelTest do
       for value <- values, do: refute(unqueried =~ value, "a log line carries #{value}")
       for secret <- secrets, do: refute(log =~ secret, "a query line carries #{secret}")
 
-      # The decisions, and the one request-log row, the verified client's:
+      # The decisions, and the one call row, the verified client's:
       # the refused hello's type and field names, never a value.
       decisions = decisions_of(refused.ctx.request_id) ++ decisions_of(closed.ctx.request_id)
-      assert [row] = Arca.Repo.all(from(l in Arca.Schemas.McpLog, where: l.id == ^closed.call_id))
+
+      assert [row] =
+               Arca.Repo.all(from(l in Arca.Schemas.CallLog, where: l.id == ^closed.call_id))
+
       stored = inspect({decisions, row}, limit: :infinity, printable_limit: :infinity)
       for value <- values, do: refute(stored =~ value, "a record carries #{value}")
 
@@ -2743,7 +2746,8 @@ defmodule Emissary.Web.DeviceChannelTest do
         athanor_id: athanor_id,
         permissions: [:*],
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, session} = Sanctum.TestContext.create_session(built)
@@ -2752,7 +2756,8 @@ defmodule Emissary.Web.DeviceChannelTest do
       Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
         focus: athanor_id,
         refresh: false,
-        entry: :loopback
+        entry: :loopback,
+        via: :screen
       )
 
     ctx
@@ -2889,7 +2894,8 @@ defmodule Emissary.Web.DeviceChannelTest do
         scope: :athanor,
         auth_method: :session,
         authenticated: true,
-        platform_admin: true
+        platform_admin: true,
+        via: :screen
       )
 
   # The code and the upgrade a refused way of redeeming the invitation
@@ -3043,7 +3049,8 @@ defmodule Emissary.Web.DeviceChannelTest do
         athanor_id: athanor.id,
         permissions: [:*],
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, session} = Sanctum.TestContext.create_session(built)
@@ -3052,7 +3059,8 @@ defmodule Emissary.Web.DeviceChannelTest do
       Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
         focus: athanor.id,
         refresh: false,
-        entry: :loopback
+        entry: :loopback,
+        via: :screen
       )
 
     %{user: user, athanor: athanor, session_ctx: session_ctx}
@@ -3226,7 +3234,7 @@ defmodule Emissary.Web.DeviceChannelTest do
   # One refusal for the connection, counted by its request id, and it is
   # the refused message's, under the call id the channel assigned it:
   # refused, on the external plane, in its class, under no caller before a
-  # proof and the client's after, and no request-log row of the
+  # proof and the client's after, and no call row of the
   # transport's.
   defp assert_one_decision(state, class, caller) do
     request_id = state.ctx.request_id
@@ -3240,17 +3248,17 @@ defmodule Emissary.Web.DeviceChannelTest do
     assert decision.plane == "external"
     assert decision.refusal_class == class
 
-    rows = Arca.Repo.all(from(l in Arca.Schemas.McpLog, where: l.id == ^call_id))
+    rows = Arca.Repo.all(from(l in Arca.Schemas.CallLog, where: l.id == ^call_id))
 
     case caller do
-      # No caller: no actor, a null tenant, and no request-log row (the
+      # No caller: no actor, a null tenant, and no call row (the
       # table's tenant columns stay non-null).
       :none ->
         assert is_nil(decision.user_id)
         assert is_nil(decision.athanor_id)
         assert rows == []
 
-      # The client's: its person and athanor, and the one request-log row
+      # The client's: its person and athanor, and the one call row
       # the decision writes for a caller, none of the transport's own.
       :established ->
         assert decision.user_id == state.client.user_id

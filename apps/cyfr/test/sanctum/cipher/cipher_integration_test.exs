@@ -32,7 +32,8 @@ defmodule Sanctum.CipherIntegrationTest do
       scope: :athanor,
       permissions: [:execute, :vault_read],
       auth_method: :session,
-      authenticated: true
+      authenticated: true,
+      via: :screen
     )
   end
 
@@ -160,6 +161,7 @@ defmodule Sanctum.CipherIntegrationTest do
         instance: instance(),
         user_id: user_id,
         authenticated: true,
-        auth_method: :session
+        auth_method: :session,
+        via: :screen
       )
 end

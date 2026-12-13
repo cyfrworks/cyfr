@@ -98,7 +98,7 @@ defmodule OpusTest do
         Sanctum.TestContext.create_key(issuer, Map.put(attrs, :name, name))
 
       {:ok, key_ctx} =
-        Sanctum.Caller.establish(ctx.instance, {:api_key, raw}, client_ip: "127.0.0.1")
+        Sanctum.Caller.establish(ctx.instance, {:api_key, raw}, client_ip: "127.0.0.1", via: :mcp)
 
       key_ctx
     end
@@ -140,7 +140,7 @@ defmodule OpusTest do
       Sanctum.TestContext.create_key(issuer, %{name: "gone", tools: ["r:local.named"]})
 
     {:ok, key_ctx} =
-      Sanctum.Caller.establish(ctx.instance, {:api_key, raw}, client_ip: "127.0.0.1")
+      Sanctum.Caller.establish(ctx.instance, {:api_key, raw}, client_ip: "127.0.0.1", via: :mcp)
 
     :ok = Sanctum.ApiKey.revoke(issuer, "gone")
 

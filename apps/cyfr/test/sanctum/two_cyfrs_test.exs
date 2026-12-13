@@ -98,7 +98,7 @@ defmodule Sanctum.TwoCyfrsTest do
   test "an OAuth return at B refuses A's state and leaves A's grant pending" do
     a = Instances.a()
     state = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
-    ctx = Sanctum.Context.internal(a, athanor_id: "ath_twin_grant", scope: :athanor)
+    ctx = Sanctum.Context.internal(a, athanor_id: "ath_twin_grant", scope: :athanor, via: :system)
     redirect_uri = OAuthGrant.redirect_uri(a)
 
     pending = %{
@@ -226,7 +226,8 @@ defmodule Sanctum.TwoCyfrsTest do
               permissions: [:*],
               scope: :athanor,
               auth_method: :session,
-              authenticated: true
+              authenticated: true,
+              via: :screen
             )
             |> Sanctum.TestContext.create_session()
 
@@ -408,7 +409,8 @@ defmodule Sanctum.TwoCyfrsTest do
             permissions: [:*],
             scope: :athanor,
             auth_method: :session,
-            authenticated: true
+            authenticated: true,
+            via: :screen
           )
           |> Sanctum.TestContext.create_session()
 
@@ -491,7 +493,11 @@ defmodule Sanctum.TwoCyfrsTest do
 
   defp established(instance, token, athanor_id) do
     with {:ok, ctx} <-
-           Sanctum.Caller.establish(instance, token, focus: athanor_id, entry: :loopback),
+           Sanctum.Caller.establish(instance, token,
+             focus: athanor_id,
+             entry: :loopback,
+             via: :screen
+           ),
          do: {:ok, %{ctx | client_ip: "127.0.0.1"}}
   end
 

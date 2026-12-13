@@ -6,7 +6,7 @@ defmodule PrismWeb.WebhooksLive do
   Inbound webhooks management dashboard.
 
   Mirrors the API keys page in posture: list/create/update/revoke/rotate
-  via the `webhook` MCP tool. Secrets are surfaced exactly once on create
+  through the `webhook` operation. Secrets are surfaced exactly once on create
   or rotate via the same `@new_secret` reveal card; never thereafter.
 
   The webhook URL is absolute, at the server's shared address

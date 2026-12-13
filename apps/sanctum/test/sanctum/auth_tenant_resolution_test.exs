@@ -117,7 +117,8 @@ defmodule Sanctum.AuthTenantResolutionTest do
       namespace: "testns",
       # Athanor-less, as a sign-in builds it — resolved from the person.
       athanor_id: nil,
-      permissions: [:*]
+      permissions: [:*],
+      via: :screen
     )
   end
 end

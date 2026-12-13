@@ -440,10 +440,10 @@ defmodule Arca.TenantIsolationTest do
   end
 
   # ============================================================================
-  # MCP Log Retention Isolation (1d)
+  # Call Log Retention Isolation (1d)
   # ============================================================================
 
-  describe "MCP log retention tenant isolation" do
+  describe "call log retention tenant isolation" do
     test "cleanup for one tenant doesn't affect another" do
       {ctx_a, ctx_b} = TestContext.two_contexts()
 
@@ -475,13 +475,13 @@ defmodule Arca.TenantIsolationTest do
 
       # Cleanup for tenant A with 1-day retention
       assert {:ok, 1} =
-               Arca.Retention.cleanup(Sanctum.Context.actor(ctx_a), "mcp_log_days", value: 1)
+               Arca.Retention.cleanup(Sanctum.Context.actor(ctx_a), "call_log_days", value: 1)
 
       # Tenant A's log is gone
-      assert Arca.Repo.get(Arca.Schemas.McpLog, "log_tenant_a") == nil
+      assert Arca.Repo.get(Arca.Schemas.CallLog, "log_tenant_a") == nil
 
       # Tenant B's log survives
-      assert Arca.Repo.get(Arca.Schemas.McpLog, "log_tenant_b") != nil
+      assert Arca.Repo.get(Arca.Schemas.CallLog, "log_tenant_b") != nil
     end
 
     test "dry_run scoped to tenant" do
@@ -508,13 +508,13 @@ defmodule Arca.TenantIsolationTest do
         })
 
       assert {:ok, 1} =
-               Arca.Retention.cleanup(Sanctum.Context.actor(ctx_a), "mcp_log_days",
+               Arca.Retention.cleanup(Sanctum.Context.actor(ctx_a), "call_log_days",
                  value: 1,
                  dry_run: true
                )
 
       assert {:ok, 1} =
-               Arca.Retention.cleanup(Sanctum.Context.actor(ctx_b), "mcp_log_days",
+               Arca.Retention.cleanup(Sanctum.Context.actor(ctx_b), "call_log_days",
                  value: 1,
                  dry_run: true
                )
@@ -692,10 +692,10 @@ defmodule Arca.TenantIsolationTest do
   end
 
   # ============================================================================
-  # McpLog Tenant Isolation
+  # CallLog Tenant Isolation
   # ============================================================================
 
-  describe "McpLog.get_tenant/2 tenant isolation" do
+  describe "CallLog.get_tenant/2 tenant isolation" do
     test "cross-tenant get returns nil" do
       {ctx_a, ctx_b} = TestContext.two_contexts()
 
@@ -712,10 +712,10 @@ defmodule Arca.TenantIsolationTest do
 
       # A can get their own log
       assert %{id: "mlog_cross_a"} =
-               Arca.McpLog.get_tenant(Sanctum.Context.actor(ctx_a), "mlog_cross_a")
+               Arca.CallLog.get_tenant(Sanctum.Context.actor(ctx_a), "mlog_cross_a")
 
       # B cannot get A's log
-      assert nil == Arca.McpLog.get_tenant(Sanctum.Context.actor(ctx_b), "mlog_cross_a")
+      assert nil == Arca.CallLog.get_tenant(Sanctum.Context.actor(ctx_b), "mlog_cross_a")
     end
 
     test "platform scope bypasses tenant check" do
@@ -739,7 +739,7 @@ defmodule Arca.TenantIsolationTest do
         )
 
       assert %{id: "mlog_platform_test"} =
-               Arca.McpLog.get_tenant(Sanctum.Context.actor(platform_ctx), "mlog_platform_test")
+               Arca.CallLog.get_tenant(Sanctum.Context.actor(platform_ctx), "mlog_platform_test")
     end
   end
 
@@ -856,10 +856,10 @@ defmodule Arca.TenantIsolationTest do
   end
 
   # ============================================================================
-  # McpLog.stats Tenant Isolation
+  # CallLog.stats Tenant Isolation
   # ============================================================================
 
-  describe "McpLog.stats tenant scoping" do
+  describe "CallLog.stats tenant scoping" do
     test "stats scoped to tenant" do
       {ctx_a, ctx_b} = TestContext.two_contexts()
 
@@ -893,14 +893,14 @@ defmodule Arca.TenantIsolationTest do
 
       # Stats for A should show 3
       stats_a =
-        Arca.McpLog.stats(Arca.Test.Actor.in_athanor(ctx_a.athanor_id), [])
+        Arca.CallLog.stats(Arca.Test.Actor.in_athanor(ctx_a.athanor_id), [])
         |> then(fn {:ok, s} -> s end)
 
       assert stats_a.total == 3
 
       # Stats for B should show 2
       stats_b =
-        Arca.McpLog.stats(Arca.Test.Actor.in_athanor(ctx_b.athanor_id), [])
+        Arca.CallLog.stats(Arca.Test.Actor.in_athanor(ctx_b.athanor_id), [])
         |> then(fn {:ok, s} -> s end)
 
       assert stats_b.total == 2
@@ -982,7 +982,7 @@ defmodule Arca.TenantIsolationTest do
     "ent_#{hash}"
   end
 
-  # A request-log row as the gate writes one: the projection of an
+  # A call row as the gate writes one: the projection of an
   # admission decision, appended with it in one transaction.
   defp seed_log(%{id: id, athanor_id: athanor_id, user_id: user_id, timestamp: at} = attrs) do
     actor = %{Arca.Test.Actor.in_athanor(athanor_id) | user_id: user_id}
@@ -997,7 +997,11 @@ defmodule Arca.TenantIsolationTest do
         admission: :admitted
       )
 
-    :ok = Arca.DecisionLog.append(actor, decision, mcp_log: Map.delete(attrs, :athanor_id))
+    :ok =
+      Arca.DecisionLog.append(actor, decision,
+        call_log: attrs |> Map.delete(:athanor_id) |> Map.put_new(:via, "screen")
+      )
+
     {:ok, attrs}
   end
 end

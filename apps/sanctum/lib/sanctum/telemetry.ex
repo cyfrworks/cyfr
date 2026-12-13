@@ -121,7 +121,7 @@ defmodule Sanctum.Telemetry do
   Audits every platform-context construction, and nothing else: its one
   emitter is the platform-scope constructor's gate in
   `Sanctum.Context.build/1`. `metadata.sanctioned` is true for
-  `Sanctum.Context.internal/1` and `Sanctum.system_context/0`; an
+  `Sanctum.Context.internal/2` and `Sanctum.system_context/1`; an
   unauthorized `Context.build/1` emits false before raising. A platform
   context is built for platform-scope operations. A person's platform
   capability never enters an athanor: `Sanctum.Context.focus/2` admits a

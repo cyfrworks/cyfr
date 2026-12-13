@@ -40,7 +40,9 @@ defmodule Sanctum.TenancyContinuationTest do
     athanor: athanor,
     instance: instance
   } do
-    assert {:ok, ctx} = Tenancy.continuation(instance, user.id, athanor.id, "interactive")
+    assert {:ok, ctx} =
+             Tenancy.continuation(instance, user.id, athanor.id, "interactive", :assistant)
+
     assert ctx.user_id == user.id and ctx.athanor_id == athanor.id
     assert ctx.auth_method == :session and ctx.authenticated
     assert ctx.scope == :athanor
@@ -58,7 +60,13 @@ defmodule Sanctum.TenancyContinuationTest do
     # turn recovered after a restart — stays programmatic.
     for origin <- Prima.Origin.values() do
       assert {:ok, %{origin: ^origin}} =
-               Tenancy.continuation(instance, user.id, athanor.id, Prima.Origin.to_wire(origin))
+               Tenancy.continuation(
+                 instance,
+                 user.id,
+                 athanor.id,
+                 Prima.Origin.to_wire(origin),
+                 :assistant
+               )
     end
   end
 
@@ -68,15 +76,23 @@ defmodule Sanctum.TenancyContinuationTest do
     instance: instance
   } do
     for origin <- [nil, "batch", :batch, :interactive, "", "Interactive", 1] do
-      assert {:error, :no_origin} = Tenancy.continuation(instance, user.id, athanor.id, origin)
+      assert {:error, :no_origin} =
+               Tenancy.continuation(instance, user.id, athanor.id, origin, :assistant)
     end
 
     # Nothing was read: a person and an athanor that do not exist would
     # otherwise answer `:denied`.
-    assert {:error, :no_origin} = Tenancy.continuation(instance, "usr_nobody", "ath_nowhere", nil)
+    assert {:error, :no_origin} =
+             Tenancy.continuation(instance, "usr_nobody", "ath_nowhere", nil, :assistant)
 
     assert {:error, :denied} =
-             Tenancy.continuation(instance, "usr_nobody", "ath_nowhere", "interactive")
+             Tenancy.continuation(
+               instance,
+               "usr_nobody",
+               "ath_nowhere",
+               "interactive",
+               :assistant
+             )
   end
 
   test "a turn in an athanor not the person's, or in none, and an unknown person, are refused",
@@ -92,13 +108,13 @@ defmodule Sanctum.TenancyContinuationTest do
     other = Sanctum.Test.People.athanor!(someone)
 
     assert {:error, :not_member} =
-             Tenancy.continuation(instance, user.id, other.id, "programmatic")
+             Tenancy.continuation(instance, user.id, other.id, "programmatic", :assistant)
 
     assert {:error, :not_member} =
-             Tenancy.continuation(instance, user.id, "ath_nowhere", "programmatic")
+             Tenancy.continuation(instance, user.id, "ath_nowhere", "programmatic", :assistant)
 
     assert {:error, :denied} =
-             Tenancy.continuation(instance, "usr_nobody", other.id, "programmatic")
+             Tenancy.continuation(instance, "usr_nobody", other.id, "programmatic", :assistant)
   end
 
   test "a denied person is refused even while their athanor stands", %{
@@ -118,7 +134,9 @@ defmodule Sanctum.TenancyContinuationTest do
              Sanctum.Tenancy.Athanors.get(instance, athanor.id)
 
     assert owner == user.id
-    assert {:error, :denied} = Tenancy.continuation(instance, user.id, athanor.id, "schedule")
+
+    assert {:error, :denied} =
+             Tenancy.continuation(instance, user.id, athanor.id, "schedule", :assistant)
   end
 
   test "a person whose athanor was archived is refused", %{
@@ -128,6 +146,7 @@ defmodule Sanctum.TenancyContinuationTest do
   } do
     Sanctum.TestContext.archive!(athanor.id)
     # Archiving deletes nothing: the athanor stays the person's, and refuses.
-    assert {:error, :archived} = Tenancy.continuation(instance, user.id, athanor.id, "webhook")
+    assert {:error, :archived} =
+             Tenancy.continuation(instance, user.id, athanor.id, "webhook", :assistant)
   end
 end

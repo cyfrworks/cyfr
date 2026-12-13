@@ -645,7 +645,13 @@ defmodule Sanctum.Shares do
   # share's own use rows and its source entry, for the person whose answer
   # chose it, or runs a visit of the owner's tincture.
   defp owner_context(instance, %{share: share, owner_user_id: owner}),
-    do: Context.internal(instance, athanor_id: share.athanor_id, scope: :athanor, user_id: owner)
+    do:
+      Context.internal(instance,
+        via: :system,
+        athanor_id: share.athanor_id,
+        scope: :athanor,
+        user_id: owner
+      )
 
   # The claim is held to the audience the person was admitted under: a
   # revoke that landed after the share was read is waited for by the

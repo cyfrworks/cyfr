@@ -1016,7 +1016,7 @@ fn args ->
     case args do
       ["device", token] ->
         # The device the person's hello paired with them.
-        {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: :loopback)
+        {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: :loopback, via: :screen)
 
         [client_id] =
           Arca.Repo.all(
@@ -1029,7 +1029,7 @@ fn args ->
         answer.(%{client_id: client_id})
 
       ["remove", root, token, client_id] ->
-        {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: :loopback)
+        {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: :loopback, via: :screen)
         remove = %{"action" => "remove", "client_id" => client_id}
 
         {:error, {:confirmation_required, %{id: id}}} = call.(ctx, "pairing", remove)
@@ -1049,7 +1049,7 @@ fn args ->
         answer.(%{standing: standing})
 
       ["note", token] ->
-        {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: :loopback)
+        {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: :loopback, via: :screen)
 
         case call.(ctx, "notes", %{"action" => "keep", "name" => "reserve", "content" => "a note"}) do
           {:ok, _kept} -> answer.(%{note: "kept"})

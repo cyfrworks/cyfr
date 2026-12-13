@@ -2849,7 +2849,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       assert [_] =
                Arca.Repo.all(
-                 from(l in Arca.Schemas.McpLog,
+                 from(l in Arca.Schemas.CallLog,
                    where: l.tool == "thread" and l.action == "archive",
                    select: l.input
                  )
@@ -3062,7 +3062,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       assert [_] =
                Arca.Repo.all(
-                 from(l in Arca.Schemas.McpLog,
+                 from(l in Arca.Schemas.CallLog,
                    where: l.tool == "thread" and l.action == "delete",
                    select: l.input
                  )
@@ -3448,7 +3448,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       assert [_] =
                Arca.Repo.all(
-                 from(l in Arca.Schemas.McpLog,
+                 from(l in Arca.Schemas.CallLog,
                    where: l.tool == "thread" and l.action == "archive",
                    select: l.input
                  )

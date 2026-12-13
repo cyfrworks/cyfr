@@ -1345,7 +1345,8 @@ defmodule Sanctum.SignIn do
         email: user[:email],
         provider: proof(key),
         athanor_id: nil,
-        permissions: Context.person_permissions()
+        permissions: Context.person_permissions(),
+        via: :system
       )
 
     with {:ok, client} <- passkey_client(instance, user, key, head),

@@ -72,7 +72,8 @@ defmodule Sanctum.IssuanceTest do
         athanor_id: athanor.id,
         permissions: [:*],
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, session} = Sanctum.TestContext.create_session(built)
@@ -81,7 +82,8 @@ defmodule Sanctum.IssuanceTest do
       Sanctum.Caller.establish(instance(), session.token,
         focus: athanor.id,
         refresh: false,
-        entry: :loopback
+        entry: :loopback,
+        via: :screen
       )
 
     %{user: user, athanor: athanor, session_ctx: session_ctx}
@@ -234,6 +236,7 @@ defmodule Sanctum.IssuanceTest do
         user_id: ctx.user_id,
         athanor_id: ctx.athanor_id,
         credential_binding: binding,
+        via: :device,
         authenticated: true
       ]
 
@@ -536,7 +539,9 @@ defmodule Sanctum.IssuanceTest do
 
       assert {:ok, %{api_key: raw}} = Sanctum.ApiKey.create(confirmed, attrs)
 
-      {:ok, key_ctx} = Sanctum.Caller.establish(instance(), {:api_key, raw}, client_ip: @source)
+      {:ok, key_ctx} =
+        Sanctum.Caller.establish(instance(), {:api_key, raw}, client_ip: @source, via: :mcp)
+
       assert {:ok, %{source: {:api_key, id}, kid: nil}} = Issuance.expectation(key_ctx, [])
       assert id == key_ctx.api_key_id
 
@@ -561,7 +566,9 @@ defmodule Sanctum.IssuanceTest do
         Sanctum.TestContext.confirmed(session_ctx, :credential_issuance, key_change(attrs))
 
       assert {:ok, %{api_key: raw}} = Sanctum.ApiKey.create(confirmed, attrs)
-      {:ok, key_ctx} = Sanctum.Caller.establish(instance(), {:api_key, raw}, client_ip: @source)
+
+      {:ok, key_ctx} =
+        Sanctum.Caller.establish(instance(), {:api_key, raw}, client_ip: @source, via: :mcp)
 
       # The key's row suspended alone, its person's and athanor's standing
       # untouched: the holder's own check refuses it.
@@ -1016,7 +1023,7 @@ defmodule Sanctum.IssuanceRaceTest do
               platform_admin: standing.platform_admin,
               identifier: identifier
             },
-            []
+            via: :device
           )
 
         ctx

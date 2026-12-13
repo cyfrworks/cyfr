@@ -1113,7 +1113,8 @@ defmodule Opus.ToolServers.Server do
   # unsealed, so one covered header beside one that is not sends nothing
   # and records no use. The answers are the ones the unseal would give.
   defp check_headers(headers, {instance, athanor_id, url}) do
-    ctx = Sanctum.Context.internal(instance, athanor_id: athanor_id, scope: :athanor)
+    ctx =
+      Sanctum.Context.internal(instance, via: :system, athanor_id: athanor_id, scope: :athanor)
 
     Enum.find_value(headers, :ok, fn {key, value} ->
       case Prima.VaultRef.classify(value) do

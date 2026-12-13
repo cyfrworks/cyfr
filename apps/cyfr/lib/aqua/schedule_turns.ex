@@ -257,7 +257,7 @@ defmodule Aqua.ScheduleTurns do
   defp client_id(claim), do: "#{claim.id}:#{claim.claimed_by}"
 
   defp person(instance, claim) do
-    Sanctum.Tenancy.continuation(instance, claim.user_id, claim.athanor_id, "schedule")
+    Sanctum.Tenancy.continuation(instance, claim.user_id, claim.athanor_id, "schedule", :schedule)
   end
 
   # The line is the schedule's input, `{"line": text}` as the row stores it.

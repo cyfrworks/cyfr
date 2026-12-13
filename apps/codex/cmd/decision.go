@@ -90,7 +90,7 @@ var decisionGetCmd = &cobra.Command{
 var decisionCorrelateCmd = &cobra.Command{
 	Use:   "correlate <request_id>",
 	Short: "Cross-reference a request's decisions with its logs and executions",
-	Long: "Show every decision made under a request ID, with the request logs, executions " +
+	Long: "Show every decision made under a request ID, with the call log rows, executions " +
 		"and policy logs it left.",
 	Example: "  cyfr decision correlate req_01abc123",
 	Args:    cobra.ExactArgs(1),

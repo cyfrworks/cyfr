@@ -45,7 +45,7 @@ defmodule Emissary.Web.MCPController do
 
   The transport records no row of its own. A `tools/call` or
   `resources/read` is an operation call, recorded by the gate as one
-  admission decision with its request-log row (`Sanctum.Decisions`),
+  admission decision with its call row (`Sanctum.Decisions`),
   correlated to this request by its `X-Request-Id`; discovery is not
   recorded.
 

@@ -177,7 +177,8 @@ fn args ->
           email: user.email,
           provider: "device",
           athanor_id: nil,
-          permissions: Sanctum.Context.person_permissions()
+          permissions: Sanctum.Context.person_permissions(),
+          via: :screen
         )
 
       {:ok, ctx} = Sanctum.Tenancy.resolve_status(%{ctx | namespace: user.namespace}, force: true)
@@ -584,7 +585,8 @@ fn args ->
           instance: instance,
           request_id: Prima.UUID7.request_id(),
           client_ip: "127.0.0.1",
-          origin: :interactive
+          origin: :interactive,
+          via: :device
         )
 
       proven = fn purpose, certificate ->
@@ -640,8 +642,7 @@ fn args ->
                 "device_key" => Prima.Identity.Encoding.b64(device_key),
                 "proof" => Proof.encode(proof)
               },
-              call_id: ctx.call_id,
-              method: "device/renew"
+              call_id: ctx.call_id
             )
 
           {:ok, renewed} = DeviceCert.decode(issued)
@@ -672,10 +673,7 @@ fn args ->
             origin: :interactive
         }
 
-        Sanctum.Gate.call_external(tool, client, args,
-          call_id: client.call_id,
-          method: "device/intent"
-        )
+        Sanctum.Gate.call_external(tool, client, args, call_id: client.call_id)
       end
     end
 
@@ -801,7 +799,7 @@ fn args ->
     # `refused?`, the two wrong answers are given first and their refusals
     # kept: another person's device's, and one over a changed record.
     confirmed_call = fn token, tool, arguments, refused? ->
-      {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: here)
+      {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: here, via: :screen)
 
       case PrismWeb.Ops.call_tool(ctx, tool, arguments) do
         {:error, {:confirmation_required, %{id: id}}} ->
@@ -888,7 +886,7 @@ fn args ->
         answer.(%{name: name, entry: is_map(entry) and Map.get(entry, :id)})
 
       ["page", token, name] ->
-        {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: here)
+        {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: here, via: :screen)
 
         {:ok, %{"release_digest" => digest}} =
           Compendium.inspect_entry(ctx, Prima.EntryRef.build("t", "local", name, "1.0.0"))
@@ -903,7 +901,7 @@ fn args ->
         # What the console does when the person runs a tool: the session
         # established as a request establishes it, then the console's adapter
         # onto the operation catalog, through the one gate.
-        {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: here)
+        {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: here, via: :screen)
 
         case PrismWeb.Ops.call_tool(ctx, tool, Jason.decode!(arguments)) do
           {:ok, result} -> answer.(%{ok: result})
@@ -951,7 +949,7 @@ fn args ->
         answer.(%{contents: Enum.map(messages, & &1.content)})
 
       ["session_thread_read", token, thread_id] ->
-        {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: here)
+        {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: here, via: :screen)
         messages = Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), thread_id)
         answer.(%{user_id: ctx.user_id, contents: Enum.map(messages, & &1.content)})
     end

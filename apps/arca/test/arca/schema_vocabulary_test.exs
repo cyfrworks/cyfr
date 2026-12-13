@@ -33,7 +33,8 @@ defmodule Arca.SchemaVocabularyTest do
   no athanor among them, its writer's kind of its vocabulary and its
   revision never below 0. So is a share's source, a vault entry or a
   tincture and exactly one, with one active share of a tincture per
-  audience.
+  audience. So is a call row's door, one of `Prima.Via.doors/0` and never
+  `system` or none.
   """
 
   use ExUnit.Case, async: false
@@ -85,7 +86,11 @@ defmodule Arca.SchemaVocabularyTest do
       {"threads", "threads_workspace_outcome_known", "workspace_outcome",
        Arca.Schemas.Thread.workspace_outcomes()},
       {"messages", "messages_outcome_known", "outcome", Arca.Schemas.Message.outcomes()},
-      {"frame_state", "frame_state_by_kind_known", "by_kind", Arca.Schemas.FrameState.by_kinds()}
+      {"frame_state", "frame_state_by_kind_known", "by_kind", Arca.Schemas.FrameState.by_kinds()},
+      # The door a call row names (`Prima.Via`): CYFR's own `system` is no
+      # door, and no call row names it.
+      {"call_logs", "call_logs_via_known", "via",
+       Enum.map(Prima.Via.doors(), &Prima.Via.to_wire/1)}
     ]
   end
 
@@ -541,6 +546,42 @@ defmodule Arca.SchemaVocabularyTest do
     end
   end
 
+  describe "a call row's door" do
+    test "lands every door and refuses any other and none", ctx do
+      for door <- Prima.Via.doors() do
+        assert {1, _} = insert!("call_logs", call_row(ctx, Prima.Via.to_wire(door)))
+      end
+
+      for other <- ["system", "tools/call", "POST /hooks/:slug", "bogus"] do
+        refused!("call_logs", call_row(ctx, other), "call_logs_via_known")
+      end
+
+      refused!("call_logs", call_row(ctx, nil), [
+        "call_logs_via_known",
+        "NOT NULL",
+        "not-null",
+        "null value"
+      ])
+    end
+
+    test "its changeset takes a door alone" do
+      row = %{
+        id: id("call"),
+        user_id: "usr_x",
+        athanor_id: "ath_x",
+        timestamp: DateTime.utc_now()
+      }
+
+      for door <- Prima.Via.doors() do
+        assert Arca.Schemas.CallLog.create_changeset(Map.put(row, :via, Prima.Via.to_wire(door))).valid?
+      end
+
+      for other <- [nil, "system", "tools/call"] do
+        refute Arca.Schemas.CallLog.create_changeset(Map.put(row, :via, other)).valid?
+      end
+    end
+  end
+
   describe "a door entry's kind" do
     test "an allow names an identifier or *, a deny a person or an identifier" do
       for {kind, effect} <- [
@@ -902,6 +943,10 @@ defmodule Arca.SchemaVocabularyTest do
   end
 
   defp id(prefix), do: "#{prefix}_#{System.unique_integer([:positive])}"
+
+  defp call_row(%{athanor: athanor}, via) do
+    %{id: id("call"), user_id: "usr_x", athanor_id: athanor, timestamp: now(), via: via}
+  end
 
   defp person(admission) do
     user = id("usr")

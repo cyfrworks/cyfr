@@ -72,7 +72,8 @@ defmodule Prism.TinctureRegistryTwoCyfrsTest do
         instance: instance,
         user_id: "fixture",
         athanor_id: athanor_id,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
   defp reader(instance, athanor_id),
@@ -80,7 +81,8 @@ defmodule Prism.TinctureRegistryTwoCyfrsTest do
       Sanctum.Context.internal(instance,
         user_id: "_test",
         athanor_id: athanor_id,
-        scope: :athanor
+        scope: :athanor,
+        via: :system
       )
 
   defp listed(name, instance, athanor_id) do

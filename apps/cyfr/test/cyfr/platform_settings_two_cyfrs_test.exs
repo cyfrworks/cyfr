@@ -212,7 +212,8 @@ defmodule Cyfr.PlatformSettingsTwoCyfrsTest do
       scope: :athanor,
       auth_method: :session,
       authenticated: true,
-      platform_admin: true
+      platform_admin: true,
+      via: :screen
     )
   end
 
@@ -256,7 +257,8 @@ defmodule Cyfr.PlatformSettingsTwoCyfrsTest do
         provider: "local",
         athanor_id: Sanctum.TestContext.athanor_id(),
         permissions: Sanctum.Context.person_permissions(),
-        auth_method: :session
+        auth_method: :session,
+        via: :screen
       )
 
     {:ok, %{token: token}} = Sanctum.TestContext.create_session(ctx, address(side, instance))

@@ -12,7 +12,7 @@ defmodule Prima.Sanitizer do
   platform issues (`Prima.CredentialShape`) replaced, whole or embedded in
   longer text.
 
-  Used by MCP request logging and any other context where user input
+  Used by the call log and any other context where user input
   may contain secrets that should not be persisted.
   """
 

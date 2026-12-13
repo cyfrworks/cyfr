@@ -39,6 +39,7 @@ defmodule Compendium.OCI.ClientTest do
         Client.pull(
           %Sanctum.Context{
             instance: Arca.Test.SuiteBoot.instance(),
+            via: :screen,
             user_id: "test",
             athanor_id: "ath_test"
           },
@@ -67,6 +68,7 @@ defmodule Compendium.OCI.ClientTest do
         Client.push(
           %Sanctum.Context{
             instance: Arca.Test.SuiteBoot.instance(),
+            via: :screen,
             user_id: "test",
             athanor_id: "ath_test"
           },
