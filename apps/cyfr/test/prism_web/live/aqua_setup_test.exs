@@ -86,7 +86,7 @@ defmodule PrismWeb.AquaSetupTest do
     # Aqua's member's brain is connected by the shared key, so Aqua reads
     # ready.
     wait_until(
-      fn -> has_element?(view, ~s(#aqua-header [data-test="aqua-state"]), "Ready") end,
+      fn -> has_element?(view, ~s(#aqua-header [data-test="aqua-state"]), "Key saved") end,
       10_000,
       "Aqua ready"
     )
@@ -254,7 +254,7 @@ defmodule PrismWeb.AquaSetupTest do
              Cyfr.Test.AquaTool.call(ctx, %{"action" => "get", "name" => member})
 
     wait_until(
-      fn -> has_element?(view, card <> ~s( [data-test="member-state"]), "Ready") end,
+      fn -> has_element?(view, card <> ~s( [data-test="member-state"]), "Key saved") end,
       10_000,
       "the member ready"
     )
@@ -272,7 +272,7 @@ defmodule PrismWeb.AquaSetupTest do
       "Aqua on #{member}"
     )
 
-    wait_until(fn -> has_element?(view, aqua, "Ready") end, 10_000, "Aqua seated")
+    wait_until(fn -> has_element?(view, aqua, "Key saved") end, 10_000, "Aqua seated")
 
     # Aqua answers through the key it was shared, attached on the way to
     # the upstream.

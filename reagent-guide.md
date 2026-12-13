@@ -1162,7 +1162,7 @@ describe: async func(model: option<string>) -> result<description, declined>;
 models: async func() -> result<list<model>, declined>;
 ```
 
-**`describe`** — what the reagent can do. Asked of no model, it answers without a key; asked of one, it adds that model's limits, from the provider's own listing where it reports them (OpenRouter, which takes the key) and from a table in the reagent otherwise (OpenAI, which knows a model only by an id the provider documents for it and its dated snapshots `<id>-YYYY-MM-DD`). A call of `model:chat/chat@1.0.0#describe`:
+**`describe`** — what the reagent can do. Asked of no model, it answers without a key; asked of one, it adds that model's limits, from the provider's own listing where it reports them (OpenRouter's, which needs no key) and from a table in the reagent otherwise (OpenAI, which knows a model only by an id the provider documents for it and its dated snapshots `<id>-YYYY-MM-DD`). A call of `model:chat/chat@1.0.0#describe`:
 
 ```json
 {"model": "gpt-5.5"}
@@ -1181,7 +1181,7 @@ answers:
 
 `model` carries the model's `context-window` and, where known, `max-output-tokens`, and `max-input-tokens` where the provider bounds a request's input on its own, below what the window leaves once the output is reserved; the assistant never sends a request past it. `options` declares what a caller may set per request (each a `name`, a `kind` — one of an `enum`'s values, a `string`, an `integer` or a `boolean` — and an optional `default`). A model the reagent does not know is declined `unknown-model`, and so is a model name outside the provider's id grammar — ASCII letters, digits, `.`, `_`, `-`, plus only the separators that provider's ids use, at most 128 bytes, with no `.` or `..` segment — in `describe` and `chat` alike, before any request is made. Aqua reads `model`'s `context-window` (which it requires), `max-output-tokens` and `max-input-tokens`, and `provider-tools`, `media-types`, `streaming`, `default-max-tokens` and `options` (each one's `name`, `kind` and `default`); it sizes every request against this answer, and a turn whose model cannot be described does not start.
 
-**`models`** — the models the bound key can reach:
+**`models`** — the models the provider lists. OpenAI's listing takes the key and lists what it reaches; OpenRouter's needs no key and lists its models to any key, a made-up one included, so a listing proves nothing of an OpenRouter key:
 
 ```json
 {"ok": [
@@ -1379,8 +1379,8 @@ The entries the server ships (`seed/entries/`) are the default every
 athanor starts from: provisioning copies each shipped version into the
 athanor's own `entries/` tree and registers it, and it runs at once
 like any entry. From then on the copy is the athanor's — served from its tree,
-counted in its storage. The shipped reagents are `r:local.openai` and
-`r:local.openrouter` 2.0.3 (the [model reagents](#the-model-reagents-modelchat)),
+counted in its storage. The shipped reagents are `r:local.openai` 2.0.3 and
+`r:local.openrouter` 2.0.4 (the [model reagents](#the-model-reagents-modelchat)),
 `r:local.http` 2.0.4 (reading the web: a page as Markdown, a raw request,
 a page's links and its metadata) and `r:local.files` 1.0.2 (text, bytes,
 lines, edits, globbing, searching and a tree in the athanor's storage).
