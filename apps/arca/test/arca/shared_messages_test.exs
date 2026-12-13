@@ -413,6 +413,11 @@ defmodule Arca.SharedMessagesTest do
       # The words are matched as written, no character a pattern.
       assert {:ok, []} = SharedMessages.search(server(), thread.id, by, "%", 20)
       assert {:ok, []} = SharedMessages.search(server(), thread.id, by, "ven_e", 20)
+
+      # A line far behind the newest page is found: the search reads on
+      # past its first page.
+      assert {:ok, [%{seq: 100}, %{seq: 10}]} =
+               SharedMessages.search(server(), thread.id, by, "take 10", 20)
     end
 
     test "reads through an open seat: a stranger, a removed seat, a seat put away and a closed thread find nothing",
