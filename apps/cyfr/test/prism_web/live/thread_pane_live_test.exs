@@ -362,6 +362,35 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  # One paste has one identity, made from the line and the chat chosen:
+  # a second press of the same Paste replays the first and lands nothing
+  # more.
+  test "a Paste pressed twice lands the line once on the chat",
+       %{conn: conn, user: user, athanor: athanor, here: here, thread: thread} do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, chat} = Sanctum.SharedThreads.create(instance, user.user_id, "Plans")
+
+    {:ok, answer} =
+      Threads.append(Sanctum.Context.actor(here), thread.id, %{
+        author: Prima.Author.agent(),
+        sent_by: "aqua",
+        content: "They mean Friday."
+      })
+
+    pane = open_pane(conn, athanor, thread, %{"paste_to" => [room(chat.id, "Plans")]})
+    paste = ~s([id$="-m-#{answer.id}"] details button[phx-click="paste"])
+
+    for _press <- 1..2 do
+      assert pane |> element(paste, "Paste to Plans") |> render_click() =~
+               "Pasted onto Plans — attributed to you."
+    end
+
+    {:ok, said} = Sanctum.SharedThreads.messages(instance, user.user_id, chat.id)
+    assert [_] = Enum.filter(said, &(&1.content == "They mean Friday."))
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "beside a room there is no box to tick: the pane says Aqua reads this chat when the question needs it, and with no room says nothing of it",
        %{conn: conn, athanor: athanor, thread: thread} do
     plans = room("sthr_beside", "Plans")

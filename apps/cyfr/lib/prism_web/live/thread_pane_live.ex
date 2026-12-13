@@ -904,6 +904,8 @@ defmodule PrismWeb.ThreadPaneLive do
   # A line from this thread onto the chat the person chose among those the
   # panel offers (`paste_to`), through `thread.aloud`. `Aqua.Aloud`
   # decides what may be said, checks the seat and attributes the copy.
+  # The paste's id is made from the line chosen, so every press of it is
+  # one paste: a second press replays the first and lands nothing more.
   def handle_event("paste", %{"id" => msg_id, "to" => to}, socket) do
     case {Enum.find(socket.assigns.paste_to, &(shared_id(&1) == to)), socket.assigns.thread} do
       {%{} = chat, %{} = thread} ->
@@ -912,7 +914,7 @@ defmodule PrismWeb.ThreadPaneLive do
             "thread" => thread.id,
             "message_ids" => [msg_id],
             "target_thread" => to,
-            "client_id" => Prima.UUID7.generate_id("pst")
+            "client_id" => "pst:" <> msg_id
           })
 
         case result do
