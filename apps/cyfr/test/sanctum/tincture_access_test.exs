@@ -306,7 +306,7 @@ defmodule Sanctum.TinctureAccessTest do
 
       assert {:error, :not_found} = TinctureAccess.get_shared(alice, to_chat.id, :active)
 
-      :ok = Sanctum.Shares.revoke(terry, share.id, Map.take(share, [:audience, :thread_id]))
+      {:ok, _revoked} = Sanctum.Shares.revoke(terry, share.id, Map.take(share, [:audience, :thread_id]))
       assert {:error, :not_found} = TinctureAccess.get_shared(alice, share.id, :active)
     end
 

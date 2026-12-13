@@ -1478,7 +1478,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
                Enum.sort([{entry_value(gone), ["true"]}, {entry_value(kept), ["false"]}])
 
       # The entry the card chose is deleted on another page.
-      assert :ok = Sanctum.Vault.delete(setup.ctx, gone.id)
+      assert {:ok, _took} = Sanctum.Vault.delete(setup.ctx, gone.id)
 
       # A card that dropped a selection names nothing by itself, one
       # entry left included.
@@ -1757,7 +1757,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       b = key_entry!(setup.ctx, "b")
       {view, _run, ref} = ask_for_key!(setup, nil)
       select_entry(view, entry_value(b))
-      assert :ok = Sanctum.Vault.delete(setup.ctx, b.id)
+      assert {:ok, _took} = Sanctum.Vault.delete(setup.ctx, b.id)
       wait_until(fn -> entry_gone?(view) end, 2_000, "dropped")
       one_left_waits!(setup, view, ref, a)
       end_views()
@@ -1769,7 +1769,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       b = key_entry!(setup.ctx, "b")
       {view, _run, ref} = ask_for_key!(setup, "b")
       assert has_element?(view, chosen(entry_value(b)))
-      assert :ok = Sanctum.Vault.delete(setup.ctx, b.id)
+      assert {:ok, _took} = Sanctum.Vault.delete(setup.ctx, b.id)
       wait_until(fn -> entry_gone?(view) end, 2_000, "dropped")
       one_left_waits!(setup, view, ref, a)
       end_views()
@@ -1810,7 +1810,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         {view, _run, ref} = ask_for_key!(setup, "gone")
         assert has_element?(view, chosen(entry_value(gone)))
 
-        assert :ok = Sanctum.Vault.delete(setup.ctx, gone.id)
+        assert {:ok, _took} = Sanctum.Vault.delete(setup.ctx, gone.id)
         wait_until(fn -> entry_gone?(view) end, 2_000, "the deleted entry dropped")
 
         # A second read (an entry renamed) selects nothing.
@@ -1865,7 +1865,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         pressed =
           Map.new(["id", "entry"], &{&1, hd(LazyHTML.attribute(button, "phx-value-" <> &1))})
 
-        :ok = Sanctum.Vault.delete(setup.ctx, b.id)
+        {:ok, _took} = Sanctum.Vault.delete(setup.ctx, b.id)
 
         wait_until(
           fn -> not has_element?(view, radio(entry_value(b))) end,
@@ -1907,7 +1907,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       on_exit(fn -> :telemetry.detach(handler) end)
 
       # The vault's event and the share's each read the card again.
-      assert :ok = Sanctum.Vault.delete(setup.ctx, gone.id)
+      assert {:ok, _took} = Sanctum.Vault.delete(setup.ctx, gone.id)
       assert_receive :pending_read, 2_000
       assert_receive :pending_read, 2_000
 
@@ -1926,7 +1926,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       _other = key_entry!(setup.ctx, "other")
       {view, _run, ref} = ask_for_key!(setup, "gone")
       put_away(view)
-      assert :ok = Sanctum.Vault.delete(setup.ctx, gone.id)
+      assert {:ok, _took} = Sanctum.Vault.delete(setup.ctx, gone.id)
 
       wait_until(
         fn -> match?(%{queue: [%{away: true, choice: %{entry: nil}}]}, layer_assigns(view)) end,
@@ -2027,7 +2027,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       _b = key_entry!(setup.ctx, "b")
       _c = key_entry!(setup.ctx, "c")
       {view, run, ref} = ask_for_key!(setup, "a")
-      :ok = Sanctum.Vault.delete(setup.ctx, a.id)
+      {:ok, _took} = Sanctum.Vault.delete(setup.ctx, a.id)
       wait_until(fn -> entry_gone?(view) end, 2_000, "dropped")
       past_deadline(ref)
       deny(view)

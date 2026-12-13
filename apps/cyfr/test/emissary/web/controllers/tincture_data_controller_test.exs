@@ -956,7 +956,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       endpoint = Task.async(fn -> invoke!(frame, reference) end)
       assert_receive {:scripted_probe, player, execution_id}, @answer_ms
 
-      :ok = Sanctum.Shares.revoke(source, share.id, Map.take(share, [:audience, :thread_id]))
+      {:ok, _revoked} = Sanctum.Shares.revoke(source, share.id, Map.take(share, [:audience, :thread_id]))
       conn = Task.await(endpoint, @answer_ms)
       send(player, :continue)
 
@@ -1017,7 +1017,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
 
         case order do
           :after_both ->
-            :ok =
+            {:ok, _took} =
               Sanctum.Shares.revoke(source, share.id, Map.take(share, [:audience, :thread_id]))
 
           # The share's row revoked and the credential's not yet: what the
@@ -1071,7 +1071,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
         conn.status in 400..499 and match?({:refused, _}, answer(conn, :invoke))
       end
 
-      :ok =
+      {:ok, _took} =
         Sanctum.Shares.revoke(source, to_thread.id, Map.take(to_thread, [:audience, :thread_id]))
 
       assert ended?.(narrow)
@@ -1081,7 +1081,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       seated = visit_share!(source, %{audience: "thread", thread_id: thread.id})
       on_seat = visit!(visitor, seated)
 
-      {:ok, :changed} =
+      {:ok, %{direction: _}} =
         Sanctum.Shares.set_audience(source, %{
           share_id: everyone.id,
           audience: "thread",

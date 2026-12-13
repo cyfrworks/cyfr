@@ -97,7 +97,7 @@ defmodule Sanctum.VaultStreamTest do
     assert {:ok, _} = Vault.revoke(ctx, view.id)
     assert %{"kind" => "removed", "name" => "second"} = heard()
 
-    assert :ok = Vault.delete(ctx, view.id)
+    assert {:ok, _took} = Vault.delete(ctx, view.id)
     assert %{"kind" => "removed", "name" => "second"} = heard()
     refute_received %VaultEntry{}
   end

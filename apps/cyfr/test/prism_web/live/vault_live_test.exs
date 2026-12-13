@@ -710,13 +710,13 @@ defmodule PrismWeb.VaultLiveTest do
 
       assert ask_card(view).sentence =~
                Sanctum.Catalog.words("vault.revoke").sentence <>
-                 " Its shares: none. Allowed, no longer served: reagent:local.grok."
+                 " Its shares: none. Allowed, no longer served: r:local.grok."
 
       html = answer_ask(view)
 
       assert html =~
                "Done. Credential: Bound key. Its shares: none. Allowed, no longer served: " <>
-                 "reagent:local.grok."
+                 "r:local.grok."
 
       refute html =~ "failed"
     end

@@ -1014,7 +1014,7 @@ defmodule Cyfr.ModelContractTest do
     assert Fixture.upstream_request!().path == "/v1/messages"
     assert used(admin, share) == 2
 
-    assert :ok = Sanctum.Shares.revoke(admin, share.id, Map.take(share, [:audience, :thread_id]))
+    assert {:ok, _revoked} = Sanctum.Shares.revoke(admin, share.id, Map.take(share, [:audience, :thread_id]))
     played = play(ctx, attached_step(port, "Revoked."))
     # Revoked, the share fits the fixture's need no more, and the person
     # has no entry of their own that does: the turn says the brain has no
