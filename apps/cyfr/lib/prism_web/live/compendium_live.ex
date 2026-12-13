@@ -53,7 +53,7 @@ defmodule PrismWeb.CompendiumLive do
       |> assign(:pulling, MapSet.new())
       |> assign(:installed_refs, MapSet.new())
       |> assign(:installed_digests, %{})
-      |> assign(:pull_receipt, nil)
+      |> assign(:pull_receipts, [])
       |> assign(:entries_refusal, nil)
       |> assign(:progress_log, [])
       |> assign(:progress_id, nil)
@@ -139,8 +139,10 @@ defmodule PrismWeb.CompendiumLive do
      |> assign(:search_expanded, nil)}
   end
 
-  def handle_event("dismiss_receipt", _params, socket),
-    do: {:noreply, assign(socket, :pull_receipt, nil)}
+  def handle_event("dismiss_receipt", %{"id" => id}, socket),
+    do:
+      {:noreply,
+       assign(socket, :pull_receipts, Enum.reject(socket.assigns.pull_receipts, &(&1.id == id)))}
 
   def handle_event("toggle_search_expand", %{"name" => name}, socket) do
     current = socket.assigns.search_expanded
@@ -436,7 +438,7 @@ defmodule PrismWeb.CompendiumLive do
      socket
      |> assign(:pulling, MapSet.delete(socket.assigns.pulling, ref))
      |> clear_pull_timeout_when_idle()
-     |> assign(:pull_receipt, PrismWeb.PullReceipt.read(result))
+     |> keep_receipt(PrismWeb.PullReceipt.read(result))
      |> assign(:progress_id, nil)
      |> assign(:progress_log, [])
      |> fetch_entries()}
@@ -748,6 +750,13 @@ defmodule PrismWeb.CompendiumLive do
     })
   end
 
+  # Each pull keeps its own receipt, the newest first, until the person
+  # dismisses it: two pulls that run at once lose neither's warnings.
+  defp keep_receipt(socket, receipt) do
+    kept = %{id: Integer.to_string(System.unique_integer([:positive])), receipt: receipt}
+    assign(socket, :pull_receipts, [kept | socket.assigns.pull_receipts])
+  end
+
   defp ask_removal(socket, ref) do
     case call_tool(socket, "entry", %{"action" => "removal", "reference" => ref}) do
       {:ok, preview} -> ask_remove(socket, ref, preview)
@@ -834,19 +843,30 @@ defmodule PrismWeb.CompendiumLive do
         <p data-glossary="reference">{Prima.Glossary.sentence(:reference)}</p>
       </div>
 
+      <%!-- The receipts stand fixed at the foot of the screen, where a
+      person who pressed Pull on a row far down still is, and scroll
+      inside their own place when there are many. --%>
       <div
-        :if={@pull_receipt}
-        class="flex items-start justify-between gap-3 rounded-lg border border-gray-800 bg-gray-900/60 px-4 py-3 text-sm text-gray-300"
+        :if={@pull_receipts != []}
+        id="pull-receipts"
+        class="fixed inset-x-4 bottom-4 z-50 mx-auto max-h-[50vh] max-w-xl space-y-2 overflow-y-auto"
       >
-        <PrismWeb.PullReceipt.receipt receipt={@pull_receipt} words={kept_words()} />
-        <button
-          type="button"
-          phx-click="dismiss_receipt"
-          aria-label="Dismiss"
-          class="text-gray-500 hover:text-gray-300"
+        <div
+          :for={kept <- @pull_receipts}
+          data-receipt={kept.receipt.entry}
+          class="flex items-start justify-between gap-3 rounded-lg border border-gray-800 bg-gray-900 px-4 py-3 text-sm text-gray-300 shadow-lg"
         >
-          &times;
-        </button>
+          <PrismWeb.PullReceipt.receipt receipt={kept.receipt} words={kept_words()} />
+          <button
+            type="button"
+            phx-click="dismiss_receipt"
+            phx-value-id={kept.id}
+            aria-label="Dismiss"
+            class="text-gray-500 hover:text-gray-300"
+          >
+            &times;
+          </button>
+        </div>
       </div>
 
       <!-- Registry Search -->
