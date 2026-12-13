@@ -213,7 +213,7 @@ defmodule Arca.OverlayPublicationFenceTest do
     end
 
     test "a writer stalled past the lifetime keeps the unit against every taker on this node; " <>
-           "a lease another member takes refuses its release, and its revision is the collector's",
+           "a lease another member takes refuses its release, and its landed commit answers as landed",
          %{actor: actor} do
       {a, a_pid} = park_after_commit(actor, 1)
       {:ok, %{current_revision: r1}} = pointer(actor)
@@ -234,11 +234,11 @@ defmodule Arca.OverlayPublicationFenceTest do
                StorageUnits.register_draft(actor, root, key, "wrt_thief")
 
       send(a_pid, :proceed)
-      assert {:error, :stale_writer} = Task.await(a, 30_000)
+      assert {:ok, _written} = Task.await(a, 30_000)
 
-      # The stalled writer is told, moved nothing, and the row is the
-      # taker's; the revision it committed is still the pointer's, since
-      # the taker committed nothing.
+      # Its commit landed, so it answers as landed; its release moved
+      # nothing, and the row is the taker's; the revision it committed is
+      # still the pointer's, since the taker committed nothing.
       assert %StorageUnit{
                state: "committed",
                current_revision: ^r1,

@@ -183,6 +183,34 @@ defmodule Arca.StorageUnitsTest do
                StorageUnits.register_draft(actor, @root, key, mine)
     end
 
+    test "a draft whose token names a server's slot is held while the slot is renewed, and " <>
+           "taken at once when another generation holds it",
+         %{actor: actor, key: key} do
+      instance = actor.instance
+      cached = Arca.ControlPlane.cached_state(instance)
+      on_exit(fn -> Arca.ControlPlane.restore_cached_state(instance, cached) end)
+      Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
+      {:ok, slot} = Arca.ControlPlane.take(instance, "units-one", 60_000)
+
+      {:ok, old} = StorageUnits.new_writer_token(actor, [])
+      {:ok, draft} = StorageUnits.register_draft(actor, @root, key, old)
+
+      # Renewed: the same activation, live, and its draft is its own.
+      {:ok, renewed} = Arca.ControlPlane.renew_row(slot, 60_000)
+      assert {:error, :unit_busy} = StorageUnits.register_draft(actor, @root, key, "wrt_next")
+
+      # Another generation holds the slot: the old writer is gone.
+      assert :ok = Arca.ControlPlane.release_row(renewed)
+      {:ok, next} = Arca.ControlPlane.take_row(slot.node, "units-next", 60_000)
+      assert next.generation > slot.generation
+
+      assert {:ok, %{draft_writer_token: "wrt_next"}} =
+               StorageUnits.register_draft(actor, @root, key, "wrt_next")
+
+      assert {:error, :not_owner} = commit_unit(actor, draft, nil, old, identity("rev_old"))
+      assert {:ok, []} = Arca.Test.StorageJournal.journal(actor, @root, key)
+    end
+
     test "a draft whose token names a lost server's slot is taken at once", %{key: key} do
       actor = claim_actor()
       slot = foreign_slot!()
@@ -724,8 +752,6 @@ defmodule Arca.StorageUnitsTest do
     end
   end
 
-  # A unit's drop with nothing between its two steps, as the overlay's
-  # delete takes them.
   # An athanor of its own for a case that takes a provisioning claim.
   defp claim_actor,
     do: actor("ath_claim_#{System.unique_integer([:positive])}")
@@ -753,6 +779,8 @@ defmodule Arca.StorageUnitsTest do
     %{node: node, owner: row.owner, generation: 1, fence: 1}
   end
 
+  # A unit's drop with nothing between its two steps, as the overlay's
+  # delete takes them.
   defp retire_unit(actor, root, key) do
     case StorageUnits.stamped_retire(actor, root, key) do
       {:retiring, _generation, token} -> StorageUnits.finish_retire(actor, root, key, token)

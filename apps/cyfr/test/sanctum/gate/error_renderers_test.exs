@@ -53,7 +53,7 @@ defmodule Sanctum.Gate.ErrorRenderersTest do
       # running now, and no sentence promises a wait the store does not
       # keep.
       assert Refusal.message(:unit_busy) =~ "is running now"
-      assert Refusal.message(:stale_writer) =~ "took this unit over"
+      assert Refusal.message(:stale_writer) =~ "nothing of it was kept"
 
       for reason <- @commit_vocabulary do
         refute Refusal.message(reason) =~ "minutes"

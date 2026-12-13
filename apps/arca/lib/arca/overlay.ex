@@ -84,12 +84,13 @@ defmodule Arca.Overlay do
   reach, the lease alone is the fence, and a writer stalled past the
   draft's lifetime between its row read and its store request changes
   nothing a reader keeps: a writer makes no store request
-  after its commit, so a stalled writer's release is refused and its
-  staged revision is the collector's; a remover's one request after its
+  after its commit, so a stalled writer's release is refused, its commit
+  stands until a later one replaces it and the replaced revision is the
+  collector's; a remover's one request after its
   retirement names the revision it retired, which no successor's commit
   can name again. Every step that touches a prefix reads the row as the
   holder's first, and the release is refused when the token was taken
-  meanwhile, so a stall is never reported as success.
+  meanwhile, so a stall never gives back another writer's draft.
 
   A crash before step 3 publishes nothing: readers keep the previous
   revision, or no unit. A writer that dies between steps 3 and 4 has
@@ -669,6 +670,13 @@ defmodule Arca.Overlay do
   # of a unit at a time in this server, from its lease take to its release.
   # The lock names the unit's CYFR as well as its athanor: two CYFRs may
   # hold the same athanor id, and one's writer never holds the other's.
+  # Each acquisition is its own requester, so the lock is not re-entrant: a
+  # write nested inside a write of the same unit, in the same process, is
+  # refused as running rather than taking the outer writer's draft, and
+  # holding the lock proves that no other live writer of this server is
+  # inside its section — what lets a draft of this server's own activation
+  # go (`Arca.StorageUnits.register_draft/4`). `:global` still releases the
+  # lock when the holding process dies, whatever its requester.
   # The lock is never waited for: a unit whose lock is held is another
   # writer's, running now, `{:error, :unit_busy}`, the answer the row gives
   # for a live draft, so a holder stalled inside its section — a token even
@@ -677,7 +685,7 @@ defmodule Arca.Overlay do
   # released with it; no transaction waits on it.
   defp fenced(%Prima.Actor{instance: %Prima.Instance{id: cyfr}, athanor_id: athanor}, unit, fun)
        when is_function(fun, 0) do
-    id = {{__MODULE__, cyfr, athanor, unit}, self()}
+    id = {{__MODULE__, cyfr, athanor, unit}, make_ref()}
 
     if :global.set_lock(id, [node()], 0) do
       try do
@@ -1600,11 +1608,12 @@ defmodule Arca.Overlay do
   slot (`Arca.StorageUnits.stamped_commit/6`) — in each case nothing
   is published and the staged objects are removed. `{:error, :outcome_unknown}` from the commit leaves the
   staged objects where they are: the outcome is unknown.
-  `{:error, :stale_writer}` after the commit is a writer whose draft was
-  taken between its commit and its release — by another writer once the
-  token outlived the draft's lifetime or its server's slot or claim was
-  read as lost, or by the collector giving back a draft that looked dead: the row is the taker's, and this revision's
-  objects stay for collection.
+  Once the commit has landed the write answers as landed, whatever became
+  of its draft afterwards: a release refused because another writer or the
+  collector took the draft between the commit and the release is logged,
+  and the committed revision stands until a later commit replaces it.
+  `{:error, :stale_writer}` is a writer whose draft was taken before its
+  commit: nothing of the write was kept.
   """
   @spec commit_unit(Prima.Actor.t(), Arca.Storage.path(), commit_source(), keyword()) ::
           {:ok, [Arca.Storage.path()]} | {:error, term()}
@@ -2263,11 +2272,12 @@ defmodule Arca.Overlay do
                identity,
                commit_opts
              ) do
+          # Landed: the write answers as landed whatever became of its draft
+          # since — a release refused because the collector or a taker freed
+          # the draft leaves the commit standing, and `release/5` reports it.
           {:committed, generation} ->
-            with {:served, ^revision, ^generation} <-
-                   release(actor, loc, token, revision, fn -> {:ok, generation} end) do
-              {:served, revision, generation, Enum.map(manifest, &elem(&1, 0))}
-            end
+            _released_or_lost = release(actor, loc, token, revision, fn -> {:ok, generation} end)
+            {:served, revision, generation, Enum.map(manifest, &elem(&1, 0))}
 
           {:error, :outcome_unknown} = unknown ->
             unknown

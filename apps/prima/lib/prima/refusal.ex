@@ -1077,13 +1077,15 @@ defmodule Prima.Refusal do
 
   # What a unit write refused, and what the caller does about it. A
   # write that is gone holds nothing (`Arca.StorageUnits.register_draft/4`),
-  # so a unit held is held by a write running now; a write whose hold
-  # was taken from it published nothing a reader keeps.
+  # so a unit held is held by a write running now. A write whose hold was
+  # taken before its commit kept nothing; one whose commit landed answers
+  # as landed (`Arca.Overlay.commit_unit/4`), never with this.
   defp row(:unit_busy),
     do: {:conflict, "Another write to this unit is running now; try again when it finishes"}
 
   defp row(:stale_writer),
-    do: {:conflict, "Another write took this unit over before this one finished — try again"}
+    do:
+      {:conflict, "This write lost its hold on the unit before it landed; nothing of it was kept"}
 
   defp row(:stale_revision),
     do: {:conflict, "Another write to this unit landed first — read it again and retry"}

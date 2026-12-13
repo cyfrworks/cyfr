@@ -126,6 +126,66 @@ defmodule Arca.UnitHolderKilledTest do
     assert {:ok, "V2"} = Arca.get(actor, @wasm)
   end
 
+  test "a publication whose source throws or exits gives its draft back on the way out", %{
+    actor: actor
+  } do
+    assert {:ok, _} = commit(actor)
+
+    assert :hello == catch_throw(commit(actor, fn -> throw(:hello) end))
+    assert %StorageUnit{state: "committed", draft_writer_token: nil} = row(actor)
+
+    assert :goodbye == catch_exit(commit(actor, fn -> exit(:goodbye) end))
+    assert %StorageUnit{state: "committed", draft_writer_token: nil} = row(actor)
+    assert {:ok, "V1"} = Arca.get(actor, @wasm)
+  end
+
+  test "a write nested inside a write of the same unit is refused as running, and the outer " <>
+         "write lands",
+       %{actor: actor} do
+    parent = self()
+
+    outer =
+      commit(actor, fn ->
+        send(parent, {:nested, commit(actor, "nested")})
+        {:ok, "outer"}
+      end)
+
+    assert_receive {:nested, {:error, :unit_busy}}, 10_000
+    assert {:ok, _written} = outer
+    assert {:ok, "outer"} = Arca.get(actor, @wasm)
+
+    # A nested create is answered by the row, and another process is still
+    # refused while the outer writer runs.
+    again =
+      commit(actor, fn ->
+        created = create(actor)
+        other = Task.async(fn -> commit(actor, "other") end) |> Task.await(10_000)
+        send(parent, {:inside, created, other})
+        {:ok, "again"}
+      end)
+
+    assert_receive {:inside, {:error, :exists}, {:error, :unit_busy}}, 10_000
+    assert {:ok, _written} = again
+    assert {:ok, "again"} = Arca.get(actor, @wasm)
+  end
+
+  test "a write whose draft the collector cleared after its commit answers as landed", %{
+    actor: actor
+  } do
+    parent = self()
+    {holder, monitor} = park_after_commit(actor, fn -> send(parent, {:answer, commit(actor)}) end)
+    assert %StorageUnit{draft_writer_token: "wrt_" <> _} = row(actor)
+
+    later = DateTime.add(Arca.ServerMetaStorage.now!(), 48, :hour)
+    assert {:ok, %{collected: 1}} = Arca.StorageGC.sweep(actor, now: later)
+    assert %StorageUnit{state: "committed", draft_writer_token: nil} = row(actor)
+
+    send(holder, :continue)
+    assert_receive {:answer, {:ok, _written}}, 10_000
+    assert_receive {:DOWN, ^monitor, :process, ^holder, :normal}, 10_000
+    assert {:ok, "V1"} = Arca.get(actor, @wasm)
+  end
+
   test "a killed publication holder releases its node lock and its committed revision is " <>
          "released by repair at once",
        %{actor: actor} do
@@ -260,6 +320,16 @@ defmodule Arca.UnitHolderKilledTest do
       @unit,
       {:files, [{["cyfr-manifest.json"], ~s({"v":1})}, {["reagent.wasm"], wasm}]},
       cap: :exempt
+    )
+  end
+
+  defp create(actor) do
+    Arca.Overlay.commit_unit(
+      actor,
+      @unit,
+      {:files, [{["cyfr-manifest.json"], ~s({"v":1})}, {["reagent.wasm"], "created"}]},
+      cap: :exempt,
+      if_absent: true
     )
   end
 

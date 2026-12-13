@@ -41,7 +41,7 @@ defmodule Prima.GuestErrorTest do
     # a person at the console are told the same thing; the parity is held
     # by `Sanctum.Gate.ErrorRenderersTest`.
     assert GuestError.render(:unit_busy) =~ "is running now"
-    assert GuestError.render(:stale_writer) =~ "took this unit over"
+    assert GuestError.render(:stale_writer) =~ "nothing of it was kept"
     assert GuestError.render(:stale_revision) =~ "landed first"
     assert GuestError.render(:missing_unit) =~ "removed"
     assert GuestError.render(:invalid_objects) =~ "nothing was published"
