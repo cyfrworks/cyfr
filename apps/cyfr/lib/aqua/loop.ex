@@ -488,21 +488,45 @@ defmodule Aqua.Loop do
   and the turn's holder on this boot as `abort/4` stops them, then the
   child execution and the in-process catalog handler of each step in
   `steps`, the ones it had dispatched. Storage settled those steps and
-  wrote the end; nothing here writes the turn. The first failure is
-  answered after every step was tried.
+  wrote the end; nothing here writes the turn. Each is stopped on its
+  own, whatever the one before answered: a holder whose stop cannot be
+  confirmed skips no step's handler, and a step's child that cannot be
+  cancelled skips not its handler. A stop that exits (a server's call
+  timing out) is a failure answered, never the caller's exit. The first
+  failure is answered after every part was tried.
   """
   @spec abort_ended(Context.t(), String.t(), [map()], (-> term())) :: :ok | {:error, term()}
   def abort_ended(%Context{} = ctx, turn_id, steps, stop \\ fn -> :ok end)
       when is_binary(turn_id) and is_list(steps) and is_function(stop, 0) do
-    with :ok <- stop_harness(ctx.instance, turn_id),
-         :ok <- stop_aborted(stop, holder(ctx.instance, turn_id)) do
-      Enum.reduce(steps, :ok, fn step, result ->
-        case cancel_dispatched(ctx, %{id: turn_id}, step) do
-          :ok -> result
-          error -> if result == :ok, do: error, else: result
-        end
-      end)
-    end
+    parts =
+      [
+        fn -> stop_harness(ctx.instance, turn_id) end,
+        fn -> stop_aborted(stop, holder(ctx.instance, turn_id)) end
+      ] ++
+        Enum.flat_map(steps, fn step ->
+          [
+            fn -> cancel_aborted_child(ctx, cancellable(step)) end,
+            fn -> cancel_handler(ctx, %{id: turn_id}, step) end
+          ]
+        end)
+
+    Enum.reduce(parts, :ok, fn part, result ->
+      case stopped_part(part) do
+        :ok -> result
+        error -> if result == :ok, do: error, else: result
+      end
+    end)
+  end
+
+  defp stopped_part(part) do
+    part.()
+  catch
+    :exit, reason -> {:error, {:exit, reason}}
+  end
+
+  defp cancel_handler(ctx, turn, step) do
+    Aqua.Ops.cancel_call(ctx.instance, handle(turn, step))
+    :ok
   end
 
   defp stop_aborted(stop, holder) do

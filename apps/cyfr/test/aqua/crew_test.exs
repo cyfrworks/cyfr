@@ -1959,6 +1959,49 @@ defmodule Aqua.CrewTest do
     assert answer.not_stopped == []
   end
 
+  # The holder's stop cannot be confirmed (its loop and the worker server
+  # held): the call's handler is still stopped on its own, and the turn is
+  # answered unconfirmed, never stopped.
+  test "a delete whose holder's stop times out still stops the call's handler, " <>
+         "the turn answered unconfirmed",
+       %{ctx: ctx, room: room} do
+    %{child: child, handler: handler, turn_id: turn_id, loop: loop} = held_call!(ctx, room)
+    handler_ref = Process.monitor(handler)
+    true = :erlang.suspend_process(loop)
+    :ok = :sys.suspend(Aqua.Loop.Worker, 5_000)
+
+    result =
+      try do
+        deleting(ctx, child)
+      after
+        :ok = :sys.resume(Aqua.Loop.Worker, 5_000)
+        if Process.alive?(loop), do: :erlang.resume_process(loop)
+      end
+
+    assert {:ok, %{not_stopped: [^turn_id], stopped: []}} = result
+    assert_receive {:DOWN, ^handler_ref, :process, ^handler, :cancelled}, 5_000
+  end
+
+  # The catalog's cancel times out after the commit: the deleting caller
+  # answers the turn unconfirmed rather than exiting.
+  test "a delete whose catalog cancel times out answers the turn unconfirmed",
+       %{ctx: ctx, room: room} do
+    %{child: child, turn_id: turn_id} = held_call!(ctx, room)
+    :ok = :sys.suspend(Sanctum.RunningTasks, 5_000)
+
+    result =
+      try do
+        deleting(ctx, child)
+      catch
+        :exit, reason -> {:exit, reason}
+      after
+        :ok = :sys.resume(Sanctum.RunningTasks, 5_000)
+      end
+
+    assert {:error, :not_found} = Tape.thread(ctx, child.id)
+    assert {:ok, %{not_stopped: [^turn_id], stopped: []}} = result
+  end
+
   # A member's turn held at a dispatched catalog call, `before` run first
   # (an earlier job of the member's, whose answer Aqua's turn in the room
   # takes, say). The call is held until the test ends: the cases' order
