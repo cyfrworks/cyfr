@@ -65,54 +65,6 @@ defmodule Compendium.OCI.CacheTest do
     end
   end
 
-  describe "the entitlement memo" do
-    setup do
-      {:ok, registry: "memo-#{System.unique_integer([:positive])}.example"}
-    end
-
-    test "is one credential's, for one repository", %{registry: registry} do
-      refute Cache.entitled?(SuiteBoot.instance(), "cred_a", registry, "alice/r/x")
-      assert :ok = Cache.entitle(SuiteBoot.instance(), "cred_a", registry, "alice/r/x")
-      assert Cache.entitled?(SuiteBoot.instance(), "cred_a", registry, "alice/r/x")
-
-      refute Cache.entitled?(SuiteBoot.instance(), "cred_b", registry, "alice/r/x")
-      refute Cache.entitled?(SuiteBoot.instance(), "anonymous", registry, "alice/r/x")
-      refute Cache.entitled?(SuiteBoot.instance(), "cred_a", registry, "alice/r/y")
-      refute Cache.entitled?(SuiteBoot.instance(), "cred_a", "other.example", "alice/r/x")
-    end
-
-    test "is forgotten when the registry refuses", %{registry: registry} do
-      :ok = Cache.entitle(SuiteBoot.instance(), "cred_a", registry, "alice/r/x")
-      :ok = Cache.entitle(SuiteBoot.instance(), "cred_b", registry, "alice/r/x")
-      assert :ok = Cache.forget_entitlement(SuiteBoot.instance(), "cred_a", registry, "alice/r/x")
-
-      refute Cache.entitled?(SuiteBoot.instance(), "cred_a", registry, "alice/r/x")
-      assert Cache.entitled?(SuiteBoot.instance(), "cred_b", registry, "alice/r/x")
-    end
-
-    test "stands for five minutes and is never written to storage", %{registry: registry} do
-      before = System.monotonic_time(:millisecond)
-      :ok = Cache.entitle(SuiteBoot.instance(), "cred_a", registry, "alice/r/x")
-      later = System.monotonic_time(:millisecond)
-
-      assert [{_key, true, expires_at}] =
-               :ets.match_object(
-                 Arca.Cache.table_name(),
-                 {{:oci_entitlement, registry, :_, :_}, :_, :_}
-               )
-
-      # Five minutes from the write, which the two clock reads bracket:
-      # they may fall in different milliseconds.
-      assert expires_at in (before + 300_000)..(later + 300_000)
-
-      refute Arca.exists?(Prima.Actor.system(SuiteBoot.instance()), [
-               "cache",
-               "oci",
-               "entitlements"
-             ])
-    end
-  end
-
   describe "layout" do
     test "the cache lives under a global root — never a tenant's tree" do
       content = "layout-witness"

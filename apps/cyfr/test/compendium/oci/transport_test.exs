@@ -171,7 +171,7 @@ defmodule Compendium.OCI.TransportTest do
       end
     end
 
-    test "a stored token is sent as the bearer", %{ctx: ctx} do
+    test "a push carries the stored token as the bearer", %{ctx: ctx} do
       :ok =
         Compendium.Registry.CredentialStore.put_push_token(
           ctx,
@@ -183,18 +183,56 @@ defmodule Compendium.OCI.TransportTest do
 
       stub(authorization(self()))
 
-      assert {:ok, 200, _headers, ""} =
-               Transport.request_url(ctx, :get, @url, @registry, @repository)
+      for method <- [:post, :put] do
+        assert {:ok, 200, _headers, ""} =
+                 Transport.request_url(ctx, method, @url, @registry, @repository)
 
-      assert_received {:authorization, ["Bearer cyfr_pt_transport"]}
-      assert attempts() == 1
+        assert_received {:authorization, ["Bearer cyfr_pt_transport"]}
+      end
+
+      assert attempts() == 2
     end
 
-    test "a caller with no stored token is sent anonymously", %{ctx: ctx} do
+    # The registry serves every read with no token, and refuses one whose
+    # token no longer stands: a read sends the stored token never.
+    test "a read carries no token, though one is stored", %{ctx: ctx} do
+      :ok =
+        Compendium.Registry.CredentialStore.put_push_token(
+          ctx,
+          @registry,
+          "testns",
+          "cyfr_pt_transport",
+          "personal"
+        )
+
+      stub(authorization(self()))
+
+      for method <- [:get, :head] do
+        assert {:ok, 200, _headers, _body} =
+                 Transport.request_url(ctx, method, @url, @registry, @repository)
+
+        assert_received {:authorization, []}
+      end
+
+      assert attempts() == 2
+    end
+
+    test "a read reads no credential: a stored token that does not open stops none", %{ctx: ctx} do
+      plant!(ctx, ~s({"type":"push_token","token":""}))
       stub(authorization(self()))
 
       assert {:ok, 200, _headers, ""} =
                Transport.request_url(ctx, :get, @url, @registry, @repository)
+
+      assert_received {:authorization, []}
+      assert attempts() == 1
+    end
+
+    test "a push by a caller with no stored token is sent anonymously", %{ctx: ctx} do
+      stub(authorization(self()))
+
+      assert {:ok, 200, _headers, ""} =
+               Transport.request_url(ctx, :put, @url, @registry, @repository)
 
       assert_received {:authorization, []}
       assert attempts() == 1
@@ -221,23 +259,25 @@ defmodule Compendium.OCI.TransportTest do
     end
 
     @tag :capture_log
-    test "a stored token that does not open refuses before anything is sent", %{ctx: ctx} do
+    test "a stored token that does not open refuses a push before anything is sent",
+         %{ctx: ctx} do
       stub(fn conn -> Plug.Conn.send_resp(conn, 200, "never reached") end)
       plant!(ctx, ~s({"type":"push_token","token":""}))
 
       assert {:error, {:corrupt, :registry_credential}} =
-               Transport.request_url(ctx, :get, @url, @registry, @repository)
+               Transport.request_url(ctx, :put, @url, @registry, @repository)
 
       assert attempts() == 0
     end
 
     @tag :capture_log
-    test "a credential store that cannot answer refuses at once, never retried", %{ctx: ctx} do
+    test "a credential store that cannot answer refuses a push at once, never retried",
+         %{ctx: ctx} do
       stub(fn conn -> Plug.Conn.send_resp(conn, 200, "never reached") end)
       Arca.Repo.query!("ALTER TABLE registry_tokens RENAME TO registry_tokens_unavailable")
 
       assert {:error, %Errors{reason: :registry_unavailable} = err} =
-               Transport.request_url(ctx, :get, @url, @registry, @repository)
+               Transport.request_url(ctx, :put, @url, @registry, @repository)
 
       assert err.detail == %{credential_store: :unavailable}
 

@@ -7,11 +7,13 @@ defmodule Compendium.OCI.Auth do
 
   Uses opaque push tokens for the configured registry, either cyfr.run
   or a self-deployed instance. Credentials are scoped by user and namespace.
+  Only a push carries one (`Compendium.OCI.Transport`): the registry serves
+  every read without a token.
 
   Authentication flow:
 
   1. Client resolves the per-namespace push token from `CredentialStore`.
-  2. Client emits `Authorization: Bearer <cyfr_pt_...>` on every request.
+  2. Client emits `Authorization: Bearer <cyfr_pt_...>` on every push request.
   3. On 401 to a push, the stored token is removed and the push refuses
      `registry_token_missing`, naming the Registry page's sync; there is no
      automatic refresh.
@@ -27,7 +29,7 @@ defmodule Compendium.OCI.Auth do
   alias Sanctum.RegistryCredentials
 
   @doc """
-  Build authorization headers for an OCI registry request.
+  Build authorization headers for a push to an OCI registry.
 
   Returns bearer headers for the caller's push token, `[]` when the
   caller has none (an anonymous request), a `:registry_unavailable`
@@ -59,9 +61,8 @@ defmodule Compendium.OCI.Auth do
   @doc """
   The key of the credential `headers` carry: the SHA-256 of their
   authorization header, or `"anonymous"` when they carry none. It names a
-  credential without holding it: the OCI cache memoizes entitlement under
-  it, and a refused push compares the stored token's key with the one the
-  refused request carried (`push_token_key/1`).
+  credential without holding it: a refused push compares the stored
+  token's key with the one the refused request carried (`push_token_key/1`).
   """
   @spec credential_key([{String.t(), String.t()}]) :: String.t()
   def credential_key(headers) when is_list(headers) do
