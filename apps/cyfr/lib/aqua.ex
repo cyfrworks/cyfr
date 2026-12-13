@@ -45,8 +45,8 @@ defmodule Aqua do
     shared thread you sit in.
   - `Aqua.Notes` — what somebody chose to keep out of a thread: the
     athanor's pinned page and its filed pile, surviving the tape.
-  - `Aqua.RoomExcerpt` — what the person has open beside the thread, read
-    for the turn as quoted material.
+  - `Aqua.RoomExcerpt` — a shared thread's lines, read for the person's
+    Aqua by its tool (`threads.read`, `threads.search`) as quoted material.
   - `Aqua.Attachments` — chat attachment refs and blobs.
   - `Aqua.Ops` — the single seam onto the gate's dispatch
     (`Aqua.ToolSeamTest` keeps it the only one).
@@ -366,9 +366,20 @@ defmodule Aqua do
   @spec stream_activity(Aqua.Loop.Stream.t()) :: [Aqua.Loop.Stream.activity_entry()]
   defdelegate stream_activity(stream), to: Aqua.Loop.Stream, as: :activity
 
-  @doc "The shared thread open beside a thread, read as quoted material (`Aqua.RoomExcerpt.read/2`)."
-  @spec room_excerpt(Context.t(), Aqua.RoomExcerpt.room()) :: {:ok, String.t()} | {:error, term()}
-  defdelegate room_excerpt(ctx, room), to: Aqua.RoomExcerpt, as: :read
+  @doc """
+  The shared thread each of `turn_ids`' questions was asked beside, by
+  turn id, for the turns of the person's athanor that have one
+  (`Aqua.Tape.asked_beside/1`): where a line's Paste goes by default.
+  """
+  @spec asked_beside(Context.t(), [String.t()]) :: %{String.t() => String.t()}
+  def asked_beside(%Context{} = ctx, turn_ids) when is_list(turn_ids) do
+    for id <- Enum.uniq(turn_ids),
+        is_binary(id),
+        {:ok, turn} <- [Aqua.Tape.turn(ctx, id)],
+        %{"shared_thread_id" => beside} <- [Aqua.Tape.asked_beside(turn)],
+        into: %{},
+        do: {id, beside}
+  end
 
   # ---------------------------------------------------------------------------
   # Aqua's files, as the console reads them

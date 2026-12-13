@@ -188,7 +188,8 @@ defmodule Aqua.ProgramTest do
             sent_by: "aqua",
             addressee: "claude-code",
             status: "pending",
-            content: "Review the plan."
+            content: "Review the plan.",
+            payload: %{"from_turn" => Cyfr.Test.Asking.turn!(ctx)}
           },
           request: %{
             member: "claude-code",
@@ -213,7 +214,7 @@ defmodule Aqua.ProgramTest do
       # The person speaks to Aqua: a post in the member's thread joins no
       # job and writes nothing.
       assert {:error, :not_addressable} =
-               Aqua.Runner.send_message(ctx, child.id, "Include PAPAYA.")
+               Aqua.Runner.send_message(ctx, child.id, "Include PAPAYA.", :no_chat, [])
 
       id = turn.id
       assert {:ok, [%{id: ^id}]} = Tape.open_turns(ctx, child.id)
@@ -316,7 +317,8 @@ defmodule Aqua.ProgramTest do
             sent_by: "aqua",
             addressee: "claude-code",
             status: "pending",
-            content: "Review the plan."
+            content: "Review the plan.",
+            payload: %{"from_turn" => Cyfr.Test.Asking.turn!(ctx)}
           },
           request: %{
             member: "claude-code",
@@ -742,7 +744,9 @@ defmodule Aqua.ProgramTest do
       assert system =~ @handling
 
       # The person answers Aqua, and Aqua hands their words to the member.
-      {:ok, %{turn_id: answered}} = Aqua.Runner.send_message(ctx, room.id, "PostgreSQL")
+      {:ok, %{turn_id: answered}} =
+        Aqua.Runner.send_message(ctx, room.id, "PostgreSQL", :no_chat, [])
+
       await_turn!(ctx, answered, "completed")
       assert {:ok, %{"applied" => 1}} = Aqua.Crew.drain(Instances.a(), ctx.athanor_id)
       assert [child.id] == Enum.map(Arca.ThreadStorage.children(actor, room.id), & &1.id)
@@ -915,7 +919,8 @@ defmodule Aqua.ProgramTest do
             sent_by: "aqua",
             addressee: "claude-code",
             status: "pending",
-            content: "Tidy the notes."
+            content: "Tidy the notes.",
+            payload: %{"from_turn" => Cyfr.Test.Asking.turn!(ctx)}
           },
           request: %{
             member: "claude-code",
@@ -2101,39 +2106,31 @@ defmodule Aqua.ProgramTest do
     end
   end
 
-  describe "a shared thread the person ticked" do
-    test "reaches the program after the text of the post that opened the turn, as the " <>
-           "API request carries it, and no later post",
+  describe "the chat a question was asked beside" do
+    test "is named to the program after the text of the post that opened the turn, as the " <>
+           "API request carries it, with nothing of the chat read into it, and no later post names it",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       {:ok, beside} = Sanctum.SharedThreads.create(Instances.a(), ctx.user_id, "Beside")
       {:ok, _} = Sanctum.SharedThreads.post(Instances.a(), ctx.user_id, beside.id, "ROOM-LINE")
       room = %{"shared_thread_id" => beside.id, "title" => "Beside"}
 
-      turn = ticked!(ctx, thread, row, "what did they say?", room)
+      turn = beside!(ctx, thread, row, "what did they say?", room)
       loop = run(ctx, turn)
       started!(fake, row)
 
       post = sent()
       [input] = inputs(ctx, turn)
 
-      # The one excerpt, read under the person's own seat, in the one
-      # block the API path places last in its request: after its heading,
-      # in the outside frame the thread's mark closes, since what other
-      # people wrote is outside material.
-      {:ok, excerpt} =
-        Aqua.RoomExcerpt.read(ctx, %{shared_thread_id: beside.id, title: "Beside"})
-
-      assert excerpt =~ "ROOM-LINE"
-      mark = Aqua.Reader.mark(Instances.a(), thread.id)
-
-      framed =
-        "## Read from a shared thread\n\n⟦#{mark} outside shared thread⟧\n" <>
-          excerpt <> "\n⟦#{mark} end⟧"
+      named =
+        "CYFR: this question was asked beside the shared thread #{beside.id}; " <>
+          "threads reads only that thread for it."
 
       assert post ==
                with_facts(
-                 posted(input, turn, "what did they say?", [%{"type" => "text", "text" => framed}])
+                 posted(input, turn, "what did they say?", [%{"type" => "text", "text" => named}])
                )
+
+      refute Jason.encode!(post) =~ "ROOM-LINE"
 
       say(fake, row, accepted(input))
       committed!(ctx, thread, 4)
@@ -2147,7 +2144,7 @@ defmodule Aqua.ProgramTest do
       assert :completed = Task.await(loop, 30_000)
     end
 
-    test "reaches nothing when the person did not tick it",
+    test "is none for a question asked beside no chat",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       {:ok, beside} = Sanctum.SharedThreads.create(Instances.a(), ctx.user_id, "Beside")
       {:ok, _} = Sanctum.SharedThreads.post(Instances.a(), ctx.user_id, beside.id, "ROOM-LINE")
@@ -2160,31 +2157,7 @@ defmodule Aqua.ProgramTest do
       [input] = inputs(ctx, turn)
       assert post == with_facts(posted(input, turn, "what did they say?"))
       refute Jason.encode!(post) =~ "ROOM-LINE"
-
-      say(fake, row, accepted(input))
-      say(fake, row, idle(turn, [input.id]))
-      assert :completed = Task.await(loop, 30_000)
-    end
-
-    test "that the person holds no seat in reaches nothing",
-         %{ctx: ctx, thread: thread, row: row, fake: fake} do
-      other = Arca.Test.Shares.person!()
-      {:ok, foreign} = Sanctum.SharedThreads.create(Instances.a(), other.id, "Not theirs")
-      {:ok, _} = Sanctum.SharedThreads.post(Instances.a(), other.id, foreign.id, "FOREIGN-LINE")
-
-      turn =
-        ticked!(ctx, thread, row, "what did they say?", %{
-          "shared_thread_id" => foreign.id,
-          "title" => "Not theirs"
-        })
-
-      loop = run(ctx, turn)
-      started!(fake, row)
-
-      post = sent()
-      [input] = inputs(ctx, turn)
-      assert post == with_facts(posted(input, turn, "what did they say?"))
-      refute Jason.encode!(post) =~ "FOREIGN-LINE"
+      refute Jason.encode!(post) =~ "asked beside"
 
       say(fake, row, accepted(input))
       say(fake, row, idle(turn, [input.id]))
@@ -6526,7 +6499,9 @@ defmodule Aqua.ProgramTest do
       row = brain_row!(ctx, "claude")
       ctx = %{ctx | origin: :interactive}
 
-      assert {:ok, %{turn_id: first}} = Aqua.Runner.send_message(ctx, thread.id, "first")
+      assert {:ok, %{turn_id: first}} =
+               Aqua.Runner.send_message(ctx, thread.id, "first", :no_chat, [])
+
       started!(fake, row)
       _post = sent()
       [input] = inputs(ctx, %{id: first})
@@ -6539,7 +6514,7 @@ defmodule Aqua.ProgramTest do
       assert {:ok, %{status: "completed"}} = Tape.turn(ctx, first)
 
       assert {:ok, %{admitted: :turn, turn_id: second}} =
-               Aqua.Runner.send_message(ctx, thread.id, "second")
+               Aqua.Runner.send_message(ctx, thread.id, "second", :no_chat, [])
 
       assert second != first
       refute_receive {:session, "open", _wire, _fields}, 500
@@ -9416,9 +9391,9 @@ defmodule Aqua.ProgramTest do
     steer
   end
 
-  # A turn on the program whose sender ticked the shared thread `room`
-  # (`Aqua.Runner.send_message/4`'s `:room`).
-  defp ticked!(ctx, thread, row, text, room) do
+  # A turn on the program whose question was asked beside the shared thread `room`
+  # (`Aqua.Runner.send_message/5`'s `:room`).
+  defp beside!(ctx, thread, row, text, room) do
     {:ok, %{turn: turn}} =
       Tape.accept(ctx, thread.id, %{
         message: %{author: ctx.user_id, sent_by: "person", content: text},
@@ -9524,7 +9499,7 @@ defmodule Aqua.ProgramTest do
   # loop builds it: its system prompt and tools are what the driver is given.
   defp spec!(ctx, turn) do
     {:ok, turn} = Tape.turn(ctx, turn.id)
-    {:ok, spec} = Aqua.Loop.Turn.build(ctx, turn, excerpt?: false)
+    {:ok, spec} = Aqua.Loop.Turn.build(ctx, turn)
     spec
   end
 
@@ -9739,7 +9714,7 @@ defmodule Aqua.ProgramTest do
   # The person's post opened a turn through the runner, and its program is
   # at work on it.
   defp runner_working!(ctx, thread, row, fake) do
-    assert {:ok, %{turn_id: id}} = Aqua.Runner.send_message(ctx, thread.id, "first")
+    assert {:ok, %{turn_id: id}} = Aqua.Runner.send_message(ctx, thread.id, "first", :no_chat, [])
     started!(fake, row)
     _post = sent()
     [input] = inputs(ctx, %{id: id})
@@ -9751,7 +9726,13 @@ defmodule Aqua.ProgramTest do
   # A line of another origin is never a steer: its own turn, queued.
   defp queued!(ctx, thread) do
     assert {:ok, %{admitted: :turn, turn_id: id}} =
-             Aqua.Runner.send_message(%{ctx | origin: :programmatic}, thread.id, "second")
+             Aqua.Runner.send_message(
+               %{ctx | origin: :programmatic},
+               thread.id,
+               "second",
+               :no_chat,
+               []
+             )
 
     id
   end

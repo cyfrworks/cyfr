@@ -116,6 +116,7 @@ defmodule Aqua.Steps do
     {"threads", "page"} => "Placed a shared thread's page",
     {"threads", "put"} => "Wrote a thread's state",
     {"threads", "read"} => "Read a shared thread",
+    {"threads", "search"} => "Searched a shared thread",
     {"threads", "state"} => "Read a thread's state",
     {"notes", "keep"} => "Kept a note",
     {"notes", "pin"} => "Wrote the about-you page",

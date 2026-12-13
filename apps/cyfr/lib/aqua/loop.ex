@@ -93,8 +93,7 @@ defmodule Aqua.Loop do
   (`Aqua.Reader.join/5`, `Arca.TurnStorage.join_read/3`), which reads
   them again as they stand, says which the turn is handed, and records
   the threads those depend on. A call's result closes with the threads
-  it carries (`Aqua.Loop.Policy.threads_of/3`). The room excerpt is the
-  athanor's own members' words and joins nothing.
+  it carries (`Aqua.Loop.Policy.threads_of/3`).
 
   A model, hand or launched child's read threads join its turn when its
   step closes, before anything of its answer is used — a model's before
@@ -358,7 +357,7 @@ defmodule Aqua.Loop do
   # is mid-turn; the runner ends it with the same sentence as its error. A
   # spec that cannot be built gives the slot back.
   defp rebuilt(ctx, slot, turn) do
-    case Turn.build(ctx, turn, excerpt?: false) do
+    case Turn.build(ctx, turn) do
       {:ok, spec} ->
         {:ok, spec}
 

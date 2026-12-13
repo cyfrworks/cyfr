@@ -845,17 +845,6 @@ defmodule Aqua.Tape do
         fence: turn.fence
       })
 
-  @doc "Record what a model request left out (`[\"room_excerpt\"]`) or its digest."
-  @spec mark_excluded(Context.t(), turn(), step(), map()) ::
-          {:ok, non_neg_integer()} | {:error, term()}
-  def mark_excluded(%Context{} = ctx, turn, step, attrs),
-    do:
-      TurnStorage.update_step(
-        Sanctum.Context.actor(ctx),
-        step.id,
-        Map.put(attrs, :fence, turn.fence)
-      )
-
   # ---------------------------------------------------------------------------
   # The crew
   # ---------------------------------------------------------------------------
@@ -1211,6 +1200,83 @@ defmodule Aqua.Tape do
   @doc "One turn, re-read."
   @spec turn(Context.t(), String.t()) :: {:ok, turn()} | {:error, term()}
   def turn(%Context{} = ctx, turn_id), do: TurnStorage.get(Sanctum.Context.actor(ctx), turn_id)
+
+  @doc """
+  The shared thread a turn's question was asked beside, as its send
+  bound it into the turn's options (`Aqua.Runner.send_message/5`'s
+  `:room`): `%{"shared_thread_id" => id, "title" => title}`, or nil for a
+  question asked outside any chat. The one reading of it: what the
+  turn's `threads` reads address (`Aqua.Providers.Thread`), what the
+  turn is told (`Aqua.Loop.Turn`), whether a send steers it
+  (`Aqua.Runner`) and the chat a line's Paste names
+  (`PrismWeb.ThreadPaneLive`).
+  """
+  @spec asked_beside(turn() | nil) :: %{String.t() => String.t()} | nil
+  defdelegate asked_beside(turn), to: TurnStorage
+
+  @typedoc """
+  The shared threads a turn's tool calls may address: the one chat its
+  question, or the work it continues, was asked beside, or none asked
+  beside at all (`Aqua.Providers.Thread.seated/3`). Every send of a turn
+  states one (`Aqua.Runner.send_message/5`).
+  """
+  @type reach :: :no_chat | {:beside, %{String.t() => String.t()}}
+
+  @doc """
+  The reach a send continuing earlier work states (`t:reach/0`),
+  read from the work's stored cause, the one reading every such sender
+  asks:
+
+    * `{:turn, id}`: the turn's own (`asked_beside/1`), beside no chat
+      where it was asked beside none;
+    * `{:request, row}`: a crew request's, its asking turn's (`from_turn`);
+    * `{:opening, row}`: a workspace thread's opening's, the turn that
+      opened it, or beside no chat for one a person opened themself;
+    * `{:workspace, id}`: a workspace thread's, its newest turn's, or with
+      none yet its newest opening's.
+
+  A cause that cannot be read, or names none of these, is an error: the
+  send it was for is refused or held, never sent unbound.
+  """
+  @spec reach(Context.t(), tuple()) :: {:ok, reach()} | {:error, term()}
+  def reach(%Context{} = ctx, {:turn, turn_id}) when is_binary(turn_id) do
+    with {:ok, turn} <- turn(ctx, turn_id) do
+      case asked_beside(turn) do
+        nil -> {:ok, :no_chat}
+        room -> {:ok, {:beside, room}}
+      end
+    end
+  end
+
+  def reach(%Context{} = ctx, {:request, row}) do
+    case payload(row) do
+      %{"from_turn" => turn_id} when is_binary(turn_id) -> reach(ctx, {:turn, turn_id})
+      _no_cause -> {:error, :no_cause}
+    end
+  end
+
+  def reach(%Context{} = ctx, {:opening, %{kind: "opening"} = row}) do
+    case {payload(row), row.author} do
+      {%{"from" => %{"turn" => turn_id}}, _author} when is_binary(turn_id) ->
+        reach(ctx, {:turn, turn_id})
+
+      {_payload, author} when author == ctx.user_id ->
+        {:ok, :no_chat}
+
+      _no_cause ->
+        {:error, :no_cause}
+    end
+  end
+
+  def reach(%Context{} = ctx, {:workspace, workspace_id}) when is_binary(workspace_id) do
+    case TurnStorage.workspace_cause(Sanctum.Context.actor(ctx), workspace_id) do
+      {:ok, {:turn, turn_id}} -> reach(ctx, {:turn, turn_id})
+      {:ok, {:opening, row}} -> reach(ctx, {:opening, row})
+      {:error, _} = refused -> refused
+    end
+  end
+
+  def reach(%Context{}, _cause), do: {:error, :no_cause}
 
   @doc "A turn's read threads as its row stands; a turn that cannot be read holds none."
   @spec turn_threads(Context.t(), String.t()) :: [String.t()]

@@ -349,7 +349,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       ])
 
       {:ok, %{turn_id: soul, message_id: asked}} =
-        Runner.send_message(ctx, daily.id, "make me a moon report")
+        Runner.send_message(ctx, daily.id, "make me a moon report", :no_chat, [])
 
       await_status(ctx, soul, "completed")
 
@@ -2125,5 +2125,68 @@ defmodule Aqua.Providers.WorkspaceTest do
       })
 
     row
+  end
+
+  test "a workspace opened from a question beside a chat, and the turn its report lands in, read only that chat: the person's DM is refused to both",
+       %{ctx: ctx, daily: daily} do
+    other = Cyfr.Test.ShareFixtures.person!("Bo")
+    board = Cyfr.Test.ShareFixtures.thread!([ctx.user_id, other.user.id], "Studio")
+    {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
+    {:ok, _} = Sanctum.SharedThreads.post(Instances.a(), other.user.id, dm.id, "DM-work-8731")
+    beside = %{"shared_thread_id" => board.id, "title" => "Studio"}
+
+    script!([
+      call("w1", "workspace", %{
+        "action" => "open",
+        "title" => "Studio report",
+        "ask" => "What did Bo say?"
+      }),
+      reply("Working on it."),
+      call("w2", "threads", %{"action" => "read", "thread" => dm.id}),
+      call("w3", "workspace", %{
+        "action" => "report",
+        "outcome" => "done",
+        "summary" => "Answered."
+      }),
+      reply("Reported."),
+      call("w4", "threads", %{"action" => "read", "thread" => dm.id}),
+      reply("Work completed.")
+    ])
+
+    {:ok, %{turn_id: first}} =
+      Runner.send_message(
+        ctx,
+        daily.id,
+        "Make me a report on what Bo said",
+        {:beside, beside},
+        []
+      )
+
+    await_status(ctx, first, "completed")
+    [workspace] = Threads.list(actor(ctx), kind: "workspace")
+    assert {:ok, %{"applied" => 1}} = drain(ctx)
+    opening = Enum.find(rows(ctx, workspace.id), &(&1.kind == "opening"))
+    await_status(ctx, opening.turn_id, "completed")
+    assert {:ok, %{"applied" => 1}} = drain(ctx)
+    {:ok, today} = Aqua.Day.current(ctx)
+    report = Enum.find(rows(ctx, today.id), &(&1.kind == "report"))
+    await_status(ctx, report.turn_id, "completed")
+
+    for {id, thread_id} <- [
+          {first, daily.id},
+          {opening.turn_id, workspace.id},
+          {report.turn_id, today.id}
+        ] do
+      {:ok, turn} = Tape.turn(ctx, id)
+      assert Tape.asked_beside(turn) == beside, thread_id
+
+      results =
+        for row <- rows(ctx, thread_id),
+            row.kind == "tool_result",
+            row.turn_id == id,
+            do: row.content
+
+      refute inspect(results) =~ "DM-work-8731", thread_id
+    end
   end
 end

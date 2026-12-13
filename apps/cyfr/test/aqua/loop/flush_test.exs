@@ -119,9 +119,8 @@ defmodule Aqua.Loop.FlushTest do
     assert last["text"] =~ "notes.keep"
   end
 
-  test "a flush in the round that reads the room neither sends nor keeps the room's lines", %{
-    ctx: ctx
-  } do
+  test "a turn asked beside a chat is handed none of its lines: the flush and the chat round name the chat alone, and nothing of it is kept",
+       %{ctx: ctx} do
     # The sender is a person, in their own athanor and in a shared thread
     # beside their own thread.
     {ctx, user} = Sanctum.TestContext.person!(ctx)
@@ -165,7 +164,8 @@ defmodule Aqua.Loop.FlushTest do
       for %{input: %{"function" => @chat}} = call <- ScriptedWorker.calls(), do: call
 
     refute Jason.encode!(flush.input) =~ "ROOM-ONLY-LINE"
-    assert Jason.encode!(chat.input) =~ "ROOM-ONLY-LINE"
+    refute Jason.encode!(chat.input) =~ "ROOM-ONLY-LINE"
+    assert Jason.encode!(chat.input) =~ beside.id
 
     assert {:ok, _record, kept} =
              Arca.ExecutionPayloads.get(Sanctum.Context.actor(ctx), flush.execution_id, "input")

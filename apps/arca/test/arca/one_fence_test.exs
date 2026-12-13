@@ -93,6 +93,8 @@ defmodule Arca.OneFenceTest do
       "a transaction step its callers rescue around: `Arca.ApiKeyStorage.create_key/3` and `Arca.WebhookStorage.create_webhook/3` read a raised unique-index violation as `{:error, :already_exists}`, which `owned/3`'s own rescue would answer `{:error, :database_error}`",
     {"arca/storage_units.ex", "move_pointer/7"} =>
       "a pointer move: the slot and an attempt's claim row verified under the transaction's write lock, the compare in the update's WHERE",
+    {"arca/storage_units.ex", "register_draft/4"} =>
+      "a draft's take: the slot or claim the holder's token names is read, not the caller's, so a dead writer's draft is freed; a writer holding no slot is never refused here, since the commit verifies its own",
     {"arca/storage_units.ex", "stamped_retire/4"} =>
       "a retire under the slot and an attempt's claim row, as a pointer move is"
   }

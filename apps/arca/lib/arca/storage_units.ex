@@ -16,13 +16,25 @@ defmodule Arca.StorageUnits do
 
   The draft is the unit's one write lease: whoever holds it owns every
   transition of the unit — the next commit, its release, its removal —
-  and nobody else may make one until it is given back or has outlived
-  `draft_ttl_ms/0`.
+  and nobody else may make one until it is given back, its writer is
+  gone, or it has outlived `draft_ttl_ms/0`.
+
+  A token names its writer (`new_writer_token/2`): the activation of the
+  server it writes from — the slot's node, owner and generation — and,
+  for a provisioning attempt, the claim's owner and fence. Every writer
+  of a server takes the unit's in-server fence before it takes the draft
+  (`Arca.Overlay`), so a taker holding the fence knows that no live
+  writer of its own activation holds the draft.
 
     1. `register_draft/4` gives the unit's one draft to a writer's token.
-       Another writer is refused while that draft is live — held, and
-       registered within `draft_ttl_ms/0` — so a writer that died cannot
-       hold a unit for longer than that.
+       The draft is free when nobody holds it, when the caller already
+       does, when its token names the caller's own activation, when the
+       store reads the activation or the claim its token names as no
+       longer live (`Arca.ControlPlane.verify_held/1`,
+       `Arca.ProvisioningClaims.hold?/4`), or when it was registered
+       longer ago than `draft_ttl_ms/0`. A token naming a live other
+       writer is refused `:unit_busy`, and so is one naming no writer,
+       which waits out the lifetime.
     2. The writer stages its objects under the revision's prefix
        (`Arca.Storage.UnitLocator.revision_prefix/2`), outside any
        transaction.
@@ -38,15 +50,17 @@ defmodule Arca.StorageUnits do
     4. `release_served/4` is the finish's one short transaction: it gives
        the draft back only while the pointer still names the revision the
        writer served and the token is still the writer's. A writer whose
-       token was taken — it stalled past the draft's lifetime — is told
+       token was taken — it stalled past the draft's lifetime, or the
+       store read its server's slot or its claim as lost — is told
        `:stale_writer` and has published nothing a reader will keep.
 
   A removal takes the same lease: `stamped_retire/4` verifies the
   writing server's slot as a commit does, moves the row to `retiring`
   under a token of its own, the deleter deletes the retired revision's
-  prefix while it holds it, and `finish_retire/4` retires the row. A
-  commit, a registration or another removal against a `retiring` row is
-  refused `:stale_writer` while that token lives.
+  prefix while it holds it, and `finish_retire/4` retires the row. The
+  deleter's token names its writer as any token does. A registration or
+  another removal against a `retiring` row is refused `:unit_busy` while
+  that token's writer lives, and a commit against it `:stale_writer`.
 
   The draft's lifetime is judged on the database's clock
   (`Arca.ServerMetaStorage.now!/0`), as every lease is: the instant a
@@ -54,8 +68,12 @@ defmodule Arca.StorageUnits do
   compared against it.
 
   `abandon_draft/3` gives a draft back without committing: a writer whose
-  revision was refused or whose finish failed hands the unit back
-  through it, and the collector gives back a dead writer's draft.
+  revision was refused, whose finish failed or whose section raised,
+  threw or exited hands the unit back through it at once. A writer
+  killed outright gives nothing back: the next taker frees its draft by
+  the rule of step 1, and the collector gives back a draft no writer
+  comes back to — a server that crashed — once it has outlived the
+  lifetime.
 
   ## The projection generation
 
@@ -108,9 +126,16 @@ defmodule Arca.StorageUnits do
   @spec new_revision() :: String.t()
   def new_revision, do: Prima.UUID7.generate_id("rev")
 
-  @doc "A fresh writer token."
-  @spec new_writer_token() :: String.t()
-  def new_writer_token, do: Prima.UUID7.generate_id("wrt")
+  @doc """
+  A fresh writer token naming its writer: the server as it stands
+  (`Arca.ControlPlane.member_slot/1`), or the provisioning attempt that
+  `:claim` in `opts` names, as `stamped_commit/6` reads them. A server
+  that holds no slot gets none: `{:error, :not_owner}`.
+  """
+  @spec new_writer_token(Prima.Actor.t(), keyword()) :: {:ok, String.t()} | {:error, :not_owner}
+  def new_writer_token(%Prima.Actor{} = actor, opts) when is_list(opts) do
+    with {:ok, writer} <- writer(actor, Keyword.get(opts, :claim)), do: {:ok, token(writer)}
+  end
 
   @doc """
   Give the unit's draft to `writer_token`, answering the row as the writer
@@ -121,23 +146,33 @@ defmodule Arca.StorageUnits do
   and its pointer — readers keep the committed revision while the next is
   staged. A `retired` row becomes a `draft` again with no pointer; the
   journal keeps its earlier commits. So does a `retiring` row whose
-  deleter's token has outlived the draft's lifetime: the deleter is dead,
-  and what it left of the unit is the collector's, and the next commit's
-  to supersede. Registering again with the same token holds, and renews the
-  lease. `{:error, :stale_writer}` when another writer's live draft holds
-  the unit — a commit being staged or finished, or a removal under way.
+  deleter is gone: what it left of the unit is the collector's, and the
+  next commit's to supersede. Registering again with the same token
+  holds, and renews the lease. Whether the draft is free is the write
+  protocol's step 1, judged in this one locking transaction. The caller
+  holds the unit's in-server fence (`Arca.Overlay`): that is what lets a
+  draft of its own activation go. `{:error, :unit_busy}` when another
+  writer's live draft holds the unit — a commit being staged or
+  finished, or a removal under way.
   """
   @spec register_draft(Prima.Actor.t(), String.t(), String.t(), String.t()) ::
-          {:ok, StorageUnit.t()} | {:error, :stale_writer} | refusal()
+          {:ok, StorageUnit.t()} | {:error, :unit_busy} | refusal()
   def register_draft(%Prima.Actor{} = actor, root, unit_key, writer_token)
       when is_binary(root) and is_binary(unit_key) and is_binary(writer_token) and
              writer_token != "" do
     with {:ok, athanor} <- tenant(actor) do
       rescuing_db(actor, "register_draft", fn ->
-        now = Arca.ServerMetaStorage.now!()
-        ensure_row(athanor, root, unit_key, now)
-        take_draft(athanor, root, unit_key, writer_token, now)
-        held_by(fetch(athanor, root, unit_key), writer_token)
+        Arca.Repo.locking_transaction(fn ->
+          now = Arca.ServerMetaStorage.now!()
+          ensure_row(athanor, root, unit_key, now)
+          gone = gone_holder(actor, fetch(athanor, root, unit_key), writer_token)
+          take_draft(athanor, root, unit_key, writer_token, gone, now)
+
+          case fetch(athanor, root, unit_key) do
+            %StorageUnit{draft_writer_token: ^writer_token} = unit -> unit
+            _another_writers -> Arca.Repo.rollback(:unit_busy)
+          end
+        end)
       end)
     end
   end
@@ -162,8 +197,8 @@ defmodule Arca.StorageUnits do
   repair or a removal makes immediately before it touches a revision's
   prefix, under the overlay's node-local fence. `{:error, :stale_writer}`
   when the row is gone or its draft is no longer this writer's: the token
-  was taken after it outlived the draft's lifetime, and the unit is its
-  taker's.
+  was taken after it outlived the draft's lifetime, or by a taker that
+  read its writer as gone, and the unit is its taker's.
   """
   @spec held(Prima.Actor.t(), String.t(), String.t(), String.t()) ::
           {:ok, StorageUnit.t()} | {:error, :stale_writer} | refusal()
@@ -368,7 +403,7 @@ defmodule Arca.StorageUnits do
 
   @doc """
   Begin a unit's removal: one locking transaction that takes the unit's
-  draft under a fresh token — making the row first when the unit never
+  draft under a fresh token naming its writer — making the row first when the unit never
   had one — moves the row to `retiring` — readers see no unit from here
   on — and writes the unit's tombstone, not ready, at a new projection
   generation. Answers `{:retiring, generation, token}`:
@@ -383,8 +418,9 @@ defmodule Arca.StorageUnits do
   lease. A unit that never had a row gets one, as a writer's registration
   would give it, and is taken the same way: it has no revision to
   delete, and a first publication landing meanwhile is refused or
-  refuses the removal. `{:error,
-  :stale_writer}` when another writer's live draft holds the unit — a
+  refuses the removal. A draft is taken by the write protocol's step 1,
+  as a registration takes it. `{:error,
+  :unit_busy}` when another writer's live draft holds the unit — a
   commit being staged or finished, or another removal — and nothing is
   written: the caller asks again once that writer is done.
 
@@ -404,21 +440,21 @@ defmodule Arca.StorageUnits do
   """
   @spec stamped_retire(Prima.Actor.t(), String.t(), String.t(), keyword()) ::
           {:retiring, pos_integer(), String.t()}
-          | {:error, :not_owner | :stale_writer}
+          | {:error, :not_owner | :unit_busy}
           | refusal()
   def stamped_retire(%Prima.Actor{} = actor, root, unit_key, opts \\ [])
       when is_binary(root) and is_binary(unit_key) and is_list(opts) do
     with {:ok, athanor} <- tenant(actor),
          {:ok, writer} <- writer(actor, Keyword.get(opts, :claim)) do
-      token = new_writer_token()
+      token = token(writer)
 
       answer =
         rescuing_db(actor, "retire", fn ->
           Arca.Repo.locking_transaction(fn ->
             unless writes?(actor, writer), do: Arca.Repo.rollback(:not_owner)
 
-            case retire_row(athanor, root, unit_key, token) do
-              :stale_writer -> Arca.Repo.rollback(:stale_writer)
+            case retire_row(actor, athanor, root, unit_key, token) do
+              :unit_busy -> Arca.Repo.rollback(:unit_busy)
               :retiring -> tombstone!(actor, root, unit_key)
             end
           end)
@@ -441,8 +477,9 @@ defmodule Arca.StorageUnits do
   only while the token is still `token` — the retired revision's prefix
   is then deleted, or the delete was refused and left bytes the collector
   or a later drop clears.
-  `{:error, :stale_writer}` when the row is no longer this deleter's: its
-  token outlived the draft's lifetime and a writer took the unit.
+  `{:error, :stale_writer}` when the row is no longer this deleter's: a
+  writer took the unit once the token had outlived the draft's lifetime
+  or named a deleter the store read as gone.
   """
   @spec finish_retire(Prima.Actor.t(), String.t(), String.t(), String.t()) ::
           :ok | {:error, :stale_writer} | refusal()
@@ -533,16 +570,18 @@ defmodule Arca.StorageUnits do
   end
 
   # One conditional update each, so the take is atomic: a draft is free
-  # when nobody holds it, when this writer already does, or when its
-  # holder registered longer ago than the draft lives, on the database's
-  # clock `now` was read from. A retired row, and a retiring one
-  # whose deleter's token has outlived the lifetime, come back as a draft
+  # when nobody holds it, when this writer already does, when it is
+  # `gone`'s, the token of a writer that cannot be running
+  # (`gone_holder/3`), or when its holder registered longer ago than the
+  # draft lives, on the database's clock `now` was read from. A retired
+  # row, and a retiring one whose deleter is gone, come back as a draft
   # with no pointer.
-  defp take_draft(athanor, root, unit_key, writer_token, now) do
+  defp take_draft(athanor, root, unit_key, writer_token, gone, now) do
     free =
       from(u in by_key(where_athanor(StorageUnit, athanor), root, unit_key),
         where:
-          is_nil(u.draft_writer_token) or u.draft_writer_token == ^writer_token or
+          is_nil(u.draft_writer_token) or
+            u.draft_writer_token in ^Enum.reject([writer_token, gone], &is_nil/1) or
             u.updated_at < ^expiry(now)
       )
 
@@ -572,6 +611,82 @@ defmodule Arca.StorageUnits do
   defp held_by(%StorageUnit{draft_writer_token: token} = unit, token), do: {:ok, unit}
   defp held_by(_another_writers_or_gone, _token), do: {:error, :stale_writer}
 
+  # The token of a draft whose writer cannot be running, which a take
+  # frees before the draft's lifetime, read inside the take's locking
+  # transaction: one naming the taker's own activation — the taker holds
+  # the unit's in-server fence, which every writer of its server holds
+  # for the draft's whole life — or one whose server's slot, or whose
+  # provisioning claim, the store reads as no longer live. A live other
+  # writer's token is nil, and so is one naming no writer: it waits out
+  # the lifetime. `hold?/4` stamps a live claim's last touch, as a
+  # commit's check of its own claim does; nothing else about it changes.
+  defp gone_holder(actor, %StorageUnit{draft_writer_token: held}, own)
+       when is_binary(held) and held != own do
+    case {named(held), named(own)} do
+      {nil, _own} -> nil
+      {holder, mine} -> if same_activation?(holder, mine) or gone?(actor, holder), do: held
+    end
+  end
+
+  defp gone_holder(_actor, _free_or_own, _own), do: nil
+
+  defp same_activation?(%{activation: activation}, %{activation: activation}), do: true
+  defp same_activation?(_holder, _mine), do: false
+
+  defp gone?(actor, %{claim: {owner, fence}, slot: slot}),
+    do: not Arca.ProvisioningClaims.hold?(actor, owner, fence, slot)
+
+  defp gone?(_actor, %{slot: slot}), do: Arca.ControlPlane.verify_held(slot) == :lost
+
+  # A token is a fresh id, then the writer it names as base64url JSON:
+  # the activation its server writes under — a slot's node, owner and
+  # generation, or the bare node of a server where no claimant runs — and
+  # a provisioning attempt's claim. The column is text, so no schema
+  # changes.
+  defp token(writer) do
+    Prima.UUID7.generate_id("wrt") <>
+      "." <> Base.url_encode64(Jason.encode!(writer_fields(writer)), padding: false)
+  end
+
+  defp writer_fields({:member, slot}), do: activation_fields(slot)
+
+  defp writer_fields({:claim, owner, fence, slot}),
+    do: Map.merge(activation_fields(slot), %{"claim" => owner, "fence" => fence})
+
+  defp activation_fields(%{node: node, owner: owner, generation: generation}),
+    do: %{"node" => node, "owner" => owner, "generation" => generation}
+
+  defp activation_fields(:none), do: %{"node" => Atom.to_string(node())}
+
+  # The writer a token names, or nil for one that names none.
+  defp named(token) do
+    with [_id, encoded] <- String.split(token, ".", parts: 2),
+         {:ok, json} <- Base.url_decode64(encoded, padding: false),
+         {:ok, %{"node" => node} = fields} when is_binary(node) <- Jason.decode(json),
+         {:ok, activation, slot} <- activation(fields),
+         {:ok, claim} <- claim(fields) do
+      %{activation: activation, slot: slot, claim: claim}
+    else
+      _names_none -> nil
+    end
+  end
+
+  defp activation(%{"node" => node, "owner" => owner, "generation" => generation})
+       when is_binary(owner) and is_integer(generation),
+       do: {:ok, {node, owner, generation}, %{node: node, owner: owner, generation: generation}}
+
+  defp activation(%{"node" => node} = fields)
+       when not is_map_key(fields, "owner") and not is_map_key(fields, "generation"),
+       do: {:ok, {node, :none}, :none}
+
+  defp activation(_malformed), do: :error
+
+  defp claim(%{"claim" => owner, "fence" => fence}) when is_binary(owner) and is_integer(fence),
+    do: {:ok, {owner, fence}}
+
+  defp claim(fields) when not is_map_key(fields, "claim"), do: {:ok, nil}
+  defp claim(_malformed), do: :error
+
   defp release_draft(athanor, id, writer_token) do
     now = Arca.ServerMetaStorage.now!()
 
@@ -595,25 +710,29 @@ defmodule Arca.StorageUnits do
   # never had one, as a writer's registration makes it, so that bytes no
   # row names are removed under the same lease a first publication must
   # take — moves to `retiring` under the deleter's token in one
-  # conditional update when its draft is nobody's or its holder's token
-  # has outlived the lifetime, whatever its state: a retired row too,
-  # since what an earlier removal left behind is cleared under the lease
-  # as well. A live token is another writer's — a commit staging or
+  # conditional update when its draft is nobody's, is a writer's that
+  # cannot be running (`gone_holder/3`) or its holder's token has
+  # outlived the lifetime, whatever its state: a retired row too, since
+  # what an earlier removal left behind is cleared under the lease as
+  # well. A live token is another writer's — a commit staging or
   # finishing, or a removal under way — and refuses.
-  defp retire_row(athanor, root, unit_key, token) do
+  defp retire_row(actor, athanor, root, unit_key, token) do
     now = Arca.ServerMetaStorage.now!()
     ensure_row(athanor, root, unit_key, now)
+    gone = gone_holder(actor, fetch(athanor, root, unit_key), token)
 
     takeable =
       from(u in by_key(where_athanor(StorageUnit, athanor), root, unit_key),
-        where: is_nil(u.draft_writer_token) or u.updated_at < ^expiry(now)
+        where:
+          is_nil(u.draft_writer_token) or u.draft_writer_token in ^List.wrap(gone) or
+            u.updated_at < ^expiry(now)
       )
 
     case Arca.Repo.update_all(takeable,
            set: [state: "retiring", draft_writer_token: token, updated_at: now]
          ) do
       {1, _} -> :retiring
-      {0, _} -> :stale_writer
+      {0, _} -> :unit_busy
     end
   end
 

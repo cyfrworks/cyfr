@@ -447,10 +447,17 @@ async function checkThreadScroll(sender, recipient) {
   }));
   const narrowed = await threadPosition(recipient.page, next);
 
-  row("thread_scroll", edges.every(afterList) && [...reopened, ...posted, ...reloaded, narrowed].every(
+  // At the phone's window, the chat's header keeps its height with either
+  // of its controls focused: the switch, and the add form's field.
+  await recipient.page.locator("#shared-tell-aqua").focus();
+  const switchFocused = await threadPosition(recipient.page, next);
+  await recipient.page.locator('#shared-add input[name="person"]').focus();
+  const addFocused = await threadPosition(recipient.page, next);
+
+  row("thread_scroll", edges.every(afterList) && [...reopened, ...posted, ...reloaded, narrowed, switchFocused, addFocused].every(
     ({ top, end, visible }) => end > 0 && end - top <= 1 && visible,
-  ), "the canvas begins after the list's column; the shared thread opened from the list shows its newest post after reopening the panel, Send from earlier history, reload, and narrowing the window",
-  { edges, reopened, posted, reloaded, narrowed });
+  ), "the canvas begins after the list's column; the shared thread opened from the list shows its newest post after reopening the panel, Send from earlier history, reload, narrowing the window, and focusing the state switch and the add field there",
+  { edges, reopened, posted, reloaded, narrowed, switchFocused, addFocused });
 }
 
 // chat_escape: Escape pressed with the focus inside the panel's chat tab

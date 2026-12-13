@@ -171,7 +171,10 @@ defmodule Aqua.PageCallsTest do
   # page's calls run as that turn's person, under its origin. Answers it.
   defp put!(ctx, thread, page) do
     ScriptedWorker.script([{:probe, self()}, reply("It is in the window.")])
-    {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread.id, "@aqua show it")
+
+    {:ok, %{turn_id: turn_id}} =
+      Runner.send_message(ctx, thread.id, "@aqua show it", :no_chat, [])
+
     assert_receive {:scripted_probe, model, _child}, 60_000
     {:ok, turn} = Tape.turn(ctx, turn_id)
 

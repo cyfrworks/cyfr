@@ -40,7 +40,8 @@ defmodule Prima.GuestErrorTest do
     # The same words the console renders, so a guest in a chain and
     # a person at the console are told the same thing; the parity is held
     # by `Sanctum.Gate.ErrorRenderersTest`.
-    assert GuestError.render(:stale_writer) =~ "fifteen minutes"
+    assert GuestError.render(:unit_busy) =~ "is running now"
+    assert GuestError.render(:stale_writer) =~ "nothing of it was kept"
     assert GuestError.render(:stale_revision) =~ "landed first"
     assert GuestError.render(:missing_unit) =~ "removed"
     assert GuestError.render(:invalid_objects) =~ "nothing was published"

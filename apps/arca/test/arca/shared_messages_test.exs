@@ -12,7 +12,9 @@ defmodule Arca.SharedMessagesTest do
   through the reader's seat, oldest first, after a `seq` and by the page,
   or its newest by the page (`latest/4`), or a reader's mark with the
   newest and the count unread to them in one statement (`read_tail/4`),
-  each of the thread's `text` rows alone. The baseline holds one message
+  each of the thread's `text` rows alone, or the lines that hold some
+  words, newest first, through the reader's open seat (`search/5`). The
+  baseline holds one message
   per `seq` in a thread, and many appending at once each land on a `seq`
   of their own (`Arca.SharedMessagesRaceTest`). Every function is the
   platform's and refuses an athanor's actor.
@@ -390,6 +392,67 @@ defmodule Arca.SharedMessagesTest do
     end
   end
 
+  describe "search/5" do
+    test "answers the lines that hold the words, case folded, newest first, at most the limit, across pages",
+         %{by: by, thread: thread} do
+      other = person()
+      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, other, by)
+
+      for n <- 1..230 do
+        author = if rem(n, 2) == 0, do: other, else: by
+        content = if rem(n, 10) == 0, do: "The VENUE, take #{n}", else: "noise #{n}"
+        {:ok, _} = SharedMessages.append(server(), thread.id, %{author: author, content: content})
+      end
+
+      assert {:ok, found} = SharedMessages.search(server(), thread.id, by, "venue", 20)
+      assert Enum.map(found, & &1.content) == for(n <- 230..40//-10, do: "The VENUE, take #{n}")
+
+      assert {:ok, [newest, next]} = SharedMessages.search(server(), thread.id, other, "venue", 2)
+      assert {newest.seq, next.seq} == {230, 220}
+
+      # The words are matched as written, no character a pattern.
+      assert {:ok, []} = SharedMessages.search(server(), thread.id, by, "%", 20)
+      assert {:ok, []} = SharedMessages.search(server(), thread.id, by, "ven_e", 20)
+
+      # A line far behind the newest page is found: the search reads on
+      # past its first page.
+      assert {:ok, [%{seq: 100}, %{seq: 10}]} =
+               SharedMessages.search(server(), thread.id, by, "take 10", 20)
+    end
+
+    test "reads through an open seat: a stranger, a removed seat, a seat put away and a closed thread find nothing",
+         %{by: by, thread: thread} do
+      removed = person()
+      away = person()
+
+      for who <- [removed, away],
+          do: {:ok, _} = SharedThreadMembers.seat(server(), thread.id, who, by)
+
+      {:ok, _} = SharedMessages.append(server(), thread.id, %{author: by, content: "the venue"})
+      {:ok, _} = SharedThreadMembers.remove(server(), thread.id, removed, by)
+
+      {1, _} =
+        Arca.Repo.update_all(
+          from(m in Arca.Schemas.SharedThreadMember,
+            where: m.thread_id == ^thread.id and m.user_id == ^away
+          ),
+          set: [archived_at: DateTime.utc_now()]
+        )
+
+      assert {:ok, [%{content: "the venue"}]} =
+               SharedMessages.search(server(), thread.id, by, "venue", 20)
+
+      for who <- [person(), removed, away] do
+        assert SharedMessages.search(server(), thread.id, who, "venue", 20) ==
+                 {:error, :not_found}
+      end
+
+      assert {:ok, []} = SharedMessages.search(server(), thread.id, by, "absent", 20)
+      {:ok, _} = SharedThreads.archive(server(), thread.id, by)
+      assert SharedMessages.search(server(), thread.id, by, "venue", 20) == {:error, :not_found}
+    end
+  end
+
   test "the baseline holds one message per seq in a thread", %{by: by, thread: thread} do
     {:ok, _} = SharedMessages.append(server(), thread.id, %{author: by, content: "first"})
 
@@ -428,6 +491,7 @@ defmodule Arca.SharedMessagesTest do
     assert {:error, :cross_tenant} = SharedMessages.latest(actor, thread.id, by, 3)
     assert {:error, :cross_tenant} = SharedMessages.get(actor, thread.id, by, "shm_x")
     assert {:error, :cross_tenant} = SharedMessages.read_tail(actor, thread.id, by, 3)
+    assert {:error, :cross_tenant} = SharedMessages.search(actor, thread.id, by, "x", 3)
     assert {:ok, []} = SharedMessages.list(server(), thread.id, by)
   end
 end
