@@ -2704,11 +2704,11 @@ defmodule Arca.Repo.Migrations.Baseline do
     # `Arca.Schemas.Turn.endings/0`: how a turn ended its room's work.
     turn_ended = known("turns_ended_as_known", "ended_as", ~w(done stopped error))
 
-    # How a turn ended its room's work and the room's position then, both
-    # or neither.
+    # How a turn ended its room's work, the room's position then and the
+    # order the room recorded it in, all three or none.
     turn_ended_whole = %{
       name: "turns_ended_whole",
-      expr: "(ended_as IS NULL) = (ended_seq IS NULL)"
+      expr: "(ended_as IS NULL) = (ended_seq IS NULL) AND (ended_as IS NULL) = (ended_order IS NULL)"
     }
 
     create table(:turns, primary_key: false) do
@@ -2762,9 +2762,11 @@ defmodule Arca.Repo.Migrations.Baseline do
       # The consumption boundary: the transcript a turn reads.
       add :window_upto_seq, :integer
       add :paused_at, :utc_datetime_usec
-      # How the turn ended its room's work and the room's position then.
+      # How the turn ended its room's work, the room's position then, and
+      # the order the room recorded it in among its turns' endings.
       add :ended_as, :string
       add :ended_seq, :integer
+      add :ended_order, :integer
       # How the turn was started (`Prima.Origin`), written when it is
       # accepted, so a turn recovered after a restart resumes under it.
       add :origin, :string, null: false
