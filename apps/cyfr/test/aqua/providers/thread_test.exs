@@ -221,7 +221,7 @@ defmodule Aqua.Providers.ThreadTest do
            "post is a chain's alone, and the two reads are the person's and a chain's" do
       actions = Tool.definition().annotations.actions
 
-      assert map_size(actions) == 14
+      assert map_size(actions) == 15
 
       for {name, spec} <- Map.drop(actions, ["post", "search", "events"]) do
         assert spec.planes == [:external], "#{name} is reachable in-chain"
@@ -1024,7 +1024,7 @@ defmodule Aqua.Providers.ThreadTest do
       assert {:ok, %{status: "accepted"}} = Arca.TurnStorage.get(actor, turn.id)
       assert {:ok, %{retired_at: nil}} = Threads.get(actor, planner.id)
 
-      assert {:ok, %{stopped: true}} = call(ctx, %{"action" => "stop", "thread" => planner.id})
+      {:ok, _} = Aqua.Tape.stop_work(ctx, planner.id)
 
       assert {:ok, %{retired: true}} = call(ctx, %{"action" => "archive", "thread" => planner.id})
       assert {:ok, %{retired_at: %DateTime{}}} = Threads.get(actor, planner.id)

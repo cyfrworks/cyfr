@@ -896,12 +896,14 @@ defmodule Aqua.Tape do
   Delete a thread, and with a room its crew members' child threads, as
   `shown` names them with their readers (`Arca.ThreadStorage.delete/4`,
   refused `:moved` when that set moved since), their open turns
-  cancelled in the same transaction under the stamp each turn stores;
-  the runtime still holding
-  them, and then the descendants each turn's end settled, are the
-  caller's to stop (`Aqua.Runner.stop_cancelled/2`), and a
-  runner on another member stops on hearing each cancelled turn's thread
-  told its turn finished. The holders of the program sessions the
+  cancelled in the same transaction under the stamp each turn stores.
+  The runtime still holding them, and then the descendants each turn's
+  end settled, are the caller's to stop (`Aqua.Runner.stop_cancelled/2`)
+  with the steps the deletion answered, and then to tell each cancelled
+  turn's thread its turn finished (`ended/2`), in that order: a runner
+  that heard of its thread's end first would find its turn's rows gone
+  and no dispatched call of it to cancel. A runner on another member
+  stops on hearing it. The holders of the program sessions the
   deletion owed their removal, its threads' and its readers', are closed
   once it commits (`Opus.Brain.forgotten/2`).
   """
@@ -930,10 +932,17 @@ defmodule Aqua.Tape do
       :ok = Opus.Brain.forgotten(ctx.instance, ctx.athanor_id, forgotten)
       ThreadList.removed(ctx, thread_id)
       Activity.cancelled(ctx, open, cancelled)
-      announce_ended(ctx, cancelled)
       deleted
     end
   end
+
+  @doc """
+  Tell each thread of the turns `cancelled` that its turn finished, once
+  the runtime that held them was stopped (`delete_thread/3`).
+  """
+  @spec ended(Context.t(), [map()]) :: :ok
+  def ended(%Context{} = ctx, cancelled) when is_list(cancelled),
+    do: announce_ended(ctx, cancelled)
 
   @doc """
   What the person's stop says of the work it ended, wherever it is

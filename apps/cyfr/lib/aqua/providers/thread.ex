@@ -1131,15 +1131,17 @@ defmodule Aqua.Providers.Thread do
   # A thread is deleted whole — its rows and its blobs, and a room's crew
   # threads with it, the work in them and the open turns of the threads
   # that read them cancelled and the runtime still holding them stopped
-  # after — exactly as the person was shown it takes (`shown_threads`,
+  # (`Aqua.Tape.delete_thread/3`) — exactly as the person was shown it takes (`shown_threads`,
   # `shown_readers`, read by `thread.deletion`), refused when that moved.
   defp act("delete", ctx, id, %{"shown_threads" => threads, "shown_readers" => readers})
        when is_list(threads) and is_list(readers) do
     case Tape.delete_thread(ctx, id, %{threads: threads, readers: readers}) do
-      # The rows are gone either way; a runner that cannot stop its
-      # work retires with it.
+      # The rows are gone either way; a runner that cannot stop its work
+      # retires with it. Stopped with the steps the deletion answered
+      # before any thread hears its turn finished.
       {:ok, %{deleted: deleted, readers: forgot, cancelled: cancelled}} ->
         _ = Runner.stop_cancelled(ctx.instance, cancelled)
+        :ok = Tape.ended(ctx, cancelled)
 
         {:ok,
          %{

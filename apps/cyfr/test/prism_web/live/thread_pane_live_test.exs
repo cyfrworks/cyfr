@@ -2881,6 +2881,31 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "archiving a crew member's thread with work in it shows the refusal, and the work " <>
+           "goes on",
+         %{conn: conn, athanor: athanor, here: here, thread: room} do
+      actor = Sanctum.Context.actor(here)
+      {:ok, explorer} = Threads.crew_thread(actor, room.id, "explorer")
+      pane = open_pane(conn, athanor, explorer)
+
+      # Work the store holds open there once the pane stands.
+      {:ok, %{turn: turn}} =
+        Arca.TurnStorage.accept_message(actor, explorer.id, %{
+          message: %{author: here.user_id, sent_by: "person", content: "go"},
+          turn: %{agent: "explorer", requested_by: here.user_id, origin: :interactive}
+        })
+
+      send(pane.pid, {:system_layer_ask, "archive", %{"thread" => explorer.id}})
+      render(pane)
+
+      assert :sys.get_state(pane.pid).socket.assigns.flash["error"] =~
+               "Work is still running in this thread. Stop its work first, then archive it."
+
+      assert {:ok, %{retired_at: nil}} = Threads.get(actor, explorer.id)
+      assert {:ok, %{status: "accepted"}} = Arca.TurnStorage.get(actor, turn.id)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "a crew member's thread has no Archive row in the menu: its strip retires it",
          %{conn: conn, here: here, thread: room} do
       member!(here, "explorer")
@@ -3445,7 +3470,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       assert ask_card(panel, "system-layer-panel") == %{
                title: "Archive explorer's thread?",
-               sentence: "Its work here stops.",
+               sentence: Sanctum.Catalog.words("thread.archive").sentence,
                label: "Archive thread"
              }
 

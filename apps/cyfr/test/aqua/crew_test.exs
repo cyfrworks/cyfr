@@ -1835,7 +1835,8 @@ defmodule Aqua.CrewTest do
     assert Enum.uniq(callers) == ["agent:aqua"]
   end
 
-  test "retiring cancels every open turn in its own transaction, the running one included, and leaves none open",
+  test "a working member's thread is not retired: the archive is refused and its running " <>
+         "turn goes on until the person stops it",
        %{ctx: ctx, room: room} do
     script!([{:probe, self()}])
     request = soul_request!(ctx, room, "planner", "take a while")
@@ -1845,34 +1846,19 @@ defmodule Aqua.CrewTest do
     turn_id = delivered_turn(ctx, child, request.id)
 
     assert {:ok, %{status: "running"}} = Tape.turn(ctx, turn_id)
+    assert {:error, :working} = Tape.retire(ctx, child.id)
+    assert {:ok, %{status: "running"}} = Tape.turn(ctx, turn_id)
+    assert {:ok, %{retired_at: nil}} = Arca.ThreadStorage.get(Sanctum.Context.actor(ctx), child.id)
 
-    # The store's write alone, as a crash before the runner's stop leaves it.
-    assert {:ok, %{thread: %{retired_at: %DateTime{}}, cancelled: cancelled}} =
-             Tape.retire(ctx, child.id)
-
-    assert {:ok, %{status: "cancelled"}} = Tape.turn(ctx, turn_id)
-    assert {:ok, []} = Tape.open_turns(ctx, child.id)
-    assert [%{snapshot: %{"outcome" => "cancelled"}}] = replies_of(ctx, turn_id)
-
-    # Then the runner's stop, as the retirement's caller makes it: no attempt
-    # of what the turn ran outlives the case.
-    executions =
-      Arca.Repo.all(
-        from(e in Arca.Schemas.Execution, where: e.athanor_id == ^ctx.athanor_id, select: e.id)
-      )
-
+    # The person's stop ends it; the archive then retires the thread.
+    assert {:ok, %{cancelled: cancelled}} = Tape.stop_work(ctx, child.id)
     assert :ok = Runner.stop_cancelled(Instances.a(), cancelled)
-
-    wait_until(
-      fn -> Enum.all?(executions, &is_nil(Opus.Attempt.whereis(Instances.a(), &1))) end,
-      30_000
-    )
-
-    assert {:ok, %{"applied" => 1}} = drain(ctx)
-    assert %{status: "answered"} = row(ctx, request.id)
+    assert {:ok, %{status: "cancelled"}} = Tape.turn(ctx, turn_id)
+    assert {:ok, %{retired_at: %DateTime{}}} = Tape.retire(ctx, child.id)
   end
 
-  test "retiring a working member's thread aborts its loop through the runner, the call's independent catalog handler with it",
+  test "deleting a working member's thread aborts its loop through the runner, the call's " <>
+         "independent catalog handler with it, where its archive was refused",
        %{ctx: ctx, room: room} do
     start_supervised!(
       {ScriptedWorker,
@@ -1925,16 +1911,25 @@ defmodule Aqua.CrewTest do
     handler_ref = Process.monitor(handler)
     loop_ref = Process.monitor(loop)
 
-    assert {:ok, %{retired: true}} =
+    assert {:error, {:conflict, _working}} =
              Aqua.Providers.Thread.handle("thread", ctx, %{
                "action" => "archive",
                "thread" => child.id
              })
 
+    refute_received {:DOWN, ^handler_ref, :process, ^handler, _}
+    assert {:ok, %{status: "running"}} = Tape.turn(ctx, turn_id)
+
+    assert {:ok, %{stopped: [^turn_id]}} =
+             Aqua.Providers.Thread.handle("thread", ctx, %{
+               "action" => "delete",
+               "thread" => child.id,
+               "shown_threads" => [child.id],
+               "shown_readers" => []
+             })
+
     assert_receive {:DOWN, ^handler_ref, :process, ^handler, :cancelled}, 5_000
     assert_receive {:DOWN, ^loop_ref, :process, ^loop, _}, 5_000
-    assert {:ok, %{status: "cancelled"}} = Tape.turn(ctx, turn_id)
-    assert %{running: false} = Runner.state(Instances.a(), child.id, ctx.athanor_id)
     assert [%{snapshot: %{"outcome" => "cancelled"}}] = replies_of(ctx, turn_id)
   end
 
@@ -2988,11 +2983,7 @@ defmodule Aqua.CrewTest do
          %{ctx: ctx, room: daily} do
       workspace = workspace!(ctx, daily)
 
-      assert {:ok, %{deleted: true}} =
-               Aqua.Providers.Thread.handle("thread", ctx, %{
-                 "action" => "delete",
-                 "thread" => workspace.id
-               })
+      assert {:ok, %{deleted: [_ | _]}} = Cyfr.Test.Deletion.delete_thread(ctx, workspace.id)
 
       assert {:ok, %{"refused" => 1}} = drain(ctx)
       assert pending(ctx, "workspace_open") == []
@@ -4686,7 +4677,7 @@ defmodule Aqua.CrewTest do
       assert marks(board, ctx.user_id) == {1, 1}
 
       server = Prima.Actor.system(Instances.a())
-      {:ok, _left} = Arca.SharedThreadMembers.leave(server, board.id, ctx.user_id)
+      {:ok, _left} = Arca.Test.SharedThreads.leave(server, board.id, ctx.user_id)
       {:ok, _seat} = Arca.SharedThreadMembers.seat(server, board.id, ctx.user_id, other.user.id)
       switch!(board, ctx.user_id)
 
