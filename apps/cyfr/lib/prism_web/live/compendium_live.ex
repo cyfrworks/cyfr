@@ -830,7 +830,7 @@ defmodule PrismWeb.CompendiumLive do
         :if={@pull_receipt}
         class="flex items-start justify-between gap-3 rounded-lg border border-gray-800 bg-gray-900/60 px-4 py-3 text-sm text-gray-300"
       >
-        <PrismWeb.PullReceipt.receipt receipt={@pull_receipt}>{kept_words()}</PrismWeb.PullReceipt.receipt>
+        <PrismWeb.PullReceipt.receipt receipt={@pull_receipt} words={kept_words()} />
         <button
           type="button"
           phx-click="dismiss_receipt"

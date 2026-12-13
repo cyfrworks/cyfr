@@ -510,5 +510,4 @@ defmodule Compendium.Providers.Source do
   end
 
   defp apply_edit(_lines, _edit), do: :malformed
-
 end

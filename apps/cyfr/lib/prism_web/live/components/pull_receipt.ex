@@ -56,7 +56,7 @@ defmodule PrismWeb.PullReceipt do
 
   attr :receipt, :map, required: true
   attr :class, :any, default: nil
-  slot :inner_block
+  attr :words, :string, default: nil, doc: "the page's own words after what landed"
 
   @doc """
   The receipt drawn: one line for what landed (followed by the page's own
@@ -66,15 +66,30 @@ defmodule PrismWeb.PullReceipt do
   def receipt(assigns) do
     ~H"""
     <div data-test="pull-receipt" class={["space-y-1", @class]}>
-      <p role="status" class="text-emerald-400">Pulled {named(@receipt.entry)}. {render_slot(@inner_block)}</p>
+      <p role="status" class="text-emerald-400">
+        Pulled {named(@receipt.entry)}. {@words}
+      </p>
       <p :if={@receipt.pulled != []} data-test="pull-receipt-pulled">
         With its {dependencies(@receipt.pulled)}: {Enum.map_join(@receipt.pulled, ", ", &named/1)}.
       </p>
-      <p :if={@receipt.failed != []} role="alert" data-test="pull-receipt-failed" class="text-amber-400">
-        Could not pull its {dependencies(@receipt.failed)} {Enum.map_join(@receipt.failed, ", ", &named/1)}: it may not run until {if length(@receipt.failed) == 1, do: "it is", else: "they are"} pulled.
+      <p
+        :if={@receipt.failed != []}
+        role="alert"
+        data-test="pull-receipt-failed"
+        class="text-amber-400"
+      >
+        Could not pull its {dependencies(@receipt.failed)} {Enum.map_join(
+          @receipt.failed,
+          ", ",
+          &named/1
+        )}: it may not run until {if length(@receipt.failed) == 1, do: "it is", else: "they are"} pulled.
       </p>
       <p :if={@receipt.optional_missing != []} data-test="pull-receipt-optional">
-        Optional {dependencies(@receipt.optional_missing)} not here: {Enum.map_join(@receipt.optional_missing, ", ", &named/1)}.
+        Optional {dependencies(@receipt.optional_missing)} not here: {Enum.map_join(
+          @receipt.optional_missing,
+          ", ",
+          &named/1
+        )}.
       </p>
       <p :if={@receipt.note} data-test="pull-receipt-note" class="text-amber-400">{@receipt.note}</p>
     </div>

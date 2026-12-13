@@ -452,7 +452,11 @@ defmodule PrismWeb.AquaLiveTest do
 
       # What the pull pulled is said below the offers, as its owner
       # answered it, once its row has gone.
-      assert has_element?(view, ~s(#aqua-canvases [data-test="pull-receipt"]), "Pulled kanban 1.0.0.")
+      assert has_element?(
+               view,
+               ~s(#aqua-canvases [data-test="pull-receipt"]),
+               "Pulled kanban 1.0.0."
+             )
 
       for key <- ["daily", "workspace"],
           do: assert({"t:local.kanban", "kanban"} in canvas_choices(view, key), key)
@@ -2372,6 +2376,7 @@ defmodule PrismWeb.AquaLiveTest do
                ~s(#aqua-card-aqua [data-test="pull-receipt-failed"][role="alert"]),
                "Could not pull its dependency tokenizer 2.0.0"
              )
+
       refute has_element?(view, "#aqua-card-aqua", "not installed here yet")
       assert has_element?(view, "#aqua-card-aqua", "the model has no key yet")
       refute has_element?(view, "#aqua-card-aqua button[phx-click=install_brain]")

@@ -542,7 +542,8 @@ defmodule PrismWeb.CompendiumLiveTest do
   end
 
   test "a list of entries that cannot be read is said as that, never as no entries", %{
-    conn: conn
+    conn: conn,
+    ctx: ctx
   } do
     {view, _html} = expanded_html(conn)
 
@@ -551,7 +552,7 @@ defmodule PrismWeb.CompendiumLiveTest do
         Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unread")
 
         try do
-          send(view.pid, %Cyfr.Bus.Entries{})
+          send(view.pid, Cyfr.Bus.Entries.new(Sanctum.Context.actor(ctx), :changed))
           render(view)
         after
           Arca.Repo.query!("ALTER TABLE entries_unread RENAME TO entries")

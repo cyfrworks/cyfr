@@ -446,6 +446,7 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     ref = "t:local.shared-shelf:1.0.0"
     {:ok, preview} = Compendium.removal_preview(owner, ref)
     assert %{id: share_id, kind: "share", name: "with everyone"} in preview.related
+
     assert "Its share with everyone is revoked, so no one visits it through it." in preview.sentences
 
     assert {:ok, %{removed_with: removed}} = delete(owner, ref, shown(owner, ref))

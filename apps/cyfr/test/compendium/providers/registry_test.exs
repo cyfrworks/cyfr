@@ -840,8 +840,9 @@ defmodule Compendium.Providers.RegistryTest do
       assert bodies_sent() == [sent, sent]
     end
 
-    # Who may file a report: a person from their own session. A key, a
-    # run and a tincture's request are each refused before the registry.
+    # Who may file a report: a person from their own session. A key and a
+    # run are each refused before the registry; a tincture's request is
+    # refused by the rules (`Compendium.Tincture.RulesTest`).
     test "a report sent with an API key is refused, and nothing reaches the registry",
          %{ctx: ctx} do
       assert {:error, reason} = report(%{ctx | auth_method: :api_key}, %{"category" => "dmca"})
@@ -876,11 +877,6 @@ defmodule Compendium.Providers.RegistryTest do
                )
 
       assert bodies_sent() == []
-    end
-
-    test "no tincture may request a report: the person files it on CYFR's own page" do
-      assert {:error, refusal} = Compendium.Tincture.Rules.request_operation("registry.report")
-      assert inspect(refusal) =~ "the person does it on CYFR's own page"
     end
 
     test "the registry's refusal of a report is shown in its own words",

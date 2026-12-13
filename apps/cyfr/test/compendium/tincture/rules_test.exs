@@ -1148,7 +1148,7 @@ defmodule Compendium.Tincture.RulesTest do
       refused =
         ~w(question.answer question.set question.forget browser.turn_on vault.delete pairing.remove
            registry.tokens_issue registry.sync registry.claim_publisher registry.verify_publisher
-           registry.appeal confirmation.request vault.authorize)
+           registry.appeal registry.report confirmation.request vault.authorize)
 
       why = "which no frame asks for: the person does it on CYFR's own page"
 
