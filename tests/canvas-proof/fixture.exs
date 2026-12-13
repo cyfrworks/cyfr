@@ -686,7 +686,8 @@ fn args ->
         })
 
       ["say", token, thread, text] ->
-        ctx = establish.(token)
+        # The origin the shell's admission gives a person's send.
+        ctx = %{establish.(token) | origin: :interactive}
 
         {:ok, %{message: row, turn: %{}}} =
           Aqua.Tape.accept(ctx, thread, %{
