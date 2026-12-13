@@ -23,19 +23,13 @@ defmodule Sanctum.Consent do
 
   @doc """
   The preview the person approves a frame's request on: the call
-  `operation` with `args` as it runs, with the owner's facts of it, the
-  resource it touches by name (or nil) and the details its owner
-  describes, in the shape a confirmation's record holds
+  `operation` with `args` as it runs, touching `resource` by name or
+  nothing named, in the shape a confirmation's record holds
   (`Sanctum.Consent.Authz.request_preview/4`).
   """
-  @spec request_preview(
-          Sanctum.Context.t(),
-          String.t(),
-          map(),
-          Sanctum.Consent.Authz.owner_facts()
-        ) ::
+  @spec request_preview(Sanctum.Context.t(), String.t(), map(), String.t() | nil) ::
           {:ok, Prima.Confirmation.Preview.t()} | {:error, term()}
-  defdelegate request_preview(ctx, operation, args, owner), to: Sanctum.Consent.Authz
+  defdelegate request_preview(ctx, operation, args, resource), to: Sanctum.Consent.Authz
 
   @doc """
   Whether `ctx` is a person at a screen: the gate's own reading of an

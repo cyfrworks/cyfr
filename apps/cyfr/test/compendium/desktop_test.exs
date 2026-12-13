@@ -88,11 +88,11 @@ defmodule Compendium.DesktopTest do
       # The folder the person is shown is the one the call runs with.
       assert ask.args == %{"offer_id" => offer_id, "folder" => folder}
 
-      assert ask.preview.details == %{
-               "offer_id" => offer_id,
-               "folder" => folder,
+      assert ask.preview.details == %{"offer_id" => offer_id, "folder" => folder}
+
+      assert ask.described == %{
                "sender" => sender.email,
-               "files" => ["\u2068a.txt\u2069 (5 B)", "\u2068b.txt\u2069 (10 B)"]
+               "files" => [{:file, "a.txt", 5}, {:file, "b.txt", 10}]
              }
 
       # A folder the app names is the one shown and taken.
@@ -169,9 +169,12 @@ defmodule Compendium.DesktopTest do
       assert ask.preview.details == %{
                "paths" => ["data/docs/a.txt"],
                "to" => recipient.id,
-               "digests" => [alpha],
+               "digests" => [alpha]
+             }
+
+      assert ask.described == %{
                "recipient" => recipient.email,
-               "contents" => ["\u2068a.txt\u2069 (5 B)"]
+               "contents" => [{:file, "a.txt", 5}]
              }
 
       {:ok, before} = Arca.FileOffers.outbox(sender.actor)
@@ -192,8 +195,11 @@ defmodule Compendium.DesktopTest do
          %{sender: sender, recipient: recipient, offer_id: offer_id} do
       args = %{"to" => recipient.id, "paths" => ["data/docs/b.txt"]}
       assert {:ok, {:asks, ask}} = Compendium.desktop_request(sender.ctx, "file.offer", args)
-      assert ask.preview.details["recipient"] == recipient.email
-      assert ask.preview.details["contents"] == ["\u2068b.txt\u2069 (10 B)"]
+
+      assert ask.described == %{
+               "recipient" => recipient.email,
+               "contents" => [{:file, "b.txt", 10}]
+             }
 
       assert {:ok, offered} =
                Sanctum.Gate.call_external(
@@ -205,17 +211,21 @@ defmodule Compendium.DesktopTest do
       assert Sanctum.Catalog.receipt(sender.ctx, "file.offer", ask.args, offered) ==
                {:ok,
                 %{
-                  "files" => ["\u2068b.txt\u2069 (10 B)"],
-                  "expires" => to_string(offered.expires_at)
+                  details: %{
+                    "files" => [{:file, "b.txt", 10}],
+                    "expires" => to_string(offered.expires_at)
+                  },
+                  kept: %{offer_id: offered.offer_id}
                 }}
 
       assert {:ok, {:asks, declining}} =
                Compendium.desktop_request(recipient.ctx, "file.decline", %{"offer_id" => offer_id})
 
-      assert declining.preview.details == %{
-               "offer_id" => offer_id,
+      assert declining.preview.details == %{"offer_id" => offer_id}
+
+      assert declining.described == %{
                "sender" => sender.email,
-               "files" => ["\u2068a.txt\u2069 (5 B)", "\u2068b.txt\u2069 (10 B)"]
+               "files" => [{:file, "a.txt", 5}, {:file, "b.txt", 10}]
              }
 
       assert {:ok, declined} =
@@ -226,10 +236,11 @@ defmodule Compendium.DesktopTest do
                )
 
       assert Sanctum.Catalog.receipt(recipient.ctx, "file.decline", declining.args, declined) ==
-               {:ok, %{"status" => "#{offer_id} declined"}}
+               {:ok,
+                %{details: %{"status" => "#{offer_id} declined"}, kept: %{offer_id: offer_id}}}
     end
 
-    test "an acceptance's receipt reads each file's delivery from its owner, in the Files page's words",
+    test "an acceptance's receipt reads each file's delivery from its owner, as the store reads it",
          %{recipient: recipient, offer_id: offer_id} do
       args = %{"offer_id" => offer_id, "folder" => "data/got"}
 
@@ -243,11 +254,11 @@ defmodule Compendium.DesktopTest do
       receipt = fn -> Sanctum.Catalog.receipt(recipient.ctx, "file.accept", args, accepted) end
       folder = accepted.folder
 
-      for {status, said} <- [
-            {"completed", "landed"},
-            {"published", "landed"},
-            {"received", "still landing"},
-            {"failed", "could not be delivered"}
+      for {status, delivery} <- [
+            {"completed", :landed},
+            {"published", :landed},
+            {"received", :landing},
+            {"failed", :failed}
           ] do
         {1, _} =
           Arca.Repo.update_all(
@@ -260,8 +271,11 @@ defmodule Compendium.DesktopTest do
         assert receipt.() ==
                  {:ok,
                   %{
-                    "folder" => folder,
-                    "files" => ["\u2068a.txt\u2069: #{said}", "\u2068b.txt\u2069: landed"]
+                    details: %{
+                      "folder" => folder,
+                      "files" => [{:file, "a.txt", delivery}, {:file, "b.txt", :landed}]
+                    },
+                    kept: %{offer_id: offer_id}
                   }},
                status
       end

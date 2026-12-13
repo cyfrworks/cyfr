@@ -825,9 +825,11 @@ defmodule PrismWeb.SystemLayer do
   # was opened for (`CyfrWeb.ContextGuard.capture/1`).
   # A start that was refused is remembered with its focus and tried again
   # when the focus moves. Each open, and each reopen at the grant's
-  # deadline, reads the records already pending (`refresh/1`): a fact
-  # announced before the listener started is not announced again. A
-  # layer mounted with `listen: false` opens nothing.
+  # deadline, reads the records already pending (`refresh/1`) and the
+  # receipt of the request's card on top (`receipt_stale/1`): a fact
+  # announced before the listener started, or while it was renewed, is
+  # not announced again. A layer mounted with `listen: false` opens
+  # nothing.
   defp listen(%{assigns: %{listen: false}} = socket), do: socket
 
   defp listen(%{assigns: %{listening: %{athanor_id: athanor_id} = listening}} = socket) do
@@ -850,6 +852,7 @@ defmodule PrismWeb.SystemLayer do
         socket
         |> assign(:listening, %{pid: pid, grant_id: grant.grant_id, athanor_id: ctx.athanor_id})
         |> refresh()
+        |> receipt_stale()
       else
         _refused ->
           assign(socket, :listening, %{pid: nil, grant_id: nil, athanor_id: ctx.athanor_id})
@@ -2453,9 +2456,10 @@ defmodule PrismWeb.SystemLayer do
   # stays on the card, saying what was done, until the person closes it;
   # the frame is told it was approved, and nothing more. One it describes
   # but whose receipt cannot be read says so, never an empty Done. The
-  # card keeps the act's answer, never its own copy of the receipt: it
-  # reads the receipt from the owner again when the owner says something
-  # moved (`receipt_stale/1`).
+  # card keeps what its owner keeps to identify the act (`kept`), never the
+  # act's answer or a receipt of its own: it draws the owner's latest
+  # reading, read again when the owner says something moved and whenever
+  # its listener is made or renewed (`receipt_stale/1`).
   defp request_ran(socket, %{subject: subject} = prompt, {:ok, result}) do
     case Sanctum.Catalog.receipt(
            socket.assigns.context,
@@ -2466,9 +2470,13 @@ defmodule PrismWeb.SystemLayer do
       :none ->
         settle(socket, prompt, :confirmed)
 
-      receipt ->
+      {:ok, %{kept: kept}} = receipt ->
         report(prompt.id, :confirmed)
-        receipt_shown(socket, put_in(prompt.subject[:ran], result), receipt)
+        receipt_shown(socket, put_in(prompt.subject[:kept], kept), receipt)
+
+      {:error, _unread} = receipt ->
+        report(prompt.id, :confirmed)
+        receipt_shown(socket, prompt, receipt)
     end
   end
 
@@ -2478,7 +2486,7 @@ defmodule PrismWeb.SystemLayer do
     |> refuse(prompt, reason, Ops.error_message(reason))
   end
 
-  defp receipt_shown(socket, prompt, {:ok, details}),
+  defp receipt_shown(socket, prompt, {:ok, %{details: details}}),
     do: socket |> assign(:current, put_in(prompt.subject[:done], details)) |> assign(:error, nil)
 
   defp receipt_shown(socket, prompt, {:error, reason}) do
@@ -2488,12 +2496,12 @@ defmodule PrismWeb.SystemLayer do
   end
 
   # The card on top that says what its act did reads its owner's receipt
-  # of that act again; nothing else moves.
+  # of that act again, by what the owner keeps of it; nothing else moves.
   defp receipt_stale(
-         %{assigns: %{current: %{kind: :request, subject: %{ran: ran} = subject} = prompt}} =
+         %{assigns: %{current: %{kind: :request, subject: %{kept: kept} = subject} = prompt}} =
            socket
        ) do
-    case Sanctum.Catalog.receipt(socket.assigns.context, subject.operation, subject.args, ran) do
+    case Sanctum.Catalog.receipt(socket.assigns.context, subject.operation, subject.args, kept) do
       :none -> socket
       receipt -> receipt_shown(socket, prompt, receipt)
     end
@@ -3352,20 +3360,22 @@ defmodule PrismWeb.SystemLayer do
       <dl class="mt-1 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm" data-test="request-receipt">
         <%= for {label, value} <- @receipt do %>
           <dt class="text-gray-400">{label}</dt>
-          <dd class="[overflow-wrap:anywhere]">
-            <bdi :for={line <- List.wrap(value)} class="block">{line}</bdi>
-          </dd>
+          <dd class="[overflow-wrap:anywhere]"><.lines value={value} /></dd>
         <% end %>
       </dl>
     </section>
     """
   end
 
+  # The owner's details are drawn beside the preview's, never carried in
+  # it: a preview holds text alone (`Prima.Confirmation.Preview`).
   defp body(%{prompt: %{kind: :request, subject: subject}} = assigns) do
     bound = Map.get(subject, :bound, [])
-    others = (subject.preview["details"] || %{}) |> Map.keys() |> Enum.sort()
+    described = Map.get(subject, :described, %{})
+    preview = Map.update(subject.preview, "details", described, &Map.merge(&1, described))
+    others = preview["details"] |> Map.keys() |> Enum.sort()
     words = words_of(assigns.prompt)
-    assigns = assign(assigns, open: bound ++ (others -- bound), words: words)
+    assigns = assign(assigns, open: bound ++ (others -- bound), words: words, preview: preview)
 
     ~H"""
     <section data-test="request" data-operation={@prompt.subject.operation}>
@@ -3374,7 +3384,7 @@ defmodule PrismWeb.SystemLayer do
         asks for {@prompt.subject.operation} with these values.
       </p>
       <.facts
-        preview={@prompt.subject.preview}
+        preview={@preview}
         words={words_of(@prompt)}
         id={"#{@id}-#{@prompt.id}"}
         test="request-preview"
@@ -3435,7 +3445,7 @@ defmodule PrismWeb.SystemLayer do
       <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm" data-test="confirmation-facts">
         <dt :if={@preview["resource"]} class="text-gray-400">Concerning</dt>
         <dd :if={@preview["resource"]} class="[overflow-wrap:anywhere]">
-          <bdi>{@preview["resource"]}</bdi>
+          <bdi class="whitespace-pre-wrap">{@preview["resource"]}</bdi>
         </dd>
         <dt class="text-gray-400">In</dt>
         <dd class="[overflow-wrap:anywhere]">
@@ -3451,9 +3461,7 @@ defmodule PrismWeb.SystemLayer do
         </dd>
         <%= for {_name, label, value} <- @open do %>
           <dt class="text-gray-400">{label}</dt>
-          <dd class="[overflow-wrap:anywhere]">
-            <bdi :for={line <- List.wrap(value)} class="block">{line}</bdi>
-          </dd>
+          <dd class="[overflow-wrap:anywhere]"><.lines value={value} /></dd>
         <% end %>
       </dl>
       <p :if={@consequence} class="text-sm" data-test="confirmation-consequence">
@@ -3473,9 +3481,7 @@ defmodule PrismWeb.SystemLayer do
           <dd :if={is_nil(@words)} class="font-mono">{@preview["operation"]}</dd>
           <%= for {label, value} <- @details do %>
             <dt class="text-gray-400">{label}</dt>
-            <dd class="[overflow-wrap:anywhere]">
-              <bdi :for={line <- List.wrap(value)} class="block">{line}</bdi>
-            </dd>
+            <dd class="[overflow-wrap:anywhere]"><.lines value={value} /></dd>
           <% end %>
           <dt :if={@asker} class="text-gray-400">Asked by</dt>
           <dd :if={@asker} class="[overflow-wrap:anywhere]" data-test="request-asker">
@@ -3486,6 +3492,31 @@ defmodule PrismWeb.SystemLayer do
     </div>
     """
   end
+
+  attr :value, :any, required: true
+
+  # A value as it is, a line each: text in an isolated element that keeps
+  # its white space, and a file's name isolated alone, its size or its
+  # delivery written beside it in the card's own words (a `line` of
+  # `Sanctum.Catalog`'s `detail`), so no name's direction reorders them.
+  defp lines(assigns) do
+    ~H"""
+    <%= for line <- List.wrap(@value) do %>
+      <%= case line do %>
+        <% {:file, name, at} -> %>
+          <span class="block"><bdi class="whitespace-pre-wrap">{name}</bdi>{file_words(at)}</span>
+        <% text -> %>
+          <bdi class="block whitespace-pre-wrap">{text}</bdi>
+      <% end %>
+    <% end %>
+    """
+  end
+
+  # A file's size, or its delivery in the Files page's words.
+  defp file_words(size) when is_integer(size), do: " (#{Prima.Bytes.format(size)})"
+  defp file_words(:landed), do: ": landed"
+  defp file_words(:landing), do: ": still landing"
+  defp file_words(:failed), do: ": could not be delivered"
 
   defp label(%{labels: %{} = labels}, name), do: Map.get(labels, name, name)
   defp label(_words, name), do: name

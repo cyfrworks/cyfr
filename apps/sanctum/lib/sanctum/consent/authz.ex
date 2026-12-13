@@ -495,27 +495,17 @@ defmodule Sanctum.Consent.Authz do
     end
   end
 
-  @typedoc """
-  What an operation's owner says of a frame's request before the person
-  is asked: the resource it touches by name, or nil, and the details it
-  describes, each text or a list of text (`Sanctum.Catalog.describe/3`).
-  """
-  @type owner_facts :: %{resource: String.t() | nil, details: %{optional(String.t()) => term()}}
-
   @doc """
   The preview the system layer shows the person for a frame's request of
   `operation` with `args`, the very call that runs once they approve it:
   the same `Prima.Confirmation.Preview` a sensitive change's record
   holds, built here from the request and never from anything the frame
   wrote. It names the address it was asked at, the athanor by name and
-  the operation, the resource the operation touches by name (`owner`'s
-  `resource`: the argument its declaration names,
-  `Sanctum.Catalog.action_declaration/1`, or nil), each argument as a
-  detail under its own name: text as it is, a list of text as a list,
-  and any other value as JSON with its keys in order, so what the person
-  reads is what runs; and beside them the details the operation's owner
-  describes of the call (`owner`'s `details`,
-  `Sanctum.Catalog.describe/3`), each under its own name. An argument named as a secret
+  the operation, the `resource` the operation touches by name (the argument its declaration
+  names, `Sanctum.Catalog.action_declaration/1`, or nil), and each
+  argument as a detail under its own name: text as it is, a list of
+  text as a list, and any other value as JSON with its keys in order,
+  so what the person reads is what runs. An argument named as a secret
   (`Prima.Sanitizer`), one whose name or value the preview cannot hold
   (`Prima.Confirmation.Preview`'s bounds), or more arguments than its
   details take are refused
@@ -523,18 +513,12 @@ defmodule Sanctum.Consent.Authz do
   is never asked for. `{:error, :unavailable}` when the athanor's name
   cannot be read.
   """
-  @spec request_preview(Context.t(), String.t(), map(), owner_facts()) ::
+  @spec request_preview(Context.t(), String.t(), map(), String.t() | nil) ::
           {:ok, Prima.Confirmation.Preview.t()} | {:error, term()}
-  def request_preview(
-        %Context{} = ctx,
-        operation,
-        args,
-        %{resource: resource, details: %{} = described}
-      )
+  def request_preview(%Context{} = ctx, operation, args, resource)
       when is_binary(operation) and is_map(args) and not is_struct(args) and
              (is_nil(resource) or is_binary(resource)) do
     with {:ok, details} <- request_details(args),
-         details = Map.merge(details, described),
          {:ok, home} <- home(ctx),
          {:ok, athanor} <- athanor_name(ctx.instance, ctx.athanor_id) do
       case Prima.Confirmation.Preview.new(

@@ -355,8 +355,8 @@ defmodule Arca.Providers.Files do
   as the offer refuses it: the person it goes to (`{:person, id}`, named
   by the catalog) and each file with its size, and, bound into the call,
   what each file holds (`digests`), so the offer copies those bytes or
-  is refused as changed. What it took after: its files with their sizes,
-  and how long it stays open.
+  is refused as changed. What it took after, read from the offer's rows
+  each time: its files with their sizes, and how long it stays open.
   """
   @spec described_offer(Prima.Actor.t(), map()) :: {:ok, map()} | {:error, term()}
   def described_offer(%Prima.Actor{} = actor, %{"paths" => paths, "to" => to})
@@ -367,15 +367,32 @@ defmodule Arca.Providers.Files do
                {:ok, files} <- offering(actor, paths, to) do
             {:ok,
              %{
-               details: %{"recipient" => {:person, to}, "contents" => Enum.map(files, &sized/1)},
+               details: %{"recipient" => {:person, to}, "contents" => sized(files)},
                takes: %{"digests" => Enum.map(files, & &1.digest)}
              }}
           end
         end)
 
-  @spec described_offer(Prima.Actor.t(), map(), map()) :: {:ok, map()}
-  def described_offer(_actor, _args, %{files: files, expires_at: expires_at}),
-    do: {:ok, %{"files" => Enum.map(files, &sized/1), "expires" => to_string(expires_at)}}
+  @spec described_offer(Prima.Actor.t(), map(), map()) :: {:ok, map()} | {:error, term()}
+  def described_offer(actor, _args, %{offer_id: offer_id}) do
+    case FileOffers.outbox(actor) do
+      {:ok, rows} ->
+        case Enum.filter(rows, &(&1.offer_id == offer_id)) do
+          [] ->
+            {:error, {:not_found, "Offer", offer_id}}
+
+          [%{expires_at: expires_at} | _] = files ->
+            {:ok,
+             %{
+               details: %{"files" => sized(files), "expires" => to_string(expires_at)},
+               kept: %{offer_id: offer_id}
+             }}
+        end
+
+      {:error, reason} ->
+        refusal("offer #{offer_id}", reason)
+    end
+  end
 
   @doc """
   What an acceptance takes before the person approves it, read by
@@ -384,9 +401,10 @@ defmodule Arca.Providers.Files do
   (`{:person, id}`), its files with their sizes, and the folder it lands
   in, bound into the call when the request names none
   (`data/inbox/<sender>/`, the rule `offers` lists). The offer's files
-  are its rows, which never change once offered. What it took after:
-  each file's delivery as the store holds it when the receipt is read
-  (`Arca.FileOffers.delivery/1`), and the folder.
+  are its rows, which never change once offered. What it took after,
+  read from its receipts each time: where its files landed
+  (`Arca.FileOffers.landed_in/1`) and each file's delivery
+  (`Arca.FileOffers.delivery/1`).
   """
   @spec described_accept(Prima.Actor.t(), map()) :: {:ok, map()} | {:error, term()}
   def described_accept(%Prima.Actor{} = actor, %{"offer_id" => offer_id} = args)
@@ -402,16 +420,22 @@ defmodule Arca.Providers.Files do
         end)
 
   @spec described_accept(Prima.Actor.t(), map(), map()) :: {:ok, map()} | {:error, term()}
-  def described_accept(actor, _args, %{offer_id: offer_id, folder: folder}) do
+  def described_accept(actor, _args, %{offer_id: offer_id}) do
     case FileOffers.receipts(actor, offer_id: offer_id) do
       {:ok, []} ->
-        {:ok, %{"folder" => folder}}
+        {:error, {:not_found, "Offer", offer_id}}
 
       {:ok, receipts} ->
         {:ok,
          %{
-           "folder" => folder,
-           "files" => receipts |> Enum.sort_by(& &1.filename) |> Enum.map(&received/1)
+           details: %{
+             "folder" => FileOffers.landed_in(receipts),
+             "files" =>
+               receipts
+               |> Enum.sort_by(& &1.filename)
+               |> Enum.map(&{:file, &1.filename, FileOffers.delivery(&1.status)})
+           },
+           kept: %{offer_id: offer_id}
          }}
 
       {:error, reason} ->
@@ -440,31 +464,15 @@ defmodule Arca.Providers.Files do
         end)
 
   @spec described_decline(Prima.Actor.t(), map(), map()) :: {:ok, map()}
-  def described_decline(_actor, %{"offer_id" => offer_id}, %{status: status}),
-    do: {:ok, %{"status" => "#{offer_id} #{status}"}}
+  def described_decline(_actor, _args, %{offer_id: offer_id}),
+    do: {:ok, %{details: %{"status" => "#{offer_id} declined"}, kept: %{offer_id: offer_id}}}
 
   defp offer_details([%{sender_user_id: sender} | _] = rows),
-    do: %{"sender" => {:person, sender}, "files" => Enum.map(rows, &sized/1)}
+    do: %{"sender" => {:person, sender}, "files" => sized(rows)}
 
-  defp sized(%{filename: filename, size: size}),
-    do: "#{isolated(filename)} (#{Prima.Bytes.format(size)})"
-
-  # A name drawn inside CYFR's words, isolated in direction (U+2068 first
-  # strong isolate, U+2069 pop): a name's own direction marks cannot
-  # reorder the words beside it.
-  defp isolated(name), do: "\u2068" <> name <> "\u2069"
-
-  # A file's delivery in the Files page's words.
-  defp received(%{filename: filename, status: status}) do
-    said =
-      case FileOffers.delivery(status) do
-        :landed -> "landed"
-        :landing -> "still landing"
-        :failed -> "could not be delivered"
-      end
-
-    "#{isolated(filename)}: #{said}"
-  end
+  # Each file by its name and its size, two values (`Sanctum.Catalog`'s
+  # `line`).
+  defp sized(files), do: Enum.map(files, &{:file, &1.filename, &1.size})
 
   # ---------------------------------------------------------------------------
   # Sending a copy
@@ -565,11 +573,11 @@ defmodule Arca.Providers.Files do
          :ok <- owner(actor),
          {:ok, folder} <- destination(actor, offer_id, folder) do
       case FileOffers.accept(actor, offer_id, folder) do
-        {:ok, %{offer_id: offer_id, folder: folder, receipts: receipts}} ->
+        {:ok, %{offer_id: offer_id, receipts: receipts}} ->
           {:ok,
            %{
              offer_id: offer_id,
-             folder: landed_in(receipts, folder, offer_id),
+             folder: FileOffers.landed_in(receipts),
              receipts: Enum.map(receipts, &receipt_item/1)
            }}
 
@@ -635,19 +643,6 @@ defmodule Arca.Providers.Files do
     do:
       name != "" and not String.contains?(name, "/") and
         Prima.PathSafety.validate_segments([name]) == :ok
-
-  # The folder the first receipt to record a path chose (which carries a
-  # `-<n>` suffix when the offer's folder already existed), or the offer's
-  # own folder under the destination while none has.
-  defp landed_in(receipts, folder, offer_id) do
-    case Enum.find(receipts, &is_binary(&1.attempt_path)) do
-      %{attempt_path: path} ->
-        (path |> String.split("/") |> Enum.drop(-1) |> Enum.join("/")) <> "/"
-
-      nil ->
-        String.trim_trailing(folder, "/") <> "/" <> offer_id <> "/"
-    end
-  end
 
   defp decline(actor, offer_id) do
     with :ok <- person(actor) do

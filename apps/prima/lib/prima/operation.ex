@@ -93,13 +93,15 @@ defmodule Prima.Operation do
   are called with what the provider's handler is handed (its
   `context_kind`). `function/2`, with the call's arguments, answers
   `{:ok, %{details: details, takes: takes}}` or a refusal: `details` are
-  facts the preview carries beside the call's own arguments, each text
-  or a list of text under a name no argument has, and `takes` are values
+  facts shown beside the call's own arguments, each under a name no
+  argument has (`Sanctum.Catalog`'s `detail`), and `takes` are values
   of the action's own arguments that replace the caller's, so the change
   takes what the person was shown. A refusal stops the request before
   the person is asked. `function/3`, with the arguments and the call's
-  success, answers `{:ok, details}`, what the card shows the person of
-  what was done. The preview's and the card's details are read by the
+  success, answers `{:ok, %{details: details, kept: kept}}`, what the
+  card shows the person of what was done and what the card keeps to
+  read it again: the function is handed `kept` in place of the success
+  on each later read. The card's details are read by the
   `labels` of `words`. It is metadata for the surfaces, absent from the
   annotation view and from discovery.
 

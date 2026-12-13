@@ -754,18 +754,32 @@ defmodule Sanctum.Catalog do
     end
   end
 
+  @typedoc """
+  A fact an operation's owner describes of a call or of what it took:
+  text, `{:person, id}`, a person of this CYFR, answered by the name
+  people are shown each other by (`Sanctum.Tenancy.Users.display_name/2`,
+  the Files page's own), so no owner names a person and no caller's
+  string is drawn as one; or a list of lines. A line is text or a file,
+  its name and its size in bytes (`{:file, name, size}`) or its name and
+  its delivery (`{:file, name, delivery}`, as
+  `Arca.FileOffers.delivery/1` reads it): each value apart, so the
+  surface isolates the name alone and says the size or the delivery in
+  its own words.
+  """
+  @type detail :: String.t() | {:person, String.t()} | [line()]
+  @type line ::
+          String.t()
+          | {:file, String.t(), non_neg_integer()}
+          | {:file, String.t(), :landed | :landing | :failed}
+
   @doc """
   What a call of the action `name` (`tool.action`) with `args` takes,
   as its owner describes it (`Prima.Operation`'s `describe`) before a
   person approves it: `{:ok, %{details: details, takes: takes}}`, facts
-  for the preview beside the call's own arguments and values that
+  shown beside the call's own arguments (`t:detail/0`) and values that
   replace the caller's for the action's own arguments. The owner's
   function is called with what its handler is handed (the provider's
-  `context_kind`), and its refusal is answered as it gave it. A detail
-  is text, a list of text, or `{:person, id}`, a person of this CYFR,
-  answered by the name people are shown each other by
-  (`Sanctum.Tenancy.Users.display_name/2`, the Files page's own), so no
-  owner names a person and no caller's string is drawn as one. An action
+  `context_kind`), and its refusal is answered as it gave it. An action
   that declares no `describe` takes what it was given:
   `{:ok, %{details: %{}, takes: %{}}}`. An answer outside that shape, a
   detail named as an argument or a value for an argument the action
@@ -773,7 +787,7 @@ defmodule Sanctum.Catalog do
   three seconds, is `{:error, {:unavailable, what}}`: nothing is shown on it.
   """
   @spec describe(Context.t(), String.t(), map()) ::
-          {:ok, %{details: map(), takes: map()}} | {:error, term()}
+          {:ok, %{details: %{optional(String.t()) => detail()}, takes: map()}} | {:error, term()}
   def describe(%Context{} = ctx, name, args) when is_binary(name) and is_map(args) do
     case described(name) do
       {:ok, module, %Operation{describe: {owner, function}} = operation} ->
@@ -798,21 +812,29 @@ defmodule Sanctum.Catalog do
   end
 
   @doc """
-  What a call of the action `name` with `args` took, as its owner
-  answers it from the call's success `result` (`Prima.Operation`'s
-  `describe`): `{:ok, details}`, what a person is shown of it, each
-  detail as `describe/3` reads one. `:none` for an action that declares no
-  `describe`; `{:error, {:unavailable, what}}` for an answer outside
-  that shape.
+  What a call of the action `name` with `args` took, as its owner reads
+  it (`Prima.Operation`'s `describe`) from `ran`, the call's success
+  result the first time and after that what this answered it keeps:
+  `{:ok, %{details: details, kept: kept}}`, what a person is shown of
+  it, each detail a `t:detail/0`, and what a surface keeps of the act
+  to read it again, which identifies the act and holds none of its
+  state. Each read is the owner's reading now, never a copy of an
+  earlier one. `:none` for an action that declares no `describe`;
+  `{:error, {:unavailable, what}}` for an answer outside that shape,
+  a refusal among them.
   """
   @spec receipt(Context.t(), String.t(), map(), term()) ::
-          {:ok, map()} | :none | {:error, term()}
-  def receipt(%Context{} = ctx, name, args, result) when is_binary(name) and is_map(args) do
+          {:ok, %{details: %{optional(String.t()) => detail()}, kept: term()}}
+          | :none
+          | {:error, term()}
+  def receipt(%Context{} = ctx, name, args, ran) when is_binary(name) and is_map(args) do
     case described(name) do
       {:ok, module, %Operation{describe: {owner, function}}} ->
-        case owned(owner, function, [handler_subject(module, ctx), args, result]) do
-          {:ok, details} ->
-            if details?(details, []), do: {:ok, named(ctx, details)}, else: undescribed(name)
+        case owned(owner, function, [handler_subject(module, ctx), args, ran]) do
+          {:ok, %{details: details, kept: kept}} ->
+            if details?(details, []),
+              do: {:ok, %{details: named(ctx, details), kept: kept}},
+              else: undescribed(name)
 
           _malformed ->
             undescribed(name)
@@ -905,8 +927,19 @@ defmodule Sanctum.Catalog do
 
   defp detail_text?({:person, id}) when is_binary(id), do: true
   defp detail_text?(value) when is_binary(value), do: true
-  defp detail_text?([_ | _] = values), do: Enum.all?(values, &is_binary/1)
+  defp detail_text?([_ | _] = lines), do: Enum.all?(lines, &line?/1)
   defp detail_text?(_value), do: false
+
+  defp line?(line) when is_binary(line), do: true
+
+  defp line?({:file, name, size}) when is_binary(name) and is_integer(size) and size >= 0,
+    do: true
+
+  defp line?({:file, name, delivery})
+       when is_binary(name) and delivery in [:landed, :landing, :failed],
+       do: true
+
+  defp line?(_line), do: false
 
   defp named(%Context{instance: instance}, details),
     do:

@@ -890,6 +890,38 @@ defmodule Arca.Providers.FilesTest do
       assert content == :binary.copy("a", 40)
     end
 
+    test "an acceptance's receipt names the folder its files landed in, read from the delivery " <>
+           "when the folder first chosen was taken meanwhile",
+         %{sender: sender, recipient: recipient} do
+      source!(sender, "a.txt", "alpha")
+      assert {:ok, %{offer_id: offer_id}} = offer(sender, ["data/docs/a.txt"], recipient.id)
+      args = %{"offer_id" => offer_id, "folder" => "data/inbox"}
+
+      # The acceptance commits; its publication waits.
+      Store.arm(%{probe: :fail})
+
+      assert {:ok, %{receipts: [%{status: "received"}]} = accepted} =
+               call(recipient, Map.put(args, "action", "accept"))
+
+      Store.reset()
+
+      # The folder the publication chose is taken before it lands, so its
+      # bytes land in the next one.
+      [receipt] = receipt_rows(offer_id)
+      :ok = Arca.put(recipient.actor, ["data", "inbox", offer_id, "a.txt"], "mine")
+
+      assert {:ok, %{status: "completed", attempt_path: landed}} =
+               Arca.FileOffers.complete(recipient.actor, receipt.id)
+
+      assert landed == "data/inbox/#{offer_id}-2/a.txt"
+      assert {:ok, "alpha"} = Arca.get(recipient.actor, String.split(landed, "/"))
+
+      chosen = "data/inbox/#{offer_id}-2/"
+
+      assert {:ok, %{details: %{"folder" => ^chosen}}} =
+               Catalog.receipt(recipient.ctx, "file.accept", args, accepted)
+    end
+
     test "an acceptance into an athanor not the caller's own is refused before anything is read",
          %{sender: sender, recipient: recipient} do
       source!(sender, "a.txt", "alpha")

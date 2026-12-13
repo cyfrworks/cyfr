@@ -495,6 +495,25 @@ defmodule Arca.FileOffers do
   def delivery(status) when is_binary(status), do: :landing
 
   @doc """
+  The folder an accepted offer's files land in, read from its `receipts`
+  (`receipts/2`, `offer_id:`): the folder the first receipt to record a
+  path chose, which carries a `-<n>` suffix when the offer's folder was
+  already taken, or the offer's own folder under the destination while
+  none has. The one reading an acceptance's answer and a request's card
+  both say.
+  """
+  @spec landed_in([receipt(), ...]) :: String.t()
+  def landed_in([%{folder: folder, offer_id: offer_id} | _] = receipts) do
+    case Enum.find(receipts, &is_binary(&1.attempt_path)) do
+      %{attempt_path: path} ->
+        (path |> String.split("/") |> Enum.drop(-1) |> Enum.join("/")) <> "/"
+
+      nil ->
+        String.trim_trailing(folder, "/") <> "/" <> offer_id <> "/"
+    end
+  end
+
+  @doc """
   Decline the offer `offer_id` addressed to the actor's person: a
   conditional write from `offered`, releasing the sender's snapshot.
   `{:error, :not_found}` or `{:error, {:not_offered, status}}` otherwise.

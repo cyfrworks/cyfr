@@ -72,7 +72,10 @@ defmodule Sanctum.CatalogDescribeTest.Probe do
   def described(_actor, _args), do: :malformed
 
   def described(_actor, _args, %{raise: true}), do: raise("receipt failed")
-  def described(%Prima.Actor{}, _args, %{took: took}), do: {:ok, %{"took" => took}}
+
+  def described(%Prima.Actor{}, _args, %{took: took}),
+    do: {:ok, %{details: %{"took" => took}, kept: %{took: took}}}
+
   def described(_actor, _args, _result), do: {:ok, %{"took" => 1}}
 end
 
@@ -112,7 +115,7 @@ defmodule Sanctum.CatalogDescribeTest do
                {:ok, %{details: %{}, takes: %{}}}
 
       assert Sanctum.Catalog.receipt(ctx, "describe_probe.take", %{}, %{took: "two files"}) ==
-               {:ok, %{"took" => "two files"}}
+               {:ok, %{details: %{"took" => "two files"}, kept: %{took: "two files"}}}
 
       assert Sanctum.Catalog.receipt(ctx, "describe_probe.plain", %{}, %{}) == :none
     end)

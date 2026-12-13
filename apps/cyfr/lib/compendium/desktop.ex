@@ -43,7 +43,8 @@ defmodule Compendium.Desktop do
   replace the app's. An act the person approves comes with the preview
   the system layer shows them
   (`Sanctum.Consent.request_preview/4`), built from exactly the call that
-  runs and the owner's details of it. Nothing is run here either: the shell runs the call as the person
+  runs, and with the owner's details of it beside the preview, as the
+  owner answers them (`Sanctum.Catalog.describe/3`). Nothing is run here either: the shell runs the call as the person
   once they approve it, through the gate, which holds it to the
   operation's own rules.
 
@@ -66,15 +67,18 @@ defmodule Compendium.Desktop do
 
   @typedoc """
   A call the person approves first: the operation's name, its tool path,
-  its arguments, the preview the person approves it on, and the names of
-  the arguments its owner bound (`Sanctum.Catalog.describe/3`).
+  its arguments, the preview the person approves it on, the names of
+  the arguments its owner bound, and the details its owner describes of
+  it (`Sanctum.Catalog.describe/3`), which the person is shown beside the
+  preview.
   """
   @type ask :: %{
           operation: String.t(),
           tool: String.t(),
           args: map(),
           preview: Prima.Confirmation.Preview.t(),
-          bound: [String.t()]
+          bound: [String.t()],
+          described: %{optional(String.t()) => Sanctum.Catalog.detail()}
         }
 
   @typedoc "A frame's binding, as `Sanctum.TinctureAuth.frame_binding/2` answers it."
@@ -292,7 +296,8 @@ defmodule Compendium.Desktop do
   # and described by its owner before the person is asked, so an
   # approval never meets a refusal the request could have had; the
   # owner's values bound into the call, so the change takes what the
-  # person is shown; and the preview of exactly that call.
+  # person is shown; the preview of exactly that call; and the owner's
+  # details beside it.
   defp asking(ctx, operation, args) do
     with :ok <- takes(operation, args),
          {:ok, %{details: details, takes: owned}} <-
@@ -300,10 +305,7 @@ defmodule Compendium.Desktop do
          args = Map.merge(args, owned),
          :ok <- takes(operation, args),
          {:ok, preview} <-
-           Sanctum.Consent.request_preview(ctx, operation, args, %{
-             resource: resource(operation, args),
-             details: details
-           }) do
+           Sanctum.Consent.request_preview(ctx, operation, args, resource(operation, args)) do
       {:ok,
        {:asks,
         %{
@@ -311,7 +313,8 @@ defmodule Compendium.Desktop do
           tool: tool_path(operation),
           args: args,
           preview: preview,
-          bound: owned |> Map.keys() |> Enum.sort()
+          bound: owned |> Map.keys() |> Enum.sort(),
+          described: details
         }}}
     end
   end
