@@ -111,7 +111,8 @@ func TestScheduleGet_JSONPrintsJSON(t *testing.T) {
 // cyfr schedule delete asks as every destroying call does, from the
 // catalog's mark: at a terminal it shows the owner's sentence and acts only
 // on the schedule's name typed; with no terminal it runs unasked and prints
-// what the owner answered it deleted. It keeps no ask of its own.
+// the act's sentence and the schedule the owner answered it deleted, its
+// name and id by their labels. It keeps no ask, and no line, of its own.
 func TestScheduleDelete_AsksForTheNameTypedAndSaysWhatWent(t *testing.T) {
 	mark, marked := ops.Destroys["schedule.delete"]
 	if !marked || mark.Arg != "schedule_id" {
@@ -140,9 +141,17 @@ func TestScheduleDelete_AsksForTheNameTypedAndSaysWhatWent(t *testing.T) {
 	if err != nil || srv.count() != 1 {
 		t.Fatalf("with no terminal: err = %v, %d calls", err, srv.count())
 	}
-	if !strings.Contains(out, "schedule.delete destroyed schedule_id nightly.") ||
-		!strings.Contains(out, mark.Labels["name"]+": nightly") {
-		t.Errorf("with no terminal it printed %q, not what went", out)
+	for _, line := range []string{
+		"schedule.delete schedule_id nightly: " + mark.Sentence,
+		mark.Labels["name"] + ": nightly",
+		mark.Labels["schedule_id"] + ": sched_1",
+	} {
+		if !strings.Contains(out, line) {
+			t.Errorf("with no terminal it printed %q, without %q", out, line)
+		}
+	}
+	if strings.Contains(out, "Deleted the schedule") {
+		t.Errorf("with no terminal it said what went twice: %q", out)
 	}
 }
 
