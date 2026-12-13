@@ -6,6 +6,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/cyfr/codex/internal/ops"
@@ -26,7 +27,8 @@ var removeCmd = &cobra.Command{
 		"It first prints what goes with it, as the Compendium page says it: the schedules, feeds\n" +
 		"and webhooks of its name when it is the last version, and the standing answers given for\n" +
 		"it. It asks before removing; with no terminal it removes without asking. Either way it\n" +
-		"takes exactly what it printed: a registration made since stays.\n" +
+		"takes exactly what it printed: a registration made since stays. Under --json it prints\n" +
+		"that on stderr; when it cannot print it, nothing is removed.\n" +
 		"Run without arguments for interactive selection.",
 	Example: `  cyfr remove r:local.sentiment:1.0.0
   cyfr remove t:local.my-dashboard:0.1.0
@@ -60,10 +62,8 @@ var removeCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		if !flagJSON {
-			for _, sentence := range sentences {
-				fmt.Println(sentence)
-			}
+		if err := showRemoval(sentences); err != nil {
+			return err
 		}
 
 		if prompt.IsInteractive(flagNoInteractive) {
@@ -121,6 +121,23 @@ func removalShown(preview map[string]any) (ops.EntryDeleteArgsShown, []string, e
 		sentences = append(sentences, sentence)
 	}
 	return shown, sentences, nil
+}
+
+// showRemoval prints what goes, one sentence a line: on stdout, or on
+// stderr under --json so stdout stays the result's JSON. The delete names
+// what the person was shown, so a preview that could not be written
+// refuses it: nothing is sent.
+func showRemoval(sentences []string) error {
+	w := os.Stdout
+	if flagJSON {
+		w = os.Stderr
+	}
+	for _, sentence := range sentences {
+		if _, err := fmt.Fprintln(w, sentence); err != nil {
+			return fmt.Errorf("What goes with it could not be shown, so nothing was removed: %w", err)
+		}
+	}
+	return nil
 }
 
 // removedSentence says what the delete took, as its answer names it.

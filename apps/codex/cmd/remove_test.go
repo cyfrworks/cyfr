@@ -5,6 +5,8 @@ package cmd
 
 import (
 	"encoding/json"
+	"io"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -104,4 +106,87 @@ func mustJSON(t *testing.T, value any) string {
 		t.Fatal(err)
 	}
 	return string(raw)
+}
+
+// runRemoveSplit runs the command line with args against srv and answers
+// what it wrote to stdout and to stderr apart, and what Execute returned.
+func runRemoveSplit(t *testing.T, srv *cliServer, args ...string) (string, string, error) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CYFR_TOKEN", "cyfr-test-session")
+	t.Cleanup(func() {
+		flagJSON, flagURL, flagContext, flagNoInteractive, flagToken = false, "", "", false, ""
+		rootCmd.SetArgs(nil)
+	})
+	removeCmd.SetContext(nil)
+	rootCmd.SetContext(nil)
+	rootCmd.SetArgs(append(args, "--url", srv.URL))
+
+	origOut, origErr := os.Stdout, os.Stderr
+	rOut, wOut, _ := os.Pipe()
+	rErr, wErr, _ := os.Pipe()
+	os.Stdout, os.Stderr = wOut, wErr
+	err := Execute(t.Context())
+	wOut.Close()
+	wErr.Close()
+	os.Stdout, os.Stderr = origOut, origErr
+	stdout, _ := io.ReadAll(rOut)
+	stderr, _ := io.ReadAll(rErr)
+	return string(stdout), string(stderr), err
+}
+
+// Under --json the preview is still shown, on stderr, so stdout stays the
+// result's JSON; the delete sends what it showed.
+func TestRemove_JSONShowsThePreviewOnStderr(t *testing.T) {
+	t.Setenv("CYFR_NO_INTERACTIVE", "1")
+	preview := `{"last":true,"related":[{"id":"hook-1","kind":"webhook","name":"on-push"}],"sentences":["It is deleted from this athanor.","Its webhook on-push is revoked, and its name is not used again.","The standing answers given for it in this athanor are forgotten."]}`
+	deleted := `{"status":"deleted","reference":"r:local.x:0.2.0","removed_with":[{"kind":"webhook","name":"on-push"}]}`
+	srv := newCLIServer(t, "", preview, deleted)
+
+	stdout, stderr, err := runRemoveSplit(t, srv, "remove", "r:local.x:0.2.0", "--json")
+	if err != nil || srv.count() != 2 {
+		t.Fatalf("calls %d, err %v, stderr %q", srv.count(), err, stderr)
+	}
+	want := "It is deleted from this athanor.\nIts webhook on-push is revoked, and its name is not used again.\n" +
+		"The standing answers given for it in this athanor are forgotten.\n"
+	if stderr != want {
+		t.Fatalf("stderr %q, want the preview %q", stderr, want)
+	}
+	var result map[string]any
+	if err := json.Unmarshal([]byte(stdout), &result); err != nil || result["status"] != "deleted" {
+		t.Fatalf("stdout %q is not the result's JSON: %v", stdout, err)
+	}
+}
+
+// A preview that could not be written was not shown: nothing is deleted,
+// and the refusal says why.
+func TestRemove_AnUnwrittenPreviewRefusesTheDelete(t *testing.T) {
+	t.Setenv("CYFR_NO_INTERACTIVE", "1")
+	for _, args := range [][]string{{"remove", "r:local.x:0.2.0"}, {"remove", "r:local.x:0.2.0", "--json"}} {
+		preview := `{"last":true,"related":[{"id":"hook-1","kind":"webhook","name":"on-push"}],"sentences":["It is deleted from this athanor."]}`
+		srv := newCLIServer(t, "", preview, `{"status":"deleted"}`)
+		full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", t.TempDir())
+		t.Setenv("CYFR_TOKEN", "cyfr-test-session")
+		origOut, origErr := os.Stdout, os.Stderr
+		os.Stdout, os.Stderr = full, full
+		removeCmd.SetContext(nil)
+		rootCmd.SetContext(nil)
+		rootCmd.SetArgs(append(args, "--url", srv.URL))
+		err = Execute(t.Context())
+		os.Stdout, os.Stderr = origOut, origErr
+		full.Close()
+		flagJSON, flagURL = false, ""
+		rootCmd.SetArgs(nil)
+
+		if srv.count() != 1 {
+			t.Fatalf("%v: asked the server %d times, want only the removal read", args, srv.count())
+		}
+		if err == nil || !strings.Contains(err.Error(), "nothing was removed") {
+			t.Fatalf("%v: err %v, want a refusal that says nothing was removed", args, err)
+		}
+	}
 }
