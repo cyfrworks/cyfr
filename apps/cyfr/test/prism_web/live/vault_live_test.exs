@@ -3233,6 +3233,38 @@ defmodule PrismWeb.VaultLiveTest do
       assert card =~ "Traders"
     end
 
+    test "while the chats cannot be read, two shares of one key to two chats are told apart " <>
+           "and neither is said to be left" do
+      %{terry: owner, traders: traders, alice: alice} = traders!()
+      instance = Arca.Test.SuiteBoot.instance()
+      {:ok, buyers} = Sanctum.SharedThreads.create(instance, owner.user.user_id, "Buyers")
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(instance, owner.user.user_id, buyers.id,
+          user_id: alice.user.user_id
+        )
+
+      key = key!(owner, "Camera", @market)
+
+      for chat <- [traders, buyers],
+          do: share!(owner, key, %{"audience" => "thread", "thread_id" => chat.id})
+
+      hide_table!("thread_members")
+
+      {view, _} =
+        try do
+          vault!(owner)
+        after
+          restore_table!("thread_members")
+        end
+
+      lines = texts(view, ~s([data-test="share-line"]))
+      Cyfr.Test.Sandbox.end_views()
+      assert length(lines) == 2
+      assert Enum.uniq(lines) == lines
+      refute Enum.any?(lines, &(&1 =~ "no longer in"))
+    end
+
     test "two publishers' tinctures of one name are told apart on the revoke's card, its " <>
            "facts and its receipt" do
       %{terry: terry} = traders!()
@@ -3294,6 +3326,34 @@ defmodule PrismWeb.VaultLiveTest do
                )
 
       assert {:error, _} = Sanctum.Catalog.describe(owner.ctx, "share.set_audience", args)
+    end
+
+    test "a move to a chat its owner has left is described as no move, as the move refuses it" do
+      %{terry: owner, traders: chat} = traders!()
+      key = key!(owner, "Camera", @market)
+      share = share!(owner, key, %{"audience" => "everyone"})
+
+      {:ok, %{ended: false}} =
+        Sanctum.SharedThreads.leave(Arca.Test.SuiteBoot.instance(), owner.user.user_id, chat.id)
+
+      args = %{
+        "share_id" => share.id,
+        "expected" => %{"audience" => "everyone"},
+        "audience" => "thread",
+        "thread_id" => chat.id
+      }
+
+      assert {:error, _} =
+               Sanctum.Gate.call_external(
+                 "share",
+                 owner.ctx,
+                 Map.put(args, "action", "set_audience")
+               )
+
+      assert {:error, _} = Sanctum.Catalog.describe(owner.ctx, "share.set_audience", args)
+
+      assert {:ok, %{status: "active", audience: "everyone"}} =
+               Arca.Shares.get(Sanctum.Context.actor(owner.ctx), share.id)
     end
 
     test "a share moved since its revoke was asked is described as no revoke, as the revoke " <>
