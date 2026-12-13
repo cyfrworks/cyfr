@@ -136,16 +136,21 @@ defmodule Aqua.CrewTest do
 
   # A request as `crew.ask` writes it, committed and never broadcast.
   defp soul_request!(ctx, room, member, task, job \\ %{}, message \\ & &1) do
+    # Its asking turn, as `crew.ask` names it, unless the test names one.
+    asking = %{"from_turn" => Cyfr.Test.Asking.turn!(ctx)}
+
     {:ok, %{message: row}} =
       TurnStorage.accept_message(actor(ctx), room.id, %{
         message:
-          message.(%{
+          %{
             author: Prima.Author.agent(),
             sent_by: "aqua",
             addressee: member,
             status: "pending",
             content: task
-          }),
+          }
+          |> message.()
+          |> Map.update(:payload, asking, &Map.merge(asking, &1 || %{})),
         request: %{
           member: member,
           task: task,
@@ -168,7 +173,8 @@ defmodule Aqua.CrewTest do
           sent_by: "aqua",
           addressee: member,
           status: "pending",
-          content: task
+          content: task,
+          payload: %{"from_turn" => Cyfr.Test.Asking.turn!(ctx)}
         },
         request: %{
           member: member,

@@ -9,8 +9,9 @@ defmodule Cyfr.Test.Asking do
   chat), and ended at once, so no runner takes it up.
   """
 
-  @spec turn!(Sanctum.Context.t(), String.t(), map() | nil) :: String.t()
-  def turn!(ctx, thread_id, room \\ nil) do
+  @spec turn!(Sanctum.Context.t(), map() | nil) :: String.t()
+  def turn!(ctx, room \\ nil) do
+    {:ok, %{id: thread_id}} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
     options = if room, do: %{"agent" => "aqua", "room" => room}, else: %{"agent" => "aqua"}
     ctx = %{ctx | origin: ctx.origin || :interactive}
 
