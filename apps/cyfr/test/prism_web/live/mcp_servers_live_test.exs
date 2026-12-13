@@ -38,7 +38,8 @@ defmodule PrismWeb.McpServersLiveTest do
       Sanctum.Context.actor(
         Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
           athanor_id: athanor.id,
-          scope: :athanor
+          scope: :athanor,
+          via: :system
         )
       )
 
@@ -51,7 +52,8 @@ defmodule PrismWeb.McpServersLiveTest do
         permissions: [:*],
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
   # An entry the person enters in the athanor, as the vault creates one.

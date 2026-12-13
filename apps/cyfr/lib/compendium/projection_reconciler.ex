@@ -532,6 +532,7 @@ defmodule Compendium.ProjectionReconciler do
   # The server's own context inside one athanor of `instance`, reading its tree.
   defp athanor(instance, athanor_id) do
     Sanctum.Context.internal(instance,
+      via: :system,
       user_id: "_projection",
       athanor_id: athanor_id,
       scope: :athanor,

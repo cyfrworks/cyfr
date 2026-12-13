@@ -210,13 +210,17 @@ defmodule PrismWeb.OpsTest do
           permissions: [:*],
           scope: :athanor,
           auth_method: :session,
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       {:ok, session} = Sanctum.TestContext.create_session(ctx)
 
       {:ok, established} =
-        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+          entry: :loopback,
+          via: :screen
+        )
 
       {:ok, person: person, home: home, established: established}
     end

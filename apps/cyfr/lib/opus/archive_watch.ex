@@ -95,7 +95,8 @@ defmodule Opus.ArchiveWatch do
 
   defp cancel_running(instance, athanor_id) do
     if Opus.available?() do
-      ctx = Sanctum.Context.internal(instance, athanor_id: athanor_id, scope: :athanor)
+      ctx =
+        Sanctum.Context.internal(instance, via: :system, athanor_id: athanor_id, scope: :athanor)
 
       case Opus.Record.list(ctx, status: :running, limit: @cancel_limit) do
         {:ok, running} ->

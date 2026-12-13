@@ -113,7 +113,8 @@ defmodule Sanctum.Gate.TypedDispatchTest do
           athanor_id: "ath_test",
           scope: :athanor,
           permissions: [:execute],
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
         |> Sanctum.TestContext.via(:api)
 

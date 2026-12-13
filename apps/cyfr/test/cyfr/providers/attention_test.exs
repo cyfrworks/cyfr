@@ -63,7 +63,8 @@ defmodule Cyfr.Providers.AttentionTest do
         athanor_id: athanor.id,
         permissions: [:*],
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, session} = Sanctum.TestContext.create_session(built)
@@ -72,7 +73,8 @@ defmodule Cyfr.Providers.AttentionTest do
       Sanctum.Caller.establish(instance, session.token,
         focus: athanor.id,
         refresh: false,
-        entry: :loopback
+        entry: :loopback,
+        via: :screen
       )
 
     %{user: user, athanor: athanor, ctx: ctx}

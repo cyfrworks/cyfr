@@ -130,7 +130,9 @@ defmodule Arca.Providers.RecordsTest do
       :ok = Arca.put(actor(ctx), ["data", "x"], "bytes")
 
       for tenantless <- [
-            Sanctum.Context.actor(Sanctum.Context.internal(Arca.Test.SuiteBoot.instance())),
+            Sanctum.Context.actor(
+              Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(), via: :system)
+            ),
             %{actor(ctx) | athanor_id: nil},
             %{actor(ctx) | athanor_id: ""}
           ] do
@@ -424,11 +426,13 @@ defmodule Arca.Providers.RecordsTest do
     test "an actor with no athanor is refused, whatever its scope" do
       platform =
         Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
-          permissions: [:storage_read, :storage_write, :admin]
+          permissions: [:storage_read, :storage_write, :admin],
+          via: :system
         )
 
       tenantless = %Context{
         instance: Arca.Test.SuiteBoot.instance(),
+        via: :screen,
         user_id: "no_tenant_user",
         athanor_id: nil,
         permissions: MapSet.new([:storage_read, :storage_write, :admin]),
@@ -614,6 +618,7 @@ defmodule Arca.Providers.RecordsTest do
     setup do
       app_ctx = %Context{
         instance: Arca.Test.SuiteBoot.instance(),
+        via: :mcp,
         user_id: "app_user",
         namespace: "app_user",
         athanor_id: "ath_test",
@@ -654,6 +659,7 @@ defmodule Arca.Providers.RecordsTest do
     setup do
       session_ctx = %Context{
         instance: Arca.Test.SuiteBoot.instance(),
+        via: :screen,
         user_id: "session_user",
         namespace: "session_user",
         athanor_id: "ath_test",
@@ -696,6 +702,7 @@ defmodule Arca.Providers.RecordsTest do
     setup do
       non_admin_ctx = %Context{
         instance: Arca.Test.SuiteBoot.instance(),
+        via: :mcp,
         user_id: "regular_user",
         athanor_id: "ath_test",
         permissions: MapSet.new([:execute, :storage_read]),
@@ -718,7 +725,8 @@ defmodule Arca.Providers.RecordsTest do
           scope: :athanor,
           auth_method: :session,
           namespace: "testns",
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       exec_id = "exec_cross_tenant_#{:rand.uniform(100_000)}"
@@ -745,7 +753,8 @@ defmodule Arca.Providers.RecordsTest do
           scope: :athanor,
           auth_method: :session,
           namespace: "testns",
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       {:error, msg} =
@@ -900,6 +909,7 @@ defmodule Arca.Providers.RecordsTest do
     test "every declared action denies a context without permissions" do
       no_perm_ctx = %Context{
         instance: Arca.Test.SuiteBoot.instance(),
+        via: :mcp,
         user_id: "no_perm_user",
         athanor_id: "ath_test",
         permissions: MapSet.new(),

@@ -146,6 +146,7 @@ defmodule Sanctum.Providers.McpLogTest do
     setup do
       no_read_ctx = %Context{
         instance: instance(),
+        via: :mcp,
         user_id: "regular_user",
         athanor_id: "ath_test",
         permissions: MapSet.new([:execute]),
@@ -183,6 +184,7 @@ defmodule Sanctum.Providers.McpLogTest do
     setup do
       no_read_ctx = %Context{
         instance: instance(),
+        via: :mcp,
         user_id: "regular_user",
         athanor_id: "ath_test",
         permissions: MapSet.new([:execute]),
@@ -215,6 +217,7 @@ defmodule Sanctum.Providers.McpLogTest do
     test "every declared action denies a context without permissions" do
       no_perm_ctx = %Context{
         instance: instance(),
+        via: :mcp,
         user_id: "no_perm_user",
         athanor_id: "ath_test",
         permissions: MapSet.new(),
@@ -299,7 +302,8 @@ defmodule Sanctum.Providers.McpLogTest do
           permissions: [:*],
           scope: :athanor,
           auth_method: :session,
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       request_id = Prima.UUID7.request_id()

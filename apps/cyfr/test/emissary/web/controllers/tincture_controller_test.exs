@@ -219,7 +219,10 @@ defmodule Emissary.Web.TinctureControllerTest do
       {:ok, session} = Sanctum.TestContext.create_session(ctx)
 
       {:ok, established} =
-        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+          entry: :loopback,
+          via: :screen
+        )
 
       %{api_key: key, session: session, ctx: established, slug: athanor.slug}
     end
@@ -281,7 +284,10 @@ defmodule Emissary.Web.TinctureControllerTest do
       {:ok, session} = Sanctum.TestContext.create_session(reader)
 
       {:ok, ctx} =
-        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+          entry: :loopback,
+          via: :screen
+        )
 
       %{auth: auth} = versions!(ctx)
 
@@ -598,7 +604,8 @@ defmodule Emissary.Web.TinctureControllerTest do
 
       {:ok, key_ctx} =
         Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), {:api_key, key},
-          client_ip: "127.0.0.1"
+          client_ip: "127.0.0.1",
+          via: :mcp
         )
 
       key_ctx = %{key_ctx | client_ip: "127.0.0.1"}
@@ -650,7 +657,10 @@ defmodule Emissary.Web.TinctureControllerTest do
       {:ok, session} = Sanctum.TestContext.create_session(issuer)
 
       {:ok, ctx} =
-        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+          entry: :loopback,
+          via: :screen
+        )
 
       %{ctx: ctx, user: user}
     end
@@ -770,7 +780,10 @@ defmodule Emissary.Web.TinctureControllerTest do
       {:ok, session} = Sanctum.TestContext.create_session(reader)
 
       {:ok, ctx} =
-        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+          entry: :loopback,
+          via: :screen
+        )
 
       versions!(ctx)
 

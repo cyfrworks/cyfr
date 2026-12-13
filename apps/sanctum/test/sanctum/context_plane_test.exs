@@ -12,27 +12,28 @@ defmodule Sanctum.ContextPlaneTest do
 
   describe "defaults" do
     test "every construction path starts on the external plane" do
-      assert Context.build(%{instance: instance(), user_id: "u"}).plane == :external
-      assert Context.build(instance: instance(), user_id: "u").plane == :external
-      assert Context.internal(instance(), user_id: "system").plane == :external
+      assert Context.build(%{instance: instance(), user_id: "u", via: :screen}).plane == :external
+      assert Context.build(instance: instance(), user_id: "u", via: :screen).plane == :external
+      assert Context.internal(instance(), user_id: "system", via: :system).plane == :external
       assert Context.for_scheduled(instance(), "u", athanor_id: "ath_test").plane == :external
-      assert %Context{instance: instance()}.plane == :external
+      assert %Context{instance: instance(), via: :screen}.plane == :external
     end
 
     test "build/1 rejects unknown planes" do
       assert_raise ArgumentError, ~r/invalid plane/, fn ->
-        Context.build(%{instance: instance(), user_id: "u", plane: :internal})
+        Context.build(%{instance: instance(), user_id: "u", plane: :internal, via: :screen})
       end
 
       assert_raise ArgumentError, ~r/invalid plane/, fn ->
-        Context.build(%{instance: instance(), user_id: "u", plane: "guest"})
+        Context.build(%{instance: instance(), user_id: "u", plane: "guest", via: :screen})
       end
     end
 
     test "build/1 accepts explicit valid planes" do
-      assert Context.build(%{instance: instance(), user_id: "u", plane: :guest}).plane == :guest
+      assert Context.build(%{instance: instance(), user_id: "u", plane: :guest, via: :screen}).plane ==
+               :guest
 
-      assert Context.build(%{instance: instance(), user_id: "u", plane: :external}).plane ==
+      assert Context.build(%{instance: instance(), user_id: "u", plane: :external, via: :screen}).plane ==
                :external
     end
   end
@@ -44,7 +45,8 @@ defmodule Sanctum.ContextPlaneTest do
           instance: instance(),
           user_id: "u",
           permissions: [:*],
-          authenticated: true
+          authenticated: true,
+          via: :screen
         })
 
       guest = Context.enter_guest(ctx)
@@ -54,7 +56,9 @@ defmodule Sanctum.ContextPlaneTest do
     end
 
     test "is idempotent and has no inverse" do
-      guest = Context.enter_guest(Context.build(%{instance: instance(), user_id: "u"}))
+      guest =
+        Context.enter_guest(Context.build(%{instance: instance(), user_id: "u", via: :screen}))
+
       assert Context.enter_guest(guest).plane == :guest
       Code.ensure_loaded!(Context)
       refute function_exported?(Context, :leave_guest, 1)
@@ -69,7 +73,8 @@ defmodule Sanctum.ContextPlaneTest do
           instance: instance(),
           user_id: "u",
           permissions: [:*],
-          authenticated: true
+          authenticated: true,
+          via: :screen
         })
 
       assert Context.require_permission(admin, :admin) == :ok
@@ -88,7 +93,8 @@ defmodule Sanctum.ContextPlaneTest do
           Context.build(%{
             instance: instance(),
             user_id: "u",
-            permissions: [:execute, :vault_read]
+            permissions: [:execute, :vault_read],
+            via: :screen
           })
         )
 
@@ -100,7 +106,14 @@ defmodule Sanctum.ContextPlaneTest do
 
   describe "require_permission/3 on an in-chain call (the gate providers call)" do
     test "external plane fails closed, exactly like require_permission/2" do
-      external = Context.build(%{instance: instance(), user_id: "u", permissions: [:execute]})
+      external =
+        Context.build(%{
+          instance: instance(),
+          user_id: "u",
+          permissions: [:execute],
+          via: :screen
+        })
+
       assert :ok = Context.require_permission(external, :execute, :in_chain)
 
       assert {:error, {:missing_permission, :admin}} =
@@ -110,7 +123,12 @@ defmodule Sanctum.ContextPlaneTest do
     test "guest plane uses the identity conjunct, not the plane refusal" do
       guest =
         Context.enter_guest(
-          Context.build(%{instance: instance(), user_id: "u", permissions: [:execute]})
+          Context.build(%{
+            instance: instance(),
+            user_id: "u",
+            permissions: [:execute],
+            via: :screen
+          })
         )
 
       # Allowed when identity carries the permission (authority conjunct is

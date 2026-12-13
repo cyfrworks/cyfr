@@ -41,7 +41,8 @@ defmodule Arca.RetentionTest do
         permissions: [:*],
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     on_exit(fn ->
@@ -67,7 +68,8 @@ defmodule Arca.RetentionTest do
         user_id: "_retention",
         athanor_id: athanor,
         scope: :athanor,
-        permissions: [:storage_read, :storage_write]
+        permissions: [:storage_read, :storage_write],
+        via: :system
       )
     )
   end

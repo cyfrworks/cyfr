@@ -107,7 +107,8 @@ defmodule Sanctum.Tenancy.ArchiveTest do
       permissions: [:*],
       scope: :athanor,
       auth_method: :session,
-      authenticated: true
+      authenticated: true,
+      via: :screen
     )
   end
 
@@ -223,7 +224,7 @@ defmodule Sanctum.Tenancy.ArchiveTest do
       })
 
     assert {:ok, %Context{athanor_id: cached}} =
-             Sanctum.Caller.establish(instance(), session.token, entry: :loopback)
+             Sanctum.Caller.establish(instance(), session.token, entry: :loopback, via: :screen)
 
     assert cached == own.id
 
@@ -241,7 +242,7 @@ defmodule Sanctum.Tenancy.ArchiveTest do
 
     refute match?(
              {:ok, %Context{athanor_id: ^cached}},
-             Sanctum.Caller.establish(instance(), session.token, entry: :loopback)
+             Sanctum.Caller.establish(instance(), session.token, entry: :loopback, via: :screen)
            )
   end
 

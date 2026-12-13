@@ -64,8 +64,11 @@ defmodule Sanctum.DeviceUnlockReview398Test do
     answer = unlocked!(ctx, device.key)
     row = Arca.Repo.get!(Arca.Schemas.Session, answer.session_id)
     assert row.provider == "unlock_reserved"
-    assert {:error, :invalid_session} = Sanctum.Session.load(instance(), b64(row.token_hash))
-    assert {:error, :invalid_session} = Sanctum.Session.load(instance(), answer.ticket)
+
+    assert {:error, :invalid_session} =
+             Sanctum.Session.load(instance(), b64(row.token_hash), :screen)
+
+    assert {:error, :invalid_session} = Sanctum.Session.load(instance(), answer.ticket, :screen)
     assert {:ok, [id]} = DeviceUnlock.slide(ctx, [answer.session_id])
     assert id == answer.session_id
     assert Arca.Repo.get!(Arca.Schemas.Session, id).expires_at == row.expires_at
@@ -109,10 +112,10 @@ defmodule Sanctum.DeviceUnlockReview398Test do
     assert {:error, :not_found} =
              Arca.DeviceCertificates.revoke(Arca.Test.Actor.in_athanor("ath_other"), mine.id)
 
-    assert {:ok, _} = Sanctum.Session.load(instance(), first_token)
+    assert {:ok, _} = Sanctum.Session.load(instance(), first_token, :screen)
     assert {:ok, _} = Arca.DeviceCertificates.revoke(actor, mine.id)
-    assert {:error, :invalid_session} = Sanctum.Session.load(instance(), first_token)
-    assert {:ok, _} = Sanctum.Session.load(instance(), second_token)
+    assert {:error, :invalid_session} = Sanctum.Session.load(instance(), first_token, :screen)
+    assert {:ok, _} = Sanctum.Session.load(instance(), second_token, :screen)
   end
 
   defp instance, do: Arca.Test.SuiteBoot.instance()

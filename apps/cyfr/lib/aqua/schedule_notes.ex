@@ -328,7 +328,7 @@ defmodule Aqua.ScheduleNotes do
 
   defp context(instance, athanor_id) do
     instance
-    |> Context.internal(permissions: [:storage_read, :storage_write])
+    |> Context.internal(via: :system, permissions: [:storage_read, :storage_write])
     |> Context.refocus(athanor_id)
   end
 

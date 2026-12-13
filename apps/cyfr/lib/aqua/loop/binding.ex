@@ -345,9 +345,11 @@ defmodule Aqua.Loop.Binding do
         action -> Map.put(call.args, "action", action)
       end
 
+    # A turn's call comes in by the turn's door (`Prima.Via`), whatever
+    # door the turn's person came in by.
     Aqua.Ops.call_in_chain(
       call.tool,
-      Map.fetch!(dispatch, :ctx),
+      %{Map.fetch!(dispatch, :ctx) | via: :turn},
       args,
       Map.fetch!(dispatch, :authority),
       lineage: lineage(dispatch),

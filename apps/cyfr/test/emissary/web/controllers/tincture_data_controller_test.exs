@@ -74,7 +74,10 @@ defmodule Emissary.Web.TinctureDataControllerTest do
     {:ok, session} = Sanctum.TestContext.create_session(issuer)
 
     {:ok, source} =
-      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+        entry: :loopback,
+        via: :screen
+      )
 
     echo!(source)
 
@@ -862,7 +865,10 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       {:ok, session} = Sanctum.TestContext.create_session(issuer)
 
       {:ok, visitor} =
-        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+          entry: :loopback,
+          via: :screen
+        )
 
       {:ok, reference: reference, visitor: visitor, visitor_user: user}
     end
@@ -1098,6 +1104,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
 
     ctx = %Sanctum.Context{
       instance: Arca.Test.SuiteBoot.instance(),
+      via: :screen,
       user_id: "usr_frame",
       athanor_id: "ath_frame",
       frame: %{id: "frc_frame"}

@@ -1120,7 +1120,8 @@ defmodule Sanctum.SharedThreadsTest do
         athanor_id: Sanctum.Test.People.athanor!(user_id).id,
         scope: :athanor,
         authenticated: true,
-        auth_method: :session
+        auth_method: :session,
+        via: :screen
       )
     end
 

@@ -66,13 +66,18 @@ defmodule Sanctum.TinctureAuthTest do
         permissions: [:*],
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, session} = Sanctum.TestContext.create_session(ctx)
 
     {:ok, established} =
-      Sanctum.Caller.establish(instance(), session.token, focus: athanor_id, entry: :loopback)
+      Sanctum.Caller.establish(instance(), session.token,
+        focus: athanor_id,
+        entry: :loopback,
+        via: :screen
+      )
 
     {session, %{established | client_ip: "127.0.0.1"}}
   end
@@ -384,13 +389,15 @@ defmodule Sanctum.TinctureAuthTest do
       assert {:ok, %Context{entry: :loopback}} =
                Sanctum.Caller.establish(instance(), {:frame_credential, bearer},
                  client_ip: "127.0.0.1",
-                 entry: :loopback
+                 entry: :loopback,
+                 via: :frame
                )
 
       assert {:error, _refused} =
                Sanctum.Caller.establish(instance(), {:frame_credential, bearer},
                  client_ip: "127.0.0.1",
-                 entry: :proxy
+                 entry: :proxy,
+                 via: :frame
                )
     end
   end
@@ -568,7 +575,11 @@ defmodule Sanctum.TinctureAuthTest do
       do: TinctureAuth.verify_frame_credential(instance(), bearer, entry: :loopback)
 
     defp established(bearer),
-      do: Sanctum.Caller.establish(instance(), {:frame_credential, bearer}, entry: :loopback)
+      do:
+        Sanctum.Caller.establish(instance(), {:frame_credential, bearer},
+          entry: :loopback,
+          via: :frame
+        )
 
     test "without a frame id, a tincture version or a deadline, nothing is minted", %{source: ctx} do
       for missing <- [nil, "", "short", "has space in it"] do
@@ -765,7 +776,8 @@ defmodule Sanctum.TinctureAuthTest do
       assert {:ok, framed} =
                Sanctum.Caller.establish(instance(), {:frame_credential, bearer},
                  client_ip: "127.0.0.1",
-                 entry: :loopback
+                 entry: :loopback,
+                 via: :frame
                )
 
       assert framed.frame == %{
@@ -787,21 +799,31 @@ defmodule Sanctum.TinctureAuthTest do
       {:ok, _} = TinctureAuth.suspend_frame(ctx, id)
 
       assert {:error, :suspended} =
-               Sanctum.Caller.establish(instance(), {:frame_credential, bearer}, entry: :loopback)
+               Sanctum.Caller.establish(instance(), {:frame_credential, bearer},
+                 entry: :loopback,
+                 via: :frame
+               )
 
       {:ok, _} = TinctureAuth.resume_frame(ctx, id)
 
       assert {:ok, _} =
-               Sanctum.Caller.establish(instance(), {:frame_credential, bearer}, entry: :loopback)
+               Sanctum.Caller.establish(instance(), {:frame_credential, bearer},
+                 entry: :loopback,
+                 via: :frame
+               )
 
       {:ok, _} = TinctureAuth.revoke_frame(ctx, id)
 
       assert {:error, :revoked} =
-               Sanctum.Caller.establish(instance(), {:frame_credential, bearer}, entry: :loopback)
+               Sanctum.Caller.establish(instance(), {:frame_credential, bearer},
+                 entry: :loopback,
+                 via: :frame
+               )
 
       assert {:error, :invalid_credential} =
                Sanctum.Caller.establish(instance(), {:frame_credential, bearer <> "x"},
-                 entry: :loopback
+                 entry: :loopback,
+                 via: :frame
                )
     end
 
@@ -827,13 +849,15 @@ defmodule Sanctum.TinctureAuthTest do
       assert {:ok, %{credential_deadline: ^old_deadline}} =
                Sanctum.Caller.establish(instance(), {:frame_credential, old},
                  client_ip: "127.0.0.1",
-                 entry: :loopback
+                 entry: :loopback,
+                 via: :frame
                )
 
       assert {:ok, %{credential_deadline: ^deadline}} =
                Sanctum.Caller.establish(instance(), {:frame_credential, new},
                  client_ip: "127.0.0.1",
-                 entry: :loopback
+                 entry: :loopback,
+                 via: :frame
                )
 
       # Past the old bearer's own deadline it is refused, while the row and
@@ -1238,7 +1262,8 @@ defmodule Sanctum.TinctureAuthTest do
       scope: :athanor,
       auth_method: :tincture,
       authenticated: true,
-      frame: frame
+      frame: frame,
+      via: :screen
     )
   end
 end

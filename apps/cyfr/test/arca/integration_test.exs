@@ -36,7 +36,8 @@ defmodule Arca.IntegrationTest do
         permissions: [:*],
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     actor = Sanctum.Context.actor(ctx)
@@ -93,7 +94,8 @@ defmodule Arca.IntegrationTest do
       permissions: [:*],
       scope: :athanor,
       auth_method: :session,
-      authenticated: true
+      authenticated: true,
+      via: :screen
     )
   end
 
@@ -247,6 +249,7 @@ defmodule Arca.IntegrationTest do
 
       user1_ctx = %Context{
         instance: Arca.Test.SuiteBoot.instance(),
+        via: :screen,
         user_id: "cleanup_user_1",
         namespace: "cleanup_user_1",
         athanor_id: athanor,
@@ -257,6 +260,7 @@ defmodule Arca.IntegrationTest do
 
       user2_ctx = %Context{
         instance: Arca.Test.SuiteBoot.instance(),
+        via: :screen,
         user_id: "cleanup_user_2",
         namespace: "cleanup_user_2",
         athanor_id: athanor,
@@ -329,6 +333,7 @@ defmodule Arca.IntegrationTest do
          %{actor: _ctx} do
       user_ctx = %Context{
         instance: Arca.Test.SuiteBoot.instance(),
+        via: :screen,
         user_id: "cache_user_1",
         namespace: "cache_user_1",
         athanor_id: "ath_test",
@@ -358,6 +363,7 @@ defmodule Arca.IntegrationTest do
     test "executions in SQLite are user-scoped" do
       user1_ctx = %Context{
         instance: Arca.Test.SuiteBoot.instance(),
+        via: :screen,
         user_id: "exec_user_1",
         namespace: "exec_user_1",
         athanor_id: "ath_test",
@@ -368,6 +374,7 @@ defmodule Arca.IntegrationTest do
 
       _user2_ctx = %Context{
         instance: Arca.Test.SuiteBoot.instance(),
+        via: :screen,
         user_id: "exec_user_2",
         namespace: "exec_user_2",
         athanor_id: "ath_test",

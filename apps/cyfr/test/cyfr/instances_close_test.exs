@@ -274,7 +274,8 @@ defmodule Cyfr.InstancesCloseTest do
             permissions: Sanctum.Context.person_permissions(),
             scope: :athanor,
             auth_method: :session,
-            authenticated: true
+            authenticated: true,
+            via: :screen
           )
         )
 
@@ -895,7 +896,8 @@ defmodule Cyfr.InstancesCloseTest do
     ctx = %{
       Sanctum.Context.internal(instance,
         user_id: Arca.Test.Actor.owner_id(),
-        athanor_id: Sanctum.TestContext.athanor_id()
+        athanor_id: Sanctum.TestContext.athanor_id(),
+        via: :system
       )
       | origin: :interactive
     }
@@ -2610,7 +2612,11 @@ defmodule Cyfr.InstancesCloseTest do
   defp grant(ctx) do
     {:ok, grant} =
       Sanctum.ExecutionStanding.capture(
-        Sanctum.Context.internal(ctx.instance, athanor_id: ctx.athanor_id, scope: :athanor)
+        Sanctum.Context.internal(ctx.instance,
+          athanor_id: ctx.athanor_id,
+          scope: :athanor,
+          via: :system
+        )
       )
 
     grant

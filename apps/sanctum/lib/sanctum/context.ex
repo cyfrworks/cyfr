@@ -32,6 +32,12 @@ defmodule Sanctum.Context do
   a context: `scope: :platform` reads every athanor of that CYFR and no
   other's, and `actor/1` projects it onto the actor Arca binds by.
 
+  `via` is the door the context's call came in by (`Prima.Via`). Every
+  constructor ends in `build/1`, which refuses a missing or unknown door
+  and has no default, so no context exists without one: the adapter that
+  received a request passes its door, CYFR's own tasks pass `system`, and
+  a context derived from another carries the door it was derived from.
+
   Tests construct permissive single-user contexts via
   `Sanctum.TestContext.local/0`, which lives in test support and so is
   compiled only in `:test`.
@@ -89,7 +95,7 @@ defmodule Sanctum.Context do
   client's id as `source_id`, the `kid` of the account key the client is,
   and `head`, the account head its certificate was issued under (nil for
   the renewal exchange's context, which stands under no certificate).
-  Only `Sanctum.Caller.establish_device/2` sets it, and `build/1` refuses
+  Only `Sanctum.Caller.establish_device/3` sets it, and `build/1` refuses
   it on any context but that device's own (`auth_method: :device`, its
   `client_id` the binding's `source_id`).
 
@@ -188,13 +194,14 @@ defmodule Sanctum.Context do
           confirmation_id: String.t() | nil,
           launch: launch() | nil,
           origin: Prima.Origin.t() | nil,
+          via: Prima.Via.t(),
           authenticated: boolean(),
           platform_admin: boolean(),
           plane: plane()
         }
 
   @derive {Inspect, except: [:confirmation_id]}
-  @enforce_keys [:instance]
+  @enforce_keys [:instance, :via]
   defstruct [
     # The opening of the CYFR this context acts in (`Prima.Instance`). Set
     # by every constructor and never changed afterwards.
@@ -238,14 +245,14 @@ defmodule Sanctum.Context do
     # generations it read (`t:credential_binding/0`). Stamped together
     # with `:session_token_hash` or `:api_key_id` by the one assembly path
     # of each credential (`Sanctum.Session`, `Sanctum.ApiKey`), with
-    # `:client_id` by `Sanctum.Caller.establish_device/2`, and by
+    # `:client_id` by `Sanctum.Caller.establish_device/3`, and by
     # `Sanctum.Tenancy.resolve_status/2` for an admitted sign-in.
     :credential_binding,
     # The absolute instant this context's authority ends when a parent
     # credential bounds it, or nil when only its own source does.
     :credential_deadline,
     # When this context's credential and standing were last read from the
-    # store (`Sanctum.Caller.establish/2`, `revalidate_session/1`), or nil
+    # store (`Sanctum.Caller.establish/3`, `revalidate_session/1`), or nil
     # for a context no one validated. A holder that keeps a context past
     # the freshness bound (`Sanctum.Caller.fresh?/1`) revalidates before
     # acting on it; reusing a context never moves this instant.
@@ -309,6 +316,10 @@ defmodule Sanctum.Context do
     # admission entry that builds the context, never from a caller's
     # argument, or nil where no entry named one.
     :origin,
+    # The door this context's call came in by (`Prima.Via`), set by its
+    # constructor and never by a caller's argument: every call row names
+    # it, so no context is built without one.
+    :via,
     authenticated: false,
     # The server's operator: the mark on their person row grants it. It is
     # a capability, not a scope — the context still works inside one
@@ -351,8 +362,10 @@ defmodule Sanctum.Context do
       athanor_id: Keyword.fetch!(opts, :athanor_id),
       scope: :athanor,
       auth_method: :scheduled,
-      # A schedule's fire is the admission path that starts the run.
+      # A schedule's fire is the admission path that starts the run, and
+      # the door its calls come in by.
       origin: :schedule,
+      via: :schedule,
       permissions: [:execute, :storage_read, :storage_write]
     )
   end
@@ -386,14 +399,16 @@ defmodule Sanctum.Context do
     or `:proxy`)
   - `:confirmation_id` - the pending confirmation a repeated change names
   - `:origin` - how the run began (`Prima.Origin`), set by the admission entry
+  - `:via` - the door the call came in by (`Prima.Via.values/0`), required:
+    a missing or unknown one raises, and there is no default
   - `:authenticated` - Boolean (default: false)
 
   ## Examples
 
       iex> instance = %Prima.Instance{id: "aaaaaaaaaaaaaaaa", activation: "aaaaaaaaaaaaaaaaaaaaaaaaaa"}
-      iex> ctx = Sanctum.Context.build(instance: instance, user_id: "user_1", permissions: [:execute], auth_method: :session, authenticated: true)
-      iex> {ctx.instance, ctx.user_id, ctx.permissions, ctx.auth_method, ctx.authenticated}
-      {instance, "user_1", MapSet.new([:execute]), :session, true}
+      iex> ctx = Sanctum.Context.build(instance: instance, user_id: "user_1", permissions: [:execute], auth_method: :session, via: :screen, authenticated: true)
+      iex> {ctx.instance, ctx.user_id, ctx.permissions, ctx.auth_method, ctx.via, ctx.authenticated}
+      {instance, "user_1", MapSet.new([:execute]), :session, :screen, true}
   """
   @spec build(keyword() | map()) :: t()
   def build(attrs) when is_list(attrs) do
@@ -419,6 +434,7 @@ defmodule Sanctum.Context do
 
   def build(attrs) when is_map(attrs) do
     instance = instance!(Map.get(attrs, :instance))
+    via = via!(Map.get(attrs, :via))
     scope = Map.get(attrs, :scope, :athanor)
 
     unless scope in @valid_scopes do
@@ -530,6 +546,7 @@ defmodule Sanctum.Context do
       client_id: Map.get(attrs, :client_id),
       confirmation_id: Map.get(attrs, :confirmation_id),
       origin: origin!(Map.get(attrs, :origin)),
+      via: via,
       authenticated: Map.get(attrs, :authenticated, false),
       platform_admin: Map.get(attrs, :platform_admin, false) == true,
       plane: plane
@@ -667,6 +684,24 @@ defmodule Sanctum.Context do
         "entry must be :loopback, :proxy, :tunnel or nil, got: #{Prima.LoggerContext.shape(entry)}"
       )
 
+  @doc """
+  `via` when it is a door a context may carry (`Prima.Via.values/0`);
+  anything else, an absent door included, raises. There is no default to
+  fall back on: `build/1` and `Sanctum.Caller` check a door here before
+  they build or establish a context with it.
+  """
+  @spec via!(term()) :: Prima.Via.t()
+  def via!(via) do
+    if via in Prima.Via.values(),
+      do: via,
+      else:
+        raise(
+          ArgumentError,
+          ":via must be one of #{inspect(Prima.Via.values())}, got " <>
+            Prima.LoggerContext.shape(via)
+        )
+  end
+
   defp origin!(nil), do: nil
 
   defp origin!(origin) do
@@ -698,8 +733,10 @@ defmodule Sanctum.Context do
   exactly one construction path. `auth_method` records provenance only (audit/
   telemetry); it does not grant access.
 
-  `instance` is the opening of the CYFR the task works in. Options (all
-  optional):
+  `instance` is the opening of the CYFR the task works in. `:via` is
+  required, as `build/1` requires it: `system` for CYFR's own work,
+  `schedule` for cron (via `for_scheduled/3`). The other options are
+  optional:
 
     * `:user_id`        — default `"system"`
     * `:namespace`      — default `nil`
@@ -715,12 +752,12 @@ defmodule Sanctum.Context do
   ## Examples
 
       iex> instance = %Prima.Instance{id: "aaaaaaaaaaaaaaaa", activation: "aaaaaaaaaaaaaaaaaaaaaaaaaa"}
-      iex> ctx = Sanctum.Context.internal(instance)
-      iex> {ctx.auth_method, ctx.scope, ctx.user_id, ctx.athanor_id}
-      {:system, :platform, "system", nil}
+      iex> ctx = Sanctum.Context.internal(instance, via: :system)
+      iex> {ctx.auth_method, ctx.scope, ctx.user_id, ctx.athanor_id, ctx.via}
+      {:system, :platform, "system", nil, :system}
   """
   @spec internal(Prima.Instance.t(), keyword()) :: t()
-  def internal(%Prima.Instance{} = instance, opts \\ []) do
+  def internal(%Prima.Instance{} = instance, opts) when is_list(opts) do
     build(
       instance: instance,
       user_id: Keyword.get(opts, :user_id, "system"),
@@ -735,6 +772,7 @@ defmodule Sanctum.Context do
       scope: Keyword.get(opts, :scope, :platform),
       auth_method: Keyword.get(opts, :auth_method, :system),
       origin: Keyword.get(opts, :origin),
+      via: Keyword.get(opts, :via),
       authenticated: true,
       # Marks this as the single sanctioned platform-construction path so the
       # audit in build/1 records it as sanctioned (no warning).
@@ -1093,7 +1131,7 @@ defmodule Sanctum.Context do
       iex> Sanctum.Context.authorize(ctx, :execute, nil)
       :ok
 
-      iex> ctx = Sanctum.Context.build(user_id: "u1", athanor_id: "ath_1", permissions: [:storage_read], authenticated: true)
+      iex> ctx = Sanctum.Context.build(instance: instance, user_id: "u1", athanor_id: "ath_1", permissions: [:storage_read], via: :screen, authenticated: true)
       iex> record = %{user_id: "u1", athanor_id: "ath_1"}
       iex> Sanctum.Context.authorize(ctx, :storage_read, {:execution, record})
       :ok

@@ -215,7 +215,7 @@ defmodule Arca.AuditHandlerTest do
       user_id = "svc-audit-#{System.unique_integer([:positive])}"
 
       recorded(fn ->
-        Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(), user_id: user_id)
+        Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(), user_id: user_id, via: :system)
       end)
 
       assert_receive {:recorded,

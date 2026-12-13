@@ -1147,7 +1147,10 @@ defmodule Prism.FramesTest do
     {:ok, session} = Sanctum.TestContext.create_session(issuer)
 
     {:ok, source} =
-      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+        entry: :loopback,
+        via: :screen
+      )
 
     source
   end

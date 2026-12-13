@@ -26,7 +26,7 @@ defmodule Aqua.Nudge do
   turn's own person, origin and brain options; with no turn open there
   it opens one, bound to the thread's current work: the newest turn of
   Aqua's there, whose person, origin and brain options it keeps, the
-  person's standing asked again (`Sanctum.Tenancy.continuation/4`). While an
+  person's standing asked again (`Sanctum.Tenancy.continuation/5`). While an
   opening waits for its turn, or a turn is queued with nothing holding
   the thread, that is the work and no nudge opens a turn. The tick binds
   to the turn it read, and the acceptance refuses a binding the thread's
@@ -362,7 +362,7 @@ defmodule Aqua.Nudge do
   # The nudge's turn as the thread's current work's person, under its
   # origin, the person's standing asked again.
   defp bound(%Prima.Actor{} = actor, %{person: person, origin: origin}),
-    do: Sanctum.Tenancy.continuation(actor.instance, person, actor.athanor_id, origin)
+    do: Sanctum.Tenancy.continuation(actor.instance, person, actor.athanor_id, origin, :assistant)
 
   # The server's post as the athanor's person, under `schedule`.
   defp person(%Prima.Actor{instance: instance, athanor_id: athanor_id}) do
@@ -372,7 +372,8 @@ defmodule Aqua.Nudge do
              instance,
              person,
              athanor_id,
-             Prima.Origin.to_wire(:schedule)
+             Prima.Origin.to_wire(:schedule),
+             :assistant
            )
   end
 

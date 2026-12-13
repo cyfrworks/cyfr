@@ -84,7 +84,8 @@ defmodule Sanctum.AttachTest do
       permissions: Context.person_permissions(),
       scope: :athanor,
       auth_method: :session,
-      authenticated: true
+      authenticated: true,
+      via: :screen
     )
   end
 

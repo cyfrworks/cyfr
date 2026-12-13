@@ -195,13 +195,13 @@ try do
   validated = DateTime.add(DateTime.utc_now(), -10, :second)
 
   check.(
-    not Sanctum.Caller.fresh?(%Sanctum.Context{instance: instance, validated_at: validated}),
+    not Sanctum.Caller.fresh?(%Sanctum.Context{instance: instance, via: :screen, validated_at: validated}),
     "kept a context fresh past the shipped 2 s memo"
   )
 
   check.(
     Sanctum.Issuance.expectation(
-      %Sanctum.Context{instance: instance, user_id: "usr_release_proof"},
+      %Sanctum.Context{instance: instance, via: :screen, user_id: "usr_release_proof"},
       generation_snapshot: %{
         user_id: "usr_release_proof",
         user_generation: 1,

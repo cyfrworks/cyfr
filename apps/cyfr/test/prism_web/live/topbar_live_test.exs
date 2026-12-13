@@ -211,7 +211,8 @@ defmodule PrismWeb.TopbarLiveTest do
         scope: :athanor,
         auth_method: :session,
         authenticated: true,
-        platform_admin: true
+        platform_admin: true,
+        via: :screen
       )
 
     assert {:ok, _} =
@@ -717,7 +718,8 @@ defmodule PrismWeb.TopbarLiveTest do
       Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
         focus: home.id,
         refresh: false,
-        entry: :loopback
+        entry: :loopback,
+        via: :screen
       )
 
     assert {:error, {:confirmation_required, %{id: id}}} =
@@ -777,7 +779,8 @@ defmodule PrismWeb.TopbarLiveTest do
       Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
         focus: home.id,
         refresh: false,
-        entry: :loopback
+        entry: :loopback,
+        via: :screen
       )
 
     assert {:error, {:confirmation_required, %{id: id}}} =
@@ -832,7 +835,8 @@ defmodule PrismWeb.TopbarLiveTest do
       permissions: Sanctum.Context.person_permissions(),
       scope: :athanor,
       auth_method: :session,
-      authenticated: true
+      authenticated: true,
+      via: :screen
     )
   end
 end

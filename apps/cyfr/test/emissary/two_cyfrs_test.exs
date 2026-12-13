@@ -333,14 +333,15 @@ defmodule Emissary.TwoCyfrsTest do
         provider: "local",
         athanor_id: Sanctum.TestContext.athanor_id(),
         permissions: Sanctum.Context.person_permissions(),
-        auth_method: :session
+        auth_method: :session,
+        via: :screen
       )
 
     address =
       if entry == :proxy, do: Instances.origin(:b), else: Sanctum.private_address(instance)
 
     {:ok, %{token: token}} = Sanctum.TestContext.create_session(ctx, address)
-    {:ok, source} = Sanctum.Caller.establish(instance, token, entry: entry)
+    {:ok, source} = Sanctum.Caller.establish(instance, token, entry: entry, via: :screen)
 
     digest = app!(source, "twin-frame")
     reference = %{publisher: "local", name: "twin-frame", version: "1.0.0"}

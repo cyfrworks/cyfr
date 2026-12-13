@@ -90,7 +90,8 @@ defmodule Emissary.Web.WebhookController do
 
     case Sanctum.Caller.establish(CyfrWeb.Ingress.instance!(conn), {:webhook, webhook},
            request_id: request_id,
-           entry: Sanctum.ClientIp.ingress(conn)
+           entry: Sanctum.ClientIp.ingress(conn),
+           via: :webhook
          ) do
       {:ok, ctx} ->
         # A delivery's run is a webhook's, whatever the request says.

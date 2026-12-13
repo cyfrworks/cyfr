@@ -45,7 +45,8 @@ defmodule Compendium.Providers.LayoutTest do
       permissions: Context.person_permissions(),
       scope: :athanor,
       auth_method: :session,
-      authenticated: true
+      authenticated: true,
+      via: :screen
     )
   end
 

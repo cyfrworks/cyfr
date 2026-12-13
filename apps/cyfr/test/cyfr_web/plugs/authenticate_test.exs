@@ -28,7 +28,7 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
         do: conn,
         else: Sanctum.ClientIp.put_ingress(conn, :loopback)
 
-    Authenticate.call(admitted(conn), Authenticate.init(opts))
+    Authenticate.call(admitted(conn), Authenticate.init(Keyword.put_new(opts, :via, :api)))
   end
 
   # A person admitted by their account, their head cached here
@@ -58,7 +58,8 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
           provider: "passkey",
           permissions: Sanctum.Context.person_permissions(),
           auth_method: :session,
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
       )
 
@@ -93,7 +94,8 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
           permissions: [:read],
           athanor_id: Sanctum.Test.People.athanor!(user.id).id,
           namespace: "testns",
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       {:ok, session} = Sanctum.TestContext.create_session(ctx)
@@ -131,7 +133,8 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
       assert {:ok, _} =
                Sanctum.Caller.establish(instance(), session.token,
                  refresh: false,
-                 entry: :loopback
+                 entry: :loopback,
+                 via: :screen
                )
 
       session
@@ -149,7 +152,8 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
       assert {:ok, _} =
                Sanctum.Caller.establish(instance(), session.token,
                  refresh: false,
-                 entry: :loopback
+                 entry: :loopback,
+                 via: :screen
                )
 
       conn =
@@ -182,7 +186,8 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
       assert {:ok, _} =
                Sanctum.Caller.establish(instance(), session.token,
                  refresh: false,
-                 entry: :loopback
+                 entry: :loopback,
+                 via: :screen
                )
 
       conn =
@@ -281,7 +286,11 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
       assert ["Bearer " <> token] = get_req_header(conn, "authorization")
 
       assert {:ok, ctx} =
-               Sanctum.Caller.establish(instance(), token, refresh: false, entry: :loopback)
+               Sanctum.Caller.establish(instance(), token,
+                 refresh: false,
+                 entry: :loopback,
+                 via: :screen
+               )
 
       assert ctx.user_id == Arca.Test.Actor.owner_id()
 
@@ -457,7 +466,8 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
             provider: "github",
             athanor_id: athanor.id,
             permissions: Sanctum.Context.person_permissions(),
-            auth_method: :session
+            auth_method: :session,
+            via: :screen
           )
         )
 

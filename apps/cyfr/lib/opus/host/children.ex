@@ -243,6 +243,10 @@ defmodule Opus.Host.Children do
   def call(caller, {:tool_call, tool}) do
     case Attempt.call(caller.instance, caller.execution_id, caller, :chain) do
       {:ok, chain} ->
+        # A reagent's call comes in by the run's door (`Prima.Via`),
+        # whatever door its root came in by; its refusal names it too.
+        chain = %{chain | ctx: %{chain.ctx | via: :run}}
+
         case not_holder(chain) do
           :ok -> call_tool(caller, chain, tool)
           {:error, _refusal} = refused -> holder_tool_refused(chain, tool, refused)

@@ -234,6 +234,7 @@ defmodule Aqua.PageCalls do
   defp context(instance, athanor_id),
     do:
       Sanctum.Context.internal(instance,
+        via: :system,
         user_id: "_threads",
         athanor_id: athanor_id,
         scope: :athanor

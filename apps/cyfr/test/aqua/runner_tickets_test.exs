@@ -168,7 +168,11 @@ defmodule Aqua.RunnerTicketsTest do
       assert Runner.wake_at(b) == nil
 
       ctx = %{
-        Context.internal(b, user_id: Arca.Test.Actor.owner_id(), athanor_id: @athanor)
+        Context.internal(b,
+          user_id: Arca.Test.Actor.owner_id(),
+          athanor_id: @athanor,
+          via: :system
+        )
         | origin: :interactive
       }
 
@@ -204,7 +208,9 @@ defmodule Aqua.RunnerTicketsTest do
   end
 
   defp thread_row(instance) do
-    {:ok, thread} = Aqua.Tape.thread(Context.internal(instance, athanor_id: @athanor), @thread)
+    {:ok, thread} =
+      Aqua.Tape.thread(Context.internal(instance, athanor_id: @athanor, via: :system), @thread)
+
     thread
   end
 end

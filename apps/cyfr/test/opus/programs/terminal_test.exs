@@ -313,7 +313,9 @@ defmodule Opus.Programs.TerminalTest do
       {:ok, %{api_key: raw}} =
         Sanctum.TestContext.create_key(Sanctum.TestContext.issuer!(ctx), %{name: "terminal-key"})
 
-      {:ok, key} = Sanctum.Caller.establish(ctx.instance, {:api_key, raw}, client_ip: "127.0.0.1")
+      {:ok, key} =
+        Sanctum.Caller.establish(ctx.instance, {:api_key, raw}, client_ip: "127.0.0.1", via: :mcp)
+
       assert {key.athanor_id, key.user_id} == {ctx.athanor_id, ctx.user_id}
 
       assert {:error, :not_found} = Programs.attach(key, id)

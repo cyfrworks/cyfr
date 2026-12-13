@@ -2153,7 +2153,7 @@ defmodule Cyfr.Boundaries do
     "Sanctum.Session" => [
       cleanup: 1,
       destroy: 3,
-      load_by_hash: 2,
+      load_by_hash: 3,
       retire_elsewhere: 1,
       token_hash: 1
     ],
@@ -2189,7 +2189,7 @@ defmodule Cyfr.Boundaries do
     ],
     # A frame's state reads its scope from the frame's credential row.
     "Sanctum.Streams" => [admitted_subject: 3, scope: 1],
-    "Sanctum.Tenancy" => [channel_active?: 3, continuation: 4, revalidate: 1],
+    "Sanctum.Tenancy" => [channel_active?: 3, continuation: 5, revalidate: 1],
     # The status a canvas reads names the athanor's storage cap.
     "Sanctum.Tenancy.Caps" => [get: 2],
     "Sanctum.Tenancy.Athanors" => [

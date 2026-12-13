@@ -74,7 +74,8 @@ defmodule Sanctum.Providers.ConfirmationTest do
         athanor_id: athanor.id,
         permissions: [:*],
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, session} = TestContext.create_session(built)
@@ -83,7 +84,8 @@ defmodule Sanctum.Providers.ConfirmationTest do
       Sanctum.Caller.establish(instance(), session.token,
         focus: athanor.id,
         refresh: false,
-        entry: :loopback
+        entry: :loopback,
+        via: :screen
       )
 
     ctx
@@ -483,7 +485,7 @@ defmodule Sanctum.Providers.ConfirmationTest do
         )
 
       {:ok, %{api_key: raw}} = Sanctum.ApiKey.create(issuing, opts)
-      {:ok, key_ctx} = Sanctum.Caller.establish(instance(), {:api_key, raw})
+      {:ok, key_ctx} = Sanctum.Caller.establish(instance(), {:api_key, raw}, via: :mcp)
 
       message = %Prima.MCP.Message{
         type: :request,

@@ -51,7 +51,7 @@ defmodule Aqua.Crew do
   or once it has, it writes nothing, and the next tick, wake-up or opening
   drains. Each delivery is a send through the thread's runner
   (`Aqua.Runner.send_message/5`) as the person the record names
-  (`Sanctum.Tenancy.continuation/4`, from the record's person, athanor
+  (`Sanctum.Tenancy.continuation/5`, from the record's person, athanor
   and origin), and carries the consumer's receipt into the acceptance's
   own transaction, so a record is receipted exactly when its row lands.
 
@@ -475,7 +475,8 @@ defmodule Aqua.Crew do
         ctx.instance,
         turn.requested_by,
         Context.athanor!(ctx),
-        turn.origin
+        turn.origin,
+        :assistant
       )
 
   defp ready(ctx, roster, member) do
@@ -1308,7 +1309,13 @@ defmodule Aqua.Crew do
     with {:ok, %{owner_user_id: user_id}} <-
            Sanctum.Tenancy.Athanors.get(held.instance, held.athanor_id),
          {:ok, ctx} <-
-           Sanctum.Tenancy.continuation(held.instance, user_id, held.athanor_id, "programmatic"),
+           Sanctum.Tenancy.continuation(
+             held.instance,
+             user_id,
+             held.athanor_id,
+             "programmatic",
+             :assistant
+           ),
          :quiet <- quiet(Sanctum.Context.actor(ctx), {:seat, user_id}, thread_id, held.quiet),
          {:ok, thread} <- Sanctum.SharedThreads.get(held.instance, user_id, thread_id),
          {:ok, daily} <- Aqua.Day.current(ctx) do
@@ -1831,7 +1838,8 @@ defmodule Aqua.Crew do
            instance,
            snapshot["person_id"],
            athanor_id,
-           snapshot["origin"]
+           snapshot["origin"],
+           :assistant
          )
 
   # A request the person's stop of its room ended is delivered nowhere,

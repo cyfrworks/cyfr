@@ -205,7 +205,8 @@ defmodule PrismWeb.SystemLayerTest do
         permissions: Context.person_permissions(),
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     %{view: view, ctx: ctx, user: user}
@@ -222,6 +223,7 @@ defmodule PrismWeb.SystemLayerTest do
         permissions: [:*],
         scope: :athanor,
         auth_method: :tincture,
+        via: :frame,
         authenticated: true
       ]
       |> Context.build()
@@ -295,7 +297,8 @@ defmodule PrismWeb.SystemLayerTest do
       Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
         focus: ctx.athanor_id,
         refresh: false,
-        entry: :loopback
+        entry: :loopback,
+        via: :screen
       )
 
     other
@@ -337,7 +340,8 @@ defmodule PrismWeb.SystemLayerTest do
       permissions: Context.person_permissions(),
       scope: :athanor,
       auth_method: :session,
-      authenticated: true
+      authenticated: true,
+      via: :screen
     )
   end
 
@@ -1582,7 +1586,9 @@ defmodule PrismWeb.SystemLayerTest do
         )
 
       {:ok, %{api_key: raw}} = Sanctum.ApiKey.create(issuing, opts)
-      {:ok, key_ctx} = Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), {:api_key, raw})
+
+      {:ok, key_ctx} =
+        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), {:api_key, raw}, via: :mcp)
 
       assert {:error, {:confirmation_required, %{id: id}}} =
                Sanctum.ApiKey.create(key_ctx, %{
@@ -2239,7 +2245,8 @@ defmodule PrismWeb.SystemLayerTest do
         Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
           focus: athanor.id,
           refresh: false,
-          entry: :loopback
+          entry: :loopback,
+          via: :screen
         )
 
       fallback =

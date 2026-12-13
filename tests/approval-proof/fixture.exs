@@ -112,7 +112,7 @@ fn args ->
 
     # The person as their session establishes them, at Prism.
     person_ctx = fn token ->
-      {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: :proxy)
+      {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: :proxy, via: :screen)
       %{ctx | origin: :interactive}
     end
 
@@ -201,7 +201,7 @@ fn args ->
 
           {:ok, grant} =
             Sanctum.ExecutionStanding.capture(
-              Sanctum.Context.internal(ctx.instance, athanor_id: ctx.athanor_id, scope: :athanor)
+              Sanctum.Context.internal(ctx.instance, athanor_id: ctx.athanor_id, scope: :athanor, via: :system)
             )
 
           case Arca.Execution.admit(
@@ -301,7 +301,7 @@ fn args ->
         answer.(%{now: DateTime.to_iso8601(Arca.ServerMetaStorage.now!())})
 
       ["publish", token, dir, name, version] ->
-        {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: :proxy)
+        {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: :proxy, via: :screen)
         actor = Sanctum.Context.actor(ctx)
         unit = Prima.EntryPath.version_dir("t", "local", name, version)
 

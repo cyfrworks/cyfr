@@ -169,7 +169,7 @@ defmodule Sanctum.ProviderTest do
         {:ok, %{api_key: raw}} = Sanctum.TestContext.create_key(issuer, %{name: key_name})
 
         {:ok, key_ctx} =
-          Sanctum.Caller.establish(instance(), {:api_key, raw}, client_ip: "127.0.0.1")
+          Sanctum.Caller.establish(instance(), {:api_key, raw}, client_ip: "127.0.0.1", via: :mcp)
 
         {:ok, result} = Provider.handle("session", key_ctx, %{"action" => "whoami"})
         Map.take(result, [:user_id, :key_name, :name, :role, :platform_admin])
@@ -202,7 +202,8 @@ defmodule Sanctum.ProviderTest do
           scope: :athanor,
           auth_method: :session,
           namespace: "testns",
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       {:ok, result} = Provider.handle("session", ctx, %{"action" => "whoami"})
@@ -219,7 +220,8 @@ defmodule Sanctum.ProviderTest do
           scope: :athanor,
           auth_method: :api_key,
           namespace: "testns",
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       {:ok, result} = Provider.handle("session", ctx, %{"action" => "whoami"})
@@ -256,7 +258,8 @@ defmodule Sanctum.ProviderTest do
           scope: :athanor,
           auth_method: :api_key,
           namespace: "testns",
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       assert ctx.session_token_hash == nil
@@ -268,7 +271,7 @@ defmodule Sanctum.ProviderTest do
     test "logout retires the session that called it", %{ctx: ctx} do
       ctx = Sanctum.TestContext.issuer!(ctx)
       {:ok, session} = Sanctum.Session.create(ctx, address: Sanctum.private_address(instance()))
-      assert {:ok, _} = Sanctum.Session.load(instance(), session.token)
+      assert {:ok, _} = Sanctum.Session.load(instance(), session.token, :screen)
 
       session_ctx = %{
         ctx
@@ -280,7 +283,7 @@ defmodule Sanctum.ProviderTest do
       assert result.message =~ "Logged out"
 
       # The whole point: the credential must not survive its own logout.
-      assert {:error, _} = Sanctum.Session.load(instance(), session.token)
+      assert {:error, _} = Sanctum.Session.load(instance(), session.token, :screen)
     end
 
     test "end signs one session of the caller's own out, and refuses an id that is none of theirs",
@@ -303,8 +306,8 @@ defmodule Sanctum.ProviderTest do
       assert {:ok, %{ended: true}} =
                Provider.handle("session", person, %{"action" => "end", "session_id" => other_id})
 
-      assert {:error, _} = Sanctum.Session.load(instance(), other.token)
-      assert {:ok, _} = Sanctum.Session.load(instance(), own.token)
+      assert {:error, _} = Sanctum.Session.load(instance(), other.token, :screen)
+      assert {:ok, _} = Sanctum.Session.load(instance(), own.token, :screen)
 
       assert {:error, %Prima.Refusal{class: :not_found}} =
                Provider.handle("session", person, %{"action" => "end", "session_id" => other_id})
@@ -598,6 +601,7 @@ defmodule Sanctum.ProviderTest do
     setup do
       restricted_ctx = %Context{
         instance: instance(),
+        via: :mcp,
         user_id: "restricted_user",
         athanor_id: "ath_test",
         permissions: MapSet.new([:execute]),
@@ -644,7 +648,8 @@ defmodule Sanctum.ProviderTest do
           permissions: [:*],
           scope: :athanor,
           auth_method: :session,
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
         |> Sanctum.TestContext.issuer!()
 
@@ -657,7 +662,8 @@ defmodule Sanctum.ProviderTest do
           permissions: [:*],
           scope: :athanor,
           auth_method: :session,
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       {:ok, scoped: scoped, unresolved: unresolved}

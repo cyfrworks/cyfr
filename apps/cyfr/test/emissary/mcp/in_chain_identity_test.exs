@@ -75,6 +75,7 @@ defmodule Emissary.MCP.InChainIdentityTest do
     ctx =
       Context.enter_guest(%Context{
         instance: Arca.Test.SuiteBoot.instance(),
+        via: :screen,
         origin: :programmatic,
         user_id: "identity_matrix_user",
         athanor_id: "ath_test",
@@ -104,6 +105,7 @@ defmodule Emissary.MCP.InChainIdentityTest do
     ctx =
       Context.enter_guest(%Context{
         instance: Arca.Test.SuiteBoot.instance(),
+        via: :screen,
         origin: :programmatic,
         user_id: "identity_matrix_user",
         athanor_id: "ath_test",
@@ -121,6 +123,7 @@ defmodule Emissary.MCP.InChainIdentityTest do
     ctx =
       Context.enter_guest(%Context{
         instance: Arca.Test.SuiteBoot.instance(),
+        via: :screen,
         origin: :programmatic,
         user_id: "identity_matrix_user",
         athanor_id: "ath_test",
@@ -144,6 +147,7 @@ defmodule Emissary.MCP.InChainIdentityTest do
     ctx =
       Context.enter_guest(%Context{
         instance: Arca.Test.SuiteBoot.instance(),
+        via: :screen,
         origin: :programmatic,
         user_id: "identity_matrix_user",
         athanor_id: "ath_test",
@@ -185,6 +189,7 @@ defmodule Emissary.MCP.InChainIdentityTest do
     ctx =
       Context.enter_guest(%Context{
         instance: Arca.Test.SuiteBoot.instance(),
+        via: :screen,
         origin: :programmatic,
         user_id: "identity_matrix_user",
         athanor_id: "ath_test",
@@ -210,6 +215,7 @@ defmodule Emissary.MCP.InChainIdentityTest do
     ctx =
       Context.enter_guest(%Context{
         instance: Arca.Test.SuiteBoot.instance(),
+        via: :screen,
         origin: :programmatic,
         user_id: "identity_matrix_user",
         athanor_id: "ath_test",

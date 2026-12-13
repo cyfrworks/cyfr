@@ -384,7 +384,7 @@ defmodule Sanctum.ApiKeyTest do
 
       assert validated.scope == ["execute"]
 
-      assert ApiKey.context_from_metadata(instance(), validated).permissions ==
+      assert ApiKey.context_from_metadata(instance(), validated, :mcp).permissions ==
                MapSet.new([:execute])
     end
 
@@ -635,7 +635,7 @@ defmodule Sanctum.ApiKeyTest do
         )
 
       assert {:ok, _} = ApiKey.validate(instance(), key, [])
-      assert {:ok, established} = Sanctum.Caller.establish(instance(), {:api_key, key})
+      assert {:ok, established} = Sanctum.Caller.establish(instance(), {:api_key, key}, via: :mcp)
 
       # a creator that names nobody, a person's id or any other shape with
       # no row, closes it at the door and at the revalidation of a context
@@ -643,7 +643,9 @@ defmodule Sanctum.ApiKeyTest do
       for nobody <- ["local|local|nobody-#{n}", "usr_nobody-#{n}"] do
         creator!("chan2-#{n}", nobody)
         assert {:error, :channel_closed} = ApiKey.validate(instance(), key, [])
-        assert {:error, :revoked} = Sanctum.Caller.establish(instance(), {:api_key, key})
+
+        assert {:error, :revoked} =
+                 Sanctum.Caller.establish(instance(), {:api_key, key}, via: :mcp)
 
         assert {:error, :not_standing} =
                  Sanctum.Caller.revalidate_session(%{established | user_id: nobody})
@@ -653,7 +655,7 @@ defmodule Sanctum.ApiKeyTest do
       # it to issue under
       creator!("chan2-#{n}", "_seed")
       assert {:ok, %{credential_binding: nil}} = ApiKey.validate(instance(), key, [])
-      assert {:ok, _} = Sanctum.Caller.establish(instance(), {:api_key, key})
+      assert {:ok, _} = Sanctum.Caller.establish(instance(), {:api_key, key}, via: :mcp)
       creator!("chan2-#{n}", creator.id)
 
       # the creator's denial, which archives their athanor, revokes its keys
@@ -697,6 +699,7 @@ defmodule Sanctum.ApiKeyTest do
     setup do
       person = %Context{
         instance: instance(),
+        via: :screen,
         permissions: MapSet.new([:*]),
         scope: :athanor,
         auth_method: :session,
@@ -723,7 +726,7 @@ defmodule Sanctum.ApiKeyTest do
       # The shared builder binds the context to the KEY's athanor (A's), not
       # to any caller/request context — so the key cannot operate as athanor
       # B even though an attacker controls the request.
-      ctx = ApiKey.context_from_metadata(instance(), meta)
+      ctx = ApiKey.context_from_metadata(instance(), meta, :mcp)
       assert ctx.athanor_id == ctx_a.athanor_id
       assert ctx.scope == :athanor
       assert ctx.auth_method == :api_key
@@ -752,7 +755,7 @@ defmodule Sanctum.ApiKeyTest do
       {:ok, created} = create_key(ctx_a, %{name: "no-override-key", scope: []})
       {:ok, meta} = ApiKey.validate(instance(), created.api_key)
 
-      ctx = ApiKey.context_from_metadata(instance(), meta)
+      ctx = ApiKey.context_from_metadata(instance(), meta, :mcp)
       assert ctx.athanor_id == ctx_a.athanor_id
     end
 
@@ -967,21 +970,27 @@ defmodule Sanctum.ApiKeyTest do
       assert {:ok, _} = ApiKey.validate(instance(), raw, [])
 
       assert {:ok, _} =
-               Sanctum.Caller.establish(instance(), {:api_key, raw}, client_ip: "127.0.0.1")
+               Sanctum.Caller.establish(instance(), {:api_key, raw},
+                 client_ip: "127.0.0.1",
+                 via: :mcp
+               )
 
       declared_restore!()
 
       assert {:error, :suspended} = ApiKey.validate(instance(), raw, [])
 
       assert {:error, :revoked} =
-               Sanctum.Caller.establish(instance(), {:api_key, raw}, client_ip: "127.0.0.1")
+               Sanctum.Caller.establish(instance(), {:api_key, raw},
+                 client_ip: "127.0.0.1",
+                 via: :mcp
+               )
     end
 
     test "derives no credential, and a context built from it does not revalidate", %{ctx: ctx} do
       {:ok, %{api_key: raw}} = create_key(ctx, %{name: "held", scope: []})
 
       {:ok, key_ctx} =
-        Sanctum.Caller.establish(instance(), {:api_key, raw}, client_ip: "127.0.0.1")
+        Sanctum.Caller.establish(instance(), {:api_key, raw}, client_ip: "127.0.0.1", via: :mcp)
 
       key_ctx = %{key_ctx | client_ip: "127.0.0.1"}
 

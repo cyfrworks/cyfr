@@ -45,13 +45,19 @@ defmodule Sanctum.ApiKeyAthanorScopeTest do
         athanor_id: a.id,
         permissions: [:*],
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, session} = TestContext.create_session(built)
 
     {:ok, session_ctx} =
-      Caller.establish(instance(), session.token, focus: a.id, refresh: false, entry: :loopback)
+      Caller.establish(instance(), session.token,
+        focus: a.id,
+        refresh: false,
+        entry: :loopback,
+        via: :screen
+      )
 
     name = "scope-key-#{n}"
     opts = %{name: name}
@@ -60,7 +66,7 @@ defmodule Sanctum.ApiKeyAthanorScopeTest do
       TestContext.confirmed(session_ctx, :credential_issuance, TestContext.key_creation(opts))
 
     {:ok, %{api_key: raw}} = Sanctum.ApiKey.create(issuing, opts)
-    {:ok, key_ctx} = Caller.establish(instance(), {:api_key, raw})
+    {:ok, key_ctx} = Caller.establish(instance(), {:api_key, raw}, via: :mcp)
 
     {:ok, user: user, a: a, b: b, raw: raw, key_ctx: key_ctx, session_ctx: session_ctx}
   end
@@ -84,7 +90,7 @@ defmodule Sanctum.ApiKeyAthanorScopeTest do
     assert Context.focus(key_ctx, Prima.UUID7.generate_id("ath")) == {:error, :not_found}
     # A key's context is its row's athanor whatever focus is asked for.
     assert {:ok, %{athanor_id: athanor_id}} =
-             Caller.establish(instance(), {:api_key, raw}, focus: b.id)
+             Caller.establish(instance(), {:api_key, raw}, focus: b.id, via: :mcp)
 
     assert athanor_id == a.id
   end
@@ -107,7 +113,7 @@ defmodule Sanctum.ApiKeyAthanorScopeTest do
   end
 
   test "revalidation keeps the key in its athanor", %{a: a, raw: raw} do
-    {:ok, key_ctx} = Caller.establish(instance(), {:api_key, raw})
+    {:ok, key_ctx} = Caller.establish(instance(), {:api_key, raw}, via: :mcp)
     assert {:ok, revalidated} = Sanctum.Tenancy.revalidate(key_ctx)
     assert revalidated.athanor_id == a.id
     assert Context.key_bound?(revalidated)

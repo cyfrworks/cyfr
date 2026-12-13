@@ -36,7 +36,8 @@ defmodule PrismWeb.ProgramsLiveTest do
       Sanctum.Context.actor(
         Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
           athanor_id: athanor.id,
-          scope: :athanor
+          scope: :athanor,
+          via: :system
         )
       )
 
@@ -50,7 +51,8 @@ defmodule PrismWeb.ProgramsLiveTest do
         permissions: [:*],
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, _} =
@@ -334,7 +336,8 @@ defmodule PrismWeb.ProgramsLiveTest do
         permissions: [:*],
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
   # A program a person runs on its terminal, in a kept folder.
@@ -2105,7 +2108,8 @@ defmodule PrismWeb.ProgramsLiveTest do
     internal =
       Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
         athanor_id: athanor.id,
-        scope: :athanor
+        scope: :athanor,
+        via: :system
       )
 
     assert {:ok, [_tool]} = Opus.Programs.Mcp.ensure_started(row, internal)
@@ -2150,7 +2154,8 @@ defmodule PrismWeb.ProgramsLiveTest do
     internal =
       Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
         athanor_id: athanor.id,
-        scope: :athanor
+        scope: :athanor,
+        via: :system
       )
 
     assert {:ok, [_tool]} = Opus.Programs.Mcp.ensure_started(row, internal)
@@ -2689,7 +2694,8 @@ defmodule PrismWeb.ProgramsLiveTest do
       internal =
         Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
           athanor_id: athanor.id,
-          scope: :athanor
+          scope: :athanor,
+          via: :system
         )
 
       assert {:ok, [_tool]} = Opus.Programs.Mcp.ensure_started(row, internal)

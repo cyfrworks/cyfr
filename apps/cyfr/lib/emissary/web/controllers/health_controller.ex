@@ -181,6 +181,7 @@ defmodule Emissary.Web.HealthController do
   defp check_storage(instance) do
     ctx =
       Sanctum.Context.internal(instance,
+        via: :system,
         user_id: "_health_probe",
         permissions: [:storage_read, :storage_write]
       )

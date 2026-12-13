@@ -43,7 +43,8 @@ defmodule SanctumTest do
           namespace: "testns",
           permissions: [:execute],
           scope: :athanor,
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       ctx = Sanctum.build_tincture_context(caller, @tincture)
@@ -56,7 +57,8 @@ defmodule SanctumTest do
         Context.build(
           instance: Arca.Test.SuiteBoot.instance(),
           authenticated: false,
-          scope: :athanor
+          scope: :athanor,
+          via: :screen
         )
 
       assert_raise FunctionClauseError, fn ->

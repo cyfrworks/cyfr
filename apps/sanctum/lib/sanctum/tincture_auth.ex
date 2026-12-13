@@ -1037,7 +1037,13 @@ defmodule Sanctum.TinctureAuth do
       when is_binary(user_id) and user_id != "" and is_binary(athanor_id) and athanor_id != "" and
              is_binary(digest) and is_binary(frame_id) do
     actor =
-      Context.build(instance: instance, user_id: user_id, athanor_id: athanor_id, scope: :athanor)
+      Context.build(
+        instance: instance,
+        user_id: user_id,
+        athanor_id: athanor_id,
+        scope: :athanor,
+        via: :system
+      )
       |> Context.actor()
 
     with {:ok, row} <- stored(Arca.FrameCredentials.get_by_frame_id(actor, frame_id)),
@@ -1114,7 +1120,7 @@ defmodule Sanctum.TinctureAuth do
       {:ok, %{version_digest: ^digest, reference: reference} = page} ->
         if is_nil(wanted) or wanted == [reference.publisher, reference.name, reference.version],
           do:
-            {:ok, Context.internal(instance),
+            {:ok, Context.internal(instance, via: :system),
              %{segments: page.segments, manifest: page.manifest, reference: reference}},
           else: {:error, :not_found}
 
@@ -1138,6 +1144,7 @@ defmodule Sanctum.TinctureAuth do
     # permission and runs nothing.
     visitor =
       Context.internal(instance,
+        via: :system,
         user_id: user_id,
         athanor_id: athanor_id,
         scope: :athanor,

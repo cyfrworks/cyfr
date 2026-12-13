@@ -131,7 +131,7 @@ defmodule Emissary.Web.FrameAdmission do
     case Sanctum.Caller.establish(
            instance,
            {:frame_credential, bearer},
-           [client_ip: client_ip] ++ opts
+           [client_ip: client_ip, via: :frame] ++ opts
          ) do
       {:ok, %Context{frame: %{}} = ctx} -> {:ok, %{ctx | origin: :interactive}}
       {:error, reason} -> {:error, credential_refusal(reason)}

@@ -869,7 +869,7 @@ defmodule Emissary.Web.DeviceChannelTest do
       assert Arca.Repo.get(Arca.Schemas.Session, session_id) == nil
 
       assert {:error, :invalid_session} =
-               Sanctum.Session.load(Arca.Test.SuiteBoot.instance(), token)
+               Sanctum.Session.load(Arca.Test.SuiteBoot.instance(), token, :screen)
     end
 
     test "a channel that stays open but stops reporting slides nothing, and its session ends at the bound",
@@ -902,7 +902,7 @@ defmodule Emissary.Web.DeviceChannelTest do
       Process.sleep(1_100)
 
       assert {:error, :invalid_session} =
-               Sanctum.Session.load(Arca.Test.SuiteBoot.instance(), token)
+               Sanctum.Session.load(Arca.Test.SuiteBoot.instance(), token, :screen)
     end
 
     test "a ticket the channel's end leaves unspent redeems nothing", %{session_ctx: session_ctx} do
@@ -2743,7 +2743,8 @@ defmodule Emissary.Web.DeviceChannelTest do
         athanor_id: athanor_id,
         permissions: [:*],
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, session} = Sanctum.TestContext.create_session(built)
@@ -2752,7 +2753,8 @@ defmodule Emissary.Web.DeviceChannelTest do
       Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
         focus: athanor_id,
         refresh: false,
-        entry: :loopback
+        entry: :loopback,
+        via: :screen
       )
 
     ctx
@@ -2889,7 +2891,8 @@ defmodule Emissary.Web.DeviceChannelTest do
         scope: :athanor,
         auth_method: :session,
         authenticated: true,
-        platform_admin: true
+        platform_admin: true,
+        via: :screen
       )
 
   # The code and the upgrade a refused way of redeeming the invitation
@@ -3043,7 +3046,8 @@ defmodule Emissary.Web.DeviceChannelTest do
         athanor_id: athanor.id,
         permissions: [:*],
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, session} = Sanctum.TestContext.create_session(built)
@@ -3052,7 +3056,8 @@ defmodule Emissary.Web.DeviceChannelTest do
       Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
         focus: athanor.id,
         refresh: false,
-        entry: :loopback
+        entry: :loopback,
+        via: :screen
       )
 
     %{user: user, athanor: athanor, session_ctx: session_ctx}

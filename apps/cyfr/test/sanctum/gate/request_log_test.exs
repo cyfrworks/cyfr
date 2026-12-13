@@ -180,7 +180,7 @@ defmodule Sanctum.Gate.RequestLogTest do
     end
 
     test "a decision without a tenant has no row: the decision alone", %{ctx: ctx} do
-      platform = Sanctum.Context.internal(Arca.Test.SuiteBoot.instance())
+      platform = Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(), via: :system)
       decision = decision(platform, request_id: ctx.request_id)
 
       assert :ok = Decisions.open(platform, decision, %{input: %{}})
@@ -512,7 +512,7 @@ defmodule Sanctum.Gate.RequestLogTest do
       assert RequestLog.opened(nil, decision(ctx), %{}) == nil
 
       assert RequestLog.opened(
-               Sanctum.Context.internal(Arca.Test.SuiteBoot.instance()),
+               Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(), via: :system),
                decision(ctx),
                %{}
              ) == nil

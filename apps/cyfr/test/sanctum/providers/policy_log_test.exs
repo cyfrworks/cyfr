@@ -203,6 +203,7 @@ defmodule Sanctum.Providers.PolicyLogTest do
     test "every declared action denies a context without permissions" do
       no_perm_ctx = %Context{
         instance: instance(),
+        via: :mcp,
         user_id: "no_perm_user",
         athanor_id: "ath_test",
         permissions: MapSet.new(),

@@ -52,7 +52,8 @@ defmodule Sanctum.TenancyMCPTest do
         permissions: [:*],
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, ctx: ctx, user: user, athanor: athanor}

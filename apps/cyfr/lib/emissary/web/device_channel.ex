@@ -361,7 +361,8 @@ defmodule Emissary.Web.DeviceChannel do
         client_ip: Sanctum.ClientIp.from_connect_info(connect_info),
         entry: Sanctum.ClientIp.ingress_from_connect_info(connect_info),
         peer: Sanctum.ClientIp.peer_from_connect_info(connect_info),
-        origin: :interactive
+        origin: :interactive,
+        via: :device
       )
 
     %{

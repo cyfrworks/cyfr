@@ -48,7 +48,8 @@ defmodule Sanctum.Providers.InvitationTest do
       scope: :athanor,
       auth_method: Keyword.get(opts, :auth_method, :session),
       authenticated: true,
-      platform_admin: Keyword.get(opts, :platform_admin, false)
+      platform_admin: Keyword.get(opts, :platform_admin, false),
+      via: :screen
     )
   end
 

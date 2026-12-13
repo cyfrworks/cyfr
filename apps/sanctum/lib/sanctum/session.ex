@@ -16,7 +16,7 @@ defmodule Sanctum.Session do
       {:ok, session} = Sanctum.Session.create(ctx, address: address, kid: kid, head: head)
 
       # Load context from session token
-      {:ok, ctx} = Sanctum.Session.load(instance, session.token)
+      {:ok, ctx} = Sanctum.Session.load(instance, session.token, :screen)
 
       # Refresh session (extend expiration)
       {:ok, session} = Sanctum.Session.refresh(instance, session.token)
@@ -139,7 +139,7 @@ defmodule Sanctum.Session do
   (`Sanctum.UserAgent`), never the user agent itself. A session is last
   seen at its sign-in, and then at most once a minute while it is used:
   a load that finds it seen over a minute ago says a sighting is due
-  (`load_sliding/2`), and its caller records one (`seen/2`).
+  (`load_sliding/3`), and its caller records one (`seen/2`).
 
   Returns a session map containing the token and identity fields.
   """
@@ -342,7 +342,8 @@ defmodule Sanctum.Session do
   end
 
   @doc """
-  Load a Context from a session token.
+  Load a Context from a session token, for a request that came in by the
+  door `via` (`Prima.Via`), which the context carries.
 
   Returns a Context with the persistent identity fields populated and
   ephemeral fields (request_id, etc.) nil. Returns `{:error, :invalid_session}`
@@ -353,31 +354,32 @@ defmodule Sanctum.Session do
 
   ## Examples
 
-      {:ok, ctx} = Sanctum.Session.load(instance, "abc123...")
+      {:ok, ctx} = Sanctum.Session.load(instance, "abc123...", :screen)
       ctx.user_id
       #=> "123"
 
   """
-  @spec load(Prima.Instance.t(), String.t()) ::
+  @spec load(Prima.Instance.t(), String.t(), Prima.Via.t()) ::
           {:ok, Context.t()}
           | {:error, :invalid_session | :database_error | :namespace_unavailable}
-  def load(instance, token) when is_binary(token), do: load_by_hash(instance, hash_token(token))
+  def load(instance, token, via) when is_binary(token),
+    do: load_by_hash(instance, hash_token(token), via)
 
   @doc """
-  `load/2`, also saying what upkeep the session is due, read off the row
+  `load/3`, also saying what upkeep the session is due, read off the row
   the load already read, so the caller starts a write only when one
   would land: `:slide`, its sliding refresh (about a day, or half the
   TTL, since it was last extended), and `:seen`, a sighting (last seen
   over a minute ago, `seen/2`).
   """
-  @spec load_sliding(Prima.Instance.t(), String.t()) ::
+  @spec load_sliding(Prima.Instance.t(), String.t(), Prima.Via.t()) ::
           {:ok, Context.t(), [:slide | :seen]}
           | {:error, :invalid_session | :database_error | :namespace_unavailable}
-  def load_sliding(instance, token) when is_binary(token) do
+  def load_sliding(instance, token, via) when is_binary(token) do
     token_hash = hash_token(token)
 
     with {:ok, row} <- stored(instance, token_hash),
-         {:ok, ctx} <- row_to_context(instance, row, token_hash) do
+         {:ok, ctx} <- row_to_context(instance, row, token_hash, via) do
       due =
         [
           slide: row.slides and slide_due?(instance, row.expires_at),
@@ -415,13 +417,14 @@ defmodule Sanctum.Session do
   Load a Context from a session's row key (`token_hash/1`) rather than its
   token: what `Sanctum.Caller.revalidate_session/1` rebuilds a retained
   context from, since a holder keeps the hash and never the token. The
-  same assembly as `load/2`, with the same results.
+  same assembly as `load/3`, with the same results.
   """
-  @spec load_by_hash(Prima.Instance.t(), binary()) ::
+  @spec load_by_hash(Prima.Instance.t(), binary(), Prima.Via.t()) ::
           {:ok, Context.t()}
           | {:error, :invalid_session | :database_error | :namespace_unavailable}
-  def load_by_hash(instance, token_hash) when is_binary(token_hash) do
-    with {:ok, row} <- stored(instance, token_hash), do: row_to_context(instance, row, token_hash)
+  def load_by_hash(instance, token_hash, via) when is_binary(token_hash) do
+    with {:ok, row} <- stored(instance, token_hash),
+         do: row_to_context(instance, row, token_hash, via)
   end
 
   # A session that names a client stands on it too, read again at every
@@ -764,7 +767,7 @@ defmodule Sanctum.Session do
   # The one assembly of a session's context: the row key
   # (`session_token_hash`) and the binding that names it are stamped here
   # together and nowhere else.
-  defp row_to_context(instance, row, token_hash) do
+  defp row_to_context(instance, row, token_hash, via) do
     # A namespace is a publishing credential, not identity: a person
     # without one is as signed in as anyone, with `namespace: nil`.
     case namespace_of(instance, row.user_id) do
@@ -795,6 +798,7 @@ defmodule Sanctum.Session do
             # the device's channel slides it: a holder of this context, a
             # mounted page or an open stream, is bounded by it.
             credential_deadline: if(row.slides, do: nil, else: row.expires_at),
+            via: via,
             authenticated: true
           )
 

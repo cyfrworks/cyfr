@@ -72,7 +72,8 @@ defmodule Sanctum.DeviceWriteWindowTest do
           athanor_id: athanor.id,
           permissions: [:*],
           auth_method: :session,
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
       )
 
@@ -80,7 +81,8 @@ defmodule Sanctum.DeviceWriteWindowTest do
       Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
         focus: athanor.id,
         refresh: false,
-        entry: :loopback
+        entry: :loopback,
+        via: :screen
       )
 
     {:ok, _entry} =

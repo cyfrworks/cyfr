@@ -976,7 +976,13 @@ defmodule Aqua.ScheduleTurnsTest do
         )
 
       {:ok, person} =
-        Sanctum.Tenancy.continuation(Instances.a(), ctx.user_id, ctx.athanor_id, "schedule")
+        Sanctum.Tenancy.continuation(
+          Instances.a(),
+          ctx.user_id,
+          ctx.athanor_id,
+          "schedule",
+          :assistant
+        )
 
       {:ok, %{turn_id: refused}} =
         Runner.send_message(person, thread_id, "summarise", :no_chat,

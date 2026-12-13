@@ -56,7 +56,8 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
       athanor_id: Sanctum.TestContext.local(:api).athanor_id,
       permissions: permissions,
       auth_method: :api_key,
-      authenticated: true
+      authenticated: true,
+      via: :screen
     )
   end
 
@@ -67,7 +68,8 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
       athanor_id: nil,
       permissions: [],
       auth_method: nil,
-      authenticated: false
+      authenticated: false,
+      via: :screen
     )
   end
 

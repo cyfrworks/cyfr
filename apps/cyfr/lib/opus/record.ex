@@ -1060,6 +1060,7 @@ defmodule Opus.Record do
   def reread(%__MODULE__{} = record) do
     ctx =
       Sanctum.Context.internal(record.instance,
+        via: :system,
         user_id: record.user_id,
         athanor_id: record.athanor_id,
         permissions: [:storage_read],
@@ -1506,6 +1507,7 @@ defmodule Opus.Record do
     # correct partition. Routed through the single server-internal builder
     # (auth_method: :system).
     Sanctum.Context.internal(record.instance,
+      via: :system,
       user_id: record.user_id,
       athanor_id: record.athanor_id,
       permissions: [],

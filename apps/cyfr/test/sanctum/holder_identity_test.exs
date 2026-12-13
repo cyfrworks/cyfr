@@ -40,7 +40,8 @@ defmodule Sanctum.HolderIdentityTest do
         athanor_id: athanor.id,
         permissions: [:*],
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, session} = Sanctum.TestContext.create_session(ctx)
@@ -112,7 +113,7 @@ defmodule Sanctum.HolderIdentityTest do
     conn
     |> CyfrWeb.ConnCase.admitted()
     |> put_req_header("authorization", "Bearer " <> token)
-    |> Authenticate.call(Authenticate.init([]))
+    |> Authenticate.call(Authenticate.init(via: :api))
   end
 
   # The session's cookie, naming the suite's CYFR as its issuer, as

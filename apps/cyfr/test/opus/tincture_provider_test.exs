@@ -86,7 +86,13 @@ defmodule Opus.Providers.TinctureTest do
     end
 
     test "a caller with no credential is not shown the tool" do
-      anonymous = Context.build(instance: Arca.Test.SuiteBoot.instance(), authenticated: false)
+      anonymous =
+        Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
+          authenticated: false,
+          via: :screen
+        )
+
       assert listed(anonymous) == nil
     end
 
@@ -102,7 +108,8 @@ defmodule Opus.Providers.TinctureTest do
         Context.build(
           instance: Arca.Test.SuiteBoot.instance(),
           athanor_id: Sanctum.TestContext.athanor_id(),
-          authenticated: false
+          authenticated: false,
+          via: :screen
         )
 
       assert {:error, %Prima.Refusal{class: :unauthenticated, stage: :admission}} =

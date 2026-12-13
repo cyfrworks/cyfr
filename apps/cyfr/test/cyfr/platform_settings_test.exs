@@ -44,7 +44,8 @@ defmodule Cyfr.PlatformSettingsTest do
         permissions: [:*],
         auth_method: :session,
         authenticated: true,
-        platform_admin: true
+        platform_admin: true,
+        via: :screen
       )
 
     {:ok, ctx: ctx, instance: instance}

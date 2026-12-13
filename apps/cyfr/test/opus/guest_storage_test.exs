@@ -1019,7 +1019,8 @@ defmodule Opus.GuestStorageTest do
             instance: Arca.Test.SuiteBoot.instance(),
             user_id: "u",
             athanor_id: athanor,
-            authenticated: true
+            authenticated: true,
+            via: :screen
           )
 
         assert {"storage_path_denied", _} =

@@ -18,7 +18,8 @@ defmodule Emissary.MCP.ToolPermissionGatesTest do
       athanor_id: "ath_test",
       scope: :athanor,
       permissions: [:execute, :storage_read, :storage_write],
-      authenticated: true
+      authenticated: true,
+      via: :screen
     )
   end
 

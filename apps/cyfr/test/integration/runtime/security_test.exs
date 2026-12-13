@@ -33,7 +33,8 @@ defmodule Cyfr.SecurityTest do
         scope: :athanor,
         auth_method: :session,
         namespace: "testns",
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
       |> Sanctum.TestContext.via(:api)
 
@@ -105,7 +106,8 @@ defmodule Cyfr.SecurityTest do
           scope: :athanor,
           auth_method: :api_key,
           namespace: "testns",
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       {:error, msg} =
@@ -141,7 +143,8 @@ defmodule Cyfr.SecurityTest do
           scope: :athanor,
           auth_method: :api_key,
           namespace: "testns",
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       {:ok, other_list_result} = Provider.handle("execution", other_ctx, %{"action" => "list"})
@@ -163,7 +166,8 @@ defmodule Cyfr.SecurityTest do
           scope: :athanor,
           auth_method: :api_key,
           namespace: "testns",
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       {:error, msg} =

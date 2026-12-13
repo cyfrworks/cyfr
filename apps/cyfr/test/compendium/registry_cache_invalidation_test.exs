@@ -18,6 +18,7 @@ defmodule Compendium.RegistryCacheInvalidationTest do
   test "sweep clears the athanor's entry metadata and nothing else" do
     ctx = %Context{
       instance: SuiteBoot.instance(),
+      via: :screen,
       athanor_id: "ath_sweep",
       user_id: "test",
       scope: :athanor
@@ -42,6 +43,7 @@ defmodule Compendium.RegistryCacheInvalidationTest do
   test "sweep leaves another athanor's metadata alone" do
     ctx = %Context{
       instance: SuiteBoot.instance(),
+      via: :screen,
       athanor_id: "ath_sweep",
       user_id: "test",
       scope: :athanor

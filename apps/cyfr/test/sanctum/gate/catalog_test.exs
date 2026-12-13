@@ -237,7 +237,8 @@ defmodule Sanctum.Gate.CatalogTest do
         Context.build(
           instance: Arca.Test.SuiteBoot.instance(),
           authenticated: false,
-          permissions: []
+          permissions: [],
+          via: :screen
         )
 
       # An auth refusal, never "Unknown tool" — the gate fires first.
@@ -260,7 +261,8 @@ defmodule Sanctum.Gate.CatalogTest do
         Context.build(
           instance: Arca.Test.SuiteBoot.instance(),
           authenticated: false,
-          permissions: []
+          permissions: [],
+          via: :screen
         )
 
       assert {:error, %Refusal{stage: :admission, message: message}} =
@@ -615,6 +617,7 @@ defmodule Sanctum.Gate.CatalogTest do
       # Create a minimal context with nil user_id
       ctx = %Context{
         instance: Arca.Test.SuiteBoot.instance(),
+        via: :screen,
         user_id: nil,
         athanor_id: nil,
         permissions: MapSet.new([:*]),
@@ -917,6 +920,7 @@ defmodule Sanctum.Gate.CatalogTest do
       # Context with potentially problematic nil fields
       ctx = %Context{
         instance: Arca.Test.SuiteBoot.instance(),
+        via: :screen,
         user_id: nil,
         athanor_id: nil,
         permissions: MapSet.new(),
@@ -1287,7 +1291,8 @@ defmodule Sanctum.Gate.CatalogTest do
           instance: Arca.Test.SuiteBoot.instance(),
           authenticated: false,
           permissions: [],
-          request_id: request_id
+          request_id: request_id,
+          via: :screen
         )
 
       assert {:error, %Refusal{stage: :admission}} =

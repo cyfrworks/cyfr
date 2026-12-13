@@ -281,7 +281,10 @@ defmodule Emissary.Web.FrameSocketTest do
     {:ok, session} = Sanctum.TestContext.create_session(issuer)
 
     {:ok, source} =
-      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+        entry: :loopback,
+        via: :screen
+      )
 
     {:ok, source: source}
   end
@@ -2503,7 +2506,10 @@ defmodule Emissary.Web.FrameSocketTest do
     {:ok, session} = Sanctum.TestContext.create_session(issuer)
 
     {:ok, ctx} =
-      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+        entry: :loopback,
+        via: :screen
+      )
 
     ctx
   end

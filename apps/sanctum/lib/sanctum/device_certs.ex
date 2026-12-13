@@ -865,7 +865,8 @@ defmodule Sanctum.DeviceCerts do
   # from what was verified here: the certificate (nil for a renewal, whose
   # certificate only located the client), the paired-client row, the
   # account it is a key of, and its person and athanor as just read, with
-  # the connection's request correlation and address.
+  # the connection's request correlation and address. Its door is the
+  # device channel's (`Prima.Via`), the one door a device comes in by.
   defp established(instance, row, standing, certificate, identifier, carried) do
     device = %{
       certificate: certificate,
@@ -878,7 +879,7 @@ defmodule Sanctum.DeviceCerts do
 
     # The rows were read as standing just now; establish refusing them is
     # a standing that no longer reads as one.
-    case Sanctum.Caller.establish_device(instance, device, carried) do
+    case Sanctum.Caller.establish_device(instance, device, Keyword.put(carried, :via, :device)) do
       {:ok, ctx} -> {:ok, ctx}
       {:error, _refused} -> {:error, :not_standing}
     end

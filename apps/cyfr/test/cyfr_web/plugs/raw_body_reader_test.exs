@@ -137,12 +137,14 @@ defmodule CyfrWeb.Plugs.RawBodyReaderTest do
       authenticated =
         &Plug.Conn.assign(&1, :context, %Sanctum.Context{
           instance: Arca.Test.SuiteBoot.instance(),
+          via: :screen,
           authenticated: true
         })
 
       unauthenticated =
         &Plug.Conn.assign(&1, :context, %Sanctum.Context{
           instance: Arca.Test.SuiteBoot.instance(),
+          via: :screen,
           authenticated: false
         })
 

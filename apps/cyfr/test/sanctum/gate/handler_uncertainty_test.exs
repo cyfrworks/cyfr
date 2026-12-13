@@ -287,6 +287,7 @@ defmodule Sanctum.Gate.HandlerUncertaintyTest do
     ctx =
       Context.enter_guest(%Context{
         instance: Arca.Test.SuiteBoot.instance(),
+        via: :screen,
         user_id: @user,
         athanor_id: @athanor,
         scope: :athanor,

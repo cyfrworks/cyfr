@@ -876,7 +876,8 @@ defmodule Compendium.CanvasTest do
         Sanctum.Caller.establish(
           Arca.Test.SuiteBoot.instance(),
           {:frame_credential, trial.bearer},
-          entry: :loopback
+          entry: :loopback,
+          via: :frame
         )
 
       assert {:error, %Prima.Refusal{class: :forbidden, reason: :not_primary, message: message}} =
@@ -1621,7 +1622,8 @@ defmodule Compendium.CanvasTest do
     {:ok, established} =
       Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
         focus: athanor_id,
-        entry: :loopback
+        entry: :loopback,
+        via: :screen
       )
 
     %{established | client_ip: "127.0.0.1"}

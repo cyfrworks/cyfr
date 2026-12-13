@@ -33,7 +33,7 @@ defmodule Emissary.Router do
         plug CyfrWeb.Plugs.MCPOrigin, errors: Emissary.Web.MCPError
         # Before Authenticate so unauthenticated floods never touch DB state.
         plug CyfrWeb.Plugs.MCPRateLimit, errors: Emissary.Web.MCPError
-        plug CyfrWeb.Plugs.Authenticate, errors: Emissary.Web.MCPError
+        plug CyfrWeb.Plugs.Authenticate, via: :mcp, errors: Emissary.Web.MCPError
         # The body is read only here, after the rate limit and the caller's
         # context (the endpoint parses no `/mcp` body): every refusal above
         # answers before any byte of it is read, and a caller not
@@ -62,7 +62,7 @@ defmodule Emissary.Router do
         plug CyfrWeb.Plugs.FrameRequest
         plug CyfrWeb.Plugs.MCPOrigin
         plug CyfrWeb.Plugs.MCPRateLimit, bucket: :api
-        plug CyfrWeb.Plugs.Authenticate
+        plug CyfrWeb.Plugs.Authenticate, via: :api
       end
 
       # The OAuth grant callback's throttle. Callbacks arrive from identity

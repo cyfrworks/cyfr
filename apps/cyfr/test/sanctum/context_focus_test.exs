@@ -45,7 +45,8 @@ defmodule Sanctum.ContextFocusTest do
         scope: :athanor,
         auth_method: :session,
         authenticated: true,
-        platform_admin: admin?
+        platform_admin: admin?,
+        via: :screen
       )
     end
 
@@ -138,7 +139,12 @@ defmodule Sanctum.ContextFocusTest do
     assert {:error, :unavailable} = Context.focus(ctx.(ops, nil, true), b.id)
 
     sys =
-      Sanctum.Context.internal(instance(), user_id: "_test", athanor_id: a.id, scope: :athanor)
+      Sanctum.Context.internal(instance(),
+        user_id: "_test",
+        athanor_id: a.id,
+        scope: :athanor,
+        via: :system
+      )
 
     assert {:error, :unavailable} = Context.refocus(sys, a.id)
   end
@@ -155,7 +161,12 @@ defmodule Sanctum.ContextFocusTest do
     # stored agent has no person to speak as) — but a closed furnace stays
     # closed to it too.
     sys =
-      Sanctum.Context.internal(instance(), user_id: "_test", athanor_id: a.id, scope: :athanor)
+      Sanctum.Context.internal(instance(),
+        user_id: "_test",
+        athanor_id: a.id,
+        scope: :athanor,
+        via: :system
+      )
 
     assert {:ok, %{athanor_id: bid, scope: :athanor} = crossed} = Context.refocus(sys, b.id)
     assert bid == b.id
@@ -305,6 +316,7 @@ defmodule Sanctum.ContextFocusTest do
       Sanctum.Tenancy.resolve_status(
         %Context{
           instance: instance(),
+          via: :screen,
           user_id: ops,
           athanor_id: nil,
           permissions: MapSet.new()

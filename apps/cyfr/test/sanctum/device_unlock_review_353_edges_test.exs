@@ -29,7 +29,7 @@ defmodule Sanctum.DeviceUnlockReview353EdgesTest do
       set: [client_id: "pcl_missing"]
     )
 
-    assert {:error, :invalid_session} = Sanctum.Session.load(instance(), token)
+    assert {:error, :invalid_session} = Sanctum.Session.load(instance(), token, :screen)
   end
 
   test "review353 certificate renewal never revives a retired browser session" do
@@ -40,7 +40,7 @@ defmodule Sanctum.DeviceUnlockReview353EdgesTest do
     actor = Context.actor(ctx)
     {:ok, old} = Arca.DeviceCertificates.current(actor, ctx.client_id)
     {:ok, _} = Arca.DeviceCertificates.revoke(actor, old.id)
-    assert {:error, :invalid_session} = Sanctum.Session.load(instance(), token)
+    assert {:error, :invalid_session} = Sanctum.Session.load(instance(), token, :screen)
 
     {:ok, challenge} =
       Challenge.new(
@@ -75,7 +75,7 @@ defmodule Sanctum.DeviceUnlockReview353EdgesTest do
                proof: Prima.DeviceCert.Proof.encode(proof)
              })
 
-    assert {:error, :invalid_session} = Sanctum.Session.load(instance(), token)
+    assert {:error, :invalid_session} = Sanctum.Session.load(instance(), token, :screen)
   end
 
   defp instance, do: Arca.Test.SuiteBoot.instance()

@@ -24,7 +24,8 @@ defmodule PrismWeb.BuildsLiveTest do
       Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
         user_id: "_test",
         athanor_id: seated_athanor().id,
-        scope: :athanor
+        scope: :athanor,
+        via: :system
       )
 
     {:ok, _} = Compendium.Scaffold.create(ctx, "plain-app", "t", "0.1.0")
@@ -48,7 +49,8 @@ defmodule PrismWeb.BuildsLiveTest do
       Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
         user_id: "_test",
         athanor_id: seated_athanor().id,
-        scope: :athanor
+        scope: :athanor,
+        via: :system
       )
 
     {:ok, _} = Compendium.Scaffold.create(ctx, "manifest-only", "t", "0.1.0")
