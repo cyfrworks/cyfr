@@ -1547,7 +1547,10 @@ const programRows = (page) => page.evaluate(() => [...document.querySelectorAll(
 // long name and a file opened in its preview, every row's actions, the
 // preview's own and the page reached, the page scrolling no way sideways;
 // the Aqua page, each program row's state clear of its button, the button
-// reached, and its prompt editor's Close, Cancel and Save reached. The file
+// reached, and its prompt editor's Close, Cancel and Save reached; a chat
+// in the panel with its invitation form open, its fields and Make the link
+// reached at 1024 and at the desk's viewport, the form following the
+// panel's width. The file
 // is a playground page of a thread of the step's own (`playground`), which
 // no frame shows. The shelf beside the panel while a canvas has fallen back
 // is crash_fallback's (`fallenBesideDocked`).
@@ -1594,14 +1597,35 @@ async function besideDocked(page) {
   await page.locator("#prompt-editor button", { hasText: "Cancel" }).click();
   await page.waitForSelector("#prompt-editor", { state: "detached" });
 
+  const made = await ask({ op: "shared", action: "create", arguments: { title: "Docked chat" } });
+  if (!OK(made)) throw new Error(`the docked chat was not made: ${JSON.stringify(made)}`);
+  await pressInList(page, `#shared-thread-${made.ok.id} button`);
+  await page.waitForSelector('#aqua-panel-sheet[data-to="chat"] #shared-invite');
+  await page.click("#shared-invite");
+  await page.waitForSelector("#shared-invite-form");
+  const invite = [];
+  for (const width of [1024, viewport.width]) {
+    await page.setViewportSize({ width, height: viewport.height });
+    await page.waitForFunction((w) => window.innerWidth === w, width);
+    invite.push({ width, ...(await reachedUnder(page, "#shared-invite-form", "input, button")) });
+  }
+  await page.setViewportSize(viewport);
+  await page.waitForFunction((w) => window.innerWidth === w, viewport.width);
+  const archived = await ask({ op: "shared", action: "archive", arguments: { thread: made.ok.id } });
+  if (!OK(archived)) throw new Error(`the docked chat was not archived: ${JSON.stringify(archived)}`);
+
   await openShell(page);
   await page.waitForSelector("#aqua-panel-sheet");
   await showCanvas(page, "start");
   await archiveThread(page, "docked-files");
 
   const held = all(longName) && longName.sideways <= 0 && all(preview) && preview.sideways <= 0 &&
-    programs.length > 0 && programs.every((r) => r.hit && r.clear) && all(editor);
-  return { held, detail: { files: { long_name: longName, preview }, aqua: { programs, prompt_editor: editor } } };
+    programs.length > 0 && programs.every((r) => r.hit && r.clear) && all(editor) &&
+    invite.length === 2 && invite.every((r) => all(r) && r.controls.some((c) => c.control === "Make the link"));
+  return {
+    held,
+    detail: { files: { long_name: longName, preview }, aqua: { programs, prompt_editor: editor }, chat: { invite } },
+  };
 }
 
 // Beside Aqua's docked panel while a canvas has fallen back (crash_fallback,
