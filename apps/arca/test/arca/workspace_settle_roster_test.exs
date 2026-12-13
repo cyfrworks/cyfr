@@ -54,8 +54,7 @@ defmodule Arca.WorkspaceSettleRosterTest do
               {"Arca.Cards", "send/3"},
               {"Arca.SecurityTransitions", "restore/2"},
               {"Arca.ThreadStorage", "append/3"},
-              {"Arca.ThreadStorage", "delete/3"},
-              {"Arca.ThreadStorage", "retire/3"},
+              {"Arca.ThreadStorage", "delete/4"},
               {"Arca.ThreadStorage", "update/3"},
               {"Arca.ThreadStorage", "update_message/3"},
               {"Arca.TurnStorage", "accept_message/3"},
@@ -100,7 +99,7 @@ defmodule Arca.WorkspaceSettleRosterTest do
     {"Arca.SharedMessages", "append/3"} => @shared,
     {"Arca.SharedMessages", "insert!/3"} => @shared,
     {"Arca.SharedThreadMembers", "activate/3"} => @shared,
-    {"Arca.SharedThreadMembers", "leave/3"} => @shared,
+    {"Arca.SharedThreadMembers", "leave/4"} => @shared,
     {"Arca.SharedThreadMembers", "seat!/4"} => @shared,
     {"Arca.SharedThreads", "closed!/1"} => @shared,
     {"Arca.SharedThreads", "create/2"} => @shared,
@@ -135,6 +134,9 @@ defmodule Arca.WorkspaceSettleRosterTest do
       "the person's read mark: no turn and no row's kind, sender or status",
     {"Arca.ThreadStorage", "name_workspace/4"} =>
       "a workspace thread's canvas, title and tags: no column the rule reads",
+    {"Arca.ThreadStorage", "retire/2"} =>
+      "an idle crew thread's retired_at, refused while work remains in it: no turn ends, " <>
+        "and the rule reads no retirement",
     {"Arca.ThreadStorage", "tag_workspace/3"} =>
       "a workspace thread's tags, or a thread made with no turn: no column the rule reads",
     {"Arca.TurnStorage", "carry/3"} => "a step carried by a brain's session: no turn's status",
