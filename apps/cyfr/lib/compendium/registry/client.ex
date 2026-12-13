@@ -48,7 +48,7 @@ defmodule Compendium.Registry.Client do
         end
 
       {:ok, status, _headers, body} ->
-        {:error, Errors.from_api_response(status, body, "search")}
+        {:error, refused(status, body, "search", [])}
 
       {:error, %Errors{} = err} ->
         {:error, err}
@@ -79,7 +79,7 @@ defmodule Compendium.Registry.Client do
         end
 
       {:ok, status, _headers, body} ->
-        {:error, Errors.from_api_response(status, body, "discover")}
+        {:error, refused(status, body, "discover", [])}
 
       {:error, %Errors{} = err} ->
         {:error, err}
@@ -130,7 +130,7 @@ defmodule Compendium.Registry.Client do
         end
 
       {:ok, status, _headers, body} ->
-        {:error, Errors.from_api_response(status, body, "get_entry")}
+        {:error, refused(status, body, "get_entry", [])}
 
       {:error, %Errors{} = err} ->
         {:error, err}
@@ -230,7 +230,7 @@ defmodule Compendium.Registry.Client do
   @spec get_namespace(String.t()) :: {:ok, map()} | {:error, Errors.t()}
   def get_namespace(slug) do
     url = url("/v1/namespaces/#{seg(slug)}")
-    Transport.request(:get, url, [], nil) |> interpret_response("get_namespace")
+    Transport.request(:get, url, [], nil) |> interpret_response("get_namespace", [])
   end
 
   @doc """
@@ -245,7 +245,7 @@ defmodule Compendium.Registry.Client do
   def list_tokens(slug, bearer_token) do
     headers = bearer(bearer_token)
     url = url("/v1/namespaces/#{seg(slug)}/tokens")
-    Transport.request(:get, url, headers, nil) |> interpret_response("list_tokens")
+    Transport.request(:get, url, headers, nil) |> interpret_response("list_tokens", headers)
   end
 
   @doc """
@@ -262,7 +262,7 @@ defmodule Compendium.Registry.Client do
     url = url("/v1/namespaces/#{seg(slug)}/tokens")
 
     Transport.request(:post, url, headers, body)
-    |> interpret_response("issue_additional_token")
+    |> interpret_response("issue_additional_token", headers)
     |> tap(&log_token_returning_result("issue_additional_token", &1))
   end
 
@@ -276,7 +276,7 @@ defmodule Compendium.Registry.Client do
 
     case Transport.request(:delete, url, headers, nil) do
       {:ok, status, _h, _body} when status in 200..299 -> :ok
-      {:ok, status, _h, body} -> {:error, Errors.from_api_response(status, body, "revoke_token")}
+      {:ok, status, _h, body} -> {:error, refused(status, body, "revoke_token", headers)}
       {:error, %Errors{} = err} -> {:error, err}
     end
   end
@@ -292,7 +292,7 @@ defmodule Compendium.Registry.Client do
     headers = json_headers() ++ bearer(bearer_token)
 
     url = url("/v1/namespaces/#{seg(slug)}/members")
-    Transport.request(:post, url, headers, body) |> interpret_response("add_member")
+    Transport.request(:post, url, headers, body) |> interpret_response("add_member", headers)
   end
 
   @doc """
@@ -307,7 +307,7 @@ defmodule Compendium.Registry.Client do
 
     url = url("/v1/namespaces/#{seg(slug)}/members/#{seg(target_personal_slug)}")
 
-    Transport.request(:patch, url, headers, body) |> interpret_response("update_member")
+    Transport.request(:patch, url, headers, body) |> interpret_response("update_member", headers)
   end
 
   @doc """
@@ -323,7 +323,7 @@ defmodule Compendium.Registry.Client do
 
     case Transport.request(:delete, url, headers, nil) do
       {:ok, status, _h, _body} when status in 200..299 -> :ok
-      {:ok, status, _h, body} -> {:error, Errors.from_api_response(status, body, "remove_member")}
+      {:ok, status, _h, body} -> {:error, refused(status, body, "remove_member", headers)}
       {:error, %Errors{} = err} -> {:error, err}
     end
   end
@@ -336,7 +336,7 @@ defmodule Compendium.Registry.Client do
   def list_members(slug, bearer_token) do
     headers = bearer(bearer_token)
     url = url("/v1/namespaces/#{seg(slug)}/members")
-    Transport.request(:get, url, headers, nil) |> interpret_response("list_members")
+    Transport.request(:get, url, headers, nil) |> interpret_response("list_members", headers)
   end
 
   # -- Entry status moderation (deprecate / yank) --
@@ -390,7 +390,7 @@ defmodule Compendium.Registry.Client do
     url = url(entry_path(namespace, kind, name) <> "/#{seg(version)}/#{action}")
 
     Transport.request(:post, url, headers, body)
-    |> interpret_response("#{action}_entry")
+    |> interpret_response("#{action}_entry", headers)
   end
 
   # -- Abuse reports --
@@ -432,7 +432,9 @@ defmodule Compendium.Registry.Client do
     headers = json_headers() ++ bearer(bearer_token)
 
     url = url("/v1/abuse-reports")
-    Transport.request(:post, url, headers, body) |> interpret_response("create_abuse_report")
+
+    Transport.request(:post, url, headers, body)
+    |> interpret_response("create_abuse_report", headers)
   end
 
   @doc """
@@ -458,7 +460,7 @@ defmodule Compendium.Registry.Client do
     headers = bearer(bearer_token)
 
     url = url("/v1/abuse-reports/mine?" <> query)
-    Transport.request(:get, url, headers, "") |> interpret_response("list_my_reports")
+    Transport.request(:get, url, headers, "") |> interpret_response("list_my_reports", headers)
   end
 
   @doc """
@@ -471,7 +473,7 @@ defmodule Compendium.Registry.Client do
   @spec get_legal_page(String.t()) :: {:ok, map()} | {:error, Errors.t()}
   def get_legal_page(name) when is_binary(name) do
     url = url("/v1/legal/" <> seg(name))
-    Transport.request(:get, url, [], "") |> interpret_response("get_legal_page")
+    Transport.request(:get, url, [], "") |> interpret_response("get_legal_page", [])
   end
 
   @doc """
@@ -483,7 +485,7 @@ defmodule Compendium.Registry.Client do
   @spec get_legal_version() :: {:ok, map()} | {:error, Errors.t()}
   def get_legal_version do
     url = url("/v1/legal/version")
-    Transport.request(:get, url, [], "") |> interpret_response("get_legal_version")
+    Transport.request(:get, url, [], "") |> interpret_response("get_legal_version", [])
   end
 
   # -- Transport --
@@ -497,15 +499,24 @@ defmodule Compendium.Registry.Client do
   defp bearer(token), do: [{"authorization", "Bearer #{token}"}]
   defp json_headers, do: [{"content-type", "application/json"}]
 
-  defp interpret_response({:ok, status, _h, body}, op) when status in 200..299 do
+  defp interpret_response({:ok, status, _h, body}, op, _headers) when status in 200..299 do
     parse_json_body(body, op)
   end
 
-  defp interpret_response({:ok, status, _h, body}, op) do
-    {:error, Errors.from_api_response(status, body, op)}
+  defp interpret_response({:ok, status, _h, body}, op, headers) do
+    {:error, refused(status, body, op, headers)}
   end
 
-  defp interpret_response({:error, %Errors{} = err}, _op), do: {:error, err}
+  defp interpret_response({:error, %Errors{} = err}, _op, _headers), do: {:error, err}
+
+  # The registry's refusal, naming the key of the push token the request
+  # carried (`headers`), which decides its advice
+  # (`Compendium.OCI.Errors.actionable_hint/1`): a read carries none.
+  defp refused(status, body, op, headers),
+    do: %{
+      Errors.from_api_response(status, body, op)
+      | credential: Compendium.OCI.Auth.credential_key(headers)
+    }
 
   defp parse_json_body("", _op), do: {:ok, %{}}
 

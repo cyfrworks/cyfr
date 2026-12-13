@@ -18,8 +18,9 @@ defmodule Compendium.OCI.Transport do
     policy is `Compendium.Transport.Retry`, shared with the REST transport
   - Consistent return format: `{:ok, status, headers, body}` or `{:error, reason}`
 
-  A 401 is surfaced, never negotiated: push tokens do no realm exchange,
-  so the caller prompts re-login (`OCI.Auth` says why at length).
+  A 401 or 403 is surfaced as the registry gave it, never negotiated: push
+  tokens do no realm exchange (`OCI.Auth` says why at length). It names
+  the key of the token the request carried, which decides its advice.
   """
 
   require Logger
@@ -43,7 +44,7 @@ defmodule Compendium.OCI.Transport do
   Perform an HTTP request to an OCI registry endpoint.
 
   Attaches the caller's push token to a push, never to a read, and
-  surfaces a 401. Retries on 5xx errors with exponential backoff.
+  surfaces a 401 or 403. Retries on 5xx errors with exponential backoff.
 
   `ctx` is required (caller-first, matching the codebase convention) so the
   per-namespace push token is attached on a push; a read sends none
@@ -173,24 +174,31 @@ defmodule Compendium.OCI.Transport do
              max_response_bytes:
                Keyword.get(opts, :max_response_bytes, @default_max_response_bytes)
            ) do
-        {:ok, 401, resp_headers, resp_body} ->
-          # Push tokens don't do realm exchange. On a push, 401 means the token
-          # is missing or revoked — surface it so the caller can prompt re-login.
-          # The WWW-Authenticate: Basic realm=... header is still emitted by
-          # the server for Docker/OCI compatibility, but we don't act on it.
+        {:ok, status, resp_headers, resp_body} when status in [401, 403] ->
+          # Push tokens don't do realm exchange: the refusal is surfaced as it
+          # was given. The WWW-Authenticate: Basic realm=... header is still
+          # emitted by the server for Docker/OCI compatibility, but we don't
+          # act on it.
           _ = resp_headers
 
+          diagnosis =
+            if auth_headers == [],
+              do: "refused a request that carried no token",
+              else: "the push token it carried is missing, revoked or not this namespace's"
+
           Logger.info(
-            "[Compendium.OCI.Transport] 401 from #{registry}/#{repository} (namespace=#{namespace_slug}) — " <>
-              "push token missing or revoked; caller should prompt re-login"
+            "[Compendium.OCI.Transport] #{status} from #{registry}/#{repository} " <>
+              "(namespace=#{namespace_slug}) — #{diagnosis}"
           )
 
-          # The credential this request carried, as its key: a push compares
-          # it with the one stored before removing it, since another request
-          # may have carried a token a sync stored meanwhile.
+          # The credential this request carried, as its key: the refusal's
+          # advice depends on it (`Compendium.OCI.Errors.actionable_hint/1`),
+          # and a push compares it with the one stored before removing it,
+          # since another request may have carried a token a sync stored
+          # meanwhile.
           {:error,
            %{
-             Errors.from_response(401, resp_body, registry)
+             Errors.from_response(status, resp_body, registry)
              | credential: Auth.credential_key(auth_headers)
            }}
 

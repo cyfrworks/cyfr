@@ -473,7 +473,7 @@ defmodule Compendium.OCI.ClientTest do
       _readme = with_readme(ctx.agent, 401)
 
       assert {:error, message} = Client.pull(ctx.a, "#{ctx.registry}/#{@repo}:1.0.0")
-      assert message =~ "push tokens on the Registry page"
+      assert message == "Authentication required for #{ctx.registry} (HTTP 401, unauthorized)"
     end
   end
 
@@ -600,9 +600,75 @@ defmodule Compendium.OCI.ClientTest do
     end
   end
 
-  # A caller with no registry credential pulls anonymously, and a pull
-  # refused for any reason but the registry's refusal of a credential
-  # reads as itself: no advice to sync push tokens rides on it.
+  # A read carries no token, so its refusal is the registry's own, said as
+  # it was given, with no advice to sync push tokens, which cannot change
+  # it; a push's refusal keeps that advice, where it is true.
+  describe "a refusal's advice" do
+    @repo "alice/r/pinned"
+
+    setup {RegistryStub, :start}
+
+    @tag :capture_log
+    test "a refused manifest read keeps the registry's status and gives no sync advice", ctx do
+      Agent.update(ctx.agent, &%{&1 | manifest_status: 401})
+
+      assert {:error, message} =
+               Compendium.Provider.handle("entry", ctx.a, %{
+                 "action" => "pull",
+                 "reference" => "#{ctx.registry}/#{@repo}:1.0.0"
+               })
+
+      assert [{"GET", "/v2/#{@repo}/manifests/1.0.0", nil}] = requests(ctx.agent)
+      assert message =~ "Authentication required for #{ctx.registry} (HTTP 401"
+      refute message =~ "push tokens"
+    end
+
+    @tag :capture_log
+    test "a refused answer for the newest release gives no sync advice", ctx do
+      rest = Cyfr.Test.HTTPStub.open()
+      Prima.Test.Env.put_app_env(:cyfr, :registry_url, "127.0.0.1:#{rest.port}")
+
+      Cyfr.Test.HTTPStub.expect_once(rest, "GET", "/v1/entries/#{@repo}", fn conn ->
+        assert Plug.Conn.get_req_header(conn, "authorization") == []
+        Plug.Conn.resp(conn, 403, "{}")
+      end)
+
+      assert {:error, %Prima.Refusal{class: :forbidden, message: message}} =
+               Compendium.Provider.handle("entry", ctx.a, %{
+                 "action" => "pull",
+                 "reference" => "r:alice.pinned"
+               })
+
+      assert message =~ "Access denied for 127.0.0.1:#{rest.port} (HTTP 403"
+      refute message =~ "push tokens"
+    end
+
+    @tag :capture_log
+    test "a push the registry refuses its token keeps the sync advice", ctx do
+      # The stub's caller `a` holds tok_a for alice.
+      pusher = ctx.a
+
+      assert {:ok, _} =
+               Compendium.Registry.publish_bytes(
+                 pusher,
+                 ctx.wasm,
+                 %{name: "refused-tool", version: "1.0.0", publisher: "alice"},
+                 unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+               )
+
+      # The registry takes no push token here: the push's write is 403.
+      assert {:error, message} = Client.push(pusher, "r:alice.refused-tool:1.0.0", ctx.registry)
+
+      assert {"POST", _path, "Bearer tok_a"} =
+               Enum.find(requests(ctx.agent), &(elem(&1, 0) == "POST"))
+
+      assert message =~ "Access denied for #{ctx.registry} (HTTP 403"
+      assert message =~ "Sync your push tokens on the Registry page."
+    end
+  end
+
+  # Every pull carries no token, and a pull refused for any reason reads
+  # as itself: no advice to sync push tokens rides on it.
   describe "an anonymous pull through the entry tool" do
     @repo "alice/r/pinned"
 

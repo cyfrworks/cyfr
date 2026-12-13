@@ -332,7 +332,7 @@ defmodule Compendium.Registry.ClientSyncTest do
     test "a refusal whose advice ends a sentence adds no second full stop",
          %{ctx: ctx, stub: stub} do
       HTTPStub.expect_once(stub, "GET", "/v1/entries", fn conn ->
-        json_resp(conn, 403, %{"error" => "denied"})
+        Plug.Conn.resp(conn, 200, "not json")
       end)
 
       {{:ok, result}, _log} =
@@ -340,7 +340,7 @@ defmodule Compendium.Registry.ClientSyncTest do
           Provider.handle("entry", ctx, %{"action" => "search", "query" => "pdf"})
         end)
 
-      assert result.note =~ "on the Registry page. Only local entries are shown."
+      assert result.note =~ "Check for updates. Only local entries are shown."
       refute result.note =~ ".."
     end
 

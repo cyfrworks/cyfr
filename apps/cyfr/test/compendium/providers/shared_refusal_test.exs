@@ -34,8 +34,15 @@ defmodule Compendium.Providers.SharedRefusalTest do
     end
   end
 
-  test "the sentence carries the actionable hint" do
-    assert Shared.refusal(error(401, :unauthorized)).message =~ "push tokens on the Registry page"
+  # The sync mends a token the refused request carried; a read carries none.
+  test "the sentence carries the actionable hint where it can help" do
+    carried = %{error(401, :unauthorized) | credential: Compendium.OCI.Auth.push_token_key("t")}
+    assert Shared.refusal(carried).message =~ "push tokens on the Registry page"
+
+    for credential <- [Compendium.OCI.Auth.credential_key([]), nil] do
+      assert Shared.refusal(%{error(401, :unauthorized) | credential: credential}).message ==
+               "Upstream said no (HTTP 401, unauthorized)"
+    end
   end
 
   test "anything else, a signed request's refusal among them, is left to the gate" do
