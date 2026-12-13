@@ -2175,6 +2175,9 @@ defmodule Cyfr.Boundaries do
       marked: 2,
       marked_athanors: 1,
       max_line_bytes: 0,
+      # The panel's header parts a thread's one name at what tells it
+      # apart, by the rule that made the name.
+      name_parts: 2,
       # A shared thread's page: read by a frame's release check
       # (`Compendium.frame_version/2`) and Aqua's card read, placed by
       # Aqua's `threads.page`.
