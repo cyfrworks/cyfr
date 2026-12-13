@@ -419,7 +419,11 @@ defmodule PrismWeb.ShellPromptsTest do
       rename = fn call ->
         %{
           "operation" => "schedule.update",
-          "args" => %{"schedule_id" => schedule.id, "name" => "renamed"},
+          "args" => %{
+            "schedule_id" => schedule.id,
+            "definition" => Arca.CronSchedule.definition(schedule),
+            "name" => "renamed"
+          },
           "call" => call
         }
       end
