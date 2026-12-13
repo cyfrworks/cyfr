@@ -776,7 +776,7 @@ defmodule Cyfr.Bus do
       match: {:exact, "sanctum:shares"},
       template: "sanctum:shares",
       producers: ["Cyfr.TelemetryBridge"],
-      consumers: ["PrismWeb.VaultLive", "PrismWeb.SystemLayer.Listener"],
+      consumers: ["PrismWeb.VaultLive", "PrismWeb.SystemLayer.Listener", "PrismWeb.ShellLive"],
       reason:
         "a share's recipients live in other athanors and must read again what they are " <>
           "offered: a change, by share id and kind alone, sends every page that shows a " <>

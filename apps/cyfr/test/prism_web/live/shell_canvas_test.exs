@@ -2424,6 +2424,79 @@ defmodule PrismWeb.ShellCanvasTest do
       end
     end
 
+    # R30: a minimised visit came back from neither its chat link nor the
+    # shelf.
+    test "a minimised visit is an item of Open tinctures naming its owner, and pressing it " <>
+           "shows the same window again through the visit's own open",
+         %{conn: conn, everyone: share} do
+      view = shell!(conn)
+      share_id = share.id
+      render_hook(view, "open_visit", %{"share" => share_id})
+      %{id: id} = Frames.get(frames(view), {:full, share_id})
+      assert has_element?(view, ~s(#capsule-#{id} [data-canvas-owner]), "keeper, Ada's")
+      refute has_element?(view, ~s(#capsule-menu-#{id} [data-canvas-menu="share"]))
+
+      render_click(view, "frame_minimise", %{"frame" => id})
+      assert %{visible: false, state: :frozen} = Frames.get(frames(view), {:full, share_id})
+
+      item = ~s(#canvas-shelf-apps [data-canvas-shelf-app="#{id}"])
+      assert has_element?(view, item <> ~s([data-canvas-minimised="true"]), "keeper, Ada's")
+
+      view |> element(item) |> render_click()
+
+      assert %{id: ^id, visible: true, state: :live, share: ^share_id} =
+               Frames.get(frames(view), {:full, share_id})
+
+      assert flash(view) == nil
+    end
+
+    test "a visit's open answers the address of the thread shown, so its own is used once",
+         %{conn: conn, everyone: share} do
+      view = shell!(conn)
+      render_hook(view, "open_visit", %{"share" => share.id})
+      assert_reply(view, %{desktop: "/" <> _rest = desktop})
+      refute desktop =~ "/visit/"
+    end
+
+    # R45 and the stale list: Shared with you was read once, at mount.
+    test "Shared with you follows a share revoked and made while the shell is open",
+         %{conn: conn, ada_person: ada_person, everyone: share} do
+      view = shell!(conn)
+      listed = ~s(#shell-shared [data-shared-visit="#{share.id}"])
+      assert has_element?(view, listed, "keeper, Ada's")
+
+      :ok = Sanctum.Shares.revoke(ada_person, share.id, Map.take(share, [:audience, :thread_id]))
+
+      # The revocation's announcement reached the shell before this read.
+      render(view)
+      refute has_element?(view, listed)
+
+      again = tincture_share!(ada_person, "keeper", %{audience: "everyone"})
+      render(view)
+
+      assert has_element?(
+               view,
+               ~s(#shell-shared [data-shared-visit="#{again.id}"]),
+               "keeper, Ada's"
+             )
+    end
+
+    test "Shared with you loses a share to a thread once the person's seat there ends",
+         %{conn: conn, user: user, ada: ada, ada_person: ada_person} do
+      instance = Arca.Test.SuiteBoot.instance()
+      third = test_user()
+      thread = Cyfr.Test.ShareFixtures.thread!([ada.user_id, user.user_id, third.user_id], "Trio")
+      share = tincture_share!(ada_person, "keeper", %{audience: "thread", thread_id: thread.id})
+      view = shell!(conn)
+      listed = ~s(#shell-shared [data-shared-visit="#{share.id}"])
+      assert has_element?(view, listed)
+
+      :ok = Sanctum.SharedThreads.remove(instance, ada.user_id, thread.id, user_id: user.user_id)
+
+      render(view)
+      refute has_element?(view, listed)
+    end
+
     test "an open visit whose share the owner revokes closes at once and says the words",
          %{conn: conn, ada_person: ada_person, everyone: share} do
       view = shell!(conn)

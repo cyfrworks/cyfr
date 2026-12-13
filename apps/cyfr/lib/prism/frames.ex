@@ -697,6 +697,15 @@ defmodule Prism.Frames do
   def minimise_launch(%Context{}, %__MODULE__{} = t, _key), do: t
 
   @doc """
+  Put every launch out of sight with its frame kept, so the visible
+  canvas and its apps show, and settle visibility, which freezes the
+  launch that showed. Launched again (`launch/3`, `visit/4`), one shows
+  as it was.
+  """
+  @spec lower_launch(Context.t(), t()) :: t()
+  def lower_launch(%Context{} = ctx, %__MODULE__{} = t), do: settle(ctx, %{t | active: nil})
+
+  @doc """
   Each frame's visibility: with a frame active (`active/1`), it alone is
   visible; with none, the visible canvas's frame and its windows and tiles
   that are not minimised are. A validation frame is never visible.

@@ -299,7 +299,10 @@ defmodule PrismWeb.ShellLive do
   ## Visits
 
   A visit's address, `/visit/<share>` (`PrismWeb.DesktopLive`), reaches
-  this view from its hook as `open_visit`. The share is read as the person
+  this view from its hook as `open_visit`, as does a press of a visit's
+  item on the shelf, and is used once: the answer names the address of
+  the thread shown, which the hook puts in its place, so a reload reopens
+  nothing and the next press of the same link opens it again. The share is read as the person
   may visit it now (`Sanctum.TinctureAccess.get_shared/3` at `:active`):
   admitted, the visit opens as the active full launch, the frame
   `Prism.Frames.visit/4` mints, its credential naming the share; the
@@ -314,8 +317,13 @@ defmodule PrismWeb.ShellLive do
   are dropped as a hidden frame's are (`app_ask/3`).
 
   The view lists the tinctures shared with the person
-  (`Sanctum.Shares.offered/1`, read at its connected mount), each
-  "‹tincture›, ‹owner›'s", a link to its visit's address.
+  (`Sanctum.Shares.offered/1`, read at its connected mount and again at
+  every share's change, `Cyfr.Bus.shares/0`, and every change of a
+  shared thread they sit in), each "‹tincture›, ‹owner›'s", a link to its
+  visit's address: a share revoked leaves the list at once. A window of
+  the person's own tincture offers Share (`share_tincture`), which opens
+  the sharing sheet on the desktop's layer; only the person's confirm of
+  the sheet makes a share.
 
   A canvas frame bound to a shared thread (`sth_`) runs that thread's
   page, which no person's preferences or listing reach: its handshake
@@ -637,8 +645,9 @@ defmodule PrismWeb.ShellLive do
         # published anywhere is read again, to their list of threads,
         # so a thread new, renamed, given another canvas or archived is
         # read again, to their shared threads, so a seat that ends or a
-        # thread closed leaves the screen, and to their frame credentials,
-        # so a visit whose right ended closes at once.
+        # thread closed leaves the screen, to their frame credentials, so
+        # a visit whose right ended closes at once, and to every share's
+        # change, so what is shared with them is read again.
         ctx = socket.assigns.context
 
         if ctx.athanor_id do
@@ -653,6 +662,7 @@ defmodule PrismWeb.ShellLive do
             Cyfr.Bus.subscribe(actor, Cyfr.Bus.files(actor))
             Cyfr.Bus.subscribe_global(ctx.instance, Cyfr.Bus.shared_threads(ctx.user_id))
             Cyfr.Bus.subscribe_global(ctx.instance, Cyfr.Bus.frame_credentials(ctx.user_id))
+            Cyfr.Bus.subscribe_global(ctx.instance, Cyfr.Bus.shares())
           end
         end
 
@@ -736,10 +746,35 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
-  # A visit's address, `/visit/<share>`, which the hook hands here once
-  # for each time the page reaches it (`open_visit/2`).
-  def handle_event("open_visit", %{"share" => share_id}, socket) when is_binary(share_id),
-    do: {:noreply, open_visit(socket, share_id)}
+  # A visit's address, `/visit/<share>`, which the hook hands here each
+  # time the page reaches it, or the shelf's item of a visit
+  # (`open_visit/2`). The address is used once, as a named one is: the
+  # answer names the address of the thread shown, which the hook puts in
+  # its place, so a reload opens nothing and the next press of the same
+  # link reaches the page as a move.
+  def handle_event("open_visit", %{"share" => share_id}, socket) when is_binary(share_id) do
+    socket = open_visit(socket, share_id)
+    {:reply, %{desktop: shown_path(socket)}, socket}
+  end
+
+  # Share on a window of the person's own tincture: the sharing sheet on
+  # the desktop's layer, which alone makes a share when the person
+  # confirms it (`PrismWeb.SystemLayer.Share`). A visit's window, a canvas
+  # and a frame this view does not hold offer none and open nothing.
+  def handle_event("share_tincture", %{"frame" => frame_id}, socket) when is_binary(frame_id) do
+    with %{key: key, share: nil, reference: reference} <-
+           Frames.find_frame(socket.assigns.frames, frame_id),
+         false <- Frames.canvas_key?(key) do
+      show_prompt(
+        PrismWeb.SystemLayer.Share.prompt(
+          %{tincture: Frames.ref_of(reference), name: reference.name},
+          PrismWeb.SystemLayer.Share.threads(socket)
+        )
+      )
+    end
+
+    {:noreply, socket}
+  end
 
   def handle_event("focus_tincture", %{"index" => idx_str}, socket) do
     case Integer.parse(to_string(idx_str)) do
@@ -892,6 +927,8 @@ defmodule PrismWeb.ShellLive do
   # once, and written with the next write (`schedule_write/1`); one that
   # cannot be made changes nothing.
   def handle_event(event, params, socket) when event in @gesture_events and is_map(params) do
+    socket = switched_from_launch(socket, event)
+
     case launch_minimised(socket, event, params) do
       {:ok, socket} -> {:noreply, socket}
       :not_a_launch -> {:noreply, made_gesture(socket, event, params)}
@@ -1093,6 +1130,19 @@ defmodule PrismWeb.ShellLive do
   end
 
   defp launch_minimised(_socket, _event, _params), do: :not_a_launch
+
+  # A press on the shelf's item of an app over the canvas switches to it:
+  # a launch shown above the canvas goes out of sight first, its frame
+  # kept, so the app raised or restored is what shows
+  # (`Prism.Frames.lower_launch/2`).
+  defp switched_from_launch(socket, event) when event in ["frame_raise", "app_restore"] do
+    case Frames.active(socket.assigns.frames) do
+      %{key: {:full, _}} -> frames(socket, &Frames.lower_launch(socket.assigns.context, &1))
+      _none -> socket
+    end
+  end
+
+  defp switched_from_launch(socket, _event), do: socket
 
   # ============================================================================
   # Tracking + loading
@@ -4342,10 +4392,17 @@ defmodule PrismWeb.ShellLive do
   # status or its people): a shared pick or `previous` is read again under
   # their seat, and one no longer seated or closed is let go
   # (`seat_changed/2`), the address following the pick.
+  # What is shared with the person is read again too: a seat gained or
+  # ended offers more or less with nothing written to any share.
   def handle_info(%Cyfr.Bus.SharedThreadChanged{kind: :changed, thread_id: id}, socket),
-    do: {:noreply, followed(socket, &seat_changed(&1, id))}
+    do: {:noreply, socket |> followed(&seat_changed(&1, id)) |> load_shared()}
 
   def handle_info(%Cyfr.Bus.SharedThreadChanged{}, socket), do: {:noreply, socket}
+
+  # A share changed somewhere on this CYFR: the announcement names it and
+  # nothing else, so what is shared with the person is read again under
+  # their own context.
+  def handle_info(%Cyfr.Bus.ShareChanged{}, socket), do: {:noreply, load_shared(socket)}
 
   def handle_info(%Cyfr.Bus.ThreadListed{}, socket), do: {:noreply, socket}
 
@@ -4551,6 +4608,7 @@ defmodule PrismWeb.ShellLive do
         tinctures={@tinctures}
         arrangement={@arrangement}
         programs={@programs}
+        shared={@shared_tinctures}
         athanor_route={@athanor_route}
         browser={browser_window(assigns)}
         playground={playground_window(assigns)}

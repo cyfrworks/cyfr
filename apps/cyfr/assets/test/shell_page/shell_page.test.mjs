@@ -478,15 +478,16 @@ describe("a visit's address", () => {
     assert.deepEqual(pushed, [{event: "open_visit", payload: {share: "shr_01"}}])
   })
 
-  test("is handed once at a navigation to it, both its stops, and again after the page left it", () => {
-    const {pushed} = mount()
+  test("is handed once at a navigation to it, both its stops, and again once the shell answered", () => {
+    const {pushed, replies} = mount()
     const stop = (kind, path) => {
       window.location.href = ORIGIN + path
       windowListeners["phx:page-loading-stop"]({detail: {kind, to: ORIGIN + path}})
     }
     stop("redirect", "/visit/shr_02")
     stop("initial", "/visit/shr_02")
-    stop("redirect", "/a/@alice")
+    replies[0]({desktop: "/a/@alice"})
+    stop("patch", "/a/@alice")
     stop("redirect", "/visit/shr_02")
     assert.deepEqual(
       pushed.map(({event, payload}) => [event, payload.share]),
@@ -494,6 +495,21 @@ describe("a visit's address", () => {
         ["open_visit", "shr_02"],
         ["open_visit", "shr_02"]
       ]
+    )
+  })
+
+  // R30: a tab left at a visit's address handed nothing on the next press
+  // of the same link.
+  test("is replaced by the address the shell answers, and the same link pressed again opens it again", () => {
+    const {pushed, replies, patches} = mount()
+    arrive("/visit/shr_05")
+    assert.equal(replies.length, 1)
+    replies[0]({desktop: "/a/@alice"})
+    assert.deepEqual(patches, [{to: "/a/@alice", opts: {replace: true}}])
+    arrive("/visit/shr_05")
+    assert.deepEqual(
+      pushed.filter(({event}) => event === "open_visit").map(({payload}) => payload.share),
+      ["shr_05", "shr_05"]
     )
   })
 
