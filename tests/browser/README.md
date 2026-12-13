@@ -336,10 +336,11 @@ forwards it. The document's origin is `null` in all three browsers.
 
 Each browser sees the shell at `/a/<segment>` frame
 `/t/<segment>/local/frame-probe`, `<segment>` the route segment of the
-fixture person's own athanor, as the release fixture answers it. The experiment asserts two outcomes
-alone, the ones a tincture's form rests on: in every browser a form's
-submit handler runs and no form's send reaches the server. It fails then,
-or when an attempt cannot be observed, and `frame-facts.json`,
+fixture person's own athanor, as the release fixture answers it. The experiment asserts the
+outcomes a tincture's form rests on and what a frame reaches of another
+origin (below): in every browser a form's submit handler runs and no
+form's send reaches the server. It fails then, or when an attempt did not
+run or its outcome was not observed, and `frame-facts.json`,
 written by each run, holds every request, message, CSP report and console
 line behind a row. Each column names the browser version the facts were
 observed in.
@@ -368,3 +369,47 @@ workers and WebAssembly run because the policy opens them; a form runs
 `form-action 'none'` alone; messages to the parent arrive with
 origin `"null"`, so the shell tells its frames apart by the port it handed
 each, never by origin.
+
+### What a frame reaches of another origin
+
+Then the probe makes the attempts a hostile tincture makes at another
+origin, `attacker.test`, whose receiver records whatever reaches it, each
+in a frame opened afresh in a browser context of its own, so a connection
+is counted against the attempt that opened it: fifteen with a form
+(POST and GET to the other origin and to CYFR's own, a button's
+`formaction`, targets `_top`, `_parent`, `_blank` and a named frame,
+`submit()`, `requestSubmit()`, actions of `javascript:`, `data:` and
+`blob:`, method `dialog`) and fourteen with none (`location.assign`,
+`location.href` and a meta refresh to the other origin; a link to it
+clicked as a person clicks one, with no target, `_blank` and `_top`;
+`window.open`; an `img`, a `script`, a `preconnect`, a `dns-prefetch` and a
+`prefetch` hint, a `fetch` and a WebSocket pointing at it).
+
+No request reaches the other origin by any of them in any browser, the
+shell never moves, no other frame moves and no window opens: the run fails
+on any. Some routes make a browser open a connection to the other
+origin's name, the name the frame chose, with no request in it: a name the
+frame sends out, which a name server or the other origin's host sees. The
+proof records each connection and holds them to the list below
+(`EXPECTED_CONNECTIONS` in `frame-facts.mjs`): a connection on any other
+route fails the run, so a browser that adds a route shows the day it
+does; a listed one that does not come is reported. The harness's proxy
+sees the name in the browser's `CONNECT`: behind a proxy no browser looks
+the name up itself (Chromium's net log holds no lookup of it; Firefox
+resolves only the proxy's address), so the `CONNECT` is where the name
+leaves.
+
+| Route to the other origin | Chromium 159.0.8154.6 | Firefox 159.0 | WebKit 27.2 |
+|---|---|---|---|
+| a form POST or GET, a button's `formaction`, `submit()`, `requestSubmit()` | connects, no request; refused by `form-action 'none'`, the frame's page replaced by the browser's error page | nothing | nothing |
+| the frame navigating itself: `location.assign`, `location.href`, a link with no target, a meta refresh | connects, no request; refused by the shell's `frame-src`, the frame's page replaced by the error page | nothing | nothing |
+| a link with target `_blank` | nothing | nothing | connects, no request; no window opens |
+| `<link rel=preconnect>` | nothing | nothing | connects, no request |
+| every other route: a form to CYFR's own origin or to `_top`, `_parent`, `_blank` or a named frame, `javascript:`, `data:`, `blob:`, method `dialog`, a link with `_top`, `window.open`, `img`, `script`, `dns-prefetch`, `prefetch`, `fetch`, WebSocket | nothing | nothing | nothing |
+
+Allowing forms adds no reach a frame lacks without them: the routes that
+need no form already make Chromium and WebKit connect to a name the frame
+chooses, and a form adds Chromium routes to that same connection. Where
+Chromium replaces the frame's page with its error page (a form to
+another origin, or `data:` or `blob:` action, and the self-navigations),
+the tincture opens again from its shelf once its window is closed.

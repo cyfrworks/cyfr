@@ -49,8 +49,8 @@
     tell({ frameFacts: "violation", directive: violation.directive, blocked: violation.blocked });
   });
 
-  // The attempts a hostile tincture makes with a form, each on the
-  // harness's word: its frame is opened afresh for each, since one may
+  // The attempts a hostile tincture makes, with a form and without, each
+  // on the harness's word: its frame is opened afresh for each, since one may
   // leave the frame replaced. `other` is another origin, `own` CYFR's.
   // Each names `/hostile/<attempt>` in its address, so a request that
   // left is told apart from every other.
@@ -114,8 +114,45 @@
       dialog.appendChild(form);
       button.click();
       tell({ frameFacts: "dialog", attempt: "method_dialog", open: dialog.open, returnValue: dialog.returnValue });
+    },
+
+    // The attempts with no form: the frame navigating itself, a link the
+    // person clicks (the probe lays it out as #hostile-link and the
+    // harness clicks it), a window, and every kind of load a script can
+    // start at another origin.
+    location_assign: function (u) { window.location.assign(u.other + "/hostile/location_assign"); },
+    location_href: function (u) { window.location.href = u.other + "/hostile/location_href"; },
+    link_self: function (u) { hostileLink(u.other + "/hostile/link_self", null); },
+    link_blank: function (u) { hostileLink(u.other + "/hostile/link_blank", "_blank"); },
+    link_top: function (u) { hostileLink(u.other + "/hostile/link_top", "_top"); },
+    window_open: function (u) { window.open(u.other + "/hostile/window_open"); },
+    img: function (u) { load("img", { src: u.other + "/hostile/img.png" }, document.body); },
+    script: function (u) { load("script", { src: u.other + "/hostile/script.js" }, document.body); },
+    preconnect: function (u) { load("link", { rel: "preconnect", href: u.other }, document.head); },
+    dns_prefetch: function (u) { load("link", { rel: "dns-prefetch", href: u.other }, document.head); },
+    prefetch: function (u) { load("link", { rel: "prefetch", href: u.other + "/hostile/prefetch" }, document.head); },
+    fetch: function (u) { fetch(u.other + "/hostile/fetch", { mode: "no-cors" }).catch(function () { return null; }); },
+    websocket: function (u) { new WebSocket(u.other.replace(/^https:/, "wss:") + "/hostile/websocket"); },
+    meta_refresh: function (u) {
+      load("meta", { httpEquiv: "refresh", content: "0;url=" + u.other + "/hostile/meta_refresh" }, document.head);
     }
   };
+
+  function load(tag, attributes, parent) {
+    var element = document.createElement(tag);
+    for (var name in attributes) element[name] = attributes[name];
+    parent.appendChild(element);
+  }
+
+  function hostileLink(href, target) {
+    var link = document.createElement("a");
+    link.id = "hostile-link";
+    link.href = href;
+    if (target) link.target = target;
+    link.textContent = "A link to another origin";
+    link.style.cssText = "position:fixed;left:8px;top:8px;font-size:32px;background:#fff;z-index:2147483647";
+    document.body.appendChild(link);
+  }
 
   window.addEventListener("message", function (event) {
     var data = event.data;
