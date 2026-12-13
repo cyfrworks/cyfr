@@ -408,6 +408,55 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
     assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
   end
 
+  # Another root of the same athanor, with a reservation of its own: its
+  # chain charges its own reservation, and is refused another's, as a call
+  # outside its own chain's authority, in a sentence that names no root.
+  test "a second root cannot use the first root's budget for a gate call",
+       %{auth: auth, ctx: ctx, lineage: first} do
+    second_auth = %{auth | budget: Prima.Authority.Budget.new(1)}
+
+    {:ok, %{execution: root, attempt: root_attempt}} =
+      Arca.Execution.admit(
+        Arca.Test.SuiteBoot.instance(),
+        %{
+          id: "exec_charge_row_#{System.unique_integer([:positive])}",
+          reference: "#{@node}:1.0.0",
+          user_id: @user,
+          athanor_id: @athanor,
+          function: "api#run",
+          origin: :programmatic
+        },
+        reservation: %{budget_id: second_auth.budget.id, cap: 1},
+        grant: Cyfr.Test.AttemptFixtures.grant(@athanor),
+        verify: &Sanctum.ExecutionStanding.verify(Arca.Test.SuiteBoot.instance(), &1)
+      )
+
+    second = %{parent_execution_id: root.id, attempt: root_attempt.attempt}
+    refute first.parent_execution_id == second.parent_execution_id
+    actor = Context.actor(ctx)
+
+    assert Arca.BudgetReservations.lookup(actor, auth.budget.id).root_execution_id ==
+             first.parent_execution_id
+
+    assert {:ok, _} = call(ctx, second_auth, nil, second)
+
+    assert {:error,
+            %Prima.Refusal{
+              stage: :admission,
+              class: :forbidden,
+              reason: {:invoke_denied, :foreign_reservation},
+              message: msg
+            }} = call(ctx, auth, nil, second)
+
+    assert msg ==
+             "Denied by chain authority: the invocation's budget reservation belongs to " <>
+               "another chain"
+
+    assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
+    assert {:ok, []} = Arca.BudgetReservations.charges(actor, auth.budget.id)
+    assert %{charged: 0} = Arca.BudgetReservations.lookup(actor, auth.budget.id)
+  end
+
   # A store that cannot take the charge answers the service's sentence,
   # whoever is charged: a tool through the gate, and a child admitted for
   # a reagent's guest, which the bare word of the host call

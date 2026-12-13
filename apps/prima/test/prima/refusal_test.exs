@@ -240,6 +240,7 @@ defmodule Prima.RefusalTest do
     {{:invoke_denied, {:need, :undeclared}}, :forbidden},
     {{:invoke_denied, :stale_attempt}, :forbidden},
     {{:invoke_denied, :reservation_released}, :forbidden},
+    {{:invoke_denied, :foreign_reservation}, :forbidden},
     {{:invoke_invalid, {:malformed_target, :call, :task}}, :forbidden},
     {{:invalid_need, "a|b"}, :forbidden},
     {{:crashed, "Tool x crashed"}, :internal},

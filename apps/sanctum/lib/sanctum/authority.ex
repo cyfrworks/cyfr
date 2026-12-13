@@ -142,7 +142,11 @@ defmodule Sanctum.Authority do
 
   @typedoc "What a refused charge answers, the same for a child and for a call."
   @type charge_refusal ::
-          {:invoke_denied, :invoke_budget_exhausted | :stale_attempt | :reservation_released}
+          {:invoke_denied,
+           :invoke_budget_exhausted
+           | :stale_attempt
+           | :reservation_released
+           | :foreign_reservation}
           | :control_plane_lost
           | :no_athanor
           | :unavailable
@@ -215,6 +219,7 @@ defmodule Sanctum.Authority do
   defp charge_refusal(:exhausted), do: {:invoke_denied, :invoke_budget_exhausted}
   defp charge_refusal(:stale_attempt), do: {:invoke_denied, :stale_attempt}
   defp charge_refusal(:released), do: {:invoke_denied, :reservation_released}
+  defp charge_refusal(:foreign_reservation), do: {:invoke_denied, :foreign_reservation}
   defp charge_refusal({:error, :not_owner}), do: :control_plane_lost
   defp charge_refusal({:error, :no_athanor}), do: :no_athanor
   defp charge_refusal({:error, _}), do: :unavailable

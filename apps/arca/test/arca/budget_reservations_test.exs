@@ -145,6 +145,62 @@ defmodule Arca.BudgetReservationsTest do
     assert charged(actor, budget) == 3
   end
 
+  # A root admitted with a reservation of its own in the same athanor.
+  defp other_root!(actor) do
+    budget_id = "bgt_#{System.unique_integer([:positive])}"
+
+    {:ok, %{execution: root, attempt: attempt}} =
+      Arca.Execution.admit(
+        actor.instance,
+        %{
+          id: "exec_root_#{System.unique_integer([:positive])}",
+          reference: "r:local.demo:1.0.0",
+          user_id: actor.user_id,
+          athanor_id: actor.athanor_id,
+          function: "api#run",
+          origin: :programmatic
+        },
+        reservation: %{budget_id: budget_id, cap: 3},
+        grant: Arca.Test.Actor.grant(actor.athanor_id),
+        verify: &Arca.Test.Actor.admits/1
+      )
+
+    {root, attempt, budget_id}
+  end
+
+  test "an attempt charges only its own root's reservation, judged after its standing and the reservation's",
+       %{actor: actor, root: root, budget: budget} do
+    {_other, other_attempt, _other_budget} = other_root!(actor)
+
+    # Another root's attempt, live, against this root's open reservation.
+    assert :foreign_reservation = charge(actor, budget, other_attempt.attempt, "c_foreign")
+    assert charged(actor, budget) == 0
+    assert {:ok, []} = BudgetReservations.charges(actor, budget)
+
+    # A descendant of the root charges it.
+    child = child!(actor, root, "exec_child_#{System.unique_integer([:positive])}")
+    assert :ok = charge(actor, budget, child.attempt, "c_child")
+
+    # A stale attempt and a closed reservation are answered as themselves.
+    {_third, third_attempt, _third_budget} = other_root!(actor)
+
+    {:ok, _given} =
+      Arca.Repo.transaction(fn -> BudgetReservations.settle!(actor, [], [root.id]) end)
+
+    assert :released = charge(actor, budget, third_attempt.attempt, "c_released")
+
+    :ok =
+      ExecutionAttempts.close(
+        actor,
+        other_attempt.attempt,
+        "completed",
+        "ok",
+        Arca.Test.Actor.stored()
+      )
+
+    assert :stale_attempt = charge(actor, budget, other_attempt.attempt, "c_stale")
+  end
+
   test "a stale authorizing attempt and a released reservation cannot charge", %{
     actor: actor,
     root: root,

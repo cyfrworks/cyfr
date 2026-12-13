@@ -88,7 +88,9 @@ defmodule Arca.BudgetReservations do
   charge stands (a retry of the same charge id is `:ok` without a second
   increment); `:exhausted` when the cap is full; `:stale_attempt` when
   the authorizing attempt does not own its execution; `:released` when
-  the reservation is closed; `{:error, :not_owner}` when this opening
+  the reservation is closed; `:foreign_reservation` when the attempt's
+  execution is not of the reservation's root, judged after the attempt
+  and the reservation; `{:error, :not_owner}` when this opening
   holds no slot to charge under (`Arca.ControlPlane.claimant!/2`: the
   charge's `runner_id` is the owner of the slot its transaction verified),
   with nothing written. `opts`: `:holder_window_ms`, for a charge
@@ -96,7 +98,7 @@ defmodule Arca.BudgetReservations do
   is that far past the database's clock at the charge.
   """
   @spec charge(Prima.Actor.t(), String.t(), charge(), pos_integer(), keyword()) ::
-          :ok | :exhausted | :stale_attempt | :released | {:error, term()}
+          :ok | :exhausted | :stale_attempt | :released | :foreign_reservation | {:error, term()}
   def charge(actor, reservation_id, charge, n, opts \\ [])
 
   def charge(
@@ -118,6 +120,9 @@ defmodule Arca.BudgetReservations do
 
             released?(athanor_id, reservation_id) ->
               Arca.Repo.rollback(:released)
+
+            not of_root?(athanor_id, attempt, reservation_id) ->
+              Arca.Repo.rollback(:foreign_reservation)
 
             true ->
               row = %{
@@ -169,9 +174,15 @@ defmodule Arca.BudgetReservations do
           end
         end)
         |> case do
-          {:ok, :ok} -> :ok
-          {:error, reason} when reason in [:exhausted, :stale_attempt, :released] -> reason
-          other -> other
+          {:ok, :ok} ->
+            :ok
+
+          {:error, reason}
+          when reason in [:exhausted, :stale_attempt, :released, :foreign_reservation] ->
+            reason
+
+          other ->
+            other
         end
       end)
       |> Arca.Data.project()
@@ -487,6 +498,23 @@ defmodule Arca.BudgetReservations do
         where:
           e.current_attempt == ^attempt and
             a.state in ^Prima.ExecutionState.open_attempt_states()
+      )
+    )
+  end
+
+  # The attempt's execution is the reservation's root or one of its
+  # descendants, each of which names that root (`root_execution_id`).
+  # arca:db-raise-ok inside the caller's transaction
+  defp of_root?(athanor_id, attempt, reservation_id) do
+    Arca.Repo.exists?(
+      from(a in ExecutionAttempt,
+        join: e in Arca.Schemas.Execution,
+        on: e.id == a.execution_id,
+        join: r in BudgetReservation,
+        on: r.root_execution_id == e.root_execution_id,
+        where: a.athanor_id == ^athanor_id and a.attempt == ^attempt,
+        where: e.athanor_id == ^athanor_id,
+        where: r.athanor_id == ^athanor_id and r.id == ^reservation_id
       )
     )
   end

@@ -245,34 +245,44 @@ defmodule Cyfr.Test.AttemptFixtures do
   `extra` merged in. An in-chain call is admitted only under such an
   attempt. `extra[:authority]`, which is not merged, is the authority the
   chain calls under: the root holds its budget's reservation, as every
-  root does, so each call it makes is charged to it; a reservation an
-  earlier root of the test holds for that budget stays the one charged.
+  root does, so each call it makes is charged to it. A budget whose
+  reservation an earlier root of the test holds is that root's: its
+  lineage is answered again, since a charge is taken only for the
+  reservation's own root.
   """
   @spec lineage!(Sanctum.Context.t(), map()) :: map()
   def lineage!(ctx, extra \\ %{}) do
     {authority, extra} = Map.pop(extra, :authority)
 
+    held =
+      with %Authority{budget: %Authority.Budget{id: id}} <- authority,
+           do: Arca.BudgetReservations.lookup(Sanctum.Context.actor(ctx), id)
+
+    lineage =
+      case held do
+        %{root_execution_id: root_id} ->
+          %{current_attempt: attempt} = Arca.Repo.get!(Arca.Schemas.Execution, root_id)
+          %{parent_execution_id: root_id, root_execution_id: root_id, attempt: attempt}
+
+        _none ->
+          root!(ctx, authority)
+      end
+
+    Map.merge(lineage, extra)
+  end
+
+  defp root!(ctx, authority) do
     record =
       Record.new(ctx, "r:local.lineage-fixture:0.1.0", %{"function" => "api#run", "args" => %{}},
         function: "api#run"
       )
 
     reservation =
-      case authority do
-        %Authority{budget: %Authority.Budget{id: id, cap: cap}} ->
-          if Arca.BudgetReservations.lookup(Sanctum.Context.actor(ctx), id) == nil,
-            do: %{budget_id: id, cap: cap}
-
-        nil ->
-          nil
-      end
+      with %Authority{budget: %Authority.Budget{id: id, cap: cap}} <- authority,
+           do: %{budget_id: id, cap: cap}
 
     :ok = Record.write_started(ctx, record, reservation: reservation)
-
-    Map.merge(
-      %{parent_execution_id: record.id, root_execution_id: record.id, attempt: record.attempt},
-      extra
-    )
+    %{parent_execution_id: record.id, root_execution_id: record.id, attempt: record.attempt}
   end
 
   @doc """

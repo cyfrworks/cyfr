@@ -52,7 +52,7 @@ defmodule Arca.OneFenceTest do
     {"arca/turn_storage.ex", "accept_message/3"} =>
       "a crew delivery's acceptance carries the consumer's receipt, judged under its job claim and slot as `record/4` judges one (`Arca.ConsumerReceipts.record!/4`), so the receipt lands exactly when the row does; the server's post of a wait carries the nudging job's claim and the member's slot, judged last in the same transaction, so a claim or slot lost lands no post; any other acceptance checks no slot",
     {"arca/budget_reservations.ex", "charge/5"} =>
-      "a charge: the authorizing attempt and the reservation judged first, each refused as itself, then the slot checked with the charge's runner, the owner of the slot verified (`Arca.ControlPlane.claimant!/2`)",
+      "a charge: the authorizing attempt, the reservation and the attempt's root judged first, each refused as itself, then the slot checked with the charge's runner, the owner of the slot verified (`Arca.ControlPlane.claimant!/2`)",
     {"arca/turn_storage.ex", "start/3"} =>
       "a turn's start: the turn's fence, root and thread claim judged first, then the slot checked with the runner it names, the owner of the slot verified (`Arca.ControlPlane.claimant!/2`)",
     {"arca/turn_storage.ex", "takeover/3"} =>
