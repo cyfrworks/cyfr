@@ -263,7 +263,8 @@ defmodule Aqua.Providers.Workspace do
           turn: from.turn && Map.take(from.turn, [:id, :fence]),
           opening: %{
             id: opening_id,
-            author: from.person,
+            author: from.author,
+            sent_by: from.sent_by,
             content: ask,
             payload:
               scrolled(
@@ -345,6 +346,9 @@ defmodule Aqua.Providers.Workspace do
 
   # Who opens, from the plane the call is on: a turn of the soul in a
   # daily thread, or the person's own session naming a daily thread.
+  # The opener writes the opening and the pointer (`author`, `sent_by`),
+  # so a line the soul wrote reads as the soul's; `person` is who asked,
+  # whose the work is.
   defp opener(%Context{plane: :guest} = ctx, args) do
     with {:ok, turn} <- Tape.held_turn(ctx, args),
          true <- Prima.AgentRef.soul?(turn.agent) or {:error, :not_addressable},

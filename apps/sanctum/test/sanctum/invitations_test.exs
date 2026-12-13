@@ -138,6 +138,7 @@ defmodule Sanctum.InvitationsTest do
         opening: %{
           id: Prima.UUID7.generate_id("msg"),
           author: user.id,
+          sent_by: "person",
           content: "own work",
           payload: %{}
         },
