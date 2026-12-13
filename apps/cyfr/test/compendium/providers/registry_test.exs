@@ -823,6 +823,35 @@ defmodule Compendium.Providers.RegistryTest do
              ]
     end
 
+    # A complaint's words and whom it names are the person's alone: the
+    # athanor's call log keeps each as its size and digest, and the answer
+    # it keeps is the registry's receipt, the report's id.
+    test "the call log keeps a report's text and target as their size and digest, never their words",
+         %{ctx: ctx} do
+      details = "It copies my published work."
+
+      assert {:ok, %{"id" => "rep_1"}} =
+               report(ctx, %{"category" => "dmca", "attestations_signed" => true})
+
+      assert {:ok, [log]} = Sanctum.CallLog.list(ctx, tool: "registry")
+      row = inspect({log.input, log.output})
+      refute row =~ "copies my published work"
+      refute row =~ "alice"
+
+      assert %{
+               "action" => "report",
+               "category" => "dmca",
+               "attestations_signed" => true,
+               "details" => %{
+                 "size" => byte_size(details),
+                 "digest" => Prima.Digest.sha256(details)
+               },
+               "target_namespace" => %{"size" => 5, "digest" => Prima.Digest.sha256("alice")}
+             } == Jason.decode!(log.input)
+
+      assert %{"id" => "rep_1"} == Jason.decode!(log.output)
+    end
+
     # The statement is a copyright claim's; another category's reporter
     # never saw it, so it is never sent for them.
     test "any other category is sent without the statement, whatever the call says",
