@@ -8,7 +8,7 @@ defmodule CyfrWeb.Plugs.AuthRateLimit do
   Used on endpoints that don't yet have a resolved session — username
   enumeration / OAuth kickoff — keyed by client IP. The IP comes from
   `Sanctum.ClientIp.resolve/1`, honoring the same X-Forwarded-For trust
-  boundary as `MCPRateLimit` — behind a trusted proxy each real client
+  boundary as `ApiRateLimit` — behind a trusted proxy each real client
   gets its own bucket instead of all sharing the proxy's. Configured per
   call site via `init/1` opts:
 

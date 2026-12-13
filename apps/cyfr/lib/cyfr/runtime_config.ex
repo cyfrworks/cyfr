@@ -163,13 +163,13 @@ defmodule Cyfr.RuntimeConfig do
   def require_signed_pulls?, do: Application.get_env(:cyfr, :require_signed_pulls, false)
 
   @doc """
-  The MCP Origin check's extras (DNS-rebinding guard), read by the Origin
+  The API Origin check's extras (DNS-rebinding guard), read by the Origin
   plug beside the address of the request's entry: the
-  `CYFR_MCP_ALLOWED_ORIGINS` origins (`:mcp_extra_origins`,
+  `CYFR_API_ALLOWED_ORIGINS` origins (`:api_extra_origins`,
   `config/runtime.exs`).
   """
-  @spec mcp_extra_origins() :: [String.t()]
-  def mcp_extra_origins, do: Application.fetch_env!(:cyfr, :mcp_extra_origins)
+  @spec api_extra_origins() :: [String.t()]
+  def api_extra_origins, do: Application.fetch_env!(:cyfr, :api_extra_origins)
 
   @doc "The default per-window tincture invocation budget, per client address."
   @spec tincture_default_invoke_max() :: pos_integer()

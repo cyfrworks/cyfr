@@ -667,8 +667,8 @@ defmodule Cyfr.Boundaries do
           "confirm the deny (`entry/3`), which writes no entry; the deny does. " <>
           "`Sanctum` bare is the address of the listener a request came in by " <>
           "(`address/1`): the one origin the ingress lets a socket's request carry " <>
-          "(`CyfrWeb.Ingress`) and the MCP origin check allows beside its extras " <>
-          "(`CyfrWeb.Plugs.MCPOrigin`). " <>
+          "(`CyfrWeb.Ingress`) and the API origin check allows beside its extras " <>
+          "(`CyfrWeb.Plugs.ApiOrigin`). " <>
           "`Sanctum.SharedThreads` is the shared-thread download's seat check and read " <>
           "(`PrismWeb.SharedAttachmentController`, `attachment/4`), the chat's and the " <>
           "files page's read of the people a person shares a thread with " <>
@@ -1206,7 +1206,7 @@ defmodule Cyfr.Boundaries do
         CyfrWeb.ApiError CyfrWeb.ContextGuard CyfrWeb.ErrorRenderer CyfrWeb.Ingress
         CyfrWeb.LiveInstances CyfrWeb.MinimalPage CyfrWeb.Plugs.ApiSecurityHeaders CyfrWeb.Plugs.AuthRateLimit
         CyfrWeb.Plugs.Authenticate CyfrWeb.Plugs.CORS CyfrWeb.Plugs.CallIdentity
-        CyfrWeb.Plugs.FrameRequest CyfrWeb.Plugs.MCPOrigin CyfrWeb.Plugs.MCPRateLimit
+        CyfrWeb.Plugs.FrameRequest CyfrWeb.Plugs.ApiOrigin CyfrWeb.Plugs.ApiRateLimit
         CyfrWeb.Plugs.ParserErrors CyfrWeb.Plugs.RawBodyReader
         CyfrWeb.Plugs.ScrubTinctureCredentials CyfrWeb.Plugs.TinctureRateLimit
         CyfrWeb.Plugs.VerifyWebhookSignature CyfrWeb.Plugs.WebhookIdempotency
@@ -2864,8 +2864,8 @@ defmodule Cyfr.Boundaries do
     # holds.
     %{module: CyfrWeb.Plugs.Authenticate, site: :call, plane: :external, origin: :programmatic},
     %{module: CyfrWeb.Plugs.FrameRequest, site: :call, plane: :external, origin: :none},
-    %{module: CyfrWeb.Plugs.MCPOrigin, site: :call, plane: :external, origin: :none},
-    %{module: CyfrWeb.Plugs.MCPRateLimit, site: :call, plane: :external, origin: :none},
+    %{module: CyfrWeb.Plugs.ApiOrigin, site: :call, plane: :external, origin: :none},
+    %{module: CyfrWeb.Plugs.ApiRateLimit, site: :call, plane: :external, origin: :none},
     %{
       module: Emissary.Web.Plugs.MCPRequestMetadata,
       site: :call,

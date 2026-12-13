@@ -22,6 +22,7 @@
 0.2	apps/arca/test/arca/build_records_test.exs
 0.1	apps/arca/test/arca/cache_eviction_test.exs
 0.0	apps/arca/test/arca/cache_test.exs
+0.1	apps/arca/test/arca/call_log_test.exs
 0.2	apps/arca/test/arca/canvas_prefs_test.exs
 0.1	apps/arca/test/arca/canvas_versions_test.exs
 0.1	apps/arca/test/arca/cipher_rotation_test.exs
@@ -61,7 +62,6 @@
 0.2	apps/arca/test/arca/lock_wait_test.exs
 8.9	apps/arca/test/arca/locking_seam_test.exs
 0.0	apps/arca/test/arca/log_filter_boot_test.exs
-0.1	apps/arca/test/arca/call_log_test.exs
 0.5	apps/arca/test/arca/memory_record_test.exs
 2.4	apps/arca/test/arca/nudge_storage_test.exs
 0.0	apps/arca/test/arca/object_revisions_s3_test.exs
@@ -427,6 +427,8 @@
 1.7	apps/cyfr/test/cyfr_web/ingress_tunnel_test.exs
 1.0	apps/cyfr/test/cyfr_web/live_socket_test.exs
 0.0	apps/cyfr/test/cyfr_web/metrics_plug_test.exs
+0.0	apps/cyfr/test/cyfr_web/plugs/api_origin_test.exs
+0.2	apps/cyfr/test/cyfr_web/plugs/api_rate_limit_test.exs
 0.3	apps/cyfr/test/cyfr_web/plugs/api_security_headers_test.exs
 0.0	apps/cyfr/test/cyfr_web/plugs/auth_rate_limit_link_test.exs
 0.0	apps/cyfr/test/cyfr_web/plugs/auth_rate_limit_test.exs
@@ -435,8 +437,6 @@
 0.2	apps/cyfr/test/cyfr_web/plugs/call_identity_test.exs
 0.0	apps/cyfr/test/cyfr_web/plugs/cors_test.exs
 0.0	apps/cyfr/test/cyfr_web/plugs/frame_request_test.exs
-0.0	apps/cyfr/test/cyfr_web/plugs/mcp_origin_test.exs
-0.2	apps/cyfr/test/cyfr_web/plugs/mcp_rate_limit_test.exs
 0.0	apps/cyfr/test/cyfr_web/plugs/parser_errors_test.exs
 0.2	apps/cyfr/test/cyfr_web/plugs/private_name_test.exs
 0.1	apps/cyfr/test/cyfr_web/plugs/raw_body_reader_test.exs
@@ -726,6 +726,8 @@
 0.1	apps/cyfr/test/sanctum/gate/attachment_bytes_log_test.exs
 0.0	apps/cyfr/test/sanctum/gate/bulk_argument_log_test.exs
 0.2	apps/cyfr/test/sanctum/gate/bulk_content_refusal_log_test.exs
+0.1	apps/cyfr/test/sanctum/gate/call_log_athanor_test.exs
+1.1	apps/cyfr/test/sanctum/gate/call_log_test.exs
 2.3	apps/cyfr/test/sanctum/gate/catalog_charge_row_test.exs
 0.5	apps/cyfr/test/sanctum/gate/catalog_crash_log_test.exs
 3.2	apps/cyfr/test/sanctum/gate/catalog_test.exs
@@ -744,8 +746,6 @@
 0.2	apps/cyfr/test/sanctum/gate/proxy_test.exs
 0.0	apps/cyfr/test/sanctum/gate/reduces_authority_roster_test.exs
 0.0	apps/cyfr/test/sanctum/gate/replay_safe_audit_test.exs
-0.1	apps/cyfr/test/sanctum/gate/call_log_athanor_test.exs
-1.1	apps/cyfr/test/sanctum/gate/call_log_test.exs
 0.0	apps/cyfr/test/sanctum/gate/resources_test.exs
 0.0	apps/cyfr/test/sanctum/gate/running_tasks_test.exs
 0.0	apps/cyfr/test/sanctum/gate/services_test.exs
@@ -770,11 +770,11 @@
 1.1	apps/cyfr/test/sanctum/provider_vault_profile_test.exs
 0.2	apps/cyfr/test/sanctum/provider_vault_status_test.exs
 1.5	apps/cyfr/test/sanctum/providers/athanor_member_door_tools_test.exs
+0.4	apps/cyfr/test/sanctum/providers/call_log_test.exs
 0.8	apps/cyfr/test/sanctum/providers/confirmation_test.exs
 0.6	apps/cyfr/test/sanctum/providers/decision_test.exs
 1.6	apps/cyfr/test/sanctum/providers/door_admin_test.exs
 0.3	apps/cyfr/test/sanctum/providers/invitation_test.exs
-0.4	apps/cyfr/test/sanctum/providers/call_log_test.exs
 0.3	apps/cyfr/test/sanctum/providers/policy_log_test.exs
 0.2	apps/cyfr/test/sanctum/providers/retired_sign_in_test.exs
 0.6	apps/cyfr/test/sanctum/providers/share_test.exs

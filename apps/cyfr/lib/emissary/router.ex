@@ -30,9 +30,9 @@ defmodule Emissary.Router do
         # After CORS, whose preflight answer halts first; before the caller
         # is authenticated.
         plug CyfrWeb.Plugs.FrameRequest, errors: Emissary.Web.MCPError
-        plug CyfrWeb.Plugs.MCPOrigin, errors: Emissary.Web.MCPError
+        plug CyfrWeb.Plugs.ApiOrigin, errors: Emissary.Web.MCPError
         # Before Authenticate so unauthenticated floods never touch DB state.
-        plug CyfrWeb.Plugs.MCPRateLimit, errors: Emissary.Web.MCPError
+        plug CyfrWeb.Plugs.ApiRateLimit, errors: Emissary.Web.MCPError
         plug CyfrWeb.Plugs.Authenticate, via: :mcp, errors: Emissary.Web.MCPError
         # The body is read only here, after the rate limit and the caller's
         # context (the endpoint parses no `/mcp` body): every refusal above
@@ -60,8 +60,8 @@ defmodule Emissary.Router do
         # After CORS, whose preflight answer halts first; before the caller
         # is authenticated.
         plug CyfrWeb.Plugs.FrameRequest
-        plug CyfrWeb.Plugs.MCPOrigin
-        plug CyfrWeb.Plugs.MCPRateLimit, bucket: :api
+        plug CyfrWeb.Plugs.ApiOrigin
+        plug CyfrWeb.Plugs.ApiRateLimit, bucket: :api
         plug CyfrWeb.Plugs.Authenticate, via: :api
       end
 
@@ -93,9 +93,9 @@ defmodule Emissary.Router do
       # The tincture data routes (`Prima.TinctureWire`): a frame's invoke,
       # action and stream open, under the per-open frame credential as a
       # bearer. No session and no CSRF token: the bearer is the only
-      # credential, and a session cookie is never consulted. Deliberately NO MCPOrigin: a frame's document is
+      # credential, and a session cookie is never consulted. Deliberately NO ApiOrigin: a frame's document is
       # sandboxed, so its origin is `null`, which only this mount's CORS
-      # answers (`null_origin: true`); the DNS-rebinding class MCPOrigin
+      # answers (`null_origin: true`); the DNS-rebinding class ApiOrigin
       # defends against needs an ambient credential to steal, and these
       # routes read none.
       pipeline :tincture_data do
