@@ -482,8 +482,11 @@ defmodule Opus.Programs.Mcp do
   athanor, a changed row, a claim moved), so a call in flight when one
   lands sees its process go. A call (`{:call, asked}`) that meets the
   process's exit may have reached its server, so it answers
-  `{:error, {:uncertain, sentence}}`, never a failure; any other message
-  answers `{:error, {:server_exited, reason}}`.
+  `{:error, {:uncertain, sentence}}`, never a failure. Any other message,
+  a listing or a reconnect, may itself have opened or dropped a session,
+  but dispatches no person's tool call: what meeting the exit loses is a
+  catalogue or a connection's answer, and it answers
+  `{:error, {:server_exited, reason}}`.
   """
   @spec call_server(pid(), term(), timeout()) :: term()
   def call_server(pid, message, timeout) do
