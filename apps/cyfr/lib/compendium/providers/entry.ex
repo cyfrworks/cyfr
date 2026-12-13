@@ -267,7 +267,7 @@ defmodule Compendium.Providers.Entry do
           words: %{
             title: "Reset",
             sentence:
-              "Its edited copy is replaced by the version CYFR ships, and every edit made to it is lost.",
+              "Its copy is replaced by the version CYFR ships, and every edit made to it is lost.",
             labels: %{"replaced" => "Replaced"}
           }
         ),
@@ -690,7 +690,7 @@ defmodule Compendium.Providers.Entry do
            %{
              status: "reset",
              reference: reference,
-             replaced: "its edited copy, by the version CYFR ships"
+             replaced: "its copy, by the version CYFR ships"
            }}
 
         {:error, :not_found} ->
