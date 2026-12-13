@@ -217,7 +217,6 @@ defmodule Arca.Doors do
   # transaction, by `Arca.Users.admitted!/1`. A person with no identity
   # names no account and stands on nothing.
   @spec admitted_people() :: Ecto.Query.t()
-  # arca:unscoped-ok the door is the server's, held by no athanor; it reads people by their own rows.
   def admitted_people do
     from(u in User,
       as: :person,

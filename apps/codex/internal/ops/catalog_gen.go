@@ -4278,7 +4278,7 @@ func (args SharedThreadMessagesArgs) MarshalJSON() ([]byte, error) {
 
 // SharedThreadPairArgs carries arguments for shared_thread.pair.
 type SharedThreadPairArgs struct {
-	// pair: the other person's user id — anyone on this CYFR, as people_here names them
+	// pair: the other person's user id — anyone on this CYFR
 	User string `json:"user"`
 }
 
