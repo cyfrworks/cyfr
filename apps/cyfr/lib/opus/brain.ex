@@ -369,9 +369,18 @@ defmodule Opus.Brain do
   @spec max_line_bytes() :: pos_integer()
   def max_line_bytes, do: Wire.max_line_bytes()
 
-  @doc "The most bytes a program's own words hold in a refusal or a turn's error (`Opus.Brain.Wire`)."
-  @spec max_detail_bytes() :: pos_integer()
-  def max_detail_bytes, do: Wire.max_detail_bytes()
+  @doc """
+  A program's own words as CYFR passes them on, in a refusal or a turn's
+  error, to the person's page and the logs: masked first, of a credential
+  of a shape CYFR issues (`Prima.Sanitizer`), then held to the wire's
+  detail bound (`Opus.Brain.Wire.max_detail_bytes/0`), whatever the driver
+  sent, cut between two characters with the cut's mark, `…`, inside the
+  bound. Masking first leaves no credential the cut split unmasked.
+  """
+  @spec detail(String.t()) :: String.t()
+  def detail(text) when is_binary(text) do
+    text |> Prima.Sanitizer.sanitize() |> held(Wire.max_detail_bytes())
+  end
 
   @doc "Whether `name` is as long as the wire holds a tool's name to (`Opus.Brain.Wire`)."
   @spec tool_name?(term()) :: boolean()
@@ -1010,17 +1019,10 @@ defmodule Opus.Brain do
   # The holder's way out: its process's close and the owner's release.
   defp way_out, do: Programs.Box.close_timeout_ms() + Programs.Box.release_timeout_ms()
 
-  # A refusal carries the program's own words, which go on to the person's
-  # page and the logs: masked of credential shapes as a reagent's failure
-  # is, and held to the wire's detail bound here, whatever the box sent, cut
-  # between two characters.
-  defp detail(text) do
-    text = Prima.Sanitizer.sanitize(text)
+  @cut "…"
 
-    if byte_size(text) <= Wire.max_detail_bytes(),
-      do: text,
-      else: whole(binary_part(text, 0, Wire.max_detail_bytes()))
-  end
+  defp held(text, max) when byte_size(text) <= max, do: text
+  defp held(text, max), do: whole(binary_part(text, 0, max - byte_size(@cut))) <> @cut
 
   defp whole(cut) do
     if String.valid?(cut), do: cut, else: whole(binary_part(cut, 0, byte_size(cut) - 1))

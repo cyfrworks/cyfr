@@ -2803,7 +2803,7 @@ defmodule Opus.BrainTest do
     end
 
     test "an update's refusal longer than the wire's detail bound is cut to it, between two " <>
-           "characters",
+           "characters, the cut's mark inside the bound",
          %{fake: fake, ctx: ctx, row: row} do
       task = Task.async(fn -> Brain.update(ctx, row.id, row.epoch) end)
       %{"id" => id} = once_driver!(fake, row)
@@ -2811,7 +2811,8 @@ defmodule Opus.BrainTest do
       say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
       assert {:error, {:refused, cut}} = Task.await(task, 10_000)
       assert byte_size(cut) in (Wire.max_detail_bytes() - 1)..Wire.max_detail_bytes()
-      assert String.valid?(cut) and String.starts_with?(words, cut)
+      assert String.valid?(cut) and String.ends_with?(cut, "é…")
+      assert String.starts_with?(words, String.trim_trailing(cut, "…"))
     end
 
     test "a check's and a listing's refusal in the program's words are masked and cut to the " <>

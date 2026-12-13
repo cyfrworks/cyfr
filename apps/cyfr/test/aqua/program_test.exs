@@ -2298,7 +2298,67 @@ defmodule Aqua.ProgramTest do
       said = "#{@title} could not answer: "
       assert String.starts_with?(line, said <> "Invalid key [REDACTED]. xxx")
       refute String.contains?(line, key)
-      assert byte_size(line) <= byte_size(said) + Opus.Brain.Wire.max_detail_bytes() + 3
+      assert byte_size(line) <= byte_size(said) + Opus.Brain.Wire.max_detail_bytes()
+    end
+
+    test "a program's error longer than the wire's bound is saved cut within it, its mark " <>
+           "of the cut inside",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      turn = accept!(ctx, thread, row, "work on it")
+      loop = run(ctx, turn)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, turn)
+      say(fake, row, accepted(input))
+      max = Opus.Brain.Wire.max_detail_bytes()
+      words = "Stand-in reported a limit: " <> String.duplicate("x", max)
+
+      say(fake, row, %{
+        "t" => "error",
+        "gen" => 0,
+        "work" => turn.id,
+        "type" => "rate_limited",
+        "message" => words
+      })
+
+      assert {:failed, line} = Task.await(loop, 30_000)
+      assert system_lines(ctx, thread, turn) == [line]
+      assert {:ok, %{error: ^line}} = Tape.turn(ctx, turn.id)
+      said = "#{@title} could not answer: "
+      assert String.starts_with?(line, said <> "Stand-in reported a limit: xxx")
+      assert String.ends_with?(line, "x…")
+      assert byte_size(line) - byte_size(said) == max
+    end
+
+    test "a credential across the wire's bound in a program's error is masked before the " <>
+           "error is cut, and so is masked whole",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      key = Prima.CredentialShape.mint(:api_key)
+      turn = accept!(ctx, thread, row, "work on it")
+      loop = run(ctx, turn)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, turn)
+      say(fake, row, accepted(input))
+      lead = "Stand-in reported a limit: "
+      # The key's middle byte stands on the bound: a cut first keeps its
+      # front, which no longer reads as a key.
+      room = Opus.Brain.Wire.max_detail_bytes() - byte_size(lead) - div(byte_size(key), 2) - 1
+      words = lead <> String.duplicate("x", room) <> " " <> key
+
+      say(fake, row, %{
+        "t" => "error",
+        "gen" => 0,
+        "work" => turn.id,
+        "type" => "rate_limited",
+        "message" => words
+      })
+
+      assert {:failed, line} = Task.await(loop, 30_000)
+      assert system_lines(ctx, thread, turn) == [line]
+      assert {:ok, %{error: ^line}} = Tape.turn(ctx, turn.id)
+      assert String.ends_with?(line, "x [REDACTED]")
+      refute String.contains?(line, binary_part(key, 0, 12))
     end
 
     test "text and own tools of other work, or of none, are not shown",
