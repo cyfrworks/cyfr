@@ -53,12 +53,11 @@ CANVAS_PROOF_VIEWPORT=720x720 CANVAS_PROOF_HOST_CLASS=github-hosted tests/canvas
 ```
 
 Every pull request's run holds both viewports to the `github-hosted`
-budget (below). On a host whose checks queue through
-`scripts/heavy-check.sh` the proof takes one quarter, as any check does:
-`scripts/heavy-check.sh -- env CANVAS_PROOF_VIEWPORT=desktop
-CANVAS_PROOF_HOST_CLASS=github-hosted tests/canvas-proof/run.sh`. No run
-holds the `reference` budget: it needs a machine with nothing else on it,
-which neither the host nor a GitHub runner is.
+budget (below). The host's nightly holds both to the `reference` budget
+(`scripts/stages.tsv`'s nightly row `canvas-proof`). On a host whose checks
+queue through `scripts/heavy-check.sh` the proof takes one quarter, as any
+check does: `scripts/heavy-check.sh -- env CANVAS_PROOF_VIEWPORT=desktop
+CANVAS_PROOF_HOST_CLASS=reference tests/canvas-proof/run.sh`.
 
 `desktop` is the PC (1280×900, posture `desk`); `720x720` is the phone
 (posture `hand`). Any other value fails the run before the server starts.
@@ -202,7 +201,7 @@ instrument (below).
 | `finished_fold` | the shipped canvas, its cards stream answered with an open group holding an open card and two finished ones whose joined titles are wider than the group's card, folds the finished ones into a line inside the group, and the group's inside, the line and its Show stand within the group's card and the page's width, with nothing scrolling sideways |
 | `kanban_layout` | the shipped kanban on a new thread that names it, its cards stream answered with a group in Doing, a waiting question with a long choice, a card with a long unbroken title inside the group, a card whose params are another reader's, ten cards in Doing, two empty columns and a finished group holding a finished card, draws its four columns and Done, and with Done's fold opened every card, line and button stands inside its column and every column inside the page, with nothing scrolling sideways |
 | `kanban_move` | on the shipped kanban, its cards stream answered as in `kanban_layout` with cards of its own, a card dragged with the pointer from New to Next (the frame wheeled while the card is held, where Next is out of view) sends one `card` verb, a change of its params alone, with the column beside what they held; a card let go over Done sends nothing and says "Only Aqua moves a card to Done"; with the keyboard, Move pressed with Enter opens the other columns with the focus on the first, Next, and Enter there sends the move; in the hand a tap on Move and a tap on To check send it; a finished card offers no Move. The cards are the stream's answer, not the server's, so the shell refuses each move it forwards, and the step reads what the page sent |
-| `overview_layout` | the shipped overview on a new thread that names it, its cards stream answered with a waiting question with a long choice, one asking for words with a long unbroken title, a group holding open cards, a card with a long unbroken title, a note, twelve more open cards, two members at work and two free with a day of jobs, a finished group holding two finished cards and a card finished on an earlier day, draws its six figures and its sections, and with both folds opened every figure, row, lane and control stands inside its section and the page, with nothing scrolling sideways |
+| `overview_layout` | the shipped overview on a new thread that names it, its cards stream answered with a waiting question with a long choice, one asking for words with a long unbroken title, a group holding open cards, a card with a long unbroken title, a note, twelve more open cards, two members at work and two free with a day of jobs, a finished group holding two finished cards, each closed on the browser's UTC day at whatever hour the step runs, and a card finished on an earlier day, draws its six figures and its sections, and with both folds opened every figure, row, lane and control stands inside its section and the page, with nothing scrolling sideways |
 | `overview_answer` | on the shipped overview, a choice and Answer pressed on a waiting question send one `card` verb, its answer with the choice picked, and the shell's refusal is said on the question's row; words typed into the other question and Enter send its answer with the words; Clear on two notes, one after the other, sends a dismissal of each, and a task offers no Clear; in the hand each press is a tap. The cards are the stream's answer, not the server's, so the shell refuses each act it forwards, and the step reads what the page sent |
 | `village_layout` | the shipped village on a new thread that names it, its cards stream answered with an open group holding a waiting question with a long choice and a card with a long unbroken title, a note, a second waiting question, fourteen more open cards, two members at work and one free, a finished group holding a finished and a dropped card and a card finished on an earlier day, draws its twenty-one things and three members and says "3 built · 19 open · 2 builders at work · 2 wait for you"; with the first question's card opened, every thing, member and label stands inside the page, no two cross and none lies under the heading, the heading, the strip and every control of the card stand inside the page, and nothing scrolls sideways; then, the village being taller than the window, the second question's lamp scrolled to the window's top and pressed opens its card with every control inside the window |
 | `village_act` | on the shipped village, a press on a waiting question's lamp opens its card, and a choice and Answer send one `card` verb, its answer with the choice picked, and the shell's refusal is said in the card; Escape closes the card and gives the lamp its focus back; Enter on a note's board opens its card and Enter on Dismiss sends its dismissal; in the hand each press is a tap. The cards are the stream's answer, not the server's, so the shell refuses each act it forwards, and the step reads what the page sent |
@@ -382,17 +381,20 @@ host (its name, CPU model, core count and host class), Chromium's version,
 the viewport, the sample counts (20 and 20), every sample, and the p50 and
 p95 in milliseconds of each number, labelled with its clock.
 
-**The budget.** Each number's p95 is bound to its canvas budget
-(`BUDGET_MS` in `proof.mjs` states the two) for the run's host class, at both
-viewports: on the `reference` class, the host the budget was stated on, a
-frame open within 100 ms and a validation within 100 ms; on the
-`github-hosted` class, the GitHub-hosted runner, each within 200 ms to catch
-gross regressions across CPU models outside our control. A run
-names its class with `CANVAS_PROOF_HOST_CLASS` (`reference` when unset),
-which `run.sh` hands the proof, and the record carries it as `host.class`.
-A p95 over its class's budget, or a measurement with no p95 to hold to it,
-fails the record's checks, and the run exits non-zero naming the number,
-its p95, the viewport, the class and its budget. A record naming no class,
+**The budget.** Each number is bound to its canvas budget for the run's host
+class, at both viewports; `BUDGET_MS` in `proof.mjs` states, for each class,
+the statistic held and the two budgets. The `reference` class, the host the
+budget was stated on, holds the p95: a frame open within 100 ms and a
+validation within 100 ms. The `github-hosted` class, the GitHub-hosted
+runner, whose CPU models and neighbours are outside our control, holds the
+median (p50): each within 160 ms. Over 98 records of GitHub's runners no
+median passed 140 ms, while about one sample in a hundred passed 200 ms, so
+a p95 there failed about one job in fifty. A run names its class with
+`CANVAS_PROOF_HOST_CLASS` (`reference` when unset), which `run.sh` hands
+the proof, and the record carries it as `host.class`. A statistic over its
+class's budget, or a measurement with none to hold to it, fails the
+record's checks, and the run exits non-zero naming the number, its
+statistic and value, the viewport, the class and its budget. A record naming no class,
 or a class the proof has no budget for, fails, never passing by default.
 The budget is the proof's own (`BUDGET_MS`, keyed by class); the record
 carries its class's row beside the measurement, and its checks hold the
@@ -404,8 +406,8 @@ record to the proof's budget, never to the record's copy.
 observation, a browser shown other than absent where it never launched, a
 feed result reported as an executed run (or a fire that ran), a
 measurement without its date, host (with its core
-count) and sample counts, a host class with no budget, a p95 over its
-class's budget or none to hold to it, or any credential value: a secret
+count) and sample counts, a host class with no budget, a statistic over
+its class's budget or none to hold to it, or any credential value: a secret
 the run held, an asset credential in an address, a signed token or a
 bearer. A narrowed run's record never passes. `run.sh` then looks for each
 person's session token and cookie and every bearer the fixture minted in
