@@ -1884,6 +1884,7 @@ async fn every_answer_outcome() {
             Outcome::Uncertain => ("uncertain", Value::Null),
             Outcome::TooLarge => ("too_large", Value::Null),
             Outcome::TooDeep => ("too_deep", Value::Null),
+            Outcome::Stopped => unreachable!("a scripted post is never stopped"),
         };
         // A value nested past what this file's reader takes is its JSON
         // text, read as the crate reads it.

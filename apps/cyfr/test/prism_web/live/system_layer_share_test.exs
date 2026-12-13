@@ -965,16 +965,28 @@ defmodule PrismWeb.SystemLayerShareTest do
     rows
     |> Enum.chunk_every(2)
     |> Map.new(fn [dt, dd] ->
-      lines = dd |> LazyHTML.query("span") |> Enum.map(&clean/1)
+      lines = dd |> LazyHTML.query("bdi.block") |> Enum.map(&clean/1)
       {clean(dt), if(length(lines) > 1, do: lines, else: clean(dd))}
     end)
   end
 
-  # A card's details, each by its label, as the layer draws them.
+  # A card's details, each by its label, as the layer draws them: a
+  # value of several lines, each its own isolated element, read as one
+  # line joined by commas.
   defp details(view, selector) do
     nodes = view |> element(selector) |> render() |> LazyHTML.from_fragment()
     labels = nodes |> LazyHTML.query("details dt") |> Enum.map(&clean/1)
-    values = nodes |> LazyHTML.query("details dd") |> Enum.map(&clean/1)
+
+    values =
+      nodes
+      |> LazyHTML.query("details dd")
+      |> Enum.map(fn dd ->
+        case dd |> LazyHTML.query("bdi.block") |> Enum.map(&clean/1) do
+          [_, _ | _] = lines -> Enum.join(lines, ", ")
+          _one -> clean(dd)
+        end
+      end)
+
     Map.new(Enum.zip(labels, values))
   end
 

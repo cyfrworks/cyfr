@@ -17,6 +17,7 @@ defmodule PrismWeb.ShellDesktopTest do
   use PrismWeb.ConnCase, async: false
 
   import Prima.Test.Wait
+  require Ecto.Query
 
   alias Prism.Frames
 
@@ -596,6 +597,366 @@ defmodule PrismWeb.ShellDesktopTest do
       assert name_of(ctx, digest.id) == "renamed"
       refute has_element?(view, prompt())
       assert waiting(ctx, user) == []
+    end
+
+    # An offer of `file` from a new person to `user`, in a thread they
+    # share. Answers the offer's id and the sender's context.
+    defp offered!(user, file \\ "a.txt", content \\ "alpha") do
+      sender = test_user()
+      {:ok, home} = Arca.Athanors.get_by_owner(Arca.Test.Actor.platform(), sender.user_id)
+      sender_ctx = person(sender, home)
+      Arca.Test.Shares.thread!([sender.user_id, user.user_id])
+      :ok = Arca.put(Sanctum.Context.actor(sender_ctx), ["data", "docs", file], content)
+
+      {:ok, %{offer_id: offer_id}} =
+        Sanctum.Gate.call_external("file", sender_ctx, %{
+          "action" => "offer",
+          "paths" => ["data/docs/" <> file],
+          "to" => user.user_id
+        })
+
+      {offer_id, sender_ctx}
+    end
+
+    test "every value an acceptance binds is open on its card, the folder first",
+         %{conn: conn, user: user} do
+      {offer_id, _sender} = offered!(user)
+
+      for {args, call, folder} <- [
+            {%{"offer_id" => offer_id}, 53, "data/inbox/"},
+            {%{"offer_id" => offer_id, "folder" => "data/from-ada"}, 54, "data/from-ada"}
+          ] do
+        view = shell!(conn)
+        app = planner!(view)
+
+        verb!(view, app, :request, %{"operation" => "file.accept", "args" => args, "call" => call})
+
+        assert %{"call" => ^call} = answer!(view, app, "requested")
+
+        [first | _] =
+          view
+          |> element(~s([data-test="confirmation-facts"]))
+          |> render()
+          |> then(&Regex.scan(~r/<dt[^>]*>([^<]*)<\/dt>/, &1, capture: :all_but_first))
+          |> List.flatten()
+          |> Enum.drop_while(&(&1 in ["Concerning", "In"]))
+
+        assert first == "Folder"
+        assert has_element?(view, ~s([data-test="confirmation-facts"] bdi), folder)
+        refute has_element?(view, ~s([data-test="prompt-details"] bdi), folder)
+      end
+    end
+
+    test "a request for an act that declares no words shows its values open under one plain line",
+         %{conn: conn, digest: digest} do
+      view = shell!(conn)
+      app = planner!(view)
+      verb!(view, app, :request, rename(digest, "renamed-open", 55))
+      assert %{"call" => 55} = answer!(view, app, "requested")
+
+      assert has_element?(view, ~s([data-test="request-unworded"]), "schedule.update")
+      assert has_element?(view, ~s([data-test="request-unworded"]), "with these values")
+      assert has_element?(view, ~s([data-test="confirmation-facts"] bdi), "renamed-open")
+      refute has_element?(view, ~s([data-test="prompt-details"] bdi), "renamed-open")
+    end
+
+    test "a name that carries direction marks stands isolated, never reordering CYFR's words",
+         %{conn: conn, user: user} do
+      name = "\u202Etxt.exe"
+      {offer_id, _sender} = offered!(user, name)
+      view = shell!(conn)
+      app = planner!(view)
+
+      verb!(view, app, :request, %{
+        "operation" => "file.accept",
+        "args" => %{"offer_id" => offer_id, "folder" => "data/from-ada"},
+        "call" => 56
+      })
+
+      assert %{"call" => 56} = answer!(view, app, "requested")
+
+      # The folder is a value of its own; the file's name is isolated
+      # alone, its size after it in the card's words.
+      assert has_element?(view, ~s([data-test="confirmation-facts"] bdi), "data/from-ada")
+      drawn = drawn(view, "confirmation-facts")
+      assert name in drawn.isolated
+      assert "#{name} (5 B)" in drawn.lines
+    end
+
+    test "a request refused before the person is asked tells the frame one class, whatever the cause",
+         %{conn: conn, user: user, athanor: athanor} do
+      {declined, _sender} = offered!(user)
+
+      {:ok, _} =
+        Sanctum.Gate.call_external("file", person(user, athanor), %{
+          "action" => "decline",
+          "offer_id" => declined
+        })
+
+      view = shell!(conn)
+      app = planner!(view)
+
+      reasons =
+        for {args, call} <- [
+              {%{"offer_id" => "ofr_none"}, 51},
+              {%{"offer_id" => declined}, 52}
+            ] do
+          verb!(view, app, :request, %{
+            "operation" => "file.accept",
+            "args" => args,
+            "call" => call
+          })
+
+          answer!(view, app, "decided")
+        end
+
+      assert reasons == [
+               %{"call" => 51, "outcome" => "refused", "reason" => "invalid_argument"},
+               %{"call" => 52, "outcome" => "refused", "reason" => "invalid_argument"}
+             ]
+
+      refute has_element?(view, prompt())
+    end
+
+    test "an approved acceptance says on its card what landed and where, the frame told only approved",
+         %{conn: conn, user: user} do
+      sender = test_user()
+
+      {:ok, sender_home} = Arca.Athanors.get_by_owner(Arca.Test.Actor.platform(), sender.user_id)
+
+      sender_ctx = person(sender, sender_home)
+      Arca.Test.Shares.thread!([sender.user_id, user.user_id])
+      :ok = Arca.put(Sanctum.Context.actor(sender_ctx), ["data", "docs", "a.txt"], "alpha")
+
+      {:ok, %{offer_id: offer_id}} =
+        Sanctum.Gate.call_external("file", sender_ctx, %{
+          "action" => "offer",
+          "paths" => ["data/docs/a.txt"],
+          "to" => user.user_id
+        })
+
+      view = shell!(conn)
+      app = planner!(view)
+
+      verb!(view, app, :request, %{
+        "operation" => "file.accept",
+        "args" => %{"offer_id" => offer_id},
+        "call" => 30
+      })
+
+      assert %{"call" => 30} = answer!(view, app, "requested")
+
+      # Before the approval, the files the person accepts, open on the card.
+      assert has_element?(view, ~s([data-test="confirmation-facts"]), "a.txt (5 B)")
+
+      click!(view, "request-approve")
+      assert answer!(view, app, "decided") == %{"call" => 30, "outcome" => "approved"}
+
+      # After it, what landed and where, until the person closes the card.
+      assert has_element?(view, ~s([data-test="request-receipt"]), "a.txt: landed")
+      assert has_element?(view, ~s([data-test="request-receipt"]), "data/inbox/")
+      refute has_element?(view, ~s(button[data-test="request-approve"]))
+
+      click!(view, "prompt-dismiss")
+      refute has_element?(view, prompt())
+      refute_push_event(view, "canvas_answer", %{verb: "decided"})
+    end
+
+    test "an offer's card names its recipient as the Files page does and each file with its size, before the press",
+         %{conn: conn, user: user, athanor: athanor} do
+      recipient = test_user()
+      Arca.Test.Shares.thread!([user.user_id, recipient.user_id])
+      own = person(user, athanor)
+      :ok = Arca.put(Sanctum.Context.actor(own), ["data", "docs", "a.txt"], "alpha")
+      name = PrismWeb.People.label(recipient.user_id, own)
+      refute name == recipient.user_id
+
+      view = shell!(conn)
+      app = planner!(view)
+
+      verb!(view, app, :request, %{
+        "operation" => "file.offer",
+        "args" => %{"to" => recipient.user_id, "paths" => ["data/docs/a.txt"]},
+        "call" => 57
+      })
+
+      assert %{"call" => 57} = answer!(view, app, "requested")
+      assert has_element?(view, ~s([data-test="confirmation-facts"] bdi), name)
+
+      assert "a.txt (5 B)" in drawn(view, "confirmation-facts").lines
+    end
+
+    test "an acceptance's card reads its delivery again from its owner when the owner says it moved",
+         %{conn: conn, user: user} do
+      {offer_id, sender} = offered!(user)
+      view = shell!(conn)
+      app = planner!(view)
+
+      verb!(view, app, :request, %{
+        "operation" => "file.accept",
+        "args" => %{"offer_id" => offer_id},
+        "call" => 58
+      })
+
+      assert %{"call" => 58} = answer!(view, app, "requested")
+      click!(view, "request-approve")
+      assert answer!(view, app, "decided") == %{"call" => 58, "outcome" => "approved"}
+      assert has_element?(view, ~s([data-test="request-receipt"]), "a.txt: landed")
+
+      {1, _} =
+        Arca.Repo.update_all(
+          Ecto.Query.where(Arca.Schemas.FileReceipt, offer_id: ^offer_id),
+          set: [status: "failed"]
+        )
+
+      :ok =
+        Cyfr.Bus.broadcast_global(
+          Arca.Test.SuiteBoot.instance(),
+          Cyfr.Bus.file_offers(user.user_id),
+          %Cyfr.Bus.FileOffer{
+            kind: :failed,
+            offer_id: offer_id,
+            from_user_id: sender.user_id,
+            filename: "a.txt"
+          }
+        )
+
+      wait_until(fn ->
+        has_element?(
+          view,
+          ~s([data-test="request-receipt"]),
+          "a.txt: could not be delivered"
+        )
+      end)
+    end
+
+    # The desktop layer's listener process, read from the layer's state.
+    defp listener_pid(view) do
+      {components, _, _} = :sys.get_state(view.pid, 4_000).components
+
+      Enum.find_value(components, fn {_cid, entry} ->
+        if elem(entry, 0) == PrismWeb.SystemLayer and elem(entry, 1) == "system-layer-desktop",
+          do: elem(entry, 2).listening.pid
+      end)
+    end
+
+    test "an acceptance's card reads its delivery again whenever its listener is renewed",
+         %{conn: conn, user: user} do
+      {offer_id, _sender} = offered!(user)
+      view = shell!(conn)
+      app = planner!(view)
+
+      verb!(view, app, :request, %{
+        "operation" => "file.accept",
+        "args" => %{"offer_id" => offer_id},
+        "call" => 59
+      })
+
+      assert %{"call" => 59} = answer!(view, app, "requested")
+      click!(view, "request-approve")
+      assert answer!(view, app, "decided") == %{"call" => 59, "outcome" => "approved"}
+      assert has_element?(view, ~s([data-test="request-receipt"]), "landed")
+
+      # The listener reaches its deadline while the view is held, and the
+      # delivery moves with no word on the bus: only the renewed listener's
+      # own read can show it.
+      listener = listener_pid(view)
+      monitor = Process.monitor(listener)
+      :ok = :sys.suspend(view.pid, 3_000)
+
+      try do
+        send(listener, {PrismWeb.SystemLayer.Listener, :deadline})
+        assert_receive {:DOWN, ^monitor, :process, ^listener, _reason}, 3_000
+
+        {1, _} =
+          Arca.Repo.update_all(
+            Ecto.Query.where(Arca.Schemas.FileReceipt, offer_id: ^offer_id),
+            set: [status: "failed"]
+          )
+      after
+        :ok = :sys.resume(view.pid, 3_000)
+      end
+
+      wait_until(
+        fn -> ((pid = listener_pid(view)) && is_pid(pid)) and pid != listener end,
+        3_000,
+        "the renewed listener"
+      )
+
+      wait_until(
+        fn -> has_element?(view, ~s([data-test="request-receipt"]), "could not be delivered") end,
+        3_000,
+        "the delivery read at renewal"
+      )
+    end
+
+    # An offer of `file` accepted from the card into `folder`: the view, its
+    # frame and the offer's id, the card on its approval.
+    defp accepting!(conn, user, file, folder, call) do
+      {offer_id, _sender} = offered!(user, file)
+      view = shell!(conn)
+      app = planner!(view)
+
+      verb!(view, app, :request, %{
+        "operation" => "file.accept",
+        "args" => %{"offer_id" => offer_id, "folder" => folder},
+        "call" => call
+      })
+
+      assert %{"call" => ^call} = answer!(view, app, "requested")
+      {view, app, offer_id}
+    end
+
+    test "a card draws a value as it is, its white space kept, before the press and after it",
+         %{conn: conn, user: user, athanor: athanor} do
+      folder = "data/notes  July"
+      {view, app, offer_id} = accepting!(conn, user, "a.txt", folder, 60)
+
+      assert folder in drawn(view, "confirmation-facts").kept
+
+      click!(view, "request-approve")
+      assert answer!(view, app, "decided") == %{"call" => 60, "outcome" => "approved"}
+
+      assert "#{folder}/#{offer_id}/" in drawn(view, "request-receipt").kept
+
+      assert {:ok, "alpha"} =
+               Arca.get(Sanctum.Context.actor(person(user, athanor)), [
+                 "data",
+                 "notes  July",
+                 offer_id,
+                 "a.txt"
+               ])
+    end
+
+    test "a card isolates a file's name alone and writes its size and its delivery in its own words",
+         %{conn: conn, user: user} do
+      file = "הערות  יום.txt"
+      {view, app, _offer_id} = accepting!(conn, user, file, "data/got", 61)
+
+      drawn = drawn(view, "confirmation-facts")
+      assert file in drawn.isolated
+      assert "#{file} (5 B)" in drawn.lines
+
+      click!(view, "request-approve")
+      assert answer!(view, app, "decided") == %{"call" => 61, "outcome" => "approved"}
+
+      drawn = drawn(view, "request-receipt")
+      assert file in drawn.isolated
+      assert "#{file}: landed" in drawn.lines
+    end
+
+    # What a card's list `test` draws: the text of each element that keeps
+    # its white space (`whitespace-pre-wrap`), of each isolated element
+    # (`bdi`), and of each line of a value as the person reads it.
+    defp drawn(view, test) do
+      html = view |> element(~s([data-test="#{test}"])) |> render() |> LazyHTML.from_fragment()
+      text = &(&1 |> LazyHTML.text() |> String.trim())
+
+      %{
+        kept: html |> LazyHTML.query("bdi.whitespace-pre-wrap") |> Enum.map(text),
+        isolated: html |> LazyHTML.query("bdi") |> Enum.map(text),
+        lines: html |> LazyHTML.query("dd > .block") |> Enum.map(text)
+      }
     end
 
     test "refused by the person, it runs nothing and says how it ended; put away, it decides " <>

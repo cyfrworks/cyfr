@@ -142,8 +142,10 @@ defmodule PrismWeb.SystemLayer do
       dispatched as the layer's own change once the person approves it,
       with the preview CYFR built of exactly that call drawn first and
       the frame that asked named beside it, never anything the frame
-      drew. Approving, refusing and the left button each first decide the
-      request its prompt names at its one authority (`Cyfr.Requests`),
+      drew; the details the operation's owner describes of the call
+      (`Sanctum.Catalog.describe/3`) are drawn open. Approving, refusing
+      and the left button each first decide the request its prompt names
+      at its one authority (`Cyfr.Requests`),
       and only the first decision acts: one that comes after the request
       expired or was decided otherwise runs nothing. Approving reports
       `:confirmed` once the call answers; one that needs a fresh
@@ -157,7 +159,11 @@ defmodule PrismWeb.SystemLayer do
       reports `{:refused, :declined}` and ends the prompt; a
       call the gate refuses reports its refusal and stays open, saying
       it, with nothing left to approve, so a decided request is never
-      run again from it;
+      run again from it. A call whose owner describes what it took
+      (`Sanctum.Catalog.receipt/4`) reports `:confirmed` and stays open
+      the same way, saying Done and what its owner answers it did, each
+      by its operation's label, until the person closes it; the frame is
+      told only that it was approved;
     * the fallback notice's kept version — `canvas.restore` of the canvas;
       versions published since the canvas fell back are reported and
       nothing is merged. Trying again dispatches nothing;
@@ -744,6 +750,17 @@ defmodule PrismWeb.SystemLayer do
     {:ok, socket}
   end
 
+  # A file offer of the person's moved (`Listener`): a request's card that
+  # says what its act did reads its owner's receipt again.
+  def update(%{stale: :receipts, tag: tag}, socket) do
+    {:noreply, socket} =
+      CyfrWeb.ContextGuard.deliver(socket, tag, fn socket ->
+        CyfrWeb.ContextGuard.guard(socket, &{:noreply, receipt_stale(&1)})
+      end)
+
+    {:ok, socket}
+  end
+
   def update(%{ask: ask}, socket) do
     {:noreply, socket} = CyfrWeb.ContextGuard.guard(socket, &{:noreply, on_ask(&1, ask)})
     {:ok, socket}
@@ -808,9 +825,11 @@ defmodule PrismWeb.SystemLayer do
   # was opened for (`CyfrWeb.ContextGuard.capture/1`).
   # A start that was refused is remembered with its focus and tried again
   # when the focus moves. Each open, and each reopen at the grant's
-  # deadline, reads the records already pending (`refresh/1`): a fact
-  # announced before the listener started is not announced again. A
-  # layer mounted with `listen: false` opens nothing.
+  # deadline, reads the records already pending (`refresh/1`) and the
+  # receipt of the request's card on top (`receipt_stale/1`): a fact
+  # announced before the listener started, or while it was renewed, is
+  # not announced again. A layer mounted with `listen: false` opens
+  # nothing.
   defp listen(%{assigns: %{listen: false}} = socket), do: socket
 
   defp listen(%{assigns: %{listening: %{athanor_id: athanor_id} = listening}} = socket) do
@@ -833,6 +852,7 @@ defmodule PrismWeb.SystemLayer do
         socket
         |> assign(:listening, %{pid: pid, grant_id: grant.grant_id, athanor_id: ctx.athanor_id})
         |> refresh()
+        |> receipt_stale()
       else
         _refused ->
           assign(socket, :listening, %{pid: nil, grant_id: nil, athanor_id: ctx.athanor_id})
@@ -1668,7 +1688,7 @@ defmodule PrismWeb.SystemLayer do
   def handle_event("request_approve", %{"id" => id}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       with {:ok, prompt} <- open(socket, id, [:request]),
-           false <- Map.has_key?(prompt.subject, :refused),
+           false <- request_ended?(prompt.subject),
            :ok <- Cyfr.Requests.approve(socket.assigns.context.instance, prompt.subject.request) do
         {:noreply, request_run(socket, prompt)}
       else
@@ -1680,7 +1700,7 @@ defmodule PrismWeb.SystemLayer do
   def handle_event("request_refuse", %{"id" => id}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       with {:ok, prompt} <- open(socket, id, [:request]),
-           false <- Map.has_key?(prompt.subject, :refused),
+           false <- request_ended?(prompt.subject),
            false <- decided?(socket, prompt.subject) do
         report(id, {:refused, :declined})
         {:noreply, socket |> drop_prompt_asks(id, cancel: true) |> advance()}
@@ -2210,10 +2230,13 @@ defmodule PrismWeb.SystemLayer do
     end
   end
 
-  defp asked_by_frame?(%{kind: :request, subject: subject}),
-    do: not Map.has_key?(subject, :refused)
+  defp asked_by_frame?(%{kind: :request, subject: subject}), do: not request_ended?(subject)
 
   defp asked_by_frame?(_prompt), do: false
+
+  # A frame's request that ran: refused, or done and saying what it did.
+  defp request_ended?(subject),
+    do: Map.has_key?(subject, :refused) or Map.has_key?(subject, :done)
 
   # A card put away keeps its place at the end of the line and all it
   # holds (its record's panel, a secret the layer or the page keeps), so
@@ -2429,13 +2452,62 @@ defmodule PrismWeb.SystemLayer do
     end
   end
 
-  defp request_ran(socket, prompt, {:ok, _result}), do: settle(socket, prompt, :confirmed)
+  # A success the operation's owner describes (`Sanctum.Catalog.receipt/4`)
+  # stays on the card, saying what was done, until the person closes it;
+  # the frame is told it was approved, and nothing more. One it describes
+  # but whose receipt cannot be read says so, never an empty Done. The
+  # card keeps what its owner keeps to identify the act (`kept`), never the
+  # act's answer or a receipt of its own: it draws the owner's latest
+  # reading, read again when the owner says something moved and whenever
+  # its listener is made or renewed (`receipt_stale/1`).
+  defp request_ran(socket, %{subject: subject} = prompt, {:ok, result}) do
+    case Sanctum.Catalog.receipt(
+           socket.assigns.context,
+           subject.operation,
+           subject.args,
+           result
+         ) do
+      :none ->
+        settle(socket, prompt, :confirmed)
+
+      {:ok, %{kept: kept}} = receipt ->
+        report(prompt.id, :confirmed)
+        receipt_shown(socket, put_in(prompt.subject[:kept], kept), receipt)
+
+      {:error, _unread} = receipt ->
+        report(prompt.id, :confirmed)
+        receipt_shown(socket, prompt, receipt)
+    end
+  end
 
   defp request_ran(socket, prompt, {:error, reason}) do
     socket
     |> assign(:current, put_in(prompt.subject[:refused], true))
     |> refuse(prompt, reason, Ops.error_message(reason))
   end
+
+  defp receipt_shown(socket, prompt, {:ok, %{details: details}}),
+    do: socket |> assign(:current, put_in(prompt.subject[:done], details)) |> assign(:error, nil)
+
+  defp receipt_shown(socket, prompt, {:error, reason}) do
+    socket
+    |> assign(:current, put_in(prompt.subject[:done], %{}))
+    |> assign(:error, Ops.error_message(reason))
+  end
+
+  # The card on top that says what its act did reads its owner's receipt
+  # of that act again, by what the owner keeps of it; nothing else moves.
+  defp receipt_stale(
+         %{assigns: %{current: %{kind: :request, subject: %{kept: kept} = subject} = prompt}} =
+           socket
+       ) do
+    case Sanctum.Catalog.receipt(socket.assigns.context, subject.operation, subject.args, kept) do
+      :none -> socket
+      receipt -> receipt_shown(socket, prompt, receipt)
+    end
+  end
+
+  defp receipt_stale(socket), do: socket
 
   # The layer's own change that waited for a fresh confirmation lets go of
   # its secret once the confirmation ended unproven (`kind`: cancelled,
@@ -3263,17 +3335,61 @@ defmodule PrismWeb.SystemLayer do
     """
   end
 
-  # A frame's request: CYFR's preview of the call that runs, and under
-  # Details the frame that asked by its listing's name and reference.
-  defp body(%{prompt: %{kind: :request}} = assigns) do
+  # The details a card draws open, never under Details: who a share
+  # reaches, everyone on this CYFR or its chat, and its "Before you share"
+  # lines, which only a share's preview carries (`Sanctum.Shares`).
+  @open_details ~w(audience chat warnings)
+
+  # A frame's request: CYFR's preview of the call that runs, every value
+  # it binds open, the values its operation's owner bound first
+  # (`Sanctum.Catalog.describe/3`), and under Details the frame that asked
+  # by its listing's name and reference; an operation that declares no
+  # words says so in one plain line over its values. Once it ran, what
+  # its owner says it did, each by its label.
+  defp body(%{prompt: %{kind: :request, subject: %{done: done}}} = assigns) do
+    words = words_of(assigns.prompt)
+
+    assigns =
+      assign(assigns,
+        receipt: for({name, value} <- Enum.sort(done), do: {label(words, name), value})
+      )
+
+    ~H"""
+    <section data-test="request-done" data-operation={@prompt.subject.operation}>
+      <p class="text-sm font-medium">Done</p>
+      <dl class="mt-1 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm" data-test="request-receipt">
+        <%= for {label, value} <- @receipt do %>
+          <dt class="text-gray-400">{label}</dt>
+          <dd class="[overflow-wrap:anywhere]"><.lines value={value} /></dd>
+        <% end %>
+      </dl>
+    </section>
+    """
+  end
+
+  # The owner's details are drawn beside the preview's, never carried in
+  # it: a preview holds text alone (`Prima.Confirmation.Preview`).
+  defp body(%{prompt: %{kind: :request, subject: subject}} = assigns) do
+    bound = Map.get(subject, :bound, [])
+    described = Map.get(subject, :described, %{})
+    preview = Map.update(subject.preview, "details", described, &Map.merge(&1, described))
+    others = preview["details"] |> Map.keys() |> Enum.sort()
+    words = words_of(assigns.prompt)
+    assigns = assign(assigns, open: bound ++ (others -- bound), words: words, preview: preview)
+
     ~H"""
     <section data-test="request" data-operation={@prompt.subject.operation}>
+      <p :if={is_nil(@words)} class="text-sm" data-test="request-unworded">
+        <bdi>{@prompt.subject.asker.name}</bdi>
+        asks for {@prompt.subject.operation} with these values.
+      </p>
       <.facts
-        preview={@prompt.subject.preview}
+        preview={@preview}
         words={words_of(@prompt)}
         id={"#{@id}-#{@prompt.id}"}
         test="request-preview"
         asker={@prompt.subject.asker}
+        open={@open}
       />
     </section>
     """
@@ -3289,11 +3405,6 @@ defmodule PrismWeb.SystemLayer do
 
   defp body(assigns), do: ~H""
 
-  # The details a card draws open, never under Details: who a share
-  # reaches, everyone on this CYFR or its chat, and its "Before you share"
-  # lines, which only a share's preview carries (`Sanctum.Shares`).
-  @open_details ~w(audience chat warnings)
-
   attr :preview, :map, required: true
   attr :words, :map, default: nil
   attr :consequence, :string, default: nil
@@ -3302,6 +3413,7 @@ defmodule PrismWeb.SystemLayer do
   attr :reference, :string, default: nil
   attr :id, :string, required: true
   attr :test, :string, required: true
+  attr :open, :list, default: @open_details
 
   # A change as CYFR stored or built it: the facts its approval binds
   # open (what it concerns, where, a share's chat and its warnings, and a
@@ -3315,7 +3427,12 @@ defmodule PrismWeb.SystemLayer do
       (assigns.preview["details"] || %{})
       |> Enum.sort()
       |> Enum.map(fn {name, value} -> {name, label(assigns.words, name), value} end)
-      |> Enum.split_with(fn {name, _label, _value} -> name in @open_details end)
+      |> Enum.split_with(fn {name, _label, _value} -> name in assigns.open end)
+
+    open =
+      Enum.sort_by(open, fn {name, _label, _value} ->
+        Enum.find_index(assigns.open, &(&1 == name))
+      end)
 
     assigns =
       assign(assigns,
@@ -3327,9 +3444,13 @@ defmodule PrismWeb.SystemLayer do
     <div class="space-y-2" data-test={@test}>
       <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm" data-test="confirmation-facts">
         <dt :if={@preview["resource"]} class="text-gray-400">Concerning</dt>
-        <dd :if={@preview["resource"]} class="[overflow-wrap:anywhere]">{@preview["resource"]}</dd>
+        <dd :if={@preview["resource"]} class="[overflow-wrap:anywhere]">
+          <bdi class="whitespace-pre-wrap">{@preview["resource"]}</bdi>
+        </dd>
         <dt class="text-gray-400">In</dt>
-        <dd class="[overflow-wrap:anywhere]">{@preview["athanor"]} at {@preview["home"]}</dd>
+        <dd class="[overflow-wrap:anywhere]">
+          <bdi>{@preview["athanor"]}</bdi> at <bdi>{@preview["home"]}</bdi>
+        </dd>
         <dt :if={@asked_by} class="text-gray-400">Asked by</dt>
         <dd :if={@asked_by} class="[overflow-wrap:anywhere]" data-test="confirmation-asker">
           {@asked_by}
@@ -3340,9 +3461,7 @@ defmodule PrismWeb.SystemLayer do
         </dd>
         <%= for {_name, label, value} <- @open do %>
           <dt class="text-gray-400">{label}</dt>
-          <dd class="[overflow-wrap:anywhere]">
-            <span :for={line <- List.wrap(value)} class="block">{line}</span>
-          </dd>
+          <dd class="[overflow-wrap:anywhere]"><.lines value={value} /></dd>
         <% end %>
       </dl>
       <p :if={@consequence} class="text-sm" data-test="confirmation-consequence">
@@ -3362,17 +3481,42 @@ defmodule PrismWeb.SystemLayer do
           <dd :if={is_nil(@words)} class="font-mono">{@preview["operation"]}</dd>
           <%= for {label, value} <- @details do %>
             <dt class="text-gray-400">{label}</dt>
-            <dd class="[overflow-wrap:anywhere]">{detail(value)}</dd>
+            <dd class="[overflow-wrap:anywhere]"><.lines value={value} /></dd>
           <% end %>
           <dt :if={@asker} class="text-gray-400">Asked by</dt>
           <dd :if={@asker} class="[overflow-wrap:anywhere]" data-test="request-asker">
-            {@asker.name} ({@asker.ref})
+            <bdi>{@asker.name}</bdi> (<bdi>{@asker.ref}</bdi>)
           </dd>
         </dl>
       </details>
     </div>
     """
   end
+
+  attr :value, :any, required: true
+
+  # A value as it is, a line each: text in an isolated element that keeps
+  # its white space, and a file's name isolated alone, its size or its
+  # delivery written beside it in the card's own words (a `line` of
+  # `Sanctum.Catalog`'s `detail`), so no name's direction reorders them.
+  defp lines(assigns) do
+    ~H"""
+    <%= for line <- List.wrap(@value) do %>
+      <%= case line do %>
+        <% {:file, name, at} -> %>
+          <span class="block"><bdi class="whitespace-pre-wrap">{name}</bdi>{file_words(at)}</span>
+        <% text -> %>
+          <bdi class="block whitespace-pre-wrap">{text}</bdi>
+      <% end %>
+    <% end %>
+    """
+  end
+
+  # A file's size, or its delivery in the Files page's words.
+  defp file_words(size) when is_integer(size), do: " (#{Prima.Bytes.format(size)})"
+  defp file_words(:landed), do: ": landed"
+  defp file_words(:landing), do: ": still landing"
+  defp file_words(:failed), do: ": could not be delivered"
 
   defp label(%{labels: %{} = labels}, name), do: Map.get(labels, name, name)
   defp label(_words, name), do: name
@@ -3547,8 +3691,9 @@ defmodule PrismWeb.SystemLayer do
   defp no(_prompt, %{status: status}) when status in [:pending, :waiting],
     do: no_button("dismiss", "Cancel")
 
-  defp no(%{kind: :request, subject: subject}, nil) when not is_map_key(subject, :refused),
-    do: no_button("request_refuse", "Refuse")
+  defp no(%{kind: :request, subject: subject}, nil)
+       when not is_map_key(subject, :refused) and not is_map_key(subject, :done),
+       do: no_button("request_refuse", "Refuse")
 
   defp no(%{kind: kind}, _panel) when kind in [:credential_entry, :share, :ask],
     do: no_button("dismiss", "Cancel")
@@ -3578,7 +3723,7 @@ defmodule PrismWeb.SystemLayer do
     do: nil
 
   defp act(%{kind: :request, subject: subject}, nil, true, _proves, _shell),
-    do: if(Map.has_key?(subject, :refused), do: nil, else: :approve)
+    do: if(request_ended?(subject), do: nil, else: :approve)
 
   defp act(%{kind: :credential_entry}, _panel, may, _proves, _shell), do: {:save, may}
   defp act(%{kind: :share}, _panel, may, _proves, _shell), do: {:share, may}
@@ -3652,10 +3797,11 @@ defmodule PrismWeb.SystemLayer do
   defp title(%{kind: :request, subject: %{asker: %{name: name}} = subject} = prompt) do
     case words_of(prompt) do
       %{title: <<first::utf8, rest::binary>>} ->
-        "#{name} asks to #{String.downcase(<<first::utf8>>)}#{rest}#{resource(subject.preview)}"
+        "#{isolated(name)} asks to #{String.downcase(<<first::utf8>>)}#{rest}" <>
+          resource(subject.preview)
 
       _none ->
-        "#{name} asks you to approve #{subject.operation}"
+        "#{isolated(name)} asks you to approve #{subject.operation}"
     end
   end
 
@@ -3670,8 +3816,13 @@ defmodule PrismWeb.SystemLayer do
 
   defp words_of(_prompt), do: nil
 
-  defp resource(%{"resource" => resource}) when is_binary(resource), do: " " <> resource
+  defp resource(%{"resource" => resource}) when is_binary(resource), do: " " <> isolated(resource)
   defp resource(_preview), do: ""
+
+  # A value drawn inside CYFR's own words, isolated in direction (U+2068
+  # first strong isolate, U+2069 pop), so a name that carries direction
+  # marks cannot reorder the words around it.
+  defp isolated(value), do: "\u2068" <> value <> "\u2069"
 
   # A change as a question, in the words its operation declares
   # (`Prima.Operation`): the title, then the resource the preview names
@@ -3743,9 +3894,6 @@ defmodule PrismWeb.SystemLayer do
 
   defp waiting([_one]), do: "One more prompt is waiting."
   defp waiting(queue), do: "#{length(queue)} more prompts are waiting."
-
-  defp detail(value) when is_list(value), do: Enum.join(value, ", ")
-  defp detail(value), do: value
 
   # What a program's removal does beyond its row, said before it is
   # confirmed: it ends its sessions and its folder.
@@ -3824,7 +3972,9 @@ defmodule PrismWeb.SystemLayer.Listener do
   # (`Cyfr.Bus.vault_changed/1`) and any share change (`Cyfr.Bus.shares/0`),
   # each a fact with no material, and tells the layer only that what a
   # question's card offers may have changed (`stale: :questions`): the
-  # layer reads the store again under its own session.
+  # layer reads the store again under its own session. It hears the
+  # person's file offers move (`Cyfr.Bus.file_offers/1`) and tells the
+  # layer only that a request's receipt may have (`stale: :receipts`).
   #
   # A listener whose mailbox holds more than 1,000 messages has fallen too
   # far behind to hand its facts on faithfully: it ends as at its deadline,
@@ -3883,7 +4033,8 @@ defmodule PrismWeb.SystemLayer.Listener do
 
     with :ok <- Cyfr.Bus.subscribe(actor, Cyfr.Bus.granted_topic(actor, grant)),
          :ok <- Cyfr.Bus.subscribe(actor, Cyfr.Bus.vault_changed(actor)),
-         :ok <- Cyfr.Bus.subscribe_global(actor.instance, Cyfr.Bus.shares()) do
+         :ok <- Cyfr.Bus.subscribe_global(actor.instance, Cyfr.Bus.shares()),
+         :ok <- file_offers(actor) do
       send(starter, {ready, :subscribed})
       remaining = max(DateTime.diff(grant.deadline, DateTime.utc_now(), :millisecond), 0)
       Process.send_after(self(), {__MODULE__, :deadline}, remaining)
@@ -3935,20 +4086,31 @@ defmodule PrismWeb.SystemLayer.Listener do
       %Cyfr.Bus.ShareChanged{} ->
         stale(to, monitor, grant, tag, payload)
 
+      %Cyfr.Bus.FileOffer{} ->
+        stale(to, monitor, grant, tag, payload, :receipts)
+
       _other ->
         loop(to, monitor, grant, tag, payload)
     end
   end
 
-  # What a question's card offers may have changed: the layer is told so,
-  # and nothing of the change.
-  defp stale({view, layer} = to, monitor, grant, tag, payload) do
+  # The person's own topic of file offers; a context with no person has
+  # none.
+  defp file_offers(%Prima.Actor{user_id: user_id} = actor)
+       when is_binary(user_id) and user_id != "",
+       do: Cyfr.Bus.subscribe_global(actor.instance, Cyfr.Bus.file_offers(user_id))
+
+  defp file_offers(_actor), do: :ok
+
+  # What a question's card offers, or a request's receipt, may have
+  # changed: the layer is told so, and nothing of the change.
+  defp stale({view, layer} = to, monitor, grant, tag, payload, what \\ :questions) do
     if overflowing?() do
       Phoenix.LiveView.send_update(view, PrismWeb.SystemLayer, id: layer, listen: :ended)
     else
       Phoenix.LiveView.send_update(view, PrismWeb.SystemLayer,
         id: layer,
-        stale: :questions,
+        stale: what,
         tag: tag
       )
 

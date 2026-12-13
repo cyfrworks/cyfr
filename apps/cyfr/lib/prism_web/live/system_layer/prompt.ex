@@ -50,7 +50,11 @@ defmodule PrismWeb.SystemLayer.Prompt do
       (`Cyfr.Requests.decide/3`) before it runs anything, and
       `frame_thread` and `frame_ref`, the thread (`:unbound` for none)
       and tincture its frame's credential row named as it asked, which
-      the call runs under (`Sanctum.Context`);
+      the call runs under (`Sanctum.Context`), `bound`, the names of
+      the arguments the operation's owner bound, each one of `args`
+      (`Sanctum.Catalog.describe/3`), which the prompt shows first, and
+      `described`, the details the owner describes of the call, which
+      the prompt shows beside the preview's;
     * `:confirmation` — one pending confirmation as `confirmation.pending`
       lists it: its public `ref`, the `operation` and `action` it confirms,
       the `preview` the CYFR stored, its `expires_at`, the
@@ -293,12 +297,16 @@ defmodule PrismWeb.SystemLayer.Prompt do
            asker: asker,
            request: request,
            frame_thread: thread,
-           frame_ref: ref
+           frame_ref: ref,
+           bound: bound,
+           described: described
          } = subject
        )
-       when map_size(subject) == 8 and is_binary(tool) and is_map(args) and
-              not is_struct(args) do
+       when map_size(subject) == 10 and is_binary(tool) and is_map(args) and
+              not is_struct(args) and is_list(bound) and is_map(described) and
+              not is_struct(described) do
     if Prima.Manifest.Tincture.operation_name?(operation) and
+         Enum.all?(bound, &is_map_key(args, &1)) and
          Prima.TinctureWire.request_id?(request) and frame_thread?(thread) and frame_ref?(ref) and
          tool == String.replace(operation, ".", "/", global: false) and
          match?(

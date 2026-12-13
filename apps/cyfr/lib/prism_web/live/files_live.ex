@@ -444,19 +444,20 @@ defmodule PrismWeb.FilesLive do
       files: Enum.map(receipts, &Map.take(&1, [:filename, :size])),
       landed:
         for(
-          %{status: status, filename: name} <- receipts,
-          status in ~w(published completed),
+          %{delivery: "landed", filename: name} <- receipts,
           into: MapSet.new(),
           do: name
         ),
-      delivery: delivery(Enum.map(receipts, & &1.status), folder)
+      delivery: delivery(Enum.map(receipts, & &1.delivery), folder)
     }
   end
 
-  defp delivery([_ | _] = statuses, folder) do
+  # Each receipt's delivery as its owner reads it (`file/accept`'s
+  # `delivery`).
+  defp delivery([_ | _] = deliveries, folder) do
     cond do
-      "failed" in statuses -> :failed
-      Enum.all?(statuses, &(&1 in ~w(published completed))) -> {:landed, folder}
+      "failed" in deliveries -> :failed
+      Enum.all?(deliveries, &(&1 == "landed")) -> {:landed, folder}
       true -> :landing
     end
   end

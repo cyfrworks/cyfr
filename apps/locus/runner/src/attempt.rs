@@ -35,11 +35,16 @@
 //! admitted it, it does not attach. A child is stopped as a budget stops a call, closing
 //! `abandoned` with its own sentence, when its waiter goes or its service
 //! cancels it, and answers its waiter what its close recorded (`Answer`).
+//! One whose stop is given before it starts runs nothing: its close is all
+//! of it that reaches CYFR.
 //!
 //! Stopping a call drops it: its store goes with it, and nothing of the
-//! guest runs on. The runner still counts the stop against its reuse
-//! (`Ended::unclean`). Whatever an attempt had outstanding on the relay
-//! when it was stopped stays there until answered, and is discarded.
+//! guest runs on. Once an attempt's stop is given no call of its guest's is
+//! posted: one it makes ends its run as the stop does
+//! (`crate::host::Outcome::Stopped`). The runner still counts the stop
+//! against its reuse (`Ended::unclean`). Whatever an attempt had
+//! outstanding on the relay when it was stopped stays there until
+//! answered, and is discarded.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -142,14 +147,18 @@ pub struct Host {
     /// The answers of the children its guest stopped by dropping their
     /// calls, each sent once that child has closed.
     stopped: std::sync::Mutex<Vec<tokio::sync::oneshot::Receiver<Answer>>>,
+    /// The attempt's stop: once it is given, no call of its guest's is
+    /// posted.
+    stop: crate::subtree::Stop,
 }
 
 impl Host {
-    pub fn new(caller: Caller, relay: Relay, control: Writer) -> Host {
+    pub fn new(caller: Caller, relay: Relay, control: Writer, stop: crate::subtree::Stop) -> Host {
         Host {
             caller,
             relay,
             control,
+            stop,
             lost: std::sync::atomic::AtomicBool::new(false),
             uncertain: std::sync::Mutex::new(Vec::new()),
             notes: std::sync::Mutex::new(std::collections::BTreeMap::new()),
@@ -234,6 +243,7 @@ impl Host {
             tickets: Some(tickets),
             tried: false,
             turn: None,
+            stop: self.stop.clone(),
         };
         let outcome = self.posted(op, args, &mut poster).await;
         (outcome, poster.turn.take())
@@ -423,6 +433,8 @@ struct Ticketed {
     /// arrived.
     opening: Option<Arc<tokio::sync::Mutex<()>>>,
     turn: crate::imports::Opening,
+    /// The attempt's stop, looked at before each try is posted.
+    stop: crate::subtree::Stop,
 }
 
 impl Post for Ticketed {
@@ -489,6 +501,10 @@ impl Post for Ticketed {
             Some(reached)
         }
     }
+
+    fn stopped(&self) -> bool {
+        self.stop.is_stopped()
+    }
 }
 
 /// Any poster of the attempt's, naming the call it posts when that call is
@@ -525,6 +541,10 @@ impl<P: Post> Post for Naming<'_, P> {
         }
         self.inner.post(op, header, body, place)
     }
+
+    fn stopped(&self) -> bool {
+        self.inner.stopped()
+    }
 }
 
 /// What a run of the reagent came to.
@@ -541,6 +561,7 @@ pub async fn run(start: Start, runner: Runner, stop: crate::subtree::Stop) -> (E
         caller(&start, &runner),
         runner.relay.clone(),
         runner.control.clone(),
+        stop.clone(),
     ));
     let ended = attempt(&start, &runner, &host, &stop).await;
     host.noted();
@@ -564,6 +585,13 @@ async fn attempt(
     stop: &crate::subtree::Stop,
 ) -> (Ended, Answer) {
     let assignment = &start.assignment;
+    // A child whose stop was given before it starts (its parent stopped
+    // after its admission handed it to the loop, and before the loop
+    // launched it) runs nothing and announces nothing: it closes
+    // cancelled. A root's stop is never given before it starts.
+    if stop.is_stopped() {
+        return close(host, Run_::Stopped(words::CANCELLED.to_owned())).await;
+    }
     if !start.child
         && let Err(ended) = attached(start, host).await
     {
@@ -761,6 +789,9 @@ async fn execute(
             Err(_) => unreachable!("the boundary writes JSON a reader reads"),
         },
         Err(Failure::Ended(sentence)) => Run_::Failed(sentence),
+        // A call its stop kept from being sent: closed as the stop closes
+        // it, whichever of the two the attempt reads first.
+        Err(Failure::Stopped) => Run_::Stopped(words::CANCELLED.to_owned()),
         Err(Failure::Refused(sentence)) => Run_::Failed(sentence),
     }
 }
