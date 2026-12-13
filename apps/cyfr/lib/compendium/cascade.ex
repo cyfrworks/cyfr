@@ -46,7 +46,9 @@ defmodule Compendium.Cascade do
   nothing while another version of its kind, publisher and name remains
   (`last: false`); otherwise its name's schedules, feeds and enabled
   webhooks, each by its id, kind and name, which `name_removed/3` removes
-  once the release is gone. `sentences` says it, as the store will do it:
+  once the release is gone. A release the delete would refuse
+  (`Compendium.Registry.removable/5`: not here, or shipped) is refused
+  the same way, naming nothing. `sentences` says it, as the store will do it:
   a schedule or feed is deleted, a webhook is revoked and its name is not
   used again (`Arca.WebhookStorage`), and a last version's standing
   answers are forgotten.
@@ -62,6 +64,10 @@ defmodule Compendium.Cascade do
          {:ok, %{version: version} = ref} when is_binary(version) <-
            Prima.EntryRef.parse(reference),
          publisher = EntryPath.normalize_publisher(ref.namespace),
+         # The delete's own question first: a release that is not here, or
+         # one CYFR ships, is refused as the delete refuses it.
+         {:ok, _entry} <-
+           Compendium.Registry.removable(ctx, ref.name, version, publisher, ref.kind),
          {:ok, rows} <-
            Arca.EntryStorage.list_entries(actor, name: ref.name, kind: ref.kind, limit: :none) do
       if Enum.any?(rows, &(&1.publisher == publisher and &1.version != version)) do

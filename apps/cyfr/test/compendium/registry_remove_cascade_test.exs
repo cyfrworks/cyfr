@@ -585,6 +585,48 @@ defmodule Compendium.RegistryRemoveCascadeTest do
              })
   end
 
+  # The preview asks the delete's own question first: a release that is
+  # not here, or one CYFR ships and will not delete, is refused as the
+  # delete refuses it, and nothing is promised as going.
+  test "the removal read of a release that is not here is refused as not found", %{ctx: ctx} do
+    assert {:error, {:not_found, "Entry", "r:local.absent:1.0.0"}} =
+             removal(ctx, "r:local.absent:1.0.0")
+  end
+
+  test "the removal read of a shipped release is the delete's refusal, and its webhook stays",
+       %{ctx: ctx} do
+    seed = Path.join(System.tmp_dir!(), "uninstall_seed_#{System.unique_integer([:positive])}")
+    on_exit(fn -> File.rm_rf!(seed) end)
+    Prima.Test.Env.put_app_env(:arca, :seed_path, seed)
+
+    Arca.Test.UnitFixtures.seed_entry!("r", "local", "bundled-tool", "1.0.0",
+      manifest: %{"version" => "1.0.0", "description" => "shipped"},
+      wasm: @wasm
+    )
+
+    dir = ["entries", "local", "r", "bundled-tool", "1.0.0"]
+    actor = Sanctum.Context.actor(ctx)
+    :ok = Arca.Overlay.pull_shipped(actor, dir)
+    {:ok, _} = Compendium.Registry.register_from_arca(ctx, dir)
+    hook!(ctx, "on-push", "r:local.bundled-tool")
+    ref = "r:local.bundled-tool:1.0.0"
+
+    assert {:error, refused} = removal(ctx, ref)
+
+    assert {:error, ^refused} =
+             Sanctum.Gate.call_external("entry", ctx, %{
+               "action" => "delete",
+               "reference" => ref,
+               "shown" => %{"registrations" => [], "answers" => true}
+             })
+
+    assert Sanctum.Refusals.render(refused) =~ "ships with the server and cannot be deleted"
+    assert {:ok, [%{name: "on-push"}]} = Arca.WebhookStorage.list_webhooks(actor)
+  end
+
+  defp removal(ctx, ref),
+    do: Sanctum.Gate.call_external("entry", ctx, %{"action" => "removal", "reference" => ref})
+
   # A confirm takes only the registrations its card showed: one made
   # between the card and the confirm stays.
   test "a schedule, feed and webhook made after the card are not taken", %{ctx: ctx} do

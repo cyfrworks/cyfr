@@ -636,13 +636,8 @@ defmodule Compendium.Providers.Entry do
             broadcast_entries_changed(ctx)
             {:ok, %{status: "deleted", reference: reference, removed_with: removed_with}}
 
-          {:error, :not_found} ->
-            {:error, {:not_found, "Entry", reference}}
-
-          {:error, :bundled} ->
-            {:error,
-             "#{reference} ships with the server and cannot be deleted — " <>
-               "edit it, or use action=reset to restore it"}
+          {:error, reason} when reason in [:not_found, :bundled] ->
+            not_removable(reference, reason)
 
           {:error, :projection_unavailable} ->
             index_unavailable()
@@ -666,8 +661,12 @@ defmodule Compendium.Providers.Entry do
   # Removal action - what deleting the release would take with it and the
   # sentences that say so, read before the person confirms; the delete
   # sends back what was shown and takes only that (`Compendium.Cascade`).
-  def handle(%Context{} = ctx, %{"action" => "removal", "reference" => reference}),
-    do: Compendium.removal_preview(ctx, reference)
+  def handle(%Context{} = ctx, %{"action" => "removal", "reference" => reference}) do
+    case Compendium.removal_preview(ctx, reference) do
+      {:error, reason} when reason in [:not_found, :bundled] -> not_removable(reference, reason)
+      answer -> answer
+    end
+  end
 
   # Reset action — restore a bundled entry to exactly what the release
   # ships ("delete" never means "revert").
@@ -1564,4 +1563,14 @@ defmodule Compendium.Providers.Entry do
 
     shape
   end
+
+  # A release the registry will not uninstall (`Compendium.Registry.removable/5`),
+  # said the same way to the preview and to the delete.
+  defp not_removable(reference, :not_found), do: {:error, {:not_found, "Entry", reference}}
+
+  defp not_removable(reference, :bundled),
+    do:
+      {:error,
+       "#{reference} ships with the server and cannot be deleted — " <>
+         "edit it, or use action=reset to restore it"}
 end

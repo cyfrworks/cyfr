@@ -949,17 +949,28 @@ defmodule Compendium.Registry do
          do: delete_row(ctx, name, version, publisher, kind, shown)
   end
 
+  @doc """
+  Whether the release named by its key can be uninstalled here: its row,
+  when it exists and is not one CYFR ships (`{:error, :bundled}`, which
+  `reset/5` restores instead), or `{:error, :not_found}`. The one check
+  `delete/6` runs and `Compendium.Cascade.related/2` asks before it names
+  anything as going, so a preview never promises what the delete refuses.
+  """
+  @spec removable(Context.t(), String.t(), String.t(), String.t() | nil, String.t()) ::
+          {:ok, map()} | {:error, :not_found | :bundled | term()}
+  def removable(%Context{} = ctx, name, version, publisher, kind) do
+    publisher = EntryPath.normalize_publisher(publisher)
+
+    with {:ok, entry} <-
+           Arca.EntryStorage.get_entry(Sanctum.Context.actor(ctx), name, version, publisher, kind),
+         :ok <- delete_disposition(ctx, entry),
+         do: {:ok, entry}
+  end
+
   defp delete_row(ctx, name, version, publisher, kind, shown) do
-    case Arca.EntryStorage.get_entry(
-           Sanctum.Context.actor(ctx),
-           name,
-           version,
-           publisher,
-           kind
-         ) do
+    case removable(ctx, name, version, publisher, kind) do
       {:ok, entry} ->
-        with :ok <- delete_disposition(ctx, entry),
-             :ok <- cleanup_entry_associations(ctx, entry) do
+        with :ok <- cleanup_entry_associations(ctx, entry) do
           # Delete exactly the row that was dispositioned and whose bytes
           # were just removed: its whole key, kind included.
           Arca.EntryStorage.delete_entry(
