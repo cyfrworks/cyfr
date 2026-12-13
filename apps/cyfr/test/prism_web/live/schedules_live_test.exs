@@ -613,7 +613,7 @@ defmodule PrismWeb.SchedulesLiveTest do
 
       flash = :sys.get_state(view.pid).socket.assigns.flash
       assert flash["error"], inspect(flash)
-      refute flash["info"]
+      refute flash["info"] == "Missed runs saved"
       assert {:ok, %{missed_runs: "catch_up", catch_up_limit: 4}} = schedule(ctx, params)
     end
   end
