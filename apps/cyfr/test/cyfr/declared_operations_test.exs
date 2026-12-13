@@ -86,7 +86,7 @@ defmodule Cyfr.DeclaredOperationsTest do
             do: name
 
       assert Enum.sort(unworded) == Enum.sort(@requestable_unworded)
-      assert length(@requestable_unworded) == 42
+      assert length(@requestable_unworded) == 41
     end
 
     test "no mcp_servers operation is on the table: a program's are the programs tool's" do
