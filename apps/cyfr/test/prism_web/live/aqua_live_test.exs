@@ -3321,7 +3321,7 @@ defmodule PrismWeb.AquaLiveTest do
       {:ok, thread} = Arca.Test.Days.thread(actor)
 
       assert {:ok, %{accepted: true, admitted: :turn, turn_id: turn_id}} =
-               Aqua.Runner.send_message(person, thread.id, "@aqua hello")
+               Aqua.Runner.send_message(person, thread.id, "@aqua hello", :no_chat, [])
 
       answers!(fake, row, "Hello from Claude Code.", fn ->
         match?({:ok, %{status: "completed"}}, Aqua.Tape.turn(ctx, turn_id))
@@ -6849,7 +6849,8 @@ defmodule PrismWeb.AquaLiveTest do
           sent_by: "aqua",
           addressee: thread.agent,
           status: "pending",
-          content: task
+          content: task,
+          payload: %{"from_turn" => Cyfr.Test.Asking.turn!(ctx)}
         },
         request: %{
           member: thread.agent,

@@ -59,8 +59,11 @@ defmodule Arca.Overlay do
   The draft is the unit's write lease. While a writer holds it no other
   commit lands, no other draft registers and no removal begins, so the
   pointer cannot move under a release and a revision cannot be deleted
-  under one: a second writer is refused `{:error, :stale_writer}` at step
-  1 and asks again. A removal takes the same lease
+  under one: a second writer is refused `{:error, :unit_busy}` at step
+  1 and asks again. A writer that is gone holds nothing: a token names
+  its writer, and the next taker frees the draft of one of its own
+  server's activation, or of one the store reads as no longer live
+  (`Arca.StorageUnits.register_draft/4`). A removal takes the same lease
   (`Arca.StorageUnits.stamped_retire/4`), under the server's live slot
   verified in its own transaction as a commit's is: its row is
   `retiring` under the deleter's token while the retired revision's
@@ -72,26 +75,28 @@ defmodule Arca.Overlay do
   its CYFR as well: a writer holds it from its registration to its
   release, a removal from its retirement to its retired row, a repair
   from its registration to its release, and a lease take finding the
-  lock held answers `{:error, :stale_writer}` at once rather than wait.
+  lock held answers `{:error, :unit_busy}` at once rather than wait.
   So nothing in the server takes a draft, however old its holder's
   token, while the holder is inside its publication or removal; a
-  stalled holder's token can be taken only once the holder is gone. Where the lock does not
+  stalled holder's token can be taken only once the holder is gone, and
+  then at once: no writer of the server can hold the draft while the
+  taker holds the lock. Where the lock does not
   reach, the lease alone is the fence, and a writer stalled past the
   draft's lifetime between its row read and its store request changes
   nothing a reader keeps: a writer makes no store request
-  after its commit, so a stalled writer's release is refused and its
-  staged revision is the collector's; a remover's one request after its
+  after its commit, so a stalled writer's release is refused, its commit
+  stands until a later one replaces it and the replaced revision is the
+  collector's; a remover's one request after its
   retirement names the revision it retired, which no successor's commit
   can name again. Every step that touches a prefix reads the row as the
   holder's first, and the release is refused when the token was taken
-  meanwhile, so a stall is never reported as success.
+  meanwhile, so a stall never gives back another writer's draft.
 
   A crash before step 3 publishes nothing: readers keep the previous
   revision, or no unit. A writer that dies between steps 3 and 4 has
   published: readers resolve the row and read its revision; the draft it
-  holds is given back by `repair_unit/2` once the token has outlived the
-  draft's lifetime, and the generation the commit stamped is marked ready
-  then. `repair_unit/2` never writes or invents an object: a committed
+  holds is given back by `repair_unit/2` once the writer is gone, and the
+  generation the commit stamped is marked ready then. `repair_unit/2` never writes or invents an object: a committed
   revision whose prefix lacks its completion object is reported, and left.
 
   ## Where a unit's bytes are
@@ -152,7 +157,7 @@ defmodule Arca.Overlay do
   that never had a row gets one — deletes the retired revision's prefix
   while it holds the draft, and retires the row last; the unit's other
   prefixes are the collector's. While another writer's draft is live the
-  delete is refused `{:error, :stale_writer}` and deletes nothing. A delete the
+  delete is refused `{:error, :unit_busy}` and deletes nothing. A delete the
   store refuses retires the row all the same — no reader finds the unit,
   the caller is told, and the bytes are the collector's.
 
@@ -461,7 +466,7 @@ defmodule Arca.Overlay do
   # revision is deleted by it: a successor's revision is another prefix,
   # and the unit's other prefixes are the collector's. The row is retired
   # last. Another writer's live draft, or a holder of the lock, refuses
-  # the removal as `{:error, :stale_writer}`, with nothing deleted. The
+  # the removal as `{:error, :unit_busy}`, with nothing deleted. The
   # retirement lands only under the server's live slot, verified in its
   # own transaction as a commit's is (`Arca.StorageUnits.stamped_retire/4`):
   # a server whose slot a successor took over is refused
@@ -665,15 +670,22 @@ defmodule Arca.Overlay do
   # of a unit at a time in this server, from its lease take to its release.
   # The lock names the unit's CYFR as well as its athanor: two CYFRs may
   # hold the same athanor id, and one's writer never holds the other's.
+  # Each acquisition is its own requester, so the lock is not re-entrant: a
+  # write nested inside a write of the same unit, in the same process, is
+  # refused as running rather than taking the outer writer's draft, and
+  # holding the lock proves that no other live writer of this server is
+  # inside its section — what lets a draft of this server's own activation
+  # go (`Arca.StorageUnits.register_draft/4`). `:global` still releases the
+  # lock when the holding process dies, whatever its requester.
   # The lock is never waited for: a unit whose lock is held is another
-  # writer's, `{:error, :stale_writer}`, the answer the row gives for a
-  # live draft, so a holder stalled inside its section — a token even the
-  # lease would let go of — keeps the unit against every taker in this
+  # writer's, running now, `{:error, :unit_busy}`, the answer the row gives
+  # for a live draft, so a holder stalled inside its section — a token even
+  # the lease would let go of — keeps the unit against every taker in this
   # server until it is done or dead. The lock of a process that dies is
   # released with it; no transaction waits on it.
   defp fenced(%Prima.Actor{instance: %Prima.Instance{id: cyfr}, athanor_id: athanor}, unit, fun)
        when is_function(fun, 0) do
-    id = {{__MODULE__, cyfr, athanor, unit}, self()}
+    id = {{__MODULE__, cyfr, athanor, unit}, make_ref()}
 
     if :global.set_lock(id, [node()], 0) do
       try do
@@ -682,7 +694,7 @@ defmodule Arca.Overlay do
         :global.del_lock(id, [node()])
       end
     else
-      {:error, :stale_writer}
+      {:error, :unit_busy}
     end
   end
 
@@ -1425,13 +1437,13 @@ defmodule Arca.Overlay do
   `reset all: true`): `{:ok, :deleted}` for its own work. A shipped copy,
   edited or not, refuses as `{:error, :bundled}` — it is restored, never
   deleted — and a unit the athanor does not hold as `{:error, :not_found}`.
-  The same disposition vocabulary `Compendium.Registry.delete/4` speaks.
+  The same disposition vocabulary `Compendium.Registry.delete/6` speaks.
   The unit's row is `retiring` under the removal's lease before the
   retired revision's prefix is deleted, and the row is retired last;
-  `{:error, :stale_writer}` while another writer holds the
+  `{:error, :unit_busy}` while another writer holds the
   unit — a publication staging or finishing, or another removal — and the
-  caller asks again once it is done, which a writer that died holds off
-  for the draft's lifetime (`Arca.StorageUnits.draft_ttl_ms/0`).
+  caller asks again once it is done; a writer that died holds it off no
+  longer (`Arca.StorageUnits.register_draft/4`).
   `{:error, :not_owner}` from a server whose slot is not live, with
   nothing retired and nothing deleted.
   """
@@ -1574,7 +1586,7 @@ defmodule Arca.Overlay do
       `{:error, :exists}` before any write, as does one held by another
       writer's draft whose row is committed; bytes no committed row names
       are nothing. A unit another writer is creating or removing refuses
-      as `{:error, :stale_writer}`: ask again.
+      as `{:error, :unit_busy}`: ask again.
     * `claim:` — `%{owner: owner, fence: fence, slot: slot}`, the
       provisioning claim a fill holds and the server's slot it was taken
       under. The row commit then verifies that slot and holds that claim
@@ -1587,7 +1599,7 @@ defmodule Arca.Overlay do
   survive).
 
   Returns the written relatives in write order, sentinel last. Refusals
-  of the row: `{:error, :stale_writer}` when another writer's live draft
+  of the row: `{:error, :unit_busy}` when another writer's live draft
   holds the unit — a commit being staged or finished, or a removal under
   way — `{:error, :stale_revision}` when another commit landed first,
   `{:error, :missing_unit}` when the unit was dropped under this writer,
@@ -1596,11 +1608,12 @@ defmodule Arca.Overlay do
   slot (`Arca.StorageUnits.stamped_commit/6`) — in each case nothing
   is published and the staged objects are removed. `{:error, :outcome_unknown}` from the commit leaves the
   staged objects where they are: the outcome is unknown.
-  `{:error, :stale_writer}` after the commit is a writer whose draft was
-  taken between its commit and its release — by another writer once the
-  token outlived the draft's lifetime, or by the collector giving back a
-  draft that looked dead: the row is the taker's, and this revision's
-  objects stay for collection.
+  Once the commit has landed the write answers as landed, whatever became
+  of its draft afterwards: a release refused because another writer or the
+  collector took the draft between the commit and the release is logged,
+  and the committed revision stands until a later commit replaces it.
+  `{:error, :stale_writer}` is a writer whose draft was taken before its
+  commit: nothing of the write was kept.
   """
   @spec commit_unit(Prima.Actor.t(), Arca.Storage.path(), commit_source(), keyword()) ::
           {:ok, [Arca.Storage.path()]} | {:error, term()}
@@ -1650,7 +1663,7 @@ defmodule Arca.Overlay do
   # exists when that writer's row is committed — a publication between
   # its commit and its release — and is theirs to create or remove
   # otherwise.
-  defp created({:error, :stale_writer} = refused, true, actor, loc) do
+  defp created({:error, :unit_busy} = refused, true, actor, loc) do
     {root, key} = UnitLocator.unit_key(unit_of(loc))
 
     case StorageUnits.current(actor, root, key) do
@@ -1757,9 +1770,11 @@ defmodule Arca.Overlay do
   holds; no object is written or invented.
 
   A writer that died between its commit and its release holds the unit's
-  draft: once the token has outlived the draft's lifetime, repair takes
-  the draft, marks the revision's generation ready and releases it,
-  `{:ok, :repaired}`; a live draft is its holder's, `{:error, :stale_writer}`.
+  draft: once the writer is gone — its activation this server's, or one
+  the store reads as no longer live, or its token past the draft's
+  lifetime — repair takes the draft, marks the revision's generation
+  ready and releases it, `{:ok, :repaired}`; a live draft is its
+  holder's, `{:error, :unit_busy}`.
   A committed revision whose
   completion object is in its prefix and whose draft is free has nothing
   pending, `{:ok, :nothing_pending}`; one whose completion object is
@@ -1769,7 +1784,7 @@ defmodule Arca.Overlay do
   """
   @spec repair_unit(Prima.Actor.t(), Arca.Storage.path()) ::
           {:ok, :repaired | :nothing_pending}
-          | {:error, :staged_incomplete | :stale_writer | :not_found | term()}
+          | {:error, :staged_incomplete | :unit_busy | :not_found | term()}
   def repair_unit(%Prima.Actor{} = actor, unit) do
     Arca.Instance.bind(actor.instance, fn ->
       case Arca.Storage.locate(unit) do
@@ -1799,17 +1814,18 @@ defmodule Arca.Overlay do
     end
   end
 
-  # The draft of a writer that died after its commit, taken once it has
-  # outlived the lifetime and released at a repair's generation, which is
-  # marked ready for the revision the row names.
+  # The draft of a writer that died after its commit, taken as soon as the
+  # writer is gone (`Arca.StorageUnits.register_draft/4`) and released at a
+  # repair's generation, which is marked ready for the revision the row
+  # names.
   defp release_dead(actor, loc, revision) do
     unit = unit_of(loc)
     {root, key} = UnitLocator.unit_key(unit)
-    token = StorageUnits.new_writer_token()
 
     released =
       fenced(actor, unit, fn ->
-        with {:ok, _draft} <- StorageUnits.register_draft(actor, root, key, token) do
+        with {:ok, token} <- StorageUnits.new_writer_token(actor, []),
+             {:ok, _draft} <- StorageUnits.register_draft(actor, root, key, token) do
           release(actor, loc, token, revision, fn ->
             StorageProjectionChanges.begin_repair(actor, root, key, revision)
           end)
@@ -2176,25 +2192,34 @@ defmodule Arca.Overlay do
   # answer and this commit; it answers what to write, or the refusal — and
   # the revision staged, committed and released, all under the unit's
   # in-server lock. The generation is marked outside it. `commit_opts`
-  # name the writer the row commit verifies
-  # (`Arca.StorageUnits.stamped_commit/6`).
+  # name the writer the token names and the row commit verifies
+  # (`Arca.StorageUnits.stamped_commit/6`). A refusal, a raise, a throw or
+  # an exit inside the section gives the draft back before it leaves; a
+  # writer killed outright leaves its draft to the next taker, which frees
+  # it as its own activation's (`Arca.StorageUnits.register_draft/4`).
   defp write(actor, internal, loc, gate, commit_opts \\ []) do
     unit = unit_of(loc)
     {root, key} = UnitLocator.unit_key(unit)
-    token = StorageUnits.new_writer_token()
 
     served =
       fenced(actor, unit, fn ->
-        with {:ok, draft} <- StorageUnits.register_draft(actor, root, key, token) do
-          case gate.(draft) do
-            {:ok, entries} ->
-              with_internal_writes(fn ->
-                publish(actor, internal, loc, draft, token, entries, commit_opts)
-              end)
+        with {:ok, token} <- StorageUnits.new_writer_token(actor, commit_opts),
+             {:ok, draft} <- StorageUnits.register_draft(actor, root, key, token) do
+          try do
+            case gate.(draft) do
+              {:ok, entries} ->
+                with_internal_writes(fn ->
+                  publish(actor, internal, loc, draft, token, entries, commit_opts)
+                end)
 
-            {:error, _} = refusal ->
+              {:error, _} = refusal ->
+                StorageUnits.abandon_draft(actor, draft, token)
+                refusal
+            end
+          catch
+            kind, reason ->
               StorageUnits.abandon_draft(actor, draft, token)
-              refusal
+              :erlang.raise(kind, reason, __STACKTRACE__)
           end
         end
       end)
@@ -2247,11 +2272,12 @@ defmodule Arca.Overlay do
                identity,
                commit_opts
              ) do
+          # Landed: the write answers as landed whatever became of its draft
+          # since — a release refused because the collector or a taker freed
+          # the draft leaves the commit standing, and `release/5` reports it.
           {:committed, generation} ->
-            with {:served, ^revision, ^generation} <-
-                   release(actor, loc, token, revision, fn -> {:ok, generation} end) do
-              {:served, revision, generation, Enum.map(manifest, &elem(&1, 0))}
-            end
+            _released_or_lost = release(actor, loc, token, revision, fn -> {:ok, generation} end)
+            {:served, revision, generation, Enum.map(manifest, &elem(&1, 0))}
 
           {:error, :outcome_unknown} = unknown ->
             unknown

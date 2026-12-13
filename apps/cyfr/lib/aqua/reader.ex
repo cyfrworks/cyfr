@@ -512,17 +512,17 @@ defmodule Aqua.Reader do
   def nudged(%{"thread" => thread_id, "seq" => seq, "revision" => revision}),
     do:
       "The canvas of shared thread #{thread_id} changed after row #{seq} and state revision " <>
-        "#{revision}. Read the changes with card.read and threads.state."
+        "#{revision}; card.read and threads.state show what changed."
 
   def nudged(%{"scope" => "daily:" <> _athanor, "revision" => revision}),
     do:
-      "The Daily shelf's canvas changed after state revision #{revision}. " <>
-        "Read the changes with threads.state."
+      "The Daily shelf's canvas changed after state revision #{revision}; " <>
+        "threads.state shows what changed."
 
   def nudged(%{"scope" => thread_id, "revision" => revision}),
     do:
-      "The canvas of thread #{thread_id} changed after state revision #{revision}. " <>
-        "Read the changes with threads.state."
+      "The canvas of thread #{thread_id} changed after state revision #{revision}; " <>
+        "threads.state shows what changed."
 
   @doc """
   A canvas's message as Aqua reads it and as its row's text holds it:

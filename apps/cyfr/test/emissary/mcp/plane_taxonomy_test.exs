@@ -159,7 +159,7 @@ defmodule Emissary.MCP.PlaneTaxonomyTest do
                                             source.read source.grep
                                             source.write source.edit source.delete
                                             crew.ask crew.list threads.list threads.read
-                                            threads.page threads.state threads.put
+                                            threads.search threads.page threads.state threads.put
                                             program.list program.start program.send
                                             program.read program.wait program.stop
                                             browser.open browser.read browser.click

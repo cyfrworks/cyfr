@@ -542,10 +542,8 @@ defmodule Arca.PublicationContract do
           assert journal(actor, unit) == []
           assert Arca.Overlay.unit_status(actor, unit) == {:ok, :absent}
 
-          # Its draft holds the unit until it has outlived its lifetime; then
-          # the next writer lands, and the dead writer's prefix is not its own.
-          assert {:error, :stale_writer} = commit(actor, unit, "two")
-          expire_drafts!()
+          # It gave its draft back as it exited: the next writer lands at
+          # once, and the dead writer's prefix is not its own.
           assert {:ok, _} = commit(actor, unit, "two")
           assert {_revision, served} = read(actor, unit)
           assert served == whole("two")
@@ -573,18 +571,13 @@ defmodule Arca.PublicationContract do
           assert served == whole("one")
           assert [_only_the_first] = journal(actor, unit)
 
-          # Repair promotes none of it: the dead writer's draft is its
-          # holder's through the lifetime, then given back with the
-          # published revision unchanged; the half-staged prefix is the
-          # collector's.
-          assert {:error, :stale_writer} = Arca.Overlay.repair_unit(actor, unit)
-          expire_drafts!()
-          assert {:ok, :repaired} = Arca.Overlay.repair_unit(actor, unit)
-
+          # It gave its draft back as it exited, with the published revision
+          # unchanged: repair has nothing to give back and promotes none of
+          # it; the half-staged prefix is the collector's.
+          assert {:ok, :nothing_pending} = Arca.Overlay.repair_unit(actor, unit)
           assert {^first, served} = read(actor, unit)
           assert served == whole("one")
           assert "a.txt" in staged(actor, unit)
-          assert {:ok, :nothing_pending} = Arca.Overlay.repair_unit(actor, unit)
         end
 
         test "before the commit: a complete object set is not a publication", %{
@@ -631,10 +624,9 @@ defmodule Arca.PublicationContract do
           assert {^revision, served} = read(actor, unit)
           assert served == whole("one")
 
-          # The dead writer's draft holds the unit through its lifetime, so
-          # repair waits it out, then takes the draft and releases it.
-          assert {:error, :stale_writer} = Arca.Overlay.repair_unit(actor, unit)
-          expire_drafts!()
+          # The dead writer was this server's, so repair takes its draft at
+          # once — no live writer of the server holds it while repair holds
+          # the unit's lock — and releases it.
           assert {:ok, :repaired} = Arca.Overlay.repair_unit(actor, unit)
 
           assert {^revision, served} = read(actor, unit)
@@ -660,9 +652,7 @@ defmodule Arca.PublicationContract do
           committed = change(actor, unit)
           assert %{ready: false, pending: true, source_revision: ^revision} = committed
 
-          # Nor may the dead writer's mark land after a repair took over —
-          # once the dead writer's draft has outlived its lifetime.
-          expire_drafts!()
+          # Nor may the dead writer's mark land after a repair took over.
           assert {:ok, :repaired} = Arca.Overlay.repair_unit(actor, unit)
           repaired = change(actor, unit)
           assert %{ready: true, source_revision: ^revision, tombstone: false} = repaired
@@ -749,8 +739,8 @@ defmodule Arca.PublicationContract do
           expire_drafts!()
 
           # On this node the stalled writer keeps the unit however old its
-          # token: a taker here is refused at once.
-          assert {:error, :stale_writer} = commit(actor, unit, "winner")
+          # token: a taker here is told it is running, at once.
+          assert {:error, :unit_busy} = commit(actor, unit, "winner")
 
           # Another member takes the expired lease through the rows alone,
           # stages its revision under its own prefix and commits against the
@@ -811,7 +801,7 @@ defmodule Arca.PublicationContract do
           assert staged(actor, unit) == []
 
           # The draft it lost is still the other writer's.
-          assert {:error, :stale_writer} = commit(actor, unit, "third")
+          assert {:error, :unit_busy} = commit(actor, unit, "third")
         end
       end
 

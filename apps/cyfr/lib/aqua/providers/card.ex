@@ -253,7 +253,7 @@ defmodule Aqua.Providers.Card do
         )
       ],
       description:
-        "A thread's cards: put writes and changes cards, a group and the cards inside it among them; read lists the open cards, the waiting ones first, or answers one card whole. With thread, put and read reach a shared thread's cards, each field named with the member who set it, by their page or by their Aqua; a card there asks nobody, and an edit there names its base. Put cards in a shared thread only when the person asks. act is a thread's canvas's answer, dismissal or change of a card. In the person's own thread Aqua is told of each, but of a change of params alone, which Aqua reads with the card; in a shared thread Aqua is told of a canvas's change, whoever made it, only while the person's \"Tell my Aqua about state changes\" is on, off until the person turns it on.",
+        "A thread's cards: put writes and changes cards, a group and the cards inside it among them; read lists the open cards, the waiting ones first, or answers one card whole. With thread, put and read reach a shared thread's cards, each field named with the member who set it, by their page or by their Aqua; a card there asks nobody, and an edit there names its base. Put cards in a shared thread only when the person asks. act is a thread's canvas's answer, dismissal or change of a card. In the person's own thread Aqua is told of each, but of a change of params alone, which Aqua reads with the card; in a shared thread Aqua is told of a canvas's change, whoever made it, only while the person's \"Tell my Aqua when a card or the canvas changes\" is on, off until the person turns it on.",
       title: "Cards"
     )
   end
@@ -312,13 +312,7 @@ defmodule Aqua.Providers.Card do
   # rule; any other thread named, the turn's own among them, is not found.
   defp put_target(_ctx, _turn, nil), do: {:ok, :own}
 
-  defp put_target(ctx, turn, id) when is_binary(id) do
-    case Aqua.Providers.Thread.seated(ctx, turn, id) do
-      :ok -> {:ok, {:shared, id}}
-      {:error, {:not_found, _what, _id}} -> {:error, {:not_found, "thread", id}}
-      {:error, reason} -> {:error, turn_refusal(reason)}
-    end
-  end
+  defp put_target(ctx, turn, id) when is_binary(id), do: shared_target(ctx, turn, id)
 
   # A card in a shared thread asks nobody (decisions.md §19): a card waits
   # on one person, so a question for the person goes to their own thread,
@@ -363,8 +357,19 @@ defmodule Aqua.Providers.Card do
     actor = Context.actor(ctx)
 
     case Arca.ThreadStorage.get(actor, id) do
-      {:error, :not_found} -> {:ok, {:shared, id}}
+      {:error, :not_found} -> shared_target(ctx, turn, id)
       {:ok, named} -> own_target(actor, turn, named, id)
+      {:error, reason} -> {:error, turn_refusal(reason)}
+    end
+  end
+
+  # The shared thread a read or a put names, under
+  # `Aqua.Providers.Thread.seated/3`'s one rule: in a turn asked beside a
+  # chat, that chat alone; one without the person's seat is not found.
+  defp shared_target(ctx, turn, id) do
+    case Aqua.Providers.Thread.seated(ctx, turn, id) do
+      :ok -> {:ok, {:shared, id}}
+      {:error, {:not_found, _what, _id}} -> {:error, {:not_found, "thread", id}}
       {:error, reason} -> {:error, turn_refusal(reason)}
     end
   end

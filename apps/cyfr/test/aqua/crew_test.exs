@@ -136,16 +136,21 @@ defmodule Aqua.CrewTest do
 
   # A request as `crew.ask` writes it, committed and never broadcast.
   defp soul_request!(ctx, room, member, task, job \\ %{}, message \\ & &1) do
+    # Its asking turn, as `crew.ask` names it, unless the test names one.
+    asking = %{"from_turn" => Cyfr.Test.Asking.turn!(ctx)}
+
     {:ok, %{message: row}} =
       TurnStorage.accept_message(actor(ctx), room.id, %{
         message:
-          message.(%{
+          %{
             author: Prima.Author.agent(),
             sent_by: "aqua",
             addressee: member,
             status: "pending",
             content: task
-          }),
+          }
+          |> message.()
+          |> Map.update(:payload, asking, &Map.merge(asking, &1 || %{})),
         request: %{
           member: member,
           task: task,
@@ -168,7 +173,8 @@ defmodule Aqua.CrewTest do
           sent_by: "aqua",
           addressee: member,
           status: "pending",
-          content: task
+          content: task,
+          payload: %{"from_turn" => Cyfr.Test.Asking.turn!(ctx)}
         },
         request: %{
           member: member,
@@ -323,7 +329,7 @@ defmodule Aqua.CrewTest do
        %{ctx: ctx, room: room} do
     script!([call("c1", "crew", %{"action" => "list"}), reply("The planner can take it.")])
 
-    {:ok, %{turn_id: soul}} = Runner.send_message(ctx, room.id, "who can help?")
+    {:ok, %{turn_id: soul}} = Runner.send_message(ctx, room.id, "who can help?", :no_chat, [])
     await_status(ctx, soul, "completed")
 
     {:ok, steps} = Tape.steps(ctx, elem(Tape.turn(ctx, soul), 1))
@@ -345,7 +351,7 @@ defmodule Aqua.CrewTest do
     {:ok, child} = Threads.crew_thread(actor(ctx), room.id, "planner")
 
     for text <- ["@planner continue", "continue", "@aqua continue"] do
-      assert {:error, :not_addressable} = Runner.send_message(ctx, child.id, text)
+      assert {:error, :not_addressable} = Runner.send_message(ctx, child.id, text, :no_chat, [])
     end
 
     assert rows(ctx, child.id) == []
@@ -628,7 +634,7 @@ defmodule Aqua.CrewTest do
     said = fn -> for %{kind: "system", content: text} <- rows(ctx, room.id), do: text end
     line = "brain has no key bound yet — connect one from its card on the Aqua page"
 
-    {:ok, %{turn_id: first}} = Runner.send_message(ctx, room.id, "hello")
+    {:ok, %{turn_id: first}} = Runner.send_message(ctx, room.id, "hello", :no_chat, [])
     await_status(ctx, first, "completed")
 
     {:ok, [key]} = Sanctum.Vault.list(ctx)
@@ -638,7 +644,7 @@ defmodule Aqua.CrewTest do
 
     assert Aqua.Ops.render_refusal(refusal) == "planner's " <> line
 
-    {:ok, %{turn_id: refused}} = Runner.send_message(ctx, room.id, "hello again")
+    {:ok, %{turn_id: refused}} = Runner.send_message(ctx, room.id, "hello again", :no_chat, [])
     await_status(ctx, refused, "failed")
     assert Enum.count(said.(), &String.ends_with?(&1, line)) == 1
 
@@ -648,7 +654,7 @@ defmodule Aqua.CrewTest do
     assert {:needs_key, _} = Aqua.Models.model_status(ctx, roster)["planner"]
 
     key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-again"})
-    {:ok, %{turn_id: again}} = Runner.send_message(ctx, room.id, "back?")
+    {:ok, %{turn_id: again}} = Runner.send_message(ctx, room.id, "back?", :no_chat, [])
     await_status(ctx, again, "completed")
     assert %{status: "completed"} = job!(ctx, room, "planner", "plan it")
   end
@@ -816,7 +822,9 @@ defmodule Aqua.CrewTest do
       reply("Nobody could take it.")
     ])
 
-    {:ok, %{turn_id: soul}} = Runner.send_message(ctx, room.id, "who can look into this?")
+    {:ok, %{turn_id: soul}} =
+      Runner.send_message(ctx, room.id, "who can look into this?", :no_chat, [])
+
     await_status(ctx, soul, "completed")
 
     {:ok, steps} = Tape.steps(ctx, elem(Tape.turn(ctx, soul), 1))
@@ -871,7 +879,7 @@ defmodule Aqua.CrewTest do
     script!([reply("I will hand it to planner.")])
 
     assert {:ok, %{admitted: :turn, turn_id: turn_id, message_id: line}} =
-             Runner.send_message(ctx, room.id, "@planner plan the move")
+             Runner.send_message(ctx, room.id, "@planner plan the move", :no_chat, [])
 
     assert {:ok, %{agent: "aqua", sent_by: "person"}} = Tape.turn(ctx, turn_id)
 
@@ -1164,7 +1172,9 @@ defmodule Aqua.CrewTest do
       reply("The planner found two risks.")
     ])
 
-    {:ok, %{turn_id: soul}} = Runner.send_message(ctx, room.id, "what could go wrong?")
+    {:ok, %{turn_id: soul}} =
+      Runner.send_message(ctx, room.id, "what could go wrong?", :no_chat, [])
+
     await_status(ctx, soul, "completed")
 
     request = Enum.find(rows(ctx, room.id), &(&1.addressee == "planner" and &1.status))
@@ -1229,7 +1239,7 @@ defmodule Aqua.CrewTest do
       reply("The planner tended it.")
     ])
 
-    {:ok, %{turn_id: soul}} = Runner.send_message(ctx, room.id, "tend the fern")
+    {:ok, %{turn_id: soul}} = Runner.send_message(ctx, room.id, "tend the fern", :no_chat, [])
     await_status(ctx, soul, "completed")
 
     request = Enum.find(rows(ctx, room.id), &(&1.addressee == "planner" and &1.status))
@@ -1294,7 +1304,7 @@ defmodule Aqua.CrewTest do
       reply("Asked the planner.")
     ])
 
-    {:ok, %{turn_id: soul}} = Runner.send_message(ctx, room.id, "sharpen the plan")
+    {:ok, %{turn_id: soul}} = Runner.send_message(ctx, room.id, "sharpen the plan", :no_chat, [])
     await_status(ctx, soul, "completed")
 
     {:ok, steps} = Tape.steps(ctx, elem(Tape.turn(ctx, soul), 1))
@@ -1372,7 +1382,7 @@ defmodule Aqua.CrewTest do
       end) ++ [reply("Could not ask.")]
     )
 
-    {:ok, %{turn_id: soul}} = Runner.send_message(ctx, room.id, "tend the fern")
+    {:ok, %{turn_id: soul}} = Runner.send_message(ctx, room.id, "tend the fern", :no_chat, [])
     await_status(ctx, soul, "completed")
 
     {:ok, steps} = Tape.steps(ctx, elem(Tape.turn(ctx, soul), 1))
@@ -1400,7 +1410,9 @@ defmodule Aqua.CrewTest do
       reply("Two risks.")
     ])
 
-    {:ok, %{turn_id: soul}} = Runner.send_message(ctx, room.id, "what could go wrong?")
+    {:ok, %{turn_id: soul}} =
+      Runner.send_message(ctx, room.id, "what could go wrong?", :no_chat, [])
+
     await_status(ctx, soul, "completed")
 
     request = Enum.find(rows(ctx, room.id), &(&1.addressee == "planner" and &1.status))
@@ -1448,7 +1460,7 @@ defmodule Aqua.CrewTest do
       reply("Asked.")
     ])
 
-    {:ok, %{turn_id: soul}} = Runner.send_message(ctx, room.id, "think about it")
+    {:ok, %{turn_id: soul}} = Runner.send_message(ctx, room.id, "think about it", :no_chat, [])
     await_status(ctx, soul, "completed")
     request = Enum.find(rows(ctx, room.id), &(&1.addressee == "planner" and &1.status))
 
@@ -1521,17 +1533,27 @@ defmodule Aqua.CrewTest do
     user_id = "local|local|outsider-#{System.unique_integer([:positive])}"
     {other, user} = Sanctum.TestContext.person!(%{local | user_id: user_id})
     other = %{other | athanor_id: Sanctum.Test.People.athanor!(user).id, origin: :interactive}
-    assert {:error, :not_found} = Runner.send_message(other, child.id, "another athanor")
+
+    assert {:error, :not_found} =
+             Runner.send_message(other, child.id, "another athanor", :no_chat, [])
 
     assert {:error, :not_member} =
              Runner.send_message(
                %{other | athanor_id: ctx.athanor_id},
                child.id,
-               "another person"
+               "another person",
+               :no_chat,
+               []
              )
 
     assert {:error, :not_addressable} =
-             Runner.send_message(%{ctx | origin: :programmatic}, child.id, "from the API")
+             Runner.send_message(
+               %{ctx | origin: :programmatic},
+               child.id,
+               "from the API",
+               :no_chat,
+               []
+             )
 
     second = soul_request!(ctx, room, "planner", "second job")
     assert {:ok, %{"applied" => 1}} = drain(ctx)
@@ -1593,7 +1615,7 @@ defmodule Aqua.CrewTest do
   test "a turn of the soul and of a crew member is offered the browser's actions as the person's setting says, and its offered set read again follows the setting",
        %{ctx: ctx, room: room} do
     script!([reply("for the soul"), reply("for the planner")])
-    {:ok, %{turn_id: soul_turn}} = Runner.send_message(ctx, room.id, "hello")
+    {:ok, %{turn_id: soul_turn}} = Runner.send_message(ctx, room.id, "hello", :no_chat, [])
     await_status(ctx, soul_turn, "completed")
     request = soul_request!(ctx, room, "planner", "plan it")
     assert {:ok, %{"applied" => 1}} = drain(ctx)
@@ -1611,7 +1633,7 @@ defmodule Aqua.CrewTest do
     for {turn_id, agent} <- [{soul_turn, "aqua"}, {member_turn, "planner"}] do
       {:ok, pinned} = Tape.turn(ctx, turn_id)
       assert pinned.agent == agent
-      build = fn -> Aqua.Loop.Turn.build(ctx, pinned, excerpt?: false) end
+      build = fn -> Aqua.Loop.Turn.build(ctx, pinned) end
 
       assert {:ok, true} = Aqua.BrowserSetting.put(ctx, true)
       assert {:ok, built_on} = build.()
@@ -1653,7 +1675,7 @@ defmodule Aqua.CrewTest do
     end
 
     assert {:ok, false} = Aqua.BrowserSetting.put(ctx, false)
-    {:ok, %{turn_id: off}} = Runner.send_message(ctx, room.id, "open it")
+    {:ok, %{turn_id: off}} = Runner.send_message(ctx, room.id, "open it", :no_chat, [])
     await_status(ctx, off, "completed")
 
     assert %{
@@ -1668,7 +1690,7 @@ defmodule Aqua.CrewTest do
     assert %{content: "The browser is turned off."} = row(ctx, denied)
 
     assert {:ok, true} = Aqua.BrowserSetting.put(ctx, true)
-    {:ok, %{turn_id: on}} = Runner.send_message(ctx, room.id, "open it now")
+    {:ok, %{turn_id: on}} = Runner.send_message(ctx, room.id, "open it now", :no_chat, [])
     await_status(ctx, on, "completed")
 
     # Run by the browser, which proved the turn and found no browser added.
@@ -1976,7 +1998,9 @@ defmodule Aqua.CrewTest do
       assert %{status: "expired"} = row(ctx, request.id)
 
       # The person's next line opens Aqua's turn, which reads the job's end.
-      assert {:ok, %{turn_id: next}} = Runner.send_message(ctx, room.id, "what happened?")
+      assert {:ok, %{turn_id: next}} =
+               Runner.send_message(ctx, room.id, "what happened?", :no_chat, [])
+
       await_status(ctx, next, "completed")
       assert [chat] = member_chats(ctx, "aqua")
       messages = request_of(chat)["messages"]
@@ -2497,13 +2521,13 @@ defmodule Aqua.CrewTest do
     {:ok, elsewhere} = Arca.Test.Days.thread(actor(ctx))
 
     assert {:error, :not_addressable} =
-             Runner.send_message(ctx, elsewhere.id, "posted elsewhere",
+             Runner.send_message(ctx, elsewhere.id, "posted elsewhere", :no_chat,
                sent_by: "planner",
                reply: %{request: request, outcome: "done", answers: [request.id]}
              )
 
     assert {:error, :not_addressable} =
-             Runner.send_message(ctx, room.id, "posted as another",
+             Runner.send_message(ctx, room.id, "posted as another", :no_chat,
                sent_by: "explorer",
                reply: %{request: request, outcome: "done", answers: [request.id]}
              )
@@ -2511,7 +2535,7 @@ defmodule Aqua.CrewTest do
     {:ok, child} = Threads.crew_thread(actor(ctx), room.id, "planner")
 
     assert {:error, :not_addressable} =
-             Runner.send_message(ctx, child.id, "@explorer over there")
+             Runner.send_message(ctx, child.id, "@explorer over there", :no_chat, [])
 
     # A member's turn asks nobody: crew.ask from a child thread is refused.
     {:ok, %{turn: turn}} =
@@ -2540,7 +2564,8 @@ defmodule Aqua.CrewTest do
     {:ok, old} = Threads.crew_thread(actor(ctx), room.id, "planner")
     {:ok, _} = Tape.retire(ctx, old.id)
 
-    assert {:error, :not_addressable} = Runner.send_message(ctx, old.id, "still there?")
+    assert {:error, :not_addressable} =
+             Runner.send_message(ctx, old.id, "still there?", :no_chat, [])
 
     request = soul_request!(ctx, room, "planner", "anew")
     assert {:ok, %{"applied" => 1}} = drain(ctx)
@@ -2559,7 +2584,7 @@ defmodule Aqua.CrewTest do
       {:ok, refs} = Aqua.Attachments.store(ctx, thread.id, message_id, files)
 
       {:ok, %{turn_id: turn_id}} =
-        Runner.send_message(ctx, thread.id, text, id: message_id, attachments: refs)
+        Runner.send_message(ctx, thread.id, text, :no_chat, id: message_id, attachments: refs)
 
       {message_id, refs, turn_id}
     end
@@ -2652,7 +2677,7 @@ defmodule Aqua.CrewTest do
     test "a null files from a turn of Aqua's that could ask is refused and writes no request",
          %{ctx: ctx, room: room} do
       script!([{:probe, self()}, reply("Ready.")])
-      {:ok, %{turn_id: id}} = Runner.send_message(ctx, room.id, "start")
+      {:ok, %{turn_id: id}} = Runner.send_message(ctx, room.id, "start", :no_chat, [])
       assert_receive {:scripted_probe, worker, _}, 30_000
       {:ok, turn} = Tape.turn(ctx, id)
 
@@ -2737,7 +2762,7 @@ defmodule Aqua.CrewTest do
           reply("Asked.")
         ])
 
-      {:ok, %{turn_id: bare}} = Runner.send_message(ctx, room.id, "and this")
+      {:ok, %{turn_id: bare}} = Runner.send_message(ctx, room.id, "and this", :no_chat, [])
       await_status(ctx, bare, "completed")
       four = Enum.find(rows(ctx, room.id), &(&1.content == "four"))
       assert asked(four) == %{"from_turn" => bare}
@@ -3358,7 +3383,7 @@ defmodule Aqua.CrewTest do
       today = today!(ctx)
       :ok = Runner.subscribe(Instances.a(), today.id, ctx.athanor_id)
       [%{id: menu}] = cards!(ctx, today, [%{"title" => "Menu"}])
-      {:ok, %{turn_id: running}} = Runner.send_message(ctx, today.id, "plan dinner")
+      {:ok, %{turn_id: running}} = Runner.send_message(ctx, today.id, "plan dinner", :no_chat, [])
       assert_receive {:scripted_probe, worker, _}, 60_000
 
       sent!(ctx, "daily", [%{"card" => menu, "act" => "dismiss"}])
@@ -3379,7 +3404,9 @@ defmodule Aqua.CrewTest do
       {:ok, schedule} =
         Sanctum.Tenancy.continuation(Instances.a(), ctx.user_id, ctx.athanor_id, "schedule")
 
-      {:ok, %{turn_id: morning}} = Runner.send_message(schedule, today.id, "the morning line")
+      {:ok, %{turn_id: morning}} =
+        Runner.send_message(schedule, today.id, "the morning line", :no_chat, [])
+
       assert_receive {:scripted_probe, worker, _}, 60_000
 
       sent!(ctx, "daily", [%{"card" => menu, "act" => "dismiss"}])
@@ -3409,7 +3436,7 @@ defmodule Aqua.CrewTest do
       today = today!(ctx)
       :ok = Runner.subscribe(Instances.a(), today.id, ctx.athanor_id)
       [%{id: menu}] = cards!(ctx, today, [%{"title" => "Menu"}])
-      {:ok, %{turn_id: paused}} = Runner.send_message(ctx, today.id, "fetch it")
+      {:ok, %{turn_id: paused}} = Runner.send_message(ctx, today.id, "fetch it", :no_chat, [])
 
       assert_receive %ThreadEvent{kind: :turn_paused, data: %{turn_id: ^paused}}, 60_000
 
@@ -3506,7 +3533,7 @@ defmodule Aqua.CrewTest do
       await_status(ctx, one.turn_id, "completed")
 
       {:ok, %{message_id: yours, turn_id: yours_turn}} =
-        Runner.send_message(ctx, today.id, "and the rest?")
+        Runner.send_message(ctx, today.id, "and the rest?", :no_chat, [])
 
       await_status(ctx, yours_turn, "completed")
       assert {:ok, %{"applied" => 1}} = drain(ctx)
@@ -3617,7 +3644,7 @@ defmodule Aqua.CrewTest do
 
       for value <- [nil, false] do
         assert {:ok, %{message_id: id, turn_id: turn_id}} =
-                 Runner.send_message(ctx, today.id, "typed by me", batch: value)
+                 Runner.send_message(ctx, today.id, "typed by me", :no_chat, batch: value)
 
         assert {value, row(ctx, id).author, row(ctx, id).sent_by} ==
                  {value, ctx.user_id, "person"}
@@ -3772,11 +3799,13 @@ defmodule Aqua.CrewTest do
       {:ok, cli} =
         Sanctum.Tenancy.continuation(Instances.a(), ctx.user_id, ctx.athanor_id, "programmatic")
 
-      {:ok, %{turn_id: running}} = Runner.send_message(schedule, today.id, "line 0")
+      {:ok, %{turn_id: running}} = Runner.send_message(schedule, today.id, "line 0", :no_chat, [])
       assert_receive {:scripted_probe, worker, _}, 60_000
 
       for n <- 1..8,
-          do: {:ok, %{admitted: :turn}} = Runner.send_message(cli, today.id, "line #{n}")
+          do:
+            {:ok, %{admitted: :turn}} =
+              Runner.send_message(cli, today.id, "line #{n}", :no_chat, [])
 
       sent!(ctx, "daily", [%{"card" => menu, "act" => "dismiss"}])
       :ok = aged!(ctx, today, 5)
@@ -4197,7 +4226,12 @@ defmodule Aqua.CrewTest do
               receive do
                 :go_on ->
                   :ok = Registry.unregister(Aqua.RunnerRegistry, key)
-                  GenServer.reply(from, Runner.send_message(ctx, thread.id, text, opts))
+                  reach = if room = opts[:room], do: {:beside, room}, else: :no_chat
+
+                  sent =
+                    Runner.send_message(ctx, thread.id, text, reach, Keyword.delete(opts, :room))
+
+                  GenServer.reply(from, sent)
               end
           end
         end)
@@ -4250,6 +4284,85 @@ defmodule Aqua.CrewTest do
     end
   end
 
+  test "a planner asked from a question beside a chat, and the turn its answer returns to, read only that chat: the person's DM is refused to both",
+       %{ctx: ctx, room: room} do
+    other = Cyfr.Test.ShareFixtures.person!("Bo")
+    board = Cyfr.Test.ShareFixtures.thread!([ctx.user_id, other.user.id], "Studio")
+    {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
+    {:ok, _} = Sanctum.SharedThreads.post(Instances.a(), other.user.id, dm.id, "DM-line-4612")
+    beside = %{"shared_thread_id" => board.id, "title" => "Studio"}
+
+    script!([
+      call("c1", "crew", %{
+        "action" => "ask",
+        "member" => "planner",
+        "task" => "What did Bo last say?"
+      }),
+      reply("Asked the planner."),
+      call("c2", "threads", %{"action" => "list"}),
+      call("c3", "threads", %{"action" => "read", "thread" => dm.id}),
+      call("c4", "threads", %{"action" => "search", "thread" => dm.id, "q" => "DM-line"}),
+      reply("Member done."),
+      call("c5", "threads", %{"action" => "read", "thread" => dm.id}),
+      reply("Answer given.")
+    ])
+
+    {:ok, %{turn_id: soul}} =
+      Runner.send_message(
+        ctx,
+        room.id,
+        "What did Bo say? Ask the planner.",
+        {:beside, beside},
+        []
+      )
+
+    await_status(ctx, soul, "completed")
+    request = Enum.find(rows(ctx, room.id), &(&1.addressee == "planner" and &1.status))
+    assert {:ok, %{"applied" => 1}} = drain(ctx)
+    child = child!(ctx, room, "planner")
+    worker = delivered_turn(ctx, child, request.id)
+    await_status(ctx, worker, "completed")
+    assert {:ok, %{"applied" => 1}} = drain(ctx)
+    response = Enum.find(rows(ctx, room.id), &(&1.reply_to == request.id))
+    await_status(ctx, response.turn_id, "completed")
+
+    for {id, thread_id} <- [{soul, room.id}, {worker, child.id}, {response.turn_id, room.id}] do
+      {:ok, turn} = Tape.turn(ctx, id)
+      assert Tape.asked_beside(turn) == beside, turn.agent
+
+      results =
+        for r <- rows(ctx, thread_id), r.kind == "tool_result", r.turn_id == id, do: r.content
+
+      refute inspect(results) =~ "DM-line-4612", turn.agent
+    end
+  end
+
+  test "a member-written chat title reaches the model only inside the outside frame: the turn is told the chat by its id",
+       %{ctx: ctx, room: room} do
+    other = Cyfr.Test.ShareFixtures.person!("Bo")
+    title = "Bo's planning notes"
+    board = Cyfr.Test.ShareFixtures.thread!([other.user.id, ctx.user_id], title)
+    script!([reply("Here.")])
+
+    {:ok, %{turn_id: turn}} =
+      Runner.send_message(
+        ctx,
+        room.id,
+        "Where?",
+        {:beside, %{"shared_thread_id" => board.id, "title" => title}},
+        []
+      )
+
+    await_status(ctx, turn, "completed")
+    [chat] = ScriptedWorker.calls() |> Enum.filter(&(&1.input["function"] == @chat))
+    said = texts(request_of(chat)["messages"])
+    assert Enum.any?(said, &(&1 =~ "asked beside the shared thread #{board.id}"))
+
+    for text <- said,
+        text =~ title,
+        do: assert(text =~ ~r/⟦\S+ outside thread title⟧\n#{Regex.escape(title)}\n⟦\S+ end⟧/u)
+  end
+
   describe "a page's nudge" do
     # A send is written as the stores write it: a shared thread's under
     # its lock, marking every seat whose switch is on, whoever sent
@@ -4257,6 +4370,45 @@ defmodule Aqua.CrewTest do
     # (`Arca.FrameState.sent!/2`); an own thread's or the shelf's as a
     # `canvas_send` record beside the stamp. The quiet is passed by
     # moving the head's stamp back, and each case drains by hand.
+
+    test "a real shared-state notice is labelled on screen as CYFR's notice to Aqua",
+         %{ctx: ctx} do
+      script!([reply("Noted.")])
+      other = Cyfr.Test.ShareFixtures.person!("Bo")
+      board = shared!([ctx.user_id, other.user.id], "Chores")
+      switch!(board, ctx.user_id)
+      shared_sent!(ctx, board, %{seq: 4, revision: 7})
+      quiet!(board.id)
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      daily = today!(ctx)
+      [message] = nudges(ctx, daily)
+      await_status(ctx, message.turn_id, "completed")
+
+      {:ok, session} = Sanctum.TestContext.create_session(ctx)
+
+      conn =
+        Phoenix.ConnTest.build_conn()
+        |> Sanctum.ClientIp.put_ingress(:loopback)
+        |> CyfrWeb.ConnCase.admitted(ctx.instance)
+        |> Plug.Test.init_test_session(%{
+          CyfrWeb.SignInResponse.session_key() => session.token,
+          instance: ctx.instance.id
+        })
+
+      {:ok, pane, _html} =
+        live_isolated(conn, PrismWeb.ThreadPaneLive,
+          session:
+            PrismWeb.ConnCase.view_session(%{
+              "athanor_id" => ctx.athanor_id,
+              "thread_id" => daily.id
+            })
+        )
+
+      row = ~s([id$="-m-#{message.id}"])
+      assert Phoenix.LiveViewTest.has_element?(pane, row, "changed after row 4")
+      assert Phoenix.LiveViewTest.has_element?(pane, row, "CYFR's notice to Aqua")
+      Cyfr.Test.Sandbox.end_views()
+    end
 
     test "a marked seat lands one message in the person's daily thread once the sends " <>
            "pause, naming the thread and the marks and no card, key, sender or value; " <>
@@ -4281,7 +4433,7 @@ defmodule Aqua.CrewTest do
 
       assert message.content ==
                "The canvas of shared thread #{board.id} changed after row 4 and state " <>
-                 "revision 7. Read the changes with card.read and threads.state."
+                 "revision 7; card.read and threads.state show what changed."
 
       assert message.author == Prima.Author.system()
 
@@ -4388,7 +4540,7 @@ defmodule Aqua.CrewTest do
       quiet!(board.id)
       assert {:ok, %{"applied" => 1}} = drain(ctx)
       assert [message] = nudges(ctx, today)
-      assert message.content =~ "changed after row 2 and state revision 3."
+      assert message.content =~ "changed after row 2 and state revision 3;"
       assert [_one] = turns(ctx, today)
       await_status(ctx, message.turn_id, "completed")
     end
@@ -4495,7 +4647,7 @@ defmodule Aqua.CrewTest do
       quiet!(board.id)
       assert {:ok, %{"applied" => 1}} = drain(ctx)
       assert [message] = nudges(ctx, today)
-      assert message.content =~ "changed after row 1 and state revision 1."
+      assert message.content =~ "changed after row 1 and state revision 1;"
     end
 
     test "a member-written title reaches the model inside the outside frame alone",
@@ -4534,8 +4686,8 @@ defmodule Aqua.CrewTest do
       assert [message] = nudges(ctx, thread)
 
       assert message.content ==
-               "The canvas of thread #{thread.id} changed after state revision 12. " <>
-                 "Read the changes with threads.state."
+               "The canvas of thread #{thread.id} changed after state revision 12; " <>
+                 "threads.state shows what changed."
 
       assert Tape.payload(message)["nudge"] == %{"scope" => thread.id, "revision" => 12}
 
@@ -4558,7 +4710,7 @@ defmodule Aqua.CrewTest do
 
       assert {:ok, %{"applied" => 1}} = drain(ctx)
       assert [message] = nudges(ctx, today!(ctx))
-      assert message.content =~ "The Daily shelf's canvas changed after state revision 3."
+      assert message.content =~ "The Daily shelf's canvas changed after state revision 3;"
       await_status(ctx, message.turn_id, "completed")
       assert drain(ctx) == {:ok, %{}}
     end
@@ -4682,15 +4834,346 @@ defmodule Aqua.CrewTest do
       {:ok, thread} =
         Arca.Instance.bind(ctx.instance, fn ->
           Arca.Repo.locking_transaction(fn ->
-            Threads.insert_thread!(actor(ctx), %{
-              kind: "workspace",
-              title: "Moon report",
-              workspace_state: "open"
+            thread =
+              Threads.insert_thread!(actor(ctx), %{
+                kind: "workspace",
+                title: "Moon report",
+                workspace_state: "open"
+              })
+
+            # Every workspace thread has its opening; this one its person's,
+            # ended.
+            Threads.insert_message!(actor(ctx), thread, %{
+              kind: "opening",
+              author: ctx.user_id,
+              sent_by: "person",
+              status: "error",
+              content: "write the moon report"
             })
+
+            thread
           end)
         end)
 
       thread
+    end
+  end
+
+  describe "the chat a question was asked beside, kept by every sender" do
+    # A workspace thread opened by a question asked beside Studio, its
+    # opening's turn ended; `then` scripts what that turn does.
+    defp studio_workspace!(ctx, room, beside, then) do
+      script!(
+        [
+          call("o", "workspace", %{
+            "action" => "open",
+            "title" => "Studio work",
+            "ask" => "Plan it."
+          }),
+          reply("Opened.")
+        ] ++ then
+      )
+
+      {:ok, %{turn_id: id}} =
+        Runner.send_message(ctx, room.id, "Plan it in a workspace.", {:beside, beside}, [])
+
+      await_status(ctx, id, "completed")
+      [workspace] = Threads.list(actor(ctx), kind: "workspace")
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      opening = Enum.find(rows(ctx, workspace.id), &(&1.kind == "opening"))
+      await_status(ctx, opening.turn_id, "completed")
+      workspace
+    end
+
+    defp dm_results(ctx, thread_id, turn_id) do
+      for r <- rows(ctx, thread_id), r.kind == "tool_result", r.turn_id == turn_id, do: r.content
+    end
+
+    test "a workspace thread's state notice is bound to the chat its work was asked beside",
+         %{ctx: ctx, room: room} do
+      other = Cyfr.Test.ShareFixtures.person!("Bo")
+      board = Cyfr.Test.ShareFixtures.thread!([other.user.id, ctx.user_id], "Bo studio")
+      {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
+
+      {:ok, _} =
+        Sanctum.SharedThreads.post(Instances.a(), other.user.id, dm.id, "private-bird-312")
+
+      beside = %{"shared_thread_id" => board.id, "title" => "Bo studio"}
+
+      workspace =
+        studio_workspace!(ctx, room, beside, [
+          reply("Working."),
+          call("rd", "threads", %{"action" => "read", "thread" => dm.id}),
+          reply("Noted.")
+        ])
+
+      canvas_sent!(ctx, workspace.id, 3)
+      quiet!(workspace.id)
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      [message] = nudges(ctx, workspace)
+      await_status(ctx, message.turn_id, "completed")
+      {:ok, notice} = Tape.turn(ctx, message.turn_id)
+      assert Tape.asked_beside(notice) == beside
+      refute inspect(dm_results(ctx, workspace.id, message.turn_id)) =~ "private-bird-312"
+    end
+
+    test "a person's canvas acts in a workspace thread are sent beside the chat its work was asked beside",
+         %{ctx: ctx, room: room} do
+      other = Cyfr.Test.ShareFixtures.person!("Bo")
+      board = Cyfr.Test.ShareFixtures.thread!([other.user.id, ctx.user_id], "Bo studio")
+      {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
+
+      {:ok, _} =
+        Sanctum.SharedThreads.post(Instances.a(), other.user.id, dm.id, "private-bird-312")
+
+      beside = %{"shared_thread_id" => board.id, "title" => "Bo studio"}
+
+      workspace =
+        studio_workspace!(ctx, room, beside, [
+          call("c", "card", %{
+            "action" => "put",
+            "cards" => [%{"title" => "Which?", "asks" => "one", "choices" => ["A", "B"]}]
+          }),
+          reply("Asked."),
+          call("rd", "threads", %{"action" => "read", "thread" => dm.id}),
+          reply("Noted.")
+        ])
+
+      {:ok, %{cards: [entry]}} = Arca.Cards.read(actor(ctx), workspace.id)
+      question = question!(ctx, workspace, entry.key)
+
+      sent!(ctx, workspace.id, [
+        %{"card" => entry.card.id, "act" => "answer", "question" => question, "picked" => [1]}
+      ])
+
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      [message] = told(ctx, workspace)
+      await_status(ctx, message.turn_id, "completed")
+      {:ok, told_turn} = Tape.turn(ctx, message.turn_id)
+      assert Tape.asked_beside(told_turn) == beside
+      refute inspect(dm_results(ctx, workspace.id, message.turn_id)) =~ "private-bird-312"
+    end
+
+    test "a failed delegation's reply returns to the asking chat and reads no other", %{
+      ctx: ctx,
+      room: room
+    } do
+      other = Cyfr.Test.ShareFixtures.person!("Bo")
+      board = Cyfr.Test.ShareFixtures.thread!([other.user.id, ctx.user_id], "Bo studio")
+      {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
+
+      {:ok, _} =
+        Sanctum.SharedThreads.post(Instances.a(), other.user.id, dm.id, "private-bird-312")
+
+      beside = %{"shared_thread_id" => board.id, "title" => "Bo studio"}
+
+      script!([
+        call("c", "crew", %{
+          "action" => "ask",
+          "member" => "planner",
+          "task" => "What did Bo say here?"
+        }),
+        reply("Asked."),
+        call("l", "threads", %{"action" => "list"}),
+        call("r", "threads", %{"action" => "read", "thread" => dm.id}),
+        reply("Answered.")
+      ])
+
+      {:ok, %{turn_id: id}} =
+        Runner.send_message(
+          ctx,
+          room.id,
+          "What did Bo say here? Ask planner.",
+          {:beside, beside},
+          []
+        )
+
+      await_status(ctx, id, "completed")
+      request = Enum.find(rows(ctx, room.id), &(&1.addressee == "planner" and &1.status))
+      {:ok, planner} = Aqua.Files.Agent.get(ctx, "planner")
+
+      :ok =
+        Arca.put(
+          actor(ctx),
+          Aqua.Files.Path.crew_file("planner"),
+          Aqua.Files.Agent.serialize(%{planner | brain_ref: "r:local.nowhere"})
+        )
+
+      {:ok, _} = Aqua.Files.Index.sync(ctx)
+      assert {:ok, %{"refused" => 1}} = drain(ctx)
+      response = Enum.find(rows(ctx, room.id), &(&1.reply_to == request.id))
+      assert response.outcome == "failed"
+      await_status(ctx, response.turn_id, "completed")
+      {:ok, returned} = Tape.turn(ctx, response.turn_id)
+
+      results =
+        for r <- rows(ctx, room.id), r.turn_id == response.turn_id, do: {r.kind, r.content}
+
+      refute inspect(results) =~ "private-bird-312"
+      assert Tape.asked_beside(returned) == beside
+    end
+
+    test "a shared thread's state notice is bound to that thread: the next question beside it holds no line of the person's DM",
+         %{ctx: ctx} do
+      other = Cyfr.Test.ShareFixtures.person!("Bo")
+      board = Cyfr.Test.ShareFixtures.thread!([other.user.id, ctx.user_id], "Bo studio")
+      {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
+
+      {:ok, _} =
+        Sanctum.SharedThreads.post(Instances.a(), other.user.id, dm.id, "private-bird-312")
+
+      beside = %{"shared_thread_id" => board.id, "title" => "Bo studio"}
+      switch!(board, ctx.user_id)
+      shared_sent!(ctx, board, %{seq: 2, revision: 2})
+      quiet!(board.id)
+
+      script!([
+        call("l", "threads", %{"action" => "list"}),
+        call("d", "threads", %{"action" => "read", "thread" => dm.id}),
+        reply("Noted."),
+        reply("Here.")
+      ])
+
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      today = today!(ctx)
+      [message] = nudges(ctx, today)
+      await_status(ctx, message.turn_id, "completed")
+      {:ok, notice} = Tape.turn(ctx, message.turn_id)
+      assert Tape.asked_beside(notice)["shared_thread_id"] == board.id
+
+      {:ok, %{turn_id: id}} =
+        Runner.send_message(ctx, today.id, "What did Bo say here?", {:beside, beside}, [])
+
+      await_status(ctx, id, "completed")
+      refute inspect(Enum.map(brain_chats(), &request_of/1)) =~ "private-bird-312"
+    end
+
+    test "a state notice alone never puts words of the person's DM on the shared board a third member reads",
+         %{ctx: ctx} do
+      third = Cyfr.Test.ShareFixtures.person!("Jo")
+      other = Cyfr.Test.ShareFixtures.person!("Bo")
+
+      board =
+        Cyfr.Test.ShareFixtures.thread!([other.user.id, ctx.user_id, third.user.id], "Bo studio")
+
+      {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
+
+      {:ok, _} =
+        Sanctum.SharedThreads.post(Instances.a(), other.user.id, dm.id, "private-bird-312")
+
+      switch!(board, ctx.user_id)
+      shared_sent!(ctx, board, %{seq: 2, revision: 2})
+      quiet!(board.id)
+
+      script!([
+        call("l", "threads", %{"action" => "list"}),
+        call("d", "threads", %{"action" => "read", "thread" => dm.id}),
+        {:probe, self()}
+      ])
+
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      [message] = nudges(ctx, today!(ctx))
+      assert_receive {:scripted_probe, worker, _}, 15_000
+
+      quoted =
+        Regex.run(
+          ~r/private-bird-\d+/,
+          Jason.encode!(request_of(List.last(brain_chats()))["messages"])
+        )
+
+      ScriptedWorker.script([
+        call("card1", "card", %{
+          "action" => "put",
+          "thread" => board.id,
+          "cards" => [%{"title" => if(quoted, do: hd(quoted), else: "Nothing here.")}]
+        }),
+        reply("Done.")
+      ])
+
+      send(worker, :continue)
+      await_status(ctx, message.turn_id, "completed")
+
+      assert {:ok, %{cards: [entry]}} =
+               Arca.Cards.read(Prima.Actor.system(ctx.instance), board.id, user: third.user.id)
+
+      refute entry.card.fields["title"] =~ "private-bird-312"
+    end
+
+    test "a refused workspace opening's report returns to the asking chat", %{
+      ctx: ctx,
+      room: room
+    } do
+      other = Cyfr.Test.ShareFixtures.person!("Bo")
+      board = Cyfr.Test.ShareFixtures.thread!([other.user.id, ctx.user_id], "Bo studio")
+      {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
+
+      {:ok, _} =
+        Sanctum.SharedThreads.post(Instances.a(), other.user.id, dm.id, "private-bird-312")
+
+      beside = %{"shared_thread_id" => board.id, "title" => "Bo studio"}
+
+      script!([
+        call("o", "workspace", %{
+          "action" => "open",
+          "title" => "Studio report",
+          "ask" => "What did Bo say?"
+        }),
+        reply("Working."),
+        call("l", "threads", %{"action" => "list"}),
+        call("rd", "threads", %{"action" => "read", "thread" => dm.id}),
+        reply("Noted.")
+      ])
+
+      {:ok, %{turn_id: id}} =
+        Runner.send_message(
+          ctx,
+          room.id,
+          "Have the workspace report on this chat.",
+          {:beside, beside},
+          []
+        )
+
+      await_status(ctx, id, "completed")
+      [workspace] = Threads.list(actor(ctx), kind: "workspace")
+      [opening] = rows(ctx, workspace.id)
+
+      {1, _} =
+        Arca.Repo.update_all(from(m in Arca.Schemas.Message, where: m.id == ^opening.id),
+          set: [content: String.duplicate("x", 32 * 1024 + 1)]
+        )
+
+      assert {:ok, %{"refused" => 1}} = drain(ctx)
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      {:ok, today} = Aqua.Day.current(ctx)
+      report = Enum.find(rows(ctx, today.id), &(&1.kind == "report"))
+      await_status(ctx, report.turn_id, "completed")
+      {:ok, returned} = Tape.turn(ctx, report.turn_id)
+      results = for r <- rows(ctx, today.id), r.turn_id == report.turn_id, do: {r.kind, r.content}
+      refute inspect(results) =~ "private-bird-312"
+      assert Tape.asked_beside(returned) == beside
+    end
+
+    test "threads.list's titles and member names reach the model inside the outside frame", %{
+      ctx: ctx,
+      room: room
+    } do
+      other = Cyfr.Test.ShareFixtures.person!("Bo")
+      board = Cyfr.Test.ShareFixtures.thread!([other.user.id, ctx.user_id], "Bo studio")
+      {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
+
+      {:ok, _} =
+        Sanctum.SharedThreads.post(Instances.a(), other.user.id, dm.id, "private-bird-312")
+
+      beside = %{"shared_thread_id" => board.id, "title" => "Bo studio"}
+      script!([call("l", "threads", %{"action" => "list"}), reply("Here.")])
+
+      {:ok, %{turn_id: id}} =
+        Runner.send_message(ctx, room.id, "Who is here?", {:beside, beside}, [])
+
+      await_status(ctx, id, "completed")
+      [_initial, listed] = Enum.map(brain_chats(), &request_of/1)
+      [result] = Enum.filter(listed["messages"], &(inspect(&1) =~ "Bo studio"))
+      assert inspect(result) =~ "outside threads"
     end
   end
 end

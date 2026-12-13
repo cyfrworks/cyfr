@@ -70,7 +70,13 @@ defmodule Aqua.BrainMisfitTest do
     :ok = Runner.subscribe(Instances.a(), thread.id, ctx.athanor_id)
 
     assert {:ok, %{accepted: true, admitted: :turn, turn_id: turn_id}} =
-             Runner.send_message(%{ctx | origin: :interactive}, thread.id, "@aqua hello")
+             Runner.send_message(
+               %{ctx | origin: :interactive},
+               thread.id,
+               "@aqua hello",
+               :no_chat,
+               []
+             )
 
     await_turn(turn_id)
 

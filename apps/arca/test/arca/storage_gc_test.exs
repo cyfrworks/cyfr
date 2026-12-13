@@ -263,16 +263,17 @@ defmodule Arca.StorageGCTest do
   end
 
   # A writer that dies with its revision half staged: the draft held, the
-  # marker and one object under the prefix.
+  # marker and one object under the prefix. Killed outright: a raise or an
+  # exit would give the draft back on its way out.
   defp writer_dies_staging(actor, unit, tag) do
     Adapter.hook(fn op, _actor, path ->
       if op == :put and staged_object?(path) and List.last(path) == "b.txt",
-        do: exit(:writer_died),
+        do: Process.exit(self(), :kill),
         else: :pass
     end)
 
     {pid, ref} = spawn_monitor(fn -> commit(actor, unit, tag) end)
-    assert_receive {:DOWN, ^ref, :process, ^pid, :writer_died}, 30_000
+    assert_receive {:DOWN, ^ref, :process, ^pid, :killed}, 30_000
     Adapter.clear()
   end
 
@@ -360,7 +361,7 @@ defmodule Arca.StorageGCTest do
       unit: unit
     } do
       {root, key} = UnitLocator.unit_key(unit)
-      token = StorageUnits.new_writer_token()
+      {:ok, token} = StorageUnits.new_writer_token(actor, [])
       {:ok, draft} = StorageUnits.register_draft(actor, root, key, token)
       revision = lay_prefix(actor, unit, StorageUnits.new_revision(), "slow")
 
@@ -385,7 +386,7 @@ defmodule Arca.StorageGCTest do
   describe "a root that lands after the snapshot" do
     test "a commit: the prefix survives", %{actor: actor, unit: unit} do
       {root, key} = UnitLocator.unit_key(unit)
-      token = StorageUnits.new_writer_token()
+      {:ok, token} = StorageUnits.new_writer_token(actor, [])
       {:ok, draft} = StorageUnits.register_draft(actor, root, key, token)
       revision = lay_prefix(actor, unit, StorageUnits.new_revision(), "late")
       now = later(2 * @day)
@@ -412,7 +413,7 @@ defmodule Arca.StorageGCTest do
       unit: unit
     } do
       {root, key} = UnitLocator.unit_key(unit)
-      token = StorageUnits.new_writer_token()
+      {:ok, token} = StorageUnits.new_writer_token(actor, [])
       {:ok, draft} = StorageUnits.register_draft(actor, root, key, token)
       one = lay_prefix(actor, unit, StorageUnits.new_revision(), "one")
       begun_ago!(actor, unit, one, 3 * @day)
@@ -585,7 +586,7 @@ defmodule Arca.StorageGCTest do
   # ---------------------------------------------------------------------------
 
   describe "Arca.Overlay.repair_unit/2 beside the collector" do
-    test "releases the draft of a writer that died after its commit, once it has outlived its lifetime",
+    test "releases the draft of a writer of this server that died after its commit, at once",
          %{actor: actor, unit: unit} do
       commit_unreleased(actor, unit, "one")
       {:ok, %{current_revision: one}} = pointer(actor, unit)
@@ -595,10 +596,8 @@ defmodule Arca.StorageGCTest do
       assert Map.keys(staged(actor, unit)) == [one]
       assert %StorageUnit{draft_writer_token: "wrt_" <> _} = row(actor, unit)
 
-      # Inside the lifetime the draft is its holder's.
-      assert {:error, :stale_writer} = Arca.Overlay.repair_unit(actor, unit)
-
-      expire!(actor, unit)
+      # Well inside the lifetime: the dead writer was this server's own,
+      # which no live writer of it can be while repair holds the unit's lock.
       assert {:ok, :repaired} = Arca.Overlay.repair_unit(actor, unit)
 
       # Nothing moved: the revision is where it was, the pointer too.
@@ -872,7 +871,7 @@ defmodule Arca.StorageGCTest do
 
       # The other athanor's pointer names the revision this one staged.
       {root, key} = UnitLocator.unit_key(unit)
-      token = StorageUnits.new_writer_token()
+      {:ok, token} = StorageUnits.new_writer_token(other, [])
       {:ok, draft} = StorageUnits.register_draft(other, root, key, token)
 
       :committed =

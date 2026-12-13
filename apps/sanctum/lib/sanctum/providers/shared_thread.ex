@@ -50,7 +50,7 @@ defmodule Sanctum.Providers.SharedThread do
         op("people", "People of shared thread", [thread()], :read),
         op(
           "tell_aqua",
-          "Tell my Aqua about state changes",
+          "Tell my Aqua when a card or the canvas changes",
           [
             thread(),
             Arg.new("on", :boolean,
