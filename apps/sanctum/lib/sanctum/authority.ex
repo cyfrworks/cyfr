@@ -25,11 +25,7 @@ defmodule Sanctum.Authority do
       reservation row (`Arca.BudgetReservations`), which is the authority
       on what is in flight; the count on this node is a pre-check.
     * The charge rows held against that reservation, one per child or
-      call under a chain's attempt, which nothing above this module names:
-      `charge_identity/2` names a call's charge, `take_charge/5` takes its
-      row, refused with one mapping whoever takes it, `give_back_charge/3`
-      gives it back and `sweep_charges/1` reclaims what no live holder
-      will give back.
+      call under a chain's attempt, which nothing above this module names.
   """
 
   alias Prima.Authority
@@ -144,12 +140,7 @@ defmodule Sanctum.Authority do
   # Charge rows
   # ============================================================================
 
-  @typedoc """
-  What a refused charge answers, the same for a child and for a call:
-  the budget full, the authorizing attempt no longer holding its
-  execution, the reservation closed, this member's slot lost, an actor
-  the store finds no athanor for, or the store unable to answer.
-  """
+  @typedoc "What a refused charge answers, the same for a child and for a call."
   @type charge_refusal ::
           {:invoke_denied, :invoke_budget_exhausted | :stale_attempt | :reservation_released}
           | :control_plane_lost
@@ -167,9 +158,6 @@ defmodule Sanctum.Authority do
   @spec charge_identity(keyword(), String.t() | nil) :: keyword()
   def charge_identity(opts, attempt) when is_list(opts) do
     case {Keyword.get(opts, :charge), attempt} do
-      {%{id: _}, _} ->
-        opts
-
       {nil, attempt} when is_binary(attempt) ->
         Keyword.put(opts, :charge, %{
           id: Prima.UUID7.generate_id("chg"),
@@ -191,13 +179,11 @@ defmodule Sanctum.Authority do
   actor with no athanor, takes no row and answers `:ok`.
 
   A refused row gives back the slot the step took under `slot`, with its
-  guard, so the holder's later death gives back nothing twice, and
-  answers its `t:charge_refusal/0`: `{:invoke_denied, reason}` for a full
-  budget, a stale attempt or a closed reservation; `:control_plane_lost`
-  when the charge's transaction finds this member's slot lost, as
-  admission refuses a member that knew it; `:no_athanor`, its
-  credential's own refusal, when the store finds the actor no athanor;
-  `:unavailable` for any other failure of the store.
+  guard, so the holder's later death gives back nothing twice. A slot
+  lost under the charge's transaction is refused as admission refuses a
+  member that knew it (`:control_plane_lost`); an actor the store finds
+  no athanor for, as its credential (`:no_athanor`); any other failure of
+  the store, `:unavailable`.
   """
   @spec take_charge(
           Prima.Actor.t(),
