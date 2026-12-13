@@ -443,6 +443,27 @@ defmodule Aqua.Providers.ThreadsTest do
              card(me, %{"action" => "read", "thread" => thread.id}, beside)
   end
 
+  test "a search hit far into a long line returns the line cut around its match",
+       %{me: me, other: other, thread: thread, turn: turn} do
+    say(
+      other,
+      thread,
+      String.duplicate("x", 17_000) <> " venue-yellow " <> String.duplicate("y", 9_000)
+    )
+
+    assert {:ok, %{count: 1, text: text}} =
+             threads(
+               me,
+               %{"action" => "search", "thread" => thread.id, "q" => "Venue-Yellow"},
+               turn
+             )
+
+    [_heading, line] = String.split(text, "\n", parts: 2)
+    assert line =~ "venue-yellow"
+    assert byte_size(line) <= 16 * 1024
+    assert String.starts_with?(line, "…") and String.ends_with?(line, "…")
+  end
+
   test "a call with no open turn of the person's behind it reads nothing",
        %{me: me, other: other, thread: thread, turn: turn} do
     say(other, thread, "ship friday")

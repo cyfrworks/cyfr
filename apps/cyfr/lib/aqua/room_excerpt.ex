@@ -94,6 +94,7 @@ defmodule Aqua.RoomExcerpt do
 
         lines ->
           heading = found(room, thread, q)
+          lines = Enum.map(lines, &around(&1, q))
           {:ok, %{text: heading <> "\n" <> fit_newest_first(lines), count: length(lines)}}
       end
     end
@@ -169,6 +170,34 @@ defmodule Aqua.RoomExcerpt do
         name = Sanctum.Tenancy.Users.display_name(instance, user_id)
         {name, Map.put(names, user_id, name)}
     end
+  end
+
+  # A found line past the bound, cut around its first match, so the words
+  # it was found for arrive whatever stands before them; a match within
+  # the bound's head is left to the plain cut.
+  defp around(line, _q) when byte_size(line) < @max_bytes, do: line
+
+  defp around(line, q) do
+    room = @max_bytes - 7
+
+    case Regex.run(~r/#{Regex.escape(q)}/iu, line, return: :index) do
+      [{at, len}] when at + len > @max_bytes - 3 ->
+        start = max(at - div(max(room - len, 0), 2), 0)
+        piece = line |> binary_part(start, min(room, byte_size(line) - start)) |> whole()
+        "…" <> piece <> "…"
+
+      _head_or_none ->
+        line
+    end
+  end
+
+  # A cut without the bytes of a character it split, at either end.
+  defp whole(<<0b10::2, _::6, rest::binary>>), do: whole(rest)
+
+  defp whole(piece) do
+    if String.valid?(piece),
+      do: piece,
+      else: piece |> binary_part(0, byte_size(piece) - 1) |> whole()
   end
 
   # The newest lines that fit, oldest first. A single line past the bound
