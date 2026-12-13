@@ -312,13 +312,7 @@ defmodule Aqua.Providers.Card do
   # rule; any other thread named, the turn's own among them, is not found.
   defp put_target(_ctx, _turn, nil), do: {:ok, :own}
 
-  defp put_target(ctx, turn, id) when is_binary(id) do
-    case Aqua.Providers.Thread.seated(ctx, turn, id) do
-      :ok -> {:ok, {:shared, id}}
-      {:error, {:not_found, _what, _id}} -> {:error, {:not_found, "thread", id}}
-      {:error, reason} -> {:error, turn_refusal(reason)}
-    end
-  end
+  defp put_target(ctx, turn, id) when is_binary(id), do: shared_target(ctx, turn, id)
 
   # A card in a shared thread asks nobody (decisions.md §19): a card waits
   # on one person, so a question for the person goes to their own thread,
@@ -369,8 +363,9 @@ defmodule Aqua.Providers.Card do
     end
   end
 
-  # A shared thread read under `Aqua.Providers.Thread.seated/3`'s one
-  # rule, as a put's is: in a turn asked beside a chat, that chat alone.
+  # The shared thread a read or a put names, under
+  # `Aqua.Providers.Thread.seated/3`'s one rule: in a turn asked beside a
+  # chat, that chat alone; one without the person's seat is not found.
   defp shared_target(ctx, turn, id) do
     case Aqua.Providers.Thread.seated(ctx, turn, id) do
       :ok -> {:ok, {:shared, id}}
