@@ -333,7 +333,7 @@ defmodule Opus.Schedules.Provider do
               Arg.new("definition", :string,
                 required: true,
                 description:
-                  "The schedule's definition as read: get or list it first and send the definition it answers. The update is refused as changed when its name, time, reference, input or missed-run policy moved since; a fire or a pause does not move it"
+                  "The schedule's definition as read: get or list it first and send the definition it answers. The update is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, chat, metadata, overlapping runs or missed-run policy; a fire or a pause does not move it"
               )
             ],
             kind: :write,

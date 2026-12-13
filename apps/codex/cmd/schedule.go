@@ -101,8 +101,11 @@ var scheduleUpdateCmd = &cobra.Command{
 			return handleToolError(err)
 		}
 		definition, _ := read["definition"].(string)
+		id, _ := read["schedule_id"].(string)
 
-		toolArgs := ops.ScheduleUpdateArgs{ScheduleId: args[0], Definition: definition}
+		// The schedule read, by its id: never the name again, which a
+		// schedule made since under it would answer to.
+		toolArgs := ops.ScheduleUpdateArgs{ScheduleId: id, Definition: definition}
 		if cmd.Flags().Changed("name") {
 			v, _ := cmd.Flags().GetString("name")
 			toolArgs.Name = ops.Value(v)

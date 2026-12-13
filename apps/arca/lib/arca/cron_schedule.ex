@@ -258,20 +258,28 @@ defmodule Arca.CronSchedule do
   defp stopped(_actor, _before, row), do: row
 
   @doc """
-  A digest of what a schedule is defined to do: its name, time (and
-  whether it fires once), reference, input and missed-run policy. What
-  the scheduler records of its fires (the run times and counts, the last
-  error) and its status are not part of it, so a fire or a pause between
-  a read and a write does not change it.
+  A digest of which schedule a row is and of every field an update may
+  write: its id, name, time (and whether it fires once), reference and
+  the version it runs, input, the chat a line was made beside, metadata,
+  overlapping runs and missed-run policy. What the scheduler records of
+  its fires (the run times and counts, the last error) and its status
+  are not part of it, so a fire or a pause between a read and a write
+  does not change it; a schedule made again under a deleted one's name
+  has another id, so a read of the first never writes the second.
   """
   @spec definition(map()) :: String.t()
   def definition(%{} = row) do
     [
+      row.id,
       row.name,
       row.cron_expression,
       Map.get(row, :once, false),
       row.reference,
+      row.resolved_reference,
       row.input,
+      Map.get(row, :beside),
+      row.metadata,
+      row.concurrency,
       row.missed_runs,
       row.catch_up_limit
     ]
