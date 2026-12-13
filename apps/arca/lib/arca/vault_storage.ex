@@ -69,7 +69,8 @@ defmodule Arca.VaultStorage do
   them once it committed: a binding move the active shares it carried
   (`rebound_share_ids`), a revoke and a tombstone the shares they
   revoked, each by its id and the audience it held as the cascade revoked
-  it (`revoked_shares`, `Arca.Shares.ended/0`).
+  it (`revoked_shares`, `Arca.Shares.ended/0`), and the entry's name as
+  the write found its row (`name`).
 
   ## Where the material may go
 
@@ -140,8 +141,11 @@ defmodule Arca.VaultStorage do
   @typedoc "What a binding move did: the active shares of the entry it carried."
   @type moved :: %{rebound_share_ids: [String.t()]}
 
-  @typedoc "The shares of the entry a status write or a tombstone revoked."
-  @type ended :: %{revoked_shares: [Arca.Shares.ended()]}
+  @typedoc """
+  What a status write or a tombstone took: the shares of the entry it
+  revoked, and the entry's `name` as the write found its row.
+  """
+  @type ended :: %{revoked_shares: [Arca.Shares.ended()], name: String.t()}
 
   @type refusal :: {:error, :no_athanor | :database_error | :instance_closed}
 
@@ -797,10 +801,20 @@ defmodule Arca.VaultStorage do
   # revoked, under the entry's row it holds.
   defp ended(actor, id, status) when status in ["revoked", "tombstoned"] do
     with {:ok, %{shares: shares}} <- Arca.Shares.revoke_by_entry(actor, id),
-         do: {:ok, %{revoked_shares: shares}}
+         do: {:ok, %{revoked_shares: shares, name: name_written(actor.athanor_id, id)}}
   end
 
-  defp ended(_actor, _id, _status), do: {:ok, %{revoked_shares: []}}
+  defp ended(actor, id, _status),
+    do: {:ok, %{revoked_shares: [], name: name_written(actor.athanor_id, id)}}
+
+  # The entry's name as the write that just landed holds its row: read in
+  # the same transaction, after the write took the row, so a rename that
+  # committed before the write is the name answered.
+  defp name_written(athanor_id, id) do
+    from(v in VaultEntry, where: v.id == ^id, select: v.name)
+    |> Arca.QueryHelpers.where_athanor(athanor_id)
+    |> Arca.Repo.one()
+  end
 
   defp cas_binding(athanor_id, id, from_digest, changes) do
     set =

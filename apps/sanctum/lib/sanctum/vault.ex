@@ -728,12 +728,12 @@ defmodule Sanctum.Vault do
   @spec revoke(Context.t(), String.t()) :: {:ok, impact()} | {:error, term()}
   def revoke(%Context{} = ctx, id) do
     with {:ok, :interactive} <- Authz.authorize_interactive(ctx),
-         {:ok, entry} <- get_living(ctx, id),
-         {:ok, %{revoked_shares: ended}} <-
+         {:ok, _entry} <- get_living(ctx, id),
+         {:ok, %{revoked_shares: ended, name: name}} <-
            Arca.VaultStorage.set_status(Context.actor(ctx), id, "revoked") do
       Sanctum.Shares.announce_each(ctx.instance, ctx, :revoked, Enum.map(ended, & &1.id))
-      broadcast(ctx, id, :revoke, %{name: entry.name})
-      {:ok, took(ctx, entry, ended)}
+      broadcast(ctx, id, :revoke, %{name: name})
+      {:ok, took(ctx, id, name, ended)}
     end
   end
 
@@ -745,25 +745,26 @@ defmodule Sanctum.Vault do
   @spec delete(Context.t(), String.t()) :: {:ok, impact()} | {:error, term()}
   def delete(%Context{} = ctx, id) do
     with {:ok, :interactive} <- Authz.authorize_interactive(ctx),
-         {:ok, entry} <- get_any(ctx, id),
-         {:ok, %{revoked_shares: ended}} <- Arca.VaultStorage.tombstone(Context.actor(ctx), id) do
-      broadcast(ctx, id, :delete, %{name: entry.name})
+         {:ok, _entry} <- get_any(ctx, id),
+         {:ok, %{revoked_shares: ended, name: name}} <-
+           Arca.VaultStorage.tombstone(Context.actor(ctx), id) do
+      broadcast(ctx, id, :delete, %{name: name})
       Sanctum.Shares.announce_each(ctx.instance, ctx, :revoked, Enum.map(ended, & &1.id))
-      {:ok, took(ctx, entry, ended)}
+      {:ok, took(ctx, id, name, ended)}
     end
   end
 
   defp held(ctx, id, :revoke), do: get_living(ctx, id)
   defp held(ctx, id, :delete), do: get_any(ctx, id)
 
-  # What a committed revoke or delete took: the shares its transaction
-  # ended, each named by the audience its row held as that transaction
-  # revoked it.
-  defp took(ctx, entry, ended) do
+  # What a committed revoke or delete took: the entry by the name its
+  # transaction found, and the shares it ended, each named by the
+  # audience its row held as that transaction revoked it.
+  defp took(ctx, id, name, ended) do
     %{
-      name: entry.name,
+      name: name,
       shares: Enum.map(ended, &shared(ctx, &1)),
-      affected: affected(ctx, entry.id)
+      affected: affected(ctx, id)
     }
   end
 
