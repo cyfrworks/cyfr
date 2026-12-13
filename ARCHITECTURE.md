@@ -99,7 +99,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 - The HostAPI server and the WorkerAPI client, its side of the wires to Locus.
 - Guest storage, guest egress (§5.6), the attached request (§5.5), the lines a guest's calls raise, a guest's ask and output masking.
 - Programs, what runs in a person's space, each with how CYFR talks to it (its terminal, MCP, the brain wire or the browser driver), their sessions and kept folders (`Opus.Programs`).
-- The outside tool servers CYFR calls (`Opus.ToolServers`): connections, remote MCP servers reached at a URL, and programs that talk MCP, both spoken to by one MCP client (`Opus.Programs.Mcp`).
+- Outside tool servers (`Opus.ToolServers`): connections reached at a URL and programs that talk MCP, through one MCP client (`Opus.Programs.Mcp`).
 
 ### Emissary: external application protocols
 
