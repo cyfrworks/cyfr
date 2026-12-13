@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -159,26 +160,33 @@ func TestRemove_JSONShowsThePreviewOnStderr(t *testing.T) {
 }
 
 // A preview that could not be written was not shown: nothing is deleted,
-// and the refusal says why.
+// and the refusal says why, on stdout and under --json on stderr.
 func TestRemove_AnUnwrittenPreviewRefusesTheDelete(t *testing.T) {
 	t.Setenv("CYFR_NO_INTERACTIVE", "1")
 	for _, args := range [][]string{{"remove", "r:local.x:0.2.0"}, {"remove", "r:local.x:0.2.0", "--json"}} {
 		preview := `{"last":true,"related":[{"id":"hook-1","kind":"webhook","name":"on-push"}],"sentences":["It is deleted from this athanor."]}`
 		srv := newCLIServer(t, "", preview, `{"status":"deleted"}`)
-		full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
+		// A file opened only for reading, handed as the stream: every
+		// write to it fails, on every platform the command line is
+		// tested on.
+		path := filepath.Join(t.TempDir(), "unwritable")
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		unwritable, err := os.Open(path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Setenv("HOME", t.TempDir())
 		t.Setenv("CYFR_TOKEN", "cyfr-test-session")
 		origOut, origErr := os.Stdout, os.Stderr
-		os.Stdout, os.Stderr = full, full
+		os.Stdout, os.Stderr = unwritable, unwritable
 		removeCmd.SetContext(nil)
 		rootCmd.SetContext(nil)
 		rootCmd.SetArgs(append(args, "--url", srv.URL))
 		err = Execute(t.Context())
 		os.Stdout, os.Stderr = origOut, origErr
-		full.Close()
+		unwritable.Close()
 		flagJSON, flagURL = false, ""
 		rootCmd.SetArgs(nil)
 
