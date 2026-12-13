@@ -2023,8 +2023,8 @@ async function stepFinishedFold(shell, name, viewport) {
 // the selector of an open card as the canvas draws it), the step runs
 // `body` on the canvas's shown frame, then closes the page and archives the
 // thread.
-async function onShipped(shell, name, cards, drawn, body) {
-  const page = await shell.context().newPage();
+async function onShipped(shell, name, cards, drawn, body, ctx = shell.context()) {
+  const page = await ctx.newPage();
   await page.routeWebSocket(canvasSocket, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((message) => {
@@ -2258,45 +2258,49 @@ async function stepKanbanMove(shell, name, viewport) {
 
 // The shipped overview (seed/entries/local/t/overview/) on a workspace
 // thread of its own, as the kanban's steps open it.
-const onOverview = (shell, cards, body) => onShipped(shell, "overview", cards, ".waitrow, .r.open:not(.hd)", body);
+const OVERVIEW_DRAWN = ".waitrow, .r.open:not(.hd)";
+const onOverview = (shell, cards, body) => onShipped(shell, "overview", cards, OVERVIEW_DRAWN, body);
 
-const minutesAgo = (m) => new Date(Date.now() - m * 60_000).toISOString();
-// A time on today's UTC day, the share `part` of the day gone so far. The
-// overview counts a card finished today by its calendar day in the person's
-// zone, which is UTC in the proof's browser, so a card closed at such a time
-// is today's at any hour, minutes after midnight included, in the order of
-// its share.
-const todayAt = (part) => {
-  const now = Date.now();
-  const start = now - (now % 86_400_000);
-  return new Date(start + (now - start) * part).toISOString();
+// The overview's cards and jobs, every time a fixed offset in minutes
+// before the instant `at` (milliseconds).
+const overviewItems = (at) => {
+  const ago = (m) => new Date(at - m * 60_000).toISOString();
+  return {
+    ago,
+    card: (id, order, fields) => ({ kind: "card", id, card_key: `C${order}`, order, card_kind: "task", stands: "open", made_at: ago(40), ...fields }),
+    job: (id, card, member, from, to, status) =>
+      ({ kind: "job", id, card, member, title: null, status, asked_at: ago(from + 1), delivered_at: ago(from), ended_at: to === null ? null : ago(to) }),
+  };
 };
-const overviewCard = (id, order, fields) => ({ kind: "card", id, card_key: `C${order}`, order, card_kind: "task", stands: "open", made_at: minutesAgo(40), ...fields });
-const overviewJob = (id, card, member, from, to, status) =>
-  ({ kind: "job", id, card, member, title: null, status, asked_at: minutesAgo(from + 1), delivered_at: minutesAgo(from), ended_at: to === null ? null : minutesAgo(to) });
+// The other fixtures' times, before the moment this file loads.
+const { ago: minutesAgo, card: overviewCard, job: overviewJob } = overviewItems(Date.now());
 
 // overview_layout: a waiting question with a long choice, one asking for
 // words with a long unbroken title, many open cards, a group holding some,
 // a note, a long unbroken title, several members at work and free, a day of
 // many jobs, and finished cards today, a finished group holding two, and on
-// an earlier day. Built when the step runs, so a proof started before
-// midnight keeps today's cards on the day the overview is drawn.
-const overviewLayoutCards = () => [
-  overviewCard("ov_ask", 1, { title: "Which of these should the report cover?", card_kind: "question", waits: true, question: "q1", asks: "many", choices: ["Revenue", "Data centre", "A very long choice that names every segment the company reports on"] }),
-  overviewCard("ov_words", 2, { title: KANBAN_LONG, card_kind: "question", waits: true, question: "q2", asks: "words" }),
-  overviewCard("ov_group", 3, { title: "Move the blog to its new home address and keep every old link", card_kind: "group", done: 1, of: 4 }),
-  overviewCard("ov_long", 4, { title: KANBAN_LONG + KANBAN_LONG, inside: "ov_group" }),
-  overviewCard("ov_note", 5, { title: "Old addresses keep working", card_kind: "note" }),
-  ...Array.from({ length: 12 }, (_, i) => overviewCard(`ov_open_${i}`, 10 + i, { title: `Open task ${i + 1} about the move`, inside: i % 3 === 0 ? "ov_group" : null, made_at: minutesAgo(60 + i * 30) })),
-  overviewCard("ov_done", 30, { title: "Pick the theme and the fonts", card_kind: "group", stands: "done", closed_at: todayAt(0.9) }),
-  overviewCard("ov_done_a", 31, { title: KANBAN_LONG, stands: "done", inside: "ov_done", closed_at: todayAt(0.8) }),
-  overviewCard("ov_done_b", 32, { title: "Pick the fonts", stands: "dropped", inside: "ov_done", closed_at: todayAt(0.7) }),
-  overviewCard("ov_old", 33, { title: "Count the old pages", stands: "done", closed_at: minutesAgo(60 * 30) }),
-  overviewJob("ov_j1", "ov_long", "Sol", 4, null, "at work"),
-  overviewJob("ov_j2", "ov_open_1", "Astra with a long name of her own", 3, null, "at work"),
-  overviewJob("ov_j3", "ov_done_a", "Lin", 30, 6, "done"),
-  ...Array.from({ length: 8 }, (_, i) => overviewJob(`ov_jk${i}`, "ov_open_2", "Kai", 200 - i * 20, 195 - i * 20, "done")),
-];
+// an earlier day. Every time is a fixed offset before the step's one
+// instant, `at`, so each card is made before it closes and closes before
+// `at`, in the order the offsets give.
+const overviewLayoutCards = (at) => {
+  const { ago, card, job } = overviewItems(at);
+  return [
+    card("ov_ask", 1, { title: "Which of these should the report cover?", card_kind: "question", waits: true, question: "q1", asks: "many", choices: ["Revenue", "Data centre", "A very long choice that names every segment the company reports on"] }),
+    card("ov_words", 2, { title: KANBAN_LONG, card_kind: "question", waits: true, question: "q2", asks: "words" }),
+    card("ov_group", 3, { title: "Move the blog to its new home address and keep every old link", card_kind: "group", done: 1, of: 4 }),
+    card("ov_long", 4, { title: KANBAN_LONG + KANBAN_LONG, inside: "ov_group" }),
+    card("ov_note", 5, { title: "Old addresses keep working", card_kind: "note" }),
+    ...Array.from({ length: 12 }, (_, i) => card(`ov_open_${i}`, 10 + i, { title: `Open task ${i + 1} about the move`, inside: i % 3 === 0 ? "ov_group" : null, made_at: ago(60 + i * 30) })),
+    card("ov_done", 30, { title: "Pick the theme and the fonts", card_kind: "group", stands: "done", closed_at: ago(5) }),
+    card("ov_done_a", 31, { title: KANBAN_LONG, stands: "done", inside: "ov_done", closed_at: ago(6) }),
+    card("ov_done_b", 32, { title: "Pick the fonts", stands: "dropped", inside: "ov_done", closed_at: ago(7) }),
+    card("ov_old", 33, { title: "Count the old pages", stands: "done", made_at: ago(60 * 31), closed_at: ago(60 * 30) }),
+    job("ov_j1", "ov_long", "Sol", 4, null, "at work"),
+    job("ov_j2", "ov_open_1", "Astra with a long name of her own", 3, null, "at work"),
+    job("ov_j3", "ov_done_a", "Lin", 30, 6, "done"),
+    ...Array.from({ length: 8 }, (_, i) => job(`ov_jk${i}`, "ov_open_2", "Kai", 200 - i * 20, 195 - i * 20, "done")),
+  ];
+};
 
 // Each section, figure and control the overview draws, against its box and
 // the page: every one stands inside both, and the page scrolls no way but
@@ -2321,20 +2325,39 @@ const overviewLayout = (frame) =>
     const reachable = controls.every((b) => b.left >= 0 && b.right <= page);
     const folds = [...document.querySelectorAll(".finished")].map((f) => f.getAttribute("aria-label"));
     const rows = document.querySelectorAll(".r.done:not(.hd)").length;
-    return { page, scroll: document.documentElement.scrollWidth, boxes, folds, rows, figures: document.querySelectorAll(".fig").length, controls: controls.length, reachable, faults: faults.slice(0, 8) };
+    return { clock: new Date().toISOString(), page, scroll: document.documentElement.scrollWidth, boxes, folds, rows, figures: document.querySelectorAll(".fig").length, controls: controls.length, reachable, faults: faults.slice(0, 8) };
   }).catch(() => null);
 
+// The step's one instant: noon of the UTC day it starts on. Its cards are
+// built from it, and its page opens in a context of its own whose clock is
+// fixed at it, so the overview sorts them into today and earlier days by
+// that instant at whatever hour the proof runs, a midnight between building
+// and drawing included. Noon, not the hour it runs at, keeps every offset of
+// today's cards and jobs on the instant's day. No time the server stamps
+// reaches the overview's days; it reads only the crew's size of the status.
 async function stepOverviewLayout(shell, name, viewport) {
-  await onOverview(shell, overviewLayoutCards(), async (_page, shown) => {
-    // Every fold opened, so the finished cards are measured too.
-    for (const show of await shown.frame.locator(".fold button").all()) await show.click();
-    // Today's group, the two inside it and the earlier day's card.
-    const drawn = await until(shown.frame, overviewLayout, (d) => d.figures === 6 && d.rows === 4, "the overview's figures and its finished cards shown");
-    const held = drawn.faults.length === 0 && drawn.scroll <= drawn.page && drawn.reachable && drawn.controls > 0 &&
-      ["Waits for you", "Open", "Finished", "Crew", "Today"].every((label) => drawn.boxes.includes(label)) &&
-      drawn.folds.join() === "Finished today,Earlier days";
-    note("overview_layout", name, held, { viewport: `${viewport.width}x${viewport.height}`, ...drawn });
-  });
+  const now = Date.now();
+  const at = now - (now % 86_400_000) + 43_200_000;
+  const own = await context(shell.context().browser(), name, BASE, COOKIE, viewport);
+  try {
+    await own.clock.setFixedTime(at);
+    await onShipped(shell, "overview", overviewLayoutCards(at), OVERVIEW_DRAWN, (_page, shown) => overviewLayoutHeld(shown, name, viewport, at), own);
+  } finally {
+    await own.close().catch(() => null);
+  }
+}
+
+// The drawn overview held to its layout, its page reading the step's
+// instant as its clock.
+async function overviewLayoutHeld(shown, name, viewport, at) {
+  // Every fold opened, so the finished cards are measured too.
+  for (const show of await shown.frame.locator(".fold button").all()) await show.click();
+  // Today's group, the two inside it and the earlier day's card.
+  const drawn = await until(shown.frame, overviewLayout, (d) => d.figures === 6 && d.rows === 4, "the overview's figures and its finished cards shown");
+  const held = drawn.faults.length === 0 && drawn.scroll <= drawn.page && drawn.reachable && drawn.controls > 0 &&
+    ["Waits for you", "Open", "Finished", "Crew", "Today"].every((label) => drawn.boxes.includes(label)) &&
+    drawn.folds.join() === "Finished today,Earlier days" && drawn.clock === new Date(at).toISOString();
+  note("overview_layout", name, held, { viewport: `${viewport.width}x${viewport.height}`, ...drawn });
 }
 
 // overview_answer: two questions and two notes a person answers and clears
