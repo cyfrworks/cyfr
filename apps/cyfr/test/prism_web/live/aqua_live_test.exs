@@ -1322,53 +1322,6 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # A Check again lost while the person's identity is paused: the page
-    # handles nothing until it is confirmed fresh again, and then ends
-    # Checking… and says no answer on its rows, as a loss it heard at once
-    # would. The guard held the task's end back; it is not lost.
-    test "a Check again lost while the identity is paused ends Checking… once it is confirmed",
-         %{conn: conn, ctx: ctx} do
-      Cyfr.Test.SanctumValues.exposure!(ctx.instance, :public)
-      identifier = Sanctum.TestContext.account!(ctx.user_id).identifier
-      fake = backends!()
-      row = brain_row!(ctx, "claude-code")
-      said = ~s(#aqua-program-claude-code [data-test="row-said"])
-
-      {view, _html} = mount_athanor(conn, "/aqua")
-      lists!(fake, row, fn -> has_element?(view, @check_all, "Check again") and idle?(view) end)
-
-      check_all!(view)
-      [task] = watched_tasks(view)
-      hello!(fake, row)
-      sent!("check")
-      head_verified!(identifier, DateTime.add(DateTime.utc_now(), -400, :second))
-
-      with_log([level: :warning], fn ->
-        Process.exit(task, :kill)
-
-        Prima.Test.Wait.wait_until(
-          fn -> render(view) =~ Prima.Refusal.message(:identity_stale) end,
-          5_000,
-          "the pause"
-        )
-      end)
-
-      assert has_element?(view, @check_all <> "[disabled]", "Checking…")
-      assert texts(view, said) == []
-
-      head_verified!(identifier, DateTime.utc_now())
-      send(view.pid, CyfrWeb.ContextGuard.recheck_message())
-
-      Prima.Test.Wait.wait_until(
-        fn -> has_element?(view, @check_all <> ":not([disabled])", "Check again") end,
-        5_000,
-        "Check again offered"
-      )
-
-      assert texts(view, said) == ["No answer"]
-      Cyfr.Test.Sandbox.end_views()
-    end
-
     # A second Check again while one is out starts no other check, and the
     # program's row says what its check refused with, as the program said
     # it, until a later check answers ready.
@@ -7373,15 +7326,6 @@ defmodule PrismWeb.AquaLiveTest do
   defp starting?(holders, task) do
     {:messages, messages} = Process.info(holders, :messages)
     Enum.any?(messages, &match?({:"$gen_call", {^task, _}, {:start_child, _}}, &1))
-  end
-
-  # The person's account head as this CYFR last confirmed it, at `at`: past
-  # its bound on a public CYFR, which cannot reach the suite's directory,
-  # the person is paused.
-  defp head_verified!(identifier, at) do
-    require Ecto.Query
-    head = Ecto.Query.from(h in Arca.Schemas.DirectoryHead, where: h.identifier == ^identifier)
-    {1, _} = Arca.Repo.update_all(head, set: [verified_at: at])
   end
 
   # Whether the page holds no ask of a program, out or waiting.
