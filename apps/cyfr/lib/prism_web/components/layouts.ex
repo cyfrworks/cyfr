@@ -72,7 +72,11 @@ defmodule PrismWeb.Layouts do
     """
   end
 
-  @doc "The dev sidebar: every page of the mode, sectioned. Hidden below `lg`."
+  @doc """
+  The dev sidebar: every page of the mode, sectioned. Shown on the desk
+  (from `lg`) while the page's overlay, a size container, holds it beside
+  the page (`@2xl`); folded beside Aqua's docked panel and in the hand.
+  """
   attr :mode, :string, required: true
   attr :athanor_route, :string, default: nil
   attr :active_nav, :string, default: nil
@@ -81,7 +85,7 @@ defmodule PrismWeb.Layouts do
     assigns = assign(assigns, :sections, Nav.sections(assigns.mode))
 
     ~H"""
-    <nav class="hidden lg:flex lg:flex-shrink-0">
+    <nav class="hidden lg:@2xl:flex lg:@2xl:flex-shrink-0">
       <div class="flex w-64 flex-col border-r border-gray-800 bg-gray-900">
         <div class="flex flex-1 flex-col overflow-y-auto pt-3 pb-4">
           <nav class="flex-1 space-y-1 px-3">

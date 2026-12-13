@@ -33,11 +33,12 @@ import {
 
 
 describe("the posture", () => {
-  test("under 768 CSS pixels wide is hand, and 768 or wider is desk", () => {
-    assert.equal(HAND_BELOW_PX, 768)
+  test("under 1024 CSS pixels wide is hand, and 1024 or wider is desk", () => {
+    assert.equal(HAND_BELOW_PX, 1024)
     assert.equal(postureFor(375), "hand")
-    assert.equal(postureFor(767.5), "hand")
-    assert.equal(postureFor(768), "desk")
+    assert.equal(postureFor(768), "hand")
+    assert.equal(postureFor(1023.5), "hand")
+    assert.equal(postureFor(1024), "desk")
     assert.equal(postureFor(1440), "desk")
   })
 

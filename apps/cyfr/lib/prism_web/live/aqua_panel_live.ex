@@ -115,18 +115,18 @@ defmodule PrismWeb.AquaPanelLive do
   tab, the list when no External thread is picked. A `ref` naming none of
   the person's threads opens on the pick.
 
-  Open, the panel is an overlay that takes no room from the page
-  (`assets/js/aqua_panel/`). Its order among the desktop's layers is
-  `PrismWeb.CanvasLive`'s. On the desk it moves and resizes (`AquaPanel`,
-  which reports each settled gesture as `place`); in the hand it is a
-  sheet that shows the list or the pick (`data-showing`), with a way back
-  (`back`). Ctrl+J (`toggle`, from the `AquaPanelKeys` hook) opens and
+  Open on the desk, the panel is docked at the screen's right edge, a
+  column of one fixed width, and the page beside it narrows to it
+  (`assets/css/aqua_panel.css`); closed, it takes no room. Its order among
+  the desktop's layers is `PrismWeb.CanvasLive`'s. In the hand it is a
+  sheet (`AquaPanel`, `assets/js/aqua_panel/`) that shows the list or the
+  pick (`data-showing`), with a way back (`back`). Ctrl+J (`toggle`, from the `AquaPanelKeys` hook) opens and
   closes it, Escape from inside closes it, and a click elsewhere leaves it
   open.
 
   Closed, the panel follows the thread its next open shows, the workspace
   thread on screen or today's, and its new lines float over the page
-  (`AquaFloat`): on the desk where the panel stands, in the hand at the
+  (`AquaFloat`): on the desk where the docked panel stands, in the hand at the
   screen's foot above the shelf. Today's thread heard of from the person's
   list, the day's first line making it or the day turning to it, is read
   once, so the lines that made it float too. Each row is drawn by the pane's own rule
@@ -147,7 +147,7 @@ defmodule PrismWeb.AquaPanelLive do
 
   Nested in the desktop, which stays while the person moves between the
   pages drawn over it, so the panel stays open across them; it remounts
-  with the document. Whether it is open, where it stands and its size are
+  with the document. Whether it is open is
   kept per browser session (`Arca.Cache`, under a hash of the session
   token), so the panel a person left open is the panel they find after a
   reload, on today's thread. The panel establishes the
@@ -202,7 +202,6 @@ defmodule PrismWeb.AquaPanelLive do
       |> assign(:athanor, nil)
       |> assign(:kept, nil)
       |> assign(:open, false)
-      |> assign(:place, nil)
       |> assign(:thread, nil)
       |> assign(:day, nil)
       |> assign(:today, nil)
@@ -304,7 +303,7 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   # ============================================================================
-  # What the session keeps: open or not, and where it stands
+  # What the session keeps: open or not
   # ============================================================================
 
   # The list is read whether the panel is open or not; a panel the session
@@ -314,12 +313,8 @@ defmodule PrismWeb.AquaPanelLive do
     socket = read_external(socket)
 
     case Arca.Cache.get(key) do
-      {:ok, %{open: open} = kept} ->
-        socket = assign(socket, :place, kept[:place])
-        if open, do: open_on(socket, nil), else: read_closed(socket)
-
-      _ ->
-        read_closed(socket)
+      {:ok, %{open: true}} -> open_on(socket, nil)
+      _ -> read_closed(socket)
     end
   end
 
@@ -328,34 +323,10 @@ defmodule PrismWeb.AquaPanelLive do
   defp read_closed(socket),
     do: socket |> count_today() |> read_works() |> read_waits() |> show_list(%{})
 
-  defp remember(%{assigns: %{kept: key} = assigns} = socket) do
-    kept = %{open: assigns.open, place: assigns.place}
-
-    Arca.Cache.put(key, kept, @kept_ttl_ms)
+  defp remember(%{assigns: %{kept: key, open: open}} = socket) do
+    Arca.Cache.put(key, %{open: open}, @kept_ttl_ms)
     socket
   end
-
-  # A placement the hook reports, in whole CSS pixels, with the viewport it
-  # was made in (`vw`, `vh`, a screen's size from @min_viewport to
-  # @max_viewport): it must lie inside that viewport and be no smaller than
-  # the panel's minimum (the hook's own, in
-  # `assets/js/aqua_panel/geometry.js`). Anything else is refused and the
-  # kept placement stands. A client that misstates its viewport misplaces
-  # only its own panel, which carries no authority; the hook fits a kept
-  # placement to the current viewport when the panel opens.
-  @min_w 300
-  @min_h 360
-  @min_viewport 320
-  @max_viewport 16_000
-
-  defp placement(%{"x" => x, "y" => y, "w" => w, "h" => h, "vw" => vw, "vh" => vh})
-       when is_integer(x) and is_integer(y) and is_integer(w) and is_integer(h) and
-              is_integer(vw) and is_integer(vh) and vw in @min_viewport..@max_viewport and
-              vh in @min_viewport..@max_viewport and x >= 0 and y >= 0 and w >= @min_w and
-              h >= @min_h and x + w <= vw and y + h <= vh,
-       do: {:ok, %{x: x, y: y, w: w, h: h, vw: vw, vh: vh}}
-
-  defp placement(_params), do: :error
 
   # ============================================================================
   # Today, and the thread shown
@@ -1145,13 +1116,6 @@ defmodule PrismWeb.AquaPanelLive do
     do: handle_event("close", params, socket)
 
   def handle_event("toggle", params, socket), do: handle_event("open", params, socket)
-
-  def handle_event("place", params, socket) do
-    case placement(params) do
-      {:ok, place} -> {:noreply, socket |> assign(:place, place) |> remember()}
-      :error -> {:noreply, socket}
-    end
-  end
 
   # Back to the list, in the hand, where the pick took the sheet.
   def handle_event("back", _params, socket), do: {:noreply, show_list(socket, %{showing: "list"})}
@@ -2118,9 +2082,9 @@ defmodule PrismWeb.AquaPanelLive do
             their keys from this view's bindings) and the × hand focus back
             to the button. Not modal, and NOT closed by a click elsewhere:
             the page under it stays live on purpose, so nothing traps focus
-            here and nothing listens for a click outside. Its style is the
-            hook's: it draws the placement there, and the server's patches
-            leave it. --%>
+            here and nothing listens for a click outside. On the desk the
+            stylesheet docks it; in the hand its style is the hook's, which
+            draws the sheet there, and the server's patches leave it. --%>
       <aside
         :if={@open}
         id="aqua-panel-sheet"
@@ -2128,24 +2092,10 @@ defmodule PrismWeb.AquaPanelLive do
         aria-label={sheet_label(@external, @to)}
         tabindex="-1"
         phx-hook="AquaPanel"
-        phx-mounted={JS.ignore_attributes(["style", "data-aqua-moving"])}
+        phx-mounted={JS.ignore_attributes(["style"])}
         data-to={@to}
-        data-x={@place && @place.x}
-        data-y={@place && @place.y}
-        data-w={@place && @place.w}
-        data-h={@place && @place.h}
         class="aqua-panel z-[70] flex flex-col text-text-primary focus:outline-none"
       >
-        <%!-- While a gesture runs it covers the whole viewport, so the
-              pointer never passes over a frame, which would take it. --%>
-        <div class="aqua-panel-shield" aria-hidden="true"></div>
-        <div
-          :for={edge <- ~w(n s e w ne nw se sw)}
-          class="aqua-panel-edge"
-          data-aqua-edge={edge}
-          aria-hidden="true"
-        >
-        </div>
         <button
           type="button"
           class="aqua-panel-handle w-full"
@@ -2156,13 +2106,10 @@ defmodule PrismWeb.AquaPanelLive do
         </button>
         <%!-- An External thread's header wraps: what tells its chat apart
               takes a line of the header's whole width (`external_name/1`). --%>
-        <header
-          class={[
-            "flex min-h-[42px] shrink-0 items-center border-b border-border-default pl-3 pr-2",
-            if(@external, do: "flex-wrap content-center gap-x-2", else: "gap-2")
-          ]}
-          data-aqua-grip
-        >
+        <header class={[
+          "flex min-h-[42px] shrink-0 items-center border-b border-border-default pl-3 pr-2",
+          if(@external, do: "flex-wrap content-center gap-x-2", else: "gap-2")
+        ]}>
           <%!-- In the hand, back to the list. --%>
           <button
             id="aqua-panel-back"
@@ -2440,21 +2387,18 @@ defmodule PrismWeb.AquaPanelLive do
       </aside>
 
       <%!-- Closed, the followed thread's new lines float over the page where
-            the panel stands (`AquaFloat`), each going 8 seconds after its
+            the docked panel stands (`AquaFloat`), each going 8 seconds after its
             last change, the text still being written staying. Inert: no
             press, drag, scroll, hover or focus lands in it, so the page
             under it takes them all, and a link in a line is pressed in the
-            open panel. Its style is the hook's, as the panel's is. --%>
+            open panel. In the hand its style is the hook's, as the panel's
+            is. --%>
       <div
         :if={@phase == :ready and not @open}
         id="aqua-panel-afloat"
         phx-hook="AquaFloat"
         phx-mounted={JS.ignore_attributes(["style"])}
         inert
-        data-x={@place && @place.x}
-        data-y={@place && @place.y}
-        data-w={@place && @place.w}
-        data-h={@place && @place.h}
         class="aqua-afloat"
       >
         <div id="aqua-panel-afloat-lines" phx-update="stream">

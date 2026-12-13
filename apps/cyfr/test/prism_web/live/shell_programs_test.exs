@@ -283,7 +283,7 @@ defmodule PrismWeb.ShellProgramsTest do
 
     # The narrow shelf hides the name and never the time.
     css = File.read!(Path.expand("../../../assets/css/canvas_chrome.css", __DIR__))
-    [_, narrow] = Regex.run(~r/@media \(width < 768px\) \{(.*?)\n\}/s, css)
+    [_, narrow] = Regex.run(~r/@media \(width < 1024px\) \{(.*?)\n\}/s, css)
     assert narrow =~ ".canvas-shelf-app-name { display: none; }"
     # The right end narrows to its icons, the gear and Aqua's orb and
     # count, leaving the open apps a row of their own (at 390 px about

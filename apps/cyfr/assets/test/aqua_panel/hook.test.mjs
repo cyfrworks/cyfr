@@ -33,7 +33,7 @@ function panel(dataset = {}) {
   const toggle = {attributes: {}, focused: false, setAttribute(k, v) { this.attributes[k] = v }, focus() { this.focused = true }}
   const el = {
     dataset: {...dataset},
-    style: {setProperty: (name, value) => (props[name] = value)},
+    style: {setProperty: (name, value) => (props[name] = value), removeProperty: (name) => delete props[name]},
     addEventListener: (type, fn) => (listeners[type] = fn),
     querySelector: (selector) =>
       selector === "#aqua-panel-pane-menu" ? menu : selector === "[data-aqua-menu-toggle]" ? toggle : null,
@@ -57,9 +57,11 @@ function panel(dataset = {}) {
     w: parseInt(props["--aqua-w"], 10),
     h: parseInt(props["--aqua-h"], 10)
   })
+  // The properties the hook has drawn on the panel's style, by name.
+  const placed = () => Object.keys(props).sort()
   const fire = (type, event) => listeners[type]({pointerId: 1, button: 0, preventDefault() {}, type, ...event})
   const serve = (event, payload = {}) => handlers[event](payload)
-  return {el, hook, pushed, drawn, fire, serve, menu, toggle, captured: () => captured}
+  return {el, hook, pushed, drawn, placed, fire, serve, menu, toggle, captured: () => captured}
 }
 
 const TOGGLE = {closest: (selector) => (selector.includes("[data-aqua-menu-toggle]") ? {} : null)}
@@ -72,12 +74,10 @@ function target(...matches) {
   return {closest: (selector) => (selector.split(", ").some((s) => matches.includes(s)) ? {dataset: {}} : null)}
 }
 
-function edge(which) {
-  const box = {dataset: {aquaEdge: which}}
-  return {closest: (selector) => (selector === "[data-aqua-edge]" || selector.includes("[data-aqua-edge]") ? box : null)}
-}
-
-const GRIP = target("[data-aqua-grip]")
+// The header and an edge where the floating panel was dragged and resized
+// from, and the hand's handle.
+const HEADER = target("header")
+const EDGE = target("[data-aqua-edge]")
 const HANDLE = target("[data-aqua-handle]")
 
 function gesture(p, on, from, to, end = "pointerup") {
@@ -87,107 +87,39 @@ function gesture(p, on, from, to, end = "pointerup") {
 }
 
 describe("on the desk", () => {
-  test("opens where the server kept it, brought inside the viewport", () => {
-    assert.deepEqual(panel({x: "100", y: "100", w: "400", h: "500"}).drawn(), {x: 100, y: 100, w: 400, h: 500})
-    assert.deepEqual(panel({x: "5000", y: "5000", w: "400", h: "500"}).drawn(), {x: 880, y: 300, w: 400, h: 500})
+  const PLACED = ["--aqua-h", "--aqua-w", "--aqua-x", "--aqua-y"]
+
+  test("the hook places nothing: the stylesheet docks the panel", () => {
+    assert.deepEqual(panel().placed(), [])
   })
 
-  test("a header drag moves it under pointer capture and sends the settled placement once", () => {
-    const p = panel({x: "100", y: "100", w: "400", h: "500"})
-    p.fire("pointerdown", {target: GRIP, clientX: 200, clientY: 120})
-    assert.equal(p.captured(), 1)
-    // The value the stylesheet shows the shield over every frame for.
-    assert.equal(p.el.dataset.aquaMoving, "drag")
-    p.fire("pointermove", {clientX: 260, clientY: 150})
-    assert.deepEqual(p.drawn(), {x: 160, y: 130, w: 400, h: 500})
-    assert.deepEqual(p.pushed, [], "nothing is sent mid-drag")
-    p.fire("pointerup", {clientX: 300, clientY: 160})
+  test("a press and a travel on its header, its edge or its handle neither moves, sizes nor sends anything", () => {
+    const p = panel()
+    for (const on of [HEADER, EDGE, HANDLE]) gesture(p, on, [1000, 120], [700, 400])
     assert.equal(p.captured(), null)
-    assert.equal(p.el.dataset.aquaMoving, undefined)
-    assert.deepEqual(p.pushed, [{event: "place", payload: {x: 200, y: 140, w: 400, h: 500, vw: 1280, vh: 800}}])
-  })
-
-  test("a press on a header control is not a drag", () => {
-    const p = panel({x: "100", y: "100", w: "400", h: "500"})
-    gesture(p, target("[data-aqua-grip]", "button"), [200, 120], [260, 150])
-    assert.deepEqual(p.drawn(), {x: 100, y: 100, w: 400, h: 500})
+    assert.deepEqual(p.placed(), [])
     assert.deepEqual(p.pushed, [])
   })
 
-  test("an edge resizes it, and a resize below the minimum stops there", () => {
-    const p = panel({x: "100", y: "100", w: "400", h: "500"})
-    p.fire("pointerdown", {target: edge("se"), clientX: 500, clientY: 600})
-    assert.equal(p.el.dataset.aquaMoving, "resize-se")
-    p.fire("pointermove", {clientX: 300, clientY: 300})
-    p.fire("pointerup", {clientX: 300, clientY: 300})
-    assert.deepEqual(p.pushed, [{event: "place", payload: {x: 100, y: 100, w: 300, h: 360, vw: 1280, vh: 800}}])
-  })
-
-  test("a cancelled gesture puts the panel back and sends nothing", () => {
-    const p = panel({x: "100", y: "100", w: "400", h: "500"})
-    gesture(p, GRIP, [200, 120], [400, 400], "pointercancel")
-    assert.deepEqual(p.drawn(), {x: 100, y: 100, w: 400, h: 500})
-    assert.deepEqual(p.pushed, [])
-  })
-
-  test("it takes no room from the page: the page's root carries nothing, a panel once kept " +
-    "docked included, which stands where it was kept and sizes from any edge", () => {
-    const root = {}
-    globalThis.document = {
-      documentElement: {style: {setProperty: (k, v) => (root[k] = v), removeProperty: (k) => delete root[k]}},
-      getElementById: () => null,
-      addEventListener() {},
-      removeEventListener() {}
-    }
-    try {
-      const p = panel({x: "100", y: "100", w: "400", h: "500", docked: "true"})
-      assert.deepEqual(p.drawn(), {x: 100, y: 100, w: 400, h: 500})
-      gesture(p, edge("n"), [300, 100], [300, 50])
-      assert.deepEqual(p.drawn(), {x: 100, y: 50, w: 400, h: 550})
-      window.innerWidth = 1600
-      windowListeners.resize()
-      p.hook.destroyed()
-      assert.deepEqual(root, {})
-    } finally {
-      delete globalThis.document
-    }
-  })
-
-  test("it stays out of the list's column: a drag stops at the column's right edge", () => {
-    screen(1600, 800)
-    // The list of threads stands at the screen's left edge, 240 pixels wide.
-    const LIST = 240
-    const list = {getBoundingClientRect: () => ({left: 0, right: LIST, top: 48, bottom: 800})}
-    globalThis.document = {
-      getElementById: (id) => (id === "aqua-panel-list" ? list : null),
-      addEventListener() {},
-      removeEventListener() {}
-    }
-    try {
-      const p = panel({x: "400", y: "100", w: "400", h: "500"})
-      gesture(p, GRIP, [500, 120], [0, 120])
-      assert.equal(p.drawn().x, LIST)
-    } finally {
-      delete globalThis.document
-    }
+  test("a window narrowed into the hand draws the sheet, and widened back to the desk takes it off", () => {
+    const p = panel()
+    window.innerWidth = 1023
+    windowListeners.resize()
+    assert.deepEqual(p.placed(), PLACED)
+    assert.deepEqual(p.drawn(), {x: 0, y: 200, w: 1023, h: 600})
+    window.innerWidth = 1024
+    windowListeners.resize()
+    assert.deepEqual(p.placed(), [])
   })
 
   test("it is never marked see-through, on the desk with the pointer away or in the hand", () => {
-    const p = panel({x: "100", y: "100", w: "400", h: "500"})
+    const p = panel()
     const marks = [p.el.dataset.aquaIdle]
 
     window.innerWidth = 390
     windowListeners.resize()
     marks.push(p.el.dataset.aquaIdle)
     assert.deepEqual(marks, [undefined, undefined])
-  })
-
-  test("a smaller window brings it inside", () => {
-    const p = panel({x: "800", y: "200", w: "400", h: "500"})
-    window.innerWidth = 1000
-    window.innerHeight = 600
-    windowListeners.resize()
-    assert.deepEqual(p.drawn(), {x: 600, y: 100, w: 400, h: 500})
   })
 })
 
@@ -290,30 +222,28 @@ describe("the thread's menu", () => {
   })
 })
 
-describe("an interrupted gesture", () => {
-  const KEPT = {x: "100", y: "100", w: "400", h: "500"}
+describe("an interrupted pull", () => {
+  beforeEach(() => screen(390, 800))
 
-  // A drag under way, 60 by 30 from where it started.
-  function dragging() {
-    const p = panel(KEPT)
-    p.fire("pointerdown", {target: GRIP, clientX: 200, clientY: 120})
-    p.fire("pointermove", {clientX: 260, clientY: 150})
-    assert.equal(p.el.dataset.aquaMoving, "drag")
-    assert.deepEqual(p.drawn(), {x: 160, y: 130, w: 400, h: 500})
+  // A pull under way, 145 up from where it started.
+  function pulling() {
+    const p = panel()
+    p.fire("pointerdown", {target: HANDLE, clientX: 195, clientY: 205})
+    p.fire("pointermove", {clientX: 195, clientY: 60})
+    assert.equal(p.captured(), 1)
+    assert.deepEqual(p.drawn(), {x: 0, y: 55, w: 390, h: 745})
     return p
   }
 
-  // The shield is down, the panel back where it was, nothing sent, and the
-  // next drag settles and is sent.
+  // The sheet is back at rest, nothing sent, and the next pull settles.
   function recovered(p) {
-    assert.equal(p.el.dataset.aquaMoving, undefined)
     assert.equal(p.captured(), null)
-    assert.deepEqual(p.drawn(), {x: 100, y: 100, w: 400, h: 500})
+    assert.deepEqual(p.drawn(), {x: 0, y: 200, w: 390, h: 600})
     assert.deepEqual(p.pushed, [])
-    p.fire("pointerdown", {target: GRIP, pointerId: 2, clientX: 150, clientY: 120})
-    p.fire("pointermove", {pointerId: 2, clientX: 200, clientY: 170})
-    p.fire("pointerup", {pointerId: 2, clientX: 200, clientY: 170})
-    assert.deepEqual(p.pushed, [{event: "place", payload: {x: 150, y: 150, w: 400, h: 500, vw: 1280, vh: 800}}])
+    p.fire("pointerdown", {target: HANDLE, pointerId: 2, clientX: 195, clientY: 205})
+    p.fire("pointermove", {pointerId: 2, clientX: 195, clientY: 60})
+    p.fire("pointerup", {pointerId: 2, clientX: 195, clientY: 60})
+    assert.deepEqual(p.drawn(), {x: 0, y: 0, w: 390, h: 800})
   }
 
   for (const [name, interrupt] of [
@@ -323,7 +253,7 @@ describe("an interrupted gesture", () => {
     ["has its socket drop", (p) => p.hook.disconnected()]
   ]) {
     test(`ends when it ${name}`, () => {
-      const p = dragging()
+      const p = pulling()
       interrupt(p)
       recovered(p)
     })
@@ -338,9 +268,9 @@ describe("an interrupted gesture", () => {
       removeEventListener() {}
     }
     try {
-      const p = dragging()
+      const p = pulling()
       onVisibility()
-      assert.equal(p.el.dataset.aquaMoving, "drag", "visible again is no interruption")
+      assert.equal(p.captured(), 1, "visible again is no interruption")
       globalThis.document.visibilityState = "hidden"
       onVisibility()
       recovered(p)
@@ -350,38 +280,28 @@ describe("an interrupted gesture", () => {
   })
 
   test("a cancel of another pointer leaves it running", () => {
-    const p = dragging()
+    const p = pulling()
     p.fire("pointercancel", {pointerId: 9})
-    assert.equal(p.el.dataset.aquaMoving, "drag")
+    assert.equal(p.captured(), 1)
   })
 
   test("a release anywhere, outside the window included, settles it", () => {
-    const p = dragging()
-    windowListeners.pointerup({pointerId: 1, clientX: 300, clientY: 160})
-    assert.equal(p.el.dataset.aquaMoving, undefined)
-    assert.deepEqual(p.pushed, [{event: "place", payload: {x: 200, y: 140, w: 400, h: 500, vw: 1280, vh: 800}}])
-    assert.equal(windowListeners.pointerup, undefined, "the release listener goes with the gesture")
-  })
-
-  test("a pull in the hand ends at its level", () => {
-    screen(390, 800)
-    const p = panel()
-    p.fire("pointerdown", {target: HANDLE, clientX: 195, clientY: 205})
-    p.fire("pointermove", {clientX: 195, clientY: 60})
-    windowListeners.blur()
-    assert.deepEqual(p.drawn(), {x: 0, y: 200, w: 390, h: 600})
-    assert.deepEqual(p.pushed, [])
+    const p = pulling()
+    windowListeners.pointerup({pointerId: 1, clientX: 195, clientY: 60})
+    assert.equal(p.captured(), null)
+    assert.deepEqual(p.drawn(), {x: 0, y: 0, w: 390, h: 800})
+    assert.equal(windowListeners.pointerup, undefined, "the release listener goes with the pull")
   })
 })
 
 describe("in the hand", () => {
   beforeEach(() => screen(390, 800))
 
-  test("a sheet at three-quarters height from the bottom, with no drag or edge", () => {
-    const p = panel({x: "100", y: "100", w: "400", h: "500"})
+  test("a sheet at three-quarters height from the bottom, which its header and edges do not move", () => {
+    const p = panel()
     assert.deepEqual(p.drawn(), {x: 0, y: 200, w: 390, h: 600})
-    gesture(p, GRIP, [200, 220], [100, 100])
-    gesture(p, edge("se"), [380, 790], [200, 500])
+    gesture(p, HEADER, [200, 220], [100, 100])
+    gesture(p, EDGE, [380, 790], [200, 500])
     assert.deepEqual(p.drawn(), {x: 0, y: 200, w: 390, h: 600})
     assert.deepEqual(p.pushed, [])
   })
@@ -617,7 +537,7 @@ describe("the closed panel's floating lines", () => {
     window.matchMedia = (query) => ({matches: reduced && query.includes("reduce")})
     const el = {
       dataset: {...dataset},
-      style: {setProperty: (name, value) => (props[name] = value)},
+      style: {setProperty: (name, value) => (props[name] = value), removeProperty: (name) => delete props[name]},
       querySelectorAll: (selector) =>
         selector === "[data-afloat-chat]" ? held.filter((l) => l.dataset.afloatChat) : held.slice()
     }
@@ -636,7 +556,8 @@ describe("the closed panel's floating lines", () => {
     }
     const change = (node, type = "characterData") => watcher.callback([{type, target: node, addedNodes: []}])
     const serve = (event, payload) => handlers[event](payload)
-    return {hook, el, drawn, put, change, serve}
+    const placed = () => Object.keys(props).sort()
+    return {hook, el, drawn, placed, put, change, serve}
   }
 
   // A time as the server writes it, in UTC, for the page to write again.
@@ -791,18 +712,20 @@ describe("the closed panel's floating lines", () => {
     assert.equal(f.hook.timers.size, 0)
   })
 
-  test("on the desk it stands where the panel opens: where it was kept, or above the button", () => {
-    assert.deepEqual(floating({x: "100", y: "100", w: "400", h: "500"}).drawn(), {x: 100, y: 100, w: 400, h: 500})
+  test("on the desk the hook places nothing: the stylesheet stands it where the docked panel stands", () => {
     const button = {getBoundingClientRect: () => ({left: 1200, right: 1240, top: 760, bottom: 790})}
     globalThis.document = {getElementById: (id) => (id === "aqua-panel-button" ? button : null)}
-    assert.deepEqual(floating().drawn(), {x: 860, y: 232, w: 380, h: 520})
+    const f = floating()
+    assert.deepEqual(f.placed(), [])
+    f.put(line())
+    assert.deepEqual(f.placed(), [])
   })
 
   test("in the hand it stands at the screen's foot, above the shelf", () => {
     screen(390, 800)
     const shelf = {getBoundingClientRect: () => ({top: 748, bottom: 800})}
     globalThis.document = {getElementById: (id) => (id === "canvas-shelf" ? shelf : null)}
-    assert.deepEqual(floating({x: "100", y: "100", w: "400", h: "500"}).drawn(), {x: 0, y: 148, w: 390, h: 600})
+    assert.deepEqual(floating().drawn(), {x: 0, y: 148, w: 390, h: 600})
   })
 
   test("a line put stands it again: a shelf drawn after it mounted is stood on", () => {
