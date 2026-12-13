@@ -310,6 +310,52 @@ defmodule PrismWeb.EntryLiveTest do
       assert report_bodies() == []
     end
 
+    # Review 1143 round two: a sheet closed or submitted forgets the
+    # complaint, its target and the acknowledgements: the page holds none of
+    # them after either.
+    test "the report sheet forgets the complaint, its target and the acknowledgements, closed or submitted",
+         %{conn: conn, ctx: ctx, user: user} do
+      publish_reportable!(ctx)
+      registry!(ctx, user, :nothing_held)
+      view = reporting!(conn)
+      claim = copyright_claim(Map.keys(@acknowledgements))
+      forgotten = %{target: nil, category: "", details: "", acknowledged: MapSet.new()}
+
+      render_change(element(view, ~s(form[phx-submit="submit_report"])), claim)
+      assert %{details: "It copies my published work.", target: {:entry, _}} = held_report(view)
+
+      view |> element(~s(#report-modal button[phx-click="close_report"])) |> render_click()
+      refute has_element?(view, "#report-modal")
+      assert held_report(view) == forgotten
+
+      render_click(view, "open_report", %{})
+      render_submit(element(view, ~s(form[phx-submit="submit_report"])), claim)
+
+      Prima.Test.Wait.wait_until(
+        fn -> render(view) =~ "Report submitted. Thanks." end,
+        @answered_ms,
+        "the registry's answer to reach the page"
+      )
+
+      assert held_report(view) == forgotten
+    end
+
+    # What the report sheet holds in the page's process: its component's
+    # assigns, found in the process's state.
+    defp held_report(view) do
+      [assigns] = view.pid |> :sys.get_state() |> report_assigns()
+      Map.take(assigns, [:target, :category, :details, :acknowledged])
+    end
+
+    defp report_assigns(%{myself: %Phoenix.LiveComponent.CID{}, acknowledged: _, target: _} = a),
+      do: [a]
+
+    defp report_assigns(%_{} = struct), do: struct |> Map.from_struct() |> report_assigns()
+    defp report_assigns(map) when is_map(map), do: Enum.flat_map(map, &report_assigns/1)
+    defp report_assigns(list) when is_list(list), do: Enum.flat_map(list, &report_assigns/1)
+    defp report_assigns(tuple) when is_tuple(tuple), do: report_assigns(Tuple.to_list(tuple))
+    defp report_assigns(_other), do: []
+
     defp html_escape(text),
       do: text |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
 
