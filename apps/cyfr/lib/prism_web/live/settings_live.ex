@@ -1022,10 +1022,12 @@ defmodule PrismWeb.SettingsLive do
         |> assign(:platform_settings, settings)
         |> assign(:settings_revision, listing.revision)
 
+      # Nothing read now is current: no revision is kept to show or to save
+      # against.
       unread ->
         socket
         |> unread(:settings, "The platform settings", unread)
-        |> assign(:platform_settings, [])
+        |> assign(platform_settings: [], settings_revision: nil)
     end
   end
 
@@ -1681,8 +1683,8 @@ defmodule PrismWeb.SettingsLive do
           <p class="text-xs text-gray-500 mb-1">
             A change reaches new and refreshed work at once, not work already in flight.
           </p>
-          <p class="text-xs text-gray-500 mb-4" id="settings-revision">
-            Store revision {@settings_revision || "-"}
+          <p :if={@settings_revision} class="text-xs text-gray-500 mb-4" id="settings-revision">
+            Store revision {@settings_revision}
           </p>
           <.table :if={@platform_settings != []} id="platform-settings" rows={@platform_settings}>
             <:col :let={s} label="Setting">
