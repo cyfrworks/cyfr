@@ -1236,7 +1236,10 @@ defmodule PrismWeb.AquaLiveTest do
 
     # Check again's checks run off the page and are watched: their task
     # lost before it answered ends Checking…, says so on each program's
-    # row, offers Check again, and leaves the page standing.
+    # row, offers Check again, and leaves the page standing. The task is
+    # lost while its check waits on the program's driver: a kill inside
+    # one of its queries would take the test's shared connection with it
+    # (`Cyfr.Test.Sandbox`), and the page's next read would find no owner.
     test "a Check again whose task is lost ends Checking… and says no answer on its rows",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
@@ -1250,6 +1253,7 @@ defmodule PrismWeb.AquaLiveTest do
       view |> element(check_all) |> render_click()
       assert has_element?(view, check_all, "Checking…")
       [task] = watched_tasks(view)
+      check_out!(fake, row)
       Process.exit(task, :kill)
 
       Prima.Test.Wait.wait_until(
@@ -7272,6 +7276,17 @@ defmodule PrismWeb.AquaLiveTest do
 
   # Whether the page holds no ask of a program, out or waiting.
   defp idle?(view), do: match?(%{out: nil, waiting: []}, :sys.get_state(view.pid).socket.assigns)
+
+  # Plays the driver of `row` until Check again's check reaches it, and
+  # leaves the check unanswered: its task then waits on the driver.
+  defp check_out!(fake, row) do
+    drives!(fake, row, fn -> Process.get(:check_out, false) end, %{
+      "check" => fn _check ->
+        Process.put(:check_out, true)
+        nil
+      end
+    })
+  end
 
   # Check again pressed: it reads Checking… and takes no press meanwhile.
   defp check_all!(view) do
