@@ -716,6 +716,90 @@ defmodule PrismWeb.SettingsLiveTest do
            )
   end
 
+  describe "a read that fails after the page was drawn" do
+    setup %{conn: conn} do
+      ops = test_user()
+      {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+
+      {:ok, _} =
+        Sanctum.Door.Store.allow(Arca.Test.SuiteBoot.instance(), "wildcard", "*", ops.user_id)
+
+      {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+      %{view: view}
+    end
+
+    # The page reads again; its process answers the render only after.
+    defp read_again(view) do
+      ExUnit.CaptureLog.capture_log(fn ->
+        send(view.pid, :load)
+        render(view)
+      end)
+
+      render(view)
+    end
+
+    test "the allowlist and its requests each say they could not be read, never No entries",
+         %{view: view} do
+      assert has_element?(view, ~s([data-test="door-entry-name"]))
+      Arca.Repo.query!("ALTER TABLE server_allowlist RENAME TO server_allowlist_unavailable")
+      html = read_again(view)
+
+      assert has_element?(view, ~s([data-test="door-unread"]), "The allowlist could not be read")
+
+      assert has_element?(
+               view,
+               ~s([data-test="door-requests-unread"]),
+               "The sign-in requests could not be read"
+             )
+
+      refute html =~ "No entries: no account signs in here"
+      refute has_element?(view, ~s([data-test="door-entry-name"]))
+    end
+
+    test "the platform settings that could not be read show no revision as current, and no " <>
+           "setting to save",
+         %{view: view} do
+      assert has_element?(view, "#settings-revision", ~r/Store revision \d+/)
+      Arca.Repo.query!("ALTER TABLE platform_settings RENAME TO platform_settings_unavailable")
+      read_again(view)
+
+      assert has_element?(
+               view,
+               ~s([data-test="settings-unread"]),
+               "The platform settings could not be read"
+             )
+
+      refute has_element?(view, "#settings-revision", ~r/Store revision \d+/)
+      refute has_element?(view, ~s([data-test="setting-doc"]))
+      refute has_element?(view, ~s(form[phx-submit="setting_save"]))
+    end
+
+    test "the host's decisions that could not be read say so, never that there are none",
+         %{view: view} do
+      Arca.Repo.query!("ALTER TABLE decision_logs RENAME TO decision_logs_unavailable")
+      html = read_again(view)
+
+      assert has_element?(
+               view,
+               ~s([data-test="decisions-unread"]),
+               "The decisions about the host could not be read"
+             )
+
+      refute html =~ "No decisions about the host yet"
+    end
+  end
+
+  test "a refused deny is shown as the door gives it, with nothing over it", %{conn: conn} do
+    ops = test_user()
+    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+
+    door_entry(view, "door_deny", ops.user_id)
+    refused = answer_ask(view)
+    assert refused =~ "who is never denied here"
+    refute refused =~ "Could not change the allowlist"
+  end
+
   test "people are admitted under their account's name, which the allowlist, the requests and their public address show",
        %{conn: conn} do
     ops = test_user()

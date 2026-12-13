@@ -155,6 +155,36 @@ defmodule PrismWeb.ApiKeysLiveTest do
     refute render(view) =~ "No API keys created"
   end
 
+  test "a card drawn for a key revokes that key alone: a key made since under its name is left, " <>
+         "and the page says the one it asked about is gone",
+       %{conn: conn} do
+    user = test_user()
+    conn = log_in_user(conn, user)
+    ctx = %{Sanctum.TestContext.local() | athanor_id: seated_athanor().id, user_id: user.user_id}
+    {:ok, _old} = Sanctum.TestContext.create_key(ctx, %{name: "nightly", scope: ["execute"]})
+    {view, _html} = mount_athanor(conn, "/api-keys")
+    wait_until(fn -> render(view) =~ "nightly" end, 2_000, "the list")
+
+    view
+    |> element(~s(button[phx-click="ask_revoke"][phx-value-id="nightly"]))
+    |> render_click()
+
+    assert ask_card(view).title =~ "nightly"
+
+    # Meanwhile, elsewhere: that key revoked and another made under its name.
+    {:ok, first} = Sanctum.ApiKey.get(ctx, "nightly")
+    :ok = Sanctum.ApiKey.revoke(ctx, "nightly")
+    {:ok, _} = Sanctum.TestContext.create_key(ctx, %{name: "nightly", scope: ["execute"]})
+    {:ok, replacement} = Sanctum.ApiKey.get(ctx, "nightly")
+    refute replacement.id == first.id
+
+    html = answer_ask(view)
+    assert {:ok, %{id: still}} = Sanctum.ApiKey.get(ctx, "nightly")
+    assert still == replacement.id
+    refute html =~ "The API key nightly is revoked."
+    assert html =~ "no longer"
+  end
+
   test "a key's Created is shown in the person's own zone", %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)

@@ -724,4 +724,142 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
 
     user
   end
+
+  describe "what a change of the door says it did" do
+    # A session of the person `user_id`, as a sign-in makes one.
+    defp session_for(user_id) do
+      ctx =
+        Context.build(
+          instance: instance(),
+          user_id: user_id,
+          provider: "github",
+          authenticated: true,
+          permissions: [:read],
+          via: :screen
+        )
+
+      {:ok, session} =
+        Sanctum.Session.create(ctx,
+          generation_snapshot: Sanctum.TestContext.snapshot!(ctx),
+          address: Sanctum.private_address(instance())
+        )
+
+      session
+    end
+
+    defp live_sessions(user_id) do
+      {:ok, sessions} = Arca.SessionStorage.list_live(instance(), user_id)
+      length(sessions)
+    end
+
+    setup %{ops: ops, ctx: ctx, alice: alice, bob: bob} do
+      for id <- [alice, bob, ops] do
+        {:ok, identifier} = Users.identifier(instance(), id)
+        {:ok, _} = Sanctum.Door.Store.allow(instance(), "identifier", identifier, ops)
+      end
+
+      {:ok, identifier} = Users.identifier(instance(), alice)
+      admin = ctx.(ops, Sanctum.TestContext.athanor_id(), platform_admin: true)
+      %{admin: admin, identifier: identifier}
+    end
+
+    test "an allow of the account while a deny of the person still holds says they stay denied, " <>
+           "naming that deny",
+         %{admin: admin, alice: alice, identifier: identifier} do
+      {:ok, %{id: deny_id}} = call(admin, "door", %{"action" => "deny", "value" => alice})
+
+      assert {:ok, %{message: message}} =
+               call(admin, "door", %{"action" => "allow", "value" => identifier})
+
+      assert {:error, :denied} = Sanctum.Door.admit_person(instance(), %{id: alice})
+      refute message =~ "Sign-in is allowed"
+      assert message =~ "stays denied"
+      assert message =~ alice
+      assert is_binary(deny_id)
+    end
+
+    test "a sign-out is counted once, from what this call ended: a second deny, and a second " <>
+           "administrator's, signs nobody out",
+         %{admin: admin, alice: alice, bob: bob, ops: ops, ctx: ctx, identifier: identifier} do
+      for _ <- 1..3, do: session_for(alice)
+      assert live_sessions(alice) == 3
+      deny = %{"action" => "deny", "value" => identifier}
+
+      assert {:ok, %{message: first}} = call(admin, "door", deny)
+      assert live_sessions(alice) == 0
+      assert first =~ "1 person signed out"
+
+      assert {:ok, %{message: again}} = call(admin, "door", deny)
+      assert again =~ "0 people signed out"
+
+      {:ok, row} = Users.get(instance(), bob)
+      {:ok, _} = Users.mark_platform_admin(instance(), row, ops)
+      other = ctx.(bob, Sanctum.TestContext.athanor_id(), platform_admin: true)
+      assert {:ok, %{message: theirs}} = call(other, "door", deny)
+      assert theirs =~ "0 people signed out"
+    end
+
+    test "successive removals of allows count only the people each one signed out",
+         %{admin: admin, alice: alice, bob: bob} do
+      for who <- [alice, bob] do
+        session_for(who)
+        {:ok, identifier} = Users.identifier(instance(), who)
+        {:ok, %{id: id}} = call(admin, "door", %{"action" => "allow", "value" => identifier})
+        {:ok, own} = Sanctum.Door.Store.list(instance())
+
+        # The setup's allow of the same identifier goes first, so this one
+        # is the last that admits them.
+        for %{id: other, value: ^identifier} <- own,
+            other != id,
+            do: {:ok, _} = Sanctum.Door.Store.remove(instance(), other)
+
+        assert {:ok, %{message: message}} =
+                 call(admin, "door", %{"action" => "remove", "id" => id})
+
+        assert live_sessions(who) == 0
+        assert message =~ "1 person the door no longer admits signed out"
+      end
+    end
+
+    test "a removal whose sign-out fails says the entry is removed and who was not signed out",
+         %{admin: admin, alice: alice, identifier: identifier} do
+      session_for(alice)
+      {:ok, own} = Sanctum.Door.Store.list(instance())
+      [%{id: id}] = for %{value: ^identifier} = entry <- own, do: entry
+
+      Arca.Repo.query!(
+        "CREATE TRIGGER failed_retirement BEFORE DELETE ON sessions " <>
+          "BEGIN SELECT RAISE(ABORT, 'test write unavailable'); END"
+      )
+
+      result =
+        ExUnit.CaptureLog.with_log(fn ->
+          call(admin, "door", %{"action" => "remove", "id" => id})
+        end)
+        |> elem(0)
+
+      assert live_sessions(alice) == 1
+      assert {:error, :not_found} = Sanctum.Door.Store.get(instance(), id)
+      assert {:error, %Prima.Refusal{message: message}} = result
+      assert message =~ "The entry is removed, but"
+      assert message =~ "could not be signed out"
+      assert message =~ alice
+      refute message =~ "1 person"
+    end
+
+    test "a deny of the person counts the invitations it withdrew",
+         %{admin: admin, alice: alice, bob: bob, identifier: identifier} do
+      {:ok, _} = call(admin, "door", %{"action" => "deny", "value" => alice})
+      {:ok, thread} = Sanctum.SharedThreads.create(instance(), bob, "Review")
+
+      assert {:ok, :added} =
+               Sanctum.SharedThreads.add(instance(), bob, thread.id, identifier: identifier)
+
+      {:ok, %{message: message}} = call(admin, "door", %{"action" => "deny", "value" => alice})
+      assert message =~ "1 invitation withdrawn"
+
+      {:ok, rows} = Sanctum.SharedThreads.people(instance(), bob, thread.id)
+      refute Enum.any?(rows, &(&1[:identifier] == identifier and &1.status == "invited"))
+    end
+  end
 end

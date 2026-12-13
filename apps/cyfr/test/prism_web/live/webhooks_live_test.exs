@@ -271,4 +271,81 @@ defmodule PrismWeb.WebhooksLiveTest do
       refute render(view) =~ "No webhooks created"
     end
   end
+
+  describe "an edit sends what the person changed, as they wrote it" do
+    setup %{conn: conn} do
+      user = test_user()
+      conn = log_in_user(conn, user)
+
+      ctx = %{
+        Sanctum.TestContext.local()
+        | athanor_id: seated_athanor().id,
+          user_id: user.user_id
+      }
+
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{name: "edited-target", version: "0.1.0", description: "webhook target"},
+          unit_files: @wit
+        )
+
+      name = "edited-hook-#{System.unique_integer([:positive])}"
+
+      {:ok, _} =
+        Sanctum.TestContext.create_webhook(ctx, %{
+          name: name,
+          target_ref: "r:local.edited-target",
+          function: "api#run",
+          timestamp_header: "x-cyfr-timestamp",
+          idempotency_key_header: "x-cyfr-delivery",
+          description: "before",
+          rate_limit: "100/1m",
+          args_template: %{"n" => 1}
+        })
+
+      {view, _html} = mount_athanor(conn, "/webhooks")
+
+      wait_until(
+        fn -> has_element?(view, ~s([data-test="webhook-headers"])) end,
+        2_000,
+        "the list"
+      )
+
+      {:ok, view: view, name: name, ctx: ctx}
+    end
+
+    test "a template's 1 written as 1.0 is a change, and lands as written",
+         %{view: view, ctx: ctx, name: name} do
+      render_click(view, "edit", %{"id" => name})
+
+      view
+      |> form("#webhook-form", %{"args_template" => ~s({"n":1.0}), "description" => "after"})
+      |> render_submit()
+
+      {:ok, hook} = Sanctum.Webhook.get(ctx, name)
+      assert hook.description == "after"
+      assert hook.args_template === %{"n" => 1.0}
+    end
+
+    test "fields changed elsewhere since the form opened are left as they now stand",
+         %{view: view, ctx: ctx, name: name} do
+      render_click(view, "edit", %{"id" => name})
+
+      {:ok, _} =
+        Sanctum.Webhook.update(ctx, name, %{
+          timestamp_header: "x-time",
+          rate_limit: "20/1m",
+          args_template: %{"other" => 2}
+        })
+
+      view |> form("#webhook-form", %{"description" => ""}) |> render_submit()
+
+      {:ok, hook} = Sanctum.Webhook.get(ctx, name)
+
+      assert {hook.description, hook.timestamp_header, hook.rate_limit, hook.args_template} ==
+               {"", "x-time", "20/1m", %{"other" => 2}}
+    end
+  end
 end
