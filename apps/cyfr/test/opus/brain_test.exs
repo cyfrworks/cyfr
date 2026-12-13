@@ -2868,6 +2868,39 @@ defmodule Opus.BrainTest do
       assert byte_size(cut) <= Wire.max_detail_bytes()
     end
 
+    # Each carrier of a credential in a program's words, after the driver's
+    # kind, and what is left of it (`Opus.Brain.detail/1`).
+    for {carrier, words, said} <- [
+          {"an Authorization header's value",
+           "Error: 401. Authorization: Bearer abc.DEF-123_xyz\nretry later",
+           "Error: 401. Authorization: [REDACTED]\nretry later"},
+          {"a Proxy-Authorization header's value",
+           "proxy said no; proxy-authorization: Basic dXNlcjpwYXNz",
+           "proxy said no; proxy-authorization: [REDACTED]"},
+          {"a bearer token in its prose",
+           "sent bearer abc.DEF-123_xyz and was refused; Bearer authentication failed",
+           "sent bearer [REDACTED] and was refused; Bearer authentication failed"},
+          {"a basic token in its prose", "tried Basic dXNlcjpwYXNzd29yZA== at the proxy",
+           "tried Basic [REDACTED] at the proxy"},
+          {"a Cookie header's value", "Cookie: session=abc; theme=dark\nthen 403",
+           "Cookie: [REDACTED]\nthen 403"},
+          {"a Set-Cookie header's value", "got Set-Cookie: sid=abc123; Path=/; HttpOnly",
+           "got Set-Cookie: [REDACTED]"},
+          {"a URL's userinfo", "could not fetch https://ann:hunter2@example.invalid/v1/models",
+           "could not fetch https://[REDACTED]@example.invalid/v1/models"},
+          {"a URL's query values",
+           "GET https://example.invalid/v1?key=abc123&region=eu#top failed",
+           "GET https://example.invalid/v1?key=[REDACTED]&region=[REDACTED]#top failed"}
+        ] do
+      test "a refusal in the program's words masks #{carrier}", %{fake: fake, ctx: ctx, row: row} do
+        lead = "Claude Code did not answer CYFR's check: "
+        task = Task.async(fn -> Brain.check(ctx, row.id, row.epoch) end)
+        %{"t" => "check", "id" => id} = once_driver!(fake, row)
+        say(fake, row, %{"t" => "refused", "id" => id, "reason" => lead <> unquote(words)})
+        assert Task.await(task, 10_000) == {:error, {:refused, lead <> unquote(said)}}
+      end
+    end
+
     test "an update sets its deadline, a version read, the updater and a version read, and an answer after it " <>
            "is lost, the version known staying the one before",
          %{fake: fake, ctx: ctx, row: row} do

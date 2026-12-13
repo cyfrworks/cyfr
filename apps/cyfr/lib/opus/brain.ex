@@ -371,15 +371,28 @@ defmodule Opus.Brain do
 
   @doc """
   A program's own words as CYFR passes them on, in a refusal or a turn's
-  error, to the person's page and the logs: masked first, of a credential
-  of a shape CYFR issues (`Prima.Sanitizer`), then held to the wire's
-  detail bound (`Opus.Brain.Wire.max_detail_bytes/0`), whatever the driver
-  sent, cut between two characters with the cut's mark, `…`, inside the
-  bound. Masking first leaves no credential the cut split unmasked.
+  error, to the person's page and the logs: masked first, then held to the
+  wire's detail bound (`Opus.Brain.Wire.max_detail_bytes/0`), whatever the
+  driver sent, cut between two characters with the cut's mark, `…`, inside
+  the bound. Masking first leaves no credential the cut split unmasked.
+
+  Masked, each replaced by `[REDACTED]`:
+
+    * a credential of a shape CYFR issues (`Prima.Sanitizer`);
+    * the value of an `Authorization` or `Proxy-Authorization` header, to
+      the line's end;
+    * the token after a `Bearer` or `Basic` word, one of eight or more
+      characters that is not a plain word ("Basic authentication" stays);
+    * the value of a `Cookie` or `Set-Cookie` header, to the line's end;
+    * a URL's userinfo (`https://[REDACTED]@host`);
+    * each value of a URL's query.
+
+  A vendor's own key standing bare in the program's prose has no shape
+  CYFR knows, and passes on as the program wrote it.
   """
   @spec detail(String.t()) :: String.t()
   def detail(text) when is_binary(text) do
-    text |> Prima.Sanitizer.sanitize() |> held(Wire.max_detail_bytes())
+    text |> Prima.Sanitizer.sanitize() |> carriers_masked() |> held(Wire.max_detail_bytes())
   end
 
   @doc "Whether `name` is as long as the wire holds a tool's name to (`Opus.Brain.Wire`)."
@@ -1018,6 +1031,35 @@ defmodule Opus.Brain do
 
   # The holder's way out: its process's close and the owner's release.
   defp way_out, do: Programs.Box.close_timeout_ms() + Programs.Box.release_timeout_ms()
+
+  @redacted Prima.Sanitizer.placeholder()
+  @header ~r/(\b(?:(?:proxy-)?authorization|set-cookie|cookie)[ \t]*:[ \t]*)[^\r\n]+/i
+  @scheme ~r/\b(bearer|basic)([ \t]+)([A-Za-z0-9\-._~+\/]{8,}=*)/i
+  @plain_word ~r/\A[A-Z]?[a-z]+\z/
+  @userinfo ~r/\b([a-z][a-z0-9+.\-]*:\/\/)[^\s\/?#@]+@/i
+  @url ~r/\b[a-z][a-z0-9+.\-]*:\/\/[^\s"'<>]+/i
+  @query_value ~r/((?:\A|&)[^=&#]*=)[^&#]+/
+
+  # The carriers of a credential `detail/1` names, in its order: a header's
+  # value first, so a scheme word inside one is masked with it.
+  defp carriers_masked(text) do
+    text
+    |> then(&Regex.replace(@header, &1, "\\1" <> @redacted))
+    |> then(
+      &Regex.replace(@scheme, &1, fn found, word, space, token ->
+        if token =~ @plain_word, do: found, else: word <> space <> @redacted
+      end)
+    )
+    |> then(&Regex.replace(@userinfo, &1, "\\1" <> @redacted <> "@"))
+    |> then(&Regex.replace(@url, &1, fn url -> query_masked(url) end))
+  end
+
+  defp query_masked(url) do
+    case :binary.split(url, "?") do
+      [base, query] -> base <> "?" <> Regex.replace(@query_value, query, "\\1" <> @redacted)
+      [_no_query] -> url
+    end
+  end
 
   @cut "…"
 

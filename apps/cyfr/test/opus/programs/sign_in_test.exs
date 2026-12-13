@@ -263,4 +263,32 @@ defmodule Opus.Programs.SignInTest do
     say(fake, row, %{"t" => "ready", "id" => id})
     assert Task.await(task, 10_000) == {:ok, %{name: "claude-code", status: "ready"}}
   end
+
+  test "a refused check whose program's words carry a header's, a cookie's or a link's " <>
+         "credential answers and records them masked",
+       %{fake: fake, ctx: ctx, row: row} do
+    task =
+      Task.async(fn ->
+        Sanctum.Gate.call_external("programs", ctx, %{"action" => "test", "name" => row.name})
+      end)
+
+    assert %{"t" => "check", "id" => id} = driver!(fake, row)
+
+    words =
+      "Claude Code did not answer CYFR's check: Authorization: Bearer SAMPLE-ONLY\n" <>
+        "Cookie: test=SAMPLE-ONLY\nhttps://example.invalid/?token=SAMPLE-ONLY"
+
+    said =
+      "Claude Code did not answer CYFR's check: Authorization: [REDACTED]\n" <>
+        "Cookie: [REDACTED]\nhttps://example.invalid/?token=[REDACTED]"
+
+    say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
+
+    assert Task.await(task, 10_000) ==
+             {:ok, %{name: "claude-code", status: "refused", error: said}}
+
+    {:ok, [%{action: "test", output: output}]} = Sanctum.RequestLog.list(ctx, tool: "programs")
+    assert %{"status" => "refused", "error" => ^said} = Jason.decode!(output)
+    refute output =~ "SAMPLE-ONLY"
+  end
 end
