@@ -530,8 +530,14 @@ defmodule Sanctum.Shares do
   @spec source_named(Context.t(), map()) :: String.t()
   def source_named(%Context{} = ctx, share) do
     case share_source(share) do
-      {:entry, id} -> entry_name(ctx, id) || "a key whose name could not be read"
-      {:tincture, publisher, name} -> publisher <> "." <> name
+      {:entry, id} ->
+        case entry_name(ctx, id) do
+          name when is_binary(name) -> name
+          nil -> "a key whose name could not be read"
+        end
+
+      {:tincture, publisher, name} ->
+        publisher <> "." <> name
     end
   end
 
