@@ -1297,11 +1297,11 @@ defmodule Opus.ProviderTest do
 
       [tool] =
         Sanctum.Visibility.filter_for_context(
-          Enum.filter(Sanctum.Catalog.list_tools(), &(&1["name"] == "execution")),
+          Enum.filter(Sanctum.Catalog.list_tools(), &(&1.name == "execution")),
           ctx
         )
 
-      refute "force_release" in get_in(tool, ["inputSchema", "properties", "action", "enum"])
+      refute "force_release" in Enum.map(tool.operations, & &1.action)
     end
   end
 

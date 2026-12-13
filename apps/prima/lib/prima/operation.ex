@@ -589,27 +589,20 @@ defmodule Prima.Operation do
   end
 
   @doc """
-  Restrict a wire schema's action enum to existing selected actions.
-
-  A bare schema carries no record of which action declared which property,
-  so only the enum narrows here; `restrict/2` rebuilds the whole view from
-  the declarations. Schemas without an action enum retain their other
-  constraints. An empty selection describes no action.
+  Keep only selected actions of a tool `tool/2` built, rebuilding every
+  derived view together: the schema, its `required`, each property's
+  description and bounds, and the hints are those of the actions kept.
+  Each kept operation stays as declared. Nil when none is kept; the
+  definition itself when all are.
   """
-  @spec restrict_schema(map(), [String.t()]) :: map()
-  def restrict_schema(%{"properties" => %{"action" => %{"enum" => existing}}} = schema, actions)
-      when is_list(existing) and is_list(actions) do
-    put_in(schema, ["properties", "action", "enum"], Enum.filter(existing, &(&1 in actions)))
-  end
-
-  def restrict_schema(schema, actions) when is_map(schema) and is_list(actions), do: schema
-
-  @doc "Keep only selected actions, rebuilding every derived view together."
   @spec restrict(map(), [String.t()]) :: map() | nil
   def restrict(%{operations: operations} = definition, actions) do
     case Enum.filter(operations, &(&1.action in actions)) do
       [] ->
         nil
+
+      ^operations ->
+        definition
 
       selected ->
         tool(

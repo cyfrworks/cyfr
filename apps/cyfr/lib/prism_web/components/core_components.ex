@@ -42,7 +42,7 @@ defmodule PrismWeb.CoreComponents do
       ]}
       role="alert"
     >
-      <span>{@message}</span>
+      <span><.said_line id={(@id || "flash-#{@kind}") <> "-said"} line={@message} /></span>
       <%!-- The keyboard's way to the dismissal, which the flash's own
            click sends too. --%>
       <button
@@ -54,6 +54,23 @@ defmodule PrismWeb.CoreComponents do
         &times;
       </button>
     </div>
+    """
+  end
+
+  # A line of CYFR's that may carry another party's words
+  # (`Prima.Refusal.words/1`: a program's, a model provider's or a
+  # registry's): CYFR's sentence, then the words as text in an element of
+  # their own, so words that imitate a line of CYFR's still read as the
+  # party's. A line that carries none is drawn as it is.
+  attr :id, :string, required: true
+  attr :line, :string, required: true
+
+  def said_line(assigns) do
+    {sentence, words} = Prima.Refusal.words(assigns.line)
+    assigns = assign(assigns, sentence: sentence, words: words)
+
+    ~H"""
+    {@sentence}<span :if={@words} id={@id <> "-words"} class="block whitespace-pre-wrap">{@words}</span>
     """
   end
 
@@ -620,13 +637,22 @@ defmodule PrismWeb.CoreComponents do
   # Modal
   # ============================================================================
 
-  # The backdrop is a SIBLING of the content, never its ancestor: LiveView
-  # resolves a click to the closest `phx-click` ancestor, so a cancel
-  # binding on a wrapper around the content would fire from a click into a
-  # textarea. Escape is the dialog's own — bound to its root, which holds
-  # focus when it opens — so a dialog on a page under another dialog keeps
-  # its Escape. `size="wide"` is for an editor: wider, tall, the content
-  # laying itself out (no padding of its own).
+  # A sheet is a dialog the browser shows modal (the Sheet hook): in the
+  # top layer it stands over the shell's bars and everything behind it is
+  # inert, so nothing there is pressable; Tab is kept inside it
+  # (`focus_wrap/1`). It still stands clear of the top bar (3rem) and the
+  # shelf (`--canvas-shelf-height`) with a margin, a wide sheet too, and a
+  # sheet taller than that room scrolls inside itself, so its last control
+  # (a Submit) is reached on a phone. The backdrop is a SIBLING of the
+  # content, never its ancestor: LiveView resolves a click to the closest
+  # `phx-click` ancestor, so a cancel binding on a wrapper around the
+  # content would fire from a click into a textarea. Escape is the dialog's
+  # own cancel, which the browser sends to the topmost modal dialog alone,
+  # so a dialog on a page under another dialog keeps its Escape; the hook
+  # runs `on_cancel` for it (`data-cancel`), and the dialog never closes
+  # behind the server's back. `size="wide"` is for an
+  # editor: wider, tall, the content laying itself out (no padding of its
+  # own).
   attr :id, :string, required: true
   attr :show, :boolean, default: false
   attr :on_cancel, JS, default: %JS{}
@@ -635,27 +661,34 @@ defmodule PrismWeb.CoreComponents do
 
   def modal(assigns) do
     ~H"""
-    <div
+    <dialog
       :if={@show}
       id={@id}
-      class="fixed inset-0 z-50 flex items-center justify-center"
-      phx-mounted={JS.transition({"ease-out duration-200", "opacity-0", "opacity-100"}) |> JS.focus()}
-      phx-keydown={@on_cancel}
-      phx-key="Escape"
-      tabindex="-1"
+      phx-hook="Sheet"
+      class="fixed inset-0 z-50 m-0 h-full max-h-none w-full max-w-none overflow-hidden border-0 bg-transparent px-4 pt-16 pb-[calc(var(--canvas-shelf-height)+1rem)] text-inherit backdrop:bg-transparent"
+      phx-mounted={
+        JS.ignore_attributes(["open"])
+        |> JS.transition({"ease-out duration-200", "opacity-0", "opacity-100"})
+      }
+      data-cancel={@on_cancel}
     >
-      <div
-        class="fixed inset-0 bg-black/60"
-        phx-click={@on_cancel}
-      />
-      <div class={[
-        "relative z-10 w-full rounded-lg bg-gray-900 border border-gray-800 shadow-xl",
-        @size == "wide" && "max-w-2xl max-h-[80vh] flex flex-col",
-        @size == "default" && "max-w-lg p-6"
-      ]}>
-        {render_slot(@inner_block)}
-      </div>
-    </div>
+      <.focus_wrap id={@id <> "-wrap"} class="flex h-full items-center justify-center">
+        <div
+          class="fixed inset-0 bg-black/60"
+          phx-click={@on_cancel}
+        />
+        <div
+          data-sheet
+          class={[
+            "relative z-10 w-full rounded-lg bg-gray-900 border border-gray-800 shadow-xl",
+            @size == "wide" && "max-w-2xl max-h-[min(80vh,100%)] flex flex-col",
+            @size == "default" && "max-w-lg max-h-full overflow-y-auto p-6"
+          ]}
+        >
+          {render_slot(@inner_block)}
+        </div>
+      </.focus_wrap>
+    </dialog>
     """
   end
 

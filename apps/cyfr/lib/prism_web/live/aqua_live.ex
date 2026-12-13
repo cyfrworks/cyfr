@@ -626,13 +626,13 @@ defmodule PrismWeb.AquaLive do
   defp installed(socket, ref, result) do
     said =
       case result do
-        {:ok, _} ->
+        {:ok, pulled} ->
           PrismWeb.ModelCatalog.forget(
             socket.assigns.context.instance,
             socket.assigns.context.athanor_id
           )
 
-          {:info, "Installed #{ref}."}
+          {:pulled, PrismWeb.PullReceipt.read(pulled)}
 
         {:error, reason} ->
           {:error, "Could not install #{ref}: #{error_message(reason)}"}

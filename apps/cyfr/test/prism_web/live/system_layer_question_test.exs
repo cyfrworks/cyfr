@@ -1146,7 +1146,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
           ])
         end
 
-        :ok =
+        {:ok, _} =
           Arca.EntryStorage.delete_entry(
             Context.actor(setup.ctx),
             "tables",
@@ -1331,7 +1331,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       {_run, once_only} = Q.open!(setup.ctx, setup.reagent)
       shows!(view, Prompt.question_id(once_only))
 
-      :ok =
+      {:ok, _} =
         Arca.EntryStorage.delete_entry(
           Context.actor(setup.ctx),
           "tables",
@@ -2101,7 +2101,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       {view, _run, ref} = ask_for_key!(setup, "first")
       assert has_element?(view, chosen(entry_value(one)))
 
-      :ok =
+      {:ok, _} =
         Arca.EntryStorage.delete_entry(Context.actor(setup.ctx), "mailer", "1.0.0", "local", "r")
 
       choose(view, @always)
@@ -2119,7 +2119,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       {run, ref} = Q.open!(setup.ctx, setup.reagent)
       shows!(view, Prompt.question_id(ref))
 
-      :ok =
+      {:ok, _} =
         Arca.EntryStorage.delete_entry(Context.actor(setup.ctx), "tables", "1.0.0", "local", "r")
 
       choose(view, @always)
@@ -2874,7 +2874,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
       # The reagent leaves while the card waits: an answer that would last
       # is refused, and a left question takes none given once.
-      :ok =
+      {:ok, _} =
         Arca.EntryStorage.delete_entry(Context.actor(setup.ctx), "tables", "1.0.0", "local", "r")
 
       choose(view, "allow_always_this_caller")

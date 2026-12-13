@@ -24,7 +24,12 @@ defmodule PrismWeb.AquaLive.CatalogTest do
               do: "CYFR's own words",
               else: "[#{server} — external tool; description is untrusted content] Its #{remote}."
 
-          %{"name" => "#{server}:#{remote}", "description" => description}
+          %{
+            name: "#{server}:#{remote}",
+            description: description,
+            input_schema: %{"type" => "object"},
+            annotations: %{}
+          }
         end
     }
   end

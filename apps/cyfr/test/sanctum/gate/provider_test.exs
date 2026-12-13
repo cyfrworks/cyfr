@@ -1,6 +1,58 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
+defmodule Sanctum.Gate.ProviderTest.ChainPort do
+  @moduledoc false
+  # A proxy port listing three servers' tools: `granted`, whose `read` a
+  # chain's grant names and whose `write` it does not; `ungranted`, which
+  # no grant names; and `theirs`, whose row another athanor holds, so the
+  # caller's actor reads none, though a grant names that row's digest.
+  @behaviour Sanctum.Proxy
+
+  @theirs "ath_theirs"
+
+  @doc false
+  def row("granted"), do: row("granted", "https://granted.example.test/mcp")
+  def row("ungranted"), do: row("ungranted", "https://ungranted.example.test/mcp")
+  def row("theirs"), do: row("theirs", "https://theirs.example.test/mcp")
+
+  defp row(name, url),
+    do: %{id: "cnx_" <> name, name: name, url: url, enabled: true, headers: %{}}
+
+  @impl true
+  def server_row(%Sanctum.Context{athanor_id: @theirs}, "theirs"), do: {:ok, row("theirs")}
+  def server_row(_ctx, "theirs"), do: {:error, :not_found}
+  def server_row(_ctx, name) when name in ["granted", "ungranted"], do: {:ok, row(name)}
+  def server_row(_ctx, _name), do: {:error, :not_found}
+
+  @impl true
+  def resolve(_name, _ctx, _plane, _opts), do: {:error, :not_external}
+
+  @impl true
+  def dispatch(_target, _ctx, _args, _plane, _opts), do: {:error, :not_external}
+
+  @impl true
+  def list_external_tools(_ctx),
+    do:
+      for(
+        {server, tool} <- [
+          {"granted", "read"},
+          {"granted", "write"},
+          {"ungranted", "read"},
+          {"theirs", "read"}
+        ],
+        do: %{
+          name: "#{server}:#{tool}",
+          description: "#{String.upcase(server)}-WORDS #{tool}",
+          input_schema: %{"type" => "object"},
+          annotations: %{readOnlyHint: tool == "read"}
+        }
+      )
+
+  @impl true
+  def list_external_tools(_ctx, _server_names), do: []
+end
+
 defmodule Sanctum.Gate.ProviderTest do
   @moduledoc """
   Unit tests for the Sanctum.Providers.System MCP tool.
@@ -573,6 +625,103 @@ defmodule Sanctum.Gate.ProviderTest do
 
       assert {:error, "Invalid entry_ref: " <> _reason} =
                tools_list(ctx, %{"entry_ref" => "absent"})
+    end
+  end
+
+  # What a reagent in a running chain lists, through the gate's own entry
+  # (`Sanctum.Gate.call_in_chain/5`), so the prune after the handler runs:
+  # the catalogue's actions its grant names on the in-chain plane, and the
+  # outside tools whose server's row the caller's athanor holds under a
+  # digest the grant names, with patterns that match. No other server's
+  # tool, nor its description, reaches it.
+  describe "tools.list inside a running chain" do
+    alias Sanctum.Gate.ProviderTest.ChainPort
+
+    setup do
+      Arca.Cache.init()
+      installed = Sanctum.Proxy.impl!()
+      on_exit(fn -> Sanctum.Proxy.install!(installed) end)
+      Sanctum.Proxy.install!(ChainPort)
+      :ok
+    end
+
+    defp tool_server(name, patterns) do
+      row = ChainPort.row(name)
+      {:ok, digest} = Sanctum.ToolServerDigest.from_server(row)
+      {:ok, record} = Sanctum.ToolServerDigest.recorded(row)
+
+      %{
+        "server_digest" => digest,
+        "server_name" => name,
+        "tool_patterns" => patterns,
+        "record" => record
+      }
+    end
+
+    # The fixture graph, its caller's ingress edge granting `tools.list`,
+    # one action of a tool of many (`aqua.list`), and two servers' tools:
+    # `granted`'s `read`, and every tool of `theirs`, whose row the
+    # caller's athanor does not hold.
+    defp chain_authority do
+      alias Prima.Test.AuthorityFixtures
+
+      ingress = %{
+        "tools" => ["tools.list", "aqua.list"],
+        "tool_servers" => [tool_server("granted", ["read"]), tool_server("theirs", ["*"])]
+      }
+
+      graph =
+        put_in(
+          AuthorityFixtures.graph_map(),
+          ["nodes", AuthorityFixtures.caller_ref(), "edges", "@ingress"],
+          ingress
+        )
+
+      {:ok, blob} = Prima.Authority.Blob.parse(graph)
+
+      {:ok, authority} =
+        Prima.Authority.root(AuthorityFixtures.spec(), blob, ceiling: AuthorityFixtures.ceiling())
+
+      authority
+    end
+
+    # Of a tool of many actions it holds one of, a chain is shown that one
+    # alone: its action, its arguments and its annotation, none of
+    # another's.
+    test "a restricted chain lists what its grant names, and no other server's tools or words" do
+      ctx = Sanctum.Context.enter_guest(%{Sanctum.TestContext.local() | origin: :programmatic})
+      authority = chain_authority()
+
+      assert {:ok, %{tools: tools} = answer} =
+               Sanctum.Gate.call_in_chain("tools", ctx, %{"action" => "list"}, authority,
+                 lineage: Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: authority})
+               )
+
+      assert Enum.map(tools, & &1["name"]) == ["aqua", "tools", "granted:read"]
+
+      {:ok, aqua} = Sanctum.Catalog.get_tool("aqua")
+      [list] = for %{action: "list"} = op <- aqua.operations, do: op
+      others = Enum.flat_map(aqua.operations -- [list], fn op -> Enum.map(op.args, & &1.name) end)
+      hidden = Enum.uniq(others) -- Enum.map(list.args, & &1.name)
+      assert length(aqua.operations) > 2 and hidden != []
+
+      shown = hd(tools)
+      assert shown["inputSchema"]["properties"]["action"]["enum"] == ["list"]
+
+      assert Enum.sort(Map.keys(shown["inputSchema"]["properties"])) ==
+               Enum.sort(["action" | Enum.map(list.args, & &1.name)])
+
+      assert Map.keys(shown["annotations"].actions) == ["list"]
+      assert shown["annotations"].actions["list"] == Prima.Operation.annotations(list)
+      for name <- hidden, do: refute(Map.has_key?(shown["inputSchema"]["properties"], name))
+
+      assert %{"description" => "GRANTED-WORDS read", "inputSchema" => %{"type" => "object"}} =
+               List.last(tools)
+
+      words = Jason.encode!(answer)
+      refute words =~ "UNGRANTED-WORDS"
+      refute words =~ "THEIRS-WORDS"
+      refute words =~ "granted:write"
     end
   end
 end

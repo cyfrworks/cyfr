@@ -102,7 +102,7 @@ defmodule Aqua.Loop.RequestTest do
     # A catalog tool's description is the catalog's own, whatever its
     # actions do: nothing is said of an approval or a pause.
     {:ok, declared} = Sanctum.Catalog.get_tool("notes")
-    assert notes["description"] == declared["description"]
+    assert notes["description"] == declared.description
 
     for tool <- on,
         do: refute(tool["description"] =~ ~r/approval|pauses the turn/, tool["name"])
@@ -124,7 +124,7 @@ defmodule Aqua.Loop.RequestTest do
     keys =
       for tool <- Sanctum.Catalog.list_tools(),
           action <- Map.keys(Sanctum.Annotations.actions_of(tool)),
-          do: "#{tool["name"]}.#{action}"
+          do: "#{tool.name}.#{action}"
 
     hands =
       for {tool, %{actions: actions}} <- Aqua.Hands.catalog(),
@@ -175,7 +175,7 @@ defmodule Aqua.Loop.RequestTest do
       |> Enum.find(&(&1["name"] == "execution"))
 
     {:ok, declared} = Sanctum.Catalog.get_tool("execution")
-    assert execution["description"] == declared["description"]
+    assert execution["description"] == declared.description
     refute execution["description"] =~ "approval"
     assert Enum.sort(execution["parameters"]["properties"]["action"]["enum"]) == ["logs", "run"]
   end

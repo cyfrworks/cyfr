@@ -317,6 +317,44 @@ defmodule PrismWeb.CompendiumLiveTest do
       assert ask_card(right) == nil
     end
 
+    # A share made after the card opened would outlive the tincture
+    # unseen: the press is refused as changed with nothing removed, and
+    # the card asks again naming the share.
+    test "a share made after it opened refuses the press, and the card asks again naming it",
+         %{conn: conn, ctx: ctx} do
+      {:ok, _} = Compendium.Scaffold.create(ctx, "own-shelf", "t", "1.0.0")
+      {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
+      {view, _html} = mount_athanor(conn, "/compendium")
+      render_click(view, "toggle_expand", %{"ref" => "t:local.own-shelf"})
+
+      view
+      |> element(~s(button[phx-click="ask_remove"][phx-value-ref="t:local.own-shelf:1.0.0"]))
+      |> render_click()
+
+      assert ask_card(view).sentence =~ "Nothing else goes with it."
+
+      {:ok, _share} =
+        Arca.Test.Shares.create(
+          %{Sanctum.Context.actor(ctx) | user_id: seated_athanor().owner_user_id},
+          %{
+            publisher: "local",
+            name: "own-shelf",
+            audience: "everyone"
+          }
+        )
+
+      html = answer_ask(view)
+
+      assert html =~ "shares changed since you were shown them, so nothing was removed."
+      assert ask_card(view).sentence =~ "Its share with everyone is revoked"
+      assert {:ok, _} = Compendium.Registry.get(ctx, "own-shelf", "1.0.0", "local", "t")
+
+      answer_ask(view)
+
+      assert {:error, :not_found} =
+               Compendium.Registry.get(ctx, "own-shelf", "1.0.0", "local", "t")
+    end
+
     # A version another tab already removed is answered as gone, with no
     # second offer to remove it.
     test "a version already removed is said to be gone", %{conn: conn, ctx: ctx} do
@@ -437,14 +475,31 @@ defmodule PrismWeb.CompendiumLiveTest do
     assert html =~ ~r/>\s*bundled\s*</
     refute has_element?(view, ~s(button[phx-click="ask_remove"]))
 
-    # Reset asks first, naming the copy by its name and version.
+    # Reset asks first, naming the copy by its name and version, in the
+    # owner's words (entry.reset's declaration), which the page writes none
+    # of.
     view |> element(@reset, "Reset") |> render_click()
 
     assert ask_card(view) == %{
-             title: "Reset shelf-tool 1.0.0 to the shipped version?",
-             sentence: "Any edits to it are lost.",
-             label: "Reset to shipped"
+             title: "Reset shelf-tool 1.0.0?",
+             sentence:
+               "Its copy is replaced by the version CYFR ships, and every edit made to it is lost.",
+             label: "Reset"
            }
+
+    assert %{sentence: sentence} = Sanctum.Catalog.words("entry.reset")
+    assert ask_card(view).sentence == sentence
+  end
+
+  # A copy reset with no edit says what was replaced as it was: never an
+  # edited copy.
+  test "Reset of an unedited copy says it replaced the copy, never an edited one", %{conn: conn} do
+    {view, _html} = expanded_html(conn)
+    render_click(view, "reset", %{"ref" => "r:local.shelf-tool:1.0.0"})
+
+    html = render(view)
+    assert html =~ "Reset shelf-tool 1.0.0: replaced its copy, by the version CYFR ships."
+    refute html =~ "edited copy"
   end
 
   test "Reset restores the shipped bytes over an edit", %{conn: conn, ctx: ctx} do
@@ -453,7 +508,10 @@ defmodule PrismWeb.CompendiumLiveTest do
 
     {view, _html} = expanded_html(conn)
     render_click(view, "reset", %{"ref" => "r:local.shelf-tool:1.0.0"})
-    assert render(view) =~ "Reset shelf-tool 1.0.0 to the shipped version"
+
+    # What it replaced, as the owner answered it.
+    assert render(view) =~
+             "Reset shelf-tool 1.0.0: replaced its copy, by the version CYFR ships."
 
     # The edit is gone; the copy matches the shipped version again, and a
     # fresh mount agrees.
@@ -502,6 +560,157 @@ defmodule PrismWeb.CompendiumLiveTest do
 
     assert {:ok, %{version: "1.1.0"}} =
              Compendium.Registry.get_latest(ctx, "shelf-tool", "local", "r")
+  end
+
+  # A pull's receipt is the owner's answer: the reference it resolved, and
+  # a dependency it could not pull said as a warning beside what it did
+  # pull, never a bare success.
+  test "a pull that could not pull one dependency says so beside what it pulled", %{conn: conn} do
+    {view, _html} = expanded_html(conn)
+
+    send(
+      view.pid,
+      {:pull_complete, "r:acme.weather",
+       {:ok,
+        %{
+          status: "pulled",
+          entry_ref: "r:acme.weather:1.2.0",
+          pulled_dependencies: ["r:acme.http:1.0.0"],
+          failed_pulls: ["r:acme.geo:2.0.0"],
+          optional_missing: []
+        }}}
+    )
+
+    assert has_element?(view, ~s([data-test="pull-receipt"]), "Pulled weather 1.2.0.")
+    assert has_element?(view, ~s([data-test="pull-receipt-pulled"]), "http 1.0.0")
+
+    assert has_element?(
+             view,
+             ~s([data-test="pull-receipt-failed"][role="alert"]),
+             "Could not pull its dependency geo 2.0.0"
+           )
+  end
+
+  # The owner's optional dependencies missing and its note are the
+  # receipt's too, beside the reference it resolved.
+  test "a pull's receipt names its optional dependencies missing and the owner's note",
+       %{conn: conn} do
+    {view, _html} = expanded_html(conn)
+
+    send(
+      view.pid,
+      {:pull_complete, "r:acme.asked",
+       {:ok,
+        %{
+          entry_ref: "r:acme.actual:2.3.0",
+          optional_missing: ["t:acme.optional:2.0.0"],
+          warning: "Check this copy"
+        }}}
+    )
+
+    assert has_element?(view, ~s([data-test="pull-receipt"]), "Pulled actual 2.3.0.")
+
+    assert has_element?(
+             view,
+             ~s([data-test="pull-receipt-optional"]),
+             "Optional dependency not here: optional 2.0.0."
+           )
+
+    assert has_element?(view, ~s([data-test="pull-receipt-note"]), "Check this copy")
+  end
+
+  # Two pulls may run at once: each answer keeps its own receipt, the
+  # first's failed dependency still said when the second lands, and each
+  # is dismissed on its own.
+  test "two pulls each keep their own receipt, and each is dismissed on its own", %{conn: conn} do
+    {view, _html} = expanded_html(conn)
+
+    send(
+      view.pid,
+      {:pull_complete, "r:acme.first",
+       {:ok, %{entry_ref: "r:acme.first:1.0.0", failed_pulls: ["r:acme.geo:2.0.0"]}}}
+    )
+
+    send(view.pid, {:pull_complete, "r:acme.second", {:ok, %{entry_ref: "r:acme.second:3.0.0"}}})
+
+    assert has_element?(view, ~s([data-test="pull-receipt"]), "Pulled first 1.0.0.")
+    assert has_element?(view, ~s([data-test="pull-receipt"]), "Pulled second 3.0.0.")
+    assert has_element?(view, ~s([data-test="pull-receipt-failed"]), "geo 2.0.0")
+
+    view
+    |> element(~s([data-receipt="r:acme.second:3.0.0"] button[phx-click="dismiss_receipt"]))
+    |> render_click()
+
+    refute has_element?(view, ~s([data-test="pull-receipt"]), "Pulled second 3.0.0.")
+    assert has_element?(view, ~s([data-test="pull-receipt-failed"]), "geo 2.0.0")
+  end
+
+  # A pull is pressed on a row far down the list: its receipt stands last
+  # in the page and sticks to the foot of its panel, seen wherever the
+  # page is scrolled.
+  test "a pull's receipt sticks to the foot of the page, wherever it is scrolled",
+       %{conn: conn} do
+    {view, _html} = expanded_html(conn)
+    send(view.pid, {:pull_complete, "r:acme.asked", {:ok, %{entry_ref: "r:acme.asked:1.0.0"}}})
+
+    assert has_element?(
+             view,
+             ~s(#pull-receipts.sticky.bottom-4 [data-test="pull-receipt"]),
+             "asked 1.0.0"
+           )
+  end
+
+  # Review 1143 round two (8): a receipt that arrives is brought into view,
+  # even with the receipts above it scrolled to the oldest: each asks the
+  # browser to reveal it as it is drawn.
+  test "each receipt is brought into view as it arrives", %{conn: conn} do
+    {view, _html} = expanded_html(conn)
+
+    for n <- 1..7 do
+      send(view.pid, {:pull_complete, "r:acme.p#{n}", {:ok, %{entry_ref: "r:acme.p#{n}:1.0.0"}}})
+    end
+
+    assert has_element?(view, ~s([data-receipt="r:acme.p7:1.0.0"]))
+
+    # Each has an id of its own, so the browser draws the newest as a new
+    # element first in the place, and the reveal is its own, never that of
+    # the last element reused for the oldest.
+    ids =
+      for n <- 1..7 do
+        selector = ~s([data-receipt="r:acme.p#{n}:1.0.0"][phx-mounted*="phx:reveal"])
+        assert has_element?(view, selector)
+        view |> element(selector) |> render() |> LazyHTML.from_fragment() |> receipt_id()
+      end
+
+    assert length(Enum.uniq(ids)) == 7
+  end
+
+  defp receipt_id(html) do
+    [id] = html |> LazyHTML.query("[data-receipt]") |> LazyHTML.attribute("id")
+    assert String.starts_with?(id, "receipt-")
+    id
+  end
+
+  test "a list of entries that cannot be read is said as that, never as no entries", %{
+    conn: conn,
+    ctx: ctx
+  } do
+    {view, _html} = expanded_html(conn)
+
+    {_html, _log} =
+      ExUnit.CaptureLog.with_log(fn ->
+        Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unread")
+
+        try do
+          send(view.pid, Cyfr.Bus.Entries.new(Sanctum.Context.actor(ctx), :changed))
+          render(view)
+        after
+          Arca.Repo.query!("ALTER TABLE entries_unread RENAME TO entries")
+        end
+      end)
+
+    assert has_element?(view, ~s([data-test="entries-refusal"][role="alert"]))
+    refute render(view) =~ "No entries found"
   end
 
   # A release that ships 1.1.0 and retires 1.0.0 from the bundle: the

@@ -187,7 +187,9 @@ defmodule Sanctum.Providers.System do
     # servers answer, which the gate prunes to the chain's grant after
     # this handler; outside one, those a call is admitted for now. They
     # are not CYFR operations, so the catalogue's visibility filter, which
-    # reads a schema's action enum as CYFR's actions, never sees them.
+    # narrows CYFR's declarations by their actions, never sees them. The
+    # answer is declarations: the gate projects MCP's shape from them
+    # once they are narrowed (`Sanctum.Dispatch`).
     external_tools =
       if ctx.plane == :guest,
         do: Sanctum.Proxy.impl!().list_external_tools(ctx),

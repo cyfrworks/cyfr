@@ -201,7 +201,7 @@ defmodule Emissary.Web.HealthControllerTest do
       end)
 
       terms =
-        for name <- [:operations, :tool_list, :streams, :resources], do: {Sanctum.Gate, name}
+        for name <- [:operations, :streams, :resources], do: {Sanctum.Gate, name}
 
       saved = for key <- terms, do: {key, :persistent_term.get(key)}
       restore = fn -> for {key, term} <- saved, do: :persistent_term.put(key, term) end

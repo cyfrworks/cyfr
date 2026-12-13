@@ -116,9 +116,9 @@ defmodule Emissary.MCP.PlaneTaxonomyTest do
 
       served =
         MapSet.new(
-          for tool_def <- Catalog.list_tools(),
-              verb <- get_in(tool_def, ["inputSchema", "properties", "action", "enum"]) || [],
-              do: {tool_def["name"], verb}
+          for tool <- Catalog.list_tools(),
+              %{action: verb} <- tool.operations,
+              do: {tool.name, verb}
         )
 
       assert MapSet.equal?(walked, served)
@@ -180,9 +180,9 @@ defmodule Emissary.MCP.PlaneTaxonomyTest do
       ctx = Sanctum.TestContext.local()
 
       listed =
-        for tool_def <- Sanctum.Visibility.filter_for_context(Catalog.list_tools(), ctx),
-            verb <- get_in(tool_def, ["inputSchema", "properties", "action", "enum"]) || [],
-            do: "#{tool_def["name"]}.#{verb}"
+        for tool <- Sanctum.Visibility.filter_for_context(Catalog.list_tools(), ctx),
+            %{action: verb} <- tool.operations,
+            do: "#{tool.name}.#{verb}"
 
       assert MapSet.disjoint?(in_chain_only, MapSet.new(listed))
 
@@ -269,7 +269,7 @@ defmodule Emissary.MCP.PlaneTaxonomyTest do
       # router rejects any name the registered-tool cache does not hold,
       # and proxied `server:tool` names are never cached.
       assert {:error, :not_found} = Catalog.get_tool("someserver:sometool")
-      refute Enum.any?(Catalog.list_tools(), &String.contains?(&1["name"], ":"))
+      refute Enum.any?(Catalog.list_tools(), &String.contains?(&1.name, ":"))
     end
 
     # The bucket default is also enforced at dispatch, not left to the

@@ -19,8 +19,7 @@ defmodule Sanctum.Gate.DiscoverySchemaTest do
     tools = Catalog.list_tools()
     assert [_ | _] = tools
 
-    for %{"name" => name, "inputSchema" => schema} = tool <- tools,
-        not String.contains?(name, ":") do
+    for %{name: name, input_schema: schema} = tool <- tools do
       assert schema["type"] == "object", "#{name}: not an object schema"
       assert schema["additionalProperties"] == false, "#{name}: open object"
 
@@ -36,7 +35,7 @@ defmodule Sanctum.Gate.DiscoverySchemaTest do
              "#{name}: required names an undeclared property"
 
       assert %{"type" => "string", "enum" => [_ | _] = actions} = properties["action"]
-      assert Enum.sort(actions) == tool["annotations"].actions |> Map.keys() |> Enum.sort()
+      assert Enum.sort(actions) == tool.annotations.actions |> Map.keys() |> Enum.sort()
       assert is_binary(Jason.encode!(schema))
     end
   end
