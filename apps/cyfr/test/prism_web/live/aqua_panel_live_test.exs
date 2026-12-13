@@ -4019,6 +4019,37 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # The header's first line holds the title cut beside the tabs and the
+    # controls; what tells the chat apart takes the header's whole width
+    # on the next, on the Chat tab and the Aqua tab alike, so at 320 by
+    # 480 the controls never narrow it past its people and day.
+    test "two chats of one title: on either tab, what tells the open one apart is a line " <>
+           "of the header's whole width",
+         %{conn: conn, user: user, team: team} do
+      {:ok, second} = Sanctum.SharedThreads.create(instance(), user.user_id, "Other")
+      {:ok, _} = Sanctum.SharedThreads.rename(instance(), user.user_id, second.id, team.title)
+
+      {panel, _html} = open_panel(desktop!(conn))
+      panel |> element("#shared-thread-#{team.id} button") |> render_click()
+      external!(panel, team)
+
+      for tab <- ["aqua", "chat"] do
+        panel |> element("#aqua-panel-to-#{tab}") |> render_click()
+        assert has_element?(panel, ~s(#aqua-panel-to-#{tab}[aria-selected="true"]))
+        assert has_element?(panel, "header.flex-wrap > #aqua-panel-external-name.contents")
+
+        assert has_element?(
+                 panel,
+                 "#aqua-panel-external-name > span.truncate.flex-1",
+                 team.title
+               )
+
+        assert has_element?(panel, "#aqua-panel-external-tells.basis-full.order-last")
+      end
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # Today has a name before its row: the daily button reads the title
     # the day's making will write, never blank.
     test "the daily button names today before today's thread is made", %{conn: conn, me: me} do

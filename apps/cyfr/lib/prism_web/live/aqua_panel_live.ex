@@ -2141,8 +2141,13 @@ defmodule PrismWeb.AquaPanelLive do
         >
           <span class="block h-1 w-10 rounded-full bg-text-muted"></span>
         </button>
+        <%!-- An External thread's header wraps: what tells its chat apart
+              takes a line of the header's whole width (`external_name/1`). --%>
         <header
-          class="flex h-[42px] shrink-0 items-center gap-2 border-b border-border-default pl-3 pr-2"
+          class={[
+            "flex min-h-[42px] shrink-0 items-center border-b border-border-default pl-3 pr-2",
+            if(@external, do: "flex-wrap content-center gap-x-2", else: "gap-2")
+          ]}
           data-aqua-grip
         >
           <%!-- In the hand, back to the list. --%>
@@ -2255,7 +2260,7 @@ defmodule PrismWeb.AquaPanelLive do
               </button>
             </nav>
           <% end %>
-          <span class="flex-1"></span>
+          <span :if={is_nil(@external)} class="flex-1"></span>
           <%!-- The thread's model, soul or role and usage: the pane's menu,
                 which the panel's hook opens and closes. --%>
           <button
@@ -2496,10 +2501,13 @@ defmodule PrismWeb.AquaPanelLive do
   defp chat_line?(row), do: is_map_key(row, :chat)
 
   # Whom the box sends to now: an External thread on its chat tab, or Aqua.
-  # The open chat's name in the header: the title cut on its line, what
-  # tells it from another chat of its title (people, day) on the next
-  # (`Sanctum.SharedThreads.name_parts/2`), so a narrow header never cuts
-  # the part that tells two apart. Its text is the name whole.
+  # The open chat's name in the header: the title cut on the header's
+  # first line beside its tabs and controls, what tells it from another
+  # chat of its title (people, day) on the next, across the header's whole
+  # width (`Sanctum.SharedThreads.name_parts/2`), so the controls never
+  # narrow the part that tells two apart. Its parts are the header's own
+  # items (`contents`); its text is the name whole. The cut title grows
+  # from no width, so it never wraps the controls off its line.
   attr :external, :map, required: true
 
   defp external_name(assigns) do
@@ -2509,13 +2517,13 @@ defmodule PrismWeb.AquaPanelLive do
     assigns = assign(assigns, head: head, tells: tells)
 
     ~H"""
-    <span id="aqua-panel-external-name" class="flex min-w-0 flex-col" title={@external.label}><span class={[
-      "truncate text-sm font-semibold",
+    <span id="aqua-panel-external-name" class="contents" title={@external.label}><span class={[
+      "min-w-0 flex-1 truncate text-sm font-semibold",
       if(@tells == "", do: "leading-5", else: "leading-4")
     ]}>{@head}</span><span
       :if={@tells != ""}
       id="aqua-panel-external-tells"
-      class="line-clamp-2 break-words text-[11px] leading-3 text-text-secondary"
+      class="order-last line-clamp-2 basis-full break-words text-[11px] leading-3 text-text-secondary"
     >{@tells}</span></span>
     """
   end
