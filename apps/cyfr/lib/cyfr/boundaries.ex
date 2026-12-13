@@ -1955,7 +1955,10 @@ defmodule Cyfr.Boundaries do
     # (`Compendium.Desktop`). `validate_arguments/2`:
     # a frame's request is held to its operation's declaration before the
     # person is asked, so an approval never meets a refusal the request
-    # could have had. `follows_setting?/2`: the actions that follow the
+    # could have had; `describe/3`: and described by its operation's owner,
+    # whose details the person approves and whose values the call takes;
+    # `receipt/4`: what the owner says the approved call took, on the
+    # card the person closes. `follows_setting?/2`: the actions that follow the
     # person's browser setting are offered as it says (`Aqua.Offered`), and
     # the Aqua page leaves them out of the capability list. `waits?/2`: a
     # turn's loop wakes a running call that waits when a post arrives
@@ -1965,12 +1968,14 @@ defmodule Cyfr.Boundaries do
       authorize_stream: 2,
       chain_reachable?: 2,
       configured_providers: 0,
+      describe: 3,
       follows_setting?: 2,
       get_tool: 1,
       list_tools: 0,
       load!: 0,
       lookup_stream: 1,
       operations: 0,
+      receipt: 4,
       restrict_tool: 2,
       stream_entries: 0,
       streams: 0,
