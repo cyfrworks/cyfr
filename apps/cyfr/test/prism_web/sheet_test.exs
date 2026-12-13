@@ -15,7 +15,12 @@ defmodule PrismWeb.SheetTest do
     assigns = %{size: size}
 
     ~H"""
-    <PrismWeb.CoreComponents.modal id="a-sheet" show size={@size}>
+    <PrismWeb.CoreComponents.modal
+      id="a-sheet"
+      show
+      size={@size}
+      on_cancel={Phoenix.LiveView.JS.push("close")}
+    >
       <button type="button">Submit</button>
     </PrismWeb.CoreComponents.modal>
     """
@@ -29,7 +34,10 @@ defmodule PrismWeb.SheetTest do
       root = LazyHTML.query(html, "dialog#a-sheet")
 
       assert LazyHTML.attribute(root, "phx-hook") == ["Sheet"], size
-      assert LazyHTML.attribute(root, "phx-key") == ["Escape"], size
+      # Its Escape is the dialog's cancel, which the hook answers with the
+      # sheet's own cancel; no key binding waits on a root never focused.
+      assert LazyHTML.attribute(root, "data-cancel") == [~s([["push",{"event":"close"}]])], size
+      assert LazyHTML.attribute(root, "phx-keydown") == [], size
 
       wrap = LazyHTML.query(html, ~s(dialog#a-sheet [phx-hook="Phoenix.FocusWrap"]))
       assert Enum.count(wrap) == 1, size

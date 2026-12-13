@@ -672,12 +672,23 @@ defmodule PrismWeb.CompendiumLiveTest do
 
     assert has_element?(view, ~s([data-receipt="r:acme.p7:1.0.0"]))
 
-    for n <- 1..7 do
-      assert has_element?(
-               view,
-               ~s([data-receipt="r:acme.p#{n}:1.0.0"][phx-mounted*="phx:reveal"])
-             )
-    end
+    # Each has an id of its own, so the browser draws the newest as a new
+    # element first in the place, and the reveal is its own, never that of
+    # the last element reused for the oldest.
+    ids =
+      for n <- 1..7 do
+        selector = ~s([data-receipt="r:acme.p#{n}:1.0.0"][phx-mounted*="phx:reveal"])
+        assert has_element?(view, selector)
+        view |> element(selector) |> render() |> LazyHTML.from_fragment() |> receipt_id()
+      end
+
+    assert length(Enum.uniq(ids)) == 7
+  end
+
+  defp receipt_id(html) do
+    [id] = html |> LazyHTML.query("[data-receipt]") |> LazyHTML.attribute("id")
+    assert String.starts_with?(id, "receipt-")
+    id
   end
 
   test "a list of entries that cannot be read is said as that, never as no entries", %{

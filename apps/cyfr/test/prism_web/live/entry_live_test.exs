@@ -383,7 +383,7 @@ defmodule PrismWeb.EntryLiveTest do
 
         # A second submit and a close while it is sent change nothing.
         assert submitted(view) =~ "Sending…"
-        render_keydown(element(view, "#report-modal"), %{"key" => "Escape"})
+        view |> with_target("#report-modal") |> render_click("close_report", %{})
         assert has_element?(view, "#report-modal")
 
         # Held past the browser's wait, and past it twice, the dialog still
