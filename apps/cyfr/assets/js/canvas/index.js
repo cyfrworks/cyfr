@@ -11,6 +11,7 @@ import {
   TO_CANVAS_EVENT,
   bearerSignal,
   credentialSignal,
+  focusSignal,
   frameSignal,
   installedSignal
 } from "./signals.js"
@@ -53,6 +54,9 @@ const COVERING = ["window"]
  * It wears the visible desktop's chrome (`chrome`, `./chrome.js`) on the
  * page's root while the shell says so, and takes it off for Prism's
  * default when the shell says so or the hook goes with the shell.
+ *
+ * The window the shell names (`frame_focus`, once an item of the open
+ * tinctures brought it back) takes the keyboard.
  *
  * Each canvas frame (`data-frame-kind="canvas"`, a canvas or a validation
  * frame) is told, through its bridge (`cyfr:to-canvas`), the posture and
@@ -113,6 +117,7 @@ const Canvas = {
     this.handleEvent("frame_subject", (payload) => this._subject(payload))
     this.handleEvent("canvas_link", (payload) => this._link(payload))
     this.handleEvent("chrome", (payload) => this._wear(payload && payload.chrome))
+    this.handleEvent("frame_focus", (payload) => this._focus(payload))
     this._worn = null
 
     this._windowsMount()
@@ -122,6 +127,15 @@ const Canvas = {
 
   updated() {
     this._layout()
+  },
+
+  // The window the shell names takes the keyboard (an item of the open
+  // tinctures brought it back), so a key typed next is the window's, Escape
+  // its Close, and not the item's button's. The page does not scroll for it.
+  _focus(payload) {
+    const signal = focusSignal(payload)
+    if (!signal) return
+    this._layer.querySelector(`[data-canvas-frame="${signal.frame}"]`)?.focus?.({preventScroll: true})
   },
 
   _link(payload) {

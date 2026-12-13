@@ -499,6 +499,150 @@ defmodule PrismWeb.CanvasChromeTest do
       render_click(view, "select_tincture", %{"tincture" => "t:local.slot-dash"})
       assert %{id: ^id, visible: true} = Frames.get(frames(view), {:full, "t:local.slot-dash"})
     end
+
+    # R31: at a phone's width a tincture opened from Search is a launch
+    # over the canvas, and minimised it vanished from every list.
+    test "a launch over the canvas is an item of Open tinctures, and minimised at a phone's " <>
+           "width it stays there and comes back from it",
+         %{conn: conn, ctx: ctx, user: user} do
+      installed!(ctx)
+      lay_out!(ctx, user, "t:local.markets", "hand", [full("slot-dash", 0)])
+      {view, _html} = mount_desktop(conn)
+      view |> element("#canvas-hook") |> render_hook("posture", %{"posture" => "hand"})
+      settled!(view, fn -> match?(%{visible: true}, app_frame(view, "slot-dash")) end)
+      # In the hand every app is full: none goes back to a window.
+      refute has_element?(menu(view, app_frame(view, "slot-dash"), "window"))
+
+      render_click(view, "select_tincture", %{"tincture" => "t:local.tile-dash"})
+      launch = Frames.get(frames(view), {:full, "t:local.tile-dash"})
+      assert %{visible: true} = launch
+      item = ~s(#canvas-shelf-apps [data-canvas-shelf-app="#{launch.id}"])
+      assert has_element?(view, item <> ~s([data-canvas-active="true"]), "tile-dash")
+
+      :ok = open_menu!(view, launch)
+      menu(view, launch, "minimise") |> render_click()
+
+      assert %{id: id, visible: false} = Frames.get(frames(view), {:full, "t:local.tile-dash"})
+      assert id == launch.id
+      assert has_element?(view, item <> ~s([data-canvas-minimised="true"]), "tile-dash")
+
+      view |> element(item) |> render_click()
+      assert %{id: ^id, visible: true} = Frames.get(frames(view), {:full, "t:local.tile-dash"})
+    end
+
+    test "minimising a launch shows the canvas, a launch minimised before it staying minimised",
+         %{conn: conn, ctx: ctx, user: user} do
+      installed!(ctx)
+      lay_out!(ctx, user, "t:local.markets", "hand", [full("slot-dash", 0)])
+      {view, _html} = mount_desktop(conn)
+      view |> element("#canvas-hook") |> render_hook("posture", %{"posture" => "hand"})
+      settled!(view, fn -> match?(%{visible: true}, app_frame(view, "slot-dash")) end)
+
+      render_click(view, "select_tincture", %{"tincture" => "t:local.tile-dash"})
+      first = Frames.get(frames(view), {:full, "t:local.tile-dash"})
+      render_click(view, "frame_minimise", %{"frame" => first.id})
+      render_click(view, "select_tincture", %{"tincture" => "t:local.hidden-dash"})
+      second = Frames.get(frames(view), {:full, "t:local.hidden-dash"})
+      render_click(view, "frame_minimise", %{"frame" => second.id})
+
+      assert {false, false, true} ==
+               {Frames.get(frames(view), {:full, "t:local.tile-dash"}).visible,
+                Frames.get(frames(view), {:full, "t:local.hidden-dash"}).visible,
+                app_frame(view, "slot-dash").visible}
+    end
+
+    test "an app's item pressed while a launch shows switches to that app, the launch kept " <>
+           "on the shelf",
+         %{conn: conn, ctx: ctx, user: user} do
+      installed!(ctx)
+      lay_out!(ctx, user, "t:local.markets", "hand", [full("slot-dash", 0)])
+      {view, _html} = mount_desktop(conn)
+      view |> element("#canvas-hook") |> render_hook("posture", %{"posture" => "hand"})
+      settled!(view, fn -> match?(%{visible: true}, app_frame(view, "slot-dash")) end)
+
+      render_click(view, "select_tincture", %{"tincture" => "t:local.tile-dash"})
+      launch = Frames.get(frames(view), {:full, "t:local.tile-dash"})
+      assert %{visible: false} = app_frame(view, "slot-dash")
+
+      view
+      |> element(~s(#canvas-shelf-apps [data-canvas-shelf-app="t:local.slot-dash"]))
+      |> render_click()
+
+      assert %{visible: true} = app_frame(view, "slot-dash")
+      assert %{visible: false} = Frames.get(frames(view), {:full, "t:local.tile-dash"})
+
+      assert has_element?(
+               view,
+               ~s(#canvas-shelf-apps [data-canvas-shelf-app="#{launch.id}"][data-canvas-minimised="true"])
+             )
+    end
+
+    # R40: a full app at a desk had no way back to a window but a key.
+    test "a full app over the canvas at a desk goes back to a window from its menu; a launch " <>
+           "offers no window",
+         %{conn: conn, ctx: ctx, user: user} do
+      installed!(ctx)
+      lay_out!(ctx, user, "t:local.markets", "desk", [full("slot-dash", 0)])
+      {view, _html} = mount_desktop(conn)
+      settled!(view, fn -> match?(%{visible: true}, app_frame(view, "slot-dash")) end)
+      full = app_frame(view, "slot-dash")
+
+      assert has_element?(
+               view,
+               ~s(#capsule-menu-#{full.id} [data-canvas-menu="window"]),
+               "Back to window"
+             )
+
+      :ok = open_menu!(view, full)
+      menu(view, full, "window") |> render_click()
+
+      assert %{id: id, placement: {:window, _geometry}} = app_frame(view, "slot-dash")
+      assert id == full.id
+
+      render_click(view, "select_tincture", %{"tincture" => "t:local.tile-dash"})
+      launch = Frames.get(frames(view), {:full, "t:local.tile-dash"})
+      refute has_element?(menu(view, launch, "window"))
+    end
+
+    # R34: a tincture's own window offered no Share.
+    test "a full app of the person's own offers Share, which opens the sharing sheet",
+         %{conn: conn, ctx: ctx, user: user} do
+      installed!(ctx)
+      lay_out!(ctx, user, "t:local.markets", "desk", [full("slot-dash", 0)])
+      {view, _html} = mount_desktop(conn)
+      settled!(view, fn -> match?(%{visible: true}, app_frame(view, "slot-dash")) end)
+      full = app_frame(view, "slot-dash")
+      refute render(view) =~ ~s(data-kind="share")
+
+      :ok = open_menu!(view, full)
+      menu(view, full, "share") |> render_click()
+
+      assert render(view) =~ ~s(data-kind="share")
+      assert render(view) =~ "slot-dash"
+    end
+  end
+
+  test "a window's Share opens the sharing sheet of its tincture",
+       %{conn: conn, ctx: ctx, user: user} do
+    view = shell!(conn, ctx, user)
+    window = app_frame(view, "slot-dash")
+    refute render(view) =~ ~s(data-kind="share")
+
+    control(view, window, "share") |> render_click()
+
+    assert render(view) =~ ~s(data-kind="share")
+  end
+
+  # R52: the chord tiles a window, and with none open walks the threads.
+  test "the tile control names what its chord does with no tincture open",
+       %{conn: conn, ctx: ctx, user: user} do
+    view = shell!(conn, ctx, user)
+    window = app_frame(view, "slot-dash")
+
+    assert has_element?(
+             view,
+             ~s|#canvas-frame-#{window.id} [data-canvas-action="tile"][title="Tile at the side (Ctrl+Alt+Left or Right; with no tincture open, the same keys walk today's thread and your workspaces)"]|
+           )
   end
 
   test "the minimise control says its key works while the page has the focus",

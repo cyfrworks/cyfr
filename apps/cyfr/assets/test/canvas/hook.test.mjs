@@ -1538,6 +1538,31 @@ describe("Ctrl+Alt+S", () => {
   })
 })
 
+// Review 1135, 7: a tincture brought back from the shelf takes the keyboard.
+describe("a frame the shell names to focus", () => {
+  test("its window takes the focus, without scrolling; a frame not drawn takes nothing", () => {
+    const layer = canvasElement()
+    const focused = []
+    const wrapper = {focus: (options) => focused.push(options)}
+    const asked = []
+    const read = layer.querySelector
+    layer.querySelector = (selector) => {
+      asked.push(selector)
+      return selector === `[data-canvas-frame="${FRAME}"]` ? wrapper : read(selector)
+    }
+    const {hook, handlers} = mountCanvas(layer)
+
+    handlers.frame_focus({frame: FRAME})
+    handlers.frame_focus({frame: OTHER})
+    handlers.frame_focus({frame: 'x"] , body'})
+    handlers.frame_focus(null)
+
+    assert.deepEqual(focused, [{preventScroll: true}])
+    assert.ok(!asked.some((selector) => selector.includes("body")))
+    hook.destroyed()
+  })
+})
+
 describe("the signal grammar", () => {
   test("a frame_credential payload is a frame id and a boolean, and nothing else", () => {
     assert.deepEqual(credentialSignal({frame: FRAME, saved: false}), {frame: FRAME, saved: false})
