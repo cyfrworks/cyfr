@@ -551,6 +551,24 @@ defmodule PrismWeb.FilesLiveTest do
       assert %{status: "declined"} = Enum.find(outbox, &(&1.offer_id == second))
     end
 
+    test "an offer from a person with no display name names them by their one name, never " <>
+           "their email",
+         %{conn: conn, ctx: ctx} do
+      {view, _html} = mount_athanor(conn, "/files")
+      sender = sharing_person!(ctx, [])
+      record_namespace!(sender)
+      name = Sanctum.Tenancy.Users.public_name(Arca.Test.SuiteBoot.instance(), sender.user_id)
+      assert name == "@" <> sender.namespace
+      put!(sender, "q3.csv", "quarterly figures 4471")
+
+      {:ok, %{offer_id: offer_id}} =
+        call(sender.ctx, "offer", %{"paths" => ["data/q3.csv"], "to" => ctx.user_id})
+
+      settled(view)
+      assert has_element?(view, "#offer-#{offer_id}", name)
+      refute has_element?(view, "#offer-#{offer_id}", sender.email)
+    end
+
     test "files picked under data/ are offered to someone picked from the people sharing a " <>
            "thread, and once accepted the offer shows accepted with no withdraw",
          %{conn: conn, ctx: ctx} do

@@ -218,6 +218,21 @@ defmodule Sanctum.InvitationsTest do
       refute Enum.any?(Map.values(Map.from_struct(stored)), &(&1 == code))
     end
 
+    test "of two threads of one title, the issuer's invitation names its thread by what tells it apart" do
+      alice = person!()
+      bob = person!()
+      {:ok, pines} = SharedThreads.create(instance(), alice.id, "Pines")
+      {:ok, _other} = SharedThreads.create(instance(), alice.id, "Pines")
+      {:ok, :added} = SharedThreads.add(instance(), alice.id, pines.id, user_id: bob.id)
+      {:ok, %{name: name}} = SharedThreads.get(instance(), alice.id, pines.id)
+      assert name =~ "Pines, with "
+
+      assert {:ok, %{invitation: %{thread_title: ^name}}} =
+               Invitations.create(ctx(alice), pines.id)
+
+      assert {:ok, [%{thread_title: ^name}]} = Invitations.list(ctx(alice))
+    end
+
     test "the administrator issues one naming no thread; it carries no thread key" do
       admin = admin!()
 
