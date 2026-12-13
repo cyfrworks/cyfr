@@ -384,12 +384,23 @@
  * fallback's line after them (PrismWeb.SystemLayer), and while it stands
  * the chips' room widens to hold it, so the open apps stand to
  * its right rather than under it. The line starts after the Devices chip
- * (4.75rem) and ends before the right end's room, inside the desktop's
- * area: after the list's column and before a docked panel. */
+ * (4.75rem), inside the desktop's area: after the list's column and before
+ * a docked panel. It takes at most 30rem of the room between the Devices
+ * chip and the right end's (--shelf-room); on the desk it leaves the open
+ * apps half that room, or all but 30rem of it when that is more than 14rem,
+ * so a minimised app stays in reach beside it and the line's sentence gives
+ * way first. */
+:root {
+  --shelf-room: calc(100vw - var(--thread-list, 0px) - var(--aqua-docked, 0px) - 4.75rem - var(--canvas-shelf-end));
+  --shelf-notice: min(30rem, var(--shelf-room));
+}
+@media (width >= 1024px) {
+  :root { --shelf-notice: min(30rem, max(var(--shelf-room) / 2, var(--shelf-room) - 14rem)); }
+}
 #shell:has(#canvas-shelf) #shell-devices,
 #shell:has(#canvas-shelf) #system-layer-desktop-notice { bottom: calc((var(--canvas-shelf-height) - 26px) / 2); }
-#system-layer-desktop-notice { width: min(30rem, 100vw - var(--thread-list, 0px) - var(--aqua-docked, 0px) - 4.75rem - var(--canvas-shelf-end)); }
-#shell:has(#system-layer-desktop-notice) .canvas-shelf-chips { width: calc(4.75rem + min(30rem, 100vw - var(--thread-list, 0px) - var(--aqua-docked, 0px) - 4.75rem - var(--canvas-shelf-end))); }
+#system-layer-desktop-notice { width: var(--shelf-notice); }
+#shell:has(#system-layer-desktop-notice) .canvas-shelf-chips { width: calc(4.75rem + var(--shelf-notice)); }
 
 /* A desktop's own colours: the lines and the quieter surfaces drawn from
  * its four, where the console's tokens draw them otherwise. */
