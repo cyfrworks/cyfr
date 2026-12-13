@@ -43,8 +43,8 @@ defmodule Compendium.OCI.BlobTest do
     name = "localhost:#{registry.port}"
     ref = %Reference{registry: name, repository: "#{@namespace}/r/foo", tag: "1.0.0"}
 
-    # The caller holds a push token for the namespace, so the registry hop
-    # carries one; the shared SQL sandbox rolls it back.
+    # The caller holds a push token for the namespace, so a push's registry
+    # hop carries one; the shared SQL sandbox rolls it back.
     :ok = CredentialStore.put_push_token(ctx(), name, @namespace, @token, "personal")
 
     {:ok, registry: registry, storage: storage, ref: ref}
@@ -94,9 +94,8 @@ defmodule Compendium.OCI.BlobTest do
 
     assert {:ok, ^bytes} = Blob.download(ctx(), ref, digest)
 
-    # The registry hop carried the caller's token: there was one to leak.
-    bearer = "Bearer " <> @token
-    assert_receive {:registry, path, [^bearer]}, 5_000
+    # The caller holds a token, and neither hop, a read, carries it.
+    assert_receive {:registry, path, []}, 5_000
     assert path == "/v2/#{ref.repository}/blobs/#{digest}"
 
     assert_receive {:storage, "/presigned/blob", "sig=s1", headers}, 5_000
@@ -144,7 +143,7 @@ defmodule Compendium.OCI.BlobTest do
              Blob.download(ctx(), ref, digest)
 
     assert reason =~ "127.0.0.1"
-    assert_receive {:registry, _path, ["Bearer " <> @token]}, 5_000
+    assert_receive {:registry, _path, []}, 5_000
     refute_received :storage_reached
   end
 
@@ -190,9 +189,10 @@ defmodule Compendium.OCI.BlobTest do
 
       assert {:ok, ^digest} = Blob.upload(ctx(), ref, bytes)
 
-      # The registry's own hops carried the caller's token: there was one to leak.
+      # The registry's own push hop carried the caller's token, so there was
+      # one to leak; its existence check, a read, carried none.
       bearer = "Bearer " <> @token
-      assert_receive {:registry, "HEAD", _path, [^bearer]}, 5_000
+      assert_receive {:registry, "HEAD", _path, []}, 5_000
       assert_receive {:registry, "POST", path, [^bearer]}, 5_000
       assert path == "/v2/#{ref.repository}/blobs/uploads/"
 

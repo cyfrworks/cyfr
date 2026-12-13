@@ -119,7 +119,7 @@ defmodule Compendium.OCI.AuthTest do
   end
 
   describe "auth_headers/4" do
-    test "returns empty headers when no credential exists (anonymous pull)" do
+    test "returns empty headers when no credential exists (an anonymous push)" do
       assert {:ok, []} = Auth.auth_headers(@registry, "alice/r/foo", "alice", ctx())
     end
 

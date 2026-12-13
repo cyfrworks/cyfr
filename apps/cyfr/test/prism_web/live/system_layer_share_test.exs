@@ -675,7 +675,7 @@ defmodule PrismWeb.SystemLayerShareTest do
 
       assert [%{tincture: ^reference, audience: "thread", thread_id: thread_id}] = shares(ctx)
       assert thread_id == plans.id
-      assert lines(ctx, plans) == ["atlas is shared with this chat: " <> link(ctx, shares(ctx))]
+      assert lines(ctx, plans) == [owner(ctx) <> " shared atlas here: " <> link(ctx, shares(ctx))]
     end
 
     test "two sheets of one tincture for two chats each show their chat before the " <>
@@ -718,7 +718,7 @@ defmodule PrismWeb.SystemLayerShareTest do
 
       for thread <- [plans, market] do
         assert [line] = lines(ctx, thread)
-        assert line =~ "atlas is shared with this chat: "
+        assert line =~ owner(ctx) <> " shared atlas here: "
       end
     end
 
@@ -936,9 +936,11 @@ defmodule PrismWeb.SystemLayerShareTest do
 
   defp link(ctx, [share]), do: Sanctum.Shares.link(ctx.instance, share.id)
 
+  defp owner(ctx), do: Sanctum.Tenancy.Users.display_name(ctx.instance, ctx.user_id)
+
   defp lines(ctx, thread) do
     {:ok, lines} = Sanctum.SharedThreads.messages(ctx.instance, ctx.user_id, thread.id)
-    for %{content: content} <- lines, content =~ "is shared with this chat", do: content
+    for %{content: content} <- lines, content =~ ~r/ shared \S+ here: /, do: content
   end
 
   # The day a chat was made, as its name says it.

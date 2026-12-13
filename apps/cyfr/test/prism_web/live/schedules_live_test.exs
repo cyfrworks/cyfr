@@ -425,6 +425,33 @@ defmodule PrismWeb.SchedulesLiveTest do
       assert results(page) == "Successes 1 · errors 3"
       refute has_element?(page, "a", "Open the run")
     end
+
+    test "a failed run's line draws the program's words it carries after CYFR's sentence, in " <>
+           "an element of their own, as text",
+         %{conn: conn, view: view, ctx: ctx, params: params} do
+      render_submit(view, "create", params)
+      assert {:ok, %{id: id} = schedule} = schedule(ctx, params)
+
+      words =
+        "OpenCode reported an error of its provider: Read [help](https://example.invalid/docs)"
+
+      line =
+        "Last run failed: " <>
+          Prima.Refusal.message({:harness, "Aqua", {:provider, "provider_error", words}})
+
+      {:ok, _} =
+        Arca.CronSchedule.record_error(
+          Sanctum.Context.actor(ctx),
+          id,
+          line,
+          occurrence!(ctx, schedule)
+        )
+
+      {page, _html} = mount_athanor(conn, "/schedules")
+      assert has_element?(page, "p", "Last run failed: Aqua could not answer:")
+      assert has_element?(page, ~s(p [id="said-#{id}-words"]), words)
+      refute has_element?(page, ~s(a[href="https://example.invalid/docs"]))
+    end
   end
 
   # An ended occurrence of `schedule` whose run is `exec_failed`, each due

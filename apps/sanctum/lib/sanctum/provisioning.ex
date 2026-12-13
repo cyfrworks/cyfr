@@ -349,8 +349,8 @@ defmodule Sanctum.Provisioning do
   attempt now — no backoff, since a person asked — and answer where the
   athanor stands once it has run.
 
-  `acting_ctx` is the person's context focused on the athanor (their pull
-  credential); `nil` provisions as the server (anonymous pulls). The
+  `acting_ctx` is the person's context focused on the athanor; `nil`
+  provisions as the server. The
   filler runs the attempt in this process, so this answers for the
   attempt it asked for: an attempt another caller holds is
   `{:error, :provisioning_busy}` at once, one that failed says where and
@@ -959,7 +959,8 @@ defmodule Sanctum.Provisioning do
   # ---- contexts --------------------------------------------------------------
 
   @doc """
-  The person's context, focused on the athanor: their pull credential.
+  The person's context, focused on the athanor, whose entries its pulls
+  write.
 
   Permissions are stated explicitly per `Context.for_scheduled/2`'s
   convention — never `[:*]`, so what provisioning runs with is visible

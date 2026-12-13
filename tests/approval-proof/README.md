@@ -3,16 +3,17 @@
 `run.sh` proves, on the browser harness (`tests/browser/`), that a
 credential line a run raises shows the person a card in Prism that lets
 her choose among two entries of one provider, the athanor's default
-suggested, and that the home's decisions on her answers hold: "This time
-only" admits the one call its number binds and the run's next call asks
-again, "Always" lets the same caller's next run through with its entry and
-another caller is asked again, "Don't allow" refuses the call, a run naming
-one of her entries is asked for that entry and a run naming none of her
-entries is refused at admission (`connection_not_granted`), and a
-revoked entry's next use is refused and its line asks again; and that an
-entry made with no label, under a field name of her own, is offered alone
-to a shipped reagent's need by its destination and used under the map from
-the need's field to hers. The home is a `cyfr` release on a SQLite cell, `home.test`,
+suggested and neither checked until she checks one, and that the home's
+decisions on her answers hold: "This time only" admits the one call its
+number binds and the run's next call asks again, "Always" lets the same
+caller's next run through with its entry and another caller is asked
+again, "Don't allow" refuses the call, a run naming one of her entries is
+asked for that entry and a run naming none of her entries is refused at
+admission (`connection_not_granted`), and a revoked entry's next use is
+refused and its line asks again; and that an entry made with no label,
+under a field name of her own, is offered alone to a shipped reagent's
+need by its destination and used under the map from the need's field to
+hers. The home is a `cyfr` release on a SQLite cell, `home.test`,
 behind the harness's HTTPS front (`browser_home`), beside the account
 service `dir.test`, the cyfr.run stand-in (`tests/registry-stand-in/`),
 which serves this tree's account pages; `home.test` reads accounts there
@@ -235,17 +236,18 @@ expects:
 the question's ref, line and state; its headline sentence and the caller,
 reagent, need and host it names; each entry it offers, in its order, with
 whether it is checked, already allowed or suggested; that it does not say
-none fits; its choices in their order; the caller's group's name; and the
-footer's "Don't allow". Every selector the proof reads from it stands in
-one block of `proof.mjs` (`CARD`).
+none fits; its choices in their order and the caller's group's name, which
+a card with no entry checked does not show, since it offers no allow until
+one is; and the footer's "Don't allow". Every selector the proof reads from
+it stands in one block of `proof.mjs` (`CARD`).
 
 | Step | What holds |
 |---|---|
-| `account_choices` | her account, made at `dir.test`'s pages, sets `home.test` up through its setup link and signs her in; on the Vault page she makes "OpenAI Work", then "OpenAI Home", kind "API key", label "openai.com", each confirmed with her passkey, its tab closing itself; a root of `r:local.openai` naming no entry is admitted on its manifest's need; the tincture's run (root A) asks `credential api_key api.openai.com`, and the card on her page says "approval-probe wants openai to use api_key at api.openai.com.", offering OpenAI Home, then OpenAI Work, the openai.com default (the first she made), suggested and checked, "This time only" and "Always" for approval-probe, and "Don't allow"; she checks OpenAI Home and presses "This time only"; the call is allowed with OpenAI Home, and its use admits a GET to `https://api.openai.com/v1/models`, OPENAI_API_KEY read from its own field, by the Bearer rule, and refuses one to another host (`destination_mismatch`); the whole state is the two entries, each the one her request implies and holding what she typed, OpenAI Home used, the first the openai.com default, and the question, answered with no standing answer |
-| `answer_scope` | root A's next call asks again, its card as before; she presses "Always" with OpenAI Work checked; the call is allowed with OpenAI Work and one standing answer stands, for the tincture, OpenAI Work, always; the tincture's next run (root B) is allowed OpenAI Work at once, its question decided by that answer, and no card opens on her page within five seconds; her own run (root C) is asked, the card saying "You want openai …" and its choices "For you"; she presses "Don't allow": the call is denied, and no standing answer is added |
+| `account_choices` | her account, made at `dir.test`'s pages, sets `home.test` up through its setup link and signs her in; on the Vault page she makes "OpenAI Work", then "OpenAI Home", kind "API key", label "openai.com", each confirmed with her passkey, its tab closing itself; a root of `r:local.openai` naming no entry is admitted on its manifest's need; the tincture's run (root A) asks `credential api_key api.openai.com`, and the card on her page says "approval-probe wants openai to use api_key at api.openai.com.", offering OpenAI Home, then OpenAI Work, the openai.com default (the first she made), suggested, neither checked, so it offers no allow, "Don't allow" alone; she checks OpenAI Home, and the card offers "This time only" and "Always" for approval-probe; she presses "This time only"; the call is allowed with OpenAI Home, and its use admits a GET to `https://api.openai.com/v1/models`, OPENAI_API_KEY read from its own field, by the Bearer rule, and refuses one to another host (`destination_mismatch`); the whole state is the two entries, each the one her request implies and holding what she typed, OpenAI Home used, the first the openai.com default, and the question, answered with no standing answer |
+| `answer_scope` | root A's next call asks again, its card as root A's first opened, neither entry checked and no allow; she checks OpenAI Work, the card offers both choices, and she presses "Always"; the call is allowed with OpenAI Work and one standing answer stands, for the tincture, OpenAI Work, always; the tincture's next run (root B) is allowed OpenAI Work at once, its question decided by that answer, and no card opens on her page within five seconds; her own run (root C) is asked, the card saying "You want openai …", neither entry checked and no allow; she presses "Don't allow": the call is denied, and no standing answer is added |
 | `named_entry` | a root naming "Personal", none of her entries, is refused `connection_not_granted`, and one naming OpenAI Home is admitted on the same need; the tincture's run naming OpenAI Home (root D) is asked, though OpenAI Work is allowed for it: its question opens naming OpenAI Home, and the card offers OpenAI Work, allowed and suggested, then OpenAI Home, checked as the card opens, the entry the run named; she presses "This time only"; the call is allowed with OpenAI Home |
-| `revocation` | she revokes OpenAI Work on the Vault page, asked on the system layer's card and in no browser box, which says "Entry revoked — 1 reagent(s) ask again at their next use."; root B's next use of OpenAI Work is refused (`entry_unavailable`, revoked); the tincture's next run (root E) is asked, the standing answer allowing nothing, and its card offers OpenAI Home alone, checked; she presses "Don't allow": the call is denied; the whole state holds OpenAI Work revoked and its standing answer kept |
-| `destination_match` | on the Vault page she makes "My OpenRouter key", kind "API key", no label, the one field `API key=<key>`, destination `openrouter.ai`, confirmed with her passkey, its tab closing itself; the whole state adds it, with no default; her own run of `r:local.openrouter` (root F) asks `credential api_key openrouter.ai`, and the card offers My OpenRouter key alone, checked, no OpenAI entry fitting that destination; she presses "This time only"; the call is allowed with it, and its use admits a GET to `https://openrouter.ai/api/v1/models`, OPENROUTER_API_KEY read from her field "API key" (`Sanctum.VaultReader.field_map/2`), by the Bearer rule; the whole state is the model |
+| `revocation` | she revokes OpenAI Work on the Vault page, asked on the system layer's card and in no browser box, which says "Entry revoked — 1 reagent(s) ask again at their next use."; root B's next use of OpenAI Work is refused (`entry_unavailable`, revoked); the tincture's next run (root E) is asked, the standing answer allowing nothing, and its card offers OpenAI Home alone, checked as the one entry offered; she presses "Don't allow": the call is denied; the whole state holds OpenAI Work revoked and its standing answer kept |
+| `destination_match` | on the Vault page she makes "My OpenRouter key", kind "API key", no label, the one field `API key=<key>`, destination `openrouter.ai`, confirmed with her passkey, its tab closing itself; the whole state adds it, with no default; her own run of `r:local.openrouter` (root F) asks `credential api_key openrouter.ai`, and the card offers My OpenRouter key alone, checked as the one entry offered, no OpenAI entry fitting that destination; she presses "This time only"; the call is allowed with it, and its use admits a GET to `https://openrouter.ai/api/v1/models`, OPENROUTER_API_KEY read from her field "API key" (`Sanctum.VaultReader.field_map/2`), by the Bearer rule; the whole state is the model |
 
 ## Not covered
 

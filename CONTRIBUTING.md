@@ -517,7 +517,10 @@ same worktree refuses, naming the run that holds it.
   its registry from (`CYFR_RUN_DIR`). Nobody works in either: before each
   night the unit moves both to their origin's main and removes whatever
   else they hold but ignored build output. `scripts/nightly.sh` then runs
-  the nightly stage there, the janitor and the host's proofs,
+  the nightly stage there, the janitor and the host's proofs (the
+  install, handle and update proofs, and the canvas proof's row
+  `canvas-proof`, both viewports held to the `reference` class's p95
+  budget, `tests/canvas-proof/README.md`),
   and triggers `.github/workflows/host-nightly.yml` with the commit, the
   stage's exit, its row lines and its logs' path on the host. That run
   fails unless the exit is 0, a check that did not run included, and

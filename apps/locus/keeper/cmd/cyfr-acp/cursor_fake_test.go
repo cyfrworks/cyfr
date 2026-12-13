@@ -67,7 +67,6 @@ import (
 //	aroundtwo       says words, runs two tools, then says more
 //	aroundline      says words ending in a line feed, runs a tool, then more
 //	aroundend       says words, then runs a tool, and says nothing after
-//	aroundchild     says words around a frame of a sub-agent's
 //	aroundnamed     says words around a tool under a message id of its own
 //	activity    as the other stand-ins' (fake_test.go), as Cursor shows it (F4):
 //	            each call pending with a generic title and no input, then its
@@ -381,11 +380,6 @@ func fakeCursor() int {
 		case words == "aroundend":
 			chunk("Before.")
 			ownCall("call-e-0\nfc_e_0", "read")
-		case words == "aroundchild":
-			chunk("Before ")
-			update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call-k-0", "kind": "read", "status": "in_progress",
-				"_meta": map[string]any{"opencode/child-session": map[string]any{"id": "child"}}})
-			chunk("and after.")
 		case words == "aroundnamed":
 			named := func(text string) {
 				update(map[string]any{"sessionUpdate": "agent_message_chunk", "messageId": "msg_native", "content": map[string]any{"type": "text", "text": text}})

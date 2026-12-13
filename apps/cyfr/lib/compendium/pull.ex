@@ -15,9 +15,7 @@ defmodule Compendium.Pull do
   whole closure its bundle needs. A `local` ref names the server's own
   shipped media: `pull_shipped/2` copies it from the seed tree instead.
 
-  The pull credential is the caller's (`Compendium.OCI.Auth` selects it by
-  `ctx.user_id`); a server-internal context pulls anonymously, which is
-  enough for public entries.
+  A pull carries no token: the registry serves every read without one.
   """
 
   require Logger
@@ -152,16 +150,14 @@ defmodule Compendium.Pull do
   @doc """
   The OCI reference (as a string) an entry's reference pulls from: the
   canonical registry, and when the reference names no version the newest
-  release the registry holds eligible, asked under `ctx`'s credential so
-  a private entry's own releases are counted.
+  release the registry holds eligible.
   """
-  @spec oci_reference_for(Context.t(), String.t()) ::
-          {:ok, String.t()} | {:error, term()}
-  def oci_reference_for(%Context{} = ctx, reference) when is_binary(reference) do
+  @spec oci_reference_for(String.t()) :: {:ok, String.t()} | {:error, term()}
+  def oci_reference_for(reference) when is_binary(reference) do
     case Prima.EntryRef.parse(reference) do
       {:ok, %Prima.EntryRef{namespace: ns} = cref} ->
         case Compendium.NamespacePolicy.refuse_remote_ingress(ns) do
-          :ok -> to_oci_ref(ctx, cref)
+          :ok -> to_oci_ref(cref)
           {:error, _message} = refused -> refused
         end
 
@@ -229,7 +225,7 @@ defmodule Compendium.Pull do
   end
 
   defp pull(ctx, ref, claim) do
-    with {:ok, oci_ref} <- oci_reference_for(ctx, ref),
+    with {:ok, oci_ref} <- oci_reference_for(ref),
          {:ok, %{entry_ref: pulled_ref}} <- Client.pull(ctx, oci_ref, claim),
          {:ok, entry, _} <- Compendium.Entry.resolve_entry(ctx, pulled_ref) do
       {:ok, entry}
@@ -239,13 +235,13 @@ defmodule Compendium.Pull do
   defp entry_id(%{id: id}) when is_binary(id), do: id
   defp entry_id(entry), do: to_string(entry[:name] || "entry")
 
-  defp to_oci_ref(ctx, %Prima.EntryRef{version: nil} = cref) do
-    with {:ok, version} <- latest_release(ctx, cref) do
-      to_oci_ref(ctx, %{cref | version: version})
+  defp to_oci_ref(%Prima.EntryRef{version: nil} = cref) do
+    with {:ok, version} <- latest_release(cref) do
+      to_oci_ref(%{cref | version: version})
     end
   end
 
-  defp to_oci_ref(_ctx, %Prima.EntryRef{} = cref) do
+  defp to_oci_ref(%Prima.EntryRef{} = cref) do
     registry = Compendium.RegistryHost.canonical_host()
 
     with {:ok, oci_ref} <- Reference.from_entry_ref(cref, registry) do
@@ -257,11 +253,8 @@ defmodule Compendium.Pull do
   # release it holds eligible, never a yanked one, whose tag the OCI
   # store keeps for pinned pulls. No answer pulls nothing: a guess from
   # the tag list could take a yanked release.
-  defp latest_release(ctx, %Prima.EntryRef{} = cref) do
-    answer =
-      Compendium.Registry.Client.get_latest_entry(ctx, cref.kind, cref.namespace, cref.name)
-
-    case answer do
+  defp latest_release(%Prima.EntryRef{} = cref) do
+    case Compendium.Registry.Client.get_latest_entry(cref.kind, cref.namespace, cref.name) do
       {:ok, %{"version" => version} = entry} ->
         case Prima.EntryRef.validate_version(version) do
           :ok -> {:ok, version}
@@ -276,9 +269,6 @@ defmodule Compendium.Pull do
 
       {:error, %Compendium.OCI.Errors{} = err} ->
         {:error, Compendium.Providers.Shared.refusal(err)}
-
-      {:error, {:corrupt, :registry_credential}} = corrupt ->
-        corrupt
     end
   end
 

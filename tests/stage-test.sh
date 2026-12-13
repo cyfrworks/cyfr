@@ -1766,13 +1766,14 @@ run_reagents rg-none
 [ "$rc" = 1 ] && [ ! -s "$S/cargo-calls" ] && grep -qF 'no reagent crate matched' "$S/rg-none.err" ||
   fail "no crate gave $rc: $(cat "$S/rg-none.err")"
 
-begin "the real table's nightly runs the janitor, then the install, handle and update proofs, each on one quarter, one after another"
+begin "the real table's nightly runs the janitor, then the install, handle, update and canvas proofs, each on one quarter, one after another"
 status=0; (cd "$ROOT" && scripts/stage.sh -n nightly) >"$S/nightly-real.out" 2>"$S/nightly-real.err" || status=$?
 [ "$status" = 0 ] || fail "the nightly stage was refused: $(cat "$S/nightly-real.err")"
 grep -qxF 'would run janitor (1 quarter): scripts/janitor.sh' "$S/nightly-real.out" &&
   grep -qx 'would run install-screen-proof (1 quarter): .* && tests/install-screen-proof/run.sh' "$S/nightly-real.out" &&
   grep -qxF 'would run handle-proof (1 quarter): tests/handle-proof/run.sh' "$S/nightly-real.out" &&
-  grep -qxF 'would run update-proof (1 quarter): tests/update-proof/run.sh' "$S/nightly-real.out" ||
+  grep -qxF 'would run update-proof (1 quarter): tests/update-proof/run.sh' "$S/nightly-real.out" &&
+  grep -qxF 'would run canvas-proof (1 quarter): env CANVAS_PROOF_HOST_CLASS=reference CANVAS_PROOF_VIEWPORT=desktop tests/canvas-proof/run.sh && env RELEASE_BOOT_SKIP_BUILD=1 CANVAS_PROOF_HOST_CLASS=reference CANVAS_PROOF_VIEWPORT=720x720 tests/canvas-proof/run.sh' "$S/nightly-real.out" ||
   fail "the nightly would run: $(cat "$S/nightly-real.out")"
 # The report's grammar holds no skipped row: every nightly row runs always.
 selected=$(awk -F'\t' '!/^#/ && $1 == "nightly" && $6 != "always" { print $2 }' "$ROOT/scripts/stages.tsv")
@@ -1780,8 +1781,8 @@ selected=$(awk -F'\t' '!/^#/ && $1 == "nightly" && $6 != "always" { print $2 }' 
 # The nightly runs its rows one after another in the table's order, as
 # every stage but save and handoff does, the janitor before the proofs: a
 # stand-in queue records each row's start and end and runs nothing.
-[ "$(awk -F'\t' '!/^#/ && $1 == "nightly" { print $2 }' "$ROOT/scripts/stages.tsv" | tr '\n' ' ')" = 'janitor install-screen-proof handle-proof update-proof ' ] ||
-  fail 'the nightly does not hold the janitor, then the install-screen, handle and update proofs'
+[ "$(awk -F'\t' '!/^#/ && $1 == "nightly" { print $2 }' "$ROOT/scripts/stages.tsv" | tr '\n' ' ')" = 'janitor install-screen-proof handle-proof update-proof canvas-proof ' ] ||
+  fail 'the nightly does not hold the janitor, then the install-screen, handle, update and canvas proofs'
 night="$S/night-repo"
 git init -q -b main "$night"
 mkdir -p "$night/scripts"

@@ -223,7 +223,7 @@ defmodule Compendium.FrameVersionTest do
 
       revoked = share!(ada)
       assert {:ok, _} = Compendium.frame_version(bob.ctx, visit_binding(revoked, release))
-      {:ok, _} = Arca.Shares.revoke(owner, revoked.id)
+      {:ok, _} = Arca.Shares.revoke(owner, revoked.id, Map.take(revoked, [:audience, :thread_id]))
       assert moved?(Compendium.frame_version(bob.ctx, visit_binding(revoked, release)))
 
       apart = ShareFixtures.thread!([ada.user.id], "Apart")

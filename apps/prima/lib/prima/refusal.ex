@@ -90,6 +90,17 @@ defmodule Prima.Refusal do
 
   @unconfirmed "The outcome could not be confirmed."
 
+  # A program's driver on another brain wire than this CYFR's
+  # (`Opus.Brain`), and what brings the two to one release: CYFR's drivers
+  # ship in the image of the part that runs programs, and `cyfr update`
+  # brings CYFR to the newest release and pins that image to it.
+  @old_wire "driver speaks an older brain wire than this CYFR."
+  @old_wire_remedy "Run `cyfr update` on the machine CYFR runs on, which brings the part " <>
+                     "that runs programs to this CYFR's release."
+  @new_wire "driver speaks a newer brain wire than this CYFR, so this CYFR is the older."
+  @new_wire_remedy "Run `cyfr update` on the machine CYFR runs on, which brings CYFR and " <>
+                     "the part that runs programs to the newest release."
+
   # The consent signals' tags and shape, read from their owner rather
   # than spelled: this table, `is_consent_signal/2` and every surface that
   # keeps a signal typed through it recognise the same signals.
@@ -455,6 +466,26 @@ defmodule Prima.Refusal do
   @doc "The public sentence for `reason` (`classify/1`'s message)."
   @spec message(term()) :: String.t()
   def message(reason), do: classify(reason).message
+
+  # What CYFR says before the words of a member's program or model
+  # provider (`{:harness, member, {:provider, type, text}}`), the one
+  # place a sentence carries them: `words/1` tells them apart by it.
+  @provider_said " could not answer: "
+
+  @doc """
+  A line of a member's turn told apart into CYFR's own sentence and the
+  words of the member's program or model provider it carries
+  (`{:harness, member, {:provider, type, text}}`): `{sentence, words}`, or
+  `{line, nil}` for a line that carries none. A page draws the words as
+  text in an element of their own after the sentence, never as Markdown.
+  """
+  @spec words(String.t()) :: {String.t(), String.t() | nil}
+  def words(line) when is_binary(line) do
+    case :binary.split(line, @provider_said) do
+      [member, words] -> {member <> String.trim_trailing(@provider_said), words}
+      [_none] -> {line, nil}
+    end
+  end
 
   @doc """
   What a log line says of `reason`: the sentence this table gives it,
@@ -961,6 +992,11 @@ defmodule Prima.Refusal do
 
   defp row(:packs_moved),
     do: {:conflict, "Your packs changed while this program was starting; start it again."}
+
+  # A program's driver on another brain wire, as a one command of it
+  # answers; a turn says it as its start's failure (`start_failed/2`).
+  defp row(:old_driver), do: {:unavailable, "The program's #{@old_wire} #{@old_wire_remedy}"}
+  defp row(:new_driver), do: {:unavailable, "The program's #{@new_wire} #{@new_wire_remedy}"}
 
   # How a turn's work on a harness ends short of done (`Aqua.Harness.Program`): the
   # kind is a name, and carries what its sentence names.
@@ -2143,8 +2179,10 @@ defmodule Prima.Refusal do
        "#{member} stopped: its record of this thread was removed while it worked. Send a " <>
          "message to start over."}
 
+  # The provider's or the program's own words, masked of credential shapes
+  # as every sentence a guest is answered is.
   defp harness(member, {:provider, type, text}) when is_binary(type) and is_binary(text),
-    do: {:unavailable, "#{member} could not answer: #{text}"}
+    do: {:unavailable, member <> @provider_said <> Prima.Sanitizer.sanitize(text)}
 
   # A turn's own limit, the model's harness's (`Aqua.Harness.Api`).
   defp harness(member, :step_cap),
@@ -2199,7 +2237,7 @@ defmodule Prima.Refusal do
 
   defp start_failed(member, :too_many_tools),
     do:
-      {"#{member} could not start: Antigravity takes fewer tools than Aqua offers its crew.",
+      {"#{member} could not start: its program takes fewer tools than Aqua offers its crew.",
        "Turn some off on the Aqua page."}
 
   defp start_failed(member, :broken),
@@ -2209,6 +2247,12 @@ defmodule Prima.Refusal do
 
   defp start_failed(member, :restarted),
     do: {"#{member} could not start because CYFR restarted the part that runs programs.", :again}
+
+  defp start_failed(member, :old_driver),
+    do: {"#{member} could not start: its program's #{@old_wire}", @old_wire_remedy}
+
+  defp start_failed(member, :new_driver),
+    do: {"#{member} could not start: its program's #{@new_wire}", @new_wire_remedy}
 
   defp start_failed(member, {:within, 1}),
     do: {"#{member} did not start within a minute.", :again}

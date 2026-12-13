@@ -349,6 +349,28 @@ defmodule Prima.Manifest.NeedsTest do
     end
   end
 
+  describe "required_credential/1" do
+    test "answers the first required credential need, passing over an optional one and a " <>
+           "reagent; a manifest with none answers nil" do
+      needs =
+        Needs.from_manifest(%{
+          "needs" => %{
+            "a_dep" => %{"type" => "reagent:local.helper", "reason" => "to call the helper"},
+            "b_spare" => need(%{"required" => false}),
+            "c_key" => need(%{"fields" => ["OPENAI_API_KEY"]})
+          }
+        })
+
+      assert %{name: "c_key", fields: ["OPENAI_API_KEY"]} = Needs.required_credential(needs)
+
+      assert Needs.required_credential(
+               Needs.from_manifest(manifest(need(%{"required" => false})))
+             ) == nil
+
+      assert Needs.required_credential(Needs.from_manifest(%{})) == nil
+    end
+  end
+
   describe "fit/2" do
     test "an exact host fits exactly" do
       assert fit(["api.x.ai"], %{"hosts" => ["api.x.ai"]}) == :exact

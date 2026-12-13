@@ -25,9 +25,11 @@ defmodule Compendium.OCI.Errors do
           | :registry_host_mismatch
 
   @typedoc """
-  `credential` is set on a 401 the OCI transport answers: the key of the
-  credential that request carried (`Compendium.OCI.Auth.credential_key/1`
-  of its authorization header, or `"anonymous"`), never the credential.
+  `credential` is set on a 401 or 403 by whoever sent the request (the OCI
+  transport, the registry's REST client): the key of the push token that
+  request carried (`Compendium.OCI.Auth.credential_key/1` of its
+  authorization header, `"anonymous"` when it carried none), never the
+  token. A read carries none.
   """
   @type t :: %__MODULE__{
           reason: error_reason(),
@@ -309,8 +311,11 @@ defmodule Compendium.OCI.Errors do
 
   @doc "Returns user-facing guidance based on error reason."
   @spec actionable_hint(t()) :: String.t()
-  def actionable_hint(%__MODULE__{reason: :unauthorized}),
-    do: "Sync your push tokens on the Registry page."
+  # A sync mends only a push token the refused request carried. A read
+  # carries none, so its refusal is the registry's own, with no advice.
+  def actionable_hint(%__MODULE__{reason: :unauthorized, credential: credential}) do
+    if carried_token?(credential), do: "Sync your push tokens on the Registry page.", else: ""
+  end
 
   # The local credential store could not answer (`Compendium.OCI.Auth`):
   # nothing reached the registry, so no network advice; its message says
@@ -349,6 +354,9 @@ defmodule Compendium.OCI.Errors do
       "The entry was removed by #{registry || "the registry"}'s moderators. If you believe this was in error, appeal the takedown on the Registry page."
 
   def actionable_hint(%__MODULE__{}), do: ""
+
+  defp carried_token?(credential),
+    do: is_binary(credential) and credential != Compendium.OCI.Auth.credential_key([])
 
   defp entry_not_found_hint, do: "Verify the entry's reference is correct."
 

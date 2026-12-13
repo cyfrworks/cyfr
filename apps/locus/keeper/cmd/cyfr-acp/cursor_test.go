@@ -178,7 +178,7 @@ func TestCursorsListingErrsTowardTakenNames(t *testing.T) {
 }
 
 // A turn whose whole output is one chunk of Cursor's failure form is an
-// error of its type, in CYFR's words; a turn that said or did anything
+// error of its type, the driver's kind and then Cursor's words; a turn that said or did anything
 // before or after it ends as it ended, Cursor's words its answer.
 func TestCursorsFailedTurnIsAnErrorOnlyWhenItIsAllTheTurnSaid(t *testing.T) {
 	turn := func(t *testing.T, words string) []map[string]any {
@@ -188,10 +188,10 @@ func TestCursorsFailedTurnIsAnErrorOnlyWhenItIsAllTheTurnSaid(t *testing.T) {
 		return s.until("idle")
 	}
 	for words, want := range map[string][2]string{
-		"fail":      {"provider_error", "Cursor could not reach its service; ask again once the network is back."},
-		"unauth":    {"authentication", "Cursor's sign-in was refused; sign it in again on the program's terminal, opened with the word `login`."},
-		"signin":    {"authentication", "Cursor's sign-in was refused; sign it in again on the program's terminal, opened with the word `login`."},
-		"exhausted": {"rate_limited", "Cursor reported a usage or rate limit; ask again later."},
+		"fail":      {"provider_error", "Cursor could not reach its service; ask again once the network is back: Error: RetriableError: [unavailable] getaddrinfo EAI_AGAIN agentn.global.api5.cursor.sh"},
+		"unauth":    {"authentication", "Cursor's sign-in was refused; sign it in again on the program's terminal, opened with the word `login`: Error: [unauthenticated] Backend rejected authentication. Verify this is a User API Key for the same endpoint/environment, then rerun with --debug for request-level auth logs."},
+		"signin":    {"authentication", "Cursor's sign-in was refused; sign it in again on the program's terminal, opened with the word `login`: Please sign in to continue"},
+		"exhausted": {"rate_limited", "Cursor reported a usage or rate limit: Error: ConnectError: [resource_exhausted] HARNESS-WORDS too many requests"},
 	} {
 		t.Run(words, func(t *testing.T) {
 			got := turn(t, words)
@@ -294,8 +294,8 @@ func TestCursorsWordsAroundItsToolAreOneMessageWithABreak(t *testing.T) {
 
 // The break is the only change: a call's later update adds none, two tools
 // in a row add one, text that ends in a line feed gets one blank line, a
-// tool with nothing after adds nothing, a sub-agent's frame is none of the
-// turn's, and a program's own message ids decide alone. The reply, the
+// tool with nothing after adds nothing, and a program's own message ids
+// decide alone. The reply, the
 // turn's last message, holds every word, a question before the last tool
 // and a choices block's text among them.
 func TestCursorsWordsAroundItsToolsBreakOnceInOneMessage(t *testing.T) {
@@ -309,7 +309,6 @@ func TestCursorsWordsAroundItsToolsBreakOnceInOneMessage(t *testing.T) {
 		{"aroundtwo", []string{"Before.\n\nAfter."}},
 		{"aroundline", []string{"Before.\n\nAfter."}},
 		{"aroundend", []string{"Before."}},
-		{"aroundchild", []string{"Before and after."}},
 		{"aroundnamed", []string{"Before and after."}},
 	} {
 		t.Run(tc.post, func(t *testing.T) {
