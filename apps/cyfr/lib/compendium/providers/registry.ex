@@ -311,9 +311,13 @@ defmodule Compendium.Providers.Registry do
                 "Whether the person ticked the report sheet's three acknowledgements; a dmca report is refused without it, and no other category carries it"
             )
           ],
-          # Filed by a person from their own session alone: the external
-          # plane and the interactive consent class refuse a chain and an
-          # API key, and no tincture may request it
+          # Filed by a person from their own signed-in session alone. What
+          # each kind of context gets: a session (`auth_method: :session`)
+          # files it; a paired device is admitted by the interactive class
+          # and refused by the handler (`session_only/1`); an API key, a
+          # schedule, a webhook, a tincture, the system and an anonymous
+          # call are refused by the interactive class; a chain is refused
+          # by the external plane; and no tincture may request it
           # (`Compendium.Tincture.Rules.request_operation/1`).
           kind: :external,
           consent: :interactive,
@@ -452,7 +456,8 @@ defmodule Compendium.Providers.Registry do
     target_entry_ref = Map.get(args, "target_entry_ref")
     details = Map.get(args, "details", "")
 
-    with :ok <- ensure_present(category, "category"),
+    with :ok <- session_only(ctx),
+         :ok <- ensure_present(category, "category"),
          :ok <- ensure_present(details, "details"),
          :ok <- ensure_target(target_namespace, target_entry_ref),
          {:ok, attested} <- statement(category, Map.get(args, "attestations_signed")),
@@ -677,6 +682,21 @@ defmodule Compendium.Providers.Registry do
   # ============================================================================
   # Abuse-report helpers
   # ============================================================================
+
+  # A report speaks for the person: their own signed-in session files it,
+  # and a paired device, which the interactive class admits, does not.
+  defp session_only(%Context{auth_method: :session}), do: :ok
+
+  defp session_only(%Context{}),
+    do:
+      {:error,
+       %Prima.Refusal{
+         class: :forbidden,
+         reason: :session_required,
+         message:
+           "A report is filed from your own signed-in session on CYFR, never from a paired " <>
+             "device, a key or a run."
+       }}
 
   defp ensure_present(value, _field) when is_binary(value) and value != "", do: :ok
   defp ensure_present(_, field), do: {:error, {:invalid_argument, "'#{field}' is required"}}
