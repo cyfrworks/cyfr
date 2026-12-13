@@ -1447,8 +1447,9 @@ async function stepAquaDocked(page, name, viewport) {
   const open = await edges();
   const reach = hand ? null : { gear: await found("#shelf-gear"), button: await found("#aqua-panel-button") };
 
+  // Settings, from the gear, only when the gear is there to press.
   let settings = null;
-  if (!hand) {
+  if (!hand && reach.gear) {
     await page.click("#shelf-gear");
     await page.waitForSelector("#settings-overlay", { timeout: 15_000 });
     await painted();
@@ -1467,7 +1468,7 @@ async function stepAquaDocked(page, name, viewport) {
     ? p !== null && p.left === 0 && p.right === open.width && open.area.right === open.width
     : p !== null && p.right === open.width && p.top === open.topbar.bottom && p.bottom === open.height &&
       open.area.right === p.left && open.shelf.right <= p.left && reach.gear && reach.button &&
-      settings.page !== null && settings.page.right <= p.left && settings.close;
+      settings !== null && settings.page !== null && settings.page.right <= p.left && settings.close;
   const held = closed.area.right === closed.width && docked && after.area.right === after.width;
   note("aqua_docked", name, held, {
     viewport: `${viewport.width}x${viewport.height}`,
