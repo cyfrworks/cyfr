@@ -289,7 +289,11 @@ defmodule Compendium.OCI.Errors do
     }
   end
 
-  @doc "Format error for display — includes HTTP status and reason when present."
+  @doc """
+  Format error for display — includes HTTP status and reason when present,
+  as CYFR's note (`Prima.Refusal.noted/2`): in CYFR's naming of the
+  registry, never after the registry's own words.
+  """
   @spec to_string(t()) :: String.t()
   def to_string(%__MODULE__{message: message, status: nil, reason: nil}), do: message
   def to_string(%__MODULE__{message: message, status: nil}), do: message
@@ -300,8 +304,17 @@ defmodule Compendium.OCI.Errors do
       |> Enum.reject(&is_nil/1)
       |> Enum.join(", ")
 
-    if suffix == "", do: message, else: "#{message} (#{suffix})"
+    if suffix == "", do: message, else: Prima.Refusal.noted(message, " (#{suffix})")
   end
+
+  @doc """
+  The sentence a person reads of `err`: `to_string/1` with its
+  `actionable_hint/1` as CYFR's advice (`Prima.Refusal.advised/2`), before
+  the registry's own words when it carries them, never after.
+  """
+  @spec advised(t()) :: String.t()
+  def advised(%__MODULE__{} = err),
+    do: Prima.Refusal.advised(__MODULE__.to_string(err), actionable_hint(err))
 
   @doc "Verbose format for Logger output — includes detail field."
   @spec to_log_string(t()) :: String.t()

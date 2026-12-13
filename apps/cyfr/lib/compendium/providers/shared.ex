@@ -17,8 +17,7 @@ defmodule Compendium.Providers.Shared do
   `invalid_argument`, 401 `unauthenticated`, 403 `forbidden`, 404
   `not_found`, 429 `rate_limited`, anything else `unavailable` — with reason
   `{:registry, oci_reason}`, so the struct never reaches the gate. Its
-  sentence is `Compendium.OCI.Errors.to_string/1` with the actionable
-  hint; the verbose `detail` stays in the client's log. Any other reason,
+  sentence is `Compendium.OCI.Errors.advised/1`; the verbose `detail` stays in the client's log. Any other reason,
   a signed request's refusal among them, is returned as it is, for the
   gate to classify.
   """
@@ -33,13 +32,10 @@ defmodule Compendium.Providers.Shared do
     }
 
   def refusal(%Compendium.OCI.Errors{} = err) do
-    msg = Compendium.OCI.Errors.to_string(err)
-    hint = Compendium.OCI.Errors.actionable_hint(err)
-
     %Prima.Refusal{
       class: registry_class(err.status),
       reason: {:registry, err.reason},
-      message: if(hint != "", do: "#{msg}. #{hint}", else: msg)
+      message: Compendium.OCI.Errors.advised(err)
     }
   end
 

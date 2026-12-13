@@ -485,6 +485,37 @@ defmodule Prima.Refusal do
   def said(who, words) when is_binary(who) and is_binary(words), do: who <> @party_said <> words
 
   @doc """
+  CYFR's `note` added to a line: within CYFR's naming of the party whose
+  words the line carries (`said/2`), before its " said:", so the words
+  stay last and alone; at the end of a line that carries none. A
+  registry's status of its answer is such a note.
+  """
+  @spec noted(String.t(), String.t()) :: String.t()
+  def noted(line, note) when is_binary(line) and is_binary(note) do
+    case :binary.split(line, @party_said) do
+      [naming, words] -> naming <> note <> @party_said <> words
+      [_line] -> line <> note
+    end
+  end
+
+  @doc """
+  CYFR's `advice` added to a line as a sentence of its own: before the
+  naming of a party whose words the line carries (`said/2`), so the words
+  stay last and alone; after a line of CYFR's alone, with the full stop
+  between them. An empty advice leaves the line as it is.
+  """
+  @spec advised(String.t(), String.t()) :: String.t()
+  def advised(line, ""), do: line
+
+  def advised(line, advice) when is_binary(line) and is_binary(advice) do
+    cond do
+      String.contains?(line, @party_said) -> advice <> " " <> line
+      String.ends_with?(line, ".") -> line <> " " <> advice
+      true -> line <> ". " <> advice
+    end
+  end
+
+  @doc """
   A line told apart into CYFR's own sentence and the words of another
   party it carries: a member's program or model provider
   (`{:harness, member, {:provider, type, text}}`) or a registry

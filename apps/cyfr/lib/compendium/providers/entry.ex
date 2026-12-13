@@ -1018,8 +1018,8 @@ defmodule Compendium.Providers.Entry do
                |> Map.put(:registry_error, error_msg)
                |> Map.put(
                  :note,
-                 "INCOMPLETE RESULTS — #{Compendium.RegistryHost.canonical_rest_host()} search failed: #{sentence(error_msg)} " <>
-                   "Only local entries are shown."
+                 "INCOMPLETE RESULTS — #{Compendium.RegistryHost.canonical_rest_host()} search failed: " <>
+                   Prima.Refusal.advised(error_msg, "Only local entries are shown.")
                )}
 
             nil ->
@@ -1050,8 +1050,16 @@ defmodule Compendium.Providers.Entry do
   end
 
   # A refusal's message ends with one full stop: a hint already brings its own.
+  # A full stop ends CYFR's own sentence, never a registry's words it
+  # carries (`Prima.Refusal.said/2`).
   defp sentence(message) do
-    if String.ends_with?(message, "."), do: message, else: message <> "."
+    case Prima.Refusal.words(message) do
+      {_sentence, nil} ->
+        if String.ends_with?(message, "."), do: message, else: message <> "."
+
+      {_sentence, _words} ->
+        message
+    end
   end
 
   # A remote row has no seed counterpart to catalog; everything else asks
