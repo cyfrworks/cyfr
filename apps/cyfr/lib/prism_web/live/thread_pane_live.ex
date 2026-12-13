@@ -198,6 +198,7 @@ defmodule PrismWeb.ThreadPaneLive do
     |> assign(:paste_to, List.wrap(session["paste_to"]))
     |> assign(:in_sight, session["in_sight"] != false)
     |> assign(:reads_notice?, not reads_notice_seen?(socket.assigns.context))
+    |> assign(:after_delete, nil)
   end
 
   @reads_notice_seen "aqua_reads_threads_seen"
@@ -350,6 +351,7 @@ defmodule PrismWeb.ThreadPaneLive do
       socket
       |> unsubscribe_thread()
       |> clear_flash()
+      |> carry_after_delete()
       |> assign(:thread, thread)
       |> assign(:assistant, nil)
       |> assign(:input, "")
@@ -864,7 +866,8 @@ defmodule PrismWeb.ThreadPaneLive do
   # question showed: the delete ends the work it named and is refused when
   # what it takes moved. The removal reaches every screen as the person's
   # list announces it, and each host leaves the thread there, this one
-  # included.
+  # included. Work it could not confirm stopped is said in the owner's
+  # words, and still said on the thread the host turns the pane to next.
   def handle_event(
         "delete",
         %{"thread" => id, "shown_threads" => _, "shown_readers" => _, "shown_working" => _} =
@@ -874,8 +877,15 @@ defmodule PrismWeb.ThreadPaneLive do
     args = Map.take(params, ["thread", "shown_threads", "shown_readers", "shown_working"])
 
     case PrismWeb.Ops.call_tool(socket, "thread/delete", args) do
-      {:ok, _} ->
-        {:noreply, socket}
+      {:ok, answer} ->
+        case field(answer, :not_stopped) do
+          [_ | _] = unconfirmed ->
+            said = unconfirmed_sentence(unconfirmed)
+            {:noreply, socket |> put_flash(:error, said) |> assign(:after_delete, said)}
+
+          _all_stopped ->
+            {:noreply, socket}
+        end
 
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, "Could not delete it: #{error_message(reason)}")}
@@ -3143,6 +3153,22 @@ defmodule PrismWeb.ThreadPaneLive do
     |> Enum.map(&Map.get(names, field(&1, :thread), field(&1, :thread)))
     |> Enum.uniq()
     |> and_list()
+  end
+
+  # What a delete could not confirm stopped, under the owner's labels.
+  defp unconfirmed_sentence(turns) do
+    %{labels: labels} = Sanctum.Catalog.words("thread.delete")
+    count = if length(turns) == 1, do: "1 turn", else: "#{length(turns)} turns"
+    "#{labels["deleted"]}. #{labels["not_stopped"]}: #{count}; its work may still be running."
+  end
+
+  # A delete's word of work it could not confirm stopped outlives the one
+  # turn to another thread that the delete itself causes, then goes.
+  defp carry_after_delete(socket) do
+    case socket.assigns.after_delete do
+      nil -> socket
+      said -> socket |> put_flash(:error, said) |> assign(:after_delete, nil)
+    end
   end
 
   # A field of a tool's answer, which a call through the gate gives with

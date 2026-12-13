@@ -2096,6 +2096,58 @@ defmodule Aqua.CrewTest do
     end
   end
 
+  # The delete pressed in the member's pane, its catalog cancel timing
+  # out: the pane says the work could not be confirmed stopped, and still
+  # says it once its host has turned it to the room.
+  test "a delete pressed in the member's pane whose stop is unconfirmed says so there",
+       %{ctx: ctx, room: room} do
+    %{child: child, execution: execution} = held_call!(ctx, room)
+    {:ok, session} = Sanctum.TestContext.create_session(ctx)
+
+    conn =
+      Phoenix.ConnTest.build_conn()
+      |> Sanctum.ClientIp.put_ingress(:loopback)
+      |> CyfrWeb.ConnCase.admitted(ctx.instance)
+      |> Plug.Test.init_test_session(%{
+        CyfrWeb.SignInResponse.session_key() => session.token,
+        instance: ctx.instance.id
+      })
+
+    {:ok, pane, _html} =
+      live_isolated(conn, PrismWeb.ThreadPaneLive,
+        session:
+          PrismWeb.ConnCase.view_session(%{
+            "athanor_id" => ctx.athanor_id,
+            "thread_id" => child.id
+          })
+      )
+
+    {:ok, shown} = Tape.deletion(ctx, child.id)
+    :ok = :sys.suspend(Sanctum.RunningTasks, 5_000)
+
+    try do
+      send(
+        pane.pid,
+        {:system_layer_ask, "delete", Map.put(Cyfr.Test.Deletion.args(shown), "thread", child.id)}
+      )
+
+      # Answered once the pane has handled the yes.
+      _ = :sys.get_state(pane.pid, 60_000)
+    after
+      :ok = :sys.resume(Sanctum.RunningTasks, 5_000)
+    end
+
+    assert {:error, :not_found} = Tape.thread(ctx, child.id)
+    %{labels: labels} = Sanctum.Catalog.words("thread.delete")
+    unconfirmed = "#{labels["not_stopped"]}: 1 turn"
+    assert render(pane) =~ unconfirmed
+
+    send(pane.pid, {:switch_thread, room.id})
+    assert render(pane) =~ unconfirmed
+    ended!(execution)
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   # The catalog's cancel times out after the commit: the deleting caller
   # answers the turn unconfirmed rather than exiting.
   test "a delete whose catalog cancel times out answers the turn unconfirmed",
