@@ -765,7 +765,8 @@ defmodule Sanctum.Catalog do
   that declares no `describe` takes what it was given:
   `{:ok, %{details: %{}, takes: %{}}}`. An answer outside that shape, a
   detail named as an argument or a value for an argument the action
-  lacks, is `{:error, {:unavailable, what}}`: nothing is shown on it.
+  lacks, and an owner that raises, exits or does not answer within
+  three seconds, is `{:error, {:unavailable, what}}`: nothing is shown on it.
   """
   @spec describe(Context.t(), String.t(), map()) ::
           {:ok, %{details: map(), takes: map()}} | {:error, term()}
@@ -774,7 +775,7 @@ defmodule Sanctum.Catalog do
       {:ok, module, %Operation{describe: {owner, function}} = operation} ->
         names = Enum.map(operation.args, & &1.name)
 
-        case apply(owner, function, [handler_subject(module, ctx), args]) do
+        case owned(owner, function, [handler_subject(module, ctx), args]) do
           {:ok, %{details: details, takes: takes}} = described when is_map(takes) ->
             if details?(details, names) and Enum.all?(Map.keys(takes), &(&1 in names)),
               do: described,
@@ -805,7 +806,7 @@ defmodule Sanctum.Catalog do
   def receipt(%Context{} = ctx, name, args, result) when is_binary(name) and is_map(args) do
     case described(name) do
       {:ok, module, %Operation{describe: {owner, function}}} ->
-        case apply(owner, function, [handler_subject(module, ctx), args, result]) do
+        case owned(owner, function, [handler_subject(module, ctx), args, result]) do
           {:ok, details} = receipt ->
             if details?(details, []), do: receipt, else: undescribed(name)
 
@@ -815,6 +816,30 @@ defmodule Sanctum.Catalog do
 
       _undeclared ->
         :none
+    end
+  end
+
+  # How long an owner may take to describe a call or what it took.
+  @describe_bound_ms 3_000
+
+  # The owner's answer, run apart and bounded: a raise, an exit or no
+  # answer within the bound is `:unanswered`, which the caller refuses
+  # with nothing shown, and never ends the caller.
+  defp owned(owner, function, arguments) do
+    task =
+      Task.async(fn ->
+        try do
+          {:answered, apply(owner, function, arguments)}
+        rescue
+          _raised -> :unanswered
+        catch
+          :exit, _reason -> :unanswered
+        end
+      end)
+
+    case Task.yield(task, @describe_bound_ms) || Task.shutdown(task, :brutal_kill) do
+      {:ok, {:answered, answer}} -> answer
+      _unanswered -> :unanswered
     end
   end
 

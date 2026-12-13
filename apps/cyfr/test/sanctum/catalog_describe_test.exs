@@ -55,8 +55,21 @@ defmodule Sanctum.CatalogDescribeTest.Probe do
 
   def described(_actor, %{"name" => "refused"}), do: {:error, {:conflict, "Not now"}}
   def described(_actor, %{"name" => "numbers"}), do: {:ok, %{details: %{"n" => 1}, takes: %{}}}
+  def described(_actor, %{"name" => "raised"}), do: raise("lookup failed")
+
+  def described(_actor, %{"name" => "exited"}),
+    do: exit({:timeout, {GenServer, :call, [:owner, :details, 100]}})
+
+  # An owner that never answers.
+  def described(_actor, %{"name" => "hung"}) do
+    receive do
+      :never -> {:ok, %{details: %{}, takes: %{}}}
+    end
+  end
+
   def described(_actor, _args), do: :malformed
 
+  def described(_actor, _args, %{raise: true}), do: raise("receipt failed")
   def described(%Prima.Actor{}, _args, %{took: took}), do: {:ok, %{"took" => took}}
   def described(_actor, _args, _result), do: {:ok, %{"took" => 1}}
 end
@@ -114,6 +127,20 @@ defmodule Sanctum.CatalogDescribeTest do
       end
 
       assert Sanctum.Catalog.receipt(ctx, "describe_probe.take", %{}, %{}) ==
+               {:error, {:unavailable, "What describe_probe.take takes"}}
+    end)
+  end
+
+  test "an owner that raises, exits or never answers refuses the request, the caller standing",
+       %{ctx: ctx} do
+    described(fn ->
+      for name <- ~w(raised exited hung) do
+        assert Sanctum.Catalog.describe(ctx, "describe_probe.take", %{"name" => name}) ==
+                 {:error, {:unavailable, "What describe_probe.take takes"}},
+               name
+      end
+
+      assert Sanctum.Catalog.receipt(ctx, "describe_probe.take", %{}, %{raise: true}) ==
                {:error, {:unavailable, "What describe_probe.take takes"}}
     end)
   end
