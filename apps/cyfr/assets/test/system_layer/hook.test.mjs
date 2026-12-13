@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import {afterEach, beforeEach, describe, mock, test} from "node:test"
 
-import SystemLayer, {LocalTimes, awayKey, clearAllMarked, countdown, countdowns, clearForms, clearMarked, hop, localTimes, markForm, openTab, resubmit, takeFragment} from "../../js/system_layer/index.js"
+import SystemLayer, {LocalTimes, awayKey, picksKey, clearAllMarked, countdown, countdowns, clearForms, clearMarked, hop, localTimes, markForm, openTab, resubmit, takeFragment} from "../../js/system_layer/index.js"
 import {HOLD_MS} from "../../js/system_layer/state.js"
 import {shownTime} from "../../js/local_time.js"
 
@@ -438,6 +438,22 @@ describe("what a layer put away, kept for the tab", () => {
     assert.deepEqual(pushed, [])
     assert.equal(shows(), 1)
     assert.equal(storage.getItem(key), null)
+  })
+
+  test("the entry each question card chose is kept beside it and handed to the layer that starts",
+       async () => {
+    const picks = picksKey("system-layer")
+    mountLayer({open: "true", promptId: "question-r1", away: "", picks: JSON.stringify({r1: "share_id:s1", r2: ""})})
+    await flush()
+    assert.equal(storage.getItem(picks), JSON.stringify({r1: "share_id:s1", r2: ""}))
+    hook.destroyed()
+    hook = null
+    pushed.length = 0
+
+    const {el} = mountLayer({open: "true", promptId: "question-r1", away: "", picks: "{}"})
+    assert.deepEqual(pushed, [
+      {target: el, event: "hold_away", payload: {refs: [], picks: {r1: "share_id:s1", r2: ""}}}
+    ])
   })
 })
 

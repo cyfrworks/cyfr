@@ -104,9 +104,12 @@ defmodule PrismWeb.SystemLayer do
   button does, the value dropped, the record cancelled and the frame
   told nothing was saved. Each layer keeps the cards it put away, which
   its read of what waits passes over, and its root lists their records
-  while they wait (`data-away`). The hook keeps that list for the tab,
-  in its session storage, and hands it to the layer a page change,
-  reload or reconnect starts, which puts those cards away again; another
+  while they wait (`data-away`), and the entry each question card holds
+  chosen (`data-picks`, `Question.tab_pick/1`). The hook keeps both for
+  the tab, in its session storage, and hands them to the layer a page
+  change, reload or reconnect starts, which applies them to each card as
+  it is drawn, whenever that is: the cards put away are put away again,
+  and a card keeps the entry chosen while it still offers it; another
   tab or device still draws them. The top bar's count of what waits
   (`PrismWeb.TopbarLive`) brings them back: its press is one event every layer's hook on the page hears
   (`bring_back`), and each layer draws again what it put away and still
@@ -698,7 +701,8 @@ defmodule PrismWeb.SystemLayer do
        restore_notice: nil,
        restore_error: nil,
        reenabling: %{},
-       answered_here: MapSet.new()
+       answered_here: MapSet.new(),
+       tab: %{away: MapSet.new(), picks: %{}}
      )}
   end
 
@@ -1394,21 +1398,25 @@ defmodule PrismWeb.SystemLayer do
       {:ok, prompt} ->
         socket = panel_for(socket, prompt)
 
-        cond do
-          known?(socket, prompt.id) ->
-            socket
-
-          is_nil(socket.assigns.current) ->
-            socket |> assign(current: prompt, error: nil) |> mark_shown()
-
-          true ->
-            assign(socket, queue: socket.assigns.queue ++ [prompt])
+        if known?(socket, prompt.id) do
+          socket
+        else
+          {socket, prompt} = from_tab(socket, prompt)
+          take(socket, prompt)
         end
 
       {:error, :invalid_prompt} ->
         report(Prompt.id_of(prompt), {:refused, :invalid_prompt})
         socket
     end
+  end
+
+  # A card drawn: shown when nothing is, behind the shown one otherwise;
+  # one the tab put away goes to the end of the line, put away.
+  defp take(socket, prompt) do
+    if is_nil(socket.assigns.current) and not away?(prompt),
+      do: socket |> assign(current: prompt, error: nil) |> mark_shown(),
+      else: assign(socket, queue: socket.assigns.queue ++ [prompt])
   end
 
   # A confirmation prompt a parent sent itself shows its record as the
@@ -1486,11 +1494,13 @@ defmodule PrismWeb.SystemLayer do
   # Events
   # ---------------------------------------------------------------------------
 
-  # The footer's left button: no to what the card asks.
+  # The footer's left button: no to what the card asks. A question card
+  # that could not be read decides nothing, no included.
   @impl true
   def handle_event("dismiss", %{"id" => id}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       case socket.assigns.current do
+        %{id: ^id, kind: :question, unread: true} -> {:noreply, socket}
         %{id: ^id} = prompt -> {:noreply, dismiss(socket, prompt)}
         _other -> {:noreply, socket}
       end
@@ -1521,10 +1531,28 @@ defmodule PrismWeb.SystemLayer do
   end
 
   # What this tab put away before its page last went, by its records'
-  # refs, which the hook keeps for the tab and hands back as the layer
-  # mounts or its page reconnects (`hold_away/2`).
-  def handle_event("hold_away", %{"refs" => refs}, socket) when is_list(refs) do
-    CyfrWeb.ContextGuard.guard(socket, &{:noreply, hold_away(&1, MapSet.new(refs))})
+  # refs, and the entry each question card held chosen, by its ref, which
+  # the hook keeps for the tab and hands back as the layer mounts or its
+  # page reconnects (`hold_away/3`).
+  def handle_event("hold_away", %{"refs" => refs} = params, socket) when is_list(refs) do
+    picks =
+      for {ref, value} <- Map.get(params, "picks") || %{},
+          is_binary(ref) and is_binary(value),
+          into: %{},
+          do: {ref, value}
+
+    CyfrWeb.ContextGuard.guard(socket, &{:noreply, hold_away(&1, MapSet.new(refs), picks)})
+  end
+
+  # A question card that could not be read, read again on the person's
+  # press.
+  def handle_event("question_read", %{"id" => id}, socket) do
+    CyfrWeb.ContextGuard.guard(socket, fn socket ->
+      case open(socket, id, [:question]) do
+        {:ok, prompt} -> {:noreply, read_questions(socket, %{"ref" => prompt.subject.ref})}
+        :none -> {:noreply, socket}
+      end
+    end)
   end
 
   # An entry a credential or secret line's card offers, pressed: the
@@ -2147,6 +2175,26 @@ defmodule PrismWeb.SystemLayer do
     |> Enum.join(" ")
   end
 
+  # The entry each question card held here chose, by its ref, as JSON
+  # (`Question.tab_pick/1`): the root carries it (`data-picks`) for the
+  # hook to keep for the tab.
+  defp tab_picks(assigns) do
+    %{assigns: assigns}
+    |> held()
+    |> Enum.flat_map(fn
+      %{kind: :question, subject: %{ref: ref}} = prompt ->
+        case Question.tab_pick(prompt) do
+          nil -> []
+          pick -> [{ref, pick}]
+        end
+
+      _other ->
+        []
+    end)
+    |> Map.new()
+    |> Jason.encode!()
+  end
+
   # The record a card asks about: a question's own, or the confirmation a
   # card waits on. A frame's request that waits on no record yet
   # has none, and ends with its page.
@@ -2160,20 +2208,58 @@ defmodule PrismWeb.SystemLayer do
   end
 
   # A page change, reload or reconnect starts a new layer, which draws
-  # again what waits; the cards among them this tab had put away are put
-  # away again, deciding nothing, and drawn only by the top bar's press.
-  defp hold_away(socket, refs) do
-    panels = socket.assigns.panels
-    held? = &(MapSet.member?(refs, record_ref(panels, &1)) and waits?(panels, &1))
-
-    queue =
-      Enum.map(socket.assigns.queue, &if(held?.(&1), do: Map.put(&1, :away, true), else: &1))
+  # again what waits. What the tab kept is applied to each card as it is
+  # drawn (`from_tab/2`), those held now and those a later read draws: the
+  # cards this tab had put away are put away again, deciding nothing, and
+  # drawn only by the top bar's press; a question card keeps the entry the
+  # tab held chosen while it still offers it.
+  defp hold_away(socket, refs, picks) do
+    socket = assign(socket, :tab, %{away: refs, picks: picks})
+    {queue, socket} =
+      Enum.map_reduce(socket.assigns.queue, socket, fn prompt, socket ->
+        {socket, prompt} = from_tab(socket, prompt)
+        {prompt, socket}
+      end)
 
     socket = assign(socket, :queue, queue)
 
     case socket.assigns.current do
-      %{} = current -> if held?.(current), do: put_away(socket, current), else: socket
-      nil -> socket
+      %{} = current ->
+        {socket, current} = from_tab(socket, current)
+
+        if away?(current),
+          do: put_away(socket, current),
+          else: assign(socket, :current, current)
+
+      nil ->
+        socket
+    end
+  end
+
+  # A card as the tab kept it, each kept part applied once: put away while
+  # its record waits, and a question's chosen entry (`Question.pick/2`).
+  defp from_tab(socket, prompt) do
+    %{away: away, picks: picks} = socket.assigns.tab
+    panels = socket.assigns.panels
+
+    case record_ref(panels, prompt) do
+      nil ->
+        {socket, prompt}
+
+      ref ->
+        prompt =
+          if MapSet.member?(away, ref) and waits?(panels, prompt),
+            do: Map.put(prompt, :away, true),
+            else: prompt
+
+        prompt =
+          case {prompt, Map.fetch(picks, ref)} do
+            {%{kind: :question}, {:ok, value}} -> Question.pick(prompt, value)
+            _none -> prompt
+          end
+
+        tab = %{away: MapSet.delete(away, ref), picks: Map.delete(picks, ref)}
+        {assign(socket, :tab, tab), prompt}
     end
   end
 
@@ -2345,7 +2431,9 @@ defmodule PrismWeb.SystemLayer do
   # The answer the person chose, as the layer's own change: answered, the
   # card goes; a fresh confirmation it needs is drawn in the card, which
   # repeats the same answer once it is given (`repeat_held/2`); a question
-  # no longer waiting takes its card away; any other refusal is said on it.
+  # no longer waiting takes its card away. Any other refusal, whatever its
+  # cause, is said on the card, which then reads the question again from
+  # the store, so it offers only what the store would take now.
   defp question_answer(socket, prompt, answer) do
     args =
       Prima.MapUtil.put_present(
@@ -2363,20 +2451,12 @@ defmodule PrismWeb.SystemLayer do
         socket |> answered_here(prompt.id) |> remove_prompt(prompt.id)
 
       {:done, {:error, reason}, socket} ->
-        cond do
-          no_longer_waiting?(reason) ->
-            remove_prompt(socket, prompt.id)
-
-          # The entry chosen is no longer one the question can use: the
-          # card reads what it offers again.
-          match?(%Prima.Refusal{reason: :entry_not_offered}, reason) ->
+        if no_longer_waiting?(reason),
+          do: remove_prompt(socket, prompt.id),
+          else:
             socket
             |> question_refused(prompt.id, reason)
             |> read_questions(%{"ref" => prompt.subject.ref})
-
-          true ->
-            question_refused(socket, prompt.id, reason)
-        end
     end
   end
 
@@ -2385,19 +2465,17 @@ defmodule PrismWeb.SystemLayer do
   # confirmation's words are (`confirmation_ended/3`). An answer that
   # lasts refused because no installed version asks for the permission in
   # these words would be refused again: from then on the card offers only
-  # the answers given once.
-  defp question_refused(socket, id, reason) do
-    once_only? = match?(%Prima.Refusal{reason: :removed}, reason)
-
+  # the answers given once, and says so as it stands (`Question.said/1`).
+  defp question_refused(socket, id, %Prima.Refusal{reason: :removed}) do
     update_prompt(socket, id, fn prompt ->
-      said = if once_only?, do: Question.once_only_words(prompt), else: Ops.error_message(reason)
-      prompt = Map.put(prompt, :said, said)
-
-      if once_only?,
-        do: Map.put(prompt, :choice, Map.put(Question.choice(prompt), :once_only, true)),
-        else: prompt
+      prompt
+      |> Map.delete(:said)
+      |> Map.put(:choice, Map.put(Question.choice(prompt), :once_only, true))
     end)
   end
+
+  defp question_refused(socket, id, reason),
+    do: update_prompt(socket, id, &Map.put(&1, :said, Ops.error_message(reason)))
 
   defp no_longer_waiting?(%Prima.Refusal{reason: :not_pending}), do: true
   defp no_longer_waiting?({:not_found, "question", _ref}), do: true
@@ -2773,6 +2851,8 @@ defmodule PrismWeb.SystemLayer do
         away_label: shown && away_label(shown, assigns.panels),
         next: Enum.reject(assigns.queue, &away?/1),
         away: away_refs(assigns.queue, assigns.panels),
+        picks: tab_picks(assigns),
+        said: shown && Question.said(shown),
         focus: context_athanor(%{assigns: assigns})
       )
 
@@ -2785,6 +2865,7 @@ defmodule PrismWeb.SystemLayer do
       data-prompt-id={@shown && @shown.id}
       data-acts={@acts}
       data-away={@away}
+      data-picks={@picks}
     >
       <dialog
         id={"#{@id}-dialog"}
@@ -2857,12 +2938,12 @@ defmodule PrismWeb.SystemLayer do
           </p>
 
           <p
-            :if={@shown[:said]}
+            :if={@said}
             role="alert"
             class="rounded border border-red-500 p-2 text-sm"
             data-test="question-said"
           >
-            {@shown[:said]}
+            {@said}
           </p>
 
           <Question.choices
@@ -3422,6 +3503,9 @@ defmodule PrismWeb.SystemLayer do
   # The card's no, on its footer's left: a question is not allowed, once;
   # a record waiting for its proof is cancelled; a frame's request not
   # yet decided is refused; a credential and a share are not made. Once nothing is left to say no to, it closes the card.
+  defp no(%{kind: :question, unread: true}, _panel),
+    do: %{event: "question_read", label: "Read again", test: "question-read-again"}
+
   defp no(%{kind: :question}, _panel), do: no_button("dismiss", "Don't allow")
 
   defp no(_prompt, %{status: status}) when status in [:pending, :waiting],
