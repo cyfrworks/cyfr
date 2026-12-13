@@ -3731,7 +3731,7 @@ func (args ScheduleGetArgs) MarshalJSON() ([]byte, error) {
 
 // ScheduleListArgs carries arguments for schedule.list.
 type ScheduleListArgs struct {
-	// Maximum results to return (list), at most 1000
+	// Maximum results to return (list), at least 1 and at most 1000
 	Limit Field[int] `json:"limit,omitzero"`
 	// How many schedules to pass over before the first one listed (list); a list that has more answers more: true and the next_offset to ask for
 	Offset Field[int] `json:"offset,omitzero"`
@@ -3815,7 +3815,7 @@ type ScheduleUpdateArgs struct {
 	MissedRuns Field[string] `json:"missed_runs,omitzero"`
 	// How many missed times one catch-up fires, 1 to 24 (create/update; required with catch_up, refused with skip)
 	CatchUpLimit Field[int] `json:"catch_up_limit,omitzero"`
-	// The schedule's definition as read: get or list it first and send the definition it answers. The update is refused as changed when its name, time, reference, input or missed-run policy moved since; a fire or a pause does not move it
+	// The schedule's definition as read: get or list it first and send the definition it answers. The update is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, chat, metadata, overlapping runs or missed-run policy; a fire or a pause does not move it
 	Definition string `json:"definition"`
 }
 
