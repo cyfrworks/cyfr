@@ -55,7 +55,9 @@ defmodule CyfrWeb.ContextGuard do
   could not be confirmed fresh (`:identity_stale`) is paused the same
   way: the action halts with the refusal's own sentence and the person
   stays signed in on the page. A mount, which has no page to stay on,
-  shows the sentence where it lands, and the session stands.
+  shows the sentence where it lands, and the session stands. A page's own
+  message that arrives during such a pause is held back and handed to the
+  page, in order, once a revalidation succeeds (`page_message/2`).
 
   A session is good only at the address it was made at
   (`Sanctum.Caller.establish/3`): every cookie this module reads is read
@@ -98,6 +100,11 @@ defmodule CyfrWeb.ContextGuard do
   # A deadline-bounded stream revalidates at least this often, whether or
   # not an announcement reached it.
   @stream_recheck_ms :timer.seconds(30)
+
+  # How many of a page's own messages the guard holds back while its
+  # context cannot be confirmed (`page_message/2`); past it the page ends
+  # and its client joins it again, as a reconnect does.
+  @held_bound 128
 
   @unavailable "Your session could not be checked just now. Try again shortly."
   @focus_lost "That athanor is no longer open to you."
@@ -306,7 +313,56 @@ defmodule CyfrWeb.ContextGuard do
   defp on_info({__MODULE__, :say, sentence}, socket),
     do: {:halt, LiveView.put_flash(socket, :error, sentence)}
 
-  defp on_info(_message, socket), do: proceed(socket)
+  defp on_info(message, socket), do: page_message(message, socket)
+
+  # A page's own message runs only under a confirmed context, and one the
+  # freshness rule refuses with the page still standing (a pause:
+  # `:identity_stale`, `:unavailable`) is held back, not lost: a task's
+  # end or answer has no second copy. Once one is held, every later one
+  # joins it in order; after a revalidation succeeds they are handed
+  # back one at a time, each sent to the page again as itself
+  # (`release/1`), and each runs the rule again when it comes back.
+  # Nothing held runs while the context is unconfirmed, and what is held
+  # goes with the socket.
+  defp page_message(message, socket) do
+    case held(socket) do
+      {[], _out} ->
+        case proceed(socket) do
+          {:cont, socket} -> {:cont, socket}
+          {:halt, socket} -> {:halt, hold(socket, [message])}
+        end
+
+      {[^message | rest], true} ->
+        case proceed(socket) do
+          {:cont, socket} -> {:cont, socket |> put_held({rest, false}) |> release()}
+          {:halt, socket} -> {:halt, put_held(socket, {[message | rest], false})}
+        end
+
+      {queue, out} ->
+        socket = hold(socket, queue ++ [message], out)
+        if out, do: {:halt, socket}, else: settle(socket, :halt)
+    end
+  end
+
+  defp held(socket), do: Map.get(socket.private, :context_guard_held, {[], false})
+  defp put_held(socket, held), do: LiveView.put_private(socket, :context_guard_held, held)
+
+  defp hold(socket, queue, out \\ false) do
+    if length(queue) > @held_bound, do: exit({:shutdown, :held_back})
+    put_held(socket, {queue, out})
+  end
+
+  # The first message held, handed back once nothing else of the queue is.
+  defp release(socket) do
+    case held(socket) do
+      {[next | _] = queue, false} ->
+        send(self(), next)
+        put_held(socket, {queue, true})
+
+      _none_or_out ->
+        socket
+    end
+  end
 
   # A retirement's reason belongs to the sessions it names: a page whose
   # own session is among them is told it; any other that finds its session
@@ -336,7 +392,7 @@ defmodule CyfrWeb.ContextGuard do
     case socket.assigns[:context] do
       %Context{} = ctx ->
         case Caller.revalidate_session(ctx) do
-          {:ok, fresh} -> {continue, put_context(socket, fresh)}
+          {:ok, fresh} -> {continue, socket |> put_context(fresh) |> release()}
           {:error, reason} -> {:halt, refuse(socket, reason, why)}
         end
 
