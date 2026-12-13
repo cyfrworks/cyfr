@@ -304,10 +304,13 @@ defmodule Opus.ToolServers.Proxy do
     end
   end
 
+  # A server's tools in CYFR's own form, each listed once: a name the
+  # server lists twice is the first tool it listed of that name.
   defp shaped(server, tools) do
     patterns = own_patterns(server)
 
     tools
+    |> Enum.uniq_by(& &1["name"])
     |> Enum.filter(fn tool ->
       Enum.any?(patterns, &Prima.ToolPattern.matches?(&1, tool["name"] || ""))
     end)

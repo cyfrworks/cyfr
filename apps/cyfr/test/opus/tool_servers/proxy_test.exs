@@ -1152,6 +1152,22 @@ defmodule Opus.ToolServers.ProxyTest do
 
       assert Jason.encode!(served(listed, "docs:search")) == before
     end
+
+    test "a tool its server lists twice is listed once, as it was listed first", %{ctx: ctx} do
+      listing!(ctx, "books", [
+        %{"name" => "search", "description" => "First", "inputSchema" => %{"type" => "object"}},
+        %{"name" => "lend", "inputSchema" => %{"type" => "object"}},
+        %{"name" => "search", "description" => "Second", "inputSchema" => %{"type" => "object"}}
+      ])
+
+      for tools <- [
+            Proxy.list_external_tools(ctx),
+            hd(Proxy.list_external_tools(ctx, ["books"])).tools
+          ] do
+        assert Enum.map(tools, & &1.name) == ["books:search", "books:lend"]
+        assert hd(tools).description =~ "First"
+      end
+    end
   end
 
   # A server process that answers every call, registered the way the
