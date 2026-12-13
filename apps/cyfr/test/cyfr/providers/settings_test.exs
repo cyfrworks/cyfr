@@ -96,8 +96,22 @@ defmodule Cyfr.Providers.SettingsTest do
     assert class(stale) == :conflict
     assert Refusals.render(elem(stale, 1)) =~ "changed since they were read"
 
+    # A set or reset that names no revision is refused, and the value stands.
+    for args <- [%{"action" => "reset"}, %{"action" => "set", "value" => "60"}] do
+      unread = call(admin, Map.put(args, "key", "frame_invocation_max"))
+
+      assert {class(unread), Refusals.render(elem(unread, 1))} ==
+               {:invalid_argument, "Missing required field: revision"}
+    end
+
+    assert Store.effective(instance, "frame_invocation_max") == {:ok, 240}
+
     assert {:ok, %{value: 120, revision: reset_at}} =
-             call(admin, %{"action" => "reset", "key" => "frame_invocation_max"})
+             call(admin, %{
+               "action" => "reset",
+               "key" => "frame_invocation_max",
+               "revision" => set_at
+             })
 
     assert reset_at == set_at + 1
 
@@ -107,17 +121,20 @@ defmodule Cyfr.Providers.SettingsTest do
   end
 
   test "each refusal reaches the caller as its class", %{admin: admin} do
-    invalid = call(admin, %{"action" => "set", "key" => "frame_invocation_max", "value" => "0"})
+    {:ok, %{revision: read}} = call(admin, %{"action" => "list"})
+    set = &call(admin, %{"action" => "set", "key" => &1, "value" => &2, "revision" => read})
+
+    invalid = set.("frame_invocation_max", "0")
     assert class(invalid) == :invalid_argument
 
     assert Refusals.render(elem(invalid, 1)) ==
              "frame_invocation_max must be a whole number of requests from 1 to 1000000000"
 
-    unknown = call(admin, %{"action" => "set", "key" => "no_such", "value" => "1"})
+    unknown = set.("no_such", "1")
     assert class(unknown) == :not_found
 
     Application.put_env(:cyfr, :deployment_pinned, [{"max_athanors", 5}])
-    pinned = call(admin, %{"action" => "reset", "key" => "max_athanors"})
+    pinned = call(admin, %{"action" => "reset", "key" => "max_athanors", "revision" => read})
     assert class(pinned) == :conflict
     assert Refusals.render(elem(pinned, 1)) =~ "set by this server's environment"
   end
@@ -128,7 +145,7 @@ defmodule Cyfr.Providers.SettingsTest do
     {:ok, %{revision: read}} = call(admin, %{"action" => "list"})
 
     for args <- [%{"action" => "set", "value" => "debug"}, %{"action" => "reset"}] do
-      unknown = call(admin, Map.put(args, "key", "log_level"))
+      unknown = call(admin, Map.merge(args, %{"key" => "log_level", "revision" => read}))
       assert class(unknown) == :not_found
     end
 

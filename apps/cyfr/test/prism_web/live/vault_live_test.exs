@@ -1648,7 +1648,8 @@ defmodule PrismWeb.VaultLiveTest do
         Sanctum.Gate.call_external("share", terry.ctx, %{
           "action" => "set_caps",
           "share_id" => share.id,
-          "person_daily" => 3
+          "person_daily" => 3,
+          "total_daily" => nil
         })
 
       wait_until(
@@ -1684,6 +1685,27 @@ defmodule PrismWeb.VaultLiveTest do
       refute has_element?(terry_view, revoke)
       wait_until(fn -> not has_element?(alice_view, with_you(share)) end, 2_000, "gone")
       Cyfr.Test.Sandbox.end_views()
+    end
+
+    # The page names both caps as the form shows them: an event that carries
+    # one is refused by the page as the owner refuses it, and the share's
+    # limits stand.
+    test "a caps submission that carries one cap is refused and changes neither limit" do
+      %{terry: terry} = traders!()
+      market = key!(terry, "market key", @market)
+
+      share =
+        share!(terry, market, %{"audience" => "everyone", "person_daily" => 1, "total_daily" => 0})
+
+      {view, _} = vault!(terry)
+
+      for one <- [%{"person_daily" => "3"}, %{"total_daily" => "7"}] do
+        render_submit(view, "share_caps", Map.put(one, "share_id", share.id))
+      end
+
+      limits = Enum.map(shares_of(terry), &Map.take(&1, [:person_daily, :total_daily]))
+      Cyfr.Test.Sandbox.end_views()
+      assert limits == [%{person_daily: 1, total_daily: 0}]
     end
 
     test "the caps are set on the row, and an audience widened asks a fresh confirmation " <>

@@ -82,15 +82,15 @@ defmodule Sanctum.Providers.Share do
     person_daily =
       cap.(
         "person_daily",
-        "Requests one person may make through it each day; 0 admits none; omitted or null " <>
-          "is no limit"
+        "Requests one person may make through it each day; 0 admits none; null, or " <>
+          "omitted at create, is no limit"
       )
 
     total_daily =
       cap.(
         "total_daily",
-        "Requests everyone together may make through it each day; 0 admits none; omitted " <>
-          "or null is no limit"
+        "Requests everyone together may make through it each day; 0 admits none; null, " <>
+          "or omitted at create, is no limit"
       )
 
     owner = [planes: [:external], consent: :interactive]
@@ -164,9 +164,9 @@ defmodule Sanctum.Providers.Share do
         Operation.new(
           "share",
           "set_caps",
-          "Set a share's two daily caps: both are written, and one omitted or null is no " <>
-            "limit",
-          [share_id, person_daily, total_daily],
+          "Set a share's two daily caps: both are named and written, a number the limit, " <>
+            "0 none and null no limit",
+          [share_id, Arg.required(person_daily), Arg.required(total_daily)],
           [kind: :write] ++ owner
         ),
         Operation.new(

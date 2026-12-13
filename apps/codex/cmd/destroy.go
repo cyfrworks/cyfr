@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package cmd
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"sort"
+
+	"github.com/cyfr/codex/internal/ops"
+	"github.com/cyfr/codex/internal/prompt"
+)
+
+// destroyAsk is how every command meets a call of an operation that
+// declares what it destroys (ops.Destroys, generated from the catalog): no
+// command keeps a list of its own. On a terminal it prints the operation's
+// sentence and asks for the value of the argument that names what goes,
+// typed; anything else typed, or the end of input, runs nothing. With no
+// terminal (destroyTerminal) it runs the call unasked and prints what it
+// destroyed (destroyed).
+// Ctrl-C at the ask runs nothing and exits 130.
+type destroyAsk struct {
+	out         io.Writer
+	interactive func() bool
+	lines       func() <-chan []byte
+}
+
+func (a *destroyAsk) around(ctx context.Context, name string, args json.RawMessage, call func() (map[string]any, error)) (map[string]any, error) {
+	var fields map[string]any
+	if err := json.Unmarshal(args, &fields); err != nil {
+		return call()
+	}
+	action, _ := fields["action"].(string)
+	operation := name + "." + action
+	mark, marked := ops.Destroys[operation]
+	if !marked {
+		return call()
+	}
+	value, _ := fields[mark.Arg].(string)
+
+	if !a.interactive() {
+		result, err := call()
+		if err == nil {
+			destroyed(a.out, operation, mark, value, result)
+		}
+		return result, err
+	}
+
+	fmt.Fprintf(a.out, "%s\n  Type the %s, %s, to go on: ", mark.Sentence, mark.Arg, value)
+	select {
+	case <-ctx.Done():
+		fmt.Fprintln(a.out)
+		return nil, prompt.ErrAborted
+	case line, open := <-a.lines():
+		typed := string(line)
+		if !open || typed != value {
+			return nil, fmt.Errorf("Nothing was destroyed: %q is not the %s %s.", typed, mark.Arg, value)
+		}
+	}
+	return call()
+}
+
+// destroyed is the line a call run unasked prints: the name it destroyed,
+// then each field of the owner's answer the operation's words label, by
+// its label. Any other field of the answer is the command's own output,
+// never copied here.
+func destroyed(out io.Writer, operation string, mark ops.Destroy, value string, result map[string]any) {
+	fmt.Fprintf(out, "%s destroyed %s %s.\n", operation, mark.Arg, value)
+	fields := make([]string, 0, len(mark.Labels))
+	for field := range mark.Labels {
+		if _, ok := result[field]; ok {
+			fields = append(fields, field)
+		}
+	}
+	sort.Strings(fields)
+	for _, field := range fields {
+		fmt.Fprintf(out, "  %s: %v\n", mark.Labels[field], result[field])
+	}
+}

@@ -90,6 +90,11 @@ const (
 // answers that error.
 type ConfirmFunc func(ctx context.Context, pending *ConfirmationError, again bool) error
 
+// DestroyFunc stands around every tool call, named and with its encoded
+// arguments: it runs call, or answers an error and runs nothing. call is
+// the whole exchange, a confirmation's wait and repeat included.
+type DestroyFunc func(ctx context.Context, name string, args json.RawMessage, call func() (map[string]any, error)) (map[string]any, error)
+
 // Client is a JSON-RPC 2.0 MCP client over HTTP.
 type Client struct {
 	BaseURL   string
@@ -99,6 +104,11 @@ type Client struct {
 	// waits for the person and repeats. Every tool call goes through it, so
 	// no command repeats a change itself. Nil answers the signal as an error.
 	Confirm ConfirmFunc
+
+	// Destroy, when set, stands around every tool call, so a call of an
+	// operation that declares what it destroys is asked about the same way
+	// whichever command makes it. Nil runs every call.
+	Destroy DestroyFunc
 
 	httpClient *http.Client
 	nextID     atomic.Int64
@@ -260,8 +270,14 @@ func (c *Client) CallToolWithProgress(ctx context.Context, name string, args any
 		return nil, err
 	}
 
-	result, err := c.callTool(ctx, name, encoded, onProgress, "")
-	return c.repeatConfirmed(ctx, name, encoded, onProgress, result, err)
+	call := func() (map[string]any, error) {
+		result, err := c.callTool(ctx, name, encoded, onProgress, "")
+		return c.repeatConfirmed(ctx, name, encoded, onProgress, result, err)
+	}
+	if c.Destroy == nil {
+		return call()
+	}
+	return c.Destroy(ctx, name, encoded, call)
 }
 
 // repeatConfirmed waits for the person and repeats a call answered

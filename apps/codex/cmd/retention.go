@@ -21,7 +21,7 @@ func init() {
 	retentionSetCmd.Flags().StringArray("set", nil, "Set any retention key, as key=value (repeatable): a positive integer, or 0 for archive_days to archive no thread")
 
 	retentionCleanupCmd.Flags().Bool("dry-run", false, "Count what the cleanup would delete, or for archive_days archive, without doing it")
-	retentionCleanupCmd.Flags().String("type", "", "Retention key whose data to clean up, e.g. executions, builds, call_log_days or archive_days, which archives threads (default executions)")
+	retentionCleanupCmd.Flags().String("type", "", "Retention key whose data to clean up, e.g. executions, builds, call_log_days or archive_days, which archives threads (required)")
 
 	retentionCmd.AddCommand(retentionShowCmd)
 	retentionCmd.AddCommand(retentionSetCmd)
@@ -91,23 +91,19 @@ var retentionCleanupCmd = &cobra.Command{
 	Use:   "cleanup",
 	Short: "Run retention cleanup",
 	Long:  "Trigger a manual cleanup of data that exceeds retention limits; --type archive_days archives the threads with no activity for that many days instead.",
-	Example: `  cyfr retention cleanup
-  cyfr retention cleanup --type executions
-  cyfr retention cleanup --dry-run`,
+	Example: `  cyfr retention cleanup --type executions
+  cyfr retention cleanup --type executions --dry-run`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		client := newClient()
-
-		toolArgs := ops.RetentionCleanupArgs{}
-
-		if cmd.Flags().Changed("type") {
-			v, _ := cmd.Flags().GetString("type")
-			toolArgs.CleanupType = ops.Value(v)
+		cleanupType, _ := cmd.Flags().GetString("type")
+		if cleanupType == "" {
+			return errors.New("name the records to clean up with --type, e.g. --type executions")
 		}
-		if dryRun, _ := cmd.Flags().GetBool("dry-run"); cmd.Flags().Changed("dry-run") {
-			toolArgs.DryRun = ops.Value(dryRun)
-		}
+		// Both are sent, --dry-run's false included: the tool refuses a
+		// cleanup that leaves either out.
+		dryRun, _ := cmd.Flags().GetBool("dry-run")
+		toolArgs := ops.RetentionCleanupArgs{CleanupType: cleanupType, DryRun: dryRun}
 
-		result, err := client.CallTool(cmd.Context(), ops.Retention, toolArgs)
+		result, err := newClient().CallTool(cmd.Context(), ops.Retention, toolArgs)
 		if err != nil {
 			return handleToolError(err)
 		}

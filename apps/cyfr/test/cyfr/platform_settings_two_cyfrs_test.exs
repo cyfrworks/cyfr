@@ -54,7 +54,12 @@ defmodule Cyfr.PlatformSettingsTwoCyfrsTest do
 
     # Through the tool, as the console and the CLI change a setting.
     assert {:ok, %{key: @key, value: 77, revision: written}} =
-             call(context(a), %{"action" => "set", "key" => @key, "value" => "77"})
+             call(context(a), %{
+               "action" => "set",
+               "key" => @key,
+               "value" => "77",
+               "revision" => revision
+             })
 
     assert written == revision + 1
 
@@ -71,7 +76,12 @@ defmodule Cyfr.PlatformSettingsTwoCyfrsTest do
 
     # The control: B's own change is heard on B's topic, naming B.
     assert {:ok, %{revision: ^written}} =
-             call(context(b), %{"action" => "set", "key" => @key, "value" => "55"})
+             call(context(b), %{
+               "action" => "set",
+               "key" => @key,
+               "value" => "55",
+               "revision" => revision
+             })
 
     assert_received %SettingsChanged{instance: ^b, setting: @key, revision: ^written}
     assert {:ok, %{value: 77}} = Store.get(a, @key)

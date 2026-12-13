@@ -450,14 +450,15 @@ defmodule Arca.ThreadArchiveTest do
     refute Map.has_key?(dry, :would_delete)
 
     assert {:ok, %{archived: 2} = done} =
-             Arca.Providers.Records.handle("retention", actor, cleanup)
+             Arca.Providers.Records.handle("retention", actor, Map.put(cleanup, "dry_run", false))
 
     refute Map.has_key?(done, :deleted)
 
     assert {:ok, %{deleted: _}} =
              Arca.Providers.Records.handle("retention", actor, %{
                "action" => "cleanup",
-               "cleanup_type" => "call_log_days"
+               "cleanup_type" => "call_log_days",
+               "dry_run" => false
              })
 
     assert {:error, {:invalid_argument, sentence}} =

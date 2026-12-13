@@ -566,7 +566,7 @@ defmodule Opus.ToolServers.ProviderTest do
         assert refreshed == "Failed to refresh echo: " <> masked
 
         assert {:ok, %{refreshed: [], failed: [%{name: "echo", error: every}]}} =
-                 Provider.handle("connections", ctx, %{"action" => "refresh"})
+                 Provider.handle("connections", ctx, %{"action" => "refresh", "all" => true})
 
         assert every =~ "rejected credential"
         refute inspect({created, tested, refreshed, every}) =~ @echoed
@@ -901,7 +901,7 @@ defmodule Opus.ToolServers.ProviderTest do
       end
 
       assert {:ok, %{refreshed: refreshed, failed: failed}} =
-               Provider.handle("connections", ctx, %{"action" => "refresh"})
+               Provider.handle("connections", ctx, %{"action" => "refresh", "all" => true})
 
       refute "dormant" in refreshed
       refute Enum.any?(failed, &(&1.name == "dormant"))
@@ -1035,18 +1035,47 @@ defmodule Opus.ToolServers.ProviderTest do
                })
     end
 
-    test "refreshes all servers when no name given", %{ctx: ctx} do
-      # With no servers, should return empty results
+    test "all: true refreshes every enabled connection, none here", %{ctx: ctx} do
       assert {:ok, %{refreshed: [], failed: []}} =
-               Provider.handle("connections", ctx, %{"action" => "refresh"})
+               Provider.handle("connections", ctx, %{"action" => "refresh", "all" => true})
     end
 
-    test "refreshes all servers with empty name", %{ctx: ctx} do
-      assert {:ok, %{refreshed: _, failed: _}} =
-               Provider.handle("connections", ctx, %{
-                 "action" => "refresh",
-                 "name" => ""
-               })
+    # An omitted or blank name is not the batch: a call that names neither
+    # one connection nor all refreshes nothing, and neither does one that
+    # names both.
+    test "a refresh naming no connection, a blank one, or a name and all is refused and " <>
+           "starts no connection",
+         %{ctx: ctx} do
+      {:ok, _} =
+        Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
+          cap: 0,
+          name: "first",
+          url: "https://127.0.0.1:9/mcp",
+          enabled: true,
+          headers: %{},
+          timeout_ms: 1_000
+        })
+
+      refused =
+        {:error,
+         {:invalid_argument,
+          "Name one connection to refresh, or send all: true for every enabled one, not both"}}
+
+      for args <- [
+            %{},
+            %{"name" => ""},
+            %{"name" => "  "},
+            %{"all" => false},
+            %{"name" => "first", "all" => true}
+          ] do
+        assert {args, refused} ==
+                 {args, Provider.handle("connections", ctx, Map.put(args, "action", "refresh"))}
+      end
+
+      assert Registry.lookup(
+               Opus.ToolServers.ServerRegistry,
+               Opus.ToolServers.Server.key(ctx.instance, "first", ctx.athanor_id)
+             ) == []
     end
   end
 
