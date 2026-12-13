@@ -9,8 +9,11 @@ defmodule PrismWeb.RegistryLive do
   the remote namespace state owned by the current user.
 
   Sources:
-    * Personal namespace — from `@personal_namespace_slug` (set by `PrismWeb.Focus`).
-    * Publisher memberships — fetched via `registry.whoami` MCP action.
+    * The person's name at the registry, as this CYFR recorded it — `registry.whoami`.
+    * The namespaces whose push tokens this CYFR holds — `registry.whoami`,
+      which also names a stored token that does not open. The page says the
+      person's name and the tokens held as two facts, and manages only a
+      namespace a token is held for.
 
   For each owned namespace we call `entry.discover` (which hits
   `/v1/entries?namespace=<slug>` on cyfr.run) and merge results into a
@@ -67,6 +70,10 @@ defmodule PrismWeb.RegistryLive do
       |> assign(:page_title, "My Registry")
       |> assign(:active_nav, "registry")
       |> assign(:namespaces, [])
+      |> assign(:name, nil)
+      |> assign(:held, nil)
+      |> assign(:damaged, [])
+      |> assign(:manage_closed, nil)
       |> assign(:entries, [])
       |> assign(:loading, true)
       |> assign(:error, nil)
@@ -197,8 +204,13 @@ defmodule PrismWeb.RegistryLive do
 
   # ---- A namespace's push tokens and members ----
   def handle_event("manage", %{"slug" => slug}, socket) do
-    if slug in socket.assigns.namespaces do
-      {:noreply, socket |> assign(:managing, slug) |> assign_managed_idle() |> load_managed()}
+    if slug in (socket.assigns.held || []) do
+      {:noreply,
+       socket
+       |> assign(:managing, slug)
+       |> assign(:manage_closed, nil)
+       |> assign_managed_idle()
+       |> load_managed()}
     else
       {:noreply, socket}
     end
@@ -525,13 +537,10 @@ defmodule PrismWeb.RegistryLive do
   defp load_registry(socket) do
     ctx = socket.assigns.context
     tag = CyfrWeb.ContextGuard.capture(ctx)
-    personal = socket.assigns[:personal_namespace_slug]
 
     socket
     |> cancel_async(:load)
-    |> start_async(:load, fn -> {tag, read_registry(ctx, personal)} end,
-      supervisor: Prism.TaskSupervisor
-    )
+    |> start_async(:load, fn -> {tag, read_registry(ctx)} end, supervisor: Prism.TaskSupervisor)
   end
 
   # The managed namespace's push tokens and, for a publisher's, its
@@ -544,7 +553,7 @@ defmodule PrismWeb.RegistryLive do
     ctx = socket.assigns.context
     tag = CyfrWeb.ContextGuard.capture(ctx)
     slug = socket.assigns.managing
-    publisher? = slug != socket.assigns[:personal_namespace_slug]
+    publisher? = slug != socket.assigns.name
 
     socket
     |> cancel_async(:managed)
@@ -578,44 +587,83 @@ defmodule PrismWeb.RegistryLive do
 
   defp managed(socket, _slug, _managed), do: socket
 
-  defp read_registry(ctx, personal) do
-    namespaces = owned_namespaces(ctx, personal)
-    %{terms: terms(ctx), namespaces: namespaces, entries: fetch_entries(ctx, namespaces)}
+  # Everything the page shows of what this CYFR holds is `registry.whoami`'s
+  # one answer, read again at each Refresh and never kept from an earlier
+  # read: the person's name as recorded here, the namespaces of the push
+  # tokens stored here (`held`, nil when the read is refused, which is then
+  # the page's error) and the rows that do not open. The entries listed are
+  # those of the name and of every held namespace.
+  defp read_registry(ctx) do
+    case call_tool(ctx, "registry/whoami", %{}) do
+      {:ok, %{name: name, push_tokens: tokens, damaged_credentials: damaged}} ->
+        held = Enum.map(tokens, & &1.namespace)
+        namespaces = listed_namespaces(name, held)
+
+        %{
+          terms: terms(ctx),
+          name: name,
+          namespaces: namespaces,
+          held: held,
+          damaged: Enum.map(damaged, & &1.id),
+          entries: fetch_entries(ctx, namespaces)
+        }
+
+      {:error, reason} ->
+        %{
+          terms: terms(ctx),
+          name: nil,
+          namespaces: [],
+          held: nil,
+          damaged: [],
+          entries: {:error, reason}
+        }
+    end
   end
 
-  defp loaded(socket, %{terms: terms, namespaces: namespaces, entries: entries}) do
+  defp loaded(
+         socket,
+         %{terms: terms, namespaces: namespaces, held: held, damaged: damaged} = read
+       ) do
     socket =
       socket
       |> assign(:terms, terms)
+      |> assign(:name, read.name)
       |> assign(:namespaces, namespaces)
+      |> assign(:held, held)
+      |> assign(:damaged, damaged)
       |> assign(:loading, false)
+      |> managed_again()
 
-    case entries do
+    case read.entries do
       {:ok, entries} -> socket |> assign(:entries, entries) |> assign(:error, nil)
       {:error, err} -> socket |> assign(:entries, []) |> assign(:error, error_message(err))
     end
   end
 
-  # Personal-namespace slug is already computed by `PrismWeb.Focus`; publisher
-  # memberships come from `registry.whoami`. Both are strings, and a slug
-  # that is both is listed once.
-  defp owned_namespaces(ctx, personal) do
-    memberships =
-      case call_tool(ctx, "registry/whoami", %{}) do
-        {:ok, %{memberships: ms}} when is_list(ms) ->
-          Enum.flat_map(ms, fn m ->
-            case m.slug do
-              s when is_binary(s) and s != "" -> [s]
-              _ -> []
-            end
-          end)
+  # The namespace Manage holds open is read again with the rest: still
+  # held, its tokens and members are read anew; no longer held (gone from
+  # the store, or a row that no longer opens), Manage closes and says why.
+  defp managed_again(%{assigns: %{managing: nil}} = socket), do: socket
 
-        _ ->
-          []
-      end
+  defp managed_again(%{assigns: %{managing: slug, held: held}} = socket) do
+    if slug in (held || []) do
+      socket |> assign_managed_idle() |> load_managed()
+    else
+      socket
+      |> cancel_async(:managed)
+      |> assign(:managing, nil)
+      |> assign_managed_idle()
+      |> assign(:manage_closed, slug)
+    end
+  end
 
-    [personal | memberships]
-    |> Enum.reject(&(is_nil(&1) or &1 == ""))
+  defp manage_closed(slug),
+    do: "Manage for #{slug} closed: this CYFR holds no push token for it that opens."
+
+  # The name and the held namespaces, a slug that is both listed once.
+  defp listed_namespaces(name, held) do
+    [name | held]
+    |> Enum.reject(&(not is_binary(&1) or &1 == ""))
     |> Enum.uniq()
     |> Enum.sort()
   end
@@ -746,7 +794,7 @@ defmodule PrismWeb.RegistryLive do
       </div>
 
       <div :if={!@loading}>
-        <div :if={@namespaces == []}>
+        <div :if={@namespaces == [] && @damaged == [] && !@error}>
           <.empty_state message="You haven't claimed a namespace on the registry yet." />
         </div>
 
@@ -756,6 +804,14 @@ defmodule PrismWeb.RegistryLive do
         >
           {@error}
         </div>
+
+        <p :if={@damaged != []} id="registry-damaged" class="mt-3 text-sm text-amber-300">
+          A push token stored here does not open: {Enum.join(@damaged, ", ")}.
+        </p>
+
+        <p :if={@manage_closed} id="registry-manage-closed" class="mt-3 text-sm text-amber-300">
+          {manage_closed(@manage_closed)}
+        </p>
 
         <div :if={@entries == [] && @namespaces != [] && !@error}>
           <.empty_state message="No entries published to your namespace(s) yet." />
@@ -828,25 +884,33 @@ defmodule PrismWeb.RegistryLive do
           </table>
         </.card>
 
-        <.card :if={@namespaces != []} class="mt-6">
-          <h3 class="text-sm font-semibold text-white">Your namespaces</h3>
-          <p class="text-xs text-gray-400 mt-1">
-            Push tokens let a CYFR publish to a namespace; a publisher namespace's administrators add and remove its members.
-          </p>
-          <ul class="mt-3 divide-y divide-gray-800">
-            <li :for={ns <- @namespaces} class="flex items-center justify-between gap-3 py-2">
-              <span class="font-mono text-sm text-gray-300">{ns}</span>
-              <button
-                type="button"
-                phx-click="manage"
-                phx-value-slug={ns}
-                class="px-3 py-1.5 text-xs rounded bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700 disabled:opacity-50 whitespace-nowrap"
-              >
-                Manage
-              </button>
-            </li>
-          </ul>
-        </.card>
+        <div :if={@held} id="registry-held" class="mt-6">
+          <.card>
+            <h3 class="text-sm font-semibold text-white">Your name and push tokens</h3>
+            <p :if={@name} class="text-sm text-gray-300 mt-2">
+              Your name at the registry: <span class="font-mono">{@name}</span>
+            </p>
+            <p class="text-xs text-gray-400 mt-2">
+              A push token lets this CYFR publish to a namespace and manage its tokens; a publisher namespace's administrators add and remove its members.
+            </p>
+            <p :if={@held == [] && @damaged == []} class="text-sm text-gray-400 mt-3">
+              This CYFR holds no push token of yours: Sync push tokens asks the registry for them.
+            </p>
+            <ul :if={@held != []} class="mt-3 divide-y divide-gray-800">
+              <li :for={ns <- @held} class="flex items-center justify-between gap-3 py-2">
+                <span class="font-mono text-sm text-gray-300">{ns}</span>
+                <button
+                  type="button"
+                  phx-click="manage"
+                  phx-value-slug={ns}
+                  class="px-3 py-1.5 text-xs rounded bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700 disabled:opacity-50 whitespace-nowrap"
+                >
+                  Manage
+                </button>
+              </li>
+            </ul>
+          </.card>
+        </div>
 
         <.card :if={@managing} class="mt-6">
           <div class="flex items-start justify-between gap-4">
@@ -927,7 +991,7 @@ defmodule PrismWeb.RegistryLive do
             </button>
           </form>
 
-          <div :if={@managing != @personal_namespace_slug}>
+          <div :if={@managing != @name}>
             <h4 class="mt-6 text-xs font-semibold text-gray-300 uppercase">Members</h4>
             <.spinner :if={is_nil(@members)} class="h-4 w-4 mt-2 text-gray-400" />
             <p :if={match?({:error, _}, @members)} class="mt-2 text-xs text-red-300">

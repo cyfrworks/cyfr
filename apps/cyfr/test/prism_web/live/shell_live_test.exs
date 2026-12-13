@@ -323,6 +323,8 @@ defmodule PrismWeb.ShellLiveTest.DesktopTest do
       Cyfr.Test.ShellAddress.address(view, %{"canvas" => theirs.id})
       assert picked(view) == "daily"
       assert flash(view) == "This workspace thread is not here."
+      # The desktop's own place and id, apart from a page's `#flash-error`.
+      assert has_element?(view, "#desk-flash-error", "This workspace thread is not here.")
 
       Cyfr.Test.ShellAddress.address(view, %{"canvas" => team.id})
       assert picked(view) == team.id

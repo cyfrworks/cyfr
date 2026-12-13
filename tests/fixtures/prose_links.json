@@ -1,5 +1,5 @@
 {
-  "about": "Links in prose, as Prima.Links.places/1 (Elixir) and the tincture SDK's cyfr.links (JavaScript) each find them: every link of `text`, in order, as `url`, the link as the text spells it once its word's surrounding punctuation is stripped, and its place, `start` and `end`, counted in UTF-16 code units from the text's start, the end exclusive, so the text's slice from start to end is the url. A text is split into words at Unicode's White_Space characters; a word loses a leading run of ( [ < \" ' and a trailing run of . , ; : ! ? ) ] > \" '; what remains is a link when it begins http:// or https:// in any case, names a host, and holds no userinfo and no backslash. apps/prima/test/prima/links_test.exs and apps/cyfr/assets/test/sdk/client.test.mjs each answer every row.",
+  "about": "Links in prose, as Prima.Links.places/1 (Elixir) and the tincture SDK's cyfr.links (JavaScript) each find them: every link of `text`, in order, as `url`, the link as the text spells it once its word's surrounding punctuation is stripped, and its place, `start` and `end`, counted in UTF-16 code units from the text's start, the end exclusive, so the text's slice from start to end is the url. A text is split into words at Unicode's White_Space characters; a word loses a leading run of ( [ < \" ', is cut at its first backslash, and loses a trailing run of . , ; : ! ? ) ] > \" '; what remains is a link when it begins http:// or https:// in any case, names a host, and holds no userinfo. apps/prima/test/prima/links_test.exs and apps/cyfr/assets/test/sdk/client.test.mjs each answer every row.",
   "texts": [
     {
       "why": "an address inside an earlier word stays text; the link is the one that stands alone",
@@ -88,14 +88,47 @@
       ]
     },
     {
-      "why": "no host, and no backslash",
+      "why": "no host; a backslash ends a link, and what follows it is text",
       "text": "https:// https:///x https://a.example\\b",
+      "links": [
+        {
+          "url": "https://a.example",
+          "start": 20,
+          "end": 37
+        }
+      ]
+    },
+    {
+      "why": "a backslash never starts a link: an address after one inside a word stays text",
+      "text": "label=\\https://example.org and C:\\Users\\Ada",
       "links": []
+    },
+    {
+      "why": "a link opened by punctuation still ends at its backslash",
+      "text": "(https://a.example/x\\y)",
+      "links": [
+        {
+          "url": "https://a.example/x",
+          "start": 1,
+          "end": 20
+        }
+      ]
     },
     {
       "why": "an empty text has none",
       "text": "",
       "links": []
+    },
+    {
+      "why": "a card's link followed by a stray escaped line break ends at the backslash",
+      "text": "Open https://c.example/visit/abc\\n\\nPell and Oren can both use it.",
+      "links": [
+        {
+          "url": "https://c.example/visit/abc",
+          "start": 5,
+          "end": 32
+        }
+      ]
     }
   ]
 }

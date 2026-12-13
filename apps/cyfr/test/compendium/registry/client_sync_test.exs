@@ -246,9 +246,9 @@ defmodule Compendium.Registry.ClientSyncTest do
     end
   end
 
-  defp call(name, [params], ctx, nil) when name in ~w(discover search) do
+  defp call(name, [params], _ctx, nil) when name in ~w(discover search) do
     params = Map.new(params, fn {key, value} -> {String.to_existing_atom(key), value} end)
-    apply(Client, String.to_existing_atom(name), [ctx, params])
+    apply(Client, String.to_existing_atom(name), [params])
   end
 
   defp call(name, args, ctx, nil) when name in ~w(get_entry get_latest_entry),
@@ -345,6 +345,75 @@ defmodule Compendium.Registry.ClientSyncTest do
       refute result.note =~ ".."
     end
 
+    # The registry's search and listing are public: a bearer that no
+    # longer stands turns them into a 401 there, so neither carries the
+    # push token this home holds.
+    test "a search and a listing carry no token, whatever push tokens this home holds",
+         %{ctx: ctx, stub: stub} do
+      registry = Compendium.RegistryHost.canonical_host()
+      :ok = CredentialStore.put_push_token(ctx, registry, "alice", "cyfr_pt_alice", "personal")
+      parent = self()
+
+      HTTPStub.expect(stub, "GET", "/v1/entries", fn conn ->
+        send(parent, {:authorization, query_pairs(conn), auth_header(conn)})
+        json_resp(conn, 200, %{"entries" => [], "total" => 0})
+      end)
+
+      {searched, _log} =
+        with_log(fn ->
+          Provider.handle("entry", ctx, %{
+            "action" => "search",
+            "query" => "nonexistent-entry-xyz"
+          })
+        end)
+
+      assert_received {:authorization, searched_with, searched_under}
+      assert {"q", "nonexistent-entry-xyz"} in searched_with
+      assert searched_under == nil
+      assert {:ok, result} = searched
+      refute Map.has_key?(result, :incomplete)
+
+      assert {:ok, %{entries: [], total: 0}} =
+               Provider.handle("entry", ctx, %{"action" => "discover", "namespace" => "alice"})
+
+      assert_received {:authorization, [{"namespace", "alice"}], listed_under}
+      assert listed_under == nil
+    end
+
+    # A stored row that does not open holds nothing a public read needs.
+    test "a damaged stored push token does not stop a search or a listing",
+         %{ctx: ctx, stub: stub} do
+      registry = Compendium.RegistryHost.canonical_host()
+      aad = Sanctum.CipherAAD.registry_token(ctx.user_id, registry, "zeta.dev")
+      {:ok, ciphertext} = Sanctum.Cipher.encrypt(Arca.Test.SuiteBoot.instance(), "not json", aad)
+
+      :ok =
+        Arca.RegistryTokenStorage.put(Arca.Test.SuiteBoot.instance(), %{
+          user_id: ctx.user_id,
+          registry: registry,
+          namespace_slug: "zeta.dev",
+          credential_ciphertext: ciphertext
+        })
+
+      HTTPStub.expect(stub, "GET", "/v1/entries", fn conn ->
+        json_resp(conn, 200, %{"entries" => [], "total" => 0})
+      end)
+
+      {searched, _log} =
+        with_log(fn ->
+          Provider.handle("entry", ctx, %{
+            "action" => "search",
+            "query" => "nonexistent-entry-xyz"
+          })
+        end)
+
+      assert {:ok, result} = searched
+      refute Map.has_key?(result, :incomplete)
+
+      assert {:ok, %{entries: [], total: 0}} =
+               Provider.handle("entry", ctx, %{"action" => "discover", "namespace" => "zeta.dev"})
+    end
+
     test "a local-only search sends cyfr.run nothing", %{ctx: ctx, stub: stub} do
       # No expectation is set: the stub fails the test on any request that
       # reaches it.
@@ -399,7 +468,7 @@ defmodule Compendium.Registry.ClientSyncTest do
     end
 
     test "a listing without its total, or with an entry that is no object, is refused",
-         %{ctx: ctx, stub: stub} do
+         %{stub: stub} do
       HTTPStub.expect(stub, "GET", "/v1/entries", fn conn ->
         case conn.query_string do
           "namespace=a" -> json_resp(conn, 200, %{"entries" => []})
@@ -408,7 +477,7 @@ defmodule Compendium.Registry.ClientSyncTest do
       end)
 
       for params <- [%{namespace: "a"}, %{namespace: "b"}] do
-        assert {:error, %Errors{reason: :parse_error}} = Client.discover(ctx, params)
+        assert {:error, %Errors{reason: :parse_error}} = Client.discover(params)
       end
     end
 
@@ -665,7 +734,7 @@ defmodule Compendium.Registry.ClientSyncTest do
     # refused connection can never reach.
     setup :point_at_stub
 
-    test "a damaged stored push token refuses before any request leaves", %{
+    test "a damaged stored push token refuses an entry read before any request leaves", %{
       ctx: ctx,
       stub: stub
     } do
@@ -697,9 +766,6 @@ defmodule Compendium.Registry.ClientSyncTest do
       # No expectation is set: the stub fails the test on any request that
       # reaches it.
       _ = stub
-
-      assert {:error, {:corrupt, :registry_credential}} = Client.search(ctx, %{query: "x"})
-      assert {:error, {:corrupt, :registry_credential}} = Client.discover(ctx, %{})
 
       assert {:error, {:corrupt, :registry_credential}} =
                Client.get_entry(ctx, "r", "alice", "thing", "1.0.0")

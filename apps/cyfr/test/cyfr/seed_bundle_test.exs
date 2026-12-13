@@ -36,11 +36,11 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert_raise RuntimeError, fn -> SeedBundle.local_unit!("t", "files") end
   end
 
-  test "the shipped canvas is 0.11.0 on the react template, the default layout's for both kinds of thread, and the publish check accepts it" do
+  test "the shipped canvas is 0.12.0 on the react template, the default layout's for both kinds of thread, and the publish check accepts it" do
     canvas = SeedBundle.local_unit!("t", "canvas")
     assert canvas.kind == "t"
     assert canvas.ref == "t:local.canvas"
-    assert canvas.version == "0.11.0"
+    assert canvas.version == "0.12.0"
     assert Prima.Manifest.kind(canvas.manifest) == {:ok, "t"}
 
     # The seed ships its one version.
@@ -172,10 +172,10 @@ defmodule Cyfr.Test.SeedBundleTest do
     refute svg =~ ~r/<script|<foreignObject|<image|\son[a-z]+=|href="(?!#)|url\((?!#)/i, path
   end
 
-  test "the shipped kanban is 1.1.0 on the react template, reads the thread's cards alone, moves them by their params' column, and the publish check accepts it" do
+  test "the shipped kanban is 1.2.0 on the react template, reads the thread's cards alone, moves them by their params' column, and the publish check accepts it" do
     kanban = SeedBundle.local_unit!("t", "kanban")
     assert kanban.ref == "t:local.kanban"
-    assert kanban.version == "1.1.0"
+    assert kanban.version == "1.2.0"
     dir = Path.join(@entries, kanban.rel)
     assert dir |> Path.dirname() |> File.ls!() == [kanban.version]
 
@@ -250,10 +250,10 @@ defmodule Cyfr.Test.SeedBundleTest do
     refute svg =~ ~r/<script|<foreignObject|<image|\son[a-z]+=|href="(?!#)|url\((?!#)/i
   end
 
-  test "the shipped overview is 1.1.0 on the react template, reads the thread's cards and how the CYFR stands, answers and dismisses cards alone, and the publish check accepts it" do
+  test "the shipped overview is 1.2.0 on the react template, reads the thread's cards and how the CYFR stands, answers and dismisses cards alone, and the publish check accepts it" do
     overview = SeedBundle.local_unit!("t", "overview")
     assert overview.ref == "t:local.overview"
-    assert overview.version == "1.1.0"
+    assert overview.version == "1.2.0"
     dir = Path.join(@entries, overview.rel)
     assert dir |> Path.dirname() |> File.ls!() == [overview.version]
 
@@ -316,10 +316,10 @@ defmodule Cyfr.Test.SeedBundleTest do
     refute svg =~ ~r/<script|<foreignObject|<image|\son[a-z]+=|href="(?!#)|url\((?!#)/i
   end
 
-  test "the shipped village is 1.1.0 on the react template, reads the thread's cards alone, answers, dismisses and changes the words of cards alone, and the publish check accepts it" do
+  test "the shipped village is 1.2.0 on the react template, reads the thread's cards alone, answers, dismisses and changes the words of cards alone, and the publish check accepts it" do
     village = SeedBundle.local_unit!("t", "village")
     assert village.ref == "t:local.village"
-    assert village.version == "1.1.0"
+    assert village.version == "1.2.0"
     dir = Path.join(@entries, village.rel)
     assert dir |> Path.dirname() |> File.ls!() == [village.version]
 
@@ -389,7 +389,7 @@ defmodule Cyfr.Test.SeedBundleTest do
     # vault.status is its read; vault.create is the credential prompt's
     # write, which the shell honours only for a tincture that declares it.
     # Every other vault act needs an interactive session, which a frame
-    # never is: those are the console's vault page's.
+    # never is: those are CYFR's Vault page's.
     assert Enum.sort(declaration.actions) == ~w(vault.create vault.status)
     assert declaration.streams == []
     assert declaration.frame.capabilities == []
@@ -412,7 +412,7 @@ defmodule Cyfr.Test.SeedBundleTest do
 
     assert {:ok, _size} = Compendium.Tincture.check_version(vault.manifest, files)
 
-    # The page reads names and standing, adds through the shell's prompt,
+    # The page reads names and standing, adds through CYFR's prompt,
     # changes and removes nothing, and sets every text as text.
     script = File.read!(Path.join(dir, "vault.js"))
     refute script =~ "innerHTML"
@@ -423,7 +423,7 @@ defmodule Cyfr.Test.SeedBundleTest do
 
     page = File.read!(Path.join(dir, "index.html"))
     refute page =~ ~r/https?:\/\//
-    assert page =~ "Entries are changed and removed on the console's vault page."
+    assert page =~ "Entries are changed and removed on CYFR's Vault page."
   end
 
   test "the artisan scroll names a tincture with its plain sentence, and tells Aqua never to name a tool or an operation to them" do

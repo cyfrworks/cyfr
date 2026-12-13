@@ -482,6 +482,24 @@ defmodule Cyfr.BusPayloadTest do
       end
     end
 
+    # A run that stopped at a question no answer covered has ended: its cause
+    # and its sentences say so in the past tense, never that it waits.
+    test "a confirmation a run stopped at reads as stopped_at_question, in the past tense" do
+      assert Cyfr.Bus.Payload.cause(:confirmation_required) == :stopped_at_question
+      refute :waits_for_you in Cyfr.Bus.Payload.causes()
+
+      assert List.keyfind(Execution.causes(), :stopped_at_question, 0) ==
+               {:stopped_at_question, "The run stopped at a question."}
+
+      assert List.keyfind(ScheduleRun.causes(), :stopped_at_question, 0) ==
+               {:stopped_at_question, "The schedule's run stopped at a question."}
+
+      refusal = %Prima.Refusal{class: :confirmation_required, reason: :asked, message: "x"}
+
+      assert Execution.new(@actor, :failed, error: refusal).error ==
+               %{class: :confirmation_required, cause: :stopped_at_question}
+    end
+
     test "a tenant payload refuses an actor that names no athanor, and a field it does not declare" do
       assert_raise ArgumentError, fn ->
         Execution.new(%Prima.Actor{instance: @instance}, :started)

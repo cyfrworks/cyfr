@@ -28,10 +28,10 @@ import {
   snapshotted,
   start,
   status
-} from "../../../../../seed/entries/local/t/overview/1.1.0/src/model.ts"
-import * as model from "../../../../../seed/entries/local/t/overview/1.1.0/src/model.ts"
+} from "../../../../../seed/entries/local/t/overview/1.2.0/src/model.ts"
+import * as model from "../../../../../seed/entries/local/t/overview/1.2.0/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/overview/1.1.0/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/overview/1.2.0/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 
 const read = (path) => readFileSync(new URL(path, VERSION), "utf8")
@@ -192,10 +192,10 @@ describe("a shared thread", () => {
     stop()
   })
 
-  test("an empty board there says what is true there: a card appears when someone adds one or asks their Aqua to, as no Aqua writes one unasked", () => {
+  test("an empty board there says to ask Aqua for a card, as no card is added by hand and no Aqua writes one unasked", () => {
     assert.match(page(), /\{empty && <p className="empty">\{emptyWords\(state\.thread\)\}<\/p>\}/)
     assert.doesNotMatch(page(), /Aqua writes them here as you talk/)
-    assert.equal(model.emptyWords(bound(EMPTY, SHARED).thread), "No cards yet. A card appears here when someone adds one or asks their Aqua to.")
+    assert.equal(model.emptyWords(bound(EMPTY, SHARED).thread), "No cards yet. Ask your Aqua to add one.")
     // A thread of the person's own keeps its words.
     assert.equal(model.emptyWords({kind: "workspace", id: "t", title: "T"}), "No cards yet. Aqua writes them here as you talk.")
     assert.equal(model.emptyWords({kind: "daily", id: "daily", title: ""}), "No cards yet. Aqua writes them here as you talk.")
@@ -394,10 +394,10 @@ describe("the acts", () => {
 })
 
 describe("the manifest", () => {
-  test("is the overview at 1.1.0, reading the cards and the status, with an answer and a dismissal its only acts", () => {
+  test("is the overview at 1.2.0, reading the cards and the status, with an answer and a dismissal its only acts", () => {
     const m = manifest()
     assert.equal(m.name, "overview")
-    assert.equal(m.version, "1.1.0")
+    assert.equal(m.version, "1.2.0")
     assert.equal(m.type, undefined)
     const block = m.tincture
     assert.deepEqual(Object.keys(block).sort(), ["build", "canvas", "entry", "icon", "tagline"])

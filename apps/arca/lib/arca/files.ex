@@ -67,7 +67,12 @@ defmodule Arca.Files do
   # The entry tree's root, as the contracts lay it out.
   @entries_root hd(Prima.EntryPath.base_prefix())
 
-  @type entry :: %{name: String.t(), kind: :dir | :file, size: non_neg_integer() | nil}
+  @type entry :: %{
+          name: String.t(),
+          kind: :dir | :file,
+          size: non_neg_integer() | nil,
+          delete_refused: String.t() | nil
+        }
   @type folder :: %{name: String.t(), tier: tier()}
 
   @doc "The bytes a `read/2` answers inline; a larger file is downloaded."
@@ -94,8 +99,13 @@ defmodule Arca.Files do
 
   @doc """
   The entries under a folder path — directories first, then files, each
-  by name; files carry their size. The empty path lists the folders
-  themselves. `truncated` says the listing was cut at its ceiling.
+  by name; files carry their size, and `delete_refused` is the refusal
+  `delete/2` answers for the entry, in the sentence `Prima.Refusal` gives
+  it, or `nil` where it deletes (`deletion/2`, the delete's own check).
+  The empty path lists
+  the folders themselves. `truncated` says the listing was cut at its
+  ceiling. A store that cannot answer whether an entry deletes refuses
+  the listing with its error.
   """
   @spec list(Prima.Actor.t(), String.t()) ::
           {:ok, %{path: String.t(), tier: tier() | nil, entries: [entry()], truncated: boolean()}}
@@ -104,8 +114,15 @@ defmodule Arca.Files do
     with :ok <- tenant(actor) do
       case split(path) do
         [] ->
-          entries = for %{name: name} <- folders(), do: %{name: name, kind: :dir, size: nil}
-          {:ok, %{path: "", tier: nil, entries: entries, truncated: false}}
+          with {:ok, entries} <-
+                 entries(
+                   for(%{name: name} <- folders(), do: {name, :dir, fn -> nil end}),
+                   fn name ->
+                     deletion(actor, name)
+                   end
+                 ) do
+            {:ok, %{path: "", tier: nil, entries: entries, truncated: false}}
+          end
 
         segments ->
           list_folder(actor, path, segments)
@@ -118,14 +135,55 @@ defmodule Arca.Files do
          {:ok, listed} <- listing(actor, physical, path) do
       {shown, truncated} = Enum.split(listed, @max_entries)
 
-      entries =
-        shown
-        |> Enum.map(fn {name, kind, size} -> %{name: name, kind: kind, size: size.()} end)
-        |> Enum.sort_by(&{&1.kind != :dir, &1.name})
-
-      {:ok, %{path: join(segments), tier: tier, entries: entries, truncated: truncated != []}}
+      with {:ok, entries} <-
+             entries(shown, fn name ->
+               deletion(
+                 actor,
+                 tier,
+                 physical ++ [name],
+                 segments ++ [name],
+                 join(segments ++ [name])
+               )
+             end) do
+        {:ok,
+         %{
+           path: join(segments),
+           tier: tier,
+           entries: Enum.sort_by(entries, &{&1.kind != :dir, &1.name}),
+           truncated: truncated != []
+         }}
+      end
     end
   end
+
+  # Each listed entry with its size and the delete's own answer for it: a
+  # refusal of the request, in the sentence every surface renders it with
+  # (`Prima.Refusal`); any other answer is the store's failure, which
+  # refuses the listing.
+  defp entries(listed, deletion) do
+    Enum.reduce_while(listed, {:ok, []}, fn {name, kind, size}, {:ok, acc} ->
+      case deletion.(name) do
+        :ok ->
+          {:cont, {:ok, [entry(name, kind, size, nil) | acc]}}
+
+        {:error, reason} = error ->
+          case Prima.Refusal.reason?(reason) and Prima.Refusal.classify(reason) do
+            %{class: :invalid_argument, message: why} ->
+              {:cont, {:ok, [entry(name, kind, size, why) | acc]}}
+
+            _failure ->
+              {:halt, error}
+          end
+      end
+    end)
+    |> case do
+      {:ok, entries} -> {:ok, Enum.reverse(entries)}
+      error -> error
+    end
+  end
+
+  defp entry(name, kind, size, refused),
+    do: %{name: name, kind: kind, size: size.(), delete_refused: refused}
 
   @doc """
   One file's bytes: as `utf8` text when they are, else `base64`. A file
@@ -269,9 +327,33 @@ defmodule Arca.Files do
   def delete(%Prima.Actor{} = actor, path) when is_binary(path) do
     with :ok <- tenant(actor),
          {:ok, segments, physical, tier} <- resolve_file(path),
-         :ok <- deletable(tier, physical, segments),
+         :ok <- deletion(actor, tier, physical, segments, path),
          :ok <- remove(actor, physical, path) do
       {:ok, %{deleted: join(segments)}}
+    end
+  end
+
+  @doc """
+  Whether `path` may be deleted, by the one check `delete/2` makes before
+  it removes anything: `:ok`, `{:error, {:invalid_argument, why}}` with
+  the refusal the delete answers, or the error of a store that cannot
+  answer. The folder's tier decides first, then the store
+  (`Arca.Overlay.deletion/2`). A listing carries the answer on each
+  entry, so a surface offers no delete the store refuses.
+  """
+  @spec deletion(Prima.Actor.t(), String.t()) :: :ok | {:error, term()}
+  def deletion(%Prima.Actor{} = actor, path) when is_binary(path) do
+    with :ok <- tenant(actor),
+         {:ok, segments, physical, tier} <- resolve_file(path),
+         do: deletion(actor, tier, physical, segments, path)
+  end
+
+  defp deletion(actor, tier, physical, segments, path) do
+    with :ok <- deletable(tier, physical, segments) do
+      case Arca.Overlay.deletion(actor, physical) do
+        :ok -> :ok
+        {:error, reason} -> delete_refusal(path, reason)
+      end
     end
   end
 
@@ -719,41 +801,31 @@ defmodule Arca.Files do
       {:error, :not_found} ->
         {:error, {:not_found, "File", path}}
 
-      {:error, :bundled} ->
-        {:error, {:invalid_argument, bundled_message(path)}}
-
-      {:error, {:invalid_argument, _} = refusal} ->
-        {:error, refusal}
-
-      {:error, {:reserved_path, _}} ->
-        {:error, {:invalid_argument, "'#{path}' is written by the server alone"}}
-
       {:error, reason} ->
-        storage_error("delete", path, reason)
+        delete_refusal(path, reason)
     end
   end
 
   defp delete_tree(actor, physical, path) do
     case Arca.delete_tree(actor, physical) do
-      :ok ->
-        :ok
-
-      {:error, :bundled} ->
-        {:error, {:invalid_argument, bundled_message(path)}}
-
-      {:error, :above_unit} ->
-        {:error, {:invalid_argument, "'#{path}' holds units — remove them one at a time"}}
-
-      {:error, {:invalid_argument, _} = refusal} ->
-        {:error, refusal}
-
-      {:error, reason} ->
-        storage_error("delete", path, reason)
+      :ok -> :ok
+      {:error, reason} -> delete_refusal(path, reason)
     end
   end
 
-  defp bundled_message(path),
-    do: "'#{path}' ships with the server and cannot be deleted"
+  # The store's refusal of a delete, in the words a person reads; any
+  # other answer is the store's failure.
+  defp delete_refusal(path, :bundled),
+    do: {:error, {:invalid_argument, "'#{path}' ships with the server and cannot be deleted"}}
+
+  defp delete_refusal(path, :above_unit),
+    do: {:error, {:invalid_argument, "'#{path}' holds units — remove them one at a time"}}
+
+  defp delete_refusal(path, {:reserved_path, _}),
+    do: {:error, {:invalid_argument, "'#{path}' is written by the server alone"}}
+
+  defp delete_refusal(_path, {:invalid_argument, _} = refusal), do: {:error, refusal}
+  defp delete_refusal(path, reason), do: storage_error("delete", path, reason)
 
   @doc """
   The refusal of a file and a folder that would share a name at `path`,

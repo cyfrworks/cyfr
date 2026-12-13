@@ -204,7 +204,12 @@ defmodule Aqua.Files.ProviderTest do
       "content" => "c"
     }
 
-    assert {:ok, %{created: "garden:roses"}} = Tool.handle(ctx, args)
+    # The answer names the file as Files shows it, its skills/ folder
+    # included, so the model never guesses the path.
+    assert {:ok, %{created: "garden:roses", path: "aqua/scrolls/garden/skills/roses/SKILL.md"}} =
+             Tool.handle(ctx, args)
+
+    assert {:ok, _manifest} = Arca.get(actor, ~w(aqua scrolls garden skills roses SKILL.md))
     assert {:ok, raw} = Arca.get(actor, ~w(aqua scrolls garden .cyfr-pack.json))
     assert {:ok, %{origin: "own", on: true}} = Packs.decode_record(raw)
 

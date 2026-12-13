@@ -262,7 +262,7 @@ async function sync(desk, keys, registryPage) {
     const asked = await usePasskey(tab, keys);
     const back = asked.returned ? await landing(tab, AHome) : { landed: false };
     const flash = back.landed
-      ? await tab.waitForSelector("#flash-info, #flash-error", { timeout: 60_000 })
+      ? await tab.waitForSelector("#flash-info, #flash-error, #desk-flash-info, #desk-flash-error", { timeout: 60_000 })
         .then((el) => el.innerText()).then((t) => t.replace(/\s+/g, " ").replace(/\s*×$/, "").trim()).catch(() => "")
       : "";
     return { what: asked.what, landed: back.landed, error: back.error ?? asked.error ?? null, flash };

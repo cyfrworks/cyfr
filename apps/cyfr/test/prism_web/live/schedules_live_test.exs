@@ -394,6 +394,9 @@ defmodule PrismWeb.SchedulesLiveTest do
       {:ok, _} = Arca.CronSchedule.record_error(actor, id, failed, occurrence!(ctx, schedule))
       {page, _html} = mount_athanor(conn, "/schedules")
       assert has_element?(page, "p", failed)
+      # The counts are named for what they count: a failure is no run of the success column.
+      assert has_element?(page, "th", "Last Success")
+      assert results(page) == "Successes 0 · errors 1"
       assert has_element?(page, ~s(a[href="#{run}"]), "Open the run")
 
       # A run whose end was never recorded is never called a failure.
@@ -419,6 +422,7 @@ defmodule PrismWeb.SchedulesLiveTest do
       {:ok, _} = Arca.CronSchedule.record_run(actor, id, "exec_good")
       {page, _html} = mount_athanor(conn, "/schedules")
       refute has_element?(page, "p", "Last run")
+      assert results(page) == "Successes 1 · errors 3"
       refute has_element?(page, "a", "Open the run")
     end
   end
@@ -1036,5 +1040,55 @@ defmodule PrismWeb.SchedulesLiveTest do
 
     assert assigns.cron_preset == "custom"
     assert assigns.cron_custom == params["cron_custom"]
+  end
+
+  defp results(page) do
+    page
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query(~s([data-test="schedule-results"]))
+    |> LazyHTML.text()
+    |> String.split()
+    |> Enum.join(" ")
+  end
+
+  test "the new schedule's examples name a shipped reagent, an operation it has, and its arguments",
+       %{conn: conn} do
+    {view, _html} = mount_athanor(conn, "/schedules")
+    render_click(view, "toggle_create")
+    doc = view |> render() |> LazyHTML.from_fragment()
+
+    placeholder = fn name ->
+      doc
+      |> LazyHTML.query(~s(input[name="#{name}"]))
+      |> LazyHTML.attribute("placeholder")
+      |> hd()
+    end
+
+    # The reference is typed only where no reagent is registered, which a
+    # suite's athanor always has: its example is read from the page's source.
+    source =
+      File.read!(Path.expand("../../../lib/prism_web/live/schedules_live.ex", __DIR__))
+
+    [reference] =
+      Regex.run(~r/name="reference"[^>]*?placeholder="([^"]+)"/s, source, capture: :all_but_first)
+
+    {:ok, ref} = Prima.EntryRef.parse(reference)
+
+    manifest =
+      Path.expand(
+        "../../../../../seed/entries/#{ref.namespace}/#{ref.kind}/#{ref.name}/#{ref.version}/cyfr-manifest.json",
+        __DIR__
+      )
+      |> File.read!()
+      |> Jason.decode!()
+
+    function = placeholder.("function")
+    assert Map.has_key?(manifest["examples"], function)
+
+    [example | _] = manifest["examples"][function]
+    args = Jason.decode!(placeholder.("args"))
+    assert args != %{}
+    assert Map.keys(args) -- Map.keys(example["args"]) == []
   end
 end

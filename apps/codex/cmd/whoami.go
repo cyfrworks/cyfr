@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/cyfr/codex/internal/ops"
 	"os"
+	"strings"
 
 	"github.com/cyfr/codex/internal/output"
 	"github.com/spf13/cobra"
@@ -16,23 +17,24 @@ func init() {
 	rootCmd.AddCommand(whoamiCmd)
 }
 
-// whoamiCmd displays who the command line calls CYFR as, and their registry
-// namespace memberships. Registry failures produce a warning while preserving
-// the local identity output.
+// whoamiCmd displays who the command line calls CYFR as, and the push tokens
+// this CYFR holds for them at the registry. Registry failures produce a
+// warning while preserving the local identity output.
 var whoamiCmd = &cobra.Command{
 	Use:     "whoami",
 	Short:   "Show who this command line calls CYFR as",
 	GroupID: "identity",
 	Long: `Display who this command line calls CYFR as: the API key's name, its
 person's name and role (administrator or person), the address it called,
-their name at the registry CYFR is configured with, their athanor and their
-publisher memberships.
+the namespaces whose push tokens this CYFR holds for them at the registry it
+is configured with, and their athanor.
 
-Composes the local identity (` + "`session.whoami`" + `) with the registry
-identity (` + "`registry.whoami`" + `). The two actions are split so the
-auth sliver stays registry-free; push-token state lives under the Compendium
-registry tool. A session failure ends the command; a registry failure
-preserves the local identity and adds a warning.`,
+Composes the local identity (` + "`session.whoami`" + `) with what this CYFR
+holds at the registry (` + "`registry.whoami`" + `), which asks the registry
+nothing: a token held here may have been revoked there, and a protected
+registry operation reports that when it is made. The two actions are split
+so the auth sliver stays registry-free. A session failure ends the command;
+a registry failure preserves the local identity and adds a warning.`,
 	Example: `  cyfr whoami
   cyfr whoami --json`,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -82,23 +84,14 @@ func composeWhoami(address string, session, registry map[string]any, registryErr
 }
 
 // renderWhoami prints a flat, labelled property list: the key, its person's
-// name and role and the address called first, then the registry's name
-// line, labelled by the registry the server answers it is configured with
-// (cyfr.run unless CYFR_REGISTRY_URL names another) — the personal-namespace
-// slug when claimed, or a parenthetical status when not. Provider / Email /
-// Athanor follow, memberships render as a single line when present.
+// name and role and the address called first, then what this CYFR holds at
+// the registry the server names (heldTokenLines), then Provider / Email /
+// Athanor, and the pipe-delimited User ID for support and command-line
+// filtering.
 //
-// The `<registry> name:` line has three states, and is left out when
-// this CYFR holds none of the person's push tokens, which only the
-// Registry page of a CYFR in dev mode makes: the registry name is read
-// through them, and the person's name here is the Name line.
-//
-//   - claimed:       `alice`
-//   - unclaimed:     `(no personal namespace claimed)`
-//   - not read:      `Registry name: (not read)`, registry.whoami failed
-//
-// The pipe-delimited User ID follows the identity and membership fields
-// for support and command-line filtering.
+// The push-token lines are left out when this CYFR holds none of the
+// person's push tokens, which only the Registry page of a CYFR in dev mode
+// makes; `Registry push tokens: (not read)` says registry.whoami failed.
 func renderWhoami(composed map[string]any, registryErr error) {
 	session, _ := composed["session"].(map[string]any)
 	registry, hasRegistry := composed["registry"].(map[string]any)
@@ -121,30 +114,14 @@ func renderWhoami(composed map[string]any, registryErr error) {
 		fmt.Printf("Address: %s\n", address)
 	}
 
-	authenticated, _ := registry["authenticated"].(bool)
-	personal := personalSlug(registry)
-
-	// The registry name line — primary identity, at the registry the
-	// server names.
-	var cyfrUser string
-	var hint string
-	switch {
-	case hasRegistry && authenticated && personal != "":
-		cyfrUser = personal
-	case hasRegistry && authenticated:
-		cyfrUser = "(no personal namespace claimed)"
-		hint = "Your name is not finished yet: finish it in Settings."
-	case !hasRegistry:
-		cyfrUser = "(not read)"
-	}
-	label, _ := registry["registry"].(string)
-	if label == "" {
-		label = "Registry"
+	if hasRegistry {
+		for _, line := range heldTokenLines(registry) {
+			fmt.Println(line)
+		}
+	} else {
+		fmt.Println("Registry push tokens: (not read)")
 	}
 
-	if cyfrUser != "" {
-		fmt.Printf("%s name: %s\n", label, cyfrUser)
-	}
 	if provider != "" {
 		fmt.Printf("Provider: %s\n", prettyProvider(provider))
 	}
@@ -155,34 +132,50 @@ func renderWhoami(composed map[string]any, registryErr error) {
 		fmt.Printf("Athanor: %s\n", athanor)
 	}
 
-	if hasRegistry {
-		if memberships, ok := registry["memberships"].([]any); ok && len(memberships) > 0 {
-			fmt.Print("Memberships: ")
-			for i, m := range memberships {
-				entry, _ := m.(map[string]any)
-				slug, _ := entry["slug"].(string)
-				role, _ := entry["role"].(string)
-				if i > 0 {
-					fmt.Print(", ")
-				}
-				if role == "" {
-					fmt.Print(slug)
-				} else {
-					fmt.Printf("%s (%s)", slug, role)
-				}
-			}
-			fmt.Println()
-		}
-	}
-
 	fmt.Printf("User ID: %s\n", userID)
 
-	if hint != "" {
-		fmt.Fprintln(os.Stderr, hint)
-	}
 	if !hasRegistry && registryErr != nil {
 		fmt.Fprintf(os.Stderr, "(registry.whoami failed: %v)\n", registryErr)
 	}
+}
+
+// heldTokenLines renders registry.whoami's answer, labelled by the registry
+// it names: the namespaces whose push tokens this CYFR holds, in the
+// answer's order, and the stored rows that do not open, by id. Nothing for
+// an answer that holds neither.
+func heldTokenLines(registry map[string]any) []string {
+	label := registryLabel(registry)
+
+	var lines []string
+	if held := rowTexts(registry["push_tokens"], "namespace"); len(held) > 0 {
+		lines = append(lines, fmt.Sprintf("%s push tokens held here: %s", label, strings.Join(held, ", ")))
+	}
+	if damaged := rowTexts(registry["damaged_credentials"], "id"); len(damaged) > 0 {
+		lines = append(lines, fmt.Sprintf("%s push tokens that do not open: %s", label, strings.Join(damaged, ", ")))
+	}
+	return lines
+}
+
+// registryLabel is the registry an answer names, or "Registry" when it
+// names none.
+func registryLabel(registry map[string]any) string {
+	if label, _ := registry["registry"].(string); label != "" {
+		return label
+	}
+	return "Registry"
+}
+
+// rowTexts reads one text field of each object of a list.
+func rowTexts(rows any, key string) []string {
+	list, _ := rows.([]any)
+	values := make([]string, 0, len(list))
+	for _, row := range list {
+		object, _ := row.(map[string]any)
+		if value, _ := object[key].(string); value != "" {
+			values = append(values, value)
+		}
+	}
+	return values
 }
 
 // prettyProvider renders how the session was signed for: the server's own
@@ -192,19 +185,4 @@ func prettyProvider(p string) string {
 		return "unknown"
 	}
 	return p
-}
-
-// personalSlug extracts the personal-namespace slug from the registry response,
-// returning "" when absent. Handles both the map shape from the authoritative
-// response and a nil entry under the same key.
-func personalSlug(registry map[string]any) string {
-	if registry == nil {
-		return ""
-	}
-	personal, ok := registry["personal_namespace"].(map[string]any)
-	if !ok || personal == nil {
-		return ""
-	}
-	slug, _ := personal["slug"].(string)
-	return slug
 }

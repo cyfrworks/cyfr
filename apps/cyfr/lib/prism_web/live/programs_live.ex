@@ -1381,11 +1381,16 @@ defmodule PrismWeb.ProgramsLive do
       <.card :if={@show_add in ~w(add program) and !@editing}>
         <%!-- Opened, its first control takes focus, which scrolls it into
              view below a long list, as Set up's "Use an API key instead"
-             brings #aqua-keys. --%>
+             brings #aqua-keys; opened for Aqua's browser, the browser's
+             form's. --%>
         <section
           id="add-a-program"
           class="space-y-3"
-          phx-mounted={Phoenix.LiveView.JS.focus_first()}
+          phx-mounted={
+            if @adding_browser,
+              do: Phoenix.LiveView.JS.focus_first(to: "#add-program"),
+              else: Phoenix.LiveView.JS.focus_first()
+          }
         >
           <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
             <h3 class="text-sm font-medium text-gray-100">Add a program</h3>
@@ -1736,25 +1741,14 @@ defmodule PrismWeb.ProgramsLive do
   attr :working, :any, required: true
   attr :placeholder_env, :string, required: true
 
-  # The program form: a program of the person's own, Aqua's browser, or a
+  # The program form: Aqua's browser, said in a person's words with its
+  # definition carried, never typed; a program of the person's own; or a
   # row's whole definition replaced.
-  defp program_form(assigns) do
+  defp program_form(%{adding_browser: chrome, editing: nil} = assigns)
+       when chrome in [:person, :apart] do
     ~H"""
-    <form
-      id="add-program"
-      phx-change="fill_program"
-      phx-submit="add_program"
-      class="space-y-4"
-    >
-      <p :if={@editing} class="text-sm text-gray-300" data-test="editing">
-        Replace the whole definition of <span class="font-mono">{@editing.name}</span>.
-        Its folder is kept.
-      </p>
-      <p
-        :if={@adding_browser == :person}
-        class="text-sm text-gray-300"
-        data-test="add-browser"
-      >
+    <form id="add-program" phx-submit="add_program" class="space-y-4">
+      <p :if={@adding_browser == :person} class="text-sm text-gray-300" data-test="add-browser">
         Add Aqua's browser: a Chrome that is yours alone, which Aqua uses with a
         window for each thread while your browser setting on the Aqua page is on. It
         keeps its profile, and the sites you sign in to, in its own folder. Adding it
@@ -1770,7 +1764,33 @@ defmodule PrismWeb.ProgramsLive do
         page is on. It keeps its own profile in its own folder, and shares no cookie
         or storage with your Chrome. Adding it asks you to confirm the program.
       </p>
-      <p :if={!@editing && !@adding_browser} class="text-xs text-gray-500">
+      <input
+        :for={field <- ~w(name command talk home disk_mib)}
+        type="hidden"
+        name={field}
+        value={@prefill[field]}
+      />
+      <div :if={@form_error} class="text-sm text-red-400">{@form_error}</div>
+      <.button type="submit" disabled={@working != nil}>
+        {if @adding_browser == :person, do: "Add Aqua's browser", else: "Add the second browser"}
+      </.button>
+    </form>
+    """
+  end
+
+  defp program_form(assigns) do
+    ~H"""
+    <form
+      id="add-program"
+      phx-change="fill_program"
+      phx-submit="add_program"
+      class="space-y-4"
+    >
+      <p :if={@editing} class="text-sm text-gray-300" data-test="editing">
+        Replace the whole definition of <span class="font-mono">{@editing.name}</span>.
+        Its folder is kept.
+      </p>
+      <p :if={!@editing} class="text-xs text-gray-500">
         A program the backends service runs under a user of its own, such as an
         <code class="text-gray-400">npx</code>
         package. Its command fetches or runs it; CYFR ships none.
