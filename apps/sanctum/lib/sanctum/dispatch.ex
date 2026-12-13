@@ -197,11 +197,21 @@ defmodule Sanctum.Dispatch do
       when is_map(args) do
     # An outbound call is an execution of its own: its id exists before
     # the charge, so the hold names it as its holder and admission can
-    # stamp the hold admitted.
+    # stamp the hold admitted. Under a chain's attempt the id is minted
+    # here, so a charge's holder is never a caller's; a turn's call, which
+    # takes no charge, keeps the id its step minted for its row. A catalog
+    # call is no execution, and its charge has no holder.
     opts =
-      if String.contains?(name, ":"),
-        do: Keyword.put_new_lazy(opts, :execution_id, &Prima.UUID7.execution_id/0),
-        else: opts
+      cond do
+        not String.contains?(name, ":") ->
+          Keyword.delete(opts, :execution_id)
+
+        is_binary(get_in(opts, [:lineage, :attempt])) ->
+          Keyword.put(opts, :execution_id, Prima.UUID7.execution_id())
+
+        true ->
+          Keyword.put_new_lazy(opts, :execution_id, &Prima.UUID7.execution_id/0)
+      end
 
     opts =
       opts

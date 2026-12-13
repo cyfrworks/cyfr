@@ -582,4 +582,80 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
       "the slot of a holder whose give-back task died to come back"
     )
   end
+
+  # Another root of the athanor, with a reservation of its own, and a
+  # child of it.
+  defp other_with_child!(ctx) do
+    auth = Prima.Test.AuthorityFixtures.root!()
+    other = Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: auth})
+
+    {:ok, %{execution: child, attempt: child_attempt}} =
+      Arca.Execution.admit(
+        ctx.instance,
+        %{
+          id: Prima.UUID7.execution_id(),
+          reference: "#{@node}:1.0.0",
+          user_id: ctx.user_id,
+          athanor_id: ctx.athanor_id,
+          function: "api#run",
+          parent_execution_id: other.parent_execution_id,
+          root_execution_id: other.root_execution_id
+        },
+        grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
+        verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
+      )
+
+    {other, child, child_attempt}
+  end
+
+  # A catalog call's charge has no holder: an execution id its caller
+  # passes is not its charge's, so another root's end, which settles that
+  # execution's charges, leaves the call's standing.
+  test "an ordinary in-chain call stays charged through another root's settlement",
+       %{ctx: ctx, auth: auth, lineage: lineage} do
+    actor = Context.actor(ctx)
+    {other, sibling, _} = other_with_child!(Sanctum.TestContext.local(:api))
+    id = {__MODULE__, :hold_normal, make_ref()}
+    on_exit(fn -> :telemetry.detach(id) end)
+
+    :ok =
+      :telemetry.attach(
+        id,
+        [:cyfr, :sanctum, :decision, :admitted],
+        fn _, _, m, test ->
+          if m.tool == "webhook" do
+            send(test, {:waiting_for_settlement, self()})
+
+            receive do
+              :continue -> :ok
+            after
+              10_000 -> :ok
+            end
+          end
+        end,
+        self()
+      )
+
+    task = Task.async(fn -> call(ctx, auth, lineage, execution_id: sibling.id) end)
+    assert_receive {:waiting_for_settlement, holder}, 5_000
+    assert {:ok, [charge]} = Arca.BudgetReservations.charges(actor, auth.budget.id)
+    assert Sanctum.TestContext.invoke_budget(auth).in_flight == 1
+
+    {:ok, [settled]} =
+      Arca.Repo.transaction(fn ->
+        Arca.Execution.settle_descendants!(actor, other.root_execution_id)
+      end)
+
+    assert settled.id == sibling.id
+    :ok = Opus.descendants_settled(ctx.instance, [settled])
+
+    counts =
+      {Arca.BudgetReservations.lookup(actor, auth.budget.id).charged,
+       Sanctum.TestContext.invoke_budget(auth).in_flight,
+       charge.holder_execution_id == sibling.id}
+
+    send(holder, :continue)
+    assert {:ok, _} = Task.await(task, 5_000)
+    assert {1, 1, false} = counts
+  end
 end
