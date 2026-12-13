@@ -736,10 +736,15 @@ defmodule PrismWeb.CompendiumLive do
   # The card says the answers are forgotten only for a last version, and
   # its confirm forgets them only then.
   defp ask_remove(socket, ref, preview) do
-    shown = %{
-      "registrations" => Enum.map(preview.related, & &1.id),
-      "answers" => preview.last
-    }
+    shown =
+      Map.reject(
+        %{
+          "registrations" => Enum.map(preview.related, & &1.id),
+          "answers" => preview.last,
+          "shares" => preview.shares
+        },
+        fn {_key, value} -> is_nil(value) end
+      )
 
     SystemLayer.ask(socket, %{
       title: "Remove #{named(ref)}?",

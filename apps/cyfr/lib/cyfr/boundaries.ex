@@ -456,7 +456,8 @@ defmodule Cyfr.Boundaries do
           "A person's uninstall of an entry's last version names its webhooks " <>
           "before they confirm (`Sanctum.Webhook.for_entry/2`) and disables them " <>
           "(`Sanctum.Webhook.disable_for_entry/3`), and a tincture's shares the same way " <>
-          "(`Sanctum.Shares.of_tincture/3`, `Sanctum.Shares.revoke_tincture/4`). " <>
+          "(`Sanctum.Shares.of_tincture/3`, `Sanctum.Shares.revoke_tincture/4`), and " <>
+          "announces a share its row's delete revoked (`Sanctum.Shares.revoked_with_tincture/2`). " <>
           "`Sanctum.TinctureAuth` is a canvas activation's spend of the validation " <>
           "credential its trial ran under (`consume_validation/3`, from " <>
           "`Compendium.Canvas`), and nothing else of the frame credentials: the shell " <>
@@ -2169,6 +2170,7 @@ defmodule Cyfr.Boundaries do
       of_tincture: 3,
       offered: 1,
       revoke_tincture: 4,
+      revoked_with_tincture: 2,
       sweep_usage: 1,
       visit_in: 3
     ],

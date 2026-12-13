@@ -1513,6 +1513,8 @@ type EntryDeleteArgsShown struct {
 	Registrations []string `json:"registrations"`
 	// Whether it said the standing answers are forgotten.
 	Answers bool `json:"answers"`
+	// The shares digest it answered, when it named a tincture's shares (absent: it showed none). The removal is refused as changed unless the shares stand exactly as shown.
+	Shares Field[string] `json:"shares,omitzero"`
 }
 
 // UnmarshalJSON refuses unknown fields and preserves required presence.

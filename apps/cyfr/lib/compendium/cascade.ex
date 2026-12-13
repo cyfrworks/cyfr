@@ -11,12 +11,14 @@ defmodule Compendium.Cascade do
   a share offers a tincture, so a reagent's removal revokes none. Vault
   entries remain.
 
-  The shares go first (`unshare/3`), before the entry: a revocation that
-  fails, or a share made since the person was shown them, refuses the
-  removal with the entry untouched, so no share outlives its tincture.
-  The schedules, feeds and webhooks go after the entry (`name_removed/3`);
-  a registration whose removal is refused there is logged by its id and
-  the reason, and the uninstall still completes.
+  Everything that goes with it goes before the entry (`take/3`), the
+  shares first, so the entry stays until its dependents are gone: a share
+  made, revoked or moved since the person was shown them, or a revocation
+  that fails, refuses the removal with nothing taken, and a schedule, feed
+  or webhook whose removal is refused is kept and named, the entry
+  staying for a second press that takes what is left. The registry then
+  deletes the entry's files and its row, whose transaction revokes a
+  share confirmed while the uninstall ran (`Arca.EntryStorage.delete_entry/6`).
 
   Called by the registry's delete alone (`Compendium.Registry.delete/6`),
   which owns removal of the entry's bytes and row; `related/2`, the same
@@ -43,19 +45,26 @@ defmodule Compendium.Cascade do
 
   @typedoc """
   What an uninstall would take: `last` when no other version of the name
-  remains, the registrations by id, kind and name, and the sentences a
-  person is shown before confirming, in order.
+  remains, the registrations by id, kind and name, the sentences a person
+  is shown before confirming, in order, and `shares`, the digest of a
+  tincture's standing shares the card carries back (nil for none to
+  bind: a reagent, or a version another remains beside).
   """
-  @type preview :: %{last: boolean(), related: [shown()], sentences: [String.t()]}
+  @type preview :: %{
+          last: boolean(),
+          related: [shown()],
+          sentences: [String.t()],
+          shares: String.t() | nil
+        }
 
   @doc """
   What uninstalling the release `reference` names would take with it:
   nothing while another version of its kind, publisher and name remains
   (`last: false`); otherwise its name's schedules, feeds, enabled
   webhooks and a tincture's active shares (named by their audience,
-  `Sanctum.Shares.of_tincture/3`), each by its id, kind and name, which
-  the delete takes: the shares before the release goes (`unshare/3`), the
-  rest after it (`name_removed/3`). A release the delete would refuse
+  `Sanctum.Shares.of_tincture/3`), each by its id, kind and name, and the
+  shares' digest, which the delete takes before the release goes
+  (`take/3`). A release the delete would refuse
   (`Compendium.Registry.removable/5`: not here, or shipped) is refused
   the same way, naming nothing. `sentences` says it, as the store will do it:
   a schedule or feed is deleted, a webhook is revoked and its name is not
@@ -81,19 +90,21 @@ defmodule Compendium.Cascade do
          {:ok, rows} <-
            Arca.EntryStorage.list_entries(actor, name: ref.name, kind: ref.kind, limit: :none) do
       if others_remain?(rows, publisher, version) do
-        {:ok, %{last: false, related: [], sentences: sentences(false, [])}}
+        {:ok, %{last: false, related: [], sentences: sentences(false, []), shares: nil}}
       else
         name_ref = Prima.EntryRef.build(ref.kind, publisher, ref.name)
 
         with {:ok, schedules} <- schedules_of(ctx, name_ref),
              {:ok, hooks} <- Sanctum.Webhook.for_entry(ctx, name_ref),
-             {:ok, shares} <- shares_of(ctx, ref.kind, publisher, ref.name) do
+             {:ok, %{shares: shares, digest: digest}} <-
+               shares_of(ctx, ref.kind, publisher, ref.name) do
           related =
             Enum.map(schedules, &with_id/1) ++
               Enum.map(hooks, &with_id(&1, "webhook")) ++
               Enum.map(shares, &%{id: &1.id, kind: "share", name: &1.audience})
 
-          {:ok, %{last: true, related: related, sentences: sentences(true, related)}}
+          {:ok,
+           %{last: true, related: related, sentences: sentences(true, related), shares: digest}}
         end
       end
     else
@@ -149,94 +160,103 @@ defmodule Compendium.Cascade do
     end
   end
 
+  @typedoc "What an uninstall could not take, and why, in a person's words."
+  @type kept :: %{what: String.t(), why: String.t()}
+
   @doc """
-  Revoke a tincture's shares before its last version is deleted: nothing
-  while another version of its kind, publisher and name remains, or for a
-  reagent; otherwise every active share of the name, each of which must be
-  among `shown`, the ids the person was shown would go (`related/2`).
-  Answers the shares revoked, by kind and name; `{:error, :changed}` when
-  a share was made since the person was shown them, and the share store's
-  refusal when it cannot revoke, each with nothing revoked
-  (`Sanctum.Shares.revoke_tincture/4`).
+  Take what goes with the release `entry` before it is deleted: nothing
+  while another version of its kind, publisher and name remains
+  (`last: false`); otherwise, in order, a tincture's shares, when they are
+  the shares the person was shown (`shown.shares`, their digest, nil for
+  none: `Sanctum.Shares.revoke_tincture/4`), then the schedules, feeds and
+  webhooks among `shown.registrations` that still point at the name.
+
+  The shares refuse first, with nothing taken: `{:error, :changed}` when
+  any share was made, revoked or moved since the card, the share store's
+  refusal as `{:error, {:unshared, reason}}`. A schedule, feed or webhook
+  whose removal is refused is kept and named with why, the rest still
+  taken, and the answer is `{:error, {:kept, taken, kept}}`: the caller
+  deletes nothing more, so the entry stays for a second press, which
+  finds it and takes what is left. Answers `{:ok, %{last: last, taken:
+  taken}}` otherwise, each taken by kind and name as the write found it.
   """
-  @spec unshare(Context.t(), map(), [String.t()]) ::
-          {:ok, [registration()]} | {:error, :changed | term()}
-  def unshare(%Context{} = ctx, %{kind: "t"} = entry, shown) when is_list(shown) do
+  @spec take(Context.t(), map(), %{
+          required(:registrations) => [String.t()],
+          optional(:shares) => String.t() | nil,
+          optional(atom()) => term()
+        }) ::
+          {:ok, %{last: boolean(), taken: [registration()]}}
+          | {:error, :changed | {:unshared, term()} | {:kept, [registration()], [kept()]}}
+  def take(%Context{} = ctx, entry, %{registrations: ids} = shown) when is_list(ids) do
+    shares = Map.get(shown, :shares)
     publisher = EntryPath.normalize_publisher(Map.get(entry, :publisher))
 
     with {:ok, rows} <-
            Arca.EntryStorage.list_entries(Sanctum.Context.actor(ctx),
              name: entry.name,
-             kind: "t",
+             kind: entry.kind,
              limit: :none
            ) do
       if others_remain?(rows, publisher, entry.version) do
-        {:ok, []}
+        {:ok, %{last: false, taken: []}}
       else
-        with {:ok, revoked} <-
-               Sanctum.Shares.revoke_tincture(ctx, publisher, entry.name, shown),
-             do: {:ok, Enum.map(revoked, &%{kind: "share", name: &1.audience})}
+        with {:ok, unshared} <- unshare(ctx, entry.kind, publisher, entry.name, shares) do
+          name_ref = Prima.EntryRef.build(entry.kind, publisher, entry.name)
+          {schedules, kept_schedules} = disable_schedules(ctx, name_ref, ids)
+          {hooks, kept_hooks} = disable_webhooks(ctx, name_ref, ids)
+          taken = unshared ++ schedules ++ hooks
+
+          case kept_schedules ++ kept_hooks do
+            [] -> {:ok, %{last: true, taken: taken}}
+            kept -> {:error, {:kept, taken, kept}}
+          end
+        end
       end
     end
   end
 
-  def unshare(%Context{}, _reagent, shown) when is_list(shown), do: {:ok, []}
+  defp unshare(ctx, "t", publisher, name, shown) do
+    case Sanctum.Shares.revoke_tincture(ctx, publisher, name, shown) do
+      {:ok, revoked} -> {:ok, Enum.map(revoked, &%{kind: "share", name: &1.audience})}
+      {:error, :changed} -> {:error, :changed}
+      {:error, reason} -> {:error, {:unshared, reason}}
+    end
+  end
+
+  defp unshare(_ctx, _reagent, _publisher, _name, _shown), do: {:ok, []}
 
   defp others_remain?(rows, publisher, version),
     do: Enum.any?(rows, &(&1.publisher == publisher and &1.version != version))
 
-  @doc """
-  Run the name-level cascade for a just-deleted entry row: a no-op
-  while other versions of its kind and name remain; when none do, remove
-  the name's schedules and feeds and revoke its webhooks (its shares went
-  before the row, `unshare/3`). Answers what it removed and revoked, by
-  kind and name, each as the write found it. `shown` is the ids of the
-  registrations the person was shown would go (`related/2`): only those
-  are taken, whatever their names by then; one made since stays.
-  """
-  @spec name_removed(Context.t(), map(), [String.t()]) :: [registration()]
-  def name_removed(%Context{} = ctx, entry, shown) when is_list(shown) do
-    publisher = EntryPath.normalize_publisher(Map.get(entry, :publisher))
-
-    if Arca.EntryStorage.has_remaining_versions?(
-         Sanctum.Context.actor(ctx),
-         entry.name,
-         publisher,
-         entry.kind
-       ) do
-      []
-    else
-      name_ref = Prima.EntryRef.build(entry.kind, publisher, entry.name)
-
-      removed =
-        disable_schedules(ctx, name_ref, shown) ++ disable_webhooks(ctx, name_ref, shown)
-
-      Logger.debug(
-        "[Compendium.Cascade] Cleaned up name-level state for #{name_ref} (last version removed)"
-      )
-
-      removed
-    end
-  end
-
-  # What the disabling write did is what is said.
+  # What the disabling write did is what is said; a write refused keeps
+  # every shown webhook of the name, each named.
   defp disable_webhooks(ctx, name_ref, shown) do
     case Sanctum.Webhook.disable_for_entry(ctx, name_ref, shown) do
       {:ok, %{disabled: hooks}} ->
-        Enum.map(hooks, &%{kind: "webhook", name: &1.name})
+        {Enum.map(hooks, &%{kind: "webhook", name: &1.name}), []}
 
       {:error, reason} ->
         Logger.warning(
-          "[Compendium.Cascade] webhook cascade skipped for #{name_ref}: #{inspect(reason)}"
+          "[Compendium.Cascade] webhooks of #{name_ref} were not revoked: #{refusal_word(reason)}"
         )
 
-        []
+        {[], kept_webhooks(ctx, name_ref, shown, refusal_word(reason))}
+    end
+  end
+
+  defp kept_webhooks(ctx, name_ref, shown, why) do
+    case Sanctum.Webhook.for_entry(ctx, name_ref) do
+      {:ok, hooks} ->
+        for hook <- hooks, hook.id in shown, do: %{what: "its webhook #{hook.name}", why: why}
+
+      {:error, _} ->
+        [%{what: "its webhooks", why: why}]
     end
   end
 
   # A tincture's shares, as the share store reads them; a reagent has none.
   defp shares_of(ctx, "t", publisher, name), do: Sanctum.Shares.of_tincture(ctx, publisher, name)
-  defp shares_of(_ctx, _kind, _publisher, _name), do: {:ok, []}
+  defp shares_of(_ctx, _kind, _publisher, _name), do: {:ok, %{shares: [], digest: nil}}
 
   # Every schedule and feed of the athanor whose reference or pinned
   # release names the entry's name, its kind included.
@@ -258,45 +278,44 @@ defmodule Compendium.Cascade do
   defp said(schedule), do: %{kind: schedule.kind, name: schedule.name}
   defp with_id(row, kind \\ nil), do: %{id: row.id, kind: kind || row.kind, name: row.name}
 
+  # The shown schedules and feeds of the name, each removed; one whose
+  # removal is refused is kept and named with why. A sweep that cannot
+  # read them keeps them all.
   defp disable_schedules(ctx, name_ref, shown) do
     case schedules_of(ctx, name_ref) do
       {:ok, schedules} ->
-        for schedule <- schedules,
-            schedule.id in shown,
-            removed = remove_registration(ctx, schedule, name_ref),
-            do: said(removed)
+        results =
+          for schedule <- schedules,
+              schedule.id in shown,
+              do: remove_registration(ctx, schedule, name_ref)
+
+        {for({:removed, row} <- results, do: said(row)),
+         for({:kept, row, why} <- results, do: %{what: "its #{row.kind} #{row.name}", why: why})}
 
       {:error, reason} ->
-        Logger.warning("[Compendium.Cascade] schedule sweep skipped: #{inspect(reason)}")
-        []
+        Logger.warning("[Compendium.Cascade] schedule sweep failed: #{inspect(reason)}")
+        {[], [%{what: "its schedules and feeds", why: "they could not be read"}]}
     end
-  rescue
-    error ->
-      Logger.warning(
-        "[Compendium.Cascade] schedule cascade failed for #{name_ref}: #{Prima.LogFilter.exception_message(error)}"
-      )
-
-      []
   end
 
   # A schedule or feed of the removed entry. A refused removal (a feed's
-  # on a member that lost its slot answers `:not_owner`) leaves the row
-  # behind, so it is said by the row's id and the reason, never its
-  # content, and the uninstall goes on. The delete holds only while the
+  # on a member that lost its slot answers `:not_owner`) keeps the row,
+  # said by the row's id and the reason in the log, never its content, and
+  # by its kind and name in the answer. The delete holds only while the
   # row, as the delete's own locked read finds it, still points at the
-  # entry; answers that row, or nil when nothing was removed.
+  # entry.
   defp remove_registration(ctx, schedule, name_ref) do
     actor = Sanctum.Context.actor(ctx)
 
     case Arca.CronSchedule.soft_delete(actor, schedule.id, verify: &still_points(&1, name_ref)) do
       {:ok, removed} ->
         announce_removed(actor, removed)
-        removed
+        {:removed, removed}
 
       # Removed by another delete since the sweep listed it (that delete
       # removed it and announced it), or re-pointed at another entry.
       {:error, reason} when reason in [:not_found, :moved] ->
-        nil
+        :gone
 
       {:error, reason} ->
         Logger.warning(
@@ -304,8 +323,16 @@ defmodule Compendium.Cascade do
             refusal_word(reason)
         )
 
-        nil
+        {:kept, schedule, refusal_word(reason)}
     end
+  rescue
+    error ->
+      Logger.warning(
+        "[Compendium.Cascade] registration #{schedule.id} was not removed: " <>
+          Prima.LogFilter.exception_message(error)
+      )
+
+      {:kept, schedule, "it could not be written"}
   end
 
   # A schedule's removal is announced as the schedule tool's delete
@@ -336,6 +363,7 @@ defmodule Compendium.Cascade do
   # The reason's name alone: a validation's map would carry its messages.
   defp refusal_word({:validation, _errors}), do: "validation"
   defp refusal_word(reason) when is_atom(reason), do: Atom.to_string(reason)
+  defp refusal_word(_reason), do: "it could not be written"
 
   # Registrations may name a versioned or a name-level ref; both point at
   # the entry that just went away, its kind included.

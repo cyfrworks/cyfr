@@ -218,6 +218,12 @@ defmodule Compendium.Providers.Entry do
                  Arg.new("answers", :boolean,
                    required: true,
                    description: "Whether it said the standing answers are forgotten."
+                 ),
+                 Arg.new("shares", :string,
+                   description:
+                     "The shares digest it answered, when it named a tincture's shares " <>
+                       "(absent: it showed none). The removal is refused as changed " <>
+                       "unless the shares stand exactly as shown."
                  )
                ]},
               required: true,
@@ -635,8 +641,8 @@ defmodule Compendium.Providers.Entry do
         end
 
       {:ok, cref} ->
-        %{"registrations" => ids, "answers" => answers} = args["shown"]
-        shown = %{registrations: ids, answers: answers}
+        %{"registrations" => ids, "answers" => answers} = sent = args["shown"]
+        shown = %{registrations: ids, answers: answers, shares: sent["shares"]}
 
         case Registry.delete(ctx, cref.name, cref.version, cref.namespace, cref.kind, shown) do
           # A name's last version takes its schedules, feeds and webhooks
@@ -656,8 +662,8 @@ defmodule Compendium.Providers.Entry do
           {:error, :not_owner} = refused ->
             refused
 
-          # The tincture was shared since its card: nothing went, and the
-          # removal read again names every share.
+          # The shares changed since the card: nothing went, and the
+          # removal read again names them as they stand.
           {:error, :shares_changed} ->
             {:error,
              {:conflict,
@@ -669,16 +675,31 @@ defmodule Compendium.Providers.Entry do
 
             {:error,
              "#{reference} was not removed: its shares could not be revoked, so it and " <>
-               "its shares stay as they were."}
+               "everything with it stay as they were."}
 
-          # The shares went before the delete failed: the answer names both.
-          {:error, {:shares_revoked, taken, reason}} ->
-            Logger.error("[Compendium.Providers.Entry] entry.delete failed: #{inspect(reason)}")
+          {:error, {:registrations_kept, taken, kept}} ->
+            {:error,
+             "#{reference} was not removed: " <>
+               Enum.map_join(kept, "; ", &"#{&1.what} could not be removed (#{&1.why})") <>
+               ". " <> went(taken) <> "It stays, with what is left; ask again to finish."}
+
+          {:error, {:files_kept, taken, reason}} ->
+            Logger.error("[Compendium.Providers.Entry] entry.delete files: #{inspect(reason)}")
 
             {:error,
-             "#{reference} was not removed (#{failed_removal(reason)}), but " <>
-               Enum.map_join(taken, " and ", &"its #{&1.kind} #{&1.name}") <>
-               if(length(taken) == 1, do: " was revoked.", else: " were revoked.")}
+             "#{reference} was not removed: #{failed_removal(reason)}. " <>
+               went(taken) <> "It stays; ask again to finish."}
+
+          # The files went, so it no longer runs; its row goes when the
+          # registry next reconciles, and a second press clears the rest.
+          {:error, {:row_kept, taken, reason}} ->
+            Logger.error("[Compendium.Providers.Entry] entry.delete row: #{inspect(reason)}")
+
+            {:error,
+             "#{reference}'s files were deleted, so it no longer runs, but its row in " <>
+               "the registry could not be deleted. " <>
+               went(taken) <>
+               "Ask again to finish: its standing answers are forgotten then."}
 
           {:error, reason} ->
             Logger.error("[Compendium.Providers.Entry] entry.delete failed: #{inspect(reason)}")
@@ -1597,11 +1618,18 @@ defmodule Compendium.Providers.Entry do
 
   # A release the registry will not uninstall (`Compendium.Registry.removable/5`),
   # said the same way to the preview and to the delete.
-  # Why a removal stopped after its shares went, in a person's words.
+  # Why a removal stopped, in a person's words.
   defp failed_removal(:not_owner),
     do: "this server does not hold its slot on its database — retry shortly"
 
-  defp failed_removal(_reason), do: "it could not be deleted"
+  defp failed_removal(_reason), do: "its files could not be deleted"
+
+  # What an uninstall that stopped had already taken, said before what is
+  # left.
+  defp went([]), do: ""
+
+  defp went(taken),
+    do: "Already taken: " <> Enum.map_join(taken, ", ", &"its #{&1.kind} #{&1.name}") <> ". "
 
   defp not_removable(reference, :not_found), do: {:error, {:not_found, "Entry", reference}}
 

@@ -912,22 +912,31 @@ defmodule Compendium.Registry do
   storage before their rows and associations; storage failure retains the
   row. A member whose slot is not live removes nothing and is answered
   the ownership refusal itself, `{:error, :not_owner}`, never a storage
-  failure. The uninstall of a name's last version takes a tincture's
-  shares before anything else (`Compendium.Cascade.unshare/3`), then its
-  schedules, feeds and webhooks (`Compendium.Cascade.name_removed/3`), and
-  answers them, by kind and name, as `removed_with`; a version removed
-  while another remains takes nothing. A share made since the person was
-  shown them refuses the removal, `{:error, :shares_changed}`, and a
-  revocation that fails refuses it, `{:error, {:unshare_failed, reason}}`,
-  each with nothing removed; a failure after the shares went is
-  `{:error, {:shares_revoked, taken, reason}}`, naming what was taken.
+  failure. The uninstall of a name's last version takes everything that
+  goes with it first (`Compendium.Cascade.take/3`: a tincture's shares,
+  then its schedules, feeds and webhooks), then the files, then the row,
+  whose transaction forgets the standing answers and revokes a share
+  confirmed meanwhile, and answers what it took, by kind and name, as
+  `removed_with`; a version removed while another remains takes nothing.
+
+  Each failure says what went and what stayed, and the entry stays for a
+  second press until its files go: a share made, revoked or moved since
+  the card is `{:error, :shares_changed}` and a revocation that fails
+  `{:error, {:unshare_failed, reason}}`, each with nothing taken; a
+  schedule, feed or webhook refused is `{:error, {:registrations_kept,
+  taken, kept}}`; the files refused after something went `{:error,
+  {:files_kept, taken, reason}}`; the row refused after the files went
+  `{:error, {:row_kept, taken, reason}}`, the reconciler then clearing the
+  row, and a second press, finding the release gone, clears what the
+  row's transaction would have (`{:error, :not_found}`).
 
   `shown`, what the person was shown before confirming
   (`Compendium.Cascade.related/2`), `%{registrations: ids, answers:
-  boolean}`: only those registrations are taken, each only while it still
-  points at the component, and the standing answers are forgotten only
-  when it said so and no release of the name remains. Whatever else is
-  related by then stays, under its own governance.
+  boolean, shares: digest | nil}`: only those registrations are taken,
+  each only while it still points at the component, the shares only when
+  they stand as shown (nil: none were), and the standing answers are
+  forgotten only when it said so and no release of the name remains.
+  Whatever else is related by then stays, under its own governance.
   """
   @spec delete(
           Context.t(),
@@ -944,7 +953,9 @@ defmodule Compendium.Registry do
              | :not_owner
              | :shares_changed
              | {:unshare_failed, term()}
-             | {:shares_revoked, [Compendium.Cascade.registration()], term()}
+             | {:registrations_kept, [Compendium.Cascade.registration()],
+                [Compendium.Cascade.kept()]}
+             | {:files_kept | :row_kept, [Compendium.Cascade.registration()], term()}
              | term()}
   def delete(
         %Context{} = ctx,
@@ -980,64 +991,91 @@ defmodule Compendium.Registry do
          do: {:ok, entry}
   end
 
-  # A tincture's shares go first, so a failed revocation, or a share made
-  # since the card, refuses the removal with the entry untouched; then the
-  # bytes, the row, and the registrations of the name. A failure once the
-  # shares went answers them beside it: `{:error, {:shares_revoked, taken,
-  # reason}}`.
+  # What goes with the entry goes first (`Compendium.Cascade.take/3`), so
+  # the entry stays until its dependents are gone; then its files, then
+  # its row, whose transaction revokes a share confirmed meanwhile. A
+  # failure once something went answers what went beside it. A release no
+  # longer here still has its row's leftovers cleared: a first press whose
+  # row delete failed after its files went leaves the row for the
+  # reconciler, and the second press, finding it gone, forgets the answers
+  # and revokes any share of the name as that delete would have.
   defp delete_row(ctx, name, version, publisher, kind, shown) do
-    with {:ok, entry} <- removable(ctx, name, version, publisher, kind),
-         {:unshared, {:ok, unshared}} <-
-           {:unshared, Compendium.Cascade.unshare(ctx, entry, shown.registrations)} do
-      case remove_entry(ctx, entry, shown) do
-        :ok ->
-          removed_with =
-            unshared ++ Compendium.Cascade.name_removed(ctx, entry, shown.registrations)
+    case removable(ctx, name, version, publisher, kind) do
+      {:ok, entry} ->
+        case Compendium.Cascade.take(ctx, entry, shown) do
+          {:ok, %{taken: taken}} -> remove_taken(ctx, entry, shown, taken)
+          {:error, :changed} -> {:error, :shares_changed}
+          {:error, {:unshared, reason}} -> {:error, {:unshare_failed, reason}}
+          {:error, {:kept, taken, kept}} -> {:error, {:registrations_kept, taken, kept}}
+        end
 
-          invalidate_executor_caches(ctx)
+      {:error, :not_found} ->
+        _ = clear_leftovers(ctx, name, version, publisher, kind, shown)
+        {:error, :not_found}
 
-          :telemetry.execute(
-            [:cyfr, :compendium, :entry, :remove],
-            %{system_time: System.system_time()},
-            %{
-              name: name,
-              version: version,
-              publisher: publisher,
-              kind: kind,
-              instance: ctx.instance,
-              athanor_id: ctx.athanor_id,
-              user_id: ctx.user_id
-            }
-          )
-
-          {:ok, %{removed_with: removed_with}}
-
-        {:error, reason} when unshared == [] ->
-          {:error, reason}
-
-        {:error, reason} ->
-          {:error, {:shares_revoked, unshared, reason}}
-      end
-    else
-      {:unshared, {:error, :changed}} -> {:error, :shares_changed}
-      {:unshared, {:error, reason}} -> {:error, {:unshare_failed, reason}}
-      {:error, reason} -> {:error, reason}
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
-  # The version's bytes, then exactly the row that was dispositioned and
-  # whose bytes were just removed: its whole key, kind included.
-  defp remove_entry(ctx, entry, shown) do
-    with :ok <- cleanup_entry_associations(ctx, entry) do
-      Arca.EntryStorage.delete_entry(
-        Sanctum.Context.actor(ctx),
-        entry.name,
-        entry.version,
-        EntryPath.normalize_publisher(Map.get(entry, :publisher)),
-        entry.kind,
-        forget_answers: shown.answers
+  defp remove_taken(ctx, entry, shown, taken) do
+    with {:files, :ok} <- {:files, cleanup_entry_associations(ctx, entry)},
+         {:row, {:ok, revoked}} <- {:row, remove_row(ctx, entry, shown)} do
+      {:ok, late} = Sanctum.Shares.revoked_with_tincture(ctx, revoked)
+      invalidate_executor_caches(ctx)
+
+      :telemetry.execute(
+        [:cyfr, :compendium, :entry, :remove],
+        %{system_time: System.system_time()},
+        %{
+          name: entry.name,
+          version: entry.version,
+          publisher: EntryPath.normalize_publisher(Map.get(entry, :publisher)),
+          kind: entry.kind,
+          instance: ctx.instance,
+          athanor_id: ctx.athanor_id,
+          user_id: ctx.user_id
+        }
       )
+
+      {:ok, %{removed_with: taken ++ Enum.map(late, &%{kind: "share", name: &1.audience})}}
+    else
+      # Nothing went yet: the refusal reads as itself.
+      {:files, {:error, reason}} when taken == [] ->
+        {:error, reason}
+
+      {:files, {:error, reason}} ->
+        {:error, {:files_kept, taken, reason}}
+
+      {:row, {:error, reason}} ->
+        {:error, {:row_kept, taken, reason}}
     end
+  end
+
+  defp clear_leftovers(ctx, name, version, publisher, kind, shown) do
+    with {:ok, revoked} <-
+           Arca.EntryStorage.delete_entry(
+             Sanctum.Context.actor(ctx),
+             name,
+             version,
+             publisher,
+             kind,
+             forget_answers: shown.answers
+           ),
+         do: Sanctum.Shares.revoked_with_tincture(ctx, revoked)
+  end
+
+  # Exactly the row that was dispositioned and whose bytes were just
+  # removed: its whole key, kind included.
+  defp remove_row(ctx, entry, shown) do
+    Arca.EntryStorage.delete_entry(
+      Sanctum.Context.actor(ctx),
+      entry.name,
+      entry.version,
+      EntryPath.normalize_publisher(Map.get(entry, :publisher)),
+      entry.kind,
+      forget_answers: shown.answers
+    )
   end
 
   # Provenance decides the refusals: a shipped copy is restored rather

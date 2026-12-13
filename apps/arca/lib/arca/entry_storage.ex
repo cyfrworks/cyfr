@@ -402,6 +402,12 @@ defmodule Arca.EntryStorage do
   it with its unit between the uninstall's deletion of the files and
   this call. `forget_answers: false` keeps them: the person was told
   another version stays and nothing else goes.
+
+  A tincture's (`"t"`) active shares go in the same transaction once no
+  release of its publisher and name is installed
+  (`Arca.Shares.revoke_by_tincture!/3`): a share confirmed while the
+  uninstall ran never outlives the tincture, and none is made after it.
+  Answers `{:ok, revoked}`, the shares revoked and their visits.
   """
   def delete_entry(actor, name, version, publisher, kind, opts \\ [])
 
@@ -424,7 +430,7 @@ defmodule Arca.EntryStorage do
     query = from(c in query, where: c.kind == ^kind)
 
     rescuing_db(actor, "delete_entry", fn ->
-      {:ok, :ok} =
+      {:ok, revoked} =
         Arca.Repo.locking_transaction(fn ->
           locked = lock_removing!(actor, name, publisher, query)
           removing = query |> where([c], c.publisher in ^locked) |> Arca.Repo.all()
@@ -438,15 +444,42 @@ defmodule Arca.EntryStorage do
                 for(p <- locked, do: %{publisher: p, kind: kind, name: name})
               )
 
-          :ok
+          unshare_last!(actor, kind, name, locked)
         end)
 
-      :ok
+      {:ok, revoked}
     end)
   end
 
   def delete_entry(%Prima.Actor{}, _name, _version, _publisher, _kind, _opts),
     do: {:error, :no_athanor}
+
+  # The shares of each locked publisher's tincture of `name` no release of
+  # which remains, revoked in the caller's transaction.
+  defp unshare_last!(actor, "t", name, publishers) do
+    publishers
+    |> Enum.reject(&remaining_in_tx?(actor, name, &1, "t"))
+    |> Enum.map(&Arca.Shares.revoke_by_tincture!(actor, &1, name))
+    |> Enum.reduce(%{share_ids: [], frames: [], shares: []}, fn one, all ->
+      %{
+        share_ids: all.share_ids ++ one.share_ids,
+        frames: all.frames ++ one.frames,
+        shares: all.shares ++ one.shares
+      }
+    end)
+  end
+
+  defp unshare_last!(_actor, _kind, _name, _publishers),
+    do: %{share_ids: [], frames: [], shares: []}
+
+  defp remaining_in_tx?(actor, name, publisher, kind) do
+    from(c in Entry,
+      where: c.name == ^name and c.publisher == ^publisher and c.kind == ^kind,
+      select: c.id
+    )
+    |> where_tenant(actor)
+    |> Arca.Repo.exists?()
+  end
 
   @doc """
   Check if any versions of an entry exist for the given name, publisher,
