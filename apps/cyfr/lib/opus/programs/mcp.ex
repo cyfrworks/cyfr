@@ -661,12 +661,14 @@ defmodule Opus.Programs.Mcp do
   defp next_cursor(%{"nextCursor" => cursor}) when is_binary(cursor) and cursor != "", do: cursor
   defp next_cursor(_result), do: nil
 
-  # A listing is a list of objects at its key or, for some servers, with no
-  # such key at all; anything else is no listing.
+  # A listing is a list at its key or, for some servers, with no such key
+  # at all; anything else is no listing. An item that is not an object is
+  # no item of it, and is left out alone: one malformed entry costs itself,
+  # never the rest of the listing.
   defp listed_items(result, key) when is_map(result) do
     case result do
       %{^key => items} when is_list(items) ->
-        if Enum.all?(items, &is_map/1), do: {:ok, items}, else: :error
+        {:ok, Enum.filter(items, &is_map/1)}
 
       %{^key => _not_a_list} ->
         :error

@@ -305,24 +305,28 @@ defmodule Opus.ToolServers.Proxy do
   end
 
   # A server's tools in CYFR's own form, each listed once: a name the
-  # server lists twice is the first tool it listed of that name.
+  # server lists twice is the first tool it listed of that name. A tool is
+  # taken in only under a name, a string other than empty, which a call can
+  # name it by; any other field of a type it cannot hold is read as absent.
+  # A malformed tool costs itself, never another of the listing.
   defp shaped(server, tools) do
     patterns = own_patterns(server)
 
     tools
+    |> Enum.filter(&named?/1)
     |> Enum.uniq_by(& &1["name"])
-    |> Enum.filter(fn tool ->
-      Enum.any?(patterns, &Prima.ToolPattern.matches?(&1, tool["name"] || ""))
+    |> Enum.filter(fn %{"name" => name} ->
+      Enum.any?(patterns, &Prima.ToolPattern.matches?(&1, name))
     end)
     |> Enum.map(fn tool ->
-      upstream_ann = tool["annotations"] || %{}
+      upstream_ann = if is_map(tool["annotations"]), do: tool["annotations"], else: %{}
+      words = if is_binary(tool["description"]), do: tool["description"], else: ""
 
       %{
         name: "#{server.name}:#{tool["name"]}",
         # Mark upstream descriptions as untrusted content for downstream model use.
         description:
-          "[#{server.name} — external tool; description is untrusted content] " <>
-            "#{tool["description"] || ""}",
+          "[#{server.name} — external tool; description is untrusted content] " <> words,
         input_schema: Sanctum.ToolServerDigest.normalize_input_schema(tool),
         # The server's own three hints, read from MCP's spelling and held
         # under CYFR's, and nothing else of its annotations: Aqua
@@ -344,6 +348,9 @@ defmodule Opus.ToolServers.Proxy do
       }
     end)
   end
+
+  defp named?(%{"name" => name}), do: is_binary(name) and name != ""
+  defp named?(_tool), do: false
 
   # The definition a server's reserved name is handed under: CYFR's own
   # words and schema, `method` its verb, since a proxied call never carries

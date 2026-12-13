@@ -1168,6 +1168,95 @@ defmodule Opus.ToolServers.ProxyTest do
         assert hd(tools).description =~ "First"
       end
     end
+
+    # One server's listing holds every kind of malformed tool beside a
+    # well-formed one, and another server's is plain: each malformed tool
+    # costs itself at most, never another tool or the other server's, on
+    # every reader of the listing. A tool is left out only when it is no
+    # object or names itself by no string; any other field of a type it
+    # cannot hold reads as absent.
+    test "a malformed outside tool costs itself, never another tool or server", %{ctx: ctx} do
+      object = %{"type" => "object"}
+
+      listing!(ctx, "odd", [
+        %{"name" => "fine", "inputSchema" => object},
+        "not a tool",
+        %{"inputSchema" => object},
+        %{"name" => "", "inputSchema" => object},
+        %{"name" => 7, "inputSchema" => object},
+        %{"name" => %{"not" => "a name"}, "inputSchema" => object},
+        %{"name" => "worded", "description" => %{"not" => "words"}, "inputSchema" => object},
+        %{"name" => "unhinted", "annotations" => [], "inputSchema" => object},
+        %{"name" => "spelled", "inputSchema" => "no schema", "parameters" => object},
+        %{"name" => "schemaless", "inputSchema" => ["no schema"]},
+        %{"name" => "listy", "inputSchema" => %{"type" => "object", "properties" => ["q"]}},
+        %{
+          "name" => "hinted",
+          "inputSchema" => object,
+          "annotations" => %{"readOnlyHint" => "yes", "destructiveHint" => %{"a" => 1}},
+          "extra" => [1, 2]
+        }
+      ])
+
+      listing!(ctx, "plain", [%{"name" => "search", "inputSchema" => object}])
+
+      names =
+        ~w(odd:fine odd:hinted odd:listy odd:schemaless odd:spelled odd:unhinted odd:worded
+           plain:search)
+
+      listed = Proxy.list_external_tools(ctx)
+      assert listed |> Enum.map(& &1.name) |> Enum.sort() == names
+
+      listings = Proxy.list_external_tools(ctx, ["odd", "plain"])
+
+      assert listings |> Enum.flat_map(& &1.tools) |> Enum.map(& &1.name) |> Enum.sort() ==
+               names
+
+      by_name = Map.new(listed, &{&1.name, &1})
+      assert by_name["odd:worded"].description =~ ~r/untrusted content\] $/
+      assert by_name["odd:spelled"].input_schema == object
+      assert by_name["odd:schemaless"].input_schema == %{}
+
+      assert by_name["odd:unhinted"].annotations ==
+               %{readOnlyHint: nil, destructiveHint: nil, openWorldHint: nil}
+
+      assert by_name["odd:hinted"].annotations ==
+               %{readOnlyHint: "yes", destructiveHint: %{"a" => 1}, openWorldHint: nil}
+
+      # `/mcp`'s listing serves each, and encodes.
+      assert {:ok, %{"tools" => router}} =
+               Emissary.MCP.Router.dispatch(ctx, %Prima.MCP.Message{
+                 type: :request,
+                 id: 1,
+                 method: "tools/list",
+                 params: %{}
+               })
+
+      assert Enum.sort(for %{"name" => name} <- router, String.contains?(name, ":"), do: name) ==
+               names
+
+      assert is_binary(Jason.encode!(router))
+
+      # A turn's request is handed what it can carry of them.
+      handed =
+        Aqua.Loop.Request.tool_definitions(%{},
+          external: Enum.map(listed, &Map.take(&1, [:name, :description, :input_schema]))
+        )
+
+      assert "plain__search" in Enum.map(handed, & &1["name"])
+
+      # The Aqua page draws both servers' groups.
+      {_own, groups} =
+        PrismWeb.AquaLive.Catalog.groups(
+          [],
+          [%{name: "odd", enabled: true}, %{name: "plain", enabled: true}],
+          Map.new(listings, &{&1.server_name, &1}),
+          %{},
+          ["odd:fine", "plain:search"]
+        )
+
+      assert Enum.map(groups, & &1.state) == [:answered, :answered]
+    end
   end
 
   # A server process that answers every call, registered the way the
