@@ -110,6 +110,7 @@ defmodule Sanctum.Vault.NoPlaintextLeakTest do
           Arca.VaultStorage.rotate_payload(actor, view.id, 99, stored.sealed_payload),
           Arca.VaultStorage.commit_payload(actor, view.id, %{
             expected_rev: 99,
+            field_names: stored.field_names,
             sealed_payload: stored.sealed_payload,
             status: "active",
             rebind: nil
