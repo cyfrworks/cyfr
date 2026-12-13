@@ -1381,6 +1381,40 @@ defmodule PrismWeb.VaultLiveTest do
       assert {:ok, %{details: %{"provider" => "google"}}} =
                Sanctum.Catalog.receipt(ctx, "oauth.delete_client", args, ran)
     end
+
+    test "a sign-in app whose stored copy cannot be read is set again and removed from the " <>
+           "page, each card saying it cannot be read" do
+      %{ctx: ctx} = terry = named!("Terry")
+      :ok = Sanctum.TestContext.put_provider_credentials(ctx, "google", "old-id", "old-secret")
+      :ok = Sanctum.TestContext.unreadable_provider_credentials!(ctx, "google")
+      {view, _} = vault!(terry)
+      render_click(view, "show_add", %{"mode" => "client"})
+      typed = %{"provider" => "google", "client_id" => "new-id", "client_secret" => "new-secret"}
+      view |> form("form[phx-submit=set_client]", typed) |> render_submit()
+
+      [%{ref: ref, operation: "oauth.set_client"}] = open_asks(ctx)
+
+      assert waiting_card(view, ref) =~
+               "Its secret the stored one cannot be read, and is replaced"
+
+      Sanctum.TestContext.prove!(ctx, ref)
+      assert_push_event(view, "system_layer:resubmit", %{form: "vault-client-form"}, 2_000)
+      view |> form("form[phx-submit=set_client]", typed) |> render_submit()
+      wait_until(fn -> client_secret(ctx) == "new-secret" end, 2_000, "the client stored")
+
+      :ok = Sanctum.TestContext.unreadable_provider_credentials!(ctx, "google")
+      {view, _} = vault!(terry)
+
+      view
+      |> element("button[phx-click=ask_delete_client][phx-value-provider=google]")
+      |> render_click()
+
+      assert ask_card(view).sentence =~ "Its stored details: cannot be read, and it is removed."
+      answer_ask(view)
+      html = render(view)
+      Cyfr.Test.Sandbox.end_views()
+      assert html =~ "No client credentials stored"
+    end
   end
 
   # ---------------------------------------------------------------------------

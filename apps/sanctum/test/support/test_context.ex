@@ -739,6 +739,27 @@ defmodule Sanctum.TestContext do
     |> Sanctum.ProviderCredentials.put(provider, client_id, client_secret)
   end
 
+  @doc """
+  The stored client of `provider` in the context's athanor, its sealed
+  copy altered by one bit, as damage or a key this CYFR no longer holds
+  leaves it: it no longer unseals.
+  """
+  def unreadable_provider_credentials!(%Context{} = ctx, provider) do
+    require Ecto.Query
+
+    query =
+      Ecto.Query.from(c in Arca.Schemas.OauthProviderCredential,
+        where: c.athanor_id == ^ctx.athanor_id and c.provider == ^provider
+      )
+
+    [%{payload_ciphertext: sealed}] = Arca.Repo.all(query)
+    size = byte_size(sealed) - 1
+    <<head::binary-size(^size), last>> = sealed
+    altered = head <> <<Bitwise.bxor(last, 1)>>
+    {1, _} = Arca.Repo.update_all(query, set: [payload_ciphertext: altered])
+    :ok
+  end
+
   defp entry_name(ctx, id) do
     case Arca.VaultStorage.get(Context.actor(ctx), id) do
       {:ok, %{name: name}} -> name

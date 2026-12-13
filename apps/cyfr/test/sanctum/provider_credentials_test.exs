@@ -270,6 +270,45 @@ defmodule Sanctum.ProviderCredentialsTest do
     end
   end
 
+  # The one moment a person needs to replace or remove a client is when
+  # its stored copy cannot be read: the card says so, and the set and
+  # the removal go on. A token exchange still fails closed on it.
+  describe "a stored client that cannot be unsealed" do
+    test "is said to be unreadable and replaced by a set, which stores the new client",
+         %{ctx: ctx} do
+      :ok = Sanctum.TestContext.put_provider_credentials(ctx, "google", "old-id", "old-secret")
+      :ok = Sanctum.TestContext.unreadable_provider_credentials!(ctx, "google")
+
+      assert {:error, _closed} =
+               ProviderCredentials.fetch_for_oauth(instance(), ctx.athanor_id, "google")
+
+      assert {:ok, %{details: %{"stored" => "the stored one cannot be read, and is replaced"}}} =
+               ProviderCredentials.set_change(ctx, "google", "new-id", "new-secret")
+
+      assert :ok =
+               Sanctum.TestContext.put_provider_credentials(ctx, "google", "new-id", "new-secret")
+
+      assert {:ok, %{"client_id" => "new-id", "client_secret" => "new-secret"}} =
+               ProviderCredentials.fetch_for_oauth(instance(), ctx.athanor_id, "google")
+    end
+
+    test "is said to be unreadable and removed by a removal, which removes it", %{ctx: ctx} do
+      :ok = Sanctum.TestContext.put_provider_credentials(ctx, "google", "old-id", "old-secret")
+      :ok = Sanctum.TestContext.unreadable_provider_credentials!(ctx, "google")
+      {:ok, [%{id: id}]} = ProviderCredentials.list(ctx)
+      args = %{"provider" => "google", "id" => id}
+
+      assert {:ok, %{details: %{"stored" => "cannot be read, and it is removed"}}} =
+               Sanctum.Catalog.describe(ctx, "oauth.delete_client", args)
+
+      assert {:ok, %{status: "deleted"}} =
+               Sanctum.Providers.OAuth.handle(ctx, Map.put(args, "action", "delete_client"))
+
+      assert {:error, :not_found} =
+               Arca.ProviderCredentialStorage.get(Sanctum.Context.actor(ctx), "google")
+    end
+  end
+
   describe "oauth.set_client MCP action" do
     test "stores credentials via the tool surface", %{ctx: ctx} do
       confirmed =

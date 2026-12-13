@@ -101,7 +101,11 @@ defmodule Sanctum.Providers.OAuth do
             sentence:
               "Accounts at this provider that connect through it cannot refresh their " <>
                 "tokens until another app is set.",
-            labels: %{"provider" => "Provider", "client_id" => "Its client id"}
+            labels: %{
+              "provider" => "Provider",
+              "client_id" => "Its client id",
+              "stored" => "Its stored details"
+            }
           }
         )
       ],
@@ -185,9 +189,17 @@ defmodule Sanctum.Providers.OAuth do
   def described_delete_client(%Context{} = ctx, %{"provider" => provider, "id" => id})
       when is_binary(provider) and is_binary(id) do
     case Sanctum.ProviderCredentials.removal(ctx, provider, id) do
-      {:ok, %{client_id: client_id}} -> {:ok, %{details: %{"client_id" => client_id}, takes: %{}}}
-      {:error, :not_found} -> {:error, :not_found}
-      {:error, reason} -> {:error, removal_reason(provider, reason)}
+      {:ok, %{client_id: :unreadable}} ->
+        {:ok, %{details: %{"stored" => "cannot be read, and it is removed"}, takes: %{}}}
+
+      {:ok, %{client_id: client_id}} ->
+        {:ok, %{details: %{"client_id" => client_id}, takes: %{}}}
+
+      {:error, :not_found} ->
+        {:error, :not_found}
+
+      {:error, reason} ->
+        {:error, removal_reason(provider, reason)}
     end
   end
 
