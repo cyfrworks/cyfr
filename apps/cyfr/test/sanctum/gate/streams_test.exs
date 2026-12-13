@@ -368,7 +368,7 @@ defmodule Sanctum.Gate.StreamsTest do
 
       assert [row] = rows(ctx)
       assert row.id == decision.call_id
-      assert row.method == "streams/open"
+      assert row.via == Prima.Via.to_wire(ctx.via)
       assert row.status == "success"
     end
 
@@ -1077,7 +1077,8 @@ defmodule Sanctum.Gate.StreamsTest do
       assert refusal.message =~ "nobody.declares"
       decision = assert_one_refusal(ctx, :not_found)
       assert decision.tool == "stream:nobody.declares"
-      assert [%{method: "streams/open", status: "error"}] = rows(ctx)
+      assert [%{via: via, status: "error"}] = rows(ctx)
+      assert via == Prima.Via.to_wire(ctx.via)
     end
 
     test "a subject the grammar does not admit, or none where one is required", %{ctx: ctx} do

@@ -78,8 +78,6 @@ defmodule Sanctum.Streams do
   alias Sanctum.Consent.Entries
   alias Sanctum.Context
 
-  @method "streams/open"
-
   # A shared thread's canvas reads its thread alone: each stream it is
   # admitted, by the row the stream declares, and the instance row of the
   # thread it rides instead (`Cyfr.Bus`'s `granted: true` rows, keyed by
@@ -131,7 +129,7 @@ defmodule Sanctum.Streams do
 
     tool = "stream:" <> name
     now = DateTime.utc_now()
-    projection = %{method: @method, input: %{"stream" => name, "subject" => subject}}
+    projection = %{input: %{"stream" => name, "subject" => subject}}
 
     case admit(ctx, name, tool, subject, now) do
       {:ok, grant} ->

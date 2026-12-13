@@ -241,7 +241,7 @@ defmodule Emissary.Web.WebhookController do
         admission: :admitted
       )
 
-    Sanctum.Decisions.open(ctx, decision, %{method: "POST /hooks/:slug", input: log_input})
+    Sanctum.Decisions.open(ctx, decision, %{input: log_input})
 
     start_time = System.monotonic_time()
 

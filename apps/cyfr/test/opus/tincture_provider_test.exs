@@ -169,7 +169,7 @@ defmodule Opus.Providers.TinctureTest do
                )
 
       assert row.action == "invoke_protected"
-      assert row.method == "tools/call"
+      assert row.via == "screen"
       assert row.status == "error"
     end
   end

@@ -797,7 +797,8 @@ defmodule Arca.RetentionTest do
           timestamp: timestamp,
           status: "success",
           tool: "test",
-          action: "test"
+          action: "test",
+          via: "screen"
         }
       )
 

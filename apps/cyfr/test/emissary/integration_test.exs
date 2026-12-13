@@ -108,7 +108,7 @@ defmodule Emissary.IntegrationTest do
       # Verify all required fields
       assert "call_" <> _ = log.id
       assert log.request_id == request_id
-      assert log.method == "tools/call"
+      assert log.via == "mcp"
       assert log.status == "success"
       assert log.timestamp
       assert is_integer(log.duration_ms)
@@ -130,7 +130,7 @@ defmodule Emissary.IntegrationTest do
       [request_id] = get_resp_header(tool_conn, "x-request-id")
 
       assert [log] = rows(request_id)
-      assert log.method == "tools/call"
+      assert log.via == "mcp"
       assert log.tool == "session"
       assert log.action == "whoami"
       assert log.routed_to == "sanctum"
@@ -141,7 +141,7 @@ defmodule Emissary.IntegrationTest do
       [request_id] = get_resp_header(error_conn, "x-request-id")
 
       assert [log] = rows(request_id)
-      assert log.method == "resources/read"
+      assert log.via == "mcp"
       assert log.status == "error"
       assert is_binary(log.error)
 
@@ -473,7 +473,7 @@ defmodule Emissary.IntegrationTest do
 
       # Request log should exist and contain the request
       assert [log] = rows(request_id)
-      assert log.method == "tools/call"
+      assert log.via == "mcp"
       assert log.tool == "session"
 
       assert {:ok, [decision]} =

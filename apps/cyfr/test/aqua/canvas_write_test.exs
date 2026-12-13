@@ -133,7 +133,7 @@ defmodule Aqua.CanvasWriteTest do
     logs =
       Arca.Repo.all(from(l in Arca.Schemas.McpLog, where: l.athanor_id == ^ctx.athanor_id))
 
-    refute Enum.any?(logs, &(&1.method == "streams/open"))
+    refute Enum.any?(logs, &String.starts_with?(&1.tool || "", "stream:"))
     assert [write] = Enum.filter(logs, &({&1.tool, &1.action} == {"canvas", "write"}))
     refute write.input =~ "CANVAS_FILE_MARKER"
 

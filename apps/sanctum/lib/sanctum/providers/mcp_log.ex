@@ -331,7 +331,7 @@ defmodule Sanctum.Providers.McpLog do
       timestamp: format_datetime(log.timestamp),
       tool: log.tool,
       action: log.action,
-      method: log.method,
+      via: log.via,
       status: log.status,
       duration_ms: log.duration_ms,
       routed_to: log.routed_to,

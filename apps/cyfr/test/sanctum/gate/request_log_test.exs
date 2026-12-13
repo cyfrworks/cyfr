@@ -112,7 +112,6 @@ defmodule Sanctum.Gate.RequestLogTest do
 
       assert :ok =
                Decisions.open(ctx, decision, %{
-                 method: "tools/call",
                  input: %{"action" => "get", "path" => "/some/file"}
                })
 
@@ -123,7 +122,7 @@ defmodule Sanctum.Gate.RequestLogTest do
       assert log.athanor_id == ctx.athanor_id
       assert log.tool == "storage"
       assert log.action == "get"
-      assert log.method == "tools/call"
+      assert log.via == "screen"
       assert log.status == "pending"
       assert log.refusal_class == nil
       assert decode_json(log.input)["path"] == "/some/file"
@@ -137,10 +136,33 @@ defmodule Sanctum.Gate.RequestLogTest do
       assert athanor == ctx.athanor_id
     end
 
-    test "the method defaults to tools/call", %{ctx: ctx} do
-      decision = decision(ctx)
-      assert :ok = Decisions.open(ctx, decision)
-      assert row(decision.call_id).method == "tools/call"
+    test "a row names its context's door, whatever the projection says", %{ctx: ctx} do
+      for door <- Prima.Via.doors() do
+        ctx = %{ctx | via: door}
+        decision = decision(ctx)
+        assert :ok = Decisions.open(ctx, decision, %{method: "tools/call", via: "system"})
+        assert row(decision.call_id).via == Prima.Via.to_wire(door)
+      end
+    end
+
+    test "a tenant's context with no door, or marked system, raises at its caller and " <>
+           "writes neither row",
+         %{ctx: ctx} do
+      ref = attach([:cyfr, :sanctum, :decision, :lost])
+
+      for via <- [nil, :system] do
+        ctx = %{ctx | via: via}
+        decision = decision(ctx)
+
+        assert_raise ArgumentError, ~r/comes in by one of/, fn ->
+          Decisions.open(ctx, decision, %{input: %{}})
+        end
+
+        assert row(decision.call_id) == nil
+        assert stored(decision.call_id) == nil
+      end
+
+      refute_received {^ref, _, _, _}
     end
 
     test "a refused decision is a closed error row with its class and sentence", %{ctx: ctx} do
@@ -793,14 +815,14 @@ defmodule Sanctum.Gate.RequestLogTest do
       assert row(admitted.call_id).error == "upstream said [REDACTED]"
     end
 
-    test "a method a caller named with a credential is stored redacted", %{ctx: ctx, key: key} do
-      ctx = %{ctx | call_id: Decisions.call_id!(nil)}
+    test "a method a caller named with a credential is stored nowhere: the row names its door",
+         %{ctx: ctx, key: key} do
+      ctx = %{ctx | call_id: Decisions.call_id!(nil), via: :mcp}
       message = %Prima.MCP.Message{type: :request, id: 1, method: key, params: %{}}
 
       assert {:error, :method_not_found, _message} = Emissary.MCP.Router.dispatch(ctx, message)
 
-      assert %Arca.Schemas.McpLog{status: "error", method: "[REDACTED]"} =
-               stored_row = row(ctx.call_id)
+      assert %Arca.Schemas.McpLog{status: "error", via: "mcp"} = stored_row = row(ctx.call_id)
 
       assert %Arca.Schemas.DecisionLog{} = stored(ctx.call_id)
 
@@ -837,11 +859,11 @@ defmodule Sanctum.Gate.RequestLogTest do
           reason: "Unknown action: #{key}"
         )
 
-      opened = Sanctum.RequestLog.opened(ctx, refused, %{method: key, input: %{"x" => key}})
-      assert opened.method == "[REDACTED]"
+      opened = Sanctum.RequestLog.opened(ctx, refused, %{input: %{"x" => key}})
+      assert opened.via == "screen"
       for text <- texts.(opened), do: refute(text =~ key)
 
-      pending = Sanctum.RequestLog.opened(ctx, decision(ctx), %{method: key})
+      pending = Sanctum.RequestLog.opened(ctx, decision(ctx), %{})
       assert pending.status == "pending"
       for text <- texts.(pending), do: refute(text =~ key)
 
@@ -887,13 +909,16 @@ defmodule Sanctum.Gate.RequestLogTest do
     end
 
     test "an MCP method holding credentials run together stores neither", %{ctx: ctx, key: key} do
-      ctx = %{ctx | call_id: Decisions.call_id!(nil)}
+      ctx = %{ctx | call_id: Decisions.call_id!(nil), via: :mcp}
       message = %Prima.MCP.Message{type: :request, id: 1, method: key <> key, params: %{}}
 
       assert {:error, :method_not_found, _message} = Emissary.MCP.Router.dispatch(ctx, message)
 
-      assert %Arca.Schemas.McpLog{status: "error", method: "[REDACTED][REDACTED]"} =
-               row(ctx.call_id)
+      assert %Arca.Schemas.McpLog{status: "error", via: "mcp"} = stored_row = row(ctx.call_id)
+
+      for column <- Map.values(Map.from_struct(stored_row)),
+          is_binary(column),
+          do: refute(column =~ key)
 
       assert %Arca.Schemas.DecisionLog{} = stored(ctx.call_id)
     end

@@ -689,10 +689,7 @@ defmodule Emissary.Web.DeviceChannel do
       "proof" => Proof.encode(proof)
     }
 
-    case Sanctum.Gate.call_external("pairing", ctx, args,
-           call_id: state.call_id,
-           method: "device/renew"
-         ) do
+    case Sanctum.Gate.call_external("pairing", ctx, args, call_id: state.call_id) do
       {:ok, %{certificate: issued}} ->
         with {:ok, certificate} <- DeviceCert.decode(issued),
              {:ok, client} <- Sanctum.DeviceCerts.verify_request(certificate, ctx) do
@@ -790,8 +787,7 @@ defmodule Emissary.Web.DeviceChannel do
 
     {answer, state} =
       case Sanctum.Gate.call_external(tool, ctx, Map.put(args, "action", action),
-             call_id: state.call_id,
-             method: "device/intent"
+             call_id: state.call_id
            ) do
         {:ok, result} -> {%{id: id, result: result}, unlocked(operation, result, state)}
         {:error, reason} -> {%{id: id, error: error(reason)}, state}
@@ -1121,7 +1117,7 @@ defmodule Emissary.Web.DeviceChannel do
         action: action
       )
 
-    Sanctum.Decisions.open(subject, decision, %{method: "device", input: state.received})
+    Sanctum.Decisions.open(subject, decision, %{input: state.received})
   end
 
   defp close(state, code, reason, []), do: {:stop, :normal, {code, reason}, state}

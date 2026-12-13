@@ -191,7 +191,7 @@ defmodule PrismWeb.ActivitiesLiveTest do
     test "a #{who}'s fire shows its decision without a reload", %{view: view} do
       ctx = athanor_context()
       fire = decision(ctx, tool: "schedule", action: "fire")
-      :ok = Sanctum.Decisions.open(ctx, fire, %{method: "cron/fire", input: %{}})
+      :ok = Sanctum.Decisions.open(ctx, fire, %{input: %{}})
       row = ~s(tr[data-call-id="#{fire.call_id}"])
 
       # Nothing told the page yet: the row it read at mount stands.

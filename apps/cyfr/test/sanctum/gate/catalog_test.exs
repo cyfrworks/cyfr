@@ -1188,8 +1188,10 @@ defmodule Sanctum.Gate.CatalogTest do
         assert is_integer(decision.duration_ms)
         assert "req_" <> _ = decision.request_id
 
-        assert %{status: "success", id: ^call_id, method: "tools/call"} =
+        assert %{status: "success", id: ^call_id, via: via} =
                  Arca.Repo.get(Arca.Schemas.McpLog, call_id)
+
+        assert via == Prima.Via.to_wire(ctx.via)
       end)
     end
 

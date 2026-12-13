@@ -210,7 +210,7 @@ defmodule Arca.DecisionLogTest do
         status: "pending",
         tool: "storage",
         action: "read",
-        method: "tools/call",
+        via: "screen",
         request_id: decision.request_id
       }
 

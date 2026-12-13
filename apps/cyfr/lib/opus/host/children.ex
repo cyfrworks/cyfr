@@ -303,7 +303,7 @@ defmodule Opus.Host.Children do
         tool: tool.name
       )
 
-    Sanctum.Decisions.open(chain.ctx, decision, %{method: "tools/call", input: %{}})
+    Sanctum.Decisions.open(chain.ctx, decision, %{input: %{}})
     refused
   end
 

@@ -788,7 +788,8 @@ defmodule Emissary.MCP.RouterTest do
 
       assert request_id == ctx.request_id
 
-      assert %{method: "tools/call"} = Arca.Repo.get(Arca.Schemas.McpLog, call_id)
+      assert %{via: via} = Arca.Repo.get(Arca.Schemas.McpLog, call_id)
+      assert via == Prima.Via.to_wire(ctx.via)
     end
 
     test "a resources/read keeps its wire method on the row", %{context: ctx} do
@@ -807,7 +808,8 @@ defmodule Emissary.MCP.RouterTest do
       assert {:ok, %{admission: :admitted}} =
                Arca.DecisionLog.get(Sanctum.Context.actor(ctx), call_id)
 
-      assert %{method: "resources/read"} = Arca.Repo.get(Arca.Schemas.McpLog, call_id)
+      assert %{via: via} = Arca.Repo.get(Arca.Schemas.McpLog, call_id)
+      assert via == Prima.Via.to_wire(ctx.via)
     end
   end
 

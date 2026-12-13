@@ -1809,7 +1809,6 @@ defmodule Opus.Schedules.Scheduler do
       )
 
     Sanctum.Decisions.open(ctx, decision, %{
-      method: "cron/fire",
       input: %{schedule_id: schedule.id, reference: exec_reference, input: input}
     })
 

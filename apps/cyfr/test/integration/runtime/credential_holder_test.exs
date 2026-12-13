@@ -282,9 +282,10 @@ defmodule Cyfr.CredentialHolderTest do
     end)
 
     # And field for field as the gate's own head refusal is, made under the
-    # same run by its one public path, arguments that are not an object:
-    # the two decision rows and the two request-log rows agree in all but
-    # the ids, the time and the refusal's class and sentence.
+    # same run by its one public path, arguments that are not an object,
+    # through the run's door as the HostAPI stamps a reagent's call: the two
+    # decision rows and the two request-log rows agree in all but the ids,
+    # the time and the refusal's class and sentence.
     {:ok, chain} =
       Opus.Attempt.call(
         ctx.instance,
@@ -294,7 +295,11 @@ defmodule Cyfr.CredentialHolderTest do
       )
 
     assert {:error, %Prima.Refusal{class: :invalid_argument} = gate_refusal} =
-             Sanctum.Gate.call_in_chain("tools", chain.ctx, "not an object", chain.authority,
+             Sanctum.Gate.call_in_chain(
+               "tools",
+               %{chain.ctx | via: :run},
+               "not an object",
+               chain.authority,
                lineage: %{call_id: chain.call_id}
              )
 
@@ -308,6 +313,9 @@ defmodule Cyfr.CredentialHolderTest do
              comparable(log!(gates), [:id, :request_id, :timestamp, :refusal_class, :error])
 
     for row <- [ours, gates], do: assert("req_" <> _ = row.request_id)
+
+    # The refusal came in by the run's door, whatever door its root did.
+    assert log!(ours).via == "run"
   end
 
   defp decision!(ctx, reason) do

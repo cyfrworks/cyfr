@@ -561,7 +561,7 @@ defmodule PrismWeb.TopbarLiveTest do
           admission: :admitted
         )
 
-      :ok = Sanctum.Decisions.open(ctx, fire, %{method: "cron/fire", input: %{}})
+      :ok = Sanctum.Decisions.open(ctx, fire, %{input: %{}})
       assert render(bar) =~ "In-flight requests (0)"
 
       :telemetry.execute([:cyfr, :schedules, :fired], %{}, %{

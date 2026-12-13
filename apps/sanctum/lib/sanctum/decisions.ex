@@ -156,9 +156,13 @@ defmodule Sanctum.Decisions do
   Append `decision` under the context's actor — or under the route's
   instance alone, for a refusal before any caller was established — with the request-log row
   that projects it (`Sanctum.RequestLog.opened/3`; `projection` names
-  its `:method` and `:input`), then emit the decision's event whether or
-  not the append landed, and the loss event when it did not. Always
-  `:ok`.
+  its `:input`), then emit the decision's event whether or not the append
+  landed, and the loss event when it did not. Always `:ok`.
+
+  A tenant's context must carry one of `Prima.Via.doors/0`, the door its
+  row names: one without a door, or marked `system`, raises
+  `ArgumentError` here, before the append and outside its rescue, so the
+  defect reaches its caller and is never counted as a lost row.
 
   `nil` is a request no CYFR admitted: its decision has no file to be
   written to, so it is emitted, counted lost (`kind: :unavailable`) and
@@ -176,6 +180,7 @@ defmodule Sanctum.Decisions do
 
   def open(ctx, %Decision{} = decision, projection)
       when (is_struct(ctx, Context) or is_struct(ctx, Prima.Instance)) and is_map(projection) do
+    :ok = door!(ctx)
     decision = stored(decision)
     appended = append(ctx, decision, projection)
     emit(decision)
@@ -318,6 +323,23 @@ defmodule Sanctum.Decisions do
         reason: Prima.Sanitizer.sanitize(decision.reason)
     }
   end
+
+  # A tenant's row names its door, one a call can come in by. A context
+  # with none, or with CYFR's own (`system`), is a construction defect
+  # that shows itself at its caller: it is never written and never
+  # swallowed as a lost row.
+  defp door!(%Context{via: via} = ctx) do
+    if tenant?(ctx) and via not in Prima.Via.doors(),
+      do:
+        raise(
+          ArgumentError,
+          "a tenant's decision comes in by one of #{inspect(Prima.Via.doors())}, got " <>
+            Prima.LoggerContext.shape(via)
+        ),
+      else: :ok
+  end
+
+  defp door!(%Prima.Instance{}), do: :ok
 
   # A refusal before any caller is filed under the route's instance alone
   # (`Arca.DecisionLog.append/3` takes an actor or an instance).

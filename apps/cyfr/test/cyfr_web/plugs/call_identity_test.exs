@@ -108,7 +108,7 @@ defmodule CyfrWeb.Plugs.CallIdentityTest do
 
       assert [row] = mcp_rows(conn.assigns.request_id)
       assert row.id == decision.call_id
-      assert row.method == "tools/call"
+      assert row.via == Prima.Via.to_wire(ctx.via)
       assert row.status == "error"
       assert row.refusal_class == "invalid_argument"
     end

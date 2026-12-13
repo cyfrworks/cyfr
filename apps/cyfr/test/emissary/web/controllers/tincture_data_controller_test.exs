@@ -432,8 +432,13 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       conn = data(:invoke, body, bearer: frame.bearer)
       refute conn.resp_body =~ "does not declare"
 
+      # The tincture's run is filed with its decision, through the frame's
+      # door.
       assert [row] = mcp_rows("tincture")
       assert row.action == "invoke_protected"
+      assert row.via == "frame"
+      assert [%{call_id: call_id}] = decisions("tincture")
+      assert call_id == row.id
 
       assert %{
                "publisher" => "local",

@@ -262,7 +262,7 @@ defmodule Sanctum.Providers.McpLogTest do
     # Dropping the table inside the sandbox transaction is the outage: it
     # rolls back with the test.
     test "mcp_log.get", %{ctx: ctx} do
-      Arca.Repo.query!("DROP TABLE mcp_logs")
+      Arca.Repo.query!("DROP TABLE call_logs")
 
       assert {:error, reason} =
                MCP.handle("mcp_log", actor(ctx), %{"action" => "get", "id" => "req_x"})

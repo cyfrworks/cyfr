@@ -291,13 +291,13 @@ defmodule PrismWeb.OpsTest do
           request_id: request_id
         )
 
-    # How many rows of `decision_logs` and of `mcp_logs` name `athanor_id`.
+    # How many rows of `decision_logs` and of `call_logs` name `athanor_id`.
     defp rows_naming(athanor_id) do
       count = fn table ->
         Arca.Repo.one(from(r in table, where: r.athanor_id == ^athanor_id, select: count()))
       end
 
-      {count.("decision_logs"), count.("mcp_logs")}
+      {count.("decision_logs"), count.("call_logs")}
     end
   end
 end

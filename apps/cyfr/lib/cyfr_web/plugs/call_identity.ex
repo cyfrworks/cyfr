@@ -123,7 +123,7 @@ defmodule CyfrWeb.Plugs.CallIdentity do
           action: action
         )
 
-      Sanctum.Decisions.open(subject, decision, %{method: method(conn), input: %{}})
+      Sanctum.Decisions.open(subject, decision, %{input: %{}})
       decided(conn)
     end
   end
@@ -191,11 +191,6 @@ defmodule CyfrWeb.Plugs.CallIdentity do
     do: Atom.to_string(action)
 
   defp route_action(_conn), do: nil
-
-  # The wire method the request-log row records: a JSON-RPC method, or
-  # the HTTP method and path.
-  defp method(%Plug.Conn{body_params: %{"method" => method}}) when is_binary(method), do: method
-  defp method(%Plug.Conn{method: verb, request_path: path}), do: verb <> " " <> path
 
   defp string(value) when is_binary(value), do: value
   defp string(_value), do: nil

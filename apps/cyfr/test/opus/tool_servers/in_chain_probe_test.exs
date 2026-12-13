@@ -228,7 +228,7 @@ defmodule Opus.ToolServers.InChainProbeTest do
       end
 
     %{
-      request_log: rows.("SELECT * FROM mcp_logs"),
+      request_log: rows.("SELECT * FROM call_logs"),
       payloads: payloads,
       executions: rows.("SELECT id, kind, reference FROM executions")
     }

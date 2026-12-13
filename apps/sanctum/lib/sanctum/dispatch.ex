@@ -128,8 +128,8 @@ defmodule Sanctum.Dispatch do
   Every call is one admission decision (`Sanctum.Decisions`), recorded
   under `opts[:call_id]` — a `call_` id an entry minted before its own
   checks — or, without one, an id the gate mints before its first check.
-  `opts[:method]` names the wire method the call's request-log row
-  records (default `"tools/call"`).
+  The call's row names the context's door (`Prima.Via`), never one the
+  caller chooses.
   """
   def call_external(name, ctx, args, opts \\ [])
 
@@ -250,10 +250,7 @@ defmodule Sanctum.Dispatch do
         tool: name
       )
 
-    Sanctum.Decisions.open(ctx, decision, %{
-      method: Keyword.get(opts, :method) || "tools/call",
-      input: %{}
-    })
+    Sanctum.Decisions.open(ctx, decision, %{input: %{}})
 
     {:error, refusal}
   end
@@ -612,7 +609,7 @@ defmodule Sanctum.Dispatch do
       name: name,
       inserted_at: inserted_at,
       recorded?: Sanctum.Catalog.recorded?(name, action),
-      projection: %{method: Keyword.get(opts, :method) || "tools/call", input: logged_args},
+      projection: %{input: logged_args},
       # The arguments as the caller sent them, held for a refusal's check
       # against their declarations (`undeclared_withheld/1`) and never
       # stored: the row holds `logged_args`.

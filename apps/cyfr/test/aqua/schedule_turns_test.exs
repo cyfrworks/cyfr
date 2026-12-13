@@ -587,6 +587,9 @@ defmodule Aqua.ScheduleTurnsTest do
       wait_until(fn -> Arca.McpLog.get_tenant(actor(ctx), call_id) != nil end, 5_000)
       logged = Arca.McpLog.get_tenant(actor(ctx), call_id)
 
+      # The fire came in by the schedule's door.
+      assert logged.via == "schedule"
+
       assert Jason.decode!(logged.input) == %{
                "schedule_id" => id,
                "occurrence_id" => occurrence.id,

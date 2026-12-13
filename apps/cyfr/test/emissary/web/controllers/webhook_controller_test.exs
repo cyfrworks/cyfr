@@ -528,7 +528,7 @@ defmodule Emissary.Web.WebhookControllerTest do
 
       assert [row] = log_rows_for(request_id)
       assert row.id == decision.call_id
-      assert row.method == "POST /hooks/:slug"
+      assert row.via == "webhook"
       assert row.status == "success"
 
       # The run the delivery started names the decision it was admitted under.

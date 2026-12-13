@@ -815,7 +815,7 @@ defmodule Opus.Schedules.SchedulerTest do
                )
 
       assert row.id == decision.call_id
-      assert row.method == "cron/fire"
+      assert row.via == "schedule"
       assert row.status == "success"
 
       # The run the fire started names the decision it was admitted under.

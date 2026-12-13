@@ -7,8 +7,10 @@ defmodule Sanctum.RequestLog do
 
   One row per recorded call, so a chain is legible: the `execution.run`
   an ingress received, and each tool the running reagent reached from
-  inside the sandbox. `id` is the call — the decision's call id — and
-  `request_id` is the ingress request they share.
+  inside the sandbox. `id` is the call — the decision's call id —,
+  `request_id` is the ingress request they share, and `via` is the door
+  the call came in by, its context's (`Prima.Via`), which no caller
+  names.
 
   A row is never written on its own. `Sanctum.Decisions.open/3` appends
   the decision with the start row this module builds (`opened/3`), and
@@ -56,9 +58,9 @@ defmodule Sanctum.RequestLog do
   completion's text, reach it already sanitized (`Sanctum.Decisions`), so
   a row's action and error are its decision's. Every text column the row
   stores passes the same redaction once more here, as the columns are
-  built (`opened/3`, `closed/3`): a method a caller named, a completion's
-  routing label, or any column added later, carries no credential of a
-  shape the platform issues, whichever caller supplied it.
+  built (`opened/3`, `closed/3`): a completion's routing label, or any
+  column added later, carries no credential of a shape the platform
+  issues, whichever caller supplied it.
   """
 
   alias Prima.Decision
@@ -74,10 +76,12 @@ defmodule Sanctum.RequestLog do
   @doc """
   The start row that projects `decision`, or nil when it has no tenant.
 
-  `projection` carries what the decision does not: `:method` (default
-  `"tools/call"`) and `:input` (sanitized and encoded here). An admitted
-  decision's row is `"pending"`; a refused one's is closed at once as
-  `"error"`, with the refusal's class and its rendered reason.
+  The row's `via` is the context's door, one of `Prima.Via.doors/0`:
+  `Sanctum.Decisions.open/3` has refused any other before it gets here.
+  `projection` carries what the decision does not: `:input` (sanitized
+  and encoded here). An admitted decision's row is `"pending"`; a refused
+  one's is closed at once as `"error"`, with the refusal's class and its
+  rendered reason.
   """
   @spec opened(Context.t() | nil, Decision.t(), map()) :: map() | nil
   def opened(%Context{athanor_id: athanor_id} = ctx, %Decision{} = decision, projection)
@@ -89,7 +93,7 @@ defmodule Sanctum.RequestLog do
       timestamp: decision.inserted_at,
       tool: decision.tool,
       action: decision.action,
-      method: Map.get(projection, :method) || "tools/call",
+      via: Prima.Via.to_wire(ctx.via),
       input: encode_json(Prima.Sanitizer.sanitize(Map.get(projection, :input) || %{}))
     }
 
@@ -150,8 +154,7 @@ defmodule Sanctum.RequestLog do
   end
 
   # The one place every text column of a row passes, whoever supplied the
-  # text: a caller's method, a completion's routing label, a decision's
-  # texts. Only strings are touched, so the clock and the counts stay what
+  # text: a completion's routing label, a decision's texts. Only strings are touched, so the clock and the counts stay what
   # they are, and a column already sanitized is unchanged.
   defp redacted_texts(columns) when is_map(columns) do
     Map.new(columns, fn

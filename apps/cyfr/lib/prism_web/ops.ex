@@ -101,13 +101,13 @@ defmodule PrismWeb.Ops do
         action: action_of(args)
       )
 
-    Sanctum.Decisions.open(ctx, decision, %{method: "tools/call", input: %{}})
+    Sanctum.Decisions.open(ctx, decision, %{input: %{}})
   end
 
   # A refusal the guard makes is filed under no tenant, whatever the state
   # of the athanor the refused context names, as a refusal before sign-in
   # is: it keeps the person, and the athanor's id reaches neither log.
-  # `decision_logs` and `mcp_logs` rows are erased by athanor id when an
+  # `decision_logs` and `call_logs` rows are erased by athanor id when an
   # athanor is destroyed, and the room can be archived and destroyed at any
   # moment before this write lands, so no read of its state made first
   # could keep a row from outliving that erasure; there is no such read.

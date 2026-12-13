@@ -115,7 +115,13 @@ defmodule Cyfr.RetentionSchedulerTwoCyfrsTest do
     {1, _} =
       Arca.Instance.bind(instance, fn ->
         Arca.Repo.insert_all(Arca.Schemas.McpLog, [
-          %{id: id, athanor_id: "ath_test", timestamp: timestamp, status: "success"}
+          %{
+            id: id,
+            athanor_id: "ath_test",
+            timestamp: timestamp,
+            via: "screen",
+            status: "success"
+          }
         ])
       end)
 

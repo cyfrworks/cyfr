@@ -21,7 +21,7 @@ defmodule Arca.McpLogTest do
         status: "pending",
         tool: "execution",
         action: "run",
-        method: "tools/call",
+        via: "mcp",
         request_id: "req_chain_1"
       },
       overrides
