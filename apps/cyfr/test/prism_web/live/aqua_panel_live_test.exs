@@ -3820,14 +3820,19 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       {panel, _html} = open_panel(desktop!(conn))
 
+      # Each name whole on its row, wrapped, never cut before the part that
+      # tells the two apart.
       for {place, name} <- places do
         assert has_element?(panel, "#shared-thread-#{place.id}", name)
+        assert has_element?(panel, ~s(#shared-thread-#{place.id} span[title="#{name}"]))
+        refute has_element?(panel, ~s(#shared-thread-#{place.id} span.truncate))
       end
 
       [{place, name} | _] = places
       panel |> element("#shared-thread-#{place.id} button") |> render_click()
       external!(panel, place)
-      assert has_element?(panel, "#aqua-panel-external-name", name)
+      assert has_element?(panel, ~s(#aqua-panel-external-name[title="#{name}"]), name)
+      refute has_element?(panel, "#aqua-panel-external-name.truncate")
 
       Cyfr.Test.Sandbox.end_views()
     end
