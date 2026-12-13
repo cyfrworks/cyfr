@@ -54,15 +54,15 @@ function mount(placeholderLines) {
   return {el, hook, type}
 }
 
-test("an empty box whose placeholder wraps to eight lines keeps its one row", () => {
+test("an empty box whose placeholder wraps to eight lines keeps its one row, with no scrollbar", () => {
   const box = mount(8)
-  assert.equal(box.el.style.height, "")
+  assert.deepEqual([box.el.style.height, box.el.style.overflowY], ["", "hidden"])
 })
 
 test("words grow the box, and emptying it gives back its one row", () => {
   const box = mount(8)
   box.type("one\ntwo\nthree")
-  assert.equal(box.el.style.height, `${3 * LINE}px`)
+  assert.deepEqual([box.el.style.height, box.el.style.overflowY], [`${3 * LINE}px`, ""])
   box.type("")
-  assert.equal(box.el.style.height, "")
+  assert.deepEqual([box.el.style.height, box.el.style.overflowY], ["", "hidden"])
 })
