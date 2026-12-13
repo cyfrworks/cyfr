@@ -1234,6 +1234,34 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A program whose driver speaks an older brain wire than this CYFR
+    # did not list for that reason alone, and its row says so and what
+    # brings it to this CYFR's release.
+    test "a load whose program's driver speaks an older brain wire says so on its row",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "claude-code")
+      said = ~s(#aqua-program-claude-code [data-test="row-said"])
+
+      sentence =
+        "The program's driver speaks an older brain wire than this CYFR. Run `cyfr update` " <>
+          "on the machine CYFR runs on, which brings the part that runs programs to this " <>
+          "CYFR's release."
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      assert_receive {:session, "recv", %{"after" => 0}, _fields}, 5_000
+
+      say(fake, row, %{
+        "t" => "hello",
+        "v" => Opus.Brain.Wire.version() - 1,
+        "driver" => Arca.ProgramStorage.driver(row),
+        "boot" => "b-old"
+      })
+
+      settled(fn -> texts(view, said) == [sentence] end, "the older wire's sentence")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # Check again's checks run off the page and are watched: their task
     # lost before it answered ends Checking…, says so on each program's
     # row, offers Check again, and leaves the page standing. The task is

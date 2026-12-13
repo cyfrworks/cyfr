@@ -398,8 +398,8 @@ func (c *Conn) ended(id, title string, l *login, given bool, bound time.Duration
 
 // startCheck answers `check` (the wire's comment): the program sent one
 // short message by its own words, answered `ready` once it answered and
-// ended well, or `refused` in the driver's own sentence, never the
-// program's words.
+// ended well, or `refused`, the driver's kind with the program's last
+// words, its output's and standard error's.
 func (c *Conn) startCheck(id string) error {
 	p := c.program
 	if p == nil || len(p.Check) == 0 {
@@ -415,17 +415,17 @@ func (c *Conn) startCheck(id string) error {
 		cmd := exec.Command(path, argv[1:]...)
 		cmd.Args = argv
 		cmd.Dir = c.home
-		_, st, err := runBounded(cmd, c.checkWait(), cancel)
-		refuse := func(reason string) { answer = NewEvent("refused").Set("id", id).Set("reason", reason) }
+		out, st, err := runBounded(cmd, c.checkWait(), cancel)
+		refuse := func(kind string) { answer = NewEvent("refused").Set("id", id).Set("reason", Reason(kind, out)) }
 		switch {
 		case err != nil:
-			refuse(p.Title + " did not start for CYFR's check.")
+			refuse(p.Title + " did not start for CYFR's check")
 		case st == 0:
 			answer = NewEvent("ready").Set("id", id)
 		case st < 0:
-			refuse(fmt.Sprintf("%s did not answer CYFR's check within %s.", p.Title, span(c.checkWait())))
+			refuse(fmt.Sprintf("%s did not answer CYFR's check within %s", p.Title, span(c.checkWait())))
 		default:
-			refuse(p.Title + " did not answer CYFR's check; open it on its own terminal to see why.")
+			refuse(p.Title + " did not answer CYFR's check")
 		}
 	}, func(stopped bool) error {
 		if stopped {

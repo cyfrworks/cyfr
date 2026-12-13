@@ -819,57 +819,55 @@ func TestUsageIsPartialOrUnavailableAndItsIDsDifferAcrossProcesses(t *testing.T)
 
 // Each stop reason maps as the wire takes it; a refusal and a cancel no
 // Stop sent are errors in the driver's words, and a prompt's JSON-RPC error
-// is typed by its shape alone, never in the program's words.
+// is typed by its shape and says the program's words after the driver's
+// kind.
 func TestEachStopReasonAndErrorMaps(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
-	cases := []struct{ words, stop, kind string }{
-		{"stop:end_turn", "end_turn", ""},
-		{"stop:max_tokens", "limit", ""},
-		{"stop:max_turn_requests", "limit", ""},
-		{"stop:refusal", "error", "invalid_request"},
-		{"stop:cancelled", "error", "provider_error"},
-		{"rpcerr:-32000:Authentication required", "error", "authentication"},
-		{"rpcerr:-32603:RESOURCE_EXHAUSTED: Quota exceeded", "error", "rate_limited"},
-		{"rpcerr:-32603:Internal error", "error", "provider_error"},
+	cases := []struct{ words, stop, kind, message string }{
+		{"stop:end_turn", "end_turn", "", ""},
+		{"stop:max_tokens", "limit", "", ""},
+		{"stop:max_turn_requests", "limit", "", ""},
+		{"stop:refusal", "error", "invalid_request", "Antigravity refused to go on with the request."},
+		{"stop:cancelled", "error", "provider_error", "Antigravity ended its turn in a way CYFR did not ask for."},
+		{"rpcerr:-32000:Authentication required", "error", "authentication",
+			"Antigravity's sign-in was refused; sign it in again on the program's terminal: HARNESS-WORDS Authentication required"},
+		{"rpcerr:-32603:RESOURCE_EXHAUSTED: Quota exceeded", "error", "rate_limited",
+			"Antigravity reported a usage or rate limit: HARNESS-WORDS RESOURCE_EXHAUSTED: Quota exceeded"},
+		{"rpcerr:-32603:Internal error", "error", "provider_error", "Antigravity reported an error of its provider: HARNESS-WORDS Internal error"},
 	}
 	for i, c := range cases {
 		postText(s, fmt.Sprintf("stp_%d", i), "trn_1", c.words)
 		got := s.until("idle")
 		errs := ofType(got, "error")
-		if got[len(got)-1]["stop"] != c.stop || (c.kind == "") != (len(errs) == 0) || (c.kind != "" && errs[0]["type"] != c.kind) {
-			t.Fatalf("%s: stop %s, error %q: %v", c.words, c.stop, c.kind, got)
+		if got[len(got)-1]["stop"] != c.stop || (c.kind == "") != (len(errs) == 0) || (c.kind != "" && (errs[0]["type"] != c.kind || errs[0]["message"] != c.message)) {
+			t.Fatalf("%s: stop %s, error %q, %q: %v", c.words, c.stop, c.kind, c.message, got)
 		}
-	}
-	if strings.Contains(s.output(), "HARNESS-WORDS") {
-		t.Fatal("no error carries the program's words")
 	}
 }
 
 // A turn Antigravity's model service failed comes as one chunk of its
 // executor's error and end_turn: a turn whose whole output is that chunk
-// ends with the error its status maps to, in CYFR's words, and any other
-// turn reads as before.
+// ends with the error its status maps to, the driver's kind and then the
+// chunk's words, and any other turn reads as before.
 func TestAntigravitysFailedTurnIsAnErrorOnlyWhenItIsAllTheTurnSaid(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
 	for i, c := range []struct{ status, kind, words string }{
-		{"RESOURCE_EXHAUSTED", "rate_limited", "Antigravity reported a usage or rate limit; ask again later."},
-		{"UNAVAILABLE", "overloaded", "Antigravity reported its model service overloaded; ask again later."},
-		{"UNAUTHENTICATED", "authentication", "The account or key Antigravity used was refused; check its sign-in on the program's terminal, or its key."},
-		{"PERMISSION_DENIED", "authentication", "The account or key Antigravity used was refused; check its sign-in on the program's terminal, or its key."},
-		{"INTERNAL", "provider_error", "Antigravity reported an error of its provider."},
+		{"RESOURCE_EXHAUSTED", "rate_limited", "Antigravity reported a usage or rate limit"},
+		{"UNAVAILABLE", "overloaded", "Antigravity reported its model service overloaded"},
+		{"UNAUTHENTICATED", "authentication", "The account or key Antigravity used was refused; check its sign-in on the program's terminal, or its key"},
+		{"PERMISSION_DENIED", "authentication", "The account or key Antigravity used was refused; check its sign-in on the program's terminal, or its key"},
+		{"INTERNAL", "provider_error", "Antigravity reported an error of its provider"},
 	} {
 		postText(s, fmt.Sprintf("stp_%d", i), "trn_1", "agyfail:"+c.status)
 		got := s.until("idle")
 		errs := ofType(got, "error")
-		if len(errs) != 1 || errs[0]["type"] != c.kind || errs[0]["message"] != c.words || got[len(got)-1]["stop"] != "error" ||
+		want := c.words + ": " + strings.TrimSpace(agyFailureText(c.status))
+		if len(errs) != 1 || errs[0]["type"] != c.kind || errs[0]["message"] != want || got[len(got)-1]["stop"] != "error" ||
 			len(ofType(got, "text")) != 0 || len(ofType(got, "said")) != 0 {
-			t.Fatalf("%s: an error of its type in CYFR's words, and no text: %v", c.status, got)
+			t.Fatalf("%s: an error of its type, the driver's kind and the chunk's words, and no text: %v", c.status, got)
 		}
-	}
-	if strings.Contains(s.output(), "HARNESS-WORDS") {
-		t.Fatal("no error carries the program's words")
 	}
 	postText(s, "stp_quoted", "trn_2", "agyquoted")
 	quoted := s.until("idle")
@@ -1496,7 +1494,7 @@ func TestASessionWithNoIDIsNotSignedIn(t *testing.T) {
 	s := startDriver(t)
 	s.expect("hello")
 	s.send(map[string]any{"t": "models", "id": "mdl_1"})
-	if e := s.expect("refused"); e["id"] != "mdl_1" || e["account"] != nil {
+	if e := s.expect("refused"); e["id"] != "mdl_1" || e["account"] != nil || e["reason"] != "Antigravity did not list its models: it opened no session CYFR can name" {
 		t.Fatalf("the listing is refused, saying nothing of the account: %v", e)
 	}
 	s.send(startCommand("", map[string]any{}, filesTool))

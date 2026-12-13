@@ -392,12 +392,13 @@ defmodule Opus.BrainTest do
       assert [_one] = running_sessions(fake, row)
     end
 
-    test "a driver whose hello names another version is ended before anything is written to it",
+    test "a driver whose hello names an older version is ended as an old driver before " <>
+           "anything is written to it",
          %{fake: fake, row: row, binding: binding} do
       {:ok, {pid, ref} = brain} = Brain.open(binding)
       monitor = Process.monitor(pid)
       say(fake, row, %{hello() | "v" => Wire.version() - 1})
-      assert_receive {Brain, ^ref, {:ended, :unreadable}}, 5_000
+      assert_receive {Brain, ^ref, {:ended, :old_driver}}, 5_000
       assert_receive {:DOWN, ^monitor, :process, ^pid, _}, 5_000
       refute_received {Brain, ^ref, {:lines, _boot, _lines}}
 
@@ -576,6 +577,24 @@ defmodule Opus.BrainTest do
         assert :ok = Brain.write(brain, binding, %{"t" => "start", "gen" => 0, "config" => %{}})
         assert %{"t" => "start"} = sent()
         harness_started!(fake, row, brain, "boot-one", says)
+        assert version.() == known, inspect(says)
+        :ok = Brain.close(brain)
+      end
+    end
+
+    test "a start's version that is no version is not known, and leaves the one known",
+         %{fake: fake, ctx: ctx, row: row, binding: binding} do
+      version = fn -> Brain.known(ctx, row.id, row.epoch).version end
+
+      for {says, known} <- [
+            {"2.1.345+https://example.invalid/?key=SAMPLE-ONLY-123", nil},
+            {"2.1.323", "2.1.323"},
+            {"2.1.337\e[31m-red", "2.1.323"}
+          ] do
+        brain = opened!(fake, row, binding)
+        assert :ok = Brain.write(brain, binding, %{"t" => "start", "gen" => 0, "config" => %{}})
+        assert %{"t" => "start"} = sent()
+        harness_started!(fake, row, brain, "boot-one", %{"version" => says})
         assert version.() == known, inspect(says)
         :ok = Brain.close(brain)
       end
@@ -2433,15 +2452,27 @@ defmodule Opus.BrainTest do
 
     test "a discovery whose driver's first line is no hello writes nothing and reads unreadable",
          %{fake: fake, ctx: ctx, row: row} do
-      for first <- [
-            %{"t" => "accepted", "id" => "stp_1"},
-            Map.put(hello(), "v", Wire.version() + 1)
+      task = Task.async(fn -> Brain.models(ctx, row.id) end)
+      assert_receive {:session, "open", _open, _fields}, 5_000
+      first_read!()
+      say(fake, row, %{"t" => "accepted", "id" => "stp_1"})
+      assert Task.await(task, 5_000) == {:error, :unreadable}
+      refute_sent()
+    end
+
+    test "a check or a discovery whose driver's hello names an older wire version answers as " <>
+           "an old driver, and a newer one as a new driver, with nothing written",
+         %{fake: fake, ctx: ctx, row: row} do
+      for {ask, v, said} <- [
+            {fn -> Brain.check(ctx, row.id, row.epoch) end, Wire.version() - 1, :old_driver},
+            {fn -> Brain.models(ctx, row.id) end, Wire.version() - 1, :old_driver},
+            {fn -> Brain.check(ctx, row.id, row.epoch) end, Wire.version() + 1, :new_driver}
           ] do
-        task = Task.async(fn -> Brain.models(ctx, row.id) end)
+        task = Task.async(ask)
         assert_receive {:session, "open", _open, _fields}, 5_000
         first_read!()
-        say(fake, row, first)
-        assert Task.await(task, 5_000) == {:error, :unreadable}
+        say(fake, row, %{hello() | "v" => v})
+        assert Task.await(task, 5_000) == {:error, said}
         refute_sent()
       end
     end
@@ -2794,6 +2825,22 @@ defmodule Opus.BrainTest do
       assert Brain.known(ctx, row.id, row.epoch).version == "2.1.339"
     end
 
+    test "an update's version that is no version is none: a before is not answered, and an " <>
+           "after leaves the answer unread and the version known as it was",
+         %{fake: fake, ctx: ctx, row: row} do
+      for {before, later, answer, known} <- [
+            {"2.1.323/x", "2.1.337", {:ok, %{before: nil, after: "2.1.337"}}, "2.1.337"},
+            {"2.1.337", "2.1.345+https://example.invalid/?key=SAMPLE-ONLY-123",
+             {:error, :unreadable}, "2.1.337"}
+          ] do
+        task = Task.async(fn -> Brain.update(ctx, row.id, row.epoch) end)
+        %{"t" => "update", "id" => id} = once_driver!(fake, row)
+        say(fake, row, %{"t" => "updated", "id" => id, "before" => before, "after" => later})
+        assert Task.await(task, 10_000) == answer
+        assert Brain.known(ctx, row.id, row.epoch).version == known
+      end
+    end
+
     test "an update's refusal is answered in the driver's words and changes nothing known",
          %{fake: fake, ctx: ctx, row: row} do
       task = Task.async(fn -> Brain.update(ctx, row.id, row.epoch) end)
@@ -2805,7 +2852,7 @@ defmodule Opus.BrainTest do
     end
 
     test "an update's refusal longer than the wire's detail bound is cut to it, between two " <>
-           "characters",
+           "characters, the cut's mark inside the bound",
          %{fake: fake, ctx: ctx, row: row} do
       task = Task.async(fn -> Brain.update(ctx, row.id, row.epoch) end)
       %{"id" => id} = once_driver!(fake, row)
@@ -2813,7 +2860,94 @@ defmodule Opus.BrainTest do
       say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
       assert {:error, {:refused, cut}} = Task.await(task, 10_000)
       assert byte_size(cut) in (Wire.max_detail_bytes() - 1)..Wire.max_detail_bytes()
-      assert String.valid?(cut) and String.starts_with?(words, cut)
+      assert String.valid?(cut) and String.ends_with?(cut, "é…")
+      assert String.starts_with?(words, String.trim_trailing(cut, "…"))
+    end
+
+    test "a check's and a listing's refusal in the program's words are masked and cut to the " <>
+           "wire's detail bound",
+         %{fake: fake, ctx: ctx, row: row} do
+      key = Prima.CredentialShape.mint(:api_key)
+      words = "Claude Code did not answer CYFR's check: Invalid key #{key}"
+      said = "Claude Code did not answer CYFR's check: Invalid key [REDACTED]"
+      task = Task.async(fn -> Brain.check(ctx, row.id, row.epoch) end)
+      %{"t" => "check", "id" => id} = once_driver!(fake, row)
+      say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
+      assert Task.await(task, 10_000) == {:error, {:refused, said}}
+
+      long = words <> " " <> String.duplicate("x", Wire.max_detail_bytes())
+      task = Task.async(fn -> Brain.models(ctx, row.id) end)
+      %{"id" => id} = once_driver!(fake, row)
+      say(fake, row, %{"t" => "refused", "id" => id, "reason" => long})
+      assert {:error, {:refused, cut}} = Task.await(task, 10_000)
+
+      assert byte_size(cut) == Wire.max_detail_bytes() and
+               String.starts_with?(cut, said <> " xxx")
+    end
+
+    test "a removal's refusal in the program's words is masked and cut to the wire's detail " <>
+           "bound, between two characters",
+         %{fake: fake, ctx: ctx, row: row, thread: thread} do
+      record = owed!(ctx, thread.id, row)
+      task = Task.async(fn -> Brain.forget(ctx.instance, record) end)
+      %{"t" => "forget", "id" => id} = once_driver!(fake, row)
+      words = Prima.CredentialShape.mint(:api_key) <> ". " <> String.duplicate("界", 1200)
+      say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
+      assert {:error, {:refused, cut}} = Task.await(task, 10_000)
+      assert String.valid?(cut) and String.starts_with?(cut, "[REDACTED]. 界界")
+      assert byte_size(cut) <= Wire.max_detail_bytes()
+    end
+
+    test "a listing's signed-out refusal in the program's words is masked and cut to the " <>
+           "wire's detail bound, between two characters",
+         %{fake: fake, ctx: ctx, row: row} do
+      task = Task.async(fn -> Brain.models(ctx, row.id) end)
+      %{"t" => "models", "id" => id} = once_driver!(fake, row)
+      words = Prima.CredentialShape.mint(:api_key) <> ". " <> String.duplicate("界", 1200)
+
+      say(fake, row, %{
+        "t" => "refused",
+        "id" => id,
+        "reason" => words,
+        "account" => "signed_out"
+      })
+
+      assert {:error, {:signed_out, cut}} = Task.await(task, 10_000)
+      assert String.valid?(cut) and String.starts_with?(cut, "[REDACTED]. 界界")
+      assert byte_size(cut) <= Wire.max_detail_bytes()
+    end
+
+    # Each carrier of a credential in a program's words, after the driver's
+    # kind, and what is left of it (`Opus.Brain.detail/1`).
+    for {carrier, words, said} <- [
+          {"an Authorization header's value",
+           "Error: 401. Authorization: Bearer abc.DEF-123_xyz\nretry later",
+           "Error: 401. Authorization: [REDACTED]\nretry later"},
+          {"a Proxy-Authorization header's value",
+           "proxy said no; proxy-authorization: Basic dXNlcjpwYXNz",
+           "proxy said no; proxy-authorization: [REDACTED]"},
+          {"a bearer token in its prose",
+           "sent bearer abc.DEF-123_xyz and was refused; Bearer authentication failed",
+           "sent bearer [REDACTED] and was refused; Bearer [REDACTED] failed"},
+          {"a basic token in its prose", "tried Basic dXNlcjpwYXNzd29yZA== at the proxy",
+           "tried Basic [REDACTED] at the proxy"},
+          {"a Cookie header's value", "Cookie: session=abc; theme=dark\nthen 403",
+           "Cookie: [REDACTED]\nthen 403"},
+          {"a Set-Cookie header's value", "got Set-Cookie: sid=abc123; Path=/; HttpOnly",
+           "got Set-Cookie: [REDACTED]"},
+          {"a URL's userinfo", "could not fetch https://ann:hunter2@example.invalid/v1/models",
+           "could not fetch https://[REDACTED]@example.invalid/v1/models"},
+          {"a URL's query values",
+           "GET https://example.invalid/v1?key=abc123&region=eu#top failed",
+           "GET https://example.invalid/v1?key=[REDACTED]&region=[REDACTED]#top failed"}
+        ] do
+      test "a refusal in the program's words masks #{carrier}", %{fake: fake, ctx: ctx, row: row} do
+        lead = "Claude Code did not answer CYFR's check: "
+        task = Task.async(fn -> Brain.check(ctx, row.id, row.epoch) end)
+        %{"t" => "check", "id" => id} = once_driver!(fake, row)
+        say(fake, row, %{"t" => "refused", "id" => id, "reason" => lead <> unquote(words)})
+        assert Task.await(task, 10_000) == {:error, {:refused, lead <> unquote(said)}}
+      end
     end
 
     test "an update sets its deadline, a version read, the updater and a version read, and an answer after it " <>
@@ -3130,7 +3264,7 @@ defmodule Opus.BrainTest do
 
       task = Task.async(fn -> Brain.check(ctx, row.id, row.epoch) end)
       %{"t" => "check", "id" => id} = once_driver!(fake, row)
-      words = "Claude Code did not answer CYFR's check; open it on its own terminal to see why."
+      words = "Claude Code did not answer CYFR's check: Error: 401 Unauthorized"
       say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
       assert Task.await(task, 10_000) == {:error, {:refused, words}}
       known = Brain.known(ctx, row.id, row.epoch)

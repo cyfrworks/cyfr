@@ -748,7 +748,7 @@ func TestTheHarnessesOwnQuestionIsDeclinedAndAskedInTheReply(t *testing.T) {
 	}
 }
 
-func TestTheHarnessesErrorIsTypedInTheDriversWords(t *testing.T) {
+func TestTheHarnessesErrorIsTypedAndSaysItsWords(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
 	work(s, "stp_work", []any{})
@@ -759,33 +759,39 @@ func TestTheHarnessesErrorIsTypedInTheDriversWords(t *testing.T) {
 		switch e["t"] {
 		case "error":
 			errorsSeen++
-			if e["type"] != "rate_limited" || e["message"] != errorSentence("rate_limited") {
-				t.Fatalf("an errored message is its type in the driver's words: %v", e)
+			if e["type"] != "rate_limited" || e["message"] != errorSentence("rate_limited")+": API Error: please run /login HARNESS-WORDS" {
+				t.Fatalf("an errored message is its type, the driver's kind and its own text: %v", e)
 			}
 		case "said", "text":
-			t.Fatalf("none of an errored message's text is passed on: %v", e)
+			t.Fatalf("an errored message's text is said only in its error: %v", e)
 		case "idle":
 			if e["stop"] != "error" {
 				t.Fatalf("the turn ends in error: %v", e)
 			}
 		}
 	}
-	if errorsSeen != 1 || strings.Contains(s.output(), "HARNESS-WORDS") {
-		t.Fatalf("one error, and none of the harness's words: %d", errorsSeen)
+	if errorsSeen != 1 {
+		t.Fatalf("one error: %d", errorsSeen)
 	}
 }
+
+// poisonedWords are the fake's words for a request whose session history
+// the API refused (fake_test.go, `poisoned`).
+const poisonedWords = "API Error: 400 messages.3.content.0: diagnostics.previous_message_id: String should match pattern '^msg_' (starts with `msg_`) HARNESS-WORDS"
 
 // A turn the harness ended in its model's error is typed by what its result
 // says, its HTTP status before the message's own type, which 2.1.323 gave
 // a 529 as `server_error`: an overload, a refusal the model kept to, a rate
 // limit, with when it lifts when the harness said so in its
-// `rate_limit_event`. One error each, in the driver's words.
+// `rate_limit_event`, and a refused history. One error each, the driver's
+// kind and then the errored message's own text, a refusal's and a refused
+// history's too.
 func TestATurnsErrorIsTypedByWhatItsResultSays(t *testing.T) {
 	for words, want := range map[string][2]string{
-		"overloaded": {"overloaded", "Claude Code reported its provider overloaded; ask again later."},
-		"refusing":   {"invalid_request", refusalSentence},
-		"limited":    {"rate_limited", "Claude Code reported a rate limit; it lifts at 11:16 UTC on 24 November 2026."},
-		"poisoned":   {"invalid_request", unsendableSentence},
+		"overloaded": {"overloaded", "Claude Code reported its provider overloaded: API Error: HARNESS-WORDS"},
+		"refusing":   {"invalid_request", refusalSentence + ": API Error: HARNESS-WORDS"},
+		"limited":    {"rate_limited", "Claude Code reported a rate limit; it lifts at 11:16 UTC on 24 November 2026: API Error: HARNESS-WORDS"},
+		"poisoned":   {"invalid_request", unsendableSentence + ": " + poisonedWords},
 	} {
 		t.Run(words, func(t *testing.T) {
 			s := startDriver(t)
@@ -798,8 +804,8 @@ func TestATurnsErrorIsTypedByWhatItsResultSays(t *testing.T) {
 					errs = append(errs, fmt.Sprintf("%v: %v", e["type"], e["message"]))
 				}
 			}
-			if fmt.Sprint(errs) != fmt.Sprintf("[%s: %s]", want[0], want[1]) || strings.Contains(s.output(), "HARNESS-WORDS") {
-				t.Fatalf("one error, %s, in the driver's words: %v", want[0], errs)
+			if fmt.Sprint(errs) != fmt.Sprintf("[%s: %s]", want[0], want[1]) {
+				t.Fatalf("one error, %s: %v", want[0], errs)
 			}
 		})
 	}
@@ -831,7 +837,7 @@ func TestASessionTheAPIRefusesIsRemovedAndItsNextStartIsGone(t *testing.T) {
 				errs = append(errs, fmt.Sprint(e["message"]))
 			}
 		}
-		if fmt.Sprint(errs) != "["+unsendableSentence+"]" {
+		if fmt.Sprint(errs) != "["+unsendableSentence+": "+poisonedWords+"]" {
 			t.Fatalf("the turn says the session could not go on: %v", errs)
 		}
 		select {
@@ -1777,7 +1783,7 @@ func TestALaunchThatFailsNamesNoFolderOnTheWire(t *testing.T) {
 	s := startDriverWith(t, home, []string{filepath.Join(home, "FOLDER-CANARY", "no-such-claude")})
 	s.expect("hello")
 	s.send(map[string]any{"t": "models", "id": "m1"})
-	if e := s.expect("refused"); e["id"] != "m1" || e["reason"] != "Claude Code did not list its models: it did not start." {
+	if e := s.expect("refused"); e["id"] != "m1" || e["reason"] != "Claude Code did not list its models: it did not start" {
 		t.Fatalf("a listing whose harness did not start is refused in the driver's words: %v", e)
 	}
 	s.send(map[string]any{"t": "start", "gen": 0, "config": map[string]any{}})

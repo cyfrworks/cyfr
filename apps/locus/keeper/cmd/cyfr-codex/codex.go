@@ -415,10 +415,13 @@ func errorKind(raw json.RawMessage) string {
 	return "provider_error"
 }
 
-// limitSentence says a usage or rate limit, and when it lifts when Codex
-// named the reset of a limit it reached (reachedReset).
+// limitSentence is the driver's kind for a usage or rate limit, with when
+// it lifts when Codex named the reset of a limit it reached (reachedReset).
 func limitSentence(resets int64) string {
-	return "OpenAI Codex reported a usage or rate limit; " + brainwire.UntilWords(resets) + "."
+	if resets <= 0 {
+		return "OpenAI Codex reported a usage or rate limit"
+	}
+	return "OpenAI Codex reported a usage or rate limit; " + brainwire.UntilWords(resets)
 }
 
 // reachedReset is when the limits Codex reports reached all lift, by its
@@ -476,26 +479,25 @@ const steerUnknownSentence = "OpenAI Codex answered the message sent during its 
 // no sign-out.
 const unreadAccountSentence = "OpenAI Codex's account could not be read, so the post was not written; send it again."
 
-// errorSentence is the driver's own words for an error of Codex's: its
-// words, which name its account, its endpoint or a sign-in, never leave the
-// box. An account's error says only what the type tells: the account or
-// key Codex ran with was refused, never which one, as the Claude Code
-// driver says it. A post while Codex has no sign-in is refused as that
-// (`signedOutSentence`).
+// errorSentence is the driver's one-line kind of an error of Codex's,
+// which Codex's own words follow (completed). An account's error says only
+// what the type tells: the account or key Codex ran with was refused, as
+// the Claude Code driver says it. A post while Codex has no sign-in is
+// refused as that (`signedOutSentence`).
 func errorSentence(kind string) string {
 	switch kind {
 	case "authentication":
-		return "The account or key OpenAI Codex used was refused; check its sign-in on the program's terminal, or a key in its settings."
+		return "The account or key OpenAI Codex used was refused; check its sign-in on the program's terminal, or a key in its settings"
 	case "rate_limited":
 		return limitSentence(0)
 	case "overloaded":
-		return "OpenAI Codex reported its provider overloaded; ask again later."
+		return "OpenAI Codex reported its provider overloaded"
 	case "invalid_request":
-		return "OpenAI Codex refused the request as invalid, or its context is full."
+		return "OpenAI Codex refused the request as invalid, or its context is full"
 	case "unknown_model":
-		return "OpenAI Codex does not know the model asked for."
+		return "OpenAI Codex does not know the model asked for"
 	}
-	return "OpenAI Codex reported an error of its provider."
+	return "OpenAI Codex reported an error of its provider"
 }
 
 // packRoots are the `skills/` folders of the athanor's packs in the space

@@ -77,6 +77,20 @@ func TestEachProgramIsHeldToItsDriversFloor(t *testing.T) {
 	}
 }
 
+// A version the program names with a terminal's sequences and control
+// characters in it is no version, so a listing's refusal carries none of
+// them.
+func TestAVersionsTerminalSequencesStayOffTheWire(t *testing.T) {
+	t.Setenv("FAKE_VERSION", "1.5.15\x1b[31m-red\x1b[0m\x07")
+	s := startProgram(t, antigravity, "")
+	s.expect("hello")
+	s.send(map[string]any{"t": "models", "id": "mdl_1"})
+	if e := s.expect("refused"); e["reason"] != "Antigravity named no version CYFR reads; CYFR drives 1.5.16 or later." {
+		t.Fatalf("the listing is refused as naming no version: %q", e["reason"])
+	}
+	s.end()
+}
+
 // Cursor's login runs with NO_OPEN_BROWSER, as the check of its sign-in
 // recorded, and names its page; OpenCode offers no sign-in, since no
 // answer of its names an account.

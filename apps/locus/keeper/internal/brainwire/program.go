@@ -18,7 +18,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-	"unicode/utf8"
 )
 
 // Program is what a driver knows of its program beyond its protocol, held
@@ -64,17 +63,23 @@ const (
 	outputKept = 64 << 10
 )
 
-// versionWord is a word naming a version: three dotted numbers first.
-var versionWord = regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)`)
+// versionWord is the grammar of a program's version and maxVersionBytes
+// its bound (the vector's program_version): three dotted numbers, then
+// only ASCII letters, digits, `.`, `+` and `-`, so no address or
+// credential rides in one.
+var versionWord = regexp.MustCompile(`^([0-9]+)\.([0-9]+)\.([0-9]+)[A-Za-z0-9.+-]*\z`)
 
-// ReadVersion reads a program's version from what it printed: the first
-// word that begins with three dotted numbers, a leading `v` dropped and
-// the rest of the word kept, or "" when no word does or the word is no id
-// the wire takes.
+const maxVersionBytes = 64
+
+// ReadVersion reads a program's version from what it printed, since a
+// refusal and `started` carry it to the wire: the first word that is one
+// (versionWord, at most maxVersionBytes bytes), a leading `v` dropped, or
+// "" when no word is. A word holding anything else, a terminal's control
+// sequence included, is no version.
 func ReadVersion(output []byte) string {
 	for _, word := range strings.Fields(string(output)) {
 		word = strings.TrimPrefix(word, "v")
-		if versionWord.MatchString(word) && IsID(word) && utf8.ValidString(word) {
+		if len(word) <= maxVersionBytes && versionWord.MatchString(word) {
 			return word
 		}
 	}
@@ -252,20 +257,6 @@ func (t *tail) bytes() []byte {
 	return append([]byte{}, t.b...)
 }
 
-// lastWords are an output's last lines, cut between two characters to at
-// most `room` bytes.
-func lastWords(output []byte, room int) string {
-	text := strings.TrimSpace(strings.ToValidUTF8(string(output), "�"))
-	if len(text) <= room {
-		return text
-	}
-	cut := len(text) - room
-	for cut < len(text) && !utf8.RuneStart(text[cut]) {
-		cut++
-	}
-	return text[cut:]
-}
-
 // aside is what the driver runs of its program apart from the loop, the
 // version read or the updater, while the loop goes on reading the wire:
 // `ended` closes once it has ended, the close of `cancel` kills its
@@ -342,15 +333,13 @@ func (c *Conn) update(id string, cancel <-chan struct{}) *Event {
 	cmd.Dir = c.home
 	out, st, err := runBounded(cmd, c.updateWait(), cancel)
 	if err != nil || st != 0 {
-		failed := p.Title + "'s updater failed: "
 		if err != nil {
-			return refuse(failed + "it did not start.")
+			return refuse(p.Title + "'s updater failed: it did not start.")
 		}
-		words := lastWords(out, MaxDetailBytes-len(failed))
 		if st < 0 {
-			words = lastWords([]byte(strings.TrimSpace(string(out))+"\n[CYFR stopped it before it ended.]"), MaxDetailBytes-len(failed))
+			out = []byte(strings.TrimSpace(string(out)) + "\n[CYFR stopped it before it ended.]")
 		}
-		return refuse(failed + words)
+		return refuse(Reason(p.Title+"'s updater failed", out))
 	}
 	after, _ := c.readVersion(cancel)
 	if after == "" {
@@ -369,14 +358,13 @@ func (c *Conn) installAside(id string, cancel <-chan struct{}) *Event {
 	cmd.Dir = c.home
 	out, st, err := runBounded(cmd, c.updateWait(), cancel)
 	if err != nil || st != 0 {
-		failed := p.Title + "'s installer failed: "
 		if err != nil {
-			return NewEvent("refused").Set("id", id).Set("reason", failed+"it did not start.")
+			return NewEvent("refused").Set("id", id).Set("reason", p.Title+"'s installer failed: it did not start.")
 		}
 		if st < 0 {
 			out = []byte(strings.TrimSpace(string(out)) + "\n[CYFR stopped it before it ended.]")
 		}
-		return NewEvent("refused").Set("id", id).Set("reason", failed+lastWords(out, MaxDetailBytes-len(failed)))
+		return NewEvent("refused").Set("id", id).Set("reason", Reason(p.Title+"'s installer failed", out))
 	}
 	after, _ := c.readVersion(cancel)
 	if after == "" {
