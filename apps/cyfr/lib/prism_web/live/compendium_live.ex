@@ -1388,7 +1388,8 @@ defmodule PrismWeb.CompendiumLive do
       its panel, where a person who pressed Pull on a row far down still
       is, and scroll inside their own place when there are many. The
       newest stands first, and each is brought into view as it arrives,
-      wherever the place was scrolled (`phx:reveal`). --%>
+      wherever the place was scrolled (`phx:reveal`): its own id makes it
+      the element drawn new, never the last one reused. --%>
       <div
         :if={@pull_receipts != []}
         id="pull-receipts"
@@ -1396,6 +1397,7 @@ defmodule PrismWeb.CompendiumLive do
       >
         <div
           :for={kept <- @pull_receipts}
+          id={"receipt-" <> kept.id}
           data-receipt={kept.receipt.entry}
           phx-mounted={JS.dispatch("phx:reveal")}
           class="flex items-start justify-between gap-3 rounded-lg border border-gray-800 bg-gray-900 px-4 py-3 text-sm text-gray-300 shadow-lg"

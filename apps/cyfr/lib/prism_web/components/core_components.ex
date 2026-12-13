@@ -647,9 +647,10 @@ defmodule PrismWeb.CoreComponents do
   # content, never its ancestor: LiveView resolves a click to the closest
   # `phx-click` ancestor, so a cancel binding on a wrapper around the
   # content would fire from a click into a textarea. Escape is the dialog's
-  # own, bound to its root, which holds the focus inside it, so a dialog on
-  # a page under another dialog keeps its Escape; the browser's own cancel
-  # never closes it behind the server's back. `size="wide"` is for an
+  # own cancel, which the browser sends to the topmost modal dialog alone,
+  # so a dialog on a page under another dialog keeps its Escape; the hook
+  # runs `on_cancel` for it (`data-cancel`), and the dialog never closes
+  # behind the server's back. `size="wide"` is for an
   # editor: wider, tall, the content laying itself out (no padding of its
   # own).
   attr :id, :string, required: true
@@ -669,8 +670,7 @@ defmodule PrismWeb.CoreComponents do
         JS.ignore_attributes(["open"])
         |> JS.transition({"ease-out duration-200", "opacity-0", "opacity-100"})
       }
-      phx-keydown={@on_cancel}
-      phx-key="Escape"
+      data-cancel={@on_cancel}
     >
       <.focus_wrap id={@id <> "-wrap"} class="flex h-full items-center justify-center">
         <div
