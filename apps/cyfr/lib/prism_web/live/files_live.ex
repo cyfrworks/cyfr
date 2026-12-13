@@ -50,7 +50,8 @@ defmodule PrismWeb.FilesLive do
   require Logger
 
   alias Cyfr.Bus
-  alias PrismWeb.{Ops, People}
+  alias PrismWeb.Ops
+  alias Sanctum.Tenancy.Users
 
   @impl true
   def mount(_params, _session, socket) do
@@ -358,7 +359,7 @@ defmodule PrismWeb.FilesLive do
       case Sanctum.SharedThreads.people_in_threads_with(ctx.instance, ctx.user_id) do
         {:ok, people} ->
           people
-          |> Enum.map(&Map.put(&1, :label, People.label(&1, ctx)))
+          |> Enum.map(&Map.put(&1, :label, Users.public_name(ctx.instance, &1.user_id)))
           |> Enum.sort_by(&{String.downcase(&1.label), &1.user_id})
 
         {:error, _reason} ->
@@ -632,7 +633,7 @@ defmodule PrismWeb.FilesLive do
              Enum.map(receipts, & &1.sender) ++ Enum.map(sent, & &1.recipient))
           |> Enum.filter(&is_binary/1)
           |> Enum.uniq()
-          |> Map.new(&{&1, People.label(&1, socket.assigns.context)})
+          |> Map.new(&{&1, Users.public_name(socket.assigns.context.instance, &1)})
 
         socket
         |> assign(:offers, %{awaiting: waiting, receipts: receipts, sent: sent})
