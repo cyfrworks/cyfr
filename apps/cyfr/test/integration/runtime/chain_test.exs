@@ -247,22 +247,6 @@ defmodule Cyfr.ChainTest do
 
     # A child inherits the grant its parent's attempt stores: the parent is
     # a real row.
-    # Every hold the store writes from here on has already passed its
-    # admission window: the row Sanctum mints for a child is expired before
-    # its admission reads it. A trigger, test state gone with the sandbox.
-    defp expire_holds! do
-      Arca.Repo.query!("""
-      CREATE TRIGGER test_expired_hold AFTER INSERT ON budget_charges
-      WHEN NEW.admit_by IS NOT NULL
-      BEGIN
-        UPDATE budget_charges SET admit_by = '2000-01-01T00:00:00.000000Z'
-        WHERE reservation_id = NEW.reservation_id AND id = NEW.id;
-      END
-      """)
-
-      :ok
-    end
-
     defp child_opts(ctx, overrides \\ []) do
       Keyword.merge(
         [
@@ -569,7 +553,7 @@ defmodule Cyfr.ChainTest do
         )
 
       child_id = Prima.UUID7.execution_id()
-      expire_holds!()
+      Cyfr.Test.StoreRefusal.expire_holds!()
 
       assert {:error, _} =
                Opus.run_child(

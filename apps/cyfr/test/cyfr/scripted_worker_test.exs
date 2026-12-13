@@ -142,23 +142,6 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     {reference, authority}
   end
 
-  # Every hold the store writes from here on has already passed its
-  # admission window: the row Sanctum mints for the child is expired
-  # before its admission reads it. A trigger, test state gone with the
-  # sandbox.
-  defp expire_holds! do
-    Arca.Repo.query!("""
-    CREATE TRIGGER test_expired_hold AFTER INSERT ON budget_charges
-    WHEN NEW.admit_by IS NOT NULL
-    BEGIN
-      UPDATE budget_charges SET admit_by = '2000-01-01T00:00:00.000000Z'
-      WHERE reservation_id = NEW.reservation_id AND id = NEW.id;
-    END
-    """)
-
-    :ok
-  end
-
   defp run(%{ctx: ctx, auth: auth, root_id: root_id, child_id: child_id, attempt: attempt}) do
     Opus.run_child(auth, "#{@scripted}:1.0.0", nil, @call,
       ctx: ctx,
@@ -384,7 +367,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     athanor_id = ctx.athanor_id
 
     start_supervised!({ScriptedWorker, ref: @scripted, script: [%{"content" => []}]})
-    expire_holds!()
+    Cyfr.Test.StoreRefusal.expire_holds!()
 
     assert {:error, :hold_expired} = run(fx)
 
