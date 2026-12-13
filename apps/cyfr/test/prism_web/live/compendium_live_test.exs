@@ -659,6 +659,23 @@ defmodule PrismWeb.CompendiumLiveTest do
            )
   end
 
+  # Review 1143 round two (8): a receipt that arrives is brought into view,
+  # even with the receipts above it scrolled to the oldest: each asks the
+  # browser to reveal it as it is drawn.
+  test "each receipt is brought into view as it arrives", %{conn: conn} do
+    {view, _html} = expanded_html(conn)
+
+    for n <- 1..7 do
+      send(view.pid, {:pull_complete, "r:acme.p#{n}", {:ok, %{entry_ref: "r:acme.p#{n}:1.0.0"}}})
+    end
+
+    assert has_element?(view, ~s([data-receipt="r:acme.p7:1.0.0"]))
+
+    for n <- 1..7 do
+      assert has_element?(view, ~s([data-receipt="r:acme.p#{n}:1.0.0"][phx-mounted*="phx:reveal"]))
+    end
+  end
+
   test "a list of entries that cannot be read is said as that, never as no entries", %{
     conn: conn,
     ctx: ctx
