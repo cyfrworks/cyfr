@@ -751,7 +751,7 @@ func TestAListingWhoseAccountCouldNotBeReadSaysSo(t *testing.T) {
 	s := startDriver(t)
 	s.expect("hello")
 	s.send(map[string]any{"t": "models", "id": "m1"})
-	const unread = "OpenAI Codex did not list its models: its account could not be read."
+	const unread = "OpenAI Codex did not list its models: its account could not be read"
 	if e := s.expect("refused"); e["id"] != "m1" || e["reason"] != unread || e["account"] != nil {
 		t.Fatalf("a failed account read is said as that: %v", e)
 	}
@@ -1460,7 +1460,7 @@ func TestALaunchThatFailsNamesNoFolderOnTheWire(t *testing.T) {
 	s := startDriverWith(t, home, []string{filepath.Join(home, "FOLDER-CANARY", "no-such-codex")})
 	s.expect("hello")
 	s.send(map[string]any{"t": "models", "id": "m1"})
-	if e := s.expect("refused"); e["id"] != "m1" || e["reason"] != "OpenAI Codex did not list its models: it did not start." {
+	if e := s.expect("refused"); e["id"] != "m1" || e["reason"] != "OpenAI Codex did not list its models: it did not start" {
 		t.Fatalf("a listing whose app-server did not start is refused in the driver's words: %v", e)
 	}
 	s.send(map[string]any{"t": "forget", "id": "obx_1", "session": "019a0000-0000-7000-8000-000000000001"})
