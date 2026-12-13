@@ -5146,5 +5146,27 @@ defmodule Aqua.CrewTest do
       assert Tape.asked_beside(returned) == beside
     end
 
+    test "threads.list's titles and member names reach the model inside the outside frame", %{
+      ctx: ctx,
+      room: room
+    } do
+      other = Cyfr.Test.ShareFixtures.person!("Bo")
+      board = Cyfr.Test.ShareFixtures.thread!([other.user.id, ctx.user_id], "Bo studio")
+      {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
+
+      {:ok, _} =
+        Sanctum.SharedThreads.post(Instances.a(), other.user.id, dm.id, "private-bird-312")
+
+      beside = %{"shared_thread_id" => board.id, "title" => "Bo studio"}
+      script!([call("l", "threads", %{"action" => "list"}), reply("Here.")])
+
+      {:ok, %{turn_id: id}} =
+        Runner.send_message(ctx, room.id, "Who is here?", {:beside, beside}, [])
+
+      await_status(ctx, id, "completed")
+      [_initial, listed] = Enum.map(brain_chats(), &request_of/1)
+      [result] = Enum.filter(listed["messages"], &(inspect(&1) =~ "Bo studio"))
+      assert inspect(result) =~ "outside threads"
+    end
   end
 end

@@ -663,14 +663,12 @@ defmodule Aqua.Providers.ThreadsTest do
     refute words =~ "Other people's"
   end
 
-  test "a member's values reach the model inside the outside frame: threads.state and card.read are outside words" do
-    for {tool, action} <- [{"threads", "state"}, {"threads", "read"}, {"card", "read"}] do
+  test "a member's words reach the model inside the outside frame: every answer of threads, the list among them, and of card is outside" do
+    for action <- ~w(list read search state page put),
+        {tool, action} <- [{"threads", action}, {"card", action}] do
       call = %Aqua.Loop.Binding.Call{kind: :catalog, tool: tool, action: action, args: %{}}
       assert Aqua.Loop.Policy.answer_of(call) == :outside, "#{tool}.#{action}"
     end
-
-    call = %Aqua.Loop.Binding.Call{kind: :catalog, tool: "threads", action: "list", args: %{}}
-    assert Aqua.Loop.Policy.answer_of(call) == :own
   end
 
   test "page, state and put are the soul's own step's alone: a crew member's turn, a page's step, a reagent's run and no turn are refused, the thread unchanged",
@@ -1294,4 +1292,5 @@ defmodule Aqua.Providers.ThreadsTest do
     assert text =~ ~r/\nRae: plan\?\n\(unread\) Otto: ship friday$/
     refute text =~ "Book the hall"
   end
+
 end
