@@ -91,12 +91,32 @@ func TestTheVersionIsTheFirstWordThatBeginsWithThreeNumbers(t *testing.T) {
 		"Tip: start it with `agent`\n2026.12.05-a598c04": "2026.12.05-a598c04",
 		"Usage: claude [options]\n":                      "",
 		"1.5 is not three numbers":                       "",
-		// A terminal's sequences and control characters are no part of it.
-		"\x1b[1m2.1.337\x1b[0m (Claude Code)\n":          "2.1.337",
-		"2.1.337\x1b[31m-red\x1b[0m\x07 (Claude Code)\n": "2.1.337-red",
+		// A word holding a terminal's sequence is no version.
+		"\x1b[1m2.1.337\x1b[0m (Claude Code)\n":          "",
+		"2.1.337\x1b[31m-red\x1b[0m\x07 (Claude Code)\n": "",
 	} {
 		if got := ReadVersion([]byte(output)); got != want {
 			t.Errorf("%q reads %q, not %q", output, got, want)
+		}
+	}
+}
+
+// A version is the vector's grammar or none: its pattern is the vector's,
+// each valid word reads as itself and each invalid one as no version, an
+// address or a control character in it included.
+func TestAVersionIsTheVectorsGrammarOrNothing(t *testing.T) {
+	v := loadWireVectors(t).ProgramVersion
+	if versionWord.String() != v.Pattern || maxVersionBytes != v.MaxBytes || len(v.Valid) == 0 || len(v.Invalid) == 0 {
+		t.Errorf("the version's grammar is the vector's: %q of %d bytes, not %q of %d", versionWord.String(), maxVersionBytes, v.Pattern, v.MaxBytes)
+	}
+	for _, word := range v.Valid {
+		if got := ReadVersion([]byte(word)); got != word {
+			t.Errorf("%q reads %q, not itself", word, got)
+		}
+	}
+	for _, word := range v.Invalid {
+		if got := ReadVersion([]byte(word)); got != "" {
+			t.Errorf("%q reads %q, not as no version", word, got)
 		}
 	}
 }
@@ -298,6 +318,24 @@ func TestAFailingUpdaterIsRefusedWithItsLastWords(t *testing.T) {
 	}
 	if len(reason) > MaxDetailBytes || strings.Contains(reason, "line 0 of") {
 		t.Fatalf("cut to the wire's detail bound from its end: %d bytes", len(reason))
+	}
+}
+
+// The installer's and the updater's last words reach their refusal as
+// plain text, a terminal's colours taken out on that path too.
+func TestAFailingInstallerOrUpdaterIsRefusedInPlainWords(t *testing.T) {
+	const fail = `printf '\033[31mquota\033[0m exhausted\n' >&2; exit 1`
+	for _, installed := range []bool{false, true} {
+		home := scratchHome(t)
+		want := "Stand-in's installer failed: quota exhausted"
+		if installed {
+			put(t, home, ".local/bin/standin", "2.1.323")
+			want = "Stand-in's updater failed: quota exhausted"
+		}
+		got := update(t, program("standin", fail, fail, [3]int{1, 0, 0}), []string{"standin"}, home)
+		if got["t"] != "refused" || got["reason"] != want {
+			t.Errorf("refused with the plain words, %q: %q", want, got)
+		}
 	}
 }
 

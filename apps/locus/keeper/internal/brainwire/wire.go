@@ -26,7 +26,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -250,32 +249,52 @@ func UntilWords(resets int64) string {
 // Reason is the text of a refusal or a turn's error: the driver's one-line
 // `kind`, then the program's own words, its output's last lines, after a
 // colon; the kind alone, ended, when the program said nothing. The words
-// are plain text (plain), kept from their end, where a program says why it
-// stopped, and the whole is at most MaxDetailBytes bytes. A cut never
-// splits a word: the words the bound reaches into are kept from the next
-// word's start, after cutMark. The driver cannot mask a credential and the
-// holder knows one by its head, so a cut credential is left out whole,
-// never kept without its head. Text that is not UTF-8 reads with each
-// stray byte as U+FFFD.
+// are plain text (plain) and the whole, cutMark included, is at most
+// MaxDetailBytes bytes. Text that is not UTF-8 reads with each stray byte
+// as U+FFFD.
 func Reason(kind string, words []byte) string {
+	return reasonWithin(kind, words, MaxDetailBytes)
+}
+
+// reasonWithin is Reason held to `bound` bytes. The driver cannot mask a
+// credential and the holder knows one by its head, so no cut takes a head
+// and leaves its value. Words past the bound lose whole units from their
+// start, where a program says least about why it stopped: a unit is a line
+// with its continuations, each line after it that begins with a space or a
+// tab or is blank (a folded header's value among them). cutMark then stands
+// on a line of its own where the units stood. When the one last unit alone
+// is past the bound, it keeps its start and loses its end, cut between two
+// characters, cutMark at the end: a value cut at its tail still follows its
+// head. The wire's vector holds examples (its "reason_cut").
+func reasonWithin(kind string, words []byte, bound int) string {
 	text := strings.TrimSpace(plain(strings.ToValidUTF8(string(words), "\uFFFD")))
 	if text == "" {
 		return kind + "."
 	}
 	lead := kind + ": "
-	if room := MaxDetailBytes - len(lead); len(text) > room {
-		cut := len(text) - room + len(cutMark)
-		if before, _ := utf8.DecodeLastRuneInString(text[:cut]); !unicode.IsSpace(before) {
-			// The cut is inside a word, which goes whole.
-			if next := strings.IndexFunc(text[cut:], unicode.IsSpace); next < 0 {
-				cut = len(text)
-			} else {
-				cut += next
-			}
-		}
-		text = cutMark + strings.TrimLeftFunc(text[cut:], unicode.IsSpace)
+	room := bound - len(lead)
+	if len(text) <= room {
+		return lead + text
 	}
-	return lead + text
+	last := 0
+	for i := 1; i < len(text); i++ {
+		if text[i-1] != '\n' || text[i] == ' ' || text[i] == '\t' || text[i] == '\n' {
+			continue
+		}
+		if len(text)-i <= room-len(cutMark)-1 {
+			return lead + cutMark + "\n" + text[i:]
+		}
+		last = i
+	}
+	if last > 0 {
+		lead, room = lead+cutMark+"\n", room-len(cutMark)-1
+	}
+	text = text[last:]
+	cut := max(room-len(cutMark), 0)
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return lead + text[:cut] + cutMark
 }
 
 // cutMark stands in a reason for the words a cut left out.
