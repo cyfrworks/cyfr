@@ -79,6 +79,9 @@ defmodule PrismWeb.RegistryLive do
       |> assign(:error, nil)
       |> assign(:deprecate_pending, nil)
       |> assign(:yank_pending, nil)
+      # What the open Deprecate or Yank sheet says of its refusal, inside
+      # itself: a page's flash stands behind an open sheet.
+      |> assign(:sheet_error, nil)
       # What a change is sent for (a reference, a token id, a member's
       # handle), until the registry answers.
       |> assign(:acting, nil)
@@ -124,19 +127,19 @@ defmodule PrismWeb.RegistryLive do
       do: {:noreply, socket}
 
   def handle_event("open-deprecate", %{"reference" => reference}, socket) do
-    {:noreply, assign(socket, :deprecate_pending, reference)}
+    {:noreply, assign(socket, deprecate_pending: reference, sheet_error: nil)}
   end
 
   def handle_event("close-deprecate", _params, socket) do
-    {:noreply, assign(socket, :deprecate_pending, nil)}
+    {:noreply, assign(socket, deprecate_pending: nil, sheet_error: nil)}
   end
 
   def handle_event("open-yank", %{"reference" => reference}, socket) do
-    {:noreply, assign(socket, :yank_pending, reference)}
+    {:noreply, assign(socket, yank_pending: reference, sheet_error: nil)}
   end
 
   def handle_event("close-yank", _params, socket) do
-    {:noreply, assign(socket, :yank_pending, nil)}
+    {:noreply, assign(socket, yank_pending: nil, sheet_error: nil)}
   end
 
   # ---- Appeal flow ----
@@ -301,14 +304,18 @@ defmodule PrismWeb.RegistryLive do
 
     cond do
       !is_binary(reference) or reference == "" ->
-        {:noreply, put_flash(socket, :error, "No entry selected for deprecation.")}
+        {:noreply, assign(socket, :sheet_error, "No entry selected for deprecation.")}
 
       reason == "" ->
-        {:noreply, put_flash(socket, :error, "Deprecate requires a reason.")}
+        {:noreply, assign(socket, :sheet_error, "Deprecate requires a reason.")}
 
       true ->
         args = %{"reference" => reference, "reason" => reason}
-        {:noreply, act(socket, :deprecate, reference, "entry/deprecate", args)}
+
+        {:noreply,
+         socket
+         |> assign(:sheet_error, nil)
+         |> act(:deprecate, reference, "entry/deprecate", args)}
     end
   end
 
@@ -317,11 +324,11 @@ defmodule PrismWeb.RegistryLive do
     reason = Map.get(params, "reason", "") |> String.trim()
 
     if !is_binary(reference) or reference == "" do
-      {:noreply, put_flash(socket, :error, "No entry selected for yank.")}
+      {:noreply, assign(socket, :sheet_error, "No entry selected for yank.")}
     else
       args = %{"reference" => reference}
       args = if reason == "", do: args, else: Map.put(args, "reason", reason)
-      {:noreply, act(socket, :yank, reference, "entry/yank", args)}
+      {:noreply, socket |> assign(:sheet_error, nil) |> act(:yank, reference, "entry/yank", args)}
     end
   end
 
@@ -412,8 +419,21 @@ defmodule PrismWeb.RegistryLive do
     |> load_managed()
   end
 
-  defp acted(socket, act, _reference, {:error, err}),
-    do: put_flash(socket, :error, "#{failed(act)} failed: #{error_message(err)}")
+  # A sheet still open on the reference it sent says the refusal inside
+  # itself; closed meanwhile, the page's flash says it.
+  defp acted(socket, act, reference, {:error, err}) do
+    said = "#{failed(act)} failed: #{error_message(err)}"
+
+    if sheet_open?(socket, act, reference),
+      do: assign(socket, :sheet_error, said),
+      else: put_flash(socket, :error, said)
+  end
+
+  defp sheet_open?(socket, :deprecate, reference),
+    do: socket.assigns.deprecate_pending == reference
+
+  defp sheet_open?(socket, :yank, reference), do: socket.assigns.yank_pending == reference
+  defp sheet_open?(_socket, _act, _reference), do: false
 
   # The ask of a destroying act, in its owner's declared words: the title
   # followed by the name of what goes, and the sentence. The namespace
@@ -1134,6 +1154,15 @@ defmodule PrismWeb.RegistryLive do
               Reversible by re-publishing a fresh version.
             </p>
           </div>
+          <div
+            :if={@sheet_error}
+            id="yank-error"
+            class="rounded-lg border border-red-900/40 bg-red-950/20 p-3 text-xs text-red-300"
+            role="alert"
+          >
+            <.said_line id="yank-error" line={@sheet_error} />
+          </div>
+
           <form phx-submit="yank" class="space-y-3">
             <input type="hidden" name="reference" value={@yank_pending} />
             <div>
@@ -1241,6 +1270,15 @@ defmodule PrismWeb.RegistryLive do
               to migrate. Reversible by re-publishing a fresh version.
             </p>
           </div>
+          <div
+            :if={@sheet_error}
+            id="deprecate-error"
+            class="rounded-lg border border-red-900/40 bg-red-950/20 p-3 text-xs text-red-300"
+            role="alert"
+          >
+            <.said_line id="deprecate-error" line={@sheet_error} />
+          </div>
+
           <form phx-submit="deprecate" class="space-y-3">
             <input type="hidden" name="reference" value={@deprecate_pending} />
             <div>
