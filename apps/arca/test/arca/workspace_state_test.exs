@@ -222,6 +222,59 @@ defmodule Arca.WorkspaceStateTest do
       finish!(a, start!(a, call))
       assert state(a, w) == "done"
     end
+
+    test "a page's call is known by what it is, not by who wrote it: one the person wrote " <>
+           "before a further opening is refused leaves that refusal's Error and its report",
+         %{actor: a, daily: d, w: w, t: t} do
+      finish!(a, t)
+      f = open_again!(a, d, w)
+      finish!(a, start!(a, page_call!(a, w, "person")))
+
+      {:ok, _} =
+        TurnStorage.refuse_opening(a, w.id, f.id, %{
+          person_id: a.user_id,
+          origin: "interactive",
+          summary: "cannot start"
+        })
+
+      assert state(a, w) == "error"
+      assert [%{snapshot: %{"outcome" => "error", "opening_id" => id}}] = reports(a)
+      assert id == f.id
+    end
+  end
+
+  describe "the reach reads the room's newest work, as the rule defines it" do
+    test "a page's call after the newest turn leaves that turn the workspace thread's cause",
+         %{actor: a, w: w, t: t} do
+      finish!(a, t)
+      next = start!(a, person_turn!(a, w))
+      {:ok, _} = report(a, next)
+      finish!(a, next)
+      assert TurnStorage.workspace_cause(a, w.id) == {:ok, {:turn, next.id}}
+
+      finish!(a, start!(a, page_call!(a, w, "aqua")))
+      assert state(a, w) == "done"
+      assert TurnStorage.workspace_cause(a, w.id) == {:ok, {:turn, next.id}}
+    end
+
+    test "a further opening refused after the newest turn is the cause its wait reads",
+         %{actor: a, daily: d, w: w, t: t} do
+      finish!(a, t)
+      f = open_again!(a, d, w)
+
+      {:ok, _} =
+        TurnStorage.refuse_opening(a, w.id, f.id, %{
+          person_id: a.user_id,
+          origin: "interactive",
+          summary: "cannot start"
+        })
+
+      assert {:ok, %{state: "error", waits_since: %DateTime{}}} =
+               TurnStorage.nudge_view(a, w.id, 1)
+
+      assert {:ok, {:opening, %{id: id}}} = TurnStorage.workspace_cause(a, w.id)
+      assert id == f.id
+    end
   end
 
   describe "every writer of a row the rule reads settles the room" do
@@ -409,6 +462,22 @@ defmodule Arca.WorkspaceStateTest do
     do: {:ok, _} = finish(a, t, "cancelled", %{ended_by: :person, error: "stopped"})
 
   defp parent!(a, _w, t, :plain), do: finish!(a, t)
+
+  # A page's call in `w`, written under `sender`, and the turn it opens.
+  defp page_call!(a, w, sender) do
+    {:ok, %{turn: call}} =
+      TurnStorage.accept_message(a, w.id, %{
+        message: %{
+          author: if(sender == "person", do: a.user_id, else: Prima.Author.agent()),
+          sent_by: sender,
+          kind: "page_call",
+          content: "refresh"
+        },
+        turn: %{agent: "aqua", requested_by: a.user_id, origin: :interactive}
+      })
+
+    call
+  end
 
   # Aqua's card that asks the person, put while P runs.
   defp card!(a, t) do

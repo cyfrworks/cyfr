@@ -1265,17 +1265,19 @@ defmodule Arca.TurnStorage do
 
   # Whether `opening` is no longer the workspace thread's newest word,
   # read in the caller's locking transaction, in the thread's own
-  # serialized order and by no clock: a person's post or a further opening
-  # stands after it in the thread's sequence, or a turn of its room
-  # recorded how it ended the work at or after its position (`ended_seq`).
+  # serialized order and by no clock: new work (`new_work/2`) or a further
+  # opening stands after it in the thread's sequence, or a turn of its
+  # room recorded how it ended the work at or after its position
+  # (`ended_seq`). A page's call is neither, whoever wrote it.
   # arca:db-raise-ok inside the caller's transaction
   defp moved_past?(athanor_id, %Thread{id: workspace_id}, %Message{} = opening) do
-    Arca.Repo.exists?(
-      from(m in Message,
-        where: m.athanor_id == ^athanor_id and m.thread_id == ^workspace_id,
-        where: m.seq > ^opening.seq and (m.kind == "opening" or m.sent_by == "person")
-      )
-    ) or
+    Arca.Repo.exists?(from(m in new_work(athanor_id, workspace_id), where: m.seq > ^opening.seq)) or
+      Arca.Repo.exists?(
+        from(m in Message,
+          where: m.athanor_id == ^athanor_id and m.thread_id == ^workspace_id,
+          where: m.seq > ^opening.seq and m.kind == "opening"
+        )
+      ) or
       Arca.Repo.exists?(
         from(t in room_turns(athanor_id, room_threads(athanor_id, workspace_id)),
           where: t.ended_seq >= ^opening.seq
@@ -1452,16 +1454,22 @@ defmodule Arca.TurnStorage do
   defp rank("stopped"), do: 2
   defp rank("done"), do: 1
 
-  # Where the room's window opens: its newest row of new work, a person's
-  # post or opening (a page's call is none), or its start.
+  # Where the room's window opens: its newest row of new work
+  # (`new_work/2`), or its start.
   # arca:db-raise-ok inside the caller's transaction
   defp window(athanor_id, room_id) do
+    from(m in new_work(athanor_id, room_id), select: coalesce(max(m.seq), 0))
+    |> Arca.Repo.one()
+  end
+
+  # The room's rows of new work, known by what each row is: a person's post
+  # or opening. Aqua's opening is none, and a page's call is none whoever
+  # wrote it.
+  defp new_work(athanor_id, room_id) do
     from(m in Message,
       where: m.athanor_id == ^athanor_id and m.thread_id == ^room_id,
-      where: m.sent_by == "person" and m.kind in ["text", "opening"],
-      select: coalesce(max(m.seq), 0)
+      where: m.sent_by == "person" and m.kind in ["text", "opening"]
     )
-    |> Arca.Repo.one()
   end
 
   # The room's position: the workspace thread's highest `seq`.
@@ -1559,8 +1567,10 @@ defmodule Arca.TurnStorage do
   end
 
   # The turns of a room's `threads` that no page's call in any of them
-  # opened (`page_call`): such a turn asks no model, and is neither work
-  # of the room's (`work!/3`) nor activity there (`quiet?/3`).
+  # opened (`page_call`): the one definition of a turn that is work, which
+  # the room's one read (`room!/3`), its quiet (`quiet?/3`) and a
+  # workspace thread's cause (`workspace_cause/2`) each read. A page's
+  # call asks no model and is none of them.
   defp room_turns(athanor_id, threads) do
     pages =
       from(m in Message,
@@ -2345,37 +2355,37 @@ defmodule Arca.TurnStorage do
 
   @doc """
   What a workspace thread's work continues (`Aqua.Tape.reach/2`): its
-  newest turn, `{:turn, id}`, or, with no turn yet, as when its opening
-  was refused, its newest opening row, `{:opening, row}`. A workspace
-  thread the athanor does not hold, or one with neither, is not found.
+  newest work in the thread's own order, as the state's rule reads work
+  (`room_turns/2`): a turn no page's call opened, `{:turn, id}`, or an
+  opening no turn took, as one refused or still waiting, `{:opening, row}`.
+  A workspace thread the athanor does not hold, or one with neither, is
+  not found.
   """
   @spec workspace_cause(Prima.Actor.t(), String.t()) ::
           {:ok, {:turn, String.t()} | {:opening, Message.t()}} | {:error, term()}
   def workspace_cause(%Prima.Actor{athanor_id: athanor_id} = actor, workspace_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(workspace_id) do
     Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.workspace_cause", fn ->
-      turn =
-        from(t in Turn,
-          where: t.athanor_id == ^athanor_id and t.thread_id == ^workspace_id,
-          order_by: [desc: t.id],
-          limit: 1,
-          select: t.id
+      thread =
+        from(c in Thread,
+          where: c.athanor_id == ^athanor_id and c.id == ^workspace_id,
+          select: c.id
         )
-        |> Arca.Repo.one()
 
-      opening = fn ->
-        from(m in Message,
-          where: m.athanor_id == ^athanor_id and m.thread_id == ^workspace_id,
-          where: m.kind == "opening",
-          order_by: [desc: m.seq],
-          limit: 1
-        )
-        |> Arca.Repo.one()
-      end
-
-      case turn || opening.() do
-        id when is_binary(id) -> {:ok, {:turn, id}}
-        %Message{} = row -> {:ok, {:opening, row}}
+      # A turn's row is the message that opened it, in the thread's order.
+      from(m in Message,
+        left_join: t in subquery(room_turns(athanor_id, thread)),
+        on: t.message_id == m.id,
+        where: m.athanor_id == ^athanor_id and m.thread_id == ^workspace_id,
+        where: not is_nil(t.id) or (m.kind == "opening" and is_nil(m.turn_id)),
+        order_by: [desc: m.seq],
+        limit: 1,
+        select: {t.id, m}
+      )
+      |> Arca.Repo.one()
+      |> case do
+        {id, _row} when is_binary(id) -> {:ok, {:turn, id}}
+        {nil, %Message{} = row} -> {:ok, {:opening, row}}
         nil -> {:error, :not_found}
       end
     end)

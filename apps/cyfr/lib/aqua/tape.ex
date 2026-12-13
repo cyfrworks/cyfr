@@ -1232,8 +1232,9 @@ defmodule Aqua.Tape do
     * `{:request, row}`: a crew request's, its asking turn's (`from_turn`);
     * `{:opening, row}`: a workspace thread's opening's, the turn that
       opened it, or beside no chat for one a person opened themself;
-    * `{:workspace, id}`: a workspace thread's, its newest turn's, or with
-      none yet its newest opening's.
+    * `{:workspace, id}`: a workspace thread's, its newest work's as the
+      state's rule reads work (`Arca.TurnStorage.workspace_cause/2`): a
+      turn's, or an opening's no turn took.
 
   A cause that cannot be read, or names none of these, is an error: the
   send it was for is refused or held, never sent unbound.
