@@ -2337,13 +2337,16 @@ defmodule PrismWeb.AquaPanelLiveTest do
     row
   end
 
-  test "the button sums today's unread posts and the External threads with unread lines: a post raises it, and showing today's thread takes today's away",
+  test "the button counts Aqua's new posts and the chats' new lines apart: a post raises Aqua's, and showing today's thread takes today's away",
        %{conn: conn, me: me} do
     view = desktop!(conn)
     panel = child!(view, "aqua-panel")
     today = today!(me)
-    # The setup's External thread holds a line the person has not read.
-    assert has_element?(panel, "#aqua-panel-unread", "1")
+    # The setup's External thread holds a line the person has not read:
+    # the chats' count, and nothing of Aqua's.
+    assert has_element?(panel, "#aqua-panel-chat-unread", "1")
+    assert has_element?(panel, ~s(#aqua-panel-chat-unread[aria-label="1 new in your chats"]))
+    refute has_element?(panel, "#aqua-panel-unread")
 
     # A post on an earlier day's thread is not today's.
     {:ok, earlier} = Threads.daily(Sanctum.Context.actor(me), Date.add(today.day, -1))
@@ -2352,19 +2355,24 @@ defmodule PrismWeb.AquaPanelLiveTest do
     post = fire!(me, today, "Evening brief")
 
     wait_until(
-      fn -> has_element?(panel, "#aqua-panel-unread", "3") end,
+      fn -> has_element?(panel, "#aqua-panel-unread", "2") end,
       5_000,
       "today's two posts counted on the button"
     )
+
+    assert has_element?(panel, ~s(#aqua-panel-unread[aria-label="2 new from Aqua"]))
+    assert has_element?(panel, "#aqua-panel-chat-unread", "1")
 
     {panel, _html} = open_panel(view)
     on_thread!(child!(panel, "aqua-panel-pane"), today.id)
 
     wait_until(
-      fn -> has_element?(panel, "#aqua-panel-unread", "1") end,
+      fn -> render(panel) && not has_element?(panel, "#aqua-panel-unread") end,
       5_000,
       "today's count cleared once today's thread is shown"
     )
+
+    assert has_element?(panel, "#aqua-panel-chat-unread", "1")
 
     assert {:ok, %{read_seq: seq}} = Threads.get(Sanctum.Context.actor(me), today.id)
     assert seq == post.seq
@@ -3745,6 +3753,97 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # Who sees whom on a CYFR: a person in a session sees everyone
+    # admitted to it under People, by name alone, and messages any of
+    # them, sharing a thread with them or not.
+    test "People lists everyone admitted to this CYFR by name, and Message opens a pair with one who shares no thread yet",
+         %{conn: conn, user: user} do
+      newcomer = test_user(%{name: "Wren #{System.unique_integer([:positive])}"})
+      name = Sanctum.Tenancy.Users.public_name(instance(), newcomer.user_id)
+      button = ~s(#aqua-panel-people button[phx-value-user-id="#{newcomer.user_id}"])
+      {panel, _html} = open_panel(desktop!(conn))
+
+      assert has_element?(panel, button <> ~s([title="Message #{name}"]), name)
+      refute has_element?(panel, ~s(#aqua-panel-people button[phx-value-user-id="#{user.user_id}"]))
+
+      panel |> element(button) |> render_click()
+
+      {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
+      assert [pair] = for(%{kind: "pair"} = thread <- threads, do: thread)
+      assert pair.with.user_id == newcomer.user_id
+      external!(panel, pair)
+      assert has_element?(panel, "#aqua-panel-external-name", name)
+      assert has_element?(panel, "#shared-thread-#{pair.id}", name)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # The one name: two places of one title read apart by their other
+    # people and their day, the same in the list and the panel's title.
+    test "two places of one title read apart by their people and day, in the list and the panel's title",
+         %{conn: conn, user: user} do
+      n = System.unique_integer([:positive])
+
+      places =
+        for who <- ["Oren #{n}", "Pell #{n}"] do
+          person = test_user(%{name: who})
+
+          {:ok, place} =
+            Sanctum.SharedThreads.create(instance(), user.user_id, "Studio week planning")
+
+          {:ok, :added} =
+            Sanctum.SharedThreads.add(instance(), user.user_id, place.id,
+              user_id: person.user_id
+            )
+
+          {place, "Studio week planning, with #{who}, made " <>
+             Calendar.strftime(place.created_at, "%-d %B")}
+        end
+
+      {panel, _html} = open_panel(desktop!(conn))
+
+      for {place, name} <- places do
+        assert has_element?(panel, "#shared-thread-#{place.id}", name)
+      end
+
+      [{place, name} | _] = places
+      panel |> element("#shared-thread-#{place.id} button") |> render_click()
+      external!(panel, place)
+      assert has_element?(panel, "#aqua-panel-external-name", name)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Every chat archived: the list says so and offers the whole list,
+    # never that the person shares no thread with anyone.
+    test "with every chat archived the list says No active chats and offers All threads",
+         %{conn: conn, user: user, team: team} do
+      {:ok, _} = Sanctum.SharedThreads.archive(instance(), user.user_id, team.id)
+      {panel, _html} = open_panel(desktop!(conn))
+
+      assert has_element?(panel, "#aqua-panel-external", "No active chats")
+      refute render(panel) =~ "You share no thread with anyone yet."
+
+      panel |> element("#aqua-panel-external button", "All threads") |> render_click()
+      assert has_element?(panel, "#aqua-panel-threads")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A pair's tag says who else can read it.
+    test "a pair's DM tag says the machine's operator can read it", %{conn: conn, user: user, other: other} do
+      {:ok, pair} = Sanctum.SharedThreads.pair(instance(), user.user_id, other.user_id)
+      {panel, _html} = open_panel(desktop!(conn))
+
+      assert has_element?(
+               panel,
+               ~s(#shared-thread-#{pair.id} [title="Direct message. Whoever runs the machine this CYFR runs on can read it."]),
+               "DM"
+             )
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "a refused pair, a thread the person does not sit in and a name that is no name each say so",
          %{conn: conn, user: user} do
       stranger = test_user()
@@ -3752,10 +3851,15 @@ defmodule PrismWeb.AquaPanelLiveTest do
       {:ok, theirs} =
         Sanctum.SharedThreads.create(instance(), stranger.user_id, "Theirs #{stranger.namespace}")
 
+      denied = test_user()
+      {:ok, row} = Sanctum.Tenancy.Users.get(instance(), denied.user_id)
+      {:ok, _denied} = Sanctum.Tenancy.Users.deny(instance(), row)
+
       {panel, _html} = open_panel(desktop!(conn))
       refute has_element?(panel, "#shared-thread-" <> theirs.id)
+      refute has_element?(panel, ~s(#aqua-panel-people [phx-value-user-id="#{denied.user_id}"]))
 
-      render_click(panel, "open_dm", %{"user-id" => stranger.user_id})
+      render_click(panel, "open_dm", %{"user-id" => denied.user_id})
       assert has_element?(panel, "#aqua-panel-error", "Could not open a pair: ")
 
       render_click(panel, "open_shared", %{"id" => theirs.id})
@@ -3934,7 +4038,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
         panel = child!(desktop!(conn), "aqua-panel")
 
         assert has_element?(panel, "#aqua-panel-error", "Your shared threads could not be read")
-        refute render(panel) =~ "You share no thread with anyone yet."
+        refute render(panel) =~ "No active chats"
       after
         Arca.Repo.query!("ALTER TABLE thread_members_gone RENAME TO thread_members")
       end
@@ -3943,7 +4047,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       own = Sanctum.Test.People.athanor!(loner.user_id)
       hold_fill!(own)
       panel = child!(desktop!(log_in_user(build_conn(), loner, athanor_id: own.id)), "aqua-panel")
-      assert has_element?(panel, "#aqua-panel-external", "You share no thread with anyone yet.")
+      assert has_element?(panel, "#aqua-panel-external", "No active chats")
 
       Cyfr.Test.Sandbox.end_views()
     end

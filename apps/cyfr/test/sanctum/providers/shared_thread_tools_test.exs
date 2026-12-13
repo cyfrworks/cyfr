@@ -13,7 +13,7 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
   alias Sanctum.Context
   alias Sanctum.Refusals
 
-  @actions ~w(create pair get list rename archive unarchive leave people tell_aqua add remove withdraw post messages attach)
+  @actions ~w(create pair get list rename archive unarchive leave people people_here tell_aqua add remove withdraw post messages attach)
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -97,6 +97,40 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
              call(a, %{"action" => "tell_aqua", "thread" => thread.id})
   end
 
+  # Who sees whom on a CYFR: the people admitted to it are read by a
+  # person in a session alone, by name, never by a key, a page's frame or
+  # a turn.
+  test "people_here names the people on this CYFR to a person in a session, and is refused " <>
+         "to a frame's context and to an in-chain caller",
+       %{alice: alice, bob: bob} do
+    a = ctx(alice)
+    args = %{"action" => "people_here"}
+
+    assert {:ok, %{people: people, count: count}} = call(a, args)
+    assert count == length(people)
+    assert %{user_id: ^bob, name: _} = Enum.find(people, &(&1.user_id == bob))
+    refute Enum.any?(people, &(&1.user_id == alice))
+
+    framed =
+      Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
+        user_id: alice,
+        athanor_id: Sanctum.TestContext.athanor_id(),
+        provider: "github",
+        permissions: [:*],
+        scope: :athanor,
+        auth_method: :session,
+        authenticated: true,
+        frame_credential: "frc_page"
+      )
+
+    assert {:error, reason} = call(framed, args)
+    assert Refusals.render(reason) =~ "person's own read"
+
+    assert {:error, _refused} =
+             Sanctum.Gate.call_in_chain("shared_thread", a, args, %Prima.Authority{}, [])
+  end
+
   test "an API key is refused for every action", %{alice: alice, bob: bob} do
     a = ctx(alice)
     thread = thread!(a)
@@ -115,6 +149,7 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
       "unarchive" => t,
       "leave" => t,
       "people" => t,
+      "people_here" => %{},
       "tell_aqua" => Map.put(t, "on", true),
       "add" => Map.put(t, "user_id", bob),
       "remove" => Map.put(t, "user_id", alice),
@@ -296,12 +331,15 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
 
     assert Refusals.render(reason) =~ "not found"
 
-    # A stranger is not paired with, and no one pairs with themselves.
-    assert {:error, {:shared_thread, :not_together} = reason} =
-             call(c, %{"action" => "pair", "user" => alice})
+    # An id no one admitted holds is not paired with, and no one pairs
+    # with themselves.
+    assert {:error, {:shared_thread, :not_admitted} = reason} =
+             call(c, %{
+               "action" => "pair",
+               "user" => Prima.UUID7.generate_id(Prima.PersonId.prefix())
+             })
 
-    assert Refusals.render(reason) ==
-             "You can only pair with someone you already share a thread with"
+    assert Refusals.render(reason) == "You can only pair with someone on this CYFR"
 
     assert {:error, {:shared_thread, :self} = reason} =
              call(a, %{"action" => "pair", "user" => alice})

@@ -247,28 +247,35 @@ defmodule Sanctum.SharedThreadsTest do
       assert {:ok, %{archived_by_you: true}} = SharedThreads.get(instance(), alice, id)
     end
 
-    test "is refused for oneself and for two who share no active thread",
-         %{alice: alice, bob: bob, carol: carol} do
-      thread = thread!(alice) |> seated!(alice, [bob])
+    # Who may start a pair with whom: any two people admitted to this
+    # CYFR, whether or not they sit together anywhere; never oneself, an
+    # id no one holds or a person denied here.
+    test "is made for two admitted people who share no thread, and refused for oneself, an " <>
+           "id no one holds and a person denied here",
+         %{alice: alice, carol: carol, dave: dave} do
+      assert {:ok, %{kind: "pair", with: %{user_id: ^carol}} = pair} =
+               SharedThreads.pair(instance(), alice, carol)
+
+      assert Enum.sort(seated_ids(alice, pair)) == Enum.sort([alice, carol])
 
       assert {:error, {:shared_thread, :self}} = SharedThreads.pair(instance(), alice, alice)
 
-      assert {:error, {:shared_thread, :not_together}} =
-               SharedThreads.pair(instance(), alice, carol)
-
-      # An id no one holds answers as a stranger does.
-      assert {:error, {:shared_thread, :not_together}} =
+      # An id no one holds answers as a person not admitted does.
+      assert {:error, {:shared_thread, :not_admitted}} =
                SharedThreads.pair(
                  instance(),
                  alice,
                  Prima.UUID7.generate_id(Prima.PersonId.prefix())
                )
 
-      # A closed thread brings no one together.
-      close!(thread.id)
+      {:ok, denied} = Sanctum.Tenancy.Users.get(instance(), dave)
+      {:ok, _denied} = Sanctum.Tenancy.Users.deny(instance(), denied)
 
-      assert {:error, {:shared_thread, :not_together}} =
-               SharedThreads.pair(instance(), alice, bob)
+      assert {:error, {:shared_thread, :not_admitted}} =
+               SharedThreads.pair(instance(), alice, dave)
+
+      assert {:error, {:shared_thread, :not_admitted}} =
+               SharedThreads.pair(instance(), dave, alice)
     end
 
     test "max_pairs_per_person refuses a new pair when either person is at the cap",
@@ -501,6 +508,62 @@ defmodule Sanctum.SharedThreadsTest do
       assert Users.display_name(instance(), nameless.id) == "nameless@example.com"
       refute inspect(listed) =~ "@example.com"
       refute inspect(listed) =~ "SAID-IN-PLANS"
+    end
+
+    # The one name: a place by its title, and by its title, its other
+    # people and its day where another place its reader sits in holds the
+    # same title; a pair by its other person. A list, a listing and a read
+    # of the thread give the same name.
+    test "a thread's name is its title, with its people and day where the reader sits in " <>
+           "another place of that title, and a pair's is its other person",
+         %{alice: alice, bob: bob, carol: carol} do
+      by_bob = thread!(alice, "Studio") |> seated!(alice, [bob])
+      by_carol = thread!(alice, "Studio") |> seated!(alice, [carol])
+      other = thread!(alice, "Other") |> seated!(alice, [bob])
+      {:ok, pair} = SharedThreads.pair(instance(), alice, carol)
+      day = Calendar.strftime(by_bob.created_at, "%-d %B")
+      [bob_name, carol_name] = for id <- [bob, carol], do: Users.public_name(instance(), id)
+
+      named = %{
+        by_bob.id => "Studio, with #{bob_name}, made #{day}",
+        by_carol.id => "Studio, with #{carol_name}, made #{day}",
+        other.id => "Other",
+        pair.id => carol_name
+      }
+
+      assert {:ok, listed} = SharedThreads.listed(instance(), alice)
+      assert Map.new(listed, &{&1.id, &1.title}) == named
+
+      for id <- Map.keys(named) do
+        assert [{^alice, _, %{title: title}}] = SharedThreads.listings(instance(), id, [alice])
+        assert title == named[id]
+        assert {:ok, %{name: ^title}} = SharedThreads.get(instance(), alice, id)
+      end
+
+      # Bob sits in one Studio alone: his reads it by its title.
+      assert {:ok, %{name: "Studio"}} = SharedThreads.get(instance(), bob, by_bob.id)
+      assert [{^bob, _, %{title: "Studio"}}] = SharedThreads.listings(instance(), by_bob.id, [bob])
+    end
+
+    # Who sees whom on a CYFR: a person reads the names of everyone
+    # admitted to it, never their own, an address or a handle, and never a
+    # person denied here.
+    test "people_here names everyone admitted to this CYFR but the reader, by name alone, and " <>
+           "no one denied here",
+         %{alice: alice, bob: bob, carol: carol, dave: dave} do
+      {:ok, denied} = Users.get(instance(), dave)
+      {:ok, _denied} = Users.deny(instance(), denied)
+
+      assert {:ok, people} = SharedThreads.people_here(instance(), alice)
+      ids = Enum.map(people, & &1.user_id)
+      assert bob in ids and carol in ids
+      refute alice in ids
+      refute dave in ids
+
+      for person <- people, do: assert(Enum.sort(Map.keys(person)) == [:name, :user_id])
+      assert %{name: name} = Enum.find(people, &(&1.user_id == bob))
+      assert name == Users.public_name(instance(), bob)
+      refute inspect(people) =~ "@example.com"
     end
 
     test "listings tells each person, in their own athanor, what they list of the thread now",
@@ -1592,17 +1655,6 @@ defmodule Sanctum.SharedThreadsReadThenWriteTest do
 
     assert {:ok, %{title: "Review", status: "active"}} =
              SharedThreads.get(instance(), alice, thread.id)
-  end
-
-  test "a pair is not made once its two no longer share a thread",
-       %{alice: alice, bob: bob, thread: thread} do
-    pairing = fn -> SharedThreads.pair(instance(), alice, bob) end
-
-    assert {:error, {:shared_thread, :not_together}} =
-             removed_meanwhile(pairing, alice, thread, bob)
-
-    assert {:ok, [%{id: id}]} = SharedThreads.list(instance(), alice)
-    assert id == thread.id
   end
 
   test "a member removed between the seat's read and the read is shown nothing posted after it",
