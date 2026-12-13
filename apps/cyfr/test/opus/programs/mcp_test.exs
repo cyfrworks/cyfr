@@ -468,7 +468,7 @@ defmodule Opus.Programs.McpTest do
       key
     end
 
-    defp listed(ctx), do: ctx |> Sanctum.Visibility.external_tools() |> Enum.map(& &1["name"])
+    defp listed(ctx), do: ctx |> Sanctum.Visibility.external_tools() |> Enum.map(& &1.name)
 
     defp call(ctx, name) do
       Emissary.MCP.Router.dispatch(ctx, %Prima.MCP.Message{
@@ -520,7 +520,8 @@ defmodule Opus.Programs.McpTest do
                {:ok,
                 %{
                   "content" => [%{"type" => "text", "text" => "Unknown tool: github__search"}],
-                  "isError" => true
+                  "isError" => true,
+                  "_meta" => %{Prima.MCP.Protocol.meta_refusal_class_key() => "internal"}
                 }}
     end
   end

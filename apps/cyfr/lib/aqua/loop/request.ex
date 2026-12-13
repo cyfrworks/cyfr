@@ -9,7 +9,8 @@ defmodule Aqua.Loop.Request do
   The tool surface is the member's offered set (`Aqua.Offered`) over the
   tools that exist: a tool is offered when at least one of its actions
   is, and its `action` enum is those actions. A hand keeps the
-  schema the guest offered; a catalog tool keeps its own, but for the
+  schema the guest offered; a catalog tool keeps its own, narrowed to
+  those actions and their arguments alone, but for the
   account an `execution.run` names (`connection`), which lists the apps
   the person's answers let Aqua use named entries for and those names,
   never an entry's id or a value; an outside server's tool rides under
@@ -327,7 +328,8 @@ defmodule Aqua.Loop.Request do
 
   @doc """
   The catalog tools `offered` offers and nothing else: each tool with an
-  offered action, its action enum narrowed to those.
+  offered action, narrowed to those actions (`Prima.Operation.restrict/2`),
+  its parameters naming their arguments alone.
   """
   @spec catalog_tools(map()) :: [tool()]
   def catalog_tools(offered) when is_map(offered) do
@@ -537,27 +539,15 @@ defmodule Aqua.Loop.Request do
     }
   end
 
+  # A catalogued tool narrowed to the actions offered of it
+  # (`Prima.Operation.restrict/2`): only their arguments, as the model's
+  # `parameters`.
   defp catalog_tool(tool, actions) do
-    case Sanctum.Catalog.get_tool(tool) do
-      {:ok, definition} ->
-        schema = definition["inputSchema"] || %{"type" => "object"}
-        properties = Map.get(schema, "properties", %{})
-        action_prop = Map.get(properties, "action", %{"type" => "string"})
-        known = Map.get(action_prop, "enum", actions)
-        kept = Enum.filter(actions, &(&1 in known))
-
-        if kept == [] do
-          nil
-        else
-          %{
-            "name" => tool,
-            "description" => definition["description"] || "",
-            "parameters" => Sanctum.Catalog.restrict_tool(definition, kept)["inputSchema"]
-          }
-        end
-
-      _ ->
-        nil
+    with {:ok, declared} <- Sanctum.Catalog.get_tool(tool),
+         %{} = kept <- Prima.Operation.restrict(declared, actions) do
+      %{"name" => tool, "description" => kept.description, "parameters" => kept.input_schema}
+    else
+      _unknown_or_none_kept -> nil
     end
   end
 

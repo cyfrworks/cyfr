@@ -377,31 +377,13 @@ defmodule Opus.Brain do
 
   @doc """
   A program's own words as CYFR passes them on, in a refusal or a turn's
-  error, to the person's page and the logs: masked first, then held to the
-  wire's detail bound (`Opus.Brain.Wire.max_detail_bytes/0`), whatever the
-  driver sent, cut between two characters with the cut's mark, `…`, inside
-  the bound. Masking first leaves no credential the cut split unmasked.
-
-  Masked, each replaced by `[REDACTED]`:
-
-    * a credential of a shape CYFR issues (`Prima.Sanitizer`);
-    * the value of an `Authorization`, `Proxy-Authorization`, `Cookie` or
-      `Set-Cookie` header, whatever the case and spacing of its name, to
-      the end of its unit: its line and each line after it that begins
-      with a space or a tab, the header's fold;
-    * the word after a `Bearer` or `Basic` word, whatever it is, on its
-      line or across a fold, so "Basic authentication" loses its second
-      word: the price of a rule that misses no token;
-    * a URL's userinfo (`https://[REDACTED]@host`) and each value of its
-      query, a URL running to white space, a double quote or an angle
-      bracket.
-
-  A vendor's own key standing bare in the program's prose has no shape
-  CYFR knows, and passes on as the program wrote it.
+  error, to the person's page and the logs: another party's words
+  (`Prima.Sanitizer.foreign/2`), held to the wire's detail bound
+  (`Opus.Brain.Wire.max_detail_bytes/0`).
   """
   @spec detail(String.t()) :: String.t()
   def detail(text) when is_binary(text) do
-    text |> Prima.Sanitizer.sanitize() |> carriers_masked() |> held(Wire.max_detail_bytes())
+    Prima.Sanitizer.foreign(text, Wire.max_detail_bytes())
   end
 
   @doc "Whether `name` is as long as the wire holds a tool's name to (`Opus.Brain.Wire`)."
@@ -1045,41 +1027,6 @@ defmodule Opus.Brain do
 
   # The holder's way out: its process's close and the owner's release.
   defp way_out, do: Programs.Box.close_timeout_ms() + Programs.Box.release_timeout_ms()
-
-  @redacted Prima.Sanitizer.placeholder()
-  # A named header and its value to the end of its unit: its line and each
-  # line after it that begins with a space or a tab, the header's fold.
-  @header ~r/(\b(?:(?:proxy-)?authorization|set-cookie|cookie)[ \t]*:)(?:[^\r\n]|\r?\n[ \t])+/i
-  # The word after a scheme word, on its line or across a fold.
-  @scheme ~r/\b(bearer|basic)((?:[ \t]*\r?\n)?[ \t]+)\S+/i
-  @url ~r/\b[a-z][a-z0-9+.\-]*:\/\/[^\s"<>]+/i
-  @userinfo ~r/\A([^:]+:\/\/)[^\/?#]*@/
-  @query_value ~r/((?:\A|&)[^=&#]*=)[^&#]+/
-
-  # The carriers of a credential `detail/1` names, in its order: a header's
-  # value first, so a scheme word inside one is masked with it.
-  defp carriers_masked(text) do
-    text
-    |> then(&Regex.replace(@header, &1, "\\1 " <> @redacted))
-    |> then(&Regex.replace(@scheme, &1, "\\1\\2" <> @redacted))
-    |> then(&Regex.replace(@url, &1, fn url -> url_masked(url) end))
-  end
-
-  defp url_masked(url) do
-    case :binary.split(Regex.replace(@userinfo, url, "\\1" <> @redacted <> "@"), "?") do
-      [base, query] -> base <> "?" <> Regex.replace(@query_value, query, "\\1" <> @redacted)
-      [base] -> base
-    end
-  end
-
-  @cut "…"
-
-  defp held(text, max) when byte_size(text) <= max, do: text
-  defp held(text, max), do: whole(binary_part(text, 0, max - byte_size(@cut))) <> @cut
-
-  defp whole(cut) do
-    if String.valid?(cut), do: cut, else: whole(binary_part(cut, 0, byte_size(cut) - 1))
-  end
 
   # A holder of the key is ended, and gone, before a new one starts. It
   # ends only once it has read `binding` itself and found it proves, so

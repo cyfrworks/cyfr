@@ -37,10 +37,9 @@ defmodule Cyfr.DeclaredOperationsTest do
     aqua.skill_update aqua.update browser.turn_off confirmation.cancel confirmation.confirm
     entry.deprecate entry.push entry.yank feed.bind feed.remove layout.arrange layout.edit
     notes.forget notes.keep notes.pin oauth.delete_client pairing.renew pairing.resolve
-    registry.members_add registry.members_remove registry.members_update registry.report
-    registry.tokens_revoke schedule.create schedule.update session.end session.name
-    share.revoke share.set_caps shared_thread.pair thread.attach thread.discard thread.send
-    thread.stop thread.tags thread.today vault.rename vault.revoke vault.set_default
+    registry.members_add registry.members_update schedule.create schedule.update session.end
+    session.name share.revoke share.set_caps shared_thread.pair thread.attach thread.discard
+    thread.send thread.stop thread.tags thread.today vault.rename vault.revoke vault.set_default
     workspace.open
   )
 

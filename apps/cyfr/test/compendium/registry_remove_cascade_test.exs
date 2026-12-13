@@ -229,38 +229,41 @@ defmodule Compendium.RegistryRemoveCascadeTest do
                Arca.CronSchedule.get_feed(Sanctum.Context.actor(ctx), feed.id)
     end
 
-    test "whose removal is refused is logged by its id and reason, and the uninstall completes",
+    # The entry stays until what goes with it is gone: a feed whose
+    # removal is refused is named with why, the reagent stays, and a
+    # second press finds it.
+    test "whose removal is refused is named with why, and the reagent stays for a second press",
          %{ctx: ctx} do
       publish!(ctx, "cascade-fenced", "1.0.0")
 
       slot = claimant!()
       feed = feed!(ctx, "cascade-fenced")
+      shown = registry_shown(ctx, "r:local.cascade-fenced:1.0.0")
 
-      # A successor takes the slot over once the version's bytes are
-      # removed, under the live slot as every unit removal is, and as its
-      # row goes: this member still believes it holds the slot, so only
-      # the feed row's own fenced write refuses.
-      take_over_at_row_delete!(slot)
+      # A successor holds the slot before the press: every fenced write of
+      # this member is refused, the feed's first.
+      take_over!(slot)
 
       log =
         ExUnit.CaptureLog.capture_log(fn ->
-          assert {:ok, _} =
+          assert {:error, {:registrations_kept, [], [%{what: what, why: "not_owner"}]}} =
                    Compendium.Registry.delete(
                      ctx,
                      "cascade-fenced",
                      "1.0.0",
                      "local",
                      "r",
-                     registry_shown(ctx, "r:local.cascade-fenced:1.0.0")
+                     shown
                    )
+
+          assert what == "its feed cascade-fenced"
         end)
 
       assert log =~ "registration #{feed.id} was not removed: not_owner"
       refute log =~ "cascade-secret-arg"
       refute log =~ "Cascade feed label"
 
-      # The reagent is gone; the feed outlives it, and is said.
-      assert {:error, _} = Compendium.Registry.get(ctx, "cascade-fenced", "1.0.0", "local", "r")
+      assert {:ok, _} = Compendium.Registry.get(ctx, "cascade-fenced", "1.0.0", "local", "r")
 
       assert {:ok, %{status: "active"}} =
                Arca.CronSchedule.get_feed(Sanctum.Context.actor(ctx), feed.id)
@@ -310,10 +313,10 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     slot
   end
 
-  # The slot taken over the moment the reagent's row is deleted, in the
-  # deleting process: after the version's bytes are removed, before the
-  # removal reaches the reagent's registrations.
-  defp take_over_at_row_delete!(slot) do
+  # The slot taken over as the shares' revocation commits, in the deleting
+  # process: the removal of the version's bytes, next, verifies the slot
+  # and finds it another member's.
+  defp take_over_after_revocation!(slot) do
     test = self()
     handler = "cascade-takeover-#{System.unique_integer([:positive])}"
     on_exit(fn -> :telemetry.detach(handler) end)
@@ -322,10 +325,21 @@ defmodule Compendium.RegistryRemoveCascadeTest do
       handler,
       [:arca, :repo, :query],
       fn _event, _measurements, meta, _config ->
-        if self() == test and meta[:source] == "entries" and is_binary(meta[:query]) and
-             String.starts_with?(meta[:query], "DELETE") do
-          :telemetry.detach(handler)
-          take_over!(slot)
+        query = meta[:query]
+
+        cond do
+          self() != test or not is_binary(query) ->
+            :ok
+
+          meta[:source] == "shares" and String.starts_with?(query, "UPDATE") ->
+            Process.put(handler, :revoked)
+
+          Process.get(handler) == :revoked and query == "commit" ->
+            :telemetry.detach(handler)
+            take_over!(slot)
+
+          true ->
+            :ok
         end
       end,
       nil
@@ -407,6 +421,365 @@ defmodule Compendium.RegistryRemoveCascadeTest do
              Compendium.Registry.get(ctx, "cascade-twin", "1.0.0", "local", "t")
 
     assert Arca.Test.UnitFixtures.unit_exists?(ctx, tincture, "index.html")
+  end
+
+  @shelf "t:local.shared-shelf:1.0.0"
+
+  # A tincture shared and then uninstalled takes its shares with it: the
+  # removal names each before the person confirms, and the uninstall
+  # revokes them, so a person it was shared with no longer has it listed.
+  test "uninstalling a tincture's last version names its share and revokes it: Shared with you no longer lists it" do
+    %{owner: owner, visitor: visitor} = shelf!()
+    share_id = share_shelf!(owner)
+    assert {:ok, [%{id: ^share_id}]} = Sanctum.Shares.offered(visitor)
+
+    ref = @shelf
+    {:ok, preview} = Compendium.removal_preview(owner, ref)
+    assert %{id: share_id, kind: "share", name: "with everyone"} in preview.related
+
+    assert "Its share with everyone is revoked, so no one visits it through it." in preview.sentences
+
+    assert {:ok, %{removed_with: removed}} = delete(owner, ref, shown(owner, ref))
+    assert %{kind: "share", name: "with everyone"} in removed
+
+    assert {:ok, []} = Sanctum.Shares.offered(visitor)
+  end
+
+  # The press binds what the card showed: a share made between the card
+  # and the press would outlive the tincture as an offer of nothing, so
+  # the removal is refused as changed with nothing taken, and the card
+  # read again names the share.
+  test "a share made after the card refuses the removal as changed, and the card read again names it" do
+    %{owner: owner, visitor: visitor} = shelf!()
+    card = shown(owner, @shelf)
+    assert card["registrations"] == []
+    late = share_shelf!(owner)
+
+    assert {:error, {:conflict, message}} = delete(owner, @shelf, card)
+    assert message =~ "changed since"
+    assert {:ok, _} = Compendium.Registry.get(owner, "shared-shelf", "1.0.0", "local", "t")
+    assert {:ok, [%{id: ^late}]} = Sanctum.Shares.offered(visitor)
+
+    again = shown(owner, @shelf)
+    assert again["registrations"] == [late]
+    assert {:ok, %{removed_with: [%{kind: "share"}]}} = delete(owner, @shelf, again)
+    assert {:ok, []} = Sanctum.Shares.offered(visitor)
+  end
+
+  # The shares go before the entry: a revocation the store refuses
+  # refuses the removal, and the entry and its share stay as they were.
+  test "a share revocation that fails refuses the removal, and the entry and its share stay" do
+    %{owner: owner, visitor: visitor} = shelf!()
+    id = share_shelf!(owner)
+    card = shown(owner, @shelf)
+
+    result =
+      try do
+        Arca.Repo.query!("ALTER TABLE shares RENAME TO shares_away")
+        delete(owner, @shelf, card)
+      after
+        Arca.Repo.query!("ALTER TABLE shares_away RENAME TO shares")
+      end
+
+    assert {:error, message} = result
+    assert message =~ "was not removed"
+    assert message =~ "could not be revoked"
+    assert {:ok, _} = Compendium.Registry.get(owner, "shared-shelf", "1.0.0", "local", "t")
+    assert {:ok, [%{id: ^id}]} = Sanctum.Shares.offered(visitor)
+  end
+
+  # A delete that fails once the shares went says both: the shares it
+  # took, and that the entry stays.
+  test "a delete that fails after the shares went names the shares taken and the entry kept" do
+    %{owner: owner, visitor: visitor} = shelf!()
+    share_shelf!(owner)
+    card = shown(owner, @shelf)
+    slot = claimant!()
+
+    # The slot taken over once the shares' revocation has run, before the
+    # version's bytes are deleted: the delete is refused as not this
+    # member's, with the shares already gone.
+    take_over_after_revocation!(slot)
+    result = delete(owner, @shelf, card)
+
+    assert {:error, message} = result
+    assert message =~ "was not removed"
+    assert message =~ "Already taken: its share with everyone."
+    assert message =~ "ask again to finish"
+    assert {:ok, _} = Compendium.Registry.get(owner, "shared-shelf", "1.0.0", "local", "t")
+    assert {:ok, []} = Sanctum.Shares.offered(visitor)
+  end
+
+  # A share confirmed in the moment after the card's shares were revoked
+  # and before the entry goes is revoked with the entry's row: nothing is
+  # left that a tincture of that reference installed again could wake.
+  test "a share confirmed after the revocation goes with the row, and a reinstall wakes none" do
+    %{owner: owner, visitor: visitor} = shelf!()
+    share_shelf!(owner)
+    card = shown(owner, @shelf)
+    after_commit_of("shares", "UPDATE", fn -> send(self(), {:late, share_shelf!(owner)}) end)
+
+    assert {:ok, %{removed_with: removed}} = delete(owner, @shelf, card)
+    assert_received {:late, late}
+    assert Enum.count(removed, &(&1 == %{kind: "share", name: "with everyone"})) == 2
+    assert {:ok, []} = Sanctum.Shares.offered(visitor)
+
+    reinstall!(owner, "2.0.0")
+    assert {:ok, []} = Sanctum.Shares.offered(visitor)
+    assert {:error, _} = Sanctum.TinctureAccess.get_shared(visitor, late, :active)
+  end
+
+  # The other order: a share confirmed once the entry's row is gone finds
+  # no tincture standing, read in its own transaction, and is refused.
+  test "a share confirmed after the row is gone is refused, and nothing is offered" do
+    %{owner: owner, visitor: visitor} = shelf!()
+    card = shown(owner, @shelf)
+
+    after_commit_of("entries", "DELETE", fn ->
+      send(
+        self(),
+        {:late,
+         Sanctum.TestContext.confirming(
+           owner,
+           &Sanctum.Shares.create(&1, %{tincture: "t:local.shared-shelf", audience: "everyone"})
+         )}
+      )
+    end)
+
+    assert {:ok, %{removed_with: []}} = delete(owner, @shelf, card)
+    assert_received {:late, {:error, _refused}}
+    assert {:ok, []} = Sanctum.Shares.offered(visitor)
+  end
+
+  # The press binds the whole list shown: a share revoked since the card,
+  # or one whose audience moved, refuses it as changed, and nothing goes.
+  test "a share revoked since the card refuses the press as changed" do
+    %{owner: owner} = shelf!()
+    id = share_shelf!(owner)
+    card = shown(owner, @shelf)
+    assert :ok = Sanctum.Shares.revoke(owner, id, %{audience: "everyone", thread_id: nil})
+
+    assert {:error, {:conflict, message}} = delete(owner, @shelf, card)
+    assert message =~ "changed since"
+    assert {:ok, _} = Compendium.Registry.get(owner, "shared-shelf", "1.0.0", "local", "t")
+  end
+
+  test "a share whose audience moved since the card refuses the press as changed" do
+    %{owner: owner, visitor: visitor} = shelf!()
+    {:ok, thread} = Sanctum.SharedThreads.create(owner.instance, owner.user_id, "Shared")
+
+    {:ok, :added} =
+      Sanctum.SharedThreads.add(owner.instance, owner.user_id, thread.id,
+        user_id: visitor.user_id
+      )
+
+    chat = %{audience: "thread", thread_id: thread.id}
+
+    {:ok, share} =
+      Sanctum.TestContext.confirming(
+        owner,
+        &Sanctum.Shares.create(&1, Map.put(chat, :tincture, "t:local.shared-shelf"))
+      )
+
+    card = shown(owner, @shelf)
+
+    assert {:ok, _} =
+             Sanctum.TestContext.confirming(
+               owner,
+               &Sanctum.Shares.set_audience(&1, %{
+                 share_id: share.id,
+                 expected: chat,
+                 audience: "everyone",
+                 thread_id: nil
+               })
+             )
+
+    assert {:error, {:conflict, _}} = delete(owner, @shelf, card)
+    assert {:ok, _} = Compendium.Registry.get(owner, "shared-shelf", "1.0.0", "local", "t")
+    assert {:ok, [%{id: id}]} = Sanctum.Shares.offered(visitor)
+    assert id == share.id
+  end
+
+  # The row refused once the files went: the answer says the files and the
+  # share went and the row did not; a second press, finding the release
+  # gone, finishes, and its answers are forgotten then.
+  test "a row refused after the files went says what went, and a second press finishes" do
+    %{owner: owner, visitor: visitor} = shelf!()
+    share_shelf!(owner)
+    remember!(owner, "shared-shelf")
+    card = shown(owner, @shelf)
+
+    result =
+      refused_by_trigger("entries", "DELETE", fn -> delete(owner, @shelf, card) end)
+
+    assert {:error, message} = result
+    assert message =~ "files were deleted, so it no longer runs"
+    assert message =~ "its row in the registry could not be deleted"
+    assert message =~ "Already taken: its share with everyone."
+    assert {:ok, []} = Sanctum.Shares.offered(visitor)
+
+    assert {:error, {:not_found, "Entry", @shelf}} = removal(owner, @shelf)
+    assert {:error, {:not_found, "Entry", @shelf}} = delete(owner, @shelf, card)
+    assert kept_answers(owner, "shared-shelf") == []
+  end
+
+  # A schedule, feed or webhook refused: each is named with why, the
+  # reagent stays, and a second press, reading again, takes what is left.
+  test "registrations refused are named, the reagent stays, and a second press finishes",
+       %{ctx: ctx} do
+    publish!(ctx, "latefail", "1.0.0")
+    ref = "r:local.latefail:1.0.0"
+    schedule!(ctx, "stay", "r:local.latefail")
+    feed!(ctx, "latefail")
+    hook!(ctx, "stayhook", "r:local.latefail")
+    card = shown(ctx, ref)
+
+    result =
+      refused_by_trigger("cron_schedules", "UPDATE", fn ->
+        refused_by_trigger("webhooks", "UPDATE", fn -> delete(ctx, ref, card) end)
+      end)
+
+    assert {:error, message} = result
+    assert message =~ "its schedule stay could not be removed"
+    assert message =~ "its feed latefail could not be removed"
+    assert message =~ "its webhook stayhook could not be removed"
+    assert message =~ "It stays, with what is left; ask again to finish."
+    assert {:ok, _} = Compendium.Registry.get(ctx, "latefail", "1.0.0", "local", "r")
+
+    assert {:ok, %{removed_with: removed}} = delete(ctx, ref, shown(ctx, ref))
+
+    assert Enum.sort(removed) ==
+             Enum.sort([
+               %{kind: "schedule", name: "stay"},
+               %{kind: "feed", name: "latefail"},
+               %{kind: "webhook", name: "stayhook"}
+             ])
+
+    assert {:error, :not_found} = Compendium.Registry.get(ctx, "latefail", "1.0.0", "local", "r")
+  end
+
+  # `fun` run in the deleting process once the first `verb` on `table`
+  # has committed.
+  defp after_commit_of(table, verb, fun) do
+    here = self()
+    handler = make_ref()
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:arca, :repo, :query],
+        fn _event, _measured, meta, _config ->
+          if self() == here do
+            cond do
+              meta[:source] == table and String.starts_with?(meta.query, verb) ->
+                Process.put(handler, true)
+
+              Process.get(handler) == true and meta.query == "commit" ->
+                :telemetry.detach(handler)
+                fun.()
+
+              true ->
+                :ok
+            end
+          end
+        end,
+        nil
+      )
+  end
+
+  # `fun` run while every `verb` on `table` is refused by the database.
+  defp refused_by_trigger(table, verb, fun) do
+    trigger = "refuse_#{table}_#{String.downcase(verb)}"
+
+    Arca.Repo.query!(
+      "CREATE TEMP TRIGGER #{trigger} BEFORE #{verb} ON #{table} " <>
+        "BEGIN SELECT RAISE(ABORT, 'refused'); END"
+    )
+
+    try do
+      fun.()
+    after
+      Arca.Repo.query!("DROP TRIGGER #{trigger}")
+    end
+  end
+
+  defp reinstall!(owner, version) do
+    unit =
+      Arca.Test.UnitFixtures.tenant_entry!(owner, "t", "local", "shared-shelf", version,
+        manifest: %{"name" => "shared-shelf", "version" => version, "tincture" => %{}},
+        files: [{"index.html", "<p>shelf</p>"}]
+      )
+
+    {:ok, _} = Compendium.Registry.register_from_arca(owner, unit)
+  end
+
+  # A standing answer of the person's for the tincture `name`'s line, and
+  # the answers kept for it.
+  defp remember!(ctx, name) do
+    actor = Sanctum.Context.actor(ctx)
+
+    {:ok, _} =
+      Arca.Questions.put_standing(
+        actor,
+        %{
+          publisher: "local",
+          kind: "t",
+          name: name,
+          line: "ask open_door",
+          declaration_digest:
+            Prima.Manifest.Asks.digest(%{name: "open_door", title: "open the door"}),
+          caller: "any",
+          effect: "allow",
+          until: nil
+        },
+        verify: fn -> :ok end
+      )
+
+    assert kept_answers(ctx, name) == ["allow"]
+  end
+
+  defp kept_answers(ctx, name) do
+    actor = Sanctum.Context.actor(ctx)
+    {:ok, rows} = Arca.Questions.standing(actor, actor.user_id, "local", "t", name)
+    Enum.map(rows, & &1.effect)
+  end
+
+  # A tincture shared-shelf 1.0.0 in a person's own athanor, and another
+  # person a share of it may be offered to.
+  defp shelf! do
+    n = System.unique_integer([:positive])
+    {owner, owner_user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
+    owner = %{owner | athanor_id: Sanctum.Test.People.athanor!(owner_user).id}
+
+    {visitor, visitor_user} =
+      Sanctum.TestContext.person!(%{
+        Sanctum.TestContext.local(:prism)
+        | user_id: "local|local|visitor-#{n}",
+          namespace: "visitor#{n}"
+      })
+
+    visitor = %{visitor | athanor_id: Sanctum.Test.People.athanor!(visitor_user).id}
+
+    tincture =
+      Arca.Test.UnitFixtures.tenant_entry!(owner, "t", "local", "shared-shelf", "1.0.0",
+        manifest: %{"name" => "shared-shelf", "version" => "1.0.0", "tincture" => %{}},
+        files: [{"index.html", "<p>shelf</p>"}]
+      )
+
+    {:ok, _} = Compendium.Registry.register_from_arca(owner, tincture)
+    %{owner: owner, visitor: visitor}
+  end
+
+  # The shelf shared with everyone, as its person confirms it: the share's id.
+  defp share_shelf!(owner) do
+    {:ok, share} =
+      Sanctum.TestContext.confirming(
+        owner,
+        &Sanctum.Shares.create(&1, %{tincture: "t:local.shared-shelf", audience: "everyone"})
+      )
+
+    share.id
   end
 
   # The uninstall reaches every registration of its component, however
@@ -504,14 +877,22 @@ defmodule Compendium.RegistryRemoveCascadeTest do
   # What the person's card showed, as its confirm sends it: each related
   # registration by its id, and whether the answers are forgotten.
   defp shown(ctx, ref) do
-    {:ok, %{last: last, related: related}} = Compendium.removal_preview(ctx, ref)
-    %{"registrations" => Enum.map(related, & &1.id), "answers" => last}
+    {:ok, %{last: last, related: related} = preview} = Compendium.removal_preview(ctx, ref)
+
+    Map.reject(
+      %{
+        "registrations" => Enum.map(related, & &1.id),
+        "answers" => last,
+        "shares" => Map.get(preview, :shares)
+      },
+      fn {_key, value} -> is_nil(value) end
+    )
   end
 
   # The same, as the registry's delete takes it.
   defp registry_shown(ctx, ref) do
-    %{"registrations" => ids, "answers" => answers} = shown(ctx, ref)
-    %{registrations: ids, answers: answers}
+    %{"registrations" => ids, "answers" => answers} = sent = shown(ctx, ref)
+    %{registrations: ids, answers: answers, shares: sent["shares"]}
   end
 
   defp delete(ctx, ref, shown) do
@@ -725,13 +1106,15 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     {deletion, worker} =
       held_at_first_read("webhooks", fn -> delete(ctx, "r:local.first:1.0.0", card) end)
 
-    assert {:error, :not_found} = Compendium.Registry.get(ctx, "first", "1.0.0", "local", "r")
+    # The entry stays until what goes with it is gone.
+    assert {:ok, _} = Compendium.Registry.get(ctx, "first", "1.0.0", "local", "r")
     send(writer, :continue)
     assert {:ok, %{target_ref: "r:local.first:1.0.0"}} = Task.await(moving, 10_000)
     send(worker, :continue)
     assert {:ok, %{removed_with: said}} = Task.await(deletion, 10_000)
     assert {:ok, [%{name: "late"}]} = Arca.WebhookStorage.list_webhooks(actor)
     assert said == []
+    assert {:error, :not_found} = Compendium.Registry.get(ctx, "first", "1.0.0", "local", "r")
   end
 
   # `fun` in a task, held at its `nth` read of `table` until the case

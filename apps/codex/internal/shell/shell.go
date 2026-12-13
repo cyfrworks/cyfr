@@ -50,6 +50,7 @@ import (
 	"github.com/cyfr/codex/internal/account"
 	"github.com/cyfr/codex/internal/disk"
 	"github.com/cyfr/codex/internal/holder"
+	"github.com/cyfr/codex/internal/refusal"
 )
 
 // Config is one device's shell at one CYFR.
@@ -1008,7 +1009,7 @@ func sentence(err error) string {
 	}
 	var intent *IntentError
 	var dir *account.DirectoryRefusal
-	var refused *RefusedError
+	var refused *refusal.Error
 	var unbound *Unbound
 	var refusing *RefusingError
 	switch {
@@ -1886,7 +1887,7 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 		h := Hello{Key: s.rec.PublicKey, Identifier: s.rec.Identifier, HolderKind: string(s.rec.Kind),
 			DisplayName: s.cfg.DisplayName, Admission: admission}
 		ch, err = d.Hello(ctx, h, key, s.admitted, s.report, renewed)
-		var refused *RefusedError
+		var refused *refusal.Error
 		switch {
 		case !errors.As(err, &refused):
 		case admission["invitation"] != nil && !refused.Pause():
@@ -1903,7 +1904,7 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 			// is the invitation's link they were sent, which Connect takes.
 			// At one reached by its address an invitation is an https link
 			// Connect refuses, so the door's sentence stands alone.
-			err = &RefusedError{Class: refused.Class, Message: refused.Message + " " + Uninvited}
+			err = &refusal.Error{Class: refused.Class, Message: refused.Message + " " + Uninvited}
 		}
 	}
 	// The handshake's last write can be out as a lock ends the generation.

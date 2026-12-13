@@ -230,4 +230,82 @@ defmodule Prima.Sanitizer do
     |> String.downcase()
     |> String.split(@token_separator, trim: true)
   end
+
+  @foreign_max 2_048
+  # A control character but a tab and a line break: C0, DEL and C1.
+  @control ~r/[\x{0}-\x{8}\x{B}-\x{1F}\x{7F}-\x{9F}]/u
+
+  @doc """
+  Another party's words as CYFR passes them on to a person's page and the
+  logs, the one treatment for every such word (a program's, a provider's,
+  a registry's): masked first, control characters out, then held to `max`
+  bytes (default #{@foreign_max}), cut between two characters with the
+  cut's mark, `…`, inside the bound. Masking first leaves no credential
+  the cut split unmasked. A page draws the result as text in an element
+  of its own after CYFR's sentence (`Prima.Refusal.words/1`).
+
+  Masked, each replaced by `#{@placeholder}`:
+
+    * a credential of a shape CYFR issues (`sanitize/1`);
+    * the value of an `Authorization`, `Proxy-Authorization`, `Cookie` or
+      `Set-Cookie` header, whatever the case and spacing of its name, to
+      the end of its unit: its line and each line after it that begins
+      with a space or a tab, the header's fold;
+    * the word after a `Bearer` or `Basic` word, whatever it is, on its
+      line or across a fold, so "Basic authentication" loses its second
+      word: the price of a rule that misses no token;
+    * a URL's userinfo (`https://[REDACTED]@host`) and each value of its
+      query, a URL running to white space, a double quote or an angle
+      bracket.
+
+  Each control character but a tab and a line break (C0, DEL and C1, a
+  carriage return among them) is then a space, so no escape sequence
+  reaches a page or a terminal; the page's element of their own keeps a
+  line of theirs from passing as CYFR's. A vendor's own key standing bare in the prose has no shape
+  CYFR knows, and passes on as written.
+  """
+  @spec foreign(String.t(), pos_integer()) :: String.t()
+  def foreign(text, max \\ @foreign_max) when is_binary(text) and is_integer(max) and max > 0 do
+    text
+    |> String.replace_invalid()
+    |> sanitize()
+    |> carriers_masked()
+    |> then(&Regex.replace(@control, &1, " "))
+    |> held(max)
+  end
+
+  @redacted @placeholder
+  # A named header and its value to the end of its unit: its line and each
+  # line after it that begins with a space or a tab, the header's fold.
+  @header ~r/(\b(?:(?:proxy-)?authorization|set-cookie|cookie)[ \t]*:)(?:[^\r\n]|\r?\n[ \t])+/i
+  # The word after a scheme word, on its line or across a fold.
+  @scheme ~r/\b(bearer|basic)((?:[ \t]*\r?\n)?[ \t]+)\S+/i
+  @url ~r/\b[a-z][a-z0-9+.\-]*:\/\/[^\s"<>]+/i
+  @userinfo ~r/\A([^:]+:\/\/)[^\/?#]*@/
+  @query_value ~r/((?:\A|&)[^=&#]*=)[^&#]+/
+
+  # The carriers of a credential `foreign/2` names, in its order: a header's
+  # value first, so a scheme word inside one is masked with it.
+  defp carriers_masked(text) do
+    text
+    |> then(&Regex.replace(@header, &1, "\\1 " <> @redacted))
+    |> then(&Regex.replace(@scheme, &1, "\\1\\2" <> @redacted))
+    |> then(&Regex.replace(@url, &1, fn url -> url_masked(url) end))
+  end
+
+  defp url_masked(url) do
+    case :binary.split(Regex.replace(@userinfo, url, "\\1" <> @redacted <> "@"), "?") do
+      [base, query] -> base <> "?" <> Regex.replace(@query_value, query, "\\1" <> @redacted)
+      [base] -> base
+    end
+  end
+
+  @cut "…"
+
+  defp held(text, max) when byte_size(text) <= max, do: text
+  defp held(text, max), do: whole(binary_part(text, 0, max - byte_size(@cut))) <> @cut
+
+  defp whole(cut) do
+    if String.valid?(cut), do: cut, else: whole(binary_part(cut, 0, byte_size(cut) - 1))
+  end
 end

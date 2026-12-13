@@ -404,34 +404,45 @@ defmodule Sanctum.Dispatch do
     |> Prima.MapUtil.put_present("step_id", Map.get(lineage, :step_id))
   end
 
-  # Discovery pruning for in-chain callers: `tools.list` shows a chain only
-  # what it can reach — internal actions through the same two questions
+  # `tools.list`'s answer after its handler, on either plane: inside a
+  # running chain first kept to what the chain reaches, then each
+  # declaration projected into MCP's Tool object
+  # (`Prima.MCP.Message.tool/1`), the shape the operation's callers read.
+  # The chain keeps internal actions through the same two questions
   # `call_in_chain/5` asks per call (the :in_chain plane and the chain
   # authority's tool grants), and external `server:tool` entries only when
   # the authority's tool_servers grants cover them. Per-call enforcement
   # stays with the transition relation; this keeps the catalogue from
   # advertising what a call would be denied, and the untrusted upstream
   # descriptions from reaching an agent that holds no grant.
-  defp prune_in_chain_discovery({:ok, %{tools: tools}}, "tools", args, ctx, authority)
+  defp discovered(
+         {:admitted, {:ok, %{tools: tools} = listing}, meta, elapsed},
+         "tools",
+         %{"action" => "list"},
+         ctx,
+         authority
+       )
        when is_list(tools) do
-    if args["action"] == "list" do
-      {internal, external} =
-        Enum.split_with(tools, fn t -> not String.contains?(t["name"] || "", ":") end)
+    listing =
+      case authority do
+        nil -> listing
+        %Prima.Authority{} -> %{tools: granted_tools(tools, ctx, authority)}
+      end
 
-      {:ok,
-       %{
-         tools:
-           granted_internal_tools(internal, authority) ++
-             granted_external_tools(ctx, authority, external)
-       }}
-    else
-      {:ok, %{tools: tools}}
-    end
+    projected = Enum.map(listing.tools, &Prima.MCP.Message.tool/1)
+    {:admitted, {:ok, %{listing | tools: projected}}, meta, elapsed}
   end
 
-  defp prune_in_chain_discovery(result, _name, _args, _ctx, _authority), do: result
+  defp discovered(outcome, _name, _args, _ctx, _authority), do: outcome
 
-  # The internal half of the same pruning: the plane question in_chain_view
+  defp granted_tools(tools, ctx, authority) do
+    {internal, external} = Enum.split_with(tools, &(not String.contains?(&1.name, ":")))
+
+    granted_internal_tools(internal, authority) ++
+      granted_external_tools(ctx, authority, external)
+  end
+
+  # The internal half: the plane question `Sanctum.Catalog.in_chain_view/1`
   # asks, conjoined with the authority's tool grants — mirroring dispatch,
   # where check_in_chain_reachable runs before the transition's tool_bound.
   # No resources, no catalogue: fail closed like the external arm.
@@ -443,29 +454,14 @@ defmodule Sanctum.Dispatch do
     |> Enum.reject(&is_nil/1)
   end
 
-  defp prune_to_granted(%{"name" => name} = tool_def, authority) do
-    actions = Annotations.actions_of(tool_def)
-
-    reachable =
-      for {action, %{planes: planes}} <- actions,
+  defp prune_to_granted(%{name: name, operations: operations} = tool, authority) do
+    granted =
+      for %{action: action, planes: planes} <- operations,
           :in_chain in planes,
           Prima.Authority.Transition.tool_granted?(authority, name, action),
           do: action
 
-    case {reachable, get_in(tool_def, ["inputSchema", "properties", "action", "enum"])} do
-      {[], _} ->
-        nil
-
-      {_, listed} when is_list(listed) ->
-        case Enum.filter(listed, &(&1 in reachable)) do
-          [] -> nil
-          ^listed -> tool_def
-          pruned -> Sanctum.Visibility.restrict_actions(tool_def, pruned)
-        end
-
-      {_, _} ->
-        tool_def
-    end
+    Operation.restrict(tool, granted)
   end
 
   defp granted_external_tools(_ctx, _authority, []), do: []
@@ -474,12 +470,12 @@ defmodule Sanctum.Dispatch do
     case authority.resources do
       %{tool_servers: [_ | _]} ->
         external
-        |> Enum.group_by(fn t -> t["name"] |> String.split(":", parts: 2) |> hd() end)
+        |> Enum.group_by(fn %{name: name} -> name |> String.split(":", parts: 2) |> hd() end)
         |> Enum.flat_map(fn {server_name, tools} ->
           digest = resolve_server_digest(ctx, server_name)
 
-          Enum.filter(tools, fn t ->
-            case String.split(t["name"], ":", parts: 2) do
+          Enum.filter(tools, fn %{name: name} ->
+            case String.split(name, ":", parts: 2) do
               [_, remote] ->
                 Prima.Authority.Transition.external_tool_granted?(authority, digest, remote)
 
@@ -488,7 +484,7 @@ defmodule Sanctum.Dispatch do
             end
           end)
         end)
-        |> Enum.sort_by(& &1["name"])
+        |> Enum.sort_by(& &1.name)
 
       _ ->
         []
@@ -787,7 +783,9 @@ defmodule Sanctum.Dispatch do
       {:ok, {_module, meta}} ->
         with :ok <- authorize_declared_action(name, ctx, args, false),
              {:ok, cast} <- Operation.cast(meta, args) do
-          dispatch(name, ctx, cast, opts)
+          name
+          |> dispatch(ctx, cast, opts)
+          |> discovered(name, cast, ctx, nil)
         else
           # Recorded with the arguments as the caller sent them.
           {:error, reason} -> refused(opts, args, Refusals.admission(reason))
@@ -960,14 +958,9 @@ defmodule Sanctum.Dispatch do
           |> Keyword.drop([:charge, :slot, :authority, :holder_window_ms])
 
         try do
-          case dispatch(name, ctx, args, dispatch_opts) do
-            {:admitted, result, meta, elapsed} ->
-              {:admitted, prune_in_chain_discovery(result, name, args, ctx, authority), meta,
-               elapsed}
-
-            {:refused, _result} = refused ->
-              refused
-          end
+          name
+          |> dispatch(ctx, args, dispatch_opts)
+          |> discovered(name, args, ctx, authority)
         after
           Sanctum.Authority.release_invoke(
             ctx.instance,

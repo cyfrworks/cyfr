@@ -105,6 +105,75 @@ defmodule Opus.Programs.McpCallTest do
              Mcp.list_pages(0, {"srv", "tools/list", "tools"}, fetch, 1_000)
   end
 
+  # Every reader of a server's tools, the connections and programs tools,
+  # their pages, the proxy's listings and a turn's, is handed this one
+  # list: a tool under a usable name, once, the first listed, with a
+  # description and annotations only of their types; its schema as given.
+  test "a tool listing is taken in once, across its pages, for every reader" do
+    pages = %{
+      %{} =>
+        {[
+           %{"name" => "search", "description" => "First", "inputSchema" => %{}},
+           %{"inputSchema" => %{}},
+           %{"name" => ""},
+           %{"name" => 7},
+           %{"name" => ["search"]},
+           %{"name" => "worded", "description" => %{"bad" => true}, "annotations" => []}
+         ], "more"},
+      %{"cursor" => "more"} =>
+        {[
+           %{"name" => "search", "description" => "Second"},
+           %{"name" => "shaped", "inputSchema" => 2, "annotations" => %{"readOnlyHint" => true}}
+         ], nil}
+    }
+
+    fetch = fn s, params, _wait ->
+      {tools, next} = Map.fetch!(pages, params)
+      {:ok, Prima.MapUtil.put_present(%{"tools" => tools}, "nextCursor", next), s}
+    end
+
+    assert {:ok, tools, :s} = Mcp.list_tools(:s, "srv", fetch, 1_000)
+
+    assert tools == [
+             %{"name" => "search", "description" => "First", "inputSchema" => %{}},
+             %{"name" => "worded"},
+             %{"name" => "shaped", "inputSchema" => 2, "annotations" => %{"readOnlyHint" => true}}
+           ]
+  end
+
+  # Each of the four listings leaves out an item that is not an object, and
+  # only it, on any page, a page of nothing else among them; a page that is
+  # no list is still no listing.
+  for {method, key} <- [
+        {"tools/list", "tools"},
+        {"resources/list", "resources"},
+        {"resources/templates/list", "resourceTemplates"},
+        {"prompts/list", "prompts"}
+      ] do
+    test "#{method} leaves out an item that is not an object, and only it" do
+      key = unquote(key)
+
+      fetch = fn
+        1, %{}, _wait ->
+          {:ok, %{key => [nil, false, ["x"], 3.5], "nextCursor" => "second"}, 2}
+
+        2, %{"cursor" => "second"}, _wait ->
+          {:ok, %{key => [%{"name" => "one"}, 2, %{"name" => "two"}]}, 3}
+      end
+
+      assert {:ok, [%{"name" => "one"}, %{"name" => "two"}], 3} =
+               Mcp.list_pages(1, {"srv", unquote(method), key}, fetch, 1_000)
+
+      assert {:error, _sentence, 2} =
+               Mcp.list_pages(
+                 1,
+                 {"srv", unquote(method), key},
+                 fn 1, _, _ -> {:ok, %{key => true}, 2} end,
+                 1_000
+               )
+    end
+  end
+
   test "a page that is no list is no listing, and a failing page's answer passes back" do
     assert {:error, "srv answered tools/list without a list of tools", :s} =
              Mcp.list_pages(

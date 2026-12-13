@@ -402,8 +402,11 @@ type Destroy struct {
 // Destroys holds each operation that declares what it destroys, by
 // tool.action.
 var Destroys = map[string]Destroy{
-	"shared_thread.remove": {Arg: "user_id", Sentence: "They no longer read this thread or post in it, and the windows of it they have open close; what they said stays.", Labels: map[string]string{"person": "Removed", "user_id": "Person id"}},
-	"thread.delete":        {Arg: "thread", Sentence: "Its posts, files and turns go, with every crew thread under it and any record a program keeps of them; each thread that read it forgets what it read, and work running in any of them stops. This cannot be undone.", Labels: map[string]string{"deleted": "Deleted", "forgets": "Forgets it", "goes": "Goes", "not_stopped": "Not confirmed stopped", "readers": "Forgot it", "shown_readers": "Reader ids", "shown_threads": "Thread ids", "shown_working": "Ends work", "stopped": "Stopped", "thread": "Thread", "work": "Work"}},
+	"entry.reset":             {Arg: "reference", Sentence: "Its copy is replaced by the version CYFR ships, and every edit made to it is lost.", Labels: map[string]string{"replaced": "Replaced"}},
+	"registry.members_remove": {Arg: "target_personal_slug", Sentence: "They stop being a member of the namespace, and every push token they made for it is revoked.", Labels: map[string]string{"namespace": "Namespace", "removed": "Removed member"}},
+	"registry.tokens_revoke":  {Arg: "token_id", Sentence: "Anything publishing with it to its namespace stops being able to. If it is the token this CYFR holds, sync your push tokens again afterwards.", Labels: map[string]string{"namespace": "Namespace", "revoked": "Revoked token"}},
+	"shared_thread.remove":    {Arg: "user_id", Sentence: "They no longer read this thread or post in it, and the windows of it they have open close; what they said stays.", Labels: map[string]string{"person": "Removed", "user_id": "Person id"}},
+	"thread.delete":           {Arg: "thread", Sentence: "Its posts, files and turns go, with every crew thread under it and any record a program keeps of them; each thread that read it forgets what it read, and work running in any of them stops. This cannot be undone.", Labels: map[string]string{"deleted": "Deleted", "forgets": "Forgets it", "goes": "Goes", "not_stopped": "Not confirmed stopped", "readers": "Forgot it", "shown_readers": "Reader ids", "shown_threads": "Thread ids", "shown_working": "Ends work", "stopped": "Stopped", "thread": "Thread", "work": "Work"}},
 }
 
 // AquaCreateArgs carries arguments for aqua.create.
@@ -1584,6 +1587,8 @@ type EntryDeleteArgsShown struct {
 	Registrations []string `json:"registrations"`
 	// Whether it said the standing answers are forgotten.
 	Answers bool `json:"answers"`
+	// The shares digest it answered, when it named a tincture's shares (absent: it showed none). The removal is refused as changed unless the shares stand exactly as shown.
+	Shares Field[string] `json:"shares,omitzero"`
 }
 
 // UnmarshalJSON refuses unknown fields and preserves required presence.

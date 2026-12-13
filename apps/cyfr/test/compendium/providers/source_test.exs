@@ -427,6 +427,28 @@ defmodule Compendium.Providers.SourceTest do
       assert content == "fn one() {}\nfn TWO() {}\nfn three() {}"
     end
 
+    # An omitted argument never widens a change: a replace or an insert
+    # that names no content is refused, and the file stays as it was,
+    # never cut to an empty line.
+    test "a replace or an insert with no content is refused and changes nothing", %{ctx: ctx} do
+      for edit <- [
+            %{"action" => "replace", "start" => 2, "end" => 2},
+            %{"action" => "insert", "start" => 2}
+          ] do
+        assert {:error, {:invalid_argument, msg}} =
+                 Source.handle("source", ctx, %{
+                   "action" => "edit",
+                   "path" => "#{@dir}/src/lib.rs",
+                   "edits" => [edit]
+                 })
+
+        assert msg =~ "takes start, end and content"
+      end
+
+      assert {:ok, %{content: "fn one() {}\nfn two() {}\nfn three() {}"}} =
+               Source.handle("source", ctx, %{"action" => "read", "path" => "#{@dir}/src/lib.rs"})
+    end
+
     test "an edit past the end of the file says so", %{ctx: ctx} do
       assert {:error, {:invalid_argument, msg}} =
                Source.handle("source", ctx, %{

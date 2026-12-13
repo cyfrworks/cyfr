@@ -677,7 +677,7 @@ defmodule Sanctum.QuestionsTest do
       asked = request()
       assert {:pending, ref} = Questions.ask(asking(person.ctx), run, 1, asked)
 
-      :ok =
+      {:ok, _} =
         Arca.EntryStorage.delete_entry(
           Context.actor(person.ctx),
           "tables",
@@ -1938,7 +1938,7 @@ defmodule Sanctum.QuestionsTest do
             if self() == test and meta[:source] == "entries" do
               :telemetry.detach(handler)
 
-              :ok =
+              {:ok, _} =
                 Arca.EntryStorage.delete_entry(
                   Context.actor(person.ctx),
                   "tables",
@@ -1992,7 +1992,7 @@ defmodule Sanctum.QuestionsTest do
         %{"name" => "delete_table", "title" => "delete every table"}
       ])
 
-      :ok =
+      {:ok, _} =
         Arca.EntryStorage.delete_entry(
           Context.actor(person.ctx),
           "tables",
@@ -2818,7 +2818,7 @@ defmodule Sanctum.QuestionsTest do
                Compendium.Registry.get(person.ctx, "archive", "1.0.0", "local", "r")
 
       assert [_kept] = answers(person.ctx)
-      :ok = Arca.EntryStorage.delete_entry(actor, "archive", "1.0.0", "local", "r")
+      {:ok, _} = Arca.EntryStorage.delete_entry(actor, "archive", "1.0.0", "local", "r")
       assert answers(person.ctx) == []
     end
 
@@ -2852,7 +2852,7 @@ defmodule Sanctum.QuestionsTest do
 
       assert {:error, :undone} =
                Arca.Repo.transaction(fn ->
-                 :ok =
+                 {:ok, _} =
                    Arca.EntryStorage.delete_entry(
                      actor,
                      "archive",

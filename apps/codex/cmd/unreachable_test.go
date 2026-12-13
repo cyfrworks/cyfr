@@ -67,8 +67,8 @@ func TestNoKeyIsOneSentenceOnEveryCommand(t *testing.T) {
 		}
 	}
 
-	// At a terminal, inspect and run first look up the entry's versions,
-	// and that lookup's failure is worded the same.
+	// At a terminal, inspect and run first look up the versions held of
+	// the entry, and that lookup's failure is worded the same.
 	_, fetchErr := prompt.FetchVersions(t.Context(), mcp.NewClient(srv.URL), "reagent", "local", "http")
 	if got := forAPerson(fmt.Errorf("Failed to fetch versions: %w", fetchErr)); got == nil || got.Error() != want {
 		t.Errorf("a version lookup with no key answered %v, want %q", got, want)

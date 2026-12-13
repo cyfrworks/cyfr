@@ -7,17 +7,20 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
+
+	"github.com/cyfr/codex/internal/refusal"
 )
 
 // The shared vectors bind this client to Prima's MCP codec, which reads the
 // same file: the revision and _meta keys a request declares, the routing
-// headers it carries, the header sentinel, and the consent errors a server
-// answers.
+// headers it carries, the header sentinel, the consent errors a server
+// answers, and the class a tool's error carries.
 type wireVectors struct {
 	ProtocolVersion string            `json:"protocol_version"`
 	Supported       []string          `json:"supported"`
@@ -46,6 +49,11 @@ type wireVectors struct {
 		DataStripped bool            `json:"data_stripped"`
 		Response     json.RawMessage `json:"response"`
 	} `json:"consent_errors"`
+	ToolErrors []struct {
+		Why      string          `json:"why"`
+		Class    string          `json:"class"`
+		Response json.RawMessage `json:"response"`
+	} `json:"tool_errors"`
 }
 
 func readWireVectors(t *testing.T) wireVectors {
@@ -61,7 +69,7 @@ func readWireVectors(t *testing.T) wireVectors {
 		t.Fatalf("decode shared fixture: %v", err)
 	}
 	if vectors.ProtocolVersion == "" || len(vectors.HeaderValues) == 0 || len(vectors.NamedSubject) == 0 ||
-		len(vectors.ConsentErrors) == 0 {
+		len(vectors.ConsentErrors) == 0 || len(vectors.ToolErrors) == 0 {
 		t.Fatalf("the fixture carries no MCP wire vectors: %+v", vectors)
 	}
 	return vectors
@@ -109,6 +117,9 @@ func TestWireVectors_RevisionAndMeta(t *testing.T) {
 	}
 	if repeat := withMeta(map[string]any{"name": "vault"}, "", "cnf_secret", false)["_meta"].(map[string]any); repeat[vectors.Meta["confirmation_withdraw"]] != nil {
 		t.Errorf("a repeat carries the withdrawal: %v", repeat)
+	}
+	if RefusalClassKey != vectors.Meta["refusal_class"] {
+		t.Errorf("refusal class key: Go %q, the vectors say %q", RefusalClassKey, vectors.Meta["refusal_class"])
 	}
 	if codeConflict != vectors.ErrorCodes.CYFR["conflict"] || codeInvalidParams != vectors.ErrorCodes.JSONRPC["invalid_params"] {
 		t.Errorf("a withdrawal's codes: Go %d and %d, the vectors say %d and %d", codeConflict, codeInvalidParams,
@@ -216,6 +227,39 @@ func TestWireVectors_ConsentErrors(t *testing.T) {
 			t.Fatalf("%s: the vector carries no data", c.Why)
 		case !c.DataStripped && !reflect.DeepEqual(consent.Payload, want.Error.Data.Payload):
 			t.Errorf("%s: payload %v, the vector says %v", c.Why, consent.Payload, want.Error.Data.Payload)
+		}
+	}
+}
+
+// A tool's error reaches its caller as refusal.Error: the class its _meta
+// names, "" when it names none, and its text as the sentence.
+func TestWireVectors_ToolErrors(t *testing.T) {
+	for _, c := range readWireVectors(t).ToolErrors {
+		var want struct {
+			Result struct {
+				Content []ContentBlock `json:"content"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(c.Response, &want); err != nil || len(want.Result.Content) != 1 {
+			t.Fatalf("%s: the vector's response carries no one text block: %v", c.Why, err)
+		}
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(c.Response)
+		}))
+		_, err := NewClient(srv.URL).CallTool(t.Context(), "weather.get", nil)
+		srv.Close()
+
+		var refused *refusal.Error
+		if !errors.As(err, &refused) {
+			t.Fatalf("%s: read as %v, not a refusal", c.Why, err)
+		}
+		if refused.Class != c.Class {
+			t.Errorf("%s: class %q, the vector says %q", c.Why, refused.Class, c.Class)
+		}
+		if refused.Message != want.Result.Content[0].Text {
+			t.Errorf("%s: sentence %q, the vector says %q", c.Why, refused.Message, want.Result.Content[0].Text)
 		}
 	}
 }

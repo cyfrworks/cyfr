@@ -77,6 +77,10 @@ defmodule PrismWeb.ReportComponent do
 
   defp blank, do: [category: "", details: "", acknowledged: MapSet.new(), error: nil]
 
+  # A sheet closed or answered forgets the complaint, its target and the
+  # acknowledgements: the page holds none of them after.
+  defp closed(socket), do: assign(socket, [open: false, target: nil] ++ blank())
+
   @impl true
   def update(assigns, socket), do: {:ok, assign(socket, assigns)}
 
@@ -85,9 +89,7 @@ defmodule PrismWeb.ReportComponent do
       when event in ["close_report", "submit_report"],
       do: {:noreply, socket}
 
-  def handle_event("close_report", _params, socket) do
-    {:noreply, assign(socket, open: false, error: nil)}
-  end
+  def handle_event("close_report", _params, socket), do: {:noreply, closed(socket)}
 
   # The form as typed, held so a change of category shows or hides the
   # acknowledgements without losing what was written or ticked.
@@ -175,7 +177,7 @@ defmodule PrismWeb.ReportComponent do
 
   defp reported(socket, {:ok, _body}) do
     send(self(), {:report_component, :submitted})
-    {:noreply, assign(socket, open: false, error: nil)}
+    {:noreply, closed(socket)}
   end
 
   defp reported(socket, {:error, reason}),
@@ -274,7 +276,7 @@ defmodule PrismWeb.ReportComponent do
               :if={@error}
               class="text-xs text-red-300 bg-red-900/40 border border-red-800 rounded px-3 py-2"
             >
-              {@error}
+              <.said_line id={@id <> "-error"} line={@error} />
             </div>
 
             <div class="flex justify-end gap-2">

@@ -92,8 +92,9 @@ func TestDestroyAsk_OnATerminalActsOnlyOnTheNameTyped(t *testing.T) {
 	}
 }
 
-// With no terminal, every marked operation runs unasked and prints what
-// the owner answered it destroyed.
+// With no terminal, every marked operation runs unasked and prints its
+// own sentence of what goes, by the name it acted on, then what the owner
+// answered it took: never a fixed "destroyed" the act may not have done.
 func TestDestroyAsk_WithNoTerminalRunsAndPrintsWhatWent(t *testing.T) {
 	for operation, mark := range destroying(t) {
 		t.Run(operation, func(t *testing.T) {
@@ -108,16 +109,36 @@ func TestDestroyAsk_WithNoTerminalRunsAndPrintsWhatWent(t *testing.T) {
 			if srv.count() != 1 {
 				t.Fatalf("with no terminal: %d calls, want 1", srv.count())
 			}
-			// The name destroyed, then each labelled field of the answer;
-			// an unlabelled field is the command's own output alone.
-			block := operation + " destroyed " + mark.Arg + " ledger.\n"
+			// The act's sentence by the name it acted on, then each
+			// labelled field of the answer; an unlabelled field is the
+			// command's own output alone.
+			block := operation + " " + mark.Arg + " ledger: " + mark.Sentence + "\n"
 			if label, ok := mark.Labels["destroyed"]; ok {
 				block += "  " + label + ": ledger\n"
 			}
 			if !strings.HasSuffix(out, block) || strings.Contains(block, "CANARY") {
 				t.Errorf("printed %q, want it to end %q", out, block)
 			}
+			if strings.Contains(out, "destroyed "+mark.Arg) {
+				t.Errorf("printed a fixed destroyed: %q", out)
+			}
 		})
+	}
+}
+
+// A reset with no terminal says what it replaced, as its owner answered:
+// the shipped copy stays, so nothing says the reference was destroyed.
+func TestDestroyAsk_AResetSaysWhatItReplacedNeverThatItDestroyed(t *testing.T) {
+	onDestroyTerminal(t, false)
+	srv := newCLIServer(t, "", `{"status":"reset","reference":"r:local.files:1.0.2","replaced":"its copy, by the version CYFR ships"}`)
+	out, err := runCLI(t, srv, "call", "entry", `{"action":"reset","reference":"r:local.files:1.0.2"}`)
+	if err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	want := "entry.reset reference r:local.files:1.0.2: " + ops.Destroys["entry.reset"].Sentence + "\n" +
+		"  Replaced: its copy, by the version CYFR ships\n"
+	if !strings.HasSuffix(out, want) || strings.Contains(out, "destroyed") {
+		t.Errorf("printed %q, want it to end %q", out, want)
 	}
 }
 
@@ -133,5 +154,28 @@ func TestDestroyAsk_AnUnmarkedOperationIsAskedNothing(t *testing.T) {
 	}
 	if srv.count() != 1 {
 		t.Fatalf("%d calls, want 1", srv.count())
+	}
+}
+
+// With no terminal, each marked act's line ends with its owner's real
+// answer by label: a revoked token's namespace and id, a removed member's
+// namespace and slug, a reset's replaced copy.
+func TestDestroyAsk_WithNoTerminalEachActPrintsItsOwnersAnswer(t *testing.T) {
+	for _, c := range []struct{ tool, args, reply, want string }{
+		{"registry", `{"action":"tokens_revoke","token_id":"tok1","slug":"acme"}`,
+			`{"namespace":"acme","revoked":"tok1"}`, "  Namespace: acme\n  Revoked token: tok1\n"},
+		{"registry", `{"action":"members_remove","target_personal_slug":"bob","slug":"acme"}`,
+			`{"namespace":"acme","removed":"bob"}`, "  Namespace: acme\n  Removed member: bob\n"},
+		{"entry", `{"action":"reset","reference":"r:local.test:1.0.0"}`,
+			`{"replaced":"its copy, by the version CYFR ships"}`, "  Replaced: its copy, by the version CYFR ships\n"},
+	} {
+		t.Run(c.tool+" "+c.args, func(t *testing.T) {
+			onDestroyTerminal(t, false)
+			srv := newCLIServer(t, "", c.reply)
+			out, err := runCLI(t, srv, "call", c.tool, c.args)
+			if err != nil || !strings.HasSuffix(out, c.want) {
+				t.Errorf("printed %q (%v), want it to end %q", out, err, c.want)
+			}
+		})
 	}
 }
