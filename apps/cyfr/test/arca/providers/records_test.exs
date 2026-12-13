@@ -496,7 +496,7 @@ defmodule Arca.Providers.RecordsTest do
           args <- [
             %{"action" => "get"},
             %{"action" => "set", "settings" => %{"executions" => 5}},
-            %{"action" => "cleanup", "cleanup_type" => "executions"}
+            %{"action" => "cleanup", "cleanup_type" => "executions", "dry_run" => false}
           ] do
         assert {:error, :missing_tenant} = Sanctum.Gate.call_external("retention", ctx, args),
                "#{inspect(ctx.scope)} #{args["action"]}"
@@ -539,7 +539,7 @@ defmodule Arca.Providers.RecordsTest do
       for args <- [
             %{"action" => "get"},
             %{"action" => "set", "settings" => %{"builds" => 3}},
-            %{"action" => "cleanup", "cleanup_type" => "executions"}
+            %{"action" => "cleanup", "cleanup_type" => "executions", "dry_run" => false}
           ] do
         assert {:error, {:corrupt, {:settings, :retention}} = reason} =
                  Sanctum.Gate.call_external("retention", ctx, args),
@@ -858,20 +858,11 @@ defmodule Arca.Providers.RecordsTest do
       {:error, msg} =
         MCP.handle("retention", actor(ctx), %{
           "action" => "cleanup",
-          "cleanup_type" => "unknown_type"
-        })
-
-      assert err_msg(msg) =~ "Cleanup failed" or err_msg(msg) =~ "Unknown cleanup_type"
-    end
-
-    test "defaults cleanup_type to executions", %{ctx: ctx} do
-      {:ok, result} =
-        MCP.handle("retention", actor(ctx), %{
-          "action" => "cleanup",
+          "cleanup_type" => "unknown_type",
           "dry_run" => true
         })
 
-      assert result.cleanup_type == "executions"
+      assert err_msg(msg) =~ "Cleanup failed" or err_msg(msg) =~ "Unknown cleanup_type"
     end
 
     test "cleanup with builds type works", %{ctx: ctx} do

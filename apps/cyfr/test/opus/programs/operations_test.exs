@@ -374,7 +374,7 @@ defmodule Opus.Programs.OperationsTest do
   # both.
   test "a refresh naming no program, a blank one, or a name and all is refused",
        %{ctx: ctx} do
-    insert!(ctx, Map.merge(@program_row, %{name: "listed"}))
+    insert!(ctx, Map.merge(@program_row, %{name: "listed", talk: "mcp"}))
 
     refused =
       {:error,
