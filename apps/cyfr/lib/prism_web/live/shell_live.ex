@@ -138,7 +138,9 @@ defmodule PrismWeb.ShellLive do
   and drawn for every member whatever they installed
   (`Prism.Frames.page_card/1`, `Prism.Frames.open_thread/4`), with no app
   placed and no playground window over it; a thread with no page shows
-  no canvas. Only a pick changes
+  no canvas. Its handshake's title is the thread's one name as the
+  person's seat reads it, and the page opens again when that name moves.
+  Only a pick changes
   it: a refresh of the arrangement, or a page closing over the canvas,
   draws the pick's canvas again.
 
@@ -3881,6 +3883,26 @@ defmodule PrismWeb.ShellLive do
 
   defp seat_changed(socket, _id), do: socket
 
+  # Any change of a thread the person sits in may move the one name of
+  # the shared thread last picked (`Sanctum.SharedThreads.get/3`'s
+  # `name`): its own rename, or another of their chats taking its title.
+  # A name that moved is held, and the page's frame, whose handshake
+  # carries the name once, is let go, so the page opens again under it
+  # when shown.
+  defp renamed(%{assigns: %{shared: %{id: id, title: title}}} = socket) do
+    %{instance: instance, user_id: user_id} = socket.assigns.context
+
+    with {:ok, %{status: "active"} = thread} <- Sanctum.SharedThreads.get(instance, user_id, id),
+         name when name != title <- PrismWeb.SharedThreadLive.title(thread) do
+      socket = socket |> assign(:shared, %{id: id, title: name}) |> let_canvas_go(id) |> entries()
+      if socket.assigns.shown == id, do: show_canvas(socket), else: socket
+    else
+      _same_or_closed -> socket
+    end
+  end
+
+  defp renamed(socket), do: socket
+
   defp unseat(%{assigns: %{shown: id, previous: previous}} = socket, id) do
     {socket, back} =
       case previous && switch_target(socket, %{"canvas" => previous}) do
@@ -4473,11 +4495,12 @@ defmodule PrismWeb.ShellLive do
   # A shared thread the person sat in changed (`:changed`: its title, its
   # status or its people): a shared pick or `previous` is read again under
   # their seat, and one no longer seated or closed is let go
-  # (`seat_changed/2`), the address following the pick.
+  # (`seat_changed/2`), the address following the pick; the shared thread
+  # last picked follows its name (`renamed/1`).
   # What is shared with the person is read again too: a seat gained or
   # ended offers more or less with nothing written to any share.
   def handle_info(%Cyfr.Bus.SharedThreadChanged{kind: :changed, thread_id: id}, socket),
-    do: {:noreply, socket |> followed(&seat_changed(&1, id)) |> load_shared()}
+    do: {:noreply, socket |> followed(&(&1 |> seat_changed(id) |> renamed())) |> load_shared()}
 
   def handle_info(%Cyfr.Bus.SharedThreadChanged{}, socket), do: {:noreply, socket}
 

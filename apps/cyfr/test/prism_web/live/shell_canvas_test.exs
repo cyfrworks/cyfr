@@ -3470,6 +3470,30 @@ defmodule PrismWeb.ShellCanvasTest do
       assert uses_of(share.id) == []
     end
 
+    test "is handed the chat's one name: renamed from another seat, and once another chat of " <>
+           "the viewer's takes its title, the page opens again under the name the viewer reads",
+         %{user: ada, bob: bob, bob_conn: bob_conn, thread: thread} do
+      instance = Arca.Test.SuiteBoot.instance()
+      view = shell!(bob_conn)
+      page = pick_page!(view, thread.id)
+      assert %{"canvas" => %{"thread" => %{"title" => "Board"}}} = handshake!(view, page.id)
+
+      {:ok, _} = Sanctum.SharedThreads.rename(instance, ada.user_id, thread.id, "Garden")
+      renamed = reopened!(view, thread.id, page.id)
+      assert %{"canvas" => %{"thread" => %{"title" => "Garden"}}} = handshake!(view, renamed.id)
+
+      {:ok, other} = Sanctum.SharedThreads.create(instance, ada.user_id, "Garden")
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(instance, ada.user_id, other.id, user_id: bob.user_id)
+
+      told = reopened!(view, thread.id, renamed.id)
+      {:ok, %{name: name}} = Sanctum.SharedThreads.get(instance, bob.user_id, thread.id)
+      assert name =~ ~r/^Garden, /
+      assert %{"canvas" => %{"thread" => %{"title" => ^name}}} = handshake!(view, told.id)
+      assert List.last(assigns(view).arrangement).title == name
+    end
+
     test "a member with nothing installed acts on a card there, and a stale change is answered " <>
            "with the revision that stands",
          %{bob_conn: bob_conn, thread: thread, ada_person: ada_person, bob_person: bob_person} do
@@ -3647,6 +3671,12 @@ defmodule PrismWeb.ShellCanvasTest do
   defp pick_page!(view, id) do
     Cyfr.Test.ShellAddress.address(view, %{"canvas" => id})
     settle!(view, fn -> match?(%{state: :live}, canvas(view, id)) end)
+    canvas(view, id)
+  end
+
+  # Shared thread `id`'s page, live in a frame other than `before`.
+  defp reopened!(view, id, before) do
+    settle!(view, fn -> match?(%{state: :live, id: now} when now != before, canvas(view, id)) end)
     canvas(view, id)
   end
 
