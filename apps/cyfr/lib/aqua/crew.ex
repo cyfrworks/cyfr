@@ -1182,8 +1182,9 @@ defmodule Aqua.Crew do
       # while the request waited answers it failed, before any child
       # thread or turn is made for it.
       with :ok <- ready(ctx, snapshot["member"]),
+           {:ok, beside} <- beside(ctx, Tape.payload(request)["from_turn"]),
            {:ok, child} <- Tape.crew_thread(ctx, snapshot["room_thread_id"], snapshot["member"]) do
-        deliver_request(ctx, record, request, child, held)
+        deliver_request(ctx, record, request, child, beside, held)
       else
         {:error, reason} ->
           if undeliverable?(reason),
@@ -1199,11 +1200,13 @@ defmodule Aqua.Crew do
     [opening | _] = answers = snapshot["request_ids"]
 
     with {:ok, ctx} <- continuation(held.instance, record),
-         {:ok, request} <- request_row(ctx, opening) do
+         {:ok, request} <- request_row(ctx, opening),
+         {:ok, beside} <- beside(ctx, Tape.payload(request)["from_turn"]) do
       ctx
       |> Runner.send_message(snapshot["asking_thread_id"], reply_text(snapshot),
         sent_by: snapshot["member"],
         reply: %{request: request, outcome: snapshot["outcome"], answers: answers},
+        room: beside,
         payload: reply_payload(ctx, record, answers),
         receipt: receipt(record, held, "applied")
       )
@@ -1215,10 +1218,12 @@ defmodule Aqua.Crew do
 
   defp work(%Prima.OutboxRecord{kind: "workspace_open", snapshot: snapshot} = record, held) do
     with {:ok, ctx} <- continuation(held.instance, record),
-         {:ok, opening} <- opening_row(ctx, snapshot) do
+         {:ok, opening} <- opening_row(ctx, snapshot),
+         {:ok, beside} <- beside(ctx, get_in(Tape.payload(opening), ["from", "turn"])) do
       ctx
       |> Runner.send_message(opening.thread_id, opening.content,
         opening: opening,
+        room: beside,
         receipt: receipt(record, held, "applied")
       )
       |> delivered("applied", fn reason -> opening_refused(ctx, record, reason, held) end)
@@ -1229,8 +1234,9 @@ defmodule Aqua.Crew do
 
   defp work(%Prima.OutboxRecord{kind: "workspace_report"} = record, held) do
     with {:ok, ctx} <- continuation(held.instance, record),
-         {:ok, daily} <- Aqua.Day.current(ctx) do
-      report(ctx, daily, record, held)
+         {:ok, daily} <- Aqua.Day.current(ctx),
+         {:ok, beside} <- beside(ctx, record.snapshot["turn_id"]) do
+      report(ctx, daily, record, beside, held)
     else
       {:error, reason} -> refused(record, reason, held)
     end
@@ -1399,7 +1405,7 @@ defmodule Aqua.Crew do
   # The report's files copied under its row on today's daily thread, an
   # earlier try's discarded first, then the row landed with its receipt;
   # a landing that fails leaves no copy.
-  defp report(ctx, daily, %Prima.OutboxRecord{snapshot: snapshot} = record, held) do
+  defp report(ctx, daily, %Prima.OutboxRecord{snapshot: snapshot} = record, beside, held) do
     id = report_id(record)
 
     with :ok <- place_copy(ctx, record, daily.id, id),
@@ -1414,6 +1420,7 @@ defmodule Aqua.Crew do
         kind: "report",
         workspace_id: snapshot["workspace_id"],
         attachments: refs,
+        room: beside,
         payload: report_payload(snapshot),
         receipt: receipt(record, held, "applied")
       )
@@ -1523,7 +1530,7 @@ defmodule Aqua.Crew do
   # before its first byte, and a landing that fails leaves no copy. A copy
   # that cannot be made ends the request with the member's failed reply
   # saying why; one that may pass waits.
-  defp deliver_request(ctx, record, request, child, held) do
+  defp deliver_request(ctx, record, request, child, beside, held) do
     id = request_copy_id(record)
     snapshot = record.snapshot
     files = request_files(request)
@@ -1537,6 +1544,7 @@ defmodule Aqua.Crew do
         sent_by: request.sent_by,
         request: request,
         crew: %{options: snapshot["options"]},
+        room: beside,
         attachments: refs,
         payload: delivered_payload(request),
         receipt: receipt(record, held, "applied")
@@ -1821,6 +1829,19 @@ defmodule Aqua.Crew do
   end
 
   defp request_row(_ctx, _request_id), do: {:error, :not_addressable}
+
+  # The chat the question behind a delivery was asked beside, read from
+  # the turn that asked it (`Aqua.Tape.asked_beside/1`): a member's job
+  # and the reply it returns, a workspace thread's opening and its report
+  # are each sent bound to it, so whatever is done on that question's
+  # behalf addresses that chat alone (`Aqua.Providers.Thread.seated/3`).
+  # A delivery no turn asked carries none; an asking turn that cannot be
+  # read refuses the delivery rather than send it unbound.
+  defp beside(_ctx, nil), do: {:ok, nil}
+
+  defp beside(ctx, turn_id) when is_binary(turn_id) do
+    with {:ok, turn} <- Tape.turn(ctx, turn_id), do: {:ok, Tape.asked_beside(turn)}
+  end
 
   # The delivered row names the request it carries, which the child
   # turn's reply answers, and the soul's turn it came from, whose read

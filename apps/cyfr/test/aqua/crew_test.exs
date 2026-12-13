@@ -4250,6 +4250,53 @@ defmodule Aqua.CrewTest do
     end
   end
 
+  test "a planner asked from a question beside a chat, and the turn its answer returns to, read only that chat: the person's DM is refused to both",
+       %{ctx: ctx, room: room} do
+    other = Cyfr.Test.ShareFixtures.person!("Bo")
+    board = Cyfr.Test.ShareFixtures.thread!([ctx.user_id, other.user.id], "Studio")
+    {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
+    {:ok, _} = Sanctum.SharedThreads.post(Instances.a(), other.user.id, dm.id, "DM-line-4612")
+    beside = %{"shared_thread_id" => board.id, "title" => "Studio"}
+
+    script!([
+      call("c1", "crew", %{
+        "action" => "ask",
+        "member" => "planner",
+        "task" => "What did Bo last say?"
+      }),
+      reply("Asked the planner."),
+      call("c2", "threads", %{"action" => "list"}),
+      call("c3", "threads", %{"action" => "read", "thread" => dm.id}),
+      call("c4", "threads", %{"action" => "search", "thread" => dm.id, "q" => "DM-line"}),
+      reply("Member done."),
+      call("c5", "threads", %{"action" => "read", "thread" => dm.id}),
+      reply("Answer given.")
+    ])
+
+    {:ok, %{turn_id: soul}} =
+      Runner.send_message(ctx, room.id, "What did Bo say? Ask the planner.", room: beside)
+
+    await_status(ctx, soul, "completed")
+    request = Enum.find(rows(ctx, room.id), &(&1.addressee == "planner" and &1.status))
+    assert {:ok, %{"applied" => 1}} = drain(ctx)
+    child = child!(ctx, room, "planner")
+    worker = delivered_turn(ctx, child, request.id)
+    await_status(ctx, worker, "completed")
+    assert {:ok, %{"applied" => 1}} = drain(ctx)
+    response = Enum.find(rows(ctx, room.id), &(&1.reply_to == request.id))
+    await_status(ctx, response.turn_id, "completed")
+
+    for {id, thread_id} <- [{soul, room.id}, {worker, child.id}, {response.turn_id, room.id}] do
+      {:ok, turn} = Tape.turn(ctx, id)
+      assert Tape.asked_beside(turn) == beside, turn.agent
+
+      results =
+        for r <- rows(ctx, thread_id), r.kind == "tool_result", r.turn_id == id, do: r.content
+
+      refute inspect(results) =~ "DM-line-4612", turn.agent
+    end
+  end
+
   describe "a page's nudge" do
     # A send is written as the stores write it: a shared thread's under
     # its lock, marking every seat whose switch is on, whoever sent
