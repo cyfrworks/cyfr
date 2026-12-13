@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/cyfr/codex/internal/ops"
 	"os"
@@ -148,7 +149,8 @@ var buildValidateCmd = &cobra.Command{
 			if why == "" {
 				why, _ = result["reason"].(string)
 			}
-			return fmt.Errorf("The binary is not valid WASM: %s", why)
+			// The server's own refusal says what the binary is.
+			return errors.New(why)
 		}
 		return nil
 	},

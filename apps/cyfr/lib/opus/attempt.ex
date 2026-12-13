@@ -521,14 +521,16 @@ defmodule Opus.Attempt do
   end
 
   @doc """
-  Close the run of the attempt `pid` failed with `sentence` and stop,
-  whether or not a runner has attached: the runner that claimed it gives
-  it back (`c:Prima.HostAPI.release_child/2`), which `Opus.Host`
-  verifies before calling. Answers `:closed`.
+  Close the run of the attempt `pid` failed with `sentence`, kept under
+  the refusal class `class`, and stop, whether or not a runner has
+  attached: the runner that claimed it gives it back
+  (`c:Prima.HostAPI.release_child/2`), which `Opus.Host` verifies before
+  calling, or a child's stop ends its root with the class it stopped with
+  (`Opus.Close.fail/4`). Answers `:closed`.
   """
-  @spec release(pid(), String.t()) :: :closed
-  def release(pid, sentence) when is_pid(pid) and is_binary(sentence) do
-    GenServer.call(pid, {:release, sentence}, :infinity)
+  @spec release(pid(), String.t(), Prima.Refusal.class()) :: :closed
+  def release(pid, sentence, class) when is_pid(pid) and is_binary(sentence) and is_atom(class) do
+    GenServer.call(pid, {:release, sentence, class}, :infinity)
   catch
     :exit, _reason -> :closed
   end
@@ -940,7 +942,8 @@ defmodule Opus.Attempt do
   def handle_call({:refuse, sentence}, _from, state), do: refuse_run(state, sentence)
 
   # A claimant's give-back closes the run whoever holds the claim.
-  def handle_call({:release, sentence}, _from, state), do: refuse_run(state, sentence)
+  def handle_call({:release, sentence, class}, _from, state),
+    do: refuse_run(state, sentence, class)
 
   # Only the waiter hands the attempt over, once a runner has attached, and
   # only to a worker service that can stop the run.
@@ -1806,11 +1809,11 @@ defmodule Opus.Attempt do
 
   # A run its runner was not started for answers its waiter `:closed`,
   # closed or not.
-  defp refuse_run(state, sentence) do
+  defp refuse_run(state, sentence, class \\ :internal) do
     close_run(
       state,
       fn _result -> :closed end,
-      fn -> Close.fail(state.close, [], sentence) end,
+      fn -> Close.fail(state.close, [], sentence, class) end,
       :closed
     )
   end
