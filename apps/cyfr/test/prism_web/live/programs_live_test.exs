@@ -2886,7 +2886,7 @@ defmodule PrismWeb.ProgramsLiveTest do
              ]
 
       # With no header above them, who uses it and its memory are named,
-      # by the page's style alone, up to the medium width.
+      # by the page's style alone, while the page is narrower than the table.
       for {test, name} <- [{"used-by", "Used_by"}, {"memory-used", "Memory"}] do
         class =
           list
@@ -3092,6 +3092,250 @@ defmodule PrismWeb.ProgramsLiveTest do
       after
         Arca.Repo.query!("ALTER TABLE memory_endpoints_unavailable RENAME TO memory_endpoints")
       end
+    end
+  end
+
+  describe "an update keeps what it was not told, and a list that cannot be read says so" do
+    test "A Save hosts whose submit carries no hosts control writes nothing", %{
+      conn: conn,
+      user: u,
+      athanor: a
+    } do
+      controller!()
+      full_program!(u, a)
+      {view, _} = mount_athanor(conn, "/programs", a)
+      settings!(view, "gh")
+      render_submit(view, "set_hosts", %{"name" => "gh"})
+      answered(view)
+      assert open_confirmations(u, a) == []
+    end
+
+    test "an Edit whose submit carries no hosts, disk or filter control keeps all three", %{
+      conn: conn,
+      user: u,
+      athanor: a
+    } do
+      controller!()
+      before = full_program!(u, a)
+      {view, _} = mount_athanor(conn, "/programs", a)
+      settings!(view, "gh")
+      view |> element(~s(button[data-test="edit"])) |> render_click()
+
+      render_submit(view, "add_program", %{
+        "command" => "gh mcp --read-only",
+        "env" => "GH_TOKEN=vault:gh\nNODE_ENV=production",
+        "home" => "kept",
+        "timeout_ms" => "60000",
+        "console" => "true"
+      })
+
+      answered(view)
+      confirm!(view, u, a, "programs.update")
+      {:ok, saved} = Arca.ProgramStorage.get(ctx(a), "gh")
+
+      assert {saved.hosts, saved.home_max_bytes, saved.tool_patterns} ==
+               {before.hosts, before.home_max_bytes, before.tool_patterns}
+    end
+
+    test "a filter cleared beside a command change: the card says every tool", %{
+      conn: conn,
+      user: u,
+      athanor: a
+    } do
+      controller!()
+      full_program!(u, a)
+      {view, _} = mount_athanor(conn, "/programs", a)
+      settings!(view, "gh")
+      view |> element(~s(button[data-test="edit"])) |> render_click()
+
+      view
+      |> form("#add-program", %{"tool_patterns" => "", "command" => "gh mcp --read-only"})
+      |> render_submit()
+
+      answered(view)
+      details = asked(u, a, "programs.update")["details"]
+      confirm!(view, u, a, "programs.update")
+      assert {:ok, %{tool_patterns: nil}} = Arca.ProgramStorage.get(ctx(a), "gh")
+      assert inspect(details) =~ "every tool"
+    end
+
+    test "a Save hosts of the box as it was drawn writes nothing", %{
+      conn: conn,
+      user: u,
+      athanor: a
+    } do
+      controller!()
+      before = full_program!(u, a)
+      {view, _} = mount_athanor(conn, "/programs", a)
+      settings!(view, "gh")
+      view |> form("#hosts-gh") |> render_submit()
+      answered(view)
+      {:ok, saved} = Arca.ProgramStorage.get(ctx(a), "gh")
+      assert saved.epoch == before.epoch
+    end
+
+    test "a program list that cannot be read says so, never that there are none", %{
+      conn: conn,
+      athanor: a
+    } do
+      driven_row!(a)
+      {view, _} = mount_athanor(conn, "/programs", a)
+      assert has_element?(view, ~s(tr[data-name="claude"]))
+
+      ExUnit.CaptureLog.with_log(fn ->
+        Arca.Repo.query!("ALTER TABLE programs RENAME TO programs_unavailable")
+
+        try do
+          send(view.pid, :load)
+          render(view)
+        after
+          Arca.Repo.query!("ALTER TABLE programs_unavailable RENAME TO programs")
+        end
+      end)
+
+      assert has_element?(view, ~s([data-test="programs-unread"]), "could not be read")
+      refute render(view) =~ "No programs yet"
+    end
+
+    test "Set up's refused second check moves the row from Ready to Check failed", %{
+      conn: conn,
+      athanor: a
+    } do
+      fake = controller!()
+      row = brain_row!(a)
+      known!(a, row, :account, :signed_in)
+      known!(a, row, :checked, %{at: DateTime.utc_now(), ready: false})
+      {view, _} = mount_athanor(conn, "/programs", a)
+      view |> element(~s(tr[data-name="claude-code"] button[data-test="check"])) |> render_click()
+
+      drives!(
+        fake,
+        row,
+        fn ->
+          has_element?(view, "#set-up-check", "Answered") and
+            cell(view, "claude-code", "state") == "Ready"
+        end,
+        %{
+          "check" => &%{"t" => "ready", "id" => &1["id"]}
+        }
+      )
+
+      view |> element(~s(#set-up-check button[phx-click="check"])) |> render_click()
+
+      drives!(fake, row, fn -> has_element?(view, "#set-up-check", "Check turned down") end, %{
+        "check" => &%{"t" => "refused", "reason" => "Check turned down", "id" => &1["id"]}
+      })
+
+      view |> element(~s(#set-up-window button[phx-click="close"]), "Close") |> render_click()
+
+      assert %{checked: %{ready: false}} =
+               Opus.Brain.known(
+                 :sys.get_state(view.pid).socket.assigns.context,
+                 row.id,
+                 row.epoch
+               )
+
+      _ = eventually(fn -> cell(view, "claude-code", "state") == "Check failed" end)
+      assert cell(view, "claude-code", "state") == "Check failed"
+    end
+
+    test "a running list that cannot be read whole says so", %{conn: conn, athanor: a} do
+      controller!()
+      row = driven_row!(a)
+      {view, _} = mount_athanor(conn, "/programs", a)
+      current = :sys.get_state(view.pid).socket.assigns.context
+      {:ok, id} = Opus.Programs.start(current, row.id, %{args: [], rows: 24, cols: 80})
+      [{pid, _}] = Registry.lookup(Opus.Programs.Registry, {:terminal, id})
+      settings!(view, "claude")
+      assert eventually(fn -> has_element?(view, ~s([data-test="running-session"])) end)
+      :ok = :sys.suspend(pid, 2000)
+
+      try do
+        send(view.pid, struct(Cyfr.Bus.Program))
+        :sys.get_state(view.pid, 10000)
+        assert has_element?(view, ~s([data-test="running-unread"]), "could not be read")
+      after
+        :sys.resume(pid, 2000)
+      end
+    end
+
+    test "a filter cleared alone saves at once, and the receipt says every tool", %{
+      conn: conn,
+      user: u,
+      athanor: a
+    } do
+      controller!()
+      full_program!(u, a)
+      {view, _} = mount_athanor(conn, "/programs", a)
+      settings!(view, "gh")
+      view |> element(~s(button[data-test="edit"])) |> render_click()
+      view |> form("#add-program", %{"tool_patterns" => ""}) |> render_submit()
+      answered(view)
+      assert {:ok, %{tool_patterns: nil}} = Arca.ProgramStorage.get(ctx(a), "gh")
+      assert open_confirmations(u, a) == []
+      assert flash(view, "info") =~ "every tool"
+    end
+
+    test "a restart whose program is not ready says so, with the program's words", %{
+      conn: conn,
+      athanor: a
+    } do
+      fake = controller!()
+
+      {:ok, row} =
+        Arca.ProgramStorage.insert(ctx(a), %{
+          cap: 0,
+          name: "listfail",
+          talk: "mcp",
+          command: "mcp",
+          env: %{}
+        })
+
+      Scripted.set(fake, :refuse_initialize, %{row.id => "Peer declined"})
+      {view, _} = mount_athanor(conn, "/programs", a)
+      render_click(view, "restart", %{"name" => row.name})
+      answered(view)
+      assert {sentence, said} = Prima.Refusal.words(flash(view, "error"))
+      assert sentence =~ "but it is not ready"
+      assert said =~ "Peer declined"
+      assert_receive {:session, "open", _, _}, 2000
+      refute_received {:session, "open", _, _}
+    end
+
+    test "an Edit opened on a removed program never saves onto its replacement", %{
+      conn: conn,
+      athanor: a
+    } do
+      controller!()
+
+      row = %{
+        cap: 0,
+        name: "filtered",
+        talk: "mcp",
+        command: "mcp",
+        home: "kept",
+        env: %{},
+        enabled: false,
+        tool_patterns: ["search"]
+      }
+
+      {:ok, old} = Arca.ProgramStorage.insert(ctx(a), row)
+      {view, _} = mount_athanor(conn, "/programs", a)
+      settings!(view, row.name)
+      view |> element(~s(button[data-test="edit"])) |> render_click()
+      {:ok, _} = Arca.ProgramStorage.delete(ctx(a), row.name)
+      {:ok, new} = Arca.ProgramStorage.insert(ctx(a), %{row | tool_patterns: ["fetch"]})
+      assert old.id != new.id and old.epoch == new.epoch
+      send(view.pid, Cyfr.Bus.ProgramRows.new(ctx(a), :changed))
+      render(view)
+
+      if has_element?(view, "#add-program") do
+        view |> form("#add-program", %{"tool_patterns" => ""}) |> render_submit()
+        answered(view)
+      end
+
+      {:ok, saved} = Arca.ProgramStorage.get(ctx(a), row.name)
+      assert {saved.id == new.id, saved.tool_patterns} == {true, ["fetch"]}
     end
   end
 end

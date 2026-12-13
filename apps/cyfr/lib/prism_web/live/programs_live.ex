@@ -45,11 +45,9 @@ defmodule PrismWeb.ProgramsLive do
   terminals in the athanor as one size, never each session, and the
   sessions listed are this person's own: so no session's line carries a
   size, and the program's line says which part of it its terminals are,
-  and that Close does not end the rest. Disable asks first, in the
-  browser, whenever anything of the program runs as far as the page
-  knows: the read names it as holding memory, or a session of it is
-  listed. Its question covers the whole program and counts nothing, and
-  speaks of terminals only where one of the program is listed or counted.
+  and that Close does not end the rest. Disable asks nothing: the owner
+  ends what runs of the program and answers the sessions it ended, which
+  the page names, and apart each that did not confirm its end in time.
   A closed terminal's line goes at once and its size at the next count.
   Until
   the first read answers it says nothing of them; a read that fails says the memory cannot be
@@ -301,7 +299,7 @@ defmodule PrismWeb.ProgramsLive do
          |> assign(:show_add, "program")
          |> assign(:form_error, nil)
          |> assign(:adding_browser, false)
-         |> assign(:editing, %{name: name, epoch: epoch, config: read})
+         |> assign(:editing, %{name: name, id: detail[:id], epoch: epoch, config: read})
          |> assign(:prefill, Map.put(prefill, "name", name))}
 
       _not_read ->
@@ -318,10 +316,9 @@ defmodule PrismWeb.ProgramsLive do
          {:ok, program} <- program_config(params),
          {:ok, reach} <- reach(form_talk(socket, params), params, socket.assigns.editing) do
       config =
-        socket.assigns.editing
-        |> edited_base()
-        |> Map.merge(program)
+        program
         |> Map.put("command", trimmed(params, "command"))
+        |> edited(socket.assigns.editing, params)
         |> with_reach(reach)
         |> talk(socket.assigns.editing, params)
 
@@ -439,22 +436,32 @@ defmodule PrismWeb.ProgramsLive do
   end
 
   # A program's network list changes with the rest of its config as it is
-  # stored, at the epoch the row was read at. The hosts go as a patch: a
-  # list typed, or null for a box cleared, every public host; the other
-  # patch settings are left out, so they keep what stands.
+  # stored, at the epoch and the row it was read at. The hosts go as a
+  # patch: a list typed, or null for a box cleared, every public host; the
+  # other patch settings are left out, so they keep what stands. A submit
+  # without the box, or with the box as it was drawn, writes nothing.
   def handle_event("set_hosts", %{"name" => name} = params, socket) do
     detail = socket.assigns.detail
+    read = config(detail)
 
-    config =
-      detail
-      |> config()
-      |> Map.drop(["hosts", "talk", "tool_patterns", "home_max_bytes"])
-      |> Map.put("hosts", host_list(params))
+    if not Map.has_key?(params, "hosts") or host_list(params) == read["hosts"] do
+      {:noreply, put_flash(socket, :info, "Nothing changed in '#{name}'.")}
+    else
+      config =
+        read
+        |> Map.drop(["hosts", "talk", "tool_patterns", "home_max_bytes"])
+        |> Map.put("hosts", host_list(params))
 
-    args = %{"name" => name, "epoch" => detail && detail[:epoch], "config" => config}
+      args = %{
+        "name" => name,
+        "id" => detail[:id],
+        "epoch" => detail[:epoch],
+        "config" => config
+      }
 
-    {:noreply,
-     call(socket, working({:set_hosts, name}), {:set_hosts, name}, "programs/update", args)}
+      {:noreply,
+       call(socket, working({:set_hosts, name}), {:set_hosts, name}, "programs/update", args)}
+    end
   end
 
   @impl true
@@ -716,14 +723,31 @@ defmodule PrismWeb.ProgramsLive do
   defp answered(socket, {:upgrade, id}, {:error, reason}),
     do: update_line(socket, id, error_message(reason))
 
-  defp answered(socket, {:set_hosts, _name}, {:ok, _}),
-    do: put_flash(socket, :info, "The program's hosts are saved; its next start resolves them.")
+  defp answered(socket, {:set_hosts, _name}, {:ok, result}),
+    do:
+      put_flash(
+        socket,
+        :info,
+        "The program's hosts are saved; its next start resolves them." <>
+          McpServersLive.widened_words(result)
+      )
 
   defp answered(socket, {:set_hosts, _name}, {:error, reason}),
     do: put_flash(socket, :error, "Saving the hosts failed: #{error_message(reason)}")
 
-  # A disable says what it ended, as the owner answered it; a toggle that
-  # changed nothing, or ended nothing, says nothing more.
+  # A disable says what it ended, as the owner answered it, and names each
+  # session that did not confirm its end; a toggle that changed nothing,
+  # or ended nothing, says nothing more.
+  defp answered(socket, {:toggle, name}, {:ok, %{unconfirmed: [_ | _] = unconfirmed} = result}),
+    do:
+      put_flash(
+        socket,
+        :warning,
+        "Disabled #{name}: it ended #{ended_words(result[:ended] || [])}; " <>
+          "#{ended_words(unconfirmed)} did not answer in time, so not confirmed ended: " <>
+          Enum.map_join(unconfirmed, ", ", & &1.session) <> "."
+      )
+
   defp answered(socket, {:toggle, name}, {:ok, %{ended: [_ | _] = ended}}),
     do: put_flash(socket, :info, "Disabled #{name}: it ended #{ended_words(ended)}.")
 
@@ -789,7 +813,12 @@ defmodule PrismWeb.ProgramsLive do
     do: {:noreply, unchanged(socket, name)}
 
   defp save(%{assigns: %{editing: %{name: name, epoch: epoch} = editing}} = socket, name, config) do
-    args = %{"name" => name, "epoch" => epoch, "config" => patched(config, editing)}
+    args = %{
+      "name" => name,
+      "id" => editing[:id],
+      "epoch" => epoch,
+      "config" => patched(config, editing)
+    }
 
     {:noreply, call(socket, working({:update, name}), {:update, name}, "programs/update", args)}
   end
@@ -808,17 +837,36 @@ defmodule PrismWeb.ProgramsLive do
     |> put_flash(:info, "Nothing changed in '#{name}'.")
   end
 
+  defp ended_words([]), do: "no session"
   defp ended_words([_one]), do: "one session"
   defp ended_words(ended), do: "#{length(ended)} sessions"
 
-  # What an edit keeps of the definition it replaces: every member the
-  # program form does not show (for a program whose talk is not mcp, the
-  # timeout, the tool patterns and console reach), exactly as read. The members it shows are its own, a blank one
-  # clearing its member; its talk is never sent again.
-  @shown ~w(command env talk home home_max_bytes hosts)
+  # An edit's definition: the one it read, with each member whose control
+  # the submit carried and the person changed. A control the submit does
+  # not carry leaves its member as read, never cleared; one emptied is
+  # cleared. Every member the form does not show (for a program whose talk
+  # is not mcp, the timeout, the tool patterns and console reach) is kept
+  # as read, and its talk is never sent again. A new program's is the
+  # form's whole.
+  @controls %{
+    "command" => "command",
+    "env" => "env",
+    "home" => "home",
+    "home_max_bytes" => "disk_mib",
+    "hosts" => "hosts"
+  }
 
-  defp edited_base(%{config: config}), do: Map.drop(config, @shown)
-  defp edited_base(nil), do: %{}
+  defp edited(program, nil, _params), do: program
+
+  defp edited(program, %{config: read}, params) do
+    Enum.reduce(@controls, read, fn {member, control}, config ->
+      value = Map.get(program, member)
+
+      if Map.has_key?(params, control) and value != Map.get(read, member),
+        do: Map.put(config, member, value),
+        else: config
+    end)
+  end
 
   # An edit sends the settings an update takes as a patch against what it
   # read (`McpServersLive.patch/3`): one left as read is left out, one
@@ -935,11 +983,21 @@ defmodule PrismWeb.ProgramsLive do
   defp added_flash(socket, name, result),
     do: put_flash(socket, :info, "'#{name}' added (#{result[:status] || "saved"}).")
 
-  defp saved_flash(socket, name, %{error: sentence}) when is_binary(sentence),
-    do: put_flash(socket, :error, "'#{name}' saved — #{sentence}")
+  defp saved_flash(socket, name, %{error: sentence} = result) when is_binary(sentence),
+    do:
+      put_flash(
+        socket,
+        :error,
+        "'#{name}' saved — #{sentence}" <> McpServersLive.widened_words(result)
+      )
 
   defp saved_flash(socket, name, result),
-    do: put_flash(socket, :info, "'#{name}' saved (#{result[:status] || "saved"}).")
+    do:
+      put_flash(
+        socket,
+        :info,
+        "'#{name}' saved (#{result[:status] || "saved"})." <> McpServersLive.widened_words(result)
+      )
 
   defp warnings_flash(socket, %{warnings: [_ | _] = warnings}),
     do: put_flash(socket, :warning, Enum.join(warnings, " "))

@@ -1056,4 +1056,124 @@ defmodule PrismWeb.McpServersLiveTest do
       assert has_element?(view, ~s(#edit-connection input[name="url"][value="#{url}"]))
     end
   end
+
+  describe "an edit sends what the person changed in the form they were shown" do
+    # A control the submit does not carry is absent from the update, so the
+    # connection keeps what stands: a timeout's change never clears the
+    # filter.
+    test "a timeout's change without the filter's control keeps the filter",
+         %{conn: conn, athanor: a} do
+      {:ok, _} =
+        Arca.ConnectionStorage.insert(ctx(a), %{
+          cap: 0,
+          name: "filtered",
+          url: "https://127.0.0.1:9/mcp",
+          enabled: false,
+          tool_patterns: ["search"]
+        })
+
+      {view, _} = mount_athanor(conn, "/mcp-servers", a)
+      edit!(view, "filtered")
+
+      render_submit(view, "save_connection", %{
+        "url" => "https://127.0.0.1:9/mcp",
+        "headers" => "",
+        "timeout_ms" => "1300"
+      })
+
+      answered(view)
+      {:ok, saved} = Arca.ConnectionStorage.get(ctx(a), "filtered")
+      assert {saved.timeout_ms, saved.tool_patterns} == {1300, ["search"]}
+    end
+
+    # A filter the person cleared allows every tool, and the receipt says
+    # so as the change saves.
+    test "a cleared filter allows every tool, and the receipt says it", %{conn: conn, athanor: a} do
+      {:ok, _} =
+        Arca.ConnectionStorage.insert(ctx(a), %{
+          cap: 0,
+          name: "filtered",
+          url: "https://127.0.0.1:9/mcp",
+          enabled: false,
+          tool_patterns: ["search"]
+        })
+
+      {view, _} = mount_athanor(conn, "/mcp-servers", a)
+      edit!(view, "filtered")
+      view |> form("#edit-connection", %{"tool_patterns" => ""}) |> render_submit()
+      answered(view)
+      assert {:ok, %{tool_patterns: nil}} = Arca.ConnectionStorage.get(ctx(a), "filtered")
+      assert flash(view, "info") =~ "every tool"
+    end
+
+    # The edit names the row it opened on: a connection made since under
+    # the name is another, and the save is refused, its filter kept.
+    test "an edit opened on a removed connection never saves onto its replacement",
+         %{conn: conn, athanor: a} do
+      row = %{
+        cap: 0,
+        name: "filtered",
+        url: "https://127.0.0.1:9/mcp",
+        enabled: false,
+        tool_patterns: ["search"]
+      }
+
+      {:ok, old} = Arca.ConnectionStorage.insert(ctx(a), row)
+      {view, _} = mount_athanor(conn, "/mcp-servers", a)
+      edit!(view, "filtered")
+      {:ok, _} = Arca.ConnectionStorage.delete(ctx(a), row.name)
+      {:ok, new} = Arca.ConnectionStorage.insert(ctx(a), %{row | tool_patterns: ["fetch"]})
+      assert old.id != new.id and old.epoch == new.epoch
+      send(view.pid, Cyfr.Bus.ProgramRows.new(ctx(a), :changed))
+      render(view)
+
+      if has_element?(view, "#edit-connection") do
+        view |> form("#edit-connection", %{"tool_patterns" => ""}) |> render_submit()
+        answered(view)
+      end
+
+      {:ok, saved} = Arca.ConnectionStorage.get(ctx(a), row.name)
+      assert {saved.id == new.id, saved.tool_patterns} == {true, ["fetch"]}
+    end
+  end
+
+  # A server's words for a failed test reach the person once, treated as
+  # another party's and carried on a line of their own.
+  test "a connection's test carries the server's words treated", %{conn: conn, athanor: a} do
+    stub = HTTPStub.open()
+    words = "Peer declined.\rReason: " <> String.duplicate("x", 3000)
+
+    HTTPStub.stub(stub, "POST", "/mcp", fn conn ->
+      {:ok, body, conn} = Plug.Conn.read_body(conn)
+
+      conn
+      |> Plug.Conn.put_resp_content_type("application/json")
+      |> Plug.Conn.resp(
+        200,
+        Jason.encode!(%{
+          "jsonrpc" => "2.0",
+          "id" => Jason.decode!(body)["id"],
+          "error" => %{"code" => -32001, "message" => words}
+        })
+      )
+    end)
+
+    {:ok, _} =
+      Arca.ConnectionStorage.insert(ctx(a), %{
+        cap: 0,
+        name: "review",
+        url: "http://127.0.0.1:#{stub.port}/mcp"
+      })
+
+    stop_on_exit(a, ["review"])
+    {view, _} = mount_athanor(conn, "/mcp-servers", a)
+    settings!(view, "review")
+    render_click(view, "test", %{"name" => "review"})
+    answered(view)
+    sentence = flash(view, "error")
+    assert {_cyfr, said} = Prima.Refusal.words(sentence)
+    assert said =~ "Peer declined"
+    refute sentence =~ "\r"
+    assert byte_size(said) <= byte_size(Prima.Sanitizer.foreign(String.duplicate("x", 3000)))
+  end
 end

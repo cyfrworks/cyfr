@@ -140,7 +140,7 @@ defmodule PrismWeb.McpServersLive do
         {:noreply,
          socket
          |> assign(:form_error, nil)
-         |> assign(:editing, %{name: name, epoch: epoch, config: config})
+         |> assign(:editing, %{name: name, id: detail[:id], epoch: epoch, config: config})
          |> assign(
            :prefill,
            Map.merge(reach_prefill(config), %{
@@ -162,7 +162,7 @@ defmodule PrismWeb.McpServersLive do
   # stored value. Its tools are sent as a patch (`patch/3`): left as read,
   # left out; cleared, null, every tool.
   def handle_event("save_connection", %{"url" => url, "headers" => text} = params, socket) do
-    %{name: name, epoch: epoch, config: read} = socket.assigns.editing
+    %{name: name, epoch: epoch, config: read} = editing = socket.assigns.editing
 
     with {:ok, headers} <- parse_headers(text),
          {:ok, reach} <- reach(params, read) do
@@ -181,6 +181,7 @@ defmodule PrismWeb.McpServersLive do
       else
         args = %{
           "name" => name,
+          "id" => editing[:id],
           "epoch" => epoch,
           "config" => patch(config, read, ["tool_patterns"]),
           "keep_headers" => Enum.map(kept, &elem(&1, 0))
@@ -401,11 +402,28 @@ defmodule PrismWeb.McpServersLive do
   defp add_cleared(socket), do: assign(socket, form_error: nil, prefill: %{})
 
   # A row saved whose connect was refused says why.
-  defp done_flash(socket, name, done, %{error: sentence}) when is_binary(sentence),
-    do: put_flash(socket, :error, "'#{name}' #{done} — #{sentence}")
+  defp done_flash(socket, name, done, %{error: sentence} = result) when is_binary(sentence),
+    do: put_flash(socket, :error, "'#{name}' #{done} — #{sentence}" <> widened_words(result))
 
   defp done_flash(socket, name, done, result),
-    do: put_flash(socket, :info, "'#{name}' #{done} (#{result[:status] || "saved"}).")
+    do:
+      put_flash(
+        socket,
+        :info,
+        "'#{name}' #{done} (#{result[:status] || "saved"})." <> widened_words(result)
+      )
+
+  @doc """
+  What a save opened that its row held closed, as the owner answered it
+  (an update's `widened`: every tool, every public host, no bound), said
+  as it saves; nothing when it opened nothing. Used by this page's
+  connection Edit and the Programs page's saves.
+  """
+  @spec widened_words(map()) :: String.t()
+  def widened_words(%{widened: [_ | _] = widened}),
+    do: " Now: " <> Enum.join(widened, ", ") <> "."
+
+  def widened_words(_result), do: ""
 
   defp warnings_flash(socket, %{warnings: [_ | _] = warnings}),
     do: put_flash(socket, :warning, Enum.join(warnings, " "))
@@ -548,10 +566,11 @@ defmodule PrismWeb.McpServersLive do
   drew for `read`, the stored config (`%{}` for a new one): `console`,
   true when it may be called from the command line; `tool_patterns`, the
   tool names or patterns it offers, one per line; `timeout_ms`, its
-  request timeout. A field left as `reach_prefill(read)` showed it is
-  `read`'s own, exactly (an empty filter stays empty, an absent one
-  absent); a changed one left empty is left out, which is the stored
-  default: not callable, every tool, the default timeout. Used by this
+  request timeout. A field the submit does not carry, or left as
+  `reach_prefill(read)` showed it, is `read`'s own, exactly (an empty
+  filter stays empty, an absent one absent): a missing control never
+  clears its setting. A changed one left empty is left out, which is the
+  stored default: not callable, every tool, the default timeout. Used by this
   page's connection Edit and the Programs page's form for a program whose
   talk is mcp.
   """
@@ -562,7 +581,7 @@ defmodule PrismWeb.McpServersLive do
     Enum.reduce_while(@reach, {:ok, %{}}, fn key, {:ok, reach} ->
       typed = lines(params[key])
 
-      if typed == lines(shown[key]) do
+      if not Map.has_key?(params, key) or typed == lines(shown[key]) do
         {:cont, {:ok, kept(reach, key, read)}}
       else
         case setting(key, typed) do
