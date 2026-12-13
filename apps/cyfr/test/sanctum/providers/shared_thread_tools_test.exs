@@ -135,14 +135,22 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
     ]
 
     others = [
-      device: [auth_method: :device, client_id: "paired-fixture"],
-      api_key: [auth_method: :api_key],
-      scheduled: [auth_method: :scheduled],
-      webhook: [auth_method: :webhook],
-      tincture: [auth_method: :tincture, frame_credential: "frc_page"],
-      framed_session: [auth_method: :session, frame_credential: "frc_page"],
-      system: [auth_method: :system],
-      signed_out: [auth_method: nil, user_id: nil, authenticated: false, permissions: []]
+      device: [auth_method: :device, client_id: "paired-fixture", via: :device],
+      api_key: [auth_method: :api_key, via: :mcp],
+      scheduled: [auth_method: :scheduled, via: :schedule],
+      webhook: [auth_method: :webhook, via: :webhook],
+      tincture: [auth_method: :tincture, frame_credential: "frc_page", via: :frame],
+      framed_session: [auth_method: :session, frame_credential: "frc_page", via: :frame],
+      # The server's own context reaches a tool only by a tenant's door
+      # (the call log refuses `system` before any handler runs).
+      system: [auth_method: :system, via: :schedule],
+      signed_out: [
+        auth_method: nil,
+        user_id: nil,
+        authenticated: false,
+        permissions: [],
+        via: :screen
+      ]
     ]
 
     for {kind, opts} <- others do
