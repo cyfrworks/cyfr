@@ -601,14 +601,18 @@ defmodule Prima.OperationTest do
     end
   end
 
-  test "wire restriction narrows the action enum and keeps everything else" do
-    original = Map.put(tool().input_schema, "description", "Unchanged")
-    restricted = Operation.restrict_schema(original, ["list", "unknown"])
-    assert restricted["description"] == "Unchanged"
-    assert restricted["properties"]["action"]["enum"] == ["list"]
-    assert restricted["properties"]["name"] == original["properties"]["name"]
-    assert Operation.restrict_schema(original, [])["properties"]["action"]["enum"] == []
-    assert Operation.restrict_schema(%{"type" => "object"}, ["list"]) == %{"type" => "object"}
+  test "a restriction rebuilds the views of the actions kept, and keeps a whole tool as it is" do
+    definition = tool()
+    [list] = Enum.filter(definition.operations, &(&1.action == "list"))
+
+    restricted = Operation.restrict(definition, ["list", "unknown"])
+    assert restricted.operations == [list]
+    assert restricted.annotations.readOnlyHint
+    assert Map.keys(restricted.annotations.actions) == ["list"]
+    assert restricted.description == definition.description
+
+    assert Operation.restrict(definition, ["create", "list"]) == definition
+    assert Operation.restrict(definition, ["unknown"]) == nil
     assert Operation.valid_planes() == [:external, :in_chain]
   end
 end

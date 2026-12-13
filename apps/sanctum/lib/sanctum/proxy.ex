@@ -114,8 +114,28 @@ defmodule Sanctum.Proxy do
   @callback dispatch(target(), Context.t(), args :: map(), plane(), opts :: keyword()) ::
               {:ok, map()} | {:error, reason()}
 
+  @typedoc """
+  A proxied tool as the gate holds it, in CYFR's own form: its name
+  `server:tool` (or a reserved name), its description, its input schema,
+  and its annotations, the server's `readOnlyHint`, `destructiveHint` and
+  `openWorldHint` as atom keys and nothing else, so no `actions` a CYFR
+  reader would classify by. The input schema is the server's
+  `inputSchema`, else its `parameters`, else the empty schema
+  (`Sanctum.ToolServerDigest.normalize_input_schema/1`): an object, or,
+  when the server gave some other value, that value as it is, the
+  server's own, which no model is handed (`Aqua.Loop.Request`). MCP's
+  Tool object is projected from it only where MCP is served
+  (`Prima.MCP.Message.tool/1`).
+  """
+  @type tool :: %{
+          name: String.t(),
+          description: String.t(),
+          input_schema: map() | [term()] | String.t() | number() | true,
+          annotations: %{optional(:readOnlyHint | :destructiveHint | :openWorldHint) => term()}
+        }
+
   @doc "The proxied tools of the caller's athanor, named `server:tool`."
-  @callback list_external_tools(Context.t()) :: [map()]
+  @callback list_external_tools(Context.t()) :: [tool()]
 
   @typedoc """
   One server's listing: its tools, named `server:tool`, then a definition
@@ -130,7 +150,7 @@ defmodule Sanctum.Proxy do
           server_name: String.t(),
           server_digest: String.t() | nil,
           tool_patterns: [String.t()],
-          tools: [map()]
+          tools: [tool()]
         }
 
   @doc """

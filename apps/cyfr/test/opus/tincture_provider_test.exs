@@ -82,7 +82,7 @@ defmodule Opus.Providers.TinctureTest do
     defp listed(ctx) do
       Sanctum.Catalog.list_tools()
       |> Sanctum.Visibility.filter_for_context(ctx)
-      |> Enum.find(&(&1["name"] == "tincture"))
+      |> Enum.find(&(&1.name == "tincture"))
     end
 
     test "a caller with no credential is not shown the tool" do
@@ -97,7 +97,7 @@ defmodule Opus.Providers.TinctureTest do
     end
 
     test "an authenticated caller is shown its action" do
-      assert %{"inputSchema" => schema} = listed(Sanctum.TestContext.local(:prism))
+      assert %{input_schema: schema} = listed(Sanctum.TestContext.local(:prism))
       assert schema["properties"]["action"]["enum"] == ["invoke_protected"]
     end
   end

@@ -771,7 +771,7 @@ defmodule Aqua.Loop.Turn do
       for %{server_digest: digest, tools: tools} <- reading,
           tool <- tools,
           into: %{},
-          do: {tool["name"], {digest, tool}}
+          do: {tool.name, {digest, tool}}
 
     Enum.reduce(keys, {[], %{}}, fn key, {handed, unhanded} ->
       [server, remote] = String.split(key, ":", parts: 2)
@@ -789,7 +789,7 @@ defmodule Aqua.Loop.Turn do
   end
 
   defp external(key, tool),
-    do: %{name: key, description: tool["description"], input_schema: tool["inputSchema"]}
+    do: %{name: key, description: tool.description, input_schema: tool.input_schema}
 
   # ---------------------------------------------------------------------------
   # What the sender attached

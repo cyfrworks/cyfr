@@ -406,7 +406,7 @@ defmodule Cyfr.Boundaries do
           "the person's own " <>
           "entries by name (`Aqua.Hands`), never a value. " <>
           "`Sanctum.Gate` is the gate a turn's tool calls pass. `Sanctum.Catalog` is the " <>
-          "table's tool definitions, kinds and actions the assistant reads, and " <>
+          "table's declarations, kinds and actions the assistant reads, and " <>
           "`Sanctum.Annotations` an action's declared kind and recovery. " <>
           "`Sanctum.RunningTasks` cancels and releases a call a turn runs, and wakes " <>
           "a call that waits when a post arrives (`wake/1`), and " <>
@@ -641,7 +641,7 @@ defmodule Cyfr.Boundaries do
       ],
       into: "Sanctum",
       allow: ~w(
-        Sanctum Sanctum.Annotations Sanctum.ApiKey Sanctum.BearerToken Sanctum.Caller
+        Sanctum Sanctum.ApiKey Sanctum.BearerToken Sanctum.Caller
         Sanctum.Catalog Sanctum.ClientIp
         Sanctum.Context Sanctum.Decisions
         Sanctum.DeviceUnlock Sanctum.Door Sanctum.Gate Sanctum.Invitations
@@ -709,9 +709,8 @@ defmodule Cyfr.Boundaries do
           "the listener a page came in by (`CyfrWeb.ContextGuard.entry/1`). " <>
           "`Sanctum.Gate` is the gate the console's and the web tier's calls pass. " <>
           "`Sanctum.Catalog` is the stream ingress's read of a stream's declaration " <>
-          "(`CyfrWeb.SSE`) and the Aqua page's read of the table's tools and of what a " <>
-          "chain reaches; `Sanctum.Annotations` is that page's read of a tool's declared " <>
-          "actions. `Sanctum.Refusals` classifies and renders a refusal " <>
+          "(`CyfrWeb.SSE`) and the Aqua page's read of the table's declarations and of " <>
+          "what a chain reaches. `Sanctum.Refusals` classifies and renders a refusal " <>
           "for the console's pages and the web tier's answers. " <>
           "`Sanctum.Decisions`, `Sanctum.CallLog` and `Sanctum.PolicyLog` are the " <>
           "activity page's reads of the decision record, the call log and the policy " <>
@@ -1923,11 +1922,7 @@ defmodule Cyfr.Boundaries do
       shared_address: 1,
       system_context: 1
     ],
-    "Sanctum.Annotations" => [
-      actions_of: 1,
-      kind: 2,
-      recovery: 2
-    ],
+    "Sanctum.Annotations" => [kind: 2, recovery: 2],
     "Sanctum.ApiKey" => [admit_tool: 2, looks_like_key?: 1, permissions: 0, presets: 0],
     "Sanctum.Attach" => [attach: 5, check: 4],
     "Sanctum.Authority" => [release_invoke: 3, step: 5, take_over_invoke: 4],
@@ -1970,7 +1965,6 @@ defmodule Cyfr.Boundaries do
       lookup_stream: 1,
       operations: 0,
       receipt: 4,
-      restrict_tool: 2,
       stream_entries: 0,
       streams: 0,
       tool_actions: 1,

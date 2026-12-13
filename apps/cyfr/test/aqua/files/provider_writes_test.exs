@@ -71,9 +71,9 @@ defmodule Aqua.Files.ProviderWritesTest do
     [aqua] =
       Sanctum.Catalog.list_tools()
       |> Visibility.filter_for_context(star)
-      |> Enum.filter(&(&1["name"] == "aqua"))
+      |> Enum.filter(&(&1.name == "aqua"))
 
-    shown = get_in(aqua, ["inputSchema", "properties", "action", "enum"])
+    shown = Enum.map(aqua.operations, & &1.action)
     assert Enum.sort(shown) == Enum.sort(@reads)
   end
 
