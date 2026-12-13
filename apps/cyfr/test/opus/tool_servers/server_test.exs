@@ -693,8 +693,8 @@ defmodule Opus.ToolServers.ServerTest do
           timeout_ms: 1_000
         })
 
-      Application.put_env(:cyfr, :external_server_reconciler_enabled, true)
-      on_exit(fn -> Application.put_env(:cyfr, :external_server_reconciler_enabled, false) end)
+      Application.put_env(:cyfr, :tool_server_reconciler_enabled, true)
+      on_exit(fn -> Application.put_env(:cyfr, :tool_server_reconciler_enabled, false) end)
       start_supervised!(Opus.ToolServers.Reconciler)
 
       {:ok, ctx: ctx, entry: entry, row: row}

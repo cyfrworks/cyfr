@@ -414,7 +414,7 @@ defmodule Opus.Programs.McpTest do
         })
 
       Scripted.set(fake, :tools, %{row.id => @tools})
-      Prima.Test.Env.put_app_env(:cyfr, :external_server_reconciler_enabled, true)
+      Prima.Test.Env.put_app_env(:cyfr, :tool_server_reconciler_enabled, true)
       start_supervised!(Opus.ToolServers.Reconciler)
 
       assert {:ok, pid} = Mcp.started(row, ctx)

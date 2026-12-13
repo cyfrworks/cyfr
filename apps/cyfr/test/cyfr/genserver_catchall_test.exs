@@ -55,7 +55,7 @@ defmodule Cyfr.GenServerCatchallTest do
     Opus.Sweeper => "gated by :execution_sweeper_enabled",
     Opus.ArchiveWatch => "gated by :execution_archive_watch_enabled",
     Opus.WorkerWatch => "gated by :worker_watch_enabled",
-    Opus.ToolServers.Reconciler => "gated by :external_server_reconciler_enabled",
+    Opus.ToolServers.Reconciler => "gated by :tool_server_reconciler_enabled",
     Sanctum.RunningTasks => "probing would race real request tracking",
     Sanctum.Authority.BudgetGuard => "guards live invoke budgets"
   }

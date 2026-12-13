@@ -33,13 +33,13 @@ defmodule Opus.ToolServers.ReconcilerTest do
 
     on_exit(fn -> :telemetry.detach(handler_id) end)
 
-    original = Application.get_env(:cyfr, :external_server_reconciler_enabled)
-    Application.put_env(:cyfr, :external_server_reconciler_enabled, true)
+    original = Application.get_env(:cyfr, :tool_server_reconciler_enabled)
+    Application.put_env(:cyfr, :tool_server_reconciler_enabled, true)
 
     on_exit(fn ->
       if original == nil,
-        do: Application.delete_env(:cyfr, :external_server_reconciler_enabled),
-        else: Application.put_env(:cyfr, :external_server_reconciler_enabled, original)
+        do: Application.delete_env(:cyfr, :tool_server_reconciler_enabled),
+        else: Application.put_env(:cyfr, :tool_server_reconciler_enabled, original)
     end)
 
     start_supervised!(Reconciler)

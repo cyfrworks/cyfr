@@ -102,7 +102,7 @@ defmodule Opus.ToolServers.Reconciler do
 
   def start_link(opts \\ []) do
     if Prima.TestSeam.value(true, fn ->
-         Application.get_env(:cyfr, :external_server_reconciler_enabled, true)
+         Application.get_env(:cyfr, :tool_server_reconciler_enabled, true)
        end) do
       GenServer.start_link(__MODULE__, opts, name: __MODULE__)
     else

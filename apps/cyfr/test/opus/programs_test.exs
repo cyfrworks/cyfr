@@ -832,7 +832,7 @@ defmodule Opus.ProgramsTest do
     end
 
     test "a vault change raises the epoch after releasing in memory", %{ctx: ctx, row: row} do
-      Prima.Test.Env.put_app_env(:cyfr, :external_server_reconciler_enabled, true)
+      Prima.Test.Env.put_app_env(:cyfr, :tool_server_reconciler_enabled, true)
       start_supervised!(Opus.ToolServers.Reconciler)
 
       {:ok, entry} = Arca.VaultStorage.get_by_name(Sanctum.Context.actor(ctx), "gh-token")
@@ -845,7 +845,7 @@ defmodule Opus.ProgramsTest do
     end
 
     test "an archived athanor", %{ctx: ctx, row: row} do
-      Prima.Test.Env.put_app_env(:cyfr, :external_server_reconciler_enabled, true)
+      Prima.Test.Env.put_app_env(:cyfr, :tool_server_reconciler_enabled, true)
       start_supervised!(Opus.ToolServers.Reconciler)
 
       Cyfr.Bus.broadcast_global(

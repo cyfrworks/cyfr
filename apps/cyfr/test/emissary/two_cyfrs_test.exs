@@ -428,9 +428,9 @@ defmodule Emissary.TwoCyfrsTest do
     end
   end
 
-  describe "the external reconciler" do
+  describe "the tool servers' reconciler" do
     setup do
-      Prima.Test.Env.put_app_env(:cyfr, :external_server_reconciler_enabled, true)
+      Prima.Test.Env.put_app_env(:cyfr, :tool_server_reconciler_enabled, true)
 
       test_pid = self()
       handler_id = "two-cyfrs-reconciled-#{System.unique_integer([:positive])}"

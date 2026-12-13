@@ -472,11 +472,11 @@ defmodule Cyfr.Telemetry.Catalog do
     },
     [:cyfr, :opus, :tool_servers, :reconciled] => %{
       consumers: [:operator],
-      note: "external-server reconciler outcome; the reconciler logs the same fact"
+      note: "the tool servers' reconciler's outcome; the reconciler logs the same fact"
     },
     [:cyfr, :opus, :tool_servers, :reconcile_failed] => %{
       consumers: [:operator],
-      note: "external-server reconciler outcome; the reconciler logs the same fact"
+      note: "the tool servers' reconciler's outcome; the reconciler logs the same fact"
     },
 
     # ——— entries & builds ———

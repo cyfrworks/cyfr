@@ -97,7 +97,7 @@ defmodule Opus.ProgramsMountsTest do
   end
 
   defp start_reconciler do
-    Prima.Test.Env.put_app_env(:cyfr, :external_server_reconciler_enabled, true)
+    Prima.Test.Env.put_app_env(:cyfr, :tool_server_reconciler_enabled, true)
     start_supervised!(Opus.ToolServers.Reconciler)
   end
 
