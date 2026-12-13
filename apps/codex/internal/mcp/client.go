@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cyfr/codex/internal/refusal"
 	"github.com/cyfr/codex/internal/version"
 )
 
@@ -62,6 +63,10 @@ const ConfirmationIDKey = "cyfr/confirmationId"
 // ConfirmationIDKey, makes a tools/call withdraw the request that secret
 // names rather than repeat it: the asker leaving its wait.
 const ConfirmationWithdrawKey = "cyfr/confirmationWithdraw"
+
+// RefusalClassKey is the result metadata key a CYFR's tool error carries
+// its refusal's class under (Prima.MCP.Protocol's meta_refusal_class_key).
+const RefusalClassKey = "cyfr/refusalClass"
 
 // The JSON-RPC codes a withdrawal is answered with: the cancelled refusal
 // when the request was withdrawn now, and the confirmation not found when
@@ -426,21 +431,28 @@ func (c *Client) callTool(ctx context.Context, name string, encoded json.RawMess
 		return nil, fmt.Errorf("marshal result: %w", err)
 	}
 
-	var toolResult ToolCallResult
-	if err := decodeExact(resultBytes, &toolResult); err != nil {
-		// Try as raw map
-		var raw map[string]any
-		if err2 := decodeExact(resultBytes, &raw); err2 != nil {
-			return nil, fmt.Errorf("unmarshal result: %w", err2)
-		}
-		return raw, nil
+	var raw map[string]any
+	if err := decodeExact(resultBytes, &raw); err != nil {
+		return nil, fmt.Errorf("unmarshal result: %w", err)
 	}
 
-	if toolResult.IsError {
-		if len(toolResult.Content) > 0 {
-			return nil, fmt.Errorf("%s", toolResult.Content[0].Text)
+	// A failed result is read before the rest of it, so no shape of its
+	// content or _meta passes it off as a success. Only a result without
+	// isError, or with it false, succeeded; one that is not a boolean, null
+	// among them, is no answer to read either way.
+	if flag, present := raw["isError"]; present {
+		failed, ok := flag.(bool)
+		switch {
+		case !ok:
+			return nil, errors.New("unmarshal result: isError is not a boolean")
+		case failed:
+			return nil, toolRefusal(raw)
 		}
-		return nil, fmt.Errorf("tool returned error")
+	}
+
+	var toolResult ToolCallResult
+	if err := decodeExact(resultBytes, &toolResult); err != nil {
+		return raw, nil
 	}
 
 	// MCP 2025-11-25: prefer structuredContent when available
@@ -460,6 +472,22 @@ func (c *Client) callTool(ctx context.Context, name string, encoded json.RawMess
 	}
 
 	return map[string]any{}, nil
+}
+
+// toolRefusal is a failed tool result as the tool's refusal: the class
+// its _meta names under RefusalClassKey, "" when it names none as a
+// string, and its first content block's text as the sentence.
+func toolRefusal(result map[string]any) *refusal.Error {
+	meta, _ := result["_meta"].(map[string]any)
+	class, _ := meta[RefusalClassKey].(string)
+	message := "tool returned error"
+	if blocks, _ := result["content"].([]any); len(blocks) > 0 {
+		block, _ := blocks[0].(map[string]any)
+		if text, ok := block["text"].(string); ok {
+			message = text
+		}
+	}
+	return &refusal.Error{Class: class, Message: message}
 }
 
 // ConfirmationError is the typed refusal by the code consentTagByCode
