@@ -48,7 +48,7 @@ L0  Prima           types, wire shapes, behaviours, pure primitives, the actor
 
 The order describes dependencies, not a request's path. Codex shares no code with the control plane. Only Host's composition modules (`Cyfr.Application`, `CyfrWeb.Endpoint`, `CyfrWeb.Router`) name the layers above them, beside the boundary catalog (`Cyfr.Boundaries`), which names every module it judges; Emissary is the one surface that also implements a port (§4.2). A new concern goes in the lowest layer whose neighbours do not need it.
 
-**Why.** Each layer can be understood knowing only what is below it, and builds and scans, not review, keep it so.
+**Why.** Each layer is understood from the layers below alone; builds and scans, not review, keep it so.
 
 ## 3. Modules
 
@@ -128,7 +128,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 
 ### Apps and releases
 
-Two releases: `cyfr` (`prima`, `arca`, `sanctum`, `cyfr`) and `cyfr_enterprise`, adding Fair Source `enterprise`. Sanctum is an app apart because it holds authority and is checked alone; `cyfr` hosts Host, the domains and the surfaces under Boundary declarations.
+Two releases: `cyfr` (`prima`, `arca`, `sanctum`, `cyfr`) and `cyfr_enterprise`, adding Fair Source `enterprise`. Sanctum, holding authority, is an app apart, checked alone; `cyfr` hosts Host, the domains and the surfaces under Boundary declarations.
 
 ## 4. How modules talk
 
@@ -159,7 +159,7 @@ Telemetry becomes a bus message only through Host's bridge.
 | The packs a program session mounts (`Opus.Packs`) | Opus | Aqua |
 | Which CYFR a route reaches, and whether the machine is ready (`Cyfr.Instances.Resolver`) | Host | `Cyfr.Instances.Configured` or `Enterprise.Hosting.Resolver` |
 
-Host installs each at boot; the declaring module fails closed without one. **Why:** each port is a need a lower layer cannot meet without naming a higher one.
+Host installs each at boot; the declaring module fails closed without one. **Why:** each port is a need no lower layer meets without naming a higher one.
 
 ### 4.3 Events
 
@@ -220,7 +220,7 @@ Untrusted processes run apart from the control plane, with restricted privileges
 
 Resource limits, platform ceilings, capacity ceilings, depth caps and invocation budgets are separate meanings, each with its own contract for zero and absence; a security bound is never made a capacity setting.
 
-**Why.** Authority is checked where it can be: at the resource's owner, under the actor, at the point that releases the data.
+**Why.** Authority is checked where it can be: at the resource's owner, under the actor, at the point releasing the data.
 
 ## 6. Ownership, state and reliability
 
@@ -273,7 +273,7 @@ Prism is one screen: tinctures in frames, over them CYFR's own system layer.
 - **A frame performs nothing itself.** Prism opens every frame in the sandbox Compendium's tincture rules derive, reaching data only under a per-open credential Sanctum mints and revokes (`Sanctum.TinctureAuth`). An app's ask runs as the person once they approve its exact preview. A canvas asks for nothing; its thread is its credential row's, never the frame's, and its card acts run unasked as the person, under their session's origin, held to its declared acts and published cards, reaching Aqua in the server's voice; a shared thread's canvas is that thread's copy, reading its cards, state and tells alone. A frame's state is kept by key for what the frame is bound to, its thread or its tincture, and a write lands only at the revision its writer read; CYFR's fixed rules decide every write (`Arca.FrameState`). Aqua's playground page reaches no data or shell. A frame's page reaches CYFR alone; its tincture reaches the outside only through a reagent it names.
 - **The layout** is the person's, stored by Arca, changed only through the gate's `layout` operation.
 
-**Why.** Lines are answered on screen, so CYFR's own code confirms, asks and takes secrets, and the rest can fail without it.
+**Why.** Lines are answered on screen: CYFR's own code confirms, asks and takes secrets, and the rest can fail without it.
 
 ## 8. Homes, glasses and hubs
 
@@ -302,9 +302,9 @@ Who a person is, which devices they connected and whether a change needs a fresh
 
 ### 9.4 Communication
 
-People talk in shared threads (§8) from their athanors, by no other messaging protocol; each sees everyone on their CYFR, by name, and may pair with any.
+People talk in a hub's shared threads (§8), each from their own athanor there; there is no messaging protocol beside it and no directory of strangers: each sees, by name, only their own CYFR's people, and may pair with any.
 
-**Why.** The person outlives every device, key and home, so identity is a log their own keys extend, checked at each home that relies on it.
+**Why.** The person outlives every device, key and home: identity is a log their keys extend, checked by each home relying on it.
 
 ## 10. Answers
 
