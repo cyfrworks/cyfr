@@ -3336,9 +3336,12 @@ defmodule PrismWeb.SystemLayer do
   end
 
   # The details a card draws open, never under Details: who a share
-  # reaches, everyone on this CYFR or its chat, and its "Before you share"
-  # lines, which only a share's preview carries (`Sanctum.Shares`).
-  @open_details ~w(audience chat warnings)
+  # reaches, everyone on this CYFR or its chat, a move of its audience
+  # (the change, from whom and to whom: `Sanctum.Shares.change_details/1`),
+  # what a sign-in app's change does to its stored secret
+  # (`Sanctum.ProviderCredentials.set_change/4`), and a share's "Before
+  # you share" lines. Details holds the rest, a long list among them.
+  @open_details ~w(audience chat direction from to stored warnings)
 
   # A frame's request: CYFR's preview of the call that runs, every value
   # it binds open, the values its operation's owner bound first
