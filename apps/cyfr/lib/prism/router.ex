@@ -206,7 +206,7 @@ defmodule Prism.Router do
             live "/workspace/:id", DesktopLive, :thread, metadata: %{auth: :browser_authenticated}
 
             live "/files", FilesLive, :index, metadata: %{auth: :browser_authenticated}
-            # /activities: unified activities feed (mcp_log + execution fan-out).
+            # /activities: unified activities feed (call_log + execution fan-out).
             live "/activities", ActivitiesLive, :index, metadata: %{auth: :browser_authenticated}
             # /enforcements: live policy-decision feed (Arca.PolicyLog rows from
             # Opus.Admission + HTTP egress + tincture rate limiter). Click-through

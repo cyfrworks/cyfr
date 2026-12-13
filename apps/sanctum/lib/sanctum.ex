@@ -72,7 +72,7 @@ defmodule Sanctum do
       Questions,
       Refusals,
       RegistryCredentials,
-      RequestLog,
+      CallLog,
       Resources,
       RunningTasks,
       Session,
@@ -527,7 +527,8 @@ defmodule Sanctum do
   execution-record write-back.
 
   Returns a `scope: :platform`, `auth_method: :system` context with
-  `user_id: "system"`, acting in `instance`. Platform scope bypasses
+  `user_id: "system"` and the door `system` (`Prima.Via`), acting in
+  `instance`. Platform scope bypasses
   tenant boundary checks (`Sanctum.TenantPolicy.verify/2`) within that
   CYFR alone, correctly modeling system tasks that cross tenant
   boundaries. Distinct from cron, which uses
@@ -536,7 +537,7 @@ defmodule Sanctum do
   Thin facade over the single builder `Sanctum.Context.internal/2`.
   """
   @spec system_context(Prima.Instance.t()) :: Context.t()
-  def system_context(%Prima.Instance{} = instance), do: Context.internal(instance, [])
+  def system_context(%Prima.Instance{} = instance), do: Context.internal(instance, via: :system)
 
   @doc """
   Build the scoped execution context a tincture frame's call runs under
@@ -550,7 +551,8 @@ defmodule Sanctum do
   (identity-only, possibly nil) and permissions are carried through, no
   stronger and no weaker. The athanor is inherited from the caller and the
   context stays athanor-scoped (NOT platform-scoped), so tenant isolation
-  still applies to the invocation. No key and no sign-in's binding rides
+  still applies to the invocation. The door is the caller's: the run's
+  calls came in by the door its frame's call did. No key and no sign-in's binding rides
   into the run: a frame's credential is neither, and a run is not a
   sign-in and issues nothing on one.
   """
@@ -570,6 +572,7 @@ defmodule Sanctum do
       athanor_id: caller_ctx.athanor_id,
       scope: :athanor,
       auth_method: :tincture,
+      via: caller_ctx.via,
       authenticated: true
     )
   end

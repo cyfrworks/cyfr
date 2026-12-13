@@ -110,7 +110,10 @@ defmodule Cyfr.GoneEntryWordsTest do
       Sanctum.TestContext.create_key(person, %{name: "gone-entry-words", scope: ["execute"]})
 
     {:ok, key} =
-      Sanctum.Caller.establish(person.instance, {:api_key, raw}, client_ip: "127.0.0.1")
+      Sanctum.Caller.establish(person.instance, {:api_key, raw},
+        client_ip: "127.0.0.1",
+        via: :mcp
+      )
 
     {Sanctum.TestContext.via(key, :mcp), []}
   end

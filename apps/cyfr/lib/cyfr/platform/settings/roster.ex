@@ -176,8 +176,8 @@ defmodule Cyfr.Platform.Settings.Roster do
     {"CYFR_LOCUS_BUILDS_KEY",
      "The key every build request is signed with, 64 hexadecimal digits, which `cyfr up` mints and compose hands Locus as `LOCUS_BUILDS_KEY`, which starts its builds role. Set, builds run in the Locus `CYFR_LOCUS_BACKENDS_URL` names, at its host on port 4100, and the boot refuses it without that URL; empty, builds are off and every build is refused."},
     {"CYFR_LOG_FORMAT", "`json` for structured logs; unset, plain text."},
-    {"CYFR_MCP_ALLOWED_ORIGINS",
-     "Extra origins, comma-separated, the MCP endpoint's Origin check accepts beside the address the request came in at: the private address on this computer, the browser address through the proxy. A localhost origin without a port admits it on any port."},
+    {"CYFR_API_ALLOWED_ORIGINS",
+     "Extra origins, comma-separated, the API's Origin check, on `/mcp` and the run event route, accepts beside the address the request came in at: the private address on this computer, the browser address through the proxy. A localhost origin without a port admits it on any port."},
     {"CYFR_METRICS_TOKEN",
      "The bearer token a `/metrics` scrape must present; unset, an enabled endpoint is unauthenticated, so bind it privately or allowlist it at the proxy."},
     {"CYFR_OCI_REGISTRY_URL",
@@ -725,7 +725,7 @@ defmodule Cyfr.Platform.Settings.Roster do
         doc:
           "Bytes the program sessions of one athanor may hold on one machine together, as the memory all of Locus's work shares counts them: each at least 384 MiB for its first ten seconds, then what it uses, from its start until its process is gone. A start past it waits for room, up to 17 seconds, and is then refused. Unset, the machine's own memory is the only limit; 0 is refused."
       },
-      # The buckets keyed by a client address (`CyfrWeb.Plugs.MCPRateLimit`,
+      # The buckets keyed by a client address (`CyfrWeb.Plugs.ApiRateLimit`,
       # `CyfrWeb.Plugs.WebhookRateLimit`); the API pair, unset, reads the
       # MCP pair's value.
       %Machine{

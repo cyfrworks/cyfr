@@ -28,7 +28,8 @@ defmodule Emissary.MCP.RouterTenancyTest do
       permissions: if(authenticated, do: [:*], else: []),
       scope: :athanor,
       auth_method: if(authenticated, do: :session, else: nil),
-      authenticated: authenticated
+      authenticated: authenticated,
+      via: :screen
     )
   end
 
@@ -110,7 +111,8 @@ defmodule Emissary.MCP.RouterTenancyTest do
           permissions: [],
           scope: :athanor,
           auth_method: :session,
-          authenticated: false
+          authenticated: false,
+          via: :screen
         )
 
       for action <- ~w(legal_page legal_version) do

@@ -922,7 +922,8 @@ defmodule PrismWeb.EntryLiveTest do
           permissions: Sanctum.Context.person_permissions(),
           scope: :athanor,
           auth_method: :session,
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       %{person: person, reagent: Q.reagent!(person)}

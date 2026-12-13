@@ -35,7 +35,8 @@ defmodule Sanctum.ExecutionStandingTest do
   defp instance, do: Arca.Test.SuiteBoot.instance()
 
   defp ctx(athanor_id),
-    do: Sanctum.Context.internal(instance(), athanor_id: athanor_id, scope: :athanor)
+    do:
+      Sanctum.Context.internal(instance(), athanor_id: athanor_id, scope: :athanor, via: :system)
 
   defp verify(grant) do
     {:ok, answer} =

@@ -6,7 +6,7 @@ defmodule Cyfr.Bus.BoundedDispatcher do
   The dispatcher `Cyfr.Bus` hands `Phoenix.PubSub` for progress: each
   subscriber on this node receives the message only while its mailbox
   holds fewer than 100 messages. Past that it is dropped and counted as
-  `[:cyfr, :mcp, :progress, :dropped]`.
+  `[:cyfr, :bus, :progress, :dropped]`.
 
   An MCP connection writes each notification with a blocking chunk, so
   against a stalled socket a chatty tool would otherwise grow its mailbox
@@ -31,7 +31,7 @@ defmodule Cyfr.Bus.BoundedDispatcher do
           send(pid, message)
 
         {:message_queue_len, _backed_up} ->
-          :telemetry.execute([:cyfr, :mcp, :progress, :dropped], %{count: 1}, %{
+          :telemetry.execute([:cyfr, :bus, :progress, :dropped], %{count: 1}, %{
             request_id: Map.get(message, :request_id),
             athanor_id: Map.get(message, :athanor_id)
           })

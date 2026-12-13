@@ -27,7 +27,8 @@ defmodule Compendium.Registry.IdentityTest do
         scope: :athanor,
         auth_method: :session,
         namespace: "testns",
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, ctx: ctx}

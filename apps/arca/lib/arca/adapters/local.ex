@@ -73,8 +73,8 @@ defmodule Arca.Adapters.Local do
 
   ## Structured Logs (database only)
 
-  MCP request logs, execution records, and policy consultation logs are stored
-  exclusively in database tables (`mcp_logs`, `executions`, `policy_logs`).
+  call logs, execution records, and policy consultation logs are stored
+  exclusively in database tables (`call_logs`, `executions`, `policy_logs`).
   They are NOT written to disk files.
 
   ## Configuration

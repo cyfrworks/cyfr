@@ -147,7 +147,11 @@ defmodule Opus.ToolServers.Reconciler do
     Opus.Programs.Mcp.stop_athanor(instance, archived.athanor_id)
 
     Opus.ToolServers.Proxy.invalidate_external_tools_cache(
-      Sanctum.Context.internal(instance, athanor_id: archived.athanor_id, scope: :athanor)
+      Sanctum.Context.internal(instance,
+        via: :system,
+        athanor_id: archived.athanor_id,
+        scope: :athanor
+      )
     )
 
     {:noreply, state}
@@ -280,7 +284,9 @@ defmodule Opus.ToolServers.Reconciler do
   @spec reconcile(Prima.Instance.t(), String.t(), String.t(), map()) ::
           :ok | :not_owner | {:error, term()}
   defp reconcile(instance, athanor_id, entry_id, meta) do
-    ctx = Sanctum.Context.internal(instance, athanor_id: athanor_id, scope: :athanor)
+    ctx =
+      Sanctum.Context.internal(instance, via: :system, athanor_id: athanor_id, scope: :athanor)
+
     names = changed_names(meta)
 
     _released = Opus.Programs.release_referencing(instance, athanor_id, names)
@@ -440,7 +446,9 @@ defmodule Opus.ToolServers.Reconciler do
 
     with {:ok, current} <- Sanctum.VaultReader.revisions(instance, athanor_id, Enum.uniq(names)),
          [_ | _] = moved <- moved(held, current) do
-      ctx = Sanctum.Context.internal(instance, athanor_id: athanor_id, scope: :athanor)
+      ctx =
+        Sanctum.Context.internal(instance, via: :system, athanor_id: athanor_id, scope: :athanor)
+
       moved_names = moved |> Enum.flat_map(&elem(&1, 1)) |> Enum.uniq()
       _released = Opus.Programs.release_referencing(instance, athanor_id, moved_names)
 

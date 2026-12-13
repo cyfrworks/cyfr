@@ -5890,7 +5890,7 @@ defmodule PrismWeb.AquaLiveTest do
       assert drawn_device == [device]
       assert line["code"] == pasted
 
-      {:ok, records} = Sanctum.RequestLog.list(ctx, tool: "programs")
+      {:ok, records} = Sanctum.CallLog.list(ctx, tool: "programs")
       {:ok, decisions} = Sanctum.Decisions.list(ctx, [])
 
       for canary <- [page, pasted, device, sent_device] do

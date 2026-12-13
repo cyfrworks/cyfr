@@ -113,7 +113,12 @@ defmodule Opus.ToolServers.InChainProbeTest do
     assert %{kind: "reagent", status: "completed"} =
              Arca.Repo.get(Arca.Schemas.Execution, root_id)
 
-    {:ok, ctx} = Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), token, entry: :loopback)
+    {:ok, ctx} =
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), token,
+        entry: :loopback,
+        via: :screen
+      )
+
     actor = Sanctum.Context.actor(ctx)
     assert {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
     assert {:ok, ^grant} = Arca.ExecutionAttempts.grant(actor, root_id)
@@ -122,7 +127,11 @@ defmodule Opus.ToolServers.InChainProbeTest do
 
   test "an in-chain call that names no parent is refused missing_grant and admits nothing",
        %{token: token} do
-    {:ok, ctx} = Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), token, entry: :loopback)
+    {:ok, ctx} =
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), token,
+        entry: :loopback,
+        via: :screen
+      )
 
     assert {:ok, target} = Proxy.resolve(@tool, ctx, :in_chain)
 
@@ -140,7 +149,10 @@ defmodule Opus.ToolServers.InChainProbeTest do
     args = %{"token" => token, "name" => name, "arguments" => arguments, "plane" => "in_chain"}
     # The probe's chain is a run over the API.
     {:ok, ctx} =
-      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), args["token"], entry: :loopback)
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), args["token"],
+        entry: :loopback,
+        via: :screen
+      )
 
     ctx = Sanctum.TestContext.via(ctx, :api)
 
@@ -188,7 +200,7 @@ defmodule Opus.ToolServers.InChainProbeTest do
     {root.id, answer |> Jason.encode!() |> Jason.decode!()}
   end
 
-  # The suite's stored-rows snippet: the request log, every payload read
+  # The suite's stored-rows snippet: the call log, every payload read
   # back through the store's door with the caller's actor, and the
   # execution rows, as the JSON the suite receives.
   defp stored(token) do
@@ -197,7 +209,11 @@ defmodule Opus.ToolServers.InChainProbeTest do
       Enum.map(result.rows, fn row -> result.columns |> Enum.zip(row) |> Map.new() end)
     end
 
-    {:ok, ctx} = Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), token, entry: :loopback)
+    {:ok, ctx} =
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), token,
+        entry: :loopback,
+        via: :screen
+      )
 
     payloads =
       for row <- rows.("SELECT * FROM execution_payloads") do
@@ -212,7 +228,7 @@ defmodule Opus.ToolServers.InChainProbeTest do
       end
 
     %{
-      request_log: rows.("SELECT * FROM mcp_logs"),
+      call_log: rows.("SELECT * FROM call_logs"),
       payloads: payloads,
       executions: rows.("SELECT id, kind, reference FROM executions")
     }

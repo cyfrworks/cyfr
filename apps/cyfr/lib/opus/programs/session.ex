@@ -143,7 +143,12 @@ defmodule Opus.Programs.Session do
   defp packs(_instance, _grant, _lifetime, false, _timeout_ms, _until), do: {:ok, nil}
 
   defp packs(instance, grant, lifetime, true, timeout_ms, until) do
-    ctx = Sanctum.Context.internal(instance, athanor_id: grant.athanor_id, scope: :athanor)
+    ctx =
+      Sanctum.Context.internal(instance,
+        via: :system,
+        athanor_id: grant.athanor_id,
+        scope: :athanor
+      )
 
     start = %{
       grant: grant,

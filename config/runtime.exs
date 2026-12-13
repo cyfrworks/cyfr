@@ -367,10 +367,10 @@ if config_env() != :test do
       end
   end
 
-  # The MCP Origin check (CyfrWeb.Plugs.MCPOrigin) takes the address of the
+  # The API Origin check (CyfrWeb.Plugs.ApiOrigin) takes the address of the
   # request's entry, and these extras beside it
-  # (`Cyfr.RuntimeConfig.mcp_extra_origins/0`).
-  config :cyfr, :mcp_extra_origins, env_list.("CYFR_MCP_ALLOWED_ORIGINS")
+  # (`Cyfr.RuntimeConfig.api_extra_origins/0`).
+  config :cyfr, :api_extra_origins, env_list.("CYFR_API_ALLOWED_ORIGINS")
 
   # The proxies whose forwarded headers the proxy listener trusts, and only
   # it (`Sanctum.ClientIp`): CYFR_TRUSTED_PROXY_CIDRS when set, else

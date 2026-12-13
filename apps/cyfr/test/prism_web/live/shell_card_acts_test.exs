@@ -169,7 +169,8 @@ defmodule PrismWeb.ShellCardActsTest do
       scope: :athanor,
       auth_method: :session,
       origin: :interactive,
-      authenticated: true
+      authenticated: true,
+      via: :screen
     )
   end
 

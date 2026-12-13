@@ -23,9 +23,9 @@ defmodule Sanctum.EstablishBoundaryTest do
     # webhook row; and `establish_device/3`: a paired device
     # `Sanctum.DeviceCerts`, its one caller, verified.
     "apps/sanctum/lib/sanctum/caller.ex" => 3,
-    # `Session.load/2`, the session recipe `establish/3` calls.
+    # `Session.load/3`, the session recipe `establish/3` calls.
     "apps/sanctum/lib/sanctum/session.ex" => 1,
-    # `ApiKey.context_from_metadata/2`, the key recipe `establish/3` calls.
+    # `ApiKey.context_from_metadata/3`, the key recipe `establish/3` calls.
     "apps/sanctum/lib/sanctum/api_key.ex" => 1,
     # `Context.internal/2`: the server's own tasks; no credential.
     "apps/sanctum/lib/sanctum/context.ex" => 1,
@@ -35,7 +35,7 @@ defmodule Sanctum.EstablishBoundaryTest do
     # `Provisioning`'s person context: the server filling an admitted
     # person's athanor; no credential of its own.
     "apps/sanctum/lib/sanctum/provisioning.ex" => 1,
-    # `Tenancy.continuation/4`: the person-shaped context a recovered
+    # `Tenancy.continuation/5`: the person-shaped context a recovered
     # turn continues under, rebuilt from the turn's rows and refused when
     # the person is denied, or the athanor is not theirs or is archived.
     "apps/sanctum/lib/sanctum/tenancy.ex" => 1,
@@ -302,7 +302,9 @@ defmodule Sanctum.EstablishBoundaryTest do
 
   test "establish/3 takes no device credential: made-up rows open nothing" do
     # A Host module handing `establish/3` rows of its own gets no
-    # authenticated device context back: no clause takes a device row.
+    # authenticated device context back: whatever door it names, no clause
+    # of the credential's dispatch takes a device row. There is no shorter
+    # form to try either: the door is an option `establish/3` requires.
     user_id = Prima.UUID7.generate_id("usr")
     athanor_id = Prima.UUID7.generate_id("ath")
 
@@ -321,13 +323,22 @@ defmodule Sanctum.EstablishBoundaryTest do
       platform_admin: true
     }
 
-    # Called through `apply/3`, since no clause of `establish/3` takes it
-    # and the compiler says so.
+    # Called through `apply/3`, since no clause takes it and the compiler
+    # says so.
     instance = Arca.Test.SuiteBoot.instance()
 
-    for args <- [[instance, {:device, forged}], [instance, {:device, forged}, []]] do
-      assert_raise FunctionClauseError, fn -> apply(Sanctum.Caller, :establish, args) end
+    for via <- Prima.Via.values() do
+      refused =
+        assert_raise FunctionClauseError, fn ->
+          apply(Sanctum.Caller, :establish, [instance, {:device, forged}, [via: via]])
+        end
+
+      assert {refused.module, refused.function, refused.arity} ==
+               {Sanctum.Caller, :credential, 3}
     end
+
+    Code.ensure_loaded!(Sanctum.Caller)
+    refute function_exported?(Sanctum.Caller, :establish, 2)
   end
 
   test "the credential recipes are called from Sanctum.Caller alone" do

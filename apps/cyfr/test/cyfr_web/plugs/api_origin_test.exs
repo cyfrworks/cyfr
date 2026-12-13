@@ -1,18 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule CyfrWeb.Plugs.MCPOriginTest do
+defmodule CyfrWeb.Plugs.ApiOriginTest do
   @moduledoc """
-  The MCP Origin check: an origin is allowed when it is the address of
+  The API Origin check: an origin is allowed when it is the address of
   the listener that accepted the request, the private address on the
   loopback listener and the browser address on the proxy listener, or one
-  of `CYFR_MCP_ALLOWED_ORIGINS`'s extras.
+  of `CYFR_API_ALLOWED_ORIGINS`'s extras.
   """
   use ExUnit.Case, async: false
 
   import ExUnit.CaptureLog
 
-  alias CyfrWeb.Plugs.MCPOrigin
+  alias CyfrWeb.Plugs.ApiOrigin
 
   @browser "https://cyfr.tail1a2b3c.ts.net"
   @link Path.expand("../../../../../tests/fixtures/link.json", __DIR__)
@@ -30,7 +30,7 @@ defmodule CyfrWeb.Plugs.MCPOriginTest do
 
     conn = if entry, do: Sanctum.ClientIp.put_ingress(conn, entry), else: conn
     conn = if origin, do: Plug.Conn.put_req_header(conn, "origin", origin), else: conn
-    MCPOrigin.call(conn, MCPOrigin.init([]))
+    ApiOrigin.call(conn, ApiOrigin.init([]))
   end
 
   test "passes through when no Origin header is present" do
@@ -84,7 +84,7 @@ defmodule CyfrWeb.Plugs.MCPOriginTest do
   end
 
   test "the extras are allowed at either entry, a localhost one on any port" do
-    Prima.Test.Env.put_app_env(:cyfr, :mcp_extra_origins, [
+    Prima.Test.Env.put_app_env(:cyfr, :api_extra_origins, [
       "https://tool.example",
       "http://localhost"
     ])
@@ -100,7 +100,7 @@ defmodule CyfrWeb.Plugs.MCPOriginTest do
   # bytes of it and well formed, and a flood of them writes a few lines a
   # minute, as a refused socket upgrade's line does (CyfrWeb.Ingress).
   test "a rejected origin is logged quoted, cut to 200 bytes, a few lines a minute at most" do
-    key = {CyfrWeb.Ingress, :origin_refused, {:mcp, :proxy}}
+    key = {CyfrWeb.Ingress, :origin_refused, {:api, :proxy}}
     table = Prima.RateLimiter.table_name()
     on_exit(fn -> :ets.delete(table, key) end)
 
@@ -111,7 +111,7 @@ defmodule CyfrWeb.Plugs.MCPOriginTest do
       :ets.delete(table, key)
       log = capture_log(fn -> assert call(origin, :proxy).status == 403 end)
 
-      assert [_, logged] = Regex.run(~r/\[MCP Origin\] Rejected origin: (".*")$/sum, log)
+      assert [_, logged] = Regex.run(~r/\[API Origin\] Rejected origin: (".*")$/sum, log)
       assert String.valid?(log)
       {quoted, _} = Code.eval_string(logged)
       assert String.starts_with?(quoted, "https://a.example/")
@@ -125,7 +125,7 @@ defmodule CyfrWeb.Plugs.MCPOriginTest do
         for _ <- 1..20, do: assert(call("https://evil.example", :proxy).status == 403)
       end)
 
-    assert length(Regex.scan(~r/\[MCP Origin\] Rejected origin: "https:\/\/evil.example"/, flood)) ==
+    assert length(Regex.scan(~r/\[API Origin\] Rejected origin: "https:\/\/evil.example"/, flood)) ==
              5
   end
 end

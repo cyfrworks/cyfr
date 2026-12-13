@@ -16,8 +16,8 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
   shortcut and pushes `toggle` / `close` events here; the click triggers
   push the same events by target.
 
-  All backing queries pass through tenant-scoped APIs — the `mcp_log`
-  tool's `list` reads the request log under the user's `Sanctum.Context`,
+  All backing queries pass through tenant-scoped APIs — the `call_log`
+  tool's `list` reads the call log under the user's `Sanctum.Context`,
   and Compendium / TinctureRegistry lookups use the same context. The
   palette never calls platform-scope variants. Action invocation goes
   through `Sanctum.Gate.call_external/4` with the user's context — same
@@ -323,12 +323,12 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
   defp context_actions(_), do: []
 
   defp recent_request_items(ctx) do
-    case call_tool(ctx, "mcp_log/list", %{"limit" => @max_recent}) do
+    case call_tool(ctx, "call_log/list", %{"limit" => @max_recent}) do
       {:ok, %{logs: logs}} when is_list(logs) ->
         Enum.map(logs, fn log ->
           %{
             kind: :recent_request,
-            label: "#{log[:tool] || "mcp"} / #{log[:action] || "?"}",
+            label: "#{log[:tool] || log[:via] || "?"} / #{log[:action] || "?"}",
             hint: short(log[:id]),
             to: "/activities",
             icon: "play",

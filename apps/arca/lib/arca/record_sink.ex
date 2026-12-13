@@ -8,7 +8,7 @@ defmodule Arca.RecordSink do
 
   Batches bookkeeping writes every 250 ms or 200 items in one transaction:
   allowed policy checks and vault last-used timestamps. Denials remain
-  synchronous. The MCP request log is not bookkeeping here: its rows are
+  synchronous. The call log is not bookkeeping here: its rows are
   projections of admission decisions, written in the decision's own
   transaction (`Arca.DecisionLog`).
 

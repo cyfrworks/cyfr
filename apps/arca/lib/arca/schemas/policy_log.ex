@@ -11,7 +11,7 @@ defmodule Arca.Schemas.PolicyLog do
   ## Schema
 
   - `id` (PK) - Auto-generated ID
-  - `request_id` - MCP request ID for correlation
+  - `request_id` - The ingress request's ID for correlation
   - `execution_id` - Execution ID if triggered by an execution
   - `user_id` - User whose policy was consulted
   - `timestamp` - When the consultation occurred

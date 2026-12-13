@@ -34,7 +34,8 @@ defmodule Sanctum.PersonPermissionsTest do
         user_id: "usr_person",
         permissions: person,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     for permission <- declared, do: assert(Context.has_permission?(ctx, permission))

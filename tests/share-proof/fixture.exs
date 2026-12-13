@@ -131,7 +131,7 @@ fn args ->
 
     # The person as their session establishes them, focused where it is.
     person_ctx = fn token ->
-      {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: :proxy)
+      {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: :proxy, via: :screen)
       %{ctx | origin: :interactive}
     end
 
@@ -207,7 +207,8 @@ fn args ->
           permissions: Sanctum.Context.person_permissions(),
           scope: :athanor,
           auth_method: :session,
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       %{ctx | origin: :interactive}
@@ -430,7 +431,7 @@ fn args ->
 
         {:ok, grant} =
           Sanctum.ExecutionStanding.capture(
-            Sanctum.Context.internal(ctx.instance, athanor_id: ctx.athanor_id, scope: :athanor)
+            Sanctum.Context.internal(ctx.instance, athanor_id: ctx.athanor_id, scope: :athanor, via: :system)
           )
 
         {:ok, %{attempt: attempt}} =
@@ -508,7 +509,7 @@ fn args ->
         claim_for.(held_ctx.(user_id), id, count, url, method, nil)
 
       ["focus", token, athanor_id] ->
-        {:ok, admin} = Sanctum.Caller.establish(instance, {:session, token}, entry: :proxy)
+        {:ok, admin} = Sanctum.Caller.establish(instance, {:session, token}, entry: :proxy, via: :screen)
 
         decision = fn
           {:ok, _focused} -> "admitted"

@@ -95,7 +95,8 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         permissions: Context.person_permissions(),
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     reagent = Q.reagent!(ctx)
@@ -200,6 +201,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       permissions: [:*],
       scope: :athanor,
       auth_method: :tincture,
+      via: :frame,
       authenticated: true
     ]
     |> Context.build()
@@ -652,7 +654,11 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
       {:ok, grant} =
         Sanctum.ExecutionStanding.capture(
-          Context.internal(ctx.instance, athanor_id: ctx.athanor_id, scope: :athanor)
+          Context.internal(ctx.instance,
+            athanor_id: ctx.athanor_id,
+            scope: :athanor,
+            via: :system
+          )
         )
 
       {:ok, %{attempt: attempt}} =
@@ -831,7 +837,8 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
           focus: ctx.athanor_id,
           refresh: false,
-          entry: :loopback
+          entry: :loopback,
+          via: :screen
         )
 
       other

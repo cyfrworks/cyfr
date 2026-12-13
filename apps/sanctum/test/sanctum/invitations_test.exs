@@ -836,7 +836,7 @@ defmodule Sanctum.InvitationsRaceTest do
     unboxed(fn ->
       {:ok, issuer} = Sanctum.Test.People.linked(%{id: key, provider: "github", email: email})
       {:ok, thread} = Sanctum.SharedThreads.create(instance(), issuer.id, "Race #{n}")
-      ctx = Sanctum.Context.build(instance: instance(), user_id: issuer.id)
+      ctx = Sanctum.Context.build(instance: instance(), user_id: issuer.id, via: :screen)
       {:ok, %{invitation: invitation, code: code}} = Invitations.create(ctx, thread.id)
       {:ok, hash} = Invitations.code_hash(code)
 

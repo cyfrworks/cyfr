@@ -3,8 +3,9 @@
 
 defmodule Cyfr.Bus.Request do
   @moduledoc """
-  One MCP request logged, on `Cyfr.Bus.requests/1`. The host's bridge
-  builds it from the transport's request telemetry.
+  One `/mcp` request answered, on `Cyfr.Bus.requests/1`: the call log it
+  was recorded in grew. The host's bridge builds it from the transport's
+  request telemetry.
 
   `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
   sets it as it publishes, from the actor or the instance it is given.

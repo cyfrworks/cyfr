@@ -19,7 +19,7 @@ defmodule Sanctum.ApiKey do
   granted. Both live in the stored `scope` list: a tool's name
   always holds a `:` and a permission never does, and a name outside the
   permission vocabulary never reaches the key's context
-  (`context_from_metadata/2`), so only `admit_tool/2` reads the tools.
+  (`context_from_metadata/3`), so only `admit_tool/2` reads the tools.
 
   ## Usage
 
@@ -459,7 +459,7 @@ defmodule Sanctum.ApiKey do
   # never from the request or the creating user's current standing. A
   # single untenanted hash lookup is therefore correct and authoritative; the
   # tenant binding is enforced on the resulting Context via require_tenant!
-  # (see Sanctum.ApiKey.context_from_metadata/1), not at lookup time.
+  # (see Sanctum.ApiKey.context_from_metadata/3), not at lookup time.
   #
   # A key is a standing channel of its athanor: it stops when the athanor is
   # archived or its creator is denied on this server.
@@ -548,7 +548,8 @@ defmodule Sanctum.ApiKey do
   @doc """
   Build an athanor-scoped `Sanctum.Context` from validated API-key metadata.
 
-  Builds an API-key context from the stored key row. The `athanor_id` comes
+  Builds an API-key context from the stored key row, for a request that
+  came in by the door `via` (`Prima.Via`). The `athanor_id` comes
   from that row, and is the one athanor the context works in: a key works
   in the athanor it was minted in alone (`Sanctum.Context.focus/2`). The
   namespace is the creator's personal slug from `Sanctum.Namespace.lookup/2`,
@@ -559,8 +560,8 @@ defmodule Sanctum.ApiKey do
   (`Sanctum.Context.require_tenant!/1`) after building — an athanor-less key
   is rejected by `Sanctum.TenantPolicy`.
   """
-  @spec context_from_metadata(Prima.Instance.t(), map()) :: Sanctum.Context.t()
-  def context_from_metadata(instance, metadata) when is_map(metadata) do
+  @spec context_from_metadata(Prima.Instance.t(), map(), Prima.Via.t()) :: Sanctum.Context.t()
+  def context_from_metadata(instance, metadata, via) when is_map(metadata) do
     permissions =
       metadata.scope
       |> List.wrap()
@@ -593,6 +594,7 @@ defmodule Sanctum.ApiKey do
       # and nowhere else.
       api_key_id: metadata[:id],
       credential_binding: metadata[:credential_binding],
+      via: via,
       authenticated: true
     )
   end

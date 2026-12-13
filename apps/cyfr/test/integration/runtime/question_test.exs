@@ -135,7 +135,8 @@ defmodule Cyfr.QuestionTest do
         athanor_id: athanor.id,
         permissions: [:*],
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, session} = Sanctum.TestContext.create_session(built)
@@ -144,7 +145,8 @@ defmodule Cyfr.QuestionTest do
       Sanctum.Caller.establish(instance, session.token,
         focus: athanor.id,
         refresh: false,
-        entry: :loopback
+        entry: :loopback,
+        via: :screen
       )
 
     %{ctx: Sanctum.TestContext.via(ctx, :prism)}
@@ -548,7 +550,9 @@ defmodule Cyfr.QuestionTest do
 
     # The context, origin and caller a delivery runs under
     # (`Emissary.Web.WebhookController`).
-    {:ok, hook} = Sanctum.Caller.establish(ctx.instance, {:webhook, webhook}, entry: :loopback)
+    {:ok, hook} =
+      Sanctum.Caller.establish(ctx.instance, {:webhook, webhook}, entry: :loopback, via: :webhook)
+
     hook = Sanctum.TestContext.via(hook, :webhook)
 
     {id, task} = start!(hook, ref, ["DROP TABLE users"], caller: {:webhook, webhook.id})

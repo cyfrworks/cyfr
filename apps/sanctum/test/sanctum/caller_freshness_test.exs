@@ -72,13 +72,18 @@ defmodule Sanctum.CallerFreshnessTest do
         athanor_id: athanor.id,
         permissions: [:*],
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, session} = Sanctum.TestContext.create_session(ctx)
 
     {:ok, established} =
-      Caller.establish(instance(), session.token, focus: athanor.id, entry: :loopback)
+      Caller.establish(instance(), session.token,
+        focus: athanor.id,
+        entry: :loopback,
+        via: :screen
+      )
 
     %{user: user, athanor: athanor, session: session, ctx: established}
   end
@@ -164,7 +169,7 @@ defmodule Sanctum.CallerFreshnessTest do
         set: [status: "archived"]
       )
 
-  describe "establish/2 stamps validated_at" do
+  describe "establish/3 stamps validated_at" do
     test "a session and a key are each validated when established" do
       %{ctx: ctx} = person!()
       assert %DateTime{} = ctx.validated_at
@@ -173,7 +178,7 @@ defmodule Sanctum.CallerFreshnessTest do
         Sanctum.TestContext.create_key(ctx, %{name: "fresh-key"})
 
       assert {:ok, %Context{validated_at: %DateTime{}}} =
-               Caller.establish(instance(), {:api_key, raw})
+               Caller.establish(instance(), {:api_key, raw}, via: :mcp)
     end
 
     test "a memo hit answers the instant of the validation it memoized, not of its reuse" do
@@ -181,13 +186,21 @@ defmodule Sanctum.CallerFreshnessTest do
       %{session: session, athanor: athanor} = person!()
 
       {:ok, first} =
-        Caller.establish(instance(), session.token, focus: athanor.id, entry: :loopback)
+        Caller.establish(instance(), session.token,
+          focus: athanor.id,
+          entry: :loopback,
+          via: :screen
+        )
 
       # sleep-ok: the clock moves 20 ms, so a reuse that answered its own instant would differ
       Process.sleep(20)
 
       {:ok, again} =
-        Caller.establish(instance(), session.token, focus: athanor.id, entry: :loopback)
+        Caller.establish(instance(), session.token,
+          focus: athanor.id,
+          entry: :loopback,
+          via: :screen
+        )
 
       assert again.validated_at == first.validated_at
     end
@@ -214,13 +227,23 @@ defmodule Sanctum.CallerFreshnessTest do
     test "reads the rows, never the memo: a session deleted behind a warm memo refuses" do
       Application.put_env(:sanctum, :caller_memo_ttl_ms, 60_000)
       %{session: session, athanor: athanor, ctx: ctx} = person!()
-      {:ok, _} = Caller.establish(instance(), session.token, focus: athanor.id, entry: :loopback)
+
+      {:ok, _} =
+        Caller.establish(instance(), session.token,
+          focus: athanor.id,
+          entry: :loopback,
+          via: :screen
+        )
 
       delete_session!(ctx.session_token_hash)
 
       # The memo still answers establish — the exposure the bound covers…
       assert {:ok, _} =
-               Caller.establish(instance(), session.token, focus: athanor.id, entry: :loopback)
+               Caller.establish(instance(), session.token,
+                 focus: athanor.id,
+                 entry: :loopback,
+                 via: :screen
+               )
 
       # …and revalidation, which reads the rows, refuses.
       assert {:error, :unauthenticated} = Caller.revalidate_session(ctx)
@@ -318,7 +341,7 @@ defmodule Sanctum.CallerFreshnessTest do
       }
 
       tincture = %{ctx | auth_method: :tincture, session_token_hash: nil}
-      system = Sanctum.Context.internal(instance())
+      system = Sanctum.Context.internal(instance(), via: :system)
 
       for other <- [identity, tincture, system] do
         assert {:ok, ^other} = Caller.revalidate_session(other)
@@ -334,7 +357,9 @@ defmodule Sanctum.CallerFreshnessTest do
       {:ok, %{api_key: raw}} =
         Sanctum.TestContext.create_key(ctx, Map.merge(%{name: name}, attrs))
 
-      {:ok, key_ctx} = Caller.establish(instance(), {:api_key, raw}, client_ip: "127.0.0.1")
+      {:ok, key_ctx} =
+        Caller.establish(instance(), {:api_key, raw}, client_ip: "127.0.0.1", via: :mcp)
+
       Map.merge(fixture, %{key_ctx: %{key_ctx | client_ip: "127.0.0.1"}, key_name: name})
     end
 
@@ -401,7 +426,11 @@ defmodule Sanctum.CallerFreshnessTest do
       %{session: session, athanor: athanor} = person!()
 
       {:ok, ctx} =
-        Caller.establish(instance(), session.token, focus: athanor.id, entry: :loopback)
+        Caller.establish(instance(), session.token,
+          focus: athanor.id,
+          entry: :loopback,
+          via: :screen
+        )
 
       assert Caller.fresh?(ctx)
 
@@ -412,7 +441,11 @@ defmodule Sanctum.CallerFreshnessTest do
       reused =
         for _ <- 1..3 do
           {:ok, reused} =
-            Caller.establish(instance(), session.token, focus: athanor.id, entry: :loopback)
+            Caller.establish(instance(), session.token,
+              focus: athanor.id,
+              entry: :loopback,
+              via: :screen
+            )
 
           assert reused.validated_at == ctx.validated_at
           assert Caller.fresh?(reused)
@@ -445,7 +478,11 @@ defmodule Sanctum.CallerFreshnessTest do
       poll!(fn -> not Caller.fresh?(ctx) end)
 
       {:ok, again} =
-        Caller.establish(instance(), session.token, focus: athanor.id, entry: :loopback)
+        Caller.establish(instance(), session.token,
+          focus: athanor.id,
+          entry: :loopback,
+          via: :screen
+        )
 
       assert DateTime.compare(again.validated_at, ctx.validated_at) == :gt
     end
@@ -456,7 +493,11 @@ defmodule Sanctum.CallerFreshnessTest do
 
       for _ <- 1..3 do
         {:ok, again} =
-          Caller.establish(instance(), session.token, focus: athanor.id, entry: :loopback)
+          Caller.establish(instance(), session.token,
+            focus: athanor.id,
+            entry: :loopback,
+            via: :screen
+          )
 
         assert again.validated_at == ctx.validated_at
         assert Caller.fresh?(again)
@@ -499,7 +540,13 @@ defmodule Sanctum.CallerFreshnessTest do
   end
 
   defp establish(%{token: token, athanor: athanor}),
-    do: Caller.establish(instance(), token, focus: athanor.id, refresh: false, entry: :loopback)
+    do:
+      Caller.establish(instance(), token,
+        focus: athanor.id,
+        refresh: false,
+        entry: :loopback,
+        via: :screen
+      )
 
   defp session_row(%{token: token}),
     do: Arca.Repo.get_by(Arca.Schemas.Session, token_hash: Session.token_hash(token))
@@ -595,7 +642,8 @@ defmodule Sanctum.CallerFreshnessTest do
     do:
       Caller.establish(instance(), {:frame_credential, bearer},
         client_ip: "127.0.0.1",
-        entry: :loopback
+        entry: :loopback,
+        via: :frame
       )
 
   describe "a frame credential a session minted" do
@@ -637,9 +685,9 @@ defmodule Sanctum.CallerFreshnessTest do
     assert ctx.session_token_hash == Session.token_hash(session.token)
 
     assert {:ok, %Context{session_token_hash: hash}} =
-             Session.load_by_hash(instance(), ctx.session_token_hash)
+             Session.load_by_hash(instance(), ctx.session_token_hash, :screen)
 
     assert hash == ctx.session_token_hash
-    assert {:error, :invalid_session} = Session.load_by_hash(instance(), <<0::256>>)
+    assert {:error, :invalid_session} = Session.load_by_hash(instance(), <<0::256>>, :screen)
   end
 end

@@ -125,7 +125,8 @@ defmodule Sanctum.LinkRosterChangesTest do
       scope: :athanor,
       auth_method: :session,
       authenticated: true,
-      platform_admin: true
+      platform_admin: true,
+      via: :screen
     )
   end
 

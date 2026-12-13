@@ -14,7 +14,7 @@ defmodule Prima.ConsentSignal do
   person confirms the change, on any of their clients, by the record's
   public ref (`Prima.Confirmation.ref/1`), never by the `id`. So the
   signal's sentence names the change and never the `id`: a sentence is
-  what logs, request-log rows and pages keep. The payload's keys are atoms
+  what logs, call rows and pages keep. The payload's keys are atoms
   as a producer builds it, or strings as it reads back from JSON, and one
   payload holds `id` under exactly one of the two: a payload naming it
   both ways is no signal, so no reader can check one id and act on

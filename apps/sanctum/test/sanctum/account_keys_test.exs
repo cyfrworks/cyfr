@@ -112,7 +112,8 @@ defmodule Sanctum.AccountKeysTest do
         auth_method: :session,
         authenticated: true,
         session_token_hash: own_hash,
-        permissions: Context.person_permissions()
+        permissions: Context.person_permissions(),
+        via: :screen
       )
 
   test "lists every key the log lists, by maker or name, with the person's own sessions here under each",

@@ -916,7 +916,7 @@ defmodule Opus.ToolServers.ProviderTest do
 
   describe "the stored row" do
     test "insert and update answer the row they wrote", %{ctx: ctx} do
-      assert {:ok, %{id: "mcp_" <> _ = id, name: "rowsrv", enabled: true}} =
+      assert {:ok, %{id: "cnx_" <> _ = id, name: "rowsrv", enabled: true}} =
                Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
                  cap: 0,
                  name: "rowsrv",

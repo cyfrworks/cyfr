@@ -59,7 +59,7 @@ defmodule Arca.QueryHelpers do
   @doc """
   `where_tenant/2`, except a platform-scope actor reads unfiltered — the
   query-level mirror of the platform bypass the identity domain grants.
-  ONE definition so record readers (executions, MCP logs, policy logs)
+  ONE definition so record readers (executions, call logs, policy logs)
   cannot drift in how they spell the bypass.
 
   `scope` is not a wire member of `Prima.Actor`, so nothing a worker

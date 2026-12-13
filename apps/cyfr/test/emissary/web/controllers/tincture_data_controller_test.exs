@@ -74,7 +74,10 @@ defmodule Emissary.Web.TinctureDataControllerTest do
     {:ok, session} = Sanctum.TestContext.create_session(issuer)
 
     {:ok, source} =
-      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+        entry: :loopback,
+        via: :screen
+      )
 
     echo!(source)
 
@@ -207,10 +210,10 @@ defmodule Emissary.Web.TinctureDataControllerTest do
   end
 
   defp mcp_rows(tool),
-    do: Arca.Repo.all(from(l in Arca.Schemas.McpLog, where: l.tool == ^tool))
+    do: Arca.Repo.all(from(l in Arca.Schemas.CallLog, where: l.tool == ^tool))
 
   # The gate's decisions for `tool`: what was dispatched, whether or not
-  # the request log keeps a row of it.
+  # the call log keeps a row of it.
   defp decisions(tool),
     do: Arca.Repo.all(from(d in Arca.Schemas.DecisionLog, where: d.tool == ^tool))
 
@@ -429,8 +432,13 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       conn = data(:invoke, body, bearer: frame.bearer)
       refute conn.resp_body =~ "does not declare"
 
+      # The tincture's run is filed with its decision, through the frame's
+      # door.
       assert [row] = mcp_rows("tincture")
       assert row.action == "invoke_protected"
+      assert row.via == "frame"
+      assert [%{call_id: call_id}] = decisions("tincture")
+      assert call_id == row.id
 
       assert %{
                "publisher" => "local",
@@ -862,7 +870,10 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       {:ok, session} = Sanctum.TestContext.create_session(issuer)
 
       {:ok, visitor} =
-        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+          entry: :loopback,
+          via: :screen
+        )
 
       {:ok, reference: reference, visitor: visitor, visitor_user: user}
     end
@@ -1098,6 +1109,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
 
     ctx = %Sanctum.Context{
       instance: Arca.Test.SuiteBoot.instance(),
+      via: :screen,
       user_id: "usr_frame",
       athanor_id: "ath_frame",
       frame: %{id: "frc_frame"}

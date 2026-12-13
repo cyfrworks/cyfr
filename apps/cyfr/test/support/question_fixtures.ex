@@ -73,7 +73,7 @@ defmodule Cyfr.Test.QuestionFixtures do
 
     {:ok, grant} =
       Sanctum.ExecutionStanding.capture(
-        Context.internal(ctx.instance, athanor_id: ctx.athanor_id, scope: :athanor)
+        Context.internal(ctx.instance, athanor_id: ctx.athanor_id, scope: :athanor, via: :system)
       )
 
     {:ok, %{attempt: attempt}} =

@@ -34,7 +34,8 @@ defmodule Arca.ThreadStorageTest do
         permissions: [:*],
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
     )
   end

@@ -128,7 +128,8 @@ defmodule Compendium.ProviderTest do
           permissions: [],
           scope: :athanor,
           auth_method: nil,
-          authenticated: false
+          authenticated: false,
+          via: :screen
         )
 
       # Refused at the gate, before any tenant resolution or read.
@@ -1489,6 +1490,7 @@ defmodule Compendium.ProviderTest do
     setup do
       restricted_ctx = %Context{
         instance: SuiteBoot.instance(),
+        via: :mcp,
         user_id: "restricted_user",
         athanor_id: "ath_test",
         permissions: MapSet.new([:entry_read]),
@@ -1522,6 +1524,7 @@ defmodule Compendium.ProviderTest do
     test "entry.push is a person's act — an API key with every permission is refused at the gate" do
       key_ctx = %Context{
         instance: SuiteBoot.instance(),
+        via: :mcp,
         user_id: "github|https://github.com|keyholder",
         athanor_id: "ath_test",
         permissions: MapSet.new([:*]),
@@ -1556,6 +1559,7 @@ defmodule Compendium.ProviderTest do
     test "entry.deprecate and entry.yank are a person's acts — an API key is refused at the gate" do
       key_ctx = %Context{
         instance: SuiteBoot.instance(),
+        via: :mcp,
         user_id: "github|https://github.com|keyholder",
         athanor_id: "ath_test",
         permissions: MapSet.new([:*]),
@@ -1607,6 +1611,7 @@ defmodule Compendium.ProviderTest do
     test "registry's person-only actions refuse an API key at the gate, and discovery hides them" do
       key_ctx = %Context{
         instance: SuiteBoot.instance(),
+        via: :mcp,
         user_id: "github|https://github.com|keyholder",
         athanor_id: "ath_test",
         permissions: MapSet.new([:*]),

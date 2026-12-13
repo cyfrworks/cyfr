@@ -446,19 +446,20 @@ defmodule PrismWeb.LoginLive do
 
   # The caller a registry signature completes under: the session its
   # request was bound to, read from the store when the answer arrives, as
-  # a holder of a session's row key reads it (`Sanctum.Session.load_by_hash/2`),
-  # then established at this page's entry and held to the person's
-  # standing as a session is.
+  # a holder of a session's row key reads it (`Sanctum.Session.load_by_hash/3`),
+  # then established at this page's entry, through the console's door
+  # (`Prima.Via`), and held to the person's standing as a session is.
   defp session_caller(instance, bindings, entry, peer) do
     with {:session, hash} <- List.keyfind(bindings, :session, 0, {:error, :unauthenticated}),
          {:ok, stored} <- stored_session(instance, hash),
-         {:ok, ctx} <- Sanctum.Caller.establish_context(stored, entry: entry, peer: peer) do
+         {:ok, ctx} <-
+           Sanctum.Caller.establish_context(stored, entry: entry, peer: peer, via: :screen) do
       Sanctum.Caller.revalidate_session(ctx)
     end
   end
 
   defp stored_session(instance, hash) do
-    case Sanctum.Session.load_by_hash(instance, hash) do
+    case Sanctum.Session.load_by_hash(instance, hash, :screen) do
       {:ok, ctx} -> {:ok, ctx}
       {:error, :invalid_session} -> {:error, :unauthenticated}
       {:error, _unanswered} -> {:error, :unavailable}

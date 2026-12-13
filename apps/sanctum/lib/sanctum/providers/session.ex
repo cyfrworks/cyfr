@@ -3,7 +3,7 @@
 
 defmodule Sanctum.Providers.Session do
   @moduledoc """
-  Session tool handlers for the Sanctum MCP provider — logout, whoami,
+  Session tool handlers for Sanctum's provider — logout, whoami,
   the person's name here, their account's keys and sessions here and one
   session's end, a protected device's unlock and lock, and the caller's
   self-description resources.

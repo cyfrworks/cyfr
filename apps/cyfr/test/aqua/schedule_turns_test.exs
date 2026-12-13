@@ -584,8 +584,11 @@ defmodule Aqua.ScheduleTurnsTest do
       assert {:ok, %{tool: "schedule", action: "fire", admission: :admitted}} =
                Arca.DecisionLog.get(actor(ctx), call_id)
 
-      wait_until(fn -> Arca.McpLog.get_tenant(actor(ctx), call_id) != nil end, 5_000)
-      logged = Arca.McpLog.get_tenant(actor(ctx), call_id)
+      wait_until(fn -> Arca.CallLog.get_tenant(actor(ctx), call_id) != nil end, 5_000)
+      logged = Arca.CallLog.get_tenant(actor(ctx), call_id)
+
+      # The fire came in by the schedule's door.
+      assert logged.via == "schedule"
 
       assert Jason.decode!(logged.input) == %{
                "schedule_id" => id,
@@ -976,7 +979,13 @@ defmodule Aqua.ScheduleTurnsTest do
         )
 
       {:ok, person} =
-        Sanctum.Tenancy.continuation(Instances.a(), ctx.user_id, ctx.athanor_id, "schedule")
+        Sanctum.Tenancy.continuation(
+          Instances.a(),
+          ctx.user_id,
+          ctx.athanor_id,
+          "schedule",
+          :assistant
+        )
 
       {:ok, %{turn_id: refused}} =
         Runner.send_message(person, thread_id, "summarise", :no_chat,

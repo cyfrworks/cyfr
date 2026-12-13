@@ -25,10 +25,12 @@ defmodule CyfrWeb.Plugs.Authenticate do
 
   Every context this plug assigns carries the origin `programmatic`
   (`Prima.Origin`): the HTTP API and MCP are programmatic surfaces,
-  whichever credential the request carries.
+  whichever credential the request carries. It carries the door its
+  pipeline names (`Prima.Via`), whatever the request says.
 
   ## Options
 
+  - `:via` — the door the pipeline is, `:mcp` or `:api`. Required.
   - `:errors` — rejection renderer, defaulting to `CyfrWeb.ApiError`. A
     JSON-RPC route passes its own renderer.
 
@@ -43,14 +45,26 @@ defmodule CyfrWeb.Plugs.Authenticate do
 
   @default_errors CyfrWeb.ApiError
 
-  def init(opts), do: Keyword.put_new(opts, :errors, @default_errors)
+  def init(opts) do
+    via = Keyword.fetch!(opts, :via)
+
+    unless via in [:mcp, :api],
+      do:
+        raise(
+          ArgumentError,
+          "Authenticate's :via is :mcp or :api, got " <> Prima.LoggerContext.shape(via)
+        )
+
+    Keyword.put_new(opts, :errors, @default_errors)
+  end
 
   def call(conn, opts) do
     errors = Keyword.fetch!(opts, :errors)
+    via = Keyword.fetch!(opts, :via)
 
     # A bearer credential is resolved first: it authenticates the request on its
     # own, so no server-side session is involved either way.
-    case resolve_bearer_credential(conn) do
+    case resolve_bearer_credential(conn, via) do
       {:ok, context} ->
         Prima.LoggerContext.set_from_context(context)
         assign(conn, :context, established(conn, context))
@@ -58,7 +72,7 @@ defmodule CyfrWeb.Plugs.Authenticate do
       # No credential at all: the public surface is reachable that way, and
       # the router gates per action.
       :no_key ->
-        context = established(conn, unauthenticated_context(conn))
+        context = established(conn, unauthenticated_context(conn, via))
         Prima.LoggerContext.set_from_context(context)
         assign(conn, :context, context)
 
@@ -113,7 +127,7 @@ defmodule CyfrWeb.Plugs.Authenticate do
     %{stamped | origin: :programmatic}
   end
 
-  defp unauthenticated_context(conn) do
+  defp unauthenticated_context(conn, via) do
     Context.build(
       instance: CyfrWeb.Ingress.instance!(conn),
       user_id: nil,
@@ -121,6 +135,7 @@ defmodule CyfrWeb.Plugs.Authenticate do
       permissions: [],
       scope: :athanor,
       auth_method: nil,
+      via: via,
       authenticated: false
     )
   end
@@ -137,19 +152,19 @@ defmodule CyfrWeb.Plugs.Authenticate do
   #
   # Returns {:ok, context}, whose `auth_method` names the credential's kind,
   # :no_key when no bearer credential is present, or {:error, reason}.
-  defp resolve_bearer_credential(conn) do
+  defp resolve_bearer_credential(conn, via) do
     case Sanctum.BearerToken.read(conn) do
       nil ->
         :no_key
 
       token ->
         if Sanctum.ApiKey.looks_like_key?(token),
-          do: validate_api_key(conn, token),
+          do: validate_api_key(conn, token, via),
           else:
             validate_session_token(
               CyfrWeb.Ingress.instance!(conn),
               token,
-              {Sanctum.ClientIp.ingress(conn), Sanctum.ClientIp.peer(conn)}
+              {Sanctum.ClientIp.ingress(conn), Sanctum.ClientIp.peer(conn), via}
             )
     end
   end
@@ -162,7 +177,7 @@ defmodule CyfrWeb.Plugs.Authenticate do
   # admits anything — a revocation this member never heard of refuses here.
   # A session is good only at the address it was made at: the entry the
   # request came in by decides (`Sanctum.Caller.establish/3`).
-  defp validate_session_token(instance, token, {_entry, _peer} = entry) do
+  defp validate_session_token(instance, token, {_entry, _peer, _via} = entry) do
     # This surface never slides the session — the console hooks do.
     # The context arrives carrying its session row key and the binding that
     # names it (`Sanctum.Session`, the one place both are stamped).
@@ -202,9 +217,14 @@ defmodule CyfrWeb.Plugs.Authenticate do
     end
   end
 
-  defp establish_session(instance, token, {entry, peer}, retried? \\ false) do
+  defp establish_session(instance, token, {entry, peer, via}, retried? \\ false) do
     with {:ok, ctx} <-
-           Sanctum.Caller.establish(instance, token, refresh: false, entry: entry, peer: peer) do
+           Sanctum.Caller.establish(instance, token,
+             refresh: false,
+             entry: entry,
+             peer: peer,
+             via: via
+           ) do
       case Sanctum.Caller.revalidate_session(ctx) do
         {:ok, fresh} ->
           {:ok, fresh}
@@ -218,7 +238,7 @@ defmodule CyfrWeb.Plugs.Authenticate do
         # the session's standing athanor again.
         {:error, :not_member} when not retried? ->
           Sanctum.Caller.drop_memo(instance, ctx.session_token_hash)
-          establish_session(instance, token, {entry, peer}, true)
+          establish_session(instance, token, {entry, peer, via}, true)
 
         # Gone, expired or retired since the memo was filled: no longer a
         # session this server stands behind.
@@ -231,16 +251,17 @@ defmodule CyfrWeb.Plugs.Authenticate do
   # Validate an API key and build an athanor-scoped context from the key row.
   #
   # API keys are ATHANOR credentials: the athanor comes from the stored key
-  # (Sanctum.ApiKey.context_from_metadata/1) — never from the request or the
+  # (Sanctum.ApiKey.context_from_metadata/3) — never from the request or the
   # creating user's *current* standing. Revocation is the control. An athanor-less key is
   # rejected by the tenant gate (`Sanctum.Caller`'s, as for a session).
   # The one recipe establishes the key; this surface maps its refusals to
   # the wire. An archived athanor or a denied creator answers exactly like
   # a revoked key, so nothing about either leaks.
-  defp validate_api_key(conn, key) do
+  defp validate_api_key(conn, key, via) do
     case Sanctum.Caller.establish(CyfrWeb.Ingress.instance!(conn), {:api_key, key},
            client_ip: Sanctum.ClientIp.resolve(conn),
-           entry: Sanctum.ClientIp.ingress(conn)
+           entry: Sanctum.ClientIp.ingress(conn),
+           via: via
          ) do
       {:ok, ctx} -> {:ok, ctx}
       {:error, :no_athanor} -> {:error, :missing_tenant}

@@ -285,7 +285,7 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
       [complete] = calls(:complete, id)
       row = Arca.Execution.get_tenant(Sanctum.Context.actor(ctx), id)
       decision = tool_decision!(ctx)
-      log = Arca.Repo.get!(Arca.Schemas.McpLog, decision.call_id)
+      log = Arca.Repo.get!(Arca.Schemas.CallLog, decision.call_id)
       posts = [%{"key" => call.fields.nonce, "op" => "tool_call"}]
       encoded = Prima.Json.safe_encode(output)
       %{"millis" => millis} = output

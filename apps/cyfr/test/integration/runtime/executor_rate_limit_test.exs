@@ -21,6 +21,7 @@ defmodule Cyfr.ExecutorRateLimitTest do
     # Create test context
     ctx = %Context{
       instance: Arca.Test.SuiteBoot.instance(),
+      via: :screen,
       user_id: "test_user_#{:rand.uniform(100_000)}",
       athanor_id: Sanctum.TestContext.athanor_id(),
       scope: :athanor,

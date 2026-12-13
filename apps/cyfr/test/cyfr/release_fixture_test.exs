@@ -241,7 +241,10 @@ defmodule Cyfr.ReleaseFixtureTest do
 
     for person <- [first, again] do
       assert {:ok, %{user_id: user_id}} =
-               Sanctum.Caller.establish(instance, {:session, person["token"]}, entry: :loopback)
+               Sanctum.Caller.establish(instance, {:session, person["token"]},
+                 entry: :loopback,
+                 via: :screen
+               )
 
       assert user_id == first["user_id"]
     end
@@ -269,12 +272,18 @@ defmodule Cyfr.ReleaseFixtureTest do
 
     for {person, at, elsewhere} <- [{first, :loopback, :proxy}, {again, :proxy, :loopback}] do
       assert {:ok, %{user_id: user_id}} =
-               Sanctum.Caller.establish(instance, {:session, person["token"]}, entry: at)
+               Sanctum.Caller.establish(instance, {:session, person["token"]},
+                 entry: at,
+                 via: :screen
+               )
 
       assert user_id == first["user_id"]
 
       assert {:error, :unauthenticated} =
-               Sanctum.Caller.establish(instance, {:session, person["token"]}, entry: elsewhere)
+               Sanctum.Caller.establish(instance, {:session, person["token"]},
+                 entry: elsewhere,
+                 via: :screen
+               )
     end
   end
 
@@ -300,7 +309,10 @@ defmodule Cyfr.ReleaseFixtureTest do
                )
 
       assert {:ok, %{user_id: user_id}} =
-               Sanctum.Caller.establish(instance, {:session, person["token"]}, entry: :loopback)
+               Sanctum.Caller.establish(instance, {:session, person["token"]},
+                 entry: :loopback,
+                 via: :screen
+               )
 
       assert user_id == person["user_id"]
 
@@ -353,7 +365,12 @@ defmodule Cyfr.ReleaseFixtureTest do
     first = person!(fixture, "fixture-first")
     {:ok, _} = Sanctum.Door.Store.allow(instance, "wildcard", "*", "test")
     second = person!(fixture, "fixture-second")
-    {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, first["token"]}, entry: :loopback)
+
+    {:ok, ctx} =
+      Sanctum.Caller.establish(instance, {:session, first["token"]},
+        entry: :loopback,
+        via: :screen
+      )
 
     # An answer over a changed record, or by a key of no device, is refused
     # as the home refuses an answer; one under another ref names no record
@@ -401,7 +418,12 @@ defmodule Cyfr.ReleaseFixtureTest do
   test "confirmed makes a sensitive change under the person's own device's confirmation once the wrong answers are refused, and vault enters an entry by it",
        %{fixture: fixture, instance: instance} do
     first = person!(fixture, "fixture-first")
-    {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, first["token"]}, entry: :loopback)
+
+    {:ok, ctx} =
+      Sanctum.Caller.establish(instance, {:session, first["token"]},
+        entry: :loopback,
+        via: :screen
+      )
 
     arguments =
       Jason.encode!(%{

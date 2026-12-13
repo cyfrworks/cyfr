@@ -203,7 +203,7 @@ defmodule CyfrWeb.RouterTest do
         assert declared(name) != [], "no section declares the #{name} pipeline"
 
         for {provider, plugs} <- declared(name) do
-          assert "CyfrWeb.Plugs.MCPOrigin" in plugs,
+          assert "CyfrWeb.Plugs.ApiOrigin" in plugs,
                  "#{provider}'s #{name} pipeline does not check the origin: #{inspect(plugs)}"
         end
       end
@@ -211,7 +211,7 @@ defmodule CyfrWeb.RouterTest do
       assert declared("tincture_data") != [], "no section declares tincture_data"
 
       for {provider, plugs} <- declared("tincture_data") do
-        refute "CyfrWeb.Plugs.MCPOrigin" in plugs,
+        refute "CyfrWeb.Plugs.ApiOrigin" in plugs,
                "#{provider}'s tincture_data pipeline checks the origin; a sandboxed " <>
                  "frame's origin is null by design"
 

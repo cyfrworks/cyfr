@@ -90,7 +90,7 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
   end
 
   test "the Context plane vocabulary is frozen and defaults external" do
-    ctx = %Sanctum.Context{instance: Arca.Test.SuiteBoot.instance()}
+    ctx = %Sanctum.Context{instance: Arca.Test.SuiteBoot.instance(), via: :screen}
     assert ctx.plane == :external
     assert Sanctum.Context.enter_guest(ctx).plane == :guest
   end

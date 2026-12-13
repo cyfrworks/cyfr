@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule CyfrWeb.Plugs.MCPOrigin do
+defmodule CyfrWeb.Plugs.ApiOrigin do
   @moduledoc """
   Origin validation, the defence against DNS rebinding: a page on any origin
   can make a browser issue requests to `localhost`, so a server bound there
@@ -23,8 +23,8 @@ defmodule CyfrWeb.Plugs.MCPOrigin do
   accepted the request (`Sanctum.address/1` of `Sanctum.ClientIp.ingress/1`):
   the private address on the loopback listener, the browser address on the
   proxy listener. Never `Host` or any other header: the entry decides.
-  Beside it, `CYFR_MCP_ALLOWED_ORIGINS` names extras
-  (`Cyfr.RuntimeConfig.mcp_extra_origins/0`), where a localhost origin
+  Beside it, `CYFR_API_ALLOWED_ORIGINS` names extras
+  (`Cyfr.RuntimeConfig.api_extra_origins/0`), where a localhost origin
   without a port admits that origin on any port.
 
   A rejected origin is logged by `CyfrWeb.Ingress.log_refused_origin/3`,
@@ -48,9 +48,9 @@ defmodule CyfrWeb.Plugs.MCPOrigin do
           conn
         else
           CyfrWeb.Ingress.log_refused_origin(
-            {:mcp, ingress},
+            {:api, ingress},
             origin,
-            &"[MCP Origin] Rejected origin: #{&1}"
+            &"[API Origin] Rejected origin: #{&1}"
           )
 
           errors.halt(conn, 403, :origin_rejected, "Origin not allowed: #{origin}")
@@ -63,7 +63,7 @@ defmodule CyfrWeb.Plugs.MCPOrigin do
 
   defp valid_origin?(origin, own) do
     (is_binary(own) and origin == own) or
-      Enum.any?(Cyfr.RuntimeConfig.mcp_extra_origins(), &origin_matches?(origin, &1))
+      Enum.any?(Cyfr.RuntimeConfig.api_extra_origins(), &origin_matches?(origin, &1))
   end
 
   # Exact match or localhost with any port

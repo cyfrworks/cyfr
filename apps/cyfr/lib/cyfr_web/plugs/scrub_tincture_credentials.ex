@@ -13,7 +13,7 @@ defmodule CyfrWeb.Plugs.ScrubTinctureCredentials do
 
   Routing reads `conn.path_info` and the action its path parameters, so
   both still carry the credential; `conn.request_path` is what a log line,
-  a request-log row, a telemetry span or a crash report names the request
+  a call row, a telemetry span or a crash report names the request
   by, and from this plug on it names `/_s/[REDACTED]/…`,
   `/_c/v1/[REDACTED]/…` or `/_p/v1/[REDACTED]`. The rewrite is made at once and again before the
   response is sent, so a response the pipeline answers before the action

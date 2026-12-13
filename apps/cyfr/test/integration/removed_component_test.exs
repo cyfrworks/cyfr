@@ -221,7 +221,7 @@ defmodule Cyfr.Integration.RemovedComponentTest do
     [decision] =
       Arca.Repo.all(from(d in Arca.Schemas.DecisionLog, where: d.request_id == ^rid))
 
-    [call] = Arca.Repo.all(from(r in Arca.Schemas.McpLog, where: r.request_id == ^rid))
+    [call] = Arca.Repo.all(from(r in Arca.Schemas.CallLog, where: r.request_id == ^rid))
 
     runs =
       Arca.Repo.all(from(r in Arca.Schemas.Execution, where: r.call_id == ^decision.call_id))

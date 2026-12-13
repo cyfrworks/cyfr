@@ -57,7 +57,7 @@ defmodule Arca.Retention do
     Arca.Retention.SchedulePayloads,
     Arca.Retention.SystemPayloads,
     Arca.Retention.Builds,
-    Arca.Retention.McpLogs,
+    Arca.Retention.CallLogs,
     Arca.Retention.PolicyLogs,
     Arca.Retention.Decisions,
     Arca.Retention.Threads,

@@ -93,6 +93,7 @@ defmodule Aqua.Providers.ThreadTest do
   defp guest(ctx) do
     Sanctum.Context.enter_guest(%Sanctum.Context{
       instance: ctx.instance,
+      via: :screen,
       origin: :programmatic,
       user_id: ctx.user_id,
       athanor_id: ctx.athanor_id,

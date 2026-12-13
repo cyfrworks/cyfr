@@ -547,9 +547,9 @@ defmodule Cyfr.RuntimeConfigWiringTest do
 
           assert endpoint[:url] == expected_url, name
           # The ingress compares a socket's origin with its entry's address;
-          # the endpoint keeps no list and the MCP check no copy of one.
+          # the endpoint keeps no list and the API's check no copy of one.
           refute Keyword.has_key?(endpoint, :check_origin), name
-          refute Keyword.has_key?(config[:cyfr], :mcp_allowed_origins), name
+          refute Keyword.has_key?(config[:cyfr], :api_allowed_origins), name
           assert config[:sanctum][:proxy_trust] == trust(access["trust"]), name
           assert config[:cyfr][:hsts] == String.to_existing_atom(access["hsts"]), name
           assert config[:sanctum][:browser] == String.to_existing_atom(access["browser"]), name

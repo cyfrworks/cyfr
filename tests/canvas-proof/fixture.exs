@@ -174,7 +174,7 @@ fn args ->
     answer = fn map -> "CANVAS=" <> Jason.encode!(map) end
 
     establish = fn token ->
-      {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: :proxy)
+      {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: :proxy, via: :screen)
       ctx
     end
 
@@ -517,7 +517,8 @@ fn args ->
                 Sanctum.ExecutionStanding.capture(
                   Sanctum.Context.internal(ctx.instance,
                     athanor_id: ctx.athanor_id,
-                    scope: :athanor
+                    scope: :athanor,
+                    via: :system
                   )
                 )
 

@@ -795,7 +795,8 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
         provider: "local",
         athanor_id: Sanctum.TestContext.athanor_id(),
         permissions: Sanctum.Context.person_permissions(),
-        auth_method: :session
+        auth_method: :session,
+        via: :screen
       )
 
     {:ok, %{token: token}} = Sanctum.TestContext.create_session(ctx, Instances.origin(side))
@@ -827,10 +828,10 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
   end
 
   # B's own record of a request it judged: the admission decision and the
-  # MCP call it logged. A request at B writes them, refused or not, so they
+  # call it logged. A request at B writes them, refused or not, so they
   # are left out of B's file's digest and asserted on instead
   # (`unchanged!/3`). (A person's id is no witness here: B holds A's ids.)
-  @records %{"decision_logs" => Arca.Schemas.DecisionLog, "mcp_logs" => Arca.Schemas.McpLog}
+  @records %{"decision_logs" => Arca.Schemas.DecisionLog, "call_logs" => Arca.Schemas.CallLog}
 
   # B's file as a whole and its records, at the start of a window; the
   # requests sent to B before it are no longer the window's.

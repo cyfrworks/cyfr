@@ -765,6 +765,7 @@ defmodule Cyfr.RetentionScheduler do
     Sanctum.Context.actor(
       Sanctum.Context.internal(
         instance,
+        via: :system,
         user_id: "_retention",
         athanor_id: athanor_id,
         scope: :athanor,

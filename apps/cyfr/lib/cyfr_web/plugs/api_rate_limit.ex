@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule CyfrWeb.Plugs.MCPRateLimit do
+defmodule CyfrWeb.Plugs.ApiRateLimit do
   @moduledoc """
   Transport-level, per-IP rate limiting.
 
@@ -40,7 +40,7 @@ defmodule CyfrWeb.Plugs.MCPRateLimit do
     bucket = Keyword.get(opts, :bucket, @default_bucket)
 
     unless bucket in @buckets do
-      raise ArgumentError, "CyfrWeb.Plugs.MCPRateLimit: :bucket must be :mcp or :api"
+      raise ArgumentError, "CyfrWeb.Plugs.ApiRateLimit: :bucket must be :mcp or :api"
     end
 
     opts

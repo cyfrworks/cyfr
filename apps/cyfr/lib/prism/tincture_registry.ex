@@ -363,6 +363,7 @@ defmodule Prism.TinctureRegistry do
     # athanor being scanned — its context is what names its tree.
     Sanctum.Context.internal(
       instance,
+      via: :system,
       user_id: "_system_scan",
       athanor_id: athanor_id,
       scope: :athanor,

@@ -40,7 +40,8 @@ defmodule Cyfr.Providers.SettingsTest do
         scope: :athanor,
         auth_method: :session,
         authenticated: true,
-        platform_admin: admin?
+        platform_admin: admin?,
+        via: :screen
       )
     end
 

@@ -158,6 +158,12 @@ defmodule Sanctum.Caller do
 
   Options:
 
+    * `:via` — the door the request came in by (`Prima.Via`), which the
+      adapter that received it passes and the established context
+      carries. Required: a missing or unknown door raises before any
+      memo or store is read. The memo keeps no door, so a session
+      established through one door and then another carries each in
+      turn.
     * `:entry` — the listener that accepted the request
       (`Sanctum.ClientIp.ingress/1`), which the established context
       carries. A session is good only at its own address
@@ -172,16 +178,19 @@ defmodule Sanctum.Caller do
   """
   @spec establish(Prima.Instance.t(), credential() | String.t() | nil, keyword()) ::
           {:ok, Context.t()} | {:error, refusal()}
-  def establish(instance, credential, opts \\ [])
+  def establish(%Prima.Instance{} = instance, credential, opts) when is_list(opts) do
+    _via = Context.via!(Keyword.get(opts, :via))
+    credential(instance, credential, opts)
+  end
 
   # A bare token is a session token: what the browser cookie and the CLI carry.
-  def establish(%Prima.Instance{} = instance, token, opts) when is_binary(token) or is_nil(token),
-    do: establish(instance, {:session, token}, opts)
+  defp credential(instance, token, opts) when is_binary(token) or is_nil(token),
+    do: credential(instance, {:session, token}, opts)
 
-  def establish(%Prima.Instance{}, {:session, token}, _opts) when token in [nil, ""],
+  defp credential(_instance, {:session, token}, _opts) when token in [nil, ""],
     do: {:error, :unauthenticated}
 
-  def establish(%Prima.Instance{} = instance, {:session, token}, opts) when is_binary(token) do
+  defp credential(instance, {:session, token}, opts) when is_binary(token) do
     ttl = memo_ttl_ms()
 
     # A cold page load establishes the same caller several times inside
@@ -215,17 +224,20 @@ defmodule Sanctum.Caller do
       end
 
     # The memo answers before the pipeline, so the session's address and
-    # installation are compared after both: a context memoized at one
-    # address, or through one installation, answers no request at the
-    # other.
-    with {:ok, ctx} <- result,
-         do: at_entry(ctx, Keyword.get(opts, :entry), Keyword.get(opts, :peer))
+    # installation are compared after both, and this request's door is
+    # stamped after both: a context memoized at one address, or through
+    # one installation, answers no request at the other, and none carries
+    # the door of the request that memoized it.
+    with {:ok, ctx} <- result, do: at_entry(ctx, opts)
   end
 
-  def establish(%Prima.Instance{} = instance, {:api_key, raw}, opts) when is_binary(raw) do
+  defp credential(instance, {:api_key, raw}, opts) when is_binary(raw) do
     case Sanctum.ApiKey.validate(instance, raw, client_ip: Keyword.get(opts, :client_ip)) do
       {:ok, metadata} ->
-        ctx = entered(Sanctum.ApiKey.context_from_metadata(instance, metadata), opts)
+        ctx =
+          instance
+          |> Sanctum.ApiKey.context_from_metadata(metadata, Keyword.fetch!(opts, :via))
+          |> entered(opts)
 
         with :ok <- tenant_ok(ctx), do: {:ok, validated(ctx)}
 
@@ -234,8 +246,7 @@ defmodule Sanctum.Caller do
     end
   end
 
-  def establish(%Prima.Instance{} = instance, {:frame_credential, bearer}, opts)
-      when is_binary(bearer) do
+  defp credential(instance, {:frame_credential, bearer}, opts) when is_binary(bearer) do
     case Sanctum.TinctureAuth.verify_frame_credential(instance, bearer,
            client_ip: Keyword.get(opts, :client_ip),
            entry: Keyword.get(opts, :entry),
@@ -261,6 +272,7 @@ defmodule Sanctum.Caller do
             frame_thread: authority.thread || :unbound,
             frame_ref: authority.reference,
             frame_credential: authority.id,
+            via: Keyword.fetch!(opts, :via),
             authenticated: true
           )
 
@@ -271,8 +283,7 @@ defmodule Sanctum.Caller do
     end
   end
 
-  def establish(%Prima.Instance{} = instance, {:webhook, %{slug: slug} = webhook}, opts)
-      when is_binary(slug) do
+  defp credential(instance, {:webhook, %{slug: slug} = webhook}, opts) when is_binary(slug) do
     # The stored row must not remain a standing execution channel once its
     # athanor is archived or its creator denied here.
     if Sanctum.Tenancy.channel_active?(instance, webhook.athanor_id, webhook.created_by) do
@@ -289,7 +300,8 @@ defmodule Sanctum.Caller do
           # (`Sanctum.Questions`), whose answers choose the entries they use.
           authenticated: true,
           request_id: Keyword.get(opts, :request_id),
-          entry: Keyword.get(opts, :entry)
+          entry: Keyword.get(opts, :entry),
+          via: Keyword.fetch!(opts, :via)
         )
 
       with :ok <- tenant_ok(ctx), do: {:ok, validated(ctx)}
@@ -345,6 +357,8 @@ defmodule Sanctum.Caller do
           {:ok, Context.t()} | {:error, refusal()}
   def establish_device(instance, %{client: client} = device, opts)
       when is_map(client) and is_list(opts) do
+    via = Context.via!(Keyword.get(opts, :via))
+
     if device_stands?(device) do
       ctx =
         Context.build(
@@ -362,6 +376,7 @@ defmodule Sanctum.Caller do
           credential_deadline: device_deadline(device.certificate),
           platform_admin: device.platform_admin,
           origin: :interactive,
+          via: via,
           request_id: Keyword.get(opts, :request_id),
           client_ip: Keyword.get(opts, :client_ip),
           entry: Keyword.get(opts, :entry),
@@ -657,7 +672,7 @@ defmodule Sanctum.Caller do
   end
 
   defp do_establish(instance, token, opts) do
-    case Session.load_sliding(instance, token) do
+    case Session.load_sliding(instance, token, Keyword.fetch!(opts, :via)) do
       {:ok, %Context{} = ctx, due} ->
         with {:ok, established} <- establish_context(ctx, opts),
              :ok <-
@@ -676,27 +691,31 @@ defmodule Sanctum.Caller do
 
   @doc """
   Establish a Context that already exists — a loaded session's, read from
-  the store by its row key (`Sanctum.Session.load_by_hash/2`), so nothing
+  the store by its row key (`Sanctum.Session.load_by_hash/3`), so nothing
   about its standing can be assumed done.
 
   An unauthenticated context is `{:denied, ctx}` — the door stopped
   admitting its person after the session was minted — and so is one whose
   id names nobody (`Sanctum.Tenancy.resolve_status/2`'s `:not_standing`).
-  `opts`: `:focus`, and `:entry`, the listener of the request it is
-  established for, which the context carries: a session made at another
-  address, or a request with no entry, is `{:error, :unauthenticated}`
-  (`establish/3`).
+  `opts`: `:focus`, `:via`, the door of the request it is established
+  for, and `:entry`, its listener, both of which the context carries: a
+  session made at another address, or a request with no entry, is
+  `{:error, :unauthenticated}` (`establish/3`). A missing or unknown door
+  raises before anything else is read, and a denied context carries the
+  door too.
   """
   @spec establish_context(Context.t(), keyword()) :: {:ok, Context.t()} | {:error, refusal()}
-  def establish_context(ctx, opts \\ [])
+  def establish_context(%Context{} = ctx, opts) when is_list(opts) do
+    established(%{ctx | via: Context.via!(Keyword.get(opts, :via))}, opts)
+  end
 
-  def establish_context(%Context{authenticated: false} = ctx, _opts) do
+  defp established(%Context{authenticated: false} = ctx, _opts) do
     {:error, {:denied, ensure_namespace(ctx)}}
   end
 
-  def establish_context(%Context{} = ctx, opts) do
+  defp established(%Context{} = ctx, opts) do
     # Distinguish a retryable read failure from having no athanor.
-    with {:ok, ctx} <- at_entry(ctx, Keyword.get(opts, :entry), Keyword.get(opts, :peer)),
+    with {:ok, ctx} <- at_entry(ctx, opts),
          {:ok, ctx} <- resolve(ctx),
          ctx = ensure_namespace(ctx),
          :ok <- tenant_ok(ctx),
@@ -739,7 +758,7 @@ defmodule Sanctum.Caller do
   session row the context's hash names — it must exist, be unexpired and
   belong to the same person — and the person's standing, and the focused
   athanor's; then rebuilds the context from the stored session and the
-  person's current row (`Sanctum.Session.load_by_hash/2`) and
+  person's current row (`Sanctum.Session.load_by_hash/3`) and
   focuses it again on the athanor the caller had in focus
   (`Sanctum.Context.focus/2`). The result carries the caller's request
   correlation and plane, never more permission than the caller held, and
@@ -912,8 +931,8 @@ defmodule Sanctum.Caller do
 
   defp revalidate_stored(ctx, hash) do
     with :ok <- stored_standing(ctx, hash),
-         {:ok, rebuilt} <- reload(ctx.instance, hash),
-         {:ok, rebuilt} <- at_entry(rebuilt, ctx.entry, ctx.peer),
+         {:ok, rebuilt} <- reload(ctx.instance, hash, ctx.via),
+         {:ok, rebuilt} <- at_entry(rebuilt, entry: ctx.entry, peer: ctx.peer, via: ctx.via),
          :ok <- same_person(rebuilt, ctx),
          :ok <- identity_current(ctx.instance, rebuilt.user_id, hash),
          {:ok, focused} <- refocus(rebuilt, ctx) do
@@ -1138,8 +1157,8 @@ defmodule Sanctum.Caller do
   defp key_athanor(%{status: "active"}), do: :ok
   defp key_athanor(_athanor), do: {:error, :not_standing}
 
-  defp reload(instance, hash) do
-    case Session.load_by_hash(instance, hash) do
+  defp reload(instance, hash, via) do
+    case Session.load_by_hash(instance, hash, via) do
       {:ok, %Context{} = rebuilt} -> {:ok, rebuilt}
       {:error, :invalid_session} -> {:error, :unauthenticated}
       {:error, _unanswered} -> {:error, :unavailable}
@@ -1177,7 +1196,7 @@ defmodule Sanctum.Caller do
 
   # What the caller brought that the stored session does not say: its
   # request correlation and the admission it is inside, the origin that
-  # admission stamped, the frame a call came from (its thread, its
+  # admission stamped and the door it came in by, the frame a call came from (its thread, its
   # tincture's reference and its credential's row), the paired client and the pending confirmation
   # it names, its address, a guest plane it cannot leave, and no
   # permission it did not already hold.
@@ -1187,6 +1206,7 @@ defmodule Sanctum.Caller do
       | request_id: held.request_id,
         call_id: held.call_id,
         origin: held.origin,
+        via: held.via,
         frame_thread: held.frame_thread,
         frame_ref: held.frame_ref,
         frame_credential: held.frame_credential,
@@ -1280,11 +1300,13 @@ defmodule Sanctum.Caller do
   # for that truncation, and a context with nothing left is not memoized.
   # The elapsed time is never less than zero: a wall clock stepped back
   # since the validation shortens the memo, never keeps it past the TTL.
-  # Every establish stamps `validated_at` (`validated/1`).
+  # Every establish stamps `validated_at` (`validated/1`). The memo keeps
+  # no door: the door is the request's, never the session's, and
+  # `at_entry/2` stamps it on the hit as on the miss.
   defp memoize(key, %Context{validated_at: %DateTime{} = at} = ctx, ttl) do
     elapsed = max(DateTime.diff(now(), at, :millisecond), 0)
     left = ttl - elapsed - 1
-    if left > 0, do: Arca.Cache.put(key, ctx, left), else: :ok
+    if left > 0, do: Arca.Cache.put(key, %{ctx | via: nil}, left), else: :ok
   end
 
   defp memo_key(instance, token, opts) do
@@ -1296,11 +1318,16 @@ defmodule Sanctum.Caller do
   # address and stands on no session. A session made through an
   # installation is good only through that installation, on the tunnel
   # entry, and one made on another entry is good nowhere through the
-  # tunnel (`Sanctum.Link.via/3`).
-  defp at_entry(%Context{session_address: address, session_via: via} = ctx, entry, peer) do
+  # tunnel (`Sanctum.Link.via/3`). The context takes this request's
+  # entry, peer and door.
+  defp at_entry(%Context{session_address: address, session_via: install} = ctx, opts) do
+    via = Context.via!(Keyword.get(opts, :via))
+    entry = Keyword.get(opts, :entry)
+    peer = Keyword.get(opts, :peer)
+
     if is_binary(address) and address == Sanctum.address(ctx.instance, entry) and
-         via == Sanctum.Link.via(ctx.instance, entry, peer),
-       do: {:ok, %{ctx | entry: entry, peer: peer}},
+         install == Sanctum.Link.via(ctx.instance, entry, peer),
+       do: {:ok, %{ctx | entry: entry, peer: peer, via: via}},
        else: {:error, :unauthenticated}
   end
 
@@ -1317,7 +1344,7 @@ defmodule Sanctum.Caller do
   defp focus(ctx, nil), do: {:ok, ctx}
   defp focus(ctx, coordinate), do: Context.focus(ctx, coordinate)
 
-  # `Session.load/2` populates the namespace from the users row, but a
+  # `Session.load/3` populates the namespace from the users row, but a
   # provider-synthesized Context never saw the load — refresh from the
   # row when it is missing.
   defp ensure_namespace(%Context{namespace: ns} = ctx) when is_binary(ns) and ns != "", do: ctx
@@ -1329,7 +1356,7 @@ defmodule Sanctum.Caller do
   # the write: the sliding refresh, unless the caller asked for none
   # (`refresh: false`), and the session's sighting, which every use
   # records. Started only when the row the load read is due one
-  # (`Session.load_sliding/2`); each write checks again.
+  # (`Session.load_sliding/3`); each write checks again.
   defp upkeep(instance, token, due, opts) do
     due = if Keyword.get(opts, :refresh, true), do: due, else: List.delete(due, :slide)
     if due != [], do: start_upkeep(instance, token, due), else: :ok

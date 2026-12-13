@@ -42,8 +42,8 @@ defmodule Sanctum.Streams do
   stream on the checks above alone.
 
   Every open is one decision (`Sanctum.Decisions`) named
-  `stream:<name>`, whose request-log row's method is `streams/open`,
-  appended under the log's own budget like an operation's. An admitted
+  `stream:<name>`, whose call row names the door the opener came in by
+  (`Prima.Via`), appended under the log's own budget like an operation's. An admitted
   open's work is the grant it answers, so the decision closes as
   succeeded once the grant exists. What the stream then carries is
   delivery under that grant, not an operation: the events it delivers
@@ -77,8 +77,6 @@ defmodule Sanctum.Streams do
   alias Sanctum.{Catalog, Decisions, Refusals}
   alias Sanctum.Consent.Entries
   alias Sanctum.Context
-
-  @method "streams/open"
 
   # A shared thread's canvas reads its thread alone: each stream it is
   # admitted, by the row the stream declares, and the instance row of the
@@ -131,7 +129,7 @@ defmodule Sanctum.Streams do
 
     tool = "stream:" <> name
     now = DateTime.utc_now()
-    projection = %{method: @method, input: %{"stream" => name, "subject" => subject}}
+    projection = %{input: %{"stream" => name, "subject" => subject}}
 
     case admit(ctx, name, tool, subject, now) do
       {:ok, grant} ->

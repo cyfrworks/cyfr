@@ -276,12 +276,12 @@ defmodule Emissary.Web.MCPControllerTest do
     end
   end
 
-  describe "request logging" do
+  describe "call logging" do
     # The request's rows: the gate's decisions' projections, correlated to
     # the response by its request id.
     defp rows(request_id) do
       import Ecto.Query
-      Arca.Repo.all(from(l in Arca.Schemas.McpLog, where: l.request_id == ^request_id))
+      Arca.Repo.all(from(l in Arca.Schemas.CallLog, where: l.request_id == ^request_id))
     end
 
     test "discovery writes no row: the transport records nothing of its own", %{conn: conn} do
@@ -315,7 +315,7 @@ defmodule Emissary.Web.MCPControllerTest do
 
       assert [log] = rows(request_id)
       assert "call_" <> _ = log.id
-      assert log.method == "tools/call"
+      assert log.via == "mcp"
       assert log.tool == "session"
       assert log.action == "whoami"
       assert log.status == "success"
@@ -326,7 +326,7 @@ defmodule Emissary.Web.MCPControllerTest do
                Arca.Repo.get(Arca.Schemas.DecisionLog, log.id)
     end
 
-    test "a resources/read row keeps the wire method", %{conn: conn} do
+    test "a resources/read row names the door it came in by", %{conn: conn} do
       read_conn =
         conn
         |> recycle()
@@ -341,7 +341,7 @@ defmodule Emissary.Web.MCPControllerTest do
       [request_id] = get_resp_header(read_conn, "x-request-id")
 
       assert [log] = rows(request_id)
-      assert log.method == "resources/read"
+      assert log.via == "mcp"
       assert "call_" <> _ = log.id
     end
   end
@@ -433,7 +433,7 @@ defmodule Emissary.Web.MCPControllerTest do
 
       assert [log] = rows(request_id)
       assert log.id == decision.call_id
-      assert log.method == "resources/list"
+      assert log.via == "mcp"
       assert log.status == "error"
       assert log.refusal_class == "forbidden"
     end

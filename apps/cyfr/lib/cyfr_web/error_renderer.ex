@@ -5,8 +5,8 @@ defmodule CyfrWeb.ErrorRenderer do
   @moduledoc """
   How an ingress plug says no.
 
-  `Plugs.Authenticate`, `Plugs.FrameRequest`, `Plugs.MCPOrigin` and
-  `Plugs.MCPRateLimit` decide *whether* to reject a request; the pipeline
+  `Plugs.Authenticate`, `Plugs.FrameRequest`, `Plugs.ApiOrigin` and
+  `Plugs.ApiRateLimit` decide *whether* to reject a request; the pipeline
   they are mounted in decides what the rejection looks like on the wire. The
   MCP endpoint answers in JSON-RPC (`Emissary.Web.MCPError`); an ordinary
   HTTP route answers in plain JSON (`CyfrWeb.ApiError`).

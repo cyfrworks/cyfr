@@ -347,7 +347,7 @@ defmodule Opus.ProgramsMountsTest do
     test "the periodic sweep retires a recreated database's old home under the athanor the box " <>
            "names, and keeps the new row's of the same name",
          %{ctx: ctx, fake: fake} do
-      old_home = "mcp_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
+      old_home = "prg_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
       assert {:ok, [^old_home]} = Programs.orphaned_homes(ctx.instance, [old_home])
       live = terminal_row(ctx, "claude")
 
@@ -390,7 +390,7 @@ defmodule Opus.ProgramsMountsTest do
 
       id = terminal_row(ctx).id
       [a_home, b_home] = for cyfr <- [ctx.instance, b], do: Wire.encode_home(cyfr, id)
-      unheld = "mcp_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
+      unheld = "prg_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
       c_home = Wire.encode_home(closed, unheld)
 
       Scripted.set(fake, :homes, %{
@@ -427,7 +427,7 @@ defmodule Opus.ProgramsMountsTest do
             do:
               Wire.encode_home(
                 b,
-                "mcp_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
+                "prg_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
               )
 
       unnamed = "ath_unnamed_" <> Base.encode16(:crypto.strong_rand_bytes(4))

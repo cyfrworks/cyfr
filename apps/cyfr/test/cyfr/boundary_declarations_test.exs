@@ -95,7 +95,7 @@ defmodule Cyfr.BoundaryDeclarationsTest do
   @export_additions %{
     Arca => [
       {~w(ApiKeyStorage Athanors DecisionLog
-          DecisionLog.AuditFailure Doors FrameCredentials McpLog PairedClients
+          DecisionLog.AuditFailure Doors FrameCredentials CallLog PairedClients
           ProviderCredentialStorage Questions RegistryTokenStorage
           SessionStorage ShareUsage SharedMessages SharedThreadMembers SharedThreads Shares
           Users VaultStorage WebhookStorage),
@@ -135,7 +135,7 @@ defmodule Cyfr.BoundaryDeclarationsTest do
          "a write's store call takes the generation its intent marked"},
       {~w(Providers.Records),
        "the records door the gate's resources read through, whose execution and policy-log " <>
-         "projections the request log's correlation renders with"},
+         "projections the call log's correlation renders with"},
       {~w(Repo.Errors), "the row plane's error convention, which callers rescue by"},
       {~w(SchemaFingerprint AuditHandler Storage.UnitLocator),
        "the composition root and the release task: the schema check, the audit " <>

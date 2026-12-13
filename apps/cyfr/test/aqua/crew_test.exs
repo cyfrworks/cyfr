@@ -3361,7 +3361,13 @@ defmodule Aqua.CrewTest do
       # The admission is as it was: no server's reminder in a workspace
       # thread, and no person's post in a crew thread.
       {:ok, schedule} =
-        Sanctum.Tenancy.continuation(Instances.a(), ctx.user_id, ctx.athanor_id, "schedule")
+        Sanctum.Tenancy.continuation(
+          Instances.a(),
+          ctx.user_id,
+          ctx.athanor_id,
+          "schedule",
+          :assistant
+        )
 
       thread = %{id: workspace.id, kind: "workspace", parent_id: nil, agent: nil}
 
@@ -3401,7 +3407,13 @@ defmodule Aqua.CrewTest do
       [%{id: menu}] = cards!(ctx, today, [%{"title" => "Menu"}])
 
       {:ok, schedule} =
-        Sanctum.Tenancy.continuation(Instances.a(), ctx.user_id, ctx.athanor_id, "schedule")
+        Sanctum.Tenancy.continuation(
+          Instances.a(),
+          ctx.user_id,
+          ctx.athanor_id,
+          "schedule",
+          :assistant
+        )
 
       {:ok, %{turn_id: morning}} =
         Runner.send_message(schedule, today.id, "the morning line", :no_chat, [])
@@ -3805,10 +3817,22 @@ defmodule Aqua.CrewTest do
       # person's from the command line wait behind it: none is one a
       # canvas's message would steer.
       {:ok, schedule} =
-        Sanctum.Tenancy.continuation(Instances.a(), ctx.user_id, ctx.athanor_id, "schedule")
+        Sanctum.Tenancy.continuation(
+          Instances.a(),
+          ctx.user_id,
+          ctx.athanor_id,
+          "schedule",
+          :assistant
+        )
 
       {:ok, cli} =
-        Sanctum.Tenancy.continuation(Instances.a(), ctx.user_id, ctx.athanor_id, "programmatic")
+        Sanctum.Tenancy.continuation(
+          Instances.a(),
+          ctx.user_id,
+          ctx.athanor_id,
+          "programmatic",
+          :assistant
+        )
 
       {:ok, %{turn_id: running}} = Runner.send_message(schedule, today.id, "line 0", :no_chat, [])
       assert_receive {:scripted_probe, worker, _}, 60_000

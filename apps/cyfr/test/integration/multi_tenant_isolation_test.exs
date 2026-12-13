@@ -51,7 +51,8 @@ defmodule MultiTenantIsolationTest do
         scope: :athanor,
         auth_method: :session,
         namespace: "testns",
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     ctx_b =
@@ -63,7 +64,8 @@ defmodule MultiTenantIsolationTest do
         scope: :athanor,
         auth_method: :session,
         namespace: "testns",
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     # Webhook creation validates target_ref existence athanor-scoped, so the
@@ -369,7 +371,8 @@ defmodule MultiTenantIsolationTest do
            user_id: "u1",
            namespace: "u1",
            permissions: [:vault_read],
-           authenticated: true
+           authenticated: true,
+           via: :screen
          )}
     end
 
@@ -466,7 +469,7 @@ defmodule MultiTenantIsolationTest do
     # production MCP-plug API-key auth.
     test "a platform/system context bypasses the require_tenant! chokepoint" do
       instance = Arca.Test.SuiteBoot.instance()
-      sys = Sanctum.Context.internal(instance, permissions: [:execute])
+      sys = Sanctum.Context.internal(instance, permissions: [:execute], via: :system)
       assert sys.scope == :platform
       assert is_nil(sys.athanor_id)
 
