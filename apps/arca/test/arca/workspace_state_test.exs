@@ -217,6 +217,61 @@ defmodule Arca.WorkspaceStateTest do
     end
   end
 
+  describe "every writer of a row the rule reads settles the room" do
+    test "deleting a stopped crew member's thread reads the Done left beside it",
+         %{actor: a, w: w, t: t} do
+      {_, c} = ask!(a, w)
+      c = start!(a, c)
+      finish!(a, t)
+      next = start!(a, person_turn!(a, w))
+      {:ok, _} = stop(a, c.thread_id)
+      {:ok, _} = report(a, next)
+      finish!(a, next)
+      assert state(a, w) == "stopped"
+
+      {:ok, _} = Arca.ThreadStorage.delete(a, c.thread_id, grant(c))
+      assert state(a, w) == "done"
+    end
+
+    test "deleting a stopped crew member's thread with nothing else ended reads Working, " <>
+           "and the archive refuses it",
+         %{actor: a, w: w, t: t} do
+      {_, c} = ask!(a, w)
+      c = start!(a, c)
+      finish!(a, t)
+      next = start!(a, person_turn!(a, w))
+      {:ok, _} = stop(a, c.thread_id)
+      finish!(a, next)
+      assert state(a, w) == "stopped"
+
+      {:ok, _} = Arca.ThreadStorage.delete(a, c.thread_id, grant(c))
+      assert {state(a, w), archived(a, w)} == {"open", {:error, :working}}
+    end
+
+    test "a person's line appended to a finished room is new work, and the archive refuses it",
+         %{actor: a, w: w, t: t} do
+      {:ok, _} = report(a, t)
+      finish!(a, t)
+      assert state(a, w) == "done"
+
+      {:ok, _} =
+        Arca.ThreadStorage.append(a, w.id, %{
+          author: a.user_id,
+          sent_by: "person",
+          content: "again"
+        })
+
+      assert {state(a, w), archived(a, w)} == {"open", {:error, :working}}
+    end
+  end
+
+  defp archived(a, w) do
+    case Arca.ThreadStorage.archive(a, w.id) do
+      {:ok, %{archived_at: %DateTime{}}} -> :archived
+      other -> other
+    end
+  end
+
   # The table: the parent turn P's class by the crew member C's, each cell
   # read after the writes that reach it, then the same cell with a card
   # that waits, which reads Needs you whatever else holds. C's writes come

@@ -1482,9 +1482,12 @@ defmodule Arca.ThreadStorage do
 
       # A crew member's thread goes with the delivery rows its room's jobs
       # are read from.
+      # A crew member's thread takes its turns' endings with it: its room's
+      # state is read again without them.
       case thread do
         %Thread{kind: "crew", parent_id: room} when is_binary(room) ->
           Arca.Cards.note(actor, room)
+          :ok = Arca.TurnStorage.settle_state!(actor, room)
 
         %Thread{} ->
           noted(thread, actor)
@@ -2267,7 +2270,10 @@ defmodule Arca.ThreadStorage do
 
         case Repo.insert(changeset) do
           {:ok, msg} ->
-            put!(actor, thread, msg)
+            msg = put!(actor, thread, msg)
+            # A row the one rule reads: its room's state asked again.
+            :ok = Arca.TurnStorage.settle_state!(actor, thread.id)
+            msg
 
           {:error, changeset} ->
             Repo.rollback(changeset)
@@ -2523,10 +2529,12 @@ defmodule Arca.ThreadStorage do
 
   # Whether a daily or a workspace thread may not be archived now: work
   # remains in it or in a crew thread under it, or a workspace thread
-  # reads working.
+  # reads working by the one rule, never its stored copy.
   # arca:db-raise-ok inside the caller's transaction
   defp at_work?(actor, %Thread{} = thread),
-    do: thread.workspace_state == "open" or Arca.TurnStorage.work_remains?(actor, thread)
+    do:
+      (thread.kind == "workspace" and Arca.TurnStorage.state!(actor, thread) == "open") or
+        Arca.TurnStorage.work_remains?(actor, thread)
 
   # The daily and workspace threads `archive_idle/2` archives: none
   # archived, the newest activity of each and of its crew threads before

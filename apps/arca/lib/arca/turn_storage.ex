@@ -1730,24 +1730,37 @@ defmodule Arca.TurnStorage do
   end
 
   @doc false
-  # The state rule asked of `thread_id` once a write moved a card of it:
-  # a workspace thread's state written when it moved (`settle_work!/2`),
-  # and nothing for a daily thread, which has none. An in-transaction
-  # helper.
+  # The state rule asked of the room `thread_id` works in, once a write
+  # changed a row of it the rule reads (a card's, a row appended, a crew
+  # member's thread deleted): a workspace thread's state, or its crew
+  # thread's room's, written when it moved (`settle_work!/2`), and nothing
+  # for a daily thread, which has none. An in-transaction helper.
   @spec settle_state!(Prima.Actor.t(), String.t()) :: :ok
   # arca:db-raise-ok inside the caller's transaction
   def settle_state!(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) do
     Arca.Repo.Errors.bound!(actor)
 
-    case thread!(athanor_id, thread_id) do
-      %Thread{kind: "workspace"} = workspace ->
+    case work_of(athanor_id, thread!(athanor_id, thread_id)) do
+      %Thread{} = workspace ->
         _settled = settle_work!(actor, workspace)
         :ok
 
-      %Thread{} ->
+      nil ->
         :ok
     end
+  end
+
+  @doc false
+  # The workspace thread's state as the one rule reads it now, under the
+  # caller's locks, never its stored copy: what a guard asks (the
+  # archive's, `Arca.ThreadStorage.archive/2`). An in-transaction helper.
+  @spec state!(Prima.Actor.t(), Thread.t()) :: String.t()
+  # arca:db-raise-ok inside the caller's transaction
+  def state!(%Prima.Actor{athanor_id: athanor_id} = actor, %Thread{kind: "workspace"} = workspace)
+      when is_binary(athanor_id) and athanor_id != "" do
+    Arca.Repo.Errors.bound!(actor)
+    work_state!(athanor_id, workspace)
   end
 
   # The workspace thread whose work a thread is: itself, or the room a
