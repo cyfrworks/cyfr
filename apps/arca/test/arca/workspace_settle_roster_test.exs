@@ -50,119 +50,119 @@ defmodule Arca.WorkspaceSettleRosterTest do
 
   # The public writers that run the one settle in their own transaction.
   @settling MapSet.new([
-              {Arca.Cards, "put/3"},
-              {Arca.Cards, "send/3"},
-              {Arca.SecurityTransitions, "restore/2"},
-              {Arca.ThreadStorage, "append/3"},
-              {Arca.ThreadStorage, "delete/3"},
-              {Arca.ThreadStorage, "retire/3"},
-              {Arca.ThreadStorage, "update/3"},
-              {Arca.ThreadStorage, "update_message/3"},
-              {Arca.TurnStorage, "accept_message/3"},
-              {Arca.TurnStorage, "append_turn_row/3"},
-              {Arca.TurnStorage, "cancel_open!/4"},
-              {Arca.TurnStorage, "end_call/4"},
-              {Arca.TurnStorage, "finish/4"},
-              {Arca.TurnStorage, "nudge/3"},
-              {Arca.TurnStorage, "open_workspace/2"},
-              {Arca.TurnStorage, "pause_recovered/3"},
-              {Arca.TurnStorage, "pause_uncertain/3"},
-              {Arca.TurnStorage, "refuse_opening/4"},
-              {Arca.TurnStorage, "report_workspace/4"},
-              {Arca.TurnStorage, "restored!/2"},
-              {Arca.TurnStorage, "resume/3"},
-              {Arca.TurnStorage, "settle_state!/2"},
-              {Arca.TurnStorage, "skip_steps/4"},
-              {Arca.TurnStorage, "start/3"},
-              {Arca.TurnStorage, "stop_work/3"},
-              {Arca.TurnStorage, "takeover/3"}
+              {"Arca.Cards", "put/3"},
+              {"Arca.Cards", "send/3"},
+              {"Arca.SecurityTransitions", "restore/2"},
+              {"Arca.ThreadStorage", "append/3"},
+              {"Arca.ThreadStorage", "delete/3"},
+              {"Arca.ThreadStorage", "retire/3"},
+              {"Arca.ThreadStorage", "update/3"},
+              {"Arca.ThreadStorage", "update_message/3"},
+              {"Arca.TurnStorage", "accept_message/3"},
+              {"Arca.TurnStorage", "append_turn_row/3"},
+              {"Arca.TurnStorage", "cancel_open!/4"},
+              {"Arca.TurnStorage", "end_call/4"},
+              {"Arca.TurnStorage", "finish/4"},
+              {"Arca.TurnStorage", "nudge/3"},
+              {"Arca.TurnStorage", "open_workspace/2"},
+              {"Arca.TurnStorage", "pause_recovered/3"},
+              {"Arca.TurnStorage", "pause_uncertain/3"},
+              {"Arca.TurnStorage", "refuse_opening/4"},
+              {"Arca.TurnStorage", "report_workspace/4"},
+              {"Arca.TurnStorage", "restored!/2"},
+              {"Arca.TurnStorage", "resume/3"},
+              {"Arca.TurnStorage", "settle_state!/2"},
+              {"Arca.TurnStorage", "skip_steps/4"},
+              {"Arca.TurnStorage", "start/3"},
+              {"Arca.TurnStorage", "stop_work/3"},
+              {"Arca.TurnStorage", "takeover/3"}
             ])
 
   @shared "a shared or pair thread's, which is no athanor's: no room's"
 
   # The public writers whose writes move no room's state, each with why.
   @exempt %{
-    {Arca.Cards, "carried!/4"} =>
+    {"Arca.Cards", "carried!/4"} =>
       "a card batch a delivered row carries: an in-transaction helper of the acceptance, which settles",
-    {Arca.Cards, "forget!/2"} =>
+    {"Arca.Cards", "forget!/2"} =>
       "the cards of threads a deletion removes: an in-transaction helper of the deletion, which settles",
-    {Arca.Cards, "settle!/3"} =>
+    {"Arca.Cards", "settle!/3"} =>
       "a card's own rows: an in-transaction helper of a card's put and send, which settle",
-    {Arca.Cards, "settle_daily!/1"} => "a daily thread's cards: a daily thread has no state",
-    {Arca.FrameState, "put/4"} =>
+    {"Arca.Cards", "settle_daily!/1"} => "a daily thread's cards: a daily thread has no state",
+    {"Arca.FrameState", "put/4"} =>
       "a frame's state rows, found by their thread: no turn, row or thread",
-    {Arca.FrameState, "read/4"} =>
+    {"Arca.FrameState", "read/4"} =>
       "a frame's state rows, found by their thread: no turn, row or thread",
-    {Arca.FrameState, "sent!/2"} =>
+    {"Arca.FrameState", "sent!/2"} =>
       "a frame's state rows, found by their thread: no turn, row or thread",
-    {Arca.SecurityTransitions, "deny_user/3"} =>
+    {"Arca.SecurityTransitions", "deny_user/3"} =>
       "a person's seats in shared threads: " <> @shared,
-    {Arca.SharedMessages, "append/3"} => @shared,
-    {Arca.SharedMessages, "insert!/3"} => @shared,
-    {Arca.SharedThreadMembers, "activate/3"} => @shared,
-    {Arca.SharedThreadMembers, "leave/3"} => @shared,
-    {Arca.SharedThreadMembers, "seat!/4"} => @shared,
-    {Arca.SharedThreads, "closed!/1"} => @shared,
-    {Arca.SharedThreads, "create/2"} => @shared,
-    {Arca.SharedThreads, "pair/3"} => @shared,
-    {Arca.SharedThreads, "place_starter_page/4"} => @shared,
-    {Arca.SharedThreads, "rename/4"} => @shared,
-    {Arca.SharedThreads, "set_page/5"} => @shared,
-    {Arca.Shares, "create/3"} => "a share's line posted in a shared thread: " <> @shared,
-    {Arca.Shares, "set_audience/5"} => "a share's line posted in a shared thread: " <> @shared,
-    {Arca.ThreadArrangements, "put/4"} => "a thread's arrangement: no column the rule reads",
-    {Arca.ThreadStorage, "archive/2"} =>
+    {"Arca.SharedMessages", "append/3"} => @shared,
+    {"Arca.SharedMessages", "insert!/3"} => @shared,
+    {"Arca.SharedThreadMembers", "activate/3"} => @shared,
+    {"Arca.SharedThreadMembers", "leave/3"} => @shared,
+    {"Arca.SharedThreadMembers", "seat!/4"} => @shared,
+    {"Arca.SharedThreads", "closed!/1"} => @shared,
+    {"Arca.SharedThreads", "create/2"} => @shared,
+    {"Arca.SharedThreads", "pair/3"} => @shared,
+    {"Arca.SharedThreads", "place_starter_page/4"} => @shared,
+    {"Arca.SharedThreads", "rename/4"} => @shared,
+    {"Arca.SharedThreads", "set_page/5"} => @shared,
+    {"Arca.Shares", "create/3"} => "a share's line posted in a shared thread: " <> @shared,
+    {"Arca.Shares", "set_audience/5"} => "a share's line posted in a shared thread: " <> @shared,
+    {"Arca.ThreadArrangements", "put/4"} => "a thread's arrangement: no column the rule reads",
+    {"Arca.ThreadStorage", "archive/2"} =>
       "a thread's archive mark, which asks the rule and writes none of what it reads",
-    {Arca.ThreadStorage, "archive_idle/2"} =>
+    {"Arca.ThreadStorage", "archive_idle/2"} =>
       "a thread's archive mark, which asks the rule and writes none of what it reads",
-    {Arca.ThreadStorage, "unarchive!/2"} => "a thread's archive mark: no column the rule reads",
-    {Arca.ThreadStorage, "claim/4"} => "a thread's holder: no column the rule reads",
-    {Arca.ThreadStorage, "release/3"} => "a thread's holder: no column the rule reads",
-    {Arca.ThreadStorage, "release_all!/3"} => "a thread's holder: no column the rule reads",
-    {Arca.ThreadStorage, "take_claim!/3"} => "a thread's holder: no column the rule reads",
-    {Arca.ThreadStorage, "clear_sessions/2"} =>
+    {"Arca.ThreadStorage", "unarchive!/2"} => "a thread's archive mark: no column the rule reads",
+    {"Arca.ThreadStorage", "claim/4"} => "a thread's holder: no column the rule reads",
+    {"Arca.ThreadStorage", "release/3"} => "a thread's holder: no column the rule reads",
+    {"Arca.ThreadStorage", "release_all!/3"} => "a thread's holder: no column the rule reads",
+    {"Arca.ThreadStorage", "take_claim!/3"} => "a thread's holder: no column the rule reads",
+    {"Arca.ThreadStorage", "clear_sessions/2"} =>
       "a thread's brain session: no column the rule reads",
-    {Arca.ThreadStorage, "forget_sessions/2"} =>
+    {"Arca.ThreadStorage", "forget_sessions/2"} =>
       "a thread's brain session: no column the rule reads",
-    {Arca.ThreadStorage, "crew_thread/3"} =>
+    {"Arca.ThreadStorage", "crew_thread/3"} =>
       "a crew member's thread made, with no turn: nothing of it is read until a turn is",
-    {Arca.ThreadStorage, "daily/2"} => "a daily thread made: a daily thread has no state",
-    {Arca.ThreadStorage, "insert_thread!/2"} =>
+    {"Arca.ThreadStorage", "daily/2"} => "a daily thread made: a daily thread has no state",
+    {"Arca.ThreadStorage", "insert_thread!/2"} =>
       "a thread made, with no turn or row whatever its attributes: nothing of it is read until one is",
-    {Arca.ThreadStorage, "insert_message!/4"} =>
+    {"Arca.ThreadStorage", "insert_message!/4"} =>
       "a row inserted inside its caller's transaction: every public caller is rostered here",
-    {Arca.ThreadStorage, "mark_read/3"} =>
+    {"Arca.ThreadStorage", "mark_read/3"} =>
       "the person's read mark: no turn and no row's kind, sender or status",
-    {Arca.ThreadStorage, "name_workspace/4"} =>
+    {"Arca.ThreadStorage", "name_workspace/4"} =>
       "a workspace thread's canvas, title and tags: no column the rule reads",
-    {Arca.ThreadStorage, "tag_workspace/3"} =>
+    {"Arca.ThreadStorage", "tag_workspace/3"} =>
       "a workspace thread's tags, or a thread made with no turn: no column the rule reads",
-    {Arca.TurnStorage, "carry/3"} => "a step carried by a brain's session: no turn's status",
-    {Arca.TurnStorage, "uncarry/3"} => "a step's carry released: no turn's status",
-    {Arca.TurnStorage, "close_step/4"} =>
+    {"Arca.TurnStorage", "carry/3"} => "a step carried by a brain's session: no turn's status",
+    {"Arca.TurnStorage", "uncarry/3"} => "a step's carry released: no turn's status",
+    {"Arca.TurnStorage", "close_step/4"} =>
       "a step closed with its result row, of the turn, whose kind is set here and names no addressee",
-    {Arca.TurnStorage, "commit_events/3"} =>
+    {"Arca.TurnStorage", "commit_events/3"} =>
       "a step's events and the turn's rows, each of the turn, with no status or addressee",
-    {Arca.TurnStorage, "dispatch_step/3"} => "a step dispatched: no turn's status",
-    {Arca.TurnStorage, "put_step/3"} => "a step proposed: no turn's status",
-    {Arca.TurnStorage, "update_step/3"} => "a step's own columns: no turn's status",
-    {Arca.TurnStorage, "mark_step_uncertain/4"} =>
+    {"Arca.TurnStorage", "dispatch_step/3"} => "a step dispatched: no turn's status",
+    {"Arca.TurnStorage", "put_step/3"} => "a step proposed: no turn's status",
+    {"Arca.TurnStorage", "update_step/3"} => "a step's own columns: no turn's status",
+    {"Arca.TurnStorage", "mark_step_uncertain/4"} =>
       "a step marked uncertain: the turn's pause, which settles, is its own write",
-    {Arca.TurnStorage, "drain_steer/3"} =>
+    {"Arca.TurnStorage", "drain_steer/3"} =>
       "a turn's window moved past its steers: no turn's status",
-    {Arca.TurnStorage, "forget_session/3"} => "a brain's session forgotten: no turn's status",
-    {Arca.TurnStorage, "held!/3"} =>
+    {"Arca.TurnStorage", "forget_session/3"} => "a brain's session forgotten: no turn's status",
+    {"Arca.TurnStorage", "held!/3"} =>
       "a turn held at its fence inside its caller's transaction: no status",
-    {Arca.TurnStorage, "standing_held!/3"} =>
+    {"Arca.TurnStorage", "standing_held!/3"} =>
       "a turn held at its fence under its standing inside its caller's transaction: no status",
-    {Arca.TurnStorage, "hold/3"} => "a turn's fence raised: no status",
-    {Arca.TurnStorage, "supersede/3"} =>
+    {"Arca.TurnStorage", "hold/3"} => "a turn's fence raised: no status",
+    {"Arca.TurnStorage", "supersede/3"} =>
       "a turn's fence raised and its steps cancel-requested: no status",
-    {Arca.TurnStorage, "join_read/3"} => "the threads a turn read: no status",
-    {Arca.TurnStorage, "join_threads/4"} => "the threads a turn read: no status",
-    {Arca.TurnStorage, "next_generation/3"} => "a brain's generation: no turn's status",
-    {Arca.TurnStorage, "pin_program/4"} => "the program a turn's brain runs on: no status",
-    {Arca.TurnStorage, "reconcile_brain/3"} => "a turn's brain pins: no status"
+    {"Arca.TurnStorage", "join_read/3"} => "the threads a turn read: no status",
+    {"Arca.TurnStorage", "join_threads/4"} => "the threads a turn read: no status",
+    {"Arca.TurnStorage", "next_generation/3"} => "a brain's generation: no turn's status",
+    {"Arca.TurnStorage", "pin_program/4"} => "the program a turn's brain runs on: no status",
+    {"Arca.TurnStorage", "reconcile_brain/3"} => "a turn's brain pins: no status"
   }
 
   test "every public writer of a row the rule reads settles, or is rostered by why it need not" do
@@ -199,12 +199,12 @@ defmodule Arca.WorkspaceSettleRosterTest do
       )
 
     {writers, settlers} = scan(defs ++ for(tree <- @trees, d <- tree_defs(tree), do: d))
-    mine = &MapSet.filter(&1, fn {mod, _} -> mod == Elsewhere end)
+    mine = &MapSet.filter(&1, fn {mod, _} -> mod == "Elsewhere" end)
 
     assert Enum.sort(mine.(writers)) ==
-             [{Elsewhere, "ends/1"}, {Elsewhere, "renames/2"}, {Elsewhere, "settles/1"}]
+             [{"Elsewhere", "ends/1"}, {"Elsewhere", "renames/2"}, {"Elsewhere", "settles/1"}]
 
-    assert Enum.sort(mine.(settlers)) == [{Elsewhere, "settles/1"}]
+    assert Enum.sort(mine.(settlers)) == [{"Elsewhere", "settles/1"}]
   end
 
   # ---- the scan ------------------------------------------------------------
@@ -242,7 +242,7 @@ defmodule Arca.WorkspaceSettleRosterTest do
       Macro.prewalk(ast, {nil, []}, fn
         {:defmodule, _, [{:__aliases__, _, [first | _] = parts} | _]} = node, {_, acc}
         when is_atom(first) ->
-          {node, {Module.concat(parts), acc}}
+          {node, {module_name(parts), acc}}
 
         {kind, _, [head, body]} = node, {mod, acc} when kind in [:def, :defp] ->
           case name_args(head) do
@@ -297,22 +297,24 @@ defmodule Arca.WorkspaceSettleRosterTest do
       else: grow(defs, by_mod, remote?, MapSet.union(known, more), :more)
   end
 
-  defp fun_name(label), do: label |> String.split("/") |> hd() |> String.to_atom()
+  defp fun_name(label), do: label |> String.split("/") |> hd()
+
+  defp module_name(parts), do: Enum.map_join(parts, ".", &Atom.to_string/1)
 
   defp calls?(d, by_mod, names, remote?) do
     walk(d.body, fn
       {:&, _, [{:/, _, [{name, _, _}, _]}]} when is_atom(name) ->
-        MapSet.member?(names, {d.mod, name})
+        MapSet.member?(names, {d.mod, Atom.to_string(name)})
 
       {{:., _, [{:__aliases__, _, [first | _] = parts}, fun]}, _, _}
       when is_atom(first) and is_atom(fun) ->
-        mod = Module.concat(parts)
+        mod = module_name(parts)
 
         mod != d.mod and Map.has_key?(by_mod, mod) and remote?.(fun) and
-          MapSet.member?(names, {mod, fun})
+          MapSet.member?(names, {mod, Atom.to_string(fun)})
 
       {name, _, args} when is_atom(name) and is_list(args) ->
-        MapSet.member?(names, {d.mod, name})
+        MapSet.member?(names, {d.mod, Atom.to_string(name)})
 
       _ ->
         false
@@ -348,7 +350,7 @@ defmodule Arca.WorkspaceSettleRosterTest do
   defp write_call?(node, local_any) do
     repo_write_call?(node) or
       (match?({name, _, args} when is_atom(name) and is_list(args), node) and
-         MapSet.member?(local_any, elem(node, 0)))
+         MapSet.member?(local_any, Atom.to_string(elem(node, 0))))
   end
 
   # Each write call of a body, with what is piped into it.

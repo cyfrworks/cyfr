@@ -2708,7 +2708,8 @@ defmodule Arca.Repo.Migrations.Baseline do
     # order the room recorded it in, all three or none.
     turn_ended_whole = %{
       name: "turns_ended_whole",
-      expr: "(ended_as IS NULL) = (ended_seq IS NULL) AND (ended_as IS NULL) = (ended_order IS NULL)"
+      expr:
+        "(ended_as IS NULL) = (ended_seq IS NULL) AND (ended_as IS NULL) = (ended_order IS NULL)"
     }
 
     create table(:turns, primary_key: false) do
