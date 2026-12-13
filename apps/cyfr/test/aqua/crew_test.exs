@@ -56,7 +56,14 @@ defmodule Aqua.CrewTest do
   import Phoenix.ConnTest, only: [get: 2, response: 2]
 
   import Phoenix.LiveViewTest,
-    only: [live_isolated: 3, has_element?: 2, element: 2, render: 1, render_click: 1]
+    only: [
+      live_isolated: 3,
+      has_element?: 2,
+      has_element?: 3,
+      element: 2,
+      render: 1,
+      render_click: 1
+    ]
 
   import Prima.Test.Wait
 
@@ -2144,10 +2151,13 @@ defmodule Aqua.CrewTest do
     assert {:error, :not_found} = Tape.thread(ctx, child.id)
     %{labels: labels} = Sanctum.Catalog.words("thread.delete")
     unconfirmed = "#{labels["not_stopped"]}: 1 turn"
-    assert render(pane) =~ unconfirmed
+    # A warning, never the pane's word of an ordinary success.
+    warning = ~s([id$="-flash-error"])
+    assert has_element?(pane, warning, unconfirmed)
+    refute has_element?(pane, ~s([id$="-flash-info"]))
 
     send(pane.pid, {:switch_thread, room.id})
-    assert render(pane) =~ unconfirmed
+    assert has_element?(pane, warning, unconfirmed)
     ended!(execution)
     Cyfr.Test.Sandbox.end_views()
   end
