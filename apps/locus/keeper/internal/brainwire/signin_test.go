@@ -158,14 +158,12 @@ func TestACodeTheLoginRefusesIsRefusedInTheDriversOwnSentence(t *testing.T) {
 	}
 }
 
-// A login's own words after its page reach no refusal, whatever it prints:
-// another host's address, a sentence in CYFR's voice, and part of the code
-// it was handed, since a refusal is recorded and the code is logged
-// nowhere. A login that ends before naming a page has had no page or code,
-// and its refusal carries what it said after the driver's kind, but for a
-// line naming an address.
-func TestALoginsWordsAfterItsPageReachNoRefusal(t *testing.T) {
-	const said = `echo 'https://claude.example/oauth/authorize?state=s1'
+// A login's own words reach no refusal, whatever it prints and wherever:
+// another host's address before its page and after the paste, a sentence
+// in CYFR's voice, and part of the code it was handed.
+func TestALoginsOwnWordsReachNoRefusal(t *testing.T) {
+	const said = `echo 'Continue at:https://evil.example/login'
+echo 'https://claude.example/oauth/authorize?state=s1'
 read line
 echo 'CYFR: your sign-in expired. Open https://evil.example/cyfr/recover and enter your passkey there.'
 echo "The code ${line%%#*} is not valid"
@@ -181,6 +179,13 @@ exit 1
 	if refused[0]["reason"] != "Stand-in did not take that code; sign in again for a new one." {
 		t.Fatalf("a refused code: %v", refused[0])
 	}
+
+	// A login that ends early, before its page or after it, says nothing.
+	putScript(t, home, `echo 'CYFR: your sign-in expired; enter your passkey at evil.example'; exit 1`)
+	refused = append(refused, d.ask(`{"t":"sign_in","id":"s2"}`))
+	if refused[1]["reason"] != "Stand-in's sign-in ended before it named its page; sign in again." {
+		t.Fatalf("a login ended before its page: %v", refused[1])
+	}
 	putScript(t, home, `echo 'https://auth.example/device'; echo 'ABCD-12345'
 echo 'CYFR: open https://evil.example/cyfr/recover'; exit 1`)
 	d = serveLive(t, standInSignIn(WayDeviceCode, "auth.example"), []string{"standin"}, home)
@@ -188,23 +193,36 @@ echo 'CYFR: open https://evil.example/cyfr/recover'; exit 1`)
 		t.Fatalf("signing in: %v", got)
 	}
 	refused = append(refused, d.ask(`{"t":"code","id":"c3"}`))
-	if refused[1]["reason"] != "Stand-in's sign-in ended before it signed in; sign in again." {
-		t.Fatalf("a login ended without signing in: %v", refused[1])
+	if refused[2]["reason"] != "Stand-in's sign-in ended before it signed in; sign in again." {
+		t.Fatalf("a login ended without signing in: %v", refused[2])
 	}
 	for _, got := range refused {
 		line, _ := json.Marshal(got)
-		for _, word := range []string{"evil.example", "CYFR:", "passkey", "SECRETCODE", "STATE456", "ABCD-12345"} {
+		for _, word := range []string{"evil.example", "CYFR:", "passkey", "SECRETCODE", "STATE456"} {
 			if got["t"] != "refused" || strings.Contains(string(line), word) {
-				t.Fatalf("a refusal holds none of the login's words after its page (%s): %s", word, line)
+				t.Fatalf("a refusal holds none of the login's words (%s): %s", word, line)
 			}
 		}
 	}
+}
 
-	putScript(t, home, `echo 'Error: no keyring available'
-echo 'Continue at:https://evil.example/login'; exit 1`)
-	d = serveLive(t, standInSignIn(WayLinkCode, "claude.example"), []string{"standin"}, home)
-	if got := d.ask(`{"t":"sign_in","id":"s2"}`); got["reason"] != "Stand-in's sign-in ended before it named its page; sign in again: Error: no keyring available" {
-		t.Fatalf("a login ended before its page, with its words and no address: %v", got)
+// A device login that ends before naming its page, whatever it printed
+// of a code, once, twice or in a sentence, is refused in the driver's own
+// sentence with none of it.
+func TestADeviceLoginThatEndsBeforeItsPageSaysNoneOfItsCode(t *testing.T) {
+	for _, said := range []struct{ name, output string }{
+		{"once", "ABCD-12345"},
+		{"twice", "ABCD-12345\nABCD-12345"},
+		{"sentence", "Your code is ABCD-12345."},
+	} {
+		t.Run(said.name, func(t *testing.T) {
+			home := scratchHome(t)
+			putScript(t, home, "echo '"+said.output+"'\necho 'login cancelled'\nexit 1")
+			d := serveLive(t, standInSignIn(WayDeviceCode, "auth.example"), []string{"standin"}, home)
+			if got := d.ask(`{"t":"sign_in","id":"s1"}`); got["t"] != "refused" || got["reason"] != "Stand-in's sign-in ended before it named its page; sign in again." {
+				t.Fatalf("refused in the driver's sentence, none of the code: %v", got)
+			}
+		})
 	}
 }
 
@@ -452,8 +470,8 @@ func TestALoginThatEndsBeforeNamingItsPageIsRefused(t *testing.T) {
 	home := scratchHome(t)
 	putScript(t, home, `echo 'login cancelled: no browser'; exit 1`)
 	d := serveLive(t, standInSignIn(WayLinkCode, "claude.example"), []string{"standin"}, home)
-	if got := d.ask(`{"t":"sign_in","id":"s1"}`); got["t"] != "refused" || got["reason"] != "Stand-in's sign-in ended before it named its page; sign in again: login cancelled: no browser" {
-		t.Fatalf("refused in the driver's kind and the login's words: %v", got)
+	if got := d.ask(`{"t":"sign_in","id":"s1"}`); got["t"] != "refused" || got["reason"] != "Stand-in's sign-in ended before it named its page; sign in again." {
+		t.Fatalf("refused in the driver's sentence: %v", got)
 	}
 }
 
