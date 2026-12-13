@@ -1659,7 +1659,7 @@ defmodule Opus.BrainTest do
       {:ok, holder} =
         DynamicSupervisor.start_child(
           Brain.Holders,
-          {Brain, {ctx.instance, {ctx.athanor_id, id}}}
+          {Brain, {ctx.instance, {ctx.athanor_id, id}, self()}}
         )
 
       owner = %{
@@ -2403,12 +2403,14 @@ defmodule Opus.BrainTest do
 
       {_asker, holder, _id} = discovering!(fake, ctx, row)
 
-      # The minute is the caller's, so the timer is what is left of it.
-      assert_receive {:trace, ^holder, :call, {:erlang, :send_after, [ms, ^holder, due | _]}}
+      # The minute is the caller's, so the timer is what is left of it. The
+      # holder's claim deadline, armed as it began, is another timer.
+      assert_receive {:trace, ^holder, :call,
+                      {:erlang, :send_after, [ms, ^holder, :once_over | _]}}
                      when ms in 55_000..60_000,
                      1_000
 
-      send(holder, due)
+      send(holder, :once_over)
       ends_giving_back!(holder, :normal, fake, ctx, row)
       assert_receive {:asked, {:error, :lost}}, 1_000
     end
@@ -3206,7 +3208,7 @@ defmodule Opus.BrainTest do
       {:ok, early} =
         DynamicSupervisor.start_child(
           Brain.Holders,
-          {Brain, {ctx.instance, {ctx.athanor_id, "sign_in:" <> row.id}}}
+          {Brain, {ctx.instance, {ctx.athanor_id, "sign_in:" <> row.id}, self()}}
         )
 
       monitor = Process.monitor(early)

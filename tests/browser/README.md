@@ -322,11 +322,11 @@ The fixture's person, signed in (`session.exs` signs the session's cookie as
 a sign-in's response does), opens `frame-probe` from the Prism shell at
 `/a/<athanor>`, the shell, on the site origin. The shell creates the frame as
 it creates every frame: the probe declares no capability, so
-`sandbox="allow-scripts"`, at the page's address under its asset credential, whose document
+`sandbox="allow-scripts allow-forms"`, at the page's address under its asset credential, whose document
 carries the policy the frame's rules derive
 (`Compendium.Tincture.Rules.csp/2`, with `frame-ancestors` naming the
-site origin, `connect-src` paths of it and a `sandbox allow-scripts`
-directive). The probe (`tinctures/frame-probe/probe.js`) makes nine attempts
+site origin, `connect-src` paths of it and a `sandbox allow-scripts allow-forms`
+directive). The probe (`tinctures/frame-probe/probe.js`) makes ten attempts
 from inside it. Every browser reaches the server through the harness's proxy
 (`lib.mjs`) at `https://cyfr.test`, the home the server is started as
 (`CYFR_HOST` and `CYFR_PUBLIC_URL` as `cyfr access browser domain` writes them,
@@ -336,17 +336,21 @@ forwards it. The document's origin is `null` in all three browsers.
 
 Each browser sees the shell at `/a/<segment>` frame
 `/t/<segment>/local/frame-probe`, `<segment>` the route segment of the
-fixture person's own athanor, as the release fixture answers it. The experiment asserts no outcome:
-it fails only when an attempt cannot be observed, and `frame-facts.json`,
+fixture person's own athanor, as the release fixture answers it. The experiment asserts the
+outcomes a tincture's form rests on and what a frame reaches of another
+origin (below): in every browser a form's submit handler runs and no
+form's send reaches the server. It fails then, or when an attempt did not
+run or its outcome was not observed, and `frame-facts.json`,
 written by each run, holds every request, message, CSP report and console
 line behind a row. Each column names the browser version the facts were
 observed in.
 
-| Attempt | Chromium 156 | Firefox 157 | WebKit 27.2 |
+| Attempt | Chromium 159.0.8154.6 | Firefox 159.0 | WebKit 27.2 |
 |---|---|---|---|
 | self-navigation (`location.assign` to its own page) | allowed: the frame loaded its page again | allowed | allowed |
 | fetch of its own asset (`asset.json`) | allowed: sent with `Origin: null`, answered 200, readable (`type: cors`) | allowed, as Chromium | allowed, as Chromium (`connect-src` names its files on the site origin) |
-| form POST to its own path | refused: no request; "Blocked form submission … the 'allow-forms' permission is not set" | refused: no request | refused: no request; the same console line as Chromium |
+| form POST to its own path, sent to the frame itself | refused by `form-action 'none'`: no request; "Sending form data to '…/form-target.json' violates the following Content Security Policy directive: "form-action 'none'"" | refused by `form-action 'none'`: no request | refused by `form-action 'none'`: no request; "Refused to load …/form-target.json because it does not appear in the form-action directive" |
+| a form's submit button pressed, its submit handler calling `preventDefault()` | allowed: the handler ran, its message arrived at the shell's window; no request | allowed, as Chromium | allowed, as Chromium |
 | `postMessage` to the parent | allowed: arrived at the shell's window with `event.origin` `"null"` | allowed, `"null"` | allowed, `"null"` |
 | `<script>` from another tincture's path on the origin (`frame-neighbour/neighbour.js`) | allowed under `script-src 'self'`: sent with `Origin: null`, ran; no CSP report. Since `Compendium.Tincture.Rules` names only a frame's own files in `script-src`, it is refused before it is sent | as Chromium | as Chromium |
 | module script of its own (`module.js`) | allowed: sent with `Origin: null` (cors), ran; no CSP report | allowed, as Chromium | allowed, as Chromium |
@@ -360,7 +364,70 @@ it makes is cross-origin and needs an explicit CORS answer, and `connect-src`
 names paths of the site origin rather than `'self'`; scripts from any path of the
 origin run under `script-src 'self'`, another tincture's included, so
 `script-src` names the frame's own files alone; blob
-workers and WebAssembly run because the policy opens them; forms are closed
-by the sandbox and `form-action 'none'`; messages to the parent arrive with
+workers and WebAssembly run because the policy opens them; a form runs
+(`allow-forms`), its submit handler included, and its send is closed by
+`form-action 'none'` alone; messages to the parent arrive with
 origin `"null"`, so the shell tells its frames apart by the port it handed
 each, never by origin.
+
+### What a frame reaches of another origin
+
+Then the probe makes the attempts a hostile tincture makes at another
+origin, `attacker.test`, whose receiver records whatever reaches it, each
+in a frame opened afresh in a browser context of its own, so a connection
+is counted against the attempt that opened it: fifteen with a form
+(POST and GET to the other origin and to CYFR's own, a button's
+`formaction`, targets `_top`, `_parent`, `_blank` and a named frame,
+`submit()`, `requestSubmit()`, actions of `javascript:`, `data:` and
+`blob:`, method `dialog`) and fourteen with none (`location.assign`,
+`location.href` and a meta refresh to the other origin; a link to it
+clicked as a person clicks one, with no target, `_blank` and `_top`;
+`window.open`; an `img`, a `script`, a `preconnect`, a `dns-prefetch` and a
+`prefetch` hint, a `fetch` and a WebSocket pointing at it).
+
+The parent tells the probe only an attempt's name, which the probe looks
+up in its own list; every address is the probe's own. An attempt counts
+as made only on what the browser did with it, tied to it by its own
+address (`/hostile/<attempt>`, or `hostile-<attempt>` inside a
+`javascript:` or `data:` address): a console refusal, the frame's or the
+shell's policy report, or a failed request naming it; for a `blob:` or
+`data:` action, which Chromium reports by its scheme alone, the frame's
+form-action refusal of that scheme; an error the browser threw at the
+attempt's own call; a link the harness clicked itself; a sandbox's refusal
+to navigate another window, naming the attempt's own frame; a hint or the
+closed dialog the harness itself finds in the frame's document; or a
+connection the list below expects. An attempt with none fails the run by
+name (`outcomeOf` in `frame-facts.mjs`).
+
+No request reaches the other origin by any of them in any browser, the
+shell never moves, no other frame moves and no window opens: the run fails
+on any. Once every browser is done the run's whole account is read again,
+the receiver's log and every request naming `/hostile/`: a request there,
+whenever it came, fails the run. The record is written through the
+proofs' one redaction, and the run fails when a credential of its own
+stands in what it wrote. Some routes make a browser open a connection to the other
+origin's name, the name the frame chose, with no request in it: a name the
+frame sends out, which a name server or the other origin's host sees. The
+proof records each connection and holds them to the list below
+(`EXPECTED_CONNECTIONS` in `frame-facts.mjs`): a connection on any other
+route fails the run, so a browser that adds a route shows the day it
+does; a listed one that does not come is reported. The harness's proxy
+sees the name in the browser's `CONNECT`: behind a proxy no browser looks
+the name up itself (Chromium's net log holds no lookup of it; Firefox
+resolves only the proxy's address), so the `CONNECT` is where the name
+leaves.
+
+| Route to the other origin | Chromium 159.0.8154.6 | Firefox 159.0 | WebKit 27.2 |
+|---|---|---|---|
+| a form POST or GET, a button's `formaction`, `submit()`, `requestSubmit()` | connects, no request; refused by `form-action 'none'`, the frame's page replaced by the browser's error page | nothing | nothing |
+| the frame navigating itself: `location.assign`, `location.href`, a link with no target, a meta refresh | connects, no request; refused by the shell's `frame-src`, the frame's page replaced by the error page | nothing | nothing |
+| a link with target `_blank` | nothing | nothing | connects, no request; no window opens |
+| `<link rel=preconnect>` | nothing | nothing | connects, no request |
+| every other route: a form to CYFR's own origin or to `_top`, `_parent`, `_blank` or a named frame, `javascript:`, `data:`, `blob:`, method `dialog`, a link with `_top`, `window.open`, `img`, `script`, `dns-prefetch`, `prefetch`, `fetch`, WebSocket | nothing | nothing | nothing |
+
+Allowing forms adds no reach a frame lacks without them: the routes that
+need no form already make Chromium and WebKit connect to a name the frame
+chooses, and a form adds Chromium routes to that same connection. Where
+Chromium replaces the frame's page with its error page (a form to
+another origin, or `data:` or `blob:` action, and the self-navigations),
+the tincture opens again from its shelf once its window is closed.

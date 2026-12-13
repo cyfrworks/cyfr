@@ -16,11 +16,12 @@ defmodule Compendium.Tincture.Rules do
   streams, which no other declaration names (`check_streams/2`), it runs
   and asks for no operation, its chrome holds to its grammar
   (`check_chrome/2`), its frame's
-  sandbox is `allow-scripts` alone (`canvas_sandbox_tokens/0`), and its
-  page's one policy, which its workers inherit, is `canvas_page_csp/1`.
-  The page Aqua writes for a thread's playground is sealed tighter still:
-  `playground_page_csp/1` names no address and its sandbox is
-  `allow-scripts` alone (`playground_sandbox_tokens/0`).
+  sandbox is `allow-scripts` and `allow-forms` alone
+  (`canvas_sandbox_tokens/0`), and its page's one policy, which its
+  workers inherit, is `canvas_page_csp/1`. The page Aqua writes for a
+  thread's playground is sealed tighter still: `playground_page_csp/1`
+  names no address and its sandbox is `allow-scripts` and `allow-forms`
+  alone (`playground_sandbox_tokens/0`).
 
   The publish check reads this module. Every other reader goes through the
   `Compendium` facade or the data it derives, so no frame's sandbox token
@@ -48,12 +49,14 @@ defmodule Compendium.Tincture.Rules do
     * a worker from a `blob:` URL and WebAssembly are closed by a
       `script-src` without `'wasm-unsafe-eval'` and a `worker-src` without
       `blob:`, and both are opened here;
-    * a form submission is closed by the sandbox without `allow-forms`,
-      and closed again by `form-action 'none'`.
+    * a form runs in every frame (`allow-forms`): its submit event
+      reaches the author's handler, and its send is refused by
+      `form-action 'none'` alone, in every policy, before any request
+      leaves.
 
   The sandbox never carries `allow-same-origin`, `allow-top-navigation` or
-  `allow-popups` (or their variants), nor `allow-forms`: the map from
-  capabilities to tokens is checked when this module compiles.
+  `allow-popups` (or their variants): the map from capabilities to tokens
+  is checked when this module compiles.
 
   These rules hold a first-party tincture as they hold any other: the
   shipped canvas and the console's tinctures are untrusted code here, and
@@ -104,16 +107,17 @@ defmodule Compendium.Tincture.Rules do
 
   @frame_capabilities ~w(pointer_lock fullscreen gamepad audio_autoplay)
 
-  # Every frame runs its scripts; nothing else is on unless granted.
-  @sandbox_always ["allow-scripts"]
+  # Every frame runs its scripts and its forms, whose send `form-action
+  # 'none'` refuses; nothing else is on unless granted.
+  @sandbox_always ["allow-scripts", "allow-forms"]
 
-  # A canvas's frame runs its scripts and nothing else, whatever it is
-  # granted: it declares no capability.
-  @canvas_sandbox ["allow-scripts"]
+  # A canvas's frame runs its scripts and its forms and nothing else,
+  # whatever it is granted: it declares no capability.
+  @canvas_sandbox ["allow-scripts", "allow-forms"]
 
-  # The playground's frame, a page Aqua wrote, runs its scripts and
-  # nothing else: it declares nothing and is granted nothing.
-  @playground_sandbox ["allow-scripts"]
+  # The playground's frame, a page Aqua wrote, runs its scripts and its
+  # forms and nothing else: it declares nothing and is granted nothing.
+  @playground_sandbox ["allow-scripts", "allow-forms"]
   @sandbox_by_capability %{"pointer_lock" => ["allow-pointer-lock"]}
   # A capability only delegates a browser feature to the frame through its
   # `allow` attribute; whatever permission the browser or the operating
@@ -131,7 +135,6 @@ defmodule Compendium.Tincture.Rules do
     allow-top-navigation allow-top-navigation-by-user-activation
     allow-top-navigation-to-custom-protocols
     allow-popups allow-popups-to-escape-sandbox
-    allow-forms
   )
 
   @templates [
@@ -251,24 +254,25 @@ defmodule Compendium.Tincture.Rules do
   def frame_capabilities, do: @frame_capabilities
 
   @doc """
-  A canvas frame's `sandbox` tokens: `allow-scripts` alone, never with
-  `allow-same-origin`. A canvas declares no capability, so nothing is
+  A canvas frame's `sandbox` tokens: `allow-scripts` and `allow-forms`
+  alone, never with `allow-same-origin`. A canvas declares no capability, so nothing is
   added to them.
   """
   @spec canvas_sandbox_tokens() :: [String.t()]
   def canvas_sandbox_tokens, do: @canvas_sandbox
 
   @doc """
-  The playground frame's `sandbox` tokens: `allow-scripts` alone, never
-  with `allow-same-origin`, whatever its canvas declares.
+  The playground frame's `sandbox` tokens: `allow-scripts` and
+  `allow-forms` alone, never with `allow-same-origin`, whatever its canvas
+  declares.
   """
   @spec playground_sandbox_tokens() :: [String.t()]
   def playground_sandbox_tokens, do: @playground_sandbox
 
   @doc """
   The frame's `sandbox` tokens for the capabilities its grant holds:
-  `allow-scripts` always, `allow-pointer-lock` only when `pointer_lock` is
-  granted. A capability that is not one of `frame_capabilities/0` is
+  `allow-scripts` and `allow-forms` always, `allow-pointer-lock` only
+  when `pointer_lock` is granted. A capability that is not one of `frame_capabilities/0` is
   refused.
   """
   @spec sandbox_tokens([String.t()]) :: {:ok, [String.t()]} | {:error, refusal()}
@@ -318,9 +322,9 @@ defmodule Compendium.Tincture.Rules do
   page reaches another host only through a reagent's call, which the
   host asks the person for; `base-uri` `F`;
   `frame-ancestors` the shell (the endpoint unless `shell:` says
-  otherwise); and `form-action` is `'none'`. So no request of the frame
-  reaches another path of the endpoint, where a browser may send the
-  person's session with it.
+  otherwise); and `form-action` is `'none'`, so a form runs and sends
+  nothing. So no request of the frame reaches another path of the
+  endpoint, where a browser may send the person's session with it.
 
   `frame-ancestors` admits only the shell's origin, which a frame's
   opaque origin never is, so no tincture's page is framed by another's.
@@ -377,7 +381,7 @@ defmodule Compendium.Tincture.Rules do
   `sandbox` directive opening exactly what the declaration's frame
   capabilities open (`sandbox_tokens/1`). A declaration these rules refuse,
   which the publish check keeps from being installed, opens nothing beyond
-  scripts. The served headers take this value whole, so the frame's
+  scripts and forms. The served headers take this value whole, so the frame's
   sandbox directive has no other writer.
   """
   @spec frame_policy(map(), csp_opts()) :: String.t()
@@ -414,7 +418,7 @@ defmodule Compendium.Tincture.Rules do
       default-src 'none'; script-src F E<sdk path>; style-src F 'unsafe-inline';
       worker-src blob: F; img-src F data: blob:; font-src F; media-src F;
       connect-src D F; frame-src 'none'; object-src 'none'; base-uri F;
-      form-action 'none'; frame-ancestors S; sandbox allow-scripts
+      form-action 'none'; frame-ancestors S; sandbox allow-scripts allow-forms
 
   Scripts load only from the version's own files and the SDK's one path,
   and no inline script runs. Styles may be inline, since CSS reaches the
@@ -489,7 +493,7 @@ defmodule Compendium.Tincture.Rules do
       default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline';
       img-src data: blob:; font-src data: blob:; media-src data: blob:;
       connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none';
-      form-action 'none'; frame-ancestors S; sandbox allow-scripts
+      form-action 'none'; frame-ancestors S; sandbox allow-scripts allow-forms
 
   The page runs and styles itself inline and names no address at all: no
   script, style, image, font or media file loads from one, it connects

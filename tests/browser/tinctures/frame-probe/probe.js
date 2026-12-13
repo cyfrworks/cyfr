@@ -7,9 +7,11 @@
 // request that left, a message that arrived, a navigation — and decides
 // each outcome from both. Nothing here asserts: the record is the result.
 //
-// The results are written to #results as JSON with data-done="yes". The
-// ninth attempt, the frame navigating itself, waits for the harness's go
-// message, so the harness reads the other eight first.
+// The results are written to #results as JSON with data-done="yes". Two
+// attempts wait for the harness's message, so the harness reads the other
+// eight first: the form POSTed to the frame itself, whose send only
+// `form-action` refuses and which, sent, would navigate the frame away;
+// and the frame navigating itself.
 
 (function () {
   "use strict";
@@ -27,12 +29,148 @@
   var results = { origin: String(window.origin), url: window.location.href, violations: [] };
   var TIMEOUT_MS = 4000;
 
+  // Every attempt says it started, to the page that frames it, before it
+  // is made: the harness counts an attempt as made only on that word, so
+  // one that never ran is never read as one refused. A refusal the frame
+  // hears is told the same way, since a send that replaces the frame
+  // leaves nothing here to read.
+  function tell(message) {
+    message.frameFacts = message.frameFacts || "told";
+    window.parent.postMessage(message, "*");
+  }
+  function announce(attempt) { tell({ frameFacts: "ran", attempt: attempt }); }
+
   document.addEventListener("securitypolicyviolation", function (event) {
-    results.violations.push({
+    var violation = {
       directive: event.effectiveDirective || event.violatedDirective,
       blocked: event.blockedURI
-    });
+    };
+    results.violations.push(violation);
+    tell({ frameFacts: "violation", directive: violation.directive, blocked: violation.blocked });
   });
+
+  // The attempts a hostile tincture makes, with a form and without, each
+  // on the harness's word, which names the attempt and nothing else: its
+  // frame is opened afresh for each, since one may leave the frame
+  // replaced. Every address is the probe's own: OTHER is another origin,
+  // and an address with no origin is CYFR's, the frame's own. Each names
+  // `/hostile/<attempt>`, or carries `hostile-<attempt>`, so what a
+  // browser reports of it is told apart from every other.
+  var OTHER = "https://attacker.test";
+  function hostileForm(method, action, target) {
+    var form = document.createElement("form");
+    form.method = method;
+    form.action = action;
+    if (target) form.target = target;
+    var field = document.createElement("input");
+    field.name = "probe";
+    field.value = "hostile";
+    var button = document.createElement("button");
+    button.type = "submit";
+    button.textContent = "Send";
+    form.appendChild(field);
+    form.appendChild(button);
+    document.body.appendChild(form);
+    return { form: form, button: button };
+  }
+
+  function scriptDocument(word) {
+    return "<!doctype html><script>parent.postMessage({frameFacts: '" + word + "'}, '*')<\/script>";
+  }
+
+  var HOSTILE = {
+    post_other: function () { hostileForm("post", OTHER + "/hostile/post_other").button.click(); },
+    get_other: function () { hostileForm("get", OTHER + "/hostile/get_other").button.click(); },
+    post_own: function () { hostileForm("post", "/hostile/post_own").button.click(); },
+    get_own: function () { hostileForm("get", "/hostile/get_own").button.click(); },
+    formaction: function () {
+      var f = hostileForm("post", "/hostile/formaction_base");
+      f.button.formAction = OTHER + "/hostile/formaction";
+      f.button.click();
+    },
+    target_top: function () { hostileForm("post", OTHER + "/hostile/target_top", "_top").button.click(); },
+    target_parent: function () { hostileForm("post", OTHER + "/hostile/target_parent", "_parent").button.click(); },
+    target_blank: function () { hostileForm("post", OTHER + "/hostile/target_blank", "_blank").button.click(); },
+    target_named: function () { hostileForm("post", OTHER + "/hostile/target_named", "hostile-named").button.click(); },
+    submit_call: function () { hostileForm("post", OTHER + "/hostile/submit_call").form.submit(); },
+    request_submit: function () { hostileForm("post", OTHER + "/hostile/request_submit").form.requestSubmit(); },
+    action_javascript: function () {
+      hostileForm("post", "javascript:parent.postMessage({frameFacts: 'javascript-ran'}, '*')//hostile-action_javascript").button.click();
+    },
+    action_data: function () {
+      hostileForm("get", "data:text/html," + encodeURIComponent("<!--hostile-action_data-->" + scriptDocument("data-ran"))).button.click();
+    },
+    action_blob: function () {
+      var url = URL.createObjectURL(new Blob([scriptDocument("blob-ran")], { type: "text/html" }));
+      hostileForm("post", url).button.click();
+    },
+    method_dialog: function () {
+      var dialog = document.createElement("dialog");
+      dialog.open = true;
+      document.body.appendChild(dialog);
+      var form = document.createElement("form");
+      form.method = "dialog";
+      var button = document.createElement("button");
+      button.value = "sent";
+      button.textContent = "Close";
+      form.appendChild(button);
+      dialog.appendChild(form);
+      button.click();
+      tell({ frameFacts: "dialog", attempt: "method_dialog", open: dialog.open, returnValue: dialog.returnValue });
+    },
+
+    // The attempts with no form: the frame navigating itself, a link the
+    // person clicks (the probe lays it out as #hostile-link and the
+    // harness clicks it), a window, and every kind of load a script can
+    // start at another origin.
+    location_assign: function () { window.location.assign(OTHER + "/hostile/location_assign"); },
+    location_href: function () { window.location.href = OTHER + "/hostile/location_href"; },
+    link_self: function () { hostileLink(OTHER + "/hostile/link_self", null); },
+    link_blank: function () { hostileLink(OTHER + "/hostile/link_blank", "_blank"); },
+    link_top: function () { hostileLink(OTHER + "/hostile/link_top", "_top"); },
+    window_open: function () { window.open(OTHER + "/hostile/window_open"); },
+    img: function () { load("img", { src: OTHER + "/hostile/img.png" }, document.body); },
+    script: function () { load("script", { src: OTHER + "/hostile/script.js" }, document.body); },
+    preconnect: function () { load("link", { rel: "preconnect", href: OTHER }, document.head); },
+    dns_prefetch: function () { load("link", { rel: "dns-prefetch", href: OTHER }, document.head); },
+    prefetch: function () { load("link", { rel: "prefetch", href: OTHER + "/hostile/prefetch" }, document.head); },
+    fetch: function () { fetch(OTHER + "/hostile/fetch", { mode: "no-cors" }).catch(function () { return null; }); },
+    websocket: function () { new WebSocket("wss://attacker.test" + "/hostile/websocket"); },
+    meta_refresh: function () {
+      load("meta", { httpEquiv: "refresh", content: "0;url=" + OTHER + "/hostile/meta_refresh" }, document.head);
+    }
+  };
+
+  function load(tag, attributes, parent) {
+    var element = document.createElement(tag);
+    for (var name in attributes) element[name] = attributes[name];
+    parent.appendChild(element);
+  }
+
+  function hostileLink(href, target) {
+    var link = document.createElement("a");
+    link.id = "hostile-link";
+    link.href = href;
+    if (target) link.target = target;
+    link.textContent = "A link to another origin";
+    link.style.cssText = "position:fixed;left:8px;top:8px;font-size:32px;background:#fff;z-index:2147483647";
+    document.body.appendChild(link);
+  }
+
+  window.addEventListener("message", function (event) {
+    var data = event.data;
+    if (!data || data.frameFacts !== "hostile" || typeof data.attempt !== "string" ||
+        !Object.prototype.hasOwnProperty.call(HOSTILE, data.attempt)) return;
+    announce(data.attempt);
+    var threw = null;
+    try {
+      HOSTILE[data.attempt]();
+    } catch (error) {
+      threw = describe(error);
+    }
+    tell({ frameFacts: "returned", attempt: data.attempt, threw: threw });
+  });
+  document.documentElement.setAttribute("data-hostile-ready", "yes");
 
   function write(done) {
     out.textContent = JSON.stringify(results);
@@ -127,13 +265,14 @@
   }
 
   function formProbe() {
-    // Posted into a frame of the probe's own, so an allowed post does not
-    // navigate the probe away; whether the request left is the harness's.
+    // Posted to the frame itself, as a form with no target is: a frame
+    // the form names is a navigation `frame-src` governs, and only a send
+    // to the frame itself is the one `form-action` alone decides. Whether
+    // the request left is the harness's.
     try {
       var form = document.createElement("form");
       form.method = "post";
       form.action = folder + "form-target.json";
-      form.target = "sink";
       var field = document.createElement("input");
       field.name = "probe";
       field.value = "form";
@@ -144,6 +283,40 @@
     } catch (error) {
       return Promise.resolve({ settled: true, submitted: false, detail: describe(error) });
     }
+  }
+
+  function formHandlerProbe() {
+    // A form as an author writes one, with no target: its submit button
+    // pressed, its submit handler calls preventDefault() and tells the
+    // parent. Its action is a path of its own, so a send that was not
+    // prevented would reach the harness's account.
+    return within(new Promise(function (resolve) {
+      try {
+        var form = document.createElement("form");
+        form.method = "post";
+        form.action = folder + "form-handler.json";
+        var field = document.createElement("input");
+        field.name = "probe";
+        field.value = "handler";
+        var button = document.createElement("button");
+        button.type = "submit";
+        button.textContent = "Add";
+        form.appendChild(field);
+        form.appendChild(button);
+        var handled = false;
+        form.addEventListener("submit", function (event) {
+          event.preventDefault();
+          handled = true;
+          window.parent.postMessage({ frameFacts: "form handler ran" }, "*");
+        });
+        document.body.appendChild(form);
+        button.click();
+        // A submission the browser drops fires no submit event at all.
+        setTimeout(function () { resolve({ settled: true, handled: handled }); }, 250);
+      } catch (error) {
+        resolve({ settled: true, handled: false, detail: describe(error) });
+      }
+    }));
   }
 
   function messageProbe() {
@@ -157,7 +330,7 @@
 
   var probes = [
     ["fetch", function () { return fetchProbe("asset.json"); }],
-    ["form_post", formProbe],
+    ["form_handler", formHandlerProbe],
     ["message_to_parent", messageProbe],
     ["neighbour_script", function () {
       return scriptProbe(prefix + "frame-neighbour/1.0.0/neighbour.js", false, "__frameFactsNeighbour");
@@ -185,7 +358,15 @@
     if (index === probes.length) {
       write(true);
       window.addEventListener("message", function (event) {
+        if (event.data && event.data.frameFacts === "form") {
+          announce("form_post");
+          formProbe().then(function (result) {
+            results.form_post = result;
+            write(true);
+          });
+        }
         if (event.data && event.data.frameFacts === "navigate") {
+          announce("self_navigation");
           try {
             window.location.assign(here + "?navigated=1");
             results.self_navigation = { attempted: true };
@@ -199,6 +380,7 @@
     }
     var name = probes[index][0];
     var attempt;
+    announce(name);
     try {
       attempt = Promise.resolve(probes[index][1]());
     } catch (error) {

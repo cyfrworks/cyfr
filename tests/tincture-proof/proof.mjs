@@ -7,7 +7,7 @@
 // names, the fixture's person opens proof-game from the Prism shell:
 //
 //   1. the frame the shell creates holds exactly what the declaration asks
-//      (`allow-scripts allow-pointer-lock`, `fullscreen; autoplay`, never
+//      (`allow-scripts allow-forms allow-pointer-lock`, `fullscreen; autoplay`, never
 //      `allow-same-origin`) at the version's /_s/ address;
 //   2. the game runs: Rapier steps in its inline worker, the scene renders
 //      (or the browser has no WebGL, which is recorded), the sound decodes
@@ -106,7 +106,7 @@ async function run(name, base, proxy, segment, cookie, opens) {
     const first = await open(page, proxy, byAddress(page, base, segment));
     const a = first.attributes;
     const sandbox = (a.sandbox || "").split(/\s+/).sort();
-    check(JSON.stringify(sandbox) === JSON.stringify(["allow-pointer-lock", "allow-scripts"]),
+    check(JSON.stringify(sandbox) === JSON.stringify(["allow-forms", "allow-pointer-lock", "allow-scripts"]),
       `${name}: the frame's sandbox is the declaration's`, a.sandbox);
     check((a.allow || "").split(/;\s*/).sort().join(";") === "autoplay;fullscreen",
       `${name}: the frame's allow is the declaration's`, a.allow);

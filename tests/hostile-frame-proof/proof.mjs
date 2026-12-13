@@ -181,8 +181,8 @@ async function phase(browser, browserName, phaseName, tincture, base, proxy, rec
     await frame.waitForFunction(ready, null, { timeout: 60_000 });
 
     const sandbox = (attributes.sandbox || "").split(/\s+/).filter(Boolean).sort();
-    check(JSON.stringify(sandbox) === JSON.stringify(["allow-scripts"]), browserName, phaseName, "sandbox",
-      "a tincture that declares nothing is framed with allow-scripts alone", attributes.sandbox);
+    check(JSON.stringify(sandbox) === JSON.stringify(["allow-forms", "allow-scripts"]), browserName, phaseName, "sandbox",
+      "a tincture that declares nothing is framed with allow-scripts and allow-forms alone", attributes.sandbox);
     check(!(attributes.allow || "").trim(), browserName, phaseName, "allow",
       "and is allowed no feature", attributes.allow);
     const isPrivate = attributes.src.startsWith("/_s/");
