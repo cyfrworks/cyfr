@@ -178,8 +178,10 @@ defmodule Opus.Brain do
   with the model the program takes when a start names none (`default`,
   nil where its driver named none). So is the version a session's
   `started` names, and the version after an update (`updated`'s
-  `after`): a listing, a refusal and an answer that did not come name
-  none, and change nothing of it. A listing beside a sign-in carries the
+  `after`), each only a word of the version's grammar
+  (`Opus.Brain.Wire.program_version/1`): any other word, a listing, a
+  refusal and an answer that did not come name none, and change nothing
+  of it. A listing beside a sign-in carries the
   plan its account answer names (`plan`), and the last check is known
   with its time and whether the program answered (`checked`).
 
@@ -752,7 +754,9 @@ defmodule Opus.Brain do
   is missing, for a person at a screen (moduledoc, "Paths no turn
   admits"): `{:ok, %{before: before, after: after}}`, the versions the
   driver read before and after, the same twice when nothing was newer,
-  `before` nil for an install; `{:error, {:refused, reason}}` when the
+  `before` nil for an install or a word that is no version
+  (`Opus.Brain.Wire.program_version/1`), and an `after` that is none
+  answered `{:error, :unreadable}`; `{:error, {:refused, reason}}` when the
   driver did not update or install it, `reason` its words, the updater's
   or installer's last words among them, for that person alone; `{:error, :not_interactive}` for any other caller;
   `:not_standing` or `:unavailable` as `Opus.Programs.caller/1` answers;
@@ -778,7 +782,10 @@ defmodule Opus.Brain do
 
       case ask_once(pid, ask, @update_ms) do
         {:ok, %{"t" => "updated", "id" => ^id, "after" => later} = updated} ->
-          {:ok, %{before: updated["before"], after: later}}
+          case Wire.program_version(later) do
+            nil -> {:error, :unreadable}
+            later -> {:ok, %{before: Wire.program_version(updated["before"]), after: later}}
+          end
 
         {:ok, %{"t" => "refused", "reason" => reason}} ->
           {:error, {:refused, detail(reason)}}
@@ -1331,9 +1338,18 @@ defmodule Opus.Brain do
     end
 
     case event do
-      %{"t" => "started", "version" => version} -> remember(owner, :version, version)
-      %{"t" => "updated", "after" => version} -> remember(owner, :version, version)
+      %{"t" => "started", "version" => version} -> remember_version(owner, version)
+      %{"t" => "updated", "after" => version} -> remember_version(owner, version)
       _no_version -> :ok
+    end
+  end
+
+  # A word that is no version (`Opus.Brain.Wire.program_version/1`) is
+  # none, and changes nothing known.
+  defp remember_version(owner, word) do
+    case Wire.program_version(word) do
+      nil -> :ok
+      version -> remember(owner, :version, version)
     end
   end
 

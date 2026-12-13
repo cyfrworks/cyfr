@@ -198,6 +198,22 @@ defmodule Opus.Brain.WireTest do
     end
   end
 
+  test "a program's version is the vectors' grammar within their bound, or no version, and " <>
+         "the masking leaves a version as it is",
+       %{vectors: v} do
+    grammar = v["program_version"]
+    assert grammar["pattern"] == Wire.version_pattern()
+    assert grammar["max_bytes"] == Wire.max_version_bytes()
+
+    for word <- grammar["valid"] do
+      assert Wire.program_version(word) == word
+      assert Opus.Brain.detail(word) == word
+    end
+
+    for word <- grammar["invalid"], do: assert(Wire.program_version(word) == nil, inspect(word))
+    assert Wire.program_version(nil) == nil
+  end
+
   # Every four bytes of each stand-in credential a vector's words carry
   # (`SAMPLE-ONLY-` and what follows): what a cut that keeps any of one
   # leaves of it.

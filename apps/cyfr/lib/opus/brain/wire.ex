@@ -27,6 +27,11 @@ defmodule Opus.Brain.Wire do
   @max_list 1_000
   # What an own tool's `detail` holds at most: what its run does or did.
   @max_detail_bytes 2_048
+  # A program's version and its bound (the vector's `program_version`):
+  # three dotted numbers, then only ASCII letters, digits, `.`, `+` and
+  # `-`, so no address or credential rides in one.
+  @program_version ~r/^([0-9]+)\.([0-9]+)\.([0-9]+)[A-Za-z0-9.+-]*\z/
+  @max_version_bytes 64
   # A driver's bounds on its program's version read and on its updater
   # (the vector's `version_wait_ms` and `update_wait_ms`).
   @version_wait_ms 60_000
@@ -203,6 +208,26 @@ defmodule Opus.Brain.Wire do
   @doc "The most bytes an own tool's `detail` may hold."
   @spec max_detail_bytes() :: pos_integer()
   def max_detail_bytes, do: @max_detail_bytes
+
+  @doc """
+  `word` as a program's version, as a `started`'s `version` and an
+  `updated`'s `before` and `after` carry it: the word itself when it
+  matches `version_pattern/0` whole and is at most `max_version_bytes/0`
+  bytes, nil, no version, for anything else.
+  """
+  @spec program_version(term()) :: String.t() | nil
+  def program_version(word) when is_binary(word) and byte_size(word) <= @max_version_bytes,
+    do: if(Regex.match?(@program_version, word), do: word)
+
+  def program_version(_word), do: nil
+
+  @doc "The grammar of a program's version (`program_version/1`), as its pattern's source."
+  @spec version_pattern() :: String.t()
+  def version_pattern, do: Regex.source(@program_version)
+
+  @doc "The most bytes a program's version may hold."
+  @spec max_version_bytes() :: pos_integer()
+  def max_version_bytes, do: @max_version_bytes
 
   @doc "How long a driver gives its program to name its version, in milliseconds."
   @spec version_wait_ms() :: pos_integer()

@@ -582,6 +582,24 @@ defmodule Opus.BrainTest do
       end
     end
 
+    test "a start's version that is no version is not known, and leaves the one known",
+         %{fake: fake, ctx: ctx, row: row, binding: binding} do
+      version = fn -> Brain.known(ctx, row.id, row.epoch).version end
+
+      for {says, known} <- [
+            {"2.1.345+https://example.invalid/?key=SAMPLE-ONLY-123", nil},
+            {"2.1.323", "2.1.323"},
+            {"2.1.337\e[31m-red", "2.1.323"}
+          ] do
+        brain = opened!(fake, row, binding)
+        assert :ok = Brain.write(brain, binding, %{"t" => "start", "gen" => 0, "config" => %{}})
+        assert %{"t" => "start"} = sent()
+        harness_started!(fake, row, brain, "boot-one", %{"version" => says})
+        assert version.() == known, inspect(says)
+        :ok = Brain.close(brain)
+      end
+    end
+
     for before <- [nil, :signed_out, :signed_in] do
       @tag before: before
       test "an authentication error, an account read's failure, an idle after an error and a " <>
@@ -2803,6 +2821,22 @@ defmodule Opus.BrainTest do
       say(fake, row, %{"t" => "updated", "id" => id, "after" => "2.1.339"})
       assert Task.await(task, 10_000) == {:ok, %{before: nil, after: "2.1.339"}}
       assert Brain.known(ctx, row.id, row.epoch).version == "2.1.339"
+    end
+
+    test "an update's version that is no version is none: a before is not answered, and an " <>
+           "after leaves the answer unread and the version known as it was",
+         %{fake: fake, ctx: ctx, row: row} do
+      for {before, later, answer, known} <- [
+            {"2.1.323/x", "2.1.337", {:ok, %{before: nil, after: "2.1.337"}}, "2.1.337"},
+            {"2.1.337", "2.1.345+https://example.invalid/?key=SAMPLE-ONLY-123",
+             {:error, :unreadable}, "2.1.337"}
+          ] do
+        task = Task.async(fn -> Brain.update(ctx, row.id, row.epoch) end)
+        %{"t" => "update", "id" => id} = once_driver!(fake, row)
+        say(fake, row, %{"t" => "updated", "id" => id, "before" => before, "after" => later})
+        assert Task.await(task, 10_000) == answer
+        assert Brain.known(ctx, row.id, row.epoch).version == known
+      end
     end
 
     test "an update's refusal is answered in the driver's words and changes nothing known",
