@@ -4004,6 +4004,8 @@ func (args ShareOfferedArgs) MarshalJSON() ([]byte, error) {
 type ShareRevokeArgs struct {
 	// Share id (shr_…)
 	ShareId string `json:"share_id"`
+	// The audience the change was decided against, as the caller saw it; a stored audience that differs is a conflict and nothing is saved
+	Expected ShareRevokeArgsExpected `json:"expected"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -4013,6 +4015,24 @@ func (args ShareRevokeArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: ShareRevoke, fields: fields(args)})
+}
+
+type ShareRevokeArgsExpected struct {
+	// The audience as the caller saw it: everyone, or a thread
+	Audience string `json:"audience"`
+	// The thread as the caller saw it; none for everyone
+	ThreadId Field[string] `json:"thread_id,omitzero"`
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ShareRevokeArgsExpected) UnmarshalJSON(data []byte) error {
+	type fields ShareRevokeArgsExpected
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ShareRevokeArgsExpected(value)
+	return nil
 }
 
 // ShareSetAudienceArgs carries arguments for share.set_audience.
