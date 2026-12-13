@@ -356,7 +356,7 @@ defmodule Emissary.Web.TinctureControllerTest do
                  files: base
                })
 
-      assert String.ends_with?(csp, "; sandbox allow-scripts")
+      assert String.ends_with?(csp, "; sandbox allow-scripts allow-forms")
       assert get_resp_header(page, "referrer-policy") == ["no-referrer"]
     end
 
