@@ -189,6 +189,21 @@ defmodule PrismWeb.OpsTest do
         assert admitted.completion == :succeeded
       end)
     end
+
+    test "a context handed in with another door is recorded under the console's",
+         %{request_id: request_id} do
+      borrowed = %{Sanctum.TestContext.local() | request_id: request_id, via: :mcp}
+
+      Catalog.with_providers([Probe.Ingress], fn ->
+        assert {:ok, %{ok: true}} = Ops.call_tool(borrowed, "ingress_probe/echo", %{"id" => "x"})
+
+        assert {:ok, [%{call_id: call_id}]} =
+                 Arca.DecisionLog.correlate(Sanctum.Context.actor(borrowed), request_id)
+
+        assert %Arca.Schemas.CallLog{via: "screen"} =
+                 Arca.Repo.get(Arca.Schemas.CallLog, call_id)
+      end)
+    end
   end
 
   # A refusal the guard makes is filed under no tenant, whatever state the

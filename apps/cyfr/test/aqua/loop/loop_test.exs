@@ -1571,7 +1571,7 @@ defmodule Aqua.LoopTest do
   # the lineage the host stamps, never one the model wrote. A turn has no
   # admitting call, so the decision names no parent call.
   test "a turn's catalog call is decided at the gate in the chain, its call row " <>
-         "carrying the turn's lineage and no execution's",
+         "carrying the turn's lineage and no execution's, through the turn's door",
        %{ctx: ctx, thread: thread} do
     turn = accept!(ctx, thread, "@aqua keep a note")
     actor = Sanctum.Context.actor(ctx)
@@ -1604,7 +1604,9 @@ defmodule Aqua.LoopTest do
            ] = admitted -- admitted_before
 
     {:ok, %{fence: fence}} = Tape.turn(ctx, turn.id)
-    %Arca.Schemas.CallLog{input: input} = Arca.Repo.get(Arca.Schemas.CallLog, call_id)
+    # Aqua's in-chain adapter stamps the turn's door on the person's context.
+    %Arca.Schemas.CallLog{input: input, via: "turn"} =
+      Arca.Repo.get(Arca.Schemas.CallLog, call_id)
 
     assert Map.take(
              Jason.decode!(input),

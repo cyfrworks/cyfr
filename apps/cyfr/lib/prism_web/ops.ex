@@ -62,6 +62,9 @@ defmodule PrismWeb.Ops do
   def call_tool(socket_or_context, tool_name, args \\ %{}, opts \\ [])
 
   def call_tool(%Sanctum.Context{} = ctx, tool_name, args, opts) when is_list(opts) do
+    # The console's call comes in by its own door (`Prima.Via`), whatever
+    # door the context it was handed carries.
+    ctx = %{ctx | via: :screen}
     {name, merged_args} = normalize_tool_call(tool_name, args)
 
     case CyfrWeb.ContextGuard.check(ctx) do

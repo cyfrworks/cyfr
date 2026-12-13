@@ -25,6 +25,11 @@ defmodule Prima.Via do
   `doors/0`, the same without `system`, is all the call log, its check and
   the decision record accept. A context marked `system` that reaches the
   call log is refused: work no door started has no call to record.
+
+  An adapter that makes a call with a context it was handed stamps its own
+  door on that context first (`Aqua.Ops` `assistant` and `turn`,
+  `PrismWeb.Ops` `screen`, `Opus.Host.Children` `run`), so a borrowed
+  context never carries another entry's door into a row.
   """
 
   @doors [:mcp, :api, :device, :frame, :webhook, :schedule, :screen, :assistant, :turn, :run]
