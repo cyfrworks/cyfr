@@ -1834,6 +1834,104 @@ fn a_child_past_the_attempts_one_exit_names_is_not_started_and_is_given_back() {
     );
 }
 
+/// A runner served in this process on `parent`'s relay, as the loop hands
+/// it a launch, its relay's calls answered by `standard` and recorded in
+/// `calls`, the probe's compile kept: the runner, its relay and the reading
+/// end of its control channel, which ends once every runner is dropped.
+async fn here(
+    parent: &Job,
+    calls: Arc<Mutex<Vec<support::Call>>>,
+) -> (
+    cyfr_runner::attempt::Runner,
+    cyfr_runner::relay::Relay,
+    tokio::io::DuplexStream,
+) {
+    let engine = cyfr_runner::engine::Engine::new().expect("an engine");
+    engine
+        .compile(&parent.digest(), parent.reagent.clone())
+        .await
+        .expect("the probe compiles");
+    let (up, down) = std::os::unix::net::UnixStream::pair().expect("a pair");
+    down.set_nonblocking(true).expect("nonblocking");
+    let (from, to) = tokio::net::UnixStream::from_std(down)
+        .expect("a stream")
+        .into_split();
+    let relay = cyfr_runner::relay::Relay::start(from, to);
+    let served = parent.clone();
+    std::thread::Builder::new()
+        .stack_size(64 * 1024 * 1024)
+        .spawn(move || support::relay(up, served, Box::new(standard), calls))
+        .expect("the service end");
+    relay
+        .bind(&parent.attempt)
+        .await
+        .expect("the parent's attempt");
+    let (write, read) = tokio::io::duplex(1 << 22);
+    let runner = cyfr_runner::attempt::Runner {
+        engine,
+        relay: relay.clone(),
+        control: control::Writer::start(write),
+        runner_id: support::RUNNER.into(),
+        boot: support::BOOT.into(),
+        tree: cyfr_runner::subtree::Tree::unserved(&parent.athanor, &parent.execution_id),
+    };
+    (runner, relay, read)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_child_whose_stop_is_given_before_it_starts_runs_nothing_and_closes_cancelled() {
+    // Its parent stopped after its admission handed it to the loop and
+    // before the loop launched it: nothing of the child reaches CYFR or
+    // the service but its close, which says it was cancelled. Its guest
+    // would call a tool at once, its compile kept.
+    use tokio::io::AsyncReadExt as _;
+    let parent = Job::new(PROBE, "{}");
+    let kid = child(
+        &parent,
+        "in-turn",
+        json!({"ops": [tool("entry", "search", &json!({}))]}),
+    );
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let (runner, relay, mut read) = here(&parent, calls.clone()).await;
+    let token = kid.token();
+    let mut assignment = cyfr_runner::assignment::read(&token).expect("an assignment");
+    assignment.parent_execution_id = Some(parent.execution_id.clone());
+    assignment.root_execution_id = parent.execution_id.clone();
+    let start = cyfr_runner::attempt::Start {
+        token: token.into(),
+        assignment,
+        input: kid.input.clone().into(),
+        keys: kid.keys(),
+        child: true,
+    };
+    parent.family.lock().expect("the family").push(kid.clone());
+    assert!(relay.admit(&kid.attempt).await);
+    let stop = cyfr_runner::subtree::Stop::new();
+    stop.stop();
+    let (ended, _answer) = cyfr_runner::attempt::run(start, runner, stop).await;
+    assert!(ended.closed);
+    // Every control line the attempt wrote, once its runner is dropped.
+    let mut lines = String::new();
+    read.read_to_string(&mut lines)
+        .await
+        .expect("the control lines");
+    let named: Vec<&str> = lines
+        .lines()
+        .filter(|line| line.contains(&kid.execution_id))
+        .collect();
+    assert!(named.is_empty(), "the child announced itself: {named:?}");
+    // Its close is answered after every call it posted before it.
+    let calls = calls.lock().expect("the calls").clone();
+    let of_kid: Vec<&support::Call> = calls
+        .iter()
+        .filter(|call| call.attempt == kid.attempt)
+        .collect();
+    let ops: Vec<&str> = of_kid.iter().map(|call| call.op.as_str()).collect();
+    assert_eq!(ops, ["fail"], "the child reached CYFR");
+    assert_eq!(of_kid[0].args["outcome"]["error"], words::CANCELLED);
+    assert_eq!(of_kid[0].args["outcome"]["abandoned"], json!(true));
+}
+
 // ============================================================================
 // A child's frame
 // ============================================================================

@@ -35,6 +35,8 @@
 //! admitted it, it does not attach. A child is stopped as a budget stops a call, closing
 //! `abandoned` with its own sentence, when its waiter goes or its service
 //! cancels it, and answers its waiter what its close recorded (`Answer`).
+//! One whose stop is given before it starts runs nothing: its close is all
+//! of it that reaches CYFR.
 //!
 //! Stopping a call drops it: its store goes with it, and nothing of the
 //! guest runs on. The runner still counts the stop against its reuse
@@ -564,6 +566,13 @@ async fn attempt(
     stop: &crate::subtree::Stop,
 ) -> (Ended, Answer) {
     let assignment = &start.assignment;
+    // A child whose stop was given before it starts (its parent stopped
+    // after its admission handed it to the loop, and before the loop
+    // launched it) runs nothing and announces nothing: it closes
+    // cancelled. A root's stop is never given before it starts.
+    if stop.is_stopped() {
+        return close(host, Run_::Stopped(words::CANCELLED.to_owned())).await;
+    }
     if !start.child
         && let Err(ended) = attached(start, host).await
     {
