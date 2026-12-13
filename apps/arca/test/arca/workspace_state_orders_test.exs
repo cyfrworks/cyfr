@@ -3,16 +3,25 @@
 
 defmodule Arca.WorkspaceStateOrdersTest do
   @moduledoc """
-  Every order of up to four of ten events in a workspace thread's room,
-  each order from a fresh opening whose parent turn P runs, with one crew
+  Orders of up to four of ten events in a workspace thread's room, each
+  order from a fresh opening whose parent turn P runs, with one crew
   member C: P's pause, resume, steer, report, end and recovery; C asked
   and started, and C's pause; the person's stop of the room, and of C.
-  That is 11,110 orders. After each step the stored state is the plan's
-  table over a model of the room this test keeps from the events alone,
-  independent of the code; a write is admitted exactly when the model
-  says it is, and a refused one moves nothing; every admitted report and
-  every error ending has its `workspace_report` record; a room with work
-  that can run never reads Stopped.
+  After each step the stored state is the plan's table over a model of
+  the room this test keeps from the events alone, independent of the
+  code; a write is admitted exactly when the model says it is, a refused
+  report with the reason the model gives, and a refused write moves
+  nothing; every admitted report and every error ending has its
+  `workspace_report` record; a room with work that can run never reads
+  Stopped.
+
+  The orders are a set of 1,108 that reaches every pair of a modelled
+  state and an event the whole enumeration reaches (1,230 pairs), and
+  the minimum pair beside it, each order of which catches a broken
+  writer the set alone could pass. The whole enumeration, every order of
+  up to four events (`every_order/1`), is 11,110 orders: to run it by
+  hand, have `orders/1` answer `every_order(4)` and run this file alone;
+  it took about 322 seconds on one quarter of the verification host.
 
   The model takes two facts from the store, never from the rule: the
   workspace thread's highest `seq` before each event, the position at
@@ -27,7 +36,7 @@ defmodule Arca.WorkspaceStateOrdersTest do
 
   alias Arca.TurnStorage
 
-  @moduletag timeout: :infinity
+  @moduletag timeout: 120_000
 
   @events [
     :p_pause,
@@ -42,6 +51,1118 @@ defmodule Arca.WorkspaceStateOrdersTest do
     :stop_c
   ]
 
+  # The set, one order a line, its events in order.
+  @set """
+  p_pause c_pause
+  p_pause c_start c_pause c_pause
+  p_pause c_start c_pause c_start
+  p_pause c_start c_pause p_end
+  p_pause c_start c_pause p_pause
+  p_pause c_start c_pause p_recovery
+  p_pause c_start c_pause p_report
+  p_pause c_start c_pause p_resume
+  p_pause c_start c_pause p_steer
+  p_pause c_start c_pause stop_c
+  p_pause c_start c_pause stop_room
+  p_pause c_start c_start c_pause
+  p_pause c_start c_start c_start
+  p_pause c_start c_start p_end
+  p_pause c_start c_start p_pause
+  p_pause c_start c_start p_recovery
+  p_pause c_start c_start p_report
+  p_pause c_start c_start p_resume
+  p_pause c_start c_start p_steer
+  p_pause c_start c_start stop_c
+  p_pause c_start c_start stop_room
+  p_pause c_start p_end
+  p_pause c_start p_pause
+  p_pause c_start p_recovery
+  p_pause c_start p_report
+  p_pause c_start p_resume
+  p_pause c_start p_steer c_pause
+  p_pause c_start p_steer c_start
+  p_pause c_start p_steer p_end
+  p_pause c_start p_steer p_pause
+  p_pause c_start p_steer p_recovery
+  p_pause c_start p_steer p_report
+  p_pause c_start p_steer p_resume
+  p_pause c_start p_steer p_steer
+  p_pause c_start p_steer stop_c
+  p_pause c_start p_steer stop_room
+  p_pause c_start stop_c c_pause
+  p_pause c_start stop_c c_start
+  p_pause c_start stop_c p_end
+  p_pause c_start stop_c p_pause
+  p_pause c_start stop_c p_recovery
+  p_pause c_start stop_c p_report
+  p_pause c_start stop_c p_resume
+  p_pause c_start stop_c p_steer
+  p_pause c_start stop_c stop_c
+  p_pause c_start stop_c stop_room
+  p_pause c_start stop_room
+  p_pause p_end
+  p_pause p_pause
+  p_pause p_recovery
+  p_pause p_report
+  p_pause p_resume
+  p_pause p_steer c_pause
+  p_pause p_steer c_start
+  p_pause p_steer p_end
+  p_pause p_steer p_pause
+  p_pause p_steer p_recovery
+  p_pause p_steer p_report
+  p_pause p_steer p_resume
+  p_pause p_steer p_steer
+  p_pause p_steer stop_c
+  p_pause p_steer stop_room
+  p_pause stop_c
+  p_pause stop_room
+  p_resume
+  p_steer c_pause
+  p_steer c_start
+  p_steer p_end c_pause
+  p_steer p_end c_start c_pause
+  p_steer p_end c_start c_start
+  p_steer p_end c_start p_end
+  p_steer p_end c_start p_pause
+  p_steer p_end c_start p_recovery
+  p_steer p_end c_start p_report
+  p_steer p_end c_start p_resume
+  p_steer p_end c_start p_steer
+  p_steer p_end c_start stop_c
+  p_steer p_end c_start stop_room
+  p_steer p_end p_end
+  p_steer p_end p_pause
+  p_steer p_end p_recovery
+  p_steer p_end p_report
+  p_steer p_end p_resume
+  p_steer p_end p_steer
+  p_steer p_end stop_c
+  p_steer p_end stop_room
+  p_steer p_pause
+  p_steer p_recovery
+  p_steer p_report c_pause
+  p_steer p_report c_start c_pause
+  p_steer p_report c_start c_start
+  p_steer p_report c_start p_end
+  p_steer p_report c_start p_pause
+  p_steer p_report c_start p_recovery
+  p_steer p_report c_start p_report
+  p_steer p_report c_start p_resume
+  p_steer p_report c_start p_steer
+  p_steer p_report c_start stop_c
+  p_steer p_report c_start stop_room
+  p_steer p_report p_end c_pause
+  p_steer p_report p_end c_start
+  p_steer p_report p_end p_end
+  p_steer p_report p_end p_pause
+  p_steer p_report p_end p_recovery
+  p_steer p_report p_end p_report
+  p_steer p_report p_end p_resume
+  p_steer p_report p_end p_steer
+  p_steer p_report p_end stop_c
+  p_steer p_report p_end stop_room
+  p_steer p_report p_pause c_pause
+  p_steer p_report p_pause c_start
+  p_steer p_report p_pause p_end
+  p_steer p_report p_pause p_pause
+  p_steer p_report p_pause p_recovery
+  p_steer p_report p_pause p_report
+  p_steer p_report p_pause p_resume
+  p_steer p_report p_pause p_steer
+  p_steer p_report p_pause stop_c
+  p_steer p_report p_pause stop_room
+  p_steer p_report p_recovery c_pause
+  p_steer p_report p_recovery c_start
+  p_steer p_report p_recovery p_end
+  p_steer p_report p_recovery p_pause
+  p_steer p_report p_recovery p_recovery
+  p_steer p_report p_recovery p_report
+  p_steer p_report p_recovery p_resume
+  p_steer p_report p_recovery p_steer
+  p_steer p_report p_recovery stop_c
+  p_steer p_report p_recovery stop_room
+  p_steer p_report p_report
+  p_steer p_report p_resume
+  p_steer p_report p_steer
+  p_steer p_report stop_c
+  p_steer p_report stop_room
+  p_steer p_resume
+  p_steer p_steer
+  p_steer stop_c
+  p_steer stop_room c_pause
+  p_steer stop_room c_start c_pause
+  p_steer stop_room c_start c_start
+  p_steer stop_room c_start p_end
+  p_steer stop_room c_start p_pause
+  p_steer stop_room c_start p_recovery
+  p_steer stop_room c_start p_report
+  p_steer stop_room c_start p_resume
+  p_steer stop_room c_start p_steer
+  p_steer stop_room c_start stop_c
+  p_steer stop_room c_start stop_room
+  p_steer stop_room p_end
+  p_steer stop_room p_pause
+  p_steer stop_room p_recovery
+  p_steer stop_room p_report
+  p_steer stop_room p_resume
+  p_steer stop_room p_steer
+  p_steer stop_room stop_c
+  p_steer stop_room stop_room
+  p_report c_pause
+  p_report c_start c_pause c_pause
+  p_report c_start c_pause c_start
+  p_report c_start c_pause p_end
+  p_report c_start c_pause p_pause
+  p_report c_start c_pause p_recovery
+  p_report c_start c_pause p_report
+  p_report c_start c_pause p_resume
+  p_report c_start c_pause p_steer
+  p_report c_start c_pause stop_c
+  p_report c_start c_pause stop_room
+  p_report c_start c_start c_pause
+  p_report c_start c_start c_start
+  p_report c_start c_start p_end
+  p_report c_start c_start p_pause
+  p_report c_start c_start p_recovery
+  p_report c_start c_start p_report
+  p_report c_start c_start p_resume
+  p_report c_start c_start p_steer
+  p_report c_start c_start stop_c
+  p_report c_start c_start stop_room
+  p_report c_start p_end
+  p_report c_start p_pause c_pause
+  p_report c_start p_pause c_start
+  p_report c_start p_pause p_end
+  p_report c_start p_pause p_pause
+  p_report c_start p_pause p_recovery
+  p_report c_start p_pause p_report
+  p_report c_start p_pause p_resume
+  p_report c_start p_pause p_steer
+  p_report c_start p_pause stop_c
+  p_report c_start p_pause stop_room
+  p_report c_start p_recovery c_pause
+  p_report c_start p_recovery c_start
+  p_report c_start p_recovery p_end
+  p_report c_start p_recovery p_pause
+  p_report c_start p_recovery p_recovery
+  p_report c_start p_recovery p_report
+  p_report c_start p_recovery p_resume
+  p_report c_start p_recovery p_steer
+  p_report c_start p_recovery stop_c
+  p_report c_start p_recovery stop_room
+  p_report c_start p_report
+  p_report c_start p_resume
+  p_report c_start p_steer c_pause
+  p_report c_start p_steer c_start
+  p_report c_start p_steer p_end
+  p_report c_start p_steer p_pause
+  p_report c_start p_steer p_recovery
+  p_report c_start p_steer p_report
+  p_report c_start p_steer p_resume
+  p_report c_start p_steer p_steer
+  p_report c_start p_steer stop_c
+  p_report c_start p_steer stop_room
+  p_report c_start stop_c c_pause
+  p_report c_start stop_c c_start
+  p_report c_start stop_c p_end
+  p_report c_start stop_c p_pause
+  p_report c_start stop_c p_recovery
+  p_report c_start stop_c p_report
+  p_report c_start stop_c p_resume
+  p_report c_start stop_c p_steer
+  p_report c_start stop_c stop_c
+  p_report c_start stop_c stop_room
+  p_report c_start stop_room
+  p_report p_end c_pause
+  p_report p_end c_start c_pause
+  p_report p_end c_start c_start
+  p_report p_end c_start p_end
+  p_report p_end c_start p_pause
+  p_report p_end c_start p_recovery
+  p_report p_end c_start p_report
+  p_report p_end c_start p_resume
+  p_report p_end c_start p_steer
+  p_report p_end c_start stop_c
+  p_report p_end c_start stop_room
+  p_report p_end p_end
+  p_report p_end p_pause
+  p_report p_end p_recovery
+  p_report p_end p_report
+  p_report p_end p_resume
+  p_report p_end p_steer
+  p_report p_end stop_c
+  p_report p_end stop_room
+  p_report p_pause c_pause
+  p_report p_pause c_start c_pause
+  p_report p_pause c_start c_start
+  p_report p_pause c_start p_end
+  p_report p_pause c_start p_pause
+  p_report p_pause c_start p_recovery
+  p_report p_pause c_start p_report
+  p_report p_pause c_start p_resume
+  p_report p_pause c_start p_steer
+  p_report p_pause c_start stop_c
+  p_report p_pause c_start stop_room
+  p_report p_pause p_end c_pause
+  p_report p_pause p_end c_start
+  p_report p_pause p_end p_end
+  p_report p_pause p_end p_pause
+  p_report p_pause p_end p_recovery
+  p_report p_pause p_end p_report
+  p_report p_pause p_end p_resume
+  p_report p_pause p_end p_steer
+  p_report p_pause p_end stop_c
+  p_report p_pause p_end stop_room
+  p_report p_pause p_pause
+  p_report p_pause p_recovery
+  p_report p_pause p_report
+  p_report p_pause p_resume c_pause
+  p_report p_pause p_resume c_start
+  p_report p_pause p_resume p_end
+  p_report p_pause p_resume p_pause
+  p_report p_pause p_resume p_recovery
+  p_report p_pause p_resume p_report
+  p_report p_pause p_resume p_resume
+  p_report p_pause p_resume p_steer
+  p_report p_pause p_resume stop_c
+  p_report p_pause p_resume stop_room
+  p_report p_pause p_steer c_pause
+  p_report p_pause p_steer c_start
+  p_report p_pause p_steer p_end
+  p_report p_pause p_steer p_pause
+  p_report p_pause p_steer p_recovery
+  p_report p_pause p_steer p_report
+  p_report p_pause p_steer p_resume
+  p_report p_pause p_steer p_steer
+  p_report p_pause p_steer stop_c
+  p_report p_pause p_steer stop_room
+  p_report p_pause stop_c
+  p_report p_pause stop_room
+  p_report p_recovery c_pause
+  p_report p_recovery c_start c_pause
+  p_report p_recovery c_start c_start
+  p_report p_recovery c_start p_end
+  p_report p_recovery c_start p_pause
+  p_report p_recovery c_start p_recovery
+  p_report p_recovery c_start p_report
+  p_report p_recovery c_start p_resume
+  p_report p_recovery c_start p_steer
+  p_report p_recovery c_start stop_c
+  p_report p_recovery c_start stop_room
+  p_report p_recovery p_end c_pause
+  p_report p_recovery p_end c_start
+  p_report p_recovery p_end p_end
+  p_report p_recovery p_end p_pause
+  p_report p_recovery p_end p_recovery
+  p_report p_recovery p_end p_report
+  p_report p_recovery p_end p_resume
+  p_report p_recovery p_end p_steer
+  p_report p_recovery p_end stop_c
+  p_report p_recovery p_end stop_room
+  p_report p_recovery p_pause
+  p_report p_recovery p_recovery
+  p_report p_recovery p_report
+  p_report p_recovery p_resume c_pause
+  p_report p_recovery p_resume c_start
+  p_report p_recovery p_resume p_end
+  p_report p_recovery p_resume p_pause
+  p_report p_recovery p_resume p_recovery
+  p_report p_recovery p_resume p_report
+  p_report p_recovery p_resume p_resume
+  p_report p_recovery p_resume p_steer
+  p_report p_recovery p_resume stop_c
+  p_report p_recovery p_resume stop_room
+  p_report p_recovery p_steer c_pause
+  p_report p_recovery p_steer c_start
+  p_report p_recovery p_steer p_end
+  p_report p_recovery p_steer p_pause
+  p_report p_recovery p_steer p_recovery
+  p_report p_recovery p_steer p_report
+  p_report p_recovery p_steer p_resume
+  p_report p_recovery p_steer p_steer
+  p_report p_recovery p_steer stop_c
+  p_report p_recovery p_steer stop_room
+  p_report p_recovery stop_c
+  p_report p_recovery stop_room
+  p_report p_report
+  p_report p_resume
+  p_report p_steer c_pause
+  p_report p_steer c_start c_pause
+  p_report p_steer c_start c_start
+  p_report p_steer c_start p_end
+  p_report p_steer c_start p_pause
+  p_report p_steer c_start p_recovery
+  p_report p_steer c_start p_report
+  p_report p_steer c_start p_resume
+  p_report p_steer c_start p_steer
+  p_report p_steer c_start stop_c
+  p_report p_steer c_start stop_room
+  p_report p_steer p_end
+  p_report p_steer p_pause c_pause
+  p_report p_steer p_pause c_start
+  p_report p_steer p_pause p_end
+  p_report p_steer p_pause p_pause
+  p_report p_steer p_pause p_recovery
+  p_report p_steer p_pause p_report
+  p_report p_steer p_pause p_resume
+  p_report p_steer p_pause p_steer
+  p_report p_steer p_pause stop_c
+  p_report p_steer p_pause stop_room
+  p_report p_steer p_recovery c_pause
+  p_report p_steer p_recovery c_start
+  p_report p_steer p_recovery p_end
+  p_report p_steer p_recovery p_pause
+  p_report p_steer p_recovery p_recovery
+  p_report p_steer p_recovery p_report
+  p_report p_steer p_recovery p_resume
+  p_report p_steer p_recovery p_steer
+  p_report p_steer p_recovery stop_c
+  p_report p_steer p_recovery stop_room
+  p_report p_steer p_report
+  p_report p_steer p_resume
+  p_report p_steer p_steer
+  p_report p_steer stop_c
+  p_report p_steer stop_room
+  p_report stop_c
+  p_report stop_room
+  p_end c_pause
+  p_end c_start c_pause c_pause
+  p_end c_start c_pause c_start
+  p_end c_start c_pause p_end
+  p_end c_start c_pause p_pause
+  p_end c_start c_pause p_recovery
+  p_end c_start c_pause p_report
+  p_end c_start c_pause p_resume
+  p_end c_start c_pause p_steer
+  p_end c_start c_pause stop_c
+  p_end c_start c_pause stop_room
+  p_end c_start c_start c_pause
+  p_end c_start c_start c_start
+  p_end c_start c_start p_end
+  p_end c_start c_start p_pause
+  p_end c_start c_start p_recovery
+  p_end c_start c_start p_report
+  p_end c_start c_start p_resume
+  p_end c_start c_start p_steer
+  p_end c_start c_start stop_c
+  p_end c_start c_start stop_room
+  p_end c_start p_end
+  p_end c_start p_pause
+  p_end c_start p_recovery
+  p_end c_start p_report
+  p_end c_start p_resume
+  p_end c_start p_steer
+  p_end c_start stop_c
+  p_end c_start stop_room c_pause
+  p_end c_start stop_room c_start
+  p_end c_start stop_room p_end
+  p_end c_start stop_room p_pause
+  p_end c_start stop_room p_recovery
+  p_end c_start stop_room p_report
+  p_end c_start stop_room p_resume
+  p_end c_start stop_room p_steer
+  p_end c_start stop_room stop_c
+  p_end c_start stop_room stop_room
+  p_end p_end
+  p_end p_pause
+  p_end p_recovery
+  p_end p_report
+  p_end p_resume
+  p_end p_steer
+  p_end stop_c
+  p_end stop_room
+  p_recovery c_pause
+  p_recovery c_start c_pause c_pause
+  p_recovery c_start c_pause c_start
+  p_recovery c_start c_pause p_end
+  p_recovery c_start c_pause p_pause
+  p_recovery c_start c_pause p_recovery
+  p_recovery c_start c_pause p_report
+  p_recovery c_start c_pause p_resume
+  p_recovery c_start c_pause p_steer
+  p_recovery c_start c_pause stop_c
+  p_recovery c_start c_pause stop_room
+  p_recovery c_start c_start c_pause
+  p_recovery c_start c_start c_start
+  p_recovery c_start c_start p_end
+  p_recovery c_start c_start p_pause
+  p_recovery c_start c_start p_recovery
+  p_recovery c_start c_start p_report
+  p_recovery c_start c_start p_resume
+  p_recovery c_start c_start p_steer
+  p_recovery c_start c_start stop_c
+  p_recovery c_start c_start stop_room
+  p_recovery c_start p_end c_pause
+  p_recovery c_start p_end c_start
+  p_recovery c_start p_end p_end
+  p_recovery c_start p_end p_pause
+  p_recovery c_start p_end p_recovery
+  p_recovery c_start p_end p_report
+  p_recovery c_start p_end p_resume
+  p_recovery c_start p_end p_steer
+  p_recovery c_start p_end stop_c
+  p_recovery c_start p_end stop_room
+  p_recovery c_start p_pause
+  p_recovery c_start p_recovery
+  p_recovery c_start p_report
+  p_recovery c_start p_resume
+  p_recovery c_start p_steer c_pause
+  p_recovery c_start p_steer c_start
+  p_recovery c_start p_steer p_end
+  p_recovery c_start p_steer p_pause
+  p_recovery c_start p_steer p_recovery
+  p_recovery c_start p_steer p_report
+  p_recovery c_start p_steer p_resume
+  p_recovery c_start p_steer p_steer
+  p_recovery c_start p_steer stop_c
+  p_recovery c_start p_steer stop_room
+  p_recovery c_start stop_c c_pause
+  p_recovery c_start stop_c c_start
+  p_recovery c_start stop_c p_end
+  p_recovery c_start stop_c p_pause
+  p_recovery c_start stop_c p_recovery
+  p_recovery c_start stop_c p_report
+  p_recovery c_start stop_c p_resume
+  p_recovery c_start stop_c p_steer
+  p_recovery c_start stop_c stop_c
+  p_recovery c_start stop_c stop_room
+  p_recovery c_start stop_room c_pause
+  p_recovery c_start stop_room c_start
+  p_recovery c_start stop_room p_end
+  p_recovery c_start stop_room p_pause
+  p_recovery c_start stop_room p_recovery
+  p_recovery c_start stop_room p_report
+  p_recovery c_start stop_room p_resume
+  p_recovery c_start stop_room p_steer
+  p_recovery c_start stop_room stop_c
+  p_recovery c_start stop_room stop_room
+  p_recovery p_end c_pause
+  p_recovery p_end c_start c_pause
+  p_recovery p_end c_start c_start
+  p_recovery p_end c_start p_end
+  p_recovery p_end c_start p_pause
+  p_recovery p_end c_start p_recovery
+  p_recovery p_end c_start p_report
+  p_recovery p_end c_start p_resume
+  p_recovery p_end c_start p_steer
+  p_recovery p_end c_start stop_c
+  p_recovery p_end c_start stop_room
+  p_recovery p_end p_end
+  p_recovery p_end p_pause
+  p_recovery p_end p_recovery
+  p_recovery p_end p_report
+  p_recovery p_end p_resume
+  p_recovery p_end p_steer
+  p_recovery p_end stop_c
+  p_recovery p_end stop_room
+  p_recovery p_pause
+  p_recovery p_recovery
+  p_recovery p_report
+  p_recovery p_resume c_pause
+  p_recovery p_resume c_start c_pause
+  p_recovery p_resume c_start c_start
+  p_recovery p_resume c_start p_end
+  p_recovery p_resume c_start p_pause
+  p_recovery p_resume c_start p_recovery
+  p_recovery p_resume c_start p_report
+  p_recovery p_resume c_start p_resume
+  p_recovery p_resume c_start p_steer
+  p_recovery p_resume c_start stop_c
+  p_recovery p_resume c_start stop_room
+  p_recovery p_resume p_end
+  p_recovery p_resume p_pause
+  p_recovery p_resume p_recovery c_pause
+  p_recovery p_resume p_recovery c_start
+  p_recovery p_resume p_recovery p_end
+  p_recovery p_resume p_recovery p_pause
+  p_recovery p_resume p_recovery p_recovery
+  p_recovery p_resume p_recovery p_report
+  p_recovery p_resume p_recovery p_resume
+  p_recovery p_resume p_recovery p_steer
+  p_recovery p_resume p_recovery stop_c
+  p_recovery p_resume p_recovery stop_room
+  p_recovery p_resume p_report c_pause
+  p_recovery p_resume p_report c_start
+  p_recovery p_resume p_report p_end
+  p_recovery p_resume p_report p_pause
+  p_recovery p_resume p_report p_recovery
+  p_recovery p_resume p_report p_report
+  p_recovery p_resume p_report p_resume
+  p_recovery p_resume p_report p_steer
+  p_recovery p_resume p_report stop_c
+  p_recovery p_resume p_report stop_room
+  p_recovery p_resume p_resume
+  p_recovery p_resume p_steer c_pause
+  p_recovery p_resume p_steer c_start
+  p_recovery p_resume p_steer p_end
+  p_recovery p_resume p_steer p_pause
+  p_recovery p_resume p_steer p_recovery
+  p_recovery p_resume p_steer p_report
+  p_recovery p_resume p_steer p_resume
+  p_recovery p_resume p_steer p_steer
+  p_recovery p_resume p_steer stop_c
+  p_recovery p_resume p_steer stop_room
+  p_recovery p_resume stop_c
+  p_recovery p_resume stop_room
+  p_recovery p_steer c_pause
+  p_recovery p_steer c_start
+  p_recovery p_steer p_end c_pause
+  p_recovery p_steer p_end c_start
+  p_recovery p_steer p_end p_end
+  p_recovery p_steer p_end p_pause
+  p_recovery p_steer p_end p_recovery
+  p_recovery p_steer p_end p_report
+  p_recovery p_steer p_end p_resume
+  p_recovery p_steer p_end p_steer
+  p_recovery p_steer p_end stop_c
+  p_recovery p_steer p_end stop_room
+  p_recovery p_steer p_pause
+  p_recovery p_steer p_recovery
+  p_recovery p_steer p_report
+  p_recovery p_steer p_resume
+  p_recovery p_steer p_steer
+  p_recovery p_steer stop_c
+  p_recovery p_steer stop_room c_pause
+  p_recovery p_steer stop_room c_start
+  p_recovery p_steer stop_room p_end
+  p_recovery p_steer stop_room p_pause
+  p_recovery p_steer stop_room p_recovery
+  p_recovery p_steer stop_room p_report
+  p_recovery p_steer stop_room p_resume
+  p_recovery p_steer stop_room p_steer
+  p_recovery p_steer stop_room stop_c
+  p_recovery p_steer stop_room stop_room
+  p_recovery stop_c
+  p_recovery stop_room c_pause
+  p_recovery stop_room c_start c_pause
+  p_recovery stop_room c_start c_start
+  p_recovery stop_room c_start p_end
+  p_recovery stop_room c_start p_pause
+  p_recovery stop_room c_start p_recovery
+  p_recovery stop_room c_start p_report
+  p_recovery stop_room c_start p_resume
+  p_recovery stop_room c_start p_steer
+  p_recovery stop_room c_start stop_c
+  p_recovery stop_room c_start stop_room
+  p_recovery stop_room p_end
+  p_recovery stop_room p_pause
+  p_recovery stop_room p_recovery
+  p_recovery stop_room p_report
+  p_recovery stop_room p_resume
+  p_recovery stop_room p_steer
+  p_recovery stop_room stop_c
+  p_recovery stop_room stop_room
+  c_start c_pause c_pause
+  c_start c_pause c_start
+  c_start c_pause p_end
+  c_start c_pause p_pause
+  c_start c_pause p_recovery
+  c_start c_pause p_report
+  c_start c_pause p_resume
+  c_start c_pause p_steer
+  c_start c_pause stop_c
+  c_start c_pause stop_room
+  c_start c_start c_pause c_pause
+  c_start c_start c_pause c_start
+  c_start c_start c_pause p_end
+  c_start c_start c_pause p_pause
+  c_start c_start c_pause p_recovery
+  c_start c_start c_pause p_report
+  c_start c_start c_pause p_resume
+  c_start c_start c_pause p_steer
+  c_start c_start c_pause stop_c
+  c_start c_start c_pause stop_room
+  c_start c_start c_start c_pause
+  c_start c_start c_start c_start
+  c_start c_start c_start p_end
+  c_start c_start c_start p_pause
+  c_start c_start c_start p_recovery
+  c_start c_start c_start p_report
+  c_start c_start c_start p_resume
+  c_start c_start c_start p_steer
+  c_start c_start c_start stop_c
+  c_start c_start c_start stop_room
+  c_start c_start p_end c_pause
+  c_start c_start p_end c_start
+  c_start c_start p_end p_end
+  c_start c_start p_end p_pause
+  c_start c_start p_end p_recovery
+  c_start c_start p_end p_report
+  c_start c_start p_end p_resume
+  c_start c_start p_end p_steer
+  c_start c_start p_end stop_c
+  c_start c_start p_end stop_room
+  c_start c_start p_pause c_pause
+  c_start c_start p_pause c_start
+  c_start c_start p_pause p_end
+  c_start c_start p_pause p_pause
+  c_start c_start p_pause p_recovery
+  c_start c_start p_pause p_report
+  c_start c_start p_pause p_resume
+  c_start c_start p_pause p_steer
+  c_start c_start p_pause stop_c
+  c_start c_start p_pause stop_room
+  c_start c_start p_recovery c_pause
+  c_start c_start p_recovery c_start
+  c_start c_start p_recovery p_end
+  c_start c_start p_recovery p_pause
+  c_start c_start p_recovery p_recovery
+  c_start c_start p_recovery p_report
+  c_start c_start p_recovery p_resume
+  c_start c_start p_recovery p_steer
+  c_start c_start p_recovery stop_c
+  c_start c_start p_recovery stop_room
+  c_start c_start p_report c_pause
+  c_start c_start p_report c_start
+  c_start c_start p_report p_end
+  c_start c_start p_report p_pause
+  c_start c_start p_report p_recovery
+  c_start c_start p_report p_report
+  c_start c_start p_report p_resume
+  c_start c_start p_report p_steer
+  c_start c_start p_report stop_c
+  c_start c_start p_report stop_room
+  c_start c_start p_resume
+  c_start c_start p_steer c_pause
+  c_start c_start p_steer c_start
+  c_start c_start p_steer p_end
+  c_start c_start p_steer p_pause
+  c_start c_start p_steer p_recovery
+  c_start c_start p_steer p_report
+  c_start c_start p_steer p_resume
+  c_start c_start p_steer p_steer
+  c_start c_start p_steer stop_c
+  c_start c_start p_steer stop_room
+  c_start c_start stop_c c_pause
+  c_start c_start stop_c c_start
+  c_start c_start stop_c p_end
+  c_start c_start stop_c p_pause
+  c_start c_start stop_c p_recovery
+  c_start c_start stop_c p_report
+  c_start c_start stop_c p_resume
+  c_start c_start stop_c p_steer
+  c_start c_start stop_c stop_c
+  c_start c_start stop_c stop_room
+  c_start c_start stop_room c_pause
+  c_start c_start stop_room c_start
+  c_start c_start stop_room p_end
+  c_start c_start stop_room p_pause
+  c_start c_start stop_room p_recovery
+  c_start c_start stop_room p_report
+  c_start c_start stop_room p_resume
+  c_start c_start stop_room p_steer
+  c_start c_start stop_room stop_c
+  c_start c_start stop_room stop_room
+  c_start p_end c_pause c_pause
+  c_start p_end c_pause c_start
+  c_start p_end c_pause p_end
+  c_start p_end c_pause p_pause
+  c_start p_end c_pause p_recovery
+  c_start p_end c_pause p_report
+  c_start p_end c_pause p_resume
+  c_start p_end c_pause p_steer
+  c_start p_end c_pause stop_c
+  c_start p_end c_pause stop_room
+  c_start p_end c_start c_pause
+  c_start p_end c_start c_start
+  c_start p_end c_start p_end
+  c_start p_end c_start p_pause
+  c_start p_end c_start p_recovery
+  c_start p_end c_start p_report
+  c_start p_end c_start p_resume
+  c_start p_end c_start p_steer
+  c_start p_end c_start stop_c
+  c_start p_end c_start stop_room
+  c_start p_end p_end
+  c_start p_end p_pause
+  c_start p_end p_recovery
+  c_start p_end p_report
+  c_start p_end p_resume
+  c_start p_end p_steer
+  c_start p_end stop_c
+  c_start p_end stop_room c_pause
+  c_start p_end stop_room c_start
+  c_start p_end stop_room p_end
+  c_start p_end stop_room p_pause
+  c_start p_end stop_room p_recovery
+  c_start p_end stop_room p_report
+  c_start p_end stop_room p_resume
+  c_start p_end stop_room p_steer
+  c_start p_end stop_room stop_c
+  c_start p_end stop_room stop_room
+  c_start p_pause c_pause c_pause
+  c_start p_pause c_pause c_start
+  c_start p_pause c_pause p_end
+  c_start p_pause c_pause p_pause
+  c_start p_pause c_pause p_recovery
+  c_start p_pause c_pause p_report
+  c_start p_pause c_pause p_resume
+  c_start p_pause c_pause p_steer
+  c_start p_pause c_pause stop_c
+  c_start p_pause c_pause stop_room
+  c_start p_pause c_start
+  c_start p_pause p_end c_pause
+  c_start p_pause p_end c_start
+  c_start p_pause p_end p_end
+  c_start p_pause p_end p_pause
+  c_start p_pause p_end p_recovery
+  c_start p_pause p_end p_report
+  c_start p_pause p_end p_resume
+  c_start p_pause p_end p_steer
+  c_start p_pause p_end stop_c
+  c_start p_pause p_end stop_room
+  c_start p_pause p_pause
+  c_start p_pause p_recovery
+  c_start p_pause p_report
+  c_start p_pause p_resume c_pause
+  c_start p_pause p_resume c_start
+  c_start p_pause p_resume p_end
+  c_start p_pause p_resume p_pause
+  c_start p_pause p_resume p_recovery
+  c_start p_pause p_resume p_report
+  c_start p_pause p_resume p_resume
+  c_start p_pause p_resume p_steer
+  c_start p_pause p_resume stop_c
+  c_start p_pause p_resume stop_room
+  c_start p_pause p_steer
+  c_start p_pause stop_c c_pause
+  c_start p_pause stop_c c_start
+  c_start p_pause stop_c p_end
+  c_start p_pause stop_c p_pause
+  c_start p_pause stop_c p_recovery
+  c_start p_pause stop_c p_report
+  c_start p_pause stop_c p_resume
+  c_start p_pause stop_c p_steer
+  c_start p_pause stop_c stop_c
+  c_start p_pause stop_c stop_room
+  c_start p_pause stop_room c_pause
+  c_start p_pause stop_room c_start
+  c_start p_pause stop_room p_end
+  c_start p_pause stop_room p_pause
+  c_start p_pause stop_room p_recovery
+  c_start p_pause stop_room p_report
+  c_start p_pause stop_room p_resume
+  c_start p_pause stop_room p_steer
+  c_start p_pause stop_room stop_c
+  c_start p_pause stop_room stop_room
+  c_start p_recovery c_pause c_pause
+  c_start p_recovery c_pause c_start
+  c_start p_recovery c_pause p_end
+  c_start p_recovery c_pause p_pause
+  c_start p_recovery c_pause p_recovery
+  c_start p_recovery c_pause p_report
+  c_start p_recovery c_pause p_resume
+  c_start p_recovery c_pause p_steer
+  c_start p_recovery c_pause stop_c
+  c_start p_recovery c_pause stop_room
+  c_start p_recovery c_start
+  c_start p_recovery p_end c_pause
+  c_start p_recovery p_end c_start
+  c_start p_recovery p_end p_end
+  c_start p_recovery p_end p_pause
+  c_start p_recovery p_end p_recovery
+  c_start p_recovery p_end p_report
+  c_start p_recovery p_end p_resume
+  c_start p_recovery p_end p_steer
+  c_start p_recovery p_end stop_c
+  c_start p_recovery p_end stop_room
+  c_start p_recovery p_pause
+  c_start p_recovery p_recovery
+  c_start p_recovery p_report
+  c_start p_recovery p_resume c_pause
+  c_start p_recovery p_resume c_start
+  c_start p_recovery p_resume p_end
+  c_start p_recovery p_resume p_pause
+  c_start p_recovery p_resume p_recovery
+  c_start p_recovery p_resume p_report
+  c_start p_recovery p_resume p_resume
+  c_start p_recovery p_resume p_steer
+  c_start p_recovery p_resume stop_c
+  c_start p_recovery p_resume stop_room
+  c_start p_recovery p_steer
+  c_start p_recovery stop_c c_pause
+  c_start p_recovery stop_c c_start
+  c_start p_recovery stop_c p_end
+  c_start p_recovery stop_c p_pause
+  c_start p_recovery stop_c p_recovery
+  c_start p_recovery stop_c p_report
+  c_start p_recovery stop_c p_resume
+  c_start p_recovery stop_c p_steer
+  c_start p_recovery stop_c stop_c
+  c_start p_recovery stop_c stop_room
+  c_start p_recovery stop_room c_pause
+  c_start p_recovery stop_room c_start
+  c_start p_recovery stop_room p_end
+  c_start p_recovery stop_room p_pause
+  c_start p_recovery stop_room p_recovery
+  c_start p_recovery stop_room p_report
+  c_start p_recovery stop_room p_resume
+  c_start p_recovery stop_room p_steer
+  c_start p_recovery stop_room stop_c
+  c_start p_recovery stop_room stop_room
+  c_start p_report c_pause c_pause
+  c_start p_report c_pause c_start
+  c_start p_report c_pause p_end
+  c_start p_report c_pause p_pause
+  c_start p_report c_pause p_recovery
+  c_start p_report c_pause p_report
+  c_start p_report c_pause p_resume
+  c_start p_report c_pause p_steer
+  c_start p_report c_pause stop_c
+  c_start p_report c_pause stop_room
+  c_start p_report c_start c_pause
+  c_start p_report c_start c_start
+  c_start p_report c_start p_end
+  c_start p_report c_start p_pause
+  c_start p_report c_start p_recovery
+  c_start p_report c_start p_report
+  c_start p_report c_start p_resume
+  c_start p_report c_start p_steer
+  c_start p_report c_start stop_c
+  c_start p_report c_start stop_room
+  c_start p_report p_end c_pause
+  c_start p_report p_end c_start
+  c_start p_report p_end p_end
+  c_start p_report p_end p_pause
+  c_start p_report p_end p_recovery
+  c_start p_report p_end p_report
+  c_start p_report p_end p_resume
+  c_start p_report p_end p_steer
+  c_start p_report p_end stop_c
+  c_start p_report p_end stop_room
+  c_start p_report p_pause c_pause
+  c_start p_report p_pause c_start
+  c_start p_report p_pause p_end
+  c_start p_report p_pause p_pause
+  c_start p_report p_pause p_recovery
+  c_start p_report p_pause p_report
+  c_start p_report p_pause p_resume
+  c_start p_report p_pause p_steer
+  c_start p_report p_pause stop_c
+  c_start p_report p_pause stop_room
+  c_start p_report p_recovery c_pause
+  c_start p_report p_recovery c_start
+  c_start p_report p_recovery p_end
+  c_start p_report p_recovery p_pause
+  c_start p_report p_recovery p_recovery
+  c_start p_report p_recovery p_report
+  c_start p_report p_recovery p_resume
+  c_start p_report p_recovery p_steer
+  c_start p_report p_recovery stop_c
+  c_start p_report p_recovery stop_room
+  c_start p_report p_report
+  c_start p_report p_resume
+  c_start p_report p_steer
+  c_start p_report stop_c c_pause
+  c_start p_report stop_c c_start
+  c_start p_report stop_c p_end
+  c_start p_report stop_c p_pause
+  c_start p_report stop_c p_recovery
+  c_start p_report stop_c p_report
+  c_start p_report stop_c p_resume
+  c_start p_report stop_c p_steer
+  c_start p_report stop_c stop_c
+  c_start p_report stop_c stop_room
+  c_start p_report stop_room
+  c_start p_resume
+  c_start p_steer c_pause c_pause
+  c_start p_steer c_pause c_start
+  c_start p_steer c_pause p_end
+  c_start p_steer c_pause p_pause
+  c_start p_steer c_pause p_recovery
+  c_start p_steer c_pause p_report
+  c_start p_steer c_pause p_resume
+  c_start p_steer c_pause p_steer
+  c_start p_steer c_pause stop_c
+  c_start p_steer c_pause stop_room
+  c_start p_steer c_start c_pause
+  c_start p_steer c_start c_start
+  c_start p_steer c_start p_end
+  c_start p_steer c_start p_pause
+  c_start p_steer c_start p_recovery
+  c_start p_steer c_start p_report
+  c_start p_steer c_start p_resume
+  c_start p_steer c_start p_steer
+  c_start p_steer c_start stop_c
+  c_start p_steer c_start stop_room
+  c_start p_steer p_end c_pause
+  c_start p_steer p_end c_start
+  c_start p_steer p_end p_end
+  c_start p_steer p_end p_pause
+  c_start p_steer p_end p_recovery
+  c_start p_steer p_end p_report
+  c_start p_steer p_end p_resume
+  c_start p_steer p_end p_steer
+  c_start p_steer p_end stop_c
+  c_start p_steer p_end stop_room
+  c_start p_steer p_pause c_pause
+  c_start p_steer p_pause c_start
+  c_start p_steer p_pause p_end
+  c_start p_steer p_pause p_pause
+  c_start p_steer p_pause p_recovery
+  c_start p_steer p_pause p_report
+  c_start p_steer p_pause p_resume
+  c_start p_steer p_pause p_steer
+  c_start p_steer p_pause stop_c
+  c_start p_steer p_pause stop_room
+  c_start p_steer p_recovery c_pause
+  c_start p_steer p_recovery c_start
+  c_start p_steer p_recovery p_end
+  c_start p_steer p_recovery p_pause
+  c_start p_steer p_recovery p_recovery
+  c_start p_steer p_recovery p_report
+  c_start p_steer p_recovery p_resume
+  c_start p_steer p_recovery p_steer
+  c_start p_steer p_recovery stop_c
+  c_start p_steer p_recovery stop_room
+  c_start p_steer p_report c_pause
+  c_start p_steer p_report c_start
+  c_start p_steer p_report p_end
+  c_start p_steer p_report p_pause
+  c_start p_steer p_report p_recovery
+  c_start p_steer p_report p_report
+  c_start p_steer p_report p_resume
+  c_start p_steer p_report p_steer
+  c_start p_steer p_report stop_c
+  c_start p_steer p_report stop_room
+  c_start p_steer p_resume
+  c_start p_steer p_steer
+  c_start p_steer stop_c c_pause
+  c_start p_steer stop_c c_start
+  c_start p_steer stop_c p_end
+  c_start p_steer stop_c p_pause
+  c_start p_steer stop_c p_recovery
+  c_start p_steer stop_c p_report
+  c_start p_steer stop_c p_resume
+  c_start p_steer stop_c p_steer
+  c_start p_steer stop_c stop_c
+  c_start p_steer stop_c stop_room
+  c_start p_steer stop_room c_pause
+  c_start p_steer stop_room c_start
+  c_start p_steer stop_room p_end
+  c_start p_steer stop_room p_pause
+  c_start p_steer stop_room p_recovery
+  c_start p_steer stop_room p_report
+  c_start p_steer stop_room p_resume
+  c_start p_steer stop_room p_steer
+  c_start p_steer stop_room stop_c
+  c_start p_steer stop_room stop_room
+  c_start stop_c c_pause
+  c_start stop_c c_start c_pause
+  c_start stop_c c_start c_start
+  c_start stop_c c_start p_end
+  c_start stop_c c_start p_pause
+  c_start stop_c c_start p_recovery
+  c_start stop_c c_start p_report
+  c_start stop_c c_start p_resume
+  c_start stop_c c_start p_steer
+  c_start stop_c c_start stop_c
+  c_start stop_c c_start stop_room
+  c_start stop_c p_end
+  c_start stop_c p_pause c_pause
+  c_start stop_c p_pause c_start
+  c_start stop_c p_pause p_end
+  c_start stop_c p_pause p_pause
+  c_start stop_c p_pause p_recovery
+  c_start stop_c p_pause p_report
+  c_start stop_c p_pause p_resume
+  c_start stop_c p_pause p_steer
+  c_start stop_c p_pause stop_c
+  c_start stop_c p_pause stop_room
+  c_start stop_c p_recovery c_pause
+  c_start stop_c p_recovery c_start
+  c_start stop_c p_recovery p_end
+  c_start stop_c p_recovery p_pause
+  c_start stop_c p_recovery p_recovery
+  c_start stop_c p_recovery p_report
+  c_start stop_c p_recovery p_resume
+  c_start stop_c p_recovery p_steer
+  c_start stop_c p_recovery stop_c
+  c_start stop_c p_recovery stop_room
+  c_start stop_c p_report
+  c_start stop_c p_resume
+  c_start stop_c p_steer c_pause
+  c_start stop_c p_steer c_start
+  c_start stop_c p_steer p_end
+  c_start stop_c p_steer p_pause
+  c_start stop_c p_steer p_recovery
+  c_start stop_c p_steer p_report
+  c_start stop_c p_steer p_resume
+  c_start stop_c p_steer p_steer
+  c_start stop_c p_steer stop_c
+  c_start stop_c p_steer stop_room
+  c_start stop_c stop_c
+  c_start stop_c stop_room
+  c_start stop_room c_pause
+  c_start stop_room c_start c_pause
+  c_start stop_room c_start c_start
+  c_start stop_room c_start p_end
+  c_start stop_room c_start p_pause
+  c_start stop_room c_start p_recovery
+  c_start stop_room c_start p_report
+  c_start stop_room c_start p_resume
+  c_start stop_room c_start p_steer
+  c_start stop_room c_start stop_c
+  c_start stop_room c_start stop_room
+  c_start stop_room p_end
+  c_start stop_room p_pause
+  c_start stop_room p_recovery
+  c_start stop_room p_report
+  c_start stop_room p_resume
+  c_start stop_room p_steer
+  c_start stop_room stop_c
+  c_start stop_room stop_room
+  c_pause
+  stop_room c_pause
+  stop_room c_start c_pause c_pause
+  stop_room c_start c_pause c_start
+  stop_room c_start c_pause p_end
+  stop_room c_start c_pause p_pause
+  stop_room c_start c_pause p_recovery
+  stop_room c_start c_pause p_report
+  stop_room c_start c_pause p_resume
+  stop_room c_start c_pause p_steer
+  stop_room c_start c_pause stop_c
+  stop_room c_start c_pause stop_room
+  stop_room c_start c_start c_pause
+  stop_room c_start c_start c_start
+  stop_room c_start c_start p_end
+  stop_room c_start c_start p_pause
+  stop_room c_start c_start p_recovery
+  stop_room c_start c_start p_report
+  stop_room c_start c_start p_resume
+  stop_room c_start c_start p_steer
+  stop_room c_start c_start stop_c
+  stop_room c_start c_start stop_room
+  stop_room c_start p_end
+  stop_room c_start p_pause
+  stop_room c_start p_recovery
+  stop_room c_start p_report
+  stop_room c_start p_resume
+  stop_room c_start p_steer
+  stop_room c_start stop_c
+  stop_room c_start stop_room c_pause
+  stop_room c_start stop_room c_start
+  stop_room c_start stop_room p_end
+  stop_room c_start stop_room p_pause
+  stop_room c_start stop_room p_recovery
+  stop_room c_start stop_room p_report
+  stop_room c_start stop_room p_resume
+  stop_room c_start stop_room p_steer
+  stop_room c_start stop_room stop_c
+  stop_room c_start stop_room stop_room
+  stop_room p_end
+  stop_room p_pause
+  stop_room p_recovery
+  stop_room p_report
+  stop_room p_resume
+  stop_room p_steer
+  stop_room stop_c
+  stop_room stop_room
+  stop_c
+  """
+
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
     Arca.Test.Actor.athanor!()
@@ -50,26 +1171,44 @@ defmodule Arca.WorkspaceStateOrdersTest do
     {:ok, actor: actor, daily: daily}
   end
 
-  for first <- @events do
-    @first first
-    test "every order of up to four events that begins with #{first}", %{actor: a, daily: d} do
-      for order <- orders(@first) do
-        run!(a, d, order)
-      end
+  describe "the minimum pair" do
+    test "a crew member's pause hides neither P's report nor its second report's refusal",
+         %{actor: a, daily: d} do
+      run!(a, d, [:c_start, :c_pause, :p_report, :p_report])
+    end
+
+    test "the person's steer opens a window a second report is admitted in, and the stop " <>
+           "keeps both",
+         %{actor: a, daily: d} do
+      run!(a, d, [:p_report, :p_steer, :p_report, :stop_room])
     end
   end
 
-  # Every order of up to four events whose first is `first`.
-  defp orders(first) do
-    Enum.flat_map(0..3, fn more -> Enum.map(tails(more), &[first | &1]) end)
+  for first <- @events do
+    @first first
+    test "the set's orders that begin with #{first}", %{actor: a, daily: d} do
+      for order <- orders(@first), do: run!(a, d, order)
+    end
   end
+
+  # The set's orders that begin with `first`.
+  defp orders(first) do
+    for line <- String.split(@set, "\n", trim: true),
+        order = Enum.map(String.split(line), &String.to_existing_atom/1),
+        hd(order) == first,
+        do: order
+  end
+
+  @doc false
+  # Every order of one to `depth` events, the whole enumeration the set
+  # was cut from: `every_order(4)` is its 11,110 orders.
+  def every_order(depth), do: Enum.flat_map(1..depth, &tails/1)
 
   defp tails(0), do: [[]]
   defp tails(n), do: for(event <- @events, tail <- tails(n - 1), do: [event | tail])
 
   defp run!(a, d, order) do
     {w, p} = open!(a, d)
-    before = length(reports(a))
 
     model = %{
       turns: %{p.id => %{who: :p, status: "running", ending: nil}},
@@ -86,10 +1225,14 @@ defmodule Arca.WorkspaceStateOrdersTest do
       expected = admitted(model, event)
       at = position(a, w)
       {answer, written} = act!(a, w, model, event)
-      model = if expected, do: step(model, event, at, written, answer), else: model
 
       assert admitted?(answer) == expected,
              "#{inspect(done)}: #{event} answered #{inspect(answer)}"
+
+      if event == :p_report and not expected,
+        do: assert(answer == refusal(model), "#{inspect(done)}: #{inspect(answer)}")
+
+      model = if expected, do: step(model, event, at, written, answer), else: model
 
       state = state(a, w)
       oracle = oracle(model)
@@ -98,7 +1241,7 @@ defmodule Arca.WorkspaceStateOrdersTest do
       if live?(model),
         do: refute(state == "stopped", "#{inspect(done)}: work can run and it reads Stopped")
 
-      assert length(reports(a)) - before == model.reports,
+      assert reported(a, w) == model.reports,
              "#{inspect(done)}: #{model.reports} reports and error endings, records differ"
 
       for {id, %{status: status, ending: ending}} <- model.turns do
@@ -221,6 +1364,17 @@ defmodule Arca.WorkspaceStateOrdersTest do
 
       :stop_c ->
         Enum.any?(crew(model), fn {_id, turn} -> turn.status in ~w(accepted running paused) end)
+    end
+  end
+
+  # The reason the model refuses P's report with: a running P already
+  # reported inside the window, a paused one is not running, and an ended
+  # one is not open.
+  defp refusal(model) do
+    case model.turns[model.p].status do
+      "running" -> {:error, :reported}
+      "paused" -> {:error, :not_running}
+      _ended -> {:error, :not_open}
     end
   end
 
@@ -366,6 +1520,18 @@ defmodule Arca.WorkspaceStateOrdersTest do
 
   defp ended(%{ended_as: nil}), do: nil
   defp ended(%{ended_as: ending, ended_seq: at}), do: {ending, at}
+
+  # The workspace thread's `workspace_report` records, read by the
+  # thread's own key, never the athanor's whole outbox.
+  defp reported(a, w) do
+    Arca.Repo.one(
+      from(r in Arca.Schemas.OutboxRecord,
+        where: r.athanor_id == ^a.athanor_id and r.kind == "workspace_report",
+        where: r.source_kind == "thread" and r.source_id == ^w.id,
+        select: count()
+      )
+    )
+  end
 
   # The workspace thread's highest `seq`.
   defp position(a, w) do
