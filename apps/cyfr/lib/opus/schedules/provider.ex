@@ -507,7 +507,7 @@ defmodule Opus.Schedules.Provider do
          {:schedule, {:ok, schedule}} <- {:schedule, schedule(ctx, id)},
          :ok <- Arca.CronSchedule.as_read(schedule, args["definition"]),
          {:ok, timing} <- timing(args, schedule),
-         {:ok, missed} <- named_missed_runs(args, schedule),
+         {:ok, missed} <- missed_runs(args, schedule),
          {:ok, line} <- aqua_update(writer, schedule, args) do
       update_attrs = Map.merge(missed, timing)
 
@@ -892,16 +892,6 @@ defmodule Opus.Schedules.Provider do
 
   defp target_input(args) do
     with :ok <- no_other_agent(args["reference"]), do: call_input(args["input"])
-  end
-
-  # An update's missed-run policy: only what it names is written, over the
-  # policy of the row it read, which the store holds to the definition the
-  # update names (`Arca.CronSchedule.update/4`); naming neither writes
-  # neither column.
-  defp named_missed_runs(args, schedule) do
-    if Map.has_key?(args, "missed_runs") or Map.has_key?(args, "catch_up_limit"),
-      do: missed_runs(args, schedule),
-      else: {:ok, %{}}
   end
 
   # A schedule by id or name: a feed's id or name, or one a feed shares
