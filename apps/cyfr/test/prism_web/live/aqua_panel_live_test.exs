@@ -3922,6 +3922,29 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A row drawn before its person's admission ended: the press says they
+    # are no longer listed, opens nothing, and the list is read again.
+    test "Message on a person whose admission ended since the list was drawn says so and the row leaves",
+         %{conn: conn, user: user} do
+      who = test_user(%{name: "Lee #{System.unique_integer([:positive])}"})
+      Sanctum.Test.People.admit!(who.user_id)
+      name = Sanctum.Tenancy.Users.public_name(instance(), who.user_id)
+      button = ~s(#aqua-panel-people button[title="Message #{name}"])
+      {panel, _html} = open_panel(desktop!(conn))
+      assert has_element?(panel, button, name)
+
+      {:ok, row} = Sanctum.Tenancy.Users.get(instance(), who.user_id)
+      {:ok, _denied} = Sanctum.Tenancy.Users.deny(instance(), row)
+
+      panel |> element(button) |> render_click()
+      assert has_element?(panel, "#aqua-panel-error", "That person is no longer listed here.")
+      refute has_element?(panel, button)
+      {:ok, threads} = Sanctum.SharedThreads.list(instance(), user.user_id)
+      refute Enum.any?(threads, &(&1.kind == "pair"))
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "a refused pair, a thread the person does not sit in and a name that is no name each say so",
          %{conn: conn, user: user} do
       stranger = test_user()

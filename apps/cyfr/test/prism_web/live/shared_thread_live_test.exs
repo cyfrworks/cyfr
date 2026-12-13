@@ -350,6 +350,29 @@ defmodule PrismWeb.SharedThreadLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  # A name that depends on others is read again when any of them
+  # changes: another thread renamed to this one's title, and the pane's
+  # title and composer tell it apart as the panel's list does.
+  test "another thread renamed to this one's title: the pane's title and composer read its name again",
+       %{conn: conn, alice: alice, thread: thread} do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, other} = SharedThreads.create(instance, alice.user_id, "Other")
+    {_panel, pane} = panel!(conn, alice, thread.id)
+    assert has_element?(pane, "#shared-title", thread.title)
+
+    {:ok, _} = SharedThreads.rename(instance, alice.user_id, other.id, thread.title)
+    {:ok, %{name: name}} = SharedThreads.get(instance, alice.user_id, thread.id)
+    refute name == thread.title
+
+    wait_until(
+      fn -> has_element?(pane, "#shared-title", name) end,
+      5_000,
+      "the pane's title read again"
+    )
+
+    assert has_element?(pane, ~s(#shared-input[aria-label="Write to #{name}"]))
+  end
+
   test "the header lists the people and invitations, and any of them adds by name, removes, withdraws, renames and makes an invitation link",
        %{conn: conn, alice: alice, bob: bob, thread: thread} do
     carol = test_user()
@@ -500,6 +523,8 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     # What a pair is reads without a hover, where it is opened.
     assert has_element?(pane, "#shared-pair-note", PrismWeb.SharedThreadLive.dm_note())
+    # A keyboard reaches it: the box it sits over names it as its description.
+    assert has_element?(pane, ~s(#shared-input[aria-describedby="shared-pair-note"]))
 
     refute has_element?(pane, "#shared-people button")
 

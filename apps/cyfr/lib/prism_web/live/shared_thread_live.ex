@@ -393,6 +393,14 @@ defmodule PrismWeb.SharedThreadLive do
       ),
       do: {:noreply, load_thread(socket)}
 
+  # Another thread changed: this one's name may depend on it (two of one
+  # title are told apart by their people and day), so it is read again.
+  def handle_info(
+        %Cyfr.Bus.SharedThreadChanged{kind: :changed},
+        %{assigns: %{thread: %{}}} = socket
+      ),
+      do: {:noreply, reread_name(socket)}
+
   def handle_info(%Cyfr.Bus.SharedThreadChanged{}, socket), do: {:noreply, socket}
 
   def handle_info(msg, socket) do
@@ -419,6 +427,13 @@ defmodule PrismWeb.SharedThreadLive do
 
       {:error, _missing} ->
         socket |> assign(:thread, nil) |> assign(:gone, "You are no longer in this thread.")
+    end
+  end
+
+  defp reread_name(socket) do
+    case call(socket, "shared_thread/get", %{}) do
+      {:ok, %{name: name}} -> update(socket, :thread, &%{&1 | name: name})
+      {:error, _unread} -> socket
     end
   end
 
@@ -1083,6 +1098,7 @@ defmodule PrismWeb.SharedThreadLive do
             rows="1"
             placeholder={"Write to " <> title(@thread)}
             aria-label={"Write to " <> title(@thread)}
+            aria-describedby={@thread.kind == "pair" && "shared-pair-note"}
             class="max-h-40 flex-1 resize-none overflow-y-auto rounded-md border border-gray-700 bg-gray-950 px-3 py-1.5 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:outline-none"
           >{@input}</textarea>
           <button

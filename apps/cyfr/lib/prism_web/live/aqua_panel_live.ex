@@ -1218,6 +1218,11 @@ defmodule PrismWeb.AquaPanelLive do
       nil ->
         {:noreply, assign(socket, :error, "That person is no longer listed here.")}
 
+      # Drawn before their admission ended: the list is read again.
+      {:error, {:shared_thread, :not_admitted}} ->
+        {:noreply,
+         socket |> read_people() |> assign(:error, "That person is no longer listed here.")}
+
       {:error, reason} ->
         {:noreply, assign(socket, :error, "Could not open a pair: #{error_message(reason)}")}
     end
