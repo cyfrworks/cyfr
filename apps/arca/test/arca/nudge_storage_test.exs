@@ -688,7 +688,7 @@ defmodule Arca.NudgeStorageTest do
       assert {:ok, %{joined: false}} = nudge(actor, moved, held)
     end
 
-    test "a paused turn is paused on an uncertain step: it waits for its person, whom a timer never stands in for, and a nudge never joins it, the thread reading stopped",
+    test "a paused turn is paused on an uncertain step: it waits for its person, whom a timer never stands in for, and a nudge never joins it",
          %{actor: actor, daily: daily, held: held} do
       held_back = at_rest!(actor, daily)
       other = running!(actor, held_back)
@@ -702,9 +702,8 @@ defmodule Arca.NudgeStorageTest do
           Map.merge(@grant, %{fence: other.fence, step_id: call.id, generation: 0})
         )
 
-      # The pause leaves the thread stopped, which no nudge is for.
       :ok = aged!(actor)
-      assert {:error, {:workspace_state, "stopped"}} = nudge(actor, held_back, held)
+      assert {:error, :busy} = nudge(actor, held_back, held)
       assert nudges(actor, held_back.id) == []
     end
 
