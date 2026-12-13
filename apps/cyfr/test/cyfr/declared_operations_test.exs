@@ -17,7 +17,8 @@ defmodule Cyfr.DeclaredOperationsTest do
   @seed String.duplicate("A", 43)
 
   # Every action that can ask the person for a fresh confirmation, as its
-  # call sites open one (`Sanctum.Consent.Authz.confirm/3` and `check/3`).
+  # call sites open one (`Sanctum.Consent.Authz.confirm/3` and `check/3`):
+  # the sites decide it, not the declarations, so they are named here.
   @confirmed ~w(
     vault.create vault.rotate vault.rebind vault.authorize oauth.set_client
     key.create key.rotate key.reenable webhook.create webhook.rotate webhook.reenable
@@ -25,6 +26,22 @@ defmodule Cyfr.DeclaredOperationsTest do
     pairing.remove pairing.approve pairing.allow_again
     programs.create programs.update programs.delete programs.remove_disk
     door.mark_admin door.clear_admin question.answer question.set
+  )
+
+  # The acts a tincture may request that declare no words yet: their card
+  # shows their values open under one plain line. Each slice that writes
+  # an owner's words strikes its own rows; the list only shrinks, and a
+  # new requestable act declares words before it is requested.
+  @requestable_unworded ~w(
+    aqua.create aqua.delete aqua.reset aqua.skill_create aqua.skill_delete aqua.skill_file
+    aqua.skill_update aqua.update browser.turn_off confirmation.cancel confirmation.confirm
+    entry.deprecate entry.push entry.yank feed.bind feed.remove layout.arrange layout.edit
+    notes.forget notes.keep notes.pin oauth.delete_client pairing.renew pairing.resolve
+    registry.members_add registry.members_remove registry.members_update registry.report
+    registry.tokens_revoke schedule.create schedule.update session.end session.name
+    share.revoke share.set_caps shared_thread.pair thread.aloud thread.archive thread.attach
+    thread.delete thread.discard thread.send thread.stop thread.tags thread.today vault.rename
+    vault.revoke vault.set_default workspace.open
   )
 
   defp operation(tool, action) do
@@ -35,14 +52,42 @@ defmodule Cyfr.DeclaredOperationsTest do
   end
 
   describe "the declared operations" do
-    test "each that can ask a confirmation declares what a person reads of it, and no other" do
-      worded =
+    test "each a person is asked about on CYFR's card declares what they read of it" do
+      operations =
         for {tool, {_provider, %{operations: operations}}} <- Sanctum.Catalog.operations(),
-            %Prima.Operation{words: %{}} = op <- operations,
-            do: "#{tool}.#{op.action}"
+            op <- operations,
+            into: %{},
+            do: {"#{tool}.#{op.action}", op}
 
-      assert length(@confirmed) == 25
-      assert Enum.sort(worded) == Enum.sort(@confirmed)
+      for name <- @confirmed do
+        assert %Prima.Operation{words: %{}} = operations[name], name
+      end
+
+      # A tincture's request whose owner describes it, and an act the
+      # command line asks about before it destroys, are drawn in their
+      # words: the declaration refuses either without them.
+      described =
+        for {name, %Prima.Operation{} = op} <- operations,
+            op.describe != nil or op.destroys != nil,
+            do: {name, op}
+
+      assert Enum.any?(described, fn {name, _op} -> name == "file.accept" end)
+
+      for {name, op} <- described do
+        assert %{title: _, sentence: _} = op.words, name
+      end
+    end
+
+    test "a tincture may request an act that declares no words only from the list that shrinks" do
+      unworded =
+        for {tool, {_provider, %{operations: operations}}} <- Sanctum.Catalog.operations(),
+            %Prima.Operation{words: nil} = op <- operations,
+            name = "#{tool}.#{op.action}",
+            Compendium.Tincture.Rules.request_operation(name) == :ok,
+            do: name
+
+      assert Enum.sort(unworded) == Enum.sort(@requestable_unworded)
+      assert length(@requestable_unworded) == 49
     end
 
     test "no mcp_servers operation is on the table: a program's are the programs tool's" do

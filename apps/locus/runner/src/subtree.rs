@@ -82,6 +82,11 @@ impl Stop {
         self.0.send_replace(true);
     }
 
+    /// Whether the signal is given.
+    pub fn is_stopped(&self) -> bool {
+        *self.0.borrow()
+    }
+
     /// Wait until the signal is given.
     pub async fn stopped(&self) {
         let mut given = self.0.subscribe();

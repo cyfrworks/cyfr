@@ -1245,12 +1245,19 @@ fn a_call_its_guest_drops_stops_its_child_which_closes_abandoned_before_its_pare
 fn a_parent_stopped_while_its_child_runs_stops_the_child_which_closes_abandoned() {
     let mut service = Service::start();
     let mut job = probe("in-turn", json!({"ops": [run("spin", &json!({}))]}));
-    // Long enough for the parent's compile on a loaded host, which its
-    // budget counts.
     job.timeout_ms = 8_000;
     let mut child = child(&job, "spin", json!({}));
     child.timeout_ms = 120_000;
-    service.assign(&job, admitting(vec![child.clone()]));
+    // A budget counts its reagent's fetch and compile, which a loaded host
+    // can stretch past the parent's: the runner keeps the probe's compile
+    // from a run before, so the parent's budget is its run's alone and
+    // ends while its child runs.
+    let warm = job
+        .child(PROBE, &call(&function("echo"), json!({"text": ""})))
+        .bound(json!({}));
+    service.assign(&warm, admitting(vec![child.clone()]));
+    assert_eq!(service.frame(SOON)["clean"], json!(true));
+    support::assign_next(&mut service, &warm, &job);
     let stopped = waited(Duration::from_secs(40), || {
         calls(&service, "fail", &child).first().cloned()
     });
@@ -1827,6 +1834,169 @@ fn a_child_past_the_attempts_one_exit_names_is_not_started_and_is_given_back() {
     );
 }
 
+/// A runner served in this process on `parent`'s relay, as the loop hands
+/// it a launch, its relay's calls answered by `standard` and recorded in
+/// `calls`, the probe's compile kept: the runner, its relay and the reading
+/// end of its control channel, which ends once every runner is dropped.
+async fn here(
+    parent: &Job,
+    calls: Arc<Mutex<Vec<support::Call>>>,
+) -> (
+    cyfr_runner::attempt::Runner,
+    cyfr_runner::relay::Relay,
+    tokio::io::DuplexStream,
+) {
+    let engine = cyfr_runner::engine::Engine::new().expect("an engine");
+    engine
+        .compile(&parent.digest(), parent.reagent.clone())
+        .await
+        .expect("the probe compiles");
+    let (up, down) = std::os::unix::net::UnixStream::pair().expect("a pair");
+    down.set_nonblocking(true).expect("nonblocking");
+    let (from, to) = tokio::net::UnixStream::from_std(down)
+        .expect("a stream")
+        .into_split();
+    let relay = cyfr_runner::relay::Relay::start(from, to);
+    let served = parent.clone();
+    std::thread::Builder::new()
+        .stack_size(64 * 1024 * 1024)
+        .spawn(move || support::relay(up, served, Box::new(standard), calls))
+        .expect("the service end");
+    relay
+        .bind(&parent.attempt)
+        .await
+        .expect("the parent's attempt");
+    let (write, read) = tokio::io::duplex(1 << 22);
+    let runner = cyfr_runner::attempt::Runner {
+        engine,
+        relay: relay.clone(),
+        control: control::Writer::start(write),
+        runner_id: support::RUNNER.into(),
+        boot: support::BOOT.into(),
+        tree: cyfr_runner::subtree::Tree::unserved(&parent.athanor, &parent.execution_id),
+    };
+    (runner, relay, read)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_child_whose_stop_is_given_before_it_starts_runs_nothing_and_closes_cancelled() {
+    // Its parent stopped after its admission handed it to the loop and
+    // before the loop launched it: nothing of the child reaches CYFR or
+    // the service but its close, which says it was cancelled. Its guest
+    // would call a tool at once, its compile kept.
+    use tokio::io::AsyncReadExt as _;
+    let parent = Job::new(PROBE, "{}");
+    let kid = child(
+        &parent,
+        "in-turn",
+        json!({"ops": [tool("entry", "search", &json!({}))]}),
+    );
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let (runner, relay, mut read) = here(&parent, calls.clone()).await;
+    let token = kid.token();
+    let mut assignment = cyfr_runner::assignment::read(&token).expect("an assignment");
+    assignment.parent_execution_id = Some(parent.execution_id.clone());
+    assignment.root_execution_id = parent.execution_id.clone();
+    let start = cyfr_runner::attempt::Start {
+        token: token.into(),
+        assignment,
+        input: kid.input.clone().into(),
+        keys: kid.keys(),
+        child: true,
+    };
+    parent.family.lock().expect("the family").push(kid.clone());
+    assert!(relay.admit(&kid.attempt).await);
+    let stop = cyfr_runner::subtree::Stop::new();
+    stop.stop();
+    let (ended, _answer) = cyfr_runner::attempt::run(start, runner, stop).await;
+    assert!(ended.closed);
+    // Every control line the attempt wrote, once its runner is dropped.
+    let mut lines = String::new();
+    read.read_to_string(&mut lines)
+        .await
+        .expect("the control lines");
+    let named: Vec<&str> = lines
+        .lines()
+        .filter(|line| line.contains(&kid.execution_id))
+        .collect();
+    assert!(named.is_empty(), "the child announced itself: {named:?}");
+    // Its close is answered after every call it posted before it.
+    let calls = calls.lock().expect("the calls").clone();
+    let of_kid: Vec<&support::Call> = calls
+        .iter()
+        .filter(|call| call.attempt == kid.attempt)
+        .collect();
+    let ops: Vec<&str> = of_kid.iter().map(|call| call.op.as_str()).collect();
+    assert_eq!(ops, ["fail"], "the child reached CYFR");
+    assert_eq!(of_kid[0].args["outcome"]["error"], words::CANCELLED);
+    assert_eq!(of_kid[0].args["outcome"]["abandoned"], json!(true));
+}
+
+#[tokio::test]
+async fn a_call_its_guest_posts_once_its_attempts_stop_is_given_is_not_sent() {
+    // A stop given while the guest runs: its next call is answered as
+    // stopped, which ends its run, and never reaches CYFR; the runner's
+    // own calls, its close among them, still go.
+    let parent = Job::new(PROBE, "{}");
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let (runner, _relay, _read) = here(&parent, calls.clone()).await;
+    let stop = cyfr_runner::subtree::Stop::new();
+    let host = cyfr_runner::attempt::Host::new(
+        cyfr_runner::host::Caller {
+            keys: parent.keys(),
+            boot: support::BOOT.to_owned(),
+            runner: support::RUNNER.to_owned(),
+            member: parent.member.clone(),
+        },
+        runner.relay.clone(),
+        runner.control.clone(),
+        stop.clone(),
+    );
+    let budget = cyfr_runner::budget::Budget::new();
+    let ticket = || cyfr_runner::imports::Ticket {
+        permit: budget.permit(false).expect("a permit"),
+        room: budget.room(0).expect("a room"),
+        opening: Arc::new(tokio::sync::Mutex::new(())),
+    };
+    let tool = |text: &str| {
+        cyfr_runner::imports::args([
+            ("name", json!("entry")),
+            ("action", json!("search")),
+            ("args", json!(text)),
+        ])
+    };
+    let (before, _opening) = host.post("tool_call", tool("before"), &ticket()).await;
+    assert_ne!(before, cyfr_runner::host::Outcome::Stopped);
+    stop.stop();
+    let (after, _opening) = host.post("tool_call", tool("after"), &ticket()).await;
+    assert_eq!(after, cyfr_runner::host::Outcome::Stopped);
+    assert!(
+        cyfr_runner::imports::ended("tool_call", &after)
+            .expect_err("the run ends")
+            .is::<cyfr_runner::imports::Stopped>()
+    );
+    // The runner's own call after it is answered, so CYFR has read every
+    // call posted before it; the stopped one is not named uncertain.
+    let renewed = host
+        .call(
+            "renew",
+            cyfr_runner::imports::args([("attempts", json!([parent.attempt]))]),
+        )
+        .await;
+    assert!(
+        matches!(renewed, cyfr_runner::host::Outcome::Answered(_)),
+        "{renewed:?}"
+    );
+    let ops: Vec<String> = calls
+        .lock()
+        .expect("the calls")
+        .iter()
+        .map(|call| format!("{} {}", call.op, call.args["args"].as_str().unwrap_or("")))
+        .collect();
+    assert_eq!(ops, ["tool_call before", "renew "], "{ops:?}");
+    assert_eq!(host.uncertain().await, json!([]));
+}
+
 // ============================================================================
 // A child's frame
 // ============================================================================
@@ -1835,6 +2005,7 @@ fn a_child_past_the_attempts_one_exit_names_is_not_started_and_is_given_back() {
 /// `writer` and its relay's calls answered by `script` on a thread of the
 /// service end's, each recorded in `calls`: the runner's exit status.
 async fn serve_here<W>(
+    engine: Arc<cyfr_runner::engine::Engine>,
     job: &Job,
     script: support::Script,
     calls: Arc<Mutex<Vec<support::Call>>>,
@@ -1868,7 +2039,7 @@ where
     };
     cyfr_runner::subtree::serve(
         environment,
-        cyfr_runner::engine::Engine::new().expect("an engine"),
+        engine,
         Lines::new(read),
         Writer::start(writer),
         Some(relay),
@@ -1914,6 +2085,7 @@ async fn a_child_whose_frame_is_not_written_runs_nothing_and_is_given_back() {
     let child = child(&parent, "echo", json!({"text": "x"}));
     let calls = Arc::new(Mutex::new(Vec::new()));
     let status = serve_here(
+        cyfr_runner::engine::Engine::new().expect("an engine"),
         &parent,
         admitting(vec![child.clone()]),
         calls.clone(),
@@ -2012,6 +2184,15 @@ async fn a_parent_stopped_while_its_childs_frame_is_written_runs_nothing_of_the_
     );
     parent.timeout_ms = 8_000;
     let child = child(&parent, "echo", json!({"text": "x"}));
+    // A budget counts its reagent's fetch and compile, which a loaded host
+    // can stretch past the parent's: the probe's compile is kept before
+    // the parent starts, so its budget is its run's alone and ends while
+    // its child's frame is held.
+    let engine = cyfr_runner::engine::Engine::new().expect("an engine");
+    engine
+        .compile(&parent.digest(), parent.reagent.clone())
+        .await
+        .expect("the probe compiles");
     let calls = Arc::new(Mutex::new(Vec::new()));
     let written = Arc::new(Mutex::new(Vec::new()));
     let watched = calls.clone();
@@ -2024,6 +2205,7 @@ async fn a_parent_stopped_while_its_childs_frame_is_written_runs_nothing_of_the_
             .any(|call: &support::Call| call.attempt == parent_attempt && call.op == "fail")
     };
     let status = serve_here(
+        engine,
         &parent,
         admitting(vec![child.clone()]),
         calls.clone(),
@@ -2040,7 +2222,7 @@ async fn a_parent_stopped_while_its_childs_frame_is_written_runs_nothing_of_the_
     let ops: Vec<&str> = calls.iter().map(|call| call.op.as_str()).collect();
     assert!(
         ops.contains(&"admit_child"),
-        "the child was admitted: {ops:?}; the parent's fail: {:?}",
+        "the parent never asked for its child: {ops:?}; the parent's fail: {:?}",
         calls
             .iter()
             .filter(|call| call.attempt == parent.attempt && call.op == "fail")

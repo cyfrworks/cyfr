@@ -199,6 +199,63 @@ defmodule Prima.OperationTest do
     end
   end
 
+  test "describe is {module, function}, declared with words, and absent from the views" do
+    words = %{title: "Accept the files", sentence: "A copy lands in the folder."}
+    args = [Prima.Arg.new("offer_id", :string, required: true)]
+    op = Operation.new("file", "accept", "Accept", args, kind: :write, planes: [:external])
+
+    described =
+      Operation.new("file", "accept", "Accept", args,
+        kind: :write,
+        planes: [:external],
+        words: words,
+        describe: {__MODULE__, :described}
+      )
+
+    assert described.describe == {__MODULE__, :described}
+    assert Operation.tool([described]).annotations == Operation.tool([op]).annotations
+    assert Operation.tool([described]).input_schema == Operation.tool([op]).input_schema
+
+    assert_raise ArgumentError, ~r/declares its words/, fn ->
+      Operation.tool([%{described | words: nil}])
+    end
+
+    for bad <- [__MODULE__, {__MODULE__, "described"}, {"Mod", :described}] do
+      assert_raise ArgumentError, ~r/describe must be/, fn ->
+        Operation.tool([%{described | describe: bad}])
+      end
+    end
+  end
+
+  test "destroys names a required string argument, declared with words, absent from the views" do
+    words = %{title: "Delete the entry", sentence: "The entry and its value are gone."}
+
+    args = [
+      Prima.Arg.new("name", :string, required: true),
+      Prima.Arg.new("note", :string),
+      Prima.Arg.new("count", :integer, required: true)
+    ]
+
+    op = Operation.new("vault", "delete", "Delete", args, kind: :destructive, planes: [:external])
+    destroying = %{op | words: words, destroys: "name"}
+
+    assert Operation.validate!(destroying) == :ok
+    assert Operation.tool([destroying]).annotations == Operation.tool([op]).annotations
+
+    assert_raise ArgumentError, ~r/declares its words/, fn ->
+      Operation.tool([%{destroying | words: nil}])
+    end
+
+    for {bad, why} <- [
+          {"note", ~r/must be a required string/},
+          {"count", ~r/must be a required string/},
+          {"absent", ~r/lacks: absent/},
+          {:name, ~r/names one of the action's arguments/}
+        ] do
+      assert_raise ArgumentError, why, fn -> Operation.tool([%{destroying | destroys: bad}]) end
+    end
+  end
+
   test "materialization validates modified declarations before publishing their views" do
     op = Operation.new("sample", "list", "List", [], kind: :read, planes: [:external])
     assert_raise ArgumentError, fn -> Operation.tool([%{op | kind: :unknown}]) end

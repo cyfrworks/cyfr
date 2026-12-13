@@ -109,6 +109,20 @@ impl std::fmt::Display for Ended {
 
 impl std::error::Error for Ended {}
 
+/// A run's end at its attempt's stop, met by a call the stop kept from
+/// being posted (`crate::host::Outcome::Stopped`): the attempt closes as
+/// stopped.
+#[derive(Debug)]
+pub struct Stopped;
+
+impl std::fmt::Display for Stopped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(crate::words::CANCELLED)
+    }
+}
+
+impl std::error::Error for Stopped {}
+
 /// What a run's imports answer from: the attempt's host, what it was
 /// handed when it attached, and what the run's imports share while it
 /// runs.
@@ -372,14 +386,15 @@ impl WasiView for Guest {
     }
 }
 
-/// An outcome the run cannot go on from: CYFR's answer nested too deep.
+/// An outcome the run cannot go on from: CYFR's answer nested too deep,
+/// or a call its attempt's stop kept from being posted.
 pub fn ended(op: &str, outcome: &Outcome) -> wasmtime::Result<()> {
-    if matches!(outcome, Outcome::TooDeep) {
-        Err(wasmtime::Error::new(Ended(crate::words::answer_too_deep(
+    match outcome {
+        Outcome::TooDeep => Err(wasmtime::Error::new(Ended(crate::words::answer_too_deep(
             op,
-        ))))
-    } else {
-        Ok(())
+        )))),
+        Outcome::Stopped => Err(wasmtime::Error::new(Stopped)),
+        _ => Ok(()),
     }
 }
 
