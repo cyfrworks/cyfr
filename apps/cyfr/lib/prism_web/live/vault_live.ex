@@ -1062,6 +1062,9 @@ defmodule PrismWeb.VaultLive do
 
   defp chats_unread, do: @chats_unread
 
+  # Who set a sign-in app, by the name people are shown each other by.
+  defp set_by(context, user_id), do: Sanctum.Tenancy.Users.public_name(context.instance, user_id)
+
   defp caps_words(nil, nil), do: "no cap"
 
   defp caps_words(person, total) do
@@ -1948,12 +1951,20 @@ defmodule PrismWeb.VaultLive do
             </div>
             <div>
               <label class="block text-xs text-gray-500 uppercase mb-1">Client secret</label>
-              <.input name="client_secret" type="password" />
+              <.input id="vault-client-secret" name="client_secret" type="password" required />
             </div>
           </div>
+          <%!-- The secret is required until the public choice, which takes the
+               requirement off and puts it back when unticked: the form's own
+               markup decides, the owner refuses an empty one all the same. --%>
           <label class="flex items-center gap-2 text-xs text-gray-400">
-            <input type="checkbox" name="public_client" value="true" data-test="client-public" />
-            A public client: it has no secret, and any stored secret is removed
+            <input
+              type="checkbox"
+              name="public_client"
+              value="true"
+              data-test="client-public"
+              phx-click={JS.toggle_attribute({"required", "required"}, to: "#vault-client-secret")}
+            /> A public client: it has no secret, and any stored secret is removed
           </label>
           <.button type="submit">Store client credentials</.button>
         </form>
@@ -1971,8 +1982,8 @@ defmodule PrismWeb.VaultLive do
           >
             <span>
               <span class="font-medium text-gray-200">{c[:provider]}</span>
-              <span class="ml-2 text-xs text-gray-500">
-                set by {c[:created_by] || "-"}
+              <span class="ml-2 text-xs text-gray-500" data-test="client-set-by">
+                set by {set_by(@context, c[:created_by])}
               </span>
             </span>
             <.button
