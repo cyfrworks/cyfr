@@ -53,17 +53,17 @@ defmodule PrismWeb.SystemLayer.Question do
   A `credential` or `secret` line's card lists the entries that fit its
   need as the question's owner ranks them (`Sanctum.Questions`): the ones
   this caller's answers already allow first, each marked, and the
-  athanor's default for the provider marked as a suggestion. One is
-  chosen as the card is first drawn, the one the run named as its
-  connection, else the first allowed, else the suggestion, else the
-  first; a press chooses another. An allow names the chosen entry. A
-  card with no fitting entry says so and offers no allow. The entries
-  are read again whenever the layer reads the question again
-  (`reconcile/2`), and the card never chooses again by itself: an entry
-  chosen that no longer fits is cleared, said for as long as the card
-  holds no entry, and no allow is offered, by button or by key, until
-  the person chooses one that fits. The tab keeps the card's choice
-  (`tab_pick/1`) for the card a new layer draws (`pick/2`).
+  athanor's default for the provider marked as a suggestion: those marks
+  are words beside an entry, read again with the card, and select
+  nothing. The card never chooses an entry for the person (`selected/1`):
+  one entry offered is the one an allow names, there being nothing to
+  choose; of several, none is selected until the person presses one,
+  except the entry the run named as its connection, which its caller
+  chose, selected while it is still offered. A card with no fitting
+  entry, or with several and none selected, offers no allow, by button
+  or by key. The entries are read again whenever the layer reads the
+  question again (`reconcile/2`): a selected entry no longer offered is
+  dropped and said, and nothing takes its place.
 
   The choices (`offered/1`, each named for the answer it sends,
   `answer/1`), under "Allow this?", in a group named for the caller that
@@ -108,81 +108,63 @@ defmodule PrismWeb.SystemLayer.Question do
 
   @doc """
   The card's kept choice: whether only an answer given once is left
-  (`once_only`), the entry an allow names (`entry`, an own entry's or a
-  share's identity, nil on a line that names none), and whether an
-  entry it held was cleared because a read no longer offered it
-  (`cleared`). As the card is first drawn, the entry the run named, else
-  the first allowed, else the suggested one, else the first; the card
-  holds that choice from then on (`reconcile/2`).
+  (`once_only`, from a refusal of the store), and the entry selected
+  (`entry`, an own entry's or a share's identity): the person's own
+  press, or, as the card is first drawn, the entry the run named, which
+  its caller chose; nil otherwise. The card holds it from then on while
+  it is offered (`reconcile/3`).
   """
-  @spec choice(map()) :: %{once_only: boolean(), entry: map() | nil, cleared: boolean()}
+  @spec choice(map()) :: %{once_only: boolean(), entry: map() | nil}
   def choice(%{choice: choice}), do: choice
+  def choice(%{subject: subject}), do: %{once_only: false, entry: named(subject)}
 
-  def choice(%{subject: subject}),
-    do: %{once_only: false, entry: first_entry(subject), cleared: false}
-
-  defp first_entry(%{entries: [_ | _] = entries}) do
-    chosen =
-      Enum.find(entries, & &1.named) || Enum.find(entries, & &1.allowed) ||
-        Enum.find(entries, & &1.suggested) || hd(entries)
-
-    identity(chosen)
+  defp named(subject) do
+    case Enum.find(Map.get(subject, :entries, []), & &1.named) do
+      nil -> nil
+      entry -> identity(entry)
+    end
   end
 
-  defp first_entry(_subject), do: nil
+  @doc """
+  The entry an allow of the card names: the one selected
+  (`choice/1`), else the one entry offered, there being nothing to
+  choose; nil when several are offered and none is selected, or none.
+  """
+  @spec selected(map()) :: map() | nil
+  def selected(%{subject: subject} = prompt) do
+    case {choice(prompt).entry, Map.get(subject, :entries, [])} do
+      {%{} = entry, _entries} -> entry
+      {nil, [only]} -> identity(only)
+      {nil, _entries} -> nil
+    end
+  end
+
+  @entry_gone "The selected entry is no longer one this question can use."
 
   @doc """
   The card `held` as a fresh read of the same question (`read`, a prompt
   of `PrismWeb.SystemLayer.Prompt.question/1`) draws it: the read's
   contents, with what only the layer holds kept (its put-away mark, the
-  words said on it, its choice). An entry the person had chosen, or the
-  card had chosen for them as it was first drawn, stays chosen while the
-  read still offers it; one the read no longer offers is cleared, and
-  the card says so, so the person chooses again. The card never chooses
-  an entry by itself once drawn: a choice the person did not make is
-  never sent as theirs after what is offered changed.
+  words said on it, its selected entry). The entry selected stays
+  selected while the read still offers it; one the read no longer offers
+  is dropped, said, and nothing is selected in its place. What the card
+  offers is the read's: only answers given once are left (`once_only`)
+  only when `refused?`, the read that follows the store's refusal of an
+  answer that lasts; any later read offers what the question allows
+  then.
   """
-  @spec reconcile(map(), map()) :: map()
-  def reconcile(held, read) do
-    chosen = choice(held)
+  @spec reconcile(map(), map(), boolean()) :: map()
+  def reconcile(held, read, refused? \\ false) do
+    %{entry: entry, once_only: once_only} = choice(held)
     read = Map.merge(read, Map.take(held, [:away, :said]))
+    once_only = refused? and once_only
 
-    if is_nil(chosen.entry) or offers?(read, chosen.entry),
-      do: Map.put(read, :choice, chosen),
-      else: Map.put(read, :choice, Map.merge(chosen, %{entry: nil, cleared: true}))
-  end
-
-  @doc """
-  The card's choice as the tab keeps it for a new layer (`pick/2`): the
-  chosen entry's value (`entry_value/1`), or "" once a choice was cleared
-  and none made since; nil on a line that names no entry, or when there
-  is nothing to keep.
-  """
-  @spec tab_pick(map()) :: String.t() | nil
-  def tab_pick(%{subject: subject} = prompt) do
-    chosen = choice(prompt)
-
-    cond do
-      not entry_line?(subject) -> nil
-      chosen.entry -> entry_value(chosen.entry)
-      chosen.cleared -> ""
-      true -> nil
-    end
-  end
-
-  @doc """
-  The card a new layer draws, with the choice the tab kept for it
-  (`tab_pick/1`): an entry the card still offers is chosen; "" or an
-  entry it no longer offers leaves none chosen, said as cleared.
-  """
-  @spec pick(map(), String.t()) :: map()
-  def pick(prompt, value) do
-    chosen = choice(prompt)
-
-    case offered_entry(prompt, value) do
-      {:ok, entry} -> Map.put(prompt, :choice, %{chosen | entry: entry})
-      :error -> Map.put(prompt, :choice, %{chosen | entry: nil, cleared: true})
-    end
+    if is_nil(entry) or offers?(read, entry),
+      do: Map.put(read, :choice, %{once_only: once_only, entry: entry}),
+      else:
+        read
+        |> Map.put(:choice, %{once_only: once_only, entry: nil})
+        |> Map.put(:said, @entry_gone)
   end
 
   @doc """
@@ -236,7 +218,8 @@ defmodule PrismWeb.SystemLayer.Question do
   def offered(%{subject: subject} = prompt) do
     cond do
       Map.get(prompt, :unread, false) -> []
-      entry_line?(subject) and choice(prompt).entry == nil -> []
+      Map.get(prompt, :gone, false) -> []
+      entry_line?(subject) and selected(prompt) == nil -> []
       left?(subject) and (choice(prompt).once_only or not known_caller?(subject)) -> []
       left?(subject) -> [@always]
       choice(prompt).once_only -> [@once]
@@ -262,7 +245,7 @@ defmodule PrismWeb.SystemLayer.Question do
   """
   @spec entry_arg(map()) :: map() | nil
   def entry_arg(%{subject: subject} = prompt) do
-    case entry_line?(subject) && choice(prompt).entry do
+    case entry_line?(subject) && selected(prompt) do
       %{vault_entry_id: id} -> %{"vault_entry_id" => id}
       %{share_id: id} -> %{"share_id" => id}
       _none -> nil
@@ -276,18 +259,24 @@ defmodule PrismWeb.SystemLayer.Question do
   @doc """
   The card's sentence once an answer that lasts is refused because no
   installed version of the reagent stands for it: what the card then
-  offers, by what is on it. A question its run left takes no answer given
-  once, so its card is left with no alone.
+  offers, by what is on it now (`offered/1`): "This time only" is promised
+  only while the card offers it. A question its run left takes no answer
+  given once, so its card is left with no alone.
   """
   @spec once_only_words(map()) :: String.t()
-  def once_only_words(%{subject: subject}) do
-    if left?(subject),
-      do:
-        "No installed version asks for this permission in these words, so this answer " <>
-          "cannot be kept, and its run has stopped: you can only not allow it.",
-      else:
-        "No installed version asks for this permission in these words, so this answer " <>
-          "cannot be kept: you can still allow it this time only, or not allow it."
+  def once_only_words(%{subject: subject} = prompt) do
+    cannot = "No installed version asks for this permission in these words, so this answer "
+
+    cond do
+      left?(subject) ->
+        cannot <> "cannot be kept, and its run has stopped: you can only not allow it."
+
+      @once in offered(prompt) ->
+        cannot <> "cannot be kept: you can still allow it this time only, or not allow it."
+
+      true ->
+        cannot <> "cannot be kept: you can only not allow it."
+    end
   end
 
   @doc "The line a card asks about, read from its text; nil for a text that is no line."
@@ -695,15 +684,11 @@ defmodule PrismWeb.SystemLayer.Question do
       assign(assigns,
         shown: entry_line?(subject),
         entries: Map.get(subject, :entries, []),
-        chosen: choice(assigns.prompt).entry,
-        cleared: choice(assigns.prompt).cleared and is_nil(choice(assigns.prompt).entry)
+        chosen: selected(assigns.prompt)
       )
 
     ~H"""
     <div :if={@shown} class="space-y-2">
-      <p :if={@cleared} class="text-sm text-amber-200" data-test="question-entry-gone">
-        The entry you chose is no longer one this question can use.
-      </p>
       <p
         :if={@entries == []}
         class="text-sm text-amber-200"

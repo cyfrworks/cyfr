@@ -1437,8 +1437,8 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       end_views()
     end
 
-    test "a held card whose chosen entry is deleted clears the choice and offers it no more; " <>
-           "Always with an entry still offered is kept",
+    test "a held card whose selected entry is deleted drops it, says so and offers it no more; " <>
+           "Always names the one entry left",
          setup do
       reagent = mailer!(setup.ctx)
       gone = key_entry!(setup.ctx, "gone")
@@ -1474,23 +1474,18 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       # The entry the card chose is deleted on another page.
       assert :ok = Sanctum.Vault.delete(setup.ctx, gone.id)
 
+      # One entry left is the one an allow names: nothing to choose.
       wait_until(
-        fn -> entries.() == [{entry_value(kept), ["false"]}] end,
+        fn -> entries.() == [{entry_value(kept), ["true"]}] end,
         2_000,
         "the card read again without the deleted entry"
       )
 
-      assert offered(view) == []
-
       assert has_element?(
                view,
-               ~s([data-test="question-entry-gone"]),
-               "The entry you chose is no longer one this question can use."
+               ~s([data-test="question-said"]),
+               "The selected entry is no longer one this question can use."
              )
-
-      view
-      |> element(~s([data-test="question-entry"][data-entry="#{entry_value(kept)}"]))
-      |> render_click()
 
       choose(view, "allow_always_this_caller")
       assert_receive {:answered, ^ref}
@@ -1594,10 +1589,14 @@ defmodule PrismWeb.SystemLayerQuestionTest do
   end
 
   describe "a choice and a refusal, read again" do
-    # A card's choice is the person's: once a read changes what the card
-    # offers it chooses no entry by itself, and every refused answer reads
-    # the card again from the store, which alone holds its state.
+    # A card never chooses an entry for the person: one entry offered is
+    # the one an allow names; of several, only the person's press or the
+    # entry the run named selects one. Every refused answer reads the card
+    # again from the store, which alone holds its state, keeping only what
+    # the person selected and the read still offers.
     @key_line "credential key api.example.com"
+    @once "allow_once"
+    @always "allow_always_this_caller"
 
     defp ask_for_key!(setup, connection) do
       reagent = mailer!(setup.ctx)
@@ -1628,30 +1627,121 @@ defmodule PrismWeb.SystemLayerQuestionTest do
     defp click_top(view),
       do: view |> with_target("#system-layer") |> render_click("bring_back", %{})
 
+    defp hand_back(view, refs),
+      do: view |> with_target("#system-layer") |> render_click("hold_away", %{"refs" => refs})
+
     defp radio(value), do: ~s([data-test="question-entry"][data-entry="#{value}"])
     defp chosen(value), do: radio(value) <> ~s([aria-checked="true"])
+
+    defp none_chosen?(view),
+      do: not has_element?(view, ~s([data-test="question-entry"][aria-checked="true"]))
+
+    defp select_entry(view, value), do: view |> element(radio(value)) |> render_click()
+    defp put_away(view), do: view |> element(~s([data-test="prompt-close"])) |> render_click()
+    defp deny(view), do: view |> element(~s([data-test="prompt-dismiss"])) |> render_click()
+
+    defp away_refs(view),
+      do:
+        view
+        |> render()
+        |> find("#system-layer")
+        |> hd()
+        |> LazyHTML.attribute("data-away")
+        |> hd()
+
+    defp standing_entries(ctx),
+      do: Enum.map(Q.standing(ctx, "mailer"), &{&1.vault_entry_id, &1.share_id})
 
     defp entry_gone?(view),
       do:
         has_element?(
           view,
-          ~s([data-test="question-entry-gone"]),
-          "The entry you chose is no longer one this question can use."
+          ~s([data-test="question-said"]),
+          "The selected entry is no longer one this question can use."
         )
 
-    for choice <- ~w(allow_once allow_always_this_caller) do
-      test "a chosen entry deleted is never replaced by another the person did not choose, " <>
-             "whatever the reads after it (#{choice})",
+    defp past_deadline(ref) do
+      import Ecto.Query
+
+      {1, _} =
+        Arca.Repo.update_all(from(q in Arca.Schemas.Question, where: q.ref == ^ref),
+          set: [deadline: DateTime.add(DateTime.utc_now(), -1, :second)]
+        )
+    end
+
+    # The store's entries read through a stand-in that refuses, until the
+    # returned function restores the real one.
+    defp failing_reads! do
+      real = Sanctum.Consent.Entries.impl!()
+      on_exit(fn -> Sanctum.Consent.Entries.install!(real) end)
+      Sanctum.Consent.Entries.install!(Sanctum.Test.Entries)
+      fn -> Sanctum.Consent.Entries.install!(real) end
+    end
+
+    # A new layer whose first read fails, handed the tab's set; reads
+    # answer again once it is made.
+    defp failed_mount!(setup, refs) do
+      restore = failing_reads!()
+      assert {:error, _unread} = Sanctum.Questions.pending(setup.ctx)
+      view = screen!(setup)
+      hand_back(view, refs)
+      assert open_prompt(view) == nil
+      restore.()
+      view
+    end
+
+    test "of several entries none is selected and no allow is offered until the person selects one; " <>
+           "the suggested mark selects nothing",
+         setup do
+      a = key_entry!(setup.ctx, "a")
+      b = key_entry!(setup.ctx, "b")
+
+      assert {:ok, _} =
+               Sanctum.Vault.set_default(setup.ctx, %{
+                 entry_id: a.id,
+                 provider_hint: "example.com"
+               })
+
+      {view, _run, ref} = ask_for_key!(setup, nil)
+      assert has_element?(view, radio(entry_value(a)) <> "[data-suggested]")
+      assert none_chosen?(view)
+      assert offered(view) == []
+
+      for choice <- [@once, @always], do: send_choice(view, ref, choice)
+      refute_received :answer_dispatched
+
+      select_entry(view, entry_value(b))
+      assert offered(view) == [@once, @always]
+      choose(view, @always)
+      assert_receive {:answered, ^ref}
+      assert {b.id, nil} in standing_entries(setup.ctx)
+      end_views()
+    end
+
+    test "one entry offered is the one an allow names", setup do
+      only = key_entry!(setup.ctx, "only")
+      {view, _run, ref} = ask_for_key!(setup, nil)
+      assert has_element?(view, chosen(entry_value(only)))
+      choose(view, @always)
+      assert_receive {:answered, ^ref}
+      assert standing_entries(setup.ctx) == [{only.id, nil}]
+      end_views()
+    end
+
+    for choice <- [@once, @always] do
+      test "a selected entry deleted is never replaced by another, whatever the reads after it " <>
+             "(#{choice})",
            setup do
         gone = key_entry!(setup.ctx, "gone")
         kept = key_entry!(setup.ctx, "kept")
+        other = key_entry!(setup.ctx, "other")
         {view, _run, ref} = ask_for_key!(setup, "gone")
         assert has_element?(view, chosen(entry_value(gone)))
 
         assert :ok = Sanctum.Vault.delete(setup.ctx, gone.id)
-        wait_until(fn -> entry_gone?(view) end, 2_000, "the deleted choice cleared")
+        wait_until(fn -> entry_gone?(view) end, 2_000, "the deleted entry dropped")
 
-        # A second read (the remaining entry renamed) chooses nothing.
+        # A second read (an entry renamed) selects nothing.
         assert :ok = Sanctum.Vault.rename(setup.ctx, kept.id, "renamed")
 
         wait_until(
@@ -1660,9 +1750,9 @@ defmodule PrismWeb.SystemLayerQuestionTest do
           "the card read again"
         )
 
-        refute has_element?(view, chosen(entry_value(kept)))
+        assert none_chosen?(view)
         assert offered(view) == []
-        assert entry_gone?(view)
+        assert has_element?(view, radio(entry_value(other)))
 
         send_choice(view, ref, unquote(choice))
         assert Q.row(setup.ctx, ref).state == "open"
@@ -1670,9 +1760,11 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         end_views()
       end
 
-      test "a refused #{choice} for an entry gone reads the card again", setup do
+      test "a refused #{choice} for an entry gone reads the card again and selects nothing",
+           setup do
         gone = key_entry!(setup.ctx, "gone")
         kept = key_entry!(setup.ctx, "kept")
+        _other = key_entry!(setup.ctx, "other")
         {view, _run, ref} = ask_for_key!(setup, "gone")
 
         # Gone with no event the layer hears: the press finds out.
@@ -1685,15 +1777,42 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         assert offered(view) == []
         assert has_element?(view, radio(entry_value(kept)))
         refute has_element?(view, radio(entry_value(gone)))
-        refute has_element?(view, chosen(entry_value(kept)))
+        assert none_chosen?(view)
         assert entry_gone?(view)
+        end_views()
+      end
+
+      test "a press for an entry deleted before it arrives selects nothing, and #{choice} is not sent",
+           setup do
+        _a = key_entry!(setup.ctx, "a")
+        b = key_entry!(setup.ctx, "b")
+        _c = key_entry!(setup.ctx, "c")
+        {view, _run, ref} = ask_for_key!(setup, nil)
+        [button] = find(render(view), radio(entry_value(b)))
+
+        pressed =
+          Map.new(["id", "entry"], &{&1, hd(LazyHTML.attribute(button, "phx-value-" <> &1))})
+
+        :ok = Sanctum.Vault.delete(setup.ctx, b.id)
+
+        wait_until(
+          fn -> not has_element?(view, radio(entry_value(b))) end,
+          2_000,
+          "the read first"
+        )
+
+        view |> with_target("#system-layer") |> render_click("question_entry", pressed)
+        send_choice(view, ref, unquote(choice))
+        assert Q.row(setup.ctx, ref).state == "open"
+        assert Q.standing(setup.ctx, "mailer") == []
         end_views()
       end
     end
 
-    test "a shared entry deleted, heard twice, still leaves no entry chosen", setup do
+    test "a shared entry deleted, heard twice, still leaves no entry selected", setup do
       gone = key_entry!(setup.ctx, "gone")
       kept = key_entry!(setup.ctx, "kept")
+      _other = key_entry!(setup.ctx, "other")
       _share = Arca.Test.Shares.share!(Context.actor(setup.ctx), gone.id)
       {view, _run, ref} = ask_for_key!(setup, "gone")
       assert has_element?(view, chosen(entry_value(gone)))
@@ -1722,29 +1841,132 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
       refute has_element?(view, chosen(entry_value(kept)))
       assert offered(view) == []
-      send_choice(view, ref, "allow_always_this_caller")
+      send_choice(view, ref, @always)
       assert Q.row(setup.ctx, ref).state == "open"
       assert Q.standing(setup.ctx, "mailer") == []
       end_views()
     end
 
-    test "a card put away keeps its cleared choice when the top bar brings it back", setup do
+    test "a card put away and brought back by the top bar still selects nothing; a new selection works",
+         setup do
       gone = key_entry!(setup.ctx, "gone")
       kept = key_entry!(setup.ctx, "kept")
-      {view, _run, _ref} = ask_for_key!(setup, "gone")
-      view |> element(~s([data-test="prompt-close"])) |> render_click()
+      _other = key_entry!(setup.ctx, "other")
+      {view, _run, ref} = ask_for_key!(setup, "gone")
+      put_away(view)
       assert :ok = Sanctum.Vault.delete(setup.ctx, gone.id)
 
       wait_until(
         fn -> match?(%{queue: [%{away: true, choice: %{entry: nil}}]}, layer_assigns(view)) end,
         2_000,
-        "away and cleared"
+        "away and dropped"
       )
 
       click_top(view)
-      assert entry_gone?(view)
-      refute has_element?(view, chosen(entry_value(kept)))
+      assert none_chosen?(view)
       assert offered(view) == []
+      select_entry(view, entry_value(kept))
+      choose(view, @always)
+      assert_receive {:answered, ^ref}
+      assert standing_entries(setup.ctx) == [{kept.id, nil}]
+      end_views()
+    end
+
+    test "a selection survives a refusal just after the deadline, and Always on the left card stores it",
+         setup do
+      _a = key_entry!(setup.ctx, "a")
+      b = key_entry!(setup.ctx, "b")
+      {view, run, ref} = ask_for_key!(setup, "a")
+      select_entry(view, entry_value(b))
+      past_deadline(ref)
+
+      choose(view, @always)
+      assert {:ok, [%{ref: ^ref, state: "open"}]} = Sanctum.Questions.pending(setup.ctx, ref)
+      assert Q.standing(setup.ctx, "mailer") == []
+      assert open_prompt(view) == Prompt.question_id(ref)
+      assert has_element?(view, chosen(entry_value(b)))
+
+      Q.end!(setup.ctx, run, :expired, "failed")
+      wait_until(fn -> has_element?(view, ~s([data-test="question-left"])) end, 2_000, "left")
+      assert has_element?(view, chosen(entry_value(b)))
+      choose(view, @always)
+      assert_receive {:answered, ^ref}, 2_000
+      assert standing_entries(setup.ctx) == [{b.id, nil}]
+      end_views()
+    end
+
+    for action <- [@always, @once, "deny"] do
+      test "a refused #{action} before the run ends keeps the card and what the person selected",
+           setup do
+        _a = key_entry!(setup.ctx, "a")
+        _b = key_entry!(setup.ctx, "b")
+        {view, _run, ref} = ask_for_key!(setup, "a")
+        c = key_entry!(setup.ctx, "c")
+        click_top(view)
+        select_entry(view, entry_value(c))
+        past_deadline(ref)
+
+        if unquote(action) == "deny", do: deny(view), else: choose(view, unquote(action))
+        assert Q.row(setup.ctx, ref).state == "open"
+        assert Q.standing(setup.ctx, "mailer") == []
+        assert open_prompt(view) == Prompt.question_id(ref)
+        assert has_element?(view, chosen(entry_value(c)))
+        end_views()
+      end
+
+      test "a #{action} after the question ended says it was not kept, and the card offers nothing",
+           setup do
+        view = screen!(setup)
+        {run, ref} = Q.open!(setup.ctx, setup.reagent)
+        shows!(view, Prompt.question_id(ref))
+
+        # The run ends before its withdrawal reaches the layer.
+        {:ok, _} =
+          Arca.Execution.record_end(
+            Context.actor(setup.ctx),
+            run.execution_id,
+            "cancelled",
+            %{completed_at: DateTime.utc_now(), duration_ms: 1},
+            run.attempt_id,
+            grant: :stored,
+            verify: fn _grant -> :ok end
+          )
+
+        if unquote(action) == "deny", do: deny(view), else: choose(view, unquote(action))
+        refute_received {:answered, ^ref}
+        assert Q.row(setup.ctx, ref).state == "ended"
+        assert open_prompt(view) == Prompt.question_id(ref)
+
+        assert has_element?(
+                 view,
+                 ~s([data-test="question-said"]),
+                 "This question is no longer waiting, so your answer was not kept."
+               )
+
+        assert offered(view) == []
+        view |> element(~s([data-test="prompt-dismiss"]), "Close") |> render_click()
+        assert open_prompt(view) == nil
+        end_views()
+      end
+    end
+
+    test "a refused Don't allow after a selection was dropped restores nothing", setup do
+      a = key_entry!(setup.ctx, "a")
+      _b = key_entry!(setup.ctx, "b")
+      _c = key_entry!(setup.ctx, "c")
+      {view, run, ref} = ask_for_key!(setup, "a")
+      :ok = Sanctum.Vault.delete(setup.ctx, a.id)
+      wait_until(fn -> entry_gone?(view) end, 2_000, "dropped")
+      past_deadline(ref)
+      deny(view)
+      assert {:ok, [%{ref: ^ref, state: "open"}]} = Sanctum.Questions.pending(setup.ctx, ref)
+
+      Q.end!(setup.ctx, run, :expired, "failed")
+      wait_until(fn -> has_element?(view, ~s([data-test="question-left"])) end, 2_000, "left")
+      assert none_chosen?(view)
+      assert offered(view) == []
+      send_choice(view, ref, @always)
+      assert Q.standing(setup.ctx, "mailer") == []
       end_views()
     end
 
@@ -1767,7 +1989,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
           user_id: setup.ctx.user_id
         )
 
-      send_choice(view, ref, "allow_always_this_caller")
+      send_choice(view, ref, @always)
       assert Q.row(setup.ctx, ref).state == "open"
       assert Q.standing(setup.ctx, "mailer") == []
       refute has_element?(view, radio("share_id:" <> share.id))
@@ -1776,16 +1998,10 @@ defmodule PrismWeb.SystemLayerQuestionTest do
     end
 
     test "a refused This time only after the run ended reads the card again as left", setup do
-      import Ecto.Query
-
       view = screen!(setup)
       {run, ref} = Q.open!(setup.ctx, setup.reagent)
       shows!(view, Prompt.question_id(ref))
-
-      {1, _} =
-        Arca.Repo.update_all(from(q in Arca.Schemas.Question, where: q.ref == ^ref),
-          set: [deadline: DateTime.add(DateTime.utc_now(), -1, :second)]
-        )
+      past_deadline(ref)
 
       # The run ends before its facts reach the layer.
       {:ok, %{closed_questions: [%{state: "left"}]}} =
@@ -1799,14 +2015,15 @@ defmodule PrismWeb.SystemLayerQuestionTest do
           verify: fn _grant -> :ok end
         )
 
-      choose(view, "allow_once")
+      choose(view, @once)
       assert Q.row(setup.ctx, ref).state == "left"
       assert has_element?(view, ~s([data-test="question-left"]))
-      assert offered(view) == ["allow_always_this_caller"]
+      assert offered(view) == [@always]
       end_views()
     end
 
-    test "a refused Always once the release is removed reads what the card may offer again",
+    test "a refused Always once the release is removed reads the card again and promises no " <>
+           "This time only it does not offer",
          setup do
       one = key_entry!(setup.ctx, "first")
       {view, _run, ref} = ask_for_key!(setup, "first")
@@ -1815,16 +2032,17 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       :ok =
         Arca.EntryStorage.delete_entry(Context.actor(setup.ctx), "mailer", "1.0.0", "local", "r")
 
-      choose(view, "allow_always_this_caller")
+      choose(view, @always)
       assert Q.row(setup.ctx, ref).state == "open"
       assert offered(view) == []
-      refute has_element?(view, chosen(entry_value(one)))
+      assert has_element?(view, ~s([data-test="question-no-entries"]))
+      refute render(view) =~ "you can still allow it this time only"
       end_views()
     end
 
-    test "the once-only words follow the card read again as left", setup do
-      import Ecto.Query
-
+    test "what a card offers is read again: Always comes back once a release stands for it, and " <>
+           "a card read again as left promises no This time only",
+         setup do
       view = screen!(setup)
       {run, ref} = Q.open!(setup.ctx, setup.reagent)
       shows!(view, Prompt.question_id(ref))
@@ -1832,44 +2050,41 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       :ok =
         Arca.EntryStorage.delete_entry(Context.actor(setup.ctx), "tables", "1.0.0", "local", "r")
 
-      choose(view, "allow_always_this_caller")
-      assert offered(view) == ["allow_once"]
+      choose(view, @always)
+      assert offered(view) == [@once]
 
-      {1, _} =
-        Arca.Repo.update_all(from(q in Arca.Schemas.Question, where: q.ref == ^ref),
-          set: [deadline: DateTime.add(DateTime.utc_now(), -1, :second)]
-        )
+      assert has_element?(
+               view,
+               ~s([data-test="question-said"]),
+               "you can still allow it this time only"
+             )
 
+      _reagent = Q.reagent!(setup.ctx, "tables", "1.0.1")
+      click_top(view)
+      assert offered(view) == [@once, @always]
+
+      past_deadline(ref)
       Q.end!(setup.ctx, run, :expired, "failed")
       wait_until(fn -> has_element?(view, ~s([data-test="question-left"])) end, 2_000, "left")
-      assert offered(view) == []
-      assert has_element?(view, ~s([data-test="question-said"]), "you can only not allow it")
       refute render(view) =~ "you can still allow it this time only"
+      choose(view, @always)
+      assert_receive {:answered, ^ref}, 2_000
       end_views()
-    end
-
-    # A card whose read fails: the store's entries read through a stand-in
-    # that refuses, until the test restores the real one.
-    defp unread!(setup) do
-      _entry = key_entry!(setup.ctx, "original")
-      {view, _run, ref} = ask_for_key!(setup, "original")
-      real = Sanctum.Consent.Entries.impl!()
-      on_exit(fn -> Sanctum.Consent.Entries.install!(real) end)
-      Sanctum.Consent.Entries.install!(Sanctum.Test.Entries)
-      assert {:error, _unread} = Sanctum.Questions.pending(setup.ctx, ref)
-      click_top(view)
-      assert has_element?(view, ~s([data-test="question-unread"]))
-      {view, real, ref}
     end
 
     test "a card that could not be read offers no answer, Don't allow included, and reads again " <>
            "on the person's press",
          setup do
-      {view, real, ref} = unread!(setup)
+      _entry = key_entry!(setup.ctx, "original")
+      {view, _run, ref} = ask_for_key!(setup, "original")
+      restore = failing_reads!()
+      assert {:error, _unread} = Sanctum.Questions.pending(setup.ctx, ref)
+      click_top(view)
+      assert has_element?(view, ~s([data-test="question-unread"]))
       assert offered(view) == []
       refute has_element?(view, ~s([data-test="prompt-dismiss"]))
 
-      for choice <- ~w(allow_once allow_always_this_caller), do: send_choice(view, ref, choice)
+      for choice <- [@once, @always], do: send_choice(view, ref, choice)
 
       view
       |> with_target("#system-layer")
@@ -1878,80 +2093,77 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       refute_received :answer_dispatched
       assert Q.row(setup.ctx, ref).state == "open"
 
-      Sanctum.Consent.Entries.install!(real)
+      restore.()
       view |> element(~s([data-test="question-read-again"])) |> render_click()
       refute has_element?(view, ~s([data-test="question-unread"]))
-      assert offered(view) == ~w(allow_once allow_always_this_caller)
+      assert offered(view) == [@once, @always]
       assert has_element?(view, ~s([data-test="prompt-dismiss"]), "Don't allow")
       end_views()
     end
 
-    test "a card the tab put away stays away when a new layer first draws it after a failed read",
+    test "a card the tab put away stays away through a new layer whose first read fails, and " <>
+           "through the layer after it",
          setup do
       _entry = key_entry!(setup.ctx, "mine")
       {old_view, _run, ref} = ask_for_key!(setup, "mine")
-      old_view |> element(~s([data-test="prompt-close"])) |> render_click()
-      assert has_element?(old_view, ~s(#system-layer[data-away="#{ref}"]))
+      put_away(old_view)
+      assert away_refs(old_view) == ref
 
-      real = Sanctum.Consent.Entries.impl!()
-      on_exit(fn -> Sanctum.Consent.Entries.install!(real) end)
-      Sanctum.Consent.Entries.install!(Sanctum.Test.Entries)
+      # The middle layer draws nothing yet still carries the tab's set.
+      middle = failed_mount!(setup, [ref])
+      assert away_refs(middle) == ref
 
-      # The new layer's first read fails, and the tab hands back its set.
-      reconnected = screen!(setup)
-      reconnected |> with_target("#system-layer") |> render_click("hold_away", %{"refs" => [ref]})
-      assert open_prompt(reconnected) == nil
+      next = screen!(setup)
+      hand_back(next, String.split(away_refs(middle)))
+      assert open_prompt(next) == nil
+      assert away_refs(next) == ref
 
-      # The stream reopens and reads what waits: the card is drawn away.
-      Sanctum.Consent.Entries.install!(real)
-      listener = layer_assigns(reconnected).listening.pid
+      # The middle layer's stream reopens and reads what waits: drawn away.
+      listener = layer_assigns(middle).listening.pid
       send(listener, {PrismWeb.SystemLayer.Listener, :deadline})
 
       wait_until(
-        fn -> match?(%{queue: [%{away: true}]}, layer_assigns(reconnected)) end,
+        fn -> match?(%{queue: [%{away: true}]}, layer_assigns(middle)) end,
         2_000,
-        "the card drawn, put away"
+        "drawn away"
       )
 
-      assert open_prompt(reconnected) == nil
-      assert has_element?(reconnected, ~s(#system-layer[data-away="#{ref}"]))
-      click_top(reconnected)
-      shows!(reconnected, Prompt.question_id(ref))
+      assert open_prompt(middle) == nil
       end_views()
     end
 
-    test "a new layer keeps the entry the tab held chosen while the card offers it, and none " <>
-           "once it was cleared",
+    test "after a first read that failed, the top bar's first press draws the card put away",
          setup do
-      _first = key_entry!(setup.ctx, "first")
-      second = key_entry!(setup.ctx, "second")
-      {view, _run, ref} = ask_for_key!(setup, "first")
-      view |> element(radio(entry_value(second))) |> render_click()
+      _entry = key_entry!(setup.ctx, "mine")
+      {old_view, _run, ref} = ask_for_key!(setup, "mine")
+      put_away(old_view)
+      view = failed_mount!(setup, [ref])
+      click_top(view)
+      assert open_prompt(view) == Prompt.question_id(ref)
+      end_views()
+    end
 
-      # The root carries the pick for the hook to keep for the tab.
-      [root] = find(render(view), "#system-layer")
-      picks = root |> LazyHTML.attribute("data-picks") |> hd() |> Jason.decode!()
-      assert picks == %{ref => entry_value(second)}
+    test "a card drawn again by a new layer selects nothing of several, whatever was selected " <>
+           "before",
+         setup do
+      a = key_entry!(setup.ctx, "a")
+      b = key_entry!(setup.ctx, "b")
+      {view, _run, ref} = ask_for_key!(setup, nil)
+      select_entry(view, entry_value(a))
+      assert has_element?(view, chosen(entry_value(a)))
+      refute render(view) =~ "data-picks"
 
-      reconnected = screen!(setup)
-      shows!(reconnected, Prompt.question_id(ref))
+      reloaded = screen!(setup)
+      shows!(reloaded, Prompt.question_id(ref))
+      hand_back(reloaded, [])
+      assert none_chosen?(reloaded)
+      assert offered(reloaded) == []
+      send_choice(reloaded, ref, @always)
+      assert Q.row(setup.ctx, ref).state == "open"
 
-      reconnected
-      |> with_target("#system-layer")
-      |> render_click("hold_away", %{"refs" => [], "picks" => picks})
-
-      assert has_element?(reconnected, chosen(entry_value(second)))
-
-      # A choice cleared stays cleared in the next layer.
-      cleared = screen!(setup)
-      shows!(cleared, Prompt.question_id(ref))
-
-      cleared
-      |> with_target("#system-layer")
-      |> render_click("hold_away", %{"refs" => [], "picks" => %{ref => ""}})
-
-      assert entry_gone?(cleared)
-      assert offered(cleared) == []
+      select_entry(reloaded, entry_value(b))
+      choose(reloaded, @always)
+      assert standing_entries(setup.ctx) == [{b.id, nil}]
       end_views()
     end
 
@@ -2073,7 +2285,8 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       shows!(view, Prompt.question_id(ref))
 
       # The run ends and its announcement is lost: the answer is refused
-      # as no longer waiting, and the card goes.
+      # as no longer waiting, the card says so and offers nothing, and
+      # goes when the person closes it.
       {:ok, _ended} =
         Arca.Execution.record_end(
           Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), setup.ctx.athanor_id),
@@ -2086,6 +2299,9 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         )
 
       choose(view, "allow_once")
+      assert has_element?(view, ~s([data-test="question-said"]), "no longer waiting")
+      assert offered(view) == []
+      view |> element(~s([data-test="prompt-dismiss"]), "Close") |> render_click()
       assert open_prompt(view) == nil
       refute_received {:answered, ^ref}
       end_views()
@@ -2362,16 +2578,16 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         {:ok, [%{ref: ref, state: "left"}]} = Sanctum.Questions.pending(setup.ctx)
         shows!(view, Prompt.question_id(ref))
 
+        # The person chooses main, already allowed, and answers Always.
+        view
+        |> element(~s([data-test="question-entry"][data-entry="#{entry_value(main)}"]))
+        |> render_click()
+
         assert has_element?(
                  view,
                  ~s([data-test="question-left"]),
                  "Always lets matching calls through from now on, if any come."
                )
-
-        # The person chooses main, already allowed, and answers Always.
-        view
-        |> element(~s([data-test="question-entry"][data-entry="#{entry_value(main)}"]))
-        |> render_click()
 
         choose(view, "allow_always_this_caller")
         assert_receive {:answered, ^ref}
