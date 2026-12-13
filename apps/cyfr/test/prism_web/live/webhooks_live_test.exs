@@ -385,6 +385,24 @@ defmodule PrismWeb.WebhooksLiveTest do
       refute input =~ "replay_protection"
     end
 
+    test "accept replays ticked while both headers are cleared is sent, and the webhook saved",
+         %{view: view, ctx: ctx, name: name} do
+      render_click(view, "edit", %{"id" => name})
+      refute has_element?(view, "#webhook-form [name=accept_replays][checked]")
+
+      view
+      |> form("#webhook-form", %{
+        "timestamp_header" => "",
+        "idempotency_key_header" => "",
+        "accept_replays" => "on"
+      })
+      |> render_submit()
+
+      refute :sys.get_state(view.pid).socket.assigns.form_error
+      assert {:ok, hook} = Sanctum.Webhook.get(ctx, name)
+      assert hook.timestamp_header in [nil, ""] and hook.idempotency_key_header in [nil, ""]
+    end
+
     test "accept replays unticked beside a description edit is a change: with no header to " <>
            "refuse replays by, the form says so and saves nothing",
          %{view: view, ctx: ctx, name: name} do

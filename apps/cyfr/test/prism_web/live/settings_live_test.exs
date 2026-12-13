@@ -774,6 +774,23 @@ defmodule PrismWeb.SettingsLiveTest do
     assert html =~ "@robin names another account now"
   end
 
+  test "a Remove asked about a deny removes that deny, and says whether the person may sign in",
+       %{conn: conn} do
+    instance = Arca.Test.SuiteBoot.instance()
+    ops = test_user()
+    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+    id = "per_" <> Prima.Digest.sha256_hex("denied-#{System.unique_integer([:positive])}")
+    {:ok, _} = Sanctum.Door.Store.allow(instance, "wildcard", "*", ops.user_id)
+    {:ok, deny} = Sanctum.Door.Store.deny(instance, "identifier", id, ops.user_id)
+
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+    view |> element(~s([data-test="door-remove"][phx-value-id="#{deny.id}"])) |> render_click()
+
+    assert answer_ask(view) =~ "The entry is removed."
+    assert {:error, :not_found} = Sanctum.Door.Store.get(instance, deny.id)
+    assert {:ok, :allowed} = Sanctum.Door.admit_identifier(instance, id)
+  end
+
   test "a Remove asked about an allow removes that allow alone: a deny another administrator " <>
          "made on the same identifier meanwhile stays, and the page says the entry changed",
        %{conn: conn} do

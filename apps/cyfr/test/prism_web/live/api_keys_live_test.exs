@@ -187,6 +187,24 @@ defmodule PrismWeb.ApiKeysLiveTest do
     refute html =~ "Failed to revoke"
   end
 
+  test "a card drawn for a key revoked meanwhile says it is no longer there", %{conn: conn} do
+    user = test_user()
+    conn = log_in_user(conn, user)
+    ctx = %{Sanctum.TestContext.local() | athanor_id: seated_athanor().id, user_id: user.user_id}
+    {:ok, _} = Sanctum.TestContext.create_key(ctx, %{name: "nightly", scope: ["execute"]})
+    {view, _html} = mount_athanor(conn, "/api-keys")
+    wait_until(fn -> render(view) =~ "nightly" end, 2_000, "the list")
+
+    view
+    |> element(~s(button[phx-click="ask_revoke"][phx-value-id="nightly"]))
+    |> render_click()
+
+    :ok = Sanctum.TestContext.revoke_key(ctx, "nightly")
+    html = answer_ask(view)
+    assert html =~ "The API key nightly you were shown is no longer there: nothing was revoked"
+    refute html =~ "Failed to revoke"
+  end
+
   test "a revoke names its key: one that names only the name revokes nothing, and one naming " <>
          "the key a rotation replaced leaves the replacement",
        %{conn: conn} do

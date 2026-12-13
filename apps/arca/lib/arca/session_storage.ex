@@ -629,12 +629,9 @@ defmodule Arca.SessionStorage do
           )
         )
 
-      {:ok, %{hashes: Enum.map(rows, &elem(&1, 0)), live: Enum.count(rows, &live?/1)}}
+      {:ok, %{hashes: Enum.map(rows, &elem(&1, 0)), live: Enum.count(rows, &elem(&1, 1))}}
     end)
   end
-
-  # A comparison selected from SQLite answers 1 or 0.
-  defp live?({_hash, live}), do: live in [true, 1]
 
   @doc """
   The token hashes of every session of one user — what a user-wide

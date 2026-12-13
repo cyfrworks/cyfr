@@ -498,7 +498,7 @@ defmodule Arca.SecurityTransitions do
       )
 
     rows = rows || []
-    {Enum.map(rows, &elem(&1, 0)), Enum.count(rows, fn {_hash, live} -> live in [true, 1] end)}
+    {Enum.map(rows, &elem(&1, 0)), Enum.count(rows, &elem(&1, 1))}
   end
 
   # arca:unscoped-ok a denial revokes a person's keys in every athanor, and every key of an athanor it archives.
