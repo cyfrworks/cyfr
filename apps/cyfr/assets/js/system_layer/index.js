@@ -26,7 +26,9 @@ import {shownTime} from "../local_time.js"
  * they wait (`data-away`), which the hook keeps in session storage
  * (`readAway`, `writeAway`) and hands to the layer each mount or reconnect
  * starts (`hold_away`), which puts them away again before anything shows;
- * a lost connection first closes what shows.
+ * a reply that comes after the connection was lost, or that the layer
+ * refused, hands nothing over and changes nothing. A lost connection
+ * first closes what shows. The tab keeps no entry a card selected.
  *
  * A prompt's buttons and choices (`HELD`) hold as it is drawn, as the next
  * prompt in the queue takes its place, and as what it offers to press
@@ -279,6 +281,7 @@ export default {
   disconnected() {
     if (this.el.dataset.account) return
     this.handing = true
+    this.handover = null
     this.dispatch({type: "sync", open: false, promptId: null, acts: null})
   },
 
@@ -452,11 +455,15 @@ export default {
       return this.sync()
     }
     this.handing = true
-    Promise.resolve(this.pushEventTo(this.el, "hold_away", {refs})).then(() => {
-      if (this.gone) return
+    const handover = (this.handover = {})
+    // Only the layer's own answer to this hand-over ends it: a reply after
+    // the connection was lost (the next connection hands the set again) or
+    // one the layer refused leaves the tab's set and the dialog as they are.
+    Promise.resolve(this.pushEventTo(this.el, "hold_away", {refs})).then((reply) => {
+      if (this.gone || this.handover !== handover || refused(reply)) return
       this.handing = false
       this.sync()
-    })
+    }, () => {})
   },
 
   sync() {
@@ -607,6 +614,11 @@ export function writeAway(win, layer, refs) {
     // Storage refused: the tab keeps nothing.
   }
 }
+
+// A push's reply the layer refused: LiveView settles a push to a target
+// with one result per target, each rejected or fulfilled.
+const refused = (reply) =>
+  Array.isArray(reply) && reply.some((result) => result && result.status === "rejected")
 
 /**
  * Where a prompt's focus starts: the element it marks `data-focus-first`,

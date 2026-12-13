@@ -704,8 +704,11 @@ defmodule Sanctum.Questions do
   @doc """
   The context's person's questions waiting on them in its athanor,
   `open` and `left`, soonest deadline first, each `%{ref, state, preview,
-  entries}` (`Prima.Question.Preview`); with `ref`, the one it names, if
-  it is theirs and waiting. `entries` are, for a `credential` or
+  entries, caller_name}` (`Prima.Question.Preview`); with `ref`, the one
+  it names, if it is theirs and waiting. `caller_name` is the name the
+  person reads for the schedule, webhook or API key that started the run
+  (a schedule of their athanor, a webhook or key they made), nil for any
+  other caller or one whose row is gone. `entries` are, for a `credential` or
   `secret` line, the own entries and shares the card offers, ranked as
   the module doc says, and `[]` for every other line. A preview names
   the person visiting when the question is a visit's, and says whether
@@ -724,19 +727,32 @@ defmodule Sanctum.Questions do
   end
 
   defp shown(ctx, rows) do
-    with {:ok, shared} <- shared_tinctures(ctx) do
+    with {:ok, shared} <- shared_tinctures(ctx),
+         {:ok, callers} <- caller_names(ctx, rows) do
       visitors = visitor_names(ctx, rows)
-      shown(ctx, rows, &preview(&1, Map.get(visitors, &1.visitor_id), shared))
+
+      shown(
+        ctx,
+        rows,
+        &preview(&1, Map.get(visitors, &1.visitor_id), shared),
+        &Map.get(callers, &1.caller)
+      )
     end
   end
 
-  defp shown(ctx, rows, preview) do
+  defp shown(ctx, rows, preview, caller_name) do
     Enum.reduce_while(rows, {:ok, []}, fn row, {:ok, acc} ->
       case offered(ctx, row) do
         {:ok, entries} ->
-          {:cont,
-           {:ok,
-            [%{ref: row.ref, state: row.state, preview: preview.(row), entries: entries} | acc]}}
+          shown = %{
+            ref: row.ref,
+            state: row.state,
+            preview: preview.(row),
+            entries: entries,
+            caller_name: caller_name.(row)
+          }
+
+          {:cont, {:ok, [shown | acc]}}
 
         {:error, _} = refused ->
           {:halt, refused}
@@ -1964,6 +1980,45 @@ defmodule Sanctum.Questions do
         {:error, :unavailable}
     end
   end
+
+  # The name the person reads for the schedule, webhook or API key that
+  # started each run, read once per caller under the person's own scope:
+  # a schedule of their athanor, a webhook or a key they made. Any other
+  # caller, and one whose row is gone, has none; a store that cannot
+  # answer refuses the read.
+  defp caller_names(ctx, rows) do
+    callers = for %{caller: caller} <- rows, is_binary(caller), uniq: true, do: caller
+
+    Enum.reduce_while(callers, {:ok, %{}}, fn caller, {:ok, names} ->
+      case caller_name(ctx, caller) do
+        {:ok, name} -> {:cont, {:ok, Map.put(names, caller, name)}}
+        {:error, _unanswered} -> {:halt, {:error, :unavailable}}
+      end
+    end)
+  end
+
+  defp caller_name(ctx, caller) do
+    actor = Context.actor(ctx)
+
+    case Caller.decode(caller) do
+      {:ok, {:schedule, id}} ->
+        name_of(Arca.CronSchedule.get(actor, id))
+
+      {:ok, {:webhook, id}} ->
+        name_of(Arca.WebhookStorage.get_created_webhook(actor, ctx.user_id, id))
+
+      {:ok, {:key, id}} ->
+        name_of(Arca.ApiKeyStorage.get_created_key(actor, ctx.user_id, id))
+
+      _unnamed ->
+        {:ok, nil}
+    end
+  end
+
+  defp name_of({:ok, %{name: name}}) when is_binary(name) and name != "", do: {:ok, name}
+  defp name_of({:ok, _unnamed}), do: {:ok, nil}
+  defp name_of({:error, :not_found}), do: {:ok, nil}
+  defp name_of({:error, _unanswered} = refused), do: refused
 
   # Each distinct visitor's name, read once, as people are named.
   defp visitor_names(ctx, rows) do

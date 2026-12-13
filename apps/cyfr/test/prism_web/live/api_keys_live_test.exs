@@ -136,7 +136,8 @@ defmodule PrismWeb.ApiKeysLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "the confirmation's card is drawn for its record and names no ref of it",
+  test "the confirmation's card is drawn for its record, names its reference and never its " <>
+         "challenge",
        %{conn: conn} do
     user = test_user()
     {view, _html} = conn |> log_in_user(user) |> mount_athanor("/api-keys")
@@ -149,7 +150,17 @@ defmodule PrismWeb.ApiKeysLiveTest do
              Arca.PendingConfirmations.list_open(Sanctum.Context.actor(ctx), ctx.user_id)
 
     assert has_element?(view, ~s([data-test="confirmation"][data-ref="#{ref}"]))
-    refute has_element?(view, ~s([data-test="confirmation"]), String.slice(ref, 0, 12))
+
+    # The reference is the record's public name, which the command line
+    # names too; the challenge its proof answers is never drawn.
+    assert has_element?(view, ~s([data-test="confirmation-ref"]), ref)
+    # arca:unscoped-ok the test reads the one record it made, by its key
+    %{challenge: challenge} = Arca.Repo.get!(Arca.Schemas.PendingConfirmation, ref)
+    assert byte_size(challenge) > 0
+    html = render(view)
+    refute html =~ Base.url_encode64(challenge, padding: false)
+    refute html =~ Base.encode64(challenge)
+    refute html =~ Base.encode16(challenge, case: :lower)
 
     Cyfr.Test.Sandbox.end_views()
   end
