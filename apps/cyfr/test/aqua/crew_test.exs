@@ -2010,7 +2010,7 @@ defmodule Aqua.CrewTest do
   test "a delete whose caller dies as it erases the thread's files has stopped the call's " <>
          "handler first",
        %{ctx: ctx, room: room} do
-    %{child: child, handler: handler} = held_call!(ctx, room)
+    %{child: child, handler: handler, execution: execution} = held_call!(ctx, room)
     handler_ref = Process.monitor(handler)
     Process.register(self(), Aqua.CrewTest.HeldErase)
     Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Aqua.CrewTest.HeldErase)
@@ -2029,6 +2029,71 @@ defmodule Aqua.CrewTest do
 
     assert {:error, _gone} = Sanctum.Gate.call_external("thread", ctx, args)
     assert_receive {:DOWN, ^handler_ref, :process, ^handler, _}, 5_000
+    ended!(execution)
+  end
+
+  # The deleting caller is killed the moment the transaction that
+  # deletes the thread commits: what stops the work the deletion ended
+  # does not depend on that caller living.
+  test "a delete whose caller dies as the deletion commits still stops the call's handler",
+       %{ctx: ctx, room: room} do
+    %{child: child, handler: handler, execution: execution} = held_call!(ctx, room)
+    handler_ref = Process.monitor(handler)
+    key = {__MODULE__, make_ref()}
+
+    :ok =
+      :telemetry.attach(
+        key,
+        [:arca, :repo, :query],
+        fn _event, _measurements, metadata, _config ->
+          query = to_string(metadata[:query])
+
+          case Enum.find([self() | Process.get(:"$callers", [])], &doomed?/1) do
+            nil ->
+              :ok
+
+            caller ->
+              if String.starts_with?(query, ~s(DELETE FROM "threads")),
+                do: Process.put(:deleted_threads, true)
+
+              if String.downcase(query) == "commit" and Process.get(:deleted_threads),
+                do: Process.exit(caller, :kill)
+          end
+        end,
+        nil
+      )
+
+    on_exit(fn -> :telemetry.detach(key) end)
+    Process.register(self(), Aqua.CrewTest.HeldErase)
+    Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Aqua.CrewTest.HeldErase)
+    {:ok, shown} = Tape.deletion(ctx, child.id)
+    args = Map.merge(%{"action" => "delete", "thread" => child.id}, Cyfr.Test.Deletion.args(shown))
+
+    caller =
+      Task.Supervisor.async_nolink(Sanctum.Gate.TaskSupervisor, fn ->
+        Process.put(:doomed, true)
+        Sanctum.Gate.call_external("thread", ctx, args)
+      end)
+
+    assert {:exit, :killed} = Task.yield(caller, 15_000)
+    assert {:error, :not_found} = Tape.thread(ctx, child.id)
+    assert_receive {:DOWN, ^handler_ref, :process, ^handler, _}, 5_000
+
+    # The deletion goes on to erase the thread's files, and ends.
+    child_id = child.id
+    assert_receive {:erasing, eraser, ["threads", ^child_id]}, 5_000
+    eraser_ref = Process.monitor(eraser)
+    send(eraser, :forward)
+    assert_receive {:DOWN, ^eraser_ref, :process, ^eraser, _}, 5_000
+    ended!(execution)
+  end
+
+  # A process this case marked to die with its deletion's commit.
+  defp doomed?(pid) do
+    case Process.info(pid, :dictionary) do
+      {:dictionary, dictionary} -> Keyword.get(dictionary, :doomed, false)
+      nil -> false
+    end
   end
 
   # The catalog's cancel times out after the commit: the deleting caller
@@ -2110,9 +2175,22 @@ defmodule Aqua.CrewTest do
       runner: runner,
       loop: loop,
       handler: handler,
-      earlier: earlier
+      earlier: earlier,
+      execution: get.child_execution_id
     }
   end
+
+  # The case ends once the call's child execution, stopped with its turn,
+  # has finished ending: its attempt's last writes land in the case.
+  defp ended!(nil), do: :ok
+
+  defp ended!(execution),
+    do:
+      wait_until(
+        fn -> Opus.Attempt.whereis(Instances.a(), execution) == nil end,
+        10_000,
+        "the stopped call's child execution ending"
+      )
 
   # The person's delete of a member's thread as its read showed it.
   defp deleting(ctx, child) do
