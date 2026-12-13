@@ -836,9 +836,8 @@ defmodule PrismWeb.VaultLive do
         socket
 
       share ->
-        named =
-          "#{source_words(share, socket.assigns.entries)}, " <>
-            audience_words(share, socket.assigns.threads)
+        %{shares: shares, entries: entries, threads: threads} = socket.assigns
+        named = share_name(share, shares, entries, threads)
 
         SystemLayer.ask(socket, %{
           title: "Revoke the share of #{named}?",
@@ -863,19 +862,73 @@ defmodule PrismWeb.VaultLive do
   defp share_done({:share_audience, _id}), do: "Audience saved."
   defp share_done({:share_caps, _id}), do: "Caps saved."
 
-  # One share as its owner reads it: its source, a key by its entry's name
-  # or a tincture by its own, who it is shared with, and today's use and
-  # the caps, or that it is revoked.
-  defp share_line(share, entries, threads) do
-    source = source_words(share, entries)
+  # One share as its owner reads it: its name (`share_name/4`), and today's
+  # use and the caps, or that it is revoked.
+  defp share_line(share, shares, entries, threads) do
+    name = share_name(share, shares, entries, threads)
 
     case share.status do
       "active" ->
-        "#{source}, #{audience_words(share, threads)}, #{share.used_today} today, " <>
+        "#{name}, #{share.used_today} today, " <>
           caps_words(share.person_daily, share.total_daily)
 
       status ->
-        "#{source}, #{audience_words(share, threads)}, #{status}"
+        "#{name}, #{status}"
+    end
+  end
+
+  # A share's name, the one place "Shared by you" and the revoke dialog
+  # take it from: its source, a key by its entry's name or a tincture by its
+  # own, and who it is shared with. Two of the person's shares that would
+  # read alike are told apart by what each share recorded when it was
+  # made, never by a fresh read: a tincture by its publisher, a thread the
+  # person no longer sits in (whose name they may not read) by the day the
+  # share was made, and two still alike by the order they were made in.
+  defp share_name(share, shares, entries, threads) do
+    alike =
+      Enum.filter(
+        shares,
+        &(plain_name(&1, entries, threads) == plain_name(share, entries, threads))
+      )
+
+    case alike do
+      [_one] ->
+        plain_name(share, entries, threads)
+
+      _several ->
+        told = told_name(share, entries, threads)
+
+        case shares
+             |> Enum.filter(&(&1 in alike and told_name(&1, entries, threads) == told))
+             |> Enum.sort_by(& &1.created_at, DateTime) do
+          [_one] ->
+            told
+
+          same ->
+            "#{told} (#{Enum.find_index(same, &(&1.id == share.id)) + 1} of #{length(same)})"
+        end
+    end
+  end
+
+  defp plain_name(share, entries, threads),
+    do: "#{source_words(share, entries)}, #{audience_words(share, threads)}"
+
+  defp told_name(%{tincture: reference} = share, _entries, threads) when is_binary(reference),
+    do: "the tincture #{published_name(reference)}, #{audience_words(share, threads)}"
+
+  defp told_name(share, entries, threads) do
+    if share.audience == "thread" and not Enum.any?(threads, &(&1.id == share.thread_id)) do
+      "#{source_words(share, entries)}, shared on #{Calendar.strftime(share.created_at, "%-d %B")} " <>
+        "with a thread you are no longer in"
+    else
+      plain_name(share, entries, threads)
+    end
+  end
+
+  defp published_name(reference) do
+    case Prima.EntryRef.parse(reference) do
+      {:ok, %{namespace: publisher, name: name}} -> "#{publisher}.#{name}"
+      {:error, _unread} -> reference
     end
   end
 
@@ -1538,7 +1591,7 @@ defmodule PrismWeb.VaultLive do
               data-status={share.status}
             >
               <div class="flex flex-wrap items-center justify-between gap-2">
-                <span data-test="share-line">{share_line(share, @entries, @threads)}</span>
+                <span data-test="share-line">{share_line(share, @shares, @entries, @threads)}</span>
                 <.button
                   :if={share.status == "active"}
                   variant="ghost"

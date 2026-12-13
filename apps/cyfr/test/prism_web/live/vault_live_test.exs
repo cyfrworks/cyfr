@@ -1775,16 +1775,16 @@ defmodule PrismWeb.VaultLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # A tincture of the owner's own athanor, `t:local.<name>`, as the
+    # A tincture of the owner's own athanor, `t:<publisher>.<name>`, as the
     # registry holds one installed.
-    defp vault_tincture!(%{ctx: ctx}, name) do
+    defp vault_tincture!(%{ctx: ctx}, name, publisher \\ "local") do
       actor = Sanctum.Context.actor(ctx)
       now = DateTime.utc_now()
 
       manifest = %{
         "name" => name,
         "version" => "1.0.0",
-        "publisher" => "local",
+        "publisher" => publisher,
         "tincture" => %{"entry" => "index.html"}
       }
 
@@ -1801,15 +1801,99 @@ defmodule PrismWeb.VaultLiveTest do
           size: 100,
           exports: "[]",
           manifest: Jason.encode!(manifest),
-          publisher: "local",
-          publisher_id: "local|local|vault",
+          publisher: publisher,
+          publisher_id: "#{publisher}|#{publisher}|vault",
           source: "filesystem",
           signature_verified: false,
           inserted_at: now,
           updated_at: now
         })
 
-      "t:local." <> name
+      "t:#{publisher}." <> name
+    end
+
+    # The revoke dialog's name for a share: the card Revoke asks on, on a
+    # page of its own.
+    defp revoke_title(person, share) do
+      {view, _} = vault!(person)
+      view |> element(by_you(share) <> ~s( [data-test="share-revoke"])) |> render_click()
+      ask_card(view).title
+    end
+
+    # Two tinctures of one name from two publishers: each share's line and
+    # dialog name its publisher, so neither reads as the other.
+    test "two shared tinctures of one name are told apart by their publishers, the row and " <>
+           "the dialog alike" do
+      %{terry: terry} = traders!()
+
+      [local, acme] =
+        for reference <- [
+              vault_tincture!(terry, "atlas"),
+              vault_tincture!(terry, "atlas", "acme")
+            ] do
+          {:ok, %{share: share}} =
+            Sanctum.TestContext.confirming(
+              terry.ctx,
+              &Sanctum.Gate.call_external("share", &1, %{
+                "action" => "create",
+                "tincture" => reference,
+                "audience" => "everyone"
+              })
+            )
+
+          share
+        end
+
+      {view, _} = vault!(terry)
+
+      for {share, named} <- [{local, "local.atlas"}, {acme, "acme.atlas"}] do
+        assert texts(view, by_you(share) <> ~s( [data-test="share-line"])) ==
+                 ["the tincture #{named}, shared with everyone, 0 today, no cap"]
+
+        assert revoke_title(terry, share) ==
+                 "Revoke the share of the tincture #{named}, shared with everyone?"
+      end
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A key shared with two threads its owner has since left, others still
+    # in them: the owner reads neither thread, so each share is named by
+    # what it recorded when made, and the two never read alike.
+    test "two shares with threads their owner has left are told apart without reading either " <>
+           "thread" do
+      %{terry: terry, traders: traders, alice: alice} = traders!()
+      instance = Arca.Test.SuiteBoot.instance()
+      owner = terry.user.user_id
+      {:ok, buyers} = Sanctum.SharedThreads.create(instance, owner, "Buyers")
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(instance, owner, buyers.id, user_id: alice.user.user_id)
+
+      market = key!(terry, "market key", @market)
+
+      [first, second] =
+        for chat <- [traders, buyers] do
+          share = share!(terry, market, %{"audience" => "thread", "thread_id" => chat.id})
+          {:ok, %{ended: false}} = Sanctum.SharedThreads.leave(instance, owner, chat.id)
+          share
+        end
+
+      {view, _} = vault!(terry)
+      made = Calendar.strftime(first.created_at, "%-d %B")
+
+      for {share, nth} <- [{first, 1}, {second, 2}] do
+        named = "market key, shared on #{made} with a thread you are no longer in (#{nth} of 2)"
+
+        assert texts(view, by_you(share) <> ~s( [data-test="share-line"])) ==
+                 [named <> ", 0 today, no cap"]
+
+        assert revoke_title(terry, share) == "Revoke the share of #{named}?"
+        refute render(view) =~ "Traders"
+        refute render(view) =~ "Buyers"
+      end
+
+      Cyfr.Test.Sandbox.end_views()
     end
 
     test "a tincture's share names its tincture on its row; widened there it is asked with " <>
