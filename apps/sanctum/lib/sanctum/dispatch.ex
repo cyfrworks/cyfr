@@ -460,7 +460,7 @@ defmodule Sanctum.Dispatch do
         case Enum.filter(listed, &(&1 in reachable)) do
           [] -> nil
           ^listed -> tool_def
-          pruned -> Sanctum.Visibility.restrict_actions(tool_def, pruned)
+          pruned -> Catalog.restrict_tool(tool_def, pruned)
         end
 
       {_, _} ->

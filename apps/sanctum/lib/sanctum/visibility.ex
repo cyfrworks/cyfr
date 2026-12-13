@@ -160,8 +160,11 @@ defmodule Sanctum.Visibility do
   @doc """
   Filter tool definitions to only include tools/actions the caller can see.
 
-  - For each tool: prunes the action enum to actions `authorize/4` admits
-    this caller to, drops tools with none remaining.
+  - For each tool: keeps the actions `authorize/4` admits this caller to,
+    and drops a tool with none remaining. A registered tool the caller can
+    use only in part is rebuilt from the declarations of the actions kept
+    (`Sanctum.Catalog.restrict_tool/2`): it shows only their arguments and
+    their hints.
   - Tools with no action enum pass through unchanged for authenticated
     callers and are hidden from anonymous ones. An outside server's tools
     are not given here (`external_tools/1`).
@@ -186,7 +189,7 @@ defmodule Sanctum.Visibility do
         case visible do
           [] -> nil
           ^actions -> tool_def
-          filtered -> restrict_actions(tool_def, filtered)
+          filtered -> Sanctum.Catalog.restrict_tool(tool_def, filtered)
         end
     end
   end
@@ -223,20 +226,17 @@ defmodule Sanctum.Visibility do
   end
 
   @doc """
-  Restrict a discovery tool's schema and annotations to the selected actions.
-
-  Given the tool's operations, the schema is rebuilt from the kept
-  declarations, so a property only hidden actions declare disappears with
-  them; without them only the action enum narrows. A definition with no
+  Restrict a discovery tool's action enum and annotations to the selected
+  actions: a definition the catalog holds no declarations of, so nothing
+  says which action declared which property. A definition with no
   `inputSchema` keeps its shape.
   """
-  @spec restrict_actions(map(), [String.t()], [Prima.Operation.t()] | nil) :: map()
-  def restrict_actions(tool_def, actions, operations \\ nil)
-      when is_map(tool_def) and is_list(actions) do
+  @spec restrict_actions(map(), [String.t()]) :: map()
+  def restrict_actions(tool_def, actions) when is_map(tool_def) and is_list(actions) do
     tool_def =
       case tool_def do
         %{"inputSchema" => schema} ->
-          Map.put(tool_def, "inputSchema", restrict_schema(schema, actions, operations))
+          Map.put(tool_def, "inputSchema", Prima.Operation.restrict_schema(schema, actions))
 
         _ ->
           tool_def
@@ -250,12 +250,4 @@ defmodule Sanctum.Visibility do
         tool_def
     end
   end
-
-  defp restrict_schema(schema, actions, operations) when is_list(operations) do
-    kept = Enum.filter(operations, &(&1.action in actions))
-    Map.merge(schema, Prima.Operation.schema(kept))
-  end
-
-  defp restrict_schema(schema, actions, nil),
-    do: Prima.Operation.restrict_schema(schema, actions)
 end

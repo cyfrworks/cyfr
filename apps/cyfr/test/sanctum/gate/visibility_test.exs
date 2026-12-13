@@ -202,6 +202,37 @@ defmodule Sanctum.Gate.VisibilityTest do
       assert "cleanup" in visible_actions("retention", ctx_with([:admin]))
       assert "set" in visible_actions("retention", ctx_with([:storage_write]))
     end
+
+    # A key holding `retention.get` alone is shown what that one read
+    # takes: no argument of `set` or `cleanup`, and the hints of a read.
+    # Every retention action in reach, it is shown the tool whole.
+    test "a key holding one action of a tool is shown that action's arguments and hints alone" do
+      retention = live_tool("retention")
+
+      assert ["settings", "cleanup_type", "dry_run"] --
+               Map.keys(retention["inputSchema"]["properties"]) == []
+
+      assert %{readOnlyHint: false, destructiveHint: true} = retention["annotations"]
+
+      [shown] = Visibility.filter_for_context([retention], ctx_with([:storage_read]))
+
+      assert shown["inputSchema"]["properties"] == %{
+               "action" => %{"type" => "string", "enum" => ["get"]}
+             }
+
+      assert shown["inputSchema"]["required"] == ["action"]
+
+      assert %{readOnlyHint: true, destructiveHint: false, actions: actions} =
+               shown["annotations"]
+
+      assert Map.keys(actions) == ["get"]
+
+      assert Map.drop(shown, ["inputSchema", "annotations"]) ==
+               Map.drop(retention, ["inputSchema", "annotations"])
+
+      whole = ctx_with([:storage_read, :storage_write, :admin])
+      assert Visibility.filter_for_context([retention], whole) == [retention]
+    end
   end
 
   # ============================================================================

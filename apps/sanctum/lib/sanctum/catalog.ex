@@ -513,21 +513,21 @@ defmodule Sanctum.Catalog do
   def tool_actions(_tool), do: []
 
   @doc """
-  Restrict a wire tool definition to the selected actions.
+  Restrict a wire tool definition to the selected actions, at least one.
 
-  A registered tool's schema is rebuilt from its declarations, so the
-  properties of hidden actions leave with them; a definition the catalog
-  does not own (a remote server's tool) narrows only its action enum.
+  A registered tool is rebuilt from the declarations of the actions kept
+  (`Prima.Operation.restrict/2`): the properties only hidden actions
+  declare leave with them, and `required`, each property's description
+  and bounds, and the read-only and destructive hints are those of the
+  actions kept. A definition the catalog does not own narrows only its
+  action enum.
   """
-  @spec restrict_tool(map(), [String.t()]) :: map()
-  def restrict_tool(%{"name" => name} = tool_def, actions) when is_list(actions) do
-    operations =
-      case lookup(name) do
-        {:ok, {_module, %{operations: operations}}} when is_list(operations) -> operations
-        _ -> nil
-      end
-
-    Sanctum.Visibility.restrict_actions(tool_def, actions, operations)
+  @spec restrict_tool(map(), [String.t(), ...]) :: map()
+  def restrict_tool(%{"name" => name} = tool_def, [_ | _] = actions) do
+    case lookup(name) do
+      {:ok, {_module, meta}} -> wire(name, Operation.restrict(meta, actions))
+      :miss -> Sanctum.Visibility.restrict_actions(tool_def, actions)
+    end
   end
 
   @doc """
