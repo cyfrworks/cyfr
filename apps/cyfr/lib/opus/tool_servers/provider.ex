@@ -647,22 +647,25 @@ defmodule Opus.ToolServers.Provider do
   end
 
   # One connection by name, or every enabled one by all: true, never
-  # both; a call that names neither refreshes nothing.
+  # both; a call that names neither, or a blank name, refreshes nothing.
   defp handle_refresh(ctx, args) do
     case args do
-      %{"name" => name} = args
-      when is_binary(name) and name != "" and not is_map_key(args, "all") ->
-        refresh_one(ctx, name)
+      %{"name" => name} = args when is_binary(name) and not is_map_key(args, "all") ->
+        if String.trim(name) == "", do: {:error, unnamed_refresh()}, else: refresh_one(ctx, name)
 
       %{"all" => true} = args when not is_map_key(args, "name") ->
         refresh_all(ctx)
 
       _ ->
-        {:error,
-         {:invalid_argument,
-          "Name one connection to refresh, or send all: true for every enabled one, not both"}}
+        {:error, unnamed_refresh()}
     end
   end
+
+  # A name blank after trimming is no name, as an empty one is.
+  defp unnamed_refresh,
+    do:
+      {:invalid_argument,
+       "Name one connection to refresh, or send all: true for every enabled one, not both"}
 
   defp refresh_one(ctx, name) do
     with {:ok, connection} <- stored(ctx, name) do
