@@ -44,7 +44,8 @@ func macDMG(t *testing.T, app, target string) *staged {
 	dir := t.TempDir()
 	dmg := filepath.Join(dir, "cyfr-desktop.dmg")
 	if out, err := exec.Command("hdiutil", "create", "-volname", "CYFR", "-srcfolder", filepath.Dir(app), "-format", "UDRO", "-ov", dmg).CombinedOutput(); err != nil {
-		t.Fatalf("hdiutil create: %v: %s", err, out)
+		info, _ := exec.Command("hdiutil", "info").CombinedOutput() // what was attached when create was refused, a detach that failed included
+		t.Fatalf("hdiutil create: %v: %s\nhdiutil info:\n%s", err, out, info)
 	}
 	return &staged{target: target, dir: dir, file: dmg}
 }
