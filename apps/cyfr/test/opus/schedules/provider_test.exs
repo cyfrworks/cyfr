@@ -1519,7 +1519,10 @@ defmodule Opus.Schedules.ProviderTest do
                Provider.handle("schedule", ctx, %{"action" => "delete", "schedule_id" => id})
 
       assert Process.get(:race) == :fired
-      assert {:ok, %{status: "deleted", name: "evening"}} = Arca.CronSchedule.get(Context.actor(ctx), id)
+
+      assert {:ok, %{status: "deleted", name: "evening"}} =
+               Arca.CronSchedule.get(Context.actor(ctx), id)
+
       assert %{schedule_id: ^id, name: "evening"} = answer
     end
 
@@ -1570,7 +1573,10 @@ defmodule Opus.Schedules.ProviderTest do
 
   defp race(action) do
     id = make_ref()
-    :ok = :telemetry.attach(id, [:arca, :repo, :query], &__MODULE__.interleave/4, {self(), action})
+
+    :ok =
+      :telemetry.attach(id, [:arca, :repo, :query], &__MODULE__.interleave/4, {self(), action})
+
     on_exit(fn -> :telemetry.detach(id) end)
     Process.put(:race, :armed)
   end
