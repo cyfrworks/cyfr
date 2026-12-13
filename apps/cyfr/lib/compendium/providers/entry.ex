@@ -1624,8 +1624,6 @@ defmodule Compendium.Providers.Entry do
     shape
   end
 
-  # A release the registry will not uninstall (`Compendium.Registry.removable/5`),
-  # said the same way to the preview and to the delete.
   # Why a removal stopped, in a person's words.
   defp failed_removal(:not_owner),
     do: "this server does not hold its slot on its database — retry shortly"
@@ -1639,6 +1637,8 @@ defmodule Compendium.Providers.Entry do
   defp went(taken),
     do: "Already taken: " <> Enum.map_join(taken, ", ", &"its #{&1.kind} #{&1.name}") <> ". "
 
+  # A release the registry will not uninstall (`Compendium.Registry.removable/5`),
+  # said the same way to the preview and to the delete.
   defp not_removable(reference, :not_found), do: {:error, {:not_found, "Entry", reference}}
 
   defp not_removable(reference, :bundled),

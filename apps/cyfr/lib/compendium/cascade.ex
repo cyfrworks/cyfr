@@ -363,7 +363,6 @@ defmodule Compendium.Cascade do
   # The reason's name alone: a validation's map would carry its messages.
   defp refusal_word({:validation, _errors}), do: "validation"
   defp refusal_word(reason) when is_atom(reason), do: Atom.to_string(reason)
-  defp refusal_word(_reason), do: "it could not be written"
 
   # Registrations may name a versioned or a name-level ref; both point at
   # the entry that just went away, its kind included.

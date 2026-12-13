@@ -944,7 +944,11 @@ defmodule Compendium.Registry do
           String.t(),
           String.t() | nil,
           String.t(),
-          %{registrations: [String.t()], answers: boolean()}
+          %{
+            required(:registrations) => [String.t()],
+            required(:answers) => boolean(),
+            optional(:shares) => String.t() | nil
+          }
         ) ::
           {:ok, %{removed_with: [Compendium.Cascade.registration()]}}
           | {:error,
