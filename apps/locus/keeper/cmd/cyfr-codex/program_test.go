@@ -57,15 +57,15 @@ func TestTheProgramIsHeldToTheDriversFloor(t *testing.T) {
 }
 
 // A version the program names with a terminal's sequences and control
-// characters in it is read without them, so a listing's refusal carries
-// its words and none of them.
+// characters in it is no version, so a listing's refusal carries none of
+// them.
 func TestAVersionsTerminalSequencesStayOffTheWire(t *testing.T) {
 	t.Setenv("FAKE_VERSION", "0.166.9\x1b[31m-red\x1b[0m\x07")
 	s := startProgram(t)
 	s.expect("hello")
 	s.send(map[string]any{"t": "models", "id": "m1"})
-	if e := s.expect("refused"); e["reason"] != "OpenAI Codex 0.166.9-red is older than 0.167.0, the first CYFR drives; update it on the Programs page." {
-		t.Fatalf("the listing is refused with the version's words alone: %q", e["reason"])
+	if e := s.expect("refused"); e["reason"] != "OpenAI Codex named no version CYFR reads; CYFR drives 0.167.0 or later." {
+		t.Fatalf("the listing is refused as naming no version: %q", e["reason"])
 	}
 	s.end()
 }

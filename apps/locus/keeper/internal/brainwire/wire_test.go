@@ -92,6 +92,12 @@ type wireVectors struct {
 			Reason string `json:"reason"`
 		} `json:"examples"`
 	} `json:"reason_cut"`
+	ProgramVersion struct {
+		Pattern  string   `json:"pattern"`
+		MaxBytes int      `json:"max_bytes"`
+		Valid    []string `json:"valid"`
+		Invalid  []string `json:"invalid"`
+	} `json:"program_version"`
 }
 
 type vector struct {

@@ -91,12 +91,32 @@ func TestTheVersionIsTheFirstWordThatBeginsWithThreeNumbers(t *testing.T) {
 		"Tip: start it with `agent`\n2026.12.05-a598c04": "2026.12.05-a598c04",
 		"Usage: claude [options]\n":                      "",
 		"1.5 is not three numbers":                       "",
-		// A terminal's sequences and control characters are no part of it.
-		"\x1b[1m2.1.337\x1b[0m (Claude Code)\n":          "2.1.337",
-		"2.1.337\x1b[31m-red\x1b[0m\x07 (Claude Code)\n": "2.1.337-red",
+		// A word holding a terminal's sequence is no version.
+		"\x1b[1m2.1.337\x1b[0m (Claude Code)\n":          "",
+		"2.1.337\x1b[31m-red\x1b[0m\x07 (Claude Code)\n": "",
 	} {
 		if got := ReadVersion([]byte(output)); got != want {
 			t.Errorf("%q reads %q, not %q", output, got, want)
+		}
+	}
+}
+
+// A version is the vector's grammar or none: its pattern is the vector's,
+// each valid word reads as itself and each invalid one as no version, an
+// address or a control character in it included.
+func TestAVersionIsTheVectorsGrammarOrNothing(t *testing.T) {
+	v := loadWireVectors(t).ProgramVersion
+	if versionWord.String() != v.Pattern || maxVersionBytes != v.MaxBytes || len(v.Valid) == 0 || len(v.Invalid) == 0 {
+		t.Errorf("the version's grammar is the vector's: %q of %d bytes, not %q of %d", versionWord.String(), maxVersionBytes, v.Pattern, v.MaxBytes)
+	}
+	for _, word := range v.Valid {
+		if got := ReadVersion([]byte(word)); got != word {
+			t.Errorf("%q reads %q, not itself", word, got)
+		}
+	}
+	for _, word := range v.Invalid {
+		if got := ReadVersion([]byte(word)); got != "" {
+			t.Errorf("%q reads %q, not as no version", word, got)
 		}
 	}
 }

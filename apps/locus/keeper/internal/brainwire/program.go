@@ -18,7 +18,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-	"unicode/utf8"
 )
 
 // Program is what a driver knows of its program beyond its protocol, held
@@ -64,18 +63,23 @@ const (
 	outputKept = 64 << 10
 )
 
-// versionWord is a word naming a version: three dotted numbers first.
-var versionWord = regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)`)
+// versionWord is the grammar of a program's version and maxVersionBytes
+// its bound (the vector's program_version): three dotted numbers, then
+// only ASCII letters, digits, `.`, `+` and `-`, so no address or
+// credential rides in one.
+var versionWord = regexp.MustCompile(`^([0-9]+)\.([0-9]+)\.([0-9]+)[A-Za-z0-9.+-]*\z`)
 
-// ReadVersion reads a program's version from what it printed, a
-// terminal's sequences and control characters taken out (plain), since a
-// refusal and `started` carry it to the wire: the first word that begins
-// with three dotted numbers, a leading `v` dropped and the rest of the
-// word kept, or "" when no word does or the word is no id the wire takes.
+const maxVersionBytes = 64
+
+// ReadVersion reads a program's version from what it printed, since a
+// refusal and `started` carry it to the wire: the first word that is one
+// (versionWord, at most maxVersionBytes bytes), a leading `v` dropped, or
+// "" when no word is. A word holding anything else, a terminal's control
+// sequence included, is no version.
 func ReadVersion(output []byte) string {
-	for _, word := range strings.Fields(plain(string(output))) {
+	for _, word := range strings.Fields(string(output)) {
 		word = strings.TrimPrefix(word, "v")
-		if versionWord.MatchString(word) && IsID(word) && utf8.ValidString(word) {
+		if len(word) <= maxVersionBytes && versionWord.MatchString(word) {
 			return word
 		}
 	}
