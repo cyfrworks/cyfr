@@ -247,28 +247,36 @@ defmodule Arca.SchemaVocabularyTest do
       refused!("turns", turn(ctx, thread_id, "bogus"), "turns_status_known")
     end
 
-    test "lands every way a turn ends its room's work with its position, and refuses any " <>
-           "other or either alone",
+    test "lands every way a turn ends its room's work with its position and order, and " <>
+           "refuses any other or any part alone",
          ctx do
       thread_id = thread_row!(ctx)
+      whole = %{ended_seq: 3, ended_order: 1}
 
       for ending <- ~w(done stopped error) do
-        row = Map.merge(turn(ctx, thread_id, "completed"), %{ended_as: ending, ended_seq: 3})
+        row = Map.merge(turn(ctx, thread_id, "completed"), Map.put(whole, :ended_as, ending))
         assert {1, _} = insert!("turns", row)
       end
 
       for ending <- ~w(open failed cancelled) do
         refused!(
           "turns",
-          Map.merge(turn(ctx, thread_id, "completed"), %{ended_as: ending, ended_seq: 3}),
+          Map.merge(turn(ctx, thread_id, "completed"), Map.put(whole, :ended_as, ending)),
           "turns_ended_as_known"
         )
       end
 
-      for half <- [%{ended_as: "done"}, %{ended_seq: 3}] do
+      for part <- [
+            %{ended_as: "done"},
+            %{ended_seq: 3},
+            %{ended_order: 1},
+            %{ended_as: "done", ended_seq: 3},
+            %{ended_as: "done", ended_order: 1},
+            %{ended_seq: 3, ended_order: 1}
+          ] do
         refused!(
           "turns",
-          Map.merge(turn(ctx, thread_id, "completed"), half),
+          Map.merge(turn(ctx, thread_id, "completed"), part),
           "turns_ended_whole"
         )
       end

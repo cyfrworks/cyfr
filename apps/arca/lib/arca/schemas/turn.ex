@@ -21,8 +21,11 @@ defmodule Arca.Schemas.Turn do
   work on its own row (`ended_as`, `endings/0`): `done` as its report
   said, `stopped` by the person's act, `error` when Aqua could not run
   it, at the room's position then (`ended_seq`, the workspace thread's
-  highest `seq` at that write). Both are null on a turn that ended
-  nothing (`Arca.TurnStorage`'s "Workspace threads").
+  highest `seq` at that write), and the order the room recorded it in
+  (`ended_order`, one more than the highest of the room's turns, read
+  under the store's one write lock, so no two of a room tie). All three
+  are null on a turn that ended nothing (`Arca.TurnStorage`'s "Workspace
+  threads").
   """
 
   use Ecto.Schema
@@ -68,6 +71,7 @@ defmodule Arca.Schemas.Turn do
     field :paused_at, :utc_datetime_usec
     field :ended_as, :string
     field :ended_seq, :integer
+    field :ended_order, :integer
     # How the turn was started (`Prima.Origin`'s wire spelling), written
     # when it is accepted.
     field :origin, :string

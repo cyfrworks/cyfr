@@ -83,7 +83,8 @@ defmodule Arca.TurnStorage do
   `waits_since`.
 
   Each turn records how it ended the room's work on its own row
-  (`ended_as`, at the room's position `ended_seq`): its report `done`
+  (`ended_as`, at the room's position `ended_seq`, in the room's order of
+  its recorded endings `ended_order`): its report `done`
   (`report_workspace/4`, once a turn since the person's newest word, with
   the `workspace_report` record); an end of the workspace thread's own
   turn that did not report (`finish/4`) `error` when it failed, was
@@ -110,10 +111,11 @@ defmodule Arca.TurnStorage do
     3. `stopped` while a turn is paused, at an unknown outcome waiting on
        its person, whatever waits behind it;
     4. the newest ending inside the window; at one position the
-       workspace thread's own endings decide, a crew member's only where
-       it has none there, so the thread never reads other than the report
-       the person was given for the same work; each side ties `error`,
-       then `stopped`, then `done`;
+       workspace thread's own endings decide, the one recorded last (its
+       turns' in the order the room recorded them, `ended_order`), so the
+       thread never reads other than the last report the person was given
+       there; a crew member's decides only where it has none there, tied
+       `error`, then `stopped`, then `done`;
     5. `open` when nothing ended it.
 
   A turn of a page's call (`page_call`) is never the thread's work and
@@ -1375,12 +1377,15 @@ defmodule Arca.TurnStorage do
   #     opening refused for good (`error`) and a request or opening the
   #     person's stop ended (`stopped`), each at its own position. At one
   #     position the room's own endings decide, its turns' and its
-  #     openings', so the state never says other than the report the
-  #     person was given for the same work; a crew member's ending, or a
-  #     request the stop ended, decides only where the room has none
-  #     there. Each side ties `error`, then `stopped`, then `done`. A
-  #     refused opening's row stands before every turn's ending recorded
-  #     at its position, which was written while it was already there.
+  #     openings', the one recorded last: its turns' by the order the room
+  #     recorded them in (`ended_order`, which no two of a room share);
+  #     an opening the stop expired after them all, since the stop ends
+  #     every turn of the room with it and a later turn's ending needs a
+  #     later row; a refused opening before them all, since a turn's
+  #     ending recorded at or after its position first moves it past and
+  #     it ends on its own row alone (`refuse_opening/4`). A crew member's
+  #     ending, or a request the stop ended, decides only where the room
+  #     has none there, tied `error`, then `stopped`, then `done`.
   #
   # `except` names one turn read as though it were not there.
   # arca:db-raise-ok inside the caller's transaction
@@ -1400,7 +1405,8 @@ defmodule Arca.TurnStorage do
           status: t.status,
           request_id: t.request_id,
           ended_as: t.ended_as,
-          ended_seq: t.ended_seq
+          ended_seq: t.ended_seq,
+          ended_order: t.ended_order
         }
       )
       |> Arca.Repo.all()
@@ -1434,38 +1440,39 @@ defmodule Arca.TurnStorage do
           %{} -> false
         end)
 
-    # Each ending as {position, standing, ending, what it ended}: a refused
-    # opening's row 0, a crew member's ending or an expired request 1, the
-    # room's own 2.
+    # Each ending as {{position, standing, order}, ending, what it ended}:
+    # a refused opening's row 0, a crew member's ending or an expired
+    # request 1, ordered by severity (`rank/1`), and the room's own 2,
+    # ordered as the room recorded them: its turns' by `ended_order`, an
+    # expired opening's last (`:last` sorts after every integer).
     endings =
       for(
         %{ended_as: ending, ended_seq: seq, thread_id: id} = turn <- turns,
         is_binary(ending),
         seq >= window,
-        do: {seq, if(id == room_id, do: 2, else: 1), ending, {:turn, turn}}
+        do:
+          if(id == room_id,
+            do: {{seq, 2, turn.ended_order}, ending, {:turn, turn}},
+            else: {{seq, 1, rank(ending)}, ending, {:turn, turn}}
+          )
       ) ++
         for %{kind: kind, status: status, seq: seq} = row <- rows,
             status in ["error", "expired"] do
           case {status, kind} do
-            {"error", _kind} -> {seq, 0, "error", {:row, row}}
-            {"expired", "opening"} -> {seq, 2, "stopped", {:row, row}}
-            {"expired", _request} -> {seq, 1, "stopped", {:row, row}}
+            {"error", _kind} -> {{seq, 0, 0}, "error", {:row, row}}
+            {"expired", "opening"} -> {{seq, 2, :last}, "stopped", {:row, row}}
+            {"expired", _request} -> {{seq, 1, rank("stopped")}, "stopped", {:row, row}}
           end
         end
 
-    newest =
-      Enum.max_by(
-        endings,
-        fn {seq, standing, ending, _ended} -> {seq, standing, rank(ending)} end,
-        fn -> nil end
-      )
+    newest = Enum.max_by(endings, &elem(&1, 0), fn -> nil end)
 
     %{
       live?: live,
       paused?: MapSet.size(paused) > 0,
       paused: for(%{status: "paused"} = turn <- turns, do: turn),
-      ending: if(newest, do: elem(newest, 2)),
-      ended: if(newest, do: elem(newest, 3))
+      ending: if(newest, do: elem(newest, 1)),
+      ended: if(newest, do: elem(newest, 2))
     }
   end
 
@@ -1510,7 +1517,8 @@ defmodule Arca.TurnStorage do
     end
   end
 
-  # Ties at one position and standing: `error`, then `stopped`, then `done`.
+  # Crew endings' ties at one position: `error`, then `stopped`, then
+  # `done`.
   defp rank("error"), do: 3
   defp rank("stopped"), do: 2
   defp rank("done"), do: 1
@@ -1740,12 +1748,27 @@ defmodule Arca.TurnStorage do
   end
 
   # How `turn` ended its room's work, on its own row, at the room's
-  # position now.
+  # position now, and in the order the room records its turns' endings:
+  # one more than the highest of them, read in this transaction, which
+  # holds the store's one write lock (`Arca.Repo.locking_transaction/2`),
+  # so every ending recorded before it is read and no two of a room tie.
+  # This is the one writer of `ended_order`.
   # arca:db-raise-ok inside the caller's transaction
   defp ended_as!(athanor_id, %Turn{id: id}, ending, room_id) when ending in @endings do
+    order =
+      from(t in Turn,
+        where:
+          t.athanor_id == ^athanor_id and
+            t.thread_id in subquery(room_threads(athanor_id, room_id)),
+        select: coalesce(max(t.ended_order), 0)
+      )
+      |> Arca.Repo.one()
+
     {1, _} =
       from(t in Turn, where: t.athanor_id == ^athanor_id and t.id == ^id)
-      |> Arca.Repo.update_all(set: [ended_as: ending, ended_seq: position(athanor_id, room_id)])
+      |> Arca.Repo.update_all(
+        set: [ended_as: ending, ended_seq: position(athanor_id, room_id), ended_order: order + 1]
+      )
 
     :ok
   end

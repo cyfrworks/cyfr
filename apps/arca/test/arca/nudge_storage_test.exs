@@ -788,7 +788,7 @@ defmodule Arca.NudgeStorageTest do
       # waited to start, past every row of the thread: what the rule reads
       # once nothing else runs.
       from(t in Arca.Schemas.Turn, where: t.thread_id == ^workspace.id and t.id != ^turn.id)
-      |> Arca.Repo.update_all(set: [ended_as: "done", ended_seq: 1_000_000])
+      |> Arca.Repo.update_all(set: [ended_as: "done", ended_seq: 1_000_000, ended_order: 1])
 
       assert {:ok, false} = TurnStorage.line_stands(actor, turn)
       assert {:ok, true} = TurnStorage.line_stands(actor, running!(actor, daily))

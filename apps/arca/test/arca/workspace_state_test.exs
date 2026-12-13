@@ -243,6 +243,50 @@ defmodule Arca.WorkspaceStateTest do
     end
   end
 
+  describe "at one position the room's ending recorded last decides" do
+    test "two asks queued: the first fails, the second reports Done at the same position, " <>
+           "and the room reads Done, as the last report says",
+         %{actor: a, daily: d, w: w, t: t} do
+      q = opening_turn!(a, w, open_again!(a, d, w))
+      {:ok, _} = finish(a, t, "failed", %{error: "cannot start"})
+      next = start!(a, q)
+      {:ok, _} = report(a, next)
+      finish!(a, next)
+
+      assert turn(a, t).ended_seq == turn(a, next).ended_seq
+
+      assert [%{snapshot: %{"outcome" => "error"}}, %{snapshot: %{"outcome" => "done"}}] =
+               reports(a)
+
+      assert state(a, w) == "done"
+      assert turn(a, t).ended_order < turn(a, next).ended_order
+    end
+
+    test "an opening the person's stop expires after an error at its position reads Stopped",
+         %{actor: a, daily: d, w: w, t: t} do
+      opening = open_again!(a, d, w)
+      {:ok, _} = finish(a, t, "failed", %{error: "cannot start"})
+      assert turn(a, t).ended_seq == opening.seq
+      assert state(a, w) == "open"
+
+      {:ok, _} = stop(a, w.id)
+      assert state(a, w) == "stopped"
+    end
+
+    test "an opening the person's stop expires after a Done at its position reads Stopped: " <>
+           "the stop is recorded last",
+         %{actor: a, daily: d, w: w, t: t} do
+      opening = open_again!(a, d, w)
+      {:ok, _} = report(a, t)
+      finish!(a, t)
+      assert turn(a, t).ended_seq == opening.seq
+
+      {:ok, _} = stop(a, w.id)
+      assert [%{snapshot: %{"outcome" => "done"}}] = reports(a)
+      assert state(a, w) == "stopped"
+    end
+  end
+
   describe "the reach reads the room's newest work, as the rule defines it" do
     test "a page's call after the newest turn leaves that turn the workspace thread's cause",
          %{actor: a, w: w, t: t} do
