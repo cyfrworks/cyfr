@@ -794,28 +794,34 @@ defmodule Arca.Shares do
     do: {:error, :no_athanor}
 
   @doc """
-  Revoke the active shares among `ids` of the tincture `publisher` and
-  `name` of the actor's athanor, in one transaction: the uninstall of the
-  tincture's last version (`Compendium.Cascade`), which takes the shares
-  its person was shown and no other. A share of another tincture or
-  already revoked is left as it is; answers the shares revoked and their
-  visits.
+  Revoke every active share of the tincture `publisher` and `name` of the
+  actor's athanor, in one transaction, when each is among `ids`: the
+  uninstall of the tincture's last version (`Compendium.Cascade`), which
+  takes the shares its person was shown before anything else goes. An
+  active share not among `ids`, one made since the person was shown them,
+  refuses the whole revocation with nothing revoked, `{:error, :changed}`,
+  read in the same transaction that would revoke it. Answers the shares
+  revoked and their visits.
   """
   @spec revoke_tincture(Prima.Actor.t(), String.t(), String.t(), [String.t()]) ::
-          {:ok, revoked()} | {:error, :no_athanor | term()}
+          {:ok, revoked()} | {:error, :changed | :no_athanor | term()}
   def revoke_tincture(%Prima.Actor{athanor_id: athanor_id} = actor, publisher, name, ids)
       when resolved(athanor_id) and is_binary(publisher) and is_binary(name) and is_list(ids) do
     Arca.Repo.Errors.on_file(actor, "Arca.Shares.revoke_tincture", fn ->
       Arca.Repo.locking_transaction(fn ->
-        actor
-        |> revoking(
+        active =
           from(s in Share,
-            where:
-              s.id in ^ids and s.publisher == ^publisher and s.name == ^name and
-                s.status == "active"
+            where: s.publisher == ^publisher and s.name == ^name and s.status == "active"
           )
-        )
-        |> Arca.Repo.committed()
+
+        unshown =
+          from(s in active, where: s.id not in ^ids, select: s.id)
+          |> Arca.QueryHelpers.where_athanor(athanor_id)
+          |> Arca.Repo.all()
+
+        if unshown == [],
+          do: actor |> revoking(active) |> Arca.Repo.committed(),
+          else: Arca.Repo.rollback(:changed)
       end)
     end)
   end

@@ -912,10 +912,15 @@ defmodule Compendium.Registry do
   storage before their rows and associations; storage failure retains the
   row. A member whose slot is not live removes nothing and is answered
   the ownership refusal itself, `{:error, :not_owner}`, never a storage
-  failure. The uninstall of a name's last version takes its schedules,
-  feeds and webhooks with it (`Compendium.Cascade.name_removed/3`) and
+  failure. The uninstall of a name's last version takes a tincture's
+  shares before anything else (`Compendium.Cascade.unshare/3`), then its
+  schedules, feeds and webhooks (`Compendium.Cascade.name_removed/3`), and
   answers them, by kind and name, as `removed_with`; a version removed
-  while another remains takes nothing.
+  while another remains takes nothing. A share made since the person was
+  shown them refuses the removal, `{:error, :shares_changed}`, and a
+  revocation that fails refuses it, `{:error, {:unshare_failed, reason}}`,
+  each with nothing removed; a failure after the shares went is
+  `{:error, {:shares_revoked, taken, reason}}`, naming what was taken.
 
   `shown`, what the person was shown before confirming
   (`Compendium.Cascade.related/2`), `%{registrations: ids, answers:
@@ -933,7 +938,14 @@ defmodule Compendium.Registry do
           %{registrations: [String.t()], answers: boolean()}
         ) ::
           {:ok, %{removed_with: [Compendium.Cascade.registration()]}}
-          | {:error, :not_found | :bundled | :not_owner | term()}
+          | {:error,
+             :not_found
+             | :bundled
+             | :not_owner
+             | :shares_changed
+             | {:unshare_failed, term()}
+             | {:shares_revoked, [Compendium.Cascade.registration()], term()}
+             | term()}
   def delete(
         %Context{} = ctx,
         name,
@@ -968,22 +980,19 @@ defmodule Compendium.Registry do
          do: {:ok, entry}
   end
 
+  # A tincture's shares go first, so a failed revocation, or a share made
+  # since the card, refuses the removal with the entry untouched; then the
+  # bytes, the row, and the registrations of the name. A failure once the
+  # shares went answers them beside it: `{:error, {:shares_revoked, taken,
+  # reason}}`.
   defp delete_row(ctx, name, version, publisher, kind, shown) do
-    case removable(ctx, name, version, publisher, kind) do
-      {:ok, entry} ->
-        with :ok <- cleanup_entry_associations(ctx, entry) do
-          # Delete exactly the row that was dispositioned and whose bytes
-          # were just removed: its whole key, kind included.
-          Arca.EntryStorage.delete_entry(
-            Sanctum.Context.actor(ctx),
-            name,
-            version,
-            publisher,
-            kind,
-            forget_answers: shown.answers
-          )
-
-          removed_with = Compendium.Cascade.name_removed(ctx, entry, shown.registrations)
+    with {:ok, entry} <- removable(ctx, name, version, publisher, kind),
+         {:unshared, {:ok, unshared}} <-
+           {:unshared, Compendium.Cascade.unshare(ctx, entry, shown.registrations)} do
+      case remove_entry(ctx, entry, shown) do
+        :ok ->
+          removed_with =
+            unshared ++ Compendium.Cascade.name_removed(ctx, entry, shown.registrations)
 
           invalidate_executor_caches(ctx)
 
@@ -1002,13 +1011,32 @@ defmodule Compendium.Registry do
           )
 
           {:ok, %{removed_with: removed_with}}
-        end
 
-      {:error, :not_found} ->
-        {:error, :not_found}
+        {:error, reason} when unshared == [] ->
+          {:error, reason}
 
-      {:error, reason} ->
-        {:error, reason}
+        {:error, reason} ->
+          {:error, {:shares_revoked, unshared, reason}}
+      end
+    else
+      {:unshared, {:error, :changed}} -> {:error, :shares_changed}
+      {:unshared, {:error, reason}} -> {:error, {:unshare_failed, reason}}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # The version's bytes, then exactly the row that was dispositioned and
+  # whose bytes were just removed: its whole key, kind included.
+  defp remove_entry(ctx, entry, shown) do
+    with :ok <- cleanup_entry_associations(ctx, entry) do
+      Arca.EntryStorage.delete_entry(
+        Sanctum.Context.actor(ctx),
+        entry.name,
+        entry.version,
+        EntryPath.normalize_publisher(Map.get(entry, :publisher)),
+        entry.kind,
+        forget_answers: shown.answers
+      )
     end
   end
 

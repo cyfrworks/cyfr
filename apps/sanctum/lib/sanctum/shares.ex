@@ -364,19 +364,23 @@ defmodule Sanctum.Shares do
   defp audience_words(_thread), do: "with one chat"
 
   @doc """
-  Revoke the active shares among `only` of the tincture `publisher` and
-  `name` in the context's athanor: the uninstall of its last version,
-  which the gate admitted (`Compendium.Cascade.name_removed/3`), takes the
-  shares its person was shown, and a share made since stays. Each revoked
-  share is announced and its visits end as `revoke/3`'s do. Answers the
-  shares revoked, each as `of_tincture/3` names it.
+  Revoke every active share of the tincture `publisher` and `name` in the
+  context's athanor: the uninstall of its last version, which the gate
+  admitted (`Compendium.Cascade.unshare/3`), takes its shares before the
+  entry goes, each among `shown`, the ids its person was shown. A share
+  made since refuses the revocation with nothing revoked,
+  `{:error, :changed}` (`Arca.Shares.revoke_tincture/4`), so no share
+  outlives the tincture unseen. Each revoked share is announced and its
+  visits end as `revoke/3`'s do. Answers the shares revoked, each as
+  `of_tincture/3` names it.
   """
   @spec revoke_tincture(Context.t(), String.t(), String.t(), [String.t()]) ::
-          {:ok, [%{id: String.t(), audience: String.t()}]} | {:error, term()}
-  def revoke_tincture(%Context{} = ctx, publisher, name, only)
-      when is_binary(publisher) and is_binary(name) and is_list(only) do
+          {:ok, [%{id: String.t(), audience: String.t()}]}
+          | {:error, :changed | term()}
+  def revoke_tincture(%Context{} = ctx, publisher, name, shown)
+      when is_binary(publisher) and is_binary(name) and is_list(shown) do
     with {:ok, named} <- of_tincture(ctx, publisher, name),
-         {:ok, revoked} <- Store.revoke_tincture(Context.actor(ctx), publisher, name, only) do
+         {:ok, revoked} <- Store.revoke_tincture(Context.actor(ctx), publisher, name, shown) do
       Enum.each(revoked.share_ids, &announce(ctx.instance, ctx, :revoked, &1))
       frames_revoked(ctx.instance, revoked.frames)
       {:ok, Enum.filter(named, &(&1.id in revoked.share_ids))}

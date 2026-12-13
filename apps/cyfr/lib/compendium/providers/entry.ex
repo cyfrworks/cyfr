@@ -656,6 +656,30 @@ defmodule Compendium.Providers.Entry do
           {:error, :not_owner} = refused ->
             refused
 
+          # The tincture was shared since its card: nothing went, and the
+          # removal read again names every share.
+          {:error, :shares_changed} ->
+            {:error,
+             {:conflict,
+              "#{reference}'s shares changed since you were shown them, so nothing was " <>
+                "removed. Ask again to see what goes with it now."}}
+
+          {:error, {:unshare_failed, reason}} ->
+            Logger.error("[Compendium.Providers.Entry] entry.delete unshare: #{inspect(reason)}")
+
+            {:error,
+             "#{reference} was not removed: its shares could not be revoked, so it and " <>
+               "its shares stay as they were."}
+
+          # The shares went before the delete failed: the answer names both.
+          {:error, {:shares_revoked, taken, reason}} ->
+            Logger.error("[Compendium.Providers.Entry] entry.delete failed: #{inspect(reason)}")
+
+            {:error,
+             "#{reference} was not removed (#{failed_removal(reason)}), but " <>
+               Enum.map_join(taken, " and ", &"its #{&1.kind} #{&1.name}") <>
+               if(length(taken) == 1, do: " was revoked.", else: " were revoked.")}
+
           {:error, reason} ->
             Logger.error("[Compendium.Providers.Entry] entry.delete failed: #{inspect(reason)}")
 
@@ -1573,6 +1597,12 @@ defmodule Compendium.Providers.Entry do
 
   # A release the registry will not uninstall (`Compendium.Registry.removable/5`),
   # said the same way to the preview and to the delete.
+  # Why a removal stopped after its shares went, in a person's words.
+  defp failed_removal(:not_owner),
+    do: "this server does not hold its slot on its database — retry shortly"
+
+  defp failed_removal(_reason), do: "it could not be deleted"
+
   defp not_removable(reference, :not_found), do: {:error, {:not_found, "Entry", reference}}
 
   defp not_removable(reference, :bundled),

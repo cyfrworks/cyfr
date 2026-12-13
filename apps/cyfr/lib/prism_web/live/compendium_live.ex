@@ -270,12 +270,8 @@ defmodule PrismWeb.CompendiumLive do
   # `cyfr remove` shows too (`Compendium.removal_preview/2`). The card
   # carries what it showed in its own params, and its confirm takes only
   # that.
-  def handle_event("ask_remove", %{"ref" => ref}, socket) do
-    case call_tool(socket, "entry", %{"action" => "removal", "reference" => ref}) do
-      {:ok, preview} -> {:noreply, ask_remove(socket, ref, preview)}
-      {:error, reason} -> {:noreply, removal_failed(socket, reason)}
-    end
-  end
+  def handle_event("ask_remove", %{"ref" => ref}, socket),
+    do: {:noreply, ask_removal(socket, ref)}
 
   def handle_event("push", %{"ref" => ref}, socket) do
     progress_id = Prima.Hex.short()
@@ -344,6 +340,11 @@ defmodule PrismWeb.CompendiumLive do
          |> collapse()
          |> fetch_entries()
          |> put_flash(:info, "#{named(ref)} was already removed.")}
+
+      # What goes with it changed since the card (a share made since):
+      # nothing went, and the card asks again with the list as it stands.
+      {:error, {:conflict, sentence}} when is_binary(sentence) ->
+        {:noreply, socket |> put_flash(:error, sentence) |> ask_removal(ref)}
 
       {:error, reason} ->
         {:noreply, removal_failed(socket, reason)}
@@ -745,6 +746,13 @@ defmodule PrismWeb.CompendiumLive do
       event: "remove",
       params: %{"ref" => ref, "shown" => shown}
     })
+  end
+
+  defp ask_removal(socket, ref) do
+    case call_tool(socket, "entry", %{"action" => "removal", "reference" => ref}) do
+      {:ok, preview} -> ask_remove(socket, ref, preview)
+      {:error, reason} -> removal_failed(socket, reason)
+    end
   end
 
   defp removal_failed(socket, reason),
