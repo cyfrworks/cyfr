@@ -395,7 +395,12 @@ defmodule PrismWeb.SharedThreadLive do
   # its flash with it.
   def handle_event("leave", %{"last" => last}, socket) when is_boolean(last) do
     tool(socket, "shared_thread/leave", %{"last" => last}, fn socket, left ->
-      sentence = left_sentence(answered(left, :ended), answered(left, :visits_revoked))
+      sentence =
+        left_sentence(
+          title(socket.assigns.thread),
+          answered(left, :ended),
+          answered(left, :visits_revoked)
+        )
 
       if pid = socket.parent_pid,
         do: send(pid, {:left_chat, socket.assigns.thread_id, sentence})
@@ -623,8 +628,10 @@ defmodule PrismWeb.SharedThreadLive do
   defp windows_closing(1), do: " The window of it you have open closes."
   defp windows_closing(n), do: " The #{n} windows of it you have open close."
 
-  defp left_sentence(true, revoked), do: "You left, and the thread closed." <> closed(revoked)
-  defp left_sentence(_ended, revoked), do: "You left the thread." <> closed(revoked)
+  defp left_sentence(chat, true, revoked),
+    do: "You left #{chat}, and it closed." <> closed(revoked)
+
+  defp left_sentence(chat, _ended, revoked), do: "You left #{chat}." <> closed(revoked)
 
   defp closed(1), do: " 1 open window of it closed."
   defp closed(n) when is_integer(n) and n > 1, do: " #{n} open windows of it closed."

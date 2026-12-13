@@ -615,9 +615,18 @@ defmodule PrismWeb.SharedThreadLiveTest do
     assert status_of(thread.id) == "archived"
 
     # The leave's own sentence is what the person reads, in the panel that
-    # held the chat, never the line a lost seat reads.
+    # held the chat, never the line a lost seat reads: it names the chat
+    # left, and it is no error.
     html = render(panel)
-    assert has_element?(panel, "#aqua-panel-notice", "You left, and the thread closed.")
+
+    assert has_element?(
+             panel,
+             ~s(#aqua-panel-notice[role="status"]),
+             "You left Plans #{alice.namespace}, and it closed."
+           )
+
+    refute has_element?(panel, ~s(#aqua-panel-notice[role="alert"]))
+    refute has_element?(panel, ~s(#aqua-panel-notice[class*="red"]))
     refute html =~ "You are no longer in that thread."
 
     Cyfr.Test.Sandbox.end_views()

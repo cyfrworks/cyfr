@@ -1327,7 +1327,7 @@ defmodule PrismWeb.AquaPanelLive do
     notice =
       case call_tool(socket, "athanor/provision", %{}) do
         {:ok, _} -> nil
-        {:error, reason} -> "Still not set up: #{error_message(reason)}"
+        {:error, reason} -> {:error, "Still not set up: #{error_message(reason)}"}
       end
 
     {:noreply, socket |> reload_athanor() |> assign(:notice, notice)}
@@ -1427,14 +1427,15 @@ defmodule PrismWeb.AquaPanelLive do
     {:noreply, assign(socket, :chat_asks, Map.delete(asks, pid))}
   end
 
-  # The person left the chat: the leave's own sentence is what they read,
-  # on the panel's notice, which both widths show, and the line a lost
-  # seat reads (`reread/2`) is not left in its place.
+  # The person left the chat: the leave's own sentence, which names it, is
+  # what they read, on the panel's notice, which both widths show, as news
+  # and not an error, and the line a lost seat reads (`reread/2`) is not
+  # left in its place.
   def handle_info({:left_chat, id, sentence}, socket) do
     socket =
       if match?(%{external: %{id: ^id}}, socket.assigns), do: drop_external(socket), else: socket
 
-    {:noreply, socket |> assign(:error, nil) |> assign(:notice, sentence)}
+    {:noreply, socket |> assign(:error, nil) |> assign(:notice, {:info, sentence})}
   end
 
   # The chat added someone: a refusal of that name there is answered.
@@ -2271,14 +2272,18 @@ defmodule PrismWeb.AquaPanelLive do
           </button>
         </div>
 
+        <%!-- A notice is news or an error, each in its own manner. --%>
         <p
           :if={@notice}
           id="aqua-panel-notice"
-          role="alert"
+          role={if elem(@notice, 0) == :error, do: "alert", else: "status"}
           phx-click="dismiss_notice"
-          class="shrink-0 border-b border-border-default px-3 py-1 text-[11px] text-red-300"
+          class={[
+            "shrink-0 border-b border-border-default px-3 py-1 text-[11px]",
+            if(elem(@notice, 0) == :error, do: "text-red-300", else: "text-text-secondary")
+          ]}
         >
-          {@notice}
+          {elem(@notice, 1)}
         </p>
 
         <%!-- On a workspace thread, its posts and its steps are two tabs. --%>
