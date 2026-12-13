@@ -711,6 +711,12 @@ defmodule Prima.RefusalTest do
       end
     end
 
+    test "a member's program's or provider's words are masked of a credential CYFR issues" do
+      key = Prima.CredentialShape.mint(:api_key)
+      line = Refusal.message({:harness, "Explorer", {:provider, "error", "failed " <> key}})
+      assert line == "Explorer could not answer: failed " <> Prima.Sanitizer.placeholder()
+    end
+
     test "a webhook delivery whose target no worker serves reads as unavailable, in its words" do
       assert %Refusal{
                class: :unavailable,
