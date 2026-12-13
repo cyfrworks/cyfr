@@ -507,6 +507,7 @@ defmodule Opus.Schedules.Provider do
          {:schedule, {:ok, schedule}} <- {:schedule, schedule(ctx, id)},
          :ok <- Arca.CronSchedule.as_read(schedule, args["definition"]),
          {:ok, timing} <- timing(args, schedule),
+         timing = moved_timing(timing, schedule),
          {:ok, missed} <- missed_runs(args, schedule),
          {:ok, line} <- aqua_update(writer, schedule, args) do
       update_attrs = Map.merge(missed, timing)
@@ -1236,8 +1237,8 @@ defmodule Opus.Schedules.Provider do
 
   # When a write leaves the schedule firing: a cron expression, or `at`,
   # one time, as the cron expression naming that minute in UTC with
-  # `once`. An update naming neither keeps a once schedule's cursor, and
-  # moves a recurring one's to its expression's next time, as before.
+  # `once`. An update naming neither keeps the schedule's time and its
+  # cursor, recurring or once.
   defp timing(%{"cron_expression" => cron, "at" => at}, _current)
        when is_binary(cron) and is_binary(at),
        do: {:error, {:invalid_argument, "A schedule names a cron_expression or an at, not both"}}
@@ -1252,9 +1253,15 @@ defmodule Opus.Schedules.Provider do
   defp timing(_args, nil),
     do: {:error, {:invalid_argument, "Missing required arguments: cron_expression or at"}}
 
-  defp timing(_args, %{once: true}), do: {:ok, %{}}
+  defp timing(_args, _current), do: {:ok, %{}}
 
-  defp timing(_args, current), do: {:ok, %{next_run_at: next_run(current.cron_expression)}}
+  # An update's timing as it changes the schedule: one that names the
+  # time the schedule already has, recurring or once, moves no cursor, so
+  # a run already due, a catch-up among them, still runs.
+  defp moved_timing(%{cron_expression: cron, once: once}, %{cron_expression: cron, once: once}),
+    do: %{}
+
+  defp moved_timing(timing, _schedule), do: timing
 
   # One time: at least a minute ahead as any fire is, rounded up to the
   # minute, and at most a year ahead by the date itself, so the cron
