@@ -345,7 +345,9 @@ defmodule PrismWeb.AquaPanelLiveTest do
     {:ok, elsewhere} = Arca.Test.Days.thread(Sanctum.Context.actor(me))
     Cyfr.Test.ScriptedWorker.script([model_reply("Nothing here yet.")])
     prism = %{Sanctum.TestContext.local(:prism) | user_id: me.user_id, athanor_id: me.athanor_id}
-    assert {:ok, _sent} = Aqua.Runner.send_message(prism, elsewhere.id, "@aqua what did I ask?")
+
+    assert {:ok, _sent} =
+             Aqua.Runner.send_message(prism, elsewhere.id, "@aqua what did I ask?", :no_chat, [])
 
     wait_until(
       fn ->

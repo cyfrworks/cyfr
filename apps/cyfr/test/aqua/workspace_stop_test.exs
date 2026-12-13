@@ -471,7 +471,7 @@ defmodule Aqua.WorkspaceStopTest do
     assert state(ctx, workspace.id) == "stopped"
 
     assert {:ok, %{admitted: :turn, turn_id: again}} =
-             Runner.send_message(ctx, workspace.id, "carry on")
+             Runner.send_message(ctx, workspace.id, "carry on", :no_chat, [])
 
     assert state(ctx, workspace.id) == "open"
     await_status(ctx, again, "completed")
@@ -485,7 +485,10 @@ defmodule Aqua.WorkspaceStopTest do
   test "a daily thread's stop ends its own turns alone: a crew member at work under it goes on",
        %{ctx: ctx, daily: daily} do
     script!([ask_planner() | at_work() ++ at_work()])
-    {:ok, %{turn_id: aqua}} = Runner.send_message(ctx, daily.id, "plan the moon report")
+
+    {:ok, %{turn_id: aqua}} =
+      Runner.send_message(ctx, daily.id, "plan the moon report", :no_chat, [])
+
     request = asked!(ctx, daily)
     playing!()
     assert {:ok, %{"applied" => 1}} = drain(ctx)

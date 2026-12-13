@@ -213,7 +213,7 @@ defmodule Aqua.ProgramTest do
       # The person speaks to Aqua: a post in the member's thread joins no
       # job and writes nothing.
       assert {:error, :not_addressable} =
-               Aqua.Runner.send_message(ctx, child.id, "Include PAPAYA.")
+               Aqua.Runner.send_message(ctx, child.id, "Include PAPAYA.", :no_chat, [])
 
       id = turn.id
       assert {:ok, [%{id: ^id}]} = Tape.open_turns(ctx, child.id)
@@ -739,7 +739,9 @@ defmodule Aqua.ProgramTest do
       assert system =~ @handling
 
       # The person answers Aqua, and Aqua hands their words to the member.
-      {:ok, %{turn_id: answered}} = Aqua.Runner.send_message(ctx, room.id, "PostgreSQL")
+      {:ok, %{turn_id: answered}} =
+        Aqua.Runner.send_message(ctx, room.id, "PostgreSQL", :no_chat, [])
+
       await_turn!(ctx, answered, "completed")
       assert {:ok, %{"applied" => 1}} = Aqua.Crew.drain(Instances.a(), ctx.athanor_id)
       assert [child.id] == Enum.map(Arca.ThreadStorage.children(actor, room.id), & &1.id)
@@ -6336,7 +6338,9 @@ defmodule Aqua.ProgramTest do
       row = brain_row!(ctx, "claude")
       ctx = %{ctx | origin: :interactive}
 
-      assert {:ok, %{turn_id: first}} = Aqua.Runner.send_message(ctx, thread.id, "first")
+      assert {:ok, %{turn_id: first}} =
+               Aqua.Runner.send_message(ctx, thread.id, "first", :no_chat, [])
+
       started!(fake, row)
       _post = sent()
       [input] = inputs(ctx, %{id: first})
@@ -6349,7 +6353,7 @@ defmodule Aqua.ProgramTest do
       assert {:ok, %{status: "completed"}} = Tape.turn(ctx, first)
 
       assert {:ok, %{admitted: :turn, turn_id: second}} =
-               Aqua.Runner.send_message(ctx, thread.id, "second")
+               Aqua.Runner.send_message(ctx, thread.id, "second", :no_chat, [])
 
       assert second != first
       refute_receive {:session, "open", _wire, _fields}, 500
@@ -9227,7 +9231,7 @@ defmodule Aqua.ProgramTest do
   end
 
   # A turn on the program whose question was asked beside the shared thread `room`
-  # (`Aqua.Runner.send_message/4`'s `:room`).
+  # (`Aqua.Runner.send_message/5`'s `:room`).
   defp beside!(ctx, thread, row, text, room) do
     {:ok, %{turn: turn}} =
       Tape.accept(ctx, thread.id, %{
@@ -9549,7 +9553,7 @@ defmodule Aqua.ProgramTest do
   # The person's post opened a turn through the runner, and its program is
   # at work on it.
   defp runner_working!(ctx, thread, row, fake) do
-    assert {:ok, %{turn_id: id}} = Aqua.Runner.send_message(ctx, thread.id, "first")
+    assert {:ok, %{turn_id: id}} = Aqua.Runner.send_message(ctx, thread.id, "first", :no_chat, [])
     started!(fake, row)
     _post = sent()
     [input] = inputs(ctx, %{id: id})
@@ -9561,7 +9565,13 @@ defmodule Aqua.ProgramTest do
   # A line of another origin is never a steer: its own turn, queued.
   defp queued!(ctx, thread) do
     assert {:ok, %{admitted: :turn, turn_id: id}} =
-             Aqua.Runner.send_message(%{ctx | origin: :programmatic}, thread.id, "second")
+             Aqua.Runner.send_message(
+               %{ctx | origin: :programmatic},
+               thread.id,
+               "second",
+               :no_chat,
+               []
+             )
 
     id
   end

@@ -349,7 +349,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       ])
 
       {:ok, %{turn_id: soul, message_id: asked}} =
-        Runner.send_message(ctx, daily.id, "make me a moon report")
+        Runner.send_message(ctx, daily.id, "make me a moon report", :no_chat, [])
 
       await_status(ctx, soul, "completed")
 
@@ -2154,7 +2154,13 @@ defmodule Aqua.Providers.WorkspaceTest do
     ])
 
     {:ok, %{turn_id: first}} =
-      Runner.send_message(ctx, daily.id, "Make me a report on what Bo said", room: beside)
+      Runner.send_message(
+        ctx,
+        daily.id,
+        "Make me a report on what Bo said",
+        {:beside, beside},
+        []
+      )
 
     await_status(ctx, first, "completed")
     [workspace] = Threads.list(actor(ctx), kind: "workspace")

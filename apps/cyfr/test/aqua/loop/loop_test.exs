@@ -1166,7 +1166,7 @@ defmodule Aqua.LoopTest do
 
   defp send!(ctx, room, text) do
     Sanctum.TestContext.ready!(ctx.athanor_id)
-    {:ok, %{turn_id: turn_id}} = Aqua.Runner.send_message(ctx, room.id, text)
+    {:ok, %{turn_id: turn_id}} = Aqua.Runner.send_message(ctx, room.id, text, :no_chat, [])
     turn_id
   end
 

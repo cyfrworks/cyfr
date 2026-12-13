@@ -963,6 +963,16 @@ defmodule Aqua.Providers.Thread do
     with {:ok, thread} <- Aqua.Day.current(ctx), do: {:ok, thread.id}
   end
 
+  # A person's own send: beside the chat its client names, or, naming
+  # none, typed outside any chat.
+  defp send_reach(nil), do: {:ok, :no_chat}
+
+  defp send_reach(%{"shared_thread_id" => id} = room) when is_binary(id) and id != "",
+    do: {:ok, {:beside, room}}
+
+  defp send_reach(_room),
+    do: {:error, {:invalid_argument, "room names a shared thread by its shared_thread_id"}}
+
   # The whole send envelope: the text, a pre-minted id and the refs
   # attached under it, the model, the sender's client id, and the shared
   # thread the question is asked beside, bound into the turn's options
@@ -983,14 +993,15 @@ defmodule Aqua.Providers.Thread do
       [id: message_id, attachments: attachments]
       |> put_opt(:client_id, args["client_id"])
       |> put_opt(:model, args["model"])
-      |> put_opt(:room, args["room"])
 
-    case Runner.send_message(ctx, id, text, opts) do
-      {:ok, accepted} ->
-        {:ok, accepted |> Map.merge(waiting(ctx, id)) |> Map.put(:thread, id)}
+    with {:ok, reach} <- send_reach(args["room"]) do
+      case Runner.send_message(ctx, id, text, reach, opts) do
+        {:ok, accepted} ->
+          {:ok, accepted |> Map.merge(waiting(ctx, id)) |> Map.put(:thread, id)}
 
-      {:error, reason} ->
-        {:error, refusal(reason, id)}
+        {:error, reason} ->
+          {:error, refusal(reason, id)}
+      end
     end
   end
 

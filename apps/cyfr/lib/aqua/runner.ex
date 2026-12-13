@@ -489,11 +489,15 @@ defmodule Aqua.Runner do
 
   @doc """
   Send a message: accepted on the tape and shown to every viewer; a turn
-  is opened when it addresses an agent. `opts`: `:id` (a pre-minted
-  message id), `:client_id`, `:attachments` (refs), `:model`, `:room`
-  (the shared thread the question was asked beside, `%{"shared_thread_id",
-  "title"}`, bound into the turn's options and read back by
-  `Aqua.Tape.asked_beside/1`).
+  is opened when it addresses an agent. `reach` is stated at every send,
+  never defaulted (`t:reach/0`): `{:beside, room}`, the shared thread the
+  question or the work it continues was asked beside (`%{"shared_thread_id",
+  "title"}`), bound into the turn's options and read back by
+  `Aqua.Tape.asked_beside/1`; or `:no_chat`, only where that is true: a
+  person's own message typed outside any chat, and work whose stored
+  cause was itself beside no chat (`Aqua.Tape.reach/2`). A send stating
+  neither matches no clause and writes nothing. `opts`: `:id` (a
+  pre-minted message id), `:client_id`, `:attachments` (refs), `:model`.
 
   The crew's delivery consumer (`Aqua.Crew`) sends with `:sent_by` (the
   sender's name; `"person"` when absent), `:request` (the request row a
@@ -541,16 +545,33 @@ defmodule Aqua.Runner do
   `:claim` the sending job's claim and slot, all judged in the acceptance
   (`Arca.TurnStorage.accept_message/3`).
   """
-  @spec send_message(Context.t(), String.t(), String.t(), keyword()) ::
+  @spec send_message(Context.t(), String.t(), String.t(), reach(), keyword()) ::
           {:ok, send_result()} | {:error, term()}
-  def send_message(%Context{} = ctx, thread_id, text, opts \\ []) do
+  def send_message(%Context{} = ctx, thread_id, text, reach, opts) when is_list(opts) do
+    room = room!(reach)
+    opts = Keyword.put(opts, :room, room)
     with :ok <- acting(ctx.instance), do: call(ctx, thread_id, {:send, ctx, text, opts})
   end
+
+  @typedoc """
+  The shared threads a turn's tool calls may address: the one chat its
+  question, or the work it continues, was asked beside, or none asked
+  beside at all (`Aqua.Providers.Thread.seated/3`).
+  """
+  @type reach :: :no_chat | {:beside, %{String.t() => String.t()}}
+
+  # The room a reach binds into the turn's options; any other value is
+  # no reach and raises before anything is written.
+  defp room!(:no_chat), do: nil
+
+  defp room!({:beside, %{"shared_thread_id" => id} = room}) when is_binary(id) and id != "",
+    do: Map.take(room, ["shared_thread_id", "title"])
 
   @doc """
   The server's nudge of a quiet workspace thread (`Aqua.Nudge`), as the
   context's person under its origin, which are the thread's current
-  work's (`attrs`: `:content`, `:options`, `:work`, `:quiet`, `:claim`). It is
+  work's (`attrs`: `:content`, `:options`, `:work`, `:quiet`, `:claim`),
+  bound to `reach` as a send is (`send_message/5`). It is
   decided and accepted in storage under the thread's lock
   (`Aqua.Tape.nudge/3`): it joins the turn that holds the thread when that
   turn is Aqua's and asks a model, whose next model round reads it from
@@ -560,8 +581,15 @@ defmodule Aqua.Runner do
   is joined there in storage alone, since that turn reads it from storage
   wherever it runs.
   """
-  @spec nudge(Context.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
-  def nudge(%Context{} = ctx, thread_id, attrs) when is_map(attrs) do
+  @spec nudge(Context.t(), String.t(), reach(), map()) :: {:ok, map()} | {:error, term()}
+  def nudge(%Context{} = ctx, thread_id, reach, %{options: options} = attrs)
+      when is_map(options) do
+    attrs =
+      case room!(reach) do
+        nil -> %{attrs | options: Map.delete(options, "room")}
+        room -> %{attrs | options: Map.put(options, "room", room)}
+      end
+
     with :ok <- acting(ctx.instance) do
       case call(ctx, thread_id, {:nudge, ctx, attrs}) do
         {:error, :held_elsewhere} -> Tape.nudge(ctx, thread_id, Map.put(attrs, :join_only, true))

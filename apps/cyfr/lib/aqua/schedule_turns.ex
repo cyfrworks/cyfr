@@ -35,7 +35,8 @@ defmodule Aqua.ScheduleTurns do
   scheduler's recovery takes over is the taker's from then on, and its
   own consumer starts it.
 
-  Each is sent through the thread's runner (`Aqua.Runner.send_message/4`)
+  Each is sent through the thread's runner (`Aqua.Runner.send_message/5`), beside the chat the schedule was
+  made beside, which its row keeps (`Arca.Schemas.CronSchedule.reach/1`)
   as the schedule's person under the `schedule` origin
   (`Sanctum.Tenancy.continuation/3`), with the occurrence's id and its
   claimant as the message's `client_id`: a second send of the same claim
@@ -233,9 +234,10 @@ defmodule Aqua.ScheduleTurns do
   defp work(instance, claim) do
     with {:ok, ctx} <- person(instance, claim),
          {:ok, line} <- line(claim),
-         {:ok, thread_id} <- thread(ctx, claim) do
+         {:ok, thread_id} <- thread(ctx, claim),
+         {:ok, reach} <- Arca.Schemas.CronSchedule.reach(claim.beside) do
       ctx
-      |> Runner.send_message(thread_id, Opus.schedule_fire_text(claim.maker, line),
+      |> Runner.send_message(thread_id, Opus.schedule_fire_text(claim.maker, line), reach,
         standing: is_binary(claim.thread_id),
         client_id: client_id(claim),
         schedule: %{schedule_id: claim.schedule_id, occurrence_id: claim.id},
@@ -314,6 +316,11 @@ defmodule Aqua.ScheduleTurns do
 
   defp refused(instance, claim, :no_line),
     do: ended(instance, claim, "the schedule holds no line for Aqua")
+
+  # The row states no chat its line was made beside: its fire reaches
+  # nothing, never every chat.
+  defp refused(instance, claim, :no_cause),
+    do: ended(instance, claim, "the schedule names no chat it was made beside")
 
   # The workspace thread the schedule names was archived since it was set:
   # the fire lands nothing there and leaves it archived.

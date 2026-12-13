@@ -50,7 +50,7 @@ defmodule Aqua.Crew do
   opening (`Cyfr.Instances.Gate.held/2`): refused, while the CYFR closes
   or once it has, it writes nothing, and the next tick, wake-up or opening
   drains. Each delivery is a send through the thread's runner
-  (`Aqua.Runner.send_message/4`) as the person the record names
+  (`Aqua.Runner.send_message/5`) as the person the record names
   (`Sanctum.Tenancy.continuation/4`, from the record's person, athanor
   and origin), and carries the consumer's receipt into the acceptance's
   own transaction, so a record is receipted exactly when its row lands.
@@ -1182,9 +1182,9 @@ defmodule Aqua.Crew do
       # while the request waited answers it failed, before any child
       # thread or turn is made for it.
       with :ok <- ready(ctx, snapshot["member"]),
-           {:ok, beside} <- beside(ctx, Tape.payload(request)["from_turn"]),
+           {:ok, reach} <- Tape.reach(ctx, {:request, request}),
            {:ok, child} <- Tape.crew_thread(ctx, snapshot["room_thread_id"], snapshot["member"]) do
-        deliver_request(ctx, record, request, child, beside, held)
+        deliver_request(ctx, record, request, child, reach, held)
       else
         {:error, reason} ->
           if undeliverable?(reason),
@@ -1201,12 +1201,11 @@ defmodule Aqua.Crew do
 
     with {:ok, ctx} <- continuation(held.instance, record),
          {:ok, request} <- request_row(ctx, opening),
-         {:ok, beside} <- beside(ctx, Tape.payload(request)["from_turn"]) do
+         {:ok, reach} <- Tape.reach(ctx, {:request, request}) do
       ctx
-      |> Runner.send_message(snapshot["asking_thread_id"], reply_text(snapshot),
+      |> Runner.send_message(snapshot["asking_thread_id"], reply_text(snapshot), reach,
         sent_by: snapshot["member"],
         reply: %{request: request, outcome: snapshot["outcome"], answers: answers},
-        room: beside,
         payload: reply_payload(ctx, record, answers),
         receipt: receipt(record, held, "applied")
       )
@@ -1219,11 +1218,10 @@ defmodule Aqua.Crew do
   defp work(%Prima.OutboxRecord{kind: "workspace_open", snapshot: snapshot} = record, held) do
     with {:ok, ctx} <- continuation(held.instance, record),
          {:ok, opening} <- opening_row(ctx, snapshot),
-         {:ok, beside} <- beside(ctx, get_in(Tape.payload(opening), ["from", "turn"])) do
+         {:ok, reach} <- Tape.reach(ctx, {:opening, opening}) do
       ctx
-      |> Runner.send_message(opening.thread_id, opening.content,
+      |> Runner.send_message(opening.thread_id, opening.content, reach,
         opening: opening,
-        room: beside,
         receipt: receipt(record, held, "applied")
       )
       |> delivered("applied", fn reason -> opening_refused(ctx, record, reason, held) end)
@@ -1235,8 +1233,8 @@ defmodule Aqua.Crew do
   defp work(%Prima.OutboxRecord{kind: "workspace_report"} = record, held) do
     with {:ok, ctx} <- continuation(held.instance, record),
          {:ok, daily} <- Aqua.Day.current(ctx),
-         {:ok, beside} <- beside(ctx, record.snapshot["turn_id"]) do
-      report(ctx, daily, record, beside, held)
+         {:ok, reach} <- report_reach(ctx, record.snapshot) do
+      report(ctx, daily, record, reach, held)
     else
       {:error, reason} -> refused(record, reason, held)
     end
@@ -1267,11 +1265,12 @@ defmodule Aqua.Crew do
 
     with {:ok, ctx} <- continuation(held.instance, record),
          :quiet <- quiet(Sanctum.Context.actor(ctx), :athanor, scope, held.quiet),
-         {:ok, thread_id, standing} <- landing(ctx, scope) do
+         {:ok, thread_id, standing} <- landing(ctx, scope),
+         {:ok, reach} <- scope_reach(ctx, scope) do
       nudge = %{"scope" => scope, "revision" => snapshot["revision"]}
 
       ctx
-      |> Runner.send_message(thread_id, Aqua.Reader.nudged(nudge),
+      |> Runner.send_message(thread_id, Aqua.Reader.nudged(nudge), reach,
         nudge: %{scope: scope, quiet: held.quiet},
         standing: standing,
         payload: %{"nudge" => nudge},
@@ -1316,8 +1315,11 @@ defmodule Aqua.Crew do
         "revision" => seat.told_revision
       }
 
+      # The notice tells of the shared thread, and is beside it.
+      reach = {:beside, %{"shared_thread_id" => thread_id, "title" => thread.title}}
+
       ctx
-      |> Runner.send_message(daily.id, Aqua.Reader.nudged(nudge),
+      |> Runner.send_message(daily.id, Aqua.Reader.nudged(nudge), reach,
         nudge: %{
           thread: thread_id,
           user_id: user_id,
@@ -1405,7 +1407,7 @@ defmodule Aqua.Crew do
   # The report's files copied under its row on today's daily thread, an
   # earlier try's discarded first, then the row landed with its receipt;
   # a landing that fails leaves no copy.
-  defp report(ctx, daily, %Prima.OutboxRecord{snapshot: snapshot} = record, beside, held) do
+  defp report(ctx, daily, %Prima.OutboxRecord{snapshot: snapshot} = record, reach, held) do
     id = report_id(record)
 
     with :ok <- place_copy(ctx, record, daily.id, id),
@@ -1413,14 +1415,13 @@ defmodule Aqua.Crew do
            Aqua.Attachments.carried(ctx, snapshot["workspace_id"], snapshot["attachments"] || []),
          {:ok, refs} <- Aqua.Attachments.copy(ctx, daily.id, id, files) do
       ctx
-      |> Runner.send_message(daily.id, report_text(snapshot),
+      |> Runner.send_message(daily.id, report_text(snapshot), reach,
         id: id,
         sent_by: Prima.AgentRef.soul_name(),
         report: snapshot,
         kind: "report",
         workspace_id: snapshot["workspace_id"],
         attachments: refs,
-        room: beside,
         payload: report_payload(snapshot),
         receipt: receipt(record, held, "applied")
       )
@@ -1444,8 +1445,24 @@ defmodule Aqua.Crew do
     {told, acts} = told(batch)
     at_once = snapshot["at_once"] == true or at_once?(Enum.map(batch, &canvas_act/1))
 
+    case thread_reach(ctx, snapshot["thread_id"]) do
+      {:ok, reach} -> tell(ctx, record, told, acts, at_once, reach, held)
+      {:error, gone} when gone in @thread_gone -> closed(ctx, record, held)
+      {:error, reason} -> refused(record, reason, held)
+    end
+  end
+
+  defp tell(
+         ctx,
+         %Prima.OutboxRecord{snapshot: snapshot} = record,
+         told,
+         acts,
+         at_once,
+         reach,
+         held
+       ) do
     ctx
-    |> Runner.send_message(snapshot["thread_id"], Aqua.Reader.canvas_sent(acts),
+    |> Runner.send_message(snapshot["thread_id"], Aqua.Reader.canvas_sent(acts), reach,
       batch: %{
         rows: Enum.map(told, & &1.row.id),
         quiet: if(at_once, do: 0, else: held.quiet),
@@ -1530,7 +1547,7 @@ defmodule Aqua.Crew do
   # before its first byte, and a landing that fails leaves no copy. A copy
   # that cannot be made ends the request with the member's failed reply
   # saying why; one that may pass waits.
-  defp deliver_request(ctx, record, request, child, beside, held) do
+  defp deliver_request(ctx, record, request, child, reach, held) do
     id = request_copy_id(record)
     snapshot = record.snapshot
     files = request_files(request)
@@ -1539,12 +1556,11 @@ defmodule Aqua.Crew do
          {:ok, files} <- ctx |> Aqua.Attachments.carried(request.thread_id, files) |> kept(),
          {:ok, refs} <- Aqua.Attachments.copy(ctx, child.id, id, files) do
       ctx
-      |> Runner.send_message(child.id, request.content,
+      |> Runner.send_message(child.id, request.content, reach,
         id: id,
         sent_by: request.sent_by,
         request: request,
         crew: %{options: snapshot["options"]},
-        room: beside,
         attachments: refs,
         payload: delivered_payload(request),
         receipt: receipt(record, held, "applied")
@@ -1719,13 +1735,21 @@ defmodule Aqua.Crew do
   defp failed(_ctx, record, _request, :request_ended, held),
     do: refused(record, :request_ended, held)
 
-  defp failed(ctx, %Prima.OutboxRecord{snapshot: snapshot} = record, request, reason, held) do
+  defp failed(ctx, %Prima.OutboxRecord{} = record, request, reason, held) do
+    case Tape.reach(ctx, {:request, request}) do
+      {:ok, reach} -> failed(ctx, record, request, reason, reach, held)
+      {:error, cannot} -> refused(record, cannot, held)
+    end
+  end
+
+  defp failed(ctx, %Prima.OutboxRecord{snapshot: snapshot} = record, request, reason, reach, held) do
     member = snapshot["member"]
 
     ctx
     |> Runner.send_message(
       snapshot["room_thread_id"],
       "#{member} could not be reached: #{Aqua.Ops.render_refusal(reason)}",
+      reach,
       sent_by: member,
       reply: %{request: request, outcome: "failed", answers: [request.id]},
       payload: %{"answers" => [request.id]},
@@ -1830,18 +1854,36 @@ defmodule Aqua.Crew do
 
   defp request_row(_ctx, _request_id), do: {:error, :not_addressable}
 
-  # The chat the question behind a delivery was asked beside, read from
-  # the turn that asked it (`Aqua.Tape.asked_beside/1`): a member's job
-  # and the reply it returns, a workspace thread's opening and its report
-  # are each sent bound to it, so whatever is done on that question's
-  # behalf addresses that chat alone (`Aqua.Providers.Thread.seated/3`).
-  # A delivery no turn asked carries none; an asking turn that cannot be
-  # read refuses the delivery rather than send it unbound.
-  defp beside(_ctx, nil), do: {:ok, nil}
+  # A report's reach (`Aqua.Tape.reach/2`): its reporting turn's, or, for
+  # the server's report of an opening refused before any turn, that
+  # opening's.
+  defp report_reach(ctx, %{"turn_id" => turn_id}) when is_binary(turn_id),
+    do: Tape.reach(ctx, {:turn, turn_id})
 
-  defp beside(ctx, turn_id) when is_binary(turn_id) do
-    with {:ok, turn} <- Tape.turn(ctx, turn_id), do: {:ok, Tape.asked_beside(turn)}
+  defp report_reach(ctx, %{"opening_id" => opening_id}) when is_binary(opening_id) do
+    with {:ok, opening} <- Tape.message(ctx, opening_id), do: Tape.reach(ctx, {:opening, opening})
   end
+
+  defp report_reach(_ctx, _snapshot), do: {:error, :no_cause}
+
+  # A state notice's reach: a workspace thread's state tells of that
+  # thread's work, beside the chat its work was asked beside; the shelf
+  # tells of no chat.
+  # A person's acts in a canvas: in a workspace thread's, beside the chat
+  # its work was asked beside; in any other thread of theirs, their own
+  # act outside any chat.
+  defp thread_reach(ctx, thread_id) do
+    case Arca.ThreadStorage.get(Sanctum.Context.actor(ctx), thread_id) do
+      {:ok, %{kind: "workspace"}} -> Tape.reach(ctx, {:workspace, thread_id})
+      {:ok, _own} -> {:ok, :no_chat}
+      {:error, _} = unread -> unread
+    end
+  end
+
+  defp scope_reach(_ctx, "daily:" <> _athanor), do: {:ok, :no_chat}
+
+  defp scope_reach(ctx, workspace_id) when is_binary(workspace_id),
+    do: Tape.reach(ctx, {:workspace, workspace_id})
 
   # The delivered row names the request it carries, which the child
   # turn's reply answers, and the soul's turn it came from, whose read
