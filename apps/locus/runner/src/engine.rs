@@ -82,7 +82,7 @@ use wasmtime::{Config, OptLevel, Store, Trap};
 use zeroize::Zeroizing;
 
 use crate::budget;
-use crate::imports::{Ended, Guest, MAX_HANDLES, MAX_PENDING, Run, bindings};
+use crate::imports::{Ended, Guest, MAX_HANDLES, MAX_PENDING, Run, Stopped, bindings};
 use crate::wire::STACK_BYTES;
 use crate::words;
 
@@ -127,6 +127,8 @@ pub enum Failure {
     Refused(String),
     /// One of its imports ended it, in this sentence.
     Ended(String),
+    /// One of its calls met its attempt's stop (`crate::imports::Stopped`).
+    Stopped,
 }
 
 /// The classifier's refusal of a reagent's bytes.
@@ -438,6 +440,9 @@ pub fn config() -> Config {
 fn failed(function: &str, error: &wasmtime::Error, refused: Option<u64>) -> Failure {
     if let Some(ended) = error.downcast_ref::<Ended>() {
         return Failure::Ended(ended.0.clone());
+    }
+    if error.downcast_ref::<Stopped>().is_some() {
+        return Failure::Stopped;
     }
     if let Some(trap) = error.downcast_ref::<Trap>() {
         let sentence = words::call_failed(function, &trap.to_string());

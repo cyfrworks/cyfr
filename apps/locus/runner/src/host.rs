@@ -278,6 +278,12 @@ pub trait Post {
         body: Vec<u8>,
         place: Place,
     ) -> impl Future<Output = Option<Reached>>;
+
+    /// Whether the call's attempt was stopped, looked at last before a try
+    /// is posted: a stopped attempt's try is not.
+    fn stopped(&self) -> bool {
+        false
+    }
 }
 
 /// Who presents a call: the attempt's keys, the boot and runner it
@@ -348,6 +354,9 @@ pub enum Outcome {
     /// same answer comes again, so the call is not asked again, and its
     /// attempt ends.
     TooDeep,
+    /// Not sent: its attempt's stop was given first, so nothing of it
+    /// reached CYFR.
+    Stopped,
 }
 
 /// One try's end: final, or lost and perhaps asked again.
@@ -420,6 +429,12 @@ async fn placed(
         return Some(Err(Outcome::TooLarge));
     }
     let header = host_call_header(&caller.keys.call, &fields, sealed.as_bytes()).ok()?;
+    // The last look before the post. A stop given after it still lets
+    // this try out: the post hands it to the relay at once, and nothing
+    // the runner holds can take back what the relay has sent.
+    if post.stopped() {
+        return Some(Err(Outcome::Stopped));
+    }
     let reached = post.post(op, header, sealed.into_bytes(), place).await?;
     Some(Ok((fields, reached)))
 }

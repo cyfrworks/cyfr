@@ -1932,6 +1932,71 @@ async fn a_child_whose_stop_is_given_before_it_starts_runs_nothing_and_closes_ca
     assert_eq!(of_kid[0].args["outcome"]["abandoned"], json!(true));
 }
 
+#[tokio::test]
+async fn a_call_its_guest_posts_once_its_attempts_stop_is_given_is_not_sent() {
+    // A stop given while the guest runs: its next call is answered as
+    // stopped, which ends its run, and never reaches CYFR; the runner's
+    // own calls, its close among them, still go.
+    let parent = Job::new(PROBE, "{}");
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let (runner, _relay, _read) = here(&parent, calls.clone()).await;
+    let stop = cyfr_runner::subtree::Stop::new();
+    let host = cyfr_runner::attempt::Host::new(
+        cyfr_runner::host::Caller {
+            keys: parent.keys(),
+            boot: support::BOOT.to_owned(),
+            runner: support::RUNNER.to_owned(),
+            member: parent.member.clone(),
+        },
+        runner.relay.clone(),
+        runner.control.clone(),
+        stop.clone(),
+    );
+    let budget = cyfr_runner::budget::Budget::new();
+    let ticket = || cyfr_runner::imports::Ticket {
+        permit: budget.permit(false).expect("a permit"),
+        room: budget.room(0).expect("a room"),
+        opening: Arc::new(tokio::sync::Mutex::new(())),
+    };
+    let tool = |text: &str| {
+        cyfr_runner::imports::args([
+            ("name", json!("entry")),
+            ("action", json!("search")),
+            ("args", json!(text)),
+        ])
+    };
+    let (before, _opening) = host.post("tool_call", tool("before"), &ticket()).await;
+    assert_ne!(before, cyfr_runner::host::Outcome::Stopped);
+    stop.stop();
+    let (after, _opening) = host.post("tool_call", tool("after"), &ticket()).await;
+    assert_eq!(after, cyfr_runner::host::Outcome::Stopped);
+    assert!(
+        cyfr_runner::imports::ended("tool_call", &after)
+            .expect_err("the run ends")
+            .is::<cyfr_runner::imports::Stopped>()
+    );
+    // The runner's own call after it is answered, so CYFR has read every
+    // call posted before it; the stopped one is not named uncertain.
+    let renewed = host
+        .call(
+            "renew",
+            cyfr_runner::imports::args([("attempts", json!([parent.attempt]))]),
+        )
+        .await;
+    assert!(
+        matches!(renewed, cyfr_runner::host::Outcome::Answered(_)),
+        "{renewed:?}"
+    );
+    let ops: Vec<String> = calls
+        .lock()
+        .expect("the calls")
+        .iter()
+        .map(|call| format!("{} {}", call.op, call.args["args"].as_str().unwrap_or("")))
+        .collect();
+    assert_eq!(ops, ["tool_call before", "renew "], "{ops:?}");
+    assert_eq!(host.uncertain().await, json!([]));
+}
+
 // ============================================================================
 // A child's frame
 // ============================================================================
