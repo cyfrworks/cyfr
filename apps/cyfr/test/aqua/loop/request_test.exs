@@ -51,6 +51,36 @@ defmodule Aqua.Loop.RequestTest do
 
   defp named_as(names), do: &Map.get(names, &1, &1)
 
+  defp sent(keys, tool) do
+    offered = Aqua.Offered.resolve(keys, {:ok, true})
+    Enum.find(Request.tool_definitions(offered), &(&1["name"] == tool))
+  end
+
+  # The model reads only the family's description: it is told there that
+  # a turn's list holds that turn's runs alone, and where the rest are.
+  test "a model offered execution.list is told a turn lists only its own runs" do
+    for keys <- [~w(execution.list), ~w(execution.run execution.list execution.logs)] do
+      tool = sent(keys, "execution")
+      assert "list" in tool["parameters"]["properties"]["action"]["enum"]
+
+      assert tool["description"] =~
+               "A call from a turn lists, reads and cancels only that turn's runs"
+
+      assert tool["description"] =~ "the person's other runs are on their Executions page"
+    end
+  end
+
+  # A brought scroll may live under a folder of another name: the path is
+  # promised for the scroll skill_create writes, never for every scroll.
+  test "a model offered skill_create is told the path it writes, and no path for every scroll" do
+    tool = sent(~w(aqua.skill_create aqua.skill_get), "aqua")
+
+    assert tool["description"] =~
+             "skill_create writes aqua/scrolls/<pack>/skills/<scroll>/SKILL.md"
+
+    refute tool["description"] =~ "each named '<pack>:<scroll>' and written at"
+  end
+
   test "tools come from the offered set: a tool per offered action, its enum those, and no approval said" do
     tools = ~w(files.read files.write notes.read notes.keep browser.open native_search)
 

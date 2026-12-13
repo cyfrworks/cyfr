@@ -90,10 +90,10 @@ import {
   today,
   told,
   week
-} from "../../../../../seed/entries/local/t/canvas/0.11.0/src/model.ts"
-import * as canvasModel from "../../../../../seed/entries/local/t/canvas/0.11.0/src/model.ts"
+} from "../../../../../seed/entries/local/t/canvas/0.12.0/src/model.ts"
+import * as canvasModel from "../../../../../seed/entries/local/t/canvas/0.12.0/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.11.0/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.12.0/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 const GLOSSARY = new URL("../../../../prima/lib/prima/glossary.ex", import.meta.url)
 
@@ -1022,6 +1022,22 @@ describe("what needs attention", () => {
     )
   })
 
+  // A run that stopped at a question has ended: its words say so, and only a
+  // pending question (the system layer's pill) says waiting.
+  test("a held run that stopped at a question reads in the past tense, and no cause reads as waiting", () => {
+    const state = folded(
+      failed("a", {reference: "r:local.weather:1.0.0", error: {class: "confirmation_required", cause: "stopped_at_question"}}),
+      failed("b", {reference: "r:local.weather:1.0.0", error: {class: "confirmation_required", cause: "stopped_at_question"}})
+    )
+    assert.deepEqual(
+      causes(state).map((c) => [c.cause, c.short, c.count]),
+      [["stopped_at_question", "Stopped at a question", 2]]
+    )
+    const causesOfPayload = ["failed", "cancelled", "timed_out", "refused", "needs_setup", "stopped_at_question",
+      "rate_limited", "unavailable", "bad_input", "not_found", "uncertain"]
+    assert.deepEqual(causesOfPayload.map(shortReason).filter((said) => /wait/i.test(said)), [])
+  })
+
   test("the class is never shown: not \"internal\", nor any other", () => {
     const classes = ["internal", "forbidden", "not_owner", "setup_required", "timeout", "unavailable", "corrupt"]
     const state = folded(
@@ -1073,9 +1089,9 @@ describe("what needs attention", () => {
   test("short reasons come from the cause, and a cause the canvas has no words for reads as failed", () => {
     assert.equal(shortReason("needs_setup"), "Needs setup")
     assert.equal(shortReason("timed_out"), "Timed out")
-    assert.equal(shortReason("waits_for_you"), "Waits for you")
+    assert.equal(shortReason("stopped_at_question"), "Stopped at a question")
     assert.equal(shortReason("uncertain"), "Outcome uncertain")
-    for (const cause of ["failed", "", "constructor", "a cause from a later server"]) {
+    for (const cause of ["failed", "", "constructor", "a cause from a later server", "waits_for_you"]) {
       assert.equal(shortReason(cause), "Failed", cause)
     }
   })
@@ -2032,10 +2048,10 @@ describe("a shared thread", () => {
     )
   })
 
-  test("an empty board there says what is true there: a card appears when someone adds one or asks their Aqua to, as no Aqua writes one unasked", () => {
+  test("an empty board there says to ask Aqua for a card, as no card is added by hand and no Aqua writes one unasked", () => {
     assert.match(page(), /known && <p className="empty">\{emptyWords\(state\.thread\)\}<\/p>/)
     assert.doesNotMatch(page(), /Aqua writes them here as you talk/)
-    assert.equal(canvasModel.emptyWords(bound(EMPTY, SHARED.reply.canvas.thread).thread), "No cards yet. A card appears here when someone adds one or asks their Aqua to.")
+    assert.equal(canvasModel.emptyWords(bound(EMPTY, SHARED.reply.canvas.thread).thread), "No cards yet. Ask your Aqua to add one.")
     // A thread of the person's own keeps its words.
     assert.equal(canvasModel.emptyWords({kind: "workspace", id: "t", title: "T"}), "No cards yet. Aqua writes them here as you talk.")
     assert.equal(canvasModel.emptyWords({kind: "daily", id: "daily", title: ""}), "No cards yet. Aqua writes them here as you talk.")
@@ -2300,10 +2316,10 @@ describe("the desk's layout", () => {
 })
 
 describe("the manifest", () => {
-  test("is a tincture by its block alone: no type key, at 0.11.0, the canvas's name", () => {
+  test("is a tincture by its block alone: no type key, at 0.12.0, the canvas's name", () => {
     const declared = manifest()
     assert.equal("type" in declared, false)
-    assert.equal(declared.version, "0.11.0")
+    assert.equal(declared.version, "0.12.0")
     assert.equal(declared.name, "canvas")
     assert.equal(declared.publisher, "local")
     assert.equal(typeof declared.tincture, "object")

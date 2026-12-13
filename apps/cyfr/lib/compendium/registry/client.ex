@@ -12,7 +12,10 @@ defmodule Compendium.Registry.Client do
   Handles search, discover, entry metadata, namespace, tokens and
   members endpoints (`/v1/*`), and sends every operation a key of the
   person's account signed (`signed/2`, `Prima.RegistryRequest`): no
-  identity provider's token is ever sent. Push and pull use OCI protocol
+  identity provider's token is ever sent. The registry's public reads
+  (search, the entry listing, a namespace, its policy) carry no token; an
+  entry read carries its namespace's (`Compendium.OCI.Auth`), and each
+  namespace-scoped call the bearer its caller passes. Push and pull use OCI protocol
   through the gateway (`registry.cyfr.run/v2/`) via
   `Compendium.OCI.Client`.
 
@@ -37,13 +40,12 @@ defmodule Compendium.Registry.Client do
   Search for entries on the cyfr.run registry.
 
   Sends GET /v1/entries with query parameters (q, kind, category, license,
-  limit, offset, tags). Auth is not required for search (public endpoint).
+  limit, offset, tags), under no token: the search is public, and the
+  registry refuses one whose bearer no longer stands (HTTP 401).
   """
-  @spec search(Context.t(), map()) :: {:ok, map()} | {:error, Errors.t() | corrupt()}
-  def search(%Context{} = ctx, params) when is_map(params) do
-    path = "/v1/entries" <> build_search_query(params)
-
-    case request(:get, path, [], nil, ctx) do
+  @spec search(map()) :: {:ok, map()} | {:error, Errors.t()}
+  def search(params) when is_map(params) do
+    case Transport.request(:get, url("/v1/entries" <> build_search_query(params)), [], nil) do
       {:ok, 200, _headers, body} ->
         case listing(body) do
           {:ok, entries, total} -> {:ok, %{entries: entries, total: total}}
@@ -55,22 +57,18 @@ defmodule Compendium.Registry.Client do
 
       {:error, %Errors{} = err} ->
         {:error, err}
-
-      {:error, {:corrupt, :registry_credential}} = corrupt ->
-        corrupt
     end
   end
 
   @doc """
   Discover entries on the cyfr.run registry.
 
-  Sends GET /v1/entries, filtered by `namespace` and `kind` when given.
+  Sends GET /v1/entries, filtered by `namespace` and `kind` when given,
+  under no token, as `search/1` does.
   """
-  @spec discover(Context.t(), map()) :: {:ok, map()} | {:error, Errors.t() | corrupt()}
-  def discover(%Context{} = ctx, params) when is_map(params) do
-    path = "/v1/entries" <> build_discover_query(params)
-
-    case request(:get, path, [], nil, ctx) do
+  @spec discover(map()) :: {:ok, map()} | {:error, Errors.t()}
+  def discover(params) when is_map(params) do
+    case Transport.request(:get, url("/v1/entries" <> build_discover_query(params)), [], nil) do
       {:ok, 200, _headers, body} ->
         case listing(body) do
           {:ok, entries, total} ->
@@ -90,9 +88,6 @@ defmodule Compendium.Registry.Client do
 
       {:error, %Errors{} = err} ->
         {:error, err}
-
-      {:error, {:corrupt, :registry_credential}} = corrupt ->
-        corrupt
     end
   end
 
@@ -514,17 +509,11 @@ defmodule Compendium.Registry.Client do
   defp seg(value), do: Transport.path_segment(value)
 
   # The three shapes every endpoint builds. Spelled once so a new endpoint
-  # cannot reach a different host, or send a bearer the log redaction and the
-  # `auth_headers/1` lookup do not know about.
+  # cannot reach a different host, or send a bearer the log redaction does
+  # not know about.
   defp url(path), do: api_base_url() <> path
   defp bearer(token), do: [{"authorization", "Bearer #{token}"}]
   defp json_headers, do: [{"content-type", "application/json"}]
-
-  defp request(method, path, extra_headers, body, ctx) do
-    with {:ok, auth} <- auth_headers(ctx) do
-      Transport.request(method, url(path), auth ++ extra_headers, body)
-    end
-  end
 
   defp interpret_response({:ok, status, _h, body}, op) when status in 200..299 do
     parse_json_body(body, op)
@@ -565,45 +554,6 @@ defmodule Compendium.Registry.Client do
   # one source Identity reads too), under the scheme its host takes.
   defp api_base_url,
     do: Compendium.RegistryHost.base_url(Compendium.RegistryHost.canonical_rest_host())
-
-  # Resolves a push token from CredentialStore and emits `Bearer` for REST API
-  # calls. For non-namespace-scoped endpoints (e.g. `/v1/search`), picks the first usable token of `list_for_user/2` — the
-  # user's personal-namespace token when present, falling back to the first
-  # publisher membership token. A store that cannot be read, or a listing
-  # holding a damaged row, refuses the request before it leaves: sending it
-  # anonymously, or under another namespace's token, would come back as
-  # some other refusal.
-  defp auth_headers(ctx) do
-    registry = Compendium.RegistryHost.canonical_host()
-
-    case ctx do
-      %Sanctum.Context{user_id: user_id} when is_binary(user_id) and user_id != "" ->
-        case CredentialStore.list_for_user(ctx, registry) do
-          {:ok, entries} ->
-            case CredentialStore.push_tokens(entries) do
-              {:ok, [%{token: token} | _]} when token != "" -> {:ok, bearer(token)}
-              {:ok, _none} -> {:ok, []}
-              {:error, {:corrupt, :registry_credential}} = corrupt -> corrupt
-            end
-
-          {:error, _unreadable} ->
-            {:error, credentials_unavailable()}
-        end
-
-      _ ->
-        {:ok, []}
-    end
-  end
-
-  defp credentials_unavailable do
-    %Errors{
-      reason: :registry_unavailable,
-      message: "Your registry credentials could not be read — retry shortly",
-      registry: nil,
-      status: nil,
-      detail: %{credential_store: :unavailable}
-    }
-  end
 
   defp build_search_query(params) do
     pairs =

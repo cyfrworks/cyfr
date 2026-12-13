@@ -71,7 +71,7 @@ defmodule Cyfr.Bus.Execution do
     timed_out: "The run ran out of time.",
     refused: "The run was refused.",
     needs_setup: "The run needs a setup first.",
-    waits_for_you: "The run waits for your confirmation.",
+    stopped_at_question: "The run stopped at a question.",
     rate_limited: "The run reached a limit.",
     unavailable: "Something the run needs is unavailable.",
     bad_input: "The run was given input it could not use.",

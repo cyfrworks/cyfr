@@ -325,6 +325,8 @@ defmodule Opus.ProviderTest do
       }
 
       sentence = Opus.Close.stopped_at_line()
+      # The run has ended: its row says so in the past tense.
+      assert sentence == "The run stopped at a question no answer covered."
       assert Opus.Close.fail(close, [], :asked) == {:error, sentence}
 
       assert %{status: "failed", error_message: ^sentence, error_class: "confirmation_required"} =
@@ -1183,6 +1185,40 @@ defmodule Opus.ProviderTest do
                )
 
       assert Enum.sort(for(%{execution_id: id} <- listed, do: id)) == Enum.sort(mine)
+    end
+
+    # The model reads the answer as the world: an empty turn says it is
+    # the turn that holds no runs, not the athanor.
+    test "list in a turn that started no run says no run is in this turn",
+         %{ctx: ctx, lineage: lineage} do
+      assert {:ok, %{executions: [], count: 0, note: "No runs in this turn"}} =
+               Provider.handle(
+                 "execution",
+                 ctx,
+                 Map.merge(lineage, %{"action" => "list", "turn_id" => "turn_without_runs"})
+               )
+
+      assert {:ok, %{count: 3} = listed} =
+               Provider.handle("execution", ctx, Map.put(lineage, "action", "list"))
+
+      refute Map.has_key?(listed, :note)
+    end
+
+    # A filter or a limit that empties a turn's list says none match: the
+    # turn's runs are still there.
+    for filter <- [%{"status" => "failed"}, %{"limit" => 0}] do
+      test "list in a turn whose runs #{inspect(filter)} leaves out says none match",
+           %{ctx: ctx, lineage: lineage} do
+        args = Map.put(lineage, "action", "list")
+        assert {:ok, %{count: 3}} = Provider.handle("execution", ctx, args)
+
+        assert {:ok,
+                %{
+                  executions: [],
+                  note: "This turn has runs, and none match the status and limit asked"
+                }} =
+                 Provider.handle("execution", ctx, Map.merge(args, unquote(Macro.escape(filter))))
+      end
     end
 
     test "an in-chain call carrying no lineage is refused, never shown the athanor's runs",

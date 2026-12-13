@@ -298,7 +298,7 @@ defmodule Cyfr.Bus do
       match: {:exact, "bus:vault_changed"},
       template: "tenant:<athanor_id>:bus:vault_changed",
       producers: ["Cyfr.TelemetryBridge"],
-      consumers: ["PrismWeb.VaultLive"],
+      consumers: ["PrismWeb.AquaLive", "PrismWeb.VaultLive"],
       reason: "a vault entry of the athanor changed; no material travels"
     },
     %{

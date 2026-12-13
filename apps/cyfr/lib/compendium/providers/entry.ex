@@ -401,7 +401,7 @@ defmodule Compendium.Providers.Entry do
     case local_result do
       {:error, :projection_unavailable} -> index_unavailable()
       {:error, _} = refused -> refused
-      _answered -> search_with(ctx, filters, source, local_result)
+      _answered -> search_with(filters, source, local_result)
     end
   end
 
@@ -819,10 +819,10 @@ defmodule Compendium.Providers.Entry do
 
   # Discover action - list entries on the configured registry (cyfr.run
   # REST API), the one this deployment names (CYFR_REGISTRY_URL).
-  def handle(%Context{} = ctx, %{"action" => "discover"} = args) do
+  def handle(%Context{}, %{"action" => "discover"} = args) do
     params = %{namespace: args["namespace"], kind: args["kind"]}
 
-    case Compendium.Registry.Client.discover(ctx, params) do
+    case Compendium.Registry.Client.discover(params) do
       {:ok, result} ->
         {:ok, result}
 
@@ -832,9 +832,6 @@ defmodule Compendium.Providers.Entry do
         )
 
         {:error, Shared.refusal(err)}
-
-      {:error, {:corrupt, :registry_credential}} = corrupt ->
-        corrupt
     end
   end
 
@@ -924,9 +921,9 @@ defmodule Compendium.Providers.Entry do
   end
 
   # The local rows beside cyfr.run's, as `source` asks.
-  defp search_with(ctx, filters, source, local_result) do
+  defp search_with(filters, source, local_result) do
     if source != "local" do
-      case Compendium.Registry.Client.search(ctx, filters) do
+      case Compendium.Registry.Client.search(filters) do
         {:ok, remote} ->
           if local_result do
             merge_search_results(local_result, remote)
@@ -966,8 +963,7 @@ defmodule Compendium.Providers.Entry do
     end
   end
 
-  # Why the registry's half of a search is missing: the registry's refusal,
-  # or a stored push token that does not open (no request was sent).
+  # Why the registry's half of a search is missing: the registry's refusal.
   defp remote_search_refusal(%Errors{} = err) do
     Logger.error(
       "[Compendium.Providers.Entry] REGISTRY SEARCH FAILED — #{Errors.to_log_string(err)}. " <>
@@ -976,9 +972,6 @@ defmodule Compendium.Providers.Entry do
 
     Shared.refusal(err)
   end
-
-  defp remote_search_refusal({:corrupt, :registry_credential} = corrupt),
-    do: Prima.Refusal.classify(corrupt)
 
   # A refusal's message ends with one full stop: a hint already brings its own.
   defp sentence(message) do

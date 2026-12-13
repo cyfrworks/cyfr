@@ -1005,7 +1005,7 @@ defmodule Opus.HostTest do
       assert Process.alive?(fixture.pid)
       assert %{status: "running"} = row(fixture)
       assert %{"ok" => _secrets} = attach(fixture)
-      Opus.Attempt.release(fixture.pid, "not started")
+      Opus.Attempt.release(fixture.pid, "not started", :internal)
     end
 
     test "a waiter admitted on the guest plane answers the lapsed row's uncertainty" do
