@@ -390,13 +390,17 @@ defmodule PrismWeb.SharedThreadLive do
     end)
   end
 
+  # The leave's own sentence goes to the panel that holds the chat too
+  # (`{:left_chat, thread, sentence}`): this view goes with the chat, and
+  # its flash with it.
   def handle_event("leave", %{"last" => last}, socket) when is_boolean(last) do
     tool(socket, "shared_thread/leave", %{"last" => last}, fn socket, left ->
-      put_flash(
-        socket,
-        :info,
-        left_sentence(answered(left, :ended), answered(left, :visits_revoked))
-      )
+      sentence = left_sentence(answered(left, :ended), answered(left, :visits_revoked))
+
+      if pid = socket.parent_pid,
+        do: send(pid, {:left_chat, socket.assigns.thread_id, sentence})
+
+      put_flash(socket, :info, sentence)
     end)
   end
 

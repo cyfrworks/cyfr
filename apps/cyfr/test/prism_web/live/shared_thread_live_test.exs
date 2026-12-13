@@ -614,6 +614,12 @@ defmodule PrismWeb.SharedThreadLiveTest do
     assert {:error, _} = SharedThreads.get(instance, alice.user_id, thread.id)
     assert status_of(thread.id) == "archived"
 
+    # The leave's own sentence is what the person reads, in the panel that
+    # held the chat, never the line a lost seat reads.
+    html = render(panel)
+    assert has_element?(panel, "#aqua-panel-notice", "You left, and the thread closed.")
+    refute html =~ "You are no longer in that thread."
+
     Cyfr.Test.Sandbox.end_views()
   end
 

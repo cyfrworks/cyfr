@@ -1268,6 +1268,8 @@ defmodule PrismWeb.AquaPanelLive do
     end
   end
 
+  def handle_event("dismiss_notice", _params, socket), do: {:noreply, assign(socket, :notice, nil)}
+
   def handle_event("dismiss_error", _params, socket),
     do: {:noreply, socket |> assign(:error, nil) |> assign(:unadded, [])}
 
@@ -1458,6 +1460,16 @@ defmodule PrismWeb.AquaPanelLive do
       when is_map_key(asks, pid) do
     for id <- Map.fetch!(asks, pid), do: send_update(SystemLayer, id: layer_id(), withdraw: id)
     {:noreply, assign(socket, :chat_asks, Map.delete(asks, pid))}
+  end
+
+  # The person left the chat: the leave's own sentence is what they read,
+  # on the panel's notice, which both widths show, and the line a lost
+  # seat reads (`reread/2`) is not left in its place.
+  def handle_info({:left_chat, id, sentence}, socket) do
+    socket =
+      if match?(%{external: %{id: ^id}}, socket.assigns), do: drop_external(socket), else: socket
+
+    {:noreply, socket |> assign(:error, nil) |> assign(:notice, sentence)}
   end
 
   # The chat added someone: a refusal of that name there is answered.
@@ -2315,6 +2327,7 @@ defmodule PrismWeb.AquaPanelLive do
           :if={@notice}
           id="aqua-panel-notice"
           role="alert"
+          phx-click="dismiss_notice"
           class="shrink-0 border-b border-border-default px-3 py-1 text-[11px] text-red-300"
         >
           {@notice}
