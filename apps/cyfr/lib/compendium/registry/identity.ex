@@ -15,7 +15,7 @@ defmodule Compendium.Registry.Identity do
       }
 
   `name` is the person's name at the registry as this CYFR recorded it
-  (`users.namespace`, `Sanctum.Tenancy.Users`), nil until one is recorded.
+  (`Sanctum.Namespace.lookup_status/2`), nil until one is recorded.
 
   `push_tokens` is in the store's order, the personal namespace first and
   then publishers alphabetically; a token's secret is never in it. A
@@ -58,9 +58,9 @@ defmodule Compendium.Registry.Identity do
   def identity(%Sanctum.Context{}), do: %{name: nil, push_tokens: [], damaged_credentials: []}
 
   defp recorded_name(%Sanctum.Context{instance: instance, user_id: user_id}) do
-    case Sanctum.Tenancy.Users.get(instance, user_id) do
-      {:ok, user} -> {:ok, user.namespace}
-      {:error, :not_found} -> {:ok, nil}
+    case Sanctum.Namespace.lookup_status(instance, user_id) do
+      {:ok, name} -> {:ok, name}
+      :not_claimed -> {:ok, nil}
       {:error, _unreadable} -> {:error, {:unavailable, "Your account"}}
     end
   end
