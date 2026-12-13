@@ -95,14 +95,16 @@ defmodule Arca.SharedMessages do
     end
   end
 
-  # The author's line that landed under the client id, read under the
-  # thread's lock the write holds.
+  # The author's line that landed under the client id, read through their
+  # active seat under the thread's lock the write holds.
   defp landed(_thread_id, %{client_id: nil}), do: nil
 
-  # arca:unscoped-ok a shared thread is no athanor's; a line is read by its thread, author and client id.
+  # arca:unscoped-ok a shared thread is no athanor's; a line is read through its author's seat.
   defp landed(thread_id, %{client_id: client_id, author: author}) do
     Arca.Repo.one(
       from(m in Message,
+        join: s in SharedThreadMember,
+        on: s.thread_id == m.thread_id and s.user_id == ^author and s.status == "active",
         where: m.thread_id == ^thread_id and m.client_id == ^client_id and m.author == ^author
       )
     )
