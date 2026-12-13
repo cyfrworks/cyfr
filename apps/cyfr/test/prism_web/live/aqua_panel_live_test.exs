@@ -12,8 +12,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
   # onto the chat it was asked beside, attributed. Chat's own cases live here: the pair and the thread with
   # people made, the refusals said, and a seat's end.
   # The panel itself: what the assistant points at stays in the panel, a
-  # halt reaches its own turn, Escape and Ctrl+J close it, it keeps its
-  # place and its size across a reload (the pointer, the hand's sheet and
+  # halt reaches its own turn, Escape and Ctrl+J close it, it is docked on
+  # the desk and stays open across a reload (the hand's sheet and
   # how long a floating line stays are the hooks', tested in
   # assets/test/aqua_panel/), closed its thread's new lines float and stay
   # unread, a canvas's `aqua` setting opens it
@@ -1708,7 +1708,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     |> List.first()
   end
 
-  test "the panel is an overlay its hook places, and Ctrl+J's toggle opens and closes it",
+  test "on the desk the panel is docked, with nothing that moves or sizes it, and Ctrl+J's toggle opens and closes it",
        %{conn: conn} do
     panel = child!(desktop!(conn), "aqua-panel")
     # The keys are heard on the root, which is drawn open or closed.
@@ -1717,139 +1717,66 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     render_hook(panel, "toggle", %{})
     assert has_element?(panel, ~s(#aqua-panel-sheet.aqua-panel[phx-hook="AquaPanel"]))
-    # Nothing kept: the hook opens it above its button, at its default size.
+    # The stylesheet docks it: no placement, no edge, no grip, no shield,
+    # and the server's patches leave only the hand's style to the hook.
     for side <- ~w(data-x data-y data-w data-h), do: assert(sheet_attr(panel, side) == nil)
-    # Its edges, the hand's handle and the header's controls.
-    for edge <- ~w(n s e w ne nw se sw),
-        do: assert(has_element?(panel, ~s(#aqua-panel-sheet [data-aqua-edge="#{edge}"])))
+    refute has_element?(panel, "#aqua-panel-sheet [data-aqua-edge]")
+    refute has_element?(panel, "#aqua-panel-sheet [data-aqua-grip]")
+    refute has_element?(panel, "#aqua-panel-sheet .aqua-panel-shield")
 
+    assert [["ignore_attrs", %{"attrs" => ["style"]}]] =
+             Jason.decode!(sheet_attr(panel, "phx-mounted"))
+
+    # The hand's handle and the header's controls.
     assert has_element?(
              panel,
              ~s(#aqua-panel-sheet button[data-aqua-handle][aria-label="Change height"])
            )
 
-    assert has_element?(panel, "#aqua-panel-sheet header[data-aqua-grip] #aqua-panel-day-name")
-
-    # No docking: no control for it, and nothing on the panel says it.
-    refute has_element?(panel, "#aqua-panel-dock")
-    refute has_element?(panel, ~s(#aqua-panel-sheet [phx-click="dock"]))
-    assert sheet_attr(panel, "data-docked") == nil
-
+    assert has_element?(panel, "#aqua-panel-sheet header #aqua-panel-day-name")
     assert has_element?(panel, ~s(#aqua-panel-close[aria-label="Close"]))
 
     render_hook(panel, "toggle", %{})
     refute has_element?(panel, "#aqua-panel-sheet")
     assert has_element?(panel, ~s(#aqua-panel-button[aria-expanded="false"]))
 
+    # Closed, its floating lines carry no placement either.
+    for side <- ~w(data-x data-y data-w data-h),
+        do: refute(has_element?(panel, "#aqua-panel-afloat[#{side}]"))
+
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "where the panel stands and its size follow the session across a reload, and closed its lines float there",
+  test "the session keeps whether the panel is open and nothing of where it stands: a placement sent is no event of the panel's",
        %{conn: conn} do
-    {panel, _html} = open_panel(desktop!(conn))
+    {_panel, _html} = open_panel(desktop!(conn))
 
-    render_hook(panel, "place", %{
-      "x" => 120,
-      "y" => 90,
-      "w" => 420,
-      "h" => 480,
-      "vw" => 1440,
-      "vh" => 900
-    })
-
+    # Open across a reload, docked as before.
     panel = child!(desktop!(conn), "aqua-panel")
     assert has_element?(panel, "#aqua-panel-sheet")
+    for side <- ~w(data-x data-y data-w data-h), do: assert(sheet_attr(panel, side) == nil)
 
-    assert {sheet_attr(panel, "data-x"), sheet_attr(panel, "data-y"), sheet_attr(panel, "data-w"),
-            sheet_attr(panel, "data-h")} == {"120", "90", "420", "480"}
+    # The panel takes no `place`: sent, it stops the view.
+    Process.flag(:trap_exit, true)
+    ref = Process.monitor(panel.pid)
 
-    # Closed, the placement waits for the next open, and the floating lines
-    # stand in it meanwhile.
-    panel |> element("#aqua-panel-close") |> render_click()
+    log =
+      ExUnit.CaptureLog.capture_log([level: :error], fn ->
+        catch_exit(
+          render_hook(panel, "place", %{
+            "x" => 120,
+            "y" => 90,
+            "w" => 420,
+            "h" => 480,
+            "vw" => 1440,
+            "vh" => 900
+          })
+        )
 
-    view = desktop!(conn)
-    panel = child!(view, "aqua-panel")
-    refute has_element?(panel, "#aqua-panel-sheet")
+        assert_receive {:DOWN, ^ref, :process, _pid, _reason}, 5_000
+      end)
 
-    assert has_element?(
-             panel,
-             ~s(#aqua-panel-afloat[data-x="120"][data-y="90"][data-w="420"][data-h="480"])
-           )
-
-    {panel, _html} = open_panel(view)
-    assert sheet_attr(panel, "data-w") == "420"
-
-    Cyfr.Test.Sandbox.end_views()
-  end
-
-  test "a placement outside the viewport it was made in, under the minimum or not in whole pixels is refused, and the kept one stands",
-       %{conn: conn} do
-    {panel, _html} = open_panel(desktop!(conn))
-    screen = %{"vw" => 1440, "vh" => 900}
-
-    render_hook(
-      panel,
-      "place",
-      Map.merge(%{"x" => 10, "y" => 60, "w" => 300, "h" => 360}, screen)
-    )
-
-    for refused <- [
-          # Under the minimum, or left of or above the viewport.
-          %{"x" => 10, "y" => 60, "w" => 299, "h" => 400},
-          %{"x" => 10, "y" => 60, "w" => 400, "h" => 359},
-          %{"x" => -1, "y" => 60, "w" => 400, "h" => 400},
-          # Past the viewport's right or bottom edge: Sol's rectangle, and
-          # one a pixel over each edge.
-          %{"x" => 12_000, "y" => 12_000, "w" => 4000, "h" => 4000},
-          %{"x" => 1041, "y" => 60, "w" => 400, "h" => 400},
-          %{"x" => 10, "y" => 501, "w" => 400, "h" => 400},
-          %{"x" => 10, "y" => 60, "w" => 400.5, "h" => 400},
-          %{"x" => "10", "y" => "60", "w" => "400", "h" => "400"}
-        ] do
-      render_hook(panel, "place", Map.merge(refused, screen))
-
-      assert {sheet_attr(panel, "data-x"), sheet_attr(panel, "data-w"),
-              sheet_attr(panel, "data-h")} ==
-               {"10", "300", "360"},
-             inspect(refused)
-    end
-
-    # A placement with no viewport, or a viewport no screen has, is refused
-    # however small it is.
-    for viewport <- [
-          %{},
-          %{"vw" => 1440},
-          %{"vw" => 319, "vh" => 900},
-          %{"vw" => 1440, "vh" => 16_001},
-          %{"vw" => "1440", "vh" => "900"}
-        ] do
-      render_hook(
-        panel,
-        "place",
-        Map.merge(%{"x" => 20, "y" => 60, "w" => 400, "h" => 400}, viewport)
-      )
-
-      assert sheet_attr(panel, "data-x") == "10", inspect(viewport)
-    end
-
-    # The viewport is the bound: a placement filling it exactly is kept,
-    # and so is one made on a very large screen.
-    render_hook(
-      panel,
-      "place",
-      Map.merge(%{"x" => 1040, "y" => 500, "w" => 400, "h" => 400}, screen)
-    )
-
-    assert {sheet_attr(panel, "data-x"), sheet_attr(panel, "data-y")} == {"1040", "500"}
-
-    render_hook(
-      panel,
-      "place",
-      %{"x" => 12_000, "y" => 12_000, "w" => 4000, "h" => 4000, "vw" => 16_000, "vh" => 16_000}
-    )
-
-    assert {sheet_attr(panel, "data-x"), sheet_attr(panel, "data-w"), sheet_attr(panel, "data-h")} ==
-             {"12000", "4000", "4000"}
+    assert log =~ "PrismWeb.AquaPanelLive.handle_event/3"
 
     Cyfr.Test.Sandbox.end_views()
   end

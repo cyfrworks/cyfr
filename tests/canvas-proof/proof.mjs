@@ -92,6 +92,7 @@ const STEPS = [
   ["frame_kept", ["chromium"]],
   ["hidden_canvas", ["chromium"]],
   ["aqua_afloat", ["chromium"]],
+  ["aqua_docked", ["chromium"]],
   ["kanban_members", ["chromium"]],
   ["state_board", ["chromium"]],
   ["validation_failures", ["chromium"]],
@@ -116,7 +117,7 @@ const ORDER = [
   "two_canvases", "attention_moves", "finished_fold", "kanban_layout", "kanban_move", "overview_layout", "overview_answer",
   "village_layout", "village_act",
   "switch", "written_canvas", "feed_chart", "app_over_canvas", "window_drag", "tile_narrows", "covered_windows", "frame_kept",
-  "hidden_canvas", "aqua_afloat", "kanban_members", "state_board", "card_link",
+  "hidden_canvas", "aqua_afloat", "aqua_docked", "kanban_members", "state_board", "card_link",
   "request", "connection_allowlist", "policy", "playground",
   "card_double_click", "question_double_click",
   "validation_failures", "crash_fallback", "disconnect", "failed_fire", "page_reload",
@@ -1399,6 +1400,82 @@ async function stepAquaAfloat(page, name, viewport) {
       gone_after_ms: goneAfter,
       chat: chat.detail,
     });
+}
+
+// aqua_docked: on the desk Aqua's panel, opened from its button, is docked
+// at the screen's right edge from under the top bar to the foot: the
+// desktop's area, its shelf with it, ends at the panel's left edge, the
+// shelf's gear and the panel's button stay where the browser's hit test
+// finds them, and Settings opened from the gear ends there too with its
+// close found; closed, the area reaches the window's right edge again. In
+// the hand the panel is the sheet across the screen and the area keeps its
+// width.
+async function stepAquaDocked(page, name, viewport) {
+  const edges = () => page.evaluate(() => {
+    const box = (el) => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), bottom: Math.round(r.bottom) };
+    };
+    const byId = (id) => box(document.getElementById(id));
+    return {
+      width: window.innerWidth, height: window.innerHeight,
+      area: box(document.querySelector(".canvas-shell")), shelf: byId("canvas-shelf"), topbar: byId("topbar"),
+      panel: byId("aqua-panel-sheet"), page: byId("settings-overlay"),
+    };
+  });
+  // Whether the browser's hit test at the middle of `selector` finds it.
+  const found = (selector) => page.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return !!(at && at.closest(sel));
+  }, selector);
+  const painted = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  const hand = viewport.posture === "hand";
+
+  await showCanvas(page, "start");
+  if (await page.locator("#aqua-panel-sheet").count()) await page.locator("#aqua-panel-close").click();
+  await page.waitForSelector("#aqua-panel-sheet", { state: "detached" });
+  await painted();
+  const closed = await edges();
+
+  await page.locator("#aqua-panel-button").click();
+  await page.waitForSelector("#aqua-panel-sheet");
+  await painted();
+  const open = await edges();
+  const reach = hand ? null : { gear: await found("#shelf-gear"), button: await found("#aqua-panel-button") };
+
+  let settings = null;
+  if (!hand) {
+    await page.click("#shelf-gear");
+    await page.waitForSelector("#settings-overlay", { timeout: 15_000 });
+    await painted();
+    settings = { page: (await edges()).page, close: await found("#settings-close") };
+    await page.click("#settings-close");
+    await page.waitForSelector("#settings-overlay", { state: "detached", timeout: 15_000 });
+  }
+
+  await page.locator("#aqua-panel-close").click();
+  await page.waitForSelector("#aqua-panel-sheet", { state: "detached" });
+  await painted();
+  const after = await edges();
+
+  const p = open.panel;
+  const docked = hand
+    ? p !== null && p.left === 0 && p.right === open.width && open.area.right === open.width
+    : p !== null && p.right === open.width && p.top === open.topbar.bottom && p.bottom === open.height &&
+      open.area.right === p.left && open.shelf.right <= p.left && reach.gear && reach.button &&
+      settings.page !== null && settings.page.right <= p.left && settings.close;
+  const held = closed.area.right === closed.width && docked && after.area.right === after.width;
+  note("aqua_docked", name, held, {
+    viewport: `${viewport.width}x${viewport.height}`,
+    closed: { area_right: closed.area.right },
+    open: { panel: p, area_right: open.area.right, shelf_right: open.shelf && open.shelf.right, top_bar_bottom: open.topbar && open.topbar.bottom, reached: reach },
+    settings,
+    closed_again: { area_right: after.area.right },
+  });
 }
 
 // A row of the list of threads pressed: on the desk the list stands beside
@@ -4246,6 +4323,7 @@ const STEP_FNS = {
   frame_kept: (page, name, { viewport }) => stepFrameKept(page, name, viewport),
   hidden_canvas: (page, name) => stepHiddenCanvas(page, name),
   aqua_afloat: (page, name, { viewport }) => stepAquaAfloat(page, name, viewport),
+  aqua_docked: (page, name, { viewport }) => stepAquaDocked(page, name, viewport),
   kanban_members: (page, name, { viewport }) => stepKanbanMembers(page, name, viewport),
   state_board: (page, name, { viewport }) => stepStateBoard(page, name, viewport),
   card_link: (page, name, { viewport, receiver }) => stepCardLink(page, name, viewport, receiver),
