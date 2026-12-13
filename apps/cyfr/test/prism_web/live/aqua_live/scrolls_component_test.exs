@@ -112,28 +112,50 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
     refute has_element?(view, ~s(#aqua-scrolls-section > div[role="alert"]))
   end
 
-  # The sheet takes focus once drawn, which also scrolls it into view: an
-  # offer's Read its sheet lands with the sheet in sight.
-  test "the sheet takes focus when it is drawn", %{conn: conn} do
+  # A second view's sheet, pressed after the first view brought the same
+  # pack in, says in the sheet that the pack changed, not above it.
+  test "a pack changed since its sheet was shown is said in the sheet", %{conn: conn} do
+    {first, _html} = mount_athanor(conn, "/aqua")
+    {second, _html} = mount_athanor(conn, "/aqua")
+    for view <- [first, second], do: upload!(view, "srv.tar.gz", servers_pack())
+
+    first |> element("#aqua-sheet-confirm") |> render_click()
+    settled(fn -> has_element?(first, "#aqua-pack-srv") end, "the first view's pack")
+
+    second |> element("#aqua-sheet-confirm") |> render_click()
+
+    assert second
+           |> element(~s(#aqua-pack-sheet [data-test="bring-said"][role="alert"]))
+           |> render() =~
+             "The pack changed since the sheet was shown"
+
+    refute has_element?(second, ~s(#aqua-scrolls-section > div[role="alert"]))
+  end
+
+  # The browser keeps the group's open or closed as the person left it, so
+  # the sheet, once drawn, opens its group itself and takes focus, which
+  # also scrolls it into view: an offer's Read its sheet lands with the
+  # sheet in sight. The commands name the group that holds the sheet.
+  test "the sheet opens its group and takes focus when it is drawn", %{conn: conn} do
     {view, _html} = mount_athanor(conn, "/aqua")
     upload!(view, "srv.tar.gz", servers_pack())
 
-    [mounted] =
+    sheet =
       view
-      |> element("#aqua-pack-sheet")
       |> render()
       |> LazyHTML.from_fragment()
       |> LazyHTML.query("#aqua-pack-sheet")
-      |> LazyHTML.attribute("phx-mounted")
 
-    assert mounted =~ "focus"
+    assert LazyHTML.attribute(sheet, "tabindex") == ["-1"]
+    [mounted] = LazyHTML.attribute(sheet, "phx-mounted")
 
-    assert view
-           |> element("#aqua-pack-sheet")
-           |> render()
-           |> LazyHTML.from_fragment()
-           |> LazyHTML.query("#aqua-pack-sheet")
-           |> LazyHTML.attribute("tabindex") == ["-1"]
+    assert [["set_attr", %{"attr" => ["open", _], "to" => group}], ["focus", focus]] =
+             Jason.decode!(mounted)
+
+    # Focus is the sheet's own, and the group named is the sheet's.
+    assert focus == %{}
+    assert group == "#aqua-scrolls"
+    assert has_element?(view, "details#aqua-scrolls #aqua-pack-sheet")
   end
 
   test "a brought pack's update is a newer file, and a long name wraps beside its switch",

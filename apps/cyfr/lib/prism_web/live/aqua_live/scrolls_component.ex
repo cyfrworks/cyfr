@@ -611,13 +611,17 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
           </p>
 
           <%!-- The sheet: once for each pack, at bringing it in and at each update.
-               Drawn, it takes focus, which brings it into view: an offer's
-               Read its sheet lands on it. --%>
+               Drawn, it opens its group, whose open or closed the browser
+               otherwise keeps as the person left it, and takes focus, which
+               brings it into view: an offer's Read its sheet lands on it. --%>
           <div
             :if={@bring}
             id="aqua-pack-sheet"
             tabindex="-1"
-            phx-mounted={Phoenix.LiveView.JS.focus()}
+            phx-mounted={
+              Phoenix.LiveView.JS.set_attribute({"open", "true"}, to: "#aqua-scrolls")
+              |> Phoenix.LiveView.JS.focus()
+            }
             class="space-y-2 rounded border border-amber-800/60 bg-gray-950 p-3 focus:outline-none"
           >
             <% sheet = @bring.sheet %>
