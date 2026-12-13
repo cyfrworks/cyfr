@@ -458,7 +458,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/locus/runner/tests/requests.rs", ~w(fetch_refusals)},
       {"apps/locus/runner/tests/vectors.rs",
        ~w(fetch_types any_types import_types invoke_types invoke_passed_on)},
-      {"apps/prima/test/prima/wit_response_vectors_test.exs", ~w(envelope fallback)}
+      {"apps/prima/test/prima/wit_response_vectors_test.exs",
+       ~w(envelope fallback encode_error safe_encode render)}
     ],
     "host_api.json" => [
       {"apps/cyfr/test/opus/host/attached_fetch_test.exs", ~w(version calls)},
