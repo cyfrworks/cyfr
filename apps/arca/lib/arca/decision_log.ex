@@ -409,7 +409,7 @@ defmodule Arca.DecisionLog do
   # The row is the call's own inside the tenant the completion names: an
   # athanor's, or the host's rows without one.
   # arca:unscoped-ok every read and write is of the tenant's own rows: the decision row by
-  # call_row/2, its MCP projection by project_completion/4's athanor and call id.
+  # call_row/2, its call log row by project_completion/4's athanor and call id.
   defp write_completion(instance, tenant, call_id, record, projection) do
     {pool_ms, pool_deadline} = pool_bound()
 

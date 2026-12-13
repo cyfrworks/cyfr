@@ -5,7 +5,8 @@ defmodule Arca.Schemas.CallLog do
   @moduledoc """
   One call log row. The facade is `Arca.CallLog`.
 
-  Stores the complete MCP request lifecycle including input/output payloads.
+  Each row is one recorded call: what was called, the door it came in by,
+  its sanitized input and output, and how it ended.
 
   ## Schema
 

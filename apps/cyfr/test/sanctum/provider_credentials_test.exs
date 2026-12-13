@@ -193,7 +193,7 @@ defmodule Sanctum.ProviderCredentialsTest do
         permissions: [:*],
         auth_method: :api_key,
         authenticated: true,
-        via: :screen
+        via: :mcp
       )
     end
 

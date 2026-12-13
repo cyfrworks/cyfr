@@ -826,7 +826,7 @@ defmodule Arca.Execution do
   The executions a request id started, newest first, scoped to the caller's
   athanor.
 
-  Returns execution records associated with an MCP request for
+  Returns execution records associated with an ingress request for
   `call_log.correlate`.
   """
   @spec list_by_request(Prima.Actor.t(), String.t(), non_neg_integer()) ::

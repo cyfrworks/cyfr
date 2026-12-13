@@ -42,8 +42,8 @@ defmodule Sanctum.Streams do
   stream on the checks above alone.
 
   Every open is one decision (`Sanctum.Decisions`) named
-  `stream:<name>`, whose call row's method is `streams/open`,
-  appended under the log's own budget like an operation's. An admitted
+  `stream:<name>`, whose call row names the door the opener came in by
+  (`Prima.Via`), appended under the log's own budget like an operation's. An admitted
   open's work is the grant it answers, so the decision closes as
   succeeded once the grant exists. What the stream then carries is
   delivery under that grant, not an operation: the events it delivers

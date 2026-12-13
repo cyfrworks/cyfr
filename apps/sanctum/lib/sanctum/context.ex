@@ -392,7 +392,7 @@ defmodule Sanctum.Context do
   - `:auth_method` - Authentication method atom
   - `:api_key_id` - API key identifier
   - `:session_token_hash` - session row key (SHA-256 of the session token)
-  - `:request_id` - MCP request ID
+  - `:request_id` - the ingress request's ID
   - `:call_id` - the admission the context is inside (`call_<uuid7>`)
   - `:client_id` - the paired client the device channel authenticated
   - `:entry` - the listener the context's request came in by (`:loopback`

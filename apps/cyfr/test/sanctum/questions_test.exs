@@ -1554,7 +1554,7 @@ defmodule Sanctum.QuestionsTest do
           auth_method: :api_key,
           api_key_id: "key_questions",
           authenticated: true,
-          via: :screen
+          via: :mcp
         )
 
       chain = Context.enter_guest(person.ctx)
@@ -3005,7 +3005,7 @@ defmodule Sanctum.QuestionsTest do
           auth_method: :api_key,
           api_key_id: "key_questions",
           authenticated: true,
-          via: :screen
+          via: :mcp
         )
 
       for {action, args} <- operations(fixture) do

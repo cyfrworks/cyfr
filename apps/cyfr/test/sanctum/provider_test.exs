@@ -221,7 +221,7 @@ defmodule Sanctum.ProviderTest do
           auth_method: :api_key,
           namespace: "testns",
           authenticated: true,
-          via: :screen
+          via: :mcp
         )
 
       {:ok, result} = Provider.handle("session", ctx, %{"action" => "whoami"})
@@ -259,7 +259,7 @@ defmodule Sanctum.ProviderTest do
           auth_method: :api_key,
           namespace: "testns",
           authenticated: true,
-          via: :screen
+          via: :mcp
         )
 
       assert ctx.session_token_hash == nil

@@ -1263,7 +1263,7 @@ defmodule Sanctum.TinctureAuthTest do
       auth_method: :tincture,
       authenticated: true,
       frame: frame,
-      via: :screen
+      via: :frame
     )
   end
 end

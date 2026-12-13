@@ -57,7 +57,7 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
       permissions: permissions,
       auth_method: :api_key,
       authenticated: true,
-      via: :screen
+      via: :mcp
     )
   end
 

@@ -61,7 +61,7 @@ defmodule Sanctum.Decisions do
   navigate, is neither appended nor emitted. A refusal of any call is
   recorded: it is rare in a healthy client and is what an audit exists to
   see. An entry refusing before the gate does not know the operation and
-  records whatever the method (`refused/3`).
+  records whatever names the request said (`refused/3`).
 
   ## What a tag carries
 

@@ -614,7 +614,7 @@ defmodule Sanctum.Gate.CallLogTest do
     end
 
     defp granting(tool_action) do
-      node = "r:local.request-log-probe"
+      node = "r:local.call-log-probe"
 
       graph = %{
         "canonical" => "jcs-1",
@@ -637,7 +637,7 @@ defmodule Sanctum.Gate.CallLogTest do
 
       {:ok, authority} =
         Prima.Authority.root(
-          %{source_ref: node, activation: %{node => "sha256:request-log"}},
+          %{source_ref: node, activation: %{node => "sha256:call-log"}},
           blob,
           ceiling: Sanctum.Policy.Ceiling.platform_ceiling()
         )

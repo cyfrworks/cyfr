@@ -586,7 +586,7 @@ fn args ->
           request_id: Prima.UUID7.request_id(),
           client_ip: "127.0.0.1",
           origin: :interactive,
-          via: :screen
+          via: :device
         )
 
       proven = fn purpose, certificate ->
@@ -642,8 +642,7 @@ fn args ->
                 "device_key" => Prima.Identity.Encoding.b64(device_key),
                 "proof" => Proof.encode(proof)
               },
-              call_id: ctx.call_id,
-              method: "device/renew"
+              call_id: ctx.call_id
             )
 
           {:ok, renewed} = DeviceCert.decode(issued)
@@ -674,10 +673,7 @@ fn args ->
             origin: :interactive
         }
 
-        Sanctum.Gate.call_external(tool, client, args,
-          call_id: client.call_id,
-          method: "device/intent"
-        )
+        Sanctum.Gate.call_external(tool, client, args, call_id: client.call_id)
       end
     end
 

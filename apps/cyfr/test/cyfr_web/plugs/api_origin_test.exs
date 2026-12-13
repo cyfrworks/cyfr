@@ -100,7 +100,7 @@ defmodule CyfrWeb.Plugs.ApiOriginTest do
   # bytes of it and well formed, and a flood of them writes a few lines a
   # minute, as a refused socket upgrade's line does (CyfrWeb.Ingress).
   test "a rejected origin is logged quoted, cut to 200 bytes, a few lines a minute at most" do
-    key = {CyfrWeb.Ingress, :origin_refused, {:mcp, :proxy}}
+    key = {CyfrWeb.Ingress, :origin_refused, {:api, :proxy}}
     table = Prima.RateLimiter.table_name()
     on_exit(fn -> :ets.delete(table, key) end)
 

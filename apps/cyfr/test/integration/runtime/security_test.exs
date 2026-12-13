@@ -107,7 +107,7 @@ defmodule Cyfr.SecurityTest do
           auth_method: :api_key,
           namespace: "testns",
           authenticated: true,
-          via: :screen
+          via: :mcp
         )
 
       {:error, msg} =
@@ -144,7 +144,7 @@ defmodule Cyfr.SecurityTest do
           auth_method: :api_key,
           namespace: "testns",
           authenticated: true,
-          via: :screen
+          via: :mcp
         )
 
       {:ok, other_list_result} = Provider.handle("execution", other_ctx, %{"action" => "list"})
@@ -167,7 +167,7 @@ defmodule Cyfr.SecurityTest do
           auth_method: :api_key,
           namespace: "testns",
           authenticated: true,
-          via: :screen
+          via: :mcp
         )
 
       {:error, msg} =

@@ -46,7 +46,7 @@ defmodule Cyfr.CancelIsolationTest do
           auth_method: :api_key,
           namespace: "ns_a",
           authenticated: true,
-          via: :screen
+          via: :mcp
         )
 
       assert {:error, :not_found} = Opus.Dispatch.cancel(foreign_ctx, exec_id)
@@ -96,7 +96,7 @@ defmodule Cyfr.CancelIsolationTest do
           auth_method: :api_key,
           namespace: "ns_b",
           authenticated: true,
-          via: :screen
+          via: :mcp
         )
 
       assert {:ok, %{cancelled: true}} = Opus.Dispatch.cancel(owner_ctx, exec_id)

@@ -221,7 +221,7 @@ defmodule Sanctum.ContextTest do
           namespace: "testns",
           authenticated: true,
           auth_method: :api_key,
-          via: :screen
+          via: :mcp
         )
 
       assert {:error, {:missing_permission, :execute} = reason} =
@@ -762,7 +762,7 @@ defmodule Sanctum.ContextTest do
           auth_method: :scheduled,
           namespace: "testns",
           authenticated: true,
-          via: :screen
+          via: :schedule
         )
 
       assert scheduled.user_id == built.user_id
@@ -836,7 +836,7 @@ defmodule Sanctum.ContextTest do
           confirmation_id: "cnf_1",
           origin: :interactive,
           authenticated: true,
-          via: :screen
+          via: :device
         )
 
       assert {ctx.auth_method, ctx.client_id, ctx.confirmation_id, ctx.origin} ==

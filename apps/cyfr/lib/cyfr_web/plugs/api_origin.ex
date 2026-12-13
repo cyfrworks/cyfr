@@ -48,7 +48,7 @@ defmodule CyfrWeb.Plugs.ApiOrigin do
           conn
         else
           CyfrWeb.Ingress.log_refused_origin(
-            {:mcp, ingress},
+            {:api, ingress},
             origin,
             &"[API Origin] Rejected origin: #{&1}"
           )
