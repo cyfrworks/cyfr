@@ -2603,8 +2603,8 @@ type OauthSetClientArgs struct {
 	Provider string `json:"provider"`
 	// The OAuth app's client id
 	ClientId string `json:"client_id"`
-	// The OAuth app's client secret; null for a public client, which has none. It replaces the stored one
-	ClientSecret *string `json:"client_secret"`
+	// The OAuth app's client secret, never empty; null for a public client, which has none. It replaces the stored one
+	ClientSecret Field[*string] `json:"client_secret,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.

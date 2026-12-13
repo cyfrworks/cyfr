@@ -51,12 +51,14 @@ defmodule Sanctum.Providers.OAuth do
               required: true,
               description: "The OAuth app's client id"
             ),
+            # Not required by the schema: a set that leaves it out is
+            # refused in the owner's words (`handle/2` below), since a
+            # set replaces the stored client whole.
             Arg.new("client_secret", :string,
-              required: true,
               nullable: true,
               description:
-                "The OAuth app's client secret; null for a public client, which has none. " <>
-                  "It replaces the stored one"
+                "The OAuth app's client secret, never empty; null for a public client, " <>
+                  "which has none. It replaces the stored one"
             )
           ],
           kind: :write,
@@ -64,8 +66,7 @@ defmodule Sanctum.Providers.OAuth do
           consent: :interactive,
           words: %{
             title: "Set the sign-in app of the provider",
-            sentence:
-              "Accounts at this provider connect through the app you entered. Its secret is kept sealed.",
+            sentence: "Accounts at this provider connect through the app you entered.",
             labels: %{"stored" => "Its secret"}
           }
         ),
@@ -94,6 +95,7 @@ defmodule Sanctum.Providers.OAuth do
           planes: [:external],
           consent: :interactive,
           destroys: "provider",
+          describe: {__MODULE__, :described_delete_client},
           words: %{
             title: "Remove the sign-in app of the provider",
             sentence:
@@ -131,19 +133,8 @@ defmodule Sanctum.Providers.OAuth do
   def handle(%Context{} = ctx, %{"action" => "delete_client", "provider" => provider, "id" => id})
       when is_binary(provider) and is_binary(id) do
     case Sanctum.ProviderCredentials.delete(ctx, provider, id) do
-      :ok ->
-        {:ok, %{status: "deleted", provider: provider, id: id}}
-
-      {:error, :not_found} ->
-        {:error, "No client credentials stored for provider '#{provider}'"}
-
-      {:error, :replaced} ->
-        {:error,
-         {:conflict,
-          "The sign-in app of '#{provider}' was set again since it was shown; nothing was removed"}}
-
-      {:error, reason} ->
-        {:error, format_reason(reason)}
+      :ok -> {:ok, %{status: "deleted", provider: provider, id: id}}
+      {:error, reason} -> {:error, removal_reason(provider, reason)}
     end
   end
 
@@ -172,6 +163,10 @@ defmodule Sanctum.Providers.OAuth do
 
   # A set replaces the stored client whole, so a secret left out would
   # clear the one stored: it is named, a secret or null for a public client.
+  def handle(_ctx, %{"action" => "set_client", "provider" => p, "client_id" => c})
+      when is_binary(p) and is_binary(c),
+      do: {:error, {:invalid_argument, Sanctum.ProviderCredentials.secret_needed()}}
+
   def handle(_ctx, %{"action" => "set_client"}) do
     {:error,
      {:invalid_argument,
@@ -181,6 +176,38 @@ defmodule Sanctum.Providers.OAuth do
   def handle(_ctx, _args) do
     {:error, Prima.Provider.invalid_action("oauth", action_enum())}
   end
+
+  @doc false
+  # What removing the client would take now, read from its stored row
+  # (`Sanctum.ProviderCredentials.removal/3`), refusing what the removal
+  # refuses; and, from what the removal answered, what went.
+  def described_delete_client(%Context{} = ctx, %{"provider" => provider, "id" => id})
+      when is_binary(provider) and is_binary(id) do
+    case Sanctum.ProviderCredentials.removal(ctx, provider, id) do
+      {:ok, %{provider: provider}} -> {:ok, %{details: %{"provider" => provider}, takes: %{}}}
+      {:error, reason} -> {:error, removal_reason(provider, reason)}
+    end
+  end
+
+  def described_delete_client(_ctx, _args),
+    do: {:error, {:invalid_argument, "delete_client requires: provider and id"}}
+
+  @doc false
+  def described_delete_client(_ctx, _args, %{status: "deleted", provider: provider})
+      when is_binary(provider),
+      do: {:ok, %{details: %{"provider" => provider}, kept: %{provider: provider}}}
+
+  def described_delete_client(_ctx, _args, _other), do: {:error, :unreadable}
+
+  defp removal_reason(provider, :not_found),
+    do: "No client credentials stored for provider '#{provider}'"
+
+  defp removal_reason(provider, :replaced),
+    do:
+      {:conflict,
+       "The sign-in app of '#{provider}' was set again since it was shown; nothing was removed"}
+
+  defp removal_reason(_provider, reason), do: format_reason(reason)
 
   defp action_enum, do: Prima.Provider.action_enum(definition())
 
