@@ -1612,6 +1612,108 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  # A workspace thread's opening turn, started as its runner starts it.
+  defp running!(me, workspace) do
+    me = %{me | origin: :interactive}
+
+    {:ok, started} =
+      Aqua.Tape.start_turn(me, work_turn!(me, workspace), %{
+        grant: Cyfr.Test.AttemptFixtures.grant(me.athanor_id),
+        recovery_limit: 3
+      })
+
+    started
+  end
+
+  # A call of `turn` dispatched and its outcome lost: the turn paused, and
+  # announced as its runner announces it.
+  defp paused!(me, turn) do
+    me = %{me | origin: :interactive}
+    {:ok, step} = Aqua.Tape.record_model_intent(me, turn, %{})
+    {:ok, _} = Aqua.Tape.mark_dispatched(me, turn, step)
+
+    {:ok, %{turn: paused}} =
+      Aqua.Tape.pause_uncertain(me, turn, %{step_id: step.id, generation: 0})
+
+    :ok = Aqua.Tape.announce(me, turn.thread_id, :turn_paused, %{turn_id: turn.id})
+    paused
+  end
+
+  # The person's word to a paused turn, and its resume as the runner
+  # resumes it: the views have read what the word announced, the thread
+  # still stopped, before the resume.
+  defp resumed!(me, paused, views) do
+    me = %{me | origin: :interactive}
+
+    {:ok, _} =
+      Aqua.Tape.accept(me, paused.thread_id, %{
+        message: %{author: me.user_id, sent_by: "person", content: "continue"},
+        steer_turn_id: paused.id
+      })
+
+    :ok = Aqua.Tape.announce(me, paused.thread_id, :turn_started, paused.id)
+    Enum.each(views, &render/1)
+    {:ok, _} = Aqua.Tape.resume(me, paused)
+  end
+
+  # Today's pointer to `workspace` reads `state`.
+  defp pointer(workspace, state),
+    do: ~s([id$="-state"][data-state="#{state}"])
+
+  test "a workspace turn paused on an unknown outcome reads Stopped in the list and on " <>
+         "today's pointer, with no other row landing",
+       %{conn: conn, me: me} do
+    workspace = workspace!(me, "Moon report")
+    turn = running!(me, workspace)
+
+    {panel, _html} = open_panel(desktop!(conn))
+    pane = child!(panel, "aqua-panel-pane")
+    wait_until(fn -> has_element?(panel, row_state(workspace), "Working") end)
+    wait_until(fn -> has_element?(pane, pointer(workspace, "open"), "Working") end)
+
+    paused!(me, turn)
+
+    wait_until(fn -> has_element?(panel, row_state(workspace), "Stopped") end, 1_500)
+    wait_until(fn -> has_element?(pane, pointer(workspace, "stopped"), "Stopped") end, 1_500)
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "a paused workspace turn resumed reads Working in the list and on today's pointer",
+       %{conn: conn, me: me} do
+    workspace = workspace!(me, "Moon report")
+    paused = paused!(me, running!(me, workspace))
+
+    {panel, _html} = open_panel(desktop!(conn))
+    pane = child!(panel, "aqua-panel-pane")
+    wait_until(fn -> has_element?(panel, row_state(workspace), "Stopped") end)
+    wait_until(fn -> has_element?(pane, pointer(workspace, "stopped"), "Stopped") end)
+
+    resumed!(me, paused, [panel, pane])
+
+    wait_until(fn -> has_element?(panel, row_state(workspace), "Working") end, 1_500)
+    wait_until(fn -> has_element?(pane, pointer(workspace, "open"), "Working") end, 1_500)
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "beside the paused workspace thread itself, its row in the list follows the resume " <>
+         "before another row lands",
+       %{conn: conn, me: me} do
+    workspace = workspace!(me, "Moon report")
+    paused = paused!(me, running!(me, workspace))
+
+    {panel, _html} = open_panel(desktop!(conn))
+    pane = show!(panel, workspace.id)
+    wait_until(fn -> has_element?(panel, row_state(workspace), "Stopped") end)
+
+    resumed!(me, paused, [panel, pane])
+
+    wait_until(fn -> has_element?(panel, row_state(workspace), "Working") end, 1_500)
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "reading a workspace thread leaves today's count as it is",
        %{conn: conn, me: me} do
     workspace = workspace!(me, "Elsewhere")
