@@ -174,7 +174,7 @@ defmodule Sanctum.ProviderCredentialsTest do
 
     test "delete requires an interactive session" do
       ctx = narrow_ctx([:execute, :vault_read])
-      assert {:error, _} = ProviderCredentials.delete(ctx, "google")
+      assert {:error, _} = ProviderCredentials.delete(ctx, "google", "opc_x")
     end
   end
 
@@ -204,7 +204,7 @@ defmodule Sanctum.ProviderCredentialsTest do
 
     test "an API-key caller cannot delete the OAuth client" do
       assert {:error, {:surface_not_permitted, :api_key}} =
-               ProviderCredentials.delete(key_ctx(), "google")
+               ProviderCredentials.delete(key_ctx(), "google", "opc_x")
     end
 
     test "reads stay available to a key", %{ctx: ctx} do
@@ -221,13 +221,52 @@ defmodule Sanctum.ProviderCredentialsTest do
     end
   end
 
-  describe "delete/2" do
+  describe "delete/3" do
     test "removes stored credentials", %{ctx: ctx} do
       assert :ok = Sanctum.TestContext.put_provider_credentials(ctx, "google", "id", "sec")
-      assert :ok = ProviderCredentials.delete(ctx, "google")
+      assert {:ok, [%{id: id}]} = ProviderCredentials.list(ctx)
+      assert :ok = ProviderCredentials.delete(ctx, "google", id)
 
       assert {:error, :not_found} =
                Arca.ProviderCredentialStorage.get(Sanctum.Context.actor(ctx), "google")
+    end
+
+    test "a press decided over a client takes nothing once the provider's client was set " <>
+           "again, and says so; the client set since stays",
+         %{ctx: ctx} do
+      assert :ok = Sanctum.TestContext.put_provider_credentials(ctx, "google", "first", "sec")
+
+      assert {:ok, %{id: shown}} =
+               Arca.ProviderCredentialStorage.get(Sanctum.Context.actor(ctx), "google")
+
+      # Another tab removes it and sets the provider's client again, under
+      # the same name.
+      assert :ok =
+               Sanctum.TestContext.put_provider_credentials(ctx, "google", "second", "sec")
+
+      assert {:error, {:conflict, sentence}} =
+               Sanctum.Providers.OAuth.handle(ctx, %{
+                 "action" => "delete_client",
+                 "provider" => "google",
+                 "id" => shown
+               })
+
+      assert sentence =~ "set again since it was shown; nothing was removed"
+
+      assert {:ok, %{"client_id" => "second"}} =
+               ProviderCredentials.fetch_for_oauth(instance(), ctx.athanor_id, "google")
+    end
+
+    test "the tool answers the provider whose client it removed", %{ctx: ctx} do
+      assert :ok = Sanctum.TestContext.put_provider_credentials(ctx, "google", "id", "sec")
+      assert {:ok, [%{id: id}]} = ProviderCredentials.list(ctx)
+
+      assert {:ok, %{status: "deleted", provider: "google", id: ^id}} =
+               Sanctum.Providers.OAuth.handle(ctx, %{
+                 "action" => "delete_client",
+                 "provider" => "google",
+                 "id" => id
+               })
     end
   end
 

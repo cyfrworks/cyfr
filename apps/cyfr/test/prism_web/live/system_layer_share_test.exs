@@ -607,7 +607,7 @@ defmodule PrismWeb.SystemLayerShareTest do
                Sanctum.Gate.call_external("share", ctx, widen)
 
       assert {:ok, [%{ref: ref, operation: "share.set_audience"}]} = pending(ctx)
-      assert title(elsewhere!(conn, ref)) == "Let more people use atlas?"
+      assert title(elsewhere!(conn, ref)) == "Change who may use atlas?"
     end
 
     test "the owner's sheet shares a tincture with a chat: its card shows the audience, " <>

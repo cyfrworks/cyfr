@@ -306,7 +306,15 @@ defmodule Sanctum.Providers.Vault do
           reduces_authority: true,
           kind: :destructive,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          describe: {__MODULE__, :described_revoke},
+          words: %{
+            title: "Revoke the credential",
+            sentence:
+              "It stops working at once and its shares end. Answers that allowed something " <>
+                "to use it stay, and no longer serve: each asks again.",
+            labels: effect_labels()
+          }
         ),
         Operation.new(
           "vault",
@@ -315,11 +323,19 @@ defmodule Sanctum.Providers.Vault do
           [Arg.new("id", :string, required: true, description: "Vault entry id (vlt_…)")],
           kind: :destructive,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          describe: {__MODULE__, :described_delete},
+          words: %{
+            title: "Delete the credential",
+            sentence:
+              "Its value is erased and cannot be brought back, and its shares end. Answers " <>
+                "that allowed something to use it stay, and no longer serve: each asks again.",
+            labels: effect_labels()
+          }
         )
       ],
       description:
-        "Manage vault entries — the operator's credentials, used by the reagents a person's answer allows. Material is sealed at rest and never read back; rotate replaces material, rebind changes what the credential talks to, and revoke names the reagents whose answer it ends.",
+        "Manage vault entries — the operator's credentials, used by the reagents a person's answer allows. Material is sealed at rest and never read back; rotate replaces material, rebind changes what the credential talks to, and revoke and delete end the entry's shares and answer which reagents' standing answers, which stay, no longer serve.",
       title: "Vault"
     )
   end
@@ -567,7 +583,7 @@ defmodule Sanctum.Providers.Vault do
 
   def handle(%Context{} = ctx, %{"action" => "revoke", "id" => id}) do
     case Vault.revoke(ctx, id) do
-      {:ok, result} -> {:ok, Map.put(result, :status, "revoked")}
+      {:ok, took} -> {:ok, took_answer(took, id, :revoke)}
       {:error, reason} -> {:error, fmt(reason)}
     end
   end
@@ -578,7 +594,7 @@ defmodule Sanctum.Providers.Vault do
 
   def handle(%Context{} = ctx, %{"action" => "delete", "id" => id}) do
     case Vault.delete(ctx, id) do
-      :ok -> {:ok, %{status: "deleted", id: id}}
+      {:ok, took} -> {:ok, took_answer(took, id, :delete)}
       {:error, reason} -> {:error, fmt(reason)}
     end
   end
@@ -590,6 +606,91 @@ defmodule Sanctum.Providers.Vault do
   def handle(_ctx, _args) do
     {:error, Prima.Provider.invalid_action("vault", action_enum())}
   end
+
+  # ---------------------------------------------------------------------------
+  # What a revoke or a delete takes, before and after
+  # ---------------------------------------------------------------------------
+
+  @unread "could not be read"
+
+  @doc false
+  # What revoking the entry would take now, as the vault reads it
+  # (`Sanctum.Vault.impact/3`), for a card and a page to show before the
+  # act; and, from what the act answered, what it took.
+  def described_revoke(%Context{} = ctx, %{"id" => id}) when is_binary(id),
+    do: described_effect(ctx, id, :revoke)
+
+  def described_revoke(_ctx, _args), do: {:error, {:invalid_argument, "revoke requires id"}}
+
+  @doc false
+  def described_revoke(_ctx, _args, took), do: took_receipt(took)
+
+  @doc false
+  # The same, of deleting the entry, whose value is erased.
+  def described_delete(%Context{} = ctx, %{"id" => id}) when is_binary(id),
+    do: described_effect(ctx, id, :delete)
+
+  def described_delete(_ctx, _args), do: {:error, {:invalid_argument, "delete requires id"}}
+
+  @doc false
+  def described_delete(_ctx, _args, took), do: took_receipt(took)
+
+  defp described_effect(ctx, id, act) do
+    case Vault.impact(ctx, id, act) do
+      {:ok, impact} ->
+        {:ok, %{details: effect_details(took_answer(impact, id, act)), takes: %{}}}
+
+      {:error, reason} ->
+        {:error, fmt(reason)}
+    end
+  end
+
+  # What a revoke or a delete answers it took: the entry by its name, the
+  # shares it ended, each by its id and who it was offered to, the
+  # reagents whose standing answers no longer serve (or that they could
+  # not be read), and for a delete that the value is erased.
+  defp took_answer(%{name: name, shares: shares, affected: affected}, id, act) do
+    answer = %{
+      status: if(act == :revoke, do: "revoked", else: "deleted"),
+      id: id,
+      entry: name,
+      shares: shares,
+      affected: if(affected == :unread, do: @unread, else: affected)
+    }
+
+    if act == :delete, do: Map.put(answer, :value, "erased"), else: answer
+  end
+
+  defp took_receipt(%{entry: _, shares: _, affected: _} = took) do
+    kept = Map.take(took, [:status, :id, :entry, :shares, :affected, :value])
+    {:ok, %{details: effect_details(kept), kept: kept}}
+  end
+
+  defp took_receipt(_other), do: {:error, :unreadable}
+
+  defp effect_details(%{entry: name, shares: shares, affected: affected} = took) do
+    details = %{
+      "entry" => name,
+      "shares" => lines(Enum.map(shares, & &1.audience)),
+      "affected" => if(is_list(affected), do: lines(affected), else: affected)
+    }
+
+    case took do
+      %{value: value} -> Map.put(details, "value", value)
+      _revoked -> details
+    end
+  end
+
+  defp lines([]), do: "none"
+  defp lines(lines), do: lines
+
+  defp effect_labels,
+    do: %{
+      "entry" => "Credential",
+      "shares" => "Its shares",
+      "affected" => "Allowed, no longer served",
+      "value" => "Its value"
+    }
 
   # ---------------------------------------------------------------------------
 
@@ -756,7 +857,10 @@ defmodule Sanctum.Providers.Vault do
   defp destination_refusal({:invalid_list, field}), do: "#{field} is a list"
   defp destination_refusal({:empty, field}), do: "#{field}, when present, is not empty"
   defp destination_refusal({:too_many, field}), do: "#{field} names too many entries"
-  defp destination_refusal({:omitted, field}), do: "a rebind names #{field}: a list, or null for any"
+
+  defp destination_refusal({:omitted, field}),
+    do: "a rebind names #{field}: a list, or null for any"
+
   defp destination_refusal(_other), do: "it is outside the destination grammar"
 
   defp action_enum, do: Prima.Provider.action_enum(definition())

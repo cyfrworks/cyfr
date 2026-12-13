@@ -672,6 +672,55 @@ defmodule PrismWeb.VaultLiveTest do
       assert texts(view, row(unused) <> ~s( [data-test="entry-use"])) == []
     end
 
+    test "entries or sign-in apps that cannot be read say so, never that there are none",
+         %{conn: conn} do
+      user = test_user()
+      conn = log_in_user(conn, user)
+      {view, _html} = mount_athanor(conn, "/vault")
+
+      {html, _log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          hide_table!("vault_entries")
+          hide_table!("oauth_provider_credentials")
+          send(view.pid, :load)
+          html = render(view)
+          restore_table!("oauth_provider_credentials")
+          restore_table!("vault_entries")
+          html
+        end)
+
+      assert has_element?(view, ~s([data-test="entries-unread"]), "could not be read")
+      assert has_element?(view, ~s([data-test="clients-unread"]), "could not be read")
+      refute html =~ "No vault entries yet"
+      refute html =~ "No client credentials stored"
+    end
+
+    test "revoking an entry is asked with what the vault reads it takes, and says what it took",
+         %{conn: conn} do
+      user = test_user()
+      conn = log_in_user(conn, user)
+      ctx = seated_ctx(user)
+      bound = entry!(ctx, "Bound key")
+      allow!(ctx, bound, "r:local.grok")
+      {view, _html} = mount_athanor(conn, "/vault")
+
+      view
+      |> element(~s(button[phx-click="ask_revoke"][phx-value-id="#{bound.id}"]))
+      |> render_click()
+
+      assert ask_card(view).sentence =~
+               Sanctum.Catalog.words("vault.revoke").sentence <>
+                 " Its shares: none. Allowed, no longer served: reagent:local.grok."
+
+      html = answer_ask(view)
+
+      assert html =~
+               "Done. Credential: Bound key. Its shares: none. Allowed, no longer served: " <>
+                 "reagent:local.grok."
+
+      refute html =~ "failed"
+    end
+
     test "answers that cannot be read are said once above the rows, never as nothing using one",
          %{conn: conn} do
       user = test_user()
@@ -832,14 +881,17 @@ defmodule PrismWeb.VaultLiveTest do
     |> element("button[phx-click=ask_delete_client][phx-value-provider=google]")
     |> render_click()
 
+    # The owner's one sentence of what goes, never the page's own.
     assert ask_card(view) == %{
-             title: "Remove the client credentials for google?",
-             sentence: "OAuth entries for google cannot refresh until new ones are stored.",
+             title: "Remove the sign-in app of the provider google?",
+             sentence: Sanctum.Catalog.words("oauth.delete_client").sentence,
              label: "Remove credentials"
            }
 
     answer_ask(view)
-    assert render(view) =~ "No client credentials stored"
+    html = render(view)
+    assert html =~ "No client credentials stored"
+    assert html =~ "Done. Provider: google."
 
     assert {:error, _} =
              Sanctum.ProviderCredentials.fetch_for_oauth(
@@ -852,7 +904,8 @@ defmodule PrismWeb.VaultLiveTest do
     assert {:error, msg} =
              Sanctum.Gate.call_external("oauth", ctx, %{
                "action" => "delete_client",
-               "provider" => "google"
+               "provider" => "google",
+               "id" => "opc_gone"
              })
 
     assert msg =~ "No client credentials"
@@ -1672,9 +1725,7 @@ defmodule PrismWeb.VaultLiveTest do
 
       assert ask_card(terry_view) == %{
                title: "Revoke the share of market key, shared with #{traders_name(traders)}?",
-               sentence:
-                 "The next request through it is refused, and what was allowed to use it asks " <>
-                   "again.",
+               sentence: Sanctum.Catalog.words("share.revoke").sentence,
                label: "Revoke share"
              }
 
@@ -1750,6 +1801,24 @@ defmodule PrismWeb.VaultLiveTest do
         "the widened audience"
       )
 
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "the audience chosen is the owner's to judge: the one it holds is answered " <>
+           "unchanged, a narrowing narrower, each as the owner answers it" do
+      %{terry: terry, traders: traders} = traders!()
+      market = key!(terry, "market key", @market)
+      share = share!(terry, market, %{"audience" => "everyone"})
+      {view, _} = vault!(terry)
+      form = by_you(share) <> ~s( form[data-test="share-audience-form"])
+
+      view |> element(form) |> render_submit(%{"audience" => "everyone"})
+      assert render(view) =~ "The change: none: it is offered to them already."
+
+      view |> element(form) |> render_submit(%{"audience" => "shared_thread:#{traders.id}"})
+      html = render(view)
+      assert html =~ "The change: narrower: fewer people may use it."
+      assert html =~ "Offered to: everyone on this CYFR."
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -2411,11 +2480,13 @@ defmodule PrismWeb.VaultLiveTest do
 
       view |> element(revoke) |> render_click()
 
+      # The vault's own words and what it reads the revoke takes, then the
+      # readers by name, which this page reads from their owners.
       assert ask_card(view) == %{
-               title: "Revoke bridge-token?",
+               title: "Revoke the credential bridge-token?",
                sentence:
-                 "Reagents allowed to use this entry stop receiving it at their next use, and " <>
-                   "ask again. " <> unknown,
+                 Sanctum.Catalog.words("vault.revoke").sentence <>
+                   " Its shares: none. Allowed, no longer served: none. " <> unknown,
                label: "Revoke entry"
              }
 

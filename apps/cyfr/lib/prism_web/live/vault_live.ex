@@ -138,6 +138,7 @@ defmodule PrismWeb.VaultLive do
       |> assign(:page_title, "Vault")
       |> assign(:active_nav, "vault")
       |> assign(:entries, [])
+      |> assign(:entries_error, nil)
       |> assign(:defaults, %{})
       |> assign(:shares, [])
       |> assign(:shares_error, nil)
@@ -147,6 +148,7 @@ defmodule PrismWeb.VaultLive do
       |> assign(:own, own_vault?(socket.assigns[:context]))
       |> assign(:used_by, %{})
       |> assign(:clients, [])
+      |> assign(:clients_error, nil)
       |> assign(:redirect_uri, nil)
       |> assign(:presets, [])
       |> assign(:client_needed, nil)
@@ -270,24 +272,31 @@ defmodule PrismWeb.VaultLive do
     end
   end
 
-  def handle_event("ask_delete_client", %{"provider" => provider}, socket) do
+  # The press carries the client the row showed, by its id: a client set
+  # again since is another, and the owner removes nothing then.
+  def handle_event("ask_delete_client", %{"provider" => provider, "id" => id}, socket) do
+    %{title: title, sentence: sentence} = Sanctum.Catalog.words("oauth.delete_client")
+
     {:noreply,
      SystemLayer.ask(socket, %{
-       title: "Remove the client credentials for #{provider}?",
-       sentence: "OAuth entries for #{provider} cannot refresh until new ones are stored.",
+       title: "#{title} #{provider}?",
+       sentence: sentence,
        label: "Remove credentials",
        event: "delete_client",
-       params: %{"provider" => provider}
+       params: %{"provider" => provider, "id" => id}
      })}
   end
 
-  def handle_event("delete_client", %{"provider" => provider}, socket) do
-    case call_tool(socket, "oauth/delete_client", %{"provider" => provider}) do
-      {:ok, _} ->
-        {:noreply, socket |> fetch_clients() |> put_flash(:info, "Client credentials removed.")}
+  def handle_event("delete_client", %{"provider" => provider, "id" => id} = args, socket) do
+    case call_tool(socket, "oauth/delete_client", %{"provider" => provider, "id" => id}) do
+      {:ok, answer} ->
+        {:noreply,
+         socket
+         |> fetch_clients()
+         |> put_flash(:info, done(socket, "oauth.delete_client", args, answer))}
 
       {:error, reason} ->
-        {:noreply, put_flash(socket, :error, "Could not remove: #{fmt(reason)}")}
+        {:noreply, socket |> fetch_clients() |> put_flash(:error, fmt(reason))}
     end
   end
 
@@ -480,57 +489,28 @@ defmodule PrismWeb.VaultLive do
     end
   end
 
-  def handle_event("ask_revoke", %{"id" => id}, socket) do
-    entry = Enum.find(socket.assigns.entries, &(&1.id == id))
+  # Revoke and delete are asked with what the vault reads they take now
+  # (`Sanctum.Vault.impact/3`, through the operation's describe), in the
+  # operation's own words, and say what the vault answers they took.
+  def handle_event("ask_revoke", %{"id" => id}, socket),
+    do: {:noreply, ask_effect(socket, "vault.revoke", id, "revoke", "Revoke entry")}
 
-    {:noreply,
-     SystemLayer.ask(socket, %{
-       title: "Revoke #{entry_name(entry)}?",
-       sentence: revoke_sentence(entry, socket.assigns.used_by),
-       label: "Revoke entry",
-       event: "revoke",
-       params: %{"id" => id}
-     })}
-  end
+  def handle_event("ask_delete", %{"id" => id}, socket),
+    do: {:noreply, ask_effect(socket, "vault.delete", id, "delete", "Delete entry")}
 
-  def handle_event("ask_delete", %{"id" => id}, socket) do
-    entry = Enum.find(socket.assigns.entries, &(&1.id == id))
+  def handle_event(act, %{"id" => id}, socket) when act in ["revoke", "delete"] do
+    args = %{"id" => id}
 
-    {:noreply,
-     SystemLayer.ask(socket, %{
-       title: "Delete #{entry_name(entry)}?",
-       sentence: "Its sealed value is erased. It cannot be brought back.",
-       label: "Delete entry",
-       event: "delete",
-       params: %{"id" => id}
-     })}
-  end
-
-  def handle_event("revoke", %{"id" => id}, socket) do
-    case call_tool(socket, "vault/revoke", %{"id" => id}) do
-      {:ok, result} ->
-        affected = result[:affected] || []
-
-        message =
-          case affected do
-            [] -> "Entry revoked."
-            list -> "Entry revoked — #{length(list)} reagent(s) ask again at their next use."
-          end
-
-        {:noreply, socket |> fetch_entries() |> put_flash(:info, message)}
+    case call_tool(socket, "vault/" <> act, args) do
+      {:ok, answer} ->
+        {:noreply,
+         socket
+         |> fetch_entries()
+         |> fetch_shares()
+         |> put_flash(:info, done(socket, "vault." <> act, args, answer))}
 
       {:error, reason} ->
-        {:noreply, put_flash(socket, :error, "Revoke failed: #{fmt(reason)}")}
-    end
-  end
-
-  def handle_event("delete", %{"id" => id}, socket) do
-    case call_tool(socket, "vault/delete", %{"id" => id}) do
-      {:ok, _} ->
-        {:noreply, socket |> fetch_entries() |> put_flash(:info, "Entry deleted.")}
-
-      {:error, reason} ->
-        {:noreply, put_flash(socket, :error, "Delete failed: #{fmt(reason)}")}
+        {:noreply, socket |> fetch_entries() |> put_flash(:error, fmt(reason))}
     end
   end
 
@@ -577,13 +557,13 @@ defmodule PrismWeb.VaultLive do
         "thread_id" => params["expected_thread_id"]
       })
 
-    with false <- chosen == Share.audience_value(expected),
-         {:ok, audience} <- Share.audience(chosen, socket.assigns.threads) do
-      args = Map.merge(audience, %{"share_id" => id, "expected" => expected})
-      share_call(socket, {:share_audience, id}, "share/set_audience", args)
-    else
-      true -> {:noreply, put_flash(socket, :info, "Nothing changed.")}
-      {:error, sentence} -> {:noreply, put_flash(socket, :error, sentence)}
+    case Share.audience(chosen, socket.assigns.threads) do
+      {:ok, audience} ->
+        args = Map.merge(audience, %{"share_id" => id, "expected" => expected})
+        share_call(socket, {:share_audience, id}, "share/set_audience", args)
+
+      {:error, sentence} ->
+        {:noreply, put_flash(socket, :error, sentence)}
     end
   end
 
@@ -768,14 +748,15 @@ defmodule PrismWeb.VaultLive do
         socket
         |> assign(:entries, Enum.map(list, &normalize_entry/1))
         |> assign(:defaults, Map.get(listing, :defaults) || %{})
+        |> assign(:entries_error, nil)
 
       {:ok, other} ->
         Logger.warning("[VaultLive] vault/list failed: #{fmt({:unexpected_shape, other})}")
-        assign(socket, entries: [], defaults: %{})
+        assign(socket, entries: [], defaults: %{}, entries_error: fmt({:unexpected_shape, other}))
 
       {:error, reason} ->
         Logger.warning("[VaultLive] vault/list failed: #{fmt(reason)}")
-        assign(socket, entries: [], defaults: %{})
+        assign(socket, entries: [], defaults: %{}, entries_error: fmt(reason))
     end
   end
 
@@ -827,8 +808,11 @@ defmodule PrismWeb.VaultLive do
   # said; the shares are read again either way.
   defp share_call(socket, tag, tool, args) do
     case SystemLayer.call(socket, tag, tool, args) do
-      {:ok, _result, socket} ->
-        {:noreply, socket |> fetch_shares() |> put_flash(:info, share_done(tag))}
+      {:ok, answer, socket} ->
+        {:noreply,
+         socket
+         |> fetch_shares()
+         |> put_flash(:info, share_done(socket, tag, tool, args, answer))}
 
       {:asked, socket} ->
         {:noreply, socket}
@@ -857,10 +841,11 @@ defmodule PrismWeb.VaultLive do
         %{shares: shares, entries: entries, threads: threads} = socket.assigns
         named = share_name(share, shares, entries, threads)
 
+        %{title: title, sentence: sentence} = Sanctum.Catalog.words("share.revoke")
+
         SystemLayer.ask(socket, %{
-          title: "Revoke the share of #{named}?",
-          sentence:
-            "The next request through it is refused, and what was allowed to use it asks again.",
+          title: "#{title} of #{named}?",
+          sentence: sentence,
           label: "Revoke share",
           event: "share_revoke",
           params: %{"id" => id, "audience" => share.audience, "thread_id" => share.thread_id}
@@ -876,9 +861,71 @@ defmodule PrismWeb.VaultLive do
 
   defp shown_audience(params), do: %{"audience" => params["audience"]}
 
-  defp share_done({:share_revoke, _id}), do: "Share revoked."
-  defp share_done({:share_audience, _id}), do: "Audience saved."
-  defp share_done({:share_caps, _id}), do: "Caps saved."
+  defp share_done(_socket, {:share_caps, _id}, _tool, _args, _answer), do: "Caps saved."
+
+  defp share_done(socket, _tag, tool, args, answer),
+    do: done(socket, String.replace(tool, "/", "."), args, answer)
+
+  # The yes or no of a revoke or a delete: the operation's words, and the
+  # facts its owner reads it would take now. A read the owner refuses asks
+  # nothing and says why.
+  defp ask_effect(socket, operation, id, event, label) do
+    entry = Enum.find(socket.assigns.entries, &(&1.id == id))
+    %{title: title, sentence: sentence} = words = Sanctum.Catalog.words(operation)
+
+    case Sanctum.Catalog.describe(socket.assigns.context, operation, %{"id" => id}) do
+      {:ok, %{details: details}} ->
+        SystemLayer.ask(socket, %{
+          title: "#{title} #{entry_name(entry)}?",
+          sentence:
+            Enum.join(
+              [sentence | facts(words, Map.delete(details, "entry"))] ++
+                readers_fact(entry, socket.assigns.used_by),
+              " "
+            ),
+          label: label,
+          event: event,
+          params: %{"id" => id}
+        })
+
+      {:error, reason} ->
+        put_flash(socket, :error, fmt(reason))
+    end
+  end
+
+  # What an act took, as its owner answers it: its receipt's facts
+  # (`Sanctum.Catalog.receipt/4`) or, for an act that declares none, the
+  # fields of its answer its words label, each by its label.
+  defp done(socket, operation, args, answer) do
+    words = Sanctum.Catalog.words(operation)
+
+    details =
+      case Sanctum.Catalog.receipt(socket.assigns.context, operation, args, answer) do
+        {:ok, %{details: details}} -> details
+        _none_or_unread -> Map.new(answer, fn {field, value} -> {to_string(field), value} end)
+      end
+
+    Enum.join(["Done." | facts(words, details)], " ")
+  end
+
+  # Each fact the operation's words label, as "Label: value.", what was
+  # acted on first; a list is joined.
+  @fact_order ~w(entry shared provider offered_to shares direction from to line visits affected value)
+
+  defp facts(words, details) do
+    labels = Map.get(words, :labels, %{})
+
+    for {field, label} <- Enum.sort_by(labels, &fact_rank/1), Map.has_key?(details, field) do
+      "#{label}: #{fact(details[field])}."
+    end
+  end
+
+  defp fact_rank({field, _label}),
+    do: {Enum.find_index(@fact_order, &(&1 == field)) || length(@fact_order), field}
+
+  defp fact(values) when is_list(values), do: Enum.map_join(values, "; ", &fact/1)
+  defp fact(value) when is_binary(value), do: value
+  defp fact(value), do: to_string(value)
 
   # One share as its owner reads it: its name (`share_name/4`), and today's
   # use and the caps, or that it is revoked.
@@ -1079,12 +1126,21 @@ defmodule PrismWeb.VaultLive do
       {:ok, %{providers: rows} = listing} when is_list(rows) ->
         assign(socket,
           clients: rows,
+          clients_error: nil,
           redirect_uri: listing[:redirect_uri],
           presets: listing[:presets] || []
         )
 
-      _ ->
-        assign(socket, clients: [], redirect_uri: nil, presets: [])
+      {:ok, other} ->
+        assign(socket,
+          clients: [],
+          clients_error: fmt({:unexpected_shape, other}),
+          redirect_uri: nil,
+          presets: []
+        )
+
+      {:error, reason} ->
+        assign(socket, clients: [], clients_error: fmt(reason), redirect_uri: nil, presets: [])
     end
   end
 
@@ -1356,7 +1412,15 @@ defmodule PrismWeb.VaultLive do
       <!-- Entries list -->
       <.card>
         <div :if={@loading} class="py-8 text-center text-gray-500">Loading...</div>
-        <div :if={!@loading && @entries == []} class="py-8">
+        <p
+          :if={!@loading && @entries_error}
+          role="alert"
+          class="py-4 text-sm text-red-400"
+          data-test="entries-unread"
+        >
+          Your entries could not be read: {@entries_error}
+        </p>
+        <div :if={!@loading && is_nil(@entries_error) && @entries == []} class="py-8">
           <.empty_state message="No vault entries yet" />
         </div>
         <p
@@ -1814,7 +1878,12 @@ defmodule PrismWeb.VaultLive do
           <.button type="submit">Store client credentials</.button>
         </form>
 
-        <div :if={@clients == []} class="text-xs text-gray-500">No client credentials stored.</div>
+        <p :if={@clients_error} role="alert" class="text-xs text-red-400" data-test="clients-unread">
+          The sign-in apps could not be read: {@clients_error}
+        </p>
+        <div :if={is_nil(@clients_error) && @clients == []} class="text-xs text-gray-500">
+          No client credentials stored.
+        </div>
         <ul :if={@clients != []} class="divide-y divide-gray-800">
           <li
             :for={c <- @clients}
@@ -1830,6 +1899,7 @@ defmodule PrismWeb.VaultLive do
               variant="ghost"
               phx-click="ask_delete_client"
               phx-value-provider={c[:provider]}
+              phx-value-id={c[:id]}
             >
               Remove
             </.button>
@@ -1984,22 +2054,15 @@ defmodule PrismWeb.VaultLive do
   defp entry_name(%{name: name}) when is_binary(name), do: name
   defp entry_name(_gone), do: "this entry"
 
-  defp revoke_sentence(entry, used_by) do
-    base =
-      "Reagents allowed to use this entry stop receiving it at their next use, and ask again."
-
+  # The programs and connections that read the entry by its name, as their
+  # own lists name them: the vault does not hold them, so this page reads
+  # them beside the vault's facts.
+  defp readers_fact(entry, used_by) do
     case readers_named(used_by, entry_name(entry)) do
-      :unread ->
-        base <> " " <> readers_unknown()
-
-      [] ->
-        base
-
-      [_one] = readers ->
-        base <> " " <> capitalize(readers_words(readers)) <> " reads it too."
-
-      readers ->
-        base <> " " <> capitalize(readers_words(readers)) <> " read it too."
+      :unread -> [readers_unknown()]
+      [] -> []
+      [_one] = readers -> [capitalize(readers_words(readers)) <> " reads it by its name."]
+      readers -> [capitalize(readers_words(readers)) <> " read it by its name."]
     end
   end
 end

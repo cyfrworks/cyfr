@@ -680,44 +680,124 @@ defmodule Sanctum.Vault do
   # Revoke / delete
   # ---------------------------------------------------------------------------
 
-  @doc """
-  Stop the entry dispensing anything, effective at the next credential
-  retrieval. Its standing answers stay; `affected` names the reagents
-  whose standing allow names the entry, by name-level ref, sorted: what
-  asks its line again, since the entry no longer serves it.
+  @typedoc """
+  What a revoke or a delete of an entry takes, as `impact/3` reads it
+  before and the act answers after: the entry's `name`; the `shares`
+  that end, each by its id and who it was offered to
+  (`Sanctum.Shares.audience_named/2`); and `affected`, the reagents
+  whose standing answer names the entry, by name-level ref, sorted, which
+  stay and no longer serve, so each asks its line again, or `:unread`
+  when those answers could not be read.
   """
-  @spec revoke(Context.t(), String.t()) :: {:ok, %{affected: [String.t()]}} | {:error, term()}
-  def revoke(%Context{} = ctx, id) do
-    with {:ok, :interactive} <- Authz.authorize_interactive(ctx),
-         {:ok, entry} <- get_living(ctx, id),
-         {:ok, %{revoked_share_ids: share_ids}} <-
-           Arca.VaultStorage.set_status(Context.actor(ctx), id, "revoked") do
-      # The revocation committed: its shares are announced whatever the
-      # read of the answers after it answers.
-      Sanctum.Shares.announce_each(ctx.instance, ctx, :revoked, share_ids)
+  @type impact :: %{
+          name: String.t(),
+          shares: [%{id: String.t(), audience: String.t()}],
+          affected: [String.t()] | :unread
+        }
 
-      with {:ok, uses} <- Arca.Questions.entry_uses(Context.actor(ctx), DateTime.utc_now()) do
-        broadcast(ctx, id, :revoke, %{name: entry.name})
-
-        {:ok,
-         %{
-           affected:
-             for(use <- uses, use.vault_entry_id == id, uniq: true, do: asker(use)) |> Enum.sort()
-         }}
-      end
+  @doc """
+  What revoking (`:revoke`, a living entry) or deleting (`:delete`, any
+  entry) the entry `id` would take now (`t:impact/0`), read from the
+  stores that own each part: the entry, its active shares
+  (`Arca.Shares.of_entry/2`) and the standing answers that name it. A
+  failed read of the shares refuses; a failed read of the answers is
+  `affected: :unread`.
+  """
+  @spec impact(Context.t(), String.t(), :revoke | :delete) ::
+          {:ok, impact()} | {:error, term()}
+  def impact(%Context{} = ctx, id, act) when act in [:revoke, :delete] do
+    with {:ok, entry} <- held(ctx, id, act),
+         {:ok, shares} <- Arca.Shares.of_entry(Context.actor(ctx), id) do
+      {:ok,
+       %{
+         name: entry.name,
+         shares: Enum.map(shares, &shared(ctx, &1)),
+         affected: affected(ctx, id)
+       }}
     end
   end
 
-  @doc "Tombstone the entry and erase its sealed material. The name frees up."
-  @spec delete(Context.t(), String.t()) :: :ok | {:error, term()}
+  @doc """
+  Stop the entry dispensing anything, effective at the next credential
+  retrieval, and end its shares, in one transaction. Answers what it took
+  (`t:impact/0`): the shares it ended and the reagents whose standing
+  answers, which stay, no longer serve. The revocation is committed
+  before the answers are read, so a read that fails then answers
+  `affected: :unread` beside the committed change, never an error.
+  """
+  @spec revoke(Context.t(), String.t()) :: {:ok, impact()} | {:error, term()}
+  def revoke(%Context{} = ctx, id) do
+    with {:ok, :interactive} <- Authz.authorize_interactive(ctx),
+         {:ok, entry} <- get_living(ctx, id),
+         {:ok, shares} <- Arca.Shares.of_entry(Context.actor(ctx), id),
+         {:ok, %{revoked_share_ids: share_ids}} <-
+           Arca.VaultStorage.set_status(Context.actor(ctx), id, "revoked") do
+      Sanctum.Shares.announce_each(ctx.instance, ctx, :revoked, share_ids)
+      broadcast(ctx, id, :revoke, %{name: entry.name})
+      {:ok, took(ctx, entry, shares, share_ids)}
+    end
+  end
+
+  @doc """
+  Tombstone the entry, erase its sealed material and end its shares, in
+  one transaction; the name frees up. Answers what it took, as `revoke/2`
+  does.
+  """
+  @spec delete(Context.t(), String.t()) :: {:ok, impact()} | {:error, term()}
   def delete(%Context{} = ctx, id) do
     with {:ok, :interactive} <- Authz.authorize_interactive(ctx),
          {:ok, entry} <- get_any(ctx, id),
+         {:ok, shares} <- Arca.Shares.of_entry(Context.actor(ctx), id),
          {:ok, %{revoked_share_ids: share_ids}} <-
            Arca.VaultStorage.tombstone(Context.actor(ctx), id) do
       broadcast(ctx, id, :delete, %{name: entry.name})
       Sanctum.Shares.announce_each(ctx.instance, ctx, :revoked, share_ids)
-      :ok
+      {:ok, took(ctx, entry, shares, share_ids)}
+    end
+  end
+
+  defp held(ctx, id, :revoke), do: get_living(ctx, id)
+  defp held(ctx, id, :delete), do: get_any(ctx, id)
+
+  # What a committed revoke or delete took: the shares its transaction
+  # ended, each named as read before it, and one that transaction ended
+  # but that read did not hold read again by its id.
+  defp took(ctx, entry, shares, share_ids) do
+    read = Map.new(shares, &{&1.id, &1})
+
+    %{
+      name: entry.name,
+      shares: Enum.map(share_ids, &shared(ctx, Map.get(read, &1) || ended_share(ctx, &1))),
+      affected: affected(ctx, entry.id)
+    }
+  end
+
+  defp ended_share(ctx, share_id) do
+    case Arca.Shares.get(Context.actor(ctx), share_id) do
+      {:ok, share} -> share
+      {:error, _unread} -> %{id: share_id}
+    end
+  end
+
+  defp shared(ctx, %{id: id, audience: _} = share),
+    do: %{id: id, audience: Sanctum.Shares.audience_named(ctx, share)}
+
+  defp shared(_ctx, %{id: id}), do: %{id: id, audience: "could not be read"}
+
+  # The reagents whose standing answer names the entry, by name-level ref,
+  # sorted, or `:unread` when the answers could not be read.
+  defp affected(ctx, id) do
+    case Arca.Questions.entry_uses(Context.actor(ctx), DateTime.utc_now()) do
+      {:ok, uses} ->
+        for(use <- uses, use.vault_entry_id == id, uniq: true, do: asker(use)) |> Enum.sort()
+
+      {:error, reason} ->
+        Logger.warning(
+          "[Sanctum.Vault] the answers naming an entry could not be read: " <>
+            Prima.LoggerContext.shape(reason)
+        )
+
+        :unread
     end
   end
 
@@ -865,7 +945,8 @@ defmodule Sanctum.Vault do
     end
   end
 
-  defp bounds_named(%{} = destination) when not is_struct(destination) do
+  # Run after `destination_text/1`, which refuses anything but a map.
+  defp bounds_named(destination) do
     keys = destination |> string_keys() |> Map.keys()
 
     case Enum.find(["methods", "paths"], &(&1 not in keys)) do
@@ -873,8 +954,6 @@ defmodule Sanctum.Vault do
       omitted -> {:error, {:invalid_destination, {:omitted, omitted}}}
     end
   end
-
-  defp bounds_named(_other), do: :ok
 
   defp decode_destination(text) when is_binary(text) do
     case Prima.Json.decode(text) do

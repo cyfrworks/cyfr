@@ -556,6 +556,30 @@ defmodule Arca.Shares do
   def get(%Prima.Actor{}, id) when is_binary(id), do: {:error, :no_athanor}
 
   @doc """
+  The active shares of the entry `entry_id` of the actor's athanor, oldest
+  first: what a revoke or a delete of the entry ends (`Sanctum.Vault`).
+  """
+  @spec of_entry(Prima.Actor.t(), String.t()) ::
+          {:ok, [share()]} | {:error, :no_athanor | term()}
+  def of_entry(%Prima.Actor{athanor_id: athanor_id} = actor, entry_id)
+      when resolved(athanor_id) and is_binary(entry_id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Shares.of_entry", fn ->
+      shares =
+        from(s in Share,
+          where: s.vault_entry_id == ^entry_id and s.status == "active",
+          order_by: [s.inserted_at, s.id]
+        )
+        |> Arca.QueryHelpers.where_athanor(athanor_id)
+        |> Arca.Repo.all()
+        |> Enum.map(&view/1)
+
+      {:ok, shares}
+    end)
+  end
+
+  def of_entry(%Prima.Actor{}, entry_id) when is_binary(entry_id), do: {:error, :no_athanor}
+
+  @doc """
   Move an active share of the actor's athanor from the audience
   `expected` the caller read to `audience`, each
   `%{audience: _, thread_id: _}`: the owner's athanor row and then the
@@ -615,12 +639,52 @@ defmodule Arca.Shares do
   # The share's visits of every person `audience` leaves out, revoked
   # inside the move's transaction, their owners read first: none for
   # everyone, and for a thread every visitor with no active seat in it.
-  # The query names the share's visits by its id alone, across athanors:
-  # each is its visitor's row, in the visitor's own athanor, and the share
-  # is the scope (`Arca.FrameCredentials.owners/1` and `revoke_all/1` run it).
-  defp left_out!(_share_id, %{audience: "everyone"}), do: []
+  defp left_out!(share_id, audience) do
+    case left_out_query(share_id, audience) do
+      nil -> []
+      query -> revoke_visits!(query)
+    end
+  end
 
-  defp left_out!(share_id, %{audience: "thread", thread_id: thread_id}) do
+  @doc """
+  The people whose visits of the share `id` of the actor's athanor a move
+  to `audience` would end, by person id, sorted, as the move itself reads
+  them (`set_audience/5`): none for everyone, and for a thread each
+  visitor with no active seat in it. Nothing is revoked. One the athanor
+  does not hold is `{:error, :not_found}`.
+  """
+  @spec left_out(Prima.Actor.t(), String.t(), audience()) ::
+          {:ok, [String.t()]} | {:error, :not_found | {:invalid, map()} | :no_athanor | term()}
+  def left_out(%Prima.Actor{athanor_id: athanor_id} = actor, id, audience)
+      when resolved(athanor_id) and is_binary(id) do
+    if Share.audience_valid?(audience) do
+      Arca.Repo.Errors.on_file(actor, "Arca.Shares.left_out", fn ->
+        with {:ok, _share} <- fetch(athanor_id, id) do
+          case left_out_query(id, audience) do
+            nil ->
+              {:ok, []}
+
+            query ->
+              people = query |> Arca.FrameCredentials.owners() |> Enum.map(&elem(&1, 0))
+              {:ok, people |> Enum.uniq() |> Enum.sort()}
+          end
+        end
+      end)
+    else
+      {:error, {:invalid, %{audience: ["is everyone with no thread, or thread with one"]}}}
+    end
+  end
+
+  def left_out(%Prima.Actor{}, id, _audience) when is_binary(id), do: {:error, :no_athanor}
+
+  # The share's visits `audience` leaves out: none for everyone (nil), and
+  # for a thread every visitor with no active seat in it. The query names
+  # the share's visits by its id alone, across athanors: each is its
+  # visitor's row, in the visitor's own athanor, and the share is the
+  # scope (`Arca.FrameCredentials.owners/1` and `revoke_all/1` run it).
+  defp left_out_query(_share_id, %{audience: "everyone"}), do: nil
+
+  defp left_out_query(share_id, %{audience: "thread", thread_id: thread_id}) do
     seated =
       from(m in SharedThreadMember,
         join: t in Thread,
@@ -633,10 +697,8 @@ defmodule Arca.Shares do
         select: m.user_id
       )
 
-    revoke_visits!(
-      from(f in FrameCredential,
-        where: f.share_id == ^share_id and f.user_id not in subquery(seated)
-      )
+    from(f in FrameCredential,
+      where: f.share_id == ^share_id and f.user_id not in subquery(seated)
     )
   end
 

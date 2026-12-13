@@ -297,7 +297,9 @@ defmodule Sanctum.Providers.ShareTest do
       assert {:error, {:confirmation_required, %{operation: "share.set_audience"}}} =
                call(terry.ctx, widen)
 
-      assert {:ok, %{changed: true}} = TestContext.confirming(terry.ctx, &call(&1, widen))
+      assert {:ok, %{direction: "wider", to: "everyone on this CYFR"}} =
+               TestContext.confirming(terry.ctx, &call(&1, widen))
+
       assert [%{audience: "everyone", thread_id: nil}] = stored(terry)
 
       narrow = %{
@@ -308,7 +310,8 @@ defmodule Sanctum.Providers.ShareTest do
         "expected" => %{"audience" => "everyone"}
       }
 
-      assert {:ok, %{changed: true}} = call(terry.ctx, narrow)
+      assert {:ok, %{direction: "narrower", from: "everyone on this CYFR", visits: []}} =
+               call(terry.ctx, narrow)
 
       # Decided against an audience that moved since: a conflict, and the
       # stored audience stands.
@@ -339,7 +342,16 @@ defmodule Sanctum.Providers.ShareTest do
                )
 
       assert id == share.id
-      assert Map.keys(revoked) |> Enum.sort() == [:share_id, :status]
+
+      assert Map.keys(revoked) |> Enum.sort() == [
+               :offered_to,
+               :share_id,
+               :shared,
+               :status,
+               :visits
+             ]
+
+      assert {revoked.shared, revoked.visits} == {entry.name, []}
       assert [%{status: "revoked"}] = stored(terry)
 
       refute inspect([answer, listing, revoked]) =~ "sealed-bytes"

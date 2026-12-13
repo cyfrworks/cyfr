@@ -374,7 +374,7 @@ defmodule Sanctum.SharesTest do
   end
 
   defp revoke!(owner, share) do
-    :ok = Shares.revoke(owner, share.id, Map.take(share, [:audience, :thread_id]))
+    {:ok, _revoked} = Shares.revoke(owner, share.id, Map.take(share, [:audience, :thread_id]))
     id = share.id
     assert_received {:share, :revoked, %{share_id: ^id}}
     :ok
@@ -1079,7 +1079,7 @@ defmodule Sanctum.SharesTest do
 
       # The caller saw another audience: a conflict, nothing asked or written.
       assert {:error, {:conflict, _sentence}} = move.(terry, @everyone, @everyone)
-      assert {:ok, :unchanged} = move.(terry, to_traders, to_traders)
+      assert {:ok, %{direction: :unchanged}} = move.(terry, to_traders, to_traders)
       refute_received {:share, _, _}
 
       # Thread to everyone, and thread to another thread, widen: each asks.
@@ -1094,17 +1094,21 @@ defmodule Sanctum.SharesTest do
       assert thread_id == traders.id
       refute_received {:share, _, _}
 
-      assert {:ok, :changed} = TestContext.confirming(terry, &move.(&1, to_desk, to_traders))
+      assert {:ok, %{direction: :moved}} =
+               TestContext.confirming(terry, &move.(&1, to_desk, to_traders))
+
       assert_received {:share, :audience, %{share_id: ^id}}
       assert {:ok, [%{id: ^id}]} = Shares.offered_with_use(bob)
       assert {:ok, []} = Shares.offered_with_use(alice)
 
-      assert {:ok, :changed} = TestContext.confirming(terry, &move.(&1, @everyone, to_desk))
+      assert {:ok, %{direction: :narrower}} =
+               TestContext.confirming(terry, &move.(&1, @everyone, to_desk))
+
       assert_received {:share, :audience, %{share_id: ^id}}
       assert {:ok, [%{id: ^id}]} = Shares.offered_with_use(alice)
 
       # Everyone to a thread narrows: the session alone.
-      assert {:ok, :changed} = move.(terry, to_traders, @everyone)
+      assert {:ok, %{direction: :wider}} = move.(terry, to_traders, @everyone)
       assert_received {:share, :audience, %{share_id: ^id}}
       assert {:ok, []} = Shares.offered_with_use(bob)
       assert {:ok, [%{id: ^id}]} = Shares.offered_with_use(alice)
@@ -1309,7 +1313,8 @@ defmodule Sanctum.SharesTest do
       share = share!(terry, entry)
       assert {:ok, @secret} = resolve(alice, share)
 
-      assert :ok = Shares.revoke(terry, share.id, Map.take(share, [:audience, :thread_id]))
+      assert {:ok, _revoked} =
+               Shares.revoke(terry, share.id, Map.take(share, [:audience, :thread_id]))
 
       assert {:error, :not_offered} = resolve(alice, share)
       assert counts(terry, share) == %{people: %{alice.user_id => 1}, total: 1}
@@ -1385,7 +1390,8 @@ defmodule Sanctum.SharesTest do
                  expected: @everyone
                })
 
-      assert :ok = Shares.revoke(terry, id, %{audience: "thread", thread_id: traders.id})
+      assert {:ok, _revoked} =
+               Shares.revoke(terry, id, %{audience: "thread", thread_id: traders.id})
 
       for kind <- [:created, :caps, :audience, :revoked] do
         assert_received {:share, ^kind, metadata}
@@ -1416,7 +1422,7 @@ defmodule Sanctum.SharesTest do
                Shares.create(terry, %{params | entry_id: key!(terry).id})
 
       assert {:ok, :unchanged} = Shares.set_caps(terry, %{share_id: live.id})
-      assert {:ok, :unchanged} = Shares.set_audience(terry, seen)
+      assert {:ok, %{direction: :unchanged}} = Shares.set_audience(terry, seen)
       assert {:error, {:conflict, _}} = Shares.set_audience(terry, %{seen | expected: to_traders})
 
       assert {:error, {:share_unavailable, "revoked"}} =
@@ -2061,7 +2067,7 @@ defmodule Sanctum.SharesTest do
       refute_received {:share, _, _}
 
       # The move: one line by the owner, announced once.
-      assert {:ok, :changed} = move.(@everyone, to_traders)
+      assert {:ok, %{direction: :narrower}} = move.(@everyone, to_traders)
 
       assert lines(traders) ==
                before ++ [{terry.user_id, "text", line_words(terry, reference, share), nil}]
@@ -2071,7 +2077,7 @@ defmodule Sanctum.SharesTest do
       refute_received {:posted, _}
 
       # The same request again: unchanged, nothing written or announced.
-      assert {:ok, :unchanged} = move.(to_traders, to_traders)
+      assert {:ok, %{direction: :unchanged}} = move.(to_traders, to_traders)
       assert length(lines(traders)) == length(before) + 1
       refute_received {:posted, _}
       refute_received {:share, _, _}
@@ -2123,6 +2129,41 @@ defmodule Sanctum.SharesTest do
       assert frame_state(kept) == "revoked"
     end
 
+    test "a narrowing from everyone to a chat is read first and answered as narrower, from " <>
+           "and to, the line it writes and the visits it ends, each visitor by their name",
+         %{terry: terry, alice: alice} do
+      bob = person!("Bob")
+      traders = thread!(terry, [alice])
+      everyone = %{audience: "everyone", thread_id: nil}
+      to_traders = %{audience: "thread", thread_id: traders.id}
+      share = tincture_share!(terry, tincture!(terry), everyone)
+      left = visit!(bob, share)
+      stays = visit!(alice, share)
+      bob_name = Sanctum.Tenancy.Users.public_name(terry.instance, bob.user_id)
+      chat = Shares.audience_named(terry, to_traders)
+      assert "the chat " <> _name = chat
+
+      change = %{
+        direction: :narrower,
+        from: "everyone on this CYFR",
+        to: chat,
+        line: chat,
+        visits: [bob_name]
+      }
+
+      assert {:ok, ^change} = Shares.audience_change(terry, share.id, to_traders, everyone)
+      assert frame_state(left) == "active"
+
+      assert {:ok, ^change} =
+               Shares.set_audience(
+                 terry,
+                 Map.merge(%{share_id: share.id, expected: everyone}, to_traders)
+               )
+
+      assert frame_state(left) == "revoked"
+      assert frame_state(stays) == "active"
+    end
+
     test "a move from one chat to another revokes the visits of the first chat's people with " <>
            "no seat in the second, announcing each, and keeps those seated in both",
          %{terry: terry, alice: alice} do
@@ -2136,7 +2177,7 @@ defmodule Sanctum.SharesTest do
       stays = visit!(bob, share)
       {left_id, alice_id} = {left.id, alice.user_id}
 
-      assert {:ok, :changed} =
+      assert {:ok, %{direction: :moved}} =
                TestContext.confirming(
                  terry,
                  &Shares.set_audience(

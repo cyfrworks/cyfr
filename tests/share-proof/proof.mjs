@@ -1174,7 +1174,7 @@ async function main() {
     await audience.locator('select[name="audience"]').selectOption(`shared_thread:${traders.thread_id}`);
     const mark = frames.length;
     await audience.locator('[data-test="share-audience-save"]').click();
-    const saved = await told(admin, "Audience saved.");
+    const saved = await told(admin, "The change: narrower");
     const sent = frames.slice(mark).filter((f) => f.includes("share_audience"));
     const sentExpected = sent.some((f) => f.includes("expected_audience=everyone"));
     const narrowedLines = await sharedByYou(admin);
@@ -1263,7 +1263,7 @@ async function main() {
     const revokeMark = frames.length;
     await revoke.click();
     await answerAsk(admin);
-    const revoked = await told(admin, "Share revoked.") && nativeBoxes.length === 0;
+    const revoked = await told(admin, "Done. Shared:") && nativeBoxes.length === 0;
     const revokeShown = revoked ? [] :
       [...await diagnose(admin, "revoke"), { sent: frames.slice(revokeMark).filter((f) => f.includes("share_revoke")) }];
     const revokedLines = await sharedByYou(admin);

@@ -73,12 +73,16 @@ defmodule Sanctum.ProviderCredentials do
     end
   end
 
-  @doc "Delete a provider's client credentials for the caller's athanor."
-  @spec delete(Context.t(), String.t()) :: :ok | {:error, term()}
-  def delete(%Context{} = ctx, provider) do
+  @doc """
+  Delete the client `id` of `provider` in the caller's athanor, the one
+  the caller was shown (`list/1` names each by its id): one set over it
+  since is not deleted (`{:error, :replaced}`).
+  """
+  @spec delete(Context.t(), String.t(), String.t()) :: :ok | {:error, term()}
+  def delete(%Context{} = ctx, provider, id) do
     with {:ok, :interactive} <- Sanctum.Consent.Authz.authorize_interactive(ctx),
          :ok <- validate_provider(provider) do
-      Arca.ProviderCredentialStorage.delete(actor!(ctx), provider)
+      Arca.ProviderCredentialStorage.delete(actor!(ctx), provider, id)
     end
   end
 

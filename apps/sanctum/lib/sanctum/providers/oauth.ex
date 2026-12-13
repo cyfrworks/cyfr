@@ -81,11 +81,25 @@ defmodule Sanctum.Providers.OAuth do
             Arg.new("provider", :string,
               required: true,
               description: "OAuth provider name (e.g. 'google')"
+            ),
+            Arg.new("id", :string,
+              required: true,
+              description:
+                "The stored client's id (opc_…), as list answers it: a client set over " <>
+                  "it since is another and is not removed"
             )
           ],
           kind: :destructive,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          destroys: "provider",
+          words: %{
+            title: "Remove the sign-in app of the provider",
+            sentence:
+              "Accounts at this provider that connect through it cannot refresh their " <>
+                "tokens until another app is set.",
+            labels: %{"provider" => "Provider"}
+          }
         )
       ],
       description:
@@ -113,17 +127,27 @@ defmodule Sanctum.Providers.OAuth do
     end
   end
 
-  def handle(%Context{} = ctx, %{"action" => "delete_client", "provider" => provider})
-      when is_binary(provider) do
-    case Sanctum.ProviderCredentials.delete(ctx, provider) do
-      :ok -> {:ok, %{status: "ok", provider: provider, deleted: true}}
-      {:error, :not_found} -> {:error, "No client credentials stored for provider '#{provider}'"}
-      {:error, reason} -> {:error, format_reason(reason)}
+  def handle(%Context{} = ctx, %{"action" => "delete_client", "provider" => provider, "id" => id})
+      when is_binary(provider) and is_binary(id) do
+    case Sanctum.ProviderCredentials.delete(ctx, provider, id) do
+      :ok ->
+        {:ok, %{status: "deleted", provider: provider, id: id}}
+
+      {:error, :not_found} ->
+        {:error, "No client credentials stored for provider '#{provider}'"}
+
+      {:error, :replaced} ->
+        {:error,
+         {:conflict,
+          "The sign-in app of '#{provider}' was set again since it was shown; nothing was removed"}}
+
+      {:error, reason} ->
+        {:error, format_reason(reason)}
     end
   end
 
   def handle(_ctx, %{"action" => "delete_client"}) do
-    {:error, "delete_client requires: provider"}
+    {:error, {:invalid_argument, "delete_client requires: provider and id"}}
   end
 
   def handle(

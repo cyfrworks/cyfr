@@ -400,7 +400,10 @@ type Destroy struct {
 
 // Destroys holds each operation that declares what it destroys, by
 // tool.action.
-var Destroys = map[string]Destroy{}
+var Destroys = map[string]Destroy{
+	"oauth.delete_client": {Arg: "provider", Sentence: "Accounts at this provider that connect through it cannot refresh their tokens until another app is set.", Labels: map[string]string{"provider": "Provider"}},
+	"share.revoke":        {Arg: "share_id", Sentence: "The next request through it is refused, its visits end, and what was allowed to use it asks again.", Labels: map[string]string{"offered_to": "Offered to", "shared": "Shared", "visits": "Visits ended"}},
+}
 
 // AquaCreateArgs carries arguments for aqua.create.
 type AquaCreateArgs struct {
@@ -2551,6 +2554,8 @@ func (args NotesSearchArgs) MarshalJSON() ([]byte, error) {
 type OauthDeleteClientArgs struct {
 	// OAuth provider name (e.g. 'google')
 	Provider string `json:"provider"`
+	// The stored client's id (opc_…), as list answers it: a client set over it since is another and is not removed
+	Id string `json:"id"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -2581,8 +2586,8 @@ type OauthSetClientArgs struct {
 	Provider string `json:"provider"`
 	// The OAuth app's client id
 	ClientId string `json:"client_id"`
-	// The OAuth app's client secret (omit for public clients)
-	ClientSecret Field[*string] `json:"client_secret,omitzero"`
+	// The OAuth app's client secret; null for a public client, which has none. It replaces the stored one
+	ClientSecret *string `json:"client_secret"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -4863,10 +4868,10 @@ type VaultAuthorizeArgsDestination struct {
 	Scheme Field[string] `json:"scheme,omitzero"`
 	// The port; the scheme's default when absent
 	Port Field[int] `json:"port,omitzero"`
-	// HTTP methods admitted; any when absent
-	Methods Field[[]string] `json:"methods,omitzero"`
-	// Path prefixes admitted, each beginning with /; any when absent
-	Paths Field[[]string] `json:"paths,omitzero"`
+	// HTTP methods admitted; null for any; a rebind names it, a new entry admits any when absent
+	Methods Field[*[]string] `json:"methods,omitzero"`
+	// Path prefixes admitted, each beginning with /; null for any; a rebind names it, a new entry admits any when absent
+	Paths Field[*[]string] `json:"paths,omitzero"`
 }
 
 // UnmarshalJSON refuses unknown fields and preserves required presence.
@@ -4934,10 +4939,10 @@ type VaultCreateArgsDestination struct {
 	Scheme Field[string] `json:"scheme,omitzero"`
 	// The port; the scheme's default when absent
 	Port Field[int] `json:"port,omitzero"`
-	// HTTP methods admitted; any when absent
-	Methods Field[[]string] `json:"methods,omitzero"`
-	// Path prefixes admitted, each beginning with /; any when absent
-	Paths Field[[]string] `json:"paths,omitzero"`
+	// HTTP methods admitted; null for any; a rebind names it, a new entry admits any when absent
+	Methods Field[*[]string] `json:"methods,omitzero"`
+	// Path prefixes admitted, each beginning with /; null for any; a rebind names it, a new entry admits any when absent
+	Paths Field[*[]string] `json:"paths,omitzero"`
 }
 
 // UnmarshalJSON refuses unknown fields and preserves required presence.
@@ -5007,10 +5012,10 @@ type VaultRebindArgsDestination struct {
 	Scheme Field[string] `json:"scheme,omitzero"`
 	// The port; the scheme's default when absent
 	Port Field[int] `json:"port,omitzero"`
-	// HTTP methods admitted; any when absent
-	Methods Field[[]string] `json:"methods,omitzero"`
-	// Path prefixes admitted, each beginning with /; any when absent
-	Paths Field[[]string] `json:"paths,omitzero"`
+	// HTTP methods admitted; null for any; a rebind names it, a new entry admits any when absent
+	Methods Field[*[]string] `json:"methods,omitzero"`
+	// Path prefixes admitted, each beginning with /; null for any; a rebind names it, a new entry admits any when absent
+	Paths Field[*[]string] `json:"paths,omitzero"`
 }
 
 // UnmarshalJSON refuses unknown fields and preserves required presence.
