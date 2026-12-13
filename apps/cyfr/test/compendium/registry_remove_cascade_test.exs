@@ -313,28 +313,6 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     slot
   end
 
-  # The slot taken over the moment the reagent's row is deleted, in the
-  # deleting process: after the version's bytes are removed, before the
-  # removal reaches the reagent's registrations.
-  defp take_over_at_row_delete!(slot) do
-    test = self()
-    handler = "cascade-takeover-#{System.unique_integer([:positive])}"
-    on_exit(fn -> :telemetry.detach(handler) end)
-
-    :telemetry.attach(
-      handler,
-      [:arca, :repo, :query],
-      fn _event, _measurements, meta, _config ->
-        if self() == test and meta[:source] == "entries" and is_binary(meta[:query]) and
-             String.starts_with?(meta[:query], "DELETE") do
-          :telemetry.detach(handler)
-          take_over!(slot)
-        end
-      end,
-      nil
-    )
-  end
-
   # The slot taken over as the shares' revocation commits, in the deleting
   # process: the removal of the version's bytes, next, verifies the slot
   # and finds it another member's.
