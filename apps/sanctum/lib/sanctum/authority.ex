@@ -147,12 +147,13 @@ defmodule Sanctum.Authority do
   @typedoc """
   What a refused charge answers, the same for a child and for a call:
   the budget full, the authorizing attempt no longer holding its
-  execution, the reservation closed, this member's slot lost, or the
-  store unable to answer.
+  execution, the reservation closed, this member's slot lost, an actor
+  the store finds no athanor for, or the store unable to answer.
   """
   @type charge_refusal ::
           {:invoke_denied, :invoke_budget_exhausted | :stale_attempt | :reservation_released}
           | :control_plane_lost
+          | :no_athanor
           | :unavailable
 
   @doc """
@@ -194,8 +195,9 @@ defmodule Sanctum.Authority do
   answers its `t:charge_refusal/0`: `{:invoke_denied, reason}` for a full
   budget, a stale attempt or a closed reservation; `:control_plane_lost`
   when the charge's transaction finds this member's slot lost, as
-  admission refuses a member that knew it; `:unavailable` for any other
-  failure of the store.
+  admission refuses a member that knew it; `:no_athanor`, its
+  credential's own refusal, when the store finds the actor no athanor;
+  `:unavailable` for any other failure of the store.
   """
   @spec take_charge(
           Prima.Actor.t(),
@@ -228,6 +230,7 @@ defmodule Sanctum.Authority do
   defp charge_refusal(:stale_attempt), do: {:invoke_denied, :stale_attempt}
   defp charge_refusal(:released), do: {:invoke_denied, :reservation_released}
   defp charge_refusal({:error, :not_owner}), do: :control_plane_lost
+  defp charge_refusal({:error, :no_athanor}), do: :no_athanor
   defp charge_refusal({:error, _}), do: :unavailable
 
   @doc """

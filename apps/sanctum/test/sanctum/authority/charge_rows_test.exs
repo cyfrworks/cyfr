@@ -118,14 +118,31 @@ defmodule Sanctum.Authority.ChargeRowsTest do
     assert {:ok, []} = Arca.BudgetReservations.charges(actor, auth.budget.id)
   end
 
-  # `:no_athanor` stands for every failure of the store: the database's,
-  # a closed opening's.
+  # The store refuses the charge's row: a trigger, transactional test
+  # state gone with the sandbox.
   test "a store that cannot take the charge is refused as unavailable, its slot given back", %{
     auth: auth,
     actor: actor,
     attempt: attempt
   } do
-    assert {:error, :unavailable} = take(%{actor | athanor_id: ""}, auth, attempt, "chg_u")
+    Arca.Repo.query!("""
+    CREATE TRIGGER test_charge_refused BEFORE INSERT ON budget_charges
+    BEGIN SELECT RAISE(ABORT, 'test insert refused'); END
+    """)
+
+    assert {:error, :unavailable} = take(actor, auth, attempt, "chg_u")
+    assert in_flight(auth) == 0
+    assert {:ok, []} = Arca.BudgetReservations.charges(actor, auth.budget.id)
+  end
+
+  # No retry helps an actor the store can name no athanor for: it is
+  # refused as its credential is.
+  test "an actor with no athanor the store can name is refused as its credential", %{
+    auth: auth,
+    actor: actor,
+    attempt: attempt
+  } do
+    assert {:error, :no_athanor} = take(%{actor | athanor_id: ""}, auth, attempt, "chg_a")
     assert in_flight(auth) == 0
     assert {:ok, []} = Arca.BudgetReservations.charges(actor, auth.budget.id)
   end
