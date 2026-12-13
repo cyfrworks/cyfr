@@ -724,7 +724,9 @@ defmodule Emissary.Web.TinctureControllerTest do
       assert page(wide).status == 200
       assert page(narrow).status == 200
 
-      :ok = Sanctum.Shares.revoke(ada.ctx, to_thread.id)
+      :ok =
+        Sanctum.Shares.revoke(ada.ctx, to_thread.id, Map.take(to_thread, [:audience, :thread_id]))
+
       assert %{status: 404} = page(narrow)
       assert page(wide).status == 200
 

@@ -295,8 +295,25 @@ defmodule Sanctum.Providers.ShareTest do
 
       assert [%{audience: "thread"}] = stored(terry)
 
+      # A revoke names the audience it was shown: none is refused, and one
+      # that moved since is a conflict, the share still active.
+      revoke = %{"action" => "revoke", "share_id" => share.id}
+
+      assert {:error,
+              %Prima.Refusal{stage: :admission, message: "Missing required field: expected"}} =
+               call(terry.ctx, revoke)
+
+      assert {:error,
+              {:conflict, "The share changed since it was shown, so nothing was revoked."}} =
+               call(terry.ctx, Map.put(revoke, "expected", %{"audience" => "everyone"}))
+
+      assert [%{audience: "thread", status: "active"}] = stored(terry)
+
       assert {:ok, %{status: "revoked", share_id: id} = revoked} =
-               call(terry.ctx, %{"action" => "revoke", "share_id" => share.id})
+               call(
+                 terry.ctx,
+                 Map.put(revoke, "expected", %{"audience" => "thread", "thread_id" => traders.id})
+               )
 
       assert id == share.id
       assert Map.keys(revoked) |> Enum.sort() == [:share_id, :status]

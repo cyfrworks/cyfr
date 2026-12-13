@@ -945,7 +945,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       endpoint = Task.async(fn -> invoke!(frame, reference) end)
       assert_receive {:scripted_probe, player, execution_id}, @answer_ms
 
-      :ok = Sanctum.Shares.revoke(source, share.id)
+      :ok = Sanctum.Shares.revoke(source, share.id, Map.take(share, [:audience, :thread_id]))
       conn = Task.await(endpoint, @answer_ms)
       send(player, :continue)
 
@@ -1006,7 +1006,8 @@ defmodule Emissary.Web.TinctureDataControllerTest do
 
         case order do
           :after_both ->
-            :ok = Sanctum.Shares.revoke(source, share.id)
+            :ok =
+              Sanctum.Shares.revoke(source, share.id, Map.take(share, [:audience, :thread_id]))
 
           # The share's row revoked and the credential's not yet: what the
           # second read sees when the revoke commits between the two.
@@ -1059,7 +1060,9 @@ defmodule Emissary.Web.TinctureDataControllerTest do
         conn.status in 400..499 and match?({:refused, _}, answer(conn, :invoke))
       end
 
-      :ok = Sanctum.Shares.revoke(source, to_thread.id)
+      :ok =
+        Sanctum.Shares.revoke(source, to_thread.id, Map.take(to_thread, [:audience, :thread_id]))
+
       assert ended?.(narrow)
       :ok = Cyfr.Test.ScriptedWorker.script([{:output, %{"done" => true}}])
       assert {_events, {:ok, %{"done" => true}}} = streamed(invoke!(wide, reference))

@@ -172,9 +172,9 @@ defmodule Sanctum.Providers.Share do
         Operation.new(
           "share",
           "revoke",
-          "Revoke a share: the next request through it is refused, and a reagent that used " <>
-            "it asks again at its next use",
-          [share_id],
+          "Revoke a share at the audience it was shown with: the next request through it is " <>
+            "refused, and a reagent that used it asks again at its next use",
+          [share_id, expected],
           [kind: :destructive, reduces_authority: true] ++ owner
         ),
         Operation.new(
@@ -235,7 +235,7 @@ defmodule Sanctum.Providers.Share do
 
   def handle(%Context{} = ctx, %{"action" => "set_audience", "share_id" => id} = args)
       when is_binary(id) do
-    with {:ok, expected} <- expected(args) do
+    with {:ok, expected} <- expected("set_audience", args) do
       params = %{
         share_id: id,
         audience: args["audience"],
@@ -264,10 +264,13 @@ defmodule Sanctum.Providers.Share do
     end
   end
 
-  def handle(%Context{} = ctx, %{"action" => "revoke", "share_id" => id}) when is_binary(id) do
-    case Shares.revoke(ctx, id) do
-      :ok -> {:ok, %{status: "revoked", share_id: id}}
-      {:error, reason} -> {:error, fmt(reason)}
+  def handle(%Context{} = ctx, %{"action" => "revoke", "share_id" => id} = args)
+      when is_binary(id) do
+    with {:ok, expected} <- expected("revoke", args) do
+      case Shares.revoke(ctx, id, expected) do
+        :ok -> {:ok, %{status: "revoked", share_id: id}}
+        {:error, reason} -> {:error, fmt(reason)}
+      end
     end
   end
 
@@ -317,22 +320,22 @@ defmodule Sanctum.Providers.Share do
     }
   end
 
-  # The audience a set_audience call was decided against, held to its
-  # shape before Sanctum is called: present and a record. Whether it is an
-  # audience a share may hold is Sanctum's (`:invalid_expected`).
-  defp expected(%{"expected" => %{} = expected}),
+  # The audience a set_audience or revoke call was decided against, held
+  # to its shape before Sanctum is called: present and a record. Whether it
+  # is an audience a share may hold is Sanctum's (`:invalid_expected`).
+  defp expected(_action, %{"expected" => %{} = expected}),
     do: {:ok, %{audience: expected["audience"], thread_id: expected["thread_id"]}}
 
-  defp expected(%{"expected" => _not_a_record}),
+  defp expected(_action, %{"expected" => _not_a_record}),
     do:
       {:error,
        {:invalid_argument, "invalid_expected: expected is a record of audience and thread_id"}}
 
-  defp expected(_args),
+  defp expected(action, _args),
     do:
       {:error,
        {:invalid_argument,
-        "expected_required: set_audience names the audience it was decided against, " <>
+        "expected_required: #{action} names the audience it was decided against, " <>
           "as expected"}}
 
   # The confirmation signal, whose id the surface confirms, and the typed

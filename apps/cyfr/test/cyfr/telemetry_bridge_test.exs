@@ -415,6 +415,7 @@ defmodule Cyfr.TelemetryBridgeTest do
           opening: %{
             id: Prima.UUID7.generate_id("msg"),
             author: user.id,
+            sent_by: "person",
             content: "write the moon report",
             payload: %{"ask" => "write the moon report"}
           },
@@ -1269,7 +1270,8 @@ defmodule Cyfr.TelemetryBridgeTest do
       # The recipient is a process of its own, as Alice's page is.
       alice = relay(Bus.shares())
 
-      assert :ok = Sanctum.Shares.revoke(owner, share.id)
+      assert :ok =
+               Sanctum.Shares.revoke(owner, share.id, Map.take(share, [:audience, :thread_id]))
 
       topic = Bus.shares()
       share_id = share.id

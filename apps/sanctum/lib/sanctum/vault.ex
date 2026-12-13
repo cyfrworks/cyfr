@@ -419,24 +419,29 @@ defmodule Sanctum.Vault do
   # ---------------------------------------------------------------------------
 
   @doc """
-  Replace the secret material under CAS. The field schema must match the
-  entry's `field_names` — changing the schema is a rebind, and silently
-  accepting a different shape here would smuggle a binding change past
-  rebind's checks.
+  Replace the secret material under CAS. The fields sent must be the
+  entry's `field_names`, each under the name it holds: a rotation replaces
+  values only, and accepting a different shape here would smuggle a
+  binding change past rebind's checks. A rotation whose fields differ is
+  refused `:field_names_changed` before the fresh confirmation is asked,
+  since no proof would let it through, and the write refuses it again
+  when a rebind moved the entry's fields after this read
+  (`Arca.VaultStorage.commit_payload/4`'s `:field_names`). A repeat
+  refused before its confirmation is decided ends the request it carried
+  (`Sanctum.Consent.Authz.withdraw/1`), pending or confirmed, so no
+  request is left open for a change that will not be made.
   """
   @spec rotate(Context.t(), map()) :: {:ok, non_neg_integer()} | {:error, term()}
   def rotate(%Context{} = ctx, %{id: id, fields: fields, expected_payload_rev: expected} = params)
       when is_map(fields) and is_integer(expected) do
     with {:ok, :interactive} <- Authz.authorize_interactive(ctx),
-         {:ok, entry} <- get_rotatable(ctx, id),
-         {:ok, hold} <- Sanctum.Issuance.device_hold(ctx),
+         {:ok, entry, hold} <- rotatable(ctx, id, fields),
          :ok <-
            Authz.confirm(ctx, :credential_entry, %{
              operation: "vault.rotate",
              arguments: params,
              resource: entry.name
            }),
-         :ok <- check_schema(entry, fields),
          {:ok, current} <- unseal(ctx, entry),
          {:ok, oauth} <- rotation_oauth(current, Map.get(params, :oauth)),
          {:ok, json} <- Payload.encode_material(fields, oauth),
@@ -448,6 +453,7 @@ defmodule Sanctum.Vault do
       # readable at, never at a payload its status has not caught up to.
       plan = %{
         expected_rev: expected,
+        field_names: entry.field_names,
         sealed_payload: sealed,
         status: if(entry.status == "needs_reauth", do: "active"),
         rebind: nil
@@ -473,7 +479,8 @@ defmodule Sanctum.Vault do
   Change the binding fields: `:field_names`, the material's field schema;
   `:destination`, where the material may go (held to the grammar as at
   `create/2`); and `:disclose`, whether a reagent may read the fields.
-  `provider_hint` cannot change — it lives in the AAD — and neither can
+  A field schema that names one field twice is refused
+  `:field_named_twice` before the entry is read. `provider_hint` cannot change — it lives in the AAD — and neither can
   an entry's OAuth endpoints or scopes, each refused before the entry is
   read: a params map naming `:oauth_endpoints` is refused
   `:endpoints_immutable`, since a new endpoint is a new entry, and one
@@ -820,7 +827,8 @@ defmodule Sanctum.Vault do
   defp rebind_changes(params) do
     changes = put_change(%{}, :field_names, params, &encode_optional_list/1)
 
-    with {:ok, changes} <- put_destination(changes, params) do
+    with :ok <- each_field_once(params),
+         {:ok, changes} <- put_destination(changes, params) do
       case Map.fetch(params, :disclose) do
         {:ok, disclose} when is_boolean(disclose) ->
           {:ok, Map.put(changes, :attach_only, not disclose)}
@@ -833,6 +841,14 @@ defmodule Sanctum.Vault do
       end
     end
   end
+
+  # A field schema names each field once: a list that repeats one is
+  # refused here, so no entry holds it and a rotation never meets one.
+  defp each_field_once(%{field_names: names}) when is_list(names) do
+    if Enum.uniq(names) == names, do: :ok, else: {:error, :field_named_twice}
+  end
+
+  defp each_field_once(_params), do: :ok
 
   defp put_destination(changes, params) do
     case Map.fetch(params, :destination) do
@@ -928,14 +944,36 @@ defmodule Sanctum.Vault do
     end
   end
 
-  defp check_schema(entry, fields) do
+  # The entry a rotation writes, read before its confirmation is decided:
+  # one refused here ends the request a repeat carried, since no proof
+  # would let it through.
+  defp rotatable(ctx, id, fields) do
+    with {:ok, entry} <- get_rotatable(ctx, id),
+         :ok <- check_field_names(entry, fields),
+         {:ok, hold} <- Sanctum.Issuance.device_hold(ctx) do
+      {:ok, entry, hold}
+    else
+      {:error, _} = refused ->
+        end_carried(ctx)
+        refused
+    end
+  end
+
+  defp end_carried(%Context{confirmation_id: id} = ctx) when is_binary(id) and id != "" do
+    _withdrawn = Authz.withdraw(ctx)
+    :ok
+  end
+
+  defp end_carried(%Context{}), do: :ok
+
+  defp check_field_names(entry, fields) do
     declared = decode_list(entry.field_names, "field_names")
     provided = Enum.sort(Map.keys(fields))
 
     if provided == declared do
       :ok
     else
-      {:error, :schema_change_requires_rebind}
+      {:error, :field_names_changed}
     end
   end
 

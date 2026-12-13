@@ -118,6 +118,7 @@ defmodule Sanctum.SharedThreadsTest do
         opening: %{
           id: Prima.UUID7.generate_id("msg"),
           author: user_id,
+          sent_by: "person",
           content: "own work",
           payload: %{}
         },
