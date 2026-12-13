@@ -3434,6 +3434,37 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "a member's thread draws the line its failed turn left as CYFR's sentence, then the " <>
+           "program's words as text: no Markdown reads them, no link, picture or markup",
+         %{conn: conn, athanor: athanor, here: here, thread: room} do
+      actor = Sanctum.Context.actor(here)
+      {:ok, child} = Threads.crew_thread(actor, room.id, "explorer")
+
+      words =
+        "Failure: [help](https://example.invalid/a) ![image](https://example.invalid/b) <i>abc</i>"
+
+      line = Prima.Refusal.message({:harness, "Explorer", {:provider, "rate_limited", words}})
+
+      {:ok, row} =
+        Threads.append(actor, child.id, %{
+          author: Prima.Author.system(),
+          sent_by: "explorer",
+          kind: "system",
+          content: line
+        })
+
+      pane = open_pane(conn, athanor, child)
+      selector = ~s([id$="-m-#{row.id}"])
+      assert has_element?(pane, selector, "Explorer could not answer:")
+      assert has_element?(pane, ~s(#{selector} [id$="-words"]), words)
+      refute has_element?(pane, ~s(#{selector} [phx-hook="MarkdownContent"]))
+      refute has_element?(pane, ~s(#{selector} a))
+      refute has_element?(pane, ~s(#{selector} img))
+      refute has_element?(pane, ~s(#{selector} i))
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "a request's card opens its member's thread", %{conn: conn, here: here, thread: room} do
       {:ok, child} = Threads.crew_thread(Sanctum.Context.actor(here), room.id, "explorer")
       request = request!(here, room, "explorer", "Build the site")
