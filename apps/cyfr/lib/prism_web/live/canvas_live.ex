@@ -308,12 +308,15 @@ defmodule PrismWeb.CanvasLive do
         active: active,
         boxes: boxes(assigns.frames),
         cards: Map.new(assigns.tinctures, &{&1.id, &1}),
-        shelf: not is_nil(visible),
         shelf_apps: shelf_apps(assigns, arrangement, visible, active),
         # Under a shown full frame every other layer is covered, and taken
         # out of reach so no key lands on a control nobody can see.
         covering: covering(assigns.frames)
       )
+
+    # The shelf stands while a canvas is shown or anything is open, so a
+    # tincture opened over the picker, with no layout read, is reached too.
+    assigns = assign(assigns, :shelf, not is_nil(visible) or assigns.shelf_apps != [])
 
     ~H"""
     <div id={@id} class="pointer-events-none absolute inset-0">
@@ -1018,8 +1021,6 @@ defmodule PrismWeb.CanvasLive do
   # launch shows through `select_tincture`, which opens it from the
   # person's list, and a visit through `open_visit`, which reads the share
   # again as the person may visit it now: the list grants no right.
-  defp shelf_apps(_assigns, _arrangement, nil, _active), do: []
-
   defp shelf_apps(assigns, arrangement, canvas, active) do
     cards = Map.new(assigns.tinctures, &{Frames.ref_of(&1), &1})
     frames = Frames.list(assigns.frames)

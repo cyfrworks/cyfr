@@ -215,6 +215,10 @@ const ShellPage = {
     // replaced under a shell that stays mounted neither mounts nor
     // reconnects it.
     const focus = (href, first) => {
+      if (href !== this._at) {
+        this._at = href
+        this._reached = (this._reached || 0) + 1
+      }
       const asked = focusOf(href, window.location.origin)
       if (asked)
         this.pushEvent("focus_named", asked, (reply) => {
@@ -235,11 +239,16 @@ const ShellPage = {
     // a reload opens nothing and the next press of the same link is a move
     // to it again. A navigation stops twice at its address (the move's
     // stop, then the new page's join's), so a visit is not handed again
-    // while the shell has not answered it.
+    // while the shell has not answered it. The answer is its own
+    // navigation's alone: one that comes after the page reached another
+    // address (`_reached` moved on) is dropped, so it neither replaces a
+    // newer address nor lets a newer visit be handed twice.
     const openVisit = (share) => {
       if (share === this._opening) return
       this._opening = share
+      const reached = this._reached
       this.pushEvent("open_visit", {share}, (reply) => {
+        if (reached !== this._reached) return
         this._opening = undefined
         const desktop = reply && reply.desktop
         if (typeof desktop === "string" && desktop.startsWith("/") && !desktop.startsWith("//"))

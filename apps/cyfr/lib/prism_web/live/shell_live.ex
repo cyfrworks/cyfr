@@ -927,7 +927,7 @@ defmodule PrismWeb.ShellLive do
   # once, and written with the next write (`schedule_write/1`); one that
   # cannot be made changes nothing.
   def handle_event(event, params, socket) when event in @gesture_events and is_map(params) do
-    socket = switched_from_launch(socket, event)
+    socket = switched_from_launch(socket, event, params)
 
     case launch_minimised(socket, event, params) do
       {:ok, socket} -> {:noreply, socket}
@@ -1132,19 +1132,22 @@ defmodule PrismWeb.ShellLive do
   defp launch_minimised(_socket, _event, _params), do: :not_a_launch
 
   # A press on the shelf's item of an app over the canvas switches to it:
-  # a launch shown above the canvas is minimised first, its frame kept, so
-  # the app raised or restored is what shows.
-  defp switched_from_launch(socket, event) when event in ["frame_raise", "app_restore"] do
-    case Frames.active(socket.assigns.frames) do
-      %{key: {:full, _} = key} ->
-        frames(socket, &Frames.minimise_launch(socket.assigns.context, &1, key))
-
-      _none ->
-        socket
+  # once the app is found to be one the thread shown can raise or restore,
+  # a launch shown above the canvas is minimised, its frame kept, so the
+  # app is what shows. A press on what is gone moves nothing.
+  defp switched_from_launch(socket, event, params)
+       when event in ["frame_raise", "app_restore"] do
+    with %{key: {:full, _} = key} <- Frames.active(socket.assigns.frames),
+         subject when is_binary(subject) <- Frames.visible_canvas(socket.assigns.frames),
+         %{} <- arranged(socket.assigns, subject),
+         {:ok, _subject, _gesture} <- read_gesture(socket, event, params) do
+      frames(socket, &Frames.minimise_launch(socket.assigns.context, &1, key))
+    else
+      _not_switched -> socket
     end
   end
 
-  defp switched_from_launch(socket, _event), do: socket
+  defp switched_from_launch(socket, _event, _params), do: socket
 
   # ============================================================================
   # Tracking + loading
@@ -1731,11 +1734,22 @@ defmodule PrismWeb.ShellLive do
 
       if Frames.get(later, {:full, share_id}),
         do: socket,
-        else: put_flash(socket, :error, @no_longer_shared)
+        else: visit_refused(socket, share_id)
     else
       {:own, %{publisher: publisher, name: name}} -> focus_named(socket, publisher, name)
-      _refused -> put_flash(socket, :error, @no_longer_shared)
+      _refused -> visit_refused(socket, share_id)
     end
+  end
+
+  # A visit refused is gone for the person: a frame still held for it is
+  # let go, its credential revoked, what is shared with them is read again
+  # from the store, so neither list names it or its owner, and they are
+  # told once.
+  defp visit_refused(socket, share_id) do
+    socket
+    |> frames(&Frames.discard(socket.assigns.context, &1, {:full, share_id}))
+    |> load_shared()
+    |> put_flash(:error, @no_longer_shared)
   end
 
   defp visit_path(share_id), do: "/visit/" <> URI.encode(share_id, &URI.char_unreserved?/1)
