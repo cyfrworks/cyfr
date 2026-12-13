@@ -770,41 +770,26 @@ defmodule PrismWeb.AquaLive do
     end)
   end
 
-  # The person's own running terminal of the row of that name, so one kept
-  # folder never runs two of the program at once from here; only when none
-  # runs is one opened, through the gate like the Programs page's Open, at
-  # a default size the frame corrects when it attaches. That call runs to
-  # its end.
+  # The person's own running terminal of the program, or one started when
+  # none runs: the owner decides which (`programs.open`'s `reuse`), so one
+  # kept folder never runs two of the program at once from Set up, and
+  # sessions that cannot be read refuse the open. Through the gate like
+  # the Programs page's Open, at a default size the frame corrects when it
+  # attaches. That call runs to its end.
   defp open_terminal(socket, {:terminal, program} = item) do
     start(socket, item, fn ctx, _page, tag ->
       opened =
-        running_terminal(ctx, program) ||
-          run_to_end(ctx.instance, fn ->
-            PrismWeb.Ops.call_tool(ctx, "programs/open", %{
-              "name" => program,
-              "rows" => 24,
-              "cols" => 80
-            })
-          end)
+        run_to_end(ctx.instance, fn ->
+          PrismWeb.Ops.call_tool(ctx, "programs/open", %{
+            "name" => program,
+            "rows" => 24,
+            "cols" => 80,
+            "reuse" => true
+          })
+        end)
 
       {:set_up_terminal, tag, opened}
     end)
-  end
-
-  # The person's own running terminal of the row named `program`, the
-  # oldest, as the open that started it answers; nil when none runs or
-  # the sessions cannot be read, and then one is opened.
-  defp running_terminal(ctx, program) do
-    case Opus.Programs.running(ctx) do
-      {:ok, sessions} ->
-        Enum.find_value(sessions, fn
-          %{by: :person, name: ^program, session: session} -> {:ok, %{session: session}}
-          _other -> nil
-        end)
-
-      {:error, _unread} ->
-        nil
-    end
   end
 
   # The one task out, off the page's process and watched, so a lost one

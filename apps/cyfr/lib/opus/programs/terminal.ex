@@ -315,6 +315,20 @@ defmodule Opus.Programs.Terminal do
 
   # A session listed is one still running, its own or its person's
   # turn's.
+  # A change of the row that answers which sessions it ended
+  # (`Opus.Programs.end_sessions/3`): a running session of the row answers
+  # its own summary as it ends, and any other answers none.
+  def handle_call({:row_ended, instance, athanor_id, row_id}, _from, state) do
+    if Prima.Instance.same?(instance, state.instance) and state.athanor_id == athanor_id and
+         state.row_id == row_id and state.ended == nil do
+      ended = {:ended, summary(state)}
+      {:stop, reason, state} = finish(state, :row_changed)
+      {:stop, reason, ended, state}
+    else
+      {:reply, :none, state}
+    end
+  end
+
   def handle_call({:summary, principal}, _from, state) do
     if listed?(state, principal) and state.ended == nil,
       do: {:reply, {:ok, summary(state)}, state},

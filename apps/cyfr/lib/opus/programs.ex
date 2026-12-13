@@ -745,6 +745,39 @@ defmodule Opus.Programs do
     :ok
   end
 
+  @doc """
+  End every running terminal and brain session of `instance`'s
+  athanor's program row `row_id`, as `end_mounts/3` does, and answer the
+  terminal sessions that ended, each as `running/1` lists one: what the
+  change took, as each terminal answered its own end. One that does not
+  answer within its bound is not named, and ends all the same.
+  """
+  @spec end_sessions(Prima.Instance.t(), String.t(), String.t()) :: [running()]
+  def end_sessions(%Prima.Instance{} = instance, athanor_id, row_id)
+      when is_binary(athanor_id) and is_binary(row_id) do
+    ended =
+      for pid <- children(@relays),
+          {:ended, session} <- [row_ended(pid, instance, athanor_id, row_id)],
+          do: session
+
+    for pid <- children(Opus.Brain.Holders),
+        do: GenServer.cast(pid, {:row_ended, instance, athanor_id, row_id})
+
+    Enum.sort_by(ended, & &1.started_at, DateTime)
+  end
+
+  defp children(supervisor) do
+    if Process.whereis(supervisor),
+      do: for({_id, pid, _type, _modules} <- DynamicSupervisor.which_children(supervisor), is_pid(pid), do: pid),
+      else: []
+  end
+
+  defp row_ended(pid, instance, athanor_id, row_id) do
+    GenServer.call(pid, {:row_ended, instance, athanor_id, row_id}, 5_000)
+  catch
+    :exit, _ -> :none
+  end
+
   # ============================================================================
   # Terminals
   # ============================================================================

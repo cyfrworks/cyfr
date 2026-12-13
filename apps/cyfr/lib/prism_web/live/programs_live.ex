@@ -188,6 +188,8 @@ defmodule PrismWeb.ProgramsLive do
       |> assign(:page_title, "Programs")
       |> assign(:active_nav, "programs")
       |> assign(:servers, [])
+      # Why the last `programs.list` was refused; nil once one answered.
+      |> assign(:servers_unread, nil)
       |> assign(:show_add, nil)
       |> assign(:loading, true)
       |> assign(:expanded_name, nil)
@@ -200,8 +202,10 @@ defmodule PrismWeb.ProgramsLive do
       # The row whose definition an open form replaces: %{name, epoch,
       # config}, its config as `programs.get` answered it.
       |> assign(:editing, nil)
-      # The person's running sessions (`Opus.Programs.running/1`).
+      # The person's running sessions (`Opus.Programs.running/1`), and
+      # whether the last read of them was refused.
       |> assign(:running, [])
+      |> assign(:running_unread, false)
       # What of the person's holds memory now, by machine, and the
       # endpoints that have not answered (`Opus.memory/2`); `:unread`
       # until the first read answers, `:unreadable` when the last failed.
@@ -331,34 +335,14 @@ defmodule PrismWeb.ProgramsLive do
     end
   end
 
-  # A program's removal is confirmed first: its folder goes with it.
-  def handle_event("delete", %{"name" => name}, socket) do
-    args = %{"name" => name}
+  # A program's removal is confirmed first, on the card its owner draws
+  # with what goes (`programs.delete`'s confirmation). The press carries
+  # the row it was drawn for, by its id, and removes that row alone.
+  def handle_event("delete", %{"name" => name, "id" => id}, socket) do
+    args = %{"name" => name, "id" => id}
 
     {:noreply, call(socket, working({:delete, name}), {:delete, name}, "programs/delete", args)}
   end
-
-  # A disable that ends what runs in it is asked first; any other toggle
-  # is made at once.
-  def handle_event("ask_toggle_enabled", %{"name" => name, "enabled" => "true"} = params, socket) do
-    case disable_question(socket.assigns.memory, socket.assigns.running, name) do
-      nil ->
-        handle_event("toggle_enabled", params, socket)
-
-      sentence ->
-        {:noreply,
-         SystemLayer.ask(socket, %{
-           title: "Disable #{name}?",
-           sentence: sentence,
-           label: "Disable",
-           event: "toggle_enabled",
-           params: %{"name" => name, "enabled" => "true"}
-         })}
-    end
-  end
-
-  def handle_event("ask_toggle_enabled", params, socket),
-    do: handle_event("toggle_enabled", params, socket)
 
   # Enabling starts nothing here, but the details read after it may: a
   # `get` of an enabled row connects it, so the call runs off the page.
@@ -409,22 +393,31 @@ defmodule PrismWeb.ProgramsLive do
   def handle_event("show_terminal", %{"session" => session}, socket),
     do: {:noreply, push_patch(socket, to: terminal_path(socket, session) <> "#terminal")}
 
-  def handle_event("ask_reset_home", %{"name" => name}, socket) do
+  # The ask and what follows are the owner's words (`programs.reset_home`'s
+  # declaration and answer): the page writes none of its own. The card
+  # carries the row it was drawn for, by its id, and its confirm resets
+  # that row's folder alone.
+  def handle_event("ask_reset_home", %{"name" => name, "id" => id}, socket) do
+    %{title: title, sentence: sentence} = Sanctum.Catalog.words("programs.reset_home")
+
     {:noreply,
      SystemLayer.ask(socket, %{
-       title: "Empty #{name}'s folder?",
-       sentence: "Its sign-in and everything it kept there are removed.",
+       title: "#{title} #{name}?",
+       sentence: sentence,
        label: "Empty folder",
        event: "reset_home",
-       params: %{"name" => name}
+       params: %{"name" => name, "id" => id}
      })}
   end
 
-  def handle_event("reset_home", %{"name" => name}, socket) do
+  def handle_event("reset_home", %{"name" => name, "id" => id}, socket) do
     {:noreply,
      socket
      |> assign(:acting, {:reset_home, name})
-     |> call("Emptying the folder…", :reset_home, "programs/reset_home", %{"name" => name})}
+     |> call("Emptying the folder…", :reset_home, "programs/reset_home", %{
+       "name" => name,
+       "id" => id
+     })}
   end
 
   # The program's own updater, for the row as the page read it: its id and
@@ -446,16 +439,17 @@ defmodule PrismWeb.ProgramsLive do
   end
 
   # A program's network list changes with the rest of its config as it is
-  # stored, since an update replaces the config whole, at the epoch the
-  # row was read at.
+  # stored, at the epoch the row was read at. The hosts go as a patch: a
+  # list typed, or null for a box cleared, every public host; the other
+  # patch settings are left out, so they keep what stands.
   def handle_event("set_hosts", %{"name" => name} = params, socket) do
     detail = socket.assigns.detail
 
     config =
       detail
       |> config()
-      |> Map.drop(["hosts", "talk"])
-      |> put_present("hosts", host_list(params))
+      |> Map.drop(["hosts", "talk", "tool_patterns", "home_max_bytes"])
+      |> Map.put("hosts", host_list(params))
 
     args = %{"name" => name, "epoch" => detail && detail[:epoch], "config" => config}
 
@@ -647,7 +641,7 @@ defmodule PrismWeb.ProgramsLive do
   defp called(socket, call, {:error, _crashed} = result), do: settle(socket, call, result)
 
   defp called(socket, {answer, _tool, _args} = call, {result, servers, detail}) do
-    socket = assign(socket, :servers, servers)
+    socket = put_servers(socket, servers)
 
     socket =
       case expanded_after(answer) do
@@ -673,9 +667,6 @@ defmodule PrismWeb.ProgramsLive do
     end
   end
 
-  defp answered(socket, {:test, name}, {:ok, %{error: sentence}}) when is_binary(sentence),
-    do: put_flash(socket, :error, "Test #{name}: #{sentence}")
-
   defp answered(socket, {:test, name}, {:ok, result}),
     do: put_flash(socket, :info, "Test #{name}: #{result[:status] || "unknown"}")
 
@@ -688,14 +679,25 @@ defmodule PrismWeb.ProgramsLive do
   defp answered(socket, {:refresh, _name}, {:error, reason}),
     do: put_flash(socket, :error, "Refresh failed: #{error_message(reason)}")
 
+  # A restart moved the epoch whatever followed: one whose program is not
+  # ready says so, with the owner's reason.
+  defp answered(socket, {:restart, name}, {:ok, %{error: reason, epoch: epoch}})
+       when is_binary(reason),
+       do:
+         put_flash(
+           socket,
+           :error,
+           "Restarted #{name} at epoch #{epoch}, but it is not ready: #{reason}"
+         )
+
   defp answered(socket, {:restart, name}, {:ok, result}),
     do: put_flash(socket, :info, "Restarted #{name}: #{result[:status] || "unknown"}")
 
   defp answered(socket, {:restart, _name}, {:error, reason}),
     do: put_flash(socket, :error, "Restart failed: #{error_message(reason)}")
 
-  defp answered(socket, :reset_home, {:ok, _}),
-    do: put_flash(socket, :info, "The folder is empty again.")
+  defp answered(socket, :reset_home, {:ok, %{emptied: emptied}}),
+    do: put_flash(socket, :info, "Emptied #{emptied}.")
 
   defp answered(socket, :reset_home, {:error, reason}),
     do: put_flash(socket, :error, "Reset failed: #{error_message(reason)}")
@@ -718,6 +720,11 @@ defmodule PrismWeb.ProgramsLive do
 
   defp answered(socket, {:set_hosts, _name}, {:error, reason}),
     do: put_flash(socket, :error, "Saving the hosts failed: #{error_message(reason)}")
+
+  # A disable says what it ended, as the owner answered it; a toggle that
+  # changed nothing, or ended nothing, says nothing more.
+  defp answered(socket, {:toggle, name}, {:ok, %{ended: [_ | _] = ended}}),
+    do: put_flash(socket, :info, "Disabled #{name}: it ended #{ended_words(ended)}.")
 
   defp answered(socket, {:toggle, _name}, {:ok, _}), do: socket
 
@@ -780,8 +787,8 @@ defmodule PrismWeb.ProgramsLive do
   defp save(%{assigns: %{editing: %{name: name, config: config}}} = socket, name, config),
     do: {:noreply, unchanged(socket, name)}
 
-  defp save(%{assigns: %{editing: %{name: name, epoch: epoch}}} = socket, name, config) do
-    args = %{"name" => name, "epoch" => epoch, "config" => config}
+  defp save(%{assigns: %{editing: %{name: name, epoch: epoch} = editing}} = socket, name, config) do
+    args = %{"name" => name, "epoch" => epoch, "config" => patched(config, editing)}
 
     {:noreply, call(socket, working({:update, name}), {:update, name}, "programs/update", args)}
   end
@@ -800,6 +807,9 @@ defmodule PrismWeb.ProgramsLive do
     |> put_flash(:info, "Nothing changed in '#{name}'.")
   end
 
+  defp ended_words([_one]), do: "one session"
+  defp ended_words(ended), do: "#{length(ended)} sessions"
+
   # What an edit keeps of the definition it replaces: every member the
   # program form does not show (for a program whose talk is not mcp, the
   # timeout, the tool patterns and console reach), exactly as read. The members it shows are its own, a blank one
@@ -808,6 +818,12 @@ defmodule PrismWeb.ProgramsLive do
 
   defp edited_base(%{config: config}), do: Map.drop(config, @shown)
   defp edited_base(nil), do: %{}
+
+  # An edit sends the settings an update takes as a patch against what it
+  # read (`McpServersLive.patch/3`): one left as read is left out, one
+  # cleared is null, the default its box names.
+  defp patched(config, %{config: read}),
+    do: McpServersLive.patch(config, read, ~w(hosts tool_patterns home_max_bytes))
 
   # An edit keeps the row's name: an update names the row it replaces.
   defp form_name(%{assigns: %{editing: %{name: name}}}, _params), do: name
@@ -1013,8 +1029,15 @@ defmodule PrismWeb.ProgramsLive do
       if socket.assigns.from_aqua,
         do: PrismWeb.Focus.path(socket.assigns.athanor_route, "/aqua#aqua-may-use")
 
+    # The frame's label only: a read that fails names it "program".
+    sessions =
+      case Opus.Programs.running(socket.assigns.context) do
+        {:ok, running} -> running
+        {:error, _unanswered} -> []
+      end
+
     {name, opened_at} =
-      Enum.find_value(running(socket), {"program", nil}, fn
+      Enum.find_value(sessions, {"program", nil}, fn
         %{session: ^session, name: name, started_at: at} -> {name, at}
         _other -> nil
       end)
@@ -1036,18 +1059,12 @@ defmodule PrismWeb.ProgramsLive do
 
   def terminal_ended(socket, _ended), do: load_running(socket)
 
-  # Set up's own terminal of the program: the person's running one, so one
-  # kept folder never runs two of it from here, or one opened through the
-  # gate as Open opens it, a row's call of the page's.
+  # Set up's own terminal of the program: the owner attaches the person's
+  # running one or starts one (`programs.open`'s `reuse`), so one kept
+  # folder never runs two of it from Set up, whichever screen asked.
   defp set_up_terminal(socket, name) do
-    case Enum.find(socket.assigns.running, &match?(%{by: :person, name: ^name}, &1)) do
-      %{session: session} ->
-        set_up_opened(socket, name, {:ok, %{session: session}})
-
-      nil ->
-        args = %{"name" => name, "rows" => 24, "cols" => 80}
-        call(socket, working({:open, name}), {:set_up_terminal, name}, "programs/open", args)
-    end
+    args = %{"name" => name, "rows" => 24, "cols" => 80, "reuse" => true}
+    call(socket, working({:open, name}), {:set_up_terminal, name}, "programs/open", args)
   end
 
   # Shown in the window while it is open on that program; one that did not
@@ -1070,14 +1087,16 @@ defmodule PrismWeb.ProgramsLive do
   def terminal_dismissed(socket),
     do: push_patch(socket, to: PrismWeb.Focus.path(socket.assigns.athanor_route, "/programs"))
 
+  # Running sessions that cannot be read are said to be so, never listed
+  # as none.
   defp load_running(socket) do
-    if connected?(socket), do: assign(socket, :running, running(socket)), else: socket
-  end
-
-  defp running(socket) do
-    case Opus.Programs.running(socket.assigns.context) do
-      {:ok, running} -> running
-      {:error, _unanswered} -> []
+    if connected?(socket) do
+      case Opus.Programs.running(socket.assigns.context) do
+        {:ok, running} -> assign(socket, running: running, running_unread: false)
+        {:error, _unanswered} -> assign(socket, running: [], running_unread: true)
+      end
+    else
+      socket
     end
   end
 
@@ -1114,12 +1133,17 @@ defmodule PrismWeb.ProgramsLive do
     |> assign(:detail, detail)
   end
 
-  defp refresh_servers(socket), do: assign(socket, :servers, servers(socket))
+  defp refresh_servers(socket), do: put_servers(socket, servers(socket))
+
+  # A refused list is not an empty one: the page says it could not be
+  # read, with the owner's reason, and lists nothing.
+  defp put_servers(socket, {servers, unread}),
+    do: assign(socket, servers: servers, servers_unread: unread)
 
   defp servers(socket_or_ctx) do
     case call_tool(socket_or_ctx, "programs/list", %{}) do
-      {:ok, %{programs: list}} -> with_brains(context(socket_or_ctx), list)
-      _ -> []
+      {:ok, %{programs: list}} -> {with_brains(context(socket_or_ctx), list), nil}
+      {:error, reason} -> {[], error_message(reason)}
     end
   end
 
@@ -1220,7 +1244,13 @@ defmodule PrismWeb.ProgramsLive do
 
       <.card>
         <div :if={@loading} class="py-8 text-center text-gray-500">Loading...</div>
-        <div :if={!@loading && @servers == []} class="py-8">
+        <p :if={!@loading && @servers_unread} class="py-8 text-sm text-red-400" data-test="programs-unread">
+          Programs could not be read: {@servers_unread}
+        </p>
+        <p :if={@running_unread} class="py-2 text-sm text-red-400" data-test="running-unread">
+          Your running sessions could not be read.
+        </p>
+        <div :if={!@loading && !@servers_unread && @servers == []} class="py-8">
           <.empty_state message="No programs yet" />
         </div>
         <div :if={!@loading && @servers != []} class="overflow-x-auto">
@@ -1676,7 +1706,7 @@ defmodule PrismWeb.ProgramsLive do
       >
         <.button
           variant="ghost"
-          phx-click="ask_toggle_enabled"
+          phx-click="toggle_enabled"
           phx-value-name={@server[:name]}
           disabled={@working != nil}
           phx-value-enabled={to_string(@server[:enabled])}
@@ -1724,6 +1754,7 @@ defmodule PrismWeb.ProgramsLive do
           variant="ghost"
           phx-click="delete"
           phx-value-name={@server[:name]}
+          phx-value-id={@server[:id]}
           disabled={@working != nil}
           data-test="remove-program"
         >
@@ -2066,7 +2097,7 @@ defmodule PrismWeb.ProgramsLive do
               <.button
                 :for={server <- disabling(@servers, line.name)}
                 variant="ghost"
-                phx-click="ask_toggle_enabled"
+                phx-click="toggle_enabled"
                 phx-value-name={server[:name]}
                 phx-value-enabled="true"
                 disabled={@working}
@@ -2140,33 +2171,6 @@ defmodule PrismWeb.ProgramsLive do
   # The session the frame shows, while it runs.
   defp shown_session(%{session: session, ended: nil}), do: session
   defp shown_session(_none_or_ended), do: nil
-
-  # What Disable asks on the card whenever anything of the program
-  # runs as far as the page knows: the read names it as holding memory, or
-  # a session of it is listed. It covers the whole program and counts
-  # nothing, so what starts while it is up is inside what it says; it
-  # speaks of terminals only where one of the program is listed or
-  # counted. Nil, and so no question, when nothing runs.
-  defp disable_question(memory, running, name) do
-    cond do
-      sessions(running, name) != [] or counts_terminal?(memory, name) ->
-        "Everything running in it ends now, and work in its terminals is lost."
-
-      holds_memory?(memory, name) ->
-        "Everything running in it ends now."
-
-      true ->
-        nil
-    end
-  end
-
-  defp counts_terminal?(%{machines: machines}, name),
-    do:
-      Enum.any?(machines, fn m ->
-        Enum.any?(m.holders, &match?(%{name: ^name, kind: :terminal}, &1))
-      end)
-
-  defp counts_terminal?(_unread_or_unreadable, _name), do: false
 
   # What a person reads of a program's terminals, from the read alone: it
   # counts them in the athanor as one size, apart from what the program
@@ -2254,6 +2258,7 @@ defmodule PrismWeb.ProgramsLive do
         phx-click="ask_reset_home"
         disabled={@working}
         phx-value-name={@server[:name]}
+        phx-value-id={@server[:id]}
         data-test="reset-folder"
       >
         Reset folder

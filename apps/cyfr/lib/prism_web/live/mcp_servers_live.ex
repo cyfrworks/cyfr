@@ -159,7 +159,8 @@ defmodule PrismWeb.McpServersLive do
 
   # Every member the form does not show is kept as it was read, and so is
   # a reach field left as shown; a header line left at [set] keeps its
-  # stored value.
+  # stored value. Its tools are sent as a patch (`patch/3`): left as read,
+  # left out; cleared, null, every tool.
   def handle_event("save_connection", %{"url" => url, "headers" => text} = params, socket) do
     %{name: name, epoch: epoch, config: read} = socket.assigns.editing
 
@@ -181,7 +182,7 @@ defmodule PrismWeb.McpServersLive do
         args = %{
           "name" => name,
           "epoch" => epoch,
-          "config" => config,
+          "config" => patch(config, read, ["tool_patterns"]),
           "keep_headers" => Enum.map(kept, &elem(&1, 0))
         }
 
@@ -214,21 +215,28 @@ defmodule PrismWeb.McpServersLive do
          "name" => name
        })}
 
-  def handle_event("ask_delete", %{"name" => name}, socket) do
+  # The ask and what follows are the owner's words (`connections.delete`'s
+  # declaration and answer): the page writes none of its own. The card
+  # carries the row it was drawn for, by its id, and its confirm removes
+  # that row alone.
+  def handle_event("ask_delete", %{"name" => name, "id" => id}, socket) do
+    %{title: title, sentence: sentence} = Sanctum.Catalog.words("connections.delete")
+
     {:noreply,
      SystemLayer.ask(socket, %{
-       title: "Remove the MCP server #{name}?",
-       sentence: "It is removed from this athanor.",
+       title: "#{title} #{name}?",
+       sentence: sentence,
        label: "Remove",
        event: "delete",
-       params: %{"name" => name}
+       params: %{"name" => name, "id" => id}
      })}
   end
 
-  def handle_event("delete", %{"name" => name}, socket) do
+  def handle_event("delete", %{"name" => name, "id" => id}, socket) do
     {:noreply,
      call(socket, working({:delete, name}), {:delete, name}, "connections/delete", %{
-       "name" => name
+       "name" => name,
+       "id" => id
      })}
   end
 
@@ -362,7 +370,7 @@ defmodule PrismWeb.McpServersLive do
   defp answered(socket, {:update, _name}, {:error, reason}),
     do: assign(socket, :form_error, "Failed to save: #{error_message(reason)}")
 
-  defp answered(socket, {:delete, name}, {:ok, _}) do
+  defp answered(socket, {:delete, _name}, {:ok, %{deleted: name}}) do
     socket
     |> assign(expanded_name: nil, detail: nil, editing: nil)
     |> put_flash(:info, "'#{name}' removed.")
@@ -375,9 +383,6 @@ defmodule PrismWeb.McpServersLive do
 
   defp answered(socket, {:toggle, _name}, {:error, reason}),
     do: put_flash(socket, :error, "Failed: #{error_message(reason)}")
-
-  defp answered(socket, {:test, name}, {:ok, %{error: sentence}}) when is_binary(sentence),
-    do: put_flash(socket, :error, "Test #{name}: #{sentence}")
 
   defp answered(socket, {:test, name}, {:ok, result}),
     do: put_flash(socket, :info, "Test #{name}: #{result[:status] || "unknown"}")
@@ -592,6 +597,24 @@ defmodule PrismWeb.McpServersLive do
       {ms, ""} when ms > 0 -> {:ok, ms}
       _other -> {:error, "Timeout is a whole number of milliseconds, or empty for the default."}
     end
+  end
+
+  @doc """
+  An edit's config with each of `keys`, settings an update takes as a
+  patch, as the update reads it against `read`, the config the edit was
+  drawn from: one left as read is left out, so the update keeps what
+  stands; one cleared is `nil`, the default the box said; one set is its
+  value. Used by this page's connection Edit and the Programs page's.
+  """
+  @spec patch(map(), map(), [String.t()]) :: map()
+  def patch(config, read, keys) do
+    Enum.reduce(keys, config, fn key, config ->
+      case {Map.get(config, key), Map.get(read, key)} do
+        {same, same} -> Map.delete(config, key)
+        {nil, _set} -> Map.put(config, key, nil)
+        {_value, _read} -> config
+      end
+    end)
   end
 
   @doc "`config` with `reach/2`'s answer in place of its own reach."
@@ -901,6 +924,7 @@ defmodule PrismWeb.McpServersLive do
           variant="ghost"
           phx-click="ask_delete"
           phx-value-name={@row[:name]}
+          phx-value-id={@row[:id]}
           disabled={@working != nil}
           data-test="remove-connection"
         >

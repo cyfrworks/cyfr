@@ -98,7 +98,7 @@ var programsEnableCmd = &cobra.Command{
 	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		result, err := newClient().CallTool(cmd.Context(), ops.Programs, ops.ProgramsEnableArgs{Name: args[0]})
-		return printDone(result, err, "Program '%s' enabled.\n", args[0])
+		return printToggled(result, err, args[0], "enabled")
 	},
 }
 
@@ -109,7 +109,7 @@ var programsDisableCmd = &cobra.Command{
 	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		result, err := newClient().CallTool(cmd.Context(), ops.Programs, ops.ProgramsDisableArgs{Name: args[0]})
-		return printDone(result, err, "Program '%s' disabled.\n", args[0])
+		return printToggled(result, err, args[0], "disabled")
 	},
 }
 
@@ -151,13 +151,24 @@ var programsRestartCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err)
 		}
-		if flagJSON {
-			output.JSON(result)
-		} else {
-			fmt.Printf("Program '%s' restarted (%v, epoch %v).\n", name, result["status"], result["epoch"])
-		}
-		return nil
+		return printRestarted(name, result)
 	},
+}
+
+// printRestarted prints a restart's answer: the epoch moved whatever
+// followed, and a program that is not ready after it says so, with the
+// owner's reason, and fails the command. Nothing is retried.
+func printRestarted(name string, result map[string]any) error {
+	if flagJSON {
+		output.JSON(result)
+	}
+	if result["status"] != "ready" {
+		return fmt.Errorf("Program '%s' restarted at epoch %v, but it is not ready: %v", name, result["epoch"], result["error"])
+	}
+	if !flagJSON {
+		fmt.Printf("Program '%s' restarted (%v, epoch %v).\n", name, result["status"], result["epoch"])
+	}
+	return nil
 }
 
 var programsRemoveCmd = &cobra.Command{
@@ -243,6 +254,33 @@ func printDone(result map[string]any, err error, said, name string) error {
 		output.JSON(result)
 	} else {
 		fmt.Printf(said, name)
+	}
+	return nil
+}
+
+// printToggled prints an enable's or a disable's answer as the owner gave
+// it: that nothing changed for a program already so, or the change and the
+// sessions a disable ended.
+func printToggled(result map[string]any, err error, name, state string) error {
+	if err != nil {
+		return handleToolError(err)
+	}
+	if flagJSON {
+		output.JSON(result)
+		return nil
+	}
+	if result["changed"] == false {
+		fmt.Printf("Program '%s' was already %s; nothing changed.\n", name, state)
+		return nil
+	}
+	fmt.Printf("Program '%s' %s.\n", name, state)
+	if ended, _ := result["ended"].([]any); len(ended) > 0 {
+		fmt.Printf("It ended %d session(s):\n", len(ended))
+		for _, e := range ended {
+			if session, ok := e.(map[string]any); ok {
+				fmt.Printf("  %v (%v)\n", session["session"], session["by"])
+			}
+		}
 	}
 	return nil
 }
