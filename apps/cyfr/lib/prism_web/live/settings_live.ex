@@ -52,7 +52,10 @@ defmodule PrismWeb.SettingsLive do
       door never removes; an allow or a deny by name, a deny asked to be
       confirmed only once the door reads its value as an entry
       (`Sanctum.Door.entry/3`) and its name names an account, else refused
-      at once in the door's words.
+      at once in the door's words. A deny and a removal are asked in the
+      door's own words (`PrismWeb.Ops.asked/2`), and each change shows the
+      door's answer as it gives it: what it did, or its refusal, which
+      says what was written when some of it was.
     * **Installations of the CYFR app** — for the platform administrator,
       every installation on this CYFR's device list, whoever's
       (`pairing.installs`), each by its person, its code and the path its
@@ -99,7 +102,7 @@ defmodule PrismWeb.SettingsLive do
       the people carrying the mark, another person made an administrator
       (`door.mark_admin`) and a mark taken away (`door.clear_admin`), never
       the last one, each asking a fresh confirmation through the system
-      layer.
+      layer in the door's words, and the page asks nothing of its own.
     * **Setting up this CYFR** — at `?setup=1`, where Aqua's setup sends
       an administrator who has not seen it, a guided order over controls
       that exist, for a person whose row carries the mark when it opens
@@ -115,7 +118,9 @@ defmodule PrismWeb.SettingsLive do
       is closed and opened again from the page.
 
   The refusals each change can meet are shown as the refusal's own
-  sentence. Every time is shown in the one form a person reads a time, in
+  sentence. A list that could not be read (the allowlist, its requests,
+  the invitations, the platform settings, the host's decisions) says so
+  with the refusal's sentence, never that there is none. Every time is shown in the one form a person reads a time, in
   their own zone (`time[data-local]`, which the page's `LocalTimes` hook
   rewrites), but the memory record's, which keeps UTC days.
 
@@ -193,6 +198,9 @@ defmodule PrismWeb.SettingsLive do
       |> assign(:linkable?, Sanctum.private_address(socket.assigns.context.instance) != nil)
       |> assign(:platform_settings, [])
       |> assign(:host_decisions, [])
+      # Each list that could not be read, by its name, with the sentence
+      # the page says in its place: never shown as none.
+      |> assign(:unread, %{})
       |> assign(:host_decision, nil)
       # Who used what memory (`Opus.memory/2`, `:everyone`): `:unread`
       # until the first read answers, `:unreadable` when the last failed;
@@ -297,26 +305,33 @@ defmodule PrismWeb.SettingsLive do
   # The entry rides in `door`, never `value`: for a click LiveView sends
   # the element's own `value` under that key, a button's being empty, so
   # an entry carried there would reach CYFR as nothing.
-  def handle_event("door_allow", %{"door" => value} = params, socket) do
-    door_call(socket, "door/allow", %{"value" => value, "note" => params["note"]}, "Allowed.")
-  end
+  #
+  # An allow and a deny are each asked only once the door reads the value
+  # as an entry, as the change itself reads it (`Sanctum.Door.entry/3`): a
+  # value of no kind the change takes, or a name that names no account, is
+  # refused at once in the door's words, before anything is asked. The
+  # name is resolved once, here, and the press carries what it resolved,
+  # so the change acts on the account it asked about.
+  def handle_event(event, %{"door" => value} = params, socket)
+      when event in ["door_allow", "door_deny"] do
+    effect = String.replace_prefix(event, "door_", "")
 
-  # A deny is asked only once the door reads its value as an entry, as
-  # the deny itself reads it (`Sanctum.Door.entry/3`): a value of no kind
-  # a deny takes, or a name that names no account, is refused at once in
-  # the door's words, before anything is asked.
-  def handle_event("door_deny", %{"door" => value} = params, socket) do
-    case Sanctum.Door.entry(socket.assigns.context.instance, value, "deny") do
-      {:ok, _kind, _value, _label} ->
+    case Sanctum.Door.entry(socket.assigns.context.instance, value, effect) do
+      {:ok, _kind, resolved, _label} ->
         {:noreply,
-         SystemLayer.ask(socket, %{
-           title: "Deny #{value}?",
-           sentence:
-             "Their sessions and API keys here are revoked, and their athanor is archived.",
-           label: "Deny",
-           event: "door_deny_confirm",
-           params: %{"door" => value, "note" => params["note"]}
-         })}
+         SystemLayer.ask(
+           socket,
+           Map.merge(PrismWeb.Ops.asked("door." <> effect, value), %{
+             label: String.capitalize(effect),
+             event: "door_change",
+             params: %{
+               "effect" => effect,
+               "door" => value,
+               "note" => params["note"],
+               "resolved" => resolved
+             }
+           })
+         )}
 
       {:error, reason} ->
         {:noreply,
@@ -324,8 +339,18 @@ defmodule PrismWeb.SettingsLive do
     end
   end
 
-  def handle_event("door_deny_confirm", %{"door" => value, "note" => note}, socket),
-    do: door_call(socket, "door/deny", %{"value" => value, "note" => note}, "Denied.")
+  def handle_event(
+        "door_change",
+        %{"effect" => effect, "door" => value, "note" => note, "resolved" => resolved},
+        socket
+      )
+      when effect in ["allow", "deny"],
+      do:
+        door_call(socket, "door/" <> effect, %{
+          "value" => value,
+          "note" => note,
+          "resolved" => resolved
+        })
 
   def handle_event("ask_door_remove", %{"id" => id}, socket) do
     case Enum.find(socket.assigns.door_entries, &(to_string(&1.id) == id)) do
@@ -333,21 +358,22 @@ defmodule PrismWeb.SettingsLive do
         {:noreply, socket}
 
       entry ->
-        {title, sentence, label} = remove_question(entry)
-
         {:noreply,
-         SystemLayer.ask(socket, %{
-           title: title,
-           sentence: sentence,
-           label: label,
-           event: "door_remove",
-           params: %{"id" => id}
-         })}
+         SystemLayer.ask(
+           socket,
+           Map.merge(PrismWeb.Ops.asked("door.remove", entry_name(entry)), %{
+             label: "Remove",
+             event: "door_remove",
+             params: %{"id" => id, "effect" => entry.effect}
+           })
+         )}
     end
   end
 
-  def handle_event("door_remove", %{"id" => id}, socket) do
-    door_call(socket, "door/remove", %{"id" => id}, "Entry removed.")
+  # The press removes the entry its sheet was drawn for: that id while it
+  # is still the effect the sheet showed (`Sanctum.Door.Store.remove/3`).
+  def handle_event("door_remove", %{"id" => id, "effect" => effect}, socket) do
+    door_call(socket, "door/remove", %{"id" => id, "effect" => effect})
   end
 
   def handle_event("door_remove_disk", _params, %{assigns: %{removing_disk: {_, _, _}}} = socket),
@@ -369,28 +395,11 @@ defmodule PrismWeb.SettingsLive do
   def handle_event("admin_mark", %{"person" => person}, socket),
     do: marking(socket, "mark_admin", String.trim(person))
 
-  def handle_event("ask_admin_clear", %{"id" => user_id}, socket) do
-    shown =
-      case Enum.find(socket.assigns.admins, &(&1.user_id == user_id)) do
-        %{shown: shown} -> shown
-        nil -> "this administrator"
-      end
-
-    {:noreply,
-     SystemLayer.ask(socket, %{
-       title: "Take the administrator's mark from #{shown}?",
-       sentence: "They stay a person here.",
-       label: "Take the mark away",
-       event: "admin_clear",
-       params: %{"id" => user_id}
-     })}
-  end
-
   def handle_event("admin_clear", %{"id" => user_id}, socket),
     do: marking(socket, "clear_admin", user_id)
 
   def handle_event("door_resolve", %{"id" => id, "decision" => decision}, socket) do
-    door_call(socket, "door/resolve", %{"id" => id, "decision" => decision}, "Request resolved.")
+    door_call(socket, "door/resolve", %{"id" => id, "decision" => decision})
   end
 
   # The name the person's account holds, recorded once cyfr.run says so.
@@ -444,27 +453,36 @@ defmodule PrismWeb.SettingsLive do
 
   # A revoked invitation's link, shown since it was made, goes with it.
   def handle_event("ask_invitation_revoke", %{"id" => id}, socket) do
+    named =
+      case Enum.find(socket.assigns.invitations, &(&1.id == id)) do
+        %{name: name} when is_binary(name) -> "for " <> name
+        invitation -> "into " <> invitation_place(invitation)
+      end
+
     {:noreply,
-     SystemLayer.ask(socket, %{
-       title: "Revoke this invitation link?",
-       sentence: "It admits no one from now on.",
-       label: "Revoke link",
-       event: "invitation_revoke",
-       params: %{"id" => id}
-     })}
+     SystemLayer.ask(
+       socket,
+       Map.merge(PrismWeb.Ops.asked("invitation.revoke", named), %{
+         label: "Revoke link",
+         event: "invitation_revoke",
+         params: %{"id" => id}
+       })
+     )}
   end
 
   def handle_event("invitation_revoke", %{"id" => id}, socket) do
     case call_tool(socket, "invitation/revoke", %{"invitation_id" => id}) do
-      {:ok, _} ->
+      {:ok, %{message: message}} ->
         {:noreply,
          socket
          |> update(:new_invitation, &if(match?(%{id: ^id}, &1), do: nil, else: &1))
          |> load_invitations()
-         |> put_flash(:info, "Invitation link revoked.")}
+         |> put_flash(:info, message)}
 
+      # The owner's sentence alone (a link used meanwhile says so), and the
+      # list read again, so a link that is no longer pending offers no Revoke.
       {:error, reason} ->
-        {:noreply, put_flash(socket, :error, "Could not revoke: #{error_message(reason)}")}
+        {:noreply, socket |> load_invitations() |> put_flash(:error, error_message(reason))}
     end
   end
 
@@ -639,21 +657,27 @@ defmodule PrismWeb.SettingsLive do
     end
   end
 
-  defp door_call(socket, tool, args, ok_message) do
+  # A change of the door, answered as its owner says it: what it did, or
+  # its refusal, which says what was written when some of it was.
+  defp door_call(socket, tool, args) do
     case call_tool(socket, tool, args) do
-      {:ok, _} ->
+      {:ok, answer} ->
         {:noreply,
          socket
          |> assign(:door_value, "")
          |> assign(:door_note, "")
          |> load_door()
-         |> put_flash(:info, ok_message)}
+         |> put_flash(:info, door_said(answer))}
 
       {:error, reason} ->
-        {:noreply,
-         put_flash(socket, :error, "Could not change the allowlist: #{error_message(reason)}")}
+        {:noreply, socket |> load_door() |> put_flash(:error, error_message(reason))}
     end
   end
+
+  # A resolved request answers its entry or that it was dropped, and no
+  # sentence of its own.
+  defp door_said(%{message: message}), do: message
+  defp door_said(_resolved), do: "Request resolved."
 
   # The removal of a person's disk, off the event: its answer can take
   # minutes, and one runs at a time. It carries the ask the page holds for
@@ -721,9 +745,8 @@ defmodule PrismWeb.SettingsLive do
     case SystemLayer.call(socket, {:marking, action, person}, "door/" <> action, %{
            "person" => person
          }) do
-      {:ok, _marked, socket} ->
-        done = if action == "mark_admin", do: "Made an administrator.", else: "Mark taken away."
-        {:noreply, socket |> load_door() |> put_flash(:info, done)}
+      {:ok, %{message: message}, socket} ->
+        {:noreply, socket |> load_door() |> put_flash(:info, message)}
 
       {:asked, socket} ->
         {:noreply, socket}
@@ -831,19 +854,19 @@ defmodule PrismWeb.SettingsLive do
 
   # The door is the platform admin's; everyone else sees no section.
   defp load_door(%{assigns: %{context: %{platform_admin: true}}} = socket) do
-    {entries, admins} =
+    {entries, admins, socket} =
       case call_tool(socket, "door/list", %{}) do
         {:ok, %{entries: entries, admins: admins}} ->
-          {Enum.reject(entries, &(&1.status == "requested")), admins}
+          {Enum.reject(entries, &(&1.status == "requested")), admins, read(socket, :door)}
 
-        _ ->
-          {[], []}
+        unread ->
+          {[], [], unread(socket, :door, "The allowlist", unread)}
       end
 
-    requests =
+    {requests, socket} =
       case call_tool(socket, "door/requests", %{}) do
-        {:ok, %{requests: requests}} -> requests
-        _ -> []
+        {:ok, %{requests: requests}} -> {requests, read(socket, :door_requests)}
+        unread -> {[], unread(socket, :door_requests, "The sign-in requests", unread)}
       end
 
     socket
@@ -856,15 +879,37 @@ defmodule PrismWeb.SettingsLive do
   # A socket whose capability went since it read the door drops what it read.
   defp load_door(socket),
     do:
-      assign(socket,
+      socket
+      |> read(:door)
+      |> read(:door_requests)
+      |> assign(
         door_entries: [],
         door_requests: [],
         admins: [],
         admin_identifiers: MapSet.new()
       )
 
+  # A list read: whatever it failed with before is gone.
+  defp read(socket, list), do: update(socket, :unread, &Map.delete(&1, list))
+
+  # A list that could not be read, said in its place with the refusal's
+  # own sentence (`answer` is the call's whole answer).
+  defp unread(socket, list, what, answer) do
+    reason =
+      case answer do
+        {:error, reason} -> reason
+        other -> {:unexpected_shape, other}
+      end
+
+    update(
+      socket,
+      :unread,
+      &Map.put(&1, list, "#{what} could not be read: #{error_message(reason)}")
+    )
+  end
+
   # The account identifiers the administrators sign in with. The door never
-  # removes the allow of one (`Sanctum.Door.Store.remove/2`), so the page
+  # removes the allow of one (`Sanctum.Door.Store.remove/3`), so the page
   # offers no Remove on it.
   defp administrators(instance, admins) do
     for %{user_id: user_id} <- admins,
@@ -881,13 +926,15 @@ defmodule PrismWeb.SettingsLive do
   # The invitations the person may see, newest first: every one to the
   # administrator, their own to anyone else, a thread's among them.
   defp load_invitations(socket) do
-    invitations =
-      case call_tool(socket, "invitation/list", %{}) do
-        {:ok, %{invitations: invitations}} -> invitations
-        _ -> []
-      end
+    case call_tool(socket, "invitation/list", %{}) do
+      {:ok, %{invitations: invitations}} ->
+        socket |> read(:invitations) |> assign(:invitations, invitations)
 
-    assign(socket, :invitations, invitations)
+      unread ->
+        socket
+        |> unread(:invitations, "The invitations", unread)
+        |> assign(:invitations, [])
+    end
   end
 
   # Every installation on the device list with its path: the platform
@@ -926,25 +973,6 @@ defmodule PrismWeb.SettingsLive do
   defp asked_by(%{requested_by: nil}), do: "-"
   defp asked_by(%{asked_by_name: name}), do: "@" <> name
   defp asked_by(%{requested_by: by}), do: by
-
-  # What removing an entry asks before it is removed: its title, sentence
-  # and act.
-  defp remove_question(%{effect: "deny"} = entry),
-    do:
-      {"Remove the deny for #{entry_name(entry)}?",
-       "The person may sign in again wherever * or an allow admits them.", "Remove deny"}
-
-  defp remove_question(%{kind: "wildcard"}),
-    do:
-      {"Remove *?",
-       "Everyone no allow names can no longer sign in, and their sessions and API keys here end.",
-       "Remove *"}
-
-  defp remove_question(entry),
-    do:
-      {"Remove the allow for #{entry_name(entry)}?",
-       "Unless * admits them, the person can no longer sign in, and their sessions and API " <>
-         "keys here end.", "Remove allow"}
 
   # The revision the card was drawn at, as its form sent it; none sent is
   # none named, which the owner refuses.
@@ -1011,25 +1039,36 @@ defmodule PrismWeb.SettingsLive do
     case call_tool(socket, "settings/list", %{}) do
       {:ok, %{settings: settings} = listing} ->
         socket
+        |> read(:settings)
         |> assign(:platform_settings, settings)
         |> assign(:settings_revision, listing.revision)
 
-      _ ->
-        assign(socket, :platform_settings, [])
+      # Nothing read now is current: no revision is kept to show or to save
+      # against.
+      unread ->
+        socket
+        |> unread(:settings, "The platform settings", unread)
+        |> assign(platform_settings: [], settings_revision: nil)
     end
   end
 
-  defp load_settings(socket), do: assign(socket, :platform_settings, [])
+  defp load_settings(socket), do: socket |> read(:settings) |> assign(:platform_settings, [])
 
   # The host's own decisions, the newest first: the administrator's.
   defp load_host_decisions(%{assigns: %{context: %{platform_admin: true}}} = socket) do
     case call_tool(socket, "decision/list_global", %{"limit" => 20}) do
-      {:ok, %{decisions: decisions}} -> assign(socket, :host_decisions, decisions)
-      _unread -> assign(socket, :host_decisions, [])
+      {:ok, %{decisions: decisions}} ->
+        socket |> read(:decisions) |> assign(:host_decisions, decisions)
+
+      unread ->
+        socket
+        |> unread(:decisions, "The decisions about the host", unread)
+        |> assign(:host_decisions, [])
     end
   end
 
-  defp load_host_decisions(socket), do: assign(socket, :host_decisions, [])
+  defp load_host_decisions(socket),
+    do: socket |> read(:decisions) |> assign(:host_decisions, [])
 
   defp decision_outcome(%{"admission" => "refused"} = d),
     do: "refused: " <> (d["reason"] || d["refusal_class"] || "no reason recorded")
@@ -1281,6 +1320,14 @@ defmodule PrismWeb.SettingsLive do
               keys here end, and their athanor is archived.
             </p>
 
+            <p
+              :if={@unread[:door_requests]}
+              class="text-sm mb-4"
+              role="alert"
+              data-test="door-requests-unread"
+            >
+              {@unread[:door_requests]}
+            </p>
             <div :if={@door_requests != []} class="mb-4">
               <h4 class="text-xs text-gray-500 uppercase mb-2">Requests</h4>
               <%!-- The name and the actions first, the long identifier last and left out on a phone. --%>
@@ -1313,7 +1360,10 @@ defmodule PrismWeb.SettingsLive do
               </.table>
             </div>
 
-            <div :if={@door_entries == []} class="py-4">
+            <p :if={@unread[:door]} class="text-sm py-4" role="alert" data-test="door-unread">
+              {@unread[:door]}
+            </p>
+            <div :if={@door_entries == [] and is_nil(@unread[:door])} class="py-4">
               <.empty_state message="No entries: no account signs in here but by an invitation" />
             </div>
             <%!-- The name, its effect and the actions first, the long entry last and left out on a phone. --%>
@@ -1363,6 +1413,17 @@ defmodule PrismWeb.SettingsLive do
                 Making someone an administrator allows their account too. The last
                 administrator always keeps the mark. Each change asks you to confirm.
               </p>
+              <%!-- The administrators come with the allowlist's read: one
+                   that failed is said here too, never an empty roster. --%>
+              <p
+                :if={@unread[:door]}
+                class="text-sm text-amber-300"
+                role="alert"
+                data-test="admins-unread"
+              >
+                The administrators could not be read with it; this list shows again once the
+                allowlist answers.
+              </p>
               <ul class="divide-y divide-gray-800 text-sm">
                 <li
                   :for={admin <- @admins}
@@ -1374,7 +1435,7 @@ defmodule PrismWeb.SettingsLive do
                   <.button
                     :if={length(@admins) > 1}
                     variant="ghost"
-                    phx-click="ask_admin_clear"
+                    phx-click="admin_clear"
                     phx-value-id={admin.user_id}
                   >
                     Take the mark away
@@ -1441,7 +1502,7 @@ defmodule PrismWeb.SettingsLive do
         </.card>
 
         <%!-- Invitation links: every one to the administrator, a person's own to anyone else --%>
-        <.card :if={@context.platform_admin or @invitations != []}>
+        <.card :if={@context.platform_admin or @invitations != [] or @unread[:invitations]}>
           <section id="invite-cyfr" data-test="invite-cyfr">
             <h3 class="text-sm font-medium text-gray-400 mb-1">Invitation links</h3>
             <p :if={@context.platform_admin} class="text-xs text-gray-500 mb-4">
@@ -1498,6 +1559,14 @@ defmodule PrismWeb.SettingsLive do
               </div>
             </div>
 
+            <p
+              :if={@unread[:invitations]}
+              class="text-sm mb-4"
+              role="alert"
+              data-test="invitations-unread"
+            >
+              {@unread[:invitations]}
+            </p>
             <.table :if={@invitations != []} id="invitation-rows" rows={@invitations}>
               <:col :let={i} label="Their name">
                 <span data-test="invitation-name">{i[:name] || "-"}</span>
@@ -1638,15 +1707,18 @@ defmodule PrismWeb.SettingsLive do
         </.card>
 
         <%!-- The platform settings (platform admins) --%>
-        <.card :if={@context.platform_admin and @platform_settings != []}>
+        <.card :if={@context.platform_admin and (@platform_settings != [] or @unread[:settings])}>
           <h3 class="text-sm font-medium text-gray-400 mb-1">Platform settings</h3>
+          <p :if={@unread[:settings]} class="text-sm mb-4" role="alert" data-test="settings-unread">
+            {@unread[:settings]}
+          </p>
           <p class="text-xs text-gray-500 mb-1">
             A change reaches new and refreshed work at once, not work already in flight.
           </p>
-          <p class="text-xs text-gray-500 mb-4" id="settings-revision">
-            Store revision {@settings_revision || "-"}
+          <p :if={@settings_revision} class="text-xs text-gray-500 mb-4" id="settings-revision">
+            Store revision {@settings_revision}
           </p>
-          <.table id="platform-settings" rows={@platform_settings}>
+          <.table :if={@platform_settings != []} id="platform-settings" rows={@platform_settings}>
             <:col :let={s} label="Setting">
               <span class="font-mono">{s.key}</span>
               <span :if={s[:doc]} class="block text-xs text-gray-400" data-test="setting-doc">
@@ -1711,7 +1783,15 @@ defmodule PrismWeb.SettingsLive do
               calls no athanor holds. Each person's own athanor keeps its own, which only they
               read.
             </p>
-            <div :if={@host_decisions == []} class="py-2">
+            <p
+              :if={@unread[:decisions]}
+              class="text-sm py-2"
+              role="alert"
+              data-test="decisions-unread"
+            >
+              {@unread[:decisions]}
+            </p>
+            <div :if={@host_decisions == [] and is_nil(@unread[:decisions])} class="py-2">
               <.empty_state message="No decisions about the host yet" />
             </div>
             <.table :if={@host_decisions != []} id="host-decision-rows" rows={@host_decisions}>

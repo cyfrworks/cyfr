@@ -4,7 +4,10 @@
 defmodule Sanctum.Providers.Webhook do
   @moduledoc """
   Webhook tool handlers for Sanctum's provider — create, list, get,
-  update, revoke, rotate, and re-enable inbound webhooks.
+  update, revoke, rotate, and re-enable inbound webhooks. `revoke` declares
+  the words a person is asked with and the argument naming what it
+  destroys, and answers `message`, its sentence of what went. `update`
+  changes only the fields it is sent, `""` clearing one.
   """
 
   require Logger
@@ -163,7 +166,14 @@ defmodule Sanctum.Providers.Webhook do
           reduces_authority: true,
           kind: :write,
           planes: [:external],
-          permission: :admin
+          permission: :admin,
+          destroys: "name",
+          words: %{
+            title: "Revoke the webhook",
+            sentence:
+              "Its address stops accepting POSTs now, whichever secret signs them, and a " <>
+                "revoked webhook is never turned on again."
+          }
         ),
         Operation.new(
           "webhook",
@@ -357,7 +367,7 @@ defmodule Sanctum.Providers.Webhook do
     case Sanctum.Webhook.revoke(ctx, name) do
       :ok ->
         broadcast_webhooks_changed(ctx)
-        {:ok, %{revoked: true, name: name}}
+        {:ok, %{revoked: true, name: name, message: "The webhook #{name} is revoked."}}
 
       {:error, :not_found} ->
         {:error, {:not_found, "Webhook", name}}

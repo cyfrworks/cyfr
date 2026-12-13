@@ -117,16 +117,16 @@ defmodule Sanctum.Tenancy.Users do
 
   @doc """
   The people carrying the platform administrator's mark, oldest mark
-  first. A display read: an outage reads as none.
+  first. A roster that could not be read is its refusal, never nobody.
   """
-  @spec platform_admins(Prima.Instance.t()) :: [user()]
-  def platform_admins(instance), do: rows_or_empty(Arca.Users.platform_admins(server(instance)))
+  @spec platform_admins(Prima.Instance.t()) :: {:ok, [user()]} | {:error, term()}
+  def platform_admins(instance), do: Arca.Users.platform_admins(server(instance))
 
   @doc """
   Mark the person `user` as a platform administrator, by the administrator
   `by` (`Arca.Users.set_platform_admin/4`), writing their identifier's
   allow in the same transaction, since a person admitted through `*` has
-  none and every administrator's allow stays (`Sanctum.Door.Store.remove/2`).
+  none and every administrator's allow stays (`Sanctum.Door.Store.remove/3`).
   A deny of the person or of their identifier refuses it
   (`{:door, :denied}`), as one of a person with no account does
   (`:no_account`); `by` no longer able to act as an administrator is
@@ -283,6 +283,11 @@ defmodule Sanctum.Tenancy.Users do
   (`Sanctum.Link`), which ends what their installations hold open.
   Denying a person already
   denied re-runs the retirement and checks it.
+
+  Answers the person as the denial left them, with `ended`, how many of
+  their live sessions and API keys this call ended: none for a person an
+  earlier denial already took them from, and none for a session that had
+  already expired.
   """
   @spec deny(Prima.Instance.t(), user()) :: {:ok, user()} | {:error, term()}
   def deny(instance, %{id: user_id} = user) do
@@ -304,7 +309,8 @@ defmodule Sanctum.Tenancy.Users do
         email: user.email
       })
 
-      {:ok, standing(user, change.user)}
+      ended = change.live_sessions_ended + length(change.revoked_api_key_ids)
+      {:ok, Map.put(standing(user, change.user), :ended, ended)}
     end
   end
 

@@ -177,6 +177,34 @@ defmodule PrismWeb.TopbarLiveTest do
     assert has_element?(topbar(view), ~s(button[phx-value-name="user"]), "Mira Ito")
   end
 
+  test "a request read that fails keeps the chip: it says the requests could not be read",
+       %{conn: conn} do
+    instance = Arca.Test.SuiteBoot.instance()
+    ops = test_user()
+    conn = log_in_user(conn, ops)
+    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+
+    {view, _html} = mount_athanor(conn, "")
+    bar = topbar(view)
+    identifier = "per_" <> Prima.Digest.sha256_hex("unread-#{ops.namespace}")
+
+    {:ok, :created, _} =
+      Sanctum.Door.Store.request(instance, "identifier", identifier, ops.user_id)
+
+    Sanctum.Notify.allowlist_request(instance, identifier)
+    :sys.get_state(bar.pid)
+    assert render(bar) =~ "1 request"
+
+    Arca.Repo.query!("ALTER TABLE server_allowlist RENAME TO server_allowlist_unavailable")
+    Sanctum.Notify.allowlist_request(instance, identifier)
+    :sys.get_state(bar.pid)
+    html = render(bar)
+    Arca.Repo.query!("ALTER TABLE server_allowlist_unavailable RENAME TO server_allowlist")
+
+    assert has_element?(bar, "#door-requests")
+    assert html =~ "Requests could not be read"
+  end
+
   test "an operator sees how many wait at the door; the chip follows the door", %{conn: conn} do
     ops = test_user()
     conn = log_in_user(conn, ops)
@@ -200,7 +228,7 @@ defmodule PrismWeb.TopbarLiveTest do
     :sys.get_state(bar.pid)
     assert render(bar) =~ "1 request"
 
-    [%{id: id}] = Sanctum.Door.Store.requests(Arca.Test.SuiteBoot.instance())
+    [%{id: id}] = elem({:ok, _} = Sanctum.Door.Store.requests(Arca.Test.SuiteBoot.instance()), 1)
 
     ctx =
       Sanctum.Context.build(

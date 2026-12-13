@@ -42,27 +42,22 @@ defmodule Sanctum.Door.Store do
   @typedoc "A door row as this module hands it on: the eleven columns, as a plain map."
   @type entry :: Doors.entry()
 
-  @doc "Every entry, allowed and requested, newest first."
-  @spec list(Prima.Instance.t()) :: [entry()]
-  def list(instance) do
-    # Deliberate default: an admin display read — admission itself goes
-    # through find/2, whose outage answer is an error the door refuses on.
-    case Doors.list(actor(instance)) do
-      {:ok, entries} -> entries
-      {:error, _} -> []
-    end
-  end
+  @doc """
+  Every entry, allowed and requested, newest first; `{:error, :unavailable}`
+  when the store did not answer, never none.
+  """
+  @spec list(Prima.Instance.t()) :: {:ok, [entry()]} | {:error, :unavailable}
+  def list(instance), do: read(Doors.list(actor(instance)))
 
-  @doc "The pending requests, oldest first."
-  @spec requests(Prima.Instance.t()) :: [entry()]
-  def requests(instance) do
-    # Deliberate default: a display read for the operator's queue — a request
-    # a blinked read hides is still a row and shows on the next render.
-    case Doors.requests(actor(instance)) do
-      {:ok, entries} -> entries
-      {:error, _} -> []
-    end
-  end
+  @doc """
+  The pending requests, oldest first; `{:error, :unavailable}` when the
+  store did not answer, never none.
+  """
+  @spec requests(Prima.Instance.t()) :: {:ok, [entry()]} | {:error, :unavailable}
+  def requests(instance), do: read(Doors.requests(actor(instance)))
+
+  defp read({:ok, entries}), do: {:ok, entries}
+  defp read({:error, _unanswered}), do: {:error, :unavailable}
 
   @spec get(Prima.Instance.t(), String.t()) ::
           {:ok, entry()} | {:error, :not_found | :database_error}
@@ -164,23 +159,28 @@ defmodule Sanctum.Door.Store do
   end
 
   @doc """
-  Delete an entry by id, answering the entry as it stood when it was
-  removed. Refuses the allow of a platform administrator's identifier
+  Delete the entry `id` while it is still of `effect` (`"allow"` or
+  `"deny"`), the one its remover was shown, answering the entry as it
+  stood when it was removed. An entry of the same id that turned into the
+  other effect since (a deny written over an allow of the same value) is
+  not removed and answers `:changed`. Refuses the allow of a platform administrator's identifier
   (`:platform_admin`), as `deny/5` refuses a deny of them: the door has no
   exception for the administrator, so removing it would shut them out of
   their own CYFR. The entry and the mark are read inside the transaction
   that removes it. When the store cannot answer it removes nothing
   (`:unavailable`).
   """
-  @spec remove(Prima.Instance.t(), String.t()) ::
+  @spec remove(Prima.Instance.t(), String.t(), String.t()) ::
           {:ok, entry()}
-          | {:error, :not_found | :platform_admin | :unavailable | :not_owner}
-  def remove(instance, id) when is_binary(id), do: deleted(instance, id, :any)
+          | {:error, :not_found | :changed | :platform_admin | :unavailable | :not_owner}
+  def remove(instance, id, effect) when is_binary(id) and effect in ["allow", "deny"],
+    do: deleted(instance, id, {:effect, effect})
 
   # Reads the entry `id` and whether the person it names carries the mark,
   # decides, and deletes it, all in one transaction, whose write lock keeps
   # a concurrent allow or approval out:
-  # `:request` deletes only a pending request (`:not_a_request`).
+  # `:request` deletes only a pending request (`:not_a_request`), and
+  # `{:effect, effect}` only an entry still of that effect (`:changed`).
   defp deleted(instance, id, which) do
     admins_locked(instance, fn marked? ->
       with {:ok, entry} <- Doors.lock(actor(instance), id),
@@ -190,13 +190,22 @@ defmodule Sanctum.Door.Store do
     end)
   end
 
-  defp deletable(%{status: status}, :request, _marked?) when status != "requested",
-    do: {:error, :not_a_request}
+  # An administrator's allow is refused first, whatever the remover was
+  # shown: that refusal stands however the entry changes.
+  defp deletable(entry, which, marked?) do
+    with :ok <- unmarked(entry, marked?), do: as_shown(entry, which)
+  end
 
-  defp deletable(%{effect: "allow", kind: "identifier", value: value}, _which, marked?),
+  defp unmarked(%{effect: "allow", kind: "identifier", value: value}, marked?),
     do: if(marked?.({"identifier", value}), do: {:error, :platform_admin}, else: :ok)
 
-  defp deletable(_entry, _which, _marked?), do: :ok
+  defp unmarked(_entry, _marked?), do: :ok
+
+  defp as_shown(%{status: status}, :request) when status != "requested",
+    do: {:error, :not_a_request}
+
+  defp as_shown(%{effect: effect}, {:effect, shown}) when effect != shown, do: {:error, :changed}
+  defp as_shown(_entry, _which), do: :ok
 
   # `write` in one transaction under the administrators' lock, given
   # whether a person carries the mark. A store that cannot answer refuses
@@ -258,7 +267,7 @@ defmodule Sanctum.Door.Store do
 
   @doc """
   Approve (`:allow`) or drop (`:reject`) a request. A rejection is a
-  removal (`remove/2`), whose transaction reads the entry and finds it
+  removal (`remove/3`), whose transaction reads the entry and finds it
   still a request.
   """
   @spec resolve(Prima.Instance.t(), String.t(), :allow | :reject, String.t() | nil) ::

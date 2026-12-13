@@ -192,7 +192,7 @@ defmodule PrismWeb.WebhooksLiveTest do
         "the list"
       )
 
-      {:ok, view: view, name: name}
+      {:ok, view: view, name: name, ctx: ctx}
     end
 
     test "names every header a delivery is checked by, beside the signature header",
@@ -212,19 +212,228 @@ defmodule PrismWeb.WebhooksLiveTest do
              ]
     end
 
-    test "Revoke asks in the command's words, and the actions stack at phone width",
-         %{view: view, name: name} do
+    test "Revoke asks in the owner's words and says what the owner answers, and the actions " <>
+           "stack at phone width",
+         %{view: view, name: name, ctx: ctx} do
       view
       |> element(~s(button[phx-click="ask_revoke"][phx-value-id="#{name}"]))
       |> render_click()
 
+      %{title: title, sentence: sentence} = Sanctum.Catalog.words("webhook.revoke")
+
       assert ask_card(view) == %{
-               title: "Revoke the webhook #{name}?",
-               sentence: "Its address stops accepting POSTs.",
+               title: "#{title} #{name}?",
+               sentence: sentence,
                label: "Revoke webhook"
              }
 
       assert has_element?(view, ~s([data-test="webhook-actions"].flex-col))
+
+      html = answer_ask(view)
+      assert html =~ "The webhook #{name} is revoked."
+      refute html =~ "Webhook revoked."
+      assert {:ok, hooks} = Sanctum.Webhook.list(ctx)
+      refute Enum.any?(hooks, &(&1.name == name))
+    end
+
+    test "a refused Revoke reads the list again: a webhook revoked meanwhile offers no Revoke",
+         %{view: view, name: name, ctx: ctx} do
+      render_click(view, "ask_revoke", %{"id" => name})
+      :ok = Sanctum.Webhook.revoke(ctx, name)
+
+      html = answer_ask(view)
+      refute html =~ "Failed to revoke:"
+      assert html =~ "not found"
+      refute has_element?(view, ~s(button[phx-click="ask_revoke"][phx-value-id="#{name}"]))
+    end
+
+    test "an edit that empties a replay header clears it, and sends nothing it did not change",
+         %{view: view, name: name, ctx: ctx} do
+      render_click(view, "edit", %{"id" => name})
+
+      view
+      |> form("#webhook-form", %{"idempotency_key_header" => ""})
+      |> render_submit()
+
+      refute :sys.get_state(view.pid).socket.assigns.form_error
+      assert {:ok, hook} = Sanctum.Webhook.get(ctx, name)
+      assert hook.idempotency_key_header in [nil, ""]
+      assert hook.timestamp_header == "x-cyfr-timestamp"
+      assert hook.function == "api#run"
+    end
+
+    test "a list that could not be read says so with the refusal's sentence, never that there are none",
+         %{view: view} do
+      Arca.Repo.query!("ALTER TABLE webhooks RENAME TO webhooks_unavailable")
+
+      # The page reads its list again; its process answers the render
+      # only after that read.
+      ExUnit.CaptureLog.capture_log(fn ->
+        send(view.pid, :load_data)
+        render(view)
+      end)
+
+      assert has_element?(
+               view,
+               ~s([data-test="webhooks-unread"]),
+               "Your webhooks could not be read: "
+             )
+
+      refute render(view) =~ "No webhooks created"
+    end
+  end
+
+  describe "an edit sends what the person changed, as they wrote it" do
+    setup %{conn: conn} do
+      user = test_user()
+      conn = log_in_user(conn, user)
+
+      ctx = %{
+        Sanctum.TestContext.local()
+        | athanor_id: seated_athanor().id,
+          user_id: user.user_id
+      }
+
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{name: "edited-target", version: "0.1.0", description: "webhook target"},
+          unit_files: @wit
+        )
+
+      name = "edited-hook-#{System.unique_integer([:positive])}"
+
+      {:ok, _} =
+        Sanctum.TestContext.create_webhook(ctx, %{
+          name: name,
+          target_ref: "r:local.edited-target",
+          function: "api#run",
+          timestamp_header: "x-cyfr-timestamp",
+          idempotency_key_header: "x-cyfr-delivery",
+          description: "before",
+          rate_limit: "100/1m",
+          args_template: %{"n" => 1}
+        })
+
+      {view, _html} = mount_athanor(conn, "/webhooks")
+
+      wait_until(
+        fn -> has_element?(view, ~s([data-test="webhook-headers"])) end,
+        2_000,
+        "the list"
+      )
+
+      {:ok, view: view, name: name, ctx: ctx}
+    end
+
+    test "a template's 1 written as 1.0 is a change, and lands as written",
+         %{view: view, ctx: ctx, name: name} do
+      render_click(view, "edit", %{"id" => name})
+
+      view
+      |> form("#webhook-form", %{"args_template" => ~s({"n":1.0}), "description" => "after"})
+      |> render_submit()
+
+      {:ok, hook} = Sanctum.Webhook.get(ctx, name)
+      assert hook.description == "after"
+      assert hook.args_template === %{"n" => 1.0}
+    end
+
+    test "fields changed elsewhere since the form opened are left as they now stand",
+         %{view: view, ctx: ctx, name: name} do
+      render_click(view, "edit", %{"id" => name})
+
+      {:ok, _} =
+        Sanctum.Webhook.update(ctx, name, %{
+          timestamp_header: "x-time",
+          rate_limit: "20/1m",
+          args_template: %{"other" => 2}
+        })
+
+      view |> form("#webhook-form", %{"description" => ""}) |> render_submit()
+
+      {:ok, hook} = Sanctum.Webhook.get(ctx, name)
+
+      assert {hook.description, hook.timestamp_header, hook.rate_limit, hook.args_template} ==
+               {"", "x-time", "20/1m", %{"other" => 2}}
+    end
+
+    test "accept replays, ticked when the form opened and left so, stays out of a description edit",
+         %{view: view, ctx: ctx, name: name} do
+      {:ok, _} =
+        Sanctum.Webhook.update(ctx, name, %{
+          timestamp_header: "",
+          idempotency_key_header: "",
+          replay_protection: "none"
+        })
+
+      send(view.pid, :load_data)
+      render(view)
+      render_click(view, "edit", %{"id" => name})
+      assert has_element?(view, "#webhook-form [name=accept_replays][checked]")
+
+      view |> form("#webhook-form", %{"description" => "only-this"}) |> render_submit()
+
+      assert {:ok, %{description: "only-this"}} = Sanctum.Webhook.get(ctx, name)
+
+      [input] =
+        for row <- Arca.Repo.all(Arca.Schemas.CallLog),
+            row.tool == "webhook" and row.action == "update",
+            do: row.input
+
+      refute input =~ "replay_protection"
+    end
+
+    test "accept replays ticked while both headers are cleared is sent, and the webhook saved",
+         %{view: view, ctx: ctx, name: name} do
+      render_click(view, "edit", %{"id" => name})
+      refute has_element?(view, "#webhook-form [name=accept_replays][checked]")
+
+      view
+      |> form("#webhook-form", %{
+        "timestamp_header" => "",
+        "idempotency_key_header" => "",
+        "accept_replays" => "on"
+      })
+      |> render_submit()
+
+      refute :sys.get_state(view.pid).socket.assigns.form_error
+      assert {:ok, hook} = Sanctum.Webhook.get(ctx, name)
+      assert hook.timestamp_header in [nil, ""] and hook.idempotency_key_header in [nil, ""]
+    end
+
+    test "accept replays unticked beside a description edit is a change: with no header to " <>
+           "refuse replays by, the form says so and saves nothing",
+         %{view: view, ctx: ctx, name: name} do
+      {:ok, _} =
+        Sanctum.Webhook.update(ctx, name, %{
+          timestamp_header: "",
+          idempotency_key_header: "",
+          replay_protection: "none"
+        })
+
+      send(view.pid, :load_data)
+      render(view)
+      render_click(view, "edit", %{"id" => name})
+      assert has_element?(view, "#webhook-form [name=accept_replays][checked]")
+
+      params = %{
+        "description" => "new description",
+        "args_template" => ~s({"n":1}),
+        "target_ref" => "r:local.edited-target",
+        "function" => "api#run",
+        "rate_limit" => "100/1m",
+        "timestamp_header" => "",
+        "idempotency_key_header" => ""
+      }
+
+      render_change(view, "form_changed", params)
+      refute has_element?(view, "#webhook-form [name=accept_replays][checked]")
+      render_submit(view, "submit", params)
+
+      assert has_element?(view, "#webhook-form .text-red-400", "replays")
+      assert {:ok, %{description: "before"}} = Sanctum.Webhook.get(ctx, name)
     end
   end
 end

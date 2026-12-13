@@ -154,51 +154,92 @@ defmodule Sanctum.Door do
   That is the difference between closing a door and denying a person
   (`Sanctum.Tenancy.Users.deny/2`, which does both).
 
-  Returns the number of people ejected. Rare and operator-triggered, so the
-  full walk is affordable; it is called from a task so a door verb answers
-  without waiting.
+  Answers what the walk did, each part of it:
+
+    * `signed_out`, how many people this walk ended a live session or a
+      key of, a person it had nothing left to take from not among them;
+    * `failed`, each person whose sign-out did not all happen, by id: with
+      the store's refusal when their sessions could not be ended, or
+      `{:keys_kept, sessions, refusal}` when their keys could not be
+      retired after `sessions` live sessions of theirs were (a person
+      whose sessions ended is among `signed_out` too);
+    * `unchecked`, how many people the door could not be asked about,
+      who stay signed in until it is asked again;
+    * `unread`, whether a page of the people could not be read, so the
+      people after it were not asked about either and how many they are
+      is not known.
+
+  Rare and operator-triggered, so the full walk is affordable.
   """
-  @spec reconcile(Prima.Instance.t()) :: {:ok, non_neg_integer()}
+  @spec reconcile(Prima.Instance.t()) ::
+          {:ok,
+           %{
+             signed_out: non_neg_integer(),
+             failed: [{String.t(), term()}],
+             unchecked: non_neg_integer(),
+             unread: boolean()
+           }}
   def reconcile(instance) do
-    {:ok, eject_refused(instance, nil, 0)}
+    {:ok, eject_refused(instance, nil, %{signed_out: 0, failed: [], unchecked: 0, unread: false})}
   end
 
   # In id order, each page after the last person the previous one visited,
   # ejected or not: a sign-in during the walk changes no one's place in it.
-  defp eject_refused(instance, after_id, ejected) do
+  defp eject_refused(instance, after_id, walked) do
     case Sanctum.Tenancy.Users.list_by_id(instance, limit: @page, after: after_id) do
       {:ok, []} ->
-        ejected
+        walked
 
       {:ok, users} ->
-        ejected = ejected + Enum.count(users, &eject_if_refused(instance, &1))
+        walked = Enum.reduce(users, walked, &tally(&2, eject_if_refused(instance, &1)))
 
         # A page short of the limit is the last one; anything else and the
         # walk continues, because ejecting does not remove the rows.
         if length(users) < @page,
-          do: ejected,
-          else: eject_refused(instance, List.last(users).id, ejected)
+          do: walked,
+          else: eject_refused(instance, List.last(users).id, walked)
 
       # An outage is not a refusal: the people not yet asked about stay
-      # admitted, and the next reconcile asks again.
+      # admitted, the next reconcile asks again, and the answer says that
+      # they were not asked, how many not being known.
       {:error, _unanswered} ->
         Logger.warning(
           "[Sanctum.Door] the people after #{inspect(after_id)} could not be read " <>
             "(the store did not answer) — leaving them admitted"
         )
 
-        ejected
+        %{walked | unread: true}
     end
   end
 
+  defp tally(walked, :signed_out), do: %{walked | signed_out: walked.signed_out + 1}
+  defp tally(walked, :unchecked), do: %{walked | unchecked: walked.unchecked + 1}
+
+  defp tally(walked, {:failed, user_id, {:keys_kept, sessions, _refused} = reason})
+       when sessions > 0,
+       do: %{
+         walked
+         | signed_out: walked.signed_out + 1,
+           failed: walked.failed ++ [{user_id, reason}]
+       }
+
+  defp tally(walked, {:failed, user_id, reason}),
+    do: %{walked | failed: walked.failed ++ [{user_id, reason}]}
+
+  defp tally(walked, :untouched), do: walked
+
+  # A person the door would refuse now loses what it issued them; they are
+  # signed out when this ended a live session or a key of theirs. A
+  # revocation the store refused is said, never counted, and so is the
+  # half of one that did happen.
   defp eject_if_refused(instance, user) do
     case admit_person(instance, user) do
       {:ok, :allowed} ->
-        false
+        :untouched
 
       # An outage is not a refusal. Ejecting on one would take every
-      # session and key on the server the first time the store blinked,
-      # and nothing here would say why. The walk leaves them and the next
+      # session and key on the server the first time the store blinked.
+      # The walk leaves them, counts them as not checked, and the next
       # reconcile asks again.
       {:error, :unavailable} ->
         Logger.warning(
@@ -206,14 +247,35 @@ defmodule Sanctum.Door do
             "answer) — leaving them admitted"
         )
 
-        false
+        :unchecked
 
       {:error, reason} ->
         Logger.info("[Sanctum.Door] #{user.id} no longer admitted (#{reason}) — ejecting")
-        Sanctum.Session.revoke_all_for_user(instance, user.id)
-        Sanctum.ApiKey.revoke_all_created_by(instance, user.id)
-        true
+        eject(instance, user)
     end
+  end
+
+  # Sessions first, then keys: two writes, each said for what it did.
+  defp eject(instance, user) do
+    with {:ok, sessions} <-
+           refused_as(Sanctum.Session.revoke_all_for_user(instance, user.id), user),
+         {:ok, keys} <-
+           refused_as(Sanctum.ApiKey.revoke_all_created_by(instance, user.id), user, sessions) do
+      if sessions + keys > 0, do: :signed_out, else: :untouched
+    end
+  end
+
+  defp refused_as(revoked, user, sessions \\ nil)
+  defp refused_as({:ok, count}, _user, _sessions), do: {:ok, count}
+
+  defp refused_as({:error, refused}, user, nil) do
+    Logger.error("[Sanctum.Door] #{user.id} could not be signed out: #{inspect(refused)}")
+    {:failed, user.id, refused}
+  end
+
+  defp refused_as({:error, refused}, user, sessions) do
+    Logger.error("[Sanctum.Door] #{user.id}'s API keys could not be retired: #{inspect(refused)}")
+    {:failed, user.id, {:keys_kept, sessions, refused}}
   end
 
   @doc """

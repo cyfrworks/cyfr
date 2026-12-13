@@ -23,7 +23,7 @@ defmodule Sanctum.Providers.Invitation do
   CYFR with no browser address shares its private address, which names
   this computer alone: the answer carries `local_only: true`, since the
   link opens nowhere else; otherwise it has no such key. `revoke` closes one still open, as its
-  issuer or the administrator; `list` answers every invitation to the
+  issuer or the administrator, and answers it with `message`, its sentence of what went; `list` answers every invitation to the
   administrator and the caller's own to anyone else, a private one with the
   `app_code` its installation shows. Each is a person's
   act: an API-key context is refused. An answer carries no null: an
@@ -75,7 +75,12 @@ defmodule Sanctum.Providers.Invitation do
           ],
           reduces_authority: true,
           kind: :write,
-          planes: [:external]
+          planes: [:external],
+          destroys: "invitation_id",
+          words: %{
+            title: "Revoke the invitation",
+            sentence: "Its link admits no one from now on."
+          }
         ),
         Operation.new("invitation", "list", "List invitations", [],
           kind: :read,
@@ -124,7 +129,11 @@ defmodule Sanctum.Providers.Invitation do
   def handle(%Context{} = ctx, %{"action" => "revoke", "invitation_id" => id})
       when is_binary(id) do
     with {:ok, invitation} <- Invitations.revoke(ctx, id) do
-      {:ok, %{invitation: render(invitation)}}
+      {:ok,
+       %{
+         invitation: render(invitation),
+         message: "#{invitation_named(invitation)} is revoked: its link admits no one."
+       }}
     end
   end
 
@@ -157,6 +166,9 @@ defmodule Sanctum.Providers.Invitation do
         false
     end
   end
+
+  defp invitation_named(%{name: name}) when is_binary(name), do: "The invitation for #{name}"
+  defp invitation_named(_unnamed), do: "The invitation"
 
   defp render(invitation), do: Map.update!(invitation, :expires_at, &DateTime.to_iso8601/1)
 end

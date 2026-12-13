@@ -142,7 +142,7 @@ defmodule OpusTest do
     {:ok, key_ctx} =
       Sanctum.Caller.establish(ctx.instance, {:api_key, raw}, client_ip: "127.0.0.1", via: :mcp)
 
-    :ok = Sanctum.ApiKey.revoke(issuer, "gone")
+    :ok = Sanctum.TestContext.revoke_key(issuer, "gone")
 
     assert {:error, :invalid_api_key} =
              Opus.run_root(key_ctx, "r:local.named:1.0.0", %{}, [])
