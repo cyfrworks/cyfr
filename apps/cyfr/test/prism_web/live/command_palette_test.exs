@@ -177,7 +177,7 @@ defmodule PrismWeb.CommandPaletteTest do
     item = ~s(#command-palette [phx-value-to="/?publisher=local&tincture_name=palette-bird"])
 
     assert view |> element(item) |> render() =~
-             ~r{<span class="min-w-0 flex-1 break-words"[^>]*>\s*palette-bird\s*</span>}
+             ~r{<span class="flex-1 truncate">\s*palette-bird\s*</span>}
 
     refute html =~ "flying between pipes"
     assert html =~ "Enter opens the first"
@@ -234,7 +234,7 @@ defmodule PrismWeb.CommandPaletteTest do
         ~s(#command-palette [phx-value-to="/?publisher=#{publisher}&tincture_name=twin-dash"])
 
       assert view |> element(item) |> render() =~
-               ~r{<span class="min-w-0 flex-1 break-words"[^>]*>\s*#{publisher}\.twin-dash\s*</span>}
+               ~r{<span class="flex-1 truncate">\s*#{publisher}\.twin-dash\s*</span>}
     end
   end
 
@@ -567,6 +567,10 @@ defmodule PrismWeb.CommandPaletteTest do
     view |> element("#command-palette input") |> render_keyup(%{"value" => "quill"})
 
     assert has_element?(view, row.(pair.id), name)
+
+    # A thread's name wraps whole, with its name as its title, since what
+    # tells two threads apart ends it; every other row keeps to one line.
+    assert has_element?(view, row.(pair.id) <> ~s( span.break-words[title="#{name}"]), name)
     refute render(view) =~ "A shared thread"
 
     for typed <- [Calendar.strftime(day, "%a"), words] do

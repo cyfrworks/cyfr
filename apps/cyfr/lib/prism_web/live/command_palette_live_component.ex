@@ -501,7 +501,15 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
                   phx-target={@myself}
                 >
                   <.icon name={item.icon} class="h-4 w-4 text-gray-500" />
-                  <span class="min-w-0 flex-1 break-words" title={item.label}>{item.label}</span>
+                  <%!-- A thread's name wraps whole: what tells two threads apart ends it. --%>
+                  <span
+                    :if={item.kind == :thread}
+                    class="min-w-0 flex-1 break-words"
+                    title={item.label}
+                  >
+                    {item.label}
+                  </span>
+                  <span :if={item.kind != :thread} class="flex-1 truncate">{item.label}</span>
                   <span class="text-xs text-gray-500 truncate">{item.hint}</span>
                   <span class="rounded bg-gray-800 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-gray-500">
                     {kind_label(item.kind)}
