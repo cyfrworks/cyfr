@@ -4716,13 +4716,23 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(view, "#prompt-editor textarea[name=content]")
 
       # A click into the textarea must not cancel: no cancel binding sits on
-      # an ancestor of the content — the backdrop is a sibling, and Escape
-      # is bound to the dialog's own root.
+      # an ancestor of the content — the backdrop is a sibling. Escape is
+      # the dialog's own cancel, which its hook answers with the editor's
+      # cancel (`data-cancel`), so the editor closes as its Cancel closes it.
       refute has_element?(view, "#prompt-editor[phx-click]")
       refute has_element?(view, "#prompt-editor [phx-click-away]")
-      assert has_element?(view, ~s(#prompt-editor[phx-keydown][phx-key="Escape"]))
+      assert has_element?(view, ~s(#prompt-editor[phx-hook="Sheet"]))
 
-      view |> element("#prompt-editor") |> render_keydown(%{"key" => "Escape"})
+      [cancel] =
+        view
+        |> element("#prompt-editor")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.attribute("data-cancel")
+
+      assert [["push", %{"event" => "editor_cancel_prompt"}]] = Jason.decode!(cancel)
+
+      view |> with_target("#aqua-agents") |> render_click("editor_cancel_prompt", %{})
       refute has_element?(view, "#prompt-editor")
     end
 
