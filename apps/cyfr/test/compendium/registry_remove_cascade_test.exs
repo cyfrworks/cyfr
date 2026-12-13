@@ -2,10 +2,11 @@
 # Copyright 2026 CYFR Works Inc.
 
 defmodule Compendium.RegistryRemoveCascadeTest do
-  # A person's uninstall of a name's last version (`Compendium.Registry.delete/5`)
-  # removes its schedules and feeds and disables its webhooks, while
-  # retaining vault entries; what it takes is read before the confirm and
-  # answered after it. An entry that only stops registering is
+  # A person's uninstall of a name's last version (`Compendium.Registry.delete/6`)
+  # removes its schedules and feeds and revokes its webhooks, while
+  # retaining vault entries; what it takes is read before the confirm
+  # (`entry.removal`), worded there, sent back by the delete, which takes
+  # only that, and answered after it. An entry that only stops registering is
   # `Compendium.RegistryRemoveTest`'s.
   use ExUnit.Case, async: false
 
@@ -48,7 +49,15 @@ defmodule Compendium.RegistryRemoveCascadeTest do
         destination: %{"hosts" => ["api.example.com"]}
       })
 
-    {:ok, _} = Compendium.Registry.delete(ctx, "cascade-target", "1.0.0", "local", "r")
+    {:ok, _} =
+      Compendium.Registry.delete(
+        ctx,
+        "cascade-target",
+        "1.0.0",
+        "local",
+        "r",
+        registry_shown(ctx, "r:local.cascade-target:1.0.0")
+      )
 
     # Vault entries are the operator's and outlive the reagent.
     assert {:ok, %{status: "active"}} =
@@ -59,7 +68,15 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     publish!(ctx, "cascade-hooked", "1.0.0")
     hook!(ctx, "cascade-hook", "r:local.cascade-hooked:1.0.0")
 
-    {:ok, _} = Compendium.Registry.delete(ctx, "cascade-hooked", "1.0.0", "local", "r")
+    {:ok, _} =
+      Compendium.Registry.delete(
+        ctx,
+        "cascade-hooked",
+        "1.0.0",
+        "local",
+        "r",
+        registry_shown(ctx, "r:local.cascade-hooked:1.0.0")
+      )
 
     {:ok, live} = Arca.WebhookStorage.list_webhooks(Sanctum.Context.actor(ctx))
 
@@ -86,7 +103,15 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     id = schedule.id
     :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.schedules(actor))
 
-    {:ok, _} = Compendium.Registry.delete(ctx, "cascade-timed", "1.0.0", "local", "r")
+    {:ok, _} =
+      Compendium.Registry.delete(
+        ctx,
+        "cascade-timed",
+        "1.0.0",
+        "local",
+        "r",
+        registry_shown(ctx, "r:local.cascade-timed:1.0.0")
+      )
 
     assert {:ok, %{status: "deleted"}} = Arca.CronSchedule.get(actor, id)
 
@@ -144,7 +169,7 @@ defmodule Compendium.RegistryRemoveCascadeTest do
              Enum.sort([schedule.id, feed.id, hook_id(ctx, "told-hook")])
 
     assert {:ok, %{status: "deleted", reference: ^ref, removed_with: removed}} =
-             Compendium.Providers.Entry.handle(ctx, %{"action" => "delete", "reference" => ref})
+             delete(ctx, ref, shown(ctx, ref))
 
     assert Enum.sort(removed) == related
     assert {:ok, %{status: "deleted"}} = Arca.CronSchedule.get(actor, schedule.id)
@@ -158,9 +183,7 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     ref = "r:local.cascade-alone:1.0.0"
 
     assert {:ok, %{last: true, related: []}} = Compendium.removal_preview(ctx, ref)
-
-    assert {:ok, %{removed_with: []}} =
-             Compendium.Providers.Entry.handle(ctx, %{"action" => "delete", "reference" => ref})
+    assert {:ok, %{removed_with: []}} = delete(ctx, ref, shown(ctx, ref))
   end
 
   test "removing one of several versions is named as taking nothing, and takes nothing",
@@ -173,7 +196,14 @@ defmodule Compendium.RegistryRemoveCascadeTest do
              Compendium.removal_preview(ctx, "r:local.cascade-multi:1.0.0")
 
     assert {:ok, %{removed_with: []}} =
-             Compendium.Registry.delete(ctx, "cascade-multi", "1.0.0", "local", "r")
+             Compendium.Registry.delete(
+               ctx,
+               "cascade-multi",
+               "1.0.0",
+               "local",
+               "r",
+               registry_shown(ctx, "r:local.cascade-multi:1.0.0")
+             )
 
     {:ok, live} = Arca.WebhookStorage.list_webhooks(Sanctum.Context.actor(ctx))
     assert Enum.any?(live, &(&1.name == "cascade-multi-hook"))
@@ -184,7 +214,16 @@ defmodule Compendium.RegistryRemoveCascadeTest do
       publish!(ctx, "cascade-feed", "1.0.0")
 
       feed = feed!(ctx, "cascade-feed")
-      {:ok, _} = Compendium.Registry.delete(ctx, "cascade-feed", "1.0.0", "local", "r")
+
+      {:ok, _} =
+        Compendium.Registry.delete(
+          ctx,
+          "cascade-feed",
+          "1.0.0",
+          "local",
+          "r",
+          registry_shown(ctx, "r:local.cascade-feed:1.0.0")
+        )
 
       assert {:error, :not_found} =
                Arca.CronSchedule.get_feed(Sanctum.Context.actor(ctx), feed.id)
@@ -206,7 +245,14 @@ defmodule Compendium.RegistryRemoveCascadeTest do
       log =
         ExUnit.CaptureLog.capture_log(fn ->
           assert {:ok, _} =
-                   Compendium.Registry.delete(ctx, "cascade-fenced", "1.0.0", "local", "r")
+                   Compendium.Registry.delete(
+                     ctx,
+                     "cascade-fenced",
+                     "1.0.0",
+                     "local",
+                     "r",
+                     registry_shown(ctx, "r:local.cascade-fenced:1.0.0")
+                   )
         end)
 
       assert log =~ "registration #{feed.id} was not removed: not_owner"
@@ -301,7 +347,15 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     publish!(ctx, "cascade-b", "1.0.0")
     hook!(ctx, "cascade-b-hook", "r:local.cascade-b:1.0.0")
 
-    {:ok, _} = Compendium.Registry.delete(ctx, "cascade-a", "1.0.0", "local", "r")
+    {:ok, _} =
+      Compendium.Registry.delete(
+        ctx,
+        "cascade-a",
+        "1.0.0",
+        "local",
+        "r",
+        registry_shown(ctx, "r:local.cascade-a:1.0.0")
+      )
 
     {:ok, live} = Arca.WebhookStorage.list_webhooks(Sanctum.Context.actor(ctx))
     assert Enum.any?(live, &(&1.name == "cascade-b-hook"))
@@ -336,7 +390,15 @@ defmodule Compendium.RegistryRemoveCascadeTest do
 
     {:ok, _} = Compendium.Registry.register_from_arca(ctx, tincture)
 
-    {:ok, _} = Compendium.Registry.delete(ctx, "cascade-twin", "1.0.0", "local", "r")
+    {:ok, _} =
+      Compendium.Registry.delete(
+        ctx,
+        "cascade-twin",
+        "1.0.0",
+        "local",
+        "r",
+        registry_shown(ctx, "r:local.cascade-twin:1.0.0")
+      )
 
     assert {:error, :not_found} =
              Compendium.Registry.get(ctx, "cascade-twin", "1.0.0", "local", "r")
@@ -365,8 +427,7 @@ defmodule Compendium.RegistryRemoveCascadeTest do
 
     assert id == first.id
 
-    assert {:ok, %{removed_with: ^expected}} =
-             Compendium.Providers.Entry.handle(ctx, %{"action" => "delete", "reference" => ref})
+    assert {:ok, %{removed_with: ^expected}} = delete(ctx, ref, shown(ctx, ref))
 
     assert {:error, :not_found} = Arca.CronSchedule.get_feed(actor, first.id)
   end
@@ -379,14 +440,11 @@ defmodule Compendium.RegistryRemoveCascadeTest do
       publish!(ctx, "first", "1.0.0")
       publish!(ctx, "second", "1.0.0")
       row = schedule!(ctx, "before", "r:local.first")
+      card = shown(ctx, "r:local.first:1.0.0")
+      assert card["registrations"] == [row.id]
 
       {late, worker} =
-        held_at_first_read("cron_schedules", fn ->
-          Compendium.Providers.Entry.handle(ctx, %{
-            "action" => "delete",
-            "reference" => "r:local.first:1.0.0"
-          })
-        end)
+        held_at_first_read("cron_schedules", fn -> delete(ctx, "r:local.first:1.0.0", card) end)
 
       attrs =
         case unquote(change) do
@@ -428,14 +486,11 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     publish!(ctx, "first", "1.0.0")
     publish!(ctx, "second", "1.0.0")
     hook!(ctx, "moving", "r:local.first")
+    card = shown(ctx, "r:local.first:1.0.0")
+    assert card["registrations"] == [hook_id(ctx, "moving")]
 
     {late, worker} =
-      held_at_first_read("webhooks", fn ->
-        Compendium.Providers.Entry.handle(ctx, %{
-          "action" => "delete",
-          "reference" => "r:local.first:1.0.0"
-        })
-      end)
+      held_at_first_read("webhooks", fn -> delete(ctx, "r:local.first:1.0.0", card) end)
 
     assert {:ok, %{target_ref: "r:local.second"}} =
              Sanctum.Webhook.update(ctx, "moving", %{target_ref: "r:local.second"})
@@ -453,6 +508,12 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     %{"registrations" => Enum.map(related, & &1.id), "answers" => last}
   end
 
+  # The same, as the registry's delete takes it.
+  defp registry_shown(ctx, ref) do
+    %{"registrations" => ids, "answers" => answers} = shown(ctx, ref)
+    %{registrations: ids, answers: answers}
+  end
+
   defp delete(ctx, ref, shown) do
     Compendium.Providers.Entry.handle(ctx, %{
       "action" => "delete",
@@ -460,6 +521,111 @@ defmodule Compendium.RegistryRemoveCascadeTest do
       "shown" => shown
     })
   end
+
+  # One contract for every caller: a delete names what it was shown, and
+  # one that names nothing is refused before anything goes.
+  test "a delete that sends no shown is refused, and nothing goes", %{ctx: ctx} do
+    publish!(ctx, "first", "1.0.0")
+    row = schedule!(ctx, "nightly", "r:local.first")
+
+    assert {:error, %Prima.Refusal{reason: {:invalid_argument, message}}} =
+             Sanctum.Gate.call_external("entry", ctx, %{
+               "action" => "delete",
+               "reference" => "r:local.first:1.0.0"
+             })
+
+    assert message =~ "shown"
+    assert {:ok, _} = Compendium.Registry.get(ctx, "first", "1.0.0", "local", "r")
+
+    assert {:ok, %{status: "active"}} =
+             Arca.CronSchedule.get(Sanctum.Context.actor(ctx), row.id)
+  end
+
+  # What the page and `cyfr remove` show is the removal read's own
+  # sentences, worded as the store does it: a webhook is revoked and its
+  # name retired, never "turned off".
+  test "the removal read says what goes, a webhook revoked and its name not used again",
+       %{ctx: ctx} do
+    publish!(ctx, "first", "1.0.0")
+    row = schedule!(ctx, "nightly", "r:local.first")
+    hook!(ctx, "on-push", "r:local.first")
+    hook!(ctx, "on-pull", "r:local.first")
+
+    assert {:ok, %{last: true, related: related, sentences: sentences}} =
+             Sanctum.Gate.call_external("entry", ctx, %{
+               "action" => "removal",
+               "reference" => "r:local.first:1.0.0"
+             })
+
+    assert Enum.sort(Enum.map(related, & &1.id)) ==
+             Enum.sort([row.id, hook_id(ctx, "on-push"), hook_id(ctx, "on-pull")])
+
+    [deleted, revoked, answers] = sentences
+    assert deleted == "It is deleted from this athanor with its schedule nightly."
+
+    assert revoked =~
+             ~r/^Its webhook on-p[a-z]+ and webhook on-p[a-z]+ are revoked, and their names are not used again\.$/
+
+    assert answers == "The standing answers given for it in this athanor are forgotten."
+
+    publish!(ctx, "second", "1.0.0")
+    hook!(ctx, "lone", "r:local.second")
+
+    assert {:ok,
+            %{
+              sentences: [
+                _deleted,
+                "Its webhook lone is revoked, and its name is not used again.",
+                _
+              ]
+            }} =
+             Sanctum.Gate.call_external("entry", ctx, %{
+               "action" => "removal",
+               "reference" => "r:local.second:1.0.0"
+             })
+  end
+
+  # The preview asks the delete's own question first: a release that is
+  # not here, or one CYFR ships and will not delete, is refused as the
+  # delete refuses it, and nothing is promised as going.
+  test "the removal read of a release that is not here is refused as not found", %{ctx: ctx} do
+    assert {:error, {:not_found, "Entry", "r:local.absent:1.0.0"}} =
+             removal(ctx, "r:local.absent:1.0.0")
+  end
+
+  test "the removal read of a shipped release is the delete's refusal, and its webhook stays",
+       %{ctx: ctx} do
+    seed = Path.join(System.tmp_dir!(), "uninstall_seed_#{System.unique_integer([:positive])}")
+    on_exit(fn -> File.rm_rf!(seed) end)
+    Prima.Test.Env.put_app_env(:arca, :seed_path, seed)
+
+    Arca.Test.UnitFixtures.seed_entry!("r", "local", "bundled-tool", "1.0.0",
+      manifest: %{"version" => "1.0.0", "description" => "shipped"},
+      wasm: @wasm
+    )
+
+    dir = ["entries", "local", "r", "bundled-tool", "1.0.0"]
+    actor = Sanctum.Context.actor(ctx)
+    :ok = Arca.Overlay.pull_shipped(actor, dir)
+    {:ok, _} = Compendium.Registry.register_from_arca(ctx, dir)
+    hook!(ctx, "on-push", "r:local.bundled-tool")
+    ref = "r:local.bundled-tool:1.0.0"
+
+    assert {:error, refused} = removal(ctx, ref)
+
+    assert {:error, ^refused} =
+             Sanctum.Gate.call_external("entry", ctx, %{
+               "action" => "delete",
+               "reference" => ref,
+               "shown" => %{"registrations" => [], "answers" => true}
+             })
+
+    assert Sanctum.Refusals.render(refused) =~ "ships with the server and cannot be deleted"
+    assert {:ok, [%{name: "on-push"}]} = Arca.WebhookStorage.list_webhooks(actor)
+  end
+
+  defp removal(ctx, ref),
+    do: Sanctum.Gate.call_external("entry", ctx, %{"action" => "removal", "reference" => ref})
 
   # A confirm takes only the registrations its card showed: one made
   # between the card and the confirm stays.
@@ -549,6 +715,7 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     publish!(ctx, "second", "1.0.0")
     actor = Sanctum.Context.actor(ctx)
     hook!(ctx, "late", "r:local.second")
+    card = shown(ctx, "r:local.first:1.0.0")
 
     {moving, writer} =
       held_at_first_read(~s(FROM "entries"), fn ->
@@ -556,12 +723,7 @@ defmodule Compendium.RegistryRemoveCascadeTest do
       end)
 
     {deletion, worker} =
-      held_at_first_read("webhooks", fn ->
-        Compendium.Providers.Entry.handle(ctx, %{
-          "action" => "delete",
-          "reference" => "r:local.first:1.0.0"
-        })
-      end)
+      held_at_first_read("webhooks", fn -> delete(ctx, "r:local.first:1.0.0", card) end)
 
     assert {:error, :not_found} = Compendium.Registry.get(ctx, "first", "1.0.0", "local", "r")
     send(writer, :continue)

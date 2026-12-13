@@ -49,6 +49,9 @@ defmodule Compendium.FacadeTest do
     # than a widened export of its builds client.
     builds_pool: 1,
     canvas_versions: 2,
+    # Whether a build compiles an entry: Builds' picker offers only those
+    # (`Compendium.Builds.compiles?/2`).
+    compiles?: 2,
     complete_registry: 2,
     desktop_card: 4,
     desktop_link: 3,

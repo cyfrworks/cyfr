@@ -7,11 +7,12 @@ defmodule Prima.Links do
   addresses, and what an address is to this CYFR.
 
   `places/1` splits a text into words at Unicode's `White_Space` characters
-  (U+FEFF is not one). A word loses a leading run of `(`, `[`, `<`, `"`
+  (U+FEFF is not one) and at a backslash, which a browser reads as a slash,
+  so a link ends where one stands and its authority reads one way. A word loses a leading run of `(`, `[`, `<`, `"`
   and `'` and a trailing run of `.`, `,`, `;`, `:`, `!`, `?`, `)`, `]`,
   `>`, `"` and `'`; what remains is a link when it begins `http://` or
-  `https://` in any case, passes `address?/1`, and holds no userinfo and
-  no backslash, so no authority reads two ways. Links come in order, a
+  `https://` in any case, passes `address?/1`, and holds no userinfo, so
+  no authority reads two ways. Links come in order, a
   repeated one at each place, each with its place in the text, counted in
   UTF-16 code units as a page's JavaScript counts a string; `of/1` is
   their addresses alone.
@@ -33,6 +34,9 @@ defmodule Prima.Links do
   # is not one.
   @word ~r/[^\x{0009}-\x{000D}\x{0020}\x{0085}\x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}]+/u
   @leading ~r/\A[(\[<"']+/
+  # A backslash ends a link and never starts one: a word is cut at its
+  # first, after its leading punctuation is stripped.
+  @after_backslash ~r/\\.*\z/s
   @trailing ~r/[.,;:!?)\]>"']+\z/
   @scheme ~r/\Ahttps?:\/\//i
   # A host and port, after any userinfo, that read one way: a host,
@@ -88,7 +92,7 @@ defmodule Prima.Links do
         |> Enum.reduce({[], 0, 0}, fn [{at, length}], {places, byte, unit} ->
           word = binary_part(text, at, length)
           rest = Regex.replace(@leading, word, "")
-          link = Regex.replace(@trailing, rest, "")
+          link = Regex.replace(@trailing, Regex.replace(@after_backslash, rest, ""), "")
           start = at + byte_size(word) - byte_size(rest)
           unit = unit + units(binary_part(text, byte, start - byte))
 
@@ -112,8 +116,7 @@ defmodule Prima.Links do
   end
 
   defp link?(word) do
-    Regex.match?(@scheme, word) and address?(word) and not String.contains?(word, "\\") and
-      URI.parse(word).userinfo == nil
+    Regex.match?(@scheme, word) and address?(word) and URI.parse(word).userinfo == nil
   end
 
   @doc """

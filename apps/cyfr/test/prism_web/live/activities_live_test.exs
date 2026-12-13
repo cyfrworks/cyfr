@@ -223,6 +223,52 @@ defmodule PrismWeb.ActivitiesLiveTest do
     assert html =~ decision.call_id
   end
 
+  test "?id=req_… of a request whose row is past the first page shows its detail",
+       %{conn: conn} do
+    ctx = athanor_context()
+    earlier = DateTime.add(DateTime.utc_now(), -3600, :second)
+    decision = decision(ctx, tool: "execution", action: "run", inserted_at: earlier)
+    :ok = Sanctum.Decisions.open(ctx, decision, %{input: %{"reference" => "page-three"}})
+
+    # 110 newer requests put its row on the third page of 50.
+    for _ <- 1..110 do
+      other = %{ctx | request_id: Prima.UUID7.request_id()}
+      :ok = Sanctum.Decisions.open(other, decision(other, tool: "execution", action: "run"), %{})
+    end
+
+    {view, _html} = mount_athanor(conn, "/activities?id=#{ctx.request_id}")
+    html = settled_render(view)
+
+    refute has_element?(view, ~s(tr[phx-value-id="#{ctx.request_id}"]))
+    assert html =~ "Decisions (1)"
+    assert html =~ decision.call_id
+    assert html =~ "page-three"
+  end
+
+  test "a request shown off the list stays open across a refresh, and the list never calls itself empty above it",
+       %{conn: conn} do
+    ctx = athanor_context()
+    decision = decision(ctx, tool: "execution", action: "run")
+    :ok = Sanctum.Decisions.open(ctx, decision, %{input: %{"reference" => "kept-open"}})
+
+    # The source filter leaves its row, and every other, off the list.
+    {view, _html} = mount_athanor(conn, "/activities?id=#{ctx.request_id}&source=tincture")
+    settled_render(view)
+    assert has_element?(view, "#activity-focus", "kept-open")
+    refute render(view) =~ "No activity yet."
+
+    send(view.pid, :do_refresh)
+    settled_render(view)
+    assert has_element?(view, "#activity-focus", "kept-open")
+    refute render(view) =~ "No activity yet."
+
+    # Closed, it stays closed through the next refresh.
+    view |> element("#activity-focus button", "Close") |> render_click()
+    send(view.pid, :do_refresh)
+    settled_render(view)
+    refute has_element?(view, "#activity-focus")
+  end
+
   # An execution row of another athanor under `request_id`, written as the
   # store holds it: nobody is seated there to start a run.
   defp foreign_execution!(athanor_id, request_id) do

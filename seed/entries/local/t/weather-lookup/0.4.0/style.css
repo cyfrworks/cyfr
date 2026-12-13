@@ -158,6 +158,9 @@ body {
 
 #city-input {
   flex: 1;
+  /* An input keeps its own width otherwise, and pushes the button out of a
+     phone's card. */
+  min-width: 0;
   background: rgba(255, 255, 255, 0.1);
   border: 1px solid rgba(255, 255, 255, 0.2);
   border-radius: var(--radius-sm);
@@ -180,6 +183,7 @@ body {
 }
 
 #search-btn {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 6px;

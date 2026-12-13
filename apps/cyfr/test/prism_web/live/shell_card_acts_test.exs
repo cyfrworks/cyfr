@@ -145,6 +145,7 @@ defmodule PrismWeb.ShellCardActsTest do
         opening: %{
           id: Prima.UUID7.generate_id("msg"),
           author: actor.user_id,
+          sent_by: "person",
           content: "Work",
           payload: %{"ask" => "Work"}
         },
@@ -640,6 +641,7 @@ defmodule PrismWeb.ShellCardActsTest do
           opening: %{
             id: Prima.UUID7.generate_id("msg"),
             author: actor.user_id,
+            sent_by: "person",
             content: "Elsewhere",
             payload: %{"ask" => "Elsewhere"}
           },

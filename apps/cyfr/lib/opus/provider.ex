@@ -259,6 +259,22 @@ defmodule Opus.Provider do
     end
   end
 
+  # A turn's empty listing says what emptied it, the turn read again with
+  # no filter: a model reading a bare empty list reports that no run
+  # exists anywhere, and one told "no runs" while a filter hid them
+  # reports that the turn started none.
+  defp turn_note(ctx, {:turn, _turn} = chain, []) do
+    with {:ok, any} <- Record.list(ctx, limit: 1, status: :all, chain: chain) do
+      {:ok,
+       if(any == [],
+         do: "No runs in this turn",
+         else: "This turn has runs, and none match the status and limit asked"
+       )}
+    end
+  end
+
+  defp turn_note(_ctx, _chain, _records), do: {:ok, nil}
+
   # A run with no duration yet, one still open, reads "-" as the
   # Executions list's column does, never "0ms".
   defp duration(ms) when is_integer(ms), do: "#{ms}ms"
@@ -484,7 +500,10 @@ defmodule Opus.Provider do
             resource_schemes: ["opus"]
           )
         ],
-        description: "Run reagents' functions and manage their runs",
+        description:
+          "Run reagents' functions and manage their runs. A call from a turn lists, reads and " <>
+            "cancels only that turn's runs and what they started, and a call from a reagent run " <>
+            "only its own chain's: the person's other runs are on their Executions page.",
         title: "Execution"
       )
     ]
@@ -618,7 +637,8 @@ defmodule Opus.Provider do
     # does; a row outside the caller's chain is never read.
     with {:ok, chain} <- list_chain(ctx, args),
          {:ok, records} <-
-           Record.list(ctx, limit: limit, status: status_filter, chain: chain) do
+           Record.list(ctx, limit: limit, status: status_filter, chain: chain),
+         {:ok, note} <- turn_note(ctx, chain, records) do
       executions =
         Enum.map(records, fn record ->
           %{
@@ -636,7 +656,8 @@ defmodule Opus.Provider do
           }
         end)
 
-      {:ok, %{executions: executions, count: length(executions), user_id: ctx.user_id}}
+      result = %{executions: executions, count: length(executions), user_id: ctx.user_id}
+      {:ok, if(note, do: Map.put(result, :note, note), else: result)}
     end
   end
 

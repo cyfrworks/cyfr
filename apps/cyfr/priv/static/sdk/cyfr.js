@@ -212,6 +212,7 @@
     };
   }
   var WORD = /[^\t\n\v\f\r \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]+/g;
+  var AFTER_BACKSLASH = /\\[\s\S]*$/;
   var LEADING = /^[([<"']+/;
   var TRAILING = /[.,;:!?)\]>"']+$/;
   var LINK = /^https?:\/\/((?:\[[^\]/]*\]|[^:[\]/?#@]+)(?::[0-9]*)?)(?:[/?#]|$)/i;
@@ -224,8 +225,8 @@
       const [word] = match;
       const { index } = match;
       const lead = (_b = (_a = word.match(LEADING)) == null ? void 0 : _a[0].length) != null ? _b : 0;
-      const url = word.slice(lead).replace(TRAILING, "");
-      if (url.includes("\\") || !LINK.test(url)) continue;
+      const url = word.slice(lead).replace(AFTER_BACKSLASH, "").replace(TRAILING, "");
+      if (!LINK.test(url)) continue;
       const start = index + lead;
       found.push(Object.freeze({ url, start, end: start + url.length }));
     }

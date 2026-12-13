@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// A flash fades after a few seconds, and is then dismissed the way a click
-// on it dismisses it: by running its own phx-click, which names the
+// An error stays until the person dismisses it: a refusal read too late is
+// no answer. Any other flash fades after a few seconds, and is then
+// dismissed the way a click on it dismisses it: by running its own phx-click, which names the
 // message it shows and asks the server to clear it while that message is
 // still the one shown. Removing the element alone would leave the
 // server's flash set, so the same message put again would change nothing
@@ -25,6 +26,7 @@ const FlashAutoHide = {
     clearTimeout(this.timer)
     this.click = this.el.getAttribute("phx-click")
     this.el.style.opacity = ""
+    if (this.el.getAttribute("data-kind") === "error") return
     this.timer = setTimeout(() => {
       this.el.style.opacity = "0"
       this.timer = setTimeout(() => this.js().exec(this.click), FADE_MS)
