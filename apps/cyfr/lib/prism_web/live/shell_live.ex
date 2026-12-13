@@ -1965,12 +1965,19 @@ defmodule PrismWeb.ShellLive do
 
   defp app_ask(socket, frame, decoded), do: socket |> drop_message() |> not_run(frame, decoded)
 
+  # The one class every request refused before the person is asked
+  # answers its frame: why it was refused (an offer missing, declined,
+  # an argument the declaration does not take) is the person's to read,
+  # never a fact the frame learns about their data.
+  @refused_unasked "invalid_argument"
+
   # A frame asked the person for one of their own acts: the Compendium
   # reads it as a call with CYFR's preview of it, and the system layer
   # asks the person above every frame, naming the frame. Nothing runs here
   # until they decide. One request of a frame waits at a time; another
   # meanwhile is cancelled `busy`, and one the domain refuses is refused
-  # with its class, the person never asked.
+  # with one class whatever the cause (`@refused_unasked`), the person
+  # never asked.
   defp request(socket, frame, %{"operation" => operation, "args" => args} = request) do
     call = request["call"]
 
@@ -1982,7 +1989,7 @@ defmodule PrismWeb.ShellLive do
            {:ok, ctx} <- framed(socket.assigns.context, frame) do
         ask_person(socket, frame, call, ask, ctx)
       else
-        {:error, reason} -> unasked(socket, frame, call, "refused", refusal_class(reason))
+        {:error, _reason} -> unasked(socket, frame, call, "refused", @refused_unasked)
       end
     end
   end
@@ -2008,6 +2015,8 @@ defmodule PrismWeb.ShellLive do
         operation: ask.operation,
         tool: ask.tool,
         args: ask.args,
+        bound: ask.bound,
+        described: ask.described,
         preview: Prima.Confirmation.Preview.encode(ask.preview),
         asker: asker(socket, frame),
         request: id,

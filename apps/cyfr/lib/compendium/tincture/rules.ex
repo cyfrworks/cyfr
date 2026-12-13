@@ -168,10 +168,16 @@ defmodule Compendium.Tincture.Rules do
   # each asks for the person's confirmation: a reagent's questions and
   # standing answers, which a frame's request would show the person on
   # CYFR's generic card as a raw preview whose standing answer reads as a
-  # digest; a device's removal; a vault entry's deletion; and turning on
-  # Aqua's browser. The person makes each on CYFR's own pages.
+  # digest; a device's removal; a vault entry's deletion; turning on
+  # Aqua's browser; and every act whose answer is a one-time value or a
+  # link the person must open (registry push tokens, the registry's sync,
+  # a publisher's claim, verification and appeal, a confirmation's
+  # request, an account's connection to the vault), which a generic
+  # request would drop. The person makes each on CYFR's own pages.
   @frames_refused ~w(question.answer question.set question.forget browser.turn_on
-                     vault.delete pairing.remove)
+                     vault.delete pairing.remove registry.tokens_issue registry.sync
+                     registry.claim_publisher registry.verify_publisher registry.appeal
+                     confirmation.request vault.authorize)
 
   # The person's own acts: each tool only an agent asks for, which binds
   # or ends a feed, schedules or rearranges the screen, and, beside them,
@@ -808,11 +814,7 @@ defmodule Compendium.Tincture.Rules do
   defp askable(declared, operation, where) do
     cond do
       operation in @frames_refused ->
-        refuse(
-          "#{where}, which no frame asks for: a reagent's questions and standing answers, " <>
-            "a device's removal, a vault entry's deletion and Aqua's browser are the " <>
-            "person's own, on CYFR's pages"
-        )
+        refuse("#{where}, which no frame asks for: the person does it on CYFR's own page")
 
       declared.scope == :platform or declared.permission == :admin ->
         refuse("#{where}, which is an administrator's")
