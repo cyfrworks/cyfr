@@ -1656,9 +1656,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
     {:ok, _} = Aqua.Tape.resume(me, paused)
   end
 
-  # Today's pointer to `workspace` reads `state`.
-  defp pointer(workspace, state),
-    do: ~s([id$="-state"][data-state="#{state}"])
+  # Today's pointer to the one workspace thread reads `state`.
+  defp pointer(state), do: ~s([id$="-state"][data-state="#{state}"])
 
   test "a workspace turn paused on an unknown outcome reads Stopped in the list and on " <>
          "today's pointer, with no other row landing",
@@ -1669,12 +1668,12 @@ defmodule PrismWeb.AquaPanelLiveTest do
     {panel, _html} = open_panel(desktop!(conn))
     pane = child!(panel, "aqua-panel-pane")
     wait_until(fn -> has_element?(panel, row_state(workspace), "Working") end)
-    wait_until(fn -> has_element?(pane, pointer(workspace, "open"), "Working") end)
+    wait_until(fn -> has_element?(pane, pointer("open"), "Working") end)
 
     paused!(me, turn)
 
     wait_until(fn -> has_element?(panel, row_state(workspace), "Stopped") end, 1_500)
-    wait_until(fn -> has_element?(pane, pointer(workspace, "stopped"), "Stopped") end, 1_500)
+    wait_until(fn -> has_element?(pane, pointer("stopped"), "Stopped") end, 1_500)
 
     Cyfr.Test.Sandbox.end_views()
   end
@@ -1687,12 +1686,12 @@ defmodule PrismWeb.AquaPanelLiveTest do
     {panel, _html} = open_panel(desktop!(conn))
     pane = child!(panel, "aqua-panel-pane")
     wait_until(fn -> has_element?(panel, row_state(workspace), "Stopped") end)
-    wait_until(fn -> has_element?(pane, pointer(workspace, "stopped"), "Stopped") end)
+    wait_until(fn -> has_element?(pane, pointer("stopped"), "Stopped") end)
 
     resumed!(me, paused, [panel, pane])
 
     wait_until(fn -> has_element?(panel, row_state(workspace), "Working") end, 1_500)
-    wait_until(fn -> has_element?(pane, pointer(workspace, "open"), "Working") end, 1_500)
+    wait_until(fn -> has_element?(pane, pointer("open"), "Working") end, 1_500)
 
     Cyfr.Test.Sandbox.end_views()
   end
