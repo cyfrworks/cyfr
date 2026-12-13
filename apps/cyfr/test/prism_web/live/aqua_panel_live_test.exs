@@ -1756,27 +1756,20 @@ defmodule PrismWeb.AquaPanelLiveTest do
     assert has_element?(panel, "#aqua-panel-sheet")
     for side <- ~w(data-x data-y data-w data-h), do: assert(sheet_attr(panel, side) == nil)
 
-    # The panel takes no `place`: sent, it stops the view.
-    Process.flag(:trap_exit, true)
-    ref = Process.monitor(panel.pid)
+    # The panel takes no `place`: sent, it is an event no clause of the
+    # panel's handles, and nothing is kept of it across the next reload.
+    place = %{"x" => 120, "y" => 90, "w" => 420, "h" => 480, "vw" => 1440, "vh" => 900}
 
     log =
-      ExUnit.CaptureLog.capture_log([level: :error], fn ->
-        catch_exit(
-          render_hook(panel, "place", %{
-            "x" => 120,
-            "y" => 90,
-            "w" => 420,
-            "h" => 480,
-            "vw" => 1440,
-            "vh" => 900
-          })
-        )
-
-        assert_receive {:DOWN, ^ref, :process, _pid, _reason}, 5_000
+      ExUnit.CaptureLog.capture_log([level: :warning], fn ->
+        render_hook(panel, "place", place)
       end)
 
-    assert log =~ "PrismWeb.AquaPanelLive.handle_event/3"
+    assert log =~ ~s(PrismWeb.AquaPanelLive: unhandled event "place")
+
+    panel = child!(desktop!(conn), "aqua-panel")
+    assert has_element?(panel, "#aqua-panel-sheet")
+    for side <- ~w(data-x data-y data-w data-h), do: assert(sheet_attr(panel, side) == nil)
 
     Cyfr.Test.Sandbox.end_views()
   end
