@@ -5061,7 +5061,6 @@ defmodule Aqua.CrewTest do
       {:ok, _} =
         Sanctum.SharedThreads.post(Instances.a(), other.user.id, dm.id, "private-bird-312")
 
-      beside = %{"shared_thread_id" => board.id, "title" => "Bo studio"}
       switch!(board, ctx.user_id)
       shared_sent!(ctx, board, %{seq: 2, revision: 2})
       quiet!(board.id)
