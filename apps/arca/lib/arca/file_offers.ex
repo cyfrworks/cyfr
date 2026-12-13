@@ -487,7 +487,6 @@ defmodule Arca.FileOffers do
   `{:error, :not_found}` or `{:error, {:not_offered, status}}` otherwise.
   """
   @spec decline(Prima.Actor.t(), String.t()) :: :ok | {:error, term()}
-  # arca:unscoped-ok a person's incoming offers cross senders' athanors and are addressed by person
   def decline(%Prima.Actor{user_id: user_id} = actor, offer_id)
       when is_binary(user_id) and user_id != "" and is_binary(offer_id) do
     Arca.Repo.Errors.on_file(actor, "Arca.FileOffers.decline", fn ->
@@ -1139,7 +1138,6 @@ defmodule Arca.FileOffers do
   # sender's snapshot, held to each row's digest, and written into the
   # recipient's custody under this acceptance's `attempt`. Nothing is
   # copied unless every file can be.
-  # arca:unscoped-ok an accepted offer's bytes cross from the sender's snapshot into the recipient's custody, under the offer row
   defp custody(actor, rows, attempt) do
     with {:ok, contents} <- read_snapshot(actor.instance, rows) do
       copied =
