@@ -50,18 +50,9 @@ defmodule Compendium.OCI.Errors do
   def from_response(400, body, registry) do
     parsed = parse_errors(body)
 
-    message =
-      case parsed do
-        [%{"message" => msg} | _] when is_binary(msg) and msg != "" ->
-          Prima.Sanitizer.sanitize(msg)
-
-        _ ->
-          "Request refused by #{registry}"
-      end
-
     %__MODULE__{
       reason: :invalid_request,
-      message: message,
+      message: registry_words(parsed, "Request refused by #{registry}"),
       registry: registry,
       status: 400,
       detail: parsed
@@ -88,13 +79,18 @@ defmodule Compendium.OCI.Errors do
     }
   end
 
-  def from_response(404, _body, registry) do
+  # 404: what the registry says it does not hold, in its first error's
+  # message, masked as a 400's is; a body with no message is a bare
+  # "not found".
+  def from_response(404, body, registry) do
+    parsed = parse_errors(body)
+
     %__MODULE__{
       reason: :not_found,
-      message: "Resource not found on #{registry}",
+      message: registry_words(parsed, "Resource not found on #{registry}"),
       registry: registry,
       status: 404,
-      detail: nil
+      detail: parsed
     }
   end
 
@@ -195,6 +191,14 @@ defmodule Compendium.OCI.Errors do
       detail: parse_errors(body)
     }
   end
+
+  # The registry's own words, its first error's message, with any
+  # credential of a shape the platform issues redacted
+  # (`Prima.Sanitizer`); `otherwise` when it gave none.
+  defp registry_words([%{"message" => msg} | _], _otherwise) when is_binary(msg) and msg != "",
+    do: Prima.Sanitizer.sanitize(msg)
+
+  defp registry_words(_parsed, otherwise), do: otherwise
 
   @doc "Build an error for a connection failure."
   @spec connection_error(String.t(), term()) :: t()
