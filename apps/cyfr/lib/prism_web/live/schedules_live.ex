@@ -703,6 +703,21 @@ defmodule PrismWeb.SchedulesLive do
     end
   end
 
+  attr :id, :string, required: true
+  attr :line, :string, required: true
+
+  # A run's line: CYFR's sentence, then the words of a program or a model
+  # provider it carries as text in an element of their own
+  # (`Prima.Refusal.words/1`).
+  defp said(assigns) do
+    {sentence, words} = Prima.Refusal.words(assigns.line)
+    assigns = assign(assigns, sentence: sentence, words: words)
+
+    ~H"""
+    {@sentence}<span :if={@words} id={@id <> "-words"} class="block whitespace-pre-wrap">{@words}</span>
+    """
+  end
+
   defp status_badge_color("active"), do: "green"
   defp status_badge_color("paused"), do: "yellow"
   defp status_badge_color(_), do: "gray"
@@ -1039,7 +1054,7 @@ defmodule PrismWeb.SchedulesLive do
                       </span>
                     </span>
                     <p :if={f(sched, :last_error)} class="mt-1 text-xs text-red-400 break-words">
-                      {f(sched, :last_error)}
+                      <.said id={"said-#{f(sched, :schedule_id)}"} line={f(sched, :last_error)} />
                       <.link
                         :if={f(sched, :last_execution_id)}
                         navigate={

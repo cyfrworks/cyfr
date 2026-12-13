@@ -15,12 +15,14 @@
 //                      the shipped OpenAI reagent admitted on its
 //                      manifest's need; the tincture's run asks its
 //                      credential line, the card offers both entries with
-//                      the default suggested and checked, and "This time
-//                      only" with OpenAI Home lets that call use it, inside
-//                      its destination alone
-//   answer_scope       the same run's next call asks again; "Always" with
-//                      OpenAI Work lets the same caller's next run through
-//                      with no card, and her own run is asked, where "Don't
+//                      the default suggested and none checked, and no
+//                      allow until she checks one; "This time only" with
+//                      OpenAI Home, which she checks, lets that call use
+//                      it, inside its destination alone
+//   answer_scope       the same run's next call asks again, its card again
+//                      checking none; "Always" with OpenAI Work, which she
+//                      checks, lets the same caller's next run through with
+//                      no card, and her own run is asked, where "Don't
 //                      allow" refuses the call and keeps nothing
 //   named_entry        a run naming none of her entries is refused at
 //                      admission; a run naming OpenAI Home is asked for it,
@@ -28,7 +30,7 @@
 //                      checking OpenAI Home as it opens
 //   revocation         OpenAI Work revoked on the Vault page: its next use
 //                      is refused, and the next run's card offers OpenAI
-//                      Home alone
+//                      Home alone, checked as its one entry
 //   destination_match  an entry made with no label, for openrouter.ai,
 //                      under a field name of her own, is offered alone to
 //                      the shipped OpenRouter reagent's need by its
@@ -711,9 +713,14 @@ async function answerCard(page, ref, choice) {
 
 // The card a step expects: the question `ref`'s credential line of the
 // reagent `kind`, open, asked by the tincture or by her (`caller` null),
-// offering `entries` in their order and both choices.
+// offering `entries` in their order, and both choices in the caller's
+// group once one of them is checked. A card never checks an entry for her
+// but the one its run named or the one it offers alone, and with none
+// checked it offers no allow: no choices and no group, "Don't allow"
+// alone (`PrismWeb.SystemLayer.Question.selected/1`, `offered/1`).
 const cardExpected = (ref, kind, caller, entries) => {
   const { name, host } = REAGENTS[kind];
+  const chosen = entries.some((e) => e.checked);
   return {
     open: true,
     ref,
@@ -726,8 +733,8 @@ const cardExpected = (ref, kind, caller, entries) => {
     host,
     entries,
     no_entries: false,
-    choices: [CARD.once, CARD.always],
-    group: `For ${caller || "you"}`,
+    choices: chosen ? [CARD.once, CARD.always] : [],
+    group: chosen ? `For ${caller || "you"}` : null,
     dismiss: DONT,
   };
 };
@@ -955,13 +962,15 @@ async function main() {
     // The tincture's run asks its credential line; she is on the Vault page,
     // whose layer draws the card. Both entries fit, ranked by name under
     // the same label and fit; OpenAI Work, the openai.com default (the first
-    // she made), is suggested and checked as the card opens.
+    // she made), is suggested. The card checks neither as it opens and
+    // offers no allow until she checks one; the allow comes once she does.
     const a1 = { root: "a", askNo: 1, kind: "openai", caller: TINCTURE };
     const askedA1 = await lineAsked(a1);
     const refA1 = askedA1.row && askedA1.row.ref;
     const cardA1 = await cardOf(page, refA1, "root A's first card");
     const cardA1Html = await page.content();
     const homeChecked = await checkEntry(page, HOME);
+    const cardA1Checked = shownCard(await readCard(page));
     const answeredA1 = await answerCard(page, refA1, CARD.once);
     const decidedA1 = await decisionOf(a1);
     // Its use admits a request inside OpenAI Home's destination, read by the
@@ -983,7 +992,8 @@ async function main() {
     const choicesState = await stateHolds();
     record.account_choices = {
       published, passkey, vault: { work: madeWork, home: madeHome }, ids, sent, admitted, asked: askedA1,
-      card: cardA1, home_checked: homeChecked, answered: answeredA1, decided: decidedA1, uses: usedA1,
+      card: cardA1, home_checked: homeChecked, card_checked: cardA1Checked, answered: answeredA1,
+      decided: decidedA1, uses: usedA1,
       roots: ROOT, state: choicesState.compared,
     };
     if (!row("account_choices",
@@ -993,9 +1003,13 @@ async function main() {
         same(admitted, { admitted: true, needs: OPENAI_NEEDS }) &&
         askedAs(askedA1, a1, "pending", { state: "open" }) &&
         same(cardA1, cardExpected(refA1, "openai", NAME, [
-          offered(HOME), offered(WORK, { checked: true, suggested: true }),
+          offered(HOME), offered(WORK, { suggested: true }),
         ])) &&
-        homeChecked && answeredA1 && same(decidedA1, allowedWith(HOME)) &&
+        homeChecked &&
+        same(cardA1Checked, cardExpected(refA1, "openai", NAME, [
+          offered(HOME, { checked: true }), offered(WORK, { suggested: true }),
+        ])) &&
+        answeredA1 && same(decidedA1, allowedWith(HOME)) &&
         same(usedA1, [
           admittedBy(usesA1[0], openaiFields),
           refusedFor(usesA1[1], { refusal: "destination_mismatch" }),
@@ -1003,9 +1017,11 @@ async function main() {
         !holdsKey(vaultHtml) && !holdsKey(cardA1Html) && choicesState.held,
       "two OpenAI entries made on the Vault page, each confirmation's tab closing itself; a root of the OpenAI " +
         "reagent stands on its manifest's need; the tincture's run asks its line and the card offers both, " +
-        "OpenAI Work suggested and checked; \"This time only\" with OpenAI Home allows that call, whose use is " +
-        "admitted inside its destination and refused outside it; the whole state is the model",
-      { admitted, asked: askedA1, card: cardA1, decided: decidedA1, uses: usedA1, state: choicesState.compared })) {
+        "OpenAI Work suggested, none checked and no allow until she checks one; \"This time only\" with OpenAI " +
+        "Home, which she checks, allows that call, whose use is admitted inside its destination and refused " +
+        "outside it; the whole state is the model",
+      { admitted, asked: askedA1, card: cardA1, card_checked: cardA1Checked, decided: decidedA1, uses: usedA1,
+        state: choicesState.compared })) {
       return;
     }
 
@@ -1013,11 +1029,13 @@ async function main() {
     // answer_scope
     // -----------------------------------------------------------------------
     // The same run's next call asks again: "This time only" covered its
-    // number alone.
+    // number alone. Its card checks none again; she checks OpenAI Work.
     const a2 = { root: "a", askNo: 2, kind: "openai", caller: TINCTURE };
     const askedA2 = await lineAsked(a2);
     const refA2 = askedA2.row && askedA2.row.ref;
     const cardA2 = await cardOf(page, refA2, "root A's second card");
+    const workChecked = await checkEntry(page, WORK);
+    const cardA2Checked = shownCard(await readCard(page));
     const answeredA2 = await answerCard(page, refA2, CARD.always);
     const decidedA2 = await decisionOf(a2);
     const standing = standingRow("openai", TINCTURE_CALLER, WORK, refA2);
@@ -1044,13 +1062,18 @@ async function main() {
     setQuestion("c1", questionRow(c1, askedC1, answeredBy("denied")));
     const scopeState = await stateHolds();
     record.answer_scope = {
-      asked: { a2: askedA2, b1: askedB1, c1: askedC1 }, cards: { a2: cardA2, c1: cardC1 },
+      asked: { a2: askedA2, b1: askedB1, c1: askedC1 }, cards: { a2: cardA2, a2_checked: cardA2Checked, c1: cardC1 },
+      work_checked: workChecked,
       answered: { a2: answeredA2, c1: answeredC1 }, decided: { a2: decidedA2, c1: decidedC1 }, no_card_b1: noCardB1,
       state: scopeState.compared,
     };
     if (!row("answer_scope",
       askedAs(askedA2, a2, "pending", { state: "open" }) &&
         same(cardA2, cardExpected(refA2, "openai", NAME, [
+          offered(HOME), offered(WORK, { suggested: true }),
+        ])) &&
+        workChecked &&
+        same(cardA2Checked, cardExpected(refA2, "openai", NAME, [
           offered(HOME), offered(WORK, { checked: true, suggested: true }),
         ])) &&
         answeredA2 && same(decidedA2, allowedWith(WORK)) &&
@@ -1058,13 +1081,13 @@ async function main() {
         noCardB1 &&
         askedAs(askedC1, c1, "pending", { state: "open" }) &&
         same(cardC1, cardExpected(refC1, "openai", null, [
-          offered(HOME), offered(WORK, { checked: true, suggested: true }),
+          offered(HOME), offered(WORK, { suggested: true }),
         ])) &&
         answeredC1 && same(decidedC1, DENIED) && scopeState.held,
-      "root A's next call asks again, and \"Always\" with OpenAI Work stands for the tincture alone: its next run " +
-        "is allowed OpenAI Work with no card, her own run is asked \"For you\", and \"Don't allow\" denies it and " +
-        "keeps nothing; the whole state is the model",
-      { asked: { a2: askedA2, b1: askedB1, c1: askedC1 }, cards: { a2: cardA2, c1: cardC1 },
+      "root A's next call asks again, its card checking none, and \"Always\" with OpenAI Work, which she checks, " +
+        "stands for the tincture alone: its next run is allowed OpenAI Work with no card, her own run is asked, " +
+        "none checked, and \"Don't allow\" denies it and keeps nothing; the whole state is the model",
+      { asked: { a2: askedA2, b1: askedB1, c1: askedC1 }, cards: { a2: cardA2, a2_checked: cardA2Checked, c1: cardC1 },
         decided: { a2: decidedA2, c1: decidedC1 }, no_card_b1: noCardB1, state: scopeState.compared })) return;
 
     // -----------------------------------------------------------------------
@@ -1081,9 +1104,9 @@ async function main() {
     const askedD1 = await lineAsked(d1, HOME.name);
     const refD1 = askedD1.row && askedD1.row.ref;
     const cardD1 = await cardOf(page, refD1, "root D's card");
-    // As the card opens it checks the entry the run named, else the first
-    // allowed, else the suggested one, else the first
-    // (`PrismWeb.SystemLayer.Question`).
+    // As the card opens it checks the entry the run named, which its caller
+    // chose; the allowed and suggested marks check nothing
+    // (`PrismWeb.SystemLayer.Question.selected/1`).
     const checkedOnOpen = cardD1 && cardD1.open ? cardD1.entries.filter((e) => e.checked).map((e) => e.name) : null;
     const answeredD1 = await answerCard(page, refD1, CARD.once);
     const decidedD1 = await decisionOf(d1);

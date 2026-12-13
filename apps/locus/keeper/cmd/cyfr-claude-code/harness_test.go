@@ -71,7 +71,7 @@ func TestAnAccountsErrorIsTypedAuthenticationInTheDriversWords(t *testing.T) {
 			t.Fatalf("%s is an account's error: %s", harness, kind)
 		}
 	}
-	if errorSentence("authentication") != "The account or key Claude Code used was refused; check its sign-in on the program's terminal, or a key in its settings." {
+	if errorSentence("authentication") != "The account or key Claude Code used was refused; check its sign-in on the program's terminal, or a key in its settings" {
 		t.Fatalf("an account's error is said in the driver's words: %q", errorSentence("authentication"))
 	}
 }

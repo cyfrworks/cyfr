@@ -6,6 +6,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -207,6 +209,69 @@ func TestOpenCodeSpentAllowanceIsALimit(t *testing.T) {
 		if len(errs) != 1 || errs[0]["type"] != c.kind {
 			t.Fatalf("%s: error %q: %v", c.words, c.kind, errs)
 		}
+	}
+}
+
+// OpenCode's own words at its spent free allowance reach the person after
+// the driver's one line, as OpenCode 2.5.1 answered a prompt at the cap.
+func TestOpenCodeSpentAllowanceSaysItsOwnWords(t *testing.T) {
+	s := startOpenCode(t, "")
+	freshOpenCode(s, map[string]any{})
+	postText(s, "stp_1", "trn_1", "rpcerr:-32603:Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.")
+	errs := ofType(s.until("idle"), "error")
+	if len(errs) != 1 || errs[0]["type"] != "rate_limited" ||
+		errs[0]["message"] != "OpenCode reported a usage or rate limit: HARNESS-WORDS Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models." {
+		t.Fatalf("the limit in OpenCode's own words: %v", errs)
+	}
+}
+
+// OpenCode's error at its free cap gives how long until the limit lifts
+// (`data.retryAfterMs`, as 2.5.1 answered a prompt at the cap): the error
+// says when, after the driver's kind and before OpenCode's own words.
+func TestOpenCodeSpentAllowanceSaysWhenItLifts(t *testing.T) {
+	var wire bytes.Buffer
+	d := testDriver(t, opencode, &wire)
+	p := &prompt{id: 4}
+	d.turn = &nativeTurn{work: "trn_1", posts: []string{}, open: []*prompt{p}}
+	d.prompts["4"] = p
+	const said = "Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."
+	before := time.Now().Unix()
+	if err := d.Line([]byte(`{"jsonrpc":"2.0","id":4,"error":{"code":-32603,"message":"` + said + `","data":{"service":"session","errorName":"provider.free-limit","status":429,"retryAfterMs":8485000}}}`)); err != nil {
+		t.Fatal(err)
+	}
+	after := time.Now().Unix()
+	var errs []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(wire.String()), "\n") {
+		var e map[string]any
+		if json.Unmarshal([]byte(line), &e) == nil && e["t"] == "error" {
+			errs = append(errs, e)
+		}
+	}
+	lifts := func(at int64) string {
+		return "OpenCode reported a usage or rate limit; " + brainwire.UntilWords(at) + ": " + said
+	}
+	if len(errs) != 1 || errs[0]["type"] != "rate_limited" || errs[0]["message"] != lifts(before+8485) && errs[0]["message"] != lifts(after+8486) {
+		t.Fatalf("the limit, when it lifts and OpenCode's words: %s", wire.String())
+	}
+}
+
+// OpenCode's marks are OpenCode's alone: a frame marked as a sub-agent's
+// is dropped and its free-limit words type an error a limit's for
+// OpenCode, and for Cursor and Antigravity neither means anything.
+func TestOnlyOpenCodeReadsItsOwnMarks(t *testing.T) {
+	for _, p := range []*profile{cursor, antigravity, opencode} {
+		t.Run(p.name, func(t *testing.T) {
+			var wire bytes.Buffer
+			d := testDriver(t, p, &wire)
+			d.turn = &nativeTurn{work: "trn_1"}
+			sessionUpdate(t, d, `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ordinary description"},"_meta":{"opencode/child-session":{"id":"child"}}}`)
+			if (d.output == 0) != (p == opencode) {
+				t.Fatalf("a frame marked as OpenCode's sub-agent's is dropped by OpenCode's driver alone: output %d", d.output)
+			}
+			if kind := errorKind(p, &rpcError{Code: -32603, Message: "Free usage limit reached"}); (kind == "rate_limited") != (p == opencode) {
+				t.Fatalf("OpenCode's free-limit words are a limit's for OpenCode alone: %s", kind)
+			}
+		})
 	}
 }
 
@@ -489,7 +554,7 @@ func TestOpenCodeProvidersRefusalNamesItsReconnection(t *testing.T) {
 	postText(s, "stp_1", "trn_1", "rpcerr:-32000:Authentication required: provider authentication required")
 	errs := ofType(s.until("idle"), "error")
 	if len(errs) != 1 || errs[0]["type"] != "authentication" ||
-		errs[0]["message"] != "OpenCode's provider refused the credential OpenCode holds for it; connect that provider again in OpenCode, on the program's terminal opened with the words `auth login`." {
+		errs[0]["message"] != "OpenCode's provider refused the credential OpenCode holds for it; connect that provider again in OpenCode, on the program's terminal opened with the words `auth login`: HARNESS-WORDS Authentication required: provider authentication required" {
 		t.Fatalf("the provider's refusal and its fix: %v", errs)
 	}
 }

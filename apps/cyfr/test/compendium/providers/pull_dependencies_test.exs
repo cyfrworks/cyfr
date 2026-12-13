@@ -13,7 +13,7 @@ defmodule Compendium.Providers.PullDependenciesTest do
 
   alias Cyfr.Test.RegistryStub
 
-  import Cyfr.Test.RegistryStub, only: [allow: 2, manifest_of: 3, publish: 3, requests: 1]
+  import Cyfr.Test.RegistryStub, only: [manifest_of: 3, publish: 3, requests: 1]
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -26,7 +26,6 @@ defmodule Compendium.Providers.PullDependenciesTest do
   # release, which the caller does not hold.
   test "a pull answers the dependencies it pulled, and registers them", ctx do
     %{a: a} = ctx
-    allow(ctx.agent, ["Bearer tok_a"])
 
     publish(ctx.agent, "1.0.0",
       name: "forecast",
@@ -65,8 +64,8 @@ defmodule Compendium.Providers.PullDependenciesTest do
           do: {method, path, auth}
 
     assert manifests == [
-             {"GET", "alice/r/forecast/manifests/1.0.0", "Bearer tok_a"},
-             {"GET", "alice/r/pinned/manifests/1.0.0", "Bearer tok_a"}
+             {"GET", "alice/r/forecast/manifests/1.0.0", nil},
+             {"GET", "alice/r/pinned/manifests/1.0.0", nil}
            ]
   end
 end

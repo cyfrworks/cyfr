@@ -68,11 +68,12 @@ type driver struct {
 	turnWork string
 	message  string
 	errored  bool
-	// errKind is the type of the errored message of the turn under way, and
-	// reached when the limit the harness last said rejected lifts, in Unix
-	// seconds, or 0.
-	errKind string
-	reached int64
+	// errKind is the type of the errored message of the turn under way,
+	// errWords its own text, and reached when the limit the harness last
+	// said rejected lifts, in Unix seconds, or 0.
+	errKind  string
+	errWords string
+	reached  int64
 	// startDue is when the start's answer is overdue, zero when none is
 	// awaited; each tools request awaited has its own (awaited).
 	startDue time.Time
@@ -283,7 +284,7 @@ func (d *driver) models(id string) error {
 	if d.h == nil {
 		var err error
 		if listing, account, plan, err = d.listOnce(); err != nil {
-			return d.c.Refuse(id, "Claude Code did not list its models: "+err.Error()+".")
+			return d.c.Refuse(id, brainwire.Reason("Claude Code did not list its models", []byte(err.Error())))
 		}
 		if account == brainwire.SignedOut {
 			return d.c.RefuseSignedOut(id, signedOutSentence)
@@ -673,11 +674,18 @@ func (d *driver) assistant(l harnessLine) error {
 	_ = json.Unmarshal(l.Message, &message)
 	if l.Error != nil {
 		// An errored message is the harness's own words about its account
-		// or its provider, a sign-in prompt among them: none of its text is
-		// passed on. Its type is kept for the result that ends the turn,
-		// which says it with what the result adds (failure).
+		// or its provider: its type and its text are kept for the result
+		// that ends the turn, which says them with what the result adds
+		// (failure).
 		d.errored = true
 		d.errKind = errorKind(*l.Error)
+		var words strings.Builder
+		for _, block := range message.Content {
+			if block.Type == "text" {
+				words.WriteString(block.Text)
+			}
+		}
+		d.errWords = words.String()
 		// The error ends the turn for its holder, and its own tools with it.
 		d.own = map[string]string{}
 		return nil
@@ -766,7 +774,7 @@ func (d *driver) result(l harnessLine) error {
 		}
 	}
 	d.errored = false
-	d.errKind = ""
+	d.errKind, d.errWords = "", ""
 	answered := []string{}
 	seen := map[string]bool{}
 	for _, uuid := range l.UserMessageIDs {
@@ -802,22 +810,27 @@ func (d *driver) dropSession() error {
 	return brainwire.Fail(1, brainwire.WhyEnded, "the model's API refuses this session's history, so it was removed")
 }
 
-// failure is the type and the driver's words of a turn that ended in
-// error, as its result says it (Claude Code 2.1.323, measured): a stop of
+// failure is the type and the words of a turn that ended in error, as its
+// result says it (Claude Code 2.1.323, measured): a stop of
 // `refusal` is the model's refusal it kept to after its retry, whatever
 // the message's type; then the HTTP status the request ended with, which
 // types a 429 and a 529 when the message's type does not (a 529's is
 // `server_error`); a 400 the API gave for a message of the session's own
 // history (unsendableWords, in the failed result's own text alone); then
 // the errored message's own type; else the
-// provider's error. A rate limit says when it lifts once the harness said
-// (`rate_limit_event`).
+// provider's error. Its words are the driver's kind, then the errored
+// message's own text, or else the failed result's (brainwire.Reason). A
+// rate limit says when it lifts once the harness said (`rate_limit_event`).
 func (d *driver) failure(l harnessLine) (string, string) {
+	words := d.errWords
+	if words == "" {
+		_ = json.Unmarshal(l.Result, &words)
+	}
 	if l.StopReason == "refusal" {
-		return "invalid_request", refusalSentence
+		return "invalid_request", brainwire.Reason(refusalSentence, []byte(words))
 	}
 	if unsendable(l) {
-		return "invalid_request", unsendableSentence
+		return "invalid_request", brainwire.Reason(unsendableSentence, []byte(words))
 	}
 	kind := d.errKind
 	if l.APIErrorStatus != nil {
@@ -831,10 +844,11 @@ func (d *driver) failure(l harnessLine) (string, string) {
 	if kind == "" {
 		kind = "provider_error"
 	}
+	said := errorSentence(kind)
 	if kind == "rate_limited" {
-		return kind, limitSentence(d.reached)
+		said = limitSentence(d.reached)
 	}
-	return kind, errorSentence(kind)
+	return kind, brainwire.Reason(said, []byte(words))
 }
 
 // unsendable is a failed result the model's API gave for a message of the

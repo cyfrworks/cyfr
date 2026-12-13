@@ -148,8 +148,8 @@ defmodule Compendium.OCI.Client do
           "[Compendium.OCI.Client] Pull failed for #{oci_ref}: #{Prima.Refusal.log_text(reason)}"
         )
 
-        # A refusal of the table (a damaged stored credential) answers as
-        # itself; anything else is this operation's failure, in words.
+        # A refusal of the table (a store's limit) answers as itself;
+        # anything else is this operation's failure, in words.
         if Prima.Refusal.reason?(reason),
           do: {:error, reason},
           else: {:error, "OCI operation failed: #{failure_text(reason)}"}
@@ -365,120 +365,64 @@ defmodule Compendium.OCI.Client do
   # Private: Manifest Operations
   # ============================================================================
 
-  # A cached manifest is served only under the caller's entitlement
-  # (`Compendium.OCI.Cache`). A tag's entry is re-checked by a HEAD under
-  # the caller's credential, whose 200 is that entitlement; a pin's is
-  # served on the memo, else on the same HEAD. A registry that refuses the
-  # caller (401, 403, 404) is never answered from the cache; one that
-  # cannot be reached is, for a tag only while the memo stands.
+  # A cached manifest, of a tag or a pin, is served once the registry's
+  # HEAD names its digest. A tag whose digest moved is fetched again. A
+  # registry that refuses (404, 410) is never answered from the cache; one
+  # that cannot be reached is, marked stale.
   defp fetch_manifest(ctx, ref) do
     tag = ref.tag || ref.digest || "latest"
 
-    with {:ok, credential} <- Transport.credential_key(ctx, ref) do
-      case Cache.get_manifest(ctx.instance, ref.registry, ref.repository, tag) do
-        {:ok, cached_manifest, cached_digest} ->
-          if is_nil(ref.tag) and is_binary(ref.digest),
-            do: cached_pin(ctx, ref, credential, cached_manifest),
-            else: cached_tag(ctx, ref, tag, credential, cached_manifest, cached_digest)
+    case Cache.get_manifest(ctx.instance, ref.registry, ref.repository, tag) do
+      {:ok, cached_manifest, cached_digest} ->
+        cached(ctx, ref, tag, cached_manifest, cached_digest)
 
-        :miss ->
-          fetch_manifest_remote(ctx, ref, tag, credential)
-      end
+      :miss ->
+        fetch_manifest_remote(ctx, ref, tag)
     end
   end
 
   # The signature is verified against the recorded digest, so the body the
-  # pull parses must hash to it: an entry whose body does not is discarded
-  # and refetched, as a pin's is.
-  defp cached_tag(ctx, ref, tag, credential, cached_manifest, cached_digest) do
-    if Prima.Digest.sha256(cached_manifest) == cached_digest do
-      revalidate_tag(ctx, ref, tag, credential, cached_manifest, cached_digest)
+  # pull parses must hash to it, and a pin's to the pin: an entry whose
+  # body does not is corrupt or was written outside the verified path, so
+  # it is discarded and refetched, and the remote verification decides (a
+  # genuine pull then overwrites the entry).
+  defp cached(ctx, ref, tag, cached_manifest, cached_digest) do
+    if Prima.Digest.sha256(cached_manifest) == cached_digest and
+         (is_nil(ref.digest) or ref.digest == cached_digest) do
+      revalidate(ctx, ref, tag, cached_manifest, cached_digest)
     else
       Logger.warning(
         "[Compendium.OCI.Client] Cached manifest for #{ref.registry}/#{ref.repository}" <>
-          ":#{tag} does not hash to its recorded digest — discarding and refetching"
+          " at #{tag} does not hash to its recorded digest — discarding and refetching"
       )
 
-      fetch_manifest_remote(ctx, ref, tag, credential)
+      fetch_manifest_remote(ctx, ref, tag)
     end
   end
 
-  defp revalidate_tag(ctx, ref, tag, credential, cached_manifest, cached_digest) do
+  defp revalidate(ctx, ref, tag, cached_manifest, cached_digest) do
     case head_manifest(ctx, ref, tag) do
       {:ok, remote_digest} when remote_digest == cached_digest ->
-        Cache.entitle(ctx.instance, credential, ref.registry, ref.repository)
         {:ok, cached_manifest, cached_digest, []}
 
       {:ok, _remote_digest} ->
         # Digest changed, re-fetch
-        fetch_manifest_remote(ctx, ref, tag, credential)
+        fetch_manifest_remote(ctx, ref, tag)
 
-      {:error, reason} = refused ->
-        if unreachable?(reason) and
-             Cache.entitled?(ctx.instance, credential, ref.registry, ref.repository) do
-          Logger.warning(
-            "[Compendium.OCI.Client] Stale cache: registry unreachable for digest check, " <>
-              "serving potentially stale manifest for #{ref.registry}/#{ref.repository}:#{tag}"
-          )
+      {:error, %Errors{reason: :registry_unavailable}} ->
+        Logger.warning(
+          "[Compendium.OCI.Client] Stale cache: registry unreachable for digest check, " <>
+            "serving potentially stale manifest for #{ref.registry}/#{ref.repository}:#{tag}"
+        )
 
-          {:ok, cached_manifest, cached_digest, [stale: true]}
-        else
-          refused(ctx, refused, credential, ref)
-        end
+        {:ok, cached_manifest, cached_digest, [stale: true]}
+
+      {:error, _} = refused ->
+        refused
     end
   end
 
-  # A digest-pinned ref must serve exactly the pinned bytes even from
-  # cache — recompute from the cached body rather than trust the recorded
-  # digest. A mismatch means the entry is corrupt or was written outside
-  # the verified path; refetch and let the remote verification decide (a
-  # genuine pull then overwrites the entry).
-  defp cached_pin(ctx, ref, credential, cached_manifest) do
-    if Prima.Digest.sha256(cached_manifest) == ref.digest do
-      with :ok <- entitled(ctx, ref, credential), do: {:ok, cached_manifest, ref.digest, []}
-    else
-      Logger.warning(
-        "[Compendium.OCI.Client] Cached manifest for #{ref.registry}/#{ref.repository}" <>
-          "@#{ref.digest} does not hash to its pin — discarding and refetching"
-      )
-
-      fetch_manifest_remote(ctx, ref, ref.digest, credential)
-    end
-  end
-
-  # The caller's entitlement to `ref`'s repository: the memo, or a HEAD of
-  # the ref's manifest under the caller's credential.
-  defp entitled(ctx, ref, credential) do
-    if Cache.entitled?(ctx.instance, credential, ref.registry, ref.repository) do
-      :ok
-    else
-      case head_manifest(ctx, ref, ref.tag || ref.digest || "latest") do
-        {:ok, _digest} ->
-          Cache.entitle(ctx.instance, credential, ref.registry, ref.repository)
-
-        {:error, _} = refused ->
-          refused(ctx, refused, credential, ref)
-      end
-    end
-  end
-
-  # A registry that refused the credential takes its memo with it.
-  defp refused(ctx, {:error, %Errors{reason: reason}} = refused, credential, ref)
-       when reason in [:unauthorized, :not_found] do
-    Cache.forget_entitlement(ctx.instance, credential, ref.registry, ref.repository)
-    refused
-  end
-
-  defp refused(_ctx, refused, _credential, _ref), do: refused
-
-  # The registry could not be reached or answered with its own failure:
-  # not the credential store (which never reached it) and not a refusal.
-  defp unreachable?(%Errors{detail: %{credential_store: _}}), do: false
-  defp unreachable?(%Errors{reason: :registry_unavailable}), do: true
-  defp unreachable?(_), do: false
-
-  # A 200 under the caller's credential is its entitlement as well.
-  defp fetch_manifest_remote(ctx, ref, tag, credential) do
+  defp fetch_manifest_remote(ctx, ref, tag) do
     path = "/v2/#{ref.repository}/manifests/#{tag}"
 
     accept_headers = [
@@ -502,8 +446,6 @@ defmodule Compendium.OCI.Client do
           )
         end
 
-        Cache.entitle(ctx.instance, credential, ref.registry, ref.repository)
-
         if ref.digest && computed != ref.digest do
           {:error, Errors.digest_mismatch(ref.digest, computed)}
         else
@@ -511,7 +453,7 @@ defmodule Compendium.OCI.Client do
         end
 
       {:ok, status, _headers, body} ->
-        refused(ctx, {:error, Errors.from_response(status, body, ref.registry)}, credential, ref)
+        {:error, Errors.from_response(status, body, ref.registry)}
 
       {:error, _} = error ->
         error
@@ -566,47 +508,30 @@ defmodule Compendium.OCI.Client do
   # Private: Blob Operations
   # ============================================================================
 
-  # A cached blob is shared by digest; serving it to this caller needs
-  # the caller's entitlement to `ref`'s repository, which a pull has
-  # proven on the manifest path before it asks for a blob. A download is
-  # its own proof.
-  @spec fetch_blob(Context.t() | nil, Reference.t(), String.t()) ::
+  # A cached blob is served by its digest; a pull reaches it only after
+  # the manifest path has read the registry's answer for the ref.
+  @spec fetch_blob(Context.t(), Reference.t(), String.t()) ::
           {:ok, binary()} | {:error, term()}
   defp fetch_blob(ctx, %Reference{} = ref, digest) do
-    with {:ok, credential} <- Transport.credential_key(ctx, ref) do
-      case Cache.get_blob(ctx.instance, digest) do
-        {:ok, bytes} ->
-          with :ok <- entitled(ctx, ref, credential), do: {:ok, bytes}
-
-        :miss ->
-          download_blob(ctx, ref, digest, credential)
-      end
+    case Cache.get_blob(ctx.instance, digest) do
+      {:ok, bytes} -> {:ok, bytes}
+      :miss -> download_blob(ctx, ref, digest)
     end
   end
 
-  defp download_blob(ctx, ref, digest, credential) do
-    case Blob.download(ctx, ref, digest) do
-      {:ok, bytes} ->
-        Cache.entitle(ctx.instance, credential, ref.registry, ref.repository)
+  defp download_blob(ctx, ref, digest) do
+    with {:ok, bytes} <- Blob.download(ctx, ref, digest) do
+      case Cache.put_blob(ctx.instance, digest, bytes) do
+        :ok ->
+          :ok
 
-        case Cache.put_blob(ctx.instance, digest, bytes) do
-          :ok ->
-            :ok
+        {:error, reason} ->
+          Logger.warning(
+            "[Compendium.OCI.Client] Failed to cache blob #{digest}: #{inspect(reason)}"
+          )
+      end
 
-          {:error, reason} ->
-            Logger.warning(
-              "[Compendium.OCI.Client] Failed to cache blob #{digest}: #{inspect(reason)}"
-            )
-        end
-
-        {:ok, bytes}
-
-      # A blob's 404 says nothing of the repository; a refused credential does.
-      {:error, %Errors{reason: :unauthorized}} = refused ->
-        refused(ctx, refused, credential, ref)
-
-      {:error, _} = error ->
-        error
+      {:ok, bytes}
     end
   end
 
@@ -877,21 +802,18 @@ defmodule Compendium.OCI.Client do
   # carries one (`Compendium.OCI.Manifest.entry_layers/2`'s descriptor).
   #
   # Only an absent layer is `{:ok, nil}`: none in the manifest, or the
-  # registry's 404 for its blob once the caller's entitlement stands. A
-  # credential, entitlement or transport failure fails the pull.
+  # registry's 404 for its blob. Any other refusal or a transport failure
+  # fails the pull.
   defp maybe_fetch_layer(_ctx, _ref, nil), do: {:ok, nil}
 
   defp maybe_fetch_layer(ctx, ref, layer) do
-    with {:ok, credential} <- Transport.credential_key(ctx, ref),
-         :ok <- entitled(ctx, ref, credential) do
-      case fetch_blob(ctx, ref, layer["digest"]) do
-        {:error, %Errors{reason: :not_found, status: 404}} ->
-          Logger.warning("[Compendium.OCI.Client] Optional layer #{layer["digest"]} is absent")
-          {:ok, nil}
+    case fetch_blob(ctx, ref, layer["digest"]) do
+      {:error, %Errors{reason: :not_found, status: 404}} ->
+        Logger.warning("[Compendium.OCI.Client] Optional layer #{layer["digest"]} is absent")
+        {:ok, nil}
 
-        fetched ->
-          fetched
-      end
+      fetched ->
+        fetched
     end
   end
 

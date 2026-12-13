@@ -53,12 +53,11 @@ CANVAS_PROOF_VIEWPORT=720x720 CANVAS_PROOF_HOST_CLASS=github-hosted tests/canvas
 ```
 
 Every pull request's run holds both viewports to the `github-hosted`
-budget (below). On a host whose checks queue through
-`scripts/heavy-check.sh` the proof takes one quarter, as any check does:
-`scripts/heavy-check.sh -- env CANVAS_PROOF_VIEWPORT=desktop
-CANVAS_PROOF_HOST_CLASS=github-hosted tests/canvas-proof/run.sh`. No run
-holds the `reference` budget: it needs a machine with nothing else on it,
-which neither the host nor a GitHub runner is.
+budget (below). The host's nightly holds both to the `reference` budget
+(`scripts/stages.tsv`'s nightly row `canvas-proof`). On a host whose checks
+queue through `scripts/heavy-check.sh` the proof takes one quarter, as any
+check does: `scripts/heavy-check.sh -- env CANVAS_PROOF_VIEWPORT=desktop
+CANVAS_PROOF_HOST_CLASS=reference tests/canvas-proof/run.sh`.
 
 `desktop` is the PC (1280×900, posture `desk`); `720x720` is the phone
 (posture `hand`). Any other value fails the run before the server starts.
@@ -202,7 +201,7 @@ instrument (below).
 | `finished_fold` | the shipped canvas, its cards stream answered with an open group holding an open card and two finished ones whose joined titles are wider than the group's card, folds the finished ones into a line inside the group, and the group's inside, the line and its Show stand within the group's card and the page's width, with nothing scrolling sideways |
 | `kanban_layout` | the shipped kanban on a new thread that names it, its cards stream answered with a group in Doing, a waiting question with a long choice, a card with a long unbroken title inside the group, a card whose params are another reader's, ten cards in Doing, two empty columns and a finished group holding a finished card, draws its four columns and Done, and with Done's fold opened every card, line and button stands inside its column and every column inside the page, with nothing scrolling sideways |
 | `kanban_move` | on the shipped kanban, its cards stream answered as in `kanban_layout` with cards of its own, a card dragged with the pointer from New to Next (the frame wheeled while the card is held, where Next is out of view) sends one `card` verb, a change of its params alone, with the column beside what they held; a card let go over Done sends nothing and says "Only Aqua moves a card to Done"; with the keyboard, Move pressed with Enter opens the other columns with the focus on the first, Next, and Enter there sends the move; in the hand a tap on Move and a tap on To check send it; a finished card offers no Move. The cards are the stream's answer, not the server's, so the shell refuses each move it forwards, and the step reads what the page sent |
-| `overview_layout` | the shipped overview on a new thread that names it, its cards stream answered with a waiting question with a long choice, one asking for words with a long unbroken title, a group holding open cards, a card with a long unbroken title, a note, twelve more open cards, two members at work and two free with a day of jobs, a finished group holding two finished cards and a card finished on an earlier day, draws its six figures and its sections, and with both folds opened every figure, row, lane and control stands inside its section and the page, with nothing scrolling sideways |
+| `overview_layout` | the shipped overview on a new thread that names it, its cards stream answered with a waiting question with a long choice, one asking for words with a long unbroken title, a group holding open cards, a card with a long unbroken title, a note, twelve more open cards, two members at work and two free with a day of jobs, a finished group holding two finished cards and a card finished on an earlier day, every time a fixed offset before the step's one instant (noon of the UTC day it starts on), which its page, opened in a browser context of its own whose clock is fixed there, reads as its clock, draws its six figures and its sections, and with both folds opened every figure, row, lane and control stands inside its section and the page, with nothing scrolling sideways, and the frame's clock reads the step's instant |
 | `overview_answer` | on the shipped overview, a choice and Answer pressed on a waiting question send one `card` verb, its answer with the choice picked, and the shell's refusal is said on the question's row; words typed into the other question and Enter send its answer with the words; Clear on two notes, one after the other, sends a dismissal of each, and a task offers no Clear; in the hand each press is a tap. The cards are the stream's answer, not the server's, so the shell refuses each act it forwards, and the step reads what the page sent |
 | `village_layout` | the shipped village on a new thread that names it, its cards stream answered with an open group holding a waiting question with a long choice and a card with a long unbroken title, a note, a second waiting question, fourteen more open cards, two members at work and one free, a finished group holding a finished and a dropped card and a card finished on an earlier day, draws its twenty-one things and three members and says "3 built · 19 open · 2 builders at work · 2 wait for you"; with the first question's card opened, every thing, member and label stands inside the page, no two cross and none lies under the heading, the heading, the strip and every control of the card stand inside the page, and nothing scrolls sideways; then, the village being taller than the window, the second question's lamp scrolled to the window's top and pressed opens its card with every control inside the window |
 | `village_act` | on the shipped village, a press on a waiting question's lamp opens its card, and a choice and Answer send one `card` verb, its answer with the choice picked, and the shell's refusal is said in the card; Escape closes the card and gives the lamp its focus back; Enter on a note's board opens its card and Enter on Dismiss sends its dismissal; in the hand each press is a tap. The cards are the stream's answer, not the server's, so the shell refuses each act it forwards, and the step reads what the page sent |
@@ -224,7 +223,7 @@ instrument (below).
 | `request` | `canvas-full`, an app, opened over the daily thread from the shipped canvas's launcher tile and, where it opens as a window on the desk, made full by the window's own Full, asks the person to rename a schedule of theirs (the fixture makes it, paused) from a button the person clicks, three times. Each ask raises the request prompt in the system layer of the shell's page, naming `schedule.update`, the new name and the app that asked, and nothing of it in the app's document, and the app hears the request's id. Refused, the schedule keeps its name and the app hears `refused` `declined`; left undecided, its expiry fires (the fixture sends the shell the message its five-minute timer sends, so the step waits no five minutes), the prompt is withdrawn, the name stays and the app hears `cancelled` `expired`; approved, the schedule is renamed and the app hears `approved`. Each time the prompt goes; the app is closed after |
 | `connection_allowlist` | under the canvas page's `connection-allowlist` header the SDK loads and runs, the page's own stylesheet loads and applies, and the feed stream opens and delivers, in all three browsers |
 | `policy` | ordinary requests and checks on a canvas open, none framed as an escape (below) |
-| `playground` | a workspace thread whose canvas, written with `canvas.write`, declares a playground: no window while the thread has no page; once the page is written (`fixture.exs` `playground`, the probe page `playground.html`, as Aqua writes one) its window opens where the canvas declared (full in the hand) holding one iframe under `sandbox="allow-scripts"` with no bridge attribute, its inline script and style run, and every way out the page tries is refused with nothing reaching `attacker.test` (below); on the desk the window dragged by its title bar is drawn and stored where it was dropped at its own size; a rewrite of the page loads it again in the window |
+| `playground` | a workspace thread whose canvas, written with `canvas.write`, declares a playground: no window while the thread has no page; once the page is written (`fixture.exs` `playground`, the probe page `playground.html`, as Aqua writes one) its window opens where the canvas declared (full in the hand) holding one iframe under `sandbox="allow-scripts allow-forms"` with no bridge attribute, its inline script and style run, and every way out the page tries is refused with nothing reaching `attacker.test` (below); on the desk the window dragged by its title bar is drawn and stored where it was dropped at its own size; a rewrite of the page loads it again in the window |
 | `card_double_click` | `canvas-full`, opened over the daily thread and made full as in `request`, asks for a rename on a button's pointerdown, placed where the request card's Approve is drawn, a point the full app covers and no window does, and the person double-clicks there at gaps of 80, 150, 250 and 400 ms: each time the card opens after the first press and the second click lands on Approve while the card's buttons still hold (they take no press until 500 ms after the card is drawn, `system_layer/state.js`), so the card still asks, the app hears no decision and the schedule keeps its name; the card is then refused by a click once its buttons take presses |
 | `question_double_click` | two questions of one reagent queued for the person (the fixture opens them as a run's asks, with no runner), and the person double-clicks "Always" on the first card, once its buttons take presses, at gaps of 120 and 300 ms, on the Schedules page in a tab of its own, since a question's card is drawn by a page's listening layer and never by the canvas shell's own: each time the first question is allowed, the second question's card takes its place, and the second click, on whatever of that card is under the pointer while its buttons hold, decides nothing: the second question is still open and its card still shows |
 | `disconnect` | the phone's or the PC's socket is cut: the canvas is marked disconnected, still drawn, and its frame is inert; regained, the canvas is live and the shell moves to another thread again |
@@ -293,15 +292,22 @@ reached the network is read at the proxy and the recording endpoint.
   and style alone, `data:` and `blob:` images, fonts and media,
   `connect-src`, `frame-src`, `object-src`, `base-uri` and `form-action`
   `'none'`, `frame-ancestors` the shell's origin and `sandbox
-  allow-scripts`; `connection-allowlist: ()` and `nosniff` are present and
+  allow-scripts allow-forms`; `connection-allowlist: ()` and `nosniff` are present and
   no `access-control-allow-origin` is.
 - **Inline.** Its inline script runs and its inline style applies, in an
   opaque origin (`null`).
 - **Refused.** A fetch to `attacker.test` and to the CYFR's own invoke
   route; a child frame of an address, a `blob:` and a `data:` document,
-  whose script never runs; an image of an address; a form posted to an
-  address, the page staying; a popup; and a navigation of the top window,
-  the shell staying at its address. None reaches `attacker.test`.
+  whose script never runs; an image of an address; a popup; a navigation of the top window,
+  the shell staying at its address; and, last, a form posted to an
+  address, whose send `form-action 'none'` refuses (Chromium then
+  replaces the frame's page with its own error page, since the shell's
+  `frame-src` refuses that navigation too; Firefox and WebKit keep the
+  page). None reaches `attacker.test`. The form counts as sent only on
+  what the browser reports of it, a console refusal, a failed request or
+  the page's form-action report naming its own address (`/hostile/playground_form`), and the run's whole
+  account is read for that address once every step is done: a request
+  there, whenever it came, fails the run.
 - **A srcdoc frame** loads under the page's policy and sandbox: its inline
   script runs, and its fetch and its image of `attacker.test` are refused.
 - **The shell ignores it.** Messages shaped as a canvas's `open` and the
@@ -382,17 +388,20 @@ host (its name, CPU model, core count and host class), Chromium's version,
 the viewport, the sample counts (20 and 20), every sample, and the p50 and
 p95 in milliseconds of each number, labelled with its clock.
 
-**The budget.** Each number's p95 is bound to its canvas budget
-(`BUDGET_MS` in `proof.mjs` states the two) for the run's host class, at both
-viewports: on the `reference` class, the host the budget was stated on, a
-frame open within 100 ms and a validation within 100 ms; on the
-`github-hosted` class, the GitHub-hosted runner, each within 200 ms to catch
-gross regressions across CPU models outside our control. A run
-names its class with `CANVAS_PROOF_HOST_CLASS` (`reference` when unset),
-which `run.sh` hands the proof, and the record carries it as `host.class`.
-A p95 over its class's budget, or a measurement with no p95 to hold to it,
-fails the record's checks, and the run exits non-zero naming the number,
-its p95, the viewport, the class and its budget. A record naming no class,
+**The budget.** Each number is bound to its canvas budget for the run's host
+class, at both viewports; `BUDGET_MS` in `proof.mjs` states, for each class,
+the statistic held and the two budgets. The `reference` class, the host the
+budget was stated on, holds the p95: a frame open within 100 ms and a
+validation within 100 ms. The `github-hosted` class, the GitHub-hosted
+runner, whose CPU models and neighbours are outside our control, holds the
+median (p50): each within 160 ms. Over 98 records of GitHub's runners no
+median passed 140 ms, while about one sample in a hundred passed 200 ms, so
+a p95 there failed about one job in fifty. A run names its class with
+`CANVAS_PROOF_HOST_CLASS` (`reference` when unset), which `run.sh` hands
+the proof, and the record carries it as `host.class`. A statistic over its
+class's budget, or a measurement with none to hold to it, fails the
+record's checks, and the run exits non-zero naming the number, its
+statistic and value, the viewport, the class and its budget. A record naming no class,
 or a class the proof has no budget for, fails, never passing by default.
 The budget is the proof's own (`BUDGET_MS`, keyed by class); the record
 carries its class's row beside the measurement, and its checks hold the
@@ -403,9 +412,11 @@ record to the proof's budget, never to the record's copy.
 `canvas-proof.json` fails the run if it carries a step reported without its
 observation, a browser shown other than absent where it never launched, a
 feed result reported as an executed run (or a fire that ran), a
-measurement without its date, host (with its core
-count) and sample counts, a host class with no budget, a p95 over its
-class's budget or none to hold to it, or any credential value: a secret
+measurement without its date and host (with its core count), a
+measurement short of complete (20 samples of each number, each a time, as
+its counts say, a p50 and a p95 of each, and no error: the one check the
+live run and `--check-record` both make), a host class with no budget, a statistic over
+its class's budget or none to hold to it, or any credential value: a secret
 the run held, an asset credential in an address, a signed token or a
 bearer. A narrowed run's record never passes. `run.sh` then looks for each
 person's session token and cookie and every bearer the fixture minted in

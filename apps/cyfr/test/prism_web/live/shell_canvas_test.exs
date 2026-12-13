@@ -4978,7 +4978,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
       tag = playground_tag(html)
       assert attribute(tag, "id") == "canvas-playground-0"
-      assert attribute(tag, "sandbox") == "allow-scripts"
+      assert attribute(tag, "sandbox") == "allow-scripts allow-forms"
       assert "/_p/v1/" <> _ = src = attribute(tag, "src")
 
       # No bridge: no hook, no frame id or kind, nothing the shell holds.

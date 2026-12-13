@@ -182,6 +182,10 @@ defmodule Opus.Host.Egress do
   # A runner's pin asks its line; an attached request raised its own.
   defp line(_caller, %{purpose: :attached}, _uri), do: :ok
 
+  # The question names what is reached and for which task: the origin,
+  # then the call's number in its run and the run's id, so a person
+  # matches the card against the run Activities lists. The request's
+  # path is not shown.
   defp line(caller, request, uri) do
     host = host_of(uri)
     {_op, digest} = call = call(request, uri)
@@ -189,7 +193,9 @@ defmodule Opus.Host.Egress do
     Opus.Host.Question.line(step(caller, "line"), request.ask_no, call, %{
       line: {:http, host},
       summary: Prima.Question.Line.encode({:http, host}),
-      operation: "#{scheme_of(uri)}://#{host}:#{uri.port}",
+      operation:
+        "#{scheme_of(uri)}://#{host}:#{uri.port}\n" <>
+          "call #{request.ask_no} of run #{caller.execution_id}",
       request_digest: digest,
       connection: nil
     })

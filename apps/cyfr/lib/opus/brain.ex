@@ -43,7 +43,7 @@ defmodule Opus.Brain do
   the first line of a session is its driver's `hello`. Every line is the
   program's word: the harness runs under the driver's uid and can write as
   it does, so a line that does not read, one past a bound, a `hello` of
-  another version, or a line lost unread ends the session.
+  another wire version, or a line lost unread ends the session.
 
   ## Writing
 
@@ -110,7 +110,9 @@ defmodule Opus.Brain do
   command after its `hello`, reads the one answer and ends; it starts no
   harness session and writes nothing else. It reads as a held session
   is read and watches its caller as an attendant is watched, and any
-  other call of it waits for its end.
+  other call of it waits for its end. A `hello` of another wire version
+  answers any of them as it ends a held session, `{:error, :old_driver}`
+  or `{:error, :new_driver}`, with nothing written.
 
     * **Cleanup** (`forget/2`) runs for the `brain_cleanup` consumer
       (`Opus.Brain.Cleanup`), for the session one `brain_forget` record
@@ -176,8 +178,10 @@ defmodule Opus.Brain do
   with the model the program takes when a start names none (`default`,
   nil where its driver named none). So is the version a session's
   `started` names, and the version after an update (`updated`'s
-  `after`): a listing, a refusal and an answer that did not come name
-  none, and change nothing of it. A listing beside a sign-in carries the
+  `after`), each only a word of the version's grammar
+  (`Opus.Brain.Wire.program_version/1`): any other word, a listing, a
+  refusal and an answer that did not come name none, and change nothing
+  of it. A listing beside a sign-in carries the
   plan its account answer names (`plan`), and the last check is known
   with its time and whether the program answered (`checked`).
 
@@ -197,7 +201,9 @@ defmodule Opus.Brain do
   it (`:replaced`), when its session is forgotten (`forgotten/3` or a
   cleanup of its thread, `:forgotten`), on a line lost unread
   (`:dropped`), on a line that does
-  not read or past a bound (`:unreadable`, `:too_large`), on its row's
+  not read or past a bound (`:unreadable`, `:too_large`), on a `hello` of
+  an older wire version than this CYFR's (`:old_driver`) or a newer one
+  (`:new_driver`), on its row's
   change (`:row_changed`, `Opus.Programs.end_mounts/3` or the box telling
   it to stand down), when the driver's process ends (`:exited`, or
   `{:exited, why}` when its last line, an `ending`, said why: one of
@@ -369,6 +375,35 @@ defmodule Opus.Brain do
   @spec max_line_bytes() :: pos_integer()
   def max_line_bytes, do: Wire.max_line_bytes()
 
+  @doc """
+  A program's own words as CYFR passes them on, in a refusal or a turn's
+  error, to the person's page and the logs: masked first, then held to the
+  wire's detail bound (`Opus.Brain.Wire.max_detail_bytes/0`), whatever the
+  driver sent, cut between two characters with the cut's mark, `…`, inside
+  the bound. Masking first leaves no credential the cut split unmasked.
+
+  Masked, each replaced by `[REDACTED]`:
+
+    * a credential of a shape CYFR issues (`Prima.Sanitizer`);
+    * the value of an `Authorization`, `Proxy-Authorization`, `Cookie` or
+      `Set-Cookie` header, whatever the case and spacing of its name, to
+      the end of its unit: its line and each line after it that begins
+      with a space or a tab, the header's fold;
+    * the word after a `Bearer` or `Basic` word, whatever it is, on its
+      line or across a fold, so "Basic authentication" loses its second
+      word: the price of a rule that misses no token;
+    * a URL's userinfo (`https://[REDACTED]@host`) and each value of its
+      query, a URL running to white space, a double quote or an angle
+      bracket.
+
+  A vendor's own key standing bare in the program's prose has no shape
+  CYFR knows, and passes on as the program wrote it.
+  """
+  @spec detail(String.t()) :: String.t()
+  def detail(text) when is_binary(text) do
+    text |> Prima.Sanitizer.sanitize() |> carriers_masked() |> held(Wire.max_detail_bytes())
+  end
+
   @doc "Whether `name` is as long as the wire holds a tool's name to (`Opus.Brain.Wire`)."
   @spec tool_name?(term()) :: boolean()
   def tool_name?(name), do: Wire.tool_name?(name)
@@ -411,7 +446,7 @@ defmodule Opus.Brain do
     key = {athanor_id, binding.thread_id}
 
     with :ok <- replace(instance, key, binding) do
-      case DynamicSupervisor.start_child(@holders, {__MODULE__, {instance, key}}) do
+      case DynamicSupervisor.start_child(@holders, {__MODULE__, {instance, key, self()}}) do
         {:ok, pid} ->
           pid
           |> call({:open, self(), binding}, @open_ms + @answer_margin_ms)
@@ -596,7 +631,7 @@ defmodule Opus.Brain do
           :forgot
 
         {:ok, %{"t" => "refused", "reason" => reason}} ->
-          {:error, {:refused, reason}}
+          {:error, {:refused, detail(reason)}}
 
         {:ok, _another_answer} ->
           {:error, :unreadable}
@@ -688,10 +723,10 @@ defmodule Opus.Brain do
           {:ok, Map.put(listing, :account, if(answer["account"] == "signed_in", do: :signed_in))}
 
         {:ok, %{"t" => "refused", "reason" => text, "account" => "signed_out"}} ->
-          {:error, {:signed_out, text}}
+          {:error, {:signed_out, detail(text)}}
 
         {:ok, %{"t" => "refused", "reason" => reason}} ->
-          {:error, {:refused, reason}}
+          {:error, {:refused, detail(reason)}}
 
         {:ok, _another_answer} ->
           {:error, :unreadable}
@@ -719,7 +754,9 @@ defmodule Opus.Brain do
   is missing, for a person at a screen (moduledoc, "Paths no turn
   admits"): `{:ok, %{before: before, after: after}}`, the versions the
   driver read before and after, the same twice when nothing was newer,
-  `before` nil for an install; `{:error, {:refused, reason}}` when the
+  `before` nil for an install or a word that is no version
+  (`Opus.Brain.Wire.program_version/1`), and an `after` that is none
+  answered `{:error, :unreadable}`; `{:error, {:refused, reason}}` when the
   driver did not update or install it, `reason` its words, the updater's
   or installer's last words among them, for that person alone; `{:error, :not_interactive}` for any other caller;
   `:not_standing` or `:unavailable` as `Opus.Programs.caller/1` answers;
@@ -745,7 +782,10 @@ defmodule Opus.Brain do
 
       case ask_once(pid, ask, @update_ms) do
         {:ok, %{"t" => "updated", "id" => ^id, "after" => later} = updated} ->
-          {:ok, %{before: updated["before"], after: later}}
+          case Wire.program_version(later) do
+            nil -> {:error, :unreadable}
+            later -> {:ok, %{before: Wire.program_version(updated["before"]), after: later}}
+          end
 
         {:ok, %{"t" => "refused", "reason" => reason}} ->
           {:error, {:refused, detail(reason)}}
@@ -874,7 +914,8 @@ defmodule Opus.Brain do
   Check that the program of the brain's row `row_id` at `epoch` answers:
   one short message by its own words, for a person at a screen. `:ok`
   once it answered, `{:error, {:refused, reason}}` when it did not,
-  `reason` the driver's own sentence, each remembered as
+  `reason` the driver's kind and the program's own words, masked and
+  bounded, each remembered as
   what is known of the program (moduledoc, "What is known of a
   program"); `{:error, :busy}` while another check of the row runs,
   since a row has one check at a time; the rest as `update/3`. It says
@@ -1005,14 +1046,36 @@ defmodule Opus.Brain do
   # The holder's way out: its process's close and the owner's release.
   defp way_out, do: Programs.Box.close_timeout_ms() + Programs.Box.release_timeout_ms()
 
-  # An update's refusal carries the updater's words, which go on to the
-  # person's page and the logs: held to the wire's detail bound here,
-  # whatever the box sent, cut between two characters.
-  defp detail(text) do
-    if byte_size(text) <= Wire.max_detail_bytes(),
-      do: text,
-      else: whole(binary_part(text, 0, Wire.max_detail_bytes()))
+  @redacted Prima.Sanitizer.placeholder()
+  # A named header and its value to the end of its unit: its line and each
+  # line after it that begins with a space or a tab, the header's fold.
+  @header ~r/(\b(?:(?:proxy-)?authorization|set-cookie|cookie)[ \t]*:)(?:[^\r\n]|\r?\n[ \t])+/i
+  # The word after a scheme word, on its line or across a fold.
+  @scheme ~r/\b(bearer|basic)((?:[ \t]*\r?\n)?[ \t]+)\S+/i
+  @url ~r/\b[a-z][a-z0-9+.\-]*:\/\/[^\s"<>]+/i
+  @userinfo ~r/\A([^:]+:\/\/)[^\/?#]*@/
+  @query_value ~r/((?:\A|&)[^=&#]*=)[^&#]+/
+
+  # The carriers of a credential `detail/1` names, in its order: a header's
+  # value first, so a scheme word inside one is masked with it.
+  defp carriers_masked(text) do
+    text
+    |> then(&Regex.replace(@header, &1, "\\1 " <> @redacted))
+    |> then(&Regex.replace(@scheme, &1, "\\1\\2" <> @redacted))
+    |> then(&Regex.replace(@url, &1, fn url -> url_masked(url) end))
   end
+
+  defp url_masked(url) do
+    case :binary.split(Regex.replace(@userinfo, url, "\\1" <> @redacted <> "@"), "?") do
+      [base, query] -> base <> "?" <> Regex.replace(@query_value, query, "\\1" <> @redacted)
+      [base] -> base
+    end
+  end
+
+  @cut "…"
+
+  defp held(text, max) when byte_size(text) <= max, do: text
+  defp held(text, max), do: whole(binary_part(text, 0, max - byte_size(@cut))) <> @cut
 
   defp whole(cut) do
     if String.valid?(cut), do: cut, else: whole(binary_part(cut, 0, byte_size(cut) - 1))
@@ -1193,7 +1256,7 @@ defmodule Opus.Brain do
   end
 
   defp holder(instance, key) do
-    case DynamicSupervisor.start_child(@holders, {__MODULE__, {instance, key}}) do
+    case DynamicSupervisor.start_child(@holders, {__MODULE__, {instance, key, self()}}) do
       {:ok, pid} -> {:ok, pid}
       {:error, {:already_started, _pid}} -> {:error, :busy}
       {:error, _reason} -> {:error, :unavailable}
@@ -1275,9 +1338,18 @@ defmodule Opus.Brain do
     end
 
     case event do
-      %{"t" => "started", "version" => version} -> remember(owner, :version, version)
-      %{"t" => "updated", "after" => version} -> remember(owner, :version, version)
+      %{"t" => "started", "version" => version} -> remember_version(owner, version)
+      %{"t" => "updated", "after" => version} -> remember_version(owner, version)
       _no_version -> :ok
+    end
+  end
+
+  # A word that is no version (`Opus.Brain.Wire.program_version/1`) is
+  # none, and changes nothing known.
+  defp remember_version(owner, word) do
+    case Wire.program_version(word) do
+      nil -> :ok
+      version -> remember(owner, :version, version)
     end
   end
 
@@ -1430,16 +1502,26 @@ defmodule Opus.Brain do
 
   # A holder is registered under its CYFR, athanor and thread, beside the
   # opening whose it is (`whereis/3`), and acts in that opening alone.
+  #
+  # It is owned and bounded from its first moment: it watches `starter`,
+  # the process that asked for it, and arms its claim deadline as it
+  # begins, before anything can wait on it. A starter that dies at any
+  # point before its claim (an open, a one command, a sign-in, a forget),
+  # its request to start still queued included, ends it, and so does a
+  # claim not made within `@open_ms`; either way the key is free again.
+  # The claim hands the watching to what it opened (`claimed/1`).
   @doc false
-  def start_link({%Prima.Instance{} = instance, {_athanor_id, _thread_id} = key}),
-    do:
-      GenServer.start_link(__MODULE__, {instance, key},
-        name: {:via, Registry, {@registry, registry_key(instance, key), instance}}
-      )
+  def start_link({%Prima.Instance{} = instance, {_athanor_id, _thread_id} = key, starter})
+      when is_pid(starter),
+      do:
+        GenServer.start_link(__MODULE__, {instance, key, starter},
+          name: {:via, Registry, {@registry, registry_key(instance, key), instance}}
+        )
 
   @impl true
-  def init({instance, {athanor_id, thread_id}}) do
+  def init({instance, {athanor_id, thread_id}, starter}) do
     Process.flag(:trap_exit, true)
+    Process.send_after(self(), :unclaimed, @open_ms)
 
     {:ok,
      %{
@@ -1465,8 +1547,18 @@ defmodule Opus.Brain do
        hold_asked: false,
        until: nil,
        once: nil,
-       ending: nil
+       ending: nil,
+       starter: Process.monitor(starter)
      }}
+  end
+
+  # The claim takes over from the start's watch: from here what was opened
+  # watches its own caller, for as long as its phase does.
+  defp claimed(%{starter: nil} = state), do: state
+
+  defp claimed(%{starter: monitor} = state) do
+    Process.demonitor(monitor, [:flush])
+    %{state | starter: nil}
   end
 
   @impl true
@@ -1510,6 +1602,8 @@ defmodule Opus.Brain do
   # it, so one that went stale while the opener or the open waited opens
   # nothing. A take-over asked meanwhile waits in this holder's mailbox.
   def handle_call({:open, attendant, binding}, _from, %{attendant: nil} = state) do
+    state = claimed(state)
+
     owner = %{
       instance: state.instance,
       athanor_id: state.athanor_id,
@@ -1624,7 +1718,7 @@ defmodule Opus.Brain do
 
   defp open_once(state, owner, command, until, {caller, _} = from, kind) do
     monitor = Process.monitor(caller)
-    state = %{state | owner: owner, until: until}
+    state = %{claimed(state) | owner: owner, until: until}
     Process.send_after(self(), :once_over, left(state, @sign_in_ms))
 
     # Each refusal stops with the state that holds what was taken, so the
@@ -1703,6 +1797,15 @@ defmodule Opus.Brain do
     do: {:stop, :normal, state}
 
   def handle_info(:once_over, %{once: %{}} = state), do: {:stop, :normal, state}
+
+  # Its starter gone, or its claim not made in time, before it was claimed.
+  def handle_info({:DOWN, monitor, :process, _pid, _reason}, %{starter: monitor} = state),
+    do: {:stop, :normal, state}
+
+  def handle_info(:unclaimed, %{starter: monitor} = state) when is_reference(monitor),
+    do: {:stop, :normal, state}
+
+  def handle_info(:unclaimed, state), do: {:noreply, state}
 
   # A sync of the owner is sent to its holders whatever moved, the
   # athanor's ceiling alone included, so it says nothing of the one
@@ -1951,7 +2054,8 @@ defmodule Opus.Brain do
   defp lines(%{once: %{}} = state, %{lines: [line | _rest]}) do
     case decode([line], state, []) do
       {:ok, [{seq, event}], state} -> exchanged(state, seq, event)
-      {:error, _unreadable, state} -> {:stop, :normal, answering(state, {:error, :unreadable})}
+      {:error, :too_large, state} -> {:stop, :normal, answering(state, {:error, :unreadable})}
+      {:error, reason, state} -> {:stop, :normal, answering(state, {:error, reason})}
     end
   end
 
@@ -1977,8 +2081,11 @@ defmodule Opus.Brain do
         do: {:ok, Enum.reverse([{seq, event} | events]), applied},
         else: decode(rest, applied, [{seq, event} | events])
     else
-      {:error, :too_large} -> {:error, :too_large, state}
-      {:error, _unreadable_or_unknown} -> {:error, :unreadable, state}
+      {:error, reason} when reason in [:too_large, :old_driver, :new_driver] ->
+        {:error, reason, state}
+
+      {:error, _unreadable_or_unknown} ->
+        {:error, :unreadable, state}
     end
   end
 
@@ -1991,10 +2098,16 @@ defmodule Opus.Brain do
   # read again after the attendant asked for it again changes nothing.
   defp apply_event(state, seq, _event) when seq <= state.applied, do: {:ok, state}
 
+  # The one place the wire's version is decided, for a held session and a
+  # one command alike: a driver on an older wire than this CYFR's is a
+  # runtime image left on an older release (`:old_driver`), one on a newer
+  # wire runs beside an older CYFR (`:new_driver`).
   defp apply_event(%{boot: nil} = state, seq, %{"t" => "hello", "v" => v, "boot" => boot}) do
-    if v == Wire.version(),
-      do: {:ok, %{state | boot: boot, applied: seq}},
-      else: {:error, :unreadable}
+    cond do
+      v == Wire.version() -> {:ok, %{state | boot: boot, applied: seq}}
+      v < Wire.version() -> {:error, :old_driver}
+      true -> {:error, :new_driver}
+    end
   end
 
   defp apply_event(%{boot: nil}, _seq, _not_hello), do: {:error, :unreadable}

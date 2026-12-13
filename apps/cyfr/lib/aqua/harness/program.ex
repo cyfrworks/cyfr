@@ -515,6 +515,10 @@ defmodule Aqua.Harness.Program do
 
   defp start_failed(work, {:exited, why}), do: {:start_failed, why, again(work)}
   defp start_failed(work, :restarted), do: {:start_failed, :restarted, again(work)}
+
+  defp start_failed(work, wire) when wire in [:old_driver, :new_driver],
+    do: {:start_failed, wire, again(work)}
+
   defp start_failed(_work, _unsaid), do: :start_failed
 
   defp again(work), do: Aqua.Loop.Turn.again(work.turn)
@@ -1084,11 +1088,12 @@ defmodule Aqua.Harness.Program do
     end)
   end
 
-  # An error the harness reported ends the turn, saying it.
+  # An error the harness reported ends the turn, saying it in the program's
+  # own words, masked and held to the wire's detail bound (`Opus.Brain.detail/1`).
   defp on_errors(state, %{errors: []}), do: state
 
   defp on_errors(%{work: work} = state, %{errors: [error | _]}),
-    do: fail(state, lost(work, {:provider, error["type"], error["message"]}))
+    do: fail(state, lost(work, {:provider, error["type"], Opus.Brain.detail(error["message"])}))
 
   # The native turn ended, which the loop was told in the order of the
   # lines (`own/2`), and the loop finds whether its turn is done. Only the
@@ -1710,8 +1715,9 @@ defmodule Aqua.Harness.Program do
 
   # A driver that ends before it takes the work fails its start: the same
   # start is not made again by itself. Its end says why when the driver
-  # said (`{:exited, why}`, `Opus.Brain.Wire.endings/0`) or the service it
-  # ran on started again.
+  # said (`{:exited, why}`, `Opus.Brain.Wire.endings/0`), the service it
+  # ran on started again or the driver spoke another wire (`:old_driver`,
+  # `:new_driver`).
   defp ended(%{phase: phase, work: work} = state, reason) when phase in @starting,
     do: fail(state, refused(work, start_failed(work, reason)))
 

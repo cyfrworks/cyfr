@@ -442,6 +442,14 @@ defmodule Prima.RefusalTest do
     {:packs_unready, :unavailable, "Your packs could not be made ready for this program."},
     {:packs_moved, :conflict,
      "Your packs changed while this program was starting; start it again."},
+    {:old_driver, :unavailable,
+     "The program's driver speaks an older brain wire than this CYFR. Run `cyfr update` on " <>
+       "the machine CYFR runs on, which brings the part that runs programs to this CYFR's " <>
+       "release."},
+    {:new_driver, :unavailable,
+     "The program's driver speaks a newer brain wire than this CYFR, so this CYFR is the " <>
+       "older. Run `cyfr update` on the machine CYFR runs on, which brings CYFR and the part " <>
+       "that runs programs to the newest release."},
     {{:crew_unready, "Aqua", :signed_out}, :setup_required,
      "Aqua's program is signed out. Sign it in, or choose another, on the Aqua page."},
     {{:program_full, "Aqua", nil, %{}}, :rate_limited,
@@ -537,10 +545,18 @@ defmodule Prima.RefusalTest do
      "Scout could not start: its program does not take the model, effort or access chosen " <>
        "for it. Check them on Scout's card on the Aqua page."},
     {{:harness, "Scout", {:start_failed, :too_many_tools, :ask}}, :unavailable,
-     "Scout could not start: Antigravity takes fewer tools than Aqua offers its crew. Turn " <>
+     "Scout could not start: its program takes fewer tools than Aqua offers its crew. Turn " <>
        "some off on the Aqua page."},
     {{:harness, "Aqua", {:start_failed, :broken, :message}}, :unavailable,
      "Aqua could not start: CYFR and its program's driver did not understand each other."},
+    {{:harness, "Aqua", {:start_failed, :old_driver, :message}}, :unavailable,
+     "Aqua could not start: its program's driver speaks an older brain wire than this CYFR. " <>
+       "Run `cyfr update` on the machine CYFR runs on, which brings the part that runs " <>
+       "programs to this CYFR's release."},
+    {{:harness, "Aqua", {:start_failed, :new_driver, :message}}, :unavailable,
+     "Aqua could not start: its program's driver speaks a newer brain wire than this CYFR, " <>
+       "so this CYFR is the older. Run `cyfr update` on the machine CYFR runs on, which " <>
+       "brings CYFR and the part that runs programs to the newest release."},
     {{:harness, "Aqua", {:start_failed, :restarted, :message}}, :unavailable,
      "Aqua could not start because CYFR restarted the part that runs programs. Send a " <>
        "message to try again."},
@@ -693,6 +709,12 @@ defmodule Prima.RefusalTest do
         assert %Refusal{class: ^class, message: ^sentence} = Refusal.classify(reason),
                "#{inspect(reason)} reads as #{inspect(Refusal.classify(reason))}"
       end
+    end
+
+    test "a member's program's or provider's words are masked of a credential CYFR issues" do
+      key = Prima.CredentialShape.mint(:api_key)
+      line = Refusal.message({:harness, "Explorer", {:provider, "error", "failed " <> key}})
+      assert line == "Explorer could not answer: failed " <> Prima.Sanitizer.placeholder()
     end
 
     test "a webhook delivery whose target no worker serves reads as unavailable, in its words" do

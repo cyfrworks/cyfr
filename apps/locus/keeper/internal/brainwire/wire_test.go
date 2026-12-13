@@ -84,6 +84,20 @@ type wireVectors struct {
 		LineBytes int    `json:"line_bytes"`
 		Reason    string `json:"reason"`
 	} `json:"refuse"`
+	ReasonCut struct {
+		Examples []struct {
+			Kind   string `json:"kind"`
+			Words  string `json:"words"`
+			Bound  int    `json:"bound"`
+			Reason string `json:"reason"`
+		} `json:"examples"`
+	} `json:"reason_cut"`
+	ProgramVersion struct {
+		Pattern  string   `json:"pattern"`
+		MaxBytes int      `json:"max_bytes"`
+		Valid    []string `json:"valid"`
+		Invalid  []string `json:"invalid"`
+	} `json:"program_version"`
 }
 
 type vector struct {
@@ -337,6 +351,92 @@ func TestACallIsTheHarnesssIdOrOneDerivedFromIt(t *testing.T) {
 	long := strings.Repeat("a", MaxIDBytes+1)
 	if got := CallID(long); !IsID(got) || got != CallID(long) || got == CallID(long+"b") {
 		t.Fatalf("an id past the wire's bound is carried as one derived from it, the same for the same id: %q", got)
+	}
+}
+
+// A reason is the driver's kind and the program's own words after it, the
+// whole at most the detail bound: whole lines go from the start, a mark of
+// the cut on its own line where they stood, and the program's last lines,
+// where it says why it stopped, are kept; a program that said nothing
+// leaves the kind alone, ended.
+func TestAReasonIsTheKindAndTheProgramsLastWordsWithinTheBound(t *testing.T) {
+	if got := Reason("Stand-in did not answer CYFR's check", []byte("  \n")); got != "Stand-in did not answer CYFR's check." {
+		t.Fatalf("no words, the kind alone: %q", got)
+	}
+	if got := Reason("Stand-in did not answer CYFR's check", []byte("starting\nquota exhausted\n")); got != "Stand-in did not answer CYFR's check: starting\nquota exhausted" {
+		t.Fatalf("the kind, then the words: %q", got)
+	}
+	words := strings.Repeat("é é\n", MaxDetailBytes) + "Resets at 12:35 AM"
+	long := Reason("Stand-in reported a limit", []byte(words))
+	if len(long) > MaxDetailBytes || len(long) < MaxDetailBytes-len("é é\n") || !utf8.ValidString(long) ||
+		!strings.HasPrefix(long, "Stand-in reported a limit: …\né é\n") || !strings.HasSuffix(long, "\né é\nResets at 12:35 AM") {
+		t.Fatalf("whole lines cut from the start to the bound, the mark in it, the last lines kept: %d %q", len(long), long[len(long)-40:])
+	}
+	// One line alone past the bound keeps its start, its end lost.
+	long = Reason("Stand-in reported a limit", []byte(strings.Repeat("é", MaxDetailBytes)+" Resets at 12:35 AM"))
+	if len(long) > MaxDetailBytes || !utf8.ValidString(long) || !strings.HasPrefix(long, "Stand-in reported a limit: éé") || !strings.HasSuffix(long, "é…") {
+		t.Fatalf("one line past the bound is kept from its start, the mark at its end: %d %q", len(long), long[len(long)-40:])
+	}
+}
+
+// Each of the vector's examples of the cut is what Reason's rule makes
+// within the example's bound.
+func TestAReasonIsCutAsTheVectorsExamplesSay(t *testing.T) {
+	examples := loadWireVectors(t).ReasonCut.Examples
+	if len(examples) == 0 {
+		t.Fatal("the vector holds examples of the cut")
+	}
+	for _, e := range examples {
+		if got := reasonWithin(e.Kind, []byte(e.Words), e.Bound); got != e.Reason || len(got) > e.Bound {
+			t.Errorf("%q within %d is %q, not %q", e.Words, e.Bound, got, e.Reason)
+		}
+	}
+}
+
+// A credential the bound reaches keeps its head, which is what the holder
+// knows it by: the driver cannot mask it.
+func TestAReasonKeepsACredentialWholeOrLeavesItOut(t *testing.T) {
+	const kind = "Stand-in reported a limit"
+	secret := "whsec_" + strings.Repeat("A", 32)
+	words := secret + " " + strings.Repeat("x", MaxDetailBytes-len(kind)-2-1-32)
+	got := Reason(kind, []byte(words))
+	if strings.Contains(got, strings.Repeat("A", 8)) && !strings.Contains(got, secret) {
+		t.Fatalf("the credential lost its head: %d bytes, %.61s", len(got), got)
+	}
+	if len(got) > MaxDetailBytes || !utf8.ValidString(got) || got != kind+": "+words[:MaxDetailBytes-len(kind)-2-len(cutMark)]+cutMark {
+		t.Fatalf("its one line is kept from its start within the bound: %d bytes, %.61s", len(got), got)
+	}
+}
+
+// No cut takes a credential's head and leaves its value: each carrier the
+// holder masks by its head, a line long enough that the bound falls just
+// past the head, keeps its head before its value or loses both.
+func TestACutNeverKeepsACredentialsValueWithoutItsHead(t *testing.T) {
+	const kind = "Stand-in did not answer CYFR's check"
+	for _, carrier := range []string{"Cookie: ", "Set-Cookie: ", "Authorization: ", "Proxy-Authorization: ", "Bearer "} {
+		value := "SAMPLE-ONLY-123"
+		if strings.Contains(carrier, "Cookie") {
+			value = "session=" + value
+		}
+		padding := MaxDetailBytes - len(kind) - 2 - len(cutMark) - len(value) - 1
+		got := Reason(kind, []byte(carrier+value+" "+strings.Repeat("x", padding)))
+		if len(got) > MaxDetailBytes || strings.Contains(got, "SAMPLE-ONLY") && !strings.Contains(got, carrier+value) {
+			t.Errorf("%q: the value without its head: %d bytes, %.79s", carrier, len(got), got)
+		}
+	}
+}
+
+// A reason holds the program's words as plain text: a terminal's control
+// sequences, its colours and a window title among them, and every control
+// character but a newline and a tab are taken out before the bound.
+func TestAReasonIsPlainText(t *testing.T) {
+	got := Reason("Stand-in failed", []byte("\x1b[1;31mquota\x1b[0m exhausted\r\n\x07line\ttwo\x1b]0;title\x07 three\x1b]2;t\x1b\\ four\x1b(B\x7f\u009b\u0085"))
+	if got != "Stand-in failed: quota exhausted\nline\ttwo three four" {
+		t.Fatalf("plain text, its newline and tab kept: %q", got)
+	}
+	coloured := strings.Repeat("\x1b[31mx\x1b[0m ", MaxDetailBytes)
+	if got := Reason("Stand-in failed", []byte(coloured)); len(got) > MaxDetailBytes || strings.Contains(got, "\x1b") || strings.Count(got, "x") < MaxDetailBytes/3 {
+		t.Fatalf("the bound holds the plain words: %d %q", len(got), got[:40])
 	}
 }
 

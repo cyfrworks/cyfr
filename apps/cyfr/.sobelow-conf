@@ -10,7 +10,7 @@
 #   Config.Headers   — the :tincture pipelines deliberately skip
 #                      put_secure_browser_headers; the tincture controller
 #                      sets its own CSP/sandbox headers (frame-ancestors
-#                      'self' plus the allow-scripts-only iframe pin).
+#                      'self' plus the frame rules' sandbox pin).
 #   Config.CSRFRoute — GET+POST mapped to `method_not_allowed` is the
 #                      deliberate 405 responder for /mcp, not action reuse.
 # `skip: true` honors inline `# sobelow_skip [...]` annotations, each of

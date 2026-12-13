@@ -35,6 +35,11 @@ reached the network at the proxy and the recording endpoint.
   const violations = []
   document.addEventListener("securitypolicyviolation", (event) => {
     violations.push({ directive: event.effectiveDirective || event.violatedDirective, blocked: String(event.blockedURI || "none").split(":")[0] })
+    // A form's refusal is told to the shell's window as it comes, with the
+    // address it names: Chromium may replace the page right after it.
+    if ((event.effectiveDirective || event.violatedDirective) === "form-action") {
+      parent.postMessage({ playgroundRefused: { directive: "form-action", blocked: String(event.blockedURI) } }, "*")
+    }
   })
   const since = (mark) => violations.slice(mark)
 

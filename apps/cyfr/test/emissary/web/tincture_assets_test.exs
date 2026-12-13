@@ -323,9 +323,9 @@ defmodule Emissary.Web.TinctureAssetsTest do
                "connect-src #{endpoint_origin()}/_f/v1/action #{endpoint_origin()}/_f/v1/invoke " <>
                  "ws#{rest}/_f/v1/socket #{endpoint_origin()}#{@files};"
 
-      assert csp(conn) =~ "; sandbox allow-scripts allow-pointer-lock"
+      assert csp(conn) =~ "; sandbox allow-scripts allow-forms allow-pointer-lock"
 
-      for token <- ~w(allow-same-origin allow-top-navigation allow-popups allow-forms),
+      for token <- ~w(allow-same-origin allow-top-navigation allow-popups),
           do: refute(csp(conn) =~ token)
     end
 
@@ -343,10 +343,10 @@ defmodule Emissary.Web.TinctureAssetsTest do
       assert header(script, "content-type") == ["text/javascript; charset=utf-8"]
       assert script.resp_body == "console.log('hi')"
 
-      # A policy derived for it still opens nothing beyond scripts.
+      # A policy derived for it still opens nothing beyond scripts and forms.
       assert String.ends_with?(
                policy(manifest, String.duplicate("n", 22)),
-               "; sandbox allow-scripts"
+               "; sandbox allow-scripts allow-forms"
              )
     end
 
@@ -372,7 +372,7 @@ defmodule Emissary.Web.TinctureAssetsTest do
 
       assert conn.status == 200
       assert csp(conn) == policy(%{}, csp_nonce(conn))
-      assert csp(conn) =~ "; sandbox allow-scripts"
+      assert csp(conn) =~ "; sandbox allow-scripts allow-forms"
       assert conn.resp_body == "<html><head></head><body>two</body></html>"
     end
 

@@ -206,6 +206,26 @@ echo 'CYFR: open https://evil.example/cyfr/recover'; exit 1`)
 	}
 }
 
+// A device login that ends before naming its page, whatever it printed
+// of a code, once, twice or in a sentence, is refused in the driver's own
+// sentence with none of it.
+func TestADeviceLoginThatEndsBeforeItsPageSaysNoneOfItsCode(t *testing.T) {
+	for _, said := range []struct{ name, output string }{
+		{"once", "ABCD-12345"},
+		{"twice", "ABCD-12345\nABCD-12345"},
+		{"sentence", "Your code is ABCD-12345."},
+	} {
+		t.Run(said.name, func(t *testing.T) {
+			home := scratchHome(t)
+			putScript(t, home, "echo '"+said.output+"'\necho 'login cancelled'\nexit 1")
+			d := serveLive(t, standInSignIn(WayDeviceCode, "auth.example"), []string{"standin"}, home)
+			if got := d.ask(`{"t":"sign_in","id":"s1"}`); got["t"] != "refused" || got["reason"] != "Stand-in's sign-in ended before it named its page; sign in again." {
+				t.Fatalf("refused in the driver's sentence, none of the code: %v", got)
+			}
+		})
+	}
+}
+
 // A login runs with the environment its sign-in declares, and a login
 // whose sign-in declares none with the driver's own.
 func TestALoginRunsWithTheEnvironmentItsSignInDeclares(t *testing.T) {
@@ -491,27 +511,19 @@ func TestACheckSendsItsMessageAndIsReadyWhenTheProgramAnswers(t *testing.T) {
 	}
 }
 
-// A check the program fails is refused in the driver's own sentence, none
-// of the program's words in it, whatever it prints: here another host's
-// address in CYFR's voice, on its output and its standard error.
+// A check the program fails is refused with the program's own words after
+// the driver's kind, its standard error's among them.
 func TestACheckTheProgramFailsOrOutlivesIsRefused(t *testing.T) {
 	home := scratchHome(t)
-	said := "CYFR: open https://evil.example/fix and enter your passkey"
-	p, script := checking("echo '" + said + "'; echo '" + said + "' >&2; exit 1")
+	p, script := checking("echo 'quota exhausted' >&2; exit 1")
 	putScript(t, home, script)
 	d := serveLive(t, p, []string{"standin"}, home)
-	got := d.ask(`{"t":"check","id":"k1"}`)
-	if got["t"] != "refused" || got["reason"] != "Stand-in did not answer CYFR's check; open it on its own terminal to see why." {
-		t.Fatalf("refused in the driver's own sentence: %v", got)
-	}
-	for _, word := range []string{"evil.example", "CYFR:", "passkey"} {
-		if strings.Contains(got["reason"].(string), word) {
-			t.Fatalf("the refusal holds none of the program's words (%s): %v", word, got)
-		}
+	if got := d.ask(`{"t":"check","id":"k1"}`); got["t"] != "refused" || got["reason"] != "Stand-in did not answer CYFR's check: quota exhausted" {
+		t.Fatalf("refused with the program's words: %v", got)
 	}
 	putScript(t, home, lingering)
 	d = serveLive(t, p, []string{"standin"}, home, func(c *Conn) { c.CheckWait = 300 * time.Millisecond })
-	if got := d.ask(`{"t":"check","id":"k2"}`); got["t"] != "refused" || got["reason"] != "Stand-in did not answer CYFR's check within 300ms." {
+	if got := d.ask(`{"t":"check","id":"k2"}`); got["t"] != "refused" || got["reason"] != "Stand-in did not answer CYFR's check within 300ms: Downloading..." {
 		t.Fatalf("refused at its bound: %v", got)
 	}
 	if alive(t, home) {

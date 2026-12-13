@@ -1234,9 +1234,40 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A program whose driver speaks an older brain wire than this CYFR
+    # did not list for that reason alone, and its row says so and what
+    # brings it to this CYFR's release.
+    test "a load whose program's driver speaks an older brain wire says so on its row",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "claude-code")
+      said = ~s(#aqua-program-claude-code [data-test="row-said"])
+
+      sentence =
+        "The program's driver speaks an older brain wire than this CYFR. Run `cyfr update` " <>
+          "on the machine CYFR runs on, which brings the part that runs programs to this " <>
+          "CYFR's release."
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      assert_receive {:session, "recv", %{"after" => 0}, _fields}, 5_000
+
+      say(fake, row, %{
+        "t" => "hello",
+        "v" => Opus.Brain.Wire.version() - 1,
+        "driver" => Arca.ProgramStorage.driver(row),
+        "boot" => "b-old"
+      })
+
+      settled(fn -> texts(view, said) == [sentence] end, "the older wire's sentence")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # Check again's checks run off the page and are watched: their task
     # lost before it answered ends Checking…, says so on each program's
-    # row, offers Check again, and leaves the page standing.
+    # row, offers Check again, and leaves the page standing. The task is
+    # lost while its check waits on the program's driver: a kill inside
+    # one of its queries would take the test's shared connection with it
+    # (`Cyfr.Test.Sandbox`), and the page's next read would find no owner.
     test "a Check again whose task is lost ends Checking… and says no answer on its rows",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
@@ -1250,6 +1281,8 @@ defmodule PrismWeb.AquaLiveTest do
       view |> element(check_all) |> render_click()
       assert has_element?(view, check_all, "Checking…")
       [task] = watched_tasks(view)
+      hello!(fake, row)
+      sent!("check")
       Process.exit(task, :kill)
 
       Prima.Test.Wait.wait_until(
@@ -1268,6 +1301,52 @@ defmodule PrismWeb.AquaLiveTest do
 
       assert has_element?(view, check_all <> ":not([disabled])")
       assert has_element?(view, brain <> ~s( [data-test="row-said"]), "No answer")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A Check again lost while its check's holder is still being started:
+    # the holder watches its caller from its first moment, so it ends with
+    # the lost task and leaves the row free for the next Check again.
+    test "a Check again lost as its check starts leaves the next Check again free to check",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "claude-code")
+      said = ~s(#aqua-program-claude-code [data-test="row-said"])
+      holders = Process.whereis(Opus.Brain.Holders)
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      lists!(fake, row, fn -> has_element?(view, @check_all, "Check again") and idle?(view) end)
+
+      :ok = :sys.suspend(holders)
+
+      try do
+        check_all!(view)
+        [task] = watched_tasks(view)
+
+        Prima.Test.Wait.wait_until(
+          fn -> starting?(holders, task) end,
+          5_000,
+          "the check's holder asked for"
+        )
+
+        watch = Process.monitor(task)
+        Process.exit(task, :kill)
+        assert_receive {:DOWN, ^watch, :process, ^task, :killed}, 5_000
+      after
+        :ok = :sys.resume(holders)
+      end
+
+      Prima.Test.Wait.wait_until(fn -> texts(view, said) == ["No answer"] end, 5_000, "No answer")
+
+      Prima.Test.Wait.wait_until(
+        fn -> is_nil(Opus.Brain.whereis(ctx.instance, ctx.athanor_id, "check:" <> row.id)) end,
+        5_000,
+        "the lost check's holder ended"
+      )
+
+      check_all!(view)
+      checked!(view, fake, row, %{"t" => "ready"})
+      assert texts(view, said) == []
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -7270,6 +7349,13 @@ defmodule PrismWeb.AquaLiveTest do
           "packs of scrolls are kept.",
       label: "Restore shipped files"
     }
+
+  # Whether `task`'s request to start a holder waits in the suspended
+  # holders' supervisor's mailbox.
+  defp starting?(holders, task) do
+    {:messages, messages} = Process.info(holders, :messages)
+    Enum.any?(messages, &match?({:"$gen_call", {^task, _}, {:start_child, _}}, &1))
+  end
 
   # Whether the page holds no ask of a program, out or waiting.
   defp idle?(view), do: match?(%{out: nil, waiting: []}, :sys.get_state(view.pid).socket.assigns)

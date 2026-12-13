@@ -54,10 +54,9 @@ defmodule Compendium.Registry.ClientTest do
     end
   end
 
-  describe "get_entry/5 - error handling" do
-    test "returns %Errors{} naming the configured registry when it is unreachable", %{ctx: ctx} do
-      {:error, %Errors{} = err} =
-        Client.get_entry(ctx, "r", "cyfr", "data-processor", "1.0.0")
+  describe "get_entry/4 - error handling" do
+    test "returns %Errors{} naming the configured registry when it is unreachable" do
+      {:error, %Errors{} = err} = Client.get_entry("r", "cyfr", "data-processor", "1.0.0")
 
       assert err.registry == @registry
       assert err.reason == :registry_unavailable

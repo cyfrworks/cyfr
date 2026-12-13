@@ -2597,11 +2597,20 @@ defmodule PrismWeb.ThreadPaneLive do
   holds, whoever wrote it, a picture in place, which opens large over the
   page, any other file a chip that downloads (`attachment_href`, a
   function of the stored name), a file marked `"removed"` (deleted from
-  Files) a line saying so, and a link a link, never fetched.
+  Files) a line saying so, and a link a link, never fetched. Only the
+  assistant's text is read as Markdown. A server's line and an agent's
+  row of a turn that ended short of done (`"ended"`: a crew member's
+  reply, a workspace thread's error report) are CYFR's sentence, and the
+  words of a program or a model provider one carries
+  (`Prima.Refusal.words/1`) follow it as text in an element of their own.
   """
   def message_bubble(assigns) do
     # The model's surrounding whitespace would inflate the bubble.
-    display = String.trim(assigns.content || "")
+    {display, words} =
+      case String.trim(assigns.content || "") do
+        said when assigns.role in ["system", "ended"] -> Prima.Refusal.words(said)
+        said -> {said, nil}
+      end
 
     {removed, kept} = Enum.split_with(assigns.attachments, &(&1["removed"] == true))
 
@@ -2615,6 +2624,7 @@ defmodule PrismWeb.ThreadPaneLive do
     assigns =
       assign(assigns,
         display_content: display,
+        words: words,
         pictures: pictures,
         files: Enum.map(files, &elem(&1, 0)),
         removed: removed,
@@ -2639,6 +2649,7 @@ defmodule PrismWeb.ThreadPaneLive do
           </div>
         <% else %>
           <span class="whitespace-pre-wrap">{@display_content}</span>
+          <span :if={@words} id={@id <> "-words"} class="block whitespace-pre-wrap">{@words}</span>
         <% end %>
         <div :if={@pictures != []} class="mt-1 flex flex-wrap gap-1">
           <%= for {a, large} <- @pictures do %>
@@ -2762,15 +2773,19 @@ defmodule PrismWeb.ThreadPaneLive do
   attr :athanor_route, :any, required: true
 
   # A crew member's reply, by its member and outcome. A reply cut short
-  # says where the whole of it is: the member's thread.
+  # says where the whole of it is: the member's thread. One that is not
+  # done is CYFR's sentence of how the member's turn ended (`role_of/1`).
   defp reply(assigns) do
-    assigns = assign(assigns, :payload, Threads.payload(assigns.reply))
+    assigns =
+      assigns
+      |> assign(:payload, Threads.payload(assigns.reply))
+      |> assign(:role, role_of(assigns.reply))
 
     ~H"""
     <div id={@id}>
       <.message_bubble
         id={@dom <> "-msg-" <> @reply.id}
-        role="assistant"
+        role={@role}
         content={@reply.content}
         author={"#{agent_name(@reply.sent_by)} · #{outcome_words(@reply.outcome)}"}
         attachments={attachments(@reply)}
@@ -3193,13 +3208,23 @@ defmodule PrismWeb.ThreadPaneLive do
   defp role_of(%{kind: "error"}), do: "error"
   # The server's lines: a note, a nudge, and the line a stopped turn leaves.
   defp role_of(%{kind: kind}) when kind in ["system", "nudge", "turn_aborted"], do: "system"
-  defp role_of(%{author: @agent_author}), do: "assistant"
+
+  defp role_of(%{author: @agent_author} = msg),
+    do: if(ended?(msg), do: "ended", else: "assistant")
 
   # A post in the server's voice: a schedule's line, or a post of the
   # server's own (`Aqua.Nudge`), never the person's.
   defp role_of(%{kind: "text", author: @system_author}), do: "server"
 
   defp role_of(_), do: "user"
+
+  # An agent's row of a turn that ended short of done, a crew member's
+  # reply that is not done or a workspace thread's error report: CYFR's
+  # sentence and the words of the program it carries, drawn as text
+  # (`message_bubble/1`'s "ended"), never as the agent's Markdown.
+  defp ended?(%{reply_to: id, outcome: outcome}) when is_binary(id), do: outcome != "done"
+  defp ended?(%{kind: "report"} = msg), do: Threads.payload(msg)["outcome"] == "error"
+  defp ended?(_msg), do: false
 
   # The schedule whose fire a row is, by its name: a text row in the
   # server's voice that names it.
