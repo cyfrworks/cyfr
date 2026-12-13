@@ -896,8 +896,13 @@ defmodule Arca.VaultStorageTest do
                VaultStorage.set_status(terry.actor, entry.id, "revoked")
 
       # The shares it revoked, for the caller to announce and name: this
-      # entry's alone, each with the audience it held as it was revoked.
-      assert revoked == [%{id: share.id, audience: share.audience, thread_id: share.thread_id}]
+      # entry's alone, each with the audience it held as it was revoked and
+      # when it was made.
+      assert [%{inserted_at: %DateTime{}} = ended] = revoked
+
+      assert Map.delete(ended, :inserted_at) ==
+               %{id: share.id, audience: share.audience, thread_id: share.thread_id}
+
       assert Arca.Test.Shares.share_status(terry.actor, share.id) == "revoked"
       assert Arca.Test.Shares.share_status(terry.actor, kept.id) == "active"
 

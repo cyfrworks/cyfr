@@ -819,13 +819,9 @@ defmodule PrismWeb.VaultLive do
   defp fetch_threads(%{assigns: %{own: false}} = socket), do: socket
 
   defp fetch_threads(socket) do
-    case Sanctum.Shares.chats(socket.assigns.context) do
-      {:ok, chats} ->
-        assign(socket, :threads, chats)
-
-      {:error, reason} ->
-        Logger.warning("[VaultLive] the chats could not be read: #{fmt(reason)}")
-        assign(socket, :threads, :unread)
+    case Share.read_threads(socket) do
+      {:ok, chats} -> assign(socket, :threads, chats)
+      {:error, _said_in_the_log} -> assign(socket, :threads, :unread)
     end
   end
 

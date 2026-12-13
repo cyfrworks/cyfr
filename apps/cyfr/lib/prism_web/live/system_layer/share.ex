@@ -322,13 +322,26 @@ defmodule PrismWeb.SystemLayer.Share do
   """
   @spec threads(Phoenix.LiveView.Socket.t()) :: [%{id: String.t(), name: String.t()}]
   def threads(socket) do
+    case read_threads(socket) do
+      {:ok, chats} -> chats
+      {:error, _reason} -> []
+    end
+  end
+
+  @doc """
+  The same, or why they could not be read (said in the log), for a page
+  that tells a failed read from none (`PrismWeb.VaultLive`).
+  """
+  @spec read_threads(Phoenix.LiveView.Socket.t()) ::
+          {:ok, [%{id: String.t(), name: String.t()}]} | {:error, term()}
+  def read_threads(socket) do
     case Sanctum.Shares.chats(socket.assigns.context) do
       {:ok, chats} ->
-        chats
+        {:ok, chats}
 
-      {:error, reason} ->
+      {:error, reason} = error ->
         Logger.warning("[PrismWeb.SystemLayer.Share] the chats failed: #{inspect(reason)}")
-        []
+        error
     end
   end
 
