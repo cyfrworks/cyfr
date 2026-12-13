@@ -271,7 +271,7 @@ defmodule Aqua.Providers.Workspace do
                 %{
                   "ask" => ask,
                   "asked_by" => from.person,
-                  "from" => %{"thread" => from.daily.id, "message" => from.asked},
+                  "from" => from_of(from),
                   "refs" => refs,
                   "apart" => apart,
                   "title" => title
@@ -394,6 +394,14 @@ defmodule Aqua.Providers.Workspace do
   end
 
   defp opener(%Context{}, _args), do: {:error, :thread_required}
+
+  # Where the opening was asked: the daily thread and message, and the
+  # turn that opened it, whose chat asked beside the workspace thread's
+  # turn is bound to (`Aqua.Crew`).
+  defp from_of(%{daily: daily, asked: asked, turn: turn}) do
+    from = %{"thread" => daily.id, "message" => asked}
+    if turn, do: Map.put(from, "turn", turn.id), else: from
+  end
 
   # The pointer post the daily thread shows: the opener's, naming the
   # workspace thread, its title and the opening it points at.

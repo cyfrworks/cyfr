@@ -251,7 +251,8 @@ defmodule Aqua.Providers.CardTest do
           addressee: "planner",
           status: "pending",
           content: task,
-          card_id: card_id
+          card_id: card_id,
+          payload: %{"from_turn" => Cyfr.Test.Asking.turn!(ctx)}
         },
         request: %{
           member: "planner",
@@ -332,7 +333,7 @@ defmodule Aqua.Providers.CardTest do
         reply("Reading it.")
       ])
 
-      {:ok, %{turn_id: first}} = Runner.send_message(ctx, room.id, "plan the party")
+      {:ok, %{turn_id: first}} = Runner.send_message(ctx, room.id, "plan the party", :no_chat, [])
       await_status(ctx, first, "completed")
 
       assert [key] = keys(ctx, room.id)
@@ -345,7 +346,9 @@ defmodule Aqua.Providers.CardTest do
         reply("It is open.")
       ])
 
-      {:ok, %{turn_id: second}} = Runner.send_message(ctx, room.id, "what is on it?")
+      {:ok, %{turn_id: second}} =
+        Runner.send_message(ctx, room.id, "what is on it?", :no_chat, [])
+
       await_status(ctx, second, "completed")
 
       room_id = room.id
@@ -662,7 +665,9 @@ defmodule Aqua.Providers.CardTest do
         reply("Called.")
       ])
 
-      {:ok, %{turn_id: soul}} = Runner.send_message(ctx, room.id, "get the hall booked")
+      {:ok, %{turn_id: soul}} =
+        Runner.send_message(ctx, room.id, "get the hall booked", :no_chat, [])
+
       await_status(ctx, soul, "completed")
 
       request = Enum.find(rows(ctx, room.id), &(&1.addressee == "planner"))

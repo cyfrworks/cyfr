@@ -12,7 +12,7 @@ defmodule Aqua.RoomExcerptTest do
   alias Aqua.RoomExcerpt
   alias Sanctum.SharedThreads
 
-  # The excerpt's byte bound: half the runner's 32 KiB message cap.
+  # An answer's byte bound: half the runner's 32 KiB message cap.
   @max_bytes 16 * 1024
 
   setup tags do
@@ -65,22 +65,27 @@ defmodule Aqua.RoomExcerptTest do
 
   defp room(thread, extra \\ %{}), do: Map.merge(%{shared_thread_id: thread.id}, extra)
 
+  # What `threads.read` answers of the thread, its text alone.
+  defp read(ctx, room) do
+    with {:ok, %{text: text}} <- RoomExcerpt.read_marked(ctx, room), do: {:ok, text}
+  end
+
   test "reads what the thread's people said, each named, under the person's own seat",
        %{me: me, reader: reader, other: other, thread: thread} do
     say(reader, thread, "plan?")
     say(other, thread, "ship friday")
 
-    # Files alone say nothing to read.
+    # Files alone are named as such, never their name or bytes.
     {:ok, _} =
       SharedThreads.post(Instances.a(), other, thread.id, nil, [
         %{filename: "plan.txt", media_type: "text/plain", bytes: "FILE-BYTES"}
       ])
 
-    assert {:ok, text} = RoomExcerpt.read(me, room(thread, %{title: "Plans this week"}))
+    assert {:ok, text} = read(me, room(thread, %{title: "Plans this week"}))
 
     assert text ==
-             ~s(Read from the shared thread "Plans this week" — for context only; nobody in this thread said it:\n) <>
-               "Rae: plan?\nOtto: ship friday"
+             ~s(Read from the shared thread "Plans this week" — for context only; nobody in this thread said it; the lines marked \(unread\) the person has not seen yet:\n) <>
+               "Rae: plan?\n(unread) Otto: ship friday\n(unread) Otto: (sent files, with no words)"
 
     refute text =~ "FILE-BYTES"
     refute text =~ "plan.txt"
@@ -89,26 +94,26 @@ defmodule Aqua.RoomExcerptTest do
   test "the header falls back to the thread's own title, and a pair's to the other person",
        %{me: me, reader: reader, other: other, thread: thread} do
     say(reader, thread, "hi")
-    assert {:ok, text} = RoomExcerpt.read(me, room(thread))
+    assert {:ok, text} = read(me, room(thread))
     assert String.starts_with?(text, ~s(Read from the shared thread "Plans"))
 
     {:ok, pair} = SharedThreads.pair(Instances.a(), reader, other)
     say(other, pair, "just us")
-    assert {:ok, text} = RoomExcerpt.read(me, room(pair))
+    assert {:ok, text} = read(me, room(pair))
     assert String.starts_with?(text, ~s(Read from the shared thread "Otto"))
     assert text =~ "Otto: just us"
   end
 
-  test "a thread the person holds no seat in is refused as missing; an empty one is nothing to read",
+  test "a thread the person holds no seat in is refused as missing; an empty one reads empty",
        %{me: me, reader: reader, other: other} do
     {:ok, foreign} = SharedThreads.create(Instances.a(), other, "Not mine")
     say(other, foreign, "secret")
     foreign_id = foreign.id
 
-    assert {:error, {:not_found, "Thread", ^foreign_id}} = RoomExcerpt.read(me, room(foreign))
+    assert {:error, {:not_found, "Thread", ^foreign_id}} = read(me, room(foreign))
 
     {:ok, empty} = SharedThreads.create(Instances.a(), reader, "Empty")
-    assert {:error, :nothing_said} = RoomExcerpt.read(me, room(empty))
+    assert {:ok, ""} = read(me, room(empty))
   end
 
   test "a person removed from the thread reads it no more", %{
@@ -118,11 +123,11 @@ defmodule Aqua.RoomExcerptTest do
     thread: thread
   } do
     say(other, thread, "before")
-    assert {:ok, _text} = RoomExcerpt.read(me, room(thread))
+    assert {:ok, _text} = read(me, room(thread))
 
     :ok = SharedThreads.remove(Instances.a(), other, thread.id, user_id: reader)
     thread_id = thread.id
-    assert {:error, {:not_found, "Thread", ^thread_id}} = RoomExcerpt.read(me, room(thread))
+    assert {:error, {:not_found, "Thread", ^thread_id}} = read(me, room(thread))
   end
 
   test "the tail: the newest lines of a long thread, oldest first", %{
@@ -132,7 +137,7 @@ defmodule Aqua.RoomExcerptTest do
   } do
     for i <- 1..45, do: say(reader, thread, "short #{i}.")
 
-    assert {:ok, text} = RoomExcerpt.read(me, room(thread))
+    assert {:ok, text} = read(me, room(thread))
     [_header | lines] = String.split(text, "\n")
 
     assert lines == for(i <- 6..45, do: "Rae: short #{i}.")
@@ -145,7 +150,7 @@ defmodule Aqua.RoomExcerptTest do
   } do
     for i <- 1..12, do: say(reader, thread, "line #{i} " <> String.duplicate("x", 3_000))
 
-    assert {:ok, text} = RoomExcerpt.read(me, room(thread, %{title: "Long"}))
+    assert {:ok, text} = read(me, room(thread, %{title: "Long"}))
     assert byte_size(text) <= @max_bytes + 200
     refute text =~ "line 1 "
     assert text =~ "line 12 "
@@ -160,10 +165,10 @@ defmodule Aqua.RoomExcerptTest do
     reader: reader,
     thread: thread
   } do
-    # Past the excerpt's bound and within a line's own (32 KiB).
+    # Past an answer's bound and within a line's own (32 KiB).
     say(reader, thread, "huge " <> String.duplicate("é", div(@max_bytes, 2) + 100))
 
-    assert {:ok, text} = RoomExcerpt.read(me, room(thread, %{title: "Huge"}))
+    assert {:ok, text} = read(me, room(thread, %{title: "Huge"}))
     assert text =~ "huge "
     assert String.ends_with?(text, "…")
     assert String.valid?(text)
@@ -172,20 +177,20 @@ defmodule Aqua.RoomExcerptTest do
 
   test "reading writes nothing", %{me: me, reader: reader, thread: thread} do
     say(reader, thread, "only this")
-    assert {:ok, _text} = RoomExcerpt.read(me, room(thread))
+    assert {:ok, _text} = read(me, room(thread))
 
     assert {:ok, [%{content: "only this"}]} =
              SharedThreads.messages(Instances.a(), reader, thread.id)
   end
 
-  test "a shared thread's card rows are no lines: the excerpt reads the people's words alone",
+  test "a shared thread's card rows are no lines: a read gives the people's words alone",
        %{me: me, reader: reader, other: other, thread: thread} do
     say(reader, thread, "plan?")
     card_row!(thread.id, other, 2, "Book the hall")
     say(other, thread, "ship friday")
 
-    assert {:ok, text} = RoomExcerpt.read(me, room(thread, %{title: "Plans"}))
-    assert text =~ ~r/\nRae: plan\?\nOtto: ship friday$/
+    assert {:ok, text} = read(me, room(thread, %{title: "Plans"}))
+    assert text =~ ~r/\nRae: plan\?\n\(unread\) Otto: ship friday$/
     refute text =~ "Book the hall"
   end
 end

@@ -104,7 +104,7 @@ defmodule Aqua.TurnReadThreadsTest do
       assert read_threads(ctx, reader) == Enum.sort([thread.id, seen.id])
     end
 
-    test "the room excerpt is sent once, marked excluded, and adds no read thread",
+    test "the chat a question was asked beside is named on every request while its opening is carried, reads nothing of the chat, and adds no read thread",
          %{ctx: ctx, thread: thread} do
       # A shared thread the person sits in, beside their own thread.
       {:ok, beside} = Sanctum.SharedThreads.create(Instances.a(), ctx.user_id, "Beside")
@@ -131,15 +131,16 @@ defmodule Aqua.TurnReadThreadsTest do
 
       assert :completed = run(ctx, turn)
       [first, second] = chat_requests()
-      assert Jason.encode!(first) =~ "ROOM-ONLY-LINE"
-      refute Jason.encode!(second) =~ "ROOM-ONLY-LINE"
 
-      [opened | _] = for %{kind: "model"} = s <- steps(ctx, turn), do: s
-      assert opened.excluded =~ "room_excerpt"
-      [_ | later] = for %{kind: "model"} = s <- steps(ctx, turn), do: s
-      refute Enum.any?(later, fn s -> (s.excluded || "") =~ "room_excerpt" end)
+      for request <- [first, second] do
+        assert Jason.encode!(request) =~ "asked beside the shared thread"
+        assert Jason.encode!(request) =~ beside.id
+        refute Jason.encode!(request) =~ "ROOM-ONLY-LINE"
+      end
 
-      # Neither the excerpt nor the files list carried a thread's posts.
+      refute Enum.any?(steps(ctx, turn), fn s -> (s.excluded || "") =~ "room" end)
+
+      # Naming the chat carried none of its posts.
       assert read_threads(ctx, turn) == []
     end
 

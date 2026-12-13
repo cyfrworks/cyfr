@@ -191,7 +191,7 @@ defmodule Aqua.LoopTest do
     assert :completed = Task.await(run(ctx, turn), 30_000)
 
     {:ok, pinned} = Tape.turn(ctx, turn.id)
-    {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned, excerpt?: false)
+    {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned)
 
     # The spec holds a versioned ref, and the graph is keyed by name. Read
     # with what the spec holds, the cap is nil and the size trigger never
@@ -210,7 +210,7 @@ defmodule Aqua.LoopTest do
     # What still bounds it is each answer of its brain, held to the timeout
     # its manifest asks, on the root each call stands on.
     {:ok, pinned} = Tape.turn(ctx, turn.id)
-    {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned, excerpt?: false)
+    {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned)
     {:ok, name_ref} = Prima.EntryRef.to_name_ref(spec.brain_ref)
     {:ok, authority} = Opus.authority_for(ctx, spec.brain_ref)
     {:ok, brain} = Prima.Authority.node_limits(authority, name_ref)
@@ -222,7 +222,7 @@ defmodule Aqua.LoopTest do
     thread: thread
   } do
     turn = accept!(ctx, thread, "hello")
-    assert {:error, :no_pin} = Aqua.Loop.Turn.build(ctx, turn, excerpt?: false)
+    assert {:error, :no_pin} = Aqua.Loop.Turn.build(ctx, turn)
   end
 
   # The shipped soul is offered `card.put`: its turn is told how to write
@@ -234,7 +234,7 @@ defmodule Aqua.LoopTest do
 
     spec = fn turn ->
       {:ok, pinned} = Tape.turn(ctx, turn.id)
-      {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned, excerpt?: false)
+      {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned)
       spec
     end
 
@@ -307,7 +307,7 @@ defmodule Aqua.LoopTest do
     # Each room's prompt, read once both requests wait, lists its own.
     for {turn, request, task} <- asked do
       {:ok, pinned} = Tape.turn(ctx, turn.id)
-      {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned, excerpt?: false)
+      {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned)
       # What moves by itself is handed apart, and the model reads it with
       # the instructions in one system prompt (`Aqua.Harness.Api`).
       prompt = Aqua.Prompt.system(spec.system, spec.facts)
@@ -841,7 +841,7 @@ defmodule Aqua.LoopTest do
 
     # Ten is the cap of the turn's own authority.
     {:ok, pinned} = Tape.turn(ctx, turn.id)
-    {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned, excerpt?: false)
+    {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned)
     assert spec.authority.budget.cap == 10
   end
 
@@ -1141,7 +1141,8 @@ defmodule Aqua.LoopTest do
           sent_by: "aqua",
           addressee: name,
           status: "pending",
-          content: text
+          content: text,
+          payload: %{"from_turn" => Cyfr.Test.Asking.turn!(ctx)}
         },
         request: %{
           member: name,
@@ -1166,7 +1167,7 @@ defmodule Aqua.LoopTest do
 
   defp send!(ctx, room, text) do
     Sanctum.TestContext.ready!(ctx.athanor_id)
-    {:ok, %{turn_id: turn_id}} = Aqua.Runner.send_message(ctx, room.id, text)
+    {:ok, %{turn_id: turn_id}} = Aqua.Runner.send_message(ctx, room.id, text, :no_chat, [])
     turn_id
   end
 
@@ -1559,7 +1560,7 @@ defmodule Aqua.LoopTest do
           {"r:local.files:1.0.0", :not_a_brain}
         ] do
       assert {:error, {^refusal, ^ref}} =
-               Aqua.Loop.Turn.build(ctx, %{paused | brain_ref: ref}, excerpt?: false)
+               Aqua.Loop.Turn.build(ctx, %{paused | brain_ref: ref})
     end
 
     # The sender's next line continues it.
@@ -2195,11 +2196,8 @@ defmodule Aqua.LoopTest do
     assert turn_slots() == before
   end
 
-  test "the shared thread's excerpt reaches the model and never the retained input", %{
-    ctx: ctx,
-    thread: thread
-  } do
-    # The shared thread is read under the person's own seat in it.
+  test "the chat a question was asked beside reaches the model as CYFR's one sentence, nothing of the chat with it, and the kept input is the request as sent",
+       %{ctx: ctx, thread: thread} do
     {:ok, beside} = Sanctum.SharedThreads.create(Instances.a(), ctx.user_id, "Beside")
     {:ok, _} = Sanctum.SharedThreads.post(Instances.a(), ctx.user_id, beside.id, "ROOM-ONLY-LINE")
 
@@ -2219,16 +2217,19 @@ defmodule Aqua.LoopTest do
     assert %{execution_id: id, input: sent} =
              Enum.find(ScriptedWorker.calls(), &(&1.input["function"] == @chat))
 
-    assert Jason.encode!(sent) =~ "ROOM-ONLY-LINE"
+    named = "this question was asked beside the shared thread #{beside.id};"
+    assert Jason.encode!(sent) =~ named
+    refute Jason.encode!(sent) =~ "ROOM-ONLY-LINE"
+    refute Jason.encode!(sent) =~ "Beside\\\""
 
     assert {:ok, %{retention_class: "chat_step"}, kept} =
              Arca.ExecutionPayloads.get(Sanctum.Context.actor(ctx), id, "input")
 
-    refute kept =~ "ROOM-ONLY-LINE"
+    assert kept =~ named
     assert kept =~ "what did they say?"
 
     {:ok, [%{kind: "model"} = step | _]} = Tape.steps(ctx, turn)
-    assert Jason.decode!(step.excluded) == ["room_excerpt"]
+    assert step.excluded in [nil, "[]"]
   end
 
   test "a shared thread the person holds no seat in reaches no model", %{
@@ -2258,10 +2259,11 @@ defmodule Aqua.LoopTest do
     assert Jason.encode!(sent) =~ "what did they say?"
   end
 
-  test "a shared thread the person sits in and did not tick reaches no model", %{
-    ctx: ctx,
-    thread: thread
-  } do
+  test "a shared thread the person sits in, with the question asked beside no chat, reaches no model",
+       %{
+         ctx: ctx,
+         thread: thread
+       } do
     {:ok, beside} = Sanctum.SharedThreads.create(Instances.a(), ctx.user_id, "Beside")
     {:ok, _} = Sanctum.SharedThreads.post(Instances.a(), ctx.user_id, beside.id, "ROOM-ONLY-LINE")
 

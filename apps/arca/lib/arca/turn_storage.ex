@@ -1249,6 +1249,7 @@ defmodule Arca.TurnStorage do
               settle_work!(actor, workspace)
             else
               report!(actor, workspace, nil, "error", %{
+                opening_id: opening_id,
                 summary: Map.get(attrs, :summary) || "",
                 person_id: Map.fetch!(attrs, :person_id),
                 origin: Map.fetch!(attrs, :origin)
@@ -1316,6 +1317,7 @@ defmodule Arca.TurnStorage do
           workspace_id: thread.id,
           title: thread.title,
           turn_id: turn_id,
+          opening_id: Map.get(report, :opening_id),
           moved_at: DateTime.utc_now(),
           outcome: outcome,
           summary: Map.get(report, :summary) || "",
@@ -2207,6 +2209,65 @@ defmodule Arca.TurnStorage do
       {:ok, Arca.Repo.all(query)}
     end)
   end
+
+  @doc """
+  The shared thread a turn's question was asked beside, as its send bound
+  it into the turn's options (`"room"`): `%{"shared_thread_id", "title"}`,
+  or nil for a turn asked beside no chat. The one reading of it
+  (`Aqua.Tape.asked_beside/1`, `Opus.Schedules.Provider`).
+  """
+  @spec asked_beside(map() | nil) :: %{String.t() => String.t()} | nil
+  def asked_beside(%{options: json}) when is_binary(json) do
+    case Jason.decode(json) do
+      {:ok, %{"room" => %{"shared_thread_id" => id} = room}} when is_binary(id) ->
+        Map.take(room, ["shared_thread_id", "title"])
+
+      _none ->
+        nil
+    end
+  end
+
+  def asked_beside(_turn), do: nil
+
+  @doc """
+  What a workspace thread's work continues (`Aqua.Tape.reach/2`): its
+  newest turn, `{:turn, id}`, or, with no turn yet, as when its opening
+  was refused, its newest opening row, `{:opening, row}`. A workspace
+  thread the athanor does not hold, or one with neither, is not found.
+  """
+  @spec workspace_cause(Prima.Actor.t(), String.t()) ::
+          {:ok, {:turn, String.t()} | {:opening, Message.t()}} | {:error, term()}
+  def workspace_cause(%Prima.Actor{athanor_id: athanor_id} = actor, workspace_id)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(workspace_id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.workspace_cause", fn ->
+      turn =
+        from(t in Turn,
+          where: t.athanor_id == ^athanor_id and t.thread_id == ^workspace_id,
+          order_by: [desc: t.id],
+          limit: 1,
+          select: t.id
+        )
+        |> Arca.Repo.one()
+
+      opening = fn ->
+        from(m in Message,
+          where: m.athanor_id == ^athanor_id and m.thread_id == ^workspace_id,
+          where: m.kind == "opening",
+          order_by: [desc: m.seq],
+          limit: 1
+        )
+        |> Arca.Repo.one()
+      end
+
+      case turn || opening.() do
+        id when is_binary(id) -> {:ok, {:turn, id}}
+        %Message{} = row -> {:ok, {:opening, row}}
+        nil -> {:error, :not_found}
+      end
+    end)
+  end
+
+  def workspace_cause(%Prima.Actor{}, _workspace_id), do: {:error, :no_athanor}
 
   @doc """
   What the nudging job reads of one workspace thread: its `state`, its

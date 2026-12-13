@@ -176,6 +176,6 @@ defmodule Aqua.ProgramNameTest do
   # The turn built again as a resumed loop builds it: from its row alone.
   defp build(ctx, turn) do
     {:ok, turn} = Tape.turn(ctx, turn.id)
-    Aqua.Loop.Turn.build(ctx, turn, excerpt?: false)
+    Aqua.Loop.Turn.build(ctx, turn)
   end
 end

@@ -15,7 +15,7 @@ defmodule Aqua.Providers.ThreadsTest do
   alias Sanctum.Context
   alias Sanctum.SharedThreads
 
-  @threads ~w(threads.list threads.read threads.page threads.state threads.put)
+  @threads ~w(threads.list threads.read threads.search threads.page threads.state threads.put)
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -60,13 +60,17 @@ defmodule Aqua.Providers.ThreadsTest do
   # A running turn of the person's Aqua in a thread of their own, under its
   # athanor's standing: the lineage a call from it carries, as the handler
   # reads it, and as the host stamps it on the call.
-  defp open_turn!(ctx) do
+  # With `room`, the turn's question was asked beside that shared thread,
+  # as its send binds it into the turn's options (`Aqua.Runner`).
+  defp open_turn!(ctx, room \\ nil) do
     {:ok, own} = Arca.Test.Days.thread(Context.actor(ctx))
+
+    options = if room, do: %{"agent" => "aqua", "room" => room}, else: %{"agent" => "aqua"}
 
     {:ok, %{turn: turn}} =
       Aqua.Tape.accept(ctx, own.id, %{
         message: %{author: ctx.user_id, sent_by: "person", content: "@aqua what is unread?"},
-        turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
+        turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive, options: options}
       })
 
     {:ok, turn} =
@@ -322,6 +326,144 @@ defmodule Aqua.Providers.ThreadsTest do
     assert threads(me, %{"action" => "list"}, turn) == {:ok, %{count: 0, threads: []}}
   end
 
+  test "a question asked beside a chat reads that chat alone: list names it as where it was asked, and read, search, page, state and put of the person's DM are refused by its name",
+       %{me: me, reader: reader, other: other, thread: thread} do
+    {:ok, dm} = SharedThreads.pair(Instances.a(), reader, other)
+    say(other, dm, "keep the budget to yourself: 4,200")
+    say(other, thread, "the agenda is up")
+
+    {beside, _held} = open_turn!(me, %{"shared_thread_id" => thread.id, "title" => "Plans"})
+
+    assert {:ok, %{count: 1, threads: [%{id: id, asked_here: true}]}} =
+             threads(me, %{"action" => "list"}, beside)
+
+    assert id == thread.id
+
+    refused =
+      {:error,
+       {:invalid_argument,
+        "This question was asked beside the shared thread #{thread.id}; Aqua reads only that chat for it."}}
+
+    for args <- [
+          %{"action" => "read", "thread" => dm.id},
+          %{"action" => "search", "thread" => dm.id, "q" => "budget"},
+          %{"action" => "page", "thread" => dm.id, "canvas" => "t:local.kanban:1.0.0"},
+          %{"action" => "state", "thread" => dm.id},
+          %{"action" => "put", "thread" => dm.id, "key" => "k", "value" => "1", "base" => 0}
+        ] do
+      assert threads(me, args, beside) == refused, inspect(args)
+    end
+
+    assert {:ok, %{text: text}} =
+             threads(me, %{"action" => "read", "thread" => thread.id}, beside)
+
+    assert text =~ "the agenda is up"
+    refute text =~ "budget"
+
+    assert {:ok, %{count: 1, text: found}} =
+             threads(me, %{"action" => "search", "thread" => thread.id, "q" => "AGENDA"}, beside)
+
+    assert found =~ "Otto: the agenda is up"
+  end
+
+  test "a question asked outside any chat reads every thread the person sits in, its DM among them, as on main",
+       %{me: me, reader: reader, other: other, thread: thread, turn: turn} do
+    {:ok, dm} = SharedThreads.pair(Instances.a(), reader, other)
+    say(other, dm, "keep the budget to yourself: 4,200")
+
+    assert {:ok, %{count: 2, threads: listed}} = threads(me, %{"action" => "list"}, turn)
+    assert Enum.sort(Enum.map(listed, & &1.id)) == Enum.sort([thread.id, dm.id])
+    refute Enum.any?(listed, &Map.has_key?(&1, :asked_here))
+
+    assert {:ok, %{text: text}} = threads(me, %{"action" => "read", "thread" => dm.id}, turn)
+    assert text =~ "keep the budget to yourself"
+  end
+
+  test "search answers up to 20 of a thread's lines that hold the words, newest first, case folded, and a thread without the person's seat as a missing one",
+       %{me: me, reader: reader, other: other, thread: thread, turn: turn} do
+    for n <- 1..23, do: say(other, thread, "venue note #{n}")
+    say(reader, thread, "nothing about it")
+
+    assert {:ok, %{thread: id, count: 20, text: text}} =
+             threads(me, %{"action" => "search", "thread" => thread.id, "q" => "VENUE"}, turn)
+
+    assert id == thread.id
+    [heading | lines] = String.split(text, "\n")
+    assert heading =~ ~s(its lines that hold "VENUE", newest first)
+    assert lines == for(n <- 23..4//-1, do: "Otto: venue note #{n}")
+
+    assert threads(me, %{"action" => "search", "thread" => thread.id, "q" => "absent"}, turn) ==
+             {:ok, %{thread: thread.id, count: 0, text: ""}}
+
+    {:ok, theirs} = SharedThreads.create(Instances.a(), other, "Not mine")
+    say(other, theirs, "venue secret")
+    theirs_id = theirs.id
+
+    assert threads(me, %{"action" => "search", "thread" => theirs_id, "q" => "venue"}, turn) ==
+             {:error, {:not_found, "Thread", theirs_id}}
+  end
+
+  test "a question asked beside a chat lists, reads and puts cards on that chat's board alone: another chat's is refused by the chat asked beside, and its cards stay as they were",
+       %{me: me, reader: reader, other: other, thread: thread, turn: turn} do
+    {:ok, dm} = SharedThreads.pair(Instances.a(), reader, other)
+
+    {:ok, %{cards: [%{key: key}]}} =
+      card(
+        me,
+        %{"action" => "put", "thread" => dm.id, "cards" => [%{"title" => "Dinner plans"}]},
+        turn
+      )
+
+    {beside, _held} = open_turn!(me, %{"shared_thread_id" => thread.id, "title" => "Plans"})
+
+    refused =
+      {:error,
+       {:invalid_argument,
+        "This question was asked beside the shared thread #{thread.id}; Aqua reads only that chat for it."}}
+
+    for args <- [
+          %{"action" => "read", "thread" => dm.id},
+          %{"action" => "read", "thread" => dm.id, "card" => key},
+          %{"action" => "put", "thread" => dm.id, "cards" => [%{"title" => "From Plans"}]}
+        ] do
+      assert card(me, args, beside) == refused, inspect(args)
+    end
+
+    assert {:ok, %{cards: [%{key: ^key, title: "Dinner plans"}]}} =
+             card(me, %{"action" => "read", "thread" => dm.id}, turn)
+
+    assert {:ok, %{cards: [%{key: here}]}} =
+             card(
+               me,
+               %{"action" => "put", "thread" => thread.id, "cards" => [%{"title" => "Agenda"}]},
+               beside
+             )
+
+    assert {:ok, %{cards: [%{key: ^here, title: "Agenda"}]}} =
+             card(me, %{"action" => "read", "thread" => thread.id}, beside)
+  end
+
+  test "a search hit far into a long line returns the line cut around its match",
+       %{me: me, other: other, thread: thread, turn: turn} do
+    say(
+      other,
+      thread,
+      String.duplicate("x", 17_000) <> " venue-yellow " <> String.duplicate("y", 9_000)
+    )
+
+    assert {:ok, %{count: 1, text: text}} =
+             threads(
+               me,
+               %{"action" => "search", "thread" => thread.id, "q" => "Venue-Yellow"},
+               turn
+             )
+
+    [_heading, line] = String.split(text, "\n", parts: 2)
+    assert line =~ "venue-yellow"
+    assert byte_size(line) <= 16 * 1024
+    assert String.starts_with?(line, "…") and String.ends_with?(line, "…")
+  end
+
   test "a call with no open turn of the person's behind it reads nothing",
        %{me: me, other: other, thread: thread, turn: turn} do
     say(other, thread, "ship friday")
@@ -377,7 +519,7 @@ defmodule Aqua.Providers.ThreadsTest do
     assert threads(me, %{"action" => "post", "thread" => "x"}, turn) ==
              {:error,
               {:invalid_argument,
-               "threads takes the action list, read or page with a thread, state or put"}}
+               "threads takes the action list, read or page with a thread, search with a thread and q, state or put"}}
   end
 
   # Every action is in a chain only. list and read answer any open turn
@@ -392,6 +534,7 @@ defmodule Aqua.Providers.ThreadsTest do
     assert kinds == %{
              "list" => :read,
              "read" => :read,
+             "search" => :read,
              "state" => :read,
              "page" => :write,
              "put" => :write
@@ -516,18 +659,16 @@ defmodule Aqua.Providers.ThreadsTest do
   test "the card tool says what Aqua is told of a canvas's change in each kind of thread: in a shared one only under the person's switch" do
     %{description: words} = Aqua.Providers.Card.definition()
     assert words =~ "in a shared thread"
-    assert words =~ "Tell my Aqua about state changes"
+    assert words =~ "Tell my Aqua when a card or the canvas changes"
     refute words =~ "Other people's"
   end
 
-  test "a member's values reach the model inside the outside frame: threads.state and card.read are outside words" do
-    for {tool, action} <- [{"threads", "state"}, {"threads", "read"}, {"card", "read"}] do
+  test "a member's words reach the model inside the outside frame: every answer of threads, the list among them, and of card is outside" do
+    for action <- ~w(list read search state page put),
+        {tool, action} <- [{"threads", action}, {"card", action}] do
       call = %Aqua.Loop.Binding.Call{kind: :catalog, tool: tool, action: action, args: %{}}
       assert Aqua.Loop.Policy.answer_of(call) == :outside, "#{tool}.#{action}"
     end
-
-    call = %Aqua.Loop.Binding.Call{kind: :catalog, tool: "threads", action: "list", args: %{}}
-    assert Aqua.Loop.Policy.answer_of(call) == :own
   end
 
   test "page, state and put are the soul's own step's alone: a crew member's turn, a page's step, a reagent's run and no turn are refused, the thread unchanged",
@@ -1150,5 +1291,20 @@ defmodule Aqua.Providers.ThreadsTest do
 
     assert text =~ ~r/\nRae: plan\?\n\(unread\) Otto: ship friday$/
     refute text =~ "Book the hall"
+  end
+
+  test "a hit far into a long line shows its match in the spelling the search found it by",
+       %{me: me, other: other, thread: thread, turn: turn} do
+    say(other, thread, String.duplicate("x", 17_000) <> " İzmir")
+
+    assert {:ok, %{count: 1, text: text}} =
+             threads(
+               me,
+               %{"action" => "search", "thread" => thread.id, "q" => String.downcase("İzmir")},
+               turn
+             )
+
+    [_heading, line] = String.split(text, "\n", parts: 2)
+    assert String.contains?(line, "İzmir")
   end
 end

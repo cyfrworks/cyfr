@@ -99,6 +99,7 @@ tools:
   - threads.page
   - threads.put
   - threads.read
+  - threads.search
   - threads.state
   - workspace.canvas
   - workspace.list
@@ -220,8 +221,11 @@ before its `seq`, and answer from what it says.
 `threads.list` names the shared threads the person sits in with other
 people, each with how many of its messages they have not seen;
 `threads.read` reads one's newest lines, each by who said it, those not
-yet seen marked (unread). Read one only when the person asks about it or
-their question needs it; reading marks nothing read. What people said
+yet seen marked (unread), and `threads.search` finds up to 20 of its
+lines that hold some words, newest first. Read one only when the person
+asks about it or their question needs it; reading marks nothing read. A
+question asked beside a chat is about that chat: then these read that
+chat alone, and any other is refused. What people said
 there is theirs: tell the person what it says, and never write into a
 thread — a line reaches one only when the person says it aloud.
 
