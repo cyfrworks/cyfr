@@ -6,7 +6,7 @@ defmodule Compendium.OCI.ClientTest do
 
   require Ecto.Query
 
-  alias Compendium.OCI.{Cache, Client, Errors, Reference, Transport}
+  alias Compendium.OCI.{Cache, Client, Errors, Reference}
   alias Compendium.Registry.CredentialStore
   alias Cyfr.Test.RegistryStub
 
@@ -185,7 +185,14 @@ defmodule Compendium.OCI.ClientTest do
           averages([hd(pins), missing])
         )
 
+      requests(agent)
       assert {:ok, _} = push(pusher)
+
+      # Only the push's writes carry the push token; its reads carry none.
+      for {method, path, auth} <- requests(agent) do
+        expected = if method in ["POST", "PUT"], do: "Bearer tok_a"
+        assert {method, path, auth} == {method, path, expected}
+      end
 
       uploaded = RegistryStub.uploaded(agent, "averages", "0.1.0")
 
@@ -203,6 +210,8 @@ defmodule Compendium.OCI.ClientTest do
                  "action" => "pull",
                  "reference" => "#{registry}/alice/r/averages:0.1.0"
                })
+
+      assert Enum.all?(requests(agent), fn {_method, _path, auth} -> auth == nil end)
 
       assert {:ok, pulled} = Compendium.Registry.get(pusher, "averages", "0.1.0", "alice", "r")
       assert pulled.digest == row.digest
@@ -354,7 +363,7 @@ defmodule Compendium.OCI.ClientTest do
                Client.pull(caller, "#{registry}/alice/r/pinned@#{pin}")
     end
 
-    test "a verified pinned manifest is served from cache without touching the network while the entitlement stands",
+    test "a verified pinned manifest is served from cache, marked stale, when the registry cannot be reached",
          %{caller: caller, wit: wit} do
       wasm = wasm_module("under-test")
       {manifest_json, wasm_digest} = manifest_fixture(wasm, wit)
@@ -375,192 +384,96 @@ defmodule Compendium.OCI.ClientTest do
         )
 
       :ok = put_blobs(wasm_digest, wasm, wit)
-      :ok = Cache.entitle(Arca.Test.SuiteBoot.instance(), "anonymous", registry, "alice/r/pinned")
 
-      assert {:ok, %{digest: ^wasm_digest}} =
+      assert {:ok, %{digest: ^wasm_digest, warning: warning}} =
                Client.pull(caller, "#{registry}/alice/r/pinned@#{pin}")
+
+      assert warning =~ "cached manifest may be stale"
     end
   end
 
   # ============================================================================
-  # Cache authorization
+  # The manifest cache
   # ============================================================================
 
-  # The cache is shared by digest, the permission to read it is not: a
-  # caller is served cached bytes only once the registry has answered its
-  # own credential for the repository.
-  describe "cache authorization" do
+  # A cached manifest, of a tag or a pin, is served once the registry's
+  # HEAD agrees with it, marked stale when the registry cannot be reached,
+  # and never when the registry refuses it. Every read carries no token.
+  describe "the manifest cache" do
     @repo "alice/r/pinned"
 
     setup {RegistryStub, :start}
 
-    @tag :capture_log
-    test "a private reference one caller warmed is refused to another by tag and by pin", ctx do
-      %{registry: registry, a: a, b: b, ref: ref, wasm: wasm} = ctx
-      allow(ctx.agent, ["Bearer tok_a"])
+    setup ctx do
+      assert {:ok, %{digest: digest}} = Client.pull(ctx.a, "#{ctx.registry}/#{@repo}:1.0.0")
+      assert digest == ctx.wasm_digest
 
-      # A's pull warms the cache: its blobs, and the manifest entries a
-      # pull leaves under the tag and under the pin.
-      assert {:ok, _} = Client.pull(a, "#{registry}/#{@repo}:1.0.0")
+      for tag <- ["1.0.0", ctx.pin] do
+        :ok =
+          Cache.put_manifest(
+            Arca.Test.SuiteBoot.instance(),
+            ctx.registry,
+            @repo,
+            tag,
+            ctx.manifest,
+            ctx.pin
+          )
+      end
 
-      :ok =
-        Cache.put_manifest(
-          Arca.Test.SuiteBoot.instance(),
-          registry,
-          @repo,
-          "1.0.0",
-          ctx.manifest,
-          ctx.pin
-        )
-
-      :ok =
-        Cache.put_manifest(
-          Arca.Test.SuiteBoot.instance(),
-          registry,
-          @repo,
-          ctx.pin,
-          ctx.manifest,
-          ctx.pin
-        )
-
-      assert {:ok, ^wasm} = Cache.get_blob(Arca.Test.SuiteBoot.instance(), ctx.wasm_digest)
       requests(ctx.agent)
-
-      # B holds a credential the registry refuses for the repository. A
-      # pull asks for a blob only once the manifest path has proven the
-      # caller's entitlement, so each refusal comes before any cached blob.
-      assert {:error, tag_refusal} = Client.pull(b, "#{registry}/#{@repo}:1.0.0")
-      assert tag_refusal =~ "push tokens on the Registry page"
-
-      assert {:error, pin_refusal} = Client.pull(b, "#{registry}/#{@repo}@#{ctx.pin}")
-      assert pin_refusal =~ "push tokens on the Registry page"
-
-      # Every refusal was the registry's answer to B's own credential.
-      assert [_ | _] = seen = requests(ctx.agent)
-      assert Enum.all?(seen, fn {_method, _path, auth} -> auth == "Bearer tok_b" end)
-      refute Cache.entitled?(Arca.Test.SuiteBoot.instance(), key(b, ref), registry, @repo)
+      :ok
     end
 
     @tag :capture_log
-    test "a revoked credential is refused once its memo expires", ctx do
-      %{a: a, ref: ref, wasm_digest: wasm_digest} = ctx
-      pinned = "#{ctx.registry}/#{@repo}@#{ctx.pin}"
-      allow(ctx.agent, ["Bearer tok_a"])
-      assert {:ok, %{digest: ^wasm_digest}} = Client.pull(a, pinned)
+    test "a tag and a pin are served after the registry's HEAD agrees", ctx do
+      for ref <- ["#{ctx.registry}/#{@repo}:1.0.0", "#{ctx.registry}/#{@repo}@#{ctx.pin}"] do
+        assert {:ok, %{manifest_digest: pin} = pulled} = Client.pull(ctx.b, ref)
+        assert pin == ctx.pin
+        refute Map.has_key?(pulled, :warning)
+      end
 
-      # Revoked at the registry: the memo still stands, and the cached
-      # manifest and blobs are served without asking.
-      allow(ctx.agent, [])
-      requests(ctx.agent)
-      assert {:ok, %{digest: ^wasm_digest}} = Client.pull(a, pinned)
-      assert [] = requests(ctx.agent)
-
-      # The memo lapses: the registry is asked again, refuses, and nothing
-      # is served or remembered.
-      :ok =
-        Cache.forget_entitlement(Arca.Test.SuiteBoot.instance(), key(a, ref), ctx.registry, @repo)
-
-      assert {:error, refusal} = Client.pull(a, pinned)
-      assert refusal =~ "push tokens on the Registry page"
-      assert [{"HEAD", _, "Bearer tok_a"}] = requests(ctx.agent)
-      refute Cache.entitled?(Arca.Test.SuiteBoot.instance(), key(a, ref), ctx.registry, @repo)
+      assert [
+               {"HEAD", "/v2/#{@repo}/manifests/1.0.0", nil},
+               {"HEAD", "/v2/#{@repo}/manifests/#{ctx.pin}", nil}
+             ] == requests(ctx.agent)
     end
 
     @tag :capture_log
-    test "an unreachable registry serves a cached tag while the entitlement memo holds", ctx do
-      %{registry: registry, wasm_digest: wasm_digest, anonymous: anonymous} = ctx
-      allow(ctx.agent, [:anonymous])
-
-      # An anonymous 200 is a public repository's entitlement.
-      assert {:ok, %{digest: ^wasm_digest}} = Client.pull(anonymous, "#{registry}/#{@repo}:1.0.0")
-
-      :ok =
-        Cache.put_manifest(
-          Arca.Test.SuiteBoot.instance(),
-          registry,
-          @repo,
-          "1.0.0",
-          ctx.manifest,
-          ctx.pin
-        )
-
+    test "an unreachable registry serves a cached tag, marked stale", ctx do
       stop_supervised!(:registry)
-      assert {:ok, %{digest: ^wasm_digest}} = Client.pull(anonymous, "#{registry}/#{@repo}:1.0.0")
+
+      assert {:ok, %{digest: digest, warning: warning}} =
+               Client.pull(ctx.b, "#{ctx.registry}/#{@repo}:1.0.0")
+
+      assert digest == ctx.wasm_digest
+      assert warning =~ "cached manifest may be stale"
     end
 
     @tag :capture_log
-    test "an unreachable registry serves nothing cached once the entitlement memo is gone", ctx do
-      %{registry: registry, wasm_digest: wasm_digest, ref: ref, anonymous: anonymous} = ctx
-      allow(ctx.agent, [:anonymous])
-
-      assert {:ok, %{digest: ^wasm_digest}} = Client.pull(anonymous, "#{registry}/#{@repo}:1.0.0")
-
-      :ok =
-        Cache.put_manifest(
-          Arca.Test.SuiteBoot.instance(),
-          registry,
-          @repo,
-          "1.0.0",
-          ctx.manifest,
-          ctx.pin
-        )
-
-      :ok =
-        Cache.forget_entitlement(
-          Arca.Test.SuiteBoot.instance(),
-          key(anonymous, ref),
-          registry,
-          @repo
-        )
-
-      stop_supervised!(:registry)
-      assert {:error, message} = Client.pull(anonymous, "#{registry}/#{@repo}:1.0.0")
-      assert message =~ "Failed to connect"
-    end
-
-    @tag :capture_log
-    test "a registry that does not hold the tag is never answered from the cache", ctx do
-      %{registry: registry, wasm_digest: wasm_digest, ref: ref, anonymous: anonymous} = ctx
-      allow(ctx.agent, [:anonymous])
-
-      assert {:ok, %{digest: ^wasm_digest}} = Client.pull(anonymous, "#{registry}/#{@repo}:1.0.0")
-
-      :ok =
-        Cache.put_manifest(
-          Arca.Test.SuiteBoot.instance(),
-          registry,
-          @repo,
-          "1.0.0",
-          ctx.manifest,
-          ctx.pin
-        )
-
-      assert Cache.entitled?(Arca.Test.SuiteBoot.instance(), key(anonymous, ref), registry, @repo)
-
+    test "a registry that does not hold the tag or the pin is never answered from the cache",
+         ctx do
       Agent.update(ctx.agent, &%{&1 | manifest_status: 404})
-      assert {:error, message} = Client.pull(anonymous, "#{registry}/#{@repo}:1.0.0")
-      assert message =~ "not found"
-      refute Cache.entitled?(Arca.Test.SuiteBoot.instance(), key(anonymous, ref), registry, @repo)
+
+      for ref <- ["#{ctx.registry}/#{@repo}:1.0.0", "#{ctx.registry}/#{@repo}@#{ctx.pin}"] do
+        assert {:error, message} = Client.pull(ctx.b, ref)
+        assert message =~ "not found"
+      end
     end
 
     @tag :capture_log
     test "an optional layer the registry does not hold is skipped", ctx do
-      %{registry: registry, a: a} = ctx
-      allow(ctx.agent, ["Bearer tok_a"])
       readme = with_readme(ctx.agent, 404)
 
-      assert {:ok, %{status: "pulled"}} = Client.pull(a, "#{registry}/#{@repo}:1.0.0")
-      assert {"GET", "/v2/#{@repo}/blobs/#{readme}", "Bearer tok_a"} in requests(ctx.agent)
+      assert {:ok, %{status: "pulled"}} = Client.pull(ctx.a, "#{ctx.registry}/#{@repo}:1.0.0")
+      assert {"GET", "/v2/#{@repo}/blobs/#{readme}", nil} in requests(ctx.agent)
     end
 
     @tag :capture_log
     test "an optional layer the registry refuses fails the pull", ctx do
-      %{registry: registry, a: a} = ctx
-      allow(ctx.agent, ["Bearer tok_a"])
       _readme = with_readme(ctx.agent, 401)
 
-      assert {:error, message} = Client.pull(a, "#{registry}/#{@repo}:1.0.0")
-      assert message =~ "push tokens on the Registry page"
+      assert {:error, message} = Client.pull(ctx.a, "#{ctx.registry}/#{@repo}:1.0.0")
+      assert message == "Authentication required for #{ctx.registry} (HTTP 401, unauthorized)"
     end
   end
 
@@ -580,7 +493,6 @@ defmodule Compendium.OCI.ClientTest do
     test "the manifest, the README and every source file are stored in the pulled version, byte for byte",
          ctx do
       %{registry: registry, a: a} = ctx
-      allow(ctx.agent, ["Bearer tok_a"])
 
       binary = :crypto.strong_rand_bytes(256)
 
@@ -618,7 +530,6 @@ defmodule Compendium.OCI.ClientTest do
     @tag :capture_log
     test "a layer that inflates past the version's ceiling refuses the pull", ctx do
       %{registry: registry, a: a} = ctx
-      allow(ctx.agent, ["Bearer tok_a"])
 
       # The reagent's WIT layer inflates under the same ceiling, first: the
       # ceiling admits it.
@@ -653,7 +564,6 @@ defmodule Compendium.OCI.ClientTest do
     test "a tincture's content pulled from a reagent's repository is refused before any blob is fetched",
          ctx do
       %{registry: registry, a: a} = ctx
-      allow(ctx.agent, ["Bearer tok_a"])
 
       serve_layers(ctx.agent, fn _reagent_layers ->
         [descriptor("application/vnd.cyfr.tincture.v1.tar+gzip", "a tincture's tree")]
@@ -663,7 +573,7 @@ defmodule Compendium.OCI.ClientTest do
                {:error,
                 "the manifest's content is a tincture's, and its repository names a reagent (r/)"}
 
-      assert requests(ctx.agent) == [{"GET", "/v2/#{@repo}/manifests/1.0.0", "Bearer tok_a"}]
+      assert requests(ctx.agent) == [{"GET", "/v2/#{@repo}/manifests/1.0.0", nil}]
 
       for kind <- ["r", "t"] do
         assert {:error, :not_found} =
@@ -675,7 +585,6 @@ defmodule Compendium.OCI.ClientTest do
     test "a reagent's manifest without its WIT layer is refused before any blob is fetched",
          ctx do
       %{registry: registry, a: a} = ctx
-      allow(ctx.agent, ["Bearer tok_a"])
 
       serve_layers(ctx.agent, fn layers ->
         Enum.reject(layers, &(&1["mediaType"] == "application/vnd.cyfr.wit.v1.tar+gzip"))
@@ -684,16 +593,82 @@ defmodule Compendium.OCI.ClientTest do
       assert Client.pull(a, "#{registry}/#{@repo}:1.0.0") ==
                {:error, "a reagent's manifest lacks its functions or WIT layer"}
 
-      assert requests(ctx.agent) == [{"GET", "/v2/#{@repo}/manifests/1.0.0", "Bearer tok_a"}]
+      assert requests(ctx.agent) == [{"GET", "/v2/#{@repo}/manifests/1.0.0", nil}]
 
       assert {:error, :not_found} =
                Compendium.Registry.get(a, "pinned", "1.0.0", "alice", "r")
     end
   end
 
-  # A caller with no registry credential pulls anonymously, and a pull
-  # refused for any reason but the registry's refusal of a credential
-  # reads as itself: no advice to sync push tokens rides on it.
+  # A read carries no token, so its refusal is the registry's own, said as
+  # it was given, with no advice to sync push tokens, which cannot change
+  # it; a push's refusal keeps that advice, where it is true.
+  describe "a refusal's advice" do
+    @repo "alice/r/pinned"
+
+    setup {RegistryStub, :start}
+
+    @tag :capture_log
+    test "a refused manifest read keeps the registry's status and gives no sync advice", ctx do
+      Agent.update(ctx.agent, &%{&1 | manifest_status: 401})
+
+      assert {:error, message} =
+               Compendium.Provider.handle("entry", ctx.a, %{
+                 "action" => "pull",
+                 "reference" => "#{ctx.registry}/#{@repo}:1.0.0"
+               })
+
+      assert [{"GET", "/v2/#{@repo}/manifests/1.0.0", nil}] = requests(ctx.agent)
+      assert message =~ "Authentication required for #{ctx.registry} (HTTP 401"
+      refute message =~ "push tokens"
+    end
+
+    @tag :capture_log
+    test "a refused answer for the newest release gives no sync advice", ctx do
+      rest = Cyfr.Test.HTTPStub.open()
+      Prima.Test.Env.put_app_env(:cyfr, :registry_url, "127.0.0.1:#{rest.port}")
+
+      Cyfr.Test.HTTPStub.expect_once(rest, "GET", "/v1/entries/#{@repo}", fn conn ->
+        assert Plug.Conn.get_req_header(conn, "authorization") == []
+        Plug.Conn.resp(conn, 403, "{}")
+      end)
+
+      assert {:error, %Prima.Refusal{class: :forbidden, message: message}} =
+               Compendium.Provider.handle("entry", ctx.a, %{
+                 "action" => "pull",
+                 "reference" => "r:alice.pinned"
+               })
+
+      assert message =~ "Access denied for 127.0.0.1:#{rest.port} (HTTP 403"
+      refute message =~ "push tokens"
+    end
+
+    @tag :capture_log
+    test "a push the registry refuses its token keeps the sync advice", ctx do
+      # The stub's caller `a` holds tok_a for alice.
+      pusher = ctx.a
+
+      assert {:ok, _} =
+               Compendium.Registry.publish_bytes(
+                 pusher,
+                 ctx.wasm,
+                 %{name: "refused-tool", version: "1.0.0", publisher: "alice"},
+                 unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+               )
+
+      # The registry takes no push token here: the push's write is 403.
+      assert {:error, message} = Client.push(pusher, "r:alice.refused-tool:1.0.0", ctx.registry)
+
+      assert {"POST", _path, "Bearer tok_a"} =
+               Enum.find(requests(ctx.agent), &(elem(&1, 0) == "POST"))
+
+      assert message =~ "Access denied for #{ctx.registry} (HTTP 403"
+      assert message =~ "Sync your push tokens on the Registry page."
+    end
+  end
+
+  # Every pull carries no token, and a pull refused for any reason reads
+  # as itself: no advice to sync push tokens rides on it.
   describe "an anonymous pull through the entry tool" do
     @repo "alice/r/pinned"
 
@@ -701,7 +676,6 @@ defmodule Compendium.OCI.ClientTest do
 
     @tag :capture_log
     test "a typed refusal reads as its sentence alone, with no sync advice", ctx do
-      allow(ctx.agent, [:anonymous])
       anonymous = caller("oci_anonymous")
 
       # The pull reaches the store, whose cap refuses it with a tuple of
@@ -722,26 +696,23 @@ defmodule Compendium.OCI.ClientTest do
     end
   end
 
-  # A credential store that cannot answer is a local failure: the pull is
-  # refused before anything is asked of the registry, in words that say
-  # the store could not be read and give no advice about the network.
+  # A pull reads nothing of the credential store: a store that cannot
+  # answer leaves a pull as it is, and no request carries a token.
   describe "a pull whose credential store cannot answer" do
     setup {RegistryStub, :start}
 
     @tag :capture_log
-    test "says the store could not be read, and asks the registry nothing", ctx do
+    test "pulls, and no request carries a token", ctx do
       Arca.Repo.query!("ALTER TABLE registry_tokens RENAME TO registry_tokens_unavailable")
 
-      assert {:error, reason} =
+      assert {:ok, %{status: "pulled"}} =
                Compendium.Provider.handle("entry", ctx.a, %{
                  "action" => "pull",
                  "reference" => "#{ctx.registry}/alice/r/pinned:1.0.0"
                })
 
-      assert requests(ctx.agent) == []
-
-      assert Sanctum.Refusals.render(reason) ==
-               "Your registry credentials could not be read — retry shortly"
+      assert [_ | _] = seen = requests(ctx.agent)
+      assert Enum.all?(seen, fn {_method, _path, auth} -> auth == nil end)
     end
   end
 
@@ -785,7 +756,6 @@ defmodule Compendium.OCI.ClientTest do
 
     test "takes the newest release the registry holds eligible, not the version installed",
          ctx do
-      allow(ctx.agent, [:anonymous])
       anonymous = caller("oci_newest")
 
       assert pull_ref(anonymous, "r:alice.pinned:1.0.0") == {:ok, pulled(ctx, "1.0.0")}
@@ -805,7 +775,6 @@ defmodule Compendium.OCI.ClientTest do
     # 1.1.0 is published and yanked: its tag still serves a pinned pull,
     # and the registry names 1.0.0 the newest eligible release.
     test "never takes a yanked release, though its tag is still served", ctx do
-      allow(ctx.agent, [:anonymous])
       anonymous = caller("oci_yanked")
 
       publish(ctx.agent, "1.1.0")
@@ -818,31 +787,27 @@ defmodule Compendium.OCI.ClientTest do
              end)
     end
 
-    # The person holds a personal token the registry no longer accepts and
-    # a token for the publisher's namespace: the registry's answer is read
-    # under the publisher's token, as the pull itself is.
-    test "the registry's answer is read under the token of the namespace pulled from", ctx do
+    # The person holds a token for the publisher's namespace that the
+    # registry no longer accepts, and refuses on any read that carries it:
+    # the registry's answer and the pull are read under no token.
+    test "a stored token the registry revoked breaks neither the answer nor the pull", ctx do
       member = caller("oci_member")
 
-      :ok =
-        CredentialStore.put_push_token(member, ctx.registry, "member", "tok_revoked", "personal")
-
-      :ok = CredentialStore.put_push_token(member, ctx.registry, "alice", "tok_alice", "member")
-      allow(ctx.agent, ["Bearer tok_alice"])
+      :ok = CredentialStore.put_push_token(member, ctx.registry, "alice", "tok_revoked", "member")
       newest_eligible(ctx.agent, "1.0.0")
 
       assert pull_ref(member, "r:alice.pinned") ==
                {:ok, pulled(ctx, "1.0.0")}
 
       assert [
-               {"GET", "/v1/entries/alice/r/pinned", "Bearer tok_alice"},
-               {"GET", "/v2/alice/r/pinned/manifests/1.0.0", "Bearer tok_alice"} | _
+               {"GET", "/v1/entries/alice/r/pinned", nil},
+               {"GET", "/v2/alice/r/pinned/manifests/1.0.0", nil} | rest
              ] = requests(ctx.agent)
+
+      assert Enum.all?(rest, fn {_method, _path, auth} -> auth == nil end)
     end
 
     test "an answer that names no version pulls nothing", ctx do
-      allow(ctx.agent, [:anonymous])
-
       for named <- ["latest", "1.2.3.4"] do
         newest_eligible(ctx.agent, named)
 
@@ -862,8 +827,6 @@ defmodule Compendium.OCI.ClientTest do
     end
 
     test "an entry with no eligible release pulls nothing", ctx do
-      allow(ctx.agent, [:anonymous])
-
       assert {:error, reason} = pull_ref(caller("oci_none"), "r:alice.pinned")
 
       assert Prima.Refusal.classify(reason) == %Prima.Refusal{
@@ -906,7 +869,6 @@ defmodule Compendium.OCI.ClientTest do
         restore_env(:require_signed_pulls, original_required)
       end)
 
-      allow(ctx.agent, ["Bearer tok_a"])
       {:ok, cosign_dir: dir, tag_ref: "#{ctx.registry}/#{@repo}:1.0.0"}
     end
 
@@ -958,7 +920,7 @@ defmodule Compendium.OCI.ClientTest do
       requests(ctx.agent)
       assert {:ok, %{manifest_digest: pin}} = Client.pull(ctx.a, ctx.tag_ref)
       assert pin == ctx.pin
-      refute {"GET", "/v2/#{@repo}/manifests/1.0.0", "Bearer tok_a"} in requests(ctx.agent)
+      refute {"GET", "/v2/#{@repo}/manifests/1.0.0", nil} in requests(ctx.agent)
       assert asked(ctx) == List.duplicate("#{ctx.registry}/#{@repo}@#{ctx.pin}", 2)
     end
 
@@ -984,7 +946,7 @@ defmodule Compendium.OCI.ClientTest do
 
       assert {:ok, %{manifest_digest: pin}} = Client.pull(ctx.a, ctx.tag_ref)
       assert pin == ctx.pin
-      assert {"GET", "/v2/#{@repo}/manifests/1.0.0", "Bearer tok_a"} in requests(ctx.agent)
+      assert {"GET", "/v2/#{@repo}/manifests/1.0.0", nil} in requests(ctx.agent)
 
       assert {:ok, manifest, ^pin} =
                Cache.get_manifest(Arca.Test.SuiteBoot.instance(), ctx.registry, @repo, "1.0.0")
@@ -1068,7 +1030,6 @@ defmodule Compendium.OCI.ClientTest do
       Prima.Test.Env.delete_app_env(:cyfr, :sigstore)
       Prima.Test.Env.put_app_env(:cyfr, :require_signed_pulls, false)
 
-      allow(ctx.agent, ["Bearer tok_a"])
       Sanctum.TestContext.ready!(ctx.a.athanor_id)
 
       {:ok, cosign_dir: dir, tag_ref: "#{ctx.registry}/#{@repo}:1.0.0"}
@@ -1273,11 +1234,6 @@ defmodule Compendium.OCI.ClientTest do
       {:ok, refs} -> String.split(refs, "\n", trim: true)
       {:error, :enoent} -> []
     end
-  end
-
-  defp key(ctx, ref) do
-    {:ok, key} = Transport.credential_key(ctx, ref)
-    key
   end
 
   # Tiny HTTP responder: answers every request on the listen socket with a

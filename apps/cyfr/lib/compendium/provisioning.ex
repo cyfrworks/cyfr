@@ -10,9 +10,8 @@ defmodule Compendium.Provisioning do
   and a reset copies it in again. The athanor's Aqua is seeded by Aqua
   itself, at its first read.
 
-  The registry pull runs as the person whose sign-in caused it, so their
-  pull credential is used; a seed context pulls anonymously, which serves
-  public entries.
+  The registry pull runs as the person whose sign-in caused it, or as the
+  seed context; either carries no token (`Compendium.Pull`).
 
   ## Who asks, and who answers
 
@@ -228,8 +227,8 @@ defmodule Compendium.Provisioning do
   @doc """
   Fill an athanor: register the bundle (the scan walking the seed overlay)
   → pull the dependency closure → mark provisioned.
-  `acting_ctx` is the person's context focused on the athanor (their pull
-  credential); `nil` provisions as the server (anonymous pulls). Returns
+  `acting_ctx` is the person's context focused on the athanor; `nil`
+  provisions as the server. Returns
   the row either way; a failure is recorded on it and logged.
 
   Single-flighted per athanor: the fill is idempotent but the closure

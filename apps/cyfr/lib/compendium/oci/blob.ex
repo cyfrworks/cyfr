@@ -9,9 +9,9 @@ defmodule Compendium.OCI.Blob do
   the OCI Distribution Spec v2 API.
 
   Every operation takes the caller `ctx` first so the per-namespace push
-  token is attached on authenticated requests (uploads). `nil` is accepted
-  for anonymous/public reads. The token goes to the registry's own origin
-  alone: a download redirect and an upload location on another origin are
+  token is attached to an upload (`Compendium.OCI.Transport`); a read (an
+  existence check, a download) carries none. The token goes to the
+  registry's own origin alone: an upload location on another origin is
   sent without it.
   """
 

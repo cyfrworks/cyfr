@@ -568,8 +568,11 @@ defmodule Compendium.ProviderTest do
       assert is_binary(msg)
     end
 
+    # A pull reads no credential: a stored token that does not open, or a
+    # store that cannot answer, leaves it to the registry, which this
+    # suite's canonical host (a closed port) does not answer.
     @tag :capture_log
-    test "a push token that does not open refuses the pull rather than going anonymous",
+    test "a push token that does not open stops no pull: it reads no credential",
          %{ctx: ctx} do
       registry = Compendium.RegistryHost.canonical_host()
       aad = Sanctum.CipherAAD.registry_token(ctx.user_id, registry, "cyfr")
@@ -589,31 +592,28 @@ defmodule Compendium.ProviderTest do
           credential_ciphertext: ciphertext
         })
 
-      assert {:error, {:corrupt, :registry_credential} = reason} =
+      assert {:error, message} =
                Provider.handle("entry", ctx, %{
                  "action" => "pull",
                  "reference" => "#{registry}/cyfr/r/test:1.0.0"
                })
 
-      assert err_msg(reason) ==
-               "The stored registry credential is damaged; sync your push tokens on the Registry " <>
-                 "page to replace it."
+      assert message =~ "Failed to connect to #{registry}"
     end
 
     @tag :capture_log
-    test "a credential store that cannot answer refuses the pull rather than going anonymous",
+    test "a credential store that cannot answer stops no pull: it reads no credential",
          %{ctx: ctx} do
       Arca.Repo.query!("ALTER TABLE registry_tokens RENAME TO registry_tokens_unavailable")
+      registry = Compendium.RegistryHost.canonical_host()
 
-      # The OCI path reads the credential for its request and refuses
-      # when the store cannot answer: nothing is asked of the registry.
       assert {:error, message} =
                Provider.handle("entry", ctx, %{
                  "action" => "pull",
-                 "reference" => "#{Compendium.RegistryHost.canonical_host()}/cyfr/r/test:1.0.0"
+                 "reference" => "#{registry}/cyfr/r/test:1.0.0"
                })
 
-      assert message == "Your registry credentials could not be read — retry shortly"
+      assert message =~ "Failed to connect to #{registry}"
     end
   end
 
@@ -806,9 +806,9 @@ defmodule Compendium.ProviderTest do
       ctx = claimed_pusher(ctx)
       {:ok, count} = Agent.start_link(fn -> 0 end)
 
-      # The first request carries the token stored before the push; a sync
-      # replaces it while that request runs, and the next request, carrying
-      # the replacement, is refused.
+      # The first request, the push's existence check, is a read and carries
+      # no token; a sync replaces the token stored before the push while it
+      # runs, and the push's write, carrying the replacement, is refused.
       %{port: port} =
         Sanctum.Test.RegistryStub.serve!(fn _request ->
           n = Agent.get_and_update(count, &{&1, &1 + 1})
@@ -852,10 +852,10 @@ defmodule Compendium.ProviderTest do
       assert {:error, :registry_token_missing} =
                Compendium.OCI.Client.push(ctx, "r:local.pushed-tool:1.0.0", registry)
 
-      assert_received {:registry_request, %{headers: first}}
-      assert_received {:registry_request, %{headers: second}}
-      assert Enum.any?(first, &(&1 =~ "cyfr_pt_before_sync"))
-      assert Enum.any?(second, &(&1 =~ "cyfr_pt_after_sync"))
+      assert_received {:registry_request, %{method: "HEAD", headers: first}}
+      refute Enum.any?(first, &(&1 =~ "cyfr_pt_"))
+      assert_received {:registry_request, %{method: "POST", headers: refused}}
+      assert Enum.any?(refused, &(&1 =~ "cyfr_pt_after_sync"))
 
       # The refused token, the replacement, is the one removed.
       assert {:error, :not_found} = Registry.CredentialStore.get(ctx, registry, "testns")

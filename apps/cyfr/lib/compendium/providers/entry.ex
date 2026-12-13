@@ -450,7 +450,7 @@ defmodule Compendium.Providers.Entry do
       cond do
         Compendium.OCI.Reference.oci_ref?(reference) -> {:ok, reference}
         shipped_ref?(reference) -> :shipped
-        true -> Compendium.Pull.oci_reference_for(ctx, reference)
+        true -> Compendium.Pull.oci_reference_for(reference)
       end
 
     case oci_reference do
@@ -1174,10 +1174,9 @@ defmodule Compendium.Providers.Entry do
   end
 
   # Shared OCI pull logic used by both explicit OCI refs and converted
-  # entry refs. A pull's refusal reads as itself: the OCI path reads the
-  # caller's credential for each request and says when the registry
-  # refused it (`Compendium.OCI.Errors.actionable_hint/1`), or when it
-  # could not be read.
+  # entry refs. A pull's refusal reads as itself: a pull carries no token,
+  # and the registry's refusal is said as it was given
+  # (`Compendium.OCI.Errors.actionable_hint/1`).
   defp do_oci_pull(ctx, reference) do
     with {:ok, ref} <- oci_reference(reference),
          :ok <- Compendium.RegistryHost.validate_host(ref.registry),

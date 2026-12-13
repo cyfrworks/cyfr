@@ -10,12 +10,13 @@ defmodule Cyfr.Test.RegistryStub do
   directory of the test's own and `:oci_registry_url` at the stub, each
   through `Prima.Test.Env`, and answers the context: `registry` (its
   host and port), `agent` (the stub's state), callers `a` and `b` holding
-  push tokens `tok_a` and `tok_b` for the `alice` namespace and an
-  `anonymous` one, and the served release's `wasm`, `wasm_digest`, `wit`,
-  `manifest`, `pin` and `ref`.
+  push tokens `tok_a` and `tok_b` for the `alice` namespace, and the
+  served release's `wasm`, `wasm_digest`, `wit`, `manifest` and `pin`.
 
-  The stub answers only the credentials `allow/2` names: 401 to an
-  anonymous caller, 403 to a credential it does not know. It serves the
+  It answers as cyfr.run does: a read (GET, HEAD) is served with no
+  token, and one that carries any is refused 401, as the registry refuses
+  a token that no longer stands; a push is taken only under a push token
+  `allow/2` names, 401 with none and 403 under another. It serves the
   guest reagent with its WIT folder as `alice/r/pinned` under every tag
   and pin; `publish/3` puts a release's own manifest under its tag, of
   `pinned` or of another entry under `alice/r/`. It takes a push of an
@@ -28,10 +29,8 @@ defmodule Cyfr.Test.RegistryStub do
 
   import ExUnit.Callbacks, only: [on_exit: 1, start_supervised!: 1, start_supervised!: 2]
 
-  alias Compendium.OCI.{Cache, Reference}
+  alias Compendium.OCI.Cache
   alias Compendium.Registry.CredentialStore
-
-  @repo "alice/r/pinned"
 
   defmodule Server do
     @moduledoc false
@@ -49,8 +48,12 @@ defmodule Cyfr.Test.RegistryStub do
           {state, %{state | requests: [{conn.method, conn.request_path, auth} | state.requests]}}
         end)
 
+      read? = conn.method in ["GET", "HEAD"]
+
       cond do
-        (auth || :anonymous) in state.allowed -> serve(conn, state, agent)
+        read? and auth == nil -> serve(conn, state, agent)
+        read? -> Plug.Conn.send_resp(conn, 401, "")
+        auth in state.allowed -> serve(conn, state, agent)
         auth == nil -> Plug.Conn.send_resp(conn, 401, "")
         true -> Plug.Conn.send_resp(conn, 403, "")
       end
@@ -177,7 +180,7 @@ defmodule Cyfr.Test.RegistryStub do
   @doc "Starts the stub for the test; a setup callback (see the moduledoc)."
   def start(_context) do
     test_dir =
-      Path.join(System.tmp_dir!(), "cyfr_oci_entitle_#{System.unique_integer([:positive])}")
+      Path.join(System.tmp_dir!(), "cyfr_oci_stub_#{System.unique_integer([:positive])}")
 
     File.mkdir_p!(test_dir)
     on_exit(fn -> File.rm_rf!(test_dir) end)
@@ -209,8 +212,8 @@ defmodule Cyfr.Test.RegistryStub do
     registry = "localhost:#{port}"
     Prima.Test.Env.put_app_env(:cyfr, :oci_registry_url, registry)
 
-    a = caller("oci_entitle_a")
-    b = caller("oci_entitle_b")
+    a = caller("oci_stub_a")
+    b = caller("oci_stub_b")
     :ok = CredentialStore.put_push_token(a, registry, "alice", "tok_a", "personal")
     :ok = CredentialStore.put_push_token(b, registry, "alice", "tok_b", "personal")
 
@@ -219,13 +222,11 @@ defmodule Cyfr.Test.RegistryStub do
      agent: agent,
      a: a,
      b: b,
-     anonymous: caller("oci_entitle_anonymous"),
      wasm: wasm,
      wasm_digest: wasm_digest,
      wit: wit,
      manifest: manifest_json,
-     pin: pin,
-     ref: %Reference{registry: registry, repository: @repo, tag: "1.0.0"}}
+     pin: pin}
   end
 
   @doc """
@@ -273,7 +274,7 @@ defmodule Cyfr.Test.RegistryStub do
     }
   end
 
-  @doc "The credentials the stub answers, `:anonymous` for none."
+  @doc "The push tokens the stub takes a push under, as `Authorization` values."
   def allow(agent, credentials), do: Agent.update(agent, &%{&1 | allowed: credentials})
 
   @doc "The requests the registry saw since the last call, oldest first."

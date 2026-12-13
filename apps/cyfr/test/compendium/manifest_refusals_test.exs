@@ -266,7 +266,6 @@ defmodule Compendium.ManifestRefusalsPullTest do
     registry: registry
   } do
     :ok = Arca.ensure_roots(Sanctum.Context.actor(ctx))
-    RegistryStub.allow(agent, ["Bearer tok_a"])
 
     cases = [
       {"not-json", "{", "it is not valid JSON: it ends before its JSON does; #{@one_object}"},
@@ -305,7 +304,6 @@ defmodule Compendium.ManifestRefusalsPullTest do
     registry: registry
   } do
     :ok = Arca.ensure_roots(Sanctum.Context.actor(ctx))
-    RegistryStub.allow(agent, ["Bearer tok_a"])
     long = String.duplicate("marker-", 572)
 
     for {name, raw} <- [{"raw-key", "probe\n\e[31mred"}, {"long-key", long}] do

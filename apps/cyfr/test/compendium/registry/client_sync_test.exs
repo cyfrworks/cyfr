@@ -13,7 +13,7 @@ defmodule Compendium.Registry.ClientSyncTest do
 
   alias Compendium.Registry.{Client, CredentialStore}
   alias Compendium.Provider
-  alias Compendium.OCI.{Cache, Errors, Reference, Transport}
+  alias Compendium.OCI.{Cache, Errors}
   alias Cyfr.Test.HTTPStub
 
   setup tags do
@@ -150,7 +150,7 @@ defmodule Compendium.Registry.ClientSyncTest do
     # with all of them. A case with no call whose answer is no refusal is the
     # registry's alone (its result is null): CYFR never sends it and reads
     # nothing of it, so it is counted and not run.
-    test "every case of registry_wire.json's entries holds", %{ctx: ctx} do
+    test "every case of registry_wire.json's entries holds" do
       cases = Jason.decode!(File.read!(@wire))["entries"]
       assert is_list(cases) and cases != [], "registry_wire.json holds no entries"
 
@@ -161,7 +161,7 @@ defmodule Compendium.Registry.ClientSyncTest do
               {:registry_only, nil}
 
             %{"name" => name, "call" => _, "request" => _} when is_binary(name) ->
-              failure = case_failure(vector, ctx)
+              failure = case_failure(vector)
               {:ran, failure && "case #{at} (#{name}): #{failure}"}
 
             _ ->
@@ -181,12 +181,12 @@ defmodule Compendium.Registry.ClientSyncTest do
   end
 
   # Why a case does not hold, or nil when it does.
-  defp case_failure(vector, ctx) do
+  defp case_failure(vector) do
     stub = HTTPStub.open()
 
     got =
       Prima.Test.Env.with_app_env(:cyfr, :registry_url, "127.0.0.1:#{stub.port}", fn ->
-        entry_case(vector, ctx, stub)
+        entry_case(vector, stub)
       end)
 
     unless got == vector["result"],
@@ -199,7 +199,6 @@ defmodule Compendium.Registry.ClientSyncTest do
   # request, and reads its answer as any call's.
   defp entry_case(
          %{"call" => nil, "request" => %{}, "answer" => answer, "result" => result},
-         _ctx,
          _stub
        ) do
     error = Errors.from_api_response(answer["status"], Jason.encode!(answer["body"]), "discover")
@@ -208,7 +207,7 @@ defmodule Compendium.Registry.ClientSyncTest do
 
   # The stub tells the test what reached it and answers the case's answer;
   # the call's request is then held to the case's.
-  defp entry_case(%{"request" => request, "answer" => answer} = vector, ctx, stub) do
+  defp entry_case(%{"request" => request, "answer" => answer} = vector, stub) do
     bearer = request["token_namespace"] && "cyfr_pt_" <> request["token_namespace"]
     parent = self()
     # This case's own mark: a message an earlier case's stub left is not its.
@@ -230,7 +229,7 @@ defmodule Compendium.Registry.ClientSyncTest do
       json_resp(conn, answer["status"], answer["body"], answer["headers"] || [])
     end)
 
-    got = vector["call"] |> call(vector["args"], ctx, bearer) |> outcome(vector["result"])
+    got = vector["call"] |> call(vector["args"], bearer) |> outcome(vector["result"])
 
     want = %{
       "query" => request["query"],
@@ -246,15 +245,15 @@ defmodule Compendium.Registry.ClientSyncTest do
     end
   end
 
-  defp call(name, [params], _ctx, nil) when name in ~w(discover search) do
+  defp call(name, [params], nil) when name in ~w(discover search) do
     params = Map.new(params, fn {key, value} -> {String.to_existing_atom(key), value} end)
     apply(Client, String.to_existing_atom(name), [params])
   end
 
-  defp call(name, args, ctx, nil) when name in ~w(get_entry get_latest_entry),
-    do: apply(Client, String.to_existing_atom(name), [ctx | args])
+  defp call(name, args, nil) when name in ~w(get_entry get_latest_entry),
+    do: apply(Client, String.to_existing_atom(name), args)
 
-  defp call(name, args, _ctx, bearer)
+  defp call(name, args, bearer)
        when name in ~w(deprecate_entry yank_entry create_abuse_report),
        do: apply(Client, String.to_existing_atom(name), args ++ [bearer])
 
@@ -333,7 +332,7 @@ defmodule Compendium.Registry.ClientSyncTest do
     test "a refusal whose advice ends a sentence adds no second full stop",
          %{ctx: ctx, stub: stub} do
       HTTPStub.expect_once(stub, "GET", "/v1/entries", fn conn ->
-        json_resp(conn, 403, %{"error" => "denied"})
+        Plug.Conn.resp(conn, 200, "not json")
       end)
 
       {{:ok, result}, _log} =
@@ -341,7 +340,7 @@ defmodule Compendium.Registry.ClientSyncTest do
           Provider.handle("entry", ctx, %{"action" => "search", "query" => "pdf"})
         end)
 
-      assert result.note =~ "on the Registry page. Only local entries are shown."
+      assert result.note =~ "Check for updates. Only local entries are shown."
       refute result.note =~ ".."
     end
 
@@ -506,7 +505,7 @@ defmodule Compendium.Registry.ClientSyncTest do
   # The canonical OCI host is the closed loopback port of `config/test.exs`,
   # so a tag's digest check never answers. The cache holds the manifest under
   # its own digest and the blobs it names, in a storage root of the test's
-  # own; the caller's entitlement memo is what lets the pull serve them.
+  # own, and the pull serves them marked stale.
   describe "MCP pull - stale cache warning" do
     setup do
       root =
@@ -545,8 +544,7 @@ defmodule Compendium.Registry.ClientSyncTest do
        repository: repository,
        manifest: manifest,
        digest: Prima.Digest.sha256(manifest),
-       reference: "#{registry}/#{repository}:1.0.0",
-       ref: %Reference{registry: registry, repository: repository, tag: "1.0.0"}}
+       reference: "#{registry}/#{repository}:1.0.0"}
     end
 
     @stale_warning "Registry was unreachable during digest check — cached manifest may be stale"
@@ -563,8 +561,6 @@ defmodule Compendium.Registry.ClientSyncTest do
           c.manifest <> " ",
           c.digest
         )
-
-      entitle!(credential_key(c.ctx, c.ref), c)
 
       assert {:error, refused} =
                Provider.handle("entry", c.ctx, %{
@@ -605,7 +601,6 @@ defmodule Compendium.Registry.ClientSyncTest do
           c.digest
         )
 
-      entitle!(credential_key(c.ctx, c.ref), c)
       on_exit(fn -> Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed) end)
       Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
 
@@ -615,60 +610,6 @@ defmodule Compendium.Registry.ClientSyncTest do
                  "reference" => c.reference
                })
     end
-
-    test "a signed-in pull is served from a stale cache only under its own entitlement", c do
-      signed_in = Sanctum.TestContext.local()
-      :ok = CredentialStore.put_push_token(signed_in, c.registry, "alice", "tok_a", "personal")
-
-      :ok =
-        Cache.put_manifest(
-          Arca.Test.SuiteBoot.instance(),
-          c.registry,
-          c.repository,
-          "1.0.0",
-          c.manifest,
-          c.digest
-        )
-
-      # The anonymous memo is not this caller's: the registry is asked
-      # under its credential, does not answer, and nothing is served.
-      entitle!("anonymous", c)
-      key = credential_key(signed_in, c.ref)
-      refute key == "anonymous"
-
-      assert {:error, refused} =
-               Provider.handle("entry", signed_in, %{
-                 "action" => "pull",
-                 "reference" => c.reference
-               })
-
-      assert refused =~ "Failed to connect to #{c.registry}"
-
-      entitle!(key, c)
-
-      assert {:ok, result} =
-               Provider.handle("entry", signed_in, %{
-                 "action" => "pull",
-                 "reference" => c.reference
-               })
-
-      assert result.status == "pulled"
-      assert result[:warning] == @stale_warning
-    end
-  end
-
-  # The memo outlives the test unless it is forgotten.
-  defp entitle!(key, c) do
-    :ok = Cache.entitle(Arca.Test.SuiteBoot.instance(), key, c.registry, c.repository)
-
-    on_exit(fn ->
-      Cache.forget_entitlement(Arca.Test.SuiteBoot.instance(), key, c.registry, c.repository)
-    end)
-  end
-
-  defp credential_key(ctx, ref) do
-    {:ok, key} = Transport.credential_key(ctx, ref)
-    key
   end
 
   # A reagent's OCI image manifest in the entry's layout: `wasm`, its
@@ -709,7 +650,6 @@ defmodule Compendium.Registry.ClientSyncTest do
     setup :point_at_stub
 
     test "a taken-down entry names the registry that took it down, never cyfr.run", %{
-      ctx: ctx,
       stub: stub
     } do
       host = Compendium.RegistryHost.canonical_rest_host()
@@ -719,7 +659,7 @@ defmodule Compendium.Registry.ClientSyncTest do
       end)
 
       assert {:error, %Errors{reason: :taken_down, registry: ^host} = err} =
-               Client.get_entry(ctx, "r", "local", "probe", "1.0.0")
+               Client.get_entry("r", "local", "probe", "1.0.0")
 
       refusal = Compendium.Providers.Shared.refusal(err)
       assert refusal.message =~ "Entry taken down on #{host}"
@@ -734,24 +674,14 @@ defmodule Compendium.Registry.ClientSyncTest do
     # refused connection can never reach.
     setup :point_at_stub
 
-    test "a damaged stored push token refuses an entry read before any request leaves", %{
+    # The registry serves an entry with no token and refuses one whose
+    # token no longer stands: no stored token, damaged or revoked, rides
+    # on an entry read or a pull's answer for the newest release.
+    test "an entry read carries no token, and a damaged stored token stops none", %{
       ctx: ctx,
       stub: stub
     } do
       registry = Compendium.RegistryHost.canonical_host()
-
-      # One usable token, and one row that does not open: the damaged row
-      # fails the choice, rather than handing over the other token or
-      # sending the request anonymously.
-      :ok =
-        Compendium.Registry.CredentialStore.put_push_token(
-          ctx,
-          registry,
-          "zeta.example",
-          "cyfr_pt_usable",
-          "personal"
-        )
-
       aad = Sanctum.CipherAAD.registry_token(ctx.user_id, registry, "alice")
       {:ok, ciphertext} = Sanctum.Cipher.encrypt(Arca.Test.SuiteBoot.instance(), "not json", aad)
 
@@ -763,15 +693,38 @@ defmodule Compendium.Registry.ClientSyncTest do
           credential_ciphertext: ciphertext
         })
 
-      # No expectation is set: the stub fails the test on any request that
-      # reaches it.
-      _ = stub
+      HTTPStub.expect_once(stub, "GET", "/v1/entries/alice/r/thing/1.0.0", fn conn ->
+        assert auth_header(conn) == nil
+        json_resp(conn, 200, %{"name" => "thing", "version" => "1.0.0"})
+      end)
 
-      assert {:error, {:corrupt, :registry_credential}} =
-               Client.get_entry(ctx, "r", "alice", "thing", "1.0.0")
+      assert {:ok, %{"version" => "1.0.0"}} = Client.get_entry("r", "alice", "thing", "1.0.0")
+    end
 
-      assert %Prima.Refusal{class: :corrupt} =
-               Prima.Refusal.classify({:corrupt, :registry_credential})
+    test "an update check with a revoked token stored reads the newest release", %{
+      ctx: ctx,
+      stub: stub
+    } do
+      registry = Compendium.RegistryHost.canonical_host()
+      :ok = CredentialStore.put_push_token(ctx, registry, "alice", "cyfr_pt_revoked", "personal")
+      parent = self()
+
+      # As cyfr.run: a read whose token no longer stands is refused 401.
+      HTTPStub.expect_once(stub, "GET", "/v1/entries/alice/r/thing", fn conn ->
+        send(parent, {:latest_asked, auth_header(conn)})
+
+        if auth_header(conn),
+          do: json_resp(conn, 401, %{"error" => "unauthorized", "message" => "token revoked"}),
+          else: json_resp(conn, 200, %{"name" => "thing", "version" => "1.2.0"})
+      end)
+
+      # The canonical OCI host is the closed port of config/test.exs: the
+      # pull goes past the answer to 1.2.0's manifest, which cannot be read.
+      assert {:error, refused} =
+               Provider.handle("entry", ctx, %{"action" => "pull", "reference" => "r:alice.thing"})
+
+      assert_received {:latest_asked, nil}
+      assert refused =~ "Failed to connect to #{registry}"
     end
 
     test "get_namespace/1 — GET /v1/namespaces/{slug} without auth", %{stub: stub} do
