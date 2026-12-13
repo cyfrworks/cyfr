@@ -2489,7 +2489,10 @@ defmodule PrismWeb.SystemLayer do
 
   # The card on top that says what its act did reads its owner's receipt
   # of that act again; nothing else moves.
-  defp receipt_stale(%{assigns: %{current: %{kind: :request, subject: %{ran: ran} = subject} = prompt}} = socket) do
+  defp receipt_stale(
+         %{assigns: %{current: %{kind: :request, subject: %{ran: ran} = subject} = prompt}} =
+           socket
+       ) do
     case Sanctum.Catalog.receipt(socket.assigns.context, subject.operation, subject.args, ran) do
       :none -> socket
       receipt -> receipt_shown(socket, prompt, receipt)
@@ -3367,7 +3370,8 @@ defmodule PrismWeb.SystemLayer do
     ~H"""
     <section data-test="request" data-operation={@prompt.subject.operation}>
       <p :if={is_nil(@words)} class="text-sm" data-test="request-unworded">
-        <bdi>{@prompt.subject.asker.name}</bdi> asks for {@prompt.subject.operation} with these values.
+        <bdi>{@prompt.subject.asker.name}</bdi>
+        asks for {@prompt.subject.operation} with these values.
       </p>
       <.facts
         preview={@prompt.subject.preview}
@@ -3415,7 +3419,10 @@ defmodule PrismWeb.SystemLayer do
       |> Enum.map(fn {name, value} -> {name, label(assigns.words, name), value} end)
       |> Enum.split_with(fn {name, _label, _value} -> name in assigns.open end)
 
-    open = Enum.sort_by(open, fn {name, _label, _value} -> Enum.find_index(assigns.open, &(&1 == name)) end)
+    open =
+      Enum.sort_by(open, fn {name, _label, _value} ->
+        Enum.find_index(assigns.open, &(&1 == name))
+      end)
 
     assigns =
       assign(assigns,
@@ -3856,7 +3863,6 @@ defmodule PrismWeb.SystemLayer do
 
   defp waiting([_one]), do: "One more prompt is waiting."
   defp waiting(queue), do: "#{length(queue)} more prompts are waiting."
-
 
   # What a program's removal does beyond its row, said before it is
   # confirmed: it ends its sessions and its folder.

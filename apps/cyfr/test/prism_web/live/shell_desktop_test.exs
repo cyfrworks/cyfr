@@ -628,7 +628,9 @@ defmodule PrismWeb.ShellDesktopTest do
           ] do
         view = shell!(conn)
         app = planner!(view)
+
         verb!(view, app, :request, %{"operation" => "file.accept", "args" => args, "call" => call})
+
         assert %{"call" => ^call} = answer!(view, app, "requested")
 
         [first | _] =
@@ -702,7 +704,12 @@ defmodule PrismWeb.ShellDesktopTest do
               {%{"offer_id" => "ofr_none"}, 51},
               {%{"offer_id" => declined}, 52}
             ] do
-          verb!(view, app, :request, %{"operation" => "file.accept", "args" => args, "call" => call})
+          verb!(view, app, :request, %{
+            "operation" => "file.accept",
+            "args" => args,
+            "call" => call
+          })
+
           answer!(view, app, "decided")
         end
 
@@ -778,7 +785,12 @@ defmodule PrismWeb.ShellDesktopTest do
 
       assert %{"call" => 57} = answer!(view, app, "requested")
       assert has_element?(view, ~s([data-test="confirmation-facts"] bdi), name)
-      assert has_element?(view, ~s([data-test="confirmation-facts"] bdi), "\u2068a.txt\u2069 (5 B)")
+
+      assert has_element?(
+               view,
+               ~s([data-test="confirmation-facts"] bdi),
+               "\u2068a.txt\u2069 (5 B)"
+             )
     end
 
     test "an acceptance's card reads its delivery again from its owner when the owner says it moved",
@@ -817,7 +829,11 @@ defmodule PrismWeb.ShellDesktopTest do
         )
 
       wait_until(fn ->
-        has_element?(view, ~s([data-test="request-receipt"]), "a.txt\u2069: could not be delivered")
+        has_element?(
+          view,
+          ~s([data-test="request-receipt"]),
+          "a.txt\u2069: could not be delivered"
+        )
       end)
     end
 

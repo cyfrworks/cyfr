@@ -210,7 +210,12 @@ defmodule Arca.FileOffers do
           | {:error, term()}
   def offer(actor, recipient, files, digests \\ nil)
 
-  def offer(%Prima.Actor{athanor_id: athanor_id, user_id: sender} = actor, recipient, files, digests)
+  def offer(
+        %Prima.Actor{athanor_id: athanor_id, user_id: sender} = actor,
+        recipient,
+        files,
+        digests
+      )
       when resolved(athanor_id) and is_binary(sender) and sender != "" and
              is_binary(recipient) and recipient != "" and is_list(files) and
              (is_nil(digests) or is_list(digests)) do
@@ -270,7 +275,15 @@ defmodule Arca.FileOffers do
   nothing.
   """
   @spec offering(Prima.Actor.t(), String.t(), [Arca.Storage.path() | String.t()]) ::
-          {:ok, [%{path: String.t(), filename: String.t(), size: non_neg_integer(), digest: String.t()}]}
+          {:ok,
+           [
+             %{
+               path: String.t(),
+               filename: String.t(),
+               size: non_neg_integer(),
+               digest: String.t()
+             }
+           ]}
           | {:error, term()}
   def offering(%Prima.Actor{athanor_id: athanor_id, user_id: sender} = actor, recipient, files)
       when resolved(athanor_id) and is_binary(sender) and sender != "" and

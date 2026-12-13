@@ -167,7 +167,11 @@ defmodule Compendium.DesktopTest do
       :ok = Arca.put(sender.actor, ["data", "docs", "a.txt"], "replaced")
 
       assert {:error, {:conflict, sentence}} =
-               Sanctum.Gate.call_external("file", sender.ctx, Map.put(ask.args, "action", "offer"))
+               Sanctum.Gate.call_external(
+                 "file",
+                 sender.ctx,
+                 Map.put(ask.args, "action", "offer")
+               )
 
       assert sentence =~ "data/docs/a.txt changed since you were asked"
       assert Arca.FileOffers.outbox(sender.actor) == {:ok, before}
@@ -181,7 +185,11 @@ defmodule Compendium.DesktopTest do
       assert ask.preview.details["contents"] == ["\u2068b.txt\u2069 (10 B)"]
 
       assert {:ok, offered} =
-               Sanctum.Gate.call_external("file", sender.ctx, Map.put(ask.args, "action", "offer"))
+               Sanctum.Gate.call_external(
+                 "file",
+                 sender.ctx,
+                 Map.put(ask.args, "action", "offer")
+               )
 
       assert Sanctum.Catalog.receipt(sender.ctx, "file.offer", ask.args, offered) ==
                {:ok,
@@ -215,7 +223,11 @@ defmodule Compendium.DesktopTest do
       args = %{"offer_id" => offer_id, "folder" => "data/got"}
 
       assert {:ok, accepted} =
-               Sanctum.Gate.call_external("file", recipient.ctx, Map.put(args, "action", "accept"))
+               Sanctum.Gate.call_external(
+                 "file",
+                 recipient.ctx,
+                 Map.put(args, "action", "accept")
+               )
 
       receipt = fn -> Sanctum.Catalog.receipt(recipient.ctx, "file.accept", args, accepted) end
       folder = accepted.folder
