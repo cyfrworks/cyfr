@@ -4,7 +4,9 @@
 defmodule Sanctum.Providers.Key do
   @moduledoc """
   API key tool handlers for Sanctum's provider — create, get, list,
-  revoke, rotate, and re-enable API keys.
+  revoke, rotate, and re-enable API keys. `revoke` declares the words a
+  person is asked with and the argument naming what it destroys, and
+  answers `message`, its sentence of what went.
   """
 
   require Logger
@@ -93,7 +95,14 @@ defmodule Sanctum.Providers.Key do
           reduces_authority: true,
           kind: :write,
           planes: [:external],
-          permission: :admin
+          permission: :admin,
+          destroys: "name",
+          words: %{
+            title: "Revoke the API key",
+            sentence:
+              "Anything that calls this CYFR with it is refused from now on, and a revoked key " <>
+                "never works again."
+          }
         ),
         Operation.new(
           "key",
@@ -256,7 +265,7 @@ defmodule Sanctum.Providers.Key do
   def handle(%Context{} = ctx, %{"action" => "revoke", "name" => name} = _args) do
     with :ok <- Sanctum.ApiKey.revoke(ctx, name) do
       broadcast_api_keys_changed(ctx)
-      {:ok, %{revoked: true, name: name}}
+      {:ok, %{revoked: true, name: name, message: "The API key #{name} is revoked."}}
     else
       {:error, :not_found} ->
         {:error, {:not_found, "Key", name}}

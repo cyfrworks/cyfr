@@ -192,7 +192,7 @@ defmodule PrismWeb.WebhooksLiveTest do
         "the list"
       )
 
-      {:ok, view: view, name: name}
+      {:ok, view: view, name: name, ctx: ctx}
     end
 
     test "names every header a delivery is checked by, beside the signature header",
@@ -212,19 +212,63 @@ defmodule PrismWeb.WebhooksLiveTest do
              ]
     end
 
-    test "Revoke asks in the command's words, and the actions stack at phone width",
-         %{view: view, name: name} do
+    test "Revoke asks in the owner's words and says what the owner answers, and the actions " <>
+           "stack at phone width",
+         %{view: view, name: name, ctx: ctx} do
       view
       |> element(~s(button[phx-click="ask_revoke"][phx-value-id="#{name}"]))
       |> render_click()
 
+      %{title: title, sentence: sentence} = Sanctum.Catalog.words("webhook.revoke")
+
       assert ask_card(view) == %{
-               title: "Revoke the webhook #{name}?",
-               sentence: "Its address stops accepting POSTs.",
+               title: "#{title} #{name}?",
+               sentence: sentence,
                label: "Revoke webhook"
              }
 
       assert has_element?(view, ~s([data-test="webhook-actions"].flex-col))
+
+      html = answer_ask(view)
+      assert html =~ "The webhook #{name} is revoked."
+      refute html =~ "Webhook revoked."
+      assert {:ok, hooks} = Sanctum.Webhook.list(ctx)
+      refute Enum.any?(hooks, &(&1.name == name))
+    end
+
+    test "an edit that empties a replay header clears it, and sends nothing it did not change",
+         %{view: view, name: name, ctx: ctx} do
+      render_click(view, "edit", %{"id" => name})
+
+      view
+      |> form("#webhook-form", %{"idempotency_key_header" => ""})
+      |> render_submit()
+
+      refute :sys.get_state(view.pid).socket.assigns.form_error
+      assert {:ok, hook} = Sanctum.Webhook.get(ctx, name)
+      assert hook.idempotency_key_header in [nil, ""]
+      assert hook.timestamp_header == "x-cyfr-timestamp"
+      assert hook.function == "api#run"
+    end
+
+    test "a list that could not be read says so with the refusal's sentence, never that there are none",
+         %{view: view} do
+      Arca.Repo.query!("ALTER TABLE webhooks RENAME TO webhooks_unavailable")
+
+      # The page reads its list again; its process answers the render
+      # only after that read.
+      ExUnit.CaptureLog.capture_log(fn ->
+        send(view.pid, :load_data)
+        render(view)
+      end)
+
+      assert has_element?(
+               view,
+               ~s([data-test="webhooks-unread"]),
+               "Your webhooks could not be read: "
+             )
+
+      refute render(view) =~ "No webhooks created"
     end
   end
 end

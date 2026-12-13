@@ -10,7 +10,6 @@ import (
 	"github.com/cyfr/codex/internal/ops"
 	"strings"
 
-	"github.com/cyfr/codex/internal/output"
 	"github.com/cyfr/codex/internal/prompt"
 	"github.com/spf13/cobra"
 )
@@ -147,11 +146,12 @@ var keyRevokeCmd = &cobra.Command{
 	Example: "  cyfr key revoke my-service",
 	Args:    cobra.RangeArgs(0, 1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		// The ask is the catalog's, for every command alike (destroyAsk):
+		// this command asks nothing of its own.
 		name, err := pickTarget(cmd.Context(), args, selector{
-			Title:   "Select a key to revoke",
-			Confirm: "Revoke key '%s'? This cannot be undone.",
-			Empty:   "No keys found. Create one with 'cyfr key create'.",
-			Usage:   "Usage: cyfr key revoke <name>",
+			Title: "Select a key to revoke",
+			Empty: "No keys found. Create one with 'cyfr key create'.",
+			Usage: "Usage: cyfr key revoke <name>",
 			Fetch: func(ctx context.Context) ([]prompt.Option, error) {
 				return prompt.FetchKeys(ctx, newClient())
 			},
@@ -165,12 +165,7 @@ var keyRevokeCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err)
 		}
-		if flagJSON {
-			output.JSON(result)
-		} else {
-			fmt.Printf("Key '%s' revoked.\n", name)
-		}
-		return nil
+		return renderResult(result)
 	},
 }
 

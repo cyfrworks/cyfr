@@ -115,6 +115,46 @@ defmodule PrismWeb.ApiKeysLiveTest do
   # A key's Created is the person's own time, as Settings and Chat show
   # one: an element the page's `LocalTimes` hook shows in the browser's
   # zone, never the stored instant printed raw.
+  test "Revoke asks in the owner's words and says what the owner answers; a list that could " <>
+         "not be read says so, never that there are none",
+       %{conn: conn} do
+    user = test_user()
+    conn = log_in_user(conn, user)
+    ctx = %{Sanctum.TestContext.local() | athanor_id: seated_athanor().id, user_id: user.user_id}
+    {:ok, _key} = Sanctum.TestContext.create_key(ctx, %{name: "to-revoke", scope: ["execute"]})
+    {view, _html} = mount_athanor(conn, "/api-keys")
+    wait_until(fn -> render(view) =~ "to-revoke" end, 2_000, "the list")
+
+    view
+    |> element(~s(button[phx-click="ask_revoke"][phx-value-id="to-revoke"]))
+    |> render_click()
+
+    %{title: title, sentence: sentence} = Sanctum.Catalog.words("key.revoke")
+
+    assert ask_card(view) == %{
+             title: "#{title} to-revoke?",
+             sentence: sentence,
+             label: "Revoke key"
+           }
+
+    html = answer_ask(view)
+    assert html =~ "The API key to-revoke is revoked."
+    refute html =~ "API key revoked."
+    assert {:error, :not_found} = Sanctum.ApiKey.get(ctx, "to-revoke")
+
+    Arca.Repo.query!("ALTER TABLE api_keys RENAME TO api_keys_unavailable")
+
+    # The page reads its list again; its process answers the render only
+    # after that read.
+    ExUnit.CaptureLog.capture_log(fn ->
+      send(view.pid, :load)
+      render(view)
+    end)
+
+    assert has_element?(view, ~s([data-test="keys-unread"]), "Your API keys could not be read: ")
+    refute render(view) =~ "No API keys created"
+  end
+
   test "a key's Created is shown in the person's own zone", %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)

@@ -13,6 +13,9 @@ defmodule PrismWeb.ApiKeysLive do
   fresh confirmation through its system layer (`PrismWeb.SystemLayer.call/5`),
   which shows the request as this page's own, and the page repeats the
   change once its record is confirmed, wherever the person proved it.
+  Revoking one is asked in the owner's words (`PrismWeb.Ops.asked/2`) and
+  shows its answer. A list that could not be read says so with the
+  refusal's sentence, never that there are none.
   """
 
   use PrismWeb, :live_view
@@ -40,6 +43,8 @@ defmodule PrismWeb.ApiKeysLive do
       |> assign(:page_title, "API Keys")
       |> assign(:active_nav, "api_keys")
       |> assign(:keys, [])
+      # The sentence the list says in its place when it could not be read.
+      |> assign(:keys_unread, nil)
       |> assign(:new_key, nil)
       |> assign(:loading, true)
       |> assign(:permissions, Sanctum.ApiKey.permissions())
@@ -104,25 +109,20 @@ defmodule PrismWeb.ApiKeysLive do
 
   def handle_event("ask_revoke", %{"id" => id}, socket) do
     {:noreply,
-     SystemLayer.ask(socket, %{
-       title: "Revoke the API key #{id}?",
-       sentence: "Anything that calls this CYFR with it is refused from now on.",
-       label: "Revoke key",
-       event: "revoke",
-       params: %{"id" => id}
-     })}
+     SystemLayer.ask(
+       socket,
+       Map.merge(PrismWeb.Ops.asked("key.revoke", id), %{
+         label: "Revoke key",
+         event: "revoke",
+         params: %{"id" => id}
+       })
+     )}
   end
 
   def handle_event("revoke", %{"id" => id}, socket) do
     case call_tool(socket, "key/revoke", %{"name" => id}) do
-      {:ok, _} ->
-        keys =
-          Enum.reject(socket.assigns.keys, &(&1.name == id))
-
-        {:noreply,
-         socket
-         |> assign(:keys, keys)
-         |> put_flash(:info, "API key revoked.")}
+      {:ok, %{message: message}} ->
+        {:noreply, socket |> fetch_keys() |> put_flash(:info, message)}
 
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, "Failed to revoke: #{error_message(reason)}")}
@@ -137,21 +137,11 @@ defmodule PrismWeb.ApiKeysLive do
   defp create(socket, args) do
     case SystemLayer.call(socket, :key_create, "key/create", args) do
       {:ok, key, socket} ->
-        keys =
-          case fetch_list(socket, "key/list", :keys) do
-            {:ok, list} ->
-              list
-
-            {:error, message} ->
-              Logger.warning("[ApiKeysLive] key/list failed: #{message}")
-              socket.assigns.keys
-          end
-
         # The form closes once its key is made, so nothing in it makes a
         # second key by mistake; the key's card stays until Done.
         {:noreply,
          socket
-         |> assign(:keys, keys)
+         |> fetch_keys()
          |> blank_form(false)
          |> assign(:new_key, key)
          |> put_flash(:info, "API key created. Copy it now — it won't be shown again.")}
@@ -310,7 +300,10 @@ defmodule PrismWeb.ApiKeysLive do
       <!-- Keys list -->
       <.card>
         <div :if={@loading} class="py-8 text-center text-gray-500">Loading...</div>
-        <div :if={!@loading && @keys == []} class="py-8">
+        <p :if={!@loading && @keys_unread} class="py-8 text-sm" role="alert" data-test="keys-unread">
+          {@keys_unread}
+        </p>
+        <div :if={!@loading && @keys == [] && is_nil(@keys_unread)} class="py-8">
           <.empty_state message="No API keys created" />
         </div>
         <.table :if={!@loading && @keys != []} id="api-keys" rows={@keys}>
@@ -354,11 +347,11 @@ defmodule PrismWeb.ApiKeysLive do
   defp fetch_keys(socket) do
     case fetch_list(socket, "key/list", :keys) do
       {:ok, list} ->
-        assign(socket, :keys, list)
+        assign(socket, keys: list, keys_unread: nil)
 
       {:error, message} ->
         Logger.warning("[ApiKeysLive] key/list failed: #{message}")
-        assign(socket, :keys, [])
+        assign(socket, keys: [], keys_unread: "Your API keys could not be read: #{message}")
     end
   end
 

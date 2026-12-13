@@ -68,13 +68,16 @@ defmodule PrismWeb.SettingsLiveTest do
              Sanctum.Door.admit_identifier(Arca.Test.SuiteBoot.instance(), identifier)
   end
 
+  # What the page asks before `operation` acts on `named`: the owner's
+  # words, and the page's act.
+  defp owner_ask(operation, named, label) do
+    %{title: title, sentence: sentence} = Sanctum.Catalog.words(operation)
+    %{title: "#{title} #{named}?", sentence: sentence, label: label}
+  end
+
   describe "invitation links" do
-    # What a link's Revoke asks before it revokes.
-    @revoke_ask %{
-      title: "Revoke this invitation link?",
-      sentence: "It admits no one from now on.",
-      label: "Revoke link"
-    }
+    # What a link's Revoke asks before it revokes the link offered to `name`.
+    defp revoke_ask(name), do: owner_ask("invitation.revoke", "for " <> name, "Revoke link")
 
     defp text(html), do: html |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.trim()
     defp words(html), do: html |> text() |> String.replace(~r/\s+/, " ")
@@ -174,9 +177,10 @@ defmodule PrismWeb.SettingsLiveTest do
       refute html =~ code
 
       again |> element(revoke) |> render_click()
-      assert ask_card(again) == @revoke_ask
+      assert ask_card(again) == revoke_ask("uj-wren")
       assert Arca.Repo.get!(Arca.Schemas.Invitation, id).revoked_at == nil
-      answer_ask(again)
+      # The owner's answer is what the page says of it.
+      assert answer_ask(again) =~ "The invitation for uj-wren is revoked: its link admits no one."
 
       assert has_element?(again, ~s(#invite-cyfr tr), ~r/uj-wren\s*this CYFR\s*revoked/)
       refute has_element?(again, revoke)
@@ -210,7 +214,7 @@ defmodule PrismWeb.SettingsLiveTest do
       |> element(~s([data-test="invitation-revoke"][phx-value-id="#{other.id}"]))
       |> render_click()
 
-      assert ask_card(view) == @revoke_ask
+      assert ask_card(view) == revoke_ask("uj-other")
       answer_ask(view)
       assert has_element?(view, ~s([data-test="invitation-link"]))
 
@@ -218,7 +222,7 @@ defmodule PrismWeb.SettingsLiveTest do
       |> element(~s([data-test="invitation-revoke"][phx-value-id="#{id}"]))
       |> render_click()
 
-      assert ask_card(view) == @revoke_ask
+      assert ask_card(view) == revoke_ask("uj-rook")
       answer_ask(view)
 
       assert has_element?(view, ~s(#invite-cyfr tr), ~r/uj-rook\s*this CYFR\s*revoked/)
@@ -251,7 +255,7 @@ defmodule PrismWeb.SettingsLiveTest do
       |> element(~s([data-test="invitation-revoke"][phx-value-id="#{invitation.id}"]))
       |> render_click()
 
-      assert ask_card(view) == @revoke_ask
+      assert ask_card(view) == revoke_ask("uj-oren")
       answer_ask(view)
 
       # The act runs once the page has the answer; its row then says so.
@@ -277,7 +281,7 @@ defmodule PrismWeb.SettingsLiveTest do
 
     assert Enum.count(admins) == 1
     assert has_element?(view, ~s([data-test="admin"][data-id="#{ops.user_id}"]))
-    refute has_element?(view, ~s(button[phx-click="ask_admin_clear"]))
+    refute has_element?(view, ~s(button[phx-click="admin_clear"]))
 
     # Marking asks the administrator to confirm, through the system layer.
     view |> form("#admin-form", %{"person" => mira.user_id}) |> render_submit()
@@ -361,13 +365,7 @@ defmodule PrismWeb.SettingsLiveTest do
     remove = ~s([data-test="door-remove"][phx-value-id="#{wildcard.id}"])
     view |> element(remove) |> render_click()
 
-    assert ask_card(view) == %{
-             title: "Remove *?",
-             sentence:
-               "Everyone no allow names can no longer sign in, and their sessions and API " <>
-                 "keys here end.",
-             label: "Remove *"
-           }
+    assert ask_card(view) == owner_ask("door.remove", "everyone", "Remove")
 
     assert has_element?(view, remove)
 
@@ -579,12 +577,7 @@ defmodule PrismWeb.SettingsLiveTest do
 
     door_entry(view, "door_deny", "@bob")
 
-    assert ask_card(view) == %{
-             title: "Deny @bob?",
-             sentence:
-               "Their sessions and API keys here are revoked, and their athanor is archived.",
-             label: "Deny"
-           }
+    assert ask_card(view) == owner_ask("door.deny", "@bob", "Deny")
 
     assert {:error, :not_allowed} =
              Sanctum.Door.admit_identifier(Arca.Test.SuiteBoot.instance(), bob)
@@ -638,6 +631,89 @@ defmodule PrismWeb.SettingsLiveTest do
              ),
              value
     end
+  end
+
+  test "the allowlist says the door's answer as it gives it: a deny's count, and an allow's note " <>
+         "that the thread seats a deny removed are not restored",
+       %{conn: conn} do
+    instance = Arca.Test.SuiteBoot.instance()
+    ops = test_user()
+    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+    person = test_user()
+    {:ok, identifier} = Sanctum.Tenancy.Users.identifier(instance, person.user_id)
+
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+
+    door_entry(view, "door_deny", person.user_id)
+    assert ask_card(view) == owner_ask("door.deny", person.user_id, "Deny")
+    denied = answer_ask(view)
+    assert denied =~ "Sign-in is denied: 1 person signed out and 0 invitations withdrawn."
+    refute denied =~ "Denied."
+
+    door_entry(view, "door_allow", identifier)
+    allowed = render(view)
+
+    assert allowed =~
+             "Sign-in is allowed. Their own athanor is reopened; thread seats removed by the " <>
+               "deny are not restored."
+
+    refute allowed =~ "Allowed."
+    refute allowed =~ "Could not change the allowlist"
+  end
+
+  test "a list that could not be read says so with the refusal's sentence, never that there is none",
+       %{conn: conn} do
+    ops = test_user()
+    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+
+    # An administrator whose account cannot be read: the door's list
+    # refuses rather than show them by their id.
+    now = DateTime.utc_now()
+
+    {1, _} =
+      Arca.Repo.insert_all(Arca.Schemas.User, [
+        %{
+          id: "usr_unread#{System.unique_integer([:positive])}",
+          admission: "remote",
+          status: "active",
+          platform_admin_at: now,
+          first_seen_at: now,
+          last_seen_at: now,
+          created_at: now,
+          updated_at: now
+        }
+      ])
+
+    assert {:error, _refused} =
+             ExUnit.CaptureLog.with_log(fn ->
+               Sanctum.Providers.Door.handle(Sanctum.TestContext.session!(ops.user_id), %{
+                 "action" => "list"
+               })
+             end)
+             |> elem(0)
+
+    Arca.Repo.query!("ALTER TABLE invitations RENAME TO invitations_unavailable")
+
+    ExUnit.CaptureLog.capture_log(fn ->
+      {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+      send(self(), {:view, view})
+    end)
+
+    assert_received {:view, view}
+
+    assert has_element?(
+             view,
+             ~s([data-test="door-unread"]),
+             "The allowlist could not be read: "
+           )
+
+    refute render(view) =~ "No entries: no account signs in here"
+
+    assert has_element?(
+             view,
+             ~s([data-test="invitations-unread"]),
+             "The invitations could not be read: "
+           )
   end
 
   test "people are admitted under their account's name, which the allowlist, the requests and their public address show",

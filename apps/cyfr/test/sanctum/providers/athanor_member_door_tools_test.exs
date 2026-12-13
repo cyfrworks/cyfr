@@ -611,8 +611,11 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     # close and reopen.
     operator = ctx.(ops, Sanctum.TestContext.athanor_id(), platform_admin: true)
 
-    assert {:ok, %{effect: "deny", ejected: 1, id: deny_id}} =
+    assert {:ok, %{effect: "deny", ejected: 1, id: deny_id, message: denied}} =
              call(operator, "door", %{"action" => "deny", "value" => alice})
+
+    # The owner says what the deny took, which every caller shows as it is.
+    assert denied == "Sign-in is denied: 1 person signed out and 0 invitations withdrawn."
 
     assert {:ok, %{status: "denied"}} = Users.get(instance(), alice)
     assert {:ok, %{status: "archived"}} = Athanors.get(instance(), personal.id)
@@ -627,8 +630,13 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     assert {:ok, %{status: "archived"}} = Athanors.get(instance(), personal.id)
 
     # Removing the deny at the door reopens it, and she focuses it again.
-    assert {:ok, %{removed: true, restored: 1}} =
+    assert {:ok, %{removed: true, restored: 1, message: removed}} =
              call(operator, "door", %{"action" => "remove", "id" => deny_id})
+
+    # Letting her back says what does not come back.
+    assert removed ==
+             "The entry is removed. Their own athanor is reopened; thread seats removed by " <>
+               "the deny are not restored."
 
     assert {:ok, %{status: "active"}} = Users.get(instance(), alice)
     assert {:ok, %{status: "active"}} = Athanors.get(instance(), personal.id)

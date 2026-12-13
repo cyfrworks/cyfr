@@ -45,6 +45,13 @@ defmodule Sanctum.Providers.Door do
   (`platform_admin_marking`): the administrator's fresh confirmation names
   the person as the allowlist does, by their name here or else by their
   account's identifier, never by their id (`Sanctum.Consent.Authz.confirm/3`).
+
+  Each change declares the `words` a person is asked with before it, and
+  answers `message`, its one sentence of what it did and took (who was
+  signed out, what was withdrawn, that removed thread seats are not
+  restored), which every caller shows as it is. A change written whose
+  people did not all move answers a refusal whose sentence says what was
+  written and what was not.
   """
 
   require Logger
@@ -89,7 +96,13 @@ defmodule Sanctum.Providers.Door do
           ],
           scope: :platform,
           kind: :write,
-          planes: [:external]
+          planes: [:external],
+          words: %{
+            title: "Allow sign-in for",
+            sentence:
+              "They may sign in here. A person denied before gets their own athanor back; " <>
+                "the thread seats the deny removed are not restored."
+          }
         ),
         Operation.new(
           "door",
@@ -106,7 +119,13 @@ defmodule Sanctum.Providers.Door do
           scope: :platform,
           reduces_authority: true,
           kind: :destructive,
-          planes: [:external]
+          planes: [:external],
+          words: %{
+            title: "Deny sign-in for",
+            sentence:
+              "Their sessions and API keys here end and their athanor is archived; their seats " <>
+                "in shared threads are removed for good and the invitations they hold are withdrawn."
+          }
         ),
         Operation.new(
           "door",
@@ -115,7 +134,14 @@ defmodule Sanctum.Providers.Door do
           [Arg.new("id", :string, required: true, description: "Entry id (remove, resolve)")],
           scope: :platform,
           kind: :write,
-          planes: [:external]
+          planes: [:external],
+          words: %{
+            title: "Remove the allowlist entry for",
+            sentence:
+              "Removing an allow signs out everyone the door no longer admits, ending their " <>
+                "sessions and API keys here. Removing a deny lets the person sign in again " <>
+                "wherever * or an allow admits them; the thread seats it removed are not restored."
+          }
         ),
         Operation.new(
           "door",
@@ -167,9 +193,12 @@ defmodule Sanctum.Providers.Door do
           reduces_authority: true,
           kind: :write,
           planes: [:external],
+          destroys: "person",
           words: %{
             title: "Take administrator rights from",
-            sentence: "They no longer change this CYFR's settings for everyone on it."
+            sentence:
+              "They no longer change this CYFR's settings for everyone on it, and keep their " <>
+                "account here."
           }
         )
       ],
@@ -219,7 +248,9 @@ defmodule Sanctum.Providers.Door do
                 restored,
                 "Sign-in is allowed",
                 @not_restored,
-                with_restore_note(render(ctx.instance, entry), restored)
+                render(ctx.instance, entry)
+                |> with_restore_note(restored)
+                |> said("Sign-in is allowed.")
               )
 
             {:error, :unavailable} ->
@@ -257,6 +288,11 @@ defmodule Sanctum.Providers.Door do
               render(ctx.instance, entry)
               |> Map.put(:ejected, ejected)
               |> Map.put(:invites_withdrawn, withdrawn)
+              |> Map.put(
+                :message,
+                "Sign-in is denied: #{counted(ejected)} signed out and " <>
+                  "#{invitations(withdrawn)} withdrawn."
+              )
 
             # The entry is written (the door is shut) but a person's sessions,
             # keys or rows may survive — say so rather than report a clean eject.
@@ -313,7 +349,9 @@ defmodule Sanctum.Providers.Door do
             restored,
             "The entry is removed",
             @not_restored,
-            with_restore_note(%{id: id, removed: true, ejected: ejected}, restored)
+            %{id: id, removed: true, ejected: ejected}
+            |> with_restore_note(restored)
+            |> said(removed(entry.effect, ejected))
           )
 
         {:error, :unavailable} ->
@@ -363,7 +401,13 @@ defmodule Sanctum.Providers.Door do
       case result do
         {:ok, row} ->
           Sanctum.Notify.allowlist_changed(ctx.instance)
-          {:ok, %{user_id: row.id, platform_admin: not is_nil(row.platform_admin_at)}}
+
+          {:ok,
+           %{
+             user_id: row.id,
+             platform_admin: not is_nil(row.platform_admin_at),
+             message: marked(action, shown)
+           }}
 
         {:error, reason} ->
           refusal(action, value, reason)
@@ -398,6 +442,28 @@ defmodule Sanctum.Providers.Door do
       note: "Their own athanor is reopened; thread seats removed by the deny are not restored"
     })
   end
+
+  # The owner's one sentence of what a write did, which every caller shows
+  # as it is: `done`, then the restore's note when the write let someone
+  # back in.
+  defp said(%{note: note} = result, done), do: Map.put(result, :message, "#{done} #{note}.")
+  defp said(result, done), do: Map.put(result, :message, done)
+
+  defp removed("allow", ejected),
+    do: "The entry is removed: #{counted(ejected)} the door no longer admits signed out."
+
+  defp removed(_effect, _ejected), do: "The entry is removed."
+
+  defp marked("mark_admin", shown), do: "#{shown} is an administrator here."
+
+  defp marked("clear_admin", shown),
+    do: "#{shown} is no longer an administrator here and keeps their account."
+
+  defp counted(1), do: "1 person"
+  defp counted(count), do: "#{count} people"
+
+  defp invitations(1), do: "1 invitation"
+  defp invitations(count), do: "#{count} invitations"
 
   # `transition` (`Users.deny/2` or `Users.allow/2`) run for each person,
   # answering the ones it refused, each with its refusal.

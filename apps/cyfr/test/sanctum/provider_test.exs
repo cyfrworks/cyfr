@@ -385,6 +385,11 @@ defmodule Sanctum.ProviderTest do
 
       {:ok, result} = key_tool(ctx, %{"action" => "revoke", "name" => "revoke-key"})
       assert result.revoked == true
+      # The owner says what went; the command line asks for the name typed first.
+      assert result.message == "The API key revoke-key is revoked."
+
+      assert %Prima.Operation{destroys: "name", words: %{title: _}} =
+               Enum.find(Sanctum.Providers.Key.definition().operations, &(&1.action == "revoke"))
 
       # Key should not appear in list after revocation
       {:ok, result} = key_tool(ctx, %{"action" => "list"})

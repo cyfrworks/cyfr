@@ -27,3 +27,49 @@ func TestKeyCreateHelpNamesSanctumsPermissions(t *testing.T) {
 		t.Errorf("cyfr key create --help does not name the default permissions %s:\n%s", want, keyCreateCmd.Long)
 	}
 }
+
+// cyfr key revoke asks nothing of its own: at a terminal the catalog's ask
+// shows the owner's sentence and wants the key's name typed, a name given
+// on the command line included; a wrong one reaches nothing.
+func TestKeyRevoke_AtATerminalAsksForTheNameTyped(t *testing.T) {
+	mark, ok := ops.Destroys["key.revoke"]
+	if !ok || mark.Arg != "name" {
+		t.Fatalf("key.revoke is not marked as destroying its name: %+v", mark)
+	}
+	term := onDestroyTerminal(t, true)
+	srv := newCLIServer(t, "", `{"revoked":true,"name":"ci","message":"The API key ci is revoked."}`)
+
+	term.lines <- []byte("cj")
+	out, err := runCLI(t, srv, "key", "revoke", "ci")
+	if err == nil || !strings.Contains(err.Error(), "Nothing was destroyed") {
+		t.Fatalf("a wrong name: err = %v", err)
+	}
+	if !strings.Contains(out, mark.Sentence) || srv.count() != 0 {
+		t.Fatalf("a wrong name: %d calls, printed %q", srv.count(), out)
+	}
+
+	term.lines <- []byte("ci")
+	out, err = runCLI(t, srv, "key", "revoke", "ci")
+	if err != nil || srv.count() != 1 {
+		t.Fatalf("the right name: %d calls, err = %v", srv.count(), err)
+	}
+	if !strings.Contains(out, "The API key ci is revoked.") {
+		t.Errorf("the owner's answer is not shown: %q", out)
+	}
+}
+
+// With no terminal cyfr key revoke runs unasked and prints what went.
+func TestKeyRevoke_WithNoTerminalPrintsWhatWent(t *testing.T) {
+	onDestroyTerminal(t, false)
+	srv := newCLIServer(t, "", `{"revoked":true,"name":"ci","message":"The API key ci is revoked."}`)
+
+	out, err := runCLI(t, srv, "key", "revoke", "ci")
+	if err != nil || srv.count() != 1 {
+		t.Fatalf("%d calls, err = %v", srv.count(), err)
+	}
+	for _, want := range []string{"key.revoke destroyed name ci.", "The API key ci is revoked."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("printed %q, want %q in it", out, want)
+		}
+	}
+}

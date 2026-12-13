@@ -781,7 +781,8 @@ async function door(page, settings, value, action) {
   // A deny is asked on the system layer's card, naming whom, once the name
   // is found; it is done only on the card's own Deny.
   if (action === "deny") await answerAsk(page);
-  return told(page, action === "allow" ? "Allowed." : "Denied.");
+  // The door's own answer, which the page shows as it is given.
+  return told(page, action === "allow" ? "Sign-in is allowed." : "Sign-in is denied:");
 }
 
 // The line card of the question `ref` on `page`, once it is drawn open,
