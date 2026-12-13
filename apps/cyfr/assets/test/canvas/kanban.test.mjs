@@ -44,10 +44,10 @@ import {
   saveEdit,
   snapshotted,
   start
-} from "../../../../../seed/entries/local/t/kanban/1.1.0/src/model.ts"
-import * as model from "../../../../../seed/entries/local/t/kanban/1.1.0/src/model.ts"
+} from "../../../../../seed/entries/local/t/kanban/1.2.0/src/model.ts"
+import * as model from "../../../../../seed/entries/local/t/kanban/1.2.0/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/kanban/1.1.0/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/kanban/1.2.0/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 
 const read = (path) => readFileSync(new URL(path, VERSION), "utf8")
@@ -401,10 +401,10 @@ describe("a shared thread", () => {
     assert.match(component("Kanban"), /<h1>\{view\.title\}<\/h1>\s*\{state\.told && \(\s*<p className="tabular">\s*\{view\.openCount\} open · \{view\.finished\} finished/)
   })
 
-  test("an empty board there says what is true there: a card appears when someone adds one or asks their Aqua to, as no Aqua writes one unasked", () => {
+  test("an empty board there says to ask Aqua for a card, as no card is added by hand and no Aqua writes one unasked", () => {
     assert.match(page(), /\{empty && <p className="empty">\{emptyWords\(state\.thread\)\}<\/p>\}/)
     assert.doesNotMatch(page(), /Aqua writes them here as you talk/)
-    assert.equal(model.emptyWords(bound(EMPTY, SHARED).thread), "No cards yet. A card appears here when someone adds one or asks their Aqua to.")
+    assert.equal(model.emptyWords(bound(EMPTY, SHARED).thread), "No cards yet. Ask your Aqua to add one.")
     // A thread of the person's own keeps its words.
     assert.equal(model.emptyWords({kind: "workspace", id: "t", title: "T"}), "No cards yet. Aqua writes them here as you talk.")
     assert.equal(model.emptyWords({kind: "daily", id: "daily", title: ""}), "No cards yet. Aqua writes them here as you talk.")
@@ -630,10 +630,10 @@ describe("a card's links", () => {
 })
 
 describe("the manifest", () => {
-  test("is the kanban at 1.1.0, reading the cards alone, with the four acts and the columns as its params", () => {
+  test("is the kanban at 1.2.0, reading the cards alone, with the four acts and the columns as its params", () => {
     const m = manifest()
     assert.equal(m.name, "kanban")
-    assert.equal(m.version, "1.1.0")
+    assert.equal(m.version, "1.2.0")
     assert.equal(m.type, undefined)
     const block = m.tincture
     assert.deepEqual(Object.keys(block).sort(), ["build", "canvas", "entry", "icon", "tagline"])
