@@ -393,8 +393,7 @@ defmodule Opus.Provider do
           Operation.new(
             "execution",
             "list",
-            "List runs. A call from a turn lists only that turn's runs and what they started; " <>
-              "a call from a reagent run, only its own chain's; any other call, the athanor's",
+            "List execution",
             [
               Arg.new("limit", :integer,
                 description: "Maximum results to return (list action)",
@@ -490,7 +489,10 @@ defmodule Opus.Provider do
             resource_schemes: ["opus"]
           )
         ],
-        description: "Run reagents' functions and manage their runs",
+        description:
+          "Run reagents' functions and manage their runs. A call from a turn lists, reads and " <>
+            "cancels only that turn's runs and what they started, and a call from a reagent run " <>
+            "only its own chain's: the person's other runs are on their Executions page.",
         title: "Execution"
       )
     ]
