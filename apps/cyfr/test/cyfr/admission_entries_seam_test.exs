@@ -5,8 +5,10 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
   @moduledoc """
   Every admission entry `Cyfr.Boundaries.admission_entries/0` rosters,
   driven to its refusal: exactly one decision is recorded for the request,
-  with the refusal's class, a null tenant and no request-log row when no
-  caller had been established, and no second row from the transport.
+  with the refusal's class, a null tenant and no call row when no caller
+  had been established, its call row beside it naming the door the
+  request came in by when one had (`Prima.Via`), and no second row from
+  the transport.
 
   One driver per roster row: a row without a driver, or a driver without
   a row, fails the seam. HTTP entries are driven through the endpoint;
@@ -68,7 +70,8 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
   # Each driver answers `{where, expected}`: `where` finds the request's
   # decisions (`{:request, id}` by the transport's correlation id, `{:tool,
   # name}` by a name only this run used), and `expected` is the admission
-  # and class the row must carry, and whether a caller had been established.
+  # and class the row must carry, and whether a caller had been established
+  # and through which door.
   @drivers %{
     {Sanctum.Gate, :call_external} => :gate_external_head,
     {Sanctum.Gate, :call_in_chain} => :gate_in_chain_head,
@@ -78,8 +81,8 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
     {Emissary.Web.MCPController, :method_not_allowed} => :mcp_get,
     {CyfrWeb.Plugs.Authenticate, :call} => :invalid_api_key,
     {CyfrWeb.Plugs.FrameRequest, :call} => :frame_request,
-    {CyfrWeb.Plugs.MCPOrigin, :call} => :origin_rejected,
-    {CyfrWeb.Plugs.MCPRateLimit, :call} => :mcp_rate_limited,
+    {CyfrWeb.Plugs.ApiOrigin, :call} => :origin_rejected,
+    {CyfrWeb.Plugs.ApiRateLimit, :call} => :mcp_rate_limited,
     {Emissary.Web.Plugs.MCPRequestMetadata, :call} => :missing_protocol_header,
     {CyfrWeb.Ingress, :call} => :slot_lost,
     {CyfrWeb.Plugs.TinctureRateLimit, :call} => :tincture_rate_limited,
@@ -159,16 +162,18 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
     case expected.caller do
       :none ->
         # No caller was established: no actor, a null tenant, and no
-        # request-log row (the table's tenant columns stay non-null).
+        # call row (the table's tenant columns stay non-null).
         assert is_nil(decision.athanor_id)
         assert is_nil(decision.user_id)
         assert mcp_rows(where) == []
 
-      :established ->
+      {:established, via} ->
         refute is_nil(decision.athanor_id)
-        # The transport writes no row of its own: the decision's is the one.
+        # The transport writes no row of its own: the decision's is the one,
+        # and it names the door the request came in by.
         assert [row] = mcp_rows(where)
         assert row.id == decision.call_id
+        assert row.via == via
     end
   end
 
@@ -186,10 +191,10 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
     do: Arca.Instance.bind(instance, fn -> mcp_rows(where) end)
 
   defp mcp_rows({:request, request_id}),
-    do: Arca.Repo.all(from(l in Arca.Schemas.McpLog, where: l.request_id == ^request_id))
+    do: Arca.Repo.all(from(l in Arca.Schemas.CallLog, where: l.request_id == ^request_id))
 
   defp mcp_rows({:tool, tool}),
-    do: Arca.Repo.all(from(l in Arca.Schemas.McpLog, where: l.tool == ^tool))
+    do: Arca.Repo.all(from(l in Arca.Schemas.CallLog, where: l.tool == ^tool))
 
   defp refused(class, caller), do: %{admission: "refused", class: class, caller: caller}
 
@@ -218,7 +223,7 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
     assert {:error, %Prima.Refusal{stage: :admission, class: :forbidden}} =
              Sanctum.Gate.call_external("system", guest, %{"action" => "status"})
 
-    {{:request, request_id}, refused("forbidden", :established)}
+    {{:request, request_id}, refused("forbidden", {:established, "screen"})}
   end
 
   def gate_in_chain_head(_conn, ctx) do
@@ -233,7 +238,7 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
                []
              )
 
-    {{:request, request_id}, refused("invalid_argument", :established)}
+    {{:request, request_id}, refused("invalid_argument", {:established, "screen"})}
   end
 
   def gate_stream_undeclared(_conn, ctx) do
@@ -242,7 +247,7 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
     assert {:error, %Prima.Refusal{stage: :admission, class: :not_found}} =
              Sanctum.Gate.open_stream(%{ctx | request_id: request_id}, "nobody.declares")
 
-    {{:request, request_id}, refused("not_found", :established)}
+    {{:request, request_id}, refused("not_found", {:established, "screen"})}
   end
 
   # ==========================================================================
@@ -263,20 +268,20 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
   def router_unknown_tool(conn, _ctx) do
     conn = mcp_call(conn, unique("no-such-tool"), %{"action" => "x"})
     assert json_response(conn, 400)["error"]["code"] == -32_602
-    {request_id_of(conn), refused(@mcp_unknown_tool_class, :established)}
+    {request_id_of(conn), refused(@mcp_unknown_tool_class, {:established, "mcp"})}
   end
 
   def mcp_batch(conn, _ctx) do
     conn = mcp_post_as_is(conn, [%{"jsonrpc" => "2.0", "id" => 1, "method" => "server/discover"}])
 
     assert json_response(conn, 400)["error"]["code"] == -32_600
-    {request_id_of(conn), refused("invalid_argument", :established)}
+    {request_id_of(conn), refused("invalid_argument", {:established, "mcp"})}
   end
 
   def mcp_get(conn, _ctx) do
     conn = get(conn, "/mcp")
     assert json_response(conn, 405)
-    {request_id_of(conn), refused("invalid_argument", :established)}
+    {request_id_of(conn), refused("invalid_argument", {:established, "mcp"})}
   end
 
   def invalid_api_key(conn, _ctx) do
@@ -333,7 +338,7 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
       })
 
     assert json_response(conn, 400)["error"]["code"] == -32_020
-    {request_id_of(conn), refused("invalid_argument", :established)}
+    {request_id_of(conn), refused("invalid_argument", {:established, "mcp"})}
   end
 
   # The ingress around the product's endpoint, at the shut gate of an
@@ -564,7 +569,7 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
   def execution_events_unknown(conn, _ctx) do
     conn = get(conn, "/api/executions/exec_nope/events")
     assert conn.status == 404
-    {request_id_of(conn), refused(api_class(conn), :established)}
+    {request_id_of(conn), refused(api_class(conn), {:established, "api"})}
   end
 
   # ==========================================================================
@@ -600,7 +605,7 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
 
     # The fire's own admission is the claimed occurrence; the run's
     # admission refusal is its failed completion.
-    {where, %{admission: "admitted", completion: "failed", caller: :established}}
+    {where, %{admission: "admitted", completion: "failed", caller: {:established, "schedule"}}}
   end
 
   def host_api_lost_attempt(_conn, ctx) do
@@ -714,4 +719,33 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
   end
 
   defp device_frame(message), do: message |> Prima.Device.encode() |> Jason.encode!()
+
+  # ==========================================================================
+  # A path outside the roster
+  # ==========================================================================
+
+  describe "a revalidated session context" do
+    test "keeps the door it was established through, and its call is stored with it" do
+      token = Sanctum.TestContext.session_token!()
+      instance = Arca.Test.SuiteBoot.instance()
+
+      assert {:ok, %{via: :mcp} = held} =
+               Sanctum.Caller.establish(instance, token, entry: :loopback, via: :mcp)
+
+      assert {:ok, %{via: :mcp} = fresh} = Sanctum.Caller.revalidate_session(held)
+
+      request_id = Prima.UUID7.request_id()
+
+      assert {:ok, _whoami} =
+               Sanctum.Gate.call_external("session", %{fresh | request_id: request_id}, %{
+                 "action" => "whoami"
+               })
+
+      assert [decision] = decisions({:request, request_id})
+      assert decision.admission == "admitted"
+      assert [row] = mcp_rows({:request, request_id})
+      assert row.id == decision.call_id
+      assert row.via == "mcp"
+    end
+  end
 end

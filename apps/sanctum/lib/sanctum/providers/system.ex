@@ -3,7 +3,7 @@
 
 defmodule Sanctum.Providers.System do
   @moduledoc """
-  MCP tool provider for system-wide operations.
+  The provider of the system-wide operations.
 
   Provides:
   - `system` tool: Health checks (`status`) and webhook notifications (`notify`)

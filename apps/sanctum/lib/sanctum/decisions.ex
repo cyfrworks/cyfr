@@ -5,8 +5,8 @@ defmodule Sanctum.Decisions do
   @moduledoc """
   The gate's admission decisions, recorded: each call the gate (or an
   entry deciding on its own) admitted or refused is appended once to the
-  decision log (`Arca.DecisionLog`) with its request-log row
-  (`Sanctum.RequestLog`) in the same transaction, emitted once as
+  decision log (`Arca.DecisionLog`) with its call row
+  (`Sanctum.CallLog`) in the same transaction, emitted once as
   telemetry read off the same `Prima.Decision`, and — for admitted work —
   completed once when the work returns.
 
@@ -33,10 +33,10 @@ defmodule Sanctum.Decisions do
 
   ## What is stored
 
-  Every text a decision and its request-log row store passes through
+  Every text a decision and its call row store passes through
   `Prima.Sanitizer` here, at the one place both are written: the
   operation's name and action, the refusal's sentence, a failure's text,
-  and the row's input and output (`Sanctum.RequestLog`). A credential a
+  and the row's input and output (`Sanctum.CallLog`). A credential a
   caller put in an action's name, or that a sentence quotes, is stored as
   the placeholder in both, so the row and its decision agree; the refusal
   a caller is answered is its own and unchanged.
@@ -61,7 +61,7 @@ defmodule Sanctum.Decisions do
   navigate, is neither appended nor emitted. A refusal of any call is
   recorded: it is rare in a healthy client and is what an audit exists to
   see. An entry refusing before the gate does not know the operation and
-  records whatever the method (`refused/3`).
+  records whatever names the request said (`refused/3`).
 
   ## What a tag carries
 
@@ -154,11 +154,15 @@ defmodule Sanctum.Decisions do
 
   @doc """
   Append `decision` under the context's actor — or under the route's
-  instance alone, for a refusal before any caller was established — with the request-log row
-  that projects it (`Sanctum.RequestLog.opened/3`; `projection` names
-  its `:method` and `:input`), then emit the decision's event whether or
-  not the append landed, and the loss event when it did not. Always
-  `:ok`.
+  instance alone, for a refusal before any caller was established — with the call row
+  that projects it (`Sanctum.CallLog.opened/3`; `projection` names
+  its `:input`), then emit the decision's event whether or not the append
+  landed, and the loss event when it did not. Always `:ok`.
+
+  A tenant's context must carry one of `Prima.Via.doors/0`, the door its
+  row names: one without a door, or marked `system`, raises
+  `ArgumentError` here, before the append and outside its rescue, so the
+  defect reaches its caller and is never counted as a lost row.
 
   `nil` is a request no CYFR admitted: its decision has no file to be
   written to, so it is emitted, counted lost (`kind: :unavailable`) and
@@ -176,6 +180,7 @@ defmodule Sanctum.Decisions do
 
   def open(ctx, %Decision{} = decision, projection)
       when (is_struct(ctx, Context) or is_struct(ctx, Prima.Instance)) and is_map(projection) do
+    :ok = door!(ctx)
     decision = stored(decision)
     appended = append(ctx, decision, projection)
     emit(decision)
@@ -188,7 +193,7 @@ defmodule Sanctum.Decisions do
 
   @doc """
   Record how the admitted call `call_id` ended, on its decision and its
-  request-log row: `completion` carries `:result` (the call's
+  call row: `completion` carries `:result` (the call's
   `{:ok, value} | {:error, reason}`), `:duration_ms`, and for the row
   `:routed_to`.
 
@@ -255,9 +260,9 @@ defmodule Sanctum.Decisions do
 
   defp append(ctx, decision, projection) do
     opts =
-      case Sanctum.RequestLog.opened(ctx, decision, projection) do
+      case Sanctum.CallLog.opened(ctx, decision, projection) do
         nil -> []
-        row -> [mcp_log: row]
+        row -> [call_log: row]
       end
 
     Arca.DecisionLog.append(actor(ctx), decision, opts)
@@ -272,7 +277,7 @@ defmodule Sanctum.Decisions do
 
     opts =
       if tenant?(ctx),
-        do: [mcp_log: Sanctum.RequestLog.closed(ctx, stored, completion)],
+        do: [call_log: Sanctum.CallLog.closed(ctx, stored, completion)],
         else: []
 
     Arca.DecisionLog.finish(actor(ctx), call_id, record, opts)
@@ -318,6 +323,23 @@ defmodule Sanctum.Decisions do
         reason: Prima.Sanitizer.sanitize(decision.reason)
     }
   end
+
+  # A tenant's row names its door, one a call can come in by. A context
+  # with none, or with CYFR's own (`system`), is a construction defect
+  # that shows itself at its caller: it is never written and never
+  # swallowed as a lost row.
+  defp door!(%Context{via: via} = ctx) do
+    if tenant?(ctx) and via not in Prima.Via.doors(),
+      do:
+        raise(
+          ArgumentError,
+          "a tenant's decision comes in by one of #{inspect(Prima.Via.doors())}, got " <>
+            Prima.LoggerContext.shape(via)
+        ),
+      else: :ok
+  end
+
+  defp door!(%Prima.Instance{}), do: :ok
 
   # A refusal before any caller is filed under the route's instance alone
   # (`Arca.DecisionLog.append/3` takes an actor or an instance).

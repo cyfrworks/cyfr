@@ -37,7 +37,7 @@ defmodule Aqua.Runner do
   outcome but a pause; a turn paused on an uncertain outcome waits for
   what continues it — the tape tells the runner — and
   continues as the person who sent it
-  (`Sanctum.Tenancy.continuation/4`), or ends uncertain when the athanor
+  (`Sanctum.Tenancy.continuation/5`), or ends uncertain when the athanor
   is no longer that person's. A runner whose one turn waits so on its
   sender's line, with nothing else to do, stops on its idle clock as an
   idle runner does, its ticket of the opening going back; the line starts
@@ -285,6 +285,7 @@ defmodule Aqua.Runner do
   defp internal_context(instance, athanor_id),
     do:
       Sanctum.Context.internal(instance,
+        via: :system,
         user_id: "_threads",
         athanor_id: athanor_id,
         scope: :athanor
@@ -1305,6 +1306,11 @@ defmodule Aqua.Runner do
     run(state, entry, fn -> Aqua.Loop.run(ctx: ctx, turn_id: turn_id) end)
   end
 
+  # The door a turn continued from its rows comes in by (`Prima.Via`): a
+  # schedule's when its stored origin is a schedule's, else Aqua's own.
+  defp door("schedule"), do: :schedule
+  defp door(_origin), do: :assistant
+
   # A turn continued from its rows runs as its sender under the origin its
   # row stores. A row whose stored origin is outside the vocabulary is
   # cancelled with that reason: it is never resumed under an origin guessed
@@ -1314,7 +1320,8 @@ defmodule Aqua.Runner do
            state.instance,
            entry.user_id,
            state.athanor_id,
-           entry.origin
+           entry.origin,
+           door(entry.origin)
          ) do
       {:ok, actor} ->
         run(state, %{entry | ctx: actor}, fn ->
@@ -2117,7 +2124,8 @@ defmodule Aqua.Runner do
              state.instance,
              entry.user_id,
              state.athanor_id,
-             entry.origin
+             entry.origin,
+             door(entry.origin)
            ) do
         {:ok, actor} ->
           start(state, %{entry | ctx: actor})
@@ -2297,7 +2305,8 @@ defmodule Aqua.Runner do
              state.instance,
              put.requested_by,
              state.athanor_id,
-             put.origin
+             put.origin,
+             door(put.origin)
            ),
          {:ok, %{turn: turn}} <-
            Tape.accept(actor, state.id, %{

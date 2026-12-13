@@ -30,7 +30,8 @@ defmodule PrismWeb.SystemLayerDocumentTest do
         permissions: Context.person_permissions(),
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, conn: conn, ctx: ctx}
@@ -45,7 +46,8 @@ defmodule PrismWeb.SystemLayerDocumentTest do
       Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
         focus: ctx.athanor_id,
         refresh: false,
-        entry: :loopback
+        entry: :loopback,
+        via: :screen
       )
 
     assert {:error, {:confirmation_required, %{id: id}}} =

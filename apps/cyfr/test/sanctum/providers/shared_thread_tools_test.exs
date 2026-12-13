@@ -46,7 +46,8 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
       permissions: [:*],
       scope: :athanor,
       auth_method: Keyword.get(opts, :auth_method, :session),
-      authenticated: true
+      authenticated: true,
+      via: :screen
     )
   end
 
@@ -75,7 +76,8 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
         scope: :athanor,
         auth_method: :session,
         authenticated: true,
-        frame_credential: "frc_page"
+        frame_credential: "frc_page",
+        via: :screen
       )
 
     assert {:error, reason} = call(framed, args)

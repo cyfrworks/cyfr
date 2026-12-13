@@ -811,11 +811,11 @@ defmodule Opus.Schedules.SchedulerTest do
 
       assert [row] =
                Arca.Repo.all(
-                 from(l in Arca.Schemas.McpLog, where: l.request_id == ^decision.request_id)
+                 from(l in Arca.Schemas.CallLog, where: l.request_id == ^decision.request_id)
                )
 
       assert row.id == decision.call_id
-      assert row.method == "cron/fire"
+      assert row.via == "schedule"
       assert row.status == "success"
 
       # The run the fire started names the decision it was admitted under.

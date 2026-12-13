@@ -6,7 +6,8 @@ defmodule Aqua.Ops do
   The assistant's adapter onto the operation catalog — Aqua's
   `PrismWeb.Ops`.
 
-  Provides the MCP dispatch operations used by the assistant domain.
+  Makes the assistant's own calls through the gate: an external one
+  under the door `assistant`, an in-chain one under `turn` (`Prima.Via`).
 
   One deliberate exception lives outside this module: `Aqua.Intents`'
   read of the console route table, rostered in `Cyfr.Boundaries`. The
@@ -14,14 +15,20 @@ defmodule Aqua.Ops do
   surface.
   """
 
-  @doc "Call a tool on the external plane under `ctx`."
+  @doc """
+  Call a tool on the external plane under `ctx`, as Aqua's own call: it
+  comes in by the door `assistant` (`Prima.Via`), whatever door the
+  context it was handed came in by.
+  """
   @spec call_tool(String.t(), Sanctum.Context.t(), map()) :: {:ok, term()} | {:error, term()}
   def call_tool(tool, %Sanctum.Context{} = ctx, args) when is_binary(tool) and is_map(args) do
-    Sanctum.Gate.call_external(tool, ctx, args)
+    Sanctum.Gate.call_external(tool, %{ctx | via: :assistant}, args)
   end
 
   @doc """
-  Call a tool on the in-chain plane, under the chain's `authority`.
+  Call a tool on the in-chain plane, under the chain's `authority`, as a
+  call inside a turn: it comes in by the door `turn` (`Prima.Via`),
+  whatever door the turn's person came in by.
 
   `opts` are the registry's own (`:lineage` — the host-stamped execution
   and thread identity a tool may trust, guest-supplied spellings
@@ -31,7 +38,7 @@ defmodule Aqua.Ops do
   @spec call_in_chain(String.t(), Sanctum.Context.t(), map(), Prima.Authority.t(), keyword()) ::
           {:ok, term()} | {:error, term()}
   def call_in_chain(tool, %Sanctum.Context{} = ctx, args, authority, opts \\ []) do
-    Sanctum.Gate.call_in_chain(tool, ctx, args, authority, opts)
+    Sanctum.Gate.call_in_chain(tool, %{ctx | via: :turn}, args, authority, opts)
   end
 
   @doc """

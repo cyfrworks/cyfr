@@ -1192,7 +1192,8 @@ defmodule Sanctum.SharedThreads do
         instance: instance,
         user_id: user_id,
         athanor_id: athanor_id,
-        scope: :athanor
+        scope: :athanor,
+        via: :system
       )
 
   defp a_canvas(%{declaration: %Prima.Manifest.Tincture{} = declaration}) do

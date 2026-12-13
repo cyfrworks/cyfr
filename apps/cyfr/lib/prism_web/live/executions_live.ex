@@ -8,7 +8,7 @@ defmodule PrismWeb.ExecutionsLive do
 
   Distinct from `ActivitiesLive` (`/activities`):
 
-  - `/activities` is **request-anchored** — one row per `Arca.McpLog`
+  - `/activities` is **request-anchored** — one row per `Arca.CallLog`
     request, with executions surfaced as a fan-out count and tree on
     row expand. Right surface for "what happened around request X."
   - `/executions` is **execution-anchored** — every `Arca.Execution` is
@@ -27,7 +27,7 @@ defmodule PrismWeb.ExecutionsLive do
 
   Executions form a 3-level hierarchy at the data layer:
 
-      request_id (Arca.McpLog row, shared)
+      request_id (Arca.CallLog row, shared)
       └── root execution        parent_execution_id = nil
             ├── child           parent_execution_id = root.id
             │   └── grandchild  parent_execution_id = child.id

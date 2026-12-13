@@ -44,7 +44,8 @@ defmodule CyfrWeb.SSETest do
       auth_method: :session,
       session_token_hash: :crypto.strong_rand_bytes(32),
       authenticated: true,
-      validated_at: DateTime.utc_now()
+      validated_at: DateTime.utc_now(),
+      via: :screen
     )
   end
 

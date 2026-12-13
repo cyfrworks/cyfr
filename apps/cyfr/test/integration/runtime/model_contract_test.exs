@@ -458,7 +458,7 @@ defmodule Cyfr.ModelContractTest do
     # discovery, which is not recorded.
     gated = fn ->
       {:ok, rows} =
-        Arca.McpLog.list(Prima.Actor.in_athanor(ctx.instance, ctx.athanor_id), limit: 100)
+        Arca.CallLog.list(Prima.Actor.in_athanor(ctx.instance, ctx.athanor_id), limit: 100)
 
       for %{tool: tool} = row <- rows, tool in ["notes", "system"], do: row
     end

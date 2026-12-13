@@ -68,7 +68,7 @@ defmodule Aqua.Providers.Thread do
   never a send, and nothing here writes a line: a line reaches a shared
   thread only when the person says it aloud. The
   provider's `service/0` is `"aqua"` for all three, so `system.status`
-  and the request log's `routed_to` read one label.
+  and the call log's `routed_to` read one label.
 
   Every turn-shaped action here **wraps `Aqua.Runner`** — there
   is no second implementation of a turn, and no path that starts one
@@ -142,7 +142,7 @@ defmodule Aqua.Providers.Thread do
   def service, do: "aqua"
 
   # Three tools, one service. The service label is the provider's, so
-  # `system.status` and the request log's `routed_to` read one label for
+  # `system.status` and the call log's `routed_to` read one label for
   # both; a tool name and a service name are already different things
   # (`Opus.Provider` and `Opus.ToolServers.Provider` both answer
   # `"opus"`).

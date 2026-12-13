@@ -1151,7 +1151,8 @@ defmodule Arca.Providers.FilesTest do
         permissions: Sanctum.Context.person_permissions(),
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     %{id: id, home: home, ctx: ctx, actor: Sanctum.Context.actor(ctx)}

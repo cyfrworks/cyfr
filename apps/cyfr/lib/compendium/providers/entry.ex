@@ -3,7 +3,7 @@
 
 defmodule Compendium.Providers.Entry do
   @moduledoc """
-  The `entry` tool of the Compendium's MCP provider: discovery and registry
+  The `entry` tool of the Compendium's provider: discovery and registry
   operations on its entries, reagents and tinctures (search, inspect, pull,
   push, create, fork, list, delete, deprecate, yank, etc.). An entry of
   the athanor's own is registered as it is written: every change of its

@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Sanctum.Gate.RequestLogAthanorTest do
+defmodule Sanctum.Gate.CallLogAthanorTest do
   @moduledoc """
-  The request log files a call's output under the athanor the call ran
+  The call log files a call's output under the athanor the call ran
   in only when the output came from that athanor: a read whose answer
   names another athanor leaves its operation, its status and the
   `cross_athanor` marker, never the body, so the focused athanor's log
@@ -12,7 +12,7 @@ defmodule Sanctum.Gate.RequestLogAthanorTest do
   """
   use ExUnit.Case, async: false
 
-  alias Sanctum.{Gate, RequestLog}
+  alias Sanctum.{Gate, CallLog}
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -43,7 +43,7 @@ defmodule Sanctum.Gate.RequestLogAthanorTest do
 
   defp notes_rows(ctx) do
     assert {:ok, %{logs: rows}} =
-             Gate.call_external("mcp_log", ctx, %{"action" => "list", "tool" => "notes"})
+             Gate.call_external("call_log", ctx, %{"action" => "list", "tool" => "notes"})
 
     rows
   end
@@ -71,12 +71,12 @@ defmodule Sanctum.Gate.RequestLogAthanorTest do
     athanor_row = %{id: bobs.id, name: "Bob"}
     member_list = %{athanor: bobs.id, members: [%{email: "x@example.com"}]}
 
-    assert %{status: "success", output: kept} = RequestLog.closed(alice, {:ok, ours}, %{})
+    assert %{status: "success", output: kept} = CallLog.closed(alice, {:ok, ours}, %{})
     assert kept =~ "here"
 
     for other <- [theirs, athanor_row, member_list] do
       assert %{status: "success", output: ~s({"redacted":"cross_athanor"})} =
-               RequestLog.closed(alice, {:ok, other}, %{})
+               CallLog.closed(alice, {:ok, other}, %{})
     end
 
     # A clock inside an answer is read by its fields, and the row is still
@@ -84,18 +84,18 @@ defmodule Sanctum.Gate.RequestLogAthanorTest do
     clocked = %{id: mine.id, created_at: DateTime.utc_now()}
 
     assert %{status: "success", output: clocked_kept} =
-             RequestLog.closed(alice, {:ok, clocked}, %{})
+             CallLog.closed(alice, {:ok, clocked}, %{})
 
     assert clocked_kept =~ mine.id
 
     foreign_clocked = %{id: bobs.id, created_at: DateTime.utc_now()}
 
     assert %{status: "success", output: ~s({"redacted":"cross_athanor"})} =
-             RequestLog.closed(alice, {:ok, foreign_clocked}, %{})
+             CallLog.closed(alice, {:ok, foreign_clocked}, %{})
 
     # Prose that merely starts like an id is a body, not a locator.
     prose = %{content: "ath_ is how an athanor id starts", athanor_id: mine.id}
-    assert %{output: prose_kept} = RequestLog.closed(alice, {:ok, prose}, %{})
+    assert %{output: prose_kept} = CallLog.closed(alice, {:ok, prose}, %{})
     assert prose_kept =~ "how an athanor id starts"
   end
 end

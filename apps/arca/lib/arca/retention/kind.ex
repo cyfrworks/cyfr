@@ -19,14 +19,14 @@ defmodule Arca.Retention.Kind do
   it.
 
   `key/0` is BOTH the settings key and the `cleanup_type` spelling —
-  deliberately the stored spelling (`"mcp_log_days"`, not a prettier
+  deliberately the stored spelling (`"call_log_days"`, not a prettier
   rename): the value lives in the athanor's settings row, and a renamed
   key would silently revert every configured policy to its default,
   which for a lengthened policy means deleting records the athanor asked
   to keep.
   """
 
-  @doc "The settings key and cleanup vocabulary — `\"executions\"`, `\"mcp_log_days\"`, …"
+  @doc "The settings key and cleanup vocabulary — `\"executions\"`, `\"call_log_days\"`, …"
   @callback key() :: String.t()
 
   @doc "The value while the athanor has not set one (`config :arca, Arca.Retention` may override)."

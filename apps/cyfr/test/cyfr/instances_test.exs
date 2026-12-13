@@ -969,7 +969,8 @@ defmodule Cyfr.InstancesOpeningTest do
             user_id: "github|https://github.com|opening-#{System.unique_integer([:positive])}",
             email: "opening@example.com",
             provider: "github",
-            permissions: [:execute, :read]
+            permissions: [:execute, :read],
+            via: :screen
           )
           |> Sanctum.TestContext.issuer!()
         end)
@@ -980,7 +981,7 @@ defmodule Cyfr.InstancesOpeningTest do
 
       # The same addresses: nothing ends.
       assert {:ok, same} = Instances.open(description)
-      assert {:ok, _ctx} = Sanctum.Session.load(same, browser.token)
+      assert {:ok, _ctx} = Sanctum.Session.load(same, browser.token, :screen)
       :ok = close!(description.id)
 
       # The browser address moved: what was signed in at the old one ends,
@@ -991,8 +992,8 @@ defmodule Cyfr.InstancesOpeningTest do
       }
 
       assert {:ok, opened} = Instances.open(moved)
-      assert {:error, :invalid_session} = Sanctum.Session.load(opened, browser.token)
-      assert {:ok, _ctx} = Sanctum.Session.load(opened, at_private.token)
+      assert {:error, :invalid_session} = Sanctum.Session.load(opened, browser.token, :screen)
+      assert {:ok, _ctx} = Sanctum.Session.load(opened, at_private.token, :screen)
       :ok = close!(description.id)
     end
   end

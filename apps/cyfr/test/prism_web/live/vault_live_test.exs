@@ -95,7 +95,8 @@ defmodule PrismWeb.VaultLiveTest do
         permissions: [:*],
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     # Entering the credential is a sensitive change, made under the
@@ -756,7 +757,8 @@ defmodule PrismWeb.VaultLiveTest do
         permissions: [:*],
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     # The change waits on its record, shown as this page's own; nothing is
@@ -1133,7 +1135,8 @@ defmodule PrismWeb.VaultLiveTest do
           permissions: [:*],
           scope: :athanor,
           auth_method: :session,
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       %{user: user, conn: conn, own: own, ctx: Sanctum.TestContext.via(ctx, :prism)}
@@ -2636,7 +2639,8 @@ defmodule PrismWeb.VaultLiveTest do
         permissions: [:*],
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
     end
 

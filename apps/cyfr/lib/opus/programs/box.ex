@@ -1893,7 +1893,12 @@ defmodule Opus.Programs.Box do
   end
 
   defp raise_epoch(instance, athanor, server, epoch) do
-    ctx = Sanctum.Context.internal(instance, athanor_id: local_athanor(athanor), scope: :athanor)
+    ctx =
+      Sanctum.Context.internal(instance,
+        via: :system,
+        athanor_id: local_athanor(athanor),
+        scope: :athanor
+      )
 
     Gate.held(instance, fn ->
       Arca.ProgramStorage.bump_epoch(Sanctum.Context.actor(ctx), server, epoch)
@@ -1952,7 +1957,8 @@ defmodule Opus.Programs.Box do
   # server does not resolve, or an entry missing, inactive or attach-only,
   # refuses the sync before any entry is unsealed.
   defp check_env(instance, athanor_id, env) do
-    ctx = Sanctum.Context.internal(instance, athanor_id: athanor_id, scope: :athanor)
+    ctx =
+      Sanctum.Context.internal(instance, via: :system, athanor_id: athanor_id, scope: :athanor)
 
     Enum.find_value(env, :ok, fn {name, value} ->
       case VaultRef.classify(value) do

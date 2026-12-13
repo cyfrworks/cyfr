@@ -575,7 +575,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
        ~w(names control messages requests request_refusals)},
       {"apps/cyfr/test/cyfr_web/endpoint_http2_test.exs", ~w(names)},
       {"apps/cyfr/test/cyfr_web/ingress_test.exs", ~w(names)},
-      {"apps/cyfr/test/cyfr_web/plugs/mcp_origin_test.exs", ~w(names)}
+      {"apps/cyfr/test/cyfr_web/plugs/api_origin_test.exs", ~w(names)}
     ],
     "link_code.json" => [
       {"apps/codex/desktop/test/chooser.test.mjs", ~w(link codes)},

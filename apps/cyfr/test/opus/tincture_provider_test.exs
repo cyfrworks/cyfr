@@ -9,7 +9,7 @@ defmodule Opus.Providers.TinctureTest do
   a guest-planed context; its arguments name the tincture, the
   dependency, its function and the function's arguments, and nothing that
   could select a tenant, a profile or a route; and the gate files one
-  request-log row per call, naming the action. `/mcp` lists and serves it
+  call row per call, naming the action. `/mcp` lists and serves it
   as it does any declared operation, running the dependency on the
   tincture's manifest.
   """
@@ -86,7 +86,13 @@ defmodule Opus.Providers.TinctureTest do
     end
 
     test "a caller with no credential is not shown the tool" do
-      anonymous = Context.build(instance: Arca.Test.SuiteBoot.instance(), authenticated: false)
+      anonymous =
+        Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
+          authenticated: false,
+          via: :screen
+        )
+
       assert listed(anonymous) == nil
     end
 
@@ -102,7 +108,8 @@ defmodule Opus.Providers.TinctureTest do
         Context.build(
           instance: Arca.Test.SuiteBoot.instance(),
           athanor_id: Sanctum.TestContext.athanor_id(),
-          authenticated: false
+          authenticated: false,
+          via: :screen
         )
 
       assert {:error, %Prima.Refusal{class: :unauthenticated, stage: :admission}} =
@@ -156,13 +163,13 @@ defmodule Opus.Providers.TinctureTest do
 
       assert [row] =
                Arca.Repo.all(
-                 from(l in Arca.Schemas.McpLog,
+                 from(l in Arca.Schemas.CallLog,
                    where: l.tool == "tincture" and l.athanor_id == ^ctx.athanor_id
                  )
                )
 
       assert row.action == "invoke_protected"
-      assert row.method == "tools/call"
+      assert row.via == "screen"
       assert row.status == "error"
     end
   end
@@ -195,7 +202,7 @@ defmodule Opus.Providers.TinctureTest do
 
       assert [row] =
                Arca.Repo.all(
-                 from(l in Arca.Schemas.McpLog,
+                 from(l in Arca.Schemas.CallLog,
                    where:
                      l.tool == "tincture" and l.athanor_id == ^Sanctum.TestContext.athanor_id()
                  )

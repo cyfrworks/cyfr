@@ -39,7 +39,8 @@ defmodule Cyfr.OtelTenantHandlerTest do
         Sanctum.Context.build(
           instance: Arca.Test.SuiteBoot.instance(),
           user_id: "u1",
-          athanor_id: nil
+          athanor_id: nil,
+          via: :screen
         )
 
       conn = %Plug.Conn{assigns: %{context: ctx}}

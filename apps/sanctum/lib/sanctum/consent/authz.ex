@@ -366,7 +366,7 @@ defmodule Sanctum.Consent.Authz do
   @doc """
   Render a refusal as the sentence the caller reads — the ONE spelling of
   this vocabulary's prose. Every surface that answers a consent refusal
-  (the MCP dispatch gate via `Sanctum.Unauthorized`) renders through
+  (the gate's dispatch via `Sanctum.Unauthorized`) renders through
   here, so the phrasing cannot fork per surface.
   """
   @spec message(refusal() | term()) :: String.t()

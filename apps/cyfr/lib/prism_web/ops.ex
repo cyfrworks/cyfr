@@ -35,7 +35,8 @@ defmodule PrismWeb.Ops do
   require Logger
 
   @doc """
-  Call an MCP tool with the socket's context, or with a context directly.
+  Call a tool with the socket's context, or with a context directly, as the
+  console's call: it comes in by the door `screen` (`Prima.Via`).
 
   The context form supports supervised tasks that have no LiveView socket.
   Either way the context passes `CyfrWeb.ContextGuard.check/1` first: one
@@ -62,6 +63,9 @@ defmodule PrismWeb.Ops do
   def call_tool(socket_or_context, tool_name, args \\ %{}, opts \\ [])
 
   def call_tool(%Sanctum.Context{} = ctx, tool_name, args, opts) when is_list(opts) do
+    # The console's call comes in by its own door (`Prima.Via`), whatever
+    # door the context it was handed carries.
+    ctx = %{ctx | via: :screen}
     {name, merged_args} = normalize_tool_call(tool_name, args)
 
     case CyfrWeb.ContextGuard.check(ctx) do
@@ -101,13 +105,13 @@ defmodule PrismWeb.Ops do
         action: action_of(args)
       )
 
-    Sanctum.Decisions.open(ctx, decision, %{method: "tools/call", input: %{}})
+    Sanctum.Decisions.open(ctx, decision, %{input: %{}})
   end
 
   # A refusal the guard makes is filed under no tenant, whatever the state
   # of the athanor the refused context names, as a refusal before sign-in
   # is: it keeps the person, and the athanor's id reaches neither log.
-  # `decision_logs` and `mcp_logs` rows are erased by athanor id when an
+  # `decision_logs` and `call_logs` rows are erased by athanor id when an
   # athanor is destroyed, and the room can be archived and destroyed at any
   # moment before this write lands, so no read of its state made first
   # could keep a row from outliving that erasure; there is no such read.

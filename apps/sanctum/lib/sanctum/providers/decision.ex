@@ -19,12 +19,12 @@ defmodule Sanctum.Providers.Decision do
   not a seat, and the log refuses any other actor again.
 
   `correlate` joins the request's decisions to what else it left behind,
-  through the request log's correlation (`Sanctum.Providers.McpLog`).
+  through the call log's correlation (`Sanctum.Providers.CallLog`).
   """
 
   @behaviour Prima.Provider
 
-  alias Sanctum.Providers.McpLog
+  alias Sanctum.Providers.CallLog
 
   @impl true
   def service, do: "sanctum"
@@ -133,7 +133,7 @@ defmodule Sanctum.Providers.Decision do
 
   # The decisions leg is the tool's own, so a store that cannot answer it
   # is a refusal; the legs it is joined with stay best-effort, as they
-  # are in `mcp_log.correlate`.
+  # are in `call_log.correlate`.
   def handle("decision", %Prima.Actor{} = actor, %{
         "action" => "correlate",
         "request_id" => request_id
@@ -143,7 +143,7 @@ defmodule Sanctum.Providers.Decision do
       {:ok, rows} ->
         {:ok,
          Map.put(
-           McpLog.correlation(actor, request_id),
+           CallLog.correlation(actor, request_id),
            :decisions,
            Enum.map(rows, &decision_to_map/1)
          )}
@@ -187,7 +187,7 @@ defmodule Sanctum.Providers.Decision do
   @doc false
   # A decision as the wire carries it: every `Prima.Decision` field under
   # its own name, vocabulary atoms as their names and times as ISO8601.
-  # The request log's correlation renders its decisions leg through it.
+  # The call log's correlation renders its decisions leg through it.
   @spec decision_to_map(Prima.Decision.t()) :: %{String.t() => term()}
   def decision_to_map(%Prima.Decision{} = decision) do
     Map.new(Map.from_struct(decision), fn {field, value} ->
@@ -222,7 +222,7 @@ defmodule Sanctum.Providers.Decision do
       |> maybe_put(:request_id, args["request_id"])
       |> maybe_put(:tool, args["tool"])
 
-    with {:ok, opts} <- McpLog.since_opt(opts, args["since"]),
+    with {:ok, opts} <- CallLog.since_opt(opts, args["since"]),
          {:ok, opts} <-
            vocabulary_opt(opts, :admission, args["admission"], Prima.Decision.admissions()) do
       vocabulary_opt(opts, :refusal_class, args["refusal_class"], Prima.Refusal.classes())

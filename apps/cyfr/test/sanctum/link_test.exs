@@ -323,7 +323,8 @@ defmodule Sanctum.LinkTest do
           athanor_id: athanor_id,
           permissions: [:*],
           auth_method: :session,
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
 
       %{built | platform_admin: admin?}

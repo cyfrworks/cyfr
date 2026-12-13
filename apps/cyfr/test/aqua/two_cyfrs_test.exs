@@ -304,7 +304,9 @@ defmodule Aqua.TwoCyfrsTest do
       {:ok, _b} = Runner.ensure(Instances.b(), @thread, @athanor)
       before = Runner.state(Instances.a(), @thread, @athanor).usage
 
-      ctx = Context.internal(Instances.b(), user_id: "_threads", athanor_id: @athanor)
+      ctx =
+        Context.internal(Instances.b(), user_id: "_threads", athanor_id: @athanor, via: :system)
+
       :ok = Runner.subscribe(Instances.b(), @thread, @athanor)
       usage = %{"input_tokens" => 7, "output_tokens" => 11}
       :ok = Aqua.Tape.announce(ctx, @thread, :usage, usage)
@@ -399,7 +401,7 @@ defmodule Aqua.TwoCyfrsTest do
       end
 
       for instance <- [Instances.a(), Instances.b()] do
-        ctx = Context.internal(instance, user_id: "_models", athanor_id: @athanor)
+        ctx = Context.internal(instance, user_id: "_models", athanor_id: @athanor, via: :system)
 
         assert {:ok, %{context_window: 1_000}} =
                  Aqua.Models.capabilities(ctx, "r:local.openai:2.0.0", model, nil, run: run)
@@ -588,7 +590,8 @@ defmodule Aqua.TwoCyfrsTest do
         athanor_id: @athanor,
         permissions: [:*],
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
   defp told(ctx),
@@ -644,7 +647,9 @@ defmodule Aqua.TwoCyfrsTest do
   end
 
   defp thread_row(instance) do
-    {:ok, thread} = Aqua.Tape.thread(Context.internal(instance, athanor_id: @athanor), @thread)
+    {:ok, thread} =
+      Aqua.Tape.thread(Context.internal(instance, athanor_id: @athanor, via: :system), @thread)
+
     thread
   end
 

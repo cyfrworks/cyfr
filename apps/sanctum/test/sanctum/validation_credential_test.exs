@@ -100,7 +100,10 @@ defmodule Sanctum.ValidationCredentialTest do
         TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, frame_id())
 
       {:ok, framed} =
-        Sanctum.Caller.establish(ctx.instance, {:frame_credential, bearer}, entry: :loopback)
+        Sanctum.Caller.establish(ctx.instance, {:frame_credential, bearer},
+          entry: :loopback,
+          via: :frame
+        )
 
       assert {:error, :not_primary} =
                TinctureAuth.mint_validation_credential(framed, @tincture, @digest, frame_id())
@@ -132,7 +135,8 @@ defmodule Sanctum.ValidationCredentialTest do
       assert {:ok, framed} =
                Sanctum.Caller.establish(ctx.instance, {:frame_credential, bearer},
                  client_ip: "127.0.0.1",
-                 entry: :loopback
+                 entry: :loopback,
+                 via: :frame
                )
 
       assert framed.frame == %{
@@ -150,7 +154,10 @@ defmodule Sanctum.ValidationCredentialTest do
         TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, frame_id())
 
       assert {:ok, %Context{frame: %{mode: :live}}} =
-               Sanctum.Caller.establish(ctx.instance, {:frame_credential, live}, entry: :loopback)
+               Sanctum.Caller.establish(ctx.instance, {:frame_credential, live},
+                 entry: :loopback,
+                 via: :frame
+               )
     end
 
     test "is never suspended or resumed, and is revoked as any frame is", %{source: ctx} do
@@ -309,7 +316,8 @@ defmodule Sanctum.ValidationCredentialTest do
     do:
       Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), {:frame_credential, bearer},
         client_ip: "127.0.0.1",
-        entry: :loopback
+        entry: :loopback,
+        via: :frame
       )
 
   # The two settings the frame protocol reads, installed beside whatever
@@ -356,13 +364,18 @@ defmodule Sanctum.ValidationCredentialTest do
         permissions: [:*],
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, session} = Sanctum.TestContext.create_session(ctx)
 
     {:ok, established} =
-      Sanctum.Caller.establish(ctx.instance, session.token, focus: athanor_id, entry: :loopback)
+      Sanctum.Caller.establish(ctx.instance, session.token,
+        focus: athanor_id,
+        entry: :loopback,
+        via: :screen
+      )
 
     {session, %{established | client_ip: "127.0.0.1"}}
   end
@@ -434,7 +447,8 @@ defmodule Sanctum.ValidationCredentialRaceTest do
         permissions: [:*],
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     frame = "frm_#{System.unique_integer([:positive])}_race"

@@ -46,7 +46,8 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
         scope: :athanor,
         auth_method: Keyword.get(opts, :auth_method, :session),
         authenticated: true,
-        platform_admin: Keyword.get(opts, :platform_admin, false)
+        platform_admin: Keyword.get(opts, :platform_admin, false),
+        via: :screen
       )
     end
 
@@ -265,7 +266,8 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
         email: email,
         provider: "github",
         authenticated: true,
-        permissions: [:read]
+        permissions: [:read],
+        via: :screen
       )
 
     {:ok, session} =
@@ -343,19 +345,21 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     erin_session = session_for(erin.id, nil)
     alice_session = session_for(alice, "alice#{n}@example.com")
 
-    assert {:ok, _} = Sanctum.Session.load(instance(), dave_session.token)
+    assert {:ok, _} = Sanctum.Session.load(instance(), dave_session.token, :screen)
 
     assert {:ok, %{id: ^dave_allow, removed: true, ejected: 1}} =
              call(admin, "door", %{"action" => "remove", "id" => dave_allow})
 
     assert {:error, :not_allowed} = Sanctum.Door.admit_person(instance(), dave)
-    assert {:error, :invalid_session} = Sanctum.Session.load(instance(), dave_session.token)
+
+    assert {:error, :invalid_session} =
+             Sanctum.Session.load(instance(), dave_session.token, :screen)
 
     # The people other entries still admit keep what they hold.
     assert {:ok, :allowed} = Sanctum.Door.admit_person(instance(), erin)
-    assert {:ok, _} = Sanctum.Session.load(instance(), erin_session.token)
+    assert {:ok, _} = Sanctum.Session.load(instance(), erin_session.token, :screen)
     assert {:ok, :allowed} = Sanctum.Door.admit_person(instance(), %{id: alice})
-    assert {:ok, _} = Sanctum.Session.load(instance(), alice_session.token)
+    assert {:ok, _} = Sanctum.Session.load(instance(), alice_session.token, :screen)
 
     # Closing a door is not denying a person.
     assert {:ok, %{status: "active"}} = Users.get(instance(), dave.id)

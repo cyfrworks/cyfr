@@ -235,7 +235,8 @@ defmodule Emissary.Web.HealthControllerTest do
       ctx =
         Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
           user_id: "_test",
-          permissions: [:storage_write]
+          permissions: [:storage_write],
+          via: :system
         )
 
       :ok =

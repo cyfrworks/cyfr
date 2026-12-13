@@ -3,7 +3,7 @@
 
 defmodule Sanctum.Providers.Key do
   @moduledoc """
-  API key tool handlers for the Sanctum MCP provider — create, get, list,
+  API key tool handlers for Sanctum's provider — create, get, list,
   revoke, rotate, and re-enable API keys.
   """
 

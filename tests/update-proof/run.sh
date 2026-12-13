@@ -415,7 +415,7 @@ fill_ready() {
   local fill
   fill="$(docker exec -u app "$cyfr_id" /app/bin/cyfr rpc "[instance] = Cyfr.Instances.open_instances()
     Arca.Instance.bind(instance, fn ->
-      {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, \"$TOKEN\"}, entry: :loopback)
+      {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, \"$TOKEN\"}, entry: :loopback, via: :screen)
       deadline = System.monotonic_time(:millisecond) + 120_000
       settle = fn settle ->
         case Sanctum.Provisioning.status(ctx) do

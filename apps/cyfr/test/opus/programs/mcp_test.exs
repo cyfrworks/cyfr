@@ -461,7 +461,8 @@ defmodule Opus.Programs.McpTest do
 
       {:ok, key} =
         Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), {:api_key, raw},
-          client_ip: "127.0.0.1"
+          client_ip: "127.0.0.1",
+          via: :mcp
         )
 
       key

@@ -87,7 +87,8 @@ fn args ->
           email: user.email,
           provider: "github",
           athanor_id: nil,
-          permissions: Sanctum.Context.person_permissions()
+          permissions: Sanctum.Context.person_permissions(),
+          via: :screen
         )
 
       {:ok, ctx} = Sanctum.Tenancy.resolve_status(%{ctx | namespace: user.namespace}, force: true)
@@ -106,7 +107,7 @@ fn args ->
     # A tool called as the console calls it for the session's person
     # (`PrismWeb.Ops.call_tool/3`, through the gate).
     console = fn token, tool, arguments ->
-      {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: :proxy)
+      {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: :proxy, via: :screen)
 
       case PrismWeb.Ops.call_tool(ctx, tool, arguments) do
         {:ok, result} -> result

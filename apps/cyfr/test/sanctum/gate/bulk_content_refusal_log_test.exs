@@ -3,7 +3,7 @@
 
 defmodule Sanctum.Gate.BulkContentRefusalLogTest do
   @moduledoc """
-  A refused call's request-log row holds its bulk content as size and
+  A refused call's call row holds its bulk content as size and
   digest too: a note's body, a canvas's files the handler refuses, a
   source edit the handler refuses (whose sentence names the edit by
   position and kind, never its content), and a call refused at admission
@@ -46,7 +46,7 @@ defmodule Sanctum.Gate.BulkContentRefusalLogTest do
     }
 
     # The declaration accepts this call. The handler refuses its entry
-    # name, so no version is written and the request log still closes.
+    # name, so no version is written and the call log still closes.
     {:ok, {_provider, definition}} = Sanctum.Catalog.lookup("canvas")
     assert {:ok, ^args} = Prima.Operation.cast(definition, args)
     call_id = Prima.UUID7.generate_id("call")
@@ -55,7 +55,7 @@ defmodule Sanctum.Gate.BulkContentRefusalLogTest do
              Sanctum.Gate.call_external("canvas", ctx, args, call_id: call_id)
 
     assert message =~ "canvas's name"
-    assert %{status: "error", input: input} = Arca.Repo.get(Arca.Schemas.McpLog, call_id)
+    assert %{status: "error", input: input} = Arca.Repo.get(Arca.Schemas.CallLog, call_id)
 
     refute input =~ "BULK_CANVAS_PAGE_CONTENT_MARKER"
     refute input =~ "BULK_CANVAS_SCRIPT_CONTENT_MARKER"
@@ -66,7 +66,7 @@ defmodule Sanctum.Gate.BulkContentRefusalLogTest do
            }
   end
 
-  test "a source edit the handler refuses names the edit, never its content, in the request log's error",
+  test "a source edit the handler refuses names the edit, never its content, in the call log's error",
        %{ctx: ctx} do
     unit = Compendium.EntryPath.version_dir("r", "local", "bulk-probe", "0.1.0")
 
@@ -105,7 +105,7 @@ defmodule Sanctum.Gate.BulkContentRefusalLogTest do
     refute message =~ content
 
     assert %{status: "error", input: input, error: error} =
-             Arca.Repo.get(Arca.Schemas.McpLog, call_id)
+             Arca.Repo.get(Arca.Schemas.CallLog, call_id)
 
     assert [%{"content" => logged}] = Jason.decode!(input)["edits"]
     assert logged == measured(content)
@@ -133,7 +133,7 @@ defmodule Sanctum.Gate.BulkContentRefusalLogTest do
               reason: {:unknown_action, "source.write"}
             }} = Sanctum.Gate.call_external("source", ctx, args, call_id: call_id)
 
-    assert %{status: "error", input: input} = Arca.Repo.get(Arca.Schemas.McpLog, call_id)
+    assert %{status: "error", input: input} = Arca.Repo.get(Arca.Schemas.CallLog, call_id)
     assert Jason.decode!(input)["content"] == measured(content)
   end
 
@@ -150,7 +150,7 @@ defmodule Sanctum.Gate.BulkContentRefusalLogTest do
       call_id = Prima.UUID7.generate_id("call")
 
       assert {:error, _} = Sanctum.Gate.call_external("notes", ctx, args, call_id: call_id)
-      assert %{status: "error", input: input} = Arca.Repo.get(Arca.Schemas.McpLog, call_id)
+      assert %{status: "error", input: input} = Arca.Repo.get(Arca.Schemas.CallLog, call_id)
       refute input =~ content
       assert Jason.decode!(input)["content"] == measured(content)
     end

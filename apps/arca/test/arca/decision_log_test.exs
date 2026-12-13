@@ -200,7 +200,7 @@ defmodule Arca.DecisionLogTest do
       end
     end
 
-    test "the mcp_log projection is written in the same transaction, once", %{actor: actor} do
+    test "the call_log projection is written in the same transaction, once", %{actor: actor} do
       decision = admitted()
 
       projection = %{
@@ -210,15 +210,15 @@ defmodule Arca.DecisionLogTest do
         status: "pending",
         tool: "storage",
         action: "read",
-        method: "tools/call",
+        via: "screen",
         request_id: decision.request_id
       }
 
-      assert :ok = DecisionLog.append(actor, decision, mcp_log: projection)
-      assert :ok = DecisionLog.append(actor, decision, mcp_log: projection)
+      assert :ok = DecisionLog.append(actor, decision, call_log: projection)
+      assert :ok = DecisionLog.append(actor, decision, call_log: projection)
 
       assert {:ok, [log]} =
-               Arca.McpLog.list(Arca.Test.Actor.in_athanor(actor.athanor_id),
+               Arca.CallLog.list(Arca.Test.Actor.in_athanor(actor.athanor_id),
                  request_id: decision.request_id
                )
 
@@ -230,11 +230,11 @@ defmodule Arca.DecisionLogTest do
                  actor,
                  decision.call_id,
                  %{completion: :succeeded, duration_ms: 3},
-                 mcp_log: %{status: "success", duration_ms: 3}
+                 call_log: %{status: "success", duration_ms: 3}
                )
 
       assert {:ok, [%{status: "success", duration_ms: 3}]} =
-               Arca.McpLog.list(Arca.Test.Actor.in_athanor(actor.athanor_id),
+               Arca.CallLog.list(Arca.Test.Actor.in_athanor(actor.athanor_id),
                  request_id: decision.request_id
                )
     end
@@ -242,7 +242,7 @@ defmodule Arca.DecisionLogTest do
     test "a projection needs the actor's athanor" do
       assert_raise ArgumentError, ~r/filed under the actor's athanor/, fn ->
         DecisionLog.append(instance(), refused(),
-          mcp_log: %{id: "x", user_id: "u", status: "pending"}
+          call_log: %{id: "x", user_id: "u", status: "pending"}
         )
       end
     end

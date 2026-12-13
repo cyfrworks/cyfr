@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule CyfrWeb.Plugs.MCPRateLimitTest do
+defmodule CyfrWeb.Plugs.ApiRateLimitTest do
   use ExUnit.Case, async: false
 
   alias Cyfr.Test.Settings
-  alias CyfrWeb.Plugs.MCPRateLimit
+  alias CyfrWeb.Plugs.ApiRateLimit
 
   setup tags do
     # The limits are the machine's, which no row changes: a case that
@@ -36,7 +36,7 @@ defmodule CyfrWeb.Plugs.MCPRateLimitTest do
   end
 
   # The plug as a pipeline mounts it: its options through `init/1`.
-  defp limit(conn, opts \\ []), do: MCPRateLimit.call(conn, MCPRateLimit.init(opts))
+  defp limit(conn, opts \\ []), do: ApiRateLimit.call(conn, ApiRateLimit.init(opts))
 
   test "allows requests under the limit" do
     for _ <- 1..3 do
@@ -101,20 +101,20 @@ defmodule CyfrWeb.Plugs.MCPRateLimitTest do
   end
 
   test "the :api bucket takes the MCP pair while its own is unset, and its own once set" do
-    api = MCPRateLimit.init(bucket: :api)
+    api = ApiRateLimit.init(bucket: :api)
     ip = {127, 0, 0, 21}
 
-    for _ <- 1..3, do: refute(MCPRateLimit.call(conn_from(ip, "/api/x"), api).halted)
-    assert MCPRateLimit.call(conn_from(ip, "/api/x"), api).halted
+    for _ <- 1..3, do: refute(ApiRateLimit.call(conn_from(ip, "/api/x"), api).halted)
+    assert ApiRateLimit.call(conn_from(ip, "/api/x"), api).halted
 
     Settings.machine(:api_rate_limit_max, 4)
-    refute MCPRateLimit.call(conn_from(ip, "/api/x"), api).halted
-    assert MCPRateLimit.call(conn_from(ip, "/api/x"), api).halted
+    refute ApiRateLimit.call(conn_from(ip, "/api/x"), api).halted
+    assert ApiRateLimit.call(conn_from(ip, "/api/x"), api).halted
   end
 
   test "a bucket the plug does not know is refused where it is declared" do
     assert_raise ArgumentError, ~r/:bucket must be :mcp or :api/, fn ->
-      MCPRateLimit.init(bucket: :tincture)
+      ApiRateLimit.init(bucket: :tincture)
     end
   end
 

@@ -16,6 +16,7 @@ const (
 	Athanor      = "athanor"
 	Browser      = "browser"
 	Build        = "build"
+	CallLog      = "call_log"
 	Canvas       = "canvas"
 	Card         = "card"
 	Confirmation = "confirmation"
@@ -29,7 +30,6 @@ const (
 	Invitation   = "invitation"
 	Key          = "key"
 	Layout       = "layout"
-	McpLog       = "mcp_log"
 	Notes        = "notes"
 	Oauth        = "oauth"
 	Pairing      = "pairing"
@@ -81,6 +81,10 @@ const (
 	BuildStatus             = "status"
 	BuildToolchains         = "toolchains"
 	BuildValidate           = "validate"
+	CallLogCorrelate        = "correlate"
+	CallLogGet              = "get"
+	CallLogList             = "list"
+	CallLogStats            = "stats"
 	CanvasActivate          = "activate"
 	CanvasCatalog           = "catalog"
 	CanvasRestore           = "restore"
@@ -164,10 +168,6 @@ const (
 	LayoutArrange           = "arrange"
 	LayoutEdit              = "edit"
 	LayoutGet               = "get"
-	McpLogCorrelate         = "correlate"
-	McpLogGet               = "get"
-	McpLogList              = "list"
-	McpLogStats             = "stats"
 	NotesForget             = "forget"
 	NotesKeep               = "keep"
 	NotesList               = "list"
@@ -321,6 +321,7 @@ var Actions = map[string][]string{
 	"athanor":       {"get", "provision", "settings"},
 	"browser":       {"status", "turn_off", "turn_on", "watch"},
 	"build":         {"compile", "status", "toolchains", "validate"},
+	"call_log":      {"correlate", "get", "list", "stats"},
 	"canvas":        {"activate", "catalog", "restore", "versions", "write"},
 	"card":          {"act"},
 	"confirmation":  {"cancel", "confirm", "pending", "request"},
@@ -334,7 +335,6 @@ var Actions = map[string][]string{
 	"invitation":    {"create", "list", "revoke"},
 	"key":           {"create", "get", "list", "reenable", "revoke", "rotate"},
 	"layout":        {"arrange", "edit", "get"},
-	"mcp_log":       {"correlate", "get", "list", "stats"},
 	"notes":         {"forget", "keep", "list", "pin", "read", "search"},
 	"oauth":         {"delete_client", "list", "set_client"},
 	"pairing":       {"allow_again", "approve", "installs", "list", "remove", "renew", "resolve", "waiting"},
@@ -826,6 +826,76 @@ func (args BuildValidateArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: BuildValidate, fields: fields(args)})
+}
+
+// CallLogCorrelateArgs carries arguments for call_log.correlate.
+type CallLogCorrelateArgs struct {
+	// The ingress request. Groups a whole chain: the call an ingress received and every tool a running reagent reached beneath it.
+	RequestId string `json:"request_id"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args CallLogCorrelateArgs) MarshalJSON() ([]byte, error) {
+	type fields CallLogCorrelateArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: CallLogCorrelate, fields: fields(args)})
+}
+
+// CallLogGetArgs carries arguments for call_log.get.
+type CallLogGetArgs struct {
+	// The row's id, as list answers it: the one recorded call's id, not its ingress request_id.
+	Id string `json:"id"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args CallLogGetArgs) MarshalJSON() ([]byte, error) {
+	type fields CallLogGetArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: CallLogGet, fields: fields(args)})
+}
+
+// CallLogListArgs carries arguments for call_log.list.
+type CallLogListArgs struct {
+	// The ingress request. Groups a whole chain: the call an ingress received and every tool a running reagent reached beneath it.
+	RequestId Field[string] `json:"request_id,omitzero"`
+	// Tool name filter
+	Tool Field[string] `json:"tool,omitzero"`
+	// ISO8601 timestamp — return logs after this time
+	Since Field[string] `json:"since,omitzero"`
+	// Filter by user ID
+	UserId Field[string] `json:"user_id,omitzero"`
+	// Filter by status
+	Status Field[string] `json:"status,omitzero"`
+	// Max results (default: 20)
+	Limit Field[int] `json:"limit,omitzero"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args CallLogListArgs) MarshalJSON() ([]byte, error) {
+	type fields CallLogListArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: CallLogList, fields: fields(args)})
+}
+
+// CallLogStatsArgs carries arguments for call_log.stats.
+type CallLogStatsArgs struct {
+	// Number of hours of request statistics (default: 1)
+	SinceHours Field[int] `json:"since_hours,omitzero"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args CallLogStatsArgs) MarshalJSON() ([]byte, error) {
+	type fields CallLogStatsArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: CallLogStats, fields: fields(args)})
 }
 
 // CanvasActivateArgs carries arguments for canvas.activate.
@@ -2367,76 +2437,6 @@ func (args LayoutGetArgs) MarshalJSON() ([]byte, error) {
 	}{Action: LayoutGet, fields: fields(args)})
 }
 
-// McpLogCorrelateArgs carries arguments for mcp_log.correlate.
-type McpLogCorrelateArgs struct {
-	// The ingress request. Groups a whole chain: the call an ingress received and every tool a running reagent reached beneath it.
-	RequestId string `json:"request_id"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args McpLogCorrelateArgs) MarshalJSON() ([]byte, error) {
-	type fields McpLogCorrelateArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: McpLogCorrelate, fields: fields(args)})
-}
-
-// McpLogGetArgs carries arguments for mcp_log.get.
-type McpLogGetArgs struct {
-	// The row's id, as list answers it: the one recorded call's id, not its ingress request_id.
-	Id string `json:"id"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args McpLogGetArgs) MarshalJSON() ([]byte, error) {
-	type fields McpLogGetArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: McpLogGet, fields: fields(args)})
-}
-
-// McpLogListArgs carries arguments for mcp_log.list.
-type McpLogListArgs struct {
-	// The ingress request. Groups a whole chain: the call an ingress received and every tool a running reagent reached beneath it.
-	RequestId Field[string] `json:"request_id,omitzero"`
-	// Tool name filter
-	Tool Field[string] `json:"tool,omitzero"`
-	// ISO8601 timestamp — return logs after this time
-	Since Field[string] `json:"since,omitzero"`
-	// Filter by user ID
-	UserId Field[string] `json:"user_id,omitzero"`
-	// Filter by status
-	Status Field[string] `json:"status,omitzero"`
-	// Max results (default: 20)
-	Limit Field[int] `json:"limit,omitzero"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args McpLogListArgs) MarshalJSON() ([]byte, error) {
-	type fields McpLogListArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: McpLogList, fields: fields(args)})
-}
-
-// McpLogStatsArgs carries arguments for mcp_log.stats.
-type McpLogStatsArgs struct {
-	// Number of hours of request statistics (default: 1)
-	SinceHours Field[int] `json:"since_hours,omitzero"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args McpLogStatsArgs) MarshalJSON() ([]byte, error) {
-	type fields McpLogStatsArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: McpLogStats, fields: fields(args)})
-}
-
 // NotesForgetArgs carries arguments for notes.forget.
 type NotesForgetArgs struct {
 	// What the note is called (keep, pin, read, forget)
@@ -3627,7 +3627,7 @@ type RetentionSetArgsSettings struct {
 	// Newest records kept per athanor
 	Builds Field[int] `json:"builds,omitzero"`
 	// Days of records kept per athanor
-	McpLogDays Field[int] `json:"mcp_log_days,omitzero"`
+	CallLogDays Field[int] `json:"call_log_days,omitzero"`
 	// Days of records kept per athanor
 	PolicyLogDays Field[int] `json:"policy_log_days,omitzero"`
 	// Days of records kept per athanor

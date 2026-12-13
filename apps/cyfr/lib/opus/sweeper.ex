@@ -251,7 +251,13 @@ defmodule Opus.Sweeper do
 
     case Arca.Execution.get_tenant(actor, execution_id) do
       %{status: "running"} ->
-        ctx = Sanctum.Context.internal(instance, athanor_id: athanor_id, scope: :athanor)
+        ctx =
+          Sanctum.Context.internal(instance,
+            via: :system,
+            athanor_id: athanor_id,
+            scope: :athanor
+          )
+
         _ = Dispatch.cancel(ctx, execution_id)
         :ok
 

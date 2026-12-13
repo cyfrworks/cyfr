@@ -25,6 +25,7 @@ defmodule Opus.MCPIngressTest do
 
     ctx = %Context{
       instance: Arca.Test.SuiteBoot.instance(),
+      via: :screen,
       user_id: "ingress_user_#{:rand.uniform(100_000)}",
       athanor_id: Sanctum.TestContext.athanor_id(),
       scope: :athanor,

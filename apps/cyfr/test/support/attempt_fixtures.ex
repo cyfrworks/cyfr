@@ -218,7 +218,8 @@ defmodule Cyfr.Test.AttemptFixtures do
       Sanctum.ExecutionStanding.capture(
         Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
           athanor_id: athanor_id,
-          scope: :athanor
+          scope: :athanor,
+          via: :system
         )
       )
 

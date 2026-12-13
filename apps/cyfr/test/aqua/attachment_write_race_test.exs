@@ -94,7 +94,8 @@ defmodule Aqua.AttachmentWriteRaceTest do
           permissions: [:*],
           scope: :athanor,
           auth_method: :session,
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
         |> Sanctum.TestContext.via(:prism)
         |> Map.put(:session_token_hash, :crypto.hash(:sha256, session <> person.id))

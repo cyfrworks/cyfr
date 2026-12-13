@@ -92,7 +92,7 @@ defmodule Opus.EventsTest do
 
   test "a Sanctum.Context routes identically to record coordinates" do
     record = execution!("ath_evt_x")
-    ctx = %Sanctum.Context{instance: instance(), athanor_id: "ath_evt_x"}
+    ctx = %Sanctum.Context{instance: instance(), via: :screen, athanor_id: "ath_evt_x"}
     Events.subscribe(record.id, ctx)
 
     assert {:ok, "1.1"} =
@@ -123,7 +123,7 @@ defmodule Opus.EventsTest do
     assert_raise ArgumentError, fn -> Events.since(instance(), exec_id, {0, 0}, nil) end
     # A context whose athanor is unresolved: the platform's own.
     assert_raise ArgumentError, fn ->
-      Events.subscribe(exec_id, Sanctum.Context.internal(instance()))
+      Events.subscribe(exec_id, Sanctum.Context.internal(instance(), via: :system))
     end
   end
 

@@ -23,7 +23,8 @@ defmodule Sanctum.ProviderCredentialsTest do
       athanor_id: "ath_test",
       scope: :athanor,
       permissions: permissions,
-      authenticated: true
+      authenticated: true,
+      via: :screen
     )
   end
 
@@ -51,7 +52,8 @@ defmodule Sanctum.ProviderCredentialsTest do
         athanor_id: athanor.id,
         permissions: [:*],
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, session} = Sanctum.TestContext.create_session(built)
@@ -60,7 +62,8 @@ defmodule Sanctum.ProviderCredentialsTest do
       Sanctum.Caller.establish(instance(), session.token,
         focus: athanor.id,
         refresh: false,
-        entry: :loopback
+        entry: :loopback,
+        via: :screen
       )
 
     ctx
@@ -189,7 +192,8 @@ defmodule Sanctum.ProviderCredentialsTest do
         scope: :athanor,
         permissions: [:*],
         auth_method: :api_key,
-        authenticated: true
+        authenticated: true,
+        via: :mcp
       )
     end
 

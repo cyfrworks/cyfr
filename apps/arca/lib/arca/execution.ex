@@ -826,8 +826,8 @@ defmodule Arca.Execution do
   The executions a request id started, newest first, scoped to the caller's
   athanor.
 
-  Returns execution records associated with an MCP request for
-  `mcp_log.correlate`.
+  Returns execution records associated with an ingress request for
+  `call_log.correlate`.
   """
   @spec list_by_request(Prima.Actor.t(), String.t(), non_neg_integer()) ::
           [map()] | {:error, :database_error | :instance_closed}
@@ -851,7 +851,7 @@ defmodule Arca.Execution do
 
   @doc """
   How many executions each of `request_ids` started, as a map — the fan-out
-  count `mcp_log.fan_outs` reports. Same tenant scoping as
+  count `call_log.fan_outs` reports. Same tenant scoping as
   `list_by_request/3`.
   """
   @spec count_by_request(Prima.Actor.t(), [String.t()]) ::

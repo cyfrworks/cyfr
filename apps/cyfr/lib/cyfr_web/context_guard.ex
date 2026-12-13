@@ -65,8 +65,9 @@ defmodule CyfrWeb.ContextGuard do
   A context this module establishes — a mounted console's, and a
   per-request read's (`authenticate/2`) — is a person acting on an
   interactive surface: it carries the origin `interactive`
-  (`Prima.Origin`), which revalidation and refocusing keep. The console
-  decides it; nothing a request carries names another.
+  (`Prima.Origin`), which revalidation and refocusing keep, and comes in
+  by the door `screen` (`Prima.Via`). The console decides both; nothing a
+  request carries names another.
   """
 
   import Phoenix.Component, only: [assign: 3, assign_new: 3]
@@ -214,7 +215,8 @@ defmodule CyfrWeb.ContextGuard do
     case Caller.establish(instance, token,
            focus: session["athanor_id"],
            entry: socket.assigns.request_entry,
-           peer: socket.assigns.request_peer
+           peer: socket.assigns.request_peer,
+           via: :screen
          ) do
       {:ok, ctx} ->
         case admit(socket, ctx) do
@@ -646,7 +648,8 @@ defmodule CyfrWeb.ContextGuard do
            Caller.establish(instance, token,
              focus: athanor_id,
              entry: Sanctum.ClientIp.ingress(conn),
-             peer: Sanctum.ClientIp.peer(conn)
+             peer: Sanctum.ClientIp.peer(conn),
+             via: :screen
            ),
          {:ok, ctx} <- check(interactive(ctx)) do
       Prima.LoggerContext.set_from_context(ctx)

@@ -51,7 +51,8 @@ defmodule Sanctum.Gate.VisibilityTest do
       permissions: permissions,
       auth_method: auth_method,
       namespace: "testns",
-      authenticated: true
+      authenticated: true,
+      via: :screen
     )
   end
 
@@ -67,7 +68,8 @@ defmodule Sanctum.Gate.VisibilityTest do
       athanor_id: nil,
       permissions: [],
       auth_method: nil,
-      authenticated: false
+      authenticated: false,
+      via: :screen
     )
   end
 
@@ -79,7 +81,8 @@ defmodule Sanctum.Gate.VisibilityTest do
       user_id: "test_user",
       permissions: [],
       auth_method: :session,
-      authenticated: false
+      authenticated: false,
+      via: :screen
     )
   end
 
@@ -179,7 +182,7 @@ defmodule Sanctum.Gate.VisibilityTest do
     end
 
     test "audit logs are hidden without :storage_read" do
-      assert visible_actions("mcp_log", ctx_with([])) == []
+      assert visible_actions("call_log", ctx_with([])) == []
       assert visible_actions("policy_log", ctx_with([])) == []
     end
   end
@@ -446,7 +449,8 @@ defmodule Sanctum.Gate.VisibilityTest do
         authenticated: authenticated,
         client_id: client_id,
         platform_admin: platform_admin,
-        plane: plane
+        plane: plane,
+        via: :screen
       )
     end
   end

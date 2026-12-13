@@ -29,7 +29,8 @@ defmodule Sanctum.TenantScopeSSOTTest do
         permissions: [:*],
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
       |> Sanctum.TestContext.person!()
 
@@ -48,7 +49,8 @@ defmodule Sanctum.TenantScopeSSOTTest do
         permissions: [:*],
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, ctx: ctx, unresolved: unresolved}

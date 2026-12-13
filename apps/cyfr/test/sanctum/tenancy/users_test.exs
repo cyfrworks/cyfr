@@ -161,7 +161,8 @@ defmodule Sanctum.Tenancy.UsersTest do
         auth_method: :session,
         authenticated: true,
         scope: :athanor,
-        permissions: Context.person_permissions()
+        permissions: Context.person_permissions(),
+        via: :screen
       )
 
     assert {:ok, %Context{athanor_id: own_id}} = Context.focus(ctx, own.id)
@@ -169,7 +170,7 @@ defmodule Sanctum.Tenancy.UsersTest do
     assert Users.own_athanor?(instance(), u.id, own.id)
 
     assert {:ok, %Context{athanor_id: ^own_id}} =
-             Sanctum.Tenancy.continuation(instance(), u.id, own.id, "interactive")
+             Sanctum.Tenancy.continuation(instance(), u.id, own.id, "interactive", :assistant)
 
     # The denial archives the athanor by its owner, and the allow reopens it.
     assert {:ok, _} = Users.deny(instance(), u)
@@ -191,7 +192,8 @@ defmodule Sanctum.Tenancy.UsersTest do
         permissions: [:*],
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, session} = Sanctum.TestContext.create_session(ctx)
@@ -203,7 +205,7 @@ defmodule Sanctum.Tenancy.UsersTest do
     assert denied.status == "denied"
     assert denied.denied_at
 
-    assert {:error, _} = Sanctum.Session.load(instance(), session.token)
+    assert {:error, _} = Sanctum.Session.load(instance(), session.token, :screen)
     assert_receive %Cyfr.Bus.Session{kind: :revoked, user_id: uid}
     assert uid == u.id
     assert {:error, :revoked} = Sanctum.ApiKey.validate(instance(), key, [])
@@ -254,7 +256,8 @@ defmodule Sanctum.Tenancy.UsersTest do
         permissions: [:*],
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, _} = Users.deny(instance(), u)

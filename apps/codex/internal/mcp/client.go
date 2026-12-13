@@ -55,7 +55,7 @@ func (e *UnreachableError) Unwrap() error { return e.Err }
 // ConfirmationIDKey is the request metadata key a tools/call repeats a
 // sensitive change under. Its value is the secret id the
 // confirmation_required signal answered: it rides `params._meta`, which no
-// request-log row records, and never the tool's arguments.
+// call log row records, and never the tool's arguments.
 const ConfirmationIDKey = "cyfr/confirmationId"
 
 // ConfirmationWithdrawKey is the request metadata key that, true beside

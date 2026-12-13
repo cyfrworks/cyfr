@@ -11,7 +11,7 @@ defmodule Emissary.Web.ConnCase do
 
   The case's `conn` comes from a loopback address of its own test
   (`client_address/0`), as each person's client comes from its own: the
-  transport's rate limit (`CyfrWeb.Plugs.MCPRateLimit`) counts per address,
+  transport's rate limit (`CyfrWeb.Plugs.ApiRateLimit`) counts per address,
   so a test is held to the shipped ceiling and no other test's requests
   count against it. A `conn` built afresh (`build_conn/0`) comes from
   `127.0.0.1`, which every such test shares.

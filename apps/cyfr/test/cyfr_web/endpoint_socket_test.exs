@@ -7,7 +7,7 @@ defmodule CyfrWeb.EndpointSocketTest do
 
   The LiveView socket is handled by `CyfrWeb.Endpoint` before the
   router (`router.ex` says so where it explains why `CyfrWeb.ContextGuard`
-  gates LiveView mounts), so it passes no plug at all — not `MCPRateLimit`, not
+  gates LiveView mounts), so it passes no plug at all — not `ApiRateLimit`, not
   `AuthRateLimit`. A LiveView that starts an anonymous device flow
   (`PrismWeb.LoginLive`, `PrismWeb.RegistryLive`) is therefore the only
   thing standing between one address and the server-wide sign-in budget,

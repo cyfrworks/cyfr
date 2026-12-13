@@ -116,7 +116,8 @@ defmodule Cyfr.Test.Fill do
         case Sanctum.Provisioning.status(
                Sanctum.Context.build(
                  instance: Arca.Test.SuiteBoot.instance(),
-                 athanor_id: athanor_id
+                 athanor_id: athanor_id,
+                 via: :screen
                )
              ) do
           settled when settled in [:ready, :failed] ->

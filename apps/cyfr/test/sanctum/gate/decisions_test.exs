@@ -108,7 +108,7 @@ defmodule Sanctum.Gate.DecisionsTest do
   describe "the calls the audit leaves out (Sanctum.Catalog.recorded?/2)" do
     test "discovery and the audit's own reads are not recorded" do
       for action <- ~w(list get correlate stats) do
-        refute Catalog.recorded?("mcp_log", action)
+        refute Catalog.recorded?("call_log", action)
       end
 
       for action <- ~w(get list payload) do
@@ -144,10 +144,10 @@ defmodule Sanctum.Gate.DecisionsTest do
       assert unrecorded
              |> Enum.map(fn {tool, action, _} -> "#{tool}.#{action}" end)
              |> Enum.sort() ==
-               ~w(decision.correlate decision.get decision.get_global decision.list
-                  decision.list_global file.offers mcp_log.correlate mcp_log.get
-                  mcp_log.list mcp_log.stats record.get record.list record.payload system.status
-                  tools.list)
+               ~w(call_log.correlate call_log.get call_log.list call_log.stats
+                  decision.correlate decision.get decision.get_global decision.list
+                  decision.list_global file.offers record.get record.list record.payload
+                  system.status tools.list)
     end
 
     test "every other call is recorded, discovery tools' other actions among them" do

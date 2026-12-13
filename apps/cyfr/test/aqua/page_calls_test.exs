@@ -810,7 +810,13 @@ defmodule Aqua.PageCallsTest do
     worker!([app])
 
     {:ok, scheduled} =
-      Sanctum.Tenancy.continuation(Instances.a(), ctx.user_id, ctx.athanor_id, "schedule")
+      Sanctum.Tenancy.continuation(
+        Instances.a(),
+        ctx.user_id,
+        ctx.athanor_id,
+        "schedule",
+        :assistant
+      )
 
     # A page a scheduled run put: its calls' work runs under the schedule.
     room = workspace!(ctx)

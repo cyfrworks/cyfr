@@ -30,7 +30,8 @@ defmodule PrismWeb.ExecutionsStoppedAtQuestionTest do
         permissions: Sanctum.Context.person_permissions(),
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     %{conn: conn, ctx: %{ctx | origin: :interactive}, reagent: Q.reagent!(ctx)}

@@ -294,7 +294,8 @@ defmodule Emissary.Web.MCPTransportTest do
             provider: "passkey",
             permissions: Sanctum.Context.person_permissions(),
             auth_method: :session,
-            authenticated: true
+            authenticated: true,
+            via: :screen
           )
         )
 

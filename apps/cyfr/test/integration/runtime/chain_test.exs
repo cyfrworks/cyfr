@@ -37,6 +37,7 @@ defmodule Cyfr.ChainTest do
     # A person running a reagent: its runs are interactive.
     ctx = %Context{
       instance: Arca.Test.SuiteBoot.instance(),
+      via: :screen,
       user_id: "chain_test_user_#{:rand.uniform(100_000)}",
       athanor_id: Sanctum.TestContext.athanor_id(),
       scope: :athanor,

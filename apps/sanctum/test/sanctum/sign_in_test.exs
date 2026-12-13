@@ -98,7 +98,8 @@ defmodule Sanctum.SignInTest do
       auth_method: :session,
       authenticated: true,
       session_token_hash: session.token_hash,
-      permissions: Sanctum.Context.person_permissions()
+      permissions: Sanctum.Context.person_permissions(),
+      via: :screen
     )
   end
 

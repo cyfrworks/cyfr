@@ -559,6 +559,7 @@ defmodule Compendium.DesktopTest do
         permissions: Sanctum.Context.person_permissions(),
         scope: :athanor,
         auth_method: :session,
+        via: :screen,
         authenticated: true
       )
 

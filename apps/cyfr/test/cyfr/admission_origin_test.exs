@@ -269,7 +269,7 @@ defmodule Cyfr.AdmissionOriginTest do
         |> CyfrWeb.ConnCase.admitted()
         |> CyfrWeb.Plugs.CallIdentity.call(CyfrWeb.Plugs.CallIdentity.init([]))
         |> Sanctum.ClientIp.put_ingress(:loopback)
-        |> CyfrWeb.Plugs.Authenticate.call(CyfrWeb.Plugs.Authenticate.init([]))
+        |> CyfrWeb.Plugs.Authenticate.call(CyfrWeb.Plugs.Authenticate.init(via: :api))
 
       refute conn.halted
       assert conn.assigns.context.authenticated == not is_nil(bearer)
@@ -935,7 +935,10 @@ defmodule Cyfr.AdmissionOriginTest do
     Sanctum.TestContext.ready!(own.id)
     issuer = Sanctum.TestContext.issuer!(%{person | athanor_id: own.id})
     {:ok, session} = Sanctum.TestContext.create_session(issuer)
-    {:ok, source} = Sanctum.Caller.establish(issuer.instance, session.token, entry: :loopback)
+
+    {:ok, source} =
+      Sanctum.Caller.establish(issuer.instance, session.token, entry: :loopback, via: :screen)
+
     %{source: source, user: user, session: session}
   end
 
@@ -947,7 +950,7 @@ defmodule Cyfr.AdmissionOriginTest do
       |> CyfrWeb.ConnCase.admitted()
       |> CyfrWeb.Plugs.CallIdentity.call(CyfrWeb.Plugs.CallIdentity.init([]))
       |> Sanctum.ClientIp.put_ingress(:loopback)
-      |> CyfrWeb.Plugs.Authenticate.call(CyfrWeb.Plugs.Authenticate.init([]))
+      |> CyfrWeb.Plugs.Authenticate.call(CyfrWeb.Plugs.Authenticate.init(via: :api))
 
     refute conn.halted
     conn.assigns.context

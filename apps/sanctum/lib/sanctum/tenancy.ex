@@ -311,7 +311,8 @@ defmodule Sanctum.Tenancy do
   stored with the work it continues (`Prima.Origin`'s wire spelling, as
   the row keeps it). The origin is the stored one and never
   one inferred from the person continuing: a programmatic turn a person
-  approved continues as `programmatic`.
+  approved continues as `programmatic`. `via` is the door its calls come
+  in by (`Prima.Via`), which its caller names from the stored origin.
 
   Unlike `revalidate/1`, it refuses instead of degrading: `:no_origin`
   when `origin` is missing or names no origin, before anything is read;
@@ -320,11 +321,19 @@ defmodule Sanctum.Tenancy do
   `:archived` when the athanor is not active, `:unavailable` when the
   store cannot answer.
   """
-  @spec continuation(Prima.Instance.t(), String.t(), String.t(), String.t() | nil) ::
+  @spec continuation(
+          Prima.Instance.t(),
+          String.t(),
+          String.t(),
+          String.t() | nil,
+          Prima.Via.t()
+        ) ::
           {:ok, Context.t()}
           | {:error, :no_origin | :denied | :not_member | :archived | :unavailable}
-  def continuation(instance, user_id, athanor_id, origin)
+  def continuation(instance, user_id, athanor_id, origin, via)
       when is_binary(user_id) and user_id != "" and is_binary(athanor_id) and athanor_id != "" do
+    via = Context.via!(via)
+
     with {:ok, origin} <- stored_origin(origin) do
       case Users.get(instance, user_id) do
         {:ok, %{status: "denied"}} ->
@@ -333,7 +342,7 @@ defmodule Sanctum.Tenancy do
         {:ok, _user} ->
           case Athanors.get(instance, athanor_id) do
             {:ok, %{owner_user_id: ^user_id, status: "active"}} ->
-              {:ok, continuation_context(instance, user_id, athanor_id, origin)}
+              {:ok, continuation_context(instance, user_id, athanor_id, origin, via)}
 
             {:ok, %{owner_user_id: ^user_id}} ->
               {:error, :archived}
@@ -375,7 +384,7 @@ defmodule Sanctum.Tenancy do
   defp stored_origin(_origin), do: {:error, :no_origin}
 
   # The one site that builds a person's continuation context.
-  defp continuation_context(instance, user_id, athanor_id, origin) do
+  defp continuation_context(instance, user_id, athanor_id, origin, via) do
     Context.build(
       instance: instance,
       user_id: user_id,
@@ -384,6 +393,7 @@ defmodule Sanctum.Tenancy do
       scope: :athanor,
       auth_method: :session,
       origin: origin,
+      via: via,
       authenticated: true
     )
   end
@@ -467,7 +477,7 @@ defmodule Sanctum.Tenancy do
   defp creator_not_denied?(_instance, _), do: false
 
   # The server's own principals, declared once: `system` (the default of
-  # `Sanctum.Context.internal/1`), `_seed` (`Sanctum.Provisioning.seed_ctx/2`)
+  # `Sanctum.Context.internal/2`), `_seed` (`Sanctum.Provisioning.seed_ctx/2`)
   # and `webhook:<slug>` (a webhook's own context, `Sanctum.Caller`).
   @synthetic_principals ["system", "_seed"]
 

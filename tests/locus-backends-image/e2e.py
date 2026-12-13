@@ -43,8 +43,8 @@ the session routes:
   (CYFR_LOCUS_BACKENDS_IDLE_MS, set short here) is ended, its process gone,
   and the person's next call is answered all the same: cyfr opens the
   session again and initializes the program afresh under a new process;
-- after that round trip the canary appears in no request-log row
-  (`mcp_logs`), no decision row (`decision_logs`, `policy_logs`) and
+- after that round trip the canary appears in no call row
+  (`call_logs`), no decision row (`decision_logs`, `policy_logs`) and
   neither container's log;
 - the controller (`cyfr`) is killed while the service holds its owner: a
   session message signed under that owner is still served until the
@@ -377,7 +377,7 @@ def cyfr_controller(image):
         # Entering a credential needs a fresh confirmation, which a session
         # alone cannot give: the request is held as a pending confirmation
         # and answered with the consent signal, carrying its id. It types the
-        # canary itself, so the scans below (the request-log and decision
+        # canary itself, so the scans below (the call-log and decision
         # rows, and both containers' logs) also show that a typed credential
         # held for confirmation is kept nowhere.
         status, refused = person.call("vault", {"action": "create", "name": entry, "kind": "api_key",
@@ -448,15 +448,15 @@ def cyfr_controller(image):
         rows = stack.rpc(
             '[instance] = Cyfr.Instances.open_instances(); '
             'Arca.Instance.bind(instance, fn -> '
-            'for t <- ~w(mcp_logs decision_logs policy_logs) do '
+            'for t <- ~w(call_logs decision_logs policy_logs) do '
             '%{rows: rows} = Arca.Repo.query!("SELECT * FROM #{t}"); '
             'IO.puts("TABLE #{t} #{length(rows)} " <> inspect(rows, limit: :infinity, printable_limit: :infinity)) '
             'end '
             'end)')
         counts = {line.split()[1]: int(line.split()[2]) for line in rows.splitlines() if line.startswith("TABLE ")}
-        expect(counts.get("mcp_logs", 0) > 0 and counts.get("decision_logs", 0) > 0,
-               "the round trip wrote request-log and decision rows", counts)
-        expect(canary not in rows, "the canary is in no request-log row and no decision row", counts)
+        expect(counts.get("call_logs", 0) > 0 and counts.get("decision_logs", 0) > 0,
+               "the round trip wrote call and decision rows", counts)
+        expect(canary not in rows, "the canary is in no call row and no decision row", counts)
         expect(canary not in stack.logs(), "the canary is not in Locus's log")
         expect(canary not in stack.cyfr_logs(), "the canary is not in cyfr's log")
 

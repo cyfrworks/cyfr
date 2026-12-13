@@ -113,7 +113,8 @@ defmodule Sanctum.Gate.TypedDispatchTest do
           athanor_id: "ath_test",
           scope: :athanor,
           permissions: [:execute],
-          authenticated: true
+          authenticated: true,
+          via: :screen
         )
         |> Sanctum.TestContext.via(:api)
 
@@ -194,7 +195,7 @@ defmodule Sanctum.Gate.TypedDispatchTest do
 
       logged =
         Arca.Repo.one!(
-          from log in Arca.Schemas.McpLog,
+          from log in Arca.Schemas.CallLog,
             where: log.athanor_id == ^ctx.athanor_id and log.tool == "typed_probe"
         )
 

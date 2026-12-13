@@ -510,7 +510,8 @@ defmodule Emissary.MCP.RouterTest do
 
       {:ok, key} =
         Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), {:api_key, raw},
-          client_ip: "127.0.0.1"
+          client_ip: "127.0.0.1",
+          via: :mcp
         )
 
       key
@@ -771,7 +772,7 @@ defmodule Emissary.MCP.RouterTest do
     test "a tools/call is recorded under the call id the request's context carries",
          %{context: ctx} do
       call_id = Prima.UUID7.generate_id("call")
-      ctx = %{ctx | request_id: Prima.UUID7.request_id(), call_id: call_id}
+      ctx = %{ctx | request_id: Prima.UUID7.request_id(), call_id: call_id, via: :mcp}
 
       msg = %Message{
         type: :request,
@@ -787,12 +788,13 @@ defmodule Emissary.MCP.RouterTest do
 
       assert request_id == ctx.request_id
 
-      assert %{method: "tools/call"} = Arca.Repo.get(Arca.Schemas.McpLog, call_id)
+      assert %{via: via} = Arca.Repo.get(Arca.Schemas.CallLog, call_id)
+      assert via == "mcp"
     end
 
-    test "a resources/read keeps its wire method on the row", %{context: ctx} do
+    test "a resources/read is recorded under the door it came in by", %{context: ctx} do
       call_id = Prima.UUID7.generate_id("call")
-      ctx = %{ctx | request_id: Prima.UUID7.request_id(), call_id: call_id}
+      ctx = %{ctx | request_id: Prima.UUID7.request_id(), call_id: call_id, via: :mcp}
 
       msg = %Message{
         type: :request,
@@ -806,7 +808,8 @@ defmodule Emissary.MCP.RouterTest do
       assert {:ok, %{admission: :admitted}} =
                Arca.DecisionLog.get(Sanctum.Context.actor(ctx), call_id)
 
-      assert %{method: "resources/read"} = Arca.Repo.get(Arca.Schemas.McpLog, call_id)
+      assert %{via: via} = Arca.Repo.get(Arca.Schemas.CallLog, call_id)
+      assert via == "mcp"
     end
   end
 

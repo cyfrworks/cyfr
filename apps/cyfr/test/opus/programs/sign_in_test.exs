@@ -131,8 +131,8 @@ defmodule Opus.Programs.SignInTest do
     assert signed == {:ok, %{name: "claude-code", way: "link_code", auth_link: page, code: nil}}
     assert finished == {:ok, %{name: "claude-code", account: :signed_in, plan: "Max"}}
 
-    # The request log holds both acts, each a success.
-    {:ok, records} = Sanctum.RequestLog.list(ctx, tool: "programs")
+    # The call log holds both acts, each a success.
+    {:ok, records} = Sanctum.CallLog.list(ctx, tool: "programs")
 
     assert %{"sign_in" => "success", "sign_in_code" => "success"} =
              Map.new(records, &{&1.action, &1.status})
@@ -184,7 +184,7 @@ defmodule Opus.Programs.SignInTest do
                "claude-code's own account answer does not say it signed in; sign in again."}}
            ]
 
-    {:ok, records} = Sanctum.RequestLog.list(ctx, tool: "programs")
+    {:ok, records} = Sanctum.CallLog.list(ctx, tool: "programs")
     assert ["error", "error"] = for(%{action: "sign_in_code"} = r <- records, do: r.status)
     kept_nowhere!([page, pasted], log, records)
     assert ChatFixture.leaks(page, answers: answers) == []
@@ -242,7 +242,7 @@ defmodule Opus.Programs.SignInTest do
     refused = Task.await(task, 10_000)
     assert refused == {:ok, %{name: "claude-code", status: "refused", error: words}}
 
-    {:ok, records} = Sanctum.RequestLog.list(ctx, tool: "programs")
+    {:ok, records} = Sanctum.CallLog.list(ctx, tool: "programs")
 
     refused_records =
       for %{action: "test", output: output} <- records,
@@ -317,7 +317,7 @@ defmodule Opus.Programs.SignInTest do
     assert Task.await(task, 10_000) ==
              {:ok, %{name: "claude-code", status: "refused", error: said}}
 
-    {:ok, [%{action: "test", output: output}]} = Sanctum.RequestLog.list(ctx, tool: "programs")
+    {:ok, [%{action: "test", output: output}]} = Sanctum.CallLog.list(ctx, tool: "programs")
     assert %{"status" => "refused", "error" => ^said} = Jason.decode!(output)
     refute output =~ "SAMPLE-ONLY"
   end
@@ -370,7 +370,7 @@ defmodule Opus.Programs.SignInTest do
 
     assert answers == Enum.map(samples, &elem(&1, 1))
 
-    {:ok, records} = Sanctum.RequestLog.list(ctx, tool: "programs")
+    {:ok, records} = Sanctum.CallLog.list(ctx, tool: "programs")
 
     recorded =
       Enum.map(records, &String.replace_prefix(Jason.decode!(&1.output)["error"], lead, ""))

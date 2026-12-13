@@ -431,7 +431,8 @@ defmodule PrismWeb.LoginLiveTest do
             provider: "passkey",
             permissions: Sanctum.Context.person_permissions(),
             auth_method: :session,
-            authenticated: true
+            authenticated: true,
+            via: :screen
           )
         )
 
@@ -439,7 +440,8 @@ defmodule PrismWeb.LoginLiveTest do
         Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
           focus: athanor_id,
           refresh: false,
-          entry: :loopback
+          entry: :loopback,
+          via: :screen
         )
 
       {:ok, %{request: map, url: url}} = Compendium.Providers.Registry.handle(ctx, args)
@@ -1515,7 +1517,8 @@ defmodule PrismWeb.LoginLiveTest do
         auth_method: :session,
         authenticated: true,
         session_token_hash: hash,
-        permissions: Sanctum.Context.person_permissions()
+        permissions: Sanctum.Context.person_permissions(),
+        via: :screen
       )
 
     {:ok, record} =

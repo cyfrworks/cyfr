@@ -73,7 +73,8 @@ defmodule Sanctum.PairingTest do
           user_id: "usr_pair",
           athanor_id: "ath_pair",
           authenticated: true,
-          permissions: [:*]
+          permissions: [:*],
+          via: :screen
         },
         Map.new(attrs)
       )
@@ -91,7 +92,8 @@ defmodule Sanctum.PairingTest do
         athanor_id: certificate.athanor,
         permissions: [:*],
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     {:ok, session} = Sanctum.TestContext.create_session(built, Sanctum.address(instance(), entry))
@@ -100,7 +102,8 @@ defmodule Sanctum.PairingTest do
       Sanctum.Caller.establish(instance(), session.token,
         focus: certificate.athanor,
         refresh: false,
-        entry: entry
+        entry: entry,
+        via: :screen
       )
 
     session_ctx
@@ -249,7 +252,12 @@ defmodule Sanctum.PairingTest do
         ctx(auth_method: :webhook),
         ctx(auth_method: :scheduled),
         ctx(auth_method: :system),
-        Context.build(%{instance: instance(), auth_method: :session, authenticated: false})
+        Context.build(%{
+          instance: instance(),
+          auth_method: :session,
+          authenticated: false,
+          via: :screen
+        })
       ]
 
       for context <- nobody,

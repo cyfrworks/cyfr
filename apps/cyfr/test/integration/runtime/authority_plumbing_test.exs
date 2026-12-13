@@ -26,6 +26,7 @@ defmodule Cyfr.AuthorityPlumbingTest do
 
     ctx = %Context{
       instance: Arca.Test.SuiteBoot.instance(),
+      via: :screen,
       user_id: "auth_plumb_user_#{:rand.uniform(100_000)}",
       athanor_id: Sanctum.TestContext.athanor_id(),
       scope: :athanor,

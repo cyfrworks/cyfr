@@ -59,7 +59,10 @@ defmodule Emissary.Web.CanvasControllerTest do
     {:ok, session} = Sanctum.TestContext.create_session(issuer)
 
     {:ok, source} =
-      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+        entry: :loopback,
+        via: :screen
+      )
 
     digest = canvas!(source, "page-canvas")
     lay!(source, "page-canvas", @files)
@@ -682,7 +685,10 @@ defmodule Emissary.Web.CanvasControllerTest do
       {:ok, session} = Sanctum.TestContext.create_session(issuer)
 
       {:ok, source} =
-        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+          entry: :loopback,
+          via: :screen
+        )
 
       source
     end

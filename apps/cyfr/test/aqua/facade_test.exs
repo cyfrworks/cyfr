@@ -92,7 +92,7 @@ defmodule Aqua.FacadeTest do
   end
 
   test "the brains a setup offers are Aqua.Models'" do
-    outside = Sanctum.Context.build(instance: Instances.a(), user_id: "usr_outside")
+    outside = Sanctum.Context.build(instance: Instances.a(), user_id: "usr_outside", via: :screen)
 
     assert Aqua.providers(outside) == Aqua.Models.providers(outside)
     assert {:error, :forbidden} = Aqua.providers(outside)

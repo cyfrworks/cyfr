@@ -107,7 +107,8 @@ defmodule Sanctum.PasskeysTest do
       athanor_id: athanor.id,
       auth_method: :session,
       authenticated: true,
-      permissions: Context.person_permissions()
+      permissions: Context.person_permissions(),
+      via: :screen
     )
   end
 
@@ -198,7 +199,7 @@ defmodule Sanctum.PasskeysTest do
       row = session_row(token)
 
       assert {:ok, %Context{credential_deadline: nil}, _due} =
-               Sanctum.Session.load_sliding(SuiteBoot.instance(), token)
+               Sanctum.Session.load_sliding(SuiteBoot.instance(), token, :screen)
 
       # Pushed back to just past its refresh point, it slides on use.
       soon = DateTime.add(DateTime.utc_now(), 60, :second)
@@ -244,6 +245,6 @@ defmodule Sanctum.PasskeysTest do
              Sanctum.IdentityFreshness.fresh!(SuiteBoot.instance(), account.identifier)
 
     assert Arca.Repo.get!(PairedClient, client.id).standing == "revoked"
-    assert {:error, :invalid_session} = Sanctum.Session.load(SuiteBoot.instance(), token)
+    assert {:error, :invalid_session} = Sanctum.Session.load(SuiteBoot.instance(), token, :screen)
   end
 end

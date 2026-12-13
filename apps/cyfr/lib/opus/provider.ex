@@ -3,7 +3,7 @@
 
 defmodule Opus.Provider do
   @moduledoc """
-  MCP tool provider for executions.
+  The provider of the execution operations.
 
   Provides a single `execution` tool with action-based dispatch:
   - `run` - Run a reagent's function with its arguments

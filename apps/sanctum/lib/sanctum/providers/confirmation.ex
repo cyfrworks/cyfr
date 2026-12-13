@@ -14,7 +14,7 @@ defmodule Sanctum.Providers.Confirmation do
   secret `id` the `confirmation_required` signal answered to the asking
   request: that secret is presented only by that request's client, when
   it repeats the change (`PrismWeb.Ops`'s `confirmation_id:`, the device
-  intent's `confirmation_id`), never as an argument, so no request-log row
+  intent's `confirmation_id`), never as an argument, so no call row
   keeps it, and a `ref` never repeats a change.
 
   A record is confirmed by a key of the person's account signing this

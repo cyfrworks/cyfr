@@ -119,10 +119,10 @@ defmodule Sanctum.Providers.PolicyLogTest do
 
       assert id == own.id
 
-      # The request log's correlation renders the same rows through this
+      # The call log's correlation renders the same rows through this
       # door's projection.
       assert %{policy_logs: [%{id: ^id, decision: "allowed"}]} =
-               Sanctum.Providers.McpLog.correlation(actor(ctx), request_id)
+               Sanctum.Providers.CallLog.correlation(actor(ctx), request_id)
     end
 
     test "get finds the actor's athanor's row by its id alone, never another's", %{
@@ -203,6 +203,7 @@ defmodule Sanctum.Providers.PolicyLogTest do
     test "every declared action denies a context without permissions" do
       no_perm_ctx = %Context{
         instance: instance(),
+        via: :mcp,
         user_id: "no_perm_user",
         athanor_id: "ath_test",
         permissions: MapSet.new(),

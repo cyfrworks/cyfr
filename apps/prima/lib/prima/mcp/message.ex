@@ -63,7 +63,7 @@ defmodule Prima.MCP.Message do
   @cyfr_transport_codes %{
     rate_limited: -33304,
     # A call stopped by cancellation. Recorded when the caller closed the
-    # stream, so the request log tells "the caller went away" from a
+    # stream, so the call log tells "the caller went away" from a
     # genuine failure; answered when a read ends cancelled.
     request_cancelled: -33305
   }

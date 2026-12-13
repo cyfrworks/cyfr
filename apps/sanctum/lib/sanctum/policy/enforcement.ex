@@ -82,7 +82,7 @@ defmodule Sanctum.Policy.Enforcement do
 
       {:error, reason} ->
         # `:error`, like every other "a security record did not land" site
-        # (`Arca.RecordSink`, `Sanctum.RequestLog`, `Arca.AuditHandler`), so
+        # (`Arca.RecordSink`, `Sanctum.CallLog`, `Arca.AuditHandler`), so
         # an operator alarming on level:error over the audit plane sees
         # every one.
         Logger.error("[Policy.Enforcement] record failed: #{inspect(reason)}")

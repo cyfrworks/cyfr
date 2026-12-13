@@ -166,7 +166,8 @@ defmodule Sanctum.Tenancy.CapsTest do
         permissions: [:*],
         scope: :athanor,
         auth_method: :session,
-        authenticated: true
+        authenticated: true,
+        via: :screen
       )
 
     put_caps(athanor_storage_bytes: 100)

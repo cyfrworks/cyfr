@@ -237,8 +237,7 @@ defmodule Emissary.MCP.Router do
           :invalid_params,
           ~s(resources/read requires a non-empty string "uri"),
           nil,
-          %{},
-          "resources/read"
+          %{}
         )
 
       _ ->
@@ -248,8 +247,7 @@ defmodule Emissary.MCP.Router do
           :invalid_params,
           ~s(resources/read requires a "uri" parameter),
           nil,
-          %{},
-          "resources/read"
+          %{}
         )
     end
   end
@@ -265,8 +263,7 @@ defmodule Emissary.MCP.Router do
       :method_not_found,
       "Unknown method: #{method}",
       nil,
-      %{},
-      method
+      %{}
     )
   end
 
@@ -276,12 +273,12 @@ defmodule Emissary.MCP.Router do
   # call id (the pipeline's, or one minted here for a caller that arrived
   # with none) with the names the request said, and answered as the
   # protocol error it is: `code` is the wire's, `reason` the refusal's.
-  defp refused(ctx, code, reason, message, tool, input, method \\ "tools/call") do
-    record_refusal(ctx, reason, tool, input, method)
+  defp refused(ctx, code, reason, message, tool, input) do
+    record_refusal(ctx, reason, tool, input)
     {:error, code, message}
   end
 
-  defp record_refusal(ctx, reason, tool, input, method) do
+  defp record_refusal(ctx, reason, tool, input) do
     input = if is_map(input) and not is_struct(input), do: input, else: %{}
 
     # Under the pipeline's call id, or one the decision mints for a caller
@@ -294,7 +291,7 @@ defmodule Emissary.MCP.Router do
         action: input_action(input)
       )
 
-    Sanctum.Decisions.open(ctx, decision, %{method: method, input: input})
+    Sanctum.Decisions.open(ctx, decision, %{input: input})
   end
 
   defp input_action(%{"action" => action}) when is_binary(action), do: action
@@ -305,14 +302,13 @@ defmodule Emissary.MCP.Router do
       with {:ok, tool, action} <- Sanctum.Resources.resolve(uri) do
         Sanctum.Gate.call_external(tool, ctx, %{"action" => action, "uri" => uri},
           runner: :supervised,
-          call_id: ctx.call_id,
-          method: "resources/read"
+          call_id: ctx.call_id
         )
       else
         # A URI no declared operation reads: refused here, before the gate,
         # and answered below by its class like every other refusal.
         {:error, reason} = refused ->
-          record_refusal(ctx, reason, nil, %{"uri" => uri}, "resources/read")
+          record_refusal(ctx, reason, nil, %{"uri" => uri})
           refused
       end
 
