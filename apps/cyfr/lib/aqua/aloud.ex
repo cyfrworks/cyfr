@@ -116,7 +116,8 @@ defmodule Aqua.Aloud do
   under it and its place in the selection, so the same paste sent again
   answers the lines that landed as they landed and posts the rest once.
 
-  Returns the messages posted. Each line is its own post: one that fails
+  Returns the messages posted, a line that was already there marked
+  `replayed: true` (`Sanctum.SharedThreads.post/7`). Each line is its own post: one that fails
   after others landed answers `{:partly_posted, posted, reason}`, the
   posts that landed and why the next did not, and posts nothing more.
   The originals are untouched — saying something aloud does not move it

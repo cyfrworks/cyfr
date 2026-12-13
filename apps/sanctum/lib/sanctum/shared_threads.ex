@@ -801,8 +801,9 @@ defmodule Sanctum.SharedThreads do
   when the words were their assistant's), kept in the message's payload.
   What `postable/2` refuses is refused before any file is stored. A
   `client_id:` is the poster's own identity for the line: a line of theirs
-  under it that landed already is answered as it landed, and the files
-  stored for the repeat are not kept; one that landed with other words or
+  under it that landed already is answered as it landed, marked
+  `replayed: true`, and the files stored for the repeat are not kept;
+  one that landed with other words or
   from another line is `:identity_used`, and nothing is posted.
   """
   @spec post(
@@ -850,7 +851,7 @@ defmodule Sanctum.SharedThreads do
 
         {:ok, landed} ->
           discard(instance, thread_id, message_id, refs)
-          {:ok, message(landed)}
+          {:ok, Map.put(message(landed), :replayed, true)}
 
         {:error, reason} ->
           discard(instance, thread_id, message_id, refs)

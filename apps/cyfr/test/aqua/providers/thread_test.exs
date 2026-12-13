@@ -527,11 +527,20 @@ defmodule Aqua.Providers.ThreadTest do
       assert {:ok, []} = Sanctum.SharedThreads.messages(Instances.a(), ctx.user_id, shared.id)
 
       # What a tincture learns of the paste: the answer and the receipt.
-      assert {:ok, answer} = call(ctx, Map.put(args, "action", "aloud"))
+      paste = Map.merge(args, %{"action" => "aloud", "client_id" => "pst_private"})
+      assert {:ok, answer} = call(ctx, paste)
       assert {:ok, receipt} = Sanctum.Catalog.receipt(ctx, "thread.aloud", args, answer)
       assert receipt.details == %{"pasted" => "1 line"}
 
-      for said <- [answer, receipt], do: refute(inspect(said) =~ "surprise")
+      # The same paste again lands nothing: the answer and the receipt say
+      # the line was already there, and still none of its words.
+      assert {:ok, again} = call(ctx, paste)
+      assert %{said_aloud: 0, already_there: 1} = again
+      assert {:ok, receipt_again} = Sanctum.Catalog.receipt(ctx, "thread.aloud", args, again)
+      assert receipt_again.details == %{"pasted" => "0 lines", "already there" => "1 line"}
+
+      for said <- [answer, receipt, again, receipt_again],
+          do: refute(inspect(said) =~ "surprise")
     end
 
     test "everything a paste can refuse is refused before its first line: a line over the " <>
@@ -592,8 +601,8 @@ defmodule Aqua.Providers.ThreadTest do
       refute said =~ "nothing was said"
       assert said(ctx, shared) == ["first"]
 
-      assert {:ok, %{said_aloud: 2}} = call(ctx, paste)
-      assert {:ok, %{said_aloud: 2}} = call(ctx, paste)
+      assert {:ok, %{said_aloud: 1, already_there: 1}} = call(ctx, paste)
+      assert {:ok, %{said_aloud: 0, already_there: 2}} = call(ctx, paste)
       assert said(ctx, shared) == ["first", "second"]
 
       # A new paste of the same lines is a paste of its own.
@@ -601,6 +610,32 @@ defmodule Aqua.Providers.ThreadTest do
                call(ctx, pasting(thread, shared, [first, second], "pst_twice"))
 
       assert said(ctx, shared) == ["first", "second", "first", "second"]
+    end
+
+    test "a paste sent again answers its lines as already there and none as landed, and the " <>
+           "chat holds one copy",
+         %{ctx: ctx, thread: thread, shared: shared} do
+      first = mine!(ctx, thread, "first", %{})
+      paste = pasting(thread, shared, [first], "pst_again")
+
+      assert {:ok, %{said_aloud: 1, already_there: 0}} = call(ctx, paste)
+      assert {:ok, %{said_aloud: 0, already_there: 1}} = call(ctx, paste)
+      assert said(ctx, shared) == ["first"]
+    end
+
+    test "a paste of two lines of which one was pasted before answers one landed and one " <>
+           "already there",
+         %{ctx: ctx, thread: thread, shared: shared} do
+      first = mine!(ctx, thread, "first", %{})
+      second = mine!(ctx, thread, "second", %{})
+
+      assert {:ok, %{said_aloud: 1, already_there: 0}} =
+               call(ctx, pasting(thread, shared, [first], "pst_mix"))
+
+      assert {:ok, %{said_aloud: 1, already_there: 1}} =
+               call(ctx, pasting(thread, shared, [first, second], "pst_mix"))
+
+      assert said(ctx, shared) == ["first", "second"]
     end
 
     test "a paste carries the caller's own client id: none or an empty one is refused at the gate",
@@ -677,8 +712,11 @@ defmodule Aqua.Providers.ThreadTest do
       for {who, text} <- [{alice, "Alice line"}, {bob, "Bob line"}] do
         args = own_paste(who, chat, text, "one")
 
-        for _press <- 1..2,
-            do: assert({:ok, %{said_aloud: 1}} = Sanctum.Gate.call_external("thread", who, args))
+        assert {:ok, %{said_aloud: 1, already_there: 0}} =
+                 Sanctum.Gate.call_external("thread", who, args)
+
+        assert {:ok, %{said_aloud: 0, already_there: 1}} =
+                 Sanctum.Gate.call_external("thread", who, args)
       end
 
       {:ok, rows} = Sanctum.SharedThreads.messages(alice.instance, alice.user_id, chat.id)

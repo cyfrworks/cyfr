@@ -905,7 +905,8 @@ defmodule PrismWeb.ThreadPaneLive do
   # panel offers (`paste_to`), through `thread.aloud`. `Aqua.Aloud`
   # decides what may be said, checks the seat and attributes the copy.
   # The paste's id is made from the line chosen, so every press of it is
-  # one paste: a second press replays the first and lands nothing more.
+  # one paste: a second press replays the first, lands nothing more, and
+  # the owner's answer says the line was already there.
   def handle_event("paste", %{"id" => msg_id, "to" => to}, socket) do
     case {Enum.find(socket.assigns.paste_to, &(shared_id(&1) == to)), socket.assigns.thread} do
       {%{} = chat, %{} = thread} ->
@@ -918,9 +919,9 @@ defmodule PrismWeb.ThreadPaneLive do
           })
 
         case result do
-          {:ok, _} ->
-            {:noreply,
-             put_flash(socket, :info, "Pasted onto #{label(chat)} — attributed to you.")}
+          {:ok, answer} ->
+            said = pasted(field(answer, :said_aloud), field(answer, :already_there), label(chat))
+            {:noreply, put_flash(socket, :info, said)}
 
           {:error, reason} ->
             {:noreply, put_flash(socket, :error, "Could not paste: #{error_message(reason)}")}
@@ -3176,6 +3177,17 @@ defmodule PrismWeb.ThreadPaneLive do
   # A field of a tool's answer, which a call through the gate gives with
   # string keys and a direct one with atom keys.
   defp field(map, key) when is_map(map), do: Map.get(map, key, Map.get(map, Atom.to_string(key)))
+
+  # What a paste did, by the owner's counts (`thread.aloud`): lines said
+  # now, lines a paste sent again found already there.
+  defp pasted(_said, 0, chat), do: "Pasted onto #{chat} — attributed to you."
+  defp pasted(0, 1, chat), do: "That line is already on #{chat}; nothing new was posted."
+  defp pasted(0, _there, chat), do: "Those lines are already on #{chat}; nothing new was posted."
+
+  defp pasted(said, there, chat),
+    do:
+      "Pasted #{said} onto #{chat} — attributed to you; #{there} " <>
+        "#{if there == 1, do: "was", else: "were"} already there."
 
   defp and_list([one]), do: one
 

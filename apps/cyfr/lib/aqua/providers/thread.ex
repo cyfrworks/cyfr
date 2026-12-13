@@ -1261,8 +1261,17 @@ defmodule Aqua.Providers.Thread do
 
   defp say_aloud(ctx, id, ids, target_thread, client_id) do
     case Aqua.Aloud.post(ctx, id, ids, target_thread, client_id) do
+      # A line its identity landed already is answered as there, never
+      # as said now.
       {:ok, rows} ->
-        {:ok, %{said_aloud: length(rows), target_thread: target_thread}}
+        already = Enum.count(rows, &Map.get(&1, :replayed, false))
+
+        {:ok,
+         %{
+           said_aloud: length(rows) - already,
+           already_there: already,
+           target_thread: target_thread
+         }}
 
       {:error, reason} ->
         {:error, aloud_refusal(reason, id)}
@@ -1322,7 +1331,8 @@ defmodule Aqua.Providers.Thread do
   before they approve it (`Prima.Operation`'s `describe`): each line by
   its author, an excerpt of its words and its files' names and sizes,
   and the chat it goes into (`Aqua.Aloud.selection/4`), refused as the
-  paste refuses. What it did, after: how many lines it pasted. Neither
+  paste refuses. What it did, after: how many lines it pasted, and how
+  many a paste sent again found already there. Neither
   reaches the tincture that asked, which is told only that it was
   approved.
   """
@@ -1349,8 +1359,15 @@ defmodule Aqua.Providers.Thread do
   end
 
   @spec described_aloud(Context.t(), map(), map()) :: {:ok, map()}
-  def described_aloud(_ctx, _args, %{said_aloud: count}),
-    do: {:ok, %{details: %{"pasted" => lines_said(count)}, kept: %{said_aloud: count}}}
+  def described_aloud(_ctx, _args, %{said_aloud: count} = answer) do
+    details =
+      case Map.get(answer, :already_there, 0) do
+        0 -> %{"pasted" => lines_said(count)}
+        there -> %{"pasted" => lines_said(count), "already there" => lines_said(there)}
+      end
+
+    {:ok, %{details: details, kept: %{said_aloud: count}}}
+  end
 
   defp lines_said(1), do: "1 line"
   defp lines_said(count), do: "#{count} lines"

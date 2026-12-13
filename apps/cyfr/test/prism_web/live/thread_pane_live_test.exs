@@ -365,7 +365,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
   # One paste has one identity, made from the line and the chat chosen:
   # a second press of the same Paste replays the first and lands nothing
   # more.
-  test "a Paste pressed twice lands the line once on the chat",
+  test "a Paste pressed twice lands the line once on the chat, and the second press says it is already there",
        %{conn: conn, user: user, athanor: athanor, here: here, thread: thread} do
     instance = Arca.Test.SuiteBoot.instance()
     {:ok, chat} = Sanctum.SharedThreads.create(instance, user.user_id, "Plans")
@@ -380,10 +380,12 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     pane = open_pane(conn, athanor, thread, %{"paste_to" => [room(chat.id, "Plans")]})
     paste = ~s([id$="-m-#{answer.id}"] details button[phx-click="paste"])
 
-    for _press <- 1..2 do
-      assert pane |> element(paste, "Paste to Plans") |> render_click() =~
-               "Pasted onto Plans — attributed to you."
-    end
+    assert pane |> element(paste, "Paste to Plans") |> render_click() =~
+             "Pasted onto Plans — attributed to you."
+
+    again = pane |> element(paste, "Paste to Plans") |> render_click()
+    assert again =~ "That line is already on Plans; nothing new was posted."
+    refute again =~ "Pasted onto"
 
     {:ok, said} = Sanctum.SharedThreads.messages(instance, user.user_id, chat.id)
     assert [_] = Enum.filter(said, &(&1.content == "They mean Friday."))
