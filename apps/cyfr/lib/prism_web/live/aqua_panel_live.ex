@@ -308,7 +308,8 @@ defmodule PrismWeb.AquaPanelLive do
   # ============================================================================
 
   # The list is read whether the panel is open or not; a panel the session
-  # left open is opened again, and a closed one reads today's count.
+  # left open is opened again, and a closed one reads today's count and,
+  # since the desk shows the list beside a closed panel, its people.
   defp restore(%{assigns: %{phase: :ready, kept: key}} = socket) do
     socket = read_external(socket)
 
@@ -324,7 +325,8 @@ defmodule PrismWeb.AquaPanelLive do
 
   defp restore(socket), do: socket
 
-  defp read_closed(socket), do: socket |> count_today() |> read_works() |> read_waits()
+  defp read_closed(socket),
+    do: socket |> count_today() |> read_works() |> read_waits() |> show_list(%{})
 
   defp remember(%{assigns: %{kept: key} = assigns} = socket) do
     kept = %{open: assigns.open, place: assigns.place}
@@ -397,7 +399,7 @@ defmodule PrismWeb.AquaPanelLive do
   # `ref`, or one naming no thread of theirs, on the thread on screen.
   # Whether a daily card waits is read when it opens.
   defp open_on(socket, ref) do
-    socket = socket |> assign(:open, true) |> read_people()
+    socket = show_list(socket, %{open: true})
 
     case own_thread(socket, ref) do
       nil -> show_screen(socket)
@@ -819,36 +821,33 @@ defmodule PrismWeb.AquaPanelLive do
 
   # The open shared threads the person sits in and did not archive, each
   # by its one name, pairs first, each with how many lines were posted
-  # after the person's read mark; and the people admitted to this CYFR,
-  # read under the person's own session. A list that cannot be read is
-  # said and the rows stay as they were; a reading that succeeds leaves
-  # what was said standing until the person dismisses it.
+  # after the person's read mark, read under the person's own session. A
+  # list that cannot be read is said and the rows stay as they were; a
+  # reading that succeeds leaves what was said standing until the person
+  # dismisses it.
   defp read_external(socket) do
     ctx = socket.assigns.context
 
-    socket =
-      case Sanctum.SharedThreads.listed(ctx.instance, ctx.user_id) do
-        {:ok, listings} ->
-          rows =
-            for %{archived: false} = listing <- listings do
-              %{
-                id: listing.id,
-                pair?: listing.with != nil,
-                label: listing.title,
-                unread: listing.unread || 0
-              }
-            end
-            |> Enum.sort_by(&{not &1.pair?, String.downcase(&1.label)})
+    case Sanctum.SharedThreads.listed(ctx.instance, ctx.user_id) do
+      {:ok, listings} ->
+        rows =
+          for %{archived: false} = listing <- listings do
+            %{
+              id: listing.id,
+              pair?: listing.with != nil,
+              label: listing.title,
+              unread: listing.unread || 0
+            }
+          end
+          |> Enum.sort_by(&{not &1.pair?, String.downcase(&1.label)})
 
-          socket |> assign(:externals, rows) |> keep_chats(rows) |> relabel(rows)
+        socket |> assign(:externals, rows) |> keep_chats(rows) |> relabel(rows)
 
-        {:error, reason} ->
-          socket
-          |> assign(:error, "Your shared threads could not be read: #{error_message(reason)}")
-          |> keep_chats([])
-      end
-
-    read_people(socket)
+      {:error, reason} ->
+        socket
+        |> assign(:error, "Your shared threads could not be read: #{error_message(reason)}")
+        |> keep_chats([])
+    end
   end
 
   # The chat picked takes its name from the rows just read: a name that
@@ -869,11 +868,15 @@ defmodule PrismWeb.AquaPanelLive do
   defp daily_name(_today, %Date{} = day), do: Threads.day_title(day)
   defp daily_name(_today, _day), do: nil
 
-  # The people the door admits, read whenever the list is shown (at each
-  # opening and each reading of the External rows), so a person admitted
-  # since shows without a reload; a read that fails says so and keeps no
-  # earlier list as if it were true.
-  defp read_people(socket) do
+  # The list shown with `changes`: the one place its headings, People
+  # among them, are made visible (the connect, an opening, Back in the
+  # hand, the end of a search or of All threads) or what People shows
+  # changes (a name typed, a press on a person no longer admitted). The
+  # people the door admits are read here, so the list shows them as they
+  # are now; a read that fails says so and keeps no earlier list as if it
+  # were true.
+  defp show_list(socket, changes) do
+    socket = assign(socket, changes)
     ctx = socket.assigns.context
 
     case Sanctum.SharedThreads.people_here(ctx.instance, ctx.user_id, socket.assigns.people_name) do
@@ -1149,7 +1152,7 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   # Back to the list, in the hand, where the pick took the sheet.
-  def handle_event("back", _params, socket), do: {:noreply, assign(socket, :showing, "list")}
+  def handle_event("back", _params, socket), do: {:noreply, show_list(socket, %{showing: "list"})}
 
   # An External thread's tab pressed: its chat or the person's Aqua.
   def handle_event("to", %{"to" => to}, %{assigns: %{external: %{}}} = socket)
@@ -1224,7 +1227,7 @@ defmodule PrismWeb.AquaPanelLive do
       # Drawn before their admission ended: the list is read again.
       {:error, {:shared_thread, :not_admitted}} ->
         {:noreply,
-         socket |> read_people() |> assign(:error, "That person is no longer listed here.")}
+         socket |> show_list(%{}) |> assign(:error, "That person is no longer listed here.")}
 
       {:error, reason} ->
         {:noreply, assign(socket, :error, "Could not open a pair: #{error_message(reason)}")}
@@ -1240,7 +1243,7 @@ defmodule PrismWeb.AquaPanelLive do
         text -> text
       end
 
-    {:noreply, socket |> assign(:people_name, name) |> read_people()}
+    {:noreply, show_list(socket, %{people_name: name})}
   end
 
   def handle_event("toggle_with_people", _params, socket) do
@@ -1269,7 +1272,7 @@ defmodule PrismWeb.AquaPanelLive do
   # The foot's control: every thread, unfiltered, or the list's headings
   # again.
   def handle_event("all_threads", _params, %{assigns: %{all: %{every: true}}} = socket),
-    do: {:noreply, assign(socket, :all, nil)}
+    do: {:noreply, show_list(socket, %{all: nil})}
 
   def handle_event("all_threads", _params, socket), do: {:noreply, show_all(socket, true)}
 
@@ -1277,7 +1280,7 @@ defmodule PrismWeb.AquaPanelLive do
   # again unless the foot's control or a tag holds the list open.
   def handle_event("search_threads", params, %{assigns: %{all: %{}}} = socket) do
     case {asked_title(params["title"]), socket.assigns.all} do
-      {nil, %{every: false, tag: nil}} -> {:noreply, assign(socket, :all, nil)}
+      {nil, %{every: false, tag: nil}} -> {:noreply, show_list(socket, %{all: nil})}
       {title, _all} -> {:noreply, change_all(socket, %{title: title})}
     end
   end
@@ -1339,7 +1342,7 @@ defmodule PrismWeb.AquaPanelLive do
   # picked as an External row is.
   def handle_event("choose_thread", %{"id" => id}, %{assigns: %{all: %{}}} = socket)
       when is_binary(id) do
-    socket = assign(socket, :all, nil)
+    socket = show_list(socket, %{all: nil})
 
     case own_thread(socket, id) do
       %{} = thread -> {:noreply, reach(socket, thread)}

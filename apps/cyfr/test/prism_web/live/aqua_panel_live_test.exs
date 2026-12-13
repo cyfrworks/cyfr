@@ -3853,6 +3853,34 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # The list is read where it is shown: Back from a chat shows a person
+    # admitted while the chat was open, and the return from All threads
+    # drops one whose admission ended while the list was away.
+    test "Back from a chat and the return from All threads show People as it is now",
+         %{conn: conn, team: team} do
+      n = System.unique_integer([:positive])
+      gone = test_user(%{name: "Gone #{n}"})
+      entry = Sanctum.Test.People.admit!(gone.user_id)
+      {panel, _html} = open_panel(desktop!(conn))
+      assert has_element?(panel, "#aqua-panel-people", "Gone #{n}")
+
+      panel |> element("#shared-thread-#{team.id} button") |> render_click()
+      external!(panel, team)
+      arrival = test_user(%{name: "Arrival #{n}"})
+      Sanctum.Test.People.admit!(arrival.user_id)
+      panel |> element("#aqua-panel-back") |> render_click()
+      assert has_element?(panel, "#aqua-panel-people", "Arrival #{n}")
+
+      panel |> element("#aqua-panel-all-threads") |> render_click()
+      refute has_element?(panel, "#aqua-panel-people")
+      {:ok, _removed} = Sanctum.Door.Store.remove(instance(), entry.id)
+      panel |> element("#aqua-panel-all-threads") |> render_click()
+      assert has_element?(panel, "#aqua-panel-people", "Arrival #{n}")
+      refute has_element?(panel, "#aqua-panel-people", "Gone #{n}")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # A cut list is no wall: where People is cut, a name typed finds
     # anyone the door admits past the cut, pressed like any other row.
     @tag timeout: 300_000
