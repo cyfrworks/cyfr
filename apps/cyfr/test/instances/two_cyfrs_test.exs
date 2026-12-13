@@ -204,7 +204,7 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
         token = session!(a, :a)
         twin_session!(token, b, :b)
         before = snapshot(b)
-        set = %{"action" => "set", "key" => @setting, "value" => "77"}
+        set = %{"action" => "set", "key" => @setting, "value" => "77", "revision" => revision(a)}
 
         for side <- if(first == :a, do: [:a, :b], else: [:b, :a]) do
           answer = settings(side, token, set)

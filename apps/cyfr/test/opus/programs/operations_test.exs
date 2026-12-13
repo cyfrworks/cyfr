@@ -381,7 +381,7 @@ defmodule Opus.Programs.OperationsTest do
        {:invalid_argument,
         "Name one program to refresh, or send all: true for every enabled one, not both"}}
 
-    for args <- [%{}, %{"name" => ""}, %{"all" => false}, %{"name" => "listed", "all" => true}] do
+    for args <- [%{}, %{"name" => ""}, %{"name" => "  "}, %{"all" => false}, %{"name" => "listed", "all" => true}] do
       assert {args, refused} ==
                {args, Operations.handle("programs", ctx, Map.put(args, "action", "refresh"))}
     end
