@@ -172,18 +172,19 @@ defmodule Aqua.RoomExcerpt do
     end
   end
 
-  # A found line past the bound, cut around its first match, so the words
-  # it was found for arrive whatever stands before them; a match within
-  # the bound's head is left to the plain cut.
+  # A found line past the bound, cut around its first match as the
+  # search found it (`Prima.TextMatch.match/2`), so the words it was found
+  # for arrive whatever stands before them; a match within the bound's
+  # head is left to the plain cut.
   defp around(line, _q) when byte_size(line) < @max_bytes, do: line
 
   defp around(line, q) do
     room = @max_bytes - 7
 
-    case Regex.run(~r/#{Regex.escape(q)}/iu, line, return: :index) do
-      [{at, len}] when at + len > @max_bytes - 3 ->
-        start = max(at - div(max(room - len, 0), 2), 0)
-        piece = line |> binary_part(start, min(room, byte_size(line) - start)) |> whole()
+    case Prima.TextMatch.match(line, q) do
+      {start, stop} when stop > @max_bytes - 3 ->
+        from = max(start - div(max(room - (stop - start), 0), 2), 0)
+        piece = line |> binary_part(from, min(room, byte_size(line) - from)) |> whole()
         "…" <> piece <> "…"
 
       _head_or_none ->

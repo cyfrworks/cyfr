@@ -1293,4 +1293,18 @@ defmodule Aqua.Providers.ThreadsTest do
     refute text =~ "Book the hall"
   end
 
+  test "a hit far into a long line shows its match in the spelling the search found it by",
+       %{me: me, other: other, thread: thread, turn: turn} do
+    say(other, thread, String.duplicate("x", 17_000) <> " İzmir")
+
+    assert {:ok, %{count: 1, text: text}} =
+             threads(
+               me,
+               %{"action" => "search", "thread" => thread.id, "q" => String.downcase("İzmir")},
+               turn
+             )
+
+    [_heading, line] = String.split(text, "\n", parts: 2)
+    assert String.contains?(line, "İzmir")
+  end
 end

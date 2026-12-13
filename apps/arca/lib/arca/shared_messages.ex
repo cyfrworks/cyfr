@@ -306,9 +306,10 @@ defmodule Arca.SharedMessages do
   @doc """
   The thread's lines whose text holds `needle`, newest first, at most
   `limit` (at most `max_page/0`), for `user_id` while the thread is open
-  and their seat in it active and not archived: a plain substring match
-  of the text folded to lower case by `String.downcase/1`, made here over
-  the lines read a page at a time, newest first, as
+  and their seat in it active and not archived: the one comparison
+  `Prima.TextMatch.match/2` makes, which the excerpt that shows a found
+  line cuts it by, made here over the lines read a page at a time,
+  newest first, as
   `Arca.ThreadStorage.search/3` scans an athanor's posts, so no character
   of `needle` is a pattern. Each page is one statement that reads the
   seat with the lines, so a removal, an archive or a close that committed
@@ -324,7 +325,7 @@ defmodule Arca.SharedMessages do
     limit = min(limit, @max_page)
 
     Arca.Repo.Errors.on_file(actor, "Arca.SharedMessages.search", fn ->
-      search_pages(thread_id, user_id, String.downcase(needle), limit, nil, [])
+      search_pages(thread_id, user_id, needle, limit, nil, [])
     end)
     |> decoded()
   end
@@ -360,7 +361,7 @@ defmodule Arca.SharedMessages do
     lines = Enum.filter(rows, &match?(%Message{}, &1))
 
     hits =
-      for line <- lines, String.contains?(String.downcase(line.content || ""), needle), do: line
+      for line <- lines, Prima.TextMatch.match(line.content || "", needle) != nil, do: line
 
     found = found ++ hits
 
