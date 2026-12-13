@@ -866,10 +866,12 @@ defmodule PrismWeb.VaultLive do
   defp share_done(socket, _tag, tool, args, answer),
     do: done(socket, String.replace(tool, "/", "."), args, answer)
 
-  # The yes or no of a revoke or a delete: the operation's words, and the
-  # facts its owner reads it would take now. A read the owner refuses asks
-  # nothing and says why.
+  # The yes or no of a revoke or a delete: the operation's words, the
+  # facts its owner reads it would take now, and the programs and
+  # connections that read the entry, read from their lists as it is asked.
+  # A read the owner refuses asks nothing and says why.
   defp ask_effect(socket, operation, id, event, label) do
+    socket = fetch_used_by(socket)
     entry = Enum.find(socket.assigns.entries, &(&1.id == id))
     %{title: title, sentence: sentence} = words = Sanctum.Catalog.words(operation)
 
