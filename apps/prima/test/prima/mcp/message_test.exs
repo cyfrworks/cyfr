@@ -461,7 +461,7 @@ defmodule Prima.MCP.MessageTest do
              }
     end
 
-    test "a proxied declaration is the same object, with the server's hints and no actions" do
+    test "a proxied declaration is the same object, the server's hints under MCP's names" do
       proxied = %{
         name: "docs:search",
         description: "Search",
@@ -473,7 +473,11 @@ defmodule Prima.MCP.MessageTest do
                "name" => "docs:search",
                "description" => "Search",
                "inputSchema" => %{"type" => "object"},
-               "annotations" => proxied.annotations
+               "annotations" => %{
+                 "readOnlyHint" => true,
+                 "destructiveHint" => false,
+                 "openWorldHint" => nil
+               }
              }
     end
   end

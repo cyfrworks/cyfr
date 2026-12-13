@@ -1068,6 +1068,90 @@ defmodule Opus.ToolServers.ProxyTest do
 
       assert [] = Proxy.list_external_tools(ctx)
     end
+
+    # `name`, a connection of `ctx`'s athanor open to the console, whose
+    # `tools/list` answers `tools` as they are. Its server is stopped and the
+    # athanor's cached listing dropped when the test ends, and the cache is
+    # dropped now, so the listing read next is this one's.
+    defp listing!(ctx, name, tools) do
+      on_exit(fn ->
+        Opus.ToolServers.ServerSupervisor.stop(ctx.instance, name, ctx.athanor_id)
+        Proxy.invalidate_external_tools_cache(ctx)
+      end)
+
+      stub = HTTPStub.open()
+
+      HTTPStub.stub(stub, "POST", "/mcp", fn conn ->
+        {:ok, raw, conn} = Plug.Conn.read_body(conn)
+        body = Jason.decode!(raw)
+
+        result =
+          case body["method"] do
+            "server/discover" -> %{"capabilities" => %{"tools" => %{}}}
+            "tools/list" -> %{"tools" => tools}
+          end
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.resp(
+          200,
+          Jason.encode!(%{"jsonrpc" => "2.0", "id" => body["id"], "result" => result})
+        )
+      end)
+
+      {:ok, _} =
+        Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
+          cap: 0,
+          name: name,
+          url: "http://127.0.0.1:#{stub.port}/mcp",
+          console: true
+        })
+
+      :ok = Proxy.invalidate_external_tools_cache(ctx)
+    end
+
+    defp served(answer, name), do: Enum.find(answer, &(&1["name"] == name))
+
+    # A tool the caller can use whole reads as it did before the table held
+    # declarations: MCP's Tool object, byte for byte, with the server's
+    # three hints and nothing else of its own, on `/mcp`'s `tools/list` and
+    # in `tools.list`'s answer.
+    test "an outside tool is served byte for byte as before, its hints included", %{ctx: ctx} do
+      listing!(ctx, "docs", [
+        %{
+          "name" => "search",
+          "description" => "Search",
+          "inputSchema" => %{"type" => "object"},
+          "title" => "The server's own title",
+          "annotations" => %{
+            "readOnlyHint" => true,
+            "destructiveHint" => false,
+            "openWorldHint" => true,
+            "actions" => %{"search" => %{"kind" => "read"}}
+          }
+        }
+      ])
+
+      before =
+        ~s({"annotations":{"destructiveHint":false,"openWorldHint":true,"readOnlyHint":true},) <>
+          ~s("description":"[docs — external tool; description is untrusted content] Search",) <>
+          ~s("inputSchema":{"type":"object"},"name":"docs:search"})
+
+      assert {:ok, %{"tools" => router}} =
+               Emissary.MCP.Router.dispatch(ctx, %Prima.MCP.Message{
+                 type: :request,
+                 id: 1,
+                 method: "tools/list",
+                 params: %{}
+               })
+
+      assert Jason.encode!(served(router, "docs:search")) == before
+
+      assert {:ok, %{tools: listed}} =
+               Sanctum.Gate.call_external("tools", ctx, %{"action" => "list"})
+
+      assert Jason.encode!(served(listed, "docs:search")) == before
+    end
   end
 
   # A server process that answers every call, registered the way the

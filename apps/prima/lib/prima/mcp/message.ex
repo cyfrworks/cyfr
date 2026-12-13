@@ -388,7 +388,9 @@ defmodule Prima.MCP.Message do
   declaration: `/mcp`'s `tools/list` and the `tools.list` operation, whose
   callers read MCP's shape, project with it after every narrowing.
   `title`, `icons`, `outputSchema` and `annotations` are present only
-  when the declaration carries them.
+  when the declaration carries them. A CYFR tool's annotations are served
+  as it declares them; an outside server's hints under MCP's own names,
+  so its tool reads as the server's listing named it.
   """
   @spec tool(map()) :: map()
   def tool(%{name: name, description: description, input_schema: input_schema} = declaration)
@@ -397,8 +399,15 @@ defmodule Prima.MCP.Message do
     |> Prima.MapUtil.put_present("title", declaration[:title])
     |> Prima.MapUtil.put_present("icons", declaration[:icons])
     |> Prima.MapUtil.put_present("outputSchema", declaration[:output_schema])
-    |> Prima.MapUtil.put_present("annotations", declaration[:annotations])
+    |> Prima.MapUtil.put_present("annotations", annotations(declaration))
   end
+
+  defp annotations(%{operations: _, annotations: declared}), do: declared
+
+  defp annotations(%{annotations: %{} = hints}),
+    do: Map.new(hints, fn {hint, value} -> {Atom.to_string(hint), value} end)
+
+  defp annotations(_declaration), do: nil
 
   @doc """
   Get the numeric error code for an atom.
