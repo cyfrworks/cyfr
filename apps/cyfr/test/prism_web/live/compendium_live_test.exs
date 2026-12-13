@@ -672,7 +672,10 @@ defmodule PrismWeb.CompendiumLiveTest do
     assert has_element?(view, ~s([data-receipt="r:acme.p7:1.0.0"]))
 
     for n <- 1..7 do
-      assert has_element?(view, ~s([data-receipt="r:acme.p#{n}:1.0.0"][phx-mounted*="phx:reveal"]))
+      assert has_element?(
+               view,
+               ~s([data-receipt="r:acme.p#{n}:1.0.0"][phx-mounted*="phx:reveal"])
+             )
     end
   end
 

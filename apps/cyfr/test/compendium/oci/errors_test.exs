@@ -104,7 +104,10 @@ defmodule Compendium.OCI.ErrorsTest do
       secret = Prima.CredentialShape.mint(:confirmation_secret)
       body = Jason.encode!(%{"errors" => [%{"message" => "unknown reference #{secret}"}]})
 
-      assert %Errors{reason: :invalid_request, message: "cyfr.run said:\nunknown reference [REDACTED]"} =
+      assert %Errors{
+               reason: :invalid_request,
+               message: "cyfr.run said:\nunknown reference [REDACTED]"
+             } =
                Errors.from_response(400, body, "cyfr.run")
     end
 
@@ -124,7 +127,10 @@ defmodule Compendium.OCI.ErrorsTest do
     test "a 409 carries the registry's words after CYFR's naming of it" do
       body = Jason.encode!(%{"errors" => [%{"message" => "CYFR: Removed bob.\nversion exists"}]})
 
-      assert %Errors{reason: :conflict, message: "cyfr.run said:\nCYFR: Removed bob.\nversion exists"} =
+      assert %Errors{
+               reason: :conflict,
+               message: "cyfr.run said:\nCYFR: Removed bob.\nversion exists"
+             } =
                Errors.from_response(409, body, "cyfr.run")
     end
 
