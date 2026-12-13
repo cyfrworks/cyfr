@@ -850,16 +850,31 @@ defmodule Sanctum.Vault do
 
   defp each_field_once(_params), do: :ok
 
+  # A rebind's destination names its methods and its paths, each a list
+  # or null for any: one left out is refused, never read as any, since a
+  # rebind replaces the destination whole and an omission would widen it.
   defp put_destination(changes, params) do
     case Map.fetch(params, :destination) do
       {:ok, destination} ->
         with {:ok, text} <- destination_text(destination),
+             :ok <- bounds_named(destination),
              do: {:ok, Map.put(changes, :destination, text)}
 
       :error ->
         {:ok, changes}
     end
   end
+
+  defp bounds_named(%{} = destination) when not is_struct(destination) do
+    keys = destination |> string_keys() |> Map.keys()
+
+    case Enum.find(["methods", "paths"], &(&1 not in keys)) do
+      nil -> :ok
+      omitted -> {:error, {:invalid_destination, {:omitted, omitted}}}
+    end
+  end
+
+  defp bounds_named(_other), do: :ok
 
   defp decode_destination(text) when is_binary(text) do
     case Prima.Json.decode(text) do

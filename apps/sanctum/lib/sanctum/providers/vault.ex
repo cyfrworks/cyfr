@@ -62,12 +62,18 @@ defmodule Sanctum.Providers.Vault do
            ),
            Arg.new("methods", {:array, Arg.new(nil, :string, enum: Prima.Destination.methods())},
              min: 1,
-             description: "HTTP methods admitted; any when absent"
+             nullable: true,
+             description:
+               "HTTP methods admitted; null for any; a rebind names it, a new entry " <>
+                 "admits any when absent"
            ),
            Arg.new("paths", {:array, Arg.new(nil, :string)},
              min: 1,
              max: Prima.Destination.max_entries(),
-             description: "Path prefixes admitted, each beginning with /; any when absent"
+             nullable: true,
+             description:
+               "Path prefixes admitted, each beginning with /; null for any; a rebind " <>
+                 "names it, a new entry admits any when absent"
            )
          ]},
         opts
@@ -750,6 +756,7 @@ defmodule Sanctum.Providers.Vault do
   defp destination_refusal({:invalid_list, field}), do: "#{field} is a list"
   defp destination_refusal({:empty, field}), do: "#{field}, when present, is not empty"
   defp destination_refusal({:too_many, field}), do: "#{field} names too many entries"
+  defp destination_refusal({:omitted, field}), do: "a rebind names #{field}: a list, or null for any"
   defp destination_refusal(_other), do: "it is outside the destination grammar"
 
   defp action_enum, do: Prima.Provider.action_enum(definition())

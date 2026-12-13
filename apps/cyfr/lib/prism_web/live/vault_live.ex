@@ -367,7 +367,7 @@ defmodule PrismWeb.VaultLive do
   def handle_event("rebind", %{"entry_id" => id} = params, socket) do
     args = %{
       "id" => id,
-      "destination" => SystemLayer.destination_params(params),
+      "destination" => rebind_destination(params),
       "disclose" => SystemLayer.disclose_param(params)
     }
 
@@ -704,6 +704,17 @@ defmodule PrismWeb.VaultLive do
 
       {:error, reason, socket} ->
         {:noreply, put_flash(socket, :error, "Not changed: #{fmt(reason)}")}
+    end
+  end
+
+  # A rebind names the destination's methods and paths: a field the person
+  # left empty on the form is any, sent as null; one the form did not
+  # send is left out, for the vault to refuse.
+  defp rebind_destination(params) do
+    for {field, key} <- [{"destination_methods", "methods"}, {"destination_paths", "paths"}],
+        is_map_key(params, field),
+        reduce: SystemLayer.destination_params(params) do
+      destination -> Map.put_new(destination, key, nil)
     end
   end
 
