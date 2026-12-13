@@ -231,13 +231,13 @@ defmodule Opus do
     with :ok <- Sanctum.ApiKey.admit_tool(ctx, {:reagent, reference}),
          {:ok, _worker} <- Dispatch.worker(reference),
          {:ok, %{authority: authority, stamp: stamp}} <-
-           Admission.root(ctx, reference, Keyword.take(opts, [:connection, :budget_id])) do
+           Admission.root(ctx, reference, Keyword.take(opts, [:connection])) do
       # A root holds no charge and no slot of its own budget: a hold or a
       # slot key the caller passes is discarded, so none can name
       # another dispatch's.
       exec_opts =
         opts
-        |> Keyword.drop([:budget_id, :charge, :held_invoke])
+        |> Keyword.drop([:charge, :held_invoke])
         |> Keyword.merge(
           authority: authority,
           activation_stamp: stamp,

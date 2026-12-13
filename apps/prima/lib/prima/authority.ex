@@ -185,8 +185,9 @@ defmodule Prima.Authority do
     * `:ceiling` (required) — the ceiling map the blob is clamped to (the
       shape `Prima.Limits.Ceiling.lowered/1` returns); the instance's platform
       ceiling in production.
-    * `:budget_id` — the id of an existing reservation the root budget
-      charges; a fresh id when absent.
+
+  The root budget's id is fresh: no caller names whose reservation it
+  charges.
   """
   @spec root(root_spec(), Blob.t(), keyword()) :: {:ok, t()} | {:error, root_error()}
   def root(spec, %Blob{} = blob, opts) when is_map(spec) and is_list(opts) do
@@ -205,8 +206,7 @@ defmodule Prima.Authority do
          resources: ingress,
          chain: [spec.source_ref],
          depth: 0,
-         budget:
-           Budget.new(source_node.limits.max_concurrent_tasks, Keyword.get(opts, :budget_id))
+         budget: Budget.new(source_node.limits.max_concurrent_tasks)
        }}
     end
   end

@@ -344,13 +344,11 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     end
   end
 
-  # A root holds no slot of another's budget: a slot key passed to its
-  # public entry is dropped, so a root whose admission is refused gives
-  # back nothing. The root names the other chain's budget (`:budget_id`, a
-  # resumed turn's) and its slot's key; its input names no canonical
-  # function, so its admission refuses it before any row is written.
-  test "a root started with another dispatch's held slot, whose admission is refused, leaves that slot held",
-       %{ctx: ctx, auth: auth} do
+  # A root names no budget: one minted for it is its own, so a root that
+  # names another chain's budget and slot runs under a reservation of its
+  # own, leaves the other's as it was, and gives back nothing of its slots.
+  test "a root that names another chain's budget and held slot runs under its own, that slot left held",
+       %{ctx: ctx, auth: auth, root_id: root_id} do
     start_supervised!({ScriptedWorker, ref: @scripted, script: [%{"content" => []}]})
     test = self()
 
@@ -367,15 +365,14 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     on_exit(fn -> Process.exit(holder, :kill) end)
     assert_receive :held
 
-    assert {:error, {:invalid_argument, _}} =
-             Opus.run_root(
-               ctx,
-               "#{@scripted}:1.0.0",
-               %{"function" => "not a function", "args" => %{}},
+    assert {:ok, _} =
+             Opus.run_root(ctx, "#{@scripted}:1.0.0", @call,
                budget_id: auth.budget.id,
                held_invoke: "chg_held"
              )
 
+    actor = Sanctum.Context.actor(ctx)
+    assert %{root_execution_id: ^root_id} = Arca.BudgetReservations.lookup(actor, auth.budget.id)
     assert Sanctum.TestContext.invoke_budget(auth).in_flight == 1
 
     assert {^holder, nil, _ref} =

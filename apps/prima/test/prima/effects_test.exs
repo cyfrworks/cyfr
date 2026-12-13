@@ -91,7 +91,7 @@ defmodule Prima.EffectsTest do
   ]
 
   # Who outside the identifier modules mints an identifier.
-  @id_minters [{Prima.Authority.Budget, {:new, 2}}, {Prima.Boot, {:mint, 0}}]
+  @id_minters [{Prima.Authority.Budget, {:new, 1}}, {Prima.Boot, {:mint, 0}}]
 
   @id_functions [
     {Prima.UUID7, :generate},

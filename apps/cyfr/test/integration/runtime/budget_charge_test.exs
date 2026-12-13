@@ -225,7 +225,8 @@ defmodule Cyfr.BudgetChargeTest do
     node = page!(2, [missing])
     budget = Budget.new(2)
 
-    # Another holder keeps one slot of the budget the root edge runs under.
+    # Another holder keeps a slot of a budget of its own: the root edge
+    # runs under a budget it was minted with, and holds no slot of it.
     holder =
       spawn(fn ->
         :ok =
@@ -245,7 +246,7 @@ defmodule Cyfr.BudgetChargeTest do
     assert_receive :held
 
     assert {:error, {:not_found, {:entry, ^missing}}} =
-             Opus.run_root_edge(ctx, node, "#{missing}:0.1.0", Probe.echo(), budget_id: budget.id)
+             Opus.run_root_edge(ctx, node, "#{missing}:0.1.0", Probe.echo(), [])
 
     assert in_flight(budget) == 1
 
@@ -279,7 +280,7 @@ defmodule Cyfr.BudgetChargeTest do
 
     assert reservation.cap == cap
 
-    {CallerHost.current!(ctx.athanor_id, root_id), Budget.new(cap, reservation.id), task}
+    {CallerHost.current!(ctx.athanor_id, root_id), %Budget{id: reservation.id, cap: cap}, task}
   end
 
   # A published page whose manifest gives its root a budget of `cap`, with

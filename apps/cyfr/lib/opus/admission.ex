@@ -88,9 +88,7 @@ defmodule Opus.Admission do
   the platform ceiling. Answers the authority and the stamp a root row
   records beside it, the graph and its digest.
 
-  Options: `:budget_id`, the reservation the authority's budget names (a
-  turn resumed or taken over charges the one it was admitted with), and
-  `:connection`, the vault entry the run uses, which must be one of the
+  Options: `:connection`, the vault entry the run uses, which must be one of the
   person's own entries (`connection/2`), refused
   `{:error, :connection_not_granted}` before anything else is read.
 
@@ -116,8 +114,7 @@ defmodule Opus.Admission do
            ),
          {:ok, authority} <-
            Authority.root(%{source_ref: name_ref, activation: running.graph}, blob,
-             ceiling: Sanctum.Policy.Ceiling.platform_ceiling(),
-             budget_id: Keyword.get(opts, :budget_id)
+             ceiling: Sanctum.Policy.Ceiling.platform_ceiling()
            ) do
       {:ok,
        %{
@@ -174,7 +171,7 @@ defmodule Opus.Admission do
   @spec root_edge(Context.t(), String.t(), String.t(), keyword()) ::
           {:ok, %{root: root(), decision: child_decision()}} | {:error, term()}
   def root_edge(%Context{} = ctx, source_ref, reference, opts) do
-    with {:ok, root} <- root(ctx, source_ref, Keyword.take(opts, [:budget_id])),
+    with {:ok, root} <- root(ctx, source_ref),
          {:ok, decision} <-
            step_invoke(root.authority, reference, Keyword.get(opts, :need),
              ctx: ctx,
