@@ -347,6 +347,84 @@ defmodule Arca.WorkspaceStateTest do
       {:ok, _} = Arca.ThreadStorage.update_message(a, f.id, %{status: "error"})
       assert state(a, w) == "error"
     end
+
+    test "a declared restore ends a paused turn as every ending is recorded: the room reads " <>
+           "Error, as its report says, and the nudge reads the same",
+         %{actor: a, w: w, t: t} do
+      pause!(a, t)
+      assert state(a, w) == "stopped"
+
+      {:ok, change} = restore!(a)
+      assert t.id in change.uncertain_turn_ids
+      assert {turn(a, t).status, turn(a, t).ended_as} == {"uncertain", "error"}
+      assert {state(a, w), rule(a, w)} == {"error", "error"}
+      assert [%{snapshot: %{"outcome" => "error"}}] = reports(a)
+      {:ok, view} = TurnStorage.nudge_view(a, w.id, 1)
+      assert view.state == "error"
+    end
+
+    test "a declared restore ends a paused turn that had reported: the room still reads Done",
+         %{actor: a, w: w, t: t} do
+      {:ok, _} = report(a, t)
+      pause!(a, t)
+      assert state(a, w) == "stopped"
+
+      {:ok, _} = restore!(a)
+      assert {state(a, w), rule(a, w)} == {"done", "done"}
+      assert [%{snapshot: %{"outcome" => "done"}}] = reports(a)
+      {:ok, view} = TurnStorage.nudge_view(a, w.id, 1)
+      assert view.state == "done"
+    end
+
+    test "a row a turn appends that asks a crew member waits for its answer: the room reads " <>
+           "Working",
+         %{actor: a, w: w, t: t} do
+      {:ok, _} = report(a, t)
+      assert state(a, w) == "done"
+
+      {:ok, _} =
+        TurnStorage.append_turn_row(a, t.id, %{
+          author: "aqua",
+          addressee: "planner",
+          content: "plan",
+          status: "pending",
+          fence: t.fence
+        })
+
+      assert {state(a, w), rule(a, w)} == {"open", "open"}
+    end
+
+    test "a paused crew member's thread renamed leaves its request waiting on no pause: the " <>
+           "room reads Working",
+         %{actor: a, w: w, t: t} do
+      {_, c} = ask!(a, w)
+      pause!(a, start!(a, c))
+      finish!(a, t)
+      assert state(a, w) == "stopped"
+
+      {:ok, _} = Arca.ThreadStorage.update(a, c.thread_id, %{agent: "editor"})
+      assert {state(a, w), rule(a, w)} == {"open", "open"}
+    end
+  end
+
+  # A declared restore of the server, marked by the platform first.
+  defp restore!(a) do
+    {:ok, _} = Arca.SecurityTransitions.mark_restore(Arca.Test.Actor.platform(), :none)
+    Arca.SecurityTransitions.restore(a.instance, slot: :none)
+  end
+
+  # The state the one rule reads now, under the room's lock, never the
+  # stored copy.
+  defp rule(a, w) do
+    {:ok, read} =
+      Arca.Repo.locking_transaction(fn ->
+        TurnStorage.state!(
+          a,
+          Arca.Repo.get_by!(Arca.Schemas.Thread, id: w.id, athanor_id: a.athanor_id)
+        )
+      end)
+
+    read
   end
 
   defp archived(a, w) do

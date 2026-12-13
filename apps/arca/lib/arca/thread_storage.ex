@@ -545,7 +545,10 @@ defmodule Arca.ThreadStorage do
 
   @doc """
   Update a thread's title, agent, turn cursor or last
-  activity.
+  activity. A crew member's thread's agent is what its room's state reads
+  of it (a request waits on its member's pause), so a write that moves
+  it takes the athanor's row before the thread's and reads the room's
+  state again in the same transaction.
   """
   @spec update(Prima.Actor.t(), String.t(), map()) ::
           {:ok, map()}
@@ -557,20 +560,39 @@ defmodule Arca.ThreadStorage do
              | {:invalid, map()}}
   def update(%Prima.Actor{athanor_id: athanor_id} = actor, id, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) and is_map(attrs) do
-    Arca.Repo.Errors.on_file(actor, "ThreadStorage.update", fn ->
-      with {:ok, thread} <- thread_row(actor, id) do
-        attrs =
-          attrs
-          |> Map.take([:title, :agent, :turn_seq, :last_message_at])
+    attrs = Map.take(attrs, [:title, :agent, :turn_seq, :last_message_at])
 
-        with {:ok, updated} <- thread |> Thread.changeset(attrs) |> Repo.update(),
-             do: {:ok, noted(updated, actor)}
-      end
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.update", fn ->
+      Repo.locking_transaction(fn ->
+        with {:ok, thread} <- thread_row(actor, id),
+             {:ok, thread} <- member_moves(actor, thread, attrs),
+             {:ok, updated} <- thread |> Thread.changeset(attrs) |> Repo.update() do
+          if updated.agent != thread.agent,
+            do: :ok = Arca.TurnStorage.settle_state!(actor, updated.id)
+
+          noted(updated, actor)
+        else
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
     end)
     |> Arca.Data.project()
   end
 
   def update(%Prima.Actor{}, _id, _attrs), do: {:error, :no_athanor}
+
+  # A crew member's thread whose agent the write moves: the athanor's row
+  # taken first, then the thread's read again under it, the order
+  # `lock_threads!/2` states. A thread's kind never changes, so it is read
+  # unlocked.
+  # arca:db-raise-ok inside the caller's transaction
+  defp member_moves(actor, %Thread{kind: "crew", agent: agent} = thread, %{agent: moved})
+       when moved != agent do
+    lock_athanor(actor)
+    thread_row(actor, thread.id)
+  end
+
+  defp member_moves(_actor, %Thread{} = thread, _attrs), do: {:ok, thread}
 
   @doc """
   Name the workspace thread `workspace_id`'s canvas, its title, its tags

@@ -1823,6 +1823,24 @@ defmodule Arca.TurnStorage do
   end
 
   @doc false
+  # The turns a declared restore ended `uncertain` in its own transaction
+  # (`Arca.SecurityTransitions.restore/2`), each recorded as every turn's
+  # end records it (`ended_work!/5`): a workspace thread's own turn that
+  # had not reported ends its work in `error` and tells the daily thread,
+  # and its room's state is read again. An in-transaction helper.
+  @spec restored!(Prima.Instance.t(), [String.t()]) :: :ok
+  # arca:db-raise-ok inside the caller's transaction
+  # arca:unscoped-ok a declared restore records the endings of every open turn of the server.
+  def restored!(%Prima.Instance{} = instance, turn_ids) when is_list(turn_ids) do
+    from(t in Turn, where: t.id in ^turn_ids, order_by: [asc: t.id])
+    |> Arca.Repo.all()
+    |> Enum.each(fn %Turn{athanor_id: athanor_id} = turn ->
+      :ok =
+        ended_work!(Prima.Actor.in_athanor(instance, athanor_id), turn, "uncertain", %{}, :reply)
+    end)
+  end
+
+  @doc false
   # The workspace thread's state as the one rule reads it now, under the
   # caller's locks, never its stored copy: what a guard asks (the
   # archive's, `Arca.ThreadStorage.archive/2`). An in-transaction helper.
@@ -2760,7 +2778,9 @@ defmodule Arca.TurnStorage do
   These rows are part of what the next request reads, so a runner whose
   fence has moved must not be able to add one: a superseded loop appending
   a compaction would change the projection its successor is working from.
-  A turn that is over takes no row (`{:error, :not_open}`).
+  A turn that is over takes no row (`{:error, :not_open}`). A row may be
+  one the room's state is read from (a request it asks a crew member,
+  waiting), so the state is read again in the same transaction.
   """
   @spec append_turn_row(Prima.Actor.t(), String.t(), map()) ::
           {:ok, map()} | {:error, term()}
@@ -2770,13 +2790,18 @@ defmodule Arca.TurnStorage do
       with_seq_retry(fn ->
         Arca.Repo.locking_transaction(fn ->
           turn = open!(own!(athanor_id, turn_id, attrs))
+          work_lock!(actor, turn)
           thread = thread!(athanor_id, turn.thread_id)
 
-          Arca.ThreadStorage.insert_message!(
-            actor,
-            thread,
-            attrs |> Map.drop([:fence]) |> Map.merge(%{turn_id: turn.id, sent_by: turn.agent})
-          )
+          row =
+            Arca.ThreadStorage.insert_message!(
+              actor,
+              thread,
+              attrs |> Map.drop([:fence]) |> Map.merge(%{turn_id: turn.id, sent_by: turn.agent})
+            )
+
+          settled!(actor, turn.thread_id)
+          row
         end)
       end)
     end)
@@ -6612,7 +6637,8 @@ defmodule Arca.TurnStorage do
   # (`new_work!/2`), takes a second thread row, so it takes the athanor's
   # row after its turn and before any thread row: the order
   # `Arca.ThreadStorage.lock_threads!/2` states. Its callers are those
-  # writes alone, a skip, a turn's end, its cancel and its set-downs (an
+  # writes alone, a skip, a turn's end, its cancel, its set-downs and a
+  # row it appends (an
   # acceptance that opens or steers a turn there takes `work_rows!/2`);
   # any other write of a turn takes no second
   # thread row and no athanor lock, nor does a write of a turn that is
