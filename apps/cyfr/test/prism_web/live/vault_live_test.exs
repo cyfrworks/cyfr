@@ -2333,7 +2333,7 @@ defmodule PrismWeb.VaultLiveTest do
       [first, _second] =
         for chat <- [traders, buyers] do
           share = share!(terry, market, %{"audience" => "thread", "thread_id" => chat.id})
-          {:ok, %{ended: false}} = Sanctum.SharedThreads.leave(instance, owner, chat.id)
+          {:ok, %{ended: false}} = Sanctum.SharedThreads.leave(instance, owner, chat.id, false)
           share
         end
 
@@ -3335,7 +3335,12 @@ defmodule PrismWeb.VaultLiveTest do
       share = share!(owner, key, %{"audience" => "everyone"})
 
       {:ok, %{ended: false}} =
-        Sanctum.SharedThreads.leave(Arca.Test.SuiteBoot.instance(), owner.user.user_id, chat.id)
+        Sanctum.SharedThreads.leave(
+          Arca.Test.SuiteBoot.instance(),
+          owner.user.user_id,
+          chat.id,
+          false
+        )
 
       args = %{
         "share_id" => share.id,
@@ -3419,7 +3424,7 @@ defmodule PrismWeb.VaultLiveTest do
       share = share!(terry, market, %{"audience" => "thread", "thread_id" => traders.id})
 
       {:ok, %{ended: false}} =
-        Sanctum.SharedThreads.leave(instance, terry.user.user_id, traders.id)
+        Sanctum.SharedThreads.leave(instance, terry.user.user_id, traders.id, false)
 
       {view, _} = vault!(terry)
       selected = texts(view, by_you(share) <> " select[name=audience] option[selected]")
