@@ -69,7 +69,9 @@ var logListCmd = &cobra.Command{
 		}
 
 		logs, _ := result["logs"].([]any)
-		headers := []string{"id", "tool", "action", "status", "duration_ms", "timestamp"}
+		// The call id is what log get reads, the request id what correlate
+		// reads: a row shows both.
+		headers := []string{"id", "request_id", "tool", "action", "status", "duration_ms", "timestamp"}
 		rows := make([]map[string]string, 0, len(logs))
 		for _, entry := range logs {
 			m, ok := entry.(map[string]any)
