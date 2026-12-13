@@ -758,9 +758,10 @@ defmodule PrismWeb.SharedThreadLive do
           </div>
         </div>
 
-        <%!-- One line each at every width, not wrapping: the chat below
+        <%!-- One line at every width, not wrapping: the chat below
       follows its newest post through a narrowing only while this
-      header's height holds. --%>
+      header's height holds. Its note shows only while the switch is
+      pointed at or focused, adding no height at rest. --%>
         <button
           :if={@thread != nil and is_nil(@gone)}
           type="button"
@@ -769,7 +770,7 @@ defmodule PrismWeb.SharedThreadLive do
           aria-checked={to_string(tell_aqua?(assigns))}
           phx-click="tell_aqua"
           class={[
-            "truncate whitespace-nowrap rounded px-2 py-0.5 text-xs",
+            "peer truncate whitespace-nowrap rounded px-2 py-0.5 text-xs",
             if(tell_aqua?(assigns),
               do: "bg-blue-600 text-white",
               else: "border border-gray-700 text-gray-400 hover:bg-gray-800"
@@ -781,7 +782,7 @@ defmodule PrismWeb.SharedThreadLive do
         <p
           :if={@thread != nil and is_nil(@gone)}
           id="shared-tell-aqua-note"
-          class="truncate whitespace-nowrap text-xs text-gray-500"
+          class="hidden truncate whitespace-nowrap text-xs text-gray-500 peer-hover:block peer-focus:block"
         >
           A state change is a card's or the canvas's data changing; Aqua gets CYFR's note, never anyone's words.
         </p>
@@ -915,7 +916,7 @@ defmodule PrismWeb.SharedThreadLive do
           :if={@thread != nil and is_nil(@gone) and not pair?(@thread)}
           id="shared-add"
           phx-submit="add"
-          class="flex gap-2"
+          class="peer flex gap-2"
         >
           <input
             type="text"
@@ -935,7 +936,7 @@ defmodule PrismWeb.SharedThreadLive do
         <p
           :if={@thread != nil and is_nil(@gone) and not pair?(@thread)}
           id="shared-add-note"
-          class="text-xs text-gray-500"
+          class="hidden text-xs text-gray-500 peer-focus-within:block"
         >
           Someone you add can open the tinctures shared with this chat.
         </p>
