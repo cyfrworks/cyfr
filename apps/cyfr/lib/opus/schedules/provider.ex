@@ -610,7 +610,8 @@ defmodule Opus.Schedules.Provider do
             {:ok, deleted} ->
               Opus.Schedules.Scheduler.remove(ctx.instance, schedule.id)
               Changes.removed(Sanctum.Context.actor(ctx), deleted)
-              {:ok, %{deleted: true, schedule_id: schedule.id, name: schedule.name}}
+              # The row as the deleting write found it under its lock.
+              {:ok, %{deleted: true, schedule_id: deleted.id, name: deleted.name}}
 
             {:error, reason} ->
               store_refusal(reason, id)
