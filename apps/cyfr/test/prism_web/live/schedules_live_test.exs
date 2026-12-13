@@ -611,8 +611,10 @@ defmodule PrismWeb.SchedulesLiveTest do
       |> form("#missed-#{id}", %{"missed_runs" => "catch_up", "catch_up_limit" => ""})
       |> render_submit()
 
+      # Refused in the owner's words for a catch-up with no limit, never
+      # in the declaration's words about a field's type.
       flash = :sys.get_state(view.pid).socket.assigns.flash
-      assert flash["error"], inspect(flash)
+      assert flash["error"] =~ "needs a catch_up_limit of 1 to", inspect(flash)
       refute flash["info"] == "Missed runs saved"
       assert {:ok, %{missed_runs: "catch_up", catch_up_limit: 4}} = schedule(ctx, params)
     end
