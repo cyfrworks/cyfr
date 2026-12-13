@@ -26,6 +26,10 @@ defmodule Sanctum.Authority do
       on what is in flight; the count on this node is a pre-check.
     * The charge rows held against that reservation, one per child or
       call under a chain's attempt, which nothing above this module names.
+      No caller names who owns a place: a charge's id, its holder, the
+      hold an admission stamps, a slot's key and a budget's id are minted
+      here or in Opus from the admitted attempt and its authority, or
+      checked by the store in the transaction that takes or admits them.
   """
 
   alias Prima.Authority
