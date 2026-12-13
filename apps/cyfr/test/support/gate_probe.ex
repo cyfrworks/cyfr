@@ -324,9 +324,10 @@ end
 defmodule Sanctum.Gate.Probe.Refusing do
   @moduledoc """
   Refuses from inside its handler, in the vocabulary the gate refuses in:
-  an argument the handler judged (`invalid`) and a permission the handler
-  checked (`forbidden`) — so a test can tell the tool's own refusal from
-  the gate's refusal of the same class. `n` is a declared integer, for the
+  an argument the handler judged (`invalid`), a permission the handler
+  checked (`forbidden`) and a service it could not reach (`unavailable`)
+  — so a test can tell the tool's own refusal from the gate's refusal of
+  the same class, and one class of the tool's own from another. `n` is a declared integer, for the
   gate's own argument refusal.
   """
   @behaviour Prima.Provider
@@ -340,7 +341,7 @@ defmodule Sanctum.Gate.Probe.Refusing do
   def tools do
     [
       Operation.tool(
-        for action <- ~w(invalid forbidden) do
+        for action <- ~w(invalid forbidden unavailable) do
           Operation.new(
             "refusing_probe",
             action,
@@ -362,4 +363,6 @@ defmodule Sanctum.Gate.Probe.Refusing do
 
   def handle(_tool, _ctx, %{"action" => "forbidden"}),
     do: {:error, {:missing_permission, :admin}}
+
+  def handle(_tool, _ctx, %{"action" => "unavailable"}), do: {:error, :unavailable}
 end
