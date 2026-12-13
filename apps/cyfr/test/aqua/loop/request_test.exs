@@ -66,6 +66,14 @@ defmodule Aqua.Loop.RequestTest do
     end
   end
 
+  # A brought scroll may live under a folder of another name: the path is
+  # promised for the scroll skill_create writes, never for every scroll.
+  test "a model offered skill_create is told the path it writes, and no path for every scroll" do
+    tool = sent(~w(aqua.skill_create aqua.skill_get), "aqua")
+    assert tool["description"] =~ "skill_create writes aqua/scrolls/<pack>/skills/<scroll>/SKILL.md"
+    refute tool["description"] =~ "each named '<pack>:<scroll>' and written at"
+  end
+
   test "tools come from the offered set: a tool per offered action, its enum those, and no approval said" do
     tools = ~w(files.read files.write notes.read notes.keep browser.open native_search)
 
