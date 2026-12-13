@@ -956,7 +956,9 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       endpoint = Task.async(fn -> invoke!(frame, reference) end)
       assert_receive {:scripted_probe, player, execution_id}, @answer_ms
 
-      {:ok, _revoked} = Sanctum.Shares.revoke(source, share.id, Map.take(share, [:audience, :thread_id]))
+      {:ok, _revoked} =
+        Sanctum.Shares.revoke(source, share.id, Map.take(share, [:audience, :thread_id]))
+
       conn = Task.await(endpoint, @answer_ms)
       send(player, :continue)
 

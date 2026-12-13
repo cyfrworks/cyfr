@@ -624,7 +624,8 @@ defmodule Opus.TinctureTest do
       worker!([%{"answer" => 1}])
       visit = framed(alice, terry, share, "tinc-shared")
 
-      {:ok, _revoked} = Sanctum.Shares.revoke(terry, share.id, Map.take(share, [:audience, :thread_id]))
+      {:ok, _revoked} =
+        Sanctum.Shares.revoke(terry, share.id, Map.take(share, [:audience, :thread_id]))
 
       assert {:error, %Prima.Refusal{class: :not_found}} =
                Opus.Tincture.invoke(visit, args("tinc-shared"))
