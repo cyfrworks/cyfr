@@ -400,7 +400,11 @@ type Destroy struct {
 
 // Destroys holds each operation that declares what it destroys, by
 // tool.action.
-var Destroys = map[string]Destroy{}
+var Destroys = map[string]Destroy{
+	"entry.reset":             {Arg: "reference", Sentence: "Its copy is replaced by the version CYFR ships, and every edit made to it is lost.", Labels: map[string]string{"replaced": "Replaced"}},
+	"registry.members_remove": {Arg: "target_personal_slug", Sentence: "They stop being a member of the namespace, and every push token they made for it is revoked.", Labels: map[string]string{"namespace": "Namespace", "removed": "Removed member"}},
+	"registry.tokens_revoke":  {Arg: "token_id", Sentence: "Anything publishing with it to its namespace stops being able to. If it is the token this CYFR holds, sync your push tokens again afterwards.", Labels: map[string]string{"namespace": "Namespace", "revoked": "Revoked token"}},
+}
 
 // AquaCreateArgs carries arguments for aqua.create.
 type AquaCreateArgs struct {
@@ -1580,6 +1584,8 @@ type EntryDeleteArgsShown struct {
 	Registrations []string `json:"registrations"`
 	// Whether it said the standing answers are forgotten.
 	Answers bool `json:"answers"`
+	// The shares digest it answered, when it named a tincture's shares (absent: it showed none). The removal is refused as changed unless the shares stand exactly as shown.
+	Shares Field[string] `json:"shares,omitzero"`
 }
 
 // UnmarshalJSON refuses unknown fields and preserves required presence.

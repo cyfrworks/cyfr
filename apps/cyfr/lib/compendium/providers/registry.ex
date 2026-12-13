@@ -150,7 +150,15 @@ defmodule Compendium.Providers.Registry do
           kind: :destructive,
           consent: :interactive,
           planes: [:external, :in_chain],
-          permission: :entry_manage
+          permission: :entry_manage,
+          destroys: "token_id",
+          words: %{
+            title: "Revoke the push token",
+            sentence:
+              "Anything publishing with it to its namespace stops being able to. If it is the " <>
+                "token this CYFR holds, sync your push tokens again afterwards.",
+            labels: %{"revoked" => "Revoked token", "namespace" => "Namespace"}
+          }
         ),
         Operation.new(
           "registry",
@@ -230,7 +238,18 @@ defmodule Compendium.Providers.Registry do
           kind: :destructive,
           consent: :interactive,
           planes: [:external],
-          permission: :entry_manage
+          permission: :entry_manage,
+          destroys: "target_personal_slug",
+          # The registry revokes the removed member's push tokens for the
+          # namespace in the removal's own transaction
+          # (`Compendium.Registry.Client.remove_member/3`).
+          words: %{
+            title: "Remove the member",
+            sentence:
+              "They stop being a member of the namespace, and every push token they made for " <>
+                "it is revoked.",
+            labels: %{"removed" => "Removed member", "namespace" => "Namespace"}
+          }
         ),
         Operation.new(
           "registry",
@@ -292,9 +311,17 @@ defmodule Compendium.Providers.Registry do
                 "Whether the person ticked the report sheet's three acknowledgements; a dmca report is refused without it, and no other category carries it"
             )
           ],
+          # Filed by a person from their own signed-in session alone. What
+          # each kind of context gets: a session (`auth_method: :session`)
+          # files it; a paired device is admitted by the interactive class
+          # and refused by the handler (`session_only/1`); an API key, a
+          # schedule, a webhook, a tincture, the system and an anonymous
+          # call are refused by the interactive class; a chain is refused
+          # by the external plane; and no tincture may request it
+          # (`Compendium.Tincture.Rules.request_operation/1`).
           kind: :external,
           consent: :interactive,
-          planes: [:external, :in_chain]
+          planes: [:external]
         ),
         Operation.new(
           "registry",
@@ -429,7 +456,8 @@ defmodule Compendium.Providers.Registry do
     target_entry_ref = Map.get(args, "target_entry_ref")
     details = Map.get(args, "details", "")
 
-    with :ok <- ensure_present(category, "category"),
+    with :ok <- session_only(ctx),
+         :ok <- ensure_present(category, "category"),
          :ok <- ensure_present(details, "details"),
          :ok <- ensure_target(target_namespace, target_entry_ref),
          {:ok, attested} <- statement(category, Map.get(args, "attestations_signed")),
@@ -655,6 +683,25 @@ defmodule Compendium.Providers.Registry do
   # Abuse-report helpers
   # ============================================================================
 
+  # A report speaks for the person: their own signed-in session files it
+  # from the screen. A paired device, which the interactive class admits,
+  # does not; nor does an Aqua turn or a schedule, whose context carries
+  # the person's session (`Sanctum.Tenancy.continuation/5`) but comes in by
+  # its own door (`Prima.Via`), which the console's call never does: it
+  # stamps `screen` on whatever context it holds (`PrismWeb.Ops`).
+  defp session_only(%Context{auth_method: :session, via: :screen}), do: :ok
+
+  defp session_only(%Context{}),
+    do:
+      {:error,
+       %Prima.Refusal{
+         class: :forbidden,
+         reason: :session_required,
+         message:
+           "A report is filed from your own signed-in session on CYFR, never from a paired " <>
+             "device, a key or a run."
+       }}
+
   defp ensure_present(value, _field) when is_binary(value) and value != "", do: :ok
   defp ensure_present(_, field), do: {:error, {:invalid_argument, "'#{field}' is required"}}
 
@@ -797,7 +844,7 @@ defmodule Compendium.Providers.Registry do
        }) do
     with {:ok, bearer} <- Shared.namespace_bearer(ctx, slug),
          :ok <- Compendium.Registry.Client.revoke_token(slug, token_id, bearer) do
-      {:ok, %{revoked: token_id}}
+      {:ok, %{revoked: token_id, namespace: slug}}
     else
       {:error, err} -> refuse(err)
     end
@@ -838,7 +885,7 @@ defmodule Compendium.Providers.Registry do
        }) do
     with {:ok, bearer} <- Shared.namespace_bearer(ctx, slug),
          :ok <- Compendium.Registry.Client.remove_member(slug, target, bearer) do
-      {:ok, %{removed: target}}
+      {:ok, %{removed: target, namespace: slug}}
     else
       {:error, err} -> refuse(err)
     end

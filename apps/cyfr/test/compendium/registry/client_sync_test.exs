@@ -184,16 +184,32 @@ defmodule Compendium.Registry.ClientSyncTest do
   defp case_failure(vector) do
     stub = HTTPStub.open()
 
+    host = "127.0.0.1:#{stub.port}"
+
     got =
-      Prima.Test.Env.with_app_env(:cyfr, :registry_url, "127.0.0.1:#{stub.port}", fn ->
+      Prima.Test.Env.with_app_env(:cyfr, :registry_url, host, fn ->
         entry_case(vector, stub)
       end)
 
-    unless got == vector["result"],
+    unless registry_words(got, host) == vector["result"],
       do: "returned #{inspect(got)}, want #{inspect(vector["result"])}"
   rescue
     error -> Exception.message(error)
   end
+
+  # A result's message as the vector pins it: the registry's own words.
+  # CYFR carries them after its naming of the registry, on a line of their
+  # own (`Prima.Refusal.said/2`), which is CYFR's side alone.
+  defp registry_words(%{"message" => line} = result, host) when is_binary(line) do
+    said = host <> " said:"
+
+    case Prima.Refusal.words(line) do
+      {^said, words} -> %{result | "message" => words}
+      _not_carried -> result
+    end
+  end
+
+  defp registry_words(result, _host), do: result
 
   # A case with no call is only the registry's: CYFR never sends its
   # request, and reads its answer as any call's.

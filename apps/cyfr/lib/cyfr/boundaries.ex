@@ -437,8 +437,8 @@ defmodule Cyfr.Boundaries do
       allow: ~w(
         Sanctum Sanctum.Caller Sanctum.Catalog Sanctum.Consent Sanctum.Context Sanctum.Egress
         Sanctum.Network Sanctum.Namespace Sanctum.Provisioning Sanctum.Refusals
-        Sanctum.RegistryCredentials Sanctum.SharedThreads Sanctum.SignIn Sanctum.Streams
-        Sanctum.TinctureAccess Sanctum.TinctureAuth Sanctum.Webhook
+        Sanctum.RegistryCredentials Sanctum.SharedThreads Sanctum.Shares Sanctum.SignIn
+        Sanctum.Streams Sanctum.TinctureAccess Sanctum.TinctureAuth Sanctum.Webhook
       ),
       reason:
         "`Sanctum.Provisioning` is the first-need hook and the half of filling an " <>
@@ -455,7 +455,9 @@ defmodule Cyfr.Boundaries do
           "before the answer's tokens are stored. " <>
           "A person's uninstall of an entry's last version names its webhooks " <>
           "before they confirm (`Sanctum.Webhook.for_entry/2`) and disables them " <>
-          "(`Sanctum.Webhook.disable_for_entry/3`). " <>
+          "(`Sanctum.Webhook.disable_for_entry/3`), and a tincture's shares the same way " <>
+          "(`Sanctum.Shares.of_tincture/3`, `Sanctum.Shares.revoke_tincture/4`), and " <>
+          "announces a share its row's delete revoked (`Sanctum.Shares.revoked_with_tincture/2`). " <>
           "`Sanctum.TinctureAuth` is a canvas activation's spend of the validation " <>
           "credential its trial ran under (`consume_validation/3`, from " <>
           "`Compendium.Canvas`), and nothing else of the frame credentials: the shell " <>
@@ -2157,7 +2159,16 @@ defmodule Cyfr.Boundaries do
       retire_elsewhere: 1,
       token_hash: 1
     ],
-    "Sanctum.Shares" => [announce_each: 4, chats: 1, offered: 1, sweep_usage: 1, visit_in: 3],
+    "Sanctum.Shares" => [
+      announce_each: 4,
+      chats: 1,
+      of_tincture: 3,
+      offered: 1,
+      revoke_tincture: 4,
+      revoked_with_tincture: 2,
+      sweep_usage: 1,
+      visit_in: 3
+    ],
     "Sanctum.SharedThreads" => [
       attachment: 5,
       get: 3,

@@ -476,21 +476,25 @@ defmodule Compendium.Providers.Source do
     {:error,
      {:invalid_argument,
       "edit #{position} (#{kind}) is not {action: replace|insert|delete, start, end, " <>
-        "content}: replace and delete take start and end, insert takes start"}}
+        "content}: replace takes start, end and content, delete takes start and end, " <>
+        "insert takes start and content"}}
   end
 
   defp start_of(%{"start" => start}) when is_integer(start), do: start
   defp start_of(_), do: 0
 
-  defp apply_edit(lines, %{"action" => "insert", "start" => start} = edit)
-       when is_integer(start) do
+  # A replace and an insert name the content they write: an absent one is
+  # refused as off its shape, never read as an empty line.
+  defp apply_edit(lines, %{"action" => "insert", "start" => start, "content" => content})
+       when is_integer(start) and is_binary(content) do
     {before, rest} = Enum.split(lines, max(start - 1, 0))
-    {:ok, before ++ String.split(content_of(edit), "\n") ++ rest}
+    {:ok, before ++ String.split(content, "\n") ++ rest}
   end
 
   defp apply_edit(lines, %{"action" => action, "start" => start, "end" => stop} = edit)
        when action in ["replace", "delete"] and is_integer(start) and is_integer(stop) and
-              start >= 1 and stop >= start do
+              start >= 1 and stop >= start and
+              (action == "delete" or is_binary(:erlang.map_get("content", edit))) do
     if stop > length(lines) do
       {:error,
        {:invalid_argument, "line #{stop} is past the end of the file (#{length(lines)} lines)"}}
@@ -499,14 +503,11 @@ defmodule Compendium.Providers.Source do
       kept = Enum.drop(rest, stop - start + 1)
 
       replacement =
-        if action == "replace", do: String.split(content_of(edit), "\n"), else: []
+        if action == "replace", do: String.split(edit["content"], "\n"), else: []
 
       {:ok, before ++ replacement ++ kept}
     end
   end
 
   defp apply_edit(_lines, _edit), do: :malformed
-
-  defp content_of(%{"content" => content}) when is_binary(content), do: content
-  defp content_of(_), do: ""
 end

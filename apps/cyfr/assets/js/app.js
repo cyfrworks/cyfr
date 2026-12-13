@@ -16,6 +16,7 @@ import MarkdownContent from "./hooks/markdown_content"
 import FlashAutoHide from "./hooks/flash_auto_hide"
 import Terminal from "./hooks/terminal"
 import WorkspaceStream from "./hooks/workspace_stream"
+import Sheet from "./hooks/sheet"
 import Canvas from "./canvas/index"
 import SystemLayer, {LocalTimes} from "./system_layer/index"
 import {completeUnlock} from "./device_unlock"
@@ -40,6 +41,7 @@ Hooks.OptimisticNav = OptimisticNav
 Hooks.Thread = Thread
 Hooks.AquaChat = AquaChat
 Hooks.AquaPanel = AquaPanel
+Hooks.Sheet = Sheet
 Hooks.AquaPanelKeys = AquaPanelKeys
 Hooks.AquaFloat = AquaFloat
 Hooks.MarkdownContent = MarkdownContent
@@ -157,4 +159,11 @@ window.addEventListener("phx:clipboard", (e) => {
   if (text) {
     navigator.clipboard.writeText(text)
   }
+})
+
+// An element drawn with JS.dispatch("phx:reveal") is brought into view as
+// it arrives, in every box that scrolls it, by the least scroll that
+// shows it: a pull's receipt added above receipts scrolled to the oldest.
+window.addEventListener("phx:reveal", (e) => {
+  e.target.scrollIntoView({block: "nearest", inline: "nearest"})
 })
