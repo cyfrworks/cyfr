@@ -33,6 +33,7 @@ function record(hostClass) {
     measurement: {
       date: "2026-11-12T00:00:00Z", host, viewport: "desktop", clock: "performance.now()",
       counts: { open: 20, validation: 20 },
+      samples_ms: { open: Array(20).fill(50), validation: Array(20).fill(50) },
       frame_open_ms: { p50: 50, p95: 50 }, validation_ms: { p50: 50, p95: 50 },
     },
   };
@@ -48,21 +49,35 @@ function check(t, value) {
   return result;
 }
 
-// GitHub's 200 ms bound catches gross regressions across runner CPU models;
-// the reference host retains the 100 ms canvas budget.
-for (const [hostClass, budget] of [["reference", 100], ["github-hosted", 200]]) {
+// The reference host holds each number's p95 to 100 ms; GitHub's runners,
+// whose CPUs and neighbours vary, hold its median to 160 ms.
+for (const [hostClass, stat, budget] of [["reference", "p95", 100], ["github-hosted", "p50", 160]]) {
   for (const [key, label] of [["frame_open_ms", "frame open"], ["validation_ms", "validation"]]) {
-    test(`${hostClass} ${label} holds at ${budget} ms and fails above it`, (t) => {
+    test(`${hostClass} ${label} ${stat} holds at ${budget} ms and fails above it`, (t) => {
       const value = record(hostClass);
-      value.measurement[key].p95 = budget;
+      Object.assign(value.measurement[key], { p50: budget, p95: budget });
       assert.equal(check(t, value).status, 0);
-      value.measurement[key].p95 = budget + 0.1;
+      value.measurement[key][stat] = budget + 0.1;
       value.measurement.budget_ms = { frame_open_ms: 1000, validation_ms: 1000 };
       const failed = check(t, value);
       assert.equal(failed.status, 1);
+      assert.ok(failed.stderr.includes(`${label} ${stat} is ${budget + 0.1} ms`), failed.stderr);
       assert.ok(failed.stderr.includes(`over its budget of ${budget} ms`), failed.stderr);
     });
   }
+}
+
+// A slow tail on GitHub's runners passes while the median holds; the
+// reference host's p95 still fails it.
+for (const [key, label] of [["frame_open_ms", "frame open"], ["validation_ms", "validation"]]) {
+  test(`github-hosted ${label} passes a p95 of 300 ms under a median within budget, and reference fails it`, (t) => {
+    const github = record("github-hosted");
+    Object.assign(github.measurement[key], { p50: 120, p95: 300 });
+    assert.equal(check(t, github).status, 0);
+    const reference = record("reference");
+    Object.assign(reference.measurement[key], { p50: 50, p95: 100.1 });
+    assert.equal(check(t, reference).status, 1);
+  });
 }
 
 for (const hostClass of [undefined, "other-host"]) {
@@ -71,4 +86,32 @@ for (const hostClass of [undefined, "other-host"]) {
     assert.equal(result.status, 1);
     assert.match(result.stderr, /no host class|has no budget/);
   });
+}
+
+// A measurement is complete only with its twenty samples of each number and
+// both statistics of each; the saved record is held to that as the live
+// proof is, and one short of it fails by name.
+for (const hostClass of ["reference", "github-hosted"]) {
+  for (const [key, count, label] of [["frame_open_ms", "open", "frame open"], ["validation_ms", "validation", "validation"]]) {
+    test(`${hostClass} ${label}: a measurement of one sample, or none, or a bare number fails as incomplete`, (t) => {
+      const one = record(hostClass);
+      one.measurement.counts[count] = 1;
+      one.measurement.samples_ms[count] = [50];
+      const short = check(t, one);
+      assert.equal(short.status, 1);
+      assert.ok(short.stderr.includes(`the measurement has 1 ${label} samples of 20`), short.stderr);
+
+      const none = record(hostClass);
+      delete none.measurement.samples_ms;
+      const bare = check(t, none);
+      assert.equal(bare.status, 1);
+      assert.ok(bare.stderr.includes(`the measurement has 0 ${label} samples of 20`), bare.stderr);
+
+      const scalar = record(hostClass);
+      scalar.measurement[key] = 0;
+      const zero = check(t, scalar);
+      assert.equal(zero.status, 1);
+      assert.ok(zero.stderr.includes(`the measurement has no ${label} p50 and p95`), zero.stderr);
+    });
+  }
 }
