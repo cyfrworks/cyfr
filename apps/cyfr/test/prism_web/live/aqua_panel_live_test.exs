@@ -241,18 +241,17 @@ defmodule PrismWeb.AquaPanelLiveTest do
     [asked, after_read] = model_requests()
     text = request_text(asked)
 
-    assert text =~
-             ~s[this question was asked beside the shared thread "#{team.title}" (#{team.id})]
+    assert text =~ "this question was asked beside the shared thread #{team.id};"
 
     assert text =~ "what did they last say?"
     refute text =~ "ship friday"
     refute text =~ "Read from a shared thread"
 
-    # The DM is refused by the chat's name, and nothing of it reached the model.
+    # The DM is refused by the chat's id, and nothing of it reached the model.
     read = request_text(after_read)
 
     assert read =~
-             "This question was asked beside #{team.title}; Aqua reads only that chat for it."
+             "This question was asked beside the shared thread #{team.id}; Aqua reads only that chat for it."
 
     refute read =~ "keep the budget to yourself"
 

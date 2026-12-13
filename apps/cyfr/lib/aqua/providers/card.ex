@@ -363,8 +363,18 @@ defmodule Aqua.Providers.Card do
     actor = Context.actor(ctx)
 
     case Arca.ThreadStorage.get(actor, id) do
-      {:error, :not_found} -> {:ok, {:shared, id}}
+      {:error, :not_found} -> shared_target(ctx, turn, id)
       {:ok, named} -> own_target(actor, turn, named, id)
+      {:error, reason} -> {:error, turn_refusal(reason)}
+    end
+  end
+
+  # A shared thread read under `Aqua.Providers.Thread.seated/3`'s one
+  # rule, as a put's is: in a turn asked beside a chat, that chat alone.
+  defp shared_target(ctx, turn, id) do
+    case Aqua.Providers.Thread.seated(ctx, turn, id) do
+      :ok -> {:ok, {:shared, id}}
+      {:error, {:not_found, _what, _id}} -> {:error, {:not_found, "thread", id}}
       {:error, reason} -> {:error, turn_refusal(reason)}
     end
   end

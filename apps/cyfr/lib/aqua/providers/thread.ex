@@ -1771,10 +1771,12 @@ defmodule Aqua.Providers.Thread do
 
   defp reader(_ctx, _args), do: {:error, :not_in_a_turn}
 
-  # The one rule of a `threads` action that names a shared thread: in a
-  # turn whose question was asked beside a chat (`Aqua.Tape.asked_beside/1`,
-  # bound at its send), that chat alone; in any other turn, any thread the
-  # person sits in, as the seat checks after it decide.
+  # The one rule of a tool call that names a shared thread: in a turn
+  # whose question was asked beside a chat (`Aqua.Tape.asked_beside/1`,
+  # bound at its send and kept by every turn done on the question's
+  # behalf, `Aqua.Crew`), that chat alone; in any other turn, any thread
+  # the person sits in, as the seat checks after it decide. The refusal
+  # names the chat by its id alone: its title is its members' words.
   defp asked_beside(turn, id) do
     case Aqua.Tape.asked_beside(turn) do
       nil ->
@@ -1783,10 +1785,10 @@ defmodule Aqua.Providers.Thread do
       %{"shared_thread_id" => ^id} ->
         :ok
 
-      %{"shared_thread_id" => beside} = room ->
+      %{"shared_thread_id" => beside} ->
         {:error,
          {:invalid_argument,
-          "This question was asked beside #{room["title"] || beside}; Aqua reads only that chat for it."}}
+          "This question was asked beside the shared thread #{beside}; Aqua reads only that chat for it."}}
     end
   end
 
@@ -1795,7 +1797,6 @@ defmodule Aqua.Providers.Thread do
   # the thread's lock, the turn held at its fence and the person's seat.
   defp place_page(ctx, id, %{"canvas" => canvas} = args) when is_binary(canvas) do
     with {:ok, turn} <- soul_turn(ctx, args),
-         :ok <- asked_beside(turn, id),
          :ok <- seated(ctx, turn, id),
          {:ok, version} <- page_version(ctx, canvas),
          {:ok, _thread} <-
@@ -1936,8 +1937,7 @@ defmodule Aqua.Providers.Thread do
   end
 
   defp state_scope(ctx, turn, id) when is_binary(id) do
-    with :ok <- asked_beside(turn, id),
-         :ok <- seated(ctx, turn, id),
+    with :ok <- seated(ctx, turn, id),
          do: {:ok, id, {:seat, turn.requested_by}}
   end
 
@@ -1945,19 +1945,25 @@ defmodule Aqua.Providers.Thread do
     do: {:error, {:invalid_argument, "thread is a shared thread's id"}}
 
   @doc """
-  The one rule for the `thread` that `threads.page`, `threads.state`,
-  `threads.put` and `card.put` name: a shared thread the turn's person
-  sits in (`Sanctum.SharedThreads.get/3`). Every other target, another of
+  The one rule for the shared thread a turn's tool call names
+  (`threads.page`, `threads.state`, `threads.put`, `card.read`,
+  `card.put`, `aqua.share_offer`): in a turn whose question was asked
+  beside a chat, that chat alone, any other refused by naming it (the
+  same rule `threads.list`, `threads.read` and `threads.search` keep);
+  then a shared thread the turn's person sits in
+  (`Sanctum.SharedThreads.get/3`). Every other target, another of
   the person's own threads, the Daily shelf and the turn's own thread
   among them, is `{:not_found, "Thread", id}`, as a thread without their
   seat is; the caller's omitted `thread` is the turn's own, never this.
   """
   @spec seated(Context.t(), Aqua.Tape.turn(), String.t()) :: :ok | {:error, term()}
-  def seated(%Context{} = ctx, %{requested_by: person}, id) when is_binary(id) do
-    case Sanctum.SharedThreads.get(ctx.instance, person, id) do
-      {:ok, _thread} -> :ok
-      {:error, {:not_found, _what, _id}} -> {:error, {:not_found, "Thread", id}}
-      {:error, _} = unread -> unread
+  def seated(%Context{} = ctx, %{requested_by: person} = turn, id) when is_binary(id) do
+    with :ok <- asked_beside(turn, id) do
+      case Sanctum.SharedThreads.get(ctx.instance, person, id) do
+        {:ok, _thread} -> :ok
+        {:error, {:not_found, _what, _id}} -> {:error, {:not_found, "Thread", id}}
+        {:error, _} = unread -> unread
+      end
     end
   end
 

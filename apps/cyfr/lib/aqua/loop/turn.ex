@@ -817,14 +817,14 @@ defmodule Aqua.Loop.Turn do
     end
   end
 
-  # The chat the question was asked beside, named once by CYFR: what the
-  # turn's `threads` reads address alone (`Aqua.Providers.Thread`).
+  # The chat the question was asked beside, named once by CYFR, by its id
+  # alone: its title is its members' words, which reach the turn only
+  # inside the frame `threads` reads it in (`Aqua.Reader`). It is what the
+  # turn's tool calls address alone (`Aqua.Providers.Thread.seated/3`).
   defp beside(turn) do
     case Tape.asked_beside(turn) do
-      %{"shared_thread_id" => id} = room ->
-        name = if is_binary(room["title"]), do: ~s("#{room["title"]}" ), else: ""
-
-        "CYFR: this question was asked beside the shared thread #{name}(#{id}); " <>
+      %{"shared_thread_id" => id} ->
+        "CYFR: this question was asked beside the shared thread #{id}; " <>
           "threads reads only that thread for it."
 
       nil ->

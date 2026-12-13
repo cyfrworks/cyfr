@@ -342,7 +342,7 @@ defmodule Aqua.Providers.ThreadsTest do
     refused =
       {:error,
        {:invalid_argument,
-        "This question was asked beside Plans; Aqua reads only that chat for it."}}
+        "This question was asked beside the shared thread #{thread.id}; Aqua reads only that chat for it."}}
 
     for args <- [
           %{"action" => "read", "thread" => dm.id},
@@ -401,6 +401,46 @@ defmodule Aqua.Providers.ThreadsTest do
 
     assert threads(me, %{"action" => "search", "thread" => theirs_id, "q" => "venue"}, turn) ==
              {:error, {:not_found, "Thread", theirs_id}}
+  end
+
+  test "a question asked beside a chat lists, reads and puts cards on that chat's board alone: another chat's is refused by the chat asked beside, and its cards stay as they were",
+       %{me: me, reader: reader, other: other, thread: thread, turn: turn} do
+    {:ok, dm} = SharedThreads.pair(Instances.a(), reader, other)
+
+    {:ok, %{cards: [%{key: key}]}} =
+      card(
+        me,
+        %{"action" => "put", "thread" => dm.id, "cards" => [%{"title" => "Dinner plans"}]},
+        turn
+      )
+
+    {beside, _held} = open_turn!(me, %{"shared_thread_id" => thread.id, "title" => "Plans"})
+
+    refused =
+      {:error,
+       {:invalid_argument,
+        "This question was asked beside the shared thread #{thread.id}; Aqua reads only that chat for it."}}
+
+    for args <- [
+          %{"action" => "read", "thread" => dm.id},
+          %{"action" => "read", "thread" => dm.id, "card" => key},
+          %{"action" => "put", "thread" => dm.id, "cards" => [%{"title" => "From Plans"}]}
+        ] do
+      assert card(me, args, beside) == refused, inspect(args)
+    end
+
+    assert {:ok, %{cards: [%{key: ^key, title: "Dinner plans"}]}} =
+             card(me, %{"action" => "read", "thread" => dm.id}, turn)
+
+    assert {:ok, %{cards: [%{key: here}]}} =
+             card(
+               me,
+               %{"action" => "put", "thread" => thread.id, "cards" => [%{"title" => "Agenda"}]},
+               beside
+             )
+
+    assert {:ok, %{cards: [%{key: ^here, title: "Agenda"}]}} =
+             card(me, %{"action" => "read", "thread" => thread.id}, beside)
   end
 
   test "a call with no open turn of the person's behind it reads nothing",

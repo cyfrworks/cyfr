@@ -2215,9 +2215,10 @@ defmodule Aqua.LoopTest do
     assert %{execution_id: id, input: sent} =
              Enum.find(ScriptedWorker.calls(), &(&1.input["function"] == @chat))
 
-    named = ~s[this question was asked beside the shared thread \\"Beside\\" (#{beside.id})]
+    named = "this question was asked beside the shared thread #{beside.id};"
     assert Jason.encode!(sent) =~ named
     refute Jason.encode!(sent) =~ "ROOM-ONLY-LINE"
+    refute Jason.encode!(sent) =~ "Beside\\\""
 
     assert {:ok, %{retention_class: "chat_step"}, kept} =
              Arca.ExecutionPayloads.get(Sanctum.Context.actor(ctx), id, "input")

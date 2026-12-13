@@ -4297,6 +4297,28 @@ defmodule Aqua.CrewTest do
     end
   end
 
+  test "a member-written chat title reaches the model only inside the outside frame: the turn is told the chat by its id",
+       %{ctx: ctx, room: room} do
+    other = Cyfr.Test.ShareFixtures.person!("Bo")
+    title = "Bo's planning notes"
+    board = Cyfr.Test.ShareFixtures.thread!([other.user.id, ctx.user_id], title)
+    script!([reply("Here.")])
+
+    {:ok, %{turn_id: turn}} =
+      Runner.send_message(ctx, room.id, "Where?",
+        room: %{"shared_thread_id" => board.id, "title" => title}
+      )
+
+    await_status(ctx, turn, "completed")
+    [chat] = ScriptedWorker.calls() |> Enum.filter(&(&1.input["function"] == @chat))
+    said = texts(request_of(chat)["messages"])
+    assert Enum.any?(said, &(&1 =~ "asked beside the shared thread #{board.id}"))
+
+    for text <- said,
+        text =~ title,
+        do: assert(text =~ ~r/⟦\S+ outside thread title⟧\n#{Regex.escape(title)}\n⟦\S+ end⟧/u)
+  end
+
   describe "a page's nudge" do
     # A send is written as the stores write it: a shared thread's under
     # its lock, marking every seat whose switch is on, whoever sent
