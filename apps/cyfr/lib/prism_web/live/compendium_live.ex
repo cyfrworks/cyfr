@@ -259,11 +259,12 @@ defmodule PrismWeb.CompendiumLive do
   end
 
   # Before the person confirms, the confirmation says what goes with the
-  # component, by the rule the uninstall itself applies
-  # (`Compendium.removal_preview/2`); the card carries what it showed in
-  # its own params, and its confirm takes only that.
+  # component in the preview's own sentences: the `entry.removal` read
+  # `cyfr remove` shows too (`Compendium.removal_preview/2`). The card
+  # carries what it showed in its own params, and its confirm takes only
+  # that.
   def handle_event("ask_remove", %{"ref" => ref}, socket) do
-    case Compendium.removal_preview(socket.assigns.context, ref) do
+    case call_tool(socket, "entry", %{"action" => "removal", "reference" => ref}) do
       {:ok, preview} -> {:noreply, ask_remove(socket, ref, preview)}
       {:error, reason} -> {:noreply, removal_failed(socket, reason)}
     end
@@ -735,7 +736,7 @@ defmodule PrismWeb.CompendiumLive do
 
     SystemLayer.ask(socket, %{
       title: "Remove #{named(ref)}?",
-      sentence: removal_sentence(preview),
+      sentence: Enum.join(preview.sentences, " "),
       label: "Remove entry",
       event: "remove",
       params: %{"ref" => ref, "shown" => shown}
@@ -744,45 +745,6 @@ defmodule PrismWeb.CompendiumLive do
 
   defp removal_failed(socket, reason),
     do: put_flash(socket, :error, "Failed to remove: " <> error_message(reason))
-
-  # What an uninstall takes with it, said before its confirm: a version
-  # removed while another remains takes nothing; a name's last version
-  # takes its schedules and feeds, turns its webhooks off and forgets the
-  # standing answers given for it.
-  defp removal_sentence(%{last: false}),
-    do: "It is deleted from this athanor. Its other versions stay, and nothing else goes with it."
-
-  defp removal_sentence(%{last: true, related: related}) do
-    {hooks, schedules} = Enum.split_with(related, &(&1.kind == "webhook"))
-
-    deleted =
-      case schedules do
-        [] -> "It is deleted from this athanor."
-        _ -> "It is deleted from this athanor with its " <> listed(schedules) <> "."
-      end
-
-    off =
-      case hooks do
-        [] -> []
-        [_one] -> ["Its " <> listed(hooks) <> " is turned off."]
-        _ -> ["Its " <> listed(hooks) <> " are turned off."]
-      end
-
-    nothing = if related == [], do: ["Nothing else goes with it."], else: []
-
-    Enum.join(
-      [deleted | off] ++
-        nothing ++ ["The standing answers given for it in this athanor are forgotten."],
-      " "
-    )
-  end
-
-  defp listed(registrations) do
-    case Enum.map(registrations, &"#{&1.kind} #{&1.name}") do
-      [one] -> one
-      many -> Enum.join(Enum.drop(many, -1), ", ") <> " and " <> List.last(many)
-    end
-  end
 
   defp named(ref) when is_binary(ref) do
     case Prima.EntryRef.parse(ref) do

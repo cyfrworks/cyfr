@@ -1112,6 +1112,7 @@ defmodule Prism.FramesTest do
         opening: %{
           id: Prima.UUID7.generate_id("msg"),
           author: actor.user_id,
+          sent_by: "person",
           content: title,
           payload: %{"ask" => title}
         },

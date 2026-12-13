@@ -312,6 +312,11 @@ defmodule Compendium.OCI.Errors do
   def actionable_hint(%__MODULE__{reason: :unauthorized}),
     do: "Sync your push tokens on the Registry page."
 
+  # The local credential store could not answer (`Compendium.OCI.Auth`):
+  # nothing reached the registry, so no network advice; its message says
+  # the store could not be read.
+  def actionable_hint(%__MODULE__{detail: %{credential_store: _}}), do: ""
+
   def actionable_hint(%__MODULE__{reason: :registry_unavailable}),
     do: "Check your network connection and verify the registry is reachable."
 
