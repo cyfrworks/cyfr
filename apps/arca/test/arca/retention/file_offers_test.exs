@@ -27,6 +27,17 @@ defmodule Arca.Retention.FileOffersTest do
     [sender, recipient] =
       for tag <- ~w(s r) do
         user_id = "usr_rfo_#{tag}#{n}"
+        now = DateTime.utc_now()
+
+        # A person of this CYFR: an offer goes only to a person a row holds.
+        {:ok, _user} =
+          Arca.Test.People.mint(Arca.Test.Actor.platform(), %{
+            id: user_id,
+            first_seen_at: now,
+            last_seen_at: now,
+            created_at: now,
+            updated_at: now
+          })
 
         {:ok, athanor} =
           Arca.Athanors.insert(Arca.Test.Actor.platform(), %{

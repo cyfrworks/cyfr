@@ -1101,14 +1101,14 @@ defmodule Sanctum.SharesTest do
       assert {:ok, [%{id: ^id}]} = Shares.offered_with_use(bob)
       assert {:ok, []} = Shares.offered_with_use(alice)
 
-      assert {:ok, %{direction: :narrower}} =
+      assert {:ok, %{direction: :wider}} =
                TestContext.confirming(terry, &move.(&1, @everyone, to_desk))
 
       assert_received {:share, :audience, %{share_id: ^id}}
       assert {:ok, [%{id: ^id}]} = Shares.offered_with_use(alice)
 
       # Everyone to a thread narrows: the session alone.
-      assert {:ok, %{direction: :wider}} = move.(terry, to_traders, @everyone)
+      assert {:ok, %{direction: :narrower}} = move.(terry, to_traders, @everyone)
       assert_received {:share, :audience, %{share_id: ^id}}
       assert {:ok, []} = Shares.offered_with_use(bob)
       assert {:ok, [%{id: ^id}]} = Shares.offered_with_use(alice)
@@ -1382,7 +1382,7 @@ defmodule Sanctum.SharesTest do
 
       assert {:ok, :changed} = Shares.set_caps(terry, %{share_id: id, person_daily: 1})
 
-      assert {:ok, :changed} =
+      assert {:ok, %{direction: :narrower}} =
                Shares.set_audience(terry, %{
                  share_id: id,
                  audience: "thread",
