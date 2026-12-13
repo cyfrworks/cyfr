@@ -1431,6 +1431,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
     {:ok, _} =
       Arca.VaultStorage.commit_payload(Sanctum.Context.actor(ctx), entry.id, %{
         expected_rev: row.payload_rev,
+        field_names: row.field_names,
         sealed_payload: sealed,
         status: nil,
         rebind: %{

@@ -662,19 +662,16 @@ defmodule Aqua.Models do
   defp fit_state([]), do: :needs_key
   defp fit_state([_ | _]), do: :ready
 
-  # The need a brain's run asks a key for: the first required credential
-  # need its manifest declares (`Prima.Manifest.Needs.from_manifest/1`),
-  # or nil. Read from the release's stored manifest.
+  # The need a brain's run asks a key for
+  # (`Prima.Manifest.Needs.required_credential/1`), or nil. Read from the
+  # release's stored manifest.
   defp declared_need(ctx, resolved) do
     with {:ok, entry} <- Compendium.inspect_entry(ctx, resolved),
          {:ok, manifest} <- Prima.Manifest.decode_strict(entry["manifest"]) do
-      needs = Prima.Manifest.Needs.from_manifest(manifest) || []
-
       {:ok,
-       Enum.find(
-         needs,
-         &(&1.required != false and &1.kind in Prima.Manifest.Needs.binding_kinds())
-       )}
+       manifest
+       |> Prima.Manifest.Needs.from_manifest()
+       |> Prima.Manifest.Needs.required_credential()}
     else
       {:error, {:not_found, _entry}} -> {:error, :not_found}
       _unread -> {:error, :unavailable}

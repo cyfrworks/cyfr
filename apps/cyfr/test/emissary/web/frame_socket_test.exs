@@ -2350,7 +2350,8 @@ defmodule Emissary.Web.FrameSocketTest do
 
         case order do
           :after_both ->
-            :ok = Sanctum.Shares.revoke(source, share.id)
+            :ok =
+              Sanctum.Shares.revoke(source, share.id, Map.take(share, [:audience, :thread_id]))
 
           :between ->
             {1, _} =

@@ -289,6 +289,19 @@ defmodule Prima.Manifest.Needs do
   def binding_kinds, do: @credential_kinds
 
   @doc """
+  The key a reagent asks for: the first required need of a binding kind
+  (`binding_kinds/0`) among the normalized needs `from_manifest/1`
+  returns, in their order, or `nil` when it declares none (or no `needs`
+  block). A brain is connected through it (`Aqua.Models`), and the Vault
+  page hints it beside a new entry's empty fields.
+  """
+  @spec required_credential([map()] | nil) :: map() | nil
+  def required_credential(needs) when is_list(needs),
+    do: Enum.find(needs, &(&1.required != false and &1.kind in @credential_kinds))
+
+  def required_credential(nil), do: nil
+
+  @doc """
   How an entry whose destination is `outer` can serve the normalized
   credential need `need` (`from_manifest/1`'s) by where it may go:
   `:exact` when every need host is one of the entry's hosts as written,

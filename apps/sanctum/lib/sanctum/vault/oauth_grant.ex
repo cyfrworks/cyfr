@@ -540,7 +540,7 @@ defmodule Sanctum.Vault.OAuthGrant do
   # transaction opens: whether this grant moves the binding, the digest it
   # moves to and the status a successful re-auth restores. What crosses into Arca is that plan plus the two
   # preconditions the rows must still satisfy — the digest the binding was
-  # read at and the revision the payload was read at — and Arca writes the
+  # read at, the field list and the revision the payload was read at — and Arca writes the
   # lot in one transaction or none of it, so a binding that cannot move
   # leaves the old material exactly where it was.
   # `{:error, :payload_conflict}` when another material write landed since
@@ -549,6 +549,7 @@ defmodule Sanctum.Vault.OAuthGrant do
     with {:ok, rebind} <- rebind_step(entry, target) do
       plan = %{
         expected_rev: entry.payload_rev,
+        field_names: entry.field_names,
         sealed_payload: sealed,
         # A successful re-auth clears `needs_reauth`, with the material.
         status: if(entry.status == "needs_reauth", do: "active"),

@@ -705,7 +705,10 @@ defmodule Sanctum.Gate.StreamsTest do
       assert {:ok, _grant} = Sanctum.Gate.open_stream(caller, "frame.state")
 
       :ok =
-        Sanctum.TestContext.confirming(owner.ctx, &Sanctum.Shares.revoke(&1, share.id))
+        Sanctum.TestContext.confirming(
+          owner.ctx,
+          &Sanctum.Shares.revoke(&1, share.id, Map.take(share, [:audience, :thread_id]))
+        )
 
       assert {:error, :not_found} = Sanctum.Streams.scope(caller)
 

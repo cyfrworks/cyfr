@@ -724,27 +724,51 @@ defmodule Arca.Shares do
     do: {:error, :no_athanor}
 
   @doc """
-  Revoke a share of the actor's athanor, in one transaction: the share's
-  row is taken exclusive and moved to `revoked` (`Arca.StatusTransitions`'s
-  `:shares`). A share already revoked is revoked again, so a retry
-  finishes what an earlier attempt left. One the athanor does not hold is
-  `{:error, :not_found}`.
+  Revoke a share of the actor's athanor that still holds `expected`, the
+  audience its caller was shown, in one transaction: the share's row is
+  read under the write lock and moved to `revoked`
+  (`Arca.StatusTransitions`'s `:shares`) only at that audience. A share
+  active at another audience is `{:error, :conflict}`, with nothing
+  revoked; one revoked at another is `{:error, {:share_unavailable,
+  "revoked"}}`. A share already revoked at `expected` is revoked again, so
+  a retry finishes what an earlier attempt left. One the athanor does not
+  hold is `{:error, :not_found}`; an `expected` that is no audience is
+  `{:error, {:invalid, _}}` before any query.
   """
-  @spec revoke(Prima.Actor.t(), String.t()) ::
-          {:ok, revoked()} | {:error, :not_found | :no_athanor | term()}
-  def revoke(%Prima.Actor{athanor_id: athanor_id} = actor, id)
+  @spec revoke(Prima.Actor.t(), String.t(), audience()) ::
+          {:ok, revoked()}
+          | {:error,
+             :conflict
+             | :not_found
+             | {:share_unavailable, String.t()}
+             | {:invalid, map()}
+             | :no_athanor
+             | term()}
+  def revoke(%Prima.Actor{athanor_id: athanor_id} = actor, id, expected)
       when resolved(athanor_id) and is_binary(id) do
-    Arca.Repo.Errors.on_file(actor, "Arca.Shares.revoke", fn ->
-      Arca.Repo.locking_transaction(fn ->
-        actor
-        |> revoking(from(s in Share, where: s.id == ^id))
-        |> one_revoked()
-        |> Arca.Repo.committed()
+    if Share.audience_valid?(expected) do
+      Arca.Repo.Errors.on_file(actor, "Arca.Shares.revoke", fn ->
+        Arca.Repo.locking_transaction(fn ->
+          actor
+          |> revoking(from(s in Share, where: s.id == ^id) |> at_audience(expected))
+          |> one_revoked(athanor_id, id)
+          |> Arca.Repo.committed()
+        end)
       end)
-    end)
+    else
+      {:error, {:invalid, %{expected: ["is everyone with no thread, or thread with one"]}}}
+    end
   end
 
-  def revoke(%Prima.Actor{}, id) when is_binary(id), do: {:error, :no_athanor}
+  def revoke(%Prima.Actor{}, id, _expected) when is_binary(id), do: {:error, :no_athanor}
+
+  # The shares of `query` at the audience `audience`. An absent thread
+  # needs no filter of its own, since `everyone` holds none by the
+  # baseline's check (`move_audience/4` reads it the same way).
+  defp at_audience(query, %{audience: audience, thread_id: thread_id}) do
+    query = where(query, [s], s.audience == ^audience)
+    if thread_id, do: where(query, [s], s.thread_id == ^thread_id), else: query
+  end
 
   @doc """
   Revoke every active share of the entry `entry_id` of the actor's
@@ -848,8 +872,12 @@ defmodule Arca.Shares do
   defp revoked_result({:ok, revoked}), do: {:ok, revoked}
   defp revoked_result({:error, reason}), do: {:error, reason}
 
-  defp one_revoked({:ok, %{share_ids: []}}), do: {:error, :not_found}
-  defp one_revoked(result), do: result
+  # None revoked: the share is not the athanor's, or it no longer holds
+  # the audience its caller was shown, read again in the same transaction.
+  defp one_revoked({:ok, %{share_ids: []}}, athanor_id, id),
+    do: with({:ok, now} <- fetch(athanor_id, id), do: unmoved(now))
+
+  defp one_revoked(result, _athanor_id, _id), do: result
 
   @doc """
   The active shares offered to the actor's person (`user_id`): every
