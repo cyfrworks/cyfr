@@ -783,21 +783,21 @@ defmodule Aqua.NudgeTest do
         cards: [%{"title" => "Which account?", "asks" => "words"}]
       })
 
-    {:ok, _} =
-      TurnStorage.report_workspace(actor(ctx), turn.id, "done", %{
-        fence: turn.fence,
-        summary: "Asked which account."
-      })
-
-    # Under its athanor's standing, as a start stamps a turn: its end
-    # writes under the stamp.
+    # Running under its athanor's standing, as a start stamps a turn: a
+    # running turn reports, and its end writes under the stamp.
     {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
 
     {1, _} =
       Arca.Repo.update_all(
         from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
-        set: [athanor_generation: grant.generation]
+        set: [status: "running", athanor_generation: grant.generation]
       )
+
+    {:ok, _} =
+      TurnStorage.report_workspace(actor(ctx), turn.id, "done", %{
+        fence: turn.fence,
+        summary: "Asked which account."
+      })
 
     {:ok, current} = Tape.turn(ctx, turn.id)
     {:ok, _} = Tape.finish(ctx, current, "completed")
@@ -822,8 +822,7 @@ defmodule Aqua.NudgeTest do
         created_by: ctx.user_id,
         kind: "workspace",
         title: title,
-        workspace_state: state,
-        workspace_outcome: if(state != "open", do: state)
+        workspace_state: state
       })
 
     {:ok, _opening} =
@@ -1066,5 +1065,187 @@ defmodule Aqua.NudgeTest do
 
     refute inspect(results) =~ "private-bird-312"
     assert Tape.asked_beside(afterwards) == beside
+  end
+
+  describe "a send about one piece of work reads that work's own chat" do
+    # A shared thread of the person and Bo named `title`, as a send beside
+    # it reaches it.
+    defp beside!(ctx, title) do
+      bo = Cyfr.Test.ShareFixtures.person!("Bo #{title}")
+      board = Cyfr.Test.ShareFixtures.thread!([ctx.user_id, bo.user.id], title)
+      {:beside, %{"shared_thread_id" => board.id, "title" => title}}
+    end
+
+    # The person asks beside Studio, Aqua opens a workspace thread for it,
+    # and the opening's turn runs, held before its second model round:
+    # the workspace thread, that turn and the scripted player holding it.
+    defp held_studio!(ctx, daily, studio) do
+      script!([
+        call("w1", "workspace", %{
+          "action" => "open",
+          "title" => "Studio",
+          "ask" => "What does Bo say?"
+        }),
+        reply("Working"),
+        {:hold, self()},
+        {:error, "could not start"}
+      ])
+
+      {:ok, %{turn_id: first}} =
+        Aqua.Runner.send_message(ctx, daily.id, "Make the report", studio, [])
+
+      await_status(ctx, first, "completed")
+      [w] = Threads.list(actor(ctx), kind: "workspace")
+      {:ok, %{"applied" => 1}} = Crew.drain(ctx.instance, ctx.athanor_id)
+      assert_receive {:scripted_probe, player, _}, 20_000
+      [opening | _] = rows(ctx, w.id)
+      {w, first, opening.turn_id, player}
+    end
+
+    defp refused!(ctx, w, opening) do
+      {:ok, _} =
+        TurnStorage.refuse_opening(actor(ctx), w.id, opening.id, %{
+          person_id: ctx.user_id,
+          origin: "interactive",
+          summary: "could not open"
+        })
+    end
+
+    test "the reminder of a turn steered and then failed beside a newer refused opening " <>
+           "of another chat is beside that turn's chat",
+         %{ctx: ctx, daily: daily} do
+      studio = beside!(ctx, "Studio")
+      {w, _first, id, player} = held_studio!(ctx, daily, studio)
+
+      try do
+        gardens = beside!(ctx, "Gardens")
+
+        ScriptedWorker.script([
+          call("w2", "workspace", %{
+            "action" => "open",
+            "workspace" => w.id,
+            "ask" => "Read Gardens"
+          }),
+          reply("I will."),
+          {:error, "cannot complete"},
+          reply("Waiting.")
+        ])
+
+        {:ok, %{turn_id: second}} =
+          Aqua.Runner.send_message(ctx, daily.id, "Check Gardens", gardens, [])
+
+        await_status(ctx, second, "completed")
+        [_, newer] = Enum.filter(rows(ctx, w.id), &(&1.kind == "opening"))
+        refused!(ctx, w, newer)
+        assert Tape.reach(ctx, {:workspace, w.id}) == {:ok, gardens}
+
+        assert {:ok, %{turn_id: ^id, admitted: :steer}} =
+                 Aqua.Runner.send_message(ctx, w.id, "Read Studio again", studio, [])
+
+        send(player, :continue)
+        await_status(ctx, id, "failed")
+        assert state(ctx, w.id) == "error"
+        :ok = aged!(ctx)
+        assert %{"reminded:opened" => 1} = tick(ctx)
+        {:ok, today} = Aqua.Day.current(ctx)
+        [post] = Enum.filter(rows(ctx, today.id), &(&1.kind == "text" and &1.author == "system"))
+        await_status(ctx, post.turn_id, "completed")
+        assert Tape.reach(ctx, {:turn, post.turn_id}) == {:ok, studio}
+      after
+        send(player, :continue)
+        Aqua.Runner.stop_turn(ctx, w.id)
+      end
+    end
+
+    test "a steer after the person's own refused opening makes the steered turn the room's " <>
+           "newest work again",
+         %{ctx: ctx, daily: daily} do
+      studio = beside!(ctx, "Studio")
+      {w, first, id, player} = held_studio!(ctx, daily, studio)
+
+      try do
+        {:ok, asked} = Tape.turn(ctx, first)
+
+        {:ok, _} =
+          Workspace.handle("workspace", ctx, %{
+            "action" => "open",
+            "thread" => daily.id,
+            "workspace" => w.id,
+            "refs" => [asked.message_id],
+            "ask" => "separate request"
+          })
+
+        [_, own] = Enum.filter(rows(ctx, w.id), &(&1.kind == "opening"))
+        refused!(ctx, w, own)
+        assert Tape.reach(ctx, {:workspace, w.id}) == {:ok, :no_chat}
+
+        assert {:ok, %{turn_id: ^id, admitted: :steer}} =
+                 Aqua.Runner.send_message(ctx, w.id, "Read Studio again", studio, [])
+
+        assert Tape.reach(ctx, {:workspace, w.id}) == {:ok, studio}
+        send(player, :continue)
+        await_status(ctx, id, "failed")
+        assert Tape.reach(ctx, {:turn, id}) == {:ok, studio}
+        assert Tape.reach(ctx, {:workspace, w.id}) == {:ok, studio}
+      after
+        send(player, :continue)
+        Aqua.Runner.stop_turn(ctx, w.id)
+      end
+    end
+
+    test "a nudge that opens a turn beside a waiting request and a newer refused opening is " <>
+           "beside the room's newest work",
+         %{ctx: ctx, daily: daily} do
+      studio = beside!(ctx, "Studio")
+      script!([reply("On it.")])
+      {w, id} = open!(ctx, daily)
+      await_status(ctx, id, "completed")
+      assert Tape.reach(ctx, {:workspace, w.id}) == {:ok, :no_chat}
+
+      {:ok, _} =
+        TurnStorage.accept_message(actor(ctx), w.id, %{
+          message: %{
+            author: "aqua",
+            sent_by: "aqua",
+            addressee: "planner",
+            status: "pending",
+            content: "plan it",
+            payload: %{"from_turn" => id}
+          },
+          request: %{
+            member: "planner",
+            task: "plan it",
+            tools: nil,
+            options: %{},
+            person_id: ctx.user_id,
+            origin: :interactive
+          }
+        })
+
+      ScriptedWorker.script([
+        call("ask", "workspace", %{
+          "action" => "open",
+          "workspace" => w.id,
+          "ask" => "What did Bo say?"
+        }),
+        reply("Working."),
+        reply("Noted.")
+      ])
+
+      {:ok, %{turn_id: first}} =
+        Aqua.Runner.send_message(ctx, daily.id, "Review Studio", studio, [])
+
+      await_status(ctx, first, "completed")
+      [_, newer] = Enum.filter(rows(ctx, w.id), &(&1.kind == "opening"))
+      refused!(ctx, w, newer)
+      assert state(ctx, w.id) == "open"
+      assert Tape.reach(ctx, {:workspace, w.id}) == {:ok, studio}
+      :ok = aged!(ctx)
+      assert %{"opened" => 1} = tick(ctx)
+      [%{turn_id: next}] = nudges(ctx, w.id)
+      await_status(ctx, next, "completed")
+      assert Tape.reach(ctx, {:turn, next}) == {:ok, studio}
+      assert Tape.reach(ctx, {:workspace, w.id}) == {:ok, studio}
+    end
   end
 end

@@ -764,7 +764,6 @@ defmodule PrismWeb.SystemLayerQuestionTest do
             athanor_id: ctx.athanor_id,
             kind: "workspace",
             workspace_state: "done",
-            workspace_outcome: "done",
             title: "Probe",
             created_by: Prima.Author.system(),
             last_message_at: now,
