@@ -46,9 +46,6 @@ defmodule Arca.SharedThreads do
     * `get/2`, the thread by its id alone, for the announcements made
       after a change already committed under its caller's seat
       (`Sanctum.SharedThreads`); nothing it reads reaches a caller.
-    * `alike/3`, which of the people it is given hold a seat in another
-      open thread of a thread's title: each person's own seats, answering
-      their ids alone, never a thread or a title.
 
   ## Writes
 
@@ -387,37 +384,6 @@ defmodule Arca.SharedThreads do
   end
 
   def list_for(%Prima.Actor{}, _user_id), do: {:error, :cross_tenant}
-
-  @doc """
-  Which of `user_ids` hold an active seat in another open thread with
-  people whose title is the title of the thread `id`: the people whose
-  name of `id` carries its people and its day (`Sanctum.SharedThreads`).
-  None for a pair or a thread gone.
-  """
-  @spec alike(Prima.Actor.t(), String.t(), [String.t()]) :: {:ok, [String.t()]} | refusal()
-  # arca:unscoped-ok a shared thread is no athanor's; each person named is read by their own seats.
-  def alike(%Prima.Actor{scope: :platform} = actor, id, user_ids)
-      when is_binary(id) and is_list(user_ids) do
-    Arca.Repo.Errors.on_file(actor, "Arca.SharedThreads.alike", fn ->
-      {:ok,
-       Arca.Repo.all(
-         from(m in SharedThreadMember,
-           join: t in Thread,
-           on: t.id == m.thread_id,
-           join: this in Thread,
-           on: this.id == ^id and this.title == t.title,
-           where:
-             m.user_id in ^user_ids and m.status == "active" and t.id != ^id and
-               t.kind == "shared" and this.kind == "shared" and is_nil(t.archived_at) and
-               is_nil(t.athanor_id) and is_nil(this.athanor_id),
-           distinct: true,
-           select: m.user_id
-         )
-       )}
-    end)
-  end
-
-  def alike(%Prima.Actor{}, _id, _user_ids), do: {:error, :cross_tenant}
 
   @doc """
   Give the thread `id` a new `title`, as `by`, who sits in it; a pair has

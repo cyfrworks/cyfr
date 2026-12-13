@@ -14,7 +14,7 @@ defmodule Sanctum.SharedThreads do
   A thread's one name is made here and every list, title and search
   reads it: a pair's is its other person's (`Sanctum.Tenancy.Users.public_name/2`),
   and a thread with people's is its title, and where its reader sits in
-  another open thread of that title (`Arca.SharedThreads.alike/3`), its
+  another open thread of that title (`listed/2`'s one read), its
   title, its other people, the latest seated first, and the day it was
   made, "Studio, with Mira and Pell, made 11 December". `listed/2` and
   `listings/3` give it as a listing's `title`, `get/3` as `name`. A
@@ -264,43 +264,23 @@ defmodule Sanctum.SharedThreads do
   @doc """
   What each of `user_ids` now lists of `thread_id`, and the athanor whose
   person they are, where that list lives: `{user_id, athanor_id,
-  listing}` (`listed/2`'s, `archived` among it) for a person seated in
-  the thread while it is open, and `{user_id, athanor_id, :removed}` for
-  anyone else, so a person who left or was removed, and everyone once it
-  is closed or gone, drops it. A person with no active athanor of their own keeps no
-  list and is left out, and a store that does not answer answers `[]`.
+  listing}`, the thread as their own `listed/2` lists it, `archived` and
+  its one name among it, for a person seated in the thread while it is
+  open, and `{user_id, athanor_id, :removed}` for anyone else, so a person
+  who left or was removed, and everyone once it is closed or gone, drops
+  it. A person with no active athanor of their own keeps no list and is
+  left out, and so is one whose list the store does not answer.
   """
   @spec listings(Prima.Instance.t(), String.t(), [String.t()]) ::
           [{String.t(), String.t(), listing() | :removed}]
   def listings(instance, thread_id, user_ids) when is_binary(thread_id) and is_list(user_ids) do
-    with {:ok, thread} <- listed_thread(instance, thread_id),
-         {:ok, rows} <- rows(instance, thread_id),
-         {:ok, unread} <- unread(instance, thread_id),
-         {:ok, alike} <- alike(instance, thread, seated(rows)) do
-      seated = seated(rows)
-      open? = match?(%{archived_at: nil}, thread)
-
-      archived =
-        for %{status: "active", user_id: id, archived_at: at} <- rows, into: %{}, do: {id, at}
-
-      for user_id <- Enum.uniq(user_ids),
-          {:ok, %{id: athanor_id, status: "active"}} <- [Athanors.get_by_owner(instance, user_id)] do
-        {user_id, athanor_id,
-         if(open? and user_id in seated,
-           do:
-             listing(
-               instance,
-               thread,
-               name(instance, thread, rows, user_id, user_id in alike),
-               seated,
-               Map.get(unread, user_id, 0),
-               archived[user_id]
-             ),
-           else: :removed
-         )}
+    for user_id <- Enum.uniq(user_ids),
+        {:ok, %{id: athanor_id, status: "active"}} <- [Athanors.get_by_owner(instance, user_id)],
+        {:ok, listed} <- [listed(instance, user_id)] do
+      case Enum.find(listed, &(&1.id == thread_id)) do
+        nil -> {user_id, athanor_id, :removed}
+        listing -> {user_id, athanor_id, Map.delete(listing, :with)}
       end
-    else
-      {:error, _unanswered} -> []
     end
   end
 
@@ -1313,15 +1293,6 @@ defmodule Sanctum.SharedThreads do
     end
   end
 
-  # A thread gone is no one's to list: `nil`, which every person drops.
-  defp listed_thread(instance, thread_id) do
-    case Arca.SharedThreads.get(server(instance), thread_id) do
-      {:ok, thread} -> {:ok, thread}
-      {:error, :not_found} -> {:ok, nil}
-      {:error, reason} -> unavailable(reason)
-    end
-  end
-
   # The people seated in a thread, oldest seat first; an invitation is no seat.
   defp seated(rows), do: for(%{status: "active", user_id: id} <- rows, do: id)
 
@@ -1350,17 +1321,6 @@ defmodule Sanctum.SharedThreads do
         do: title
   end
 
-  # Which of `user_ids` sit in another open thread of `thread`'s title;
-  # none for a thread gone or a pair.
-  defp alike(instance, %{kind: "shared", id: id}, user_ids) do
-    case Arca.SharedThreads.alike(server(instance), id, user_ids) do
-      {:ok, ids} -> {:ok, ids}
-      {:error, reason} -> unavailable(reason)
-    end
-  end
-
-  defp alike(_instance, _thread, _user_ids), do: {:ok, []}
-
   # A thread's one name as `reader` reads it (the moduledoc's Names), from
   # its seats and invitations `people`, oldest first, and whether the
   # reader sits in another open thread of its title.
@@ -1372,19 +1332,16 @@ defmodule Sanctum.SharedThreads do
   defp name(instance, thread, people, reader, true),
     do: distinguished(instance, thread.title, thread.inserted_at, people, reader)
 
-  # `get/3`'s name of the thread it read through the reader's seat.
-  defp read_name(instance, thread, reader) do
-    with {:ok, alike} <- alike(instance, thread, [reader]) do
-      case alike do
-        [] ->
-          {:ok, name(instance, thread, [], reader, false)}
+  # `get/3`'s name of the thread it read through the reader's seat, from
+  # the threads they sit in as `listed/2` reads them, by its rule.
+  defp read_name(instance, %{id: id} = thread, reader) do
+    case Arca.SharedThreads.list_for(server(instance), reader) do
+      {:ok, rows} ->
+        people = Enum.find_value(rows, [], &(&1.id == id && &1.people))
+        {:ok, name(instance, thread, people, reader, thread.title in alike_titles(rows))}
 
-        [_reader] ->
-          case Arca.SharedThreadMembers.people(server(instance), thread.id, reader) do
-            {:ok, people} -> {:ok, name(instance, thread, people, reader, true)}
-            {:error, reason} -> unavailable(reason)
-          end
-      end
+      {:error, reason} ->
+        unavailable(reason)
     end
   end
 
@@ -1443,23 +1400,6 @@ defmodule Sanctum.SharedThreads do
   end
 
   defp changed(_instance, {:error, reason}, _user_id, thread_id), do: refused(reason, thread_id)
-
-  # Who the thread holds, by its id alone: an announcement's read, after a
-  # change already committed under its caller's seat (`listings/3`).
-  defp rows(instance, thread_id) do
-    case Arca.SharedThreadMembers.list(server(instance), thread_id) do
-      {:ok, rows} -> {:ok, rows}
-      {:error, reason} -> unavailable(reason)
-    end
-  end
-
-  # What is unread at each seat of the thread, by the person seated.
-  defp unread(instance, thread_id) do
-    case Arca.SharedThreadMembers.unread(server(instance), thread_id: thread_id) do
-      {:ok, rows} -> {:ok, Map.new(rows, &{&1.user_id, &1.unread})}
-      {:error, reason} -> unavailable(reason)
-    end
-  end
 
   # Each person the thread names now, and `also`, told the change once it
   # committed. An unanswered read tells only `also`.
