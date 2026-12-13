@@ -806,8 +806,7 @@ defmodule Arca.Shares do
     |> Enum.map(&[&1.id, &1.audience, &1.thread_id, &1.person_daily, &1.total_daily])
     |> Enum.sort()
     |> :erlang.term_to_binary()
-    |> then(&:crypto.hash(:sha256, &1))
-    |> Base.encode16(case: :lower)
+    |> Prima.Digest.sha256()
   end
 
   @doc """
