@@ -23,12 +23,12 @@ import {shownTime} from "../local_time.js"
  * which every layer's hook on the page hears on the window and hands to
  * its layer (`bring_back`). No frame hears it. What a layer put away is
  * kept for the tab: its root lists the records those cards ask about while
- * they wait (`data-away`), and the entry each question card holds chosen
- * (`data-picks`), which the hook keeps in session storage (`readAway`,
- * `writeAway`, `readPicks`, `writePicks`) and hands to the layer each
- * mount or reconnect starts (`hold_away`), which puts those cards away
- * again before anything shows and keeps each card's entry while it still
- * offers it; a lost connection first closes what shows.
+ * they wait (`data-away`), which the hook keeps in session storage
+ * (`readAway`, `writeAway`) and hands to the layer each mount or reconnect
+ * starts (`hold_away`), which puts them away again before anything shows;
+ * a reply that comes after the connection was lost, or that the layer
+ * refused, hands nothing over and changes nothing. A lost connection
+ * first closes what shows. The tab keeps no entry a card selected.
  *
  * A prompt's buttons and choices (`HELD`) hold as it is drawn, as the next
  * prompt in the queue takes its place, and as what it offers to press
@@ -281,6 +281,7 @@ export default {
   disconnected() {
     if (this.el.dataset.account) return
     this.handing = true
+    this.handover = null
     this.dispatch({type: "sync", open: false, promptId: null, acts: null})
   },
 
@@ -449,24 +450,25 @@ export default {
   // card put away is never shown first.
   handAway() {
     const refs = readAway(globalThis, this.el.id)
-    const picks = readPicks(globalThis, this.el.id)
-    if (refs.length === 0 && Object.keys(picks).length === 0) {
+    if (refs.length === 0) {
       this.handing = false
       return this.sync()
     }
     this.handing = true
-    const payload = Object.keys(picks).length === 0 ? {refs} : {refs, picks}
-    Promise.resolve(this.pushEventTo(this.el, "hold_away", payload)).then(() => {
-      if (this.gone) return
+    const handover = (this.handover = {})
+    // Only the layer's own answer to this hand-over ends it: a reply after
+    // the connection was lost (the next connection hands the set again) or
+    // one the layer refused leaves the tab's set and the dialog as they are.
+    Promise.resolve(this.pushEventTo(this.el, "hold_away", {refs})).then((reply) => {
+      if (this.gone || this.handover !== handover || refused(reply)) return
       this.handing = false
       this.sync()
-    })
+    }, () => {})
   },
 
   sync() {
     if (this.handing) return
     writeAway(globalThis, this.el.id, (this.el.dataset.away || "").split(" ").filter(Boolean))
-    writePicks(globalThis, this.el.id, parsePicks(this.el.dataset.picks))
     this.dispatch({
       type: "sync",
       open: this.el.dataset.open === "true",
@@ -613,40 +615,10 @@ export function writeAway(win, layer, refs) {
   }
 }
 
-// The entry each question card a layer holds chose, by its ref (the root's
-// `data-picks`, a JSON object of ref to the entry's value, "" for a choice
-// cleared), kept beside what it put away, guarded as that is.
-export const picksKey = (layer) => `cyfr:system-layer:picks:${layer}`
-
-// Only string values by string refs are kept: anything else is no pick.
-function parsePicks(text) {
-  try {
-    const picks = JSON.parse(text || "{}")
-    if (picks === null || typeof picks !== "object" || Array.isArray(picks)) return {}
-    return Object.fromEntries(Object.entries(picks).filter(([, value]) => typeof value === "string"))
-  } catch {
-    return {}
-  }
-}
-
-/** The entries `layer`'s cards held chosen in this tab; none when storage cannot say. */
-export function readPicks(win, layer) {
-  try {
-    return parsePicks(win.sessionStorage.getItem(picksKey(layer)))
-  } catch {
-    return {}
-  }
-}
-
-/** Keeps `picks` for `layer` in this tab; none leaves no key. */
-export function writePicks(win, layer, picks) {
-  try {
-    if (Object.keys(picks).length > 0) win.sessionStorage.setItem(picksKey(layer), JSON.stringify(picks))
-    else win.sessionStorage.removeItem(picksKey(layer))
-  } catch {
-    // Storage refused: the tab keeps nothing.
-  }
-}
+// A push's reply the layer refused: LiveView settles a push to a target
+// with one result per target, each rejected or fulfilled.
+const refused = (reply) =>
+  Array.isArray(reply) && reply.some((result) => result && result.status === "rejected")
 
 /**
  * Where a prompt's focus starts: the element it marks `data-focus-first`,
