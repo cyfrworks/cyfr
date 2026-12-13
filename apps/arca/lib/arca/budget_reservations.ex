@@ -14,7 +14,7 @@ defmodule Arca.BudgetReservations do
   its execution, and names the child that will consume the capacity.
 
   Holds are deadlines, not ages: a charge must be admitted by `admit_by`
-  (`admit_hold!/3` is the barrier admission runs), and a charge with no
+  (`admit_hold!/4` is the barrier admission runs), and a charge with no
   holder is reclaimable past `holder_deadline`. Both deadlines are
   written, checked and swept on the database's clock
   (`Arca.ServerMetaStorage.now!/0`), each from a window the caller
@@ -274,13 +274,24 @@ defmodule Arca.BudgetReservations do
 
   @doc """
   The hold barrier, run inside admission's transaction: stamp the charge
-  admitted while its hold stands. Answers the rows stamped — 0 when the
-  hold expired or was reclaimed, and admission must abort.
+  admitted while its hold stands and it is the admitting row's own, held
+  for `owner.holder_execution_id` under `owner.attempt`, the parent attempt
+  admission verified. Answers the rows stamped — 0 when the hold expired,
+  was reclaimed or is another's, and admission must abort.
   """
-  @spec admit_hold!(Prima.Actor.t(), String.t(), String.t()) :: non_neg_integer()
+  @spec admit_hold!(Prima.Actor.t(), String.t(), String.t(), %{
+          holder_execution_id: String.t(),
+          attempt: String.t()
+        }) :: non_neg_integer()
   # arca:db-raise-ok inside the caller's transaction
-  def admit_hold!(%Prima.Actor{athanor_id: athanor_id} = actor, reservation_id, id)
-      when is_binary(athanor_id) and athanor_id != "" do
+  def admit_hold!(
+        %Prima.Actor{athanor_id: athanor_id} = actor,
+        reservation_id,
+        id,
+        %{holder_execution_id: holder, attempt: attempt}
+      )
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(holder) and
+             is_binary(attempt) do
     Arca.Repo.Errors.bound!(actor)
 
     now = Arca.ServerMetaStorage.now!()
@@ -288,15 +299,16 @@ defmodule Arca.BudgetReservations do
     {count, _} =
       from(c in BudgetCharge,
         where: c.athanor_id == ^athanor_id and c.reservation_id == ^reservation_id,
-        where: c.id == ^id and is_nil(c.admitted_at) and c.admit_by > ^now
+        where: c.id == ^id and is_nil(c.admitted_at) and c.admit_by > ^now,
+        where: c.holder_execution_id == ^holder and c.attempt == ^attempt
       )
       |> Arca.Repo.update_all(set: [admitted_at: now])
 
     count
   end
 
-  def admit_hold!(%Prima.Actor{}, _reservation_id, _id),
-    do: Arca.QueryHelpers.no_athanor!("Arca.BudgetReservations.admit_hold!/3")
+  def admit_hold!(%Prima.Actor{}, _reservation_id, _id, _owner),
+    do: Arca.QueryHelpers.no_athanor!("Arca.BudgetReservations.admit_hold!/4")
 
   @doc "A reservation by its id, within the athanor."
   @spec lookup(Prima.Actor.t(), String.t()) :: map() | nil | {:error, term()}

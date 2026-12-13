@@ -139,8 +139,10 @@ defmodule Arca.Execution do
     is taken), `:lease_until` (defaults from `Arca.ExecutionAttempts`).
   - `:reservation` — `%{budget_id, cap}` to mint the root's reservation.
   - `:charge` — `%{reservation_id, id}` of the hold this child was
-    charged under; the hold barrier stamps it admitted while it stands,
-    and admission is refused `{:error, :hold_expired}` otherwise.
+    charged under; the hold barrier stamps it admitted while it stands and
+    is this row's own, held for this execution under the parent attempt
+    the parent barrier verified, and admission is refused
+    `{:error, :hold_expired}` otherwise.
   - `:step` — `%{id, generation, athanor_id}` of the loop step this child
     belongs to; the step barrier binds the child to it while the step is
     dispatched, on its generation and not cancelled, and admission is
@@ -339,32 +341,43 @@ defmodule Arca.Execution do
       # The barriers a row's own columns call for apply whether or not the
       # caller declared them: a child is held against its parent, and a
       # scheduled root against its occurrence.
-      case {execution.parent_execution_id, Keyword.get(opts, :parent_attempt)} do
-        {nil, nil} ->
-          :ok
+      parent_attempt =
+        case {execution.parent_execution_id, Keyword.get(opts, :parent_attempt)} do
+          {nil, nil} ->
+            nil
 
-        {parent_id, parent_attempt} when is_binary(parent_id) ->
-          parent_attempt = parent_attempt || current_attempt_of(athanor_id, parent_id)
+          {parent_id, parent_attempt} when is_binary(parent_id) ->
+            parent_attempt = parent_attempt || current_attempt_of(athanor_id, parent_id)
 
-          if is_nil(parent_attempt) or
-               Arca.ExecutionAttempts.hold_for_child!(
-                 actor,
-                 parent_id,
-                 parent_attempt,
-                 grant
-               ) != 1,
-             do: Arca.Repo.rollback(:parent_ended)
+            if is_nil(parent_attempt) or
+                 Arca.ExecutionAttempts.hold_for_child!(
+                   actor,
+                   parent_id,
+                   parent_attempt,
+                   grant
+                 ) != 1,
+               do: Arca.Repo.rollback(:parent_ended)
 
-        {nil, _declared} ->
-          Arca.Repo.rollback(:parent_ended)
-      end
+            parent_attempt
+
+          {nil, _declared} ->
+            Arca.Repo.rollback(:parent_ended)
+        end
 
       # The hold barrier after the parent barrier: a charge row comes after
-      # every attempt in the lock order (`settle_descendants!/2`).
+      # every attempt in the lock order (`settle_descendants!/2`). The hold
+      # is this row's own: held for this execution, under the parent attempt
+      # the barrier above verified.
       case Keyword.get(opts, :charge) do
         %{reservation_id: reservation_id, id: id} ->
-          if Arca.BudgetReservations.admit_hold!(actor, reservation_id, id) != 1,
-            do: Arca.Repo.rollback(:hold_expired)
+          if is_nil(parent_attempt) or
+               Arca.BudgetReservations.admit_hold!(
+                 actor,
+                 reservation_id,
+                 id,
+                 %{holder_execution_id: execution.id, attempt: parent_attempt}
+               ) != 1,
+             do: Arca.Repo.rollback(:hold_expired)
 
         nil ->
           :ok

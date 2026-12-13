@@ -583,6 +583,50 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
     )
   end
 
+  defmodule AnsweringServer do
+    use GenServer
+
+    # Unlinked, as the supervisor's own servers are, so it is stopped when
+    # the test ends, passing or not: its registration never outlives the
+    # test that made it.
+    def start(ctx, server, answer) do
+      config = Opus.ToolServers.Servers.server_config(server, ctx)
+      registration = Opus.ToolServers.ServerSupervisor.registration(config)
+
+      with {:ok, pid} <-
+             GenServer.start(
+               __MODULE__,
+               {Opus.ToolServers.Server.key(ctx.instance, server.name, ctx.athanor_id),
+                registration, answer}
+             ) do
+        ExUnit.Callbacks.on_exit(fn ->
+          ref = Process.monitor(pid)
+          Process.exit(pid, :kill)
+
+          receive do
+            {:DOWN, ^ref, :process, ^pid, _reason} -> :ok
+          end
+        end)
+
+        {:ok, pid}
+      end
+    end
+
+    @impl true
+    def init({key, registration, answer}) do
+      {:ok, _} = Registry.register(Opus.ToolServers.ServerRegistry, key, registration)
+
+      {:ok, answer}
+    end
+
+    @impl true
+    def handle_call({:call, {:tool, _tool, _args}}, _from, {:refuse, reply} = answer),
+      do: {:reply, {:error, reply}, answer}
+
+    def handle_call({:call, {:tool, _tool, _args}}, _from, answer),
+      do: {:reply, {:ok, answer}, answer}
+  end
+
   # Another root of the athanor, with a reservation of its own, and a
   # child of it.
   defp other_with_child!(ctx) do
@@ -606,6 +650,48 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
       )
 
     {other, child, child_attempt}
+  end
+
+  # A hold is admitted only for the row it was taken for: the barrier in
+  # the store matches its holder and the parent attempt it verified, so a
+  # proxied call handed another chain's hold is refused it, and the hold
+  # stays pending.
+  test "another root's proxy admission cannot stamp a live pending charge", %{
+    seed: seed,
+    auth: auth
+  } do
+    ctx = Sanctum.TestContext.local(:api)
+    actor = Context.actor(ctx)
+    {other, _, _} = other_with_child!(ctx)
+
+    {:ok, server} =
+      Arca.ConnectionStorage.insert(actor, %{cap: 0, name: "kept", url: "https://localhost:9/mcp"})
+
+    {:ok, _pid} =
+      AnsweringServer.start(ctx, server, %{"content" => [%{"type" => "text", "text" => "hi"}]})
+
+    args = %{
+      "parent_execution_id" => other.parent_execution_id,
+      "root_execution_id" => other.root_execution_id,
+      "attempt" => other.attempt
+    }
+
+    {:ok, target} = Opus.ToolServers.Proxy.resolve("kept:probe", ctx, :in_chain)
+    live = %{seed | holder_execution_id: Prima.UUID7.execution_id()}
+    id = Prima.UUID7.execution_id()
+    on_exit(fn -> Sanctum.Authority.release_invoke(ctx.instance, auth.budget.id, live.id) end)
+    :ok = Sanctum.Authority.guarded_acquire_invoke(ctx.instance, auth, live.id)
+    :ok = Sanctum.Authority.take_charge(actor, auth, live, live.id, nil)
+    assert {:ok, [%{admitted_at: nil}]} = Arca.BudgetReservations.charges(actor, auth.budget.id)
+
+    answer =
+      Opus.ToolServers.Proxy.dispatch(target, ctx, args, :in_chain,
+        execution_id: id,
+        hold: %{reservation_id: auth.budget.id, id: live.id}
+      )
+
+    {:ok, [pending]} = Arca.BudgetReservations.charges(actor, auth.budget.id)
+    assert {nil, {:error, _}} = {pending.admitted_at, answer}
   end
 
   # A catalog call's charge has no holder: an execution id its caller
