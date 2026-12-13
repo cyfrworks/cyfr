@@ -849,26 +849,79 @@ defmodule Cyfr.Test.TwoServices do
   `authority`, as a chain's child is run: its step charges the root's
   budget, its charge row is taken in the root's reservation, and its
   attempt holds both until it stops. Blocks until the run ends, in the
-  calling process, its waiter. `opts[:execution_id]` names the child
-  (default a fresh id). Answers what the run answered and the child's id.
+  calling process, its waiter. With `opts[:notify]`, that process is sent
+  `{:child_admitted, id}` as the child is admitted (`with_child_id/2`).
+  Answers what the run answered and the child's id, nil for a child
+  refused before its admission.
   """
   @spec run_child!(Sanctum.Context.t(), Authority.t(), root(), String.t(), map(), keyword()) ::
-          {{:ok, map()} | {:error, term()}, String.t()}
+          {{:ok, map()} | {:error, term()}, String.t() | nil}
   def run_child!(ctx, %Authority{} = authority, root, reference, call, opts \\ []) do
-    child_id = Keyword.get_lazy(opts, :execution_id, &Prima.UUID7.execution_id/0)
+    with_child_id(
+      fn ->
+        Opus.run_child(authority, reference, nil, call,
+          ctx: ctx,
+          parent_execution_id: root.id,
+          root_execution_id: root.id,
+          attempt: root.attempt,
+          declared_needs: [],
+          retention_class: "chat_step"
+        )
+      end,
+      Keyword.get(opts, :notify)
+    )
+  end
 
-    result =
-      Opus.run_child(authority, reference, nil, call,
-        ctx: ctx,
-        execution_id: child_id,
-        parent_execution_id: root.id,
-        root_execution_id: root.id,
-        attempt: root.attempt,
-        declared_needs: [],
-        retention_class: "chat_step"
+  @doc """
+  Call `run`, which admits at most one child in the calling process
+  (`Opus.run_child/5`, or a helper that calls it), and answer what it
+  answered with the id CYFR minted for that child, nil when it admitted
+  none. A child's id is CYFR's alone to mint, so a test reads it from the
+  child's admission, announced in the admitting process
+  (`[:cyfr, :opus, :execute, :start]`). With `notify`, that process is
+  also sent `{:child_admitted, id}` as the child is admitted, before it
+  runs.
+  """
+  @spec with_child_id((-> result), pid() | nil) :: {result, String.t() | nil}
+        when result: term()
+  def with_child_id(run, notify \\ nil) when is_function(run, 0) do
+    waiter = self()
+    handler = {__MODULE__, :child_admitted, make_ref()}
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:cyfr, :opus, :execute, :start],
+        fn _event, _measurements, %{execution_id: id}, _config ->
+          if self() == waiter and is_nil(Process.get(handler)) do
+            Process.put(handler, id)
+            if notify, do: send(notify, {:child_admitted, id})
+          end
+        end,
+        nil
       )
 
-    {result, child_id}
+    # A waiter killed mid-run never reaches `after`: its handler goes when
+    # it does.
+    watcher =
+      spawn(fn ->
+        ref = Process.monitor(waiter)
+
+        receive do
+          {:DOWN, ^ref, :process, _pid, _reason} -> :ok
+          :done -> :ok
+        end
+
+        :telemetry.detach(handler)
+      end)
+
+    try do
+      {run.(), Process.get(handler)}
+    after
+      :telemetry.detach(handler)
+      send(watcher, :done)
+      Process.delete(handler)
+    end
   end
 
   @doc """
@@ -1042,6 +1095,24 @@ defmodule Cyfr.Test.TwoServices do
   end
 
   defp holding?(_call, _callback, _which), do: false
+
+  @doc """
+  A test for `hold!/3` that accepts the calls of the next child admitted
+  under `parent_id`: a row under it that was not there when the test was
+  made. A child's id is CYFR's alone to mint, so a test holds a child it
+  is about to start by its place, and reads its id from `{:held, id, conn}`.
+  """
+  @spec next_child_of(String.t()) :: (map() | nil, Wire.call() -> boolean())
+  def next_child_of(parent_id) when is_binary(parent_id) do
+    known =
+      for %{id: id, parent_execution_id: ^parent_id} <- Arca.Repo.all(Arca.Schemas.Execution),
+          into: MapSet.new(),
+          do: id
+
+    fn row, _call ->
+      row != nil and row.parent_execution_id == parent_id and not MapSet.member?(known, row.id)
+    end
+  end
 
   @doc "Let a held call go on (`:forward`), or lose it (`:drop`)."
   @spec release!(pid(), :forward | :drop) :: :ok

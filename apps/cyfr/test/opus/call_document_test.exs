@@ -118,12 +118,10 @@ defmodule Opus.CallDocumentTest do
 
     {:ok, %{authority: authority}} = Opus.Admission.root(ctx, @echo)
     lineage = Cyfr.Test.AttemptFixtures.lineage!(ctx)
-    id = Prima.UUID7.execution_id()
 
-    assert {:ok, %{status: :completed, output: received}} =
+    assert {:ok, %{status: :completed, output: received, metadata: %{execution_id: id}}} =
              Opus.run_child(authority, @echo, nil, sent,
                ctx: Context.enter_guest(ctx),
-               execution_id: id,
                parent_execution_id: lineage.parent_execution_id,
                root_execution_id: lineage.root_execution_id,
                retained_input: kept

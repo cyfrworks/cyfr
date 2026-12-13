@@ -31,7 +31,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
 
   alias Prima.Authority
   alias Opus.{Attempt, Dispatch, WorkerClient}
-  alias Cyfr.Test.{AttemptFixtures, AttemptWaiter, ScriptedWorker}
+  alias Cyfr.Test.{AttemptFixtures, AttemptWaiter, ScriptedWorker, TwoServices}
   alias Prima.Test.AuthorityFixtures
   alias Prima.{WorkerAuth, WorkerWire}
 
@@ -103,10 +103,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
         verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
       )
 
-    child_id = Prima.UUID7.execution_id()
-
-    {:ok,
-     ctx: ctx, auth: auth, root_id: root_id, child_id: child_id, attempt: root_attempt.attempt}
+    {:ok, ctx: ctx, auth: auth, root_id: root_id, attempt: root_attempt.attempt}
   end
 
   # A newer version of the reagent declaring a disclose-only key `key`, and
@@ -142,15 +139,34 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     {reference, authority}
   end
 
-  defp run(%{ctx: ctx, auth: auth, root_id: root_id, child_id: child_id, attempt: attempt}) do
-    Opus.run_child(auth, "#{@scripted}:1.0.0", nil, @call,
-      ctx: ctx,
-      execution_id: child_id,
-      parent_execution_id: root_id,
-      root_execution_id: root_id,
-      attempt: attempt,
-      declared_needs: [],
-      retention_class: "chat_step"
+  # The scripted child of the root, run in the calling process, its
+  # waiter: what it answered and the id CYFR minted for it, told to
+  # `opts[:notify]` at its admission (`TwoServices.with_child_id/2`). The
+  # rest of `opts` are the caller's own options, after the root's.
+  defp run(%{ctx: ctx, auth: auth, root_id: root_id, attempt: attempt}, opts \\ []) do
+    {notify, opts} = Keyword.pop(opts, :notify)
+
+    TwoServices.with_child_id(
+      fn ->
+        Opus.run_child(
+          auth,
+          "#{@scripted}:1.0.0",
+          nil,
+          @call,
+          Keyword.merge(
+            [
+              ctx: ctx,
+              parent_execution_id: root_id,
+              root_execution_id: root_id,
+              attempt: attempt,
+              declared_needs: [],
+              retention_class: "chat_step"
+            ],
+            opts
+          )
+        )
+      end,
+      notify
     )
   end
 
@@ -161,7 +177,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
 
   test "a scripted child's attempt holds the charge, the claimed row and a child slot for the run",
        fx do
-    %{ctx: ctx, auth: auth, child_id: child_id} = fx
+    %{ctx: ctx, auth: auth} = fx
     athanor_id = ctx.athanor_id
 
     start_supervised!(
@@ -171,7 +187,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     )
 
     task = Task.async(fn -> run(fx) end)
-    assert_receive {:scripted_probe, runner, ^child_id}, 5_000
+    assert_receive {:scripted_probe, runner, child_id}, 5_000
     refute runner == task.pid
 
     assert Sanctum.TestContext.invoke_budget(auth).in_flight == 1
@@ -211,7 +227,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
 
     send(runner, :continue)
 
-    assert {:ok, %{status: :completed, output: output}} = Task.await(task)
+    assert {{:ok, %{status: :completed, output: output}}, ^child_id} = Task.await(task)
     assert output == %{"content" => [%{"type" => "text", "text" => "hi"}]}
 
     assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
@@ -237,12 +253,14 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
 
   test "a waiter killed after attach kills its runner, and its attempt lapses with everything given back",
        fx do
-    %{ctx: ctx, auth: auth, child_id: child_id} = fx
+    %{ctx: ctx, auth: auth} = fx
     athanor_id = ctx.athanor_id
 
     start_supervised!({ScriptedWorker, ref: @scripted, script: [{:crash, :before_response}]})
 
-    {_pid, ref} = spawn_monitor(fn -> run(fx) end)
+    test = self()
+    {_pid, ref} = spawn_monitor(fn -> run(fx, notify: test) end)
+    assert_receive {:child_admitted, child_id}, 5_000
     assert_receive {:DOWN, ^ref, :process, _, :killed}, 5_000
 
     wait_until(fn -> child_id in ScriptedWorker.kills() end)
@@ -276,12 +294,12 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
   end
 
   test "an exhausted script fails the child and releases everything", fx do
-    %{ctx: ctx, auth: auth, child_id: child_id} = fx
+    %{ctx: ctx, auth: auth} = fx
     athanor_id = ctx.athanor_id
 
     start_supervised!({ScriptedWorker, ref: @scripted, script: []})
 
-    assert {:error, "script exhausted"} = run(fx)
+    assert {{:error, "script exhausted"}, child_id} = run(fx)
 
     assert %{state: "failed", outcome: "error"} =
              Arca.ExecutionAttempts.current(
@@ -302,10 +320,16 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
   # dispatch's: a hold passed to its public entry is dropped before its
   # admission, whose barrier would otherwise stamp that hold admitted.
   test "a root started with another dispatch's charge id leaves that dispatch's pending charge as it was",
-       %{ctx: ctx, auth: auth, child_id: child_id, attempt: attempt} do
+       %{ctx: ctx, auth: auth, attempt: attempt} do
     start_supervised!({ScriptedWorker, ref: @scripted, script: [%{"content" => []}]})
     actor = Sanctum.Context.actor(ctx)
-    pending = %{id: "chg_pending", attempt: attempt, generation: 0, holder_execution_id: child_id}
+
+    pending = %{
+      id: "chg_pending",
+      attempt: attempt,
+      holder_execution_id: Prima.UUID7.execution_id()
+    }
+
     :ok = Sanctum.Authority.guarded_acquire_invoke(ctx.instance, auth, pending.id)
 
     try do
@@ -362,21 +386,78 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
              Sanctum.Authority.BudgetCounter.lookup(ctx.instance, auth.budget.id, "chg_held")
   end
 
+  # A child's execution id is CYFR's to mint, as its charge's is: one its
+  # caller names, here another chain's live execution, is discarded, so
+  # that execution's settlement, which gives back every charge it holds,
+  # leaves this child's charge and slot as they were.
+  test "a child whose caller names another chain's execution as its id runs under one CYFR mints",
+       fx do
+    %{ctx: ctx, auth: auth} = fx
+    actor = Sanctum.Context.actor(ctx)
+    {other, named} = other_child!(ctx)
+
+    start_supervised!(
+      {ScriptedWorker, ref: @scripted, script: [{:probe, self()}, %{"content" => []}]}
+    )
+
+    task = Task.async(fn -> run(fx, execution_id: named.id) end)
+    assert_receive {:scripted_probe, runner, child_id}, 5_000
+
+    {:ok, [settled]} =
+      Arca.Repo.transaction(fn ->
+        Arca.Execution.settle_descendants!(actor, other.root_execution_id)
+      end)
+
+    :ok = Opus.descendants_settled(ctx.instance, [settled])
+
+    held =
+      {child_id == named.id, Arca.BudgetReservations.charges(actor, auth.budget.id),
+       Sanctum.TestContext.invoke_budget(auth).in_flight}
+
+    send(runner, :continue)
+    assert {{:ok, %{status: :completed}}, ^child_id} = Task.await(task)
+    assert {false, {:ok, [%{holder_execution_id: ^child_id}]}, 1} = held
+  end
+
+  # Another root of the athanor, with a reservation of its own, and a live
+  # child of it.
+  defp other_child!(ctx) do
+    other = AttemptFixtures.lineage!(ctx, %{authority: AuthorityFixtures.root!()})
+
+    {:ok, %{execution: child}} =
+      Arca.Execution.admit(
+        ctx.instance,
+        %{
+          id: Prima.UUID7.execution_id(),
+          reference: "#{@scripted}:1.0.0",
+          user_id: ctx.user_id,
+          athanor_id: ctx.athanor_id,
+          function: "api#run",
+          parent_execution_id: other.parent_execution_id,
+          root_execution_id: other.root_execution_id
+        },
+        grant: AttemptFixtures.grant(ctx.athanor_id),
+        verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
+      )
+
+    {other, child}
+  end
+
   test "an expired hold refuses admission before anything is dispatched", fx do
-    %{ctx: ctx, auth: auth, child_id: child_id} = fx
-    athanor_id = ctx.athanor_id
+    %{auth: auth, root_id: root_id} = fx
 
     start_supervised!({ScriptedWorker, ref: @scripted, script: [%{"content" => []}]})
     Cyfr.Test.StoreRefusal.expire_holds!()
 
-    assert {:error, :hold_expired} = run(fx)
+    # Nothing was admitted: no child's admission was announced, and no row
+    # or attempt stands under the root.
+    assert {{:error, :hold_expired}, nil} = run(fx)
+    refute Arca.Repo.get_by(Arca.Schemas.Execution, parent_execution_id: root_id)
 
-    assert Arca.ExecutionAttempts.current(
-             Prima.Actor.in_athanor(ctx.instance, athanor_id),
-             child_id
-           ) == nil
+    assert [] =
+             Arca.Repo.all(Arca.Schemas.ExecutionAttempt)
+             |> Enum.reject(&(&1.execution_id == root_id))
 
-    assert Arca.Repo.get(Arca.Schemas.Execution, child_id) == nil
     assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
     assert ScriptedWorker.calls() == []
   end

@@ -5,7 +5,7 @@ defmodule Opus.ChargeTest do
   @moduledoc """
   A child under a known attempt charges the root's reservation row under
   a charge Sanctum's authority mints (`Sanctum.Authority.charge_identity/2`),
-  whatever the caller passed, held by the child's pre-minted id, and the
+  whatever the caller passed, held by the id Opus mints for the child, and the
   row refuses the run when the reservation is full. A charge whose transaction finds this member's
   slot lost refuses the run as a lost slot, never as a budget.
   """
@@ -44,9 +44,9 @@ defmodule Opus.ChargeTest do
     {:ok, ctx: ctx, auth: auth, root_id: root_id, attempt: root_attempt.attempt}
   end
 
-  # The child's caller mints the holder's id before it asks for the
-  # identity; that an admitted child's row names it is
-  # `Opus.Host.ChildrenTest`'s.
+  # Opus mints the child's id, the holder's, before it asks for the
+  # identity; that an admitted child's charge is held by it is
+  # `Cyfr.Test.ScriptedWorkerTest`'s.
   test "charge_identity/2 mints a call's charge under its attempt, held by its execution", %{
     attempt: attempt
   } do

@@ -349,8 +349,9 @@ defmodule Opus do
   `:retained_input` is the call document the payload store keeps as the
   execution's input in place of `input`, for a request that carries
   transient content; the row's `input_hash` and envelope still describe
-  `input`. The child's charge is Sanctum's to mint: a `:charge` the
-  caller passes is discarded.
+  `input`. The child's execution id is minted here and its charge by
+  Sanctum: an `:execution_id` or a `:charge` the caller passes is
+  discarded, so no caller names the execution that holds a place.
 
   Answers `{:ok, result}` for a run that completed, `result.output` the
   reagent's result in its JSON form (an `err` case is a result, never a
@@ -362,10 +363,11 @@ defmodule Opus do
   @spec run_child(Authority.t(), String.t(), String.t() | nil, map(), keyword()) ::
           {:ok, map()} | {:error, term()}
   def run_child(%Authority{} = authority, reference, need, input, opts) when is_list(opts) do
+    opts = identify(opts)
     clock = StepSpans.start(reference, input["function"], opts)
 
     try do
-      opts = opts |> Keyword.put(:step_spans, clock) |> identify()
+      opts = Keyword.put(opts, :step_spans, clock)
 
       with {:ok, decision} <- Admission.step_invoke(authority, reference, need, opts) do
         dispatch_child(decision, input, opts, &Dispatch.run/4)
@@ -397,7 +399,8 @@ defmodule Opus do
 
   A child charges the root invoke budget and takes its
   charge row, both held by the child's attempt until its terminal write. A
-  refusal charges nothing and admits nothing.
+  refusal charges nothing and admits nothing. Its execution id and its
+  charge are minted as `run_child/5`'s are.
 
   `:child_key` (required) is the key the runner minted for this child
   (`t:Prima.HostAPI.child_key/0`), which the child's row carries under its
@@ -520,25 +523,14 @@ defmodule Opus do
          do: dispatch.(ctx, decision.reference, input, dispatch_opts(decision, opts))
   end
 
-  # A child under a known attempt is charged under a charge Sanctum mints
-  # (`Sanctum.Authority.charge_identity/2`), whatever the caller passed,
-  # held by the child: its execution id is minted here when absent, so
-  # admission's hold barrier can name it. A child under no attempt holds
-  # the slot alone.
+  # A child's execution id is minted here, whatever the caller passed, and
+  # under a known attempt it holds the charge Sanctum mints for the child
+  # (`Sanctum.Authority.charge_identity/2`), so admission's hold barrier
+  # can name it. A child under no attempt holds the slot alone.
   defp identify(opts) do
-    attempt = Keyword.get(opts, :attempt)
-
-    opts =
-      if is_binary(attempt),
-        do:
-          Keyword.put(
-            opts,
-            :execution_id,
-            Keyword.get(opts, :execution_id) || Record.generate_id()
-          ),
-        else: opts
-
-    Sanctum.Authority.charge_identity(opts, attempt)
+    opts
+    |> Keyword.put(:execution_id, Record.generate_id())
+    |> Sanctum.Authority.charge_identity(Keyword.get(opts, :attempt))
   end
 
   # The step took the slot guarded, so this process holds it from that
