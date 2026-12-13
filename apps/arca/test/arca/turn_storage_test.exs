@@ -204,6 +204,39 @@ defmodule Arca.TurnStorageTest do
       refute TurnStorage.at_work?(actor, workspace.id)
       assert %{workspace_state: "done", workspace_outcome: "done"} = thread(actor, workspace)
     end
+
+    test "a further opening Aqua wrote after Done leaves the person's report standing once its " <>
+           "turn ends; one the person wrote opens the work again",
+         %{actor: actor, daily: daily} do
+      workspace = open!(actor, daily, %{author: Prima.Author.agent(), sent_by: "aqua"})
+      [opening] = Threads.messages(actor, workspace.id)
+      turn = start!(actor, opening_turn!(actor, workspace, opening))
+
+      {:ok, _} =
+        TurnStorage.report_workspace(actor, turn.id, "done", %{
+          fence: turn.fence,
+          summary: "finished"
+        })
+
+      {:ok, _} =
+        TurnStorage.finish(actor, turn.id, "completed", Map.put(@grant, :fence, turn.fence))
+
+      assert %{workspace_state: "done", workspace_outcome: "done"} = thread(actor, workspace)
+
+      # Aqua's follow-up runs as work, and changes nothing the report says.
+      further = open_again!(actor, daily, workspace)
+      assert %{workspace_state: "open", workspace_outcome: "done"} = thread(actor, workspace)
+      next = start!(actor, opening_turn!(actor, workspace, further))
+
+      {:ok, _} =
+        TurnStorage.finish(actor, next.id, "completed", Map.put(@grant, :fence, next.fence))
+
+      refute TurnStorage.at_work?(actor, workspace.id)
+      assert %{workspace_state: "done", workspace_outcome: "done"} = thread(actor, workspace)
+
+      _mine = open_again!(actor, daily, workspace, %{author: actor.user_id, sent_by: "person"})
+      assert %{workspace_state: "open", workspace_outcome: nil} = thread(actor, workspace)
+    end
   end
 
   # A further opening of `workspace`, written by Aqua from its daily turn

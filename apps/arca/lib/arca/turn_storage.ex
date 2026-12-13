@@ -98,9 +98,11 @@ defmodule Arca.TurnStorage do
     * a skip of a turn's steps, a turn's end there or in a crew thread
       under it, and a row landing there (a crew member's answer among
       them), reporting nothing;
-    * a person's message there, or a further opening as it is written,
-      which is new work: how its work ended no longer ends it. An
-      opening's delivery is no new work, whoever wrote it;
+    * a person's message there, or a further opening the person wrote,
+      which is new work of theirs: how its work ended no longer ends it.
+      A further opening Aqua wrote from its daily turn runs as work and
+      leaves how the work ended as it was, as does any opening's
+      delivery, whoever wrote it;
     * a write of a card's rows there, Aqua's put or a canvas's send
       (`Arca.Cards`), reporting nothing.
 
@@ -741,7 +743,9 @@ defmodule Arca.TurnStorage do
   - `:opening` — the opening row: `:id`, `:author` and `:sent_by` (who
     wrote it: the person in their own session, or the soul from its
     daily turn), `:content` (the ask) and `:payload` (its envelope,
-    whose `"asked_by"` names the person who asked).
+    whose `"asked_by"` names the person who asked). A further opening
+    the person wrote clears how the thread's work ended, as their post
+    does (`posted!/3`); one the soul wrote leaves it as it was.
   - `:pointer` — the pointer row on the daily thread: `:author`,
     `:sent_by`, `:content`, `:payload`.
   - `:files` — called with the workspace thread's and the opening's ids
@@ -824,7 +828,7 @@ defmodule Arca.TurnStorage do
           case locked_thread!(athanor_id, workspace_id) do
             %Thread{kind: "workspace"} = workspace ->
               new_work!(actor, workspace)
-              {reopened!(athanor_id, workspace), files!(attrs, workspace.id, opening.id)}
+              {posted!(athanor_id, workspace, opening), files!(attrs, workspace.id, opening.id)}
 
             %Thread{} ->
               Arca.Repo.rollback(:not_a_workspace)
@@ -881,7 +885,8 @@ defmodule Arca.TurnStorage do
     end
   end
 
-  # New work in a workspace thread, a person's post or a further opening:
+  # New work in a workspace thread, a person's post or a further opening
+  # the person wrote (`posted!/3`):
   # how its work ended no longer ends it. The caller's transaction asks
   # the rule once the new work's row is written (`settle_work!/2`).
   # arca:db-raise-ok inside the caller's transaction
@@ -1265,9 +1270,11 @@ defmodule Arca.TurnStorage do
   # read in the caller's locking transaction, in the thread's own
   # serialized order and by no clock: a person's post or a further opening
   # stands after it in the thread's sequence, or the thread holds how its
-  # work ended (`workspace_outcome`). Each opening and each post of the
-  # person's clears that (`reopened!/2`), so one present now was written
-  # after the latest of them: Aqua's report, a stop or an error since.
+  # work ended (`workspace_outcome`). Each post and each further opening
+  # of the person's clears that (`posted!/3`), so one present now was
+  # written after the latest of them (Aqua's report, a stop or an error
+  # since) or stands from before an opening Aqua wrote, which leaves it
+  # as it was: a refused line of Aqua's reports nothing over it.
   # arca:db-raise-ok inside the caller's transaction
   defp moved_past?(athanor_id, %Thread{id: workspace_id} = workspace, %Message{} = opening) do
     not is_nil(workspace.workspace_outcome) or
@@ -1726,7 +1733,8 @@ defmodule Arca.TurnStorage do
 
   defp page_call?(_athanor_id, %Turn{}), do: false
 
-  # A person's post in a finished workspace thread opens it again.
+  # A person's post in a finished workspace thread, or a further opening
+  # the person wrote, opens it again; a line Aqua wrote does not.
   # arca:db-raise-ok inside the caller's transaction
   defp posted!(athanor_id, %Thread{kind: "workspace"} = thread, %{sent_by: "person"}),
     do: reopened!(athanor_id, thread)

@@ -1226,6 +1226,55 @@ defmodule Aqua.Providers.WorkspaceTest do
       assert report.id == id
       assert [_one] = Aqua.Attachments.refs_of(report)
     end
+
+    test "a follow-up Aqua writes on its report's delivery, with no line of the person's, " <>
+           "leaves the workspace Done once its turn ends",
+         %{ctx: ctx, daily: daily} do
+      workspace = open!(ctx, daily)
+
+      script!([
+        call("r1", "workspace", %{
+          "action" => "report",
+          "outcome" => "done",
+          "summary" => "The moon report is written."
+        }),
+        reply("Reported."),
+        call("w2", "workspace", %{
+          "action" => "open",
+          "workspace" => workspace.id,
+          "ask" => "Keep this draft. Nothing else to do."
+        }),
+        reply("The moon report is ready."),
+        reply("No changes.")
+      ])
+
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      [%{turn_id: turn_id}] = Enum.filter(rows(ctx, workspace.id), &(&1.kind == "opening"))
+      await_status(ctx, turn_id, "completed")
+      assert %{workspace_state: "done", workspace_outcome: "done"} = thread(ctx, workspace.id)
+
+      # The report's delivery wakes Aqua's daily turn, which writes the
+      # follow-up into the workspace thread as its own line.
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      {:ok, today} = Aqua.Day.current(ctx)
+
+      [%{sent_by: "aqua", turn_id: report}] =
+        Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
+
+      await_status(ctx, report, "completed")
+
+      assert [_, %{sent_by: "aqua", author: "aqua"}] =
+               Enum.filter(rows(ctx, workspace.id), &(&1.kind == "opening"))
+
+      assert %{workspace_outcome: "done"} = thread(ctx, workspace.id)
+
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      [_, %{turn_id: follow_up}] = Enum.filter(rows(ctx, workspace.id), &(&1.kind == "opening"))
+      await_status(ctx, follow_up, "completed")
+
+      refute TurnStorage.at_work?(actor(ctx), workspace.id)
+      assert %{workspace_state: "done", workspace_outcome: "done"} = thread(ctx, workspace.id)
+    end
   end
 
   describe "a copied file's provenance" do
