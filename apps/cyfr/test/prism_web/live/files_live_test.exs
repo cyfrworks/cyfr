@@ -303,10 +303,11 @@ defmodule PrismWeb.FilesLiveTest do
 
     page = view |> render() |> LazyHTML.from_document()
 
-    # While the page (the overlay, a size container) is narrower than
-    # 36rem, a phone's or one beside Aqua's docked panel, the row is a
-    # wrapping flex line and the actions cell is a whole line; from 36rem up
-    # both are table parts again.
+    # While the listing (a size container) is narrower than 36rem, a
+    # phone's or one beside Aqua's docked panel or beside the preview, the
+    # row is a wrapping flex line and the actions cell is a whole line; from
+    # 36rem up both are table parts again. The browser's hit test on them is
+    # the canvas proof's (aqua_docked).
     assert page |> LazyHTML.query("#files-entries tr") |> LazyHTML.attribute("class") ==
              ["flex flex-wrap items-center hover:bg-gray-800/30 @xl:table-row"]
 
@@ -318,11 +319,12 @@ defmodule PrismWeb.FilesLiveTest do
                  "@xl:whitespace-nowrap"
              ]
 
-    # A name breaks anywhere only on a narrow page, as the row's own classes change.
+    # A name breaks anywhere in a narrow listing; in a wide one between
+    # words, and inside a word only where it is longer than the listing.
     assert page
            |> LazyHTML.query("#files-entries td span.font-mono")
            |> LazyHTML.attribute("class") ==
-             ["font-mono break-all text-left @xl:break-normal"]
+             ["font-mono break-all text-left @xl:break-normal @xl:wrap-anywhere"]
 
     actions = page |> LazyHTML.query("#files-entries td[data-row-actions] :is(a, button)")
 
