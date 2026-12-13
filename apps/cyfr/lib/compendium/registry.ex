@@ -54,9 +54,10 @@ defmodule Compendium.Registry do
 
   ## Delete vs reset — provenance decides
 
-  `delete/5` asks `Compendium.Provenance` first: a `:bundled` entry is
-  the release's, not the athanor's (refused, edited or not — "delete"
-  never means "revert"); the revert is `reset/5`, which copies what ships
+  `delete/6` asks `Compendium.Provenance` first (`removable/5`, which the
+  removal read asks too): a `:bundled` entry is the release's, not the
+  athanor's (refused, edited or not — "delete" never means "revert"); the
+  revert is `reset/5`, which copies what ships
   over the athanor's copy (`Arca.Overlay.pull_shipped/2`). A
   `:user`/`:remote` entry deletes bytes FIRST, then rows, so the DB can
   never claim a deletion the tree didn't make.
@@ -64,7 +65,7 @@ defmodule Compendium.Registry do
   ## Reads pass the projection barrier
 
   The rows are the `entries` root's projection, so `search/2`, `get/5`,
-  `get_latest/4`, `latest_row/4`, `get_blob/2`, `delete/5` and `reset/5`
+  `get_latest/4`, `latest_row/4`, `get_blob/2`, `delete/6` and `reset/5`
   first wait for it (`Compendium.ProjectionReconciler.await/2`): a read
   after a successful write to the tree observes that write, or answers
   `{:error, :projection_unavailable}` — never a silently stale row.
@@ -87,7 +88,7 @@ defmodule Compendium.Registry do
   feeds and webhooks aimed at it stay, each fire, read or call of a version
   that is not registered refused as the entry not found, and the person's
   standing answers for it stay, so the same version registering again
-  works with nothing done. A person's uninstall (`delete/5`) of a name's
+  works with nothing done. A person's uninstall (`delete/6`) of a name's
   last version takes them with it: its schedules and feeds removed, its
   webhooks disabled (`Compendium.Cascade`), and the standing answers given
   for it in the athanor forgotten (`Arca.EntryStorage`).
@@ -1026,7 +1027,7 @@ defmodule Compendium.Registry do
   Restore a bundled entry to exactly what the release ships: copy the
   shipped unit over the athanor's copy, whatever was written into it, and
   re-register so the row matches the shipped bytes. The entry is named by
-  its key, as `delete/5` names it.
+  its key, as `delete/6` names it.
   `{:error, :not_bundled}` for the athanor's own or a pulled one — nothing
   shipped to restore.
   """
