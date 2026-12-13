@@ -91,7 +91,7 @@ defmodule Opus.ToolServers.Provider do
   def handle("connections", %Context{} = ctx, %{"action" => action} = args),
     do: dispatch(action, ctx, args)
 
-  @name_description "The connection's name (required for every action but list; refresh without one refreshes every enabled connection)"
+  @name_description "The connection's name (required for every action but list; refresh takes it or all)"
 
   @doc "The tool definition: name, annotations (the gate), and input schema."
   @spec definition() :: map()
@@ -182,8 +182,13 @@ defmodule Opus.ToolServers.Provider do
         Operation.new(
           "connections",
           "refresh",
-          "Refresh connections",
-          [Arg.new("name", :string, description: @name_description)],
+          "Refresh a connection's tools: name one, or all: true for every enabled connection",
+          [
+            Arg.new("name", :string, description: @name_description),
+            Arg.new("all", :boolean,
+              description: "true refreshes every enabled connection; named instead of a name"
+            )
+          ],
           kind: :write,
           planes: [:external],
           permission: :admin
@@ -641,12 +646,26 @@ defmodule Opus.ToolServers.Provider do
     end
   end
 
+  # One connection by name, or every enabled one by all: true, never
+  # both; a call that names neither, or a blank name, refreshes nothing.
   defp handle_refresh(ctx, args) do
-    case args["name"] do
-      name when is_binary(name) and name != "" -> refresh_one(ctx, name)
-      _ -> refresh_all(ctx)
+    case args do
+      %{"name" => name} = args when is_binary(name) and not is_map_key(args, "all") ->
+        if String.trim(name) == "", do: {:error, unnamed_refresh()}, else: refresh_one(ctx, name)
+
+      %{"all" => true} = args when not is_map_key(args, "name") ->
+        refresh_all(ctx)
+
+      _ ->
+        {:error, unnamed_refresh()}
     end
   end
+
+  # A name blank after trimming is no name, as an empty one is.
+  defp unnamed_refresh,
+    do:
+      {:invalid_argument,
+       "Name one connection to refresh, or send all: true for every enabled one, not both"}
 
   defp refresh_one(ctx, name) do
     with {:ok, connection} <- stored(ctx, name) do

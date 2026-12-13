@@ -5,8 +5,11 @@ package cmd
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/spf13/pflag"
 )
 
 func TestRetentionSettings_SetPairsJoinTheNamedFlags(t *testing.T) {
@@ -67,5 +70,45 @@ func TestRetentionSettings_RefusesAKeySetTwice(t *testing.T) {
 func TestRetentionSettings_NeedsAtLeastOneValue(t *testing.T) {
 	if _, err := retentionSettings(map[string]int{}, nil); err == nil {
 		t.Error("want an error for an empty set, got nil")
+	}
+}
+
+// A cleanup names its kind and sends dry_run whatever its flag, false
+// included: the tool refuses a cleanup that leaves either out. With no
+// --type nothing is sent.
+func TestRetentionCleanupSendsItsKindAndDryRun(t *testing.T) {
+	t.Cleanup(func() {
+		retentionCleanupCmd.Flags().VisitAll(func(f *pflag.Flag) {
+			_ = f.Value.Set(f.DefValue)
+			f.Changed = false
+		})
+	})
+
+	for _, c := range []struct {
+		args []string
+		want map[string]any
+	}{
+		{[]string{"--type", "executions"}, map[string]any{"action": "cleanup", "cleanup_type": "executions", "dry_run": false}},
+		{[]string{"--type", "builds", "--dry-run"}, map[string]any{"action": "cleanup", "cleanup_type": "builds", "dry_run": true}},
+	} {
+		srv := newCLIServer(t, "", `{"action":"cleanup","deleted":0}`)
+		if _, err := runCLI(t, srv, append([]string{"retention", "cleanup"}, c.args...)...); err != nil {
+			t.Fatalf("cyfr retention cleanup %q: %v", c.args, err)
+		}
+		if name, args := srv.call(0); name != "retention" || !reflect.DeepEqual(args, c.want) {
+			t.Fatalf("cyfr retention cleanup %q asked %s %v, want %v", c.args, name, args, c.want)
+		}
+		retentionCleanupCmd.Flags().VisitAll(func(f *pflag.Flag) {
+			_ = f.Value.Set(f.DefValue)
+			f.Changed = false
+		})
+	}
+
+	srv := newCLIServer(t, "")
+	if _, err := runCLI(t, srv, "retention", "cleanup"); err == nil || !strings.Contains(err.Error(), "--type") {
+		t.Fatalf("cyfr retention cleanup with no --type: want an error naming --type, got %v", err)
+	}
+	if srv.count() != 0 {
+		t.Fatalf("cyfr retention cleanup with no --type sent %d requests", srv.count())
 	}
 }

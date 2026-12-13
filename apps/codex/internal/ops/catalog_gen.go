@@ -1048,7 +1048,7 @@ func (args ConfirmationRequestArgs) MarshalJSON() ([]byte, error) {
 
 // ConnectionsCreateArgs carries arguments for connections.create.
 type ConnectionsCreateArgs struct {
-	// The connection's name (required for every action but list; refresh without one refreshes every enabled connection)
+	// The connection's name (required for every action but list; refresh takes it or all)
 	Name string `json:"name"`
 	// The connection's configuration (required for create; update replaces it whole)
 	Config ConnectionsCreateArgsConfig `json:"config"`
@@ -1089,7 +1089,7 @@ func (args *ConnectionsCreateArgsConfig) UnmarshalJSON(data []byte) error {
 
 // ConnectionsDeleteArgs carries arguments for connections.delete.
 type ConnectionsDeleteArgs struct {
-	// The connection's name (required for every action but list; refresh without one refreshes every enabled connection)
+	// The connection's name (required for every action but list; refresh takes it or all)
 	Name string `json:"name"`
 }
 
@@ -1104,7 +1104,7 @@ func (args ConnectionsDeleteArgs) MarshalJSON() ([]byte, error) {
 
 // ConnectionsDisableArgs carries arguments for connections.disable.
 type ConnectionsDisableArgs struct {
-	// The connection's name (required for every action but list; refresh without one refreshes every enabled connection)
+	// The connection's name (required for every action but list; refresh takes it or all)
 	Name string `json:"name"`
 }
 
@@ -1119,7 +1119,7 @@ func (args ConnectionsDisableArgs) MarshalJSON() ([]byte, error) {
 
 // ConnectionsEnableArgs carries arguments for connections.enable.
 type ConnectionsEnableArgs struct {
-	// The connection's name (required for every action but list; refresh without one refreshes every enabled connection)
+	// The connection's name (required for every action but list; refresh takes it or all)
 	Name string `json:"name"`
 }
 
@@ -1134,7 +1134,7 @@ func (args ConnectionsEnableArgs) MarshalJSON() ([]byte, error) {
 
 // ConnectionsGetArgs carries arguments for connections.get.
 type ConnectionsGetArgs struct {
-	// The connection's name (required for every action but list; refresh without one refreshes every enabled connection)
+	// The connection's name (required for every action but list; refresh takes it or all)
 	Name string `json:"name"`
 }
 
@@ -1162,8 +1162,10 @@ func (args ConnectionsListArgs) MarshalJSON() ([]byte, error) {
 
 // ConnectionsRefreshArgs carries arguments for connections.refresh.
 type ConnectionsRefreshArgs struct {
-	// The connection's name (required for every action but list; refresh without one refreshes every enabled connection)
+	// The connection's name (required for every action but list; refresh takes it or all)
 	Name Field[string] `json:"name,omitzero"`
+	// true refreshes every enabled connection; named instead of a name
+	All Field[bool] `json:"all,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -1177,7 +1179,7 @@ func (args ConnectionsRefreshArgs) MarshalJSON() ([]byte, error) {
 
 // ConnectionsTestArgs carries arguments for connections.test.
 type ConnectionsTestArgs struct {
-	// The connection's name (required for every action but list; refresh without one refreshes every enabled connection)
+	// The connection's name (required for every action but list; refresh takes it or all)
 	Name string `json:"name"`
 }
 
@@ -1192,7 +1194,7 @@ func (args ConnectionsTestArgs) MarshalJSON() ([]byte, error) {
 
 // ConnectionsUpdateArgs carries arguments for connections.update.
 type ConnectionsUpdateArgs struct {
-	// The connection's name (required for every action but list; refresh without one refreshes every enabled connection)
+	// The connection's name (required for every action but list; refresh takes it or all)
 	Name string `json:"name"`
 	// The connection's configuration (required for create; update replaces it whole)
 	Config ConnectionsUpdateArgsConfig `json:"config"`
@@ -2498,8 +2500,8 @@ type NotesPinArgs struct {
 	Thread Field[string] `json:"thread,omitzero"`
 	// keep, pin, at the external entry: provenance — the execution the note was kept from. In a chain the host stamps it and this is ignored.
 	Execution Field[string] `json:"execution,omitzero"`
-	// pin: the revision the page stood at when it was read (read answers it, and a turn's Notes section shows it); a page written since is refused and left as it is. A turn always names it.
-	Revision Field[int] `json:"revision,omitzero"`
+	// pin: the revision the page stood at when it was read (read answers it, and a turn's Notes section shows it); a page written since is refused and left as it is.
+	Revision int `json:"revision"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -2790,7 +2792,7 @@ func (args PolicyLogListArgs) MarshalJSON() ([]byte, error) {
 
 // ProgramsCreateArgs carries arguments for programs.create.
 type ProgramsCreateArgs struct {
-	// The program's name (required for every action but list; refresh without one refreshes every enabled mcp program)
+	// The program's name (required for every action but list; refresh takes it or all)
 	Name string `json:"name"`
 	// The program's configuration (update replaces it whole)
 	Config ProgramsCreateArgsConfig `json:"config"`
@@ -2839,7 +2841,7 @@ func (args *ProgramsCreateArgsConfig) UnmarshalJSON(data []byte) error {
 
 // ProgramsDeleteArgs carries arguments for programs.delete.
 type ProgramsDeleteArgs struct {
-	// The program's name (required for every action but list; refresh without one refreshes every enabled mcp program)
+	// The program's name (required for every action but list; refresh takes it or all)
 	Name string `json:"name"`
 }
 
@@ -2854,7 +2856,7 @@ func (args ProgramsDeleteArgs) MarshalJSON() ([]byte, error) {
 
 // ProgramsDisableArgs carries arguments for programs.disable.
 type ProgramsDisableArgs struct {
-	// The program's name (required for every action but list; refresh without one refreshes every enabled mcp program)
+	// The program's name (required for every action but list; refresh takes it or all)
 	Name string `json:"name"`
 }
 
@@ -2869,7 +2871,7 @@ func (args ProgramsDisableArgs) MarshalJSON() ([]byte, error) {
 
 // ProgramsEnableArgs carries arguments for programs.enable.
 type ProgramsEnableArgs struct {
-	// The program's name (required for every action but list; refresh without one refreshes every enabled mcp program)
+	// The program's name (required for every action but list; refresh takes it or all)
 	Name string `json:"name"`
 }
 
@@ -2884,7 +2886,7 @@ func (args ProgramsEnableArgs) MarshalJSON() ([]byte, error) {
 
 // ProgramsGetArgs carries arguments for programs.get.
 type ProgramsGetArgs struct {
-	// The program's name (required for every action but list; refresh without one refreshes every enabled mcp program)
+	// The program's name (required for every action but list; refresh takes it or all)
 	Name string `json:"name"`
 }
 
@@ -2933,8 +2935,10 @@ func (args ProgramsOpenArgs) MarshalJSON() ([]byte, error) {
 
 // ProgramsRefreshArgs carries arguments for programs.refresh.
 type ProgramsRefreshArgs struct {
-	// The program's name (required for every action but list; refresh without one refreshes every enabled mcp program)
+	// The program's name (required for every action but list; refresh takes it or all)
 	Name Field[string] `json:"name,omitzero"`
+	// true refreshes every enabled mcp program; named instead of a name
+	All Field[bool] `json:"all,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -2978,7 +2982,7 @@ func (args ProgramsResetHomeArgs) MarshalJSON() ([]byte, error) {
 
 // ProgramsRestartArgs carries arguments for programs.restart.
 type ProgramsRestartArgs struct {
-	// The program's name (required for every action but list; refresh without one refreshes every enabled mcp program)
+	// The program's name (required for every action but list; refresh takes it or all)
 	Name string `json:"name"`
 }
 
@@ -3033,7 +3037,7 @@ func (args ProgramsSignInCodeArgs) MarshalJSON() ([]byte, error) {
 
 // ProgramsTestArgs carries arguments for programs.test.
 type ProgramsTestArgs struct {
-	// The program's name (required for every action but list; refresh without one refreshes every enabled mcp program)
+	// The program's name (required for every action but list; refresh takes it or all)
 	Name string `json:"name"`
 }
 
@@ -3048,7 +3052,7 @@ func (args ProgramsTestArgs) MarshalJSON() ([]byte, error) {
 
 // ProgramsUpdateArgs carries arguments for programs.update.
 type ProgramsUpdateArgs struct {
-	// The program's name (required for every action but list; refresh without one refreshes every enabled mcp program)
+	// The program's name (required for every action but list; refresh takes it or all)
 	Name string `json:"name"`
 	// The program's configuration (update replaces it whole)
 	Config ProgramsUpdateArgsConfig `json:"config"`
@@ -3565,9 +3569,9 @@ func (args ResourceReadArgs) MarshalJSON() ([]byte, error) {
 // RetentionCleanupArgs carries arguments for retention.cleanup.
 type RetentionCleanupArgs struct {
 	// Kind of records to clean up
-	CleanupType Field[string] `json:"cleanup_type,omitzero"`
+	CleanupType string `json:"cleanup_type"`
 	// If true, count what the cleanup would delete (or, for archive_days, archive) without doing it
-	DryRun Field[bool] `json:"dry_run,omitzero"`
+	DryRun bool `json:"dry_run"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -3950,8 +3954,8 @@ func (args SettingsListArgs) MarshalJSON() ([]byte, error) {
 type SettingsResetArgs struct {
 	// The setting, as list names it
 	Key string `json:"key"`
-	// The store revision the change is made against, as list answered it; a write made since refuses the change. Absent, the current revision
-	Revision Field[int] `json:"revision,omitzero"`
+	// The store revision the change is made against, as list answered it; a write made since refuses the change
+	Revision int `json:"revision"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -3969,8 +3973,8 @@ type SettingsSetArgs struct {
 	Key string `json:"key"`
 	// The value, written as the setting's variable takes it
 	Value string `json:"value"`
-	// The store revision the change is made against, as list answered it; a write made since refuses the change. Absent, the current revision
-	Revision Field[int] `json:"revision,omitzero"`
+	// The store revision the change is made against, as list answered it; a write made since refuses the change
+	Revision int `json:"revision"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -3992,9 +3996,9 @@ type ShareCreateArgs struct {
 	Audience string `json:"audience"`
 	// The shared thread a thread audience names, one you sit in; none for everyone
 	ThreadId Field[string] `json:"thread_id,omitzero"`
-	// Requests one person may make through it each day; 0 admits none; omitted or null is no limit
+	// Requests one person may make through it each day; 0 admits none; null, or omitted at create, is no limit
 	PersonDaily Field[*int] `json:"person_daily,omitzero"`
-	// Requests everyone together may make through it each day; 0 admits none; omitted or null is no limit
+	// Requests everyone together may make through it each day; 0 admits none; null, or omitted at create, is no limit
 	TotalDaily Field[*int] `json:"total_daily,omitzero"`
 }
 
@@ -4111,10 +4115,10 @@ func (args *ShareSetAudienceArgsExpected) UnmarshalJSON(data []byte) error {
 type ShareSetCapsArgs struct {
 	// Share id (shr_…)
 	ShareId string `json:"share_id"`
-	// Requests one person may make through it each day; 0 admits none; omitted or null is no limit
-	PersonDaily Field[*int] `json:"person_daily,omitzero"`
-	// Requests everyone together may make through it each day; 0 admits none; omitted or null is no limit
-	TotalDaily Field[*int] `json:"total_daily,omitzero"`
+	// Requests one person may make through it each day; 0 admits none; null, or omitted at create, is no limit
+	PersonDaily *int `json:"person_daily"`
+	// Requests everyone together may make through it each day; 0 admits none; null, or omitted at create, is no limit
+	TotalDaily *int `json:"total_daily"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.

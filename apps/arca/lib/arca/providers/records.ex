@@ -23,10 +23,11 @@ defmodule Arca.Providers.Records do
 
   `get` reads the athanor's retention settings, `set` patches them
   (`storage_write`) and answers them as they now stand, and `cleanup`
-  runs one kind's policy now (`admin`), `executions` when no
-  `cleanup_type` is named (`Arca.Retention`). The settable keys and the
-  cleanup vocabulary derive from the retention roster. A cleanup answers
-  what it `deleted`, or with `dry_run` what it `would_delete`; for
+  runs one kind's policy now (`admin`); it names its `cleanup_type`
+  (`Arca.Retention`) and `dry_run`, and one that leaves either out is
+  refused. The settable keys and the cleanup vocabulary derive from the
+  retention roster. A cleanup answers what it `deleted`, or with
+  `dry_run` true what it `would_delete`; for
   `archive_days`, which archives threads and deletes nothing, what it
   `archived` and `would_archive`. Settings are an
   athanor's, so an actor with no athanor is refused whatever its scope.
@@ -159,10 +160,12 @@ defmodule Arca.Providers.Records do
           "Cleanup retention",
           [
             Arg.new("cleanup_type", :string,
+              required: true,
               enum: Enum.map(Arca.Retention.kinds(), & &1.key()),
               description: "Kind of records to clean up"
             ),
             Arg.new("dry_run", :boolean,
+              required: true,
               description:
                 "If true, count what the cleanup would delete (or, for archive_days, archive) without doing it"
             )
@@ -327,11 +330,13 @@ defmodule Arca.Providers.Records do
     {:error, {:invalid_argument, "Missing required parameter: settings (must be a JSON object)"}}
   end
 
-  defp handled("retention", %Prima.Actor{} = actor, %{"action" => "cleanup"} = args) do
+  defp handled(
+         "retention",
+         %Prima.Actor{} = actor,
+         %{"action" => "cleanup", "cleanup_type" => cleanup_type, "dry_run" => dry_run}
+       )
+       when is_binary(cleanup_type) and is_boolean(dry_run) do
     with :ok <- athanor_ok(actor) do
-      cleanup_type = Map.get(args, "cleanup_type", "executions")
-      dry_run = Map.get(args, "dry_run", false)
-
       {done, would} = cleanup_words(cleanup_type)
 
       case Arca.Retention.cleanup(actor, cleanup_type, dry_run: dry_run) do
@@ -353,6 +358,11 @@ defmodule Arca.Providers.Records do
           {:error, {:unavailable, "Retention cleanup"}}
       end
     end
+  end
+
+  defp handled("retention", %Prima.Actor{}, %{"action" => "cleanup"}) do
+    {:error,
+     {:invalid_argument, "Missing required parameters: cleanup_type and dry_run (true or false)"}}
   end
 
   defp handled("retention", %Prima.Actor{}, _args) do

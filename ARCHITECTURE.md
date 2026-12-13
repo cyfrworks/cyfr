@@ -11,6 +11,7 @@ CYFR is a home for a person's work with AI and a place to talk with other people
 ### 1.2 Principles
 
 - **One owner per fact.** Each schema, policy, operation, topic, protocol shape and setting has one authoritative module, and everything else is derived from and checked against it.
+- **One contract per operation.** An operation means the same through every caller, and its owner decides what a call takes: a missing argument never widens a change; the owner describes a change's effect before it and returns what it took; a refusal or a failed read never shows as empty; and one check, driven by the operation catalog, runs the same examples through every caller to the owner. *Not built yet:* every change described and returned by its owner, every refusal and failed read shown as one, and the catalog-driven check.
 - **Downward calls are direct; upward needs are ports; reactions are events** (§4).
 - **Three guards, each with one owner.** Sanctum's gate admits operations, Arca scopes rows by the actor, and security rows have one reader (§6.2).
 - **Fail closed.** Identity, standing, ownership and catalog completeness are settled before work is admitted, and a guarded call before its effect; a control that cannot answer refuses.
@@ -48,7 +49,7 @@ L0  Prima           types, wire shapes, behaviours, pure primitives, the actor
 
 The order describes dependencies, not a request's path. Codex shares no code with the control plane. Only Host's composition modules (`Cyfr.Application`, `CyfrWeb.Endpoint`, `CyfrWeb.Router`) name the layers above them, beside the boundary catalog (`Cyfr.Boundaries`), which names every module it judges. A new concern goes in the lowest layer whose neighbours do not need it.
 
-**Why.** Each layer is understood from the layers below alone; builds and scans, not review, keep it so.
+**Why.** Each layer can be understood knowing only what is below it, and builds and scans, not review, keep it so.
 
 ## 3. Modules
 
@@ -129,7 +130,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 
 ### Apps and releases
 
-Two releases: `cyfr` (`prima`, `arca`, `sanctum`, `cyfr`) and `cyfr_enterprise`, adding Fair Source `enterprise`. Sanctum, holding authority, is an app apart, checked alone; `cyfr` hosts Host, the domains and the surfaces under Boundary declarations.
+Two releases: `cyfr` (`prima`, `arca`, `sanctum`, `cyfr`) and `cyfr_enterprise`, adding Fair Source `enterprise`. Sanctum is an app apart; `cyfr` hosts Host, the domains and the surfaces under Boundary declarations.
 
 ## 4. How modules talk
 
@@ -160,7 +161,7 @@ Telemetry becomes a bus message only through Host's bridge.
 | The packs a program session mounts (`Opus.Packs`) | Opus | Aqua |
 | Which CYFR a route reaches, and whether the machine is ready (`Cyfr.Instances.Resolver`) | Host | `Cyfr.Instances.Configured` or `Enterprise.Hosting.Resolver` |
 
-Host installs each at boot; the declaring module fails closed without one. **Why:** each port is a need no lower layer meets without naming a higher one.
+Host installs each at boot; the declaring module fails closed without one.
 
 ### 4.3 Events
 
@@ -184,12 +185,12 @@ The person decides; Sanctum validates, records and checks; and the place that re
 
 ### 5.1 Tenancy
 
-- The athanor is the one tenancy unit, one person's own, and every person admitted to a CYFR has one there.
+- The athanor, one person's own, is the one tenancy unit; every person admitted to a CYFR has one there.
 - Tenant identity, its CYFR included, comes from the authenticated actor and the admitted route, never a guest's argument, and travels with rows, blobs, events, cache keys and ids sent to Locus; a session cookie counts only where issued.
-- Two widenings cross athanors: a share of a vault entry, which its audience uses only where their own answer names it and never sees the material of, or of a tincture, which its audience opens and runs as its owner, in the owner's athanor, on the owner's own answers and never with a share's key, sharing one state with the owner (`Sanctum.Shares`); and the record of memory use (`Opus.Memory`), where the platform administrator reads use by person, kind, program name and day, never a thread or content, and a person reads others' use as one sum.
-- A platform administrator holds a capability over one CYFR, not a wider scope: of another athanor they read only that record, and remove an archived person's disk unread.
-- A shared thread is a thread with no athanor in the store every thread uses, holding no assistant, execution or turn; every read and write checks its caller's seat in the same snapshot, but for the reads its module documents as made before a seat, and an athanor's reads never match it (`Sanctum.SharedThreads`); a frame bound to it reads that thread alone, whatever ends a frame's right to it revokes that frame, and an act lands only while its frame is live; nothing leaves an athanor for it but a line its person says aloud, their acts in its canvas, and what their Aqua writes or places there in its own step of a turn still standing (`Aqua.Aloud`, `card`, `threads`); a question asked beside a chat, and all work done for it, reaches only that chat.
-- Outsiders learn nothing of an athanor's private resources: for those, anyone but its person gets the answer a missing athanor gets. What a person published is public.
+- Two widenings cross athanors: a share (`Sanctum.Shares`) of a vault entry, whose audience uses it only where their own answer names it and never sees its material, or of a tincture, whose audience opens and runs it as its owner, in the owner's athanor, on the owner's answers, never with a share's key, sharing the owner's state; and the record of memory use (`Opus.Memory`): the platform administrator reads use by person, kind, program name and day, never a thread or content, and a person reads others' use as one sum.
+- A platform administrator holds a capability over one CYFR, no wider scope: of another athanor they read only that record, and remove an archived person's disk unread.
+- A shared thread, in the store every thread uses, has no athanor, assistant, execution or turn; every read and write checks its caller's seat in the same snapshot, but for reads its module documents as made before a seat, and no athanor's read matches it (`Sanctum.SharedThreads`); a frame bound to it reads that thread alone, is revoked by whatever ends its right to it, and its acts land only while it is live; nothing leaves an athanor for it but a line its person says aloud, their acts in its canvas, and what their Aqua writes or places there in its own step of a turn still standing (`Aqua.Aloud`, `card`, `threads`); a question asked beside a chat, and all work done for it, reaches only that chat.
+- Outsiders learn nothing of an athanor's private resources: anyone but its person gets a missing athanor's answer. What a person published is public.
 - Nothing lands in an athanor its person did not accept.
 - A hosting operator never reads a CYFR's content; a setup link is a credential.
 
@@ -199,11 +200,11 @@ Identity and standing are established at the authentication boundary (`Sanctum.C
 
 ### 5.3 One gate
 
-The screen, the command line, the wire and the assistant share one operation declaration and one gate, on two planes: external callers and calls inside a running chain, a reagent run's open attempt or an Aqua turn at its fence, each carrying its effect only under the athanor's standing it was admitted at; a call inside a turn sees only that turn's runs. Host rosters the requests decided before or instead of the gate (`Cyfr.Boundaries.admission_entries/0`). Sanctum decides a sign-in's answer (`Sanctum.SignIn`), outside that roster.
+The screen, the command line, the wire and the assistant share one operation declaration, one gate and one contract, on two planes: external callers and calls inside a running chain, a reagent run's open attempt or an Aqua turn at its fence, each carrying its effect only under the athanor's standing it was admitted at; a call inside a turn sees only that turn's runs. Host rosters the requests decided before or instead of the gate (`Cyfr.Boundaries.admission_entries/0`). Sanctum decides a sign-in's answer (`Sanctum.SignIn`), outside that roster.
 
 ### 5.4 Lines
 
-A run reaches what its manifest declares and nothing else, and a call outside it is refused unasked. At each guarded host call (an address, a credential and its address, a storage path and act, a secret), each its own numbered call, the host asks the person the run is answered by, on a card, unless they answered always for that exact caller; this time only lets that one call through and stores nothing, and a credential is the entry the answer names, checked again for each use. A run nobody watches stops at a line no answer covers, and its card waits beyond the run until it is answered. Who may answer follows how the caller authenticated, never what it holds. An answer lets a declared call through and grants nothing more; a turn reaches only what its soul's tool list names, and a harness's access setting grants nothing; a card put away decides nothing: the host decides every guarded call under the manifest and the answers standing when it is made. A fresh confirmation is a held key's: the person's passkey at the account pages or their unlocked protected device, signing the home's request naming the stored record.
+A run reaches only what its manifest declares; a call outside it is refused unasked. At each guarded host call (an address, a credential and its address, a storage path and act, a secret), each its own numbered call, the host asks the person the run is answered by, on a card, unless they answered always for that exact caller; this time only passes that one call and stores nothing; a credential is the entry the answer names, checked again at each use. A run nobody watches stops at a line no answer covers; its card outlasts the run until answered. Who may answer follows how the caller authenticated, never what it holds. An answer lets a declared call through and grants nothing more; a turn reaches only what its soul's tool list names, and a harness's access setting grants nothing; a card put away decides nothing: the host decides every guarded call under the manifest and the answers standing when it is made. A fresh confirmation is a held key's: the person's passkey at the account pages or their unlocked protected device, signing the home's request naming the stored record.
 
 ### 5.5 Credentials
 
@@ -215,13 +216,11 @@ Guest egress is a HostAPI operation: Opus decides it under the attempt's authori
 
 ### 5.7 Isolation of untrusted processes
 
-Untrusted processes run apart from the control plane, with restricted privileges and bounded resources. Every role process, runner, build and program session runs in its own space: user, network, IPC, pid, mount and cgroup namespaces, ids mapped to themselves, no capability and a filter refusing every namespace and mount; a runner adds one allowing only its own calls. It sees its own processes alone, ending with its command, its own home and system files, and the image read-only. A runner's space has no route or resolver: its relay is its one way out. Any other has its own loopback and one route, made by the egress guard before the start, held to the island's rules and, for a start naming hosts, to addresses resolved then; the guard answers its names. No space reaches another; each session keeps its start's route. A space has no IPv6 egress. A person's kept programs share one uid, no other person's, and `/work`, trusting one another; each session sees its kept folder alone, uncleaned between sessions. The assistant's browser runs without its engine's sandbox: a page breaking its renderer gets that process: its profile's sign-ins, route and the driver's protocol. Where KVM and memory allow, each person's sessions and disk run in their own VM, on its own kernel; the guard allows it their live sessions' reach alone.
+Untrusted processes run apart from the control plane, with restricted privileges and bounded resources. Every role process, runner, build and program session runs in its own space: user, network, IPC, pid, mount and cgroup namespaces, ids mapped to themselves, no capability and a filter refusing every namespace and mount; a runner adds one allowing only its own calls. It sees only its own processes, ending with its command, its home and system files, and the image read-only. A runner's space has no route or resolver: its relay is its one way out. Any other has its own loopback and one route, made by the egress guard before the start, held to the island's rules and, for a start naming hosts, to addresses resolved then; the guard answers its names. No space reaches another or has IPv6 egress; each session keeps its start's route. A person's kept programs share one uid, no other person's, and `/work`, trusting one another; each session sees its kept folder alone, uncleaned between sessions. The assistant's browser runs without its engine's sandbox: a page breaking its renderer gets that process: its profile's sign-ins, route and the driver's protocol. Where KVM and memory allow, each person's sessions and disk run in their own VM; the guard allows it their live sessions' reach alone.
 
 ### 5.8 Separate meanings
 
 Resource limits, platform ceilings, capacity ceilings, depth caps and invocation budgets are separate meanings, each with its own contract for zero and absence; a security bound is never made a capacity setting.
-
-**Why.** Authority is checked where it can be: at the resource's owner, under the actor, at the point releasing the data.
 
 ## 6. Ownership, state and reliability
 
@@ -264,8 +263,6 @@ Configuration is parsed explicitly, an invalid security-relevant value refused. 
 - A storage reserve keeps headroom to take authority away (`Cyfr.StorageReserve`): below it the gate admits only reads and what takes authority away, and renewal and shutdown never refuse.
 - Startup and shutdown run in dependency order; the proof that measures a latency budget states it.
 
-**Why.** Correctness rests on the lease verified where the write happens, never on a server's belief that it still owns.
-
 ## 7. The screen and tinctures
 
 Prism is one screen: tinctures in frames, over them CYFR's own system layer.
@@ -274,7 +271,7 @@ Prism is one screen: tinctures in frames, over them CYFR's own system layer.
 - **A frame performs nothing itself.** Prism opens every frame in the sandbox Compendium's tincture rules derive, reaching data only under a per-open credential Sanctum mints and revokes (`Sanctum.TinctureAuth`). An app's ask runs as the person once they approve its exact preview. A canvas asks for nothing; its thread is its credential row's, never the frame's, and its card acts run unasked as the person, under their session's origin, held to its declared acts and published cards, reaching Aqua in the server's voice; a shared thread's canvas is that thread's copy, reading its cards, state and tells alone. A frame's state is kept by key for what the frame is bound to, its thread or its tincture, and a write lands only at the revision its writer read; CYFR's fixed rules decide every write (`Arca.FrameState`). Aqua's playground page reaches no data or shell. A frame's page reaches CYFR alone; its tincture reaches the outside only through a reagent it names.
 - **The layout** is the person's, stored by Arca, changed only through the gate's `layout` operation.
 
-**Why.** Lines are answered on screen: CYFR's own code confirms, asks and takes secrets, and the rest can fail without it.
+**Why.** Lines are answered on screen, so CYFR's own code confirms, asks and takes secrets, and the rest can fail without it.
 
 ## 8. Homes, glasses and hubs
 
@@ -305,7 +302,7 @@ Who a person is, which devices they connected and whether a change needs a fresh
 
 People talk in a hub's shared threads (§8), each from their own athanor there; there is no messaging protocol beside it and no directory of strangers: each sees, by name, only their own CYFR's people, and may pair with any.
 
-**Why.** The person outlives every device, key and home: identity is a log their keys extend, checked by each home relying on it.
+**Why.** Identity is a log the person's own keys extend, checked at each home that relies on it.
 
 ## 10. Answers
 

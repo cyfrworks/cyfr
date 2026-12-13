@@ -587,8 +587,10 @@ defmodule PrismWeb.VaultLive do
     end
   end
 
-  # Both caps are written, each empty for no limit.
-  def handle_event("share_caps", %{"share_id" => id} = params, socket) do
+  # Both caps are written, each empty for no limit; an event that carries
+  # one is refused here as the owner refuses it, and nothing is sent.
+  def handle_event("share_caps", %{"share_id" => id} = params, socket)
+      when is_map_key(params, "person_daily") and is_map_key(params, "total_daily") do
     case Share.caps(params) do
       {:ok, caps} ->
         share_call(socket, {:share_caps, id}, "share/set_caps", Map.put(caps, "share_id", id))
@@ -597,6 +599,11 @@ defmodule PrismWeb.VaultLive do
         {:noreply, put_flash(socket, :error, sentence)}
     end
   end
+
+  def handle_event("share_caps", %{"share_id" => _id}, socket),
+    do:
+      {:noreply,
+       put_flash(socket, :error, "Name both daily caps: a number, or empty for no limit.")}
 
   # ---------------------------------------------------------------------------
   # PubSub — the callback landing an OAuth grant refreshes the list
