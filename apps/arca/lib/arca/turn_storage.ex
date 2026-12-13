@@ -1625,7 +1625,7 @@ defmodule Arca.TurnStorage do
   defp work!(athanor_id, %Thread{} = room, except \\ nil) do
     turns =
       from(t in room_turns(athanor_id, room_threads(athanor_id, room.id)),
-        where: t.status in ^@open and t.id != ^(except || "")
+        where: t.athanor_id == ^athanor_id and t.status in ^@open and t.id != ^(except || "")
       )
 
     Arca.Repo.exists?(turns) or Arca.Repo.exists?(waiting(athanor_id, room.id))
