@@ -99,7 +99,6 @@ defmodule Arca.WorkspaceSettleRosterTest do
     {"Arca.SharedMessages", "append/3"} => @shared,
     {"Arca.SharedMessages", "insert!/3"} => @shared,
     {"Arca.SharedThreadMembers", "activate/3"} => @shared,
-    {"Arca.SharedThreadMembers", "leave/4"} => @shared,
     {"Arca.SharedThreadMembers", "seat!/4"} => @shared,
     {"Arca.SharedThreads", "closed!/1"} => @shared,
     {"Arca.SharedThreads", "create/2"} => @shared,

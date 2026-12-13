@@ -1,15 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-# A store whose first write of a shared thread's file named late.txt
-# fails, as a store that cannot be reached answers, while the test's
-# process holds the outage; every other write goes through.
+# A store whose write of a shared thread's file named late.txt fails, as
+# a store that cannot be reached answers, while the writing process (the
+# test's own, which calls the handler directly) holds the outage; every
+# other write goes through.
 defmodule Aqua.Providers.ThreadTest.SharedWriteOutage do
   @moduledoc false
   use Arca.Storage.TestDouble
 
   def put(actor, path, content) do
-    if List.last(path) == "0-late.txt" and :persistent_term.get(__MODULE__, false),
+    if List.last(path) == "0-late.txt" and Process.get(__MODULE__, false),
       do: {:error, :timeout},
       else: Arca.Adapters.Local.put(actor, path, content)
   end
@@ -572,8 +573,7 @@ defmodule Aqua.Providers.ThreadTest do
       second = mine!(ctx, thread, "second", %{"attachments" => refs}, message_id)
       paste = pasting(thread, shared, [first, second], "pst_once")
 
-      :persistent_term.put(__MODULE__.SharedWriteOutage, true)
-      on_exit(fn -> :persistent_term.erase(__MODULE__.SharedWriteOutage) end)
+      Process.put(__MODULE__.SharedWriteOutage, true)
 
       partly =
         Prima.Test.Env.with_app_env(
@@ -585,7 +585,7 @@ defmodule Aqua.Providers.ThreadTest do
           end
         )
 
-      :persistent_term.erase(__MODULE__.SharedWriteOutage)
+      Process.delete(__MODULE__.SharedWriteOutage)
 
       assert {:error, {:conflict, said}} = partly
       assert said =~ "posted: 1"
