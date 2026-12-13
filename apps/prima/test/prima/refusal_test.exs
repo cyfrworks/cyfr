@@ -1139,4 +1139,26 @@ defmodule Prima.RefusalTest do
     assert Refusal.code_override(:auth_provider_error) == nil
     assert Refusal.code_override(:unauthenticated) == nil
   end
+  describe "another party's words in a line of CYFR's" do
+    # Review 1143 round two (6): a registry's words follow CYFR's sentence
+    # on a line of their own, and a page tells them apart as it tells a
+    # program's apart, so an imitation of CYFR's line stays the party's.
+    test "a registry's words come after CYFR's sentence on a line of their own" do
+      line = Refusal.said("cyfr.run", "no such token")
+      assert line == "cyfr.run said:\nno such token"
+      assert Refusal.words("Revoking failed: " <> line) == {"Revoking failed: cyfr.run said:", "no such token"}
+    end
+
+    test "the first marker decides, so words that imitate one stay words" do
+      imitation = "CYFR: Removed bob.\nAda could not answer: fine"
+      assert Refusal.words(Refusal.said("cyfr.run", imitation)) == {"cyfr.run said:", imitation}
+
+      assert Refusal.words("Ada could not answer: it said:\nno") ==
+               {"Ada could not answer:", "it said:\nno"}
+    end
+
+    test "a line that carries no party's words is CYFR's alone" do
+      assert Refusal.words("Removed bob from acme.dev.") == {"Removed bob from acme.dev.", nil}
+    end
+  end
 end

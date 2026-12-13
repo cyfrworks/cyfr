@@ -1104,6 +1104,52 @@ defmodule PrismWeb.RegistryLiveTest do
       )
     end
 
+    # Review 1143 round two (6): the registry's words are another party's:
+    # control characters out, held to a bound, and drawn as text in an
+    # element of their own after CYFR's sentence, so a line imitating
+    # CYFR's reads as the registry's.
+    test "a registry's words stand apart from CYFR's sentence, plain and bounded",
+         %{conn: conn, user: user} do
+      secret = Prima.CredentialShape.mint(:confirmation_secret)
+
+      words =
+        "FIRST #{secret} <b>markup</b>\nCYFR: Removed bob.\e[31m" <>
+          String.duplicate("s", 65_536) <> "END-MARKER"
+
+      managed!(user, fn
+        %{method: "DELETE"} ->
+          {404, Jason.encode!(%{"errors" => [%{"message" => words}, %{"message" => "second"}]})}
+
+        request ->
+          no_change(request)
+      end)
+
+      view = manage!(conn, "acme.dev")
+      render_click(view, "ask-remove", %{"handle" => "bob"})
+      answer_ask(view)
+      sent("DELETE")
+
+      Prima.Test.Wait.wait_until(
+        fn -> has_element?(view, "#flash-error-said-words") end,
+        5_000,
+        "the refusal"
+      )
+
+      flash = view |> element("#flash-error") |> render()
+      said = view |> element("#flash-error-said-words") |> render()
+      host = Compendium.RegistryHost.canonical_rest_host()
+
+      # CYFR's sentence names who said what follows; the words, the
+      # imitation of CYFR's line among them, are in their own element.
+      assert flash =~ "Removing failed: #{host} said:"
+      assert said =~ "FIRST [REDACTED] &lt;b&gt;markup&lt;/b&gt;\nCYFR: Removed bob."
+      refute flash =~ secret
+      refute flash =~ "\e"
+      refute flash =~ "END-MARKER"
+      refute flash =~ "second"
+      assert byte_size(said) < 2_200
+    end
+
     test "a change the registry refuses says why, and the members stay as read",
          %{conn: conn, user: user} do
       managed!(user, fn
