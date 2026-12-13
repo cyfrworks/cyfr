@@ -67,6 +67,8 @@ defmodule Sanctum.CatalogDescribeTest.Probe do
     end
   end
 
+  def described(_actor, %{"name" => "killed"}), do: Process.exit(self(), :kill)
+  def described(_actor, %{"name" => "thrown"}), do: throw(:offline)
   def described(_actor, _args), do: :malformed
 
   def described(_actor, _args, %{raise: true}), do: raise("receipt failed")
@@ -142,6 +144,19 @@ defmodule Sanctum.CatalogDescribeTest do
 
       assert Sanctum.Catalog.receipt(ctx, "describe_probe.take", %{}, %{raise: true}) ==
                {:error, {:unavailable, "What describe_probe.take takes"}}
+
+      # An owner killed outright, or one that throws, is refused the same
+      # way, and the process that asked lives on to say so.
+      for name <- ~w(killed thrown) do
+        {pid, ref} =
+          spawn_monitor(fn ->
+            exit(Sanctum.Catalog.describe(ctx, "describe_probe.take", %{"name" => name}))
+          end)
+
+        assert_receive {:DOWN, ^ref, :process, ^pid, answer}, 5_000
+
+        assert answer == {:error, {:unavailable, "What describe_probe.take takes"}}, name
+      end
     end)
   end
 end

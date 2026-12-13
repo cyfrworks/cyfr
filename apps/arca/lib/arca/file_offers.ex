@@ -269,8 +269,9 @@ defmodule Arca.FileOffers do
   @doc """
   What an offer of `files` to `recipient_user_id` takes, read as
   `offer/4` reads it as its first step and refused as it refuses it
-  before anything is written (paths, the shared thread, each file's read,
-  its size, the sender's storage cap): each file's path, name, size and
+  before anything is written (paths, the sender's, the recipient's and the
+  athanor's standing, the shared thread, each file's read, its size, the
+  sender's storage cap): each file's path, name, size and
   digest, the store's identity of its bytes, in the order given. Writes
   nothing.
   """
@@ -404,8 +405,7 @@ defmodule Arca.FileOffers do
     Arca.Instance.bind(actor.instance, fn ->
       attempt = attempt_token()
 
-      with {:ok, slot} <- Arca.ControlPlane.member_slot(actor.instance),
-           {:ok, %{folder: folder, rows: rows}} <- accepting(actor, offer_id, folder),
+      with {:ok, %{slot: slot, folder: folder, rows: rows}} <- accepting(actor, offer_id, folder),
            {:ok, rows} <- custody(actor, rows, attempt) do
         case commit_acceptance(actor, slot, rows, folder, attempt) do
           {:ok, receipts} ->
@@ -446,7 +446,7 @@ defmodule Arca.FileOffers do
   `accept/3` reads it as its first step and refused as it refuses it
   before anything is copied (the folder, an offer not addressed to the
   actor's person, one no longer `offered` or past its expiry though no
-  sweep has ended it, the recipient's cap): the folder's segments and the
+  sweep has ended it, the recipient's cap, this server's slot): the folder's segments and the
   offer's rows, one per file in name order, each with its name, size and
   digest. Copies nothing.
   """
@@ -878,8 +878,9 @@ defmodule Arca.FileOffers do
 
   # The one reading an offer takes, for `offering/3` and `offer/4` alike:
   # each file's bytes read once, with its path, name, size and digest.
-  defp offered(%Prima.Actor{user_id: sender} = actor, recipient, files) do
+  defp offered(%Prima.Actor{athanor_id: athanor_id, user_id: sender} = actor, recipient, files) do
     with {:ok, sources} <- sources(files),
+         :ok <- standing(sender, recipient, athanor_id),
          :ok <- shared(actor.instance, sender, recipient),
          {:ok, contents} <- read_sources(actor, sources),
          :ok <- Prima.Caps.check_storage(actor, total(contents)) do
@@ -1032,7 +1033,7 @@ defmodule Arca.FileOffers do
        ) do
     Arca.Repo.Errors.with_db_rescue("Arca.FileOffers.offer", fn ->
       Arca.Repo.locking_transaction(fn ->
-        with :ok <- hold_parties(sender, recipient, athanor_id),
+        with :ok <- standing(sender, recipient, athanor_id),
              :ok <- hold_shared_threads(sender, recipient),
              :ok <- shared(instance, sender, recipient),
              {:ok, rows} <-
@@ -1045,14 +1046,17 @@ defmodule Arca.FileOffers do
     end)
   end
 
-  # The head of the one order every transition takes its locks in
+  # The two people's and the sender's athanor's standing: read first,
+  # unlocked, by the offer's one reading (`offered/3`, so describe refuses
+  # what the offer will), then again inside the offer's transaction as
+  # the head of the one order every transition takes its locks in
   # (`Arca.SecurityTransitions`): the two people, sorted by id, then the
   # sender's athanor, each held against a writer, so a denial holding a
   # person or an archive holding the athanor is waited for and its commit
   # read; an offer that holds them first is seen by the denial's or the
   # archive's ordered lock of the offer rows.
   # arca:unscoped-ok the two people an offer names, each read by id under lock.
-  defp hold_parties(sender, recipient, athanor_id) do
+  defp standing(sender, recipient, athanor_id) do
     people =
       from(u in User,
         where: u.id in ^Enum.uniq([sender, recipient]),
@@ -1125,14 +1129,15 @@ defmodule Arca.FileOffers do
   # addressed to the actor's person, still `offered` and unexpired, and
   # step 1's cap check of twice their size.
   defp accepting(actor, offer_id, folder) do
-    with {:ok, folder} <- data_folder(folder),
+    with {:ok, slot} <- Arca.ControlPlane.member_slot(actor.instance),
+         {:ok, folder} <- data_folder(folder),
          {:ok, rows, now} <-
            Arca.Repo.Errors.with_db_rescue("Arca.FileOffers.accept", fn ->
              {:ok, addressed(actor, offer_id), Arca.ServerMetaStorage.now!()}
            end),
          :ok <- acceptable(rows, now),
          :ok <- Prima.Caps.check_storage(actor, 2 * Enum.reduce(rows, 0, &(&1.size + &2))) do
-      {:ok, %{folder: folder, rows: rows}}
+      {:ok, %{slot: slot, folder: folder, rows: rows}}
     end
   end
 

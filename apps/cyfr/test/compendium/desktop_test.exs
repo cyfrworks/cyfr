@@ -138,6 +138,17 @@ defmodule Compendium.DesktopTest do
                {:error, {:conflict, "Offer #{offer_id} has expired"}}
     end
 
+    test "a sender whose athanor is archived is refused before the person is asked, as the offer refuses it",
+         %{sender: sender, recipient: recipient} do
+      Sanctum.TestContext.archive!(sender.ctx.athanor_id)
+      args = %{"to" => recipient.id, "paths" => ["data/docs/a.txt"]}
+
+      assert Compendium.desktop_request(sender.ctx, "file.offer", args) ==
+               Arca.Providers.Files.handle("file", sender.actor, Map.put(args, "action", "offer"))
+
+      assert {:error, _archived} = Compendium.desktop_request(sender.ctx, "file.offer", args)
+    end
+
     test "an offer binds what each file holds and its size; one changed since the person was asked is refused and nothing is sent",
          %{sender: sender, recipient: recipient} do
       args = %{"to" => recipient.id, "paths" => ["data/docs/a.txt"]}

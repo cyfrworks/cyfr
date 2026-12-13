@@ -826,24 +826,54 @@ defmodule Sanctum.Catalog do
   # How long an owner may take to describe a call or what it took.
   @describe_bound_ms 3_000
 
-  # The owner's answer, run apart and bounded: a raise, an exit or no
-  # answer within the bound is `:unanswered`, which the caller refuses
-  # with nothing shown, and never ends the caller.
+  # The owner's answer, run apart, unlinked and watched, and bounded: a
+  # raise, a throw, an exit, a kill or no answer within the bound is
+  # `:unanswered`, which the caller refuses with nothing shown, and none
+  # of them ends the caller. The worker carries the caller in `$callers`,
+  # as a task would, so the caller's database ownership reaches it. One
+  # past the bound is killed and its end awaited, so no late answer is
+  # left in the caller's mailbox.
   defp owned(owner, function, arguments) do
-    task =
-      Task.async(fn ->
-        try do
-          {:answered, apply(owner, function, arguments)}
-        rescue
-          _raised -> :unanswered
-        catch
-          :exit, _reason -> :unanswered
-        end
+    caller = self()
+    reply = make_ref()
+    callers = [caller | Process.get(:"$callers", [])]
+
+    {pid, monitor} =
+      spawn_monitor(fn ->
+        Process.put(:"$callers", callers)
+
+        answer =
+          try do
+            {:answered, apply(owner, function, arguments)}
+          catch
+            _kind, _reason -> :unanswered
+          end
+
+        send(caller, {reply, answer})
       end)
 
-    case Task.yield(task, @describe_bound_ms) || Task.shutdown(task, :brutal_kill) do
-      {:ok, {:answered, answer}} -> answer
-      _unanswered -> :unanswered
+    receive do
+      {^reply, answer} ->
+        Process.demonitor(monitor, [:flush])
+        with {:answered, answered} <- answer, do: answered
+
+      {:DOWN, ^monitor, :process, ^pid, _reason} ->
+        :unanswered
+    after
+      @describe_bound_ms ->
+        Process.exit(pid, :kill)
+
+        receive do
+          {:DOWN, ^monitor, :process, ^pid, _reason} -> :ok
+        end
+
+        receive do
+          {^reply, _late} -> :ok
+        after
+          0 -> :ok
+        end
+
+        :unanswered
     end
   end
 
