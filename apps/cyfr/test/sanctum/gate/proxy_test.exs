@@ -44,9 +44,9 @@ end
 
 defmodule Sanctum.Gate.ProxyTest do
   @moduledoc """
-  The proxied-tool port: declared by the gate, implemented by the
-  transport, written once at boot, and the only way the operation table
-  reaches the tools an athanor's external servers define.
+  The proxied-tool port: declared by the gate, implemented by Opus's
+  outside tool servers, written once at boot, and the only way the
+  operation table reaches the tools an athanor's external servers define.
 
   The port owns a `:persistent_term`, so these cases are synchronous and
   put back the implementation the boot installed.

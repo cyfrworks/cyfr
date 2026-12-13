@@ -1032,7 +1032,8 @@ defmodule Cyfr.Boundaries do
       reason:
         "the host names nothing of the MCP surface: a surface sits above it and is " <>
           "wired only by the composition root (`Cyfr.Application`), which installs " <>
-          "the proxied-tool port and starts the surface's trees, and is excepted. " <>
+          "its participants and its web layer's and starts the task supervisors its " <>
+          "inbound `/mcp` calls and webhook deliveries run on, and is excepted. " <>
           "The composition router (`CyfrWeb.Router`, which invokes `Emissary.Router`) " <>
           "and the endpoint (`CyfrWeb.Endpoint`, whose parser wrapper answers `/mcp` " <>
           "in `Emissary.Web.MCPError`) are composition boundaries beside it, and are " <>

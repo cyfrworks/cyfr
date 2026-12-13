@@ -524,8 +524,10 @@ defmodule Cyfr.Bus do
       producers: ["Cyfr.TelemetryBridge"],
       consumers: ["Opus.ToolServers.Reconciler"],
       reason:
-        "server-wide credential reconciliation: one reconciler restarts any external " <>
-          "server whose headers named the entry, whichever athanor owns it"
+        "server-wide credential reconciliation: for a changed vault name, one " <>
+          "reconciler releases the programs whose environment names it and stops the " <>
+          "connections whose headers name it, and raises their epochs, whichever " <>
+          "athanor owns them"
     },
     %{
       key: :athanor_archived_global,
