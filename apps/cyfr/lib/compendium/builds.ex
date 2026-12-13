@@ -468,14 +468,7 @@ defmodule Compendium.Builds do
   end
 
   defp build_and_publish(%{ctx: ctx, reference: reference} = build) do
-    with {:ok, kind, name, version} <- parse_reference(reference),
-         {:ok, version} <- resolve_version(ctx, reference, version),
-         {:ok, sources} <- read_sources(ctx, kind, name, version),
-         {:ok, pins} <- libraries(ctx, kind, name, version),
-         :ok <- within_inputs(sources, pins),
-         {:ok, libraries} <- read_libraries(ctx, pins) do
-      unit = %{kind: kind, name: name, version: version, sources: sources, libraries: libraries}
-
+    with {:ok, unit} <- inputs(ctx, reference) do
       with {:ok, built} <- build(build, unit),
            :ok <- publish(ctx, unit, built),
            {:ok, registration} <- register(ctx, unit, built) do
@@ -572,9 +565,46 @@ defmodule Compendium.Builds do
   @spec package_manifest([String.t()]) :: [String.t()]
   def package_manifest(base) when is_list(base), do: base ++ ["package.json"]
 
+  @doc """
+  Whether compile accepts the local entry `reference` names: the check
+  compile itself runs on an entry before it asks the builds service
+  (`inputs/2`), so Builds' picker offers exactly what compile would build
+  and compile refuses the rest with that check's reason.
+  """
+  @spec compiles?(Sanctum.Context.t(), String.t()) :: boolean()
+  def compiles?(ctx, reference) when is_binary(reference),
+    do: match?({:ok, _unit}, inputs(ctx, reference))
+
+  # What a build of `reference` sends the builds service, or the reason
+  # compile refuses it: the entry's sources (a tincture's package manifest
+  # with its lockfile, a reagent's Rust source) and the libraries it pins,
+  # within the inputs' bounds. Compile's one check of an entry, and
+  # `compiles?/2`'s.
+  defp inputs(ctx, reference) do
+    with {:ok, kind, name, version} <- parse_reference(reference),
+         {:ok, version} <- resolve_version(ctx, reference, version),
+         {:ok, sources} <- read_sources(ctx, kind, name, version),
+         {:ok, pins} <- libraries(ctx, kind, name, version),
+         :ok <- within_inputs(sources, pins),
+         {:ok, libraries} <- read_libraries(ctx, pins) do
+      {:ok, %{kind: kind, name: name, version: version, sources: sources, libraries: libraries}}
+    end
+  end
+
+  # The one file whose presence makes an entry's version one a build
+  # compiles, read by the sources' read.
+  defp source_marker("t", name, version),
+    do: package_manifest(EntryPath.version_dir("t", publisher(), name, version))
+
+  defp source_marker("r", name, version),
+    do: rust_base(name, version) ++ ["src", "lib.rs"]
+
+  defp rust_base(name, version),
+    do: EntryPath.version_dir("r", publisher(), name, version) ++ ["src"]
+
   defp read_sources(ctx, "t", name, version) do
     base = EntryPath.version_dir("t", publisher(), name, version)
-    package = package_manifest(base)
+    package = source_marker("t", name, version)
 
     case Arca.get(Sanctum.Context.actor(ctx), package) do
       # Refused here as well as by the builder, so a unit without its
@@ -594,8 +624,8 @@ defmodule Compendium.Builds do
   end
 
   defp read_sources(ctx, "r", name, version) do
-    base = EntryPath.version_dir("r", publisher(), name, version) ++ ["src"]
-    lib_rs = base ++ ["src", "lib.rs"]
+    base = rust_base(name, version)
+    lib_rs = source_marker("r", name, version)
 
     case Arca.get(Sanctum.Context.actor(ctx), lib_rs) do
       {:ok, _} ->
@@ -607,6 +637,11 @@ defmodule Compendium.Builds do
            "Use the entry tool's create action to scaffold the reagent first."}
     end
   end
+
+  defp read_sources(_ctx, kind, _name, _version),
+    do:
+      {:error,
+       {:invalid_argument, "A build compiles a tincture or a reagent, not a #{kind} entry"}}
 
   # One subtree read, without the build droppings every tree copy excludes
   # (`target/`, `node_modules/`, `.git/`).

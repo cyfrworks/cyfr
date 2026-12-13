@@ -74,13 +74,19 @@ defmodule Prima.LinksTest do
     test "an authority that reads two ways is no link" do
       for ambiguous <- [
             "https://a@b.example",
-            "https://b.example\\@c",
             "https:/b.example",
-            "https:///b.example",
-            "https://a.example\\b.example"
+            "https:///b.example"
           ] do
         assert Links.of("see " <> ambiguous <> " now") == [], ambiguous
       end
+    end
+
+    # A browser reads a backslash as a slash, so what stands before it is
+    # the host a browser goes to; what follows is text.
+    test "a backslash ends a link, so a stray escaped line break leaves the link standing" do
+      assert Links.of("see https://b.example\\@c now") == ["https://b.example"]
+      assert Links.of("see https://a.example\\b.example now") == ["https://a.example"]
+      assert Links.of("https://c.example/visit/abc\\n\\nPell") == ["https://c.example/visit/abc"]
     end
 
     test "a javascript: address and a word that only resembles an address stay text" do

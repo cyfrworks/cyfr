@@ -5,6 +5,7 @@ defmodule Compendium.Registry.IdentityTest do
   use ExUnit.Case, async: false
 
   alias Compendium.Registry.{CredentialStore, Identity}
+  alias Cyfr.Test.HTTPStub
   alias Sanctum.Context
 
   @user "identity_test_user"
@@ -32,37 +33,67 @@ defmodule Compendium.Registry.IdentityTest do
     {:ok, ctx: ctx}
   end
 
-  describe "identity/1 return shape" do
-    test "unauthenticated when no credentials exist", %{ctx: ctx} do
-      result = Identity.identity(ctx)
-      assert result.authenticated == false
-      assert result.personal_namespace == nil
-      assert result.memberships == []
-      assert result.user_id == @user
+  defp put_damaged(ctx, slug) do
+    aad = Sanctum.CipherAAD.registry_token(ctx.user_id, registry(), slug)
+    {:ok, ciphertext} = Sanctum.Cipher.encrypt(Arca.Test.SuiteBoot.instance(), "not json", aad)
+
+    :ok =
+      Arca.RegistryTokenStorage.put(Arca.Test.SuiteBoot.instance(), %{
+        user_id: ctx.user_id,
+        registry: registry(),
+        namespace_slug: slug,
+        credential_ciphertext: ciphertext
+      })
+  end
+
+  describe "identity/1" do
+    test "a home that holds no push token lists none", %{ctx: ctx} do
+      assert Identity.identity(ctx) == %{name: nil, push_tokens: [], damaged_credentials: []}
     end
 
-    test "shape always includes required keys", %{ctx: ctx} do
-      result = Identity.identity(ctx)
-      assert Map.has_key?(result, :authenticated)
-      assert Map.has_key?(result, :user_id)
-      assert Map.has_key?(result, :personal_namespace)
-      assert Map.has_key?(result, :memberships)
-    end
-
-    test "credentials present but server unreachable — entries are either dropped (401/403) or kept with last_used_at=nil",
+    # The registry's namespace read is public and answers 200 for any
+    # bearer, a revoked one too: asking it proves nothing about a token,
+    # so whoami asks the registry nothing and says what is stored here.
+    test "lists the push tokens stored here by namespace, a damaged row named, and asks the registry nothing",
          %{ctx: ctx} do
-      # identity/1 calls the real registry with a fake token. The registry is
-      # unreachable in tests, so each confirm_namespace call times out. Our
-      # impl keeps entries on transient errors (timeout) with `last_used_at: nil`,
-      # so we'll observe a map with personal_namespace set to {slug: "alice", ...}.
-      :ok =
-        CredentialStore.put_push_token(ctx, registry(), "alice", "cyfr_pt_fake_alice", "personal")
+      stub = HTTPStub.open()
+      parent = self()
 
-      result = Identity.identity(ctx)
-      assert is_map(result)
-      assert Map.has_key?(result, :authenticated)
-      # Don't assert the exact authenticated flag — depends on whether the
-      # registry host resolves in the test env. Just assert the shape is stable.
+      for slug <- ["alice", "acme.dev"] do
+        HTTPStub.stub(stub, "GET", "/v1/namespaces/#{slug}", fn conn ->
+          send(parent, {:asked, slug})
+
+          conn
+          |> Plug.Conn.put_resp_header("content-type", "application/json")
+          |> Plug.Conn.resp(200, Jason.encode!(%{"slug" => slug, "role" => "owner"}))
+        end)
+      end
+
+      Prima.Test.Env.put_app_env(:cyfr, :registry_url, "127.0.0.1:#{stub.port}")
+
+      :ok = CredentialStore.put_push_token(ctx, registry(), "acme.dev", "cyfr_pt_acme", "owner")
+      :ok = CredentialStore.put_push_token(ctx, registry(), "alice", "cyfr_pt_alice", "personal")
+      put_damaged(ctx, "zeta.dev")
+
+      label = CredentialStore.device_label(Arca.Test.SuiteBoot.instance())
+
+      assert %{push_tokens: held, damaged_credentials: [%{id: id, status: :corrupt}]} =
+               result = Identity.identity(ctx)
+
+      assert Map.keys(result) |> Enum.sort() == [:damaged_credentials, :name, :push_tokens]
+      assert is_binary(id)
+
+      assert [
+               %{namespace: "alice", label: ^label, issued_at: alice_at},
+               %{namespace: "acme.dev", label: ^label, issued_at: acme_at}
+             ] = held
+
+      assert Enum.map(held, &(Map.keys(&1) |> Enum.sort())) ==
+               [[:issued_at, :label, :namespace], [:issued_at, :label, :namespace]]
+
+      assert {:ok, _, _} = DateTime.from_iso8601(alice_at)
+      assert {:ok, _, _} = DateTime.from_iso8601(acme_at)
+      refute_received {:asked, _}
     end
 
     @tag :capture_log
@@ -72,25 +103,14 @@ defmodule Compendium.Registry.IdentityTest do
       assert {:error, {:unavailable, "Registry credentials"}} = Identity.identity(ctx)
     end
 
-    test "a stored row that does not open is shown as damaged, not refused or dropped",
+    test "a stored row that does not open is named as damaged, not refused or dropped",
          %{ctx: ctx} do
-      aad = Sanctum.CipherAAD.registry_token(ctx.user_id, registry(), "alice")
-      {:ok, ciphertext} = Sanctum.Cipher.encrypt(Arca.Test.SuiteBoot.instance(), "not json", aad)
+      put_damaged(ctx, "alice")
 
-      :ok =
-        Arca.RegistryTokenStorage.put(Arca.Test.SuiteBoot.instance(), %{
-          user_id: ctx.user_id,
-          registry: registry(),
-          namespace_slug: "alice",
-          credential_ciphertext: ciphertext
-        })
+      assert %{push_tokens: [], damaged_credentials: [%{id: id, status: :corrupt}]} =
+               Identity.identity(ctx)
 
-      result = Identity.identity(ctx)
-      assert [%{id: id, status: :corrupt}] = result.damaged_credentials
       assert is_binary(id)
-      assert result.authenticated == false
-      assert result.personal_namespace == nil
-      assert result.memberships == []
     end
   end
 end

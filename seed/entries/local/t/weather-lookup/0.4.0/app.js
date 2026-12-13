@@ -155,13 +155,14 @@ function renderWeather(data) {
   const feelsF     = cc.FeelsLikeF                 || '—';
   const humidity   = cc.humidity                   || '—';
   const windKmph   = cc.windspeedKmph              || '—';
-  const cityName   = area?.areaName?.[0]?.value    || lastCity;
-  const countryName = area?.country?.[0]?.value    || '';
+  // The result is titled with the city the person typed; the place the
+  // service matched it to, which can be another one, is named beside it.
+  const matched    = [area?.areaName?.[0]?.value, area?.country?.[0]?.value].filter(Boolean).join(', ');
 
   elEmoji.textContent    = getWeatherEmoji(desc);
   elDesc.textContent     = desc;
-  elCity.textContent     = cityName;
-  elCountry.textContent  = countryName;
+  elCity.textContent     = lastCity;
+  elCountry.textContent  = matched ? `wttr.in matched ${matched}` : '';
   elTempC.textContent    = `${tempC}°C`;
   elTempF.textContent    = `${tempF}°F`;
   elFeels.textContent    = `${feelsC}°C / ${feelsF}°F`;

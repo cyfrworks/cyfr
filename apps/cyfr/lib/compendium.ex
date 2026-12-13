@@ -508,6 +508,13 @@ defmodule Compendium do
   @spec discover_entries(Context.t()) :: {:ok, [[String.t()]]} | {:error, term()}
   defdelegate discover_entries(ctx), to: Compendium.AutoIndexer, as: :discover
 
+  @doc """
+  Whether a build compiles the local entry a reference names
+  (`Compendium.Builds.compiles?/2`): what Builds' picker offers.
+  """
+  @spec compiles?(Context.t(), String.t()) :: boolean()
+  defdelegate compiles?(ctx, reference), to: Compendium.Builds
+
   @doc "Merged-search rows grouped one per entry (`Compendium.Catalogue.group_search_results/1`)."
   @spec group_search_results([map()]) :: [map()]
   defdelegate group_search_results(rows), to: Catalogue

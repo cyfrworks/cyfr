@@ -279,6 +279,104 @@ defmodule PrismWeb.TopbarLiveTest do
     refute html =~ "t:local.maps"
   end
 
+  test "Escape closes the account popover, so a later click cannot land on Sign out",
+       %{conn: conn} do
+    {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("")
+    bar = topbar(view)
+
+    bar |> element("#topbar-user") |> render_click()
+    assert has_element?(bar, "[data-topbar-menu]", "Sign out")
+
+    # The browser sends it on Escape alone (phx-key), which the test's
+    # client does not filter.
+    assert has_element?(bar, ~s([data-topbar-menu][phx-key="Escape"]))
+
+    bar |> element("[data-topbar-menu]") |> render_keydown(%{"key" => "Escape"})
+    refute has_element?(bar, "[data-topbar-menu]")
+  end
+
+  test "the menu and Search wear different icons, and the shortcut is named for each keyboard",
+       %{conn: conn} do
+    {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("")
+    bar = topbar(view)
+
+    menu = bar |> element("#open-drawer svg path") |> render()
+    search = bar |> element("#open-palette svg path") |> render()
+    assert menu != search
+
+    title =
+      bar
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#open-palette")
+      |> LazyHTML.attribute("title")
+
+    assert title == ["Search (Ctrl+Shift+K, or ⌘⇧K on a Mac)"]
+  end
+
+  test "Escape on a popover gives the focus back to the button that opened it", %{conn: conn} do
+    {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("")
+    bar = topbar(view)
+    bar |> element("#topbar-user") |> render_click()
+
+    [keydown] =
+      bar
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("[data-topbar-menu]")
+      |> LazyHTML.attribute("phx-window-keydown")
+
+    assert [["push", %{"event" => "close_popover"}], ["focus", %{"to" => "#topbar-user"}]] =
+             Jason.decode!(keydown)
+  end
+
+  test "the dev desktop keeps its Open menu at every width", %{conn: conn} do
+    user = test_user()
+    conn = log_in_user(conn, user)
+    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
+
+    {:ok, _} =
+      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
+
+    {view, _html} = mount_athanor(conn, "")
+    bar = topbar(view)
+    assert has_element?(bar, "#live-indicators")
+
+    [class] =
+      bar
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#open-drawer")
+      |> LazyHTML.attribute("class")
+
+    refute class =~ "hidden"
+  end
+
+  test "the drawer's Search row names the shortcut for each keyboard, and a row opens the person's threads",
+       %{conn: conn} do
+    {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/settings")
+    doc = view |> render() |> LazyHTML.from_fragment()
+
+    search = doc |> LazyHTML.query("#drawer-search")
+
+    assert search |> LazyHTML.query("[class*=\"html[data-mac]_&]:hidden\"]") |> LazyHTML.text() ==
+             "Ctrl+Shift+K"
+
+    assert search |> LazyHTML.query("[class*=\"html[data-mac]_&]:inline\"]") |> LazyHTML.text() ==
+             "⌘⇧K"
+
+    [threads] = doc |> LazyHTML.query("#drawer-threads") |> Enum.to_list()
+    assert LazyHTML.text(threads) =~ "Your threads"
+
+    assert [_hide | pushes] =
+             threads |> LazyHTML.attribute("phx-click") |> hd() |> Jason.decode!()
+
+    assert [
+             ["push", %{"event" => "open", "target" => "#aqua-panel-root"}],
+             ["push", %{"event" => "back", "target" => "#aqua-panel-root"}]
+           ] = Enum.filter(pushes, &match?(["push", _], &1))
+  end
+
   test "a tincture's request in flight is badged as a tincture's", %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
