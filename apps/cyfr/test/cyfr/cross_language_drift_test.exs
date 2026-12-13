@@ -668,7 +668,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/codex/internal/mcp/wire_vectors_test.go",
        ~w(protocol_version supported meta header_values named_subject error_codes consent_tags consent_errors tool_errors)},
       {"apps/prima/test/prima/mcp/wire_vectors_test.exs",
-       ~w(protocol_version supported meta error_codes consent_tags)}
+       ~w(protocol_version supported meta header_values header_refused named_subject error_codes consent_tags consent_errors tool_errors)}
     ],
     "model_chat.json" => [
       {"apps/cyfr/test/aqua/model_chat_test.exs", ~w(calls results normalizations)},
@@ -910,7 +910,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       ext when ext in [".py", ".sh"] -> [~r/\["#{key}"\]/, ~r/\.get\("#{key}"/]
       ".mjs" -> [~r/\.#{key}\b/, ~r/\["#{key}"\]/]
       ".rs" -> [~r/\["#{key}"\]/, ~r/\("#{key}"\)/]
-      _elixir -> [~r/\["#{key}"\]/, ~r/"#{key}" =>/, ~r/"#{key}"\)/]
+      _elixir -> [~r/\["#{key}"\]/, ~r/"#{key}" =>/, ~r/"#{key}"\)/, ~r/\bcases!\("#{key}",/]
     end
   end
 
