@@ -293,7 +293,9 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
   owner receives, or `refused` with the refusal's class and sentence. The
   file holds no opinion of its own, and the differences a plane states are
   data beside the verdict: `logged`, the arguments as the call log
-  records them when a bulk argument is measured (`Prima.Arg.logged/2`);
+  records an admitted call when that differs, each bulk argument measured
+  (`Prima.Arg.logged/2`) and every sensitive value redacted
+  (`Prima.Sanitizer`);
   `in_chain`, the verdict on the in-chain plane when the example carries
   an argument the chain's host stamps (`stamped`,
   `Prima.Operation.host_stamped/0`), which the gate drops before the cast;
@@ -376,7 +378,7 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
   defp example(operation, name, args) do
     outcome = outcome(operation, args)
     stamped = Map.take(args, Prima.Operation.host_stamped())
-    logged = Prima.Arg.logged(operation.args, args)
+    logged = Prima.Sanitizer.sanitize(Prima.Arg.logged(operation.args, args))
 
     %{"name" => name, "args" => args, "outcome" => outcome}
     |> put_if(logged !== args, "logged", logged)

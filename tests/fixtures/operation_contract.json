@@ -201,10 +201,10 @@
 {"args":{},"name":"base","outcome":{"passed":{}}}
 ]},
 {"action":"key","planes":["in_chain"],"tool":"browser","examples":[
-{"args":{"key":"Enter"},"name":"base","outcome":{"passed":{"key":"Enter"}}},
+{"args":{"key":"Enter"},"logged":{"key":"[REDACTED]"},"name":"base","outcome":{"passed":{"key":"Enter"}}},
 {"args":{},"name":"key absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: key"}}},
-{"args":{"key":null},"canonical":false,"name":"key null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'key' must be a string"}}},
-{"args":{"key":""},"name":"key \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'key' is not an allowed value"}}}
+{"args":{"key":null},"canonical":false,"logged":{"key":"[REDACTED]"},"name":"key null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'key' must be a string"}}},
+{"args":{"key":""},"logged":{"key":"[REDACTED]"},"name":"key \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'key' is not an allowed value"}}}
 ]},
 {"action":"open","planes":["in_chain"],"tool":"browser","examples":[
 {"args":{"url":"x"},"name":"base","outcome":{"passed":{"url":"x"}}},
@@ -1144,8 +1144,8 @@
 {"args":{"provider":"x"},"name":"client_id absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: client_id"}}},
 {"args":{"client_id":null,"provider":"x"},"canonical":false,"name":"client_id null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'client_id' must be a string"}}},
 {"args":{"client_id":"","provider":"x"},"name":"client_id \"\"","outcome":{"passed":{"client_id":"","provider":"x"}}},
-{"args":{"client_id":"x","client_secret":null,"provider":"x"},"canonical":false,"name":"client_secret null","outcome":{"passed":{"client_id":"x","client_secret":null,"provider":"x"}}},
-{"args":{"client_id":"x","client_secret":"","provider":"x"},"name":"client_secret \"\"","outcome":{"passed":{"client_id":"x","client_secret":"","provider":"x"}}}
+{"args":{"client_id":"x","client_secret":null,"provider":"x"},"canonical":false,"logged":{"client_id":"x","client_secret":"[REDACTED]","provider":"x"},"name":"client_secret null","outcome":{"passed":{"client_id":"x","client_secret":null,"provider":"x"}}},
+{"args":{"client_id":"x","client_secret":"","provider":"x"},"logged":{"client_id":"x","client_secret":"[REDACTED]","provider":"x"},"name":"client_secret \"\"","outcome":{"passed":{"client_id":"x","client_secret":"","provider":"x"}}}
 ]},
 {"action":"allow_again","planes":["external"],"tool":"pairing","examples":[
 {"args":{"client_id":"x"},"name":"base","outcome":{"passed":{"client_id":"x"}}},
@@ -1172,22 +1172,22 @@
 {"args":{"client_id":""},"name":"client_id \"\"","outcome":{"passed":{"client_id":""}}}
 ]},
 {"action":"renew","planes":["external"],"tool":"pairing","examples":[
-{"args":{"client_id":"x","device_key":"x","proof":{"athanor":"x","client_id":"x","device_key":"x","expires_at":1,"home":"x","nonce":"x","protocol":"x","purpose":"renew","sig":"x"}},"name":"base","outcome":{"passed":{"client_id":"x","device_key":"x","proof":{"athanor":"x","client_id":"x","device_key":"x","expires_at":1,"home":"x","nonce":"x","protocol":"x","purpose":"renew","sig":"x"}}}},
-{"args":{"device_key":"x","proof":{"athanor":"x","client_id":"x","device_key":"x","expires_at":1,"home":"x","nonce":"x","protocol":"x","purpose":"renew","sig":"x"}},"name":"client_id absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: client_id"}}},
-{"args":{"client_id":null,"device_key":"x","proof":{"athanor":"x","client_id":"x","device_key":"x","expires_at":1,"home":"x","nonce":"x","protocol":"x","purpose":"renew","sig":"x"}},"canonical":false,"name":"client_id null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'client_id' must be a string"}}},
-{"args":{"client_id":"","device_key":"x","proof":{"athanor":"x","client_id":"x","device_key":"x","expires_at":1,"home":"x","nonce":"x","protocol":"x","purpose":"renew","sig":"x"}},"name":"client_id \"\"","outcome":{"passed":{"client_id":"","device_key":"x","proof":{"athanor":"x","client_id":"x","device_key":"x","expires_at":1,"home":"x","nonce":"x","protocol":"x","purpose":"renew","sig":"x"}}}},
-{"args":{"client_id":"x","proof":{"athanor":"x","client_id":"x","device_key":"x","expires_at":1,"home":"x","nonce":"x","protocol":"x","purpose":"renew","sig":"x"}},"name":"device_key absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: device_key"}}},
-{"args":{"client_id":"x","device_key":null,"proof":{"athanor":"x","client_id":"x","device_key":"x","expires_at":1,"home":"x","nonce":"x","protocol":"x","purpose":"renew","sig":"x"}},"canonical":false,"name":"device_key null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'device_key' must be a string"}}},
-{"args":{"client_id":"x","device_key":"","proof":{"athanor":"x","client_id":"x","device_key":"x","expires_at":1,"home":"x","nonce":"x","protocol":"x","purpose":"renew","sig":"x"}},"name":"device_key \"\"","outcome":{"passed":{"client_id":"x","device_key":"","proof":{"athanor":"x","client_id":"x","device_key":"x","expires_at":1,"home":"x","nonce":"x","protocol":"x","purpose":"renew","sig":"x"}}}},
+{"args":{"client_id":"x","device_key":"x","proof":{"athanor":"x","client_id":"x","device_key":"x","expires_at":1,"home":"x","nonce":"x","protocol":"x","purpose":"renew","sig":"x"}},"logged":{"client_id":"x","device_key":"x","proof":"[REDACTED]"},"name":"base","outcome":{"passed":{"client_id":"x","device_key":"x","proof":{"athanor":"x","client_id":"x","device_key":"x","expires_at":1,"home":"x","nonce":"x","protocol":"x","purpose":"renew","sig":"x"}}}},
+{"args":{"device_key":"x","proof":{"athanor":"x","client_id":"x","device_key":"x","expires_at":1,"home":"x","nonce":"x","protocol":"x","purpose":"renew","sig":"x"}},"logged":{"device_key":"x","proof":"[REDACTED]"},"name":"client_id absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: client_id"}}},
+{"args":{"client_id":null,"device_key":"x","proof":{"athanor":"x","client_id":"x","device_key":"x","expires_at":1,"home":"x","nonce":"x","protocol":"x","purpose":"renew","sig":"x"}},"canonical":false,"logged":{"client_id":null,"device_key":"x","proof":"[REDACTED]"},"name":"client_id null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'client_id' must be a string"}}},
+{"args":{"client_id":"","device_key":"x","proof":{"athanor":"x","client_id":"x","device_key":"x","expires_at":1,"home":"x","nonce":"x","protocol":"x","purpose":"renew","sig":"x"}},"logged":{"client_id":"","device_key":"x","proof":"[REDACTED]"},"name":"client_id \"\"","outcome":{"passed":{"client_id":"","device_key":"x","proof":{"athanor":"x","client_id":"x","device_key":"x","expires_at":1,"home":"x","nonce":"x","protocol":"x","purpose":"renew","sig":"x"}}}},
+{"args":{"client_id":"x","proof":{"athanor":"x","client_id":"x","device_key":"x","expires_at":1,"home":"x","nonce":"x","protocol":"x","purpose":"renew","sig":"x"}},"logged":{"client_id":"x","proof":"[REDACTED]"},"name":"device_key absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: device_key"}}},
+{"args":{"client_id":"x","device_key":null,"proof":{"athanor":"x","client_id":"x","device_key":"x","expires_at":1,"home":"x","nonce":"x","protocol":"x","purpose":"renew","sig":"x"}},"canonical":false,"logged":{"client_id":"x","device_key":null,"proof":"[REDACTED]"},"name":"device_key null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'device_key' must be a string"}}},
+{"args":{"client_id":"x","device_key":"","proof":{"athanor":"x","client_id":"x","device_key":"x","expires_at":1,"home":"x","nonce":"x","protocol":"x","purpose":"renew","sig":"x"}},"logged":{"client_id":"x","device_key":"","proof":"[REDACTED]"},"name":"device_key \"\"","outcome":{"passed":{"client_id":"x","device_key":"","proof":{"athanor":"x","client_id":"x","device_key":"x","expires_at":1,"home":"x","nonce":"x","protocol":"x","purpose":"renew","sig":"x"}}}},
 {"args":{"client_id":"x","device_key":"x"},"name":"proof absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: proof"}}},
-{"args":{"client_id":"x","device_key":"x","proof":null},"canonical":false,"name":"proof null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'proof' must be an object"}}},
-{"args":{"client_id":"x","device_key":"x","proof":{}},"name":"proof {}","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: proof.protocol"}}}
+{"args":{"client_id":"x","device_key":"x","proof":null},"canonical":false,"logged":{"client_id":"x","device_key":"x","proof":"[REDACTED]"},"name":"proof null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'proof' must be an object"}}},
+{"args":{"client_id":"x","device_key":"x","proof":{}},"logged":{"client_id":"x","device_key":"x","proof":"[REDACTED]"},"name":"proof {}","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: proof.protocol"}}}
 ]},
 {"action":"resolve","planes":["external"],"tool":"pairing","examples":[
-{"args":{"code":"x"},"name":"base","outcome":{"passed":{"code":"x"}}},
+{"args":{"code":"x"},"logged":{"code":"[REDACTED]"},"name":"base","outcome":{"passed":{"code":"x"}}},
 {"args":{},"name":"code absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: code"}}},
-{"args":{"code":null},"canonical":false,"name":"code null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'code' must be a string"}}},
-{"args":{"code":""},"name":"code \"\"","outcome":{"passed":{"code":""}}}
+{"args":{"code":null},"canonical":false,"logged":{"code":"[REDACTED]"},"name":"code null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'code' must be a string"}}},
+{"args":{"code":""},"logged":{"code":"[REDACTED]"},"name":"code \"\"","outcome":{"passed":{"code":""}}}
 ]},
 {"action":"waiting","planes":["external"],"tool":"pairing","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}},
@@ -1231,15 +1231,15 @@
 {"args":{"after":0,"session":"x"},"name":"after 0","outcome":{"passed":{"after":0,"session":"x"}}}
 ]},
 {"action":"send","planes":["in_chain"],"tool":"program","examples":[
-{"args":{"session":"x","terminal_input":"x"},"name":"base","outcome":{"passed":{"session":"x","terminal_input":"x"}}},
-{"args":{"terminal_input":"x"},"name":"session absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: session"}}},
-{"args":{"session":null,"terminal_input":"x"},"canonical":false,"name":"session null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'session' must be a string"}}},
-{"args":{"session":"","terminal_input":"x"},"name":"session \"\"","outcome":{"passed":{"session":"","terminal_input":"x"}}},
+{"args":{"session":"x","terminal_input":"x"},"logged":{"session":"x","terminal_input":"[REDACTED]"},"name":"base","outcome":{"passed":{"session":"x","terminal_input":"x"}}},
+{"args":{"terminal_input":"x"},"logged":{"terminal_input":"[REDACTED]"},"name":"session absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: session"}}},
+{"args":{"session":null,"terminal_input":"x"},"canonical":false,"logged":{"session":null,"terminal_input":"[REDACTED]"},"name":"session null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'session' must be a string"}}},
+{"args":{"session":"","terminal_input":"x"},"logged":{"session":"","terminal_input":"[REDACTED]"},"name":"session \"\"","outcome":{"passed":{"session":"","terminal_input":"x"}}},
 {"args":{"session":"x"},"name":"terminal_input absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: terminal_input"}}},
-{"args":{"session":"x","terminal_input":null},"canonical":false,"name":"terminal_input null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'terminal_input' must be a string"}}},
-{"args":{"session":"x","terminal_input":""},"name":"terminal_input \"\"","outcome":{"passed":{"session":"x","terminal_input":""}}},
-{"args":{"enter":null,"session":"x","terminal_input":"x"},"canonical":false,"name":"enter null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'enter' must be a boolean"}}},
-{"args":{"enter":false,"session":"x","terminal_input":"x"},"name":"enter false","outcome":{"passed":{"enter":false,"session":"x","terminal_input":"x"}}}
+{"args":{"session":"x","terminal_input":null},"canonical":false,"logged":{"session":"x","terminal_input":"[REDACTED]"},"name":"terminal_input null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'terminal_input' must be a string"}}},
+{"args":{"session":"x","terminal_input":""},"logged":{"session":"x","terminal_input":"[REDACTED]"},"name":"terminal_input \"\"","outcome":{"passed":{"session":"x","terminal_input":""}}},
+{"args":{"enter":null,"session":"x","terminal_input":"x"},"canonical":false,"logged":{"enter":null,"session":"x","terminal_input":"[REDACTED]"},"name":"enter null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'enter' must be a boolean"}}},
+{"args":{"enter":false,"session":"x","terminal_input":"x"},"logged":{"enter":false,"session":"x","terminal_input":"[REDACTED]"},"name":"enter false","outcome":{"passed":{"enter":false,"session":"x","terminal_input":"x"}}}
 ]},
 {"action":"start","planes":["in_chain"],"tool":"program","examples":[
 {"args":{"epoch":1,"program":"x"},"name":"base","outcome":{"passed":{"epoch":1,"program":"x"}}},
@@ -1250,8 +1250,8 @@
 {"args":{"program":"x"},"name":"epoch absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: epoch"}}},
 {"args":{"epoch":null,"program":"x"},"canonical":false,"name":"epoch null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'epoch' must be an integer"}}},
 {"args":{"epoch":0,"program":"x"},"name":"epoch 0","outcome":{"refused":{"class":"invalid_argument","message":"Field 'epoch' must be at least 1"}}},
-{"args":{"epoch":1,"program":"x","terminal_args":null},"canonical":false,"name":"terminal_args null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'terminal_args' must be an array"}}},
-{"args":{"epoch":1,"program":"x","terminal_args":[]},"name":"terminal_args []","outcome":{"passed":{"epoch":1,"program":"x","terminal_args":[]}}},
+{"args":{"epoch":1,"program":"x","terminal_args":null},"canonical":false,"logged":{"epoch":1,"program":"x","terminal_args":"[REDACTED]"},"name":"terminal_args null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'terminal_args' must be an array"}}},
+{"args":{"epoch":1,"program":"x","terminal_args":[]},"logged":{"epoch":1,"program":"x","terminal_args":"[REDACTED]"},"name":"terminal_args []","outcome":{"passed":{"epoch":1,"program":"x","terminal_args":[]}}},
 {"args":{"epoch":1,"program":"x","wait_ms":null},"canonical":false,"name":"wait_ms null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'wait_ms' must be an integer"}}},
 {"args":{"epoch":1,"program":"x","wait_ms":0},"name":"wait_ms 0","outcome":{"passed":{"epoch":1,"program":"x","wait_ms":0}}}
 ]},
@@ -1313,8 +1313,8 @@
 {"args":{},"name":"name absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: name"}}},
 {"args":{"name":null},"canonical":false,"name":"name null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'name' must be a string"}}},
 {"args":{"name":""},"name":"name \"\"","outcome":{"passed":{"name":""}}},
-{"args":{"name":"x","terminal_args":null},"canonical":false,"name":"terminal_args null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'terminal_args' must be an array"}}},
-{"args":{"name":"x","terminal_args":[]},"name":"terminal_args []","outcome":{"passed":{"name":"x","terminal_args":[]}}},
+{"args":{"name":"x","terminal_args":null},"canonical":false,"logged":{"name":"x","terminal_args":"[REDACTED]"},"name":"terminal_args null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'terminal_args' must be an array"}}},
+{"args":{"name":"x","terminal_args":[]},"logged":{"name":"x","terminal_args":"[REDACTED]"},"name":"terminal_args []","outcome":{"passed":{"name":"x","terminal_args":[]}}},
 {"args":{"name":"x","rows":null},"canonical":false,"name":"rows null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'rows' must be an integer"}}},
 {"args":{"name":"x","rows":0},"name":"rows 0","outcome":{"passed":{"name":"x","rows":0}}},
 {"args":{"cols":null,"name":"x"},"canonical":false,"name":"cols null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'cols' must be an integer"}}},
@@ -1372,8 +1372,8 @@
 {"args":{"id":"x","name":"x"},"name":"epoch absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: epoch"}}},
 {"args":{"epoch":null,"id":"x","name":"x"},"canonical":false,"name":"epoch null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'epoch' must be an integer"}}},
 {"args":{"epoch":0,"id":"x","name":"x"},"name":"epoch 0","outcome":{"passed":{"epoch":0,"id":"x","name":"x"}}},
-{"args":{"code":null,"epoch":1,"id":"x","name":"x"},"canonical":false,"name":"code null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'code' must be a string"}}},
-{"args":{"code":"","epoch":1,"id":"x","name":"x"},"name":"code \"\"","outcome":{"passed":{"code":"","epoch":1,"id":"x","name":"x"}}}
+{"args":{"code":null,"epoch":1,"id":"x","name":"x"},"canonical":false,"logged":{"code":"[REDACTED]","epoch":1,"id":"x","name":"x"},"name":"code null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'code' must be a string"}}},
+{"args":{"code":"","epoch":1,"id":"x","name":"x"},"logged":{"code":"[REDACTED]","epoch":1,"id":"x","name":"x"},"name":"code \"\"","outcome":{"passed":{"code":"","epoch":1,"id":"x","name":"x"}}}
 ]},
 {"action":"test","planes":["external"],"tool":"programs","examples":[
 {"args":{"name":"x"},"name":"base","outcome":{"passed":{"name":"x"}}},
@@ -1628,13 +1628,13 @@
 {"args":{"slug":""},"name":"slug \"\"","outcome":{"passed":{"slug":""}}}
 ]},
 {"action":"tokens_revoke","planes":["external","in_chain"],"tool":"registry","examples":[
-{"args":{"slug":"x","token_id":"x"},"name":"base","outcome":{"passed":{"slug":"x","token_id":"x"}}},
-{"args":{"token_id":"x"},"name":"slug absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: slug"}}},
-{"args":{"slug":null,"token_id":"x"},"canonical":false,"name":"slug null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'slug' must be a string"}}},
-{"args":{"slug":"","token_id":"x"},"name":"slug \"\"","outcome":{"passed":{"slug":"","token_id":"x"}}},
+{"args":{"slug":"x","token_id":"x"},"logged":{"slug":"x","token_id":"[REDACTED]"},"name":"base","outcome":{"passed":{"slug":"x","token_id":"x"}}},
+{"args":{"token_id":"x"},"logged":{"token_id":"[REDACTED]"},"name":"slug absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: slug"}}},
+{"args":{"slug":null,"token_id":"x"},"canonical":false,"logged":{"slug":null,"token_id":"[REDACTED]"},"name":"slug null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'slug' must be a string"}}},
+{"args":{"slug":"","token_id":"x"},"logged":{"slug":"","token_id":"[REDACTED]"},"name":"slug \"\"","outcome":{"passed":{"slug":"","token_id":"x"}}},
 {"args":{"slug":"x"},"name":"token_id absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: token_id"}}},
-{"args":{"slug":"x","token_id":null},"canonical":false,"name":"token_id null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'token_id' must be a string"}}},
-{"args":{"slug":"x","token_id":""},"name":"token_id \"\"","outcome":{"passed":{"slug":"x","token_id":""}}}
+{"args":{"slug":"x","token_id":null},"canonical":false,"logged":{"slug":"x","token_id":"[REDACTED]"},"name":"token_id null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'token_id' must be a string"}}},
+{"args":{"slug":"x","token_id":""},"logged":{"slug":"x","token_id":"[REDACTED]"},"name":"token_id \"\"","outcome":{"passed":{"slug":"x","token_id":""}}}
 ]},
 {"action":"verify_publisher","planes":["external","in_chain"],"tool":"registry","examples":[
 {"args":{"slug":"x"},"name":"base","outcome":{"passed":{"slug":"x"}}},
@@ -1763,22 +1763,22 @@
 {"args":{"definition":"","schedule_id":"x"},"name":"definition \"\"","outcome":{"passed":{"definition":"","schedule_id":"x"}}}
 ]},
 {"action":"end","planes":["external"],"tool":"session","examples":[
-{"args":{"session_id":"x"},"name":"base","outcome":{"passed":{"session_id":"x"}}},
+{"args":{"session_id":"x"},"logged":{"session_id":"[REDACTED]"},"name":"base","outcome":{"passed":{"session_id":"x"}}},
 {"args":{},"name":"session_id absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: session_id"}}},
-{"args":{"session_id":null},"canonical":false,"name":"session_id null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'session_id' must be a string"}}},
-{"args":{"session_id":""},"name":"session_id \"\"","outcome":{"passed":{"session_id":""}}}
+{"args":{"session_id":null},"canonical":false,"logged":{"session_id":"[REDACTED]"},"name":"session_id null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'session_id' must be a string"}}},
+{"args":{"session_id":""},"logged":{"session_id":"[REDACTED]"},"name":"session_id \"\"","outcome":{"passed":{"session_id":""}}}
 ]},
 {"action":"list","planes":["external"],"tool":"session","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}}
 ]},
 {"action":"lock","planes":["external"],"tool":"session","examples":[
-{"args":{"proof":{}},"name":"base","outcome":{"passed":{"proof":{}}}},
+{"args":{"proof":{}},"logged":{"proof":"[REDACTED]"},"name":"base","outcome":{"passed":{"proof":{}}}},
 {"args":{},"name":"proof absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: proof"}}},
-{"args":{"proof":null},"canonical":false,"name":"proof null","outcome":{"passed":{"proof":null}}},
-{"args":{"proof":""},"name":"proof \"\"","outcome":{"passed":{"proof":""}}},
-{"args":{"proof":0},"name":"proof 0","outcome":{"passed":{"proof":0}}},
-{"args":{"proof":false},"name":"proof false","outcome":{"passed":{"proof":false}}},
-{"args":{"proof":[]},"name":"proof []","outcome":{"passed":{"proof":[]}}}
+{"args":{"proof":null},"canonical":false,"logged":{"proof":"[REDACTED]"},"name":"proof null","outcome":{"passed":{"proof":null}}},
+{"args":{"proof":""},"logged":{"proof":"[REDACTED]"},"name":"proof \"\"","outcome":{"passed":{"proof":""}}},
+{"args":{"proof":0},"logged":{"proof":"[REDACTED]"},"name":"proof 0","outcome":{"passed":{"proof":0}}},
+{"args":{"proof":false},"logged":{"proof":"[REDACTED]"},"name":"proof false","outcome":{"passed":{"proof":false}}},
+{"args":{"proof":[]},"logged":{"proof":"[REDACTED]"},"name":"proof []","outcome":{"passed":{"proof":[]}}}
 ]},
 {"action":"logout","planes":["external"],"tool":"session","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}}
@@ -1797,12 +1797,12 @@
 ]},
 {"action":"unlock","planes":["external"],"tool":"session","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}},
-{"args":{"proof":null},"canonical":false,"name":"proof null","outcome":{"passed":{"proof":null}}},
-{"args":{"proof":""},"name":"proof \"\"","outcome":{"passed":{"proof":""}}},
-{"args":{"proof":0},"name":"proof 0","outcome":{"passed":{"proof":0}}},
-{"args":{"proof":false},"name":"proof false","outcome":{"passed":{"proof":false}}},
-{"args":{"proof":[]},"name":"proof []","outcome":{"passed":{"proof":[]}}},
-{"args":{"proof":{}},"name":"proof {}","outcome":{"passed":{"proof":{}}}}
+{"args":{"proof":null},"canonical":false,"logged":{"proof":"[REDACTED]"},"name":"proof null","outcome":{"passed":{"proof":null}}},
+{"args":{"proof":""},"logged":{"proof":"[REDACTED]"},"name":"proof \"\"","outcome":{"passed":{"proof":""}}},
+{"args":{"proof":0},"logged":{"proof":"[REDACTED]"},"name":"proof 0","outcome":{"passed":{"proof":0}}},
+{"args":{"proof":false},"logged":{"proof":"[REDACTED]"},"name":"proof false","outcome":{"passed":{"proof":false}}},
+{"args":{"proof":[]},"logged":{"proof":"[REDACTED]"},"name":"proof []","outcome":{"passed":{"proof":[]}}},
+{"args":{"proof":{}},"logged":{"proof":"[REDACTED]"},"name":"proof {}","outcome":{"passed":{"proof":{}}}}
 ]},
 {"action":"whoami","planes":["external"],"tool":"session","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}}
@@ -1811,23 +1811,23 @@
 {"args":{},"name":"base","outcome":{"passed":{}}}
 ]},
 {"action":"reset","planes":["external"],"tool":"settings","examples":[
-{"args":{"key":"x","revision":0},"name":"base","outcome":{"passed":{"key":"x","revision":0}}},
+{"args":{"key":"x","revision":0},"logged":{"key":"[REDACTED]","revision":0},"name":"base","outcome":{"passed":{"key":"x","revision":0}}},
 {"args":{"revision":0},"name":"key absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: key"}}},
-{"args":{"key":null,"revision":0},"canonical":false,"name":"key null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'key' must be a string"}}},
-{"args":{"key":"","revision":0},"name":"key \"\"","outcome":{"passed":{"key":"","revision":0}}},
-{"args":{"key":"x"},"name":"revision absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: revision"}}},
-{"args":{"key":"x","revision":null},"canonical":false,"name":"revision null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'revision' must be an integer"}}}
+{"args":{"key":null,"revision":0},"canonical":false,"logged":{"key":"[REDACTED]","revision":0},"name":"key null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'key' must be a string"}}},
+{"args":{"key":"","revision":0},"logged":{"key":"[REDACTED]","revision":0},"name":"key \"\"","outcome":{"passed":{"key":"","revision":0}}},
+{"args":{"key":"x"},"logged":{"key":"[REDACTED]"},"name":"revision absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: revision"}}},
+{"args":{"key":"x","revision":null},"canonical":false,"logged":{"key":"[REDACTED]","revision":null},"name":"revision null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'revision' must be an integer"}}}
 ]},
 {"action":"set","planes":["external"],"tool":"settings","examples":[
-{"args":{"key":"x","revision":0,"value":"x"},"name":"base","outcome":{"passed":{"key":"x","revision":0,"value":"x"}}},
+{"args":{"key":"x","revision":0,"value":"x"},"logged":{"key":"[REDACTED]","revision":0,"value":"x"},"name":"base","outcome":{"passed":{"key":"x","revision":0,"value":"x"}}},
 {"args":{"revision":0,"value":"x"},"name":"key absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: key"}}},
-{"args":{"key":null,"revision":0,"value":"x"},"canonical":false,"name":"key null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'key' must be a string"}}},
-{"args":{"key":"","revision":0,"value":"x"},"name":"key \"\"","outcome":{"passed":{"key":"","revision":0,"value":"x"}}},
-{"args":{"key":"x","revision":0},"name":"value absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: value"}}},
-{"args":{"key":"x","revision":0,"value":null},"canonical":false,"name":"value null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'value' must be a string"}}},
-{"args":{"key":"x","revision":0,"value":""},"name":"value \"\"","outcome":{"passed":{"key":"x","revision":0,"value":""}}},
-{"args":{"key":"x","value":"x"},"name":"revision absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: revision"}}},
-{"args":{"key":"x","revision":null,"value":"x"},"canonical":false,"name":"revision null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'revision' must be an integer"}}}
+{"args":{"key":null,"revision":0,"value":"x"},"canonical":false,"logged":{"key":"[REDACTED]","revision":0,"value":"x"},"name":"key null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'key' must be a string"}}},
+{"args":{"key":"","revision":0,"value":"x"},"logged":{"key":"[REDACTED]","revision":0,"value":"x"},"name":"key \"\"","outcome":{"passed":{"key":"","revision":0,"value":"x"}}},
+{"args":{"key":"x","revision":0},"logged":{"key":"[REDACTED]","revision":0},"name":"value absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: value"}}},
+{"args":{"key":"x","revision":0,"value":null},"canonical":false,"logged":{"key":"[REDACTED]","revision":0,"value":null},"name":"value null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'value' must be a string"}}},
+{"args":{"key":"x","revision":0,"value":""},"logged":{"key":"[REDACTED]","revision":0,"value":""},"name":"value \"\"","outcome":{"passed":{"key":"x","revision":0,"value":""}}},
+{"args":{"key":"x","value":"x"},"logged":{"key":"[REDACTED]","value":"x"},"name":"revision absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: revision"}}},
+{"args":{"key":"x","revision":null,"value":"x"},"canonical":false,"logged":{"key":"[REDACTED]","revision":null,"value":"x"},"name":"revision null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'revision' must be an integer"}}}
 ]},
 {"action":"create","planes":["external"],"tool":"share","examples":[
 {"args":{"audience":"everyone"},"name":"base","outcome":{"passed":{"audience":"everyone"}}},
@@ -2075,17 +2075,17 @@
 {"args":{"content":"","path":"x"},"logged":{"content":{"digest":"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","size":0},"path":"x"},"name":"content \"\"","outcome":{"passed":{"content":"","path":"x"}}}
 ]},
 {"action":"put","planes":["external"],"tool":"state","examples":[
-{"args":{"base":0,"key":"x","send":false,"value":"x"},"logged":{"base":0,"key":"x","send":false,"value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"base","outcome":{"passed":{"base":0,"key":"x","send":false,"value":"x"}}},
+{"args":{"base":0,"key":"x","send":false,"value":"x"},"logged":{"base":0,"key":"[REDACTED]","send":false,"value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"base","outcome":{"passed":{"base":0,"key":"x","send":false,"value":"x"}}},
 {"args":{"base":0,"send":false,"value":"x"},"logged":{"base":0,"send":false,"value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"key absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: key"}}},
-{"args":{"base":0,"key":null,"send":false,"value":"x"},"canonical":false,"logged":{"base":0,"key":null,"send":false,"value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"key null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'key' must be a string"}}},
-{"args":{"base":0,"key":"","send":false,"value":"x"},"logged":{"base":0,"key":"","send":false,"value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"key \"\"","outcome":{"passed":{"base":0,"key":"","send":false,"value":"x"}}},
-{"args":{"base":0,"key":"x","send":false},"name":"value absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: value"}}},
-{"args":{"base":0,"key":"x","send":false,"value":null},"canonical":false,"name":"value null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'value' must be a string"}}},
-{"args":{"base":0,"key":"x","send":false,"value":""},"logged":{"base":0,"key":"x","send":false,"value":{"digest":"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","size":0}},"name":"value \"\"","outcome":{"passed":{"base":0,"key":"x","send":false,"value":""}}},
-{"args":{"key":"x","send":false,"value":"x"},"logged":{"key":"x","send":false,"value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"base absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: base"}}},
-{"args":{"base":null,"key":"x","send":false,"value":"x"},"canonical":false,"logged":{"base":null,"key":"x","send":false,"value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"base null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'base' must be an integer"}}},
-{"args":{"base":0,"key":"x","value":"x"},"logged":{"base":0,"key":"x","value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"send absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: send"}}},
-{"args":{"base":0,"key":"x","send":null,"value":"x"},"canonical":false,"logged":{"base":0,"key":"x","send":null,"value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"send null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'send' must be a boolean"}}}
+{"args":{"base":0,"key":null,"send":false,"value":"x"},"canonical":false,"logged":{"base":0,"key":"[REDACTED]","send":false,"value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"key null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'key' must be a string"}}},
+{"args":{"base":0,"key":"","send":false,"value":"x"},"logged":{"base":0,"key":"[REDACTED]","send":false,"value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"key \"\"","outcome":{"passed":{"base":0,"key":"","send":false,"value":"x"}}},
+{"args":{"base":0,"key":"x","send":false},"logged":{"base":0,"key":"[REDACTED]","send":false},"name":"value absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: value"}}},
+{"args":{"base":0,"key":"x","send":false,"value":null},"canonical":false,"logged":{"base":0,"key":"[REDACTED]","send":false,"value":null},"name":"value null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'value' must be a string"}}},
+{"args":{"base":0,"key":"x","send":false,"value":""},"logged":{"base":0,"key":"[REDACTED]","send":false,"value":{"digest":"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","size":0}},"name":"value \"\"","outcome":{"passed":{"base":0,"key":"x","send":false,"value":""}}},
+{"args":{"key":"x","send":false,"value":"x"},"logged":{"key":"[REDACTED]","send":false,"value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"base absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: base"}}},
+{"args":{"base":null,"key":"x","send":false,"value":"x"},"canonical":false,"logged":{"base":null,"key":"[REDACTED]","send":false,"value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"base null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'base' must be an integer"}}},
+{"args":{"base":0,"key":"x","value":"x"},"logged":{"base":0,"key":"[REDACTED]","value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"send absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: send"}}},
+{"args":{"base":0,"key":"x","send":null,"value":"x"},"canonical":false,"logged":{"base":0,"key":"[REDACTED]","send":null,"value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"send null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'send' must be a boolean"}}}
 ]},
 {"action":"notify","planes":["external"],"tool":"system","examples":[
 {"args":{"event":"x","target":"x"},"name":"base","outcome":{"passed":{"event":"x","target":"x"}}},
@@ -2251,17 +2251,17 @@
 {"args":{"canvas":"","thread":"x"},"name":"canvas \"\"","outcome":{"passed":{"canvas":"","thread":"x"}}}
 ]},
 {"action":"put","planes":["in_chain"],"tool":"threads","examples":[
-{"args":{"base":0,"key":"x","value":"x"},"logged":{"base":0,"key":"x","value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"base","outcome":{"passed":{"base":0,"key":"x","value":"x"}}},
-{"args":{"base":0,"key":"x","thread":null,"value":"x"},"canonical":false,"logged":{"base":0,"key":"x","thread":null,"value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"thread null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'thread' must be a string"}}},
-{"args":{"base":0,"key":"x","thread":"","value":"x"},"logged":{"base":0,"key":"x","thread":"","value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"thread \"\"","outcome":{"passed":{"base":0,"key":"x","thread":"","value":"x"}}},
+{"args":{"base":0,"key":"x","value":"x"},"logged":{"base":0,"key":"[REDACTED]","value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"base","outcome":{"passed":{"base":0,"key":"x","value":"x"}}},
+{"args":{"base":0,"key":"x","thread":null,"value":"x"},"canonical":false,"logged":{"base":0,"key":"[REDACTED]","thread":null,"value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"thread null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'thread' must be a string"}}},
+{"args":{"base":0,"key":"x","thread":"","value":"x"},"logged":{"base":0,"key":"[REDACTED]","thread":"","value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"thread \"\"","outcome":{"passed":{"base":0,"key":"x","thread":"","value":"x"}}},
 {"args":{"base":0,"value":"x"},"logged":{"base":0,"value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"key absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: key"}}},
-{"args":{"base":0,"key":null,"value":"x"},"canonical":false,"logged":{"base":0,"key":null,"value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"key null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'key' must be a string"}}},
-{"args":{"base":0,"key":"","value":"x"},"logged":{"base":0,"key":"","value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"key \"\"","outcome":{"passed":{"base":0,"key":"","value":"x"}}},
-{"args":{"base":0,"key":"x"},"name":"value absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: value"}}},
-{"args":{"base":0,"key":"x","value":null},"canonical":false,"name":"value null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'value' must be a string"}}},
-{"args":{"base":0,"key":"x","value":""},"logged":{"base":0,"key":"x","value":{"digest":"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","size":0}},"name":"value \"\"","outcome":{"passed":{"base":0,"key":"x","value":""}}},
-{"args":{"key":"x","value":"x"},"logged":{"key":"x","value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"base absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: base"}}},
-{"args":{"base":null,"key":"x","value":"x"},"canonical":false,"logged":{"base":null,"key":"x","value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"base null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'base' must be an integer"}}}
+{"args":{"base":0,"key":null,"value":"x"},"canonical":false,"logged":{"base":0,"key":"[REDACTED]","value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"key null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'key' must be a string"}}},
+{"args":{"base":0,"key":"","value":"x"},"logged":{"base":0,"key":"[REDACTED]","value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"key \"\"","outcome":{"passed":{"base":0,"key":"","value":"x"}}},
+{"args":{"base":0,"key":"x"},"logged":{"base":0,"key":"[REDACTED]"},"name":"value absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: value"}}},
+{"args":{"base":0,"key":"x","value":null},"canonical":false,"logged":{"base":0,"key":"[REDACTED]","value":null},"name":"value null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'value' must be a string"}}},
+{"args":{"base":0,"key":"x","value":""},"logged":{"base":0,"key":"[REDACTED]","value":{"digest":"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","size":0}},"name":"value \"\"","outcome":{"passed":{"base":0,"key":"x","value":""}}},
+{"args":{"key":"x","value":"x"},"logged":{"key":"[REDACTED]","value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"base absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: base"}}},
+{"args":{"base":null,"key":"x","value":"x"},"canonical":false,"logged":{"base":null,"key":"[REDACTED]","value":{"digest":"sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881","size":1}},"name":"base null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'base' must be an integer"}}}
 ]},
 {"action":"read","planes":["in_chain"],"tool":"threads","examples":[
 {"args":{"thread":"x"},"name":"base","outcome":{"passed":{"thread":"x"}}},
@@ -2282,8 +2282,8 @@
 {"args":{},"name":"base","outcome":{"passed":{}}},
 {"args":{"thread":null},"canonical":false,"name":"thread null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'thread' must be a string"}}},
 {"args":{"thread":""},"name":"thread \"\"","outcome":{"passed":{"thread":""}}},
-{"args":{"key":null},"canonical":false,"name":"key null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'key' must be a string"}}},
-{"args":{"key":""},"name":"key \"\"","outcome":{"passed":{"key":""}}}
+{"args":{"key":null},"canonical":false,"logged":{"key":"[REDACTED]"},"name":"key null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'key' must be a string"}}},
+{"args":{"key":""},"logged":{"key":"[REDACTED]"},"name":"key \"\"","outcome":{"passed":{"key":""}}}
 ]},
 {"action":"invoke_protected","planes":["external"],"tool":"tincture","examples":[
 {"args":{"args":{},"function":"x","publisher":"x","reference":"x","tincture_name":"x"},"name":"base","outcome":{"passed":{"args":{},"function":"x","publisher":"x","reference":"x","tincture_name":"x"}}},
@@ -2332,8 +2332,8 @@
 {"args":{"name":"x"},"name":"kind absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: kind"}}},
 {"args":{"kind":null,"name":"x"},"canonical":false,"name":"kind null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'kind' must be a string"}}},
 {"args":{"kind":"","name":"x"},"name":"kind \"\"","outcome":{"refused":{"class":"invalid_argument","message":"Field 'kind' is not an allowed value"}}},
-{"args":{"fields":null,"kind":"api_key","name":"x"},"canonical":false,"name":"fields null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'fields' must be an object"}}},
-{"args":{"fields":{},"kind":"api_key","name":"x"},"name":"fields {}","outcome":{"passed":{"fields":{},"kind":"api_key","name":"x"}}},
+{"args":{"fields":null,"kind":"api_key","name":"x"},"canonical":false,"logged":{"fields":"[REDACTED]","kind":"api_key","name":"x"},"name":"fields null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'fields' must be an object"}}},
+{"args":{"fields":{},"kind":"api_key","name":"x"},"logged":{"fields":"[REDACTED]","kind":"api_key","name":"x"},"name":"fields {}","outcome":{"passed":{"fields":{},"kind":"api_key","name":"x"}}},
 {"args":{"kind":"api_key","name":"x","provider_hint":null},"canonical":false,"name":"provider_hint null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'provider_hint' must be a string"}}},
 {"args":{"kind":"api_key","name":"x","provider_hint":""},"name":"provider_hint \"\"","outcome":{"passed":{"kind":"api_key","name":"x","provider_hint":""}}},
 {"args":{"kind":"api_key","name":"x","oauth_scopes":null},"canonical":false,"name":"oauth_scopes null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'oauth_scopes' must be an array"}}},
@@ -2382,15 +2382,15 @@
 {"args":{"id":""},"name":"id \"\"","outcome":{"passed":{"id":""}}}
 ]},
 {"action":"rotate","planes":["external"],"tool":"vault","examples":[
-{"args":{"expected_payload_rev":1,"fields":{},"id":"x"},"name":"base","outcome":{"passed":{"expected_payload_rev":1,"fields":{},"id":"x"}}},
-{"args":{"expected_payload_rev":1,"fields":{}},"name":"id absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: id"}}},
-{"args":{"expected_payload_rev":1,"fields":{},"id":null},"canonical":false,"name":"id null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'id' must be a string"}}},
-{"args":{"expected_payload_rev":1,"fields":{},"id":""},"name":"id \"\"","outcome":{"passed":{"expected_payload_rev":1,"fields":{},"id":""}}},
+{"args":{"expected_payload_rev":1,"fields":{},"id":"x"},"logged":{"expected_payload_rev":1,"fields":"[REDACTED]","id":"x"},"name":"base","outcome":{"passed":{"expected_payload_rev":1,"fields":{},"id":"x"}}},
+{"args":{"expected_payload_rev":1,"fields":{}},"logged":{"expected_payload_rev":1,"fields":"[REDACTED]"},"name":"id absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: id"}}},
+{"args":{"expected_payload_rev":1,"fields":{},"id":null},"canonical":false,"logged":{"expected_payload_rev":1,"fields":"[REDACTED]","id":null},"name":"id null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'id' must be a string"}}},
+{"args":{"expected_payload_rev":1,"fields":{},"id":""},"logged":{"expected_payload_rev":1,"fields":"[REDACTED]","id":""},"name":"id \"\"","outcome":{"passed":{"expected_payload_rev":1,"fields":{},"id":""}}},
 {"args":{"expected_payload_rev":1,"id":"x"},"name":"fields absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: fields"}}},
-{"args":{"expected_payload_rev":1,"fields":null,"id":"x"},"canonical":false,"name":"fields null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'fields' must be an object"}}},
-{"args":{"fields":{},"id":"x"},"name":"expected_payload_rev absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: expected_payload_rev"}}},
-{"args":{"expected_payload_rev":null,"fields":{},"id":"x"},"canonical":false,"name":"expected_payload_rev null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'expected_payload_rev' must be an integer"}}},
-{"args":{"expected_payload_rev":0,"fields":{},"id":"x"},"name":"expected_payload_rev 0","outcome":{"passed":{"expected_payload_rev":0,"fields":{},"id":"x"}}}
+{"args":{"expected_payload_rev":1,"fields":null,"id":"x"},"canonical":false,"logged":{"expected_payload_rev":1,"fields":"[REDACTED]","id":"x"},"name":"fields null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'fields' must be an object"}}},
+{"args":{"fields":{},"id":"x"},"logged":{"fields":"[REDACTED]","id":"x"},"name":"expected_payload_rev absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: expected_payload_rev"}}},
+{"args":{"expected_payload_rev":null,"fields":{},"id":"x"},"canonical":false,"logged":{"expected_payload_rev":null,"fields":"[REDACTED]","id":"x"},"name":"expected_payload_rev null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'expected_payload_rev' must be an integer"}}},
+{"args":{"expected_payload_rev":0,"fields":{},"id":"x"},"logged":{"expected_payload_rev":0,"fields":"[REDACTED]","id":"x"},"name":"expected_payload_rev 0","outcome":{"passed":{"expected_payload_rev":0,"fields":{},"id":"x"}}}
 ]},
 {"action":"set_default","planes":["external"],"tool":"vault","examples":[
 {"args":{"entry_id":"x","provider_hint":"x"},"name":"base","outcome":{"passed":{"entry_id":"x","provider_hint":"x"}}},
@@ -2417,8 +2417,8 @@
 {"args":{"function":"","name":"x","target_ref":"x"},"name":"function \"\"","outcome":{"passed":{"function":"","name":"x","target_ref":"x"}}},
 {"args":{"args_template":null,"function":"x","name":"x","target_ref":"x"},"canonical":false,"name":"args_template null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'args_template' must be an object"}}},
 {"args":{"args_template":{},"function":"x","name":"x","target_ref":"x"},"name":"args_template {}","outcome":{"passed":{"args_template":{},"function":"x","name":"x","target_ref":"x"}}},
-{"args":{"function":"x","name":"x","signature_header":null,"target_ref":"x"},"canonical":false,"name":"signature_header null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'signature_header' must be a string"}}},
-{"args":{"function":"x","name":"x","signature_header":"","target_ref":"x"},"name":"signature_header \"\"","outcome":{"passed":{"function":"x","name":"x","signature_header":"","target_ref":"x"}}},
+{"args":{"function":"x","name":"x","signature_header":null,"target_ref":"x"},"canonical":false,"logged":{"function":"x","name":"x","signature_header":"[REDACTED]","target_ref":"x"},"name":"signature_header null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'signature_header' must be a string"}}},
+{"args":{"function":"x","name":"x","signature_header":"","target_ref":"x"},"logged":{"function":"x","name":"x","signature_header":"[REDACTED]","target_ref":"x"},"name":"signature_header \"\"","outcome":{"passed":{"function":"x","name":"x","signature_header":"","target_ref":"x"}}},
 {"args":{"function":"x","name":"x","target_ref":"x","timestamp_header":null},"canonical":false,"name":"timestamp_header null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'timestamp_header' must be a string"}}},
 {"args":{"function":"x","name":"x","target_ref":"x","timestamp_header":""},"name":"timestamp_header \"\"","outcome":{"passed":{"function":"x","name":"x","target_ref":"x","timestamp_header":""}}},
 {"args":{"function":"x","idempotency_key_header":null,"name":"x","target_ref":"x"},"canonical":false,"name":"idempotency_key_header null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'idempotency_key_header' must be a string"}}},
@@ -2468,8 +2468,8 @@
 {"args":{"function":"","name":"x"},"name":"function \"\"","outcome":{"passed":{"function":"","name":"x"}}},
 {"args":{"args_template":null,"name":"x"},"canonical":false,"name":"args_template null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'args_template' must be an object"}}},
 {"args":{"args_template":{},"name":"x"},"name":"args_template {}","outcome":{"passed":{"args_template":{},"name":"x"}}},
-{"args":{"name":"x","signature_header":null},"canonical":false,"name":"signature_header null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'signature_header' must be a string"}}},
-{"args":{"name":"x","signature_header":""},"name":"signature_header \"\"","outcome":{"passed":{"name":"x","signature_header":""}}},
+{"args":{"name":"x","signature_header":null},"canonical":false,"logged":{"name":"x","signature_header":"[REDACTED]"},"name":"signature_header null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'signature_header' must be a string"}}},
+{"args":{"name":"x","signature_header":""},"logged":{"name":"x","signature_header":"[REDACTED]"},"name":"signature_header \"\"","outcome":{"passed":{"name":"x","signature_header":""}}},
 {"args":{"name":"x","timestamp_header":null},"canonical":false,"name":"timestamp_header null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'timestamp_header' must be a string"}}},
 {"args":{"name":"x","timestamp_header":""},"name":"timestamp_header \"\"","outcome":{"passed":{"name":"x","timestamp_header":""}}},
 {"args":{"idempotency_key_header":null,"name":"x"},"canonical":false,"name":"idempotency_key_header null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'idempotency_key_header' must be a string"}}},
