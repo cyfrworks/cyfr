@@ -6561,7 +6561,7 @@ defmodule Aqua.ProgramTest do
         })
 
       on_exit(fn ->
-        Emissary.External.ServerSupervisor.stop(Instances.a(), "github", ctx.athanor_id)
+        Opus.ToolServers.ServerSupervisor.stop(Instances.a(), "github", ctx.athanor_id)
       end)
 
       grant_tool!(ctx, "github:search")
@@ -8179,7 +8179,7 @@ defmodule Aqua.ProgramTest do
       # Listed while it answered; silent now, and the client's next
       # connect, its first since, finds it so.
       Agent.update(silent, fn _ -> true end)
-      :ok = Emissary.External.ServerSupervisor.stop(Instances.a(), "docs", ctx.athanor_id)
+      :ok = Opus.ToolServers.ServerSupervisor.stop(Instances.a(), "docs", ctx.athanor_id)
       turn = api_turn!(ctx, thread, "read them", [answer("It does not answer.")])
       assert :completed = Task.await(run(ctx, turn), 60_000)
       assert model_rounds(ctx, turn) == 1
@@ -8194,7 +8194,7 @@ defmodule Aqua.ProgramTest do
 
       # Answering again, at the client's next connect.
       Agent.update(silent, fn _ -> false end)
-      :ok = Emissary.External.ServerSupervisor.stop(Instances.a(), "docs", ctx.athanor_id)
+      :ok = Opus.ToolServers.ServerSupervisor.stop(Instances.a(), "docs", ctx.athanor_id)
 
       turn =
         api_turn!(ctx, thread, "read them", [
@@ -8231,7 +8231,7 @@ defmodule Aqua.ProgramTest do
       {:ok, _} =
         Arca.ConnectionStorage.update(actor, "gh", %{url: "http://127.0.0.1:#{stub.port}/b"})
 
-      :ok = Emissary.External.ServerSupervisor.stop(Instances.a(), "slow", ctx.athanor_id)
+      :ok = Opus.ToolServers.ServerSupervisor.stop(Instances.a(), "slow", ctx.athanor_id)
       Agent.update(hold, fn _ -> true end)
       offered = Aqua.Offered.resolve(["gh:search", "slow:probe"], {:ok, false})
       handing = Task.async(fn -> Aqua.Loop.Turn.tools(ctx, offered, authority) end)
@@ -8616,7 +8616,7 @@ defmodule Aqua.ProgramTest do
       )
 
     on_exit(fn ->
-      Emissary.External.ServerSupervisor.stop(Instances.a(), name, ctx.athanor_id)
+      Opus.ToolServers.ServerSupervisor.stop(Instances.a(), name, ctx.athanor_id)
     end)
 
     row
@@ -8685,7 +8685,7 @@ defmodule Aqua.ProgramTest do
       })
 
     on_exit(fn ->
-      Emissary.External.ServerSupervisor.stop(Instances.a(), "unasked", ctx.athanor_id)
+      Opus.ToolServers.ServerSupervisor.stop(Instances.a(), "unasked", ctx.athanor_id)
     end)
   end
 
@@ -8740,7 +8740,7 @@ defmodule Aqua.ProgramTest do
       )
 
     on_exit(fn ->
-      Emissary.External.ServerSupervisor.stop(Instances.a(), "docs", ctx.athanor_id)
+      Opus.ToolServers.ServerSupervisor.stop(Instances.a(), "docs", ctx.athanor_id)
     end)
 
     unless Keyword.has_key?(opts, :offers) do
@@ -9485,8 +9485,8 @@ defmodule Aqua.ProgramTest do
 
     offer!(ctx, ["docs:@resources"])
     turn = api_turn!(ctx, thread, "read the list", [answer("Never.")])
-    :ok = Emissary.External.ServerSupervisor.stop(Instances.a(), "docs", ctx.athanor_id)
-    Emissary.External.Proxy.invalidate_external_tools_cache(ctx)
+    :ok = Opus.ToolServers.ServerSupervisor.stop(Instances.a(), "docs", ctx.athanor_id)
+    Opus.ToolServers.Proxy.invalidate_external_tools_cache(ctx)
     Agent.update(armed, fn _ -> true end)
     loop = run(ctx, turn)
     assert_receive {:discovering, server}, 10_000

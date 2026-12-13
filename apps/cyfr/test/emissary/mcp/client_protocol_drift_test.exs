@@ -52,7 +52,7 @@ defmodule Emissary.MCP.ClientProtocolDriftTest do
     # server, and a program's, which speaks to a stdio one over the program's
     # session. Locus carries lines and speaks no MCP of its own.
     @legacy_sources [
-      "apps/cyfr/lib/emissary/external/server.ex",
+      "apps/cyfr/lib/opus/tool_servers/server.ex",
       "apps/cyfr/lib/opus/programs/mcp.ex"
     ]
 

@@ -6519,7 +6519,7 @@ defmodule PrismWeb.AquaLiveTest do
       )
 
     on_exit(fn ->
-      Emissary.External.ServerSupervisor.stop(
+      Opus.ToolServers.ServerSupervisor.stop(
         Arca.Test.SuiteBoot.instance(),
         name,
         ctx.athanor_id

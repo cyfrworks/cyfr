@@ -52,20 +52,24 @@ defmodule PrismWeb.CanvasLive do
 
   A window or a tile wears the shell's chrome, drawn outside its iframe so
   no app draws or presses it: a title bar (`data-canvas-grip`, the app's
-  icon and name, and four controls: minimise, tile or window, full and
-  close, which push `frame_minimise`, `frame_tile` or `frame_move`,
-  `frame_full` and `frame_close` to the shell), and the edges a window is
+  icon and name, and five controls: share, minimise, tile or window, full
+  and close, which push `share_tincture`, `frame_minimise`, `frame_tile`
+  or `frame_move`, `frame_full` and `frame_close` to the shell), and the edges a window is
   resized from or the divider a tile is (`data-canvas-edge`). The hook
   turns a drag, a resize, a drop on a screen edge and the keys into the
   shell's arrangement events (`PrismWeb.ShellLive`), one per settled
   gesture.
 
-  A full app wears the capsule instead, inside its wrapper: More options,
-  which opens a menu of minimise (`frame_minimise`), close
-  (`close_active_tincture`) and the other open apps, each pushing what its
-  shelf entry pushes (a launch from the picker, `select_tincture`), and
-  close. Each close names the frame it was pressed on. At a phone's width the shelf keeps room for the open apps, each
-  drawn as its icon, so an app minimised there comes back with a tap.
+  A full app wears the capsule instead, inside its wrapper: a visit's
+  owner named ("‹tincture›, ‹owner›'s"), More options, which opens a menu
+  of minimise (`frame_minimise`), Back to window for an app over the
+  canvas at a desk (`frame_move`, as the window chord makes it), Share for
+  a tincture of the person's own (`share_tincture`), close
+  (`close_active_tincture`) and the other open tinctures, each pushing
+  what its shelf item pushes, and close. Each close names the frame it
+  was pressed on. At a phone's width the shelf keeps room for the open
+  tinctures, each drawn as its icon, so one minimised there comes back
+  with a tap.
 
   A workspace thread's browser view (`browser`, the shell's: the thread
   and where its arrangement places the view, `Prism.Arrangement.browser/1`)
@@ -99,16 +103,24 @@ defmodule PrismWeb.CanvasLive do
   `--canvas-shelf-height` in `canvas_chrome.css`, drawn with the
   visible canvas, and like the canvas's other
   controls above a full app and within reach) holds, from the left: room for
-  the shell's own chips, which `PrismWeb.ShellLive` draws; the
-  open apps of the thread shown
-  (`data-canvas-shelf-app`, the active one marked, a minimised one dimmed;
-  a click raises it, `frame_raise`, or restores it, `app_restore`), and
-  the browser view and the playground window while minimised; and
+  the shell's own chips, which `PrismWeb.ShellLive` draws; "Open
+  tinctures", every tincture the person has open whoever opened it
+  (`data-canvas-shelf-app`, the active one marked, a minimised one dimmed,
+  another person's named with its owner): the apps of the thread shown (a
+  click raises one, `frame_raise`, or restores it, `app_restore`), then
+  every full launch the shell holds, the person's own and visits alike (a
+  click shows it again, `select_tincture` or `open_visit`, which reads the
+  share again; each marked `from: "shelf"`, so the shell, once the
+  tincture shows, leaves a page over the desktop and moves the keyboard
+  into its window, `frame_focus`), and the browser view and the
+  playground window while minimised; and
   room at the right end for the shell's gear and Aqua's one button
   (`PrismWeb.ShellLive`, `#shelf-end`). The hook
   reads a horizontal swipe on the shelf as a move to the next or the
-  previous thread. The shelf lists the apps the shell holds and the ones
-  the thread's arrangement holds minimised.
+  previous thread. The list is derived at each render from the frames the
+  shell holds, the thread's arrangement (the apps it holds minimised) and
+  the tinctures shared with the person (`shared`, the shell's, which names
+  a visit's owner); it keeps nothing of its own and grants no right.
 
   The posture is the client's: the `Canvas` hook (`assets/js/canvas/`)
   reports `hand` or `desk` as the event `posture`, and any other value is
@@ -122,7 +134,8 @@ defmodule PrismWeb.CanvasLive do
   `reload: true` reads the layout again.
 
   Assigns: `context`, `frames` (the shell's `Prism.Frames`), `tinctures`
-  (the shell's tincture cards), `arrangement` (the shell's threads in
+  (the shell's tincture cards), `shared` (the tinctures shared with the
+  person, as the shell lists them), `arrangement` (the shell's threads in
   order, each with its subject `id`, its `title`, the canvas it runs and
   the apps its arrangement places in the posture; `nil` before the
   shell's first read, when no waiting app is drawn), `browser` (nil on
@@ -200,6 +213,7 @@ defmodule PrismWeb.CanvasLive do
        streamed: nil,
        tinctures: [],
        programs: [],
+       shared: [],
        athanor_route: nil,
        browser: nil,
        playground: nil,
@@ -296,12 +310,15 @@ defmodule PrismWeb.CanvasLive do
         active: active,
         boxes: boxes(assigns.frames),
         cards: Map.new(assigns.tinctures, &{&1.id, &1}),
-        shelf: not is_nil(visible),
         shelf_apps: shelf_apps(assigns, arrangement, visible, active),
         # Under a shown full frame every other layer is covered, and taken
         # out of reach so no key lands on a control nobody can see.
         covering: covering(assigns.frames)
       )
+
+    # The shelf stands while a canvas is shown or anything is open, so a
+    # tincture opened over the picker, with no layout read, is reached too.
+    assigns = assign(assigns, :shelf, not is_nil(visible) or assigns.shelf_apps != [])
 
     ~H"""
     <div id={@id} class="pointer-events-none absolute inset-0">
@@ -345,6 +362,7 @@ defmodule PrismWeb.CanvasLive do
           data-canvas-active={app_frame?(frame) && to_string(frame.id == @active)}
           data-canvas-shown={to_string(frame.visible)}
           inert={inert?(frame, @covering)}
+          tabindex={unless Frames.canvas_key?(frame.key), do: "-1"}
           class={frame_class(frame, frame.id == @active, @visible)}
           style={Map.get(@boxes, frame.id)}
         >
@@ -385,7 +403,9 @@ defmodule PrismWeb.CanvasLive do
           <.iframe_capsule
             :if={frame.placement == :full}
             frame={frame}
-            others={capsule_others(frame, @shelf_apps, @frames, @cards)}
+            others={Enum.reject(@shelf_apps, &(&1.frame == frame.id))}
+            owner={owner_of(frame, @shared)}
+            window={window_push(frame, @frames)}
           />
         </div>
       </div>
@@ -719,6 +739,18 @@ defmodule PrismWeb.CanvasLive do
         <button
           type="button"
           class="canvas-ghost"
+          data-canvas-action="share"
+          phx-click={JS.push("share_tincture", value: %{frame: @frame.id})}
+          aria-label="Share"
+          title="Share"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 10V2.5M5 5.5l3-3 3 3M3.5 8.5v5h9v-5" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="canvas-ghost"
           data-canvas-action="minimise"
           phx-click={JS.push("frame_minimise", value: %{frame: @frame.id})}
           aria-label="Minimise"
@@ -735,7 +767,9 @@ defmodule PrismWeb.CanvasLive do
           title={
             if @tile?,
               do: "Make a window (Ctrl+Alt+Down)",
-              else: "Tile at the side (Ctrl+Alt+Left or Right)"
+              else:
+                "Tile at the side (Ctrl+Alt+Left or Right; with no tincture open, " <>
+                  "the same keys walk today's thread and your workspaces)"
           }
         >
           <svg :if={not @tile?} viewBox="0 0 16 16" aria-hidden="true">
@@ -781,14 +815,20 @@ defmodule PrismWeb.CanvasLive do
 
   attr :frame, :map, required: true
   attr :others, :list, required: true
+  attr :owner, :string, default: nil
+  attr :window, :any, default: nil
 
-  # A full app's capsule: More options, which opens a menu of minimise,
-  # close and the other open apps, each a push to the shell, and close. The
+  # A full app's capsule: a visit's owner named, More options, which opens
+  # a menu of minimise, Back to window (`window`, an app over the canvas
+  # at a desk), Share (a tincture of the person's own), close and the
+  # other open tinctures, each a push to the shell, and close. The
   # menu is shown and hidden in the page alone, as the drawer is: its
   # `hidden` class, never the attribute (which the stylesheet hides with
   # `!important`), is what `JS.toggle`'s inline display overrides, and a
   # patch keeps what the toggle set, More's `aria-expanded` with it. Every
-  # choice from the menu shuts it through `shut_menu/2`.
+  # choice from the menu shuts it through `shut_menu/2`. The menu stays
+  # inside the screen at every width, above the shelf, and scrolls inside
+  # itself; a name cut short is whole in its item's accessible name.
   defp iframe_capsule(assigns) do
     assigns = assign(assigns, :menu, capsule_menu(assigns.frame.id))
 
@@ -799,6 +839,13 @@ defmodule PrismWeb.CanvasLive do
       role="toolbar"
       aria-label="Tincture controls"
     >
+      <span
+        :if={@owner}
+        data-canvas-owner
+        class="max-w-[12rem] truncate pl-3 pr-1 text-xs text-text-secondary"
+      >
+        {@frame.reference.name}, {@owner}'s
+      </span>
       <button
         type="button"
         class="flex h-8 w-10 items-center justify-center rounded-l-full text-text-secondary transition-colors hover:bg-white/5 hover:text-text-primary"
@@ -835,7 +882,7 @@ defmodule PrismWeb.CanvasLive do
         id={@menu}
         role="menu"
         aria-label="More options"
-        class="hidden absolute right-0 top-10 min-w-[12rem] overflow-hidden rounded-lg border border-white/10 bg-gray-950 py-1 text-sm text-text-secondary shadow-xl"
+        class="hidden absolute right-0 top-10 min-w-[12rem] max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-var(--canvas-shelf-height)-7.5rem)] overflow-y-auto overflow-x-hidden overscroll-contain rounded-lg border border-white/10 bg-gray-950 py-1 text-sm text-text-secondary shadow-xl"
       >
         <button
           type="button"
@@ -845,6 +892,26 @@ defmodule PrismWeb.CanvasLive do
           class="block w-full px-3 py-2 text-left hover:bg-white/10 hover:text-text-primary"
         >
           Minimise
+        </button>
+        <button
+          :if={@window}
+          type="button"
+          role="menuitem"
+          data-canvas-menu="window"
+          phx-click={shut_menu(@window, @frame.id)}
+          class="block w-full px-3 py-2 text-left hover:bg-white/10 hover:text-text-primary"
+        >
+          Back to window
+        </button>
+        <button
+          :if={is_nil(@frame.share)}
+          type="button"
+          role="menuitem"
+          data-canvas-menu="share"
+          phx-click={shut_menu(@frame.id) |> JS.push("share_tincture", value: %{frame: @frame.id})}
+          class="block w-full px-3 py-2 text-left hover:bg-white/10 hover:text-text-primary"
+        >
+          Share
         </button>
         <button
           type="button"
@@ -864,10 +931,12 @@ defmodule PrismWeb.CanvasLive do
           role="menuitem"
           data-canvas-menu-app={other.ref}
           phx-click={shut_menu(other.push, @frame.id)}
+          aria-label={other.title}
+          title={other.title}
           class="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-white/10 hover:text-text-primary"
         >
           <span class="canvas-app-icon" aria-hidden="true">{other.icon}</span>
-          <span class="truncate">{other.name}</span>
+          <span class="min-w-0 truncate">{other.name}</span>
         </button>
       </div>
     </div>
@@ -947,23 +1016,30 @@ defmodule PrismWeb.CanvasLive do
     |> then(&(&1 && &1.id))
   end
 
-  # The visible canvas's apps on the shelf, in the order they were opened:
-  # each held app (a click raises it, or restores it when minimised), then
-  # each app the thread's arrangement holds minimised and no frame does
-  # (a click restores it).
-  defp shelf_apps(_assigns, _arrangement, nil, _active), do: []
-
+  # "Open tinctures": every tincture the person has open, whoever opened
+  # it, derived from the frames the shell holds and the thread's
+  # arrangement at each render, nothing kept of its own. The visible
+  # canvas's apps first, in the order they were opened (a click raises
+  # one, or restores it when minimised), then each app the thread's
+  # arrangement holds minimised and no frame does (a click restores it),
+  # then every full launch the shell holds, the person's own launches and
+  # visits of a tincture shared with them alike: the active one marked,
+  # any other out of sight and so minimised, a click showing it again. A
+  # launch shows through `select_tincture`, which opens it from the
+  # person's list, and a visit through `open_visit`, which reads the share
+  # again as the person may visit it now: the list grants no right.
   defp shelf_apps(assigns, arrangement, canvas, active) do
     cards = Map.new(assigns.tinctures, &{Frames.ref_of(&1), &1})
+    frames = Frames.list(assigns.frames)
 
     held =
-      for %{key: {:app, ^canvas, ref}} = frame <- Frames.list(assigns.frames) do
+      for %{key: {:app, ^canvas, ref}} = frame <- frames do
         push =
           if frame.minimised,
-            do: JS.push("app_restore", value: %{ref: ref}),
-            else: JS.push("frame_raise", value: %{frame: frame.id})
+            do: JS.push("app_restore", value: %{ref: ref, from: "shelf"}),
+            else: JS.push("frame_raise", value: %{frame: frame.id, from: "shelf"})
 
-        shelf_entry(Map.get(cards, ref), ref, push, frame.id == active, frame.minimised)
+        shelf_entry(Map.get(cards, ref), frame, ref, push, frame.id == active, frame.minimised)
       end
 
     held_refs = MapSet.new(held, & &1.ref)
@@ -974,40 +1050,72 @@ defmodule PrismWeb.CanvasLive do
           not MapSet.member?(held_refs, ref),
           card = Map.get(cards, ref),
           card != nil,
-          do: shelf_entry(card, ref, JS.push("app_restore", value: %{ref: ref}), false, true)
+          do:
+            shelf_entry(
+              card,
+              nil,
+              ref,
+              JS.push("app_restore", value: %{ref: ref, from: "shelf"}),
+              false,
+              true
+            )
 
-    held ++ waiting
+    shown = Frames.active(assigns.frames)
+
+    launched =
+      for %{key: {:full, id}} = frame <- frames do
+        push =
+          if frame.share,
+            do: JS.push("open_visit", value: %{share: id, from: "shelf"}),
+            else: JS.push("select_tincture", value: %{tincture: id, from: "shelf"})
+
+        on_top = match?(%{key: {:full, ^id}}, shown)
+
+        card = if frame.share, do: nil, else: Map.get(cards, id)
+
+        card
+        |> shelf_entry(frame, frame.id, push, on_top, not on_top)
+        |> owned_by(owner_of(frame, assigns.shared))
+      end
+
+    held ++ waiting ++ launched
   end
 
-  # The apps a full app's menu goes to: for an app over the canvas, the
-  # canvas's other apps as the shelf lists them; for a launch from the
-  # picker, the other launches held, each shown by launching it again.
-  defp capsule_others(%{key: {:app, _canvas, ref}}, shelf_apps, _frames, _cards),
-    do: Enum.reject(shelf_apps, &(&1.ref == ref))
+  # Who a visit's tincture belongs to, by the share the shell lists it
+  # under; nil for every other frame.
+  defp owner_of(%{share: share}, shared) when is_binary(share),
+    do: Enum.find_value(shared, &(&1.id == share && &1.owner_name))
 
-  defp capsule_others(%{key: {:full, id}}, _shelf_apps, frames, cards) do
-    for %{key: {:full, other}} <- Frames.list(frames),
-        other != id,
-        card = Map.get(cards, other),
-        card != nil do
-      %{
-        ref: Frames.ref_of(card),
-        name: app_name(card, nil),
-        icon: app_icon(card, nil),
-        push: JS.push("select_tincture", value: %{tincture: other})
-      }
-    end
+  defp owner_of(_frame, _shared), do: nil
+
+  # An item of another person's tincture names them after its name.
+  defp owned_by(entry, nil), do: entry
+
+  defp owned_by(entry, owner) do
+    name = "#{entry.name}, #{owner}'s"
+    title = if entry.minimised, do: "#{name}, minimised: restore it", else: name
+    %{entry | name: name, title: title}
   end
 
-  defp capsule_others(_frame, _shelf_apps, _frames, _cards), do: []
+  # Back to window, for a full app over the canvas at a desk: it becomes a
+  # window in the middle, as the window chord makes it. A launch stands in
+  # no layout, and in the hand every app is full, so neither offers it.
+  defp window_push(%{key: {:app, _, _}} = frame, frames) do
+    if Frames.posture(frames) == "desk", do: toggle_push(frame)
+  end
 
-  defp shelf_entry(card, ref, push, active, minimised) do
-    name = app_name(card, nil) || ref
+  defp window_push(_frame, _frames), do: nil
+
+  # An item named by the tincture's card, or by its frame's reference when
+  # the person's list holds no card for it (a visit's).
+  defp shelf_entry(card, frame, ref, push, active, minimised) do
+    name = app_name(card, frame) || ref
 
     %{
       ref: ref,
+      frame: frame && frame.id,
       name: name,
-      icon: app_icon(card, nil),
+      icon: app_icon(card, frame),
       push: push,
       active: active,
       minimised: minimised,

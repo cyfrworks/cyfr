@@ -67,12 +67,12 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
     # to keep, and a listing of more pages than the client reads. A connect
     # answers its caller the masked sentence it keeps as its status error,
     # so nothing branches on the reason.
-    "apps/cyfr/lib/emissary/external/server.ex" => 9,
+    "apps/cyfr/lib/opus/tool_servers/server.ex" => 9,
     # The same faults of a program spoken to over its session, and the
     # call code both kinds share, moved here from
-    # `Emissary.External.Server`: none is new.
+    # `Opus.ToolServers.Server`: none is new.
     "apps/cyfr/lib/opus/programs/mcp.ex" => 10,
-    # A program's twins of `Emissary.External.Provider`'s sentences, a
+    # A program's twins of `Opus.ToolServers.Provider`'s sentences, a
     # refresh and an enable or disable that failed, each said once per
     # family since the one tool became two.
     "apps/cyfr/lib/opus/programs/operations.ex" => 2,
@@ -95,7 +95,7 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
     # The entry rule's sentences, which the tincture validators return to
     # a publisher; the facade answers the same rule typed.
     "apps/cyfr/lib/compendium/tincture.ex" => 7,
-    "apps/cyfr/lib/emissary/external/provider.ex" => 3,
+    "apps/cyfr/lib/opus/tool_servers/provider.ex" => 3,
     "apps/cyfr/lib/compendium/fork.ex" => 5,
     "apps/cyfr/lib/compendium/oci/reference.ex" => 5,
     "apps/prima/lib/prima/limits.ex" => 7,

@@ -36,7 +36,7 @@ defmodule Opus.Brain.Cleanup do
       gone, and the removal passes to the retirement of the row's whole
       home: the receipt says the reconciler owns it now
       (`Opus.Programs.home/3` on the row's deletion, and the sweep of kept
-      homes no row keeps, `Emissary.External.Reconciler.sweep_homes/0`,
+      homes no row keeps, `Opus.ToolServers.Reconciler.sweep_homes/0`,
       for a deletion whose word was lost), not that the bytes are gone.
       A removal of the person's disk writes it too, for the records owed
       when it was asked, with no driver asked (`gone/2`).

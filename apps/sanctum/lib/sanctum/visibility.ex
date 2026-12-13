@@ -209,7 +209,7 @@ defmodule Sanctum.Visibility do
   defp plane_visible?(_annotation, _guest_ctx), do: true
 
   # One shape reaches here. `Sanctum.Catalog` emits the wire
-  # spelling for registered tools and `Emissary.External.Proxy` maps a peer's
+  # spelling for registered tools and `Opus.ToolServers.Proxy` maps a peer's
   # "parameters" onto it at ingest, so this reads "inputSchema" and nothing
   # else — a second accepted spelling only invites a third.
   defp extract_actions(tool_def) do

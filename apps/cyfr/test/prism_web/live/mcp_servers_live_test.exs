@@ -158,7 +158,7 @@ defmodule PrismWeb.McpServersLiveTest do
     on_exit(fn ->
       for name <- names,
           do:
-            Emissary.External.ServerSupervisor.stop(
+            Opus.ToolServers.ServerSupervisor.stop(
               Arca.Test.SuiteBoot.instance(),
               name,
               athanor.id
