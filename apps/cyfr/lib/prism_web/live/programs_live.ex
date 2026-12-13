@@ -1245,7 +1245,11 @@ defmodule PrismWeb.ProgramsLive do
 
       <.card>
         <div :if={@loading} class="py-8 text-center text-gray-500">Loading...</div>
-        <p :if={!@loading && @servers_unread} class="py-8 text-sm text-red-400" data-test="programs-unread">
+        <p
+          :if={!@loading && @servers_unread}
+          class="py-8 text-sm text-red-400"
+          data-test="programs-unread"
+        >
           Programs could not be read: {@servers_unread}
         </p>
         <p :if={@running_unread} class="py-2 text-sm text-red-400" data-test="running-unread">

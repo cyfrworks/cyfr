@@ -2835,7 +2835,7 @@ type ProgramsCreateArgsConfig struct {
 	// A kept home's disk bound in bytes (default: none beyond the homes volume). An update without it keeps what stands; null is the default.
 	HomeMaxBytes Field[*int] `json:"home_max_bytes,omitzero"`
 	// The program's network list: the only hosts it reaches beside the deployment's private hosts, at most 32 exact hostnames (no wildcard, scheme or port), resolved each time it starts. A name sharing an address with another admits that other. Default: every public host. An update without it keeps what stands; null is the default.
-	Hosts Field[[]string] `json:"hosts,omitzero"`
+	Hosts Field[*[]string] `json:"hosts,omitzero"`
 }
 
 // UnmarshalJSON refuses unknown fields and preserves required presence.
@@ -3103,7 +3103,7 @@ type ProgramsUpdateArgsConfig struct {
 	// A kept home's disk bound in bytes (default: none beyond the homes volume). An update without it keeps what stands; null is the default.
 	HomeMaxBytes Field[*int] `json:"home_max_bytes,omitzero"`
 	// The program's network list: the only hosts it reaches beside the deployment's private hosts, at most 32 exact hostnames (no wildcard, scheme or port), resolved each time it starts. A name sharing an address with another admits that other. Default: every public host. An update without it keeps what stands; null is the default.
-	Hosts Field[[]string] `json:"hosts,omitzero"`
+	Hosts Field[*[]string] `json:"hosts,omitzero"`
 }
 
 // UnmarshalJSON refuses unknown fields and preserves required presence.

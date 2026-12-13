@@ -898,7 +898,12 @@ defmodule Opus.Programs.TerminalTest do
     # plain Open always asks for a new terminal.
     test "with reuse it attaches the person's running session, and starts one when none runs",
          %{ctx: ctx, row: row} do
-      open = &Operations.handle("programs", ctx, Map.merge(%{"action" => "open", "name" => "claude"}, &1))
+      open =
+        &Operations.handle(
+          "programs",
+          ctx,
+          Map.merge(%{"action" => "open", "name" => "claude"}, &1)
+        )
 
       assert {:ok, %{session: first, attached: false}} = open.(%{"reuse" => true})
       assert_receive {:session, "open", %{"mode" => "terminal"}, _fields}, 2_000

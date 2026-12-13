@@ -768,7 +768,12 @@ defmodule Opus.Programs do
 
   defp children(supervisor) do
     if Process.whereis(supervisor),
-      do: for({_id, pid, _type, _modules} <- DynamicSupervisor.which_children(supervisor), is_pid(pid), do: pid),
+      do:
+        for(
+          {_id, pid, _type, _modules} <- DynamicSupervisor.which_children(supervisor),
+          is_pid(pid),
+          do: pid
+        ),
       else: []
   end
 

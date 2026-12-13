@@ -556,6 +556,7 @@ defmodule PrismWeb.McpServersLiveTest do
         name: "relay",
         url: "https://127.0.0.1:9/mcp"
       })
+
     {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
     settings!(view, "relay")
     view |> element(~s([data-test="remove-connection"])) |> render_click()

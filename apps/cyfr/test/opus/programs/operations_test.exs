@@ -250,7 +250,11 @@ defmodule Opus.Programs.OperationsTest do
     %{id: replacement} = insert!(ctx, Map.merge(@program_row, %{name: "gh", talk: "terminal"}))
 
     assert {:error, {:conflict, sentence}} =
-             Operations.handle("programs", ctx, %{"action" => "delete", "name" => "gh", "id" => drawn})
+             Operations.handle("programs", ctx, %{
+               "action" => "delete",
+               "name" => "gh",
+               "id" => drawn
+             })
 
     assert sentence =~ "no longer the program this was asked for"
     assert {:ok, %{id: ^replacement}} = Arca.ProgramStorage.get(actor, "gh")

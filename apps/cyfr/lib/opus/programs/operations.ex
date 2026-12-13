@@ -824,6 +824,7 @@ defmodule Opus.Programs.Operations do
   # asked for. The act's own statement compares the row's id again, so one
   # made after this read is refused there.
   defp still_shown(%{id: id}, %{"id" => id}), do: :ok
+
   defp still_shown(%{name: name}, %{"id" => shown}) when is_binary(shown),
     do: {:error, no_longer_shown(name)}
 
