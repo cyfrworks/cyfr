@@ -236,11 +236,11 @@ defmodule PrismWeb.VaultLive do
         %{"provider" => provider, "client_id" => client_id} = params,
         socket
       ) do
-    args = %{
-      "provider" => String.trim(provider),
-      "client_id" => String.trim(client_id),
-      "client_secret" => blank_to_nil(params["client_secret"])
-    }
+    args =
+      Map.merge(
+        %{"provider" => String.trim(provider), "client_id" => String.trim(client_id)},
+        client_secret(params)
+      )
 
     case SystemLayer.call(socket, :set_client, "oauth/set_client", args, form: client_form()) do
       {:ok, _, socket} ->
@@ -1144,6 +1144,19 @@ defmodule PrismWeb.VaultLive do
     end
   end
 
+  # A public client, which has no secret, is the form's own choice, sent
+  # as null; a secret typed is sent as typed; a box left blank without that
+  # choice is left out, for the owner to refuse, so a stored secret is
+  # never erased by an empty box.
+  defp client_secret(%{"public_client" => "true"}), do: %{"client_secret" => nil}
+
+  defp client_secret(params) do
+    case blank_to_nil(params["client_secret"]) do
+      nil -> %{}
+      secret -> %{"client_secret" => secret}
+    end
+  end
+
   defp blank_to_nil(nil), do: nil
   defp blank_to_nil(s) when is_binary(s), do: if(String.trim(s) == "", do: nil, else: s)
 
@@ -1872,9 +1885,13 @@ defmodule PrismWeb.VaultLive do
             </div>
             <div>
               <label class="block text-xs text-gray-500 uppercase mb-1">Client secret</label>
-              <.input name="client_secret" type="password" placeholder="(public clients: empty)" />
+              <.input name="client_secret" type="password" />
             </div>
           </div>
+          <label class="flex items-center gap-2 text-xs text-gray-400">
+            <input type="checkbox" name="public_client" value="true" data-test="client-public" />
+            A public client: it has no secret, and any stored secret is removed
+          </label>
           <.button type="submit">Store client credentials</.button>
         </form>
 

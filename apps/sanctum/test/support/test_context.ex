@@ -596,8 +596,7 @@ defmodule Sanctum.TestContext do
     "webhook.rotate" => :credential_issuance,
     "vault.create" => :credential_entry,
     "vault.rotate" => :credential_entry,
-    "vault.authorize" => :credential_entry,
-    "oauth.set_client" => :credential_entry
+    "vault.authorize" => :credential_entry
   }
 
   @doc """
@@ -609,6 +608,18 @@ defmodule Sanctum.TestContext do
   @spec confirmed_change(Context.t(), String.t(), map(), String.t() | nil) :: Context.t()
   def confirmed_change(%Context{} = ctx, "key.create", arguments, _resource),
     do: confirmed(ctx, :credential_issuance, key_creation(arguments))
+
+  def confirmed_change(%Context{} = ctx, "oauth.set_client", arguments, _resource) do
+    {:ok, change} =
+      Sanctum.ProviderCredentials.set_change(
+        ctx,
+        arguments.provider,
+        arguments.client_id,
+        arguments.client_secret
+      )
+
+    confirmed(ctx, :credential_entry, change)
+  end
 
   def confirmed_change(%Context{} = ctx, operation, arguments, resource) do
     action = Map.fetch!(@confirmed_actions, operation)

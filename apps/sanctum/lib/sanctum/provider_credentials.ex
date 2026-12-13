@@ -44,12 +44,8 @@ defmodule Sanctum.ProviderCredentials do
          :ok <- validate_provider(provider),
          :ok <- validate_client_id(client_id),
          {:ok, hold} <- Sanctum.Issuance.device_hold(ctx),
-         :ok <-
-           Sanctum.Consent.Authz.confirm(ctx, :credential_entry, %{
-             operation: "oauth.set_client",
-             arguments: %{provider: provider, client_id: client_id, client_secret: client_secret},
-             resource: provider
-           }) do
+         {:ok, change} <- set_change(ctx, provider, client_id, client_secret),
+         :ok <- Sanctum.Consent.Authz.confirm(ctx, :credential_entry, change) do
       athanor_id = athanor!(ctx)
       payload = Jason.encode!(%{"client_id" => client_id, "client_secret" => client_secret})
 
@@ -70,6 +66,26 @@ defmodule Sanctum.ProviderCredentials do
         },
         hold
       )
+    end
+  end
+
+  @doc """
+  The change `put/4` confirms (`:credential_entry`): the provider's
+  client as named, with what it does to a stored secret as the person
+  reads it before the passkey (`stored`: a secret replaces the stored one,
+  none removes it; with no client stored, none is a public client).
+  """
+  @spec set_change(Context.t(), String.t(), String.t(), String.t() | nil) ::
+          {:ok, map()} | {:error, term()}
+  def set_change(%Context{} = ctx, provider, client_id, client_secret) do
+    with {:ok, stored} <- stored(ctx, provider) do
+      {:ok,
+       %{
+         operation: "oauth.set_client",
+         arguments: %{provider: provider, client_id: client_id, client_secret: client_secret},
+         resource: provider,
+         details: secret_details(stored, client_secret)
+       }}
     end
   end
 
@@ -131,6 +147,25 @@ defmodule Sanctum.ProviderCredentials do
   # ============================================================================
   # Internal
   # ============================================================================
+
+  # Whether the provider has a client stored now, for the card to say what
+  # a set does to its secret.
+  defp stored(ctx, provider) do
+    case Arca.ProviderCredentialStorage.get(actor!(ctx), provider) do
+      {:ok, _row} -> {:ok, true}
+      {:error, :not_found} -> {:ok, false}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # The key names no secret, which the preview refuses; a secret set where
+  # none is stored needs no word.
+  defp secret_details(true, nil),
+    do: %{"stored" => "the stored one is removed: a public client has none"}
+
+  defp secret_details(true, _secret), do: %{"stored" => "replaces the stored one"}
+  defp secret_details(false, nil), do: %{"stored" => "none: a public client"}
+  defp secret_details(false, _secret), do: %{}
 
   # The athanor every management path keys on, behind the tenant chokepoint.
   defp athanor!(%Context{} = ctx), do: Context.athanor!(ctx)
