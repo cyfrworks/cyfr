@@ -129,6 +129,7 @@ defmodule PrismWeb.TopbarLive do
     for topic <- [
           Bus.requests(actor),
           Bus.executions(actor),
+          Bus.schedules(actor),
           Bus.schedule_runs(actor),
           Bus.feed_runs(actor),
           Bus.builds(actor),
@@ -204,6 +205,10 @@ defmodule PrismWeb.TopbarLive do
   end
 
   def handle_info(%Bus.ScheduleRun{}, socket), do: {:noreply, socket}
+
+  # The store's announcement of a schedule made, changed or removed: the
+  # next one is read again, so one deleted is named no more.
+  def handle_info(%Bus.Schedules{}, socket), do: {:noreply, refresh(socket, [:schedules])}
 
   # A feed's fire refreshes what a schedule's does: it is a running
   # request too.
