@@ -1202,10 +1202,17 @@ defmodule Opus.ProviderTest do
       refute Map.has_key?(listed, :note)
     end
 
-    test "list's description says a turn sees only its own runs" do
-      tool = Enum.find(Provider.tools(), &(&1.name == "execution"))
-      %{description: description} = Enum.find(tool.operations, &(&1.action == "list"))
-      assert description =~ "A call from a turn lists only that turn's runs"
+    # A filter or a limit that empties a turn's list says none match: the
+    # turn's runs are still there.
+    for filter <- [%{"status" => "failed"}, %{"limit" => 0}] do
+      test "list in a turn whose runs #{inspect(filter)} leaves out says none match",
+           %{ctx: ctx, lineage: lineage} do
+        args = Map.put(lineage, "action", "list")
+        assert {:ok, %{count: 3}} = Provider.handle("execution", ctx, args)
+
+        assert {:ok, %{executions: [], note: "This turn has runs, and none match the status and limit asked"}} =
+                 Provider.handle("execution", ctx, Map.merge(args, unquote(Macro.escape(filter))))
+      end
     end
 
     test "an in-chain call carrying no lineage is refused, never shown the athanor's runs",
