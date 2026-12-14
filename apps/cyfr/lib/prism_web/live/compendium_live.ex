@@ -60,6 +60,7 @@ defmodule PrismWeb.CompendiumLive do
       |> assign(:task_timeouts, %{})
       |> assign(:reads_out, MapSet.new())
       |> assign(:reads_waiting, MapSet.new())
+      |> assign(:reads_abandoned, MapSet.new())
 
     {:ok, socket}
   end
@@ -89,6 +90,27 @@ defmodule PrismWeb.CompendiumLive do
     else
       {:noreply, socket}
     end
+  end
+
+  # A read with no answer within the page's deadline for its tasks is said
+  # as one that could not be read, and the one waiting starts; the call is
+  # not stopped, and its answer is dropped if it ever lands (`settle/3`).
+  defp handle_task_timeout(read, socket) when read in [:entries, :search] do
+    Logger.warning("[CompendiumLive] #{read} read had no answer after 120s")
+    unanswered = {:error, "No answer came within two minutes."}
+
+    land =
+      if read == :entries,
+        do: &entries_read(&1, unanswered),
+        else: &landed(&1, unanswered)
+
+    socket = ended(socket, read, land)
+
+    if MapSet.member?(socket.assigns.reads_out, read),
+      do: {:noreply, socket},
+      else:
+        {:noreply,
+         assign(socket, :reads_abandoned, MapSet.put(socket.assigns.reads_abandoned, read))}
   end
 
   defp handle_task_timeout(:push, socket) do
@@ -406,8 +428,12 @@ defmodule PrismWeb.CompendiumLive do
     end
   end
 
+  # With a search open, a change on the bus is taken as the person's own
+  # write is: the list gives way to Loading... until it is read again, so
+  # it never stands beside search rows read after the change.
   def handle_info(%Cyfr.Bus.Entries{}, socket) do
-    {:noreply, socket |> fetch_entries() |> refresh_search()}
+    cause = if socket.assigns.search_query == "", do: :shown, else: :written
+    {:noreply, socket |> fetch_entries(cause) |> refresh_search()}
   end
 
   def handle_info(
@@ -532,15 +558,29 @@ defmodule PrismWeb.CompendiumLive do
     if MapSet.member?(socket.assigns.reads_out, read) do
       assign(socket, :reads_waiting, MapSet.put(socket.assigns.reads_waiting, read))
     else
+      # A task started under this name replaces any answer still owed.
       socket
       |> assign(:reads_out, MapSet.put(socket.assigns.reads_out, read))
+      |> assign(:reads_abandoned, MapSet.delete(socket.assigns.reads_abandoned, read))
+      |> arm_task_timeout(read)
       |> start(read)
     end
   end
 
+  # An answer landed: one the page gave up on is dropped (`handle_task_timeout/2`);
+  # any other ends the read out.
+  defp settle(socket, read, land) do
+    if MapSet.member?(socket.assigns.reads_abandoned, read),
+      do: assign(socket, :reads_abandoned, MapSet.delete(socket.assigns.reads_abandoned, read)),
+      else: ended(socket, read, land)
+  end
+
   # The read out ended: the one waiting starts, or `land` takes the answer.
   defp ended(socket, read, land) do
-    socket = assign(socket, :reads_out, MapSet.delete(socket.assigns.reads_out, read))
+    socket =
+      socket
+      |> assign(:reads_out, MapSet.delete(socket.assigns.reads_out, read))
+      |> clear_task_timeout(read)
 
     if MapSet.member?(socket.assigns.reads_waiting, read) do
       socket
@@ -678,13 +718,13 @@ defmodule PrismWeb.CompendiumLive do
     case CyfrWeb.ContextGuard.deliver(
            socket,
            tag,
-           &{:read, ended(&1, :entries, fn socket -> entries_read(socket, read) end)}
+           &{:read, settle(&1, :entries, fn socket -> entries_read(socket, read) end)}
          ) do
       {:read, socket} ->
         {:noreply, socket}
 
       {:noreply, socket} ->
-        {:noreply, ended(socket, :entries, &entries_read(&1, {:error, :unavailable}))}
+        {:noreply, settle(socket, :entries, &entries_read(&1, {:error, :unavailable}))}
     end
   end
 
@@ -699,13 +739,13 @@ defmodule PrismWeb.CompendiumLive do
     case CyfrWeb.ContextGuard.deliver(
            socket,
            tag,
-           &{:searched, ended(&1, :search, fn socket -> landed(socket, answer) end)}
+           &{:searched, settle(&1, :search, fn socket -> landed(socket, answer) end)}
          ) do
       {:searched, socket} ->
         {:noreply, socket}
 
       {:noreply, socket} ->
-        {:noreply, ended(socket, :search, &landed(&1, {:error, :unavailable}))}
+        {:noreply, settle(socket, :search, &landed(&1, {:error, :unavailable}))}
     end
   end
 
@@ -771,15 +811,22 @@ defmodule PrismWeb.CompendiumLive do
   # --- Data helpers ---
 
   # One decision for a search row and each of its versions, from the
-  # search's own answer: held when the answer says the person holds that
-  # version, not held otherwise, and unknown while a search asked since a
-  # change is out. Only not held is offered a Pull.
+  # search's own answer (`held_versions`, by the row's contract in
+  # `Compendium.Providers.Entry`): a version is held when the answer says
+  # the person holds it, a row that offers no version when the answer
+  # names a version held of its entry; not held otherwise, and unknown
+  # while a search asked since a change is out. Only not held is offered
+  # a Pull, of the row's own reference.
   defp search_install_status(_entry, _group, true = _refreshing), do: :unknown
 
   defp search_install_status(entry, group, false) do
-    if entry_field(entry, :version) in group.held_versions,
-      do: :installed,
-      else: :not_installed
+    held =
+      case entry_field(entry, :version) do
+        nil -> group.held_versions != []
+        version -> version in group.held_versions
+      end
+
+    if held, do: :installed, else: :not_installed
   end
 
   defp build_search_ref(entry) do
@@ -1146,7 +1193,10 @@ defmodule PrismWeb.CompendiumLive do
                         Pulling...
                       </span>
                       <span
-                        :if={status == :installed && !group.update_available}
+                        :if={
+                          status == :installed && is_binary(group.latest[:remote_latest]) &&
+                            !group.update_available
+                        }
                         class="text-xs text-gray-500"
                       >
                         Up to date

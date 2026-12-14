@@ -1511,7 +1511,7 @@ defmodule PrismWeb.CompendiumLiveTest do
       registry!(rows)
       {view, _html} = listed_page(conn)
       search!(view, "shelf")
-      assert has_element?(view, ~s(tr[phx-click="toggle_search_expand"]), "Up to date")
+      assert has_element?(view, ~s(tr[phx-click="toggle_search_expand"]), "Installed")
       view
     end
 
@@ -1550,7 +1550,8 @@ defmodule PrismWeb.CompendiumLiveTest do
     end
 
     # A change announced on the bus asks the search again: while it is out
-    # its rows stay, with no status and no Pull.
+    # its rows stay, with no status and no Pull, and the list shows
+    # Loading... as after the person's own write.
     test "a search asked again after a change offers no Pull while it is out", %{
       conn: conn,
       ctx: ctx
@@ -1560,13 +1561,15 @@ defmodule PrismWeb.CompendiumLiveTest do
       send(view.pid, Cyfr.Bus.Entries.new(Sanctum.Context.actor(ctx), :changed))
       readers = held_reads(view)
       assert length(readers) == 2
+      # The list gives way as it does after the person's own write.
+      assert render(view) =~ "Loading..."
       assert has_element?(view, @row, "shelf-tool")
       refute has_element?(view, ~s(button[phx-click="pull"]))
-      refute has_element?(view, @row, "Up to date")
+      refute has_element?(view, @row, "Installed")
 
       Enum.each(readers, &release_read/1)
       listed(view)
-      assert has_element?(view, @row, "Up to date")
+      assert has_element?(view, @row, "Installed")
       refute has_element?(view, @held_pull)
 
       Cyfr.Test.Sandbox.end_views()
@@ -1602,6 +1605,72 @@ defmodule PrismWeb.CompendiumLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A search with no answer within the page's deadline for its tasks is
+    # said as one that could not be run and lets the waiting one start; its
+    # answer, landing later, is dropped. Its call is never stopped.
+    test "a search with no answer in time lets the waiting one start, and its late answer is dropped",
+         %{conn: conn} do
+      registry!([%{"name" => "weather", "kind" => "r", "namespace_slug" => "alice"}])
+      {view, _html} = listed_page(conn)
+      hold_reads(view.pid)
+
+      view |> form(~s(form[phx-submit="search"]), %{"query" => "shelf"}) |> render_submit()
+      first = held_read(view)
+      view |> form(~s(form[phx-submit="search"]), %{"query" => "weather"}) |> render_submit()
+      assert {:ok, [^first]} = Phoenix.LiveView.Channel.async_pids(view.pid)
+
+      # The page's deadline passes (`arm_task_timeout/2`'s message).
+      token = :sys.get_state(view.pid).socket.assigns.task_timeouts[:search]
+      send(view.pid, {:task_timeout, :search, token})
+      second = held_read(view)
+      assert Process.alive?(first)
+
+      release_read(second)
+      watch = Process.monitor(first)
+      release_read(first)
+      assert_receive {:DOWN, ^watch, :process, ^first, _reason}, @listed_ms
+      listed(view)
+
+      assert has_element?(view, ~s(button[phx-click="pull"][phx-value-ref="r:alice.weather"]))
+      refute has_element?(view, @row, "shelf-tool")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a search with no answer in time and none waiting says it could not be run", %{
+      conn: conn
+    } do
+      registry!([])
+      {view, _html} = listed_page(conn)
+      hold_reads(view.pid)
+
+      view |> form(~s(form[phx-submit="search"]), %{"query" => "shelf"}) |> render_submit()
+      first = held_read(view)
+      token = :sys.get_state(view.pid).socket.assigns.task_timeouts[:search]
+      send(view.pid, {:task_timeout, :search, token})
+
+      assert has_element?(
+               view,
+               ~s([data-test="search-note"]),
+               "Could not search: No answer came within two minutes."
+             )
+
+      watch = Process.monitor(first)
+      release_read(first)
+      assert_receive {:DOWN, ^watch, :process, ^first, _reason}, @listed_ms
+      listed(view)
+
+      refute has_element?(view, @row, "shelf-tool")
+
+      assert has_element?(
+               view,
+               ~s([data-test="search-note"]),
+               "No answer came within two minutes."
+             )
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # Twelve changes on the bus with a search open read the list and the
     # search twice each, not twelve times.
     test "twelve changes on the bus read the list and the search at most twice each", %{
@@ -1627,7 +1696,7 @@ defmodule PrismWeb.CompendiumLiveTest do
       listed(view)
 
       assert {:ok, []} = Phoenix.LiveView.Channel.async_pids(view.pid)
-      assert has_element?(view, @row, "Up to date")
+      assert has_element?(view, @row, "Installed")
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -1643,7 +1712,7 @@ defmodule PrismWeb.CompendiumLiveTest do
       readers = held_reads(view)
       assert length(readers) == 2
       refute has_element?(view, @held_pull)
-      refute has_element?(view, @row, "Up to date")
+      refute has_element?(view, @row, "Installed")
       Arca.Repo.query!("ALTER TABLE sessions RENAME TO sessions_unavailable")
 
       html =
@@ -1660,7 +1729,7 @@ defmodule PrismWeb.CompendiumLiveTest do
                Compendium.Registry.get_latest(ctx, "shelf-tool", "local", "r")
 
       refute has_element?(view, @held_pull)
-      refute has_element?(view, @row, "Up to date")
+      refute has_element?(view, @row, "Installed")
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -1687,9 +1756,10 @@ defmodule PrismWeb.CompendiumLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # A versionless registry row means the version the person holds, and
-    # beside the held rows it offers no versionless Pull of its own; a row
-    # whose reference the Compendium would refuse is not shown.
+    # A versionless registry row of a held entry is Installed, not Up to
+    # date, since the registry named no version, and beside the held rows
+    # it offers no versionless Pull of its own; a row whose reference the
+    # Compendium would refuse is not shown, and the note says so.
     test "a versionless row of a held entry is held, and a row with a bad version is not shown",
          %{conn: conn, ctx: ctx} do
       remote_copy!(ctx, "shelf-alpha", "1.0.0")
@@ -1700,7 +1770,8 @@ defmodule PrismWeb.CompendiumLiveTest do
       row = ~s(#{@row}[phx-value-name="shelf-alpha"])
       view |> element(row) |> render_click()
 
-      assert has_element?(view, row, "Up to date")
+      assert has_element?(view, row, "Installed")
+      refute has_element?(view, row, "Up to date")
 
       refute has_element?(
                view,
@@ -1708,6 +1779,7 @@ defmodule PrismWeb.CompendiumLiveTest do
              )
 
       refute has_element?(view, ~s(#{@row}[phx-value-name="shelf-bad"]))
+      assert has_element?(view, ~s([data-test="search-note"]), "it is not shown")
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -1775,7 +1847,7 @@ defmodule PrismWeb.CompendiumLiveTest do
 
       refute has_element?(view, ~s(section[data-kind="r"]))
       refute has_element?(view, @held_pull)
-      assert has_element?(view, ~s(tr[phx-click="toggle_search_expand"]), "Up to date")
+      assert has_element?(view, ~s(tr[phx-click="toggle_search_expand"]), "Installed")
       assert has_element?(view, ~s(button[phx-click="pull"][phx-value-ref="r:alice.weather"]))
 
       Cyfr.Test.Sandbox.end_views()
@@ -1819,7 +1891,7 @@ defmodule PrismWeb.CompendiumLiveTest do
       render_click(view, "reset", %{"ref" => "r:local.shelf-tool:1.0.0"})
       assert listed(view) =~ "Reset shelf-tool 1.0.0"
 
-      assert has_element?(view, row, "Up to date")
+      assert has_element?(view, row, "Installed")
       refute has_element?(view, row, "Update")
       refute has_element?(view, @held_pull)
 
