@@ -1042,22 +1042,30 @@ defmodule Opus.ToolServers.Server do
 
   defp marks(schema), do: marks({schema, nil})
 
-  # What a keyword's value holds decides how the walk reads it. Two short
-  # lists name the keywords that hold something other than one schema or a
-  # list of schemas: those whose value is instance data, where a key named
-  # `x-mcp-header` is data and marks nothing, and those whose value names
-  # schemas (`properties` by property name, the one step a mark's path may
-  # take; a list under `dependencies` is names, data, and a map a schema).
-  # Every other keyword is read as schema that leaves the path, so a mark
-  # under a keyword no list names, of any dialect, is a mark MCP does not
-  # allow: "an x-mcp-header annotation anywhere else makes the annotation,
-  # and thus the tool definition, invalid". A list of schema keywords would
-  # instead let a dialect's keyword this client never heard of hide a mark.
-  @data_keywords ~w(const default enum examples example)
+  # The keywords that bear schemas, taken whole from the standard
+  # vocabularies: JSON Schema 2020-12's applicator (`prefixItems`, `items`,
+  # `contains`, `additionalProperties`, `properties`, `patternProperties`,
+  # `dependentSchemas`, `propertyNames`, `if`, `then`, `else`, `allOf`,
+  # `anyOf`, `oneOf`, `not`), unevaluated (`unevaluatedItems`,
+  # `unevaluatedProperties`) and content (`contentSchema`) vocabularies and
+  # core's `$defs`, and Draft 7's `additionalItems`, `definitions`,
+  # `dependencies` and `items` as a list. Every other keyword, `const`,
+  # `default`, `enum` and `examples` among them, a vendor's `x-` keyword
+  # included, is an annotation (JSON Schema core, section 6.5): data, where
+  # a key named `x-mcp-header` marks nothing.
+  #
+  # Those holding one schema, or a list of them (`items` either way):
+  @schema_keywords ~w(items additionalItems additionalProperties unevaluatedItems
+                      unevaluatedProperties propertyNames contains not if then else
+                      contentSchema allOf anyOf oneOf prefixItems)
+  # Those holding schemas by name: `properties` by property name, the one
+  # step that keeps a mark on its path; under Draft 7's `dependencies` a map
+  # is a schema and a list of names is data.
   @named_schemas_keywords ~w(patternProperties $defs definitions dependentSchemas dependencies)
 
   # Every `x-mcp-header` of a schema, from one walk that knows at each step
-  # whether it stands on a schema, on schemas by name or on data, in schema
+  # whether it stands on a schema, on schemas by name or on data (an
+  # annotation, the walk's default), in schema
   # order: each with where it is (`trail`, innermost first, for the log),
   # where it stands (`:root`, `:property` on a chain of `properties` from
   # the root, or `:off_path`), its name, the schema it marks and the call's
@@ -1075,12 +1083,6 @@ defmodule Opus.ToolServers.Server do
       end
 
     Enum.reduce(schema, found, fn
-      {"x-mcp-header", _header}, found ->
-        found
-
-      {key, _data}, found when key in @data_keywords ->
-        found
-
       {"properties", %{} = properties}, found ->
         Enum.reduce(properties, found, fn {name, sub}, found ->
           walk(sub, [name | trail], step(place), argument(value, name, place), found)
@@ -1091,15 +1093,18 @@ defmodule Opus.ToolServers.Server do
           walk(sub, [name, key | trail], :off_path, nil, found)
         end)
 
-      {key, schemas}, found when is_list(schemas) ->
+      {key, schemas}, found when key in @schema_keywords and is_list(schemas) ->
         schemas
         |> Enum.with_index()
         |> Enum.reduce(found, fn {sub, i}, found ->
           walk(sub, [Integer.to_string(i), key | trail], :off_path, nil, found)
         end)
 
-      {key, sub}, found ->
+      {key, sub}, found when key in @schema_keywords ->
         walk(sub, [key | trail], :off_path, nil, found)
+
+      {_annotation, _data}, found ->
+        found
     end)
   end
 

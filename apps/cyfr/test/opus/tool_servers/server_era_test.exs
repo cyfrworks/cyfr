@@ -1162,13 +1162,12 @@ defmodule Opus.ToolServers.ServerEraTest do
       end
     end
 
-    # The walk reads every keyword as schema but those that hold data or
-    # name schemas: a mark under a keyword it has never heard of makes the
-    # tool's marks invalid, so a valid mark beside it is not mirrored (and
-    # the listing leaves the tool out), while the same key inside default
-    # or examples is data and the valid mark is mirrored.
-    test "a mark under a keyword the walk has never heard of is invalid, and the same key in " <>
-           "data is not",
+    # An unrecognised keyword is an annotation (JSON Schema core, 6.5): a
+    # mark under a keyword the walk has never heard of marks nothing, so the
+    # tool stays with its valid mark mirrored, as with the same key inside
+    # default or examples.
+    test "a mark under a keyword the walk has never heard of marks nothing, as the same key in " <>
+           "data does not",
          %{stub: stub, url: url} do
       region = %{"type" => "string", "x-mcp-header" => "Region"}
       zone = %{"type" => "string", "x-mcp-header" => "Zone"}
@@ -1194,12 +1193,72 @@ defmodule Opus.ToolServers.ServerEraTest do
       }
 
       mirroring_peer(stub, self(), :modern, [unheard, data])
-      {pid, {:ok, _listed}} = connect(url, "unheard-keyword-peer")
+      {pid, {:ok, listed}} = connect(url, "unheard-keyword-peer")
+      assert listed == [unheard, data]
 
-      assert {:ok, _} = Server.call_tool(pid, "unheard", %{"region" => "west"})
-      assert_received {:mirrored, []}
-      assert {:ok, _} = Server.call_tool(pid, "data", %{"region" => "west"})
-      assert_received {:mirrored, [{"mcp-param-region", "west"}]}
+      for name <- ["unheard", "data"] do
+        assert {:ok, _} = Server.call_tool(pid, name, %{"region" => "west", "zone" => "east"})
+        assert_received {:mirrored, [{"mcp-param-region", "west"}]}, name
+      end
+    end
+
+    # Free data a vendor or a validation keyword holds, which a schema
+    # editor's own tools carry: a property named x-mcp-header that
+    # dependentRequired names, a marked sample under x-examples, and an
+    # option named x-mcp-header that x-enumDescriptions explains. Each tool
+    # stays listed and its real Project mark is mirrored.
+    test "x-mcp-header as data under dependentRequired, x-examples or x-enumDescriptions marks " <>
+           "nothing",
+         %{stub: stub, url: url} do
+      project = %{"type" => "string", "x-mcp-header" => "Project"}
+      text = %{"type" => "string"}
+      sample = %{"type" => "string", "x-mcp-header" => "Region"}
+
+      editor = fn name, properties, more ->
+        %{
+          "name" => name,
+          "inputSchema" =>
+            Map.merge(
+              %{"type" => "object", "properties" => Map.put(properties, "project", project)},
+              more
+            )
+        }
+      end
+
+      cases = [
+        {editor.("define_parameter", %{"x-mcp-header" => text, "type" => text}, %{
+           "dependentRequired" => %{"x-mcp-header" => ["type"]}
+         }), %{"x-mcp-header" => "Region", "type" => "string"}},
+        {editor.(
+           "lint_parameter",
+           %{"schema" => %{"type" => "object", "x-examples" => %{"route_by_region" => sample}}},
+           %{}
+         ), %{"schema" => sample}},
+        {editor.(
+           "explain_keyword",
+           %{
+             "keyword" => %{
+               "type" => "string",
+               "enum" => ["x-mcp-header", "default"],
+               "x-enumDescriptions" => %{
+                 "x-mcp-header" => "Argument header",
+                 "default" => "Default value"
+               }
+             }
+           },
+           %{}
+         ), %{"keyword" => "x-mcp-header"}}
+      ]
+
+      tools = Enum.map(cases, &elem(&1, 0))
+      mirroring_peer(stub, self(), :modern, tools)
+      {pid, {:ok, listed}} = connect(url, "schema-editor-peer")
+      assert listed == tools
+
+      for {%{"name" => name}, arguments} <- cases do
+        assert {:ok, _} = Server.call_tool(pid, name, Map.put(arguments, "project", "demo"))
+        assert_received {:mirrored, [{"mcp-param-project", "demo"}]}, name
+      end
     end
 
     # Draft 7's dependencies maps a property to the names it requires, data,
