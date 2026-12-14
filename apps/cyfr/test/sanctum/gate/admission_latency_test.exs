@@ -23,7 +23,10 @@ defmodule Sanctum.Gate.AdmissionLatencyTest.NoOp do
         [
           Operation.new(@tool, "run", "Admission benchmark no-op", [],
             kind: :read,
-            planes: [:external, :in_chain]
+            planes: [:external, :in_chain],
+            answers: [
+              Prima.Arg.new("ok", {:record, [Prima.Arg.new("ok", :boolean, required: true)]})
+            ]
           )
         ],
         description: "Admission benchmark no-op"

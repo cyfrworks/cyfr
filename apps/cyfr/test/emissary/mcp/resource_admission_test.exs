@@ -427,7 +427,8 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
             kind: :read,
             planes: [:external],
             recovery: :replay_safe,
-            resource_schemes: schemes
+            resource_schemes: schemes,
+            answers: [Arg.new("answer", :json)]
           )
         ])
       end

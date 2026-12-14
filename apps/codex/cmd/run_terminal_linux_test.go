@@ -8,6 +8,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -211,8 +212,10 @@ func TestRun_CtrlCInThePickerStartsNothing(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CYFR_TOKEN", "cyfr-test-session")
 	t.Setenv("TERM", "xterm-256color")
-	srv := newLookupServer(t, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":`+
-		`"{\"entries\":[{\"entry_ref\":\"r:local.math:0.1.0\",\"kind\":\"r\",\"name\":\"math\",\"version\":\"0.1.0\"}]}"}]}}`)
+	text, _ := json.Marshal(contractAnswer(t, "entry.list", "rows", "full", map[string]any{"total": 1,
+		"entries": declaredRows(t, "entry.list", "rows", "entries",
+			map[string]any{"entry_ref": "r:local.math:0.1.0", "kind": "r", "name": "math", "version": "0.1.0"})}))
+	srv := newLookupServer(t, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":`+string(text)+`}]}}`)
 	onATerminal(t)
 	t.Cleanup(prompt.UseTerminal(strings.NewReader("\x03"), &bytes.Buffer{}))
 

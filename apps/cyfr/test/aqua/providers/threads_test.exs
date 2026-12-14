@@ -1325,11 +1325,6 @@ defmodule Aqua.Providers.ThreadsTest do
                "without it, this thread's own"
     end
 
-    test "every action of threads declares what it answers" do
-      %{operations: operations} = Tool.threads_definition()
-      assert Enum.all?(operations, &match?([_ | _], Prima.Operation.entries(&1)))
-    end
-
     # A caller shown one action of threads learns of no other from an
     # answer's words.
     test "a view of one action names no other action in an answer's description" do

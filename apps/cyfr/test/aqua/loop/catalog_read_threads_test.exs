@@ -177,6 +177,43 @@ defmodule Aqua.Loop.CatalogReadThreadsTest do
     end
   end
 
+  # The six reads that declare the threads their answers carry, handed
+  # their declared answers as their handlers answer them (native terms):
+  # an answer that carries its read threads joins exactly those, and an
+  # answer with only what its entry requires joins none and raises nothing.
+  # An execution read names its runs, whose threads are read from their
+  # rows: the examples name no run this athanor holds.
+  describe "the reads that declare threads" do
+    test "join what their native answers carry", %{ctx: ctx} do
+      for {name, carried} <- [
+            {"card.read", true},
+            {"thread.events", true},
+            {"thread.search", true},
+            {"file.read", true},
+            {"execution.list", false},
+            {"execution.logs", false}
+          ] do
+        [tool, action] = String.split(name, ".")
+        {:ok, {_provider, %{operations: operations}}} = Sanctum.Catalog.lookup(tool)
+        operation = Enum.find(operations, &(&1.action == action))
+        call = %Aqua.Loop.Binding.Call{kind: :catalog, tool: tool, action: action, args: %{}}
+
+        for entry <- Prima.Operation.entries(operation) do
+          full = Prima.Operation.example_answer(operation, entry.name, :full)
+          least = Prima.Operation.example_answer(operation, entry.name, :least)
+
+          want =
+            if carried,
+              do: full |> Map.get(:read_threads, []) |> Enum.uniq() |> Enum.sort(),
+              else: []
+
+          assert Aqua.Loop.Policy.threads_of(call, {:ok, full}, ctx) == want, name
+          assert Aqua.Loop.Policy.threads_of(call, {:ok, least}, ctx) == [], name
+        end
+      end
+    end
+  end
+
   describe "a registry mutation" do
     test "registry.tokens_revoke the soul is offered is made", %{ctx: ctx, thread: thread} do
       soul!(ctx, %{"tools_add" => ["registry.tokens_revoke"]})

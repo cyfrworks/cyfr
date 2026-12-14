@@ -446,7 +446,8 @@ defmodule Prima.MCP.MessageTest do
           [
             Prima.Operation.new("sample", "list", "List samples", [],
               kind: :read,
-              planes: [:external]
+              planes: [:external],
+              answers: [Prima.Arg.new("text", :string)]
             )
           ],
           title: "Samples"

@@ -52,7 +52,13 @@ defmodule Opus.Host.ToolReadThreadsTest do
             ],
             kind: :read,
             planes: [:in_chain],
-            threads: {__MODULE__, :read_threads}
+            threads: {__MODULE__, :read_threads},
+            answers: [
+              Arg.new(
+                "threads",
+                {:record, [Arg.new("threads", {:array, Arg.new(nil, :string)}, required: true)]}
+              )
+            ]
           )
         ])
       ]

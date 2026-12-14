@@ -518,7 +518,8 @@ defmodule PrismWeb.ShellDesktopTest do
             ],
             kind: :write,
             planes: [:external],
-            consent: :interactive
+            consent: :interactive,
+            answers: [Arg.new("empty", {:record, []})]
           )
         ])
       ]

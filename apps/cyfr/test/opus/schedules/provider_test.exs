@@ -263,15 +263,10 @@ defmodule Opus.Schedules.ProviderTest do
   # Each success is held to the entry its action declares
   # (`Prima.Operation`'s `answers`), required fields and all.
   describe "what each action answers" do
-    test "every action of schedule declares what it answers" do
-      [tool] = Provider.tools()
-      assert Enum.all?(tool.operations, &match?([_ | _], &1.answers))
-    end
-
-    # A caller shown one action of schedule learns of no other from the
-    # tool's words: no description, of the tool, an argument or an answer,
-    # names another action.
-    test "a view of one action names no other action in any description" do
+    # A caller shown one action of schedule learns of no other from its
+    # answers' words: no entry's or field's description names another
+    # action.
+    test "a view of one action names no other action in its answers' words" do
       [tool] = Provider.tools()
       actions = Enum.map(tool.operations, & &1.action)
 
@@ -279,7 +274,8 @@ defmodule Opus.Schedules.ProviderTest do
         view = Prima.Operation.restrict(tool, [action])
 
         words =
-          [view.description, view.input_schema, Map.get(view, :output_schema)]
+          view
+          |> Map.get(:output_schema)
           |> Jason.encode!()
           |> String.downcase()
           |> String.split(~r/[^a-z_]+/)

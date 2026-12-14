@@ -312,11 +312,6 @@ defmodule Compendium.Providers.CanvasTest do
   # Each success is held to the entry its action declares
   # (`Prima.Operation`'s `answers`), required fields and all.
   describe "what each action answers" do
-    test "every action of canvas declares what it answers" do
-      [tool] = Canvas.tools()
-      assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
-    end
-
     # A caller shown one action of canvas learns of no other from the
     # words of its answers: an entry's and its fields' descriptions. Field
     # names are no description.

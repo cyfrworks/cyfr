@@ -150,3 +150,30 @@ func TestContractAnswer_KeepsTheVectorsNumbers(t *testing.T) {
 		}
 	}
 }
+
+// declaredRows are the rows of operation's declared full answer, its
+// list under key: one row for each of rows, the full example's row with
+// fields set from each of rows in turn.
+func declaredRows(t *testing.T, operation, entry, key string, rows ...map[string]any) []any {
+	t.Helper()
+	var full map[string]any
+	if err := json.Unmarshal([]byte(contractAnswer(t, operation, entry, "full", nil)), &full); err != nil {
+		t.Fatal(err)
+	}
+	listed, _ := full[key].([]any)
+	if len(listed) == 0 {
+		t.Fatalf("%s's full %s answer lists no %s", operation, entry, key)
+	}
+	declared := make([]any, 0, len(rows))
+	for _, fields := range rows {
+		row := map[string]any{}
+		for name, value := range listed[0].(map[string]any) {
+			row[name] = value
+		}
+		for name, value := range fields {
+			row[name] = value
+		}
+		declared = append(declared, row)
+	}
+	return declared
+}

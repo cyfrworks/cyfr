@@ -193,9 +193,8 @@ defmodule Sanctum.Gate.ProviderTest do
   # Each success is held to the entry its action declares
   # (`Prima.Operation`'s `answers`), required fields and all.
   describe "what each action answers" do
-    test "every action of system, tools and resource declares what it answers, whose answers name no other action" do
+    test "the answers of system, tools and resource's actions name no other action" do
       for tool <- SystemProvider.tools() do
-        assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
         assert tool.output_schema
         actions = Enum.map(tool.operations, & &1.action)
 

@@ -22,7 +22,13 @@ defmodule Cyfr.AdmissionOriginTest.Probe do
       Operation.tool([
         Operation.new(@tool, "peek", "Answer the handler's origin", [Arg.new("origin", :string)],
           kind: :read,
-          planes: [:external, :in_chain]
+          planes: [:external, :in_chain],
+          answers: [
+            Arg.new(
+              "origin",
+              {:record, [Arg.new("origin", :string, required: true, nullable: true)]}
+            )
+          ]
         )
       ])
     ]

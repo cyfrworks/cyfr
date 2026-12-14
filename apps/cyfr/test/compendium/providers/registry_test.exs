@@ -1127,11 +1127,6 @@ defmodule Compendium.Providers.RegistryTest do
   # (`Prima.Operation`'s `answers`), required fields and all, as the
   # tool's provider answers it (`Compendium.Provider`).
   describe "what each action answers" do
-    test "every action of registry declares what it answers" do
-      tool = RegistryProvider.definition()
-      assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
-    end
-
     # A caller shown one action of registry learns of no other from the
     # words of its answers. Only descriptions are read: a field's name may
     # be an action's word.

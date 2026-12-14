@@ -7,7 +7,13 @@ defmodule Sanctum.Gate.CatalogTest.ReplaySafeWrite do
   def service, do: "poker"
 
   def tools do
-    op = Prima.Operation.new("poker", "poke", "Write", [], kind: :write, planes: [:in_chain])
+    op =
+      Prima.Operation.new("poker", "poke", "Write", [],
+        kind: :write,
+        planes: [:in_chain],
+        answers: [Prima.Arg.new("empty", {:record, []})]
+      )
+
     [%{name: "poker", operations: [%{op | recovery: :replay_safe}]}]
   end
 
@@ -31,7 +37,17 @@ defmodule Sanctum.Gate.CatalogTest.Counting do
       Prima.Operation.tool([
         Prima.Operation.new("decision_counter", "bump", "Count a run", [],
           kind: :write,
-          planes: [:external, :in_chain]
+          planes: [:external, :in_chain],
+          answers: [
+            Prima.Arg.new(
+              "bumped",
+              {:record,
+               [
+                 Prima.Arg.new("bumped", :boolean, required: true),
+                 Prima.Arg.new("call_id", :string, required: true, nullable: true)
+               ]}
+            )
+          ]
         )
       ])
     ]
@@ -62,7 +78,13 @@ defmodule Sanctum.Gate.CatalogTest.Witnessing do
       Prima.Operation.tool([
         Prima.Operation.new("decision_witness", "look", "Read its own decision", [],
           kind: :write,
-          planes: [:external, :in_chain]
+          planes: [:external, :in_chain],
+          answers: [
+            Prima.Arg.new(
+              "looked",
+              {:record, [Prima.Arg.new("looked", :boolean, required: true)]}
+            )
+          ]
         )
       ])
     ]
@@ -715,6 +737,17 @@ defmodule Sanctum.Gate.CatalogTest do
         refute Map.has_key?(served, "icons") and is_nil(served["icons"])
         refute Map.has_key?(served, "outputSchema") and is_nil(served["outputSchema"])
         refute Map.has_key?(served, "annotations") and is_nil(served["annotations"])
+
+        # Every operation declares what it answers: a tool all of whose
+        # answers are objects serves their schema, and no other does.
+        assert served["outputSchema"] == Prima.Operation.output_schema(tool.operations),
+               tool.name
+      end
+
+      # A wait's woken sentence, and a tincture's reagent's own JSON.
+      for name <- ~w(aqua program tincture) do
+        {:ok, tool} = Catalog.get_tool(name)
+        refute Map.has_key?(Prima.MCP.Message.tool(tool), "outputSchema"), name
       end
     end
   end
@@ -864,7 +897,8 @@ defmodule Sanctum.Gate.CatalogTest do
       with_blocking_tool(fn ->
         ctx = %{Sanctum.TestContext.local() | request_id: "req_inline"}
         args = %{"action" => "block", "release" => true}
-        assert {:ok, %{ran_on: pid}} = Sanctum.Gate.call_external(@blocking_tool, ctx, args)
+        assert {:ok, %{released: true}} = Sanctum.Gate.call_external(@blocking_tool, ctx, args)
+        assert_receive {:ran_on, pid}
         assert pid == self()
         assert [] = running_row("req_inline")
       end)
@@ -1055,7 +1089,11 @@ defmodule Sanctum.Gate.CatalogTest do
     defp declared(name, actions_with_planes) do
       actions_with_planes
       |> Enum.map(fn {action, planes} ->
-        Prima.Operation.new(name, action, "#{action} it", [], kind: :read, planes: planes)
+        Prima.Operation.new(name, action, "#{action} it", [],
+          kind: :read,
+          planes: planes,
+          answers: [Prima.Arg.new("answer", :json)]
+        )
       end)
       |> Prima.Operation.tool()
     end

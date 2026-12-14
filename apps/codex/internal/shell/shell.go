@@ -2361,21 +2361,28 @@ func (s *Shell) pending(ctx context.Context, ref string) (*PendingConfirm, error
 	if err != nil {
 		return nil, err
 	}
-	var got struct {
-		Confirmations []struct {
-			Ref       string         `json:"ref"`
-			Operation string         `json:"operation"`
-			Preview   map[string]any `json:"preview"`
-			Asker     map[string]any `json:"asker"`
-			Words     *Words         `json:"words"`
-		} `json:"confirmations"`
-	}
+	var got ops.ConfirmationPendingAnswer
 	if err := json.Unmarshal(raw, &got); err != nil || len(got.Confirmations) != 1 || got.Confirmations[0].Ref != ref {
 		return nil, errors.New("CYFR holds no open confirmation by that name")
 	}
 	r := got.Confirmations[0]
-	return &PendingConfirm{Ref: ref, Operation: r.Operation, Preview: r.Preview, Asker: r.Asker,
-		Words: r.Words, drawn: s.cfg.Now()}, nil
+	var words *Words
+	if r.Words != nil {
+		words = &Words{Title: r.Words.Title, Sentence: r.Words.Sentence, Labels: r.Words.Labels}
+	}
+	return &PendingConfirm{Ref: ref, Operation: r.Operation, Preview: values(r.Preview), Asker: values(r.Asker),
+		Words: words, drawn: s.cfg.Now()}, nil
+}
+
+// values reads each JSON value of an object the CYFR stored as given.
+func values(object map[string]json.RawMessage) map[string]any {
+	read := make(map[string]any, len(object))
+	for key, raw := range object {
+		var value any
+		_ = json.Unmarshal(raw, &value)
+		read[key] = value
+	}
+	return read
 }
 
 // answer confirms the record ref by key (Prima.SignIn): the CYFR's
@@ -2388,13 +2395,14 @@ func (s *Shell) answer(ctx context.Context, ref string, key Signer) error {
 	if err != nil {
 		return err
 	}
-	var got struct {
-		Request any `json:"request"`
-	}
-	if err := json.Unmarshal(raw, &got); err != nil {
+	// The request is Prima.SignIn's own JSON, which ReadRequest reads and
+	// checks; nothing is signed without it.
+	var got ops.ConfirmationRequestAnswer
+	var request any
+	if err := json.Unmarshal(raw, &got); err != nil || json.Unmarshal(got.Request, &request) != nil {
 		return errors.New("CYFR answered no request to sign")
 	}
-	r, err := account.ReadRequest(got.Request)
+	r, err := account.ReadRequest(request)
 	if err != nil || r.Purpose != "confirm" || r.Audience != s.cfg.Address {
 		return errors.New("CYFR answered no request to sign")
 	}

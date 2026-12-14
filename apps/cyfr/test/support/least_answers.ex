@@ -10,8 +10,10 @@ defmodule Cyfr.Test.LeastAnswers do
   their declarations and their names, and every call of them is
   answered that entry: the one `entries` names for `"tool.action"`, or
   the action's first. The configured provider is back when the block
-  returns. A test that serves it runs `async: false`, as every test that
-  plants a provider does (`Sanctum.Catalog.with_providers/3`).
+  returns, and when its caller is killed inside it: the restore, the
+  configured catalog's load, is registered with the test before anything
+  is planted. A test that serves it runs `async: false`, as every test
+  that plants a provider does (`Sanctum.Catalog.with_providers/3`).
   """
 
   @behaviour Prima.Provider
@@ -23,6 +25,9 @@ defmodule Cyfr.Test.LeastAnswers do
   @spec serve(module(), %{optional(String.t()) => String.t()}, (-> result)) :: result
         when result: term()
   def serve(provider, entries \\ %{}, fun) when is_map(entries) and is_function(fun, 0) do
+    # A killed caller runs no `after` of `with_providers/3`.
+    ExUnit.Callbacks.on_exit(fn -> Sanctum.Catalog.load!() end)
+
     Prima.Test.Env.with_persistent_term(@served, {provider, entries}, fn ->
       Sanctum.Catalog.with_providers([__MODULE__], [replacing: [provider]], fun)
     end)

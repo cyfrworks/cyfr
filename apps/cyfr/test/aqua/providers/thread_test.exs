@@ -2452,13 +2452,6 @@ defmodule Aqua.Providers.ThreadTest do
       ctx
     end
 
-    test "every action of thread declares what it answers" do
-      assert Enum.all?(
-               Tool.definition().operations,
-               &match?([_ | _], Prima.Operation.entries(&1))
-             )
-    end
-
     # A caller shown one action of thread learns of no other from the
     # words of its answers.
     test "a view of one action names no other action in an answer's description" do

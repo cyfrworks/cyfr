@@ -43,7 +43,10 @@ defmodule Emissary.Web.TinctureDataControllerTest do
         Operation.tool([
           Operation.new("read_probe", "read", "Read the probe", [],
             kind: :read,
-            planes: [:external]
+            planes: [:external],
+            answers: [
+              Prima.Arg.new("read", {:record, [Prima.Arg.new("read", :boolean, required: true)]})
+            ]
           )
         ])
       ]

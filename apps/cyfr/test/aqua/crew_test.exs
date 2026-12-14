@@ -5637,11 +5637,6 @@ defmodule Aqua.CrewTest do
       assert Enum.any?(answers, fn {_, accepts_omission} -> not accepts_omission end)
     end
 
-    test "every action of crew declares what it answers" do
-      %{operations: operations} = Aqua.Providers.Thread.crew_definition()
-      assert Enum.all?(operations, &match?([_ | _], Prima.Operation.entries(&1)))
-    end
-
     # A caller shown one action of crew learns of no other from an
     # answer's words.
     test "a view of one action names no other action in an answer's description" do

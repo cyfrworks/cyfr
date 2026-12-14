@@ -36,6 +36,11 @@ defmodule Sanctum.Gate.WaitingCallTest do
 
     alias Prima.Operation
 
+    # Each action answers the action it ran.
+    @answered [
+      Prima.Arg.new("answered", {:record, [Prima.Arg.new("answered", :string, required: true)]})
+    ]
+
     @impl true
     def service, do: "probe"
 
@@ -47,17 +52,20 @@ defmodule Sanctum.Gate.WaitingCallTest do
             kind: :read,
             planes: [:in_chain],
             recovery: :replay_safe,
-            waits: true
+            waits: true,
+            answers: @answered
           ),
           Operation.new("waiting_probe", "check", "Wait once a check passes", [],
             kind: :read,
             planes: [:in_chain],
             recovery: :replay_safe,
-            waits: true
+            waits: true,
+            answers: @answered
           ),
           Operation.new("waiting_probe", "work", "Work until told", [],
             kind: :write,
-            planes: [:in_chain]
+            planes: [:in_chain],
+            answers: @answered
           )
         ])
       ]

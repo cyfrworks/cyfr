@@ -71,11 +71,12 @@ func TestInspect_AtATerminalTakesTheNewestVersionHeld(t *testing.T) {
 	// One answer serves both calls: the picker's list reads its entries,
 	// and the inspect its declared answer, which ignores a field it does
 	// not name.
-	text := contractAnswer(t, "entry.inspect", "entry", "least", map[string]any{"entries": []any{
-		map[string]any{"entry_ref": "r:acme.weather:1.0.0"},
-		map[string]any{"entry_ref": "r:acme.weather:2.0.0"},
-		map[string]any{"entry_ref": "r:another.weather:3.0.0"},
-	}})
+	text := contractAnswer(t, "entry.inspect", "entry", "least", map[string]any{"total": 3,
+		"entries": declaredRows(t, "entry.list", "rows", "entries",
+			map[string]any{"entry_ref": "r:acme.weather:1.0.0"},
+			map[string]any{"entry_ref": "r:acme.weather:2.0.0"},
+			map[string]any{"entry_ref": "r:another.weather:3.0.0"},
+		)})
 	envelope, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{
 		"content": []any{map[string]any{"type": "text", "text": text}},
 	}})

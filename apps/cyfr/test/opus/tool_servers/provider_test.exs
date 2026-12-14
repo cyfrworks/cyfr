@@ -1211,11 +1211,6 @@ defmodule Opus.ToolServers.ProviderTest do
       {:ok, stub: stub, url: "http://127.0.0.1:#{stub.port}/mcp"}
     end
 
-    test "every action of connections declares what it answers" do
-      [tool] = Provider.tools()
-      assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
-    end
-
     # An answer's words name no action of the tool, its own included: a caller
     # shown one action learns of no other from what it answers.
     test "no answer's description names an action of connections" do

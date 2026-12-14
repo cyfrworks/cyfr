@@ -52,13 +52,17 @@ want what this CYFR holds.`,
 		if err != nil {
 			return handleToolError(err, "Registry whoami failed")
 		}
+		var held ops.RegistryWhoamiAnswer
+		if err := ops.ReadAnswer(result, &held); err != nil {
+			return unreadable("registry.whoami", ".")
+		}
 		if flagJSON {
 			output.JSON(result)
 			return nil
 		}
-		lines := heldTokenLines(result)
+		lines := heldTokenLines(held)
 		if len(lines) == 0 {
-			lines = []string{registryLabel(result) + " push tokens held here: none"}
+			lines = []string{registryLabel(held) + " push tokens held here: none"}
 		}
 		for _, line := range lines {
 			fmt.Println(line)

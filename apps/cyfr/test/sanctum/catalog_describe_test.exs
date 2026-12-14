@@ -27,11 +27,13 @@ defmodule Sanctum.CatalogDescribeTest.Probe do
           kind: :write,
           planes: [:external],
           words: %{title: "Take it", sentence: "It is taken."},
-          describe: {__MODULE__, :described}
+          describe: {__MODULE__, :described},
+          answers: [Arg.new("empty", {:record, []})]
         ),
         Operation.new("describe_probe", "plain", "Plain", [Arg.new("name", :string)],
           kind: :write,
-          planes: [:external]
+          planes: [:external],
+          answers: [Arg.new("empty", {:record, []})]
         )
       ])
     ]

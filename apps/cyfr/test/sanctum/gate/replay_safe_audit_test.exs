@@ -24,7 +24,11 @@ defmodule Sanctum.Gate.ReplaySafeAuditTest do
 
       valid =
         for {action, kind} <- [{"peek", :read}, {"poke", :write}, {"odd", :read}] do
-          Operation.new("carrier", action, "Replay probe", [], kind: kind, planes: [:in_chain])
+          Operation.new("carrier", action, "Replay probe", [],
+            kind: kind,
+            planes: [:in_chain],
+            answers: [Prima.Arg.new("empty", {:record, []})]
+          )
         end
 
       definition = Operation.tool(valid)

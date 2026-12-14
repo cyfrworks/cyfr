@@ -87,13 +87,6 @@ defmodule Opus.Providers.FeedTest do
   # ---------------------------------------------------------------------------
 
   describe "the declaration" do
-    # Each success the tests below reach is held to its named entry
-    # (`held/3`).
-    test "every action of feed declares what it answers" do
-      [tool] = Feed.tools()
-      assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
-    end
-
     # An answer's words name no action of the tool, its own included: a caller
     # shown one action learns of no other from what it answers.
     test "no answer's description names an action of feed" do

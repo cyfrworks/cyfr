@@ -11,7 +11,7 @@ CYFR is a home for a person's work with AI and a place to talk with other people
 ### 1.2 Principles
 
 - **One owner per fact.** Each schema, policy, operation, topic, protocol shape and setting has one authoritative module, and everything else is derived from and checked against it.
-- **One contract per operation.** An operation means the same through every caller, and its owner decides what a call takes and declares what it answers: a missing argument never widens a change; the owner describes a change's effect before it and returns what it took; a refusal or a failed read never shows as empty; every caller reads an answer by its declaration; and one check, driven by the operation catalog, runs the same examples through every caller to the owner. *Not built yet:* every operation's declaration.
+- **One contract per operation.** An operation means the same through every caller, and its owner decides what a call takes and declares what it answers: a missing argument never widens a change; the owner describes a change's effect before it and returns what it took; a refusal or a failed read never shows as empty; every caller reads an answer by its declaration; and one check, driven by the operation catalog, runs the same examples through every caller to the owner.
 - **Downward calls are direct; upward needs are ports; reactions are events** (§4).
 - **Three guards, each with one owner.** Sanctum's gate admits operations, Arca scopes rows by the actor, and security rows have one reader (§6.2).
 - **Fail closed.** Identity, standing, ownership and catalog completeness are settled before work is admitted, and a guarded call before its effect; a control that cannot answer refuses.

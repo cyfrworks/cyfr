@@ -23,8 +23,8 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
   person makes it: the consent the gate reads from the same declaration
   (`Prima.Operation.annotations/1`'s `consent: :interactive`).
 
-  Each external operation that declares what it answers
-  (`Prima.Operation`'s `answers`) gets `<Tool><Action>Answer`, the type
+  Each external operation, by what it declares it answers
+  (`Prima.Operation`'s `answers`), gets `<Tool><Action>Answer`, the type
   the command line reads its answer into (`ops.ReadAnswer`), and
   `AnswerFor` names it: a record a struct whose fields are required only
   when every record entry requires them, an optional field a `Field`, a
@@ -296,16 +296,16 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
     }
 
     // AnswerFor answers a new value of the answer type of tool's action, nil
-    // for an action that declares no answer or that the catalog does not serve.
+    // for an action the catalog does not serve.
     func AnswerFor(tool, action string) any {
       switch tool + "." + action {
-    #{operations |> Enum.filter(& &1.answers) |> Enum.map_join("\n", &answer_for/1)}
+    #{Enum.map_join(operations, "\n", &answer_for/1)}
       }
       return nil
     }
 
     #{Enum.map_join(operations, "\n", &operation_struct/1)}
-    #{operations |> Enum.filter(& &1.answers) |> Enum.map_join("\n", &answer_type/1)}
+    #{Enum.map_join(operations, "\n", &answer_type/1)}
     """
   end
 
@@ -338,9 +338,9 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
   naming the constraints the value breaks. A `describe` is no call and is
   not in the vector.
 
-  An operation that declares what it answers carries `answers`: for
-  each entry by name, its `full` and `least` examples
-  (`Prima.Operation.example_answer/3`), as the wire carries them, and
+  Every operation carries `answers`: for each entry by name, its `full`
+  and `least` examples (`Prima.Operation.example_answer/3`), as the wire
+  carries them, and
   `whole`, the full one with every integer written with a zero fraction;
   and `answer_schemas`, each entry's value schema (`Prima.Arg.value_schema/1`)
   without its descriptions: the declaration's own account of which fields
@@ -384,8 +384,8 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
 
     head =
       %{"tool" => operation.tool, "action" => operation.action, "planes" => operation.planes}
-      |> put_if(is_list(operation.answers), "answers", fn -> answers(operation) end)
-      |> put_if(is_list(operation.answers), "answer_schemas", fn -> answer_schemas(operation) end)
+      |> Map.put("answers", answers(operation))
+      |> Map.put("answer_schemas", answer_schemas(operation))
       |> json()
 
     String.trim_trailing(head, "}") <> ~s(,"examples":[\n) <> examples <> "\n]}"

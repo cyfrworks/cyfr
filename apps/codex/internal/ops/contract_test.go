@@ -164,7 +164,7 @@ func TestGeneratedArgumentsKeepNumbersExact(t *testing.T) {
 // JSON value whole. The whole example, every integer written N.0, reads as
 // the full one, except where the operation's type keeps a JSON value whole,
 // which keeps its numbers as written. An in-chain operation has no answer
-// type, and an external one that declares has one.
+// type, and every external one declares and has one.
 func TestGeneratedAnswersKeepEveryExample(t *testing.T) {
 	read := 0
 	for _, operation := range readContract(t).Operations {
@@ -175,7 +175,8 @@ func TestGeneratedAnswersKeepEveryExample(t *testing.T) {
 			}
 			continue
 		}
-		if operation.Answers == nil {
+		if len(operation.Answers) == 0 {
+			t.Errorf("%s declares no answer", name)
 			continue
 		}
 		if AnswerFor(operation.Tool, operation.Action) == nil {
@@ -226,7 +227,7 @@ func TestGeneratedAnswersKeepEveryExample(t *testing.T) {
 func TestGeneratedAnswersRefuseWhatTheDeclarationRefuses(t *testing.T) {
 	counts := map[string]int{}
 	for _, operation := range readContract(t).Operations {
-		if !slices.Contains(operation.Planes, "external") || operation.Answers == nil {
+		if !slices.Contains(operation.Planes, "external") {
 			continue
 		}
 		name := operation.Tool + "." + operation.Action

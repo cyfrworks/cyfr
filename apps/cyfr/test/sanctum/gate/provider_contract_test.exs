@@ -38,7 +38,11 @@ defmodule Sanctum.Gate.ProviderContractTest do
     def tools do
       [
         Operation.tool([
-          Operation.new("bad_kind_probe", "peek", "Peek", [], kind: :read, planes: [:external])
+          Operation.new("bad_kind_probe", "peek", "Peek", [],
+            kind: :read,
+            planes: [:external],
+            answers: [Arg.new("empty", {:record, []})]
+          )
         ])
       ]
     end
@@ -65,7 +69,13 @@ defmodule Sanctum.Gate.ProviderContractTest do
           [
             Operation.new("mock", "echo", "Echo an input", [Arg.new("input", :string)],
               kind: :read,
-              planes: [:external]
+              planes: [:external],
+              answers: [
+                Arg.new(
+                  "echoed",
+                  {:record, [Arg.new("echoed", :string, required: true, nullable: true)]}
+                )
+              ]
             )
           ],
           description: "A mock tool for testing"

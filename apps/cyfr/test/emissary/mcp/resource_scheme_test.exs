@@ -33,7 +33,10 @@ defmodule Emissary.MCP.ResourceSchemeTest do
             kind: :read,
             planes: [:external],
             recovery: :replay_safe,
-            resource_schemes: ["adv"]
+            resource_schemes: ["adv"],
+            answers: [
+              Arg.new("content", {:record, [Arg.new("content", :string, required: true)]})
+            ]
           )
         ])
       ]

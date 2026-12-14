@@ -3459,10 +3459,6 @@ defmodule Sanctum.QuestionsTest do
   # Each success is held to the entry its action declares
   # (`Prima.Operation`'s `answers`), required fields and all.
   describe "what each action of question answers" do
-    test "every action of question declares what it answers" do
-      assert Enum.all?(declared_tool().operations, &match?([_ | _], &1.answers))
-    end
-
     # A caller shown one action learns of no other from the words of its
     # answers (an argument's words are main's, written for every action
     # that shares the argument).

@@ -153,10 +153,6 @@ defmodule Compendium.Providers.EntryToolTest do
   # Each success is held to the entry its action declares
   # (`Prima.Operation`'s `answers`), required fields and all.
   describe "what each action answers" do
-    test "every action of entry declares what it answers" do
-      assert Enum.all?(tool().operations, &match?([_ | _], Prima.Operation.entries(&1)))
-    end
-
     # A caller shown one action of entry learns of no other from what it
     # answers: no description of an entry or its fields names another
     # action. Field names are not words of this kind: a row's `status` or

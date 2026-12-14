@@ -204,9 +204,8 @@ defmodule Sanctum.Providers.PolicyLogTest do
   # Each success is held to the entry its action declares
   # (`Prima.Operation`'s `answers`), required fields and all.
   describe "what each action answers" do
-    test "every action of policy_log declares what it answers, whose answers name no other action" do
+    test "the answers of policy_log's actions name no other action" do
       [tool] = MCP.tools()
-      assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
       assert tool.output_schema
       assert_views_name_no_other_action(tool)
     end

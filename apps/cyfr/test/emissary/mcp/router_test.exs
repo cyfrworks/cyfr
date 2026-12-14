@@ -8,7 +8,7 @@ defmodule Emissary.MCP.RouterTest.Confirming do
   # pending confirmation, never a result.
   @behaviour Prima.Provider
 
-  alias Prima.Operation
+  alias Prima.{Arg, Operation}
 
   @impl true
   def service, do: "probe"
@@ -19,7 +19,9 @@ defmodule Emissary.MCP.RouterTest.Confirming do
       Operation.tool([
         Operation.new("confirming_probe", "change", "Ask for a fresh confirmation", [],
           kind: :read,
-          planes: [:external]
+          planes: [:external],
+          # Its handler never succeeds.
+          answers: [Arg.new("answer", :json)]
         )
       ])
     ]
@@ -40,8 +42,9 @@ end
 defmodule Emissary.MCP.RouterTest.Answering do
   @moduledoc false
   # A tool whose actions answer what a test asks of `/mcp`'s answer: a
-  # map and a pid no JSON holds, neither declared, so the tool carries no
-  # output schema; and a tool of two records, one per permission, so a
+  # map, answers no JSON holds, declared as any JSON value, and a date,
+  # which answers a string, so the tool carries no output schema; and a
+  # tool of two records, one per permission, so a
   # caller may be shown one action's answer and not the other's.
   @behaviour Prima.Provider
 
@@ -56,23 +59,28 @@ defmodule Emissary.MCP.RouterTest.Answering do
       Operation.tool([
         Operation.new("answering_probe", "plain", "Answer a map", [],
           kind: :read,
-          planes: [:external]
+          planes: [:external],
+          answers: [Arg.new("plain", {:record, [Arg.new("n", :integer, required: true)]})]
         ),
         Operation.new("answering_probe", "pid", "Answer a pid", [],
           kind: :read,
-          planes: [:external]
+          planes: [:external],
+          answers: [Arg.new("answer", :json)]
         ),
         Operation.new("answering_probe", "keyed", "Complete, answering a key no JSON holds", [],
           kind: :write,
-          planes: [:external]
+          planes: [:external],
+          answers: [Arg.new("answer", :json)]
         ),
         Operation.new("answering_probe", "improper", "Complete, answering an improper list", [],
           kind: :write,
-          planes: [:external]
+          planes: [:external],
+          answers: [Arg.new("answer", :json)]
         ),
         Operation.new("answering_probe", "date", "Answer a date", [],
           kind: :read,
-          planes: [:external]
+          planes: [:external],
+          answers: [Arg.new("date", :string)]
         )
       ]),
       Operation.tool([
@@ -1001,6 +1009,35 @@ defmodule Emissary.MCP.RouterTest do
       msg = %{msg | params: %{"uri" => "sanctum://identity"}}
       assert {:ok, %{"contents" => [%{"text" => text}]}} = Router.dispatch(ctx, msg)
       assert Jason.decode!(text)["user_id"] == ctx.user_id
+    end
+
+    # The router reads what a resource's operation declares it answers:
+    # handed each scheme's least answer, it answers that content.
+    test "each scheme's read answers its least answer as its content", %{context: ctx} do
+      schemes = Sanctum.Resources.table().schemes
+      assert map_size(schemes) > 0
+
+      for {scheme, {tool, action}} <- schemes do
+        {:ok, {provider, %{operations: operations}}} = Sanctum.Catalog.lookup(tool)
+        operation = Enum.find(operations, &(&1.action == action))
+        [first | _] = Prima.Operation.entries(operation)
+        least = Prima.Operation.example_answer(operation, first.name, :least)
+        uri = "#{scheme}://least/answer"
+
+        msg = %Message{
+          type: :request,
+          id: 8,
+          method: "resources/read",
+          params: %{"uri" => uri}
+        }
+
+        assert {:ok, %{"contents" => [entry]}} =
+                 Cyfr.Test.LeastAnswers.serve(provider, fn -> Router.dispatch(ctx, msg) end),
+               "#{scheme}: #{tool}.#{action}"
+
+        assert entry["uri"] == uri
+        assert entry["mimeType"] == Map.get(least, :mimeType, Prima.MediaType.json())
+      end
     end
 
     # Reject missing or non-string resource URIs as invalid_params.

@@ -26,6 +26,7 @@ defmodule Sanctum.Gate.CatalogCrashLogTest do
     @impl true
     def service, do: "probe"
 
+    # Its handler never succeeds.
     @impl true
     def tools do
       [
@@ -37,7 +38,8 @@ defmodule Sanctum.Gate.CatalogCrashLogTest do
               "A tool that crashes or exits",
               [Arg.new("value", :string, required: true)],
               kind: :execute,
-              planes: [:external]
+              planes: [:external],
+              answers: [Arg.new("answer", :json)]
             )
           end
         )

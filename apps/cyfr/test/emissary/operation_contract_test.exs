@@ -240,8 +240,8 @@ defmodule Emissary.OperationContractTest do
   # Every declared answer through each driver its operation's planes
   # reach, but two: a request's frame is told nothing of an answer, and a
   # frame's put reaches the real owner, `state.put`, so no answer can be
-  # queued for it. Not held here yet: `state.put`'s answer against its
-  # declaration, which it does not make yet.
+  # queued for it: each put the arguments' check makes holds what that
+  # owner answered to its declaration (`check`).
   for {module, drivers} <- @drivers,
       {door, plane, driver} <- drivers,
       driver not in [:request, :frame_state] do
@@ -360,10 +360,8 @@ defmodule Emissary.OperationContractTest do
     output = fn type -> [answers: [Prima.Arg.new("output", type)]] end
     declared = &Prima.Operation.new("t", "a", "d", [], [kind: :read, planes: [:external]] ++ &1)
 
-    assert Mirror.unqueued(declared.(output.(:json)), %{"x" => 1}) == nil
-    assert Mirror.unqueued(declared.(output.(:boolean)), %{"x" => 1}) == false
-    assert Mirror.unqueued(declared.([]), %{"x" => 1}) == %{"received" => %{"x" => 1}}
-    assert Mirror.unqueued(nil, %{"x" => 1}) == %{"received" => %{"x" => 1}}
+    assert Mirror.unqueued(declared.(output.(:json))) == nil
+    assert Mirror.unqueued(declared.(output.(:boolean))) == false
 
     vector = vector!()
     :ok = Mirror.start()
@@ -558,6 +556,12 @@ defmodule Emissary.OperationContractTest do
       queued: queued,
       receipt: receipt(tool)
     }
+
+    # The frame's put reaches the real owner, so no answer is queued for
+    # it: what the owner gave is held to `state.put`'s declared entry.
+    with :frame_state <- driver, [{:ok, _saved} = saved] <- answers do
+      Prima.Test.Answers.assert_answer(Cyfr.Providers.FrameState, "state", "put", "saved", saved)
+    end
 
     want =
       expected(

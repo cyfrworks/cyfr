@@ -1114,7 +1114,7 @@ func confirmable(t *testing.T) (*fakeHome, *box, string) {
 	p := setUpAndOpen(t, home, b)
 	home.mu.Lock()
 	home.pending["cnr_1"] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "github", "athanor": "Household"},
-		"words": map[string]any{"title": "Add the credential"}}
+		"words": map[string]any{"title": "Add the credential", "sentence": "CYFR keeps the credential for this athanor.", "labels": map[string]any{}}}
 	home.mu.Unlock()
 	return home, b, p
 }
@@ -1156,7 +1156,7 @@ func TestConfirm_TheNextConfirmationOpensWithoutTheLastOnesAnswer(t *testing.T) 
 	}
 	home.mu.Lock()
 	home.pending["cnr_2"] = map[string]any{"operation": "key.create", "preview": map[string]any{"resource": "deploy"},
-		"words": map[string]any{"title": "Make the API key"}}
+		"words": map[string]any{"title": "Make the API key", "sentence": "The key acts for you until it is revoked.", "labels": map[string]any{}}}
 	home.mu.Unlock()
 	page := body(b.do(http.MethodGet, "/confirm?ref=cnr_2", "", nil))
 	if !strings.Contains(page, "Make the API key deploy?") || strings.Contains(page, "Confirmed on this device") {
@@ -1174,7 +1174,7 @@ func TestConfirm_AnotherConfirmationOpensWithoutAWrongPassphrasesSentence(t *tes
 	}
 	home.mu.Lock()
 	home.pending["cnr_2"] = map[string]any{"operation": "key.create", "preview": map[string]any{"resource": "deploy"},
-		"words": map[string]any{"title": "Make the API key"}}
+		"words": map[string]any{"title": "Make the API key", "sentence": "The key acts for you until it is revoked.", "labels": map[string]any{}}}
 	home.mu.Unlock()
 	page := body(b.do(http.MethodGet, "/confirm?ref=cnr_2", "", nil))
 	if !strings.Contains(page, "Make the API key deploy?") || strings.Contains(page, "not this device") {
@@ -1273,6 +1273,21 @@ func TestConfirm_ALockedBoxFetchesNothing(t *testing.T) {
 	w := b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)
 	if len(home.opsSeen()) != ops || !strings.Contains(body(w), "Unlock this device first") {
 		t.Fatal("a locked box fetched a confirmation")
+	}
+}
+
+// A confirmation is read by its declaration (confirmation.pending's
+// answer): a record the box cannot read, here words without the sentence
+// every operation's words carry, is no confirmation it draws, and nothing
+// of it is asked.
+func TestConfirm_ARecordItCannotReadIsNotDrawn(t *testing.T) {
+	home, b, _ := confirmable(t)
+	home.mu.Lock()
+	home.pending["cnr_1"]["words"] = map[string]any{"title": "Add the credential", "labels": map[string]any{}}
+	home.mu.Unlock()
+	page := body(b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil))
+	if !strings.Contains(page, "CYFR holds no open confirmation by that name") || strings.Contains(page, "Add the credential") {
+		t.Fatalf("a confirmation the box cannot read was drawn:\n%s", page)
 	}
 }
 

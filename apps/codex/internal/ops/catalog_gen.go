@@ -948,7 +948,7 @@ func ArgsFor(tool, action string) any {
 }
 
 // AnswerFor answers a new value of the answer type of tool's action, nil
-// for an action that declares no answer or that the catalog does not serve.
+// for an action the catalog does not serve.
 func AnswerFor(tool, action string) any {
 	switch tool + "." + action {
 	case "aqua.create":
