@@ -184,9 +184,8 @@ defmodule Sanctum.Providers.System do
   @impl true
   def handle("tools", %Context{} = ctx, %{"action" => "list"} = args) do
     # The athanor's outside tools: on the guest plane every one its
-    # servers answer, which the gate keeps out of a chain's listing and in
-    # a turn's after this handler; outside it, those a call is admitted
-    # for now. They
+    # servers answer, which the gate keeps out of a chain's listing after
+    # this handler; outside it, those a call is admitted for now. They
     # are not CYFR operations, so the catalogue's visibility filter, which
     # narrows CYFR's declarations by their actions, never sees them. The
     # answer is declarations: the gate projects MCP's shape from them

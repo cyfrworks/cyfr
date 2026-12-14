@@ -457,19 +457,16 @@ defmodule Sanctum.Dispatch do
   end
 
   # `tools.list`'s answer after its handler, on either plane: inside a
-  # running chain first kept to what the chain reaches, inside a turn to
-  # what a turn's call may reach, then each declaration projected into
-  # MCP's Tool object (`Prima.MCP.Message.tool/1`), the shape the
-  # operation's callers read. The chain keeps internal actions through the
-  # same two questions `call_in_chain/5` asks per call (the :in_chain plane
-  # and the chain authority's tool grants), and no outside `server:tool`
-  # entry, which no authority grants. A turn keeps internal actions on the
-  # :in_chain plane and every outside tool the handler listed, its
-  # person's own: a turn's member is shown only what its loop hands it,
-  # which answers the member's own listing, so this answers a direct call
-  # alone. Per-call enforcement stays with the gate; this keeps the
-  # catalogue from advertising what a call would be denied, and a chain's
-  # listing from carrying an outside server's untrusted descriptions.
+  # running chain first kept to what the chain reaches, then each
+  # declaration projected into MCP's Tool object
+  # (`Prima.MCP.Message.tool/1`), the shape the operation's callers read.
+  # The chain keeps internal actions through the same two questions
+  # `call_in_chain/5` asks per call (the :in_chain plane and the chain
+  # authority's tool grants), and no outside `server:tool` entry, which no
+  # authority grants. Per-call enforcement stays with the gate; this keeps
+  # the catalogue from advertising what a call would be denied, and a
+  # chain's listing from carrying an outside server's untrusted
+  # descriptions. A turn's entry takes no listing (`turn_takes/2`).
   defp discovered(
          {:admitted, {:ok, %{tools: tools} = listing}, meta, elapsed},
          "tools",
@@ -480,7 +477,6 @@ defmodule Sanctum.Dispatch do
     listing =
       case scope do
         nil -> listing
-        :turn -> %{tools: in_chain_tools(tools)}
         %Prima.Authority{} = authority -> %{tools: granted_tools(tools, authority)}
       end
 
@@ -489,19 +485,6 @@ defmodule Sanctum.Dispatch do
   end
 
   defp discovered(outcome, _name, _args, _scope), do: outcome
-
-  # A turn's listing: each internal tool kept to its in-chain actions, and
-  # every outside tool the handler listed.
-  defp in_chain_tools(tools) do
-    {internal, external} = Enum.split_with(tools, &(not String.contains?(&1.name, ":")))
-
-    internal
-    |> Enum.map(fn %{operations: operations} = tool ->
-      Operation.restrict(tool, for(%{action: a, planes: p} <- operations, :in_chain in p, do: a))
-    end)
-    |> Enum.reject(&is_nil/1)
-    |> Kernel.++(external)
-  end
 
   # The plane question `Sanctum.Catalog.in_chain_view/1` asks, conjoined
   # with the authority's tool grants — mirroring dispatch, where
@@ -791,6 +774,7 @@ defmodule Sanctum.Dispatch do
   defp route(name, ctx, args, opts, :turn) do
     with :ok <- turn_standing(ctx, Keyword.fetch!(opts, :lineage)),
          :ok <- Catalog.in_chain_reachability(name, args),
+         :ok <- turn_takes(name, args),
          :ok <- authorize_declared_action(name, ctx, args, true),
          {:ok, cast} <- validate_chain_arguments(name, args) do
       placed(name, ctx, cast, opts)
@@ -822,6 +806,11 @@ defmodule Sanctum.Dispatch do
         end
     end
   end
+
+  # A member's listing is its assistant's to answer, from the tools it
+  # handed the member (`tools.list`): a turn's entry takes no call of it.
+  defp turn_takes("tools", %{"action" => "list"}), do: {:error, {:unknown_action, "tools.list"}}
+  defp turn_takes(_name, _args), do: :ok
 
   defp authority_step(instance, authority, target, hold) do
     # Taken guarded: the slot's holder, this process, is watched from the
@@ -913,9 +902,7 @@ defmodule Sanctum.Dispatch do
     case Sanctum.Authority.take_turn_place(ctx.instance, turn_id, fence, key) do
       :ok ->
         try do
-          name
-          |> dispatch(ctx, args, opts)
-          |> discovered(name, args, :turn)
+          dispatch(name, ctx, args, opts)
         after
           Sanctum.Authority.give_back_turn_place(ctx.instance, turn_id, fence, key)
         end

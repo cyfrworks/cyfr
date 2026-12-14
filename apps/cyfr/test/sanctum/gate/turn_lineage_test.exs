@@ -173,6 +173,22 @@ defmodule Sanctum.Gate.TurnLineageTest do
              turn(ctx, %{"action" => "empty"}, lineage)
   end
 
+  test "a turn's entry takes no listing: a member's is its assistant's to answer",
+       %{ctx: ctx, lineage: lineage} do
+    assert {:error,
+            %Refusal{
+              stage: :admission,
+              class: :invalid_argument,
+              reason: {:unknown_action, "tools.list"}
+            }} =
+             Sanctum.Gate.call_in_turn(
+               "tools",
+               Sanctum.Context.enter_guest(ctx),
+               %{"action" => "list"},
+               lineage: lineage
+             )
+  end
+
   test "a turn is its person's: another person of the same athanor naming it admits nothing",
        %{ctx: ctx, lineage: lineage} do
     other = %{ctx | user_id: "local|local|other", namespace: "other"}
@@ -462,96 +478,6 @@ defmodule Sanctum.Gate.TurnLineageTest do
 
       assert message =~ "Server 'upstream' changed since its tools were read"
       refute_received :tools_call
-    end
-
-    test "a turn's listing names each CYFR tool by its in-chain actions alone, and the " <>
-           "person's outside tools as their servers list them",
-         %{ctx: ctx, stub: stub, url: url, lineage: lineage} do
-      actor = Sanctum.Context.actor(ctx)
-      # The athanor's listing of outside tools is cached: read again once
-      # the server is written, as its provider has it read, and after.
-      on_exit(fn -> Opus.ToolServers.Proxy.invalidate_external_tools_cache(ctx) end)
-      {:ok, _} = Arca.ConnectionStorage.insert(actor, %{cap: 0, name: "upstream", url: url})
-      :ok = Opus.ToolServers.Proxy.invalidate_external_tools_cache(ctx)
-
-      HTTPStub.stub(stub, "POST", "/mcp", fn conn ->
-        {:ok, raw, conn} = Plug.Conn.read_body(conn)
-        body = Jason.decode!(raw)
-
-        result =
-          case body["method"] do
-            "server/discover" ->
-              %{"capabilities" => %{"tools" => %{}}}
-
-            "tools/list" ->
-              %{
-                "tools" => [
-                  %{
-                    "name" => "probe",
-                    "description" => "the server's own words",
-                    "inputSchema" => %{"type" => "object"}
-                  }
-                ]
-              }
-          end
-
-        conn
-        |> Plug.Conn.put_resp_content_type("application/json")
-        |> Plug.Conn.resp(
-          200,
-          Jason.encode!(%{"jsonrpc" => "2.0", "id" => body["id"], "result" => result})
-        )
-      end)
-
-      on_exit(fn ->
-        Opus.ToolServers.ServerSupervisor.stop(
-          Arca.Test.SuiteBoot.instance(),
-          "upstream",
-          ctx.athanor_id
-        )
-      end)
-
-      assert {:ok, %{tools: listed}} =
-               Sanctum.Gate.call_in_turn(
-                 "tools",
-                 Sanctum.Context.enter_guest(ctx),
-                 %{"action" => "list"},
-                 lineage: lineage
-               )
-
-      {internal, outside} = Enum.split_with(listed, &(not String.contains?(&1["name"], ":")))
-
-      in_chain =
-        for tool <- Catalog.list_tools(),
-            %{action: action, planes: planes} <- tool.operations,
-            :in_chain in planes,
-            into: MapSet.new(),
-            do: tool.name <> "." <> action
-
-      listed_actions =
-        for tool <- internal,
-            action <- Map.keys(tool["annotations"].actions),
-            do: tool["name"] <> "." <> action
-
-      assert listed_actions != []
-      assert Enum.all?(listed_actions, &MapSet.member?(in_chain, &1))
-
-      # What the person's own listing names of the external plane alone,
-      # the turn's does not.
-      {:ok, %{tools: theirs}} = Sanctum.Gate.call_external("tools", ctx, %{"action" => "list"})
-
-      external_only =
-        for %{"name" => name} = tool <- theirs,
-            not String.contains?(name, ":"),
-            action <- Map.keys(tool["annotations"].actions),
-            not MapSet.member?(in_chain, name <> "." <> action),
-            do: name <> "." <> action
-
-      assert "system.notify" in external_only
-      assert listed_actions -- external_only == listed_actions
-
-      assert [%{"name" => "upstream:probe", "description" => description}] = outside
-      assert description =~ "the server's own words"
     end
 
     test "receives none of the turn's keys", %{ctx: ctx, stub: stub, url: url, lineage: lineage} do
