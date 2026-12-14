@@ -257,6 +257,18 @@ func TestGeneratedAnswersRefuseWhatTheDeclarationRefuses(t *testing.T) {
 	}
 }
 
+// A null answer is read through ReadAnswer, as the client hands one to a
+// command, and stays null.
+func TestReadAnswerKeepsANullAnswerNull(t *testing.T) {
+	var answer json.RawMessage
+	if err := ReadAnswer(nil, &answer); err != nil {
+		t.Fatal(err)
+	}
+	if encoded, err := json.Marshal(answer); err != nil || string(encoded) != "null" {
+		t.Errorf("a null answer read as %s, %v", encoded, err)
+	}
+}
+
 // answerSchema is the part of an answer's value schema a reader's checks
 // follow.
 type answerSchema struct {
@@ -402,14 +414,19 @@ func breaks(t *testing.T, schema *answerSchema, value any, path []any) []brokenA
 	return broken
 }
 
-// readAnswer reads an example as a command reads a result: an object
-// through ReadAnswer, any other JSON value into the type kept whole.
+// readAnswer reads an example as a command reads a result, through
+// ReadAnswer: an object, or null as the nil result. Any other JSON value,
+// which the client hands no command, is read into the type kept whole.
 func readAnswer(t *testing.T, example json.RawMessage, target any) error {
 	t.Helper()
-	if object, ok := exact(t, example).(map[string]any); ok {
-		return ReadAnswer(object, target)
+	switch value := exact(t, example).(type) {
+	case map[string]any:
+		return ReadAnswer(value, target)
+	case nil:
+		return ReadAnswer(nil, target)
+	default:
+		return json.Unmarshal(example, target)
 	}
-	return json.Unmarshal(example, target)
 }
 
 func sortedKeys[V any](values map[string]V) []string {
