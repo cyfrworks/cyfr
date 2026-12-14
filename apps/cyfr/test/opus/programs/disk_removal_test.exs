@@ -97,6 +97,11 @@ defmodule Opus.Programs.DiskRemovalTest do
   defp confirmed_removal(admin, person),
     do: Sanctum.TestContext.confirming(admin, &remove(&1, person))
 
+  # A success held to the entry its action declares (`Prima.Operation`'s
+  # `answers`), required fields and all.
+  defp held(action, entry, result),
+    do: Prima.Test.Answers.assert_answer(Operations, "programs", action, entry, result)
+
   defp deny!(person) do
     {:ok, _} = Users.deny(SuiteBoot.instance(), person)
     :ok
@@ -393,8 +398,9 @@ defmodule Opus.Programs.DiskRemovalTest do
       theirs = kept_session!(nell, "claude-session-nell")
       deny!(mira)
 
-      assert {:ok, %{disk: "removed", person: person, message: message}} =
-               confirmed_removal(admin, mira.id)
+      removed = confirmed_removal(admin, mira.id)
+      held("remove_disk", "removal", removed)
+      assert {:ok, %{disk: "removed", person: person, message: message}} = removed
 
       assert person == mira.id
       assert message == "#{who}'s disk is removed."
@@ -431,7 +437,9 @@ defmodule Opus.Programs.DiskRemovalTest do
       deny!(mira)
       Scripted.set(fake, :disk, "removing")
 
-      assert {:ok, %{disk: "removing", message: message}} = confirmed_removal(admin, mira.id)
+      removing = confirmed_removal(admin, mira.id)
+      held("remove_disk", "removal", removing)
+      assert {:ok, %{disk: "removing", message: message}} = removing
 
       assert message == removing(who)
     end

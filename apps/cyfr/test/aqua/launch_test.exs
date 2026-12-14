@@ -205,6 +205,27 @@ defmodule Aqua.LaunchTest do
     assert user_id == turn.requested_by
   end
 
+  # A launch reads its run's answer by what `execution.run`'s entry
+  # requires: handed the least answer the declaration allows, the launch
+  # is the run done, its id and its result as answered.
+  test "a launch answered its run's least answer is the run, by its id", %{
+    ctx: ctx,
+    thread: thread,
+    pins: pins
+  } do
+    %{args: args} = quiet_app!(ctx)
+    turn = started!(%{ctx | origin: :interactive}, thread, pins)
+    step = launch_step!(ctx, turn, args)
+    decided = decided!(ctx, turn, args)
+
+    [tool] = Opus.Provider.tools()
+    run = Enum.find(tool.operations, &(&1.action == "run"))
+    least = Prima.Operation.example_answer(run, "run", :least)
+
+    assert Cyfr.Test.LeastAnswers.serve(Opus.Provider, fn -> Launch.run(ctx, step, decided) end) ==
+             {:ok, %{execution_id: least.execution_id, result: least}}
+  end
+
   test "a context without an origin writes no turn", %{ctx: ctx, thread: thread} do
     assert {:error, :no_origin} =
              Tape.accept(%{ctx | origin: nil}, thread.id, %{

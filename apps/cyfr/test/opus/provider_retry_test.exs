@@ -85,6 +85,15 @@ defmodule Opus.ProviderRetryTest do
                retry(ctx, failed)
 
       assert Map.keys(answer) |> Enum.sort() == [:execution_id, :retry_of, :status]
+
+      Prima.Test.Answers.assert_answer(
+        Opus.Provider,
+        "execution",
+        "retry",
+        "accepted",
+        {:ok, answer}
+      )
+
       refute again == failed
       assert_receive %Cyfr.Bus.Execution{execution_id: ^again, kind: :completed}, 10_000
 

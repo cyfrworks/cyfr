@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/cyfr/codex/internal/mcp"
 	"github.com/cyfr/codex/internal/ops"
 	"github.com/cyfr/codex/internal/output"
 	"github.com/cyfr/codex/internal/prompt"
@@ -48,7 +49,15 @@ var programsListCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err)
 		}
-		printRows(result, "programs", "No programs.")
+		rows, err := programRows(result, ".")
+		if err != nil {
+			return err
+		}
+		if flagJSON {
+			output.JSON(result)
+			return nil
+		}
+		printRows(rows, "No programs.")
 		return nil
 	},
 }
@@ -67,6 +76,11 @@ var programsGetCmd = &cobra.Command{
 		result, err := newClient().CallTool(cmd.Context(), ops.Programs, ops.ProgramsGetArgs{Name: name})
 		if err != nil {
 			return handleToolError(err)
+		}
+		// Shown as read, in either output mode, once it reads.
+		var answer ops.ProgramsGetAnswer
+		if err := ops.ReadAnswer(result, &answer); err != nil {
+			return unreadable("programs.get", ".")
 		}
 		return renderResult(result)
 	},
@@ -98,7 +112,23 @@ var programsEnableCmd = &cobra.Command{
 	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		result, err := newClient().CallTool(cmd.Context(), ops.Programs, ops.ProgramsEnableArgs{Name: args[0]})
-		return printToggled(result, err, "Program", args[0], "enabled")
+		if err != nil {
+			return handleToolError(err)
+		}
+		var answer ops.ProgramsEnableAnswer
+		if !answered("programs.enable", result, &answer) {
+			return nil
+		}
+		turned := toggle{changed: answer.Changed}
+		ended, _ := answer.Ended.Get()
+		for _, e := range ended {
+			turned.ended = append(turned.ended, [2]string{e.Session, e.By})
+		}
+		unconfirmed, _ := answer.Unconfirmed.Get()
+		for _, u := range unconfirmed {
+			turned.unconfirmed = append(turned.unconfirmed, u.Session)
+		}
+		return printToggled(result, turned, "Program", args[0], "enabled")
 	},
 }
 
@@ -109,7 +139,23 @@ var programsDisableCmd = &cobra.Command{
 	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		result, err := newClient().CallTool(cmd.Context(), ops.Programs, ops.ProgramsDisableArgs{Name: args[0]})
-		return printToggled(result, err, "Program", args[0], "disabled")
+		if err != nil {
+			return handleToolError(err)
+		}
+		var answer ops.ProgramsDisableAnswer
+		if !answered("programs.disable", result, &answer) {
+			return nil
+		}
+		turned := toggle{changed: answer.Changed}
+		ended, _ := answer.Ended.Get()
+		for _, e := range ended {
+			turned.ended = append(turned.ended, [2]string{e.Session, e.By})
+		}
+		unconfirmed, _ := answer.Unconfirmed.Get()
+		for _, u := range unconfirmed {
+			turned.unconfirmed = append(turned.unconfirmed, u.Session)
+		}
+		return printToggled(result, turned, "Program", args[0], "disabled")
 	},
 }
 
@@ -131,7 +177,16 @@ var programsRefreshCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err)
 		}
-		printRefreshed(result)
+		var answer ops.ProgramsRefreshAnswer
+		if !answered("programs.refresh", result, &answer) {
+			return nil
+		}
+		failed, _ := answer.Failed.Get()
+		failures := make([]failure, 0, len(failed))
+		for _, f := range failed {
+			failures = append(failures, failure{Name: f.Name, Error: f.Error})
+		}
+		printRefreshed(result, answer.Refreshed, failures)
 		return nil
 	},
 }
@@ -156,18 +211,31 @@ var programsRestartCmd = &cobra.Command{
 }
 
 // printRestarted prints a restart's answer: the epoch moved whatever
-// followed, and a program that is not ready after it says so, with the
-// owner's reason, and fails the command. Nothing is retried.
+// followed. A program its owner answers in error after it says so, with
+// the owner's reason, and fails the command; a ready one is summarized;
+// any other status, which this command line does not read, and an answer
+// it cannot read at all, is shown once as given and succeeds, for the
+// restart happened. Nothing is retried.
 func printRestarted(name string, result map[string]any) error {
+	var answer ops.ProgramsRestartAnswer
+	if !answered("programs.restart", result, &answer) {
+		return nil
+	}
+	if answer.Status == "error" {
+		if flagJSON {
+			output.JSON(result)
+		}
+		reason, _ := answer.Error.Get()
+		return fmt.Errorf("Program '%s' restarted at epoch %d, but it is not ready: %s", name, answer.Epoch, reason)
+	}
+	if answer.Status != "ready" {
+		shownAsGiven("programs.restart", result)
+		return nil
+	}
 	if flagJSON {
-		output.JSON(result)
+		return renderResult(result)
 	}
-	if result["status"] != "ready" {
-		return fmt.Errorf("Program '%s' restarted at epoch %v, but it is not ready: %v", name, result["epoch"], result["error"])
-	}
-	if !flagJSON {
-		fmt.Printf("Program '%s' restarted (%v, epoch %v).\n", name, result["status"], result["epoch"])
-	}
+	fmt.Printf("Program '%s' restarted (%s, epoch %d).\n", name, answer.Status, answer.Epoch)
 	return nil
 }
 
@@ -195,52 +263,76 @@ func pickProgram(ctx context.Context, args []string, verb, title string) (string
 		Empty: "No programs.",
 		Usage: "Usage: cyfr programs " + verb + " <name>",
 		Fetch: func(ctx context.Context) ([]prompt.Option, error) {
-			result, err := newClient().CallTool(ctx, ops.Programs, ops.ProgramsListArgs{})
-			if err != nil {
-				return nil, err
-			}
-			return rowOptions(result, "programs"), nil
+			return programOptions(ctx, newClient())
 		},
 	})
 }
 
-// printRows prints each row of a list's answer under key: its name,
-// status, whether it is enabled and how many tools it has.
-func printRows(result map[string]any, key, empty string) {
-	if flagJSON {
-		output.JSON(result)
-		return
+// programOptions are the listed programs as a picker offers them, each by
+// its name with its status; a list this command line cannot read stops the
+// command before it acts.
+func programOptions(ctx context.Context, client *mcp.Client) ([]prompt.Option, error) {
+	result, err := client.CallTool(ctx, ops.Programs, ops.ProgramsListArgs{})
+	if err != nil {
+		return nil, err
 	}
-	rows, ok := result[key].([]any)
-	if !ok || len(rows) == 0 {
+	rows, err := programRows(result, "; nothing was changed.")
+	if err != nil {
+		return nil, err
+	}
+	return rowOptions(rows), nil
+}
+
+// listedRow is one row of a programs or a connections list: its name, its
+// status, whether it is enabled and how many tools it has.
+type listedRow struct {
+	Name      string
+	Status    string
+	Enabled   bool
+	ToolCount ops.Int
+}
+
+// unreadable is the error of a read this command line cannot read, tail
+// saying what became of the command.
+func unreadable(operation, tail string) error {
+	return fmt.Errorf("CYFR's answer to %s is not the shape this command line reads%s", operation, tail)
+}
+
+// programRows are the rows of programs.list's answer, or the error of an
+// answer this command line cannot read.
+func programRows(result map[string]any, tail string) ([]listedRow, error) {
+	var answer ops.ProgramsListAnswer
+	if err := ops.ReadAnswer(result, &answer); err != nil {
+		return nil, unreadable("programs.list", tail)
+	}
+	rows := make([]listedRow, 0, len(answer.Programs))
+	for _, p := range answer.Programs {
+		rows = append(rows, listedRow{Name: p.Name, Status: p.Status, Enabled: p.Enabled, ToolCount: p.ToolCount})
+	}
+	return rows, nil
+}
+
+// printRows prints each row of a list.
+func printRows(rows []listedRow, empty string) {
+	if len(rows) == 0 {
 		fmt.Println(empty)
 		return
 	}
-	for _, r := range rows {
-		row, ok := r.(map[string]any)
-		if !ok {
-			continue
-		}
+	for _, row := range rows {
 		enabled := "enabled"
-		if b, ok := row["enabled"].(bool); ok && !b {
+		if !row.Enabled {
 			enabled = "disabled"
 		}
-		fmt.Printf("  %-20s %-10s %-10s %v tools\n", row["name"], row["status"], enabled, row["tool_count"])
+		fmt.Printf("  %-20s %-10s %-10s %d tools\n", row.Name, row.Status, enabled, row.ToolCount)
 	}
 }
 
-// rowOptions are a list's rows under key as picker options, each labelled
-// with its status.
-func rowOptions(result map[string]any, key string) []prompt.Option {
-	rows, _ := result[key].([]any)
+// rowOptions are a list's rows as picker options, each labelled with its
+// status.
+func rowOptions(rows []listedRow) []prompt.Option {
 	opts := make([]prompt.Option, 0, len(rows))
-	for _, r := range rows {
-		if row, ok := r.(map[string]any); ok {
-			if name, ok := row["name"].(string); ok {
-				status, _ := row["status"].(string)
-				opts = append(opts, prompt.Option{Label: fmt.Sprintf("%s (%s)", name, status), Value: name})
-			}
-		}
+	for _, row := range rows {
+		opts = append(opts, prompt.Option{Label: fmt.Sprintf("%s (%s)", row.Name, row.Status), Value: row.Name})
 	}
 	return opts
 }
@@ -258,56 +350,59 @@ func printDone(result map[string]any, err error, said, name string) error {
 	return nil
 }
 
+// toggle is what an enable or a disable answered: whether it changed
+// anything, the sessions a disable ended, each with who ran it, and those
+// that did not confirm their end in time.
+type toggle struct {
+	changed     bool
+	ended       [][2]string
+	unconfirmed []string
+}
+
 // printToggled prints an enable's or a disable's answer as the owner gave
 // it: that nothing changed for a program already so, or the change and the
 // sessions a disable ended.
-func printToggled(result map[string]any, err error, kind, name, state string) error {
-	if err != nil {
-		return handleToolError(err)
-	}
+func printToggled(result map[string]any, turned toggle, kind, name, state string) error {
 	if flagJSON {
 		output.JSON(result)
 		return nil
 	}
-	if result["changed"] == false {
+	if !turned.changed {
 		fmt.Printf("%s '%s' was already %s; nothing changed.\n", kind, name, state)
 		return nil
 	}
 	fmt.Printf("%s '%s' %s.\n", kind, name, state)
-	if ended, _ := result["ended"].([]any); len(ended) > 0 {
-		fmt.Printf("It ended %d session(s):\n", len(ended))
-		for _, e := range ended {
-			if session, ok := e.(map[string]any); ok {
-				fmt.Printf("  %v (%v)\n", session["session"], session["by"])
-			}
+	if len(turned.ended) > 0 {
+		fmt.Printf("It ended %d session(s):\n", len(turned.ended))
+		for _, session := range turned.ended {
+			fmt.Printf("  %s (%s)\n", session[0], session[1])
 		}
 	}
-	if unconfirmed, _ := result["unconfirmed"].([]any); len(unconfirmed) > 0 {
-		fmt.Printf("%d session(s) did not answer in time, so they are not confirmed ended:\n", len(unconfirmed))
-		for _, e := range unconfirmed {
-			if session, ok := e.(map[string]any); ok {
-				fmt.Printf("  %v\n", session["session"])
-			}
+	if len(turned.unconfirmed) > 0 {
+		fmt.Printf("%d session(s) did not answer in time, so they are not confirmed ended:\n", len(turned.unconfirmed))
+		for _, session := range turned.unconfirmed {
+			fmt.Printf("  %s\n", session)
 		}
 	}
 	return nil
 }
 
+// failure is one program or connection a refresh of every one could not
+// refresh, and why.
+type failure struct {
+	Name  string `json:"name"`
+	Error string `json:"error"`
+}
+
 // printRefreshed prints what a refresh re-discovered and what failed.
-func printRefreshed(result map[string]any) {
+func printRefreshed(result map[string]any, refreshed []string, failed []failure) {
 	if flagJSON {
 		output.JSON(result)
 		return
 	}
-	if list, ok := result["refreshed"].([]any); ok {
-		names := make([]string, len(list))
-		for i, v := range list {
-			names[i] = fmt.Sprintf("%v", v)
-		}
-		fmt.Printf("Refreshed: %s\n", strings.Join(names, ", "))
-	}
-	if list, ok := result["failed"].([]any); ok && len(list) > 0 {
-		b, _ := json.MarshalIndent(list, "", "  ")
+	fmt.Printf("Refreshed: %s\n", strings.Join(refreshed, ", "))
+	if len(failed) > 0 {
+		b, _ := json.MarshalIndent(failed, "", "  ")
 		fmt.Printf("Failed:\n%s\n", string(b))
 	}
 }

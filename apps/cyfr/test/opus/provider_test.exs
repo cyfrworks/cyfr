@@ -69,6 +69,117 @@ defmodule Opus.ProviderTest do
     {:ok, ctx: ctx, test_path: test_path, ref: @test_ref}
   end
 
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what each action answers" do
+    test "every action of execution declares what it answers" do
+      [tool] = Provider.tools()
+      assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
+    end
+
+    # An answer's words name no action of the tool, its own included: a caller
+    # shown one action learns of no other from what it answers.
+    test "no answer's description names an action of execution" do
+      [tool] = Provider.tools()
+      actions = Enum.map(tool.operations, & &1.action)
+
+      for op <- tool.operations,
+          entry <- Prima.Operation.entries(op),
+          word <- answer_words(entry) do
+        refute word in actions, "#{op.action} #{entry.name}: #{word}"
+      end
+    end
+
+    test "each success is its declared entry", %{ctx: ctx, ref: ref} do
+      held = &Prima.Test.Answers.assert_answer(Provider, "execution", &1, &2, &3)
+
+      call = fn action, args ->
+        Provider.handle("execution", ctx, Map.put(args, "action", action))
+      end
+
+      run = %{"reference" => ref, "function" => "api#run", "args" => %{}}
+
+      %{execution_id: id} = held.("run", "run", call.("run", run))
+      held.("run_stream", "stream", call.("run_stream", run))
+      held.("list", "executions", call.("list", %{}))
+      held.("logs", "execution", call.("logs", %{"execution_id" => id}))
+
+      # A turn's empty listing carries its note.
+      assert %{note: "No runs in this turn"} =
+               held.("list", "turn_empty", call.("list", %{"turn_id" => "turn_none"}))
+
+      held.(
+        "read_resource",
+        "resource",
+        call.("read_resource", %{"uri" => "opus://executions/#{id}"})
+      )
+
+      held.(
+        "read_resource",
+        "resource",
+        call.("read_resource", %{"uri" => "opus://executions/#{id}/logs"})
+      )
+
+      # A person's counts, and the server's own contexts' with every
+      # athanor's.
+      held.("status", "slots", call.("status", %{}))
+
+      assert {:ok, instance} =
+               Provider.handle("execution", %{ctx | scope: :platform}, %{"action" => "status"})
+
+      held.("status", "instance", {:ok, instance})
+
+      # Slots that do not answer in time are read as unread, every count 0.
+      on_exit(fn -> :sys.resume(Opus.Slots) end)
+      :sys.suspend(Opus.Slots)
+
+      assert %{error: :unavailable, max: 0} =
+               held.("status", "slots_unread", call.("status", %{}))
+
+      assert {:ok, unread} =
+               Provider.handle("execution", %{ctx | scope: :platform}, %{"action" => "status"})
+
+      held.("status", "instance_unread", {:ok, unread})
+      :sys.resume(Opus.Slots)
+
+      # A run admitted and not yet ended is cancelled.
+      {:ok, %{authority: authority, stamp: stamp}} = Opus.Admission.root(ctx, ref)
+
+      {:ok, {admitted, _endpoint, _opts}, open} =
+        Opus.Dispatch.admit(ctx, ref, @call,
+          authority: authority,
+          activation_stamp: stamp,
+          activation_digest: stamp.activation_digest
+        )
+
+      on_exit(fn -> Opus.Attempt.refuse(admitted.attempt, "test over") end)
+
+      assert %{cancelled: true, execution_id: ^open} =
+               held.("cancel", "cancelled", call.("cancel", %{"execution_id" => open}))
+    end
+
+    # The threads a read carries are read from the handler's own answer, a
+    # native term, by the run ids it names.
+    test "a listing and a run's record carry the threads their runs read", %{ctx: ctx} do
+      record =
+        Opus.Record.new(ctx, "r:local.brain:1.0.0", @call,
+          function: "api#run",
+          turn_id: "turn_threads",
+          read_threads: ["thr_read"]
+        )
+
+      assert {:ok, _} = Opus.Record.write_started(ctx, record)
+      [tool] = Provider.tools()
+      actor = Context.actor(ctx)
+
+      for {action, args} <- [{"list", %{}}, {"logs", %{"execution_id" => record.id}}] do
+        op = Enum.find(tool.operations, &(&1.action == action))
+        answer = Provider.handle("execution", ctx, Map.put(args, "action", action))
+        assert Prima.Operation.read_threads(op, actor, answer) == ["thr_read"], action
+      end
+    end
+  end
+
   # ============================================================================
   # Tool Discovery
   # ============================================================================
@@ -1817,5 +1928,17 @@ defmodule Opus.ProviderTest do
         |> put_in(["properties", "action"], %{"type" => "string", "const" => action})
         |> Map.update!("required", &["action" | &1])
     end
+  end
+
+  # The words of an answer's description and its fields', at every depth.
+  defp answer_words(%Prima.Arg{description: description, type: type}) do
+    words = (description || "") |> String.downcase() |> String.split(~r/[^a-z_]+/, trim: true)
+
+    words ++
+      case type do
+        {:record, fields} -> Enum.flat_map(fields, &answer_words/1)
+        {kind, item} when kind in [:array, :map] -> answer_words(item)
+        _scalar -> []
+      end
   end
 end
