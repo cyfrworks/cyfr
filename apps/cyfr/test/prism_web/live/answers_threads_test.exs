@@ -15,16 +15,8 @@ defmodule PrismWeb.AnswersThreadsTest do
 
   setup %{conn: conn} do
     test_path = Path.join(System.tmp_dir!(), "answers_#{System.unique_integer([:positive])}")
-    original_base_path = Application.get_env(:arca, :test_storage)
-    Application.put_env(:arca, :test_storage, {:local, test_path})
-
-    on_exit(fn ->
-      File.rm_rf(test_path)
-
-      if original_base_path,
-        do: Application.put_env(:arca, :test_storage, original_base_path),
-        else: Application.delete_env(:arca, :test_storage)
-    end)
+    on_exit(fn -> File.rm_rf(test_path) end)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
 
     user = test_user()
     athanor = Sanctum.Test.People.athanor!(user.user_id)

@@ -2556,16 +2556,8 @@ defmodule Aqua.Providers.ThreadTest do
 
     test "a paste aloud answers its lines", %{ctx: ctx} do
       test_path = Path.join(System.tmp_dir!(), "thread_tool_answers_#{:rand.uniform(1_000_000)}")
-      original = Application.get_env(:arca, :test_storage)
-      Application.put_env(:arca, :test_storage, {:local, test_path})
-
-      on_exit(fn ->
-        File.rm_rf!(test_path)
-
-        if original,
-          do: Application.put_env(:arca, :test_storage, original),
-          else: Application.delete_env(:arca, :test_storage)
-      end)
+      on_exit(fn -> File.rm_rf!(test_path) end)
+      Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
 
       {ctx, user} = Sanctum.TestContext.person!(ctx)
       ctx = %{ctx | athanor_id: Sanctum.Test.People.athanor!(user).id}
