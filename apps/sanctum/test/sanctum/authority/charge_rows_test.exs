@@ -178,9 +178,8 @@ defmodule Sanctum.Authority.ChargeRowsTest do
     assert {:ok, []} = Arca.BudgetReservations.charges(actor, auth.budget.id)
   end
 
-  test "no charge, or no athanor, takes no row", %{auth: auth, actor: actor, attempt: attempt} do
+  test "no athanor takes no row", %{auth: auth, actor: actor, attempt: attempt} do
     charge = %{id: "chg_n", attempt: attempt, holder_execution_id: nil}
-    assert :ok = Authority.take_charge(actor, auth, nil, "chg_n", 60_000)
     assert :ok = Authority.take_charge(%{actor | athanor_id: nil}, auth, charge, "chg_n", 60_000)
     assert {:ok, []} = Arca.BudgetReservations.charges(actor, auth.budget.id)
   end

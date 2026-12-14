@@ -1081,7 +1081,6 @@ defmodule Aqua.Providers.CardTest do
     test "a page's call naming a thread that is no string is refused at the gate, before " <>
            "any provider code runs; a string reaches the provider, which refuses the page",
          %{ctx: ctx, room: daily} do
-      auth = Prima.Authority.turn(Prima.AgentRef.soul_ref(), ["card.read"], [], :automatic)
       chain = Sanctum.Context.enter_guest(ctx)
       turn = running!(ctx, daily)
 
@@ -1094,7 +1093,7 @@ defmodule Aqua.Providers.CardTest do
       }
 
       call = fn thread ->
-        Sanctum.Gate.call_in_chain("card", chain, %{"action" => "read", "thread" => thread}, auth,
+        Sanctum.Gate.call_in_turn("card", chain, %{"action" => "read", "thread" => thread},
           lineage: lineage
         )
       end

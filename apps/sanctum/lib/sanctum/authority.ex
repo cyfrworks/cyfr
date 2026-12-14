@@ -32,6 +32,11 @@ defmodule Sanctum.Authority do
       checked by the store in the transaction that takes or admits them;
       a settlement's list of charges gives back only the slots whose rows
       were written and are gone.
+    * A turn's places (`take_turn_place/4`, `give_back_turn_place/4`):
+      the count of a turn's calls in flight, one guarded slot per call,
+      held under the turn and the fence the gate verified it running at,
+      to the one limit `Prima.TurnStep.in_flight/0` defines. A turn is no
+      execution and holds no reservation, so its places are slots alone.
   """
 
   alias Prima.Authority
@@ -150,7 +155,7 @@ defmodule Sanctum.Authority do
   is, so a row absent after it was deleted, by the settlement in its
   transaction, a give-back or a sweep, and its slot is owed back. A slot
   with no mark is never given back here: neither one taken a moment
-  before its row is written nor a slot-only hold, which writes none. A
+  before its row is written nor a turn's place, which writes none. A
   charge whose row stands is a live holder's, and a reservation
   `actor`'s athanor does not hold names no charge of its own (a charge
   stands only in its reservation's athanor): neither gives back
@@ -183,6 +188,39 @@ defmodule Sanctum.Authority do
   end
 
   # ============================================================================
+  # A turn's places
+  # ============================================================================
+
+  @doc """
+  Take one place among the calls in flight of the turn `turn_id` at
+  `fence`, under `key`, held by the calling process and guarded in the
+  same call (`Sanctum.Authority.BudgetGuard.acquire/5`), so its death
+  gives it back. The turn and fence are those the gate verified running
+  in the caller's athanor, and the limit is `Prima.TurnStep.in_flight/0`:
+  no caller names whose places they are or how many there may be. A turn
+  taken over runs at a new fence, which counts afresh; the places of the
+  calls still running at the old one go back as each ends.
+  `{:error, :invoke_budget_exhausted}` when the turn holds as many.
+  """
+  @spec take_turn_place(Instance.t(), String.t(), integer(), BudgetGuard.key()) ::
+          :ok | {:error, :invoke_budget_exhausted}
+  def take_turn_place(%Instance{} = instance, turn_id, fence, key)
+      when is_binary(turn_id) and is_integer(fence) and is_binary(key) do
+    budget = %Budget{id: turn_places(turn_id, fence), cap: Prima.TurnStep.in_flight()}
+    BudgetGuard.acquire(instance, budget, key, self())
+  end
+
+  @doc "Give back the place `take_turn_place/4` took under `key`, once."
+  @spec give_back_turn_place(Instance.t(), String.t(), integer(), BudgetGuard.key()) :: :ok
+  def give_back_turn_place(%Instance{} = instance, turn_id, fence, key)
+      when is_binary(turn_id) and is_integer(fence) and is_binary(key),
+      do: BudgetGuard.release(instance, turn_places(turn_id, fence), key)
+
+  # The name a turn's places are counted under at one fence: no run's
+  # budget id is spelled so, since those are minted `bgt_`.
+  defp turn_places(turn_id, fence), do: "turn:" <> turn_id <> "@" <> Integer.to_string(fence)
+
+  # ============================================================================
   # Charge rows
   # ============================================================================
 
@@ -198,26 +236,19 @@ defmodule Sanctum.Authority do
           | :unavailable
 
   @doc """
-  The call's options with the charge this module mints for it
-  (`%{id, attempt, holder_execution_id}`): for a call under
-  `attempt`, a fresh one, held by `opts[:execution_id]` (none for a call
-  its window holds); a call under no attempt has none, its slot alone its
-  hold. A charge `opts` already carries is discarded either way: a
-  charge's id is minted here alone, once per dispatch, so no two
-  dispatches hold one key.
+  The options of a child or a call under `attempt` with the charge this
+  module mints for it (`%{id, attempt, holder_execution_id}`), held by
+  `opts[:execution_id]` (none for a call its window holds). A charge
+  `opts` already carries is discarded: a charge's id is minted here
+  alone, once per dispatch, so no two dispatches hold one key.
   """
-  @spec charge_identity(keyword(), String.t() | nil) :: keyword()
-  def charge_identity(opts, attempt) when is_list(opts) do
-    opts = Keyword.delete(opts, :charge)
-
-    if is_binary(attempt),
-      do:
-        Keyword.put(opts, :charge, %{
-          id: Prima.UUID7.generate_id("chg"),
-          attempt: attempt,
-          holder_execution_id: Keyword.get(opts, :execution_id)
-        }),
-      else: opts
+  @spec charge_identity(keyword(), String.t()) :: keyword()
+  def charge_identity(opts, attempt) when is_list(opts) and is_binary(attempt) do
+    Keyword.put(opts, :charge, %{
+      id: Prima.UUID7.generate_id("chg"),
+      attempt: attempt,
+      holder_execution_id: Keyword.get(opts, :execution_id)
+    })
   end
 
   @doc """
@@ -226,8 +257,8 @@ defmodule Sanctum.Authority do
   database's clock, from inside the transaction that writes it; with
   `nil` it stands until its holder or its attempt ends. A row taken marks
   the slot under `slot` as charged (`BudgetGuard.charge_written/3`), the
-  one mark a settlement gives a slot back by (`release_settled/2`). No
-  charge, or an actor with no athanor, takes no row and answers `:ok`.
+  one mark a settlement gives a slot back by (`release_settled/2`). An
+  actor with no athanor takes no row and answers `:ok`.
 
   A refused row gives back the slot the step took under `slot`, with its
   guard, so the holder's later death gives back nothing twice; a slot
@@ -242,7 +273,7 @@ defmodule Sanctum.Authority do
   @spec take_charge(
           Prima.Actor.t(),
           Authority.t(),
-          Arca.BudgetReservations.charge() | nil,
+          Arca.BudgetReservations.charge(),
           BudgetGuard.key(),
           pos_integer() | nil
         ) :: :ok | {:error, charge_refusal()}
@@ -264,7 +295,7 @@ defmodule Sanctum.Authority do
     end
   end
 
-  def take_charge(%Prima.Actor{}, %Authority{}, _charge, _slot, _window), do: :ok
+  def take_charge(%Prima.Actor{}, %Authority{}, %{id: _}, _slot, _window), do: :ok
 
   defp charge_refusal(:exhausted), do: {:invoke_denied, :invoke_budget_exhausted}
   defp charge_refusal(:stale_attempt), do: {:invoke_denied, :stale_attempt}

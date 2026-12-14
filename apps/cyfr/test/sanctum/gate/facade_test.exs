@@ -20,6 +20,8 @@ defmodule Sanctum.Gate.FacadeTest do
     call_external: 4,
     call_in_chain: 4,
     call_in_chain: 5,
+    call_in_turn: 3,
+    call_in_turn: 4,
     open_stream: 2,
     open_stream: 3
   ]

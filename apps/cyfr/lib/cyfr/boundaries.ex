@@ -2069,6 +2069,7 @@ defmodule Cyfr.Boundaries do
       call_external: 3,
       call_external: 4,
       call_in_chain: 5,
+      call_in_turn: 4,
       open_stream: 2,
       open_stream: 3
     ],
@@ -2879,6 +2880,7 @@ defmodule Cyfr.Boundaries do
     # The external head takes the context its surface built.
     %{module: Sanctum.Gate, site: :call_external, plane: :external, origin: :none},
     %{module: Sanctum.Gate, site: :call_in_chain, plane: :in_chain, origin: :inherits},
+    %{module: Sanctum.Gate, site: :call_in_turn, plane: :in_chain, origin: :inherits},
     # The gate's stream entry: an open is decided and recorded there, and
     # MCP `subscriptions/listen` admits through it.
     %{module: Sanctum.Gate, site: :open_stream, plane: :external, origin: :none},

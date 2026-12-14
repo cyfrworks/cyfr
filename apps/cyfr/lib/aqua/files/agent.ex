@@ -101,7 +101,7 @@ defmodule Aqua.Files.Agent do
           model: String.t() | nil,
           options: %{String.t() => option_value()},
           tools: [String.t()],
-          tools_mode: Prima.Authority.tools_mode(),
+          tools_mode: :automatic | :manual,
           prompt: String.t() | nil,
           member: String.t() | nil,
           holder: holder() | nil

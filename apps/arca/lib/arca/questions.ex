@@ -20,7 +20,7 @@ defmodule Arca.Questions do
   the athanor only: they are steps of an entry leaving the athanor, in
   the transaction that removes its releases, which may hold no person;
   so are `purge_runs!/2` and `purge_turns!/2`, steps of a purge,
-  `close_turn!/2`, a step of a turn's end, `by_step/3`, a turn's gate's
+  `close_turn!/2`, a step of a turn's end, `by_step/3`, a step's ask's
   read, and `entry_uses/2`, the vault's.
 
   ## A question's life
@@ -262,9 +262,8 @@ defmodule Arca.Questions do
   @doc """
   The newest question of the turn `turn_id`'s step `step_id` in the
   actor's athanor, its state and answer with it: `{:ok, row}` or
-  `{:error, :not_found}`. The read a turn's gate makes before a step's
-  call under ask, and a step's ask before it asks again; bound to the
-  athanor alone, as the turn is.
+  `{:error, :not_found}`. The read a step's ask makes before it asks
+  again; bound to the athanor alone, as the turn is.
   """
   @spec by_step(Prima.Actor.t(), String.t(), String.t()) :: {:ok, row()} | {:error, term()}
   def by_step(actor, turn_id, step_id)

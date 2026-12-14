@@ -502,16 +502,7 @@ defmodule Aqua.Providers.ThreadsTest do
     end
 
     assert {:ok, %{unread: 1, text: text}} =
-             Sanctum.Gate.call_in_chain(
-               "threads",
-               Context.enter_guest(me),
-               read,
-               Authority.turn(
-                 Prima.AgentRef.soul_ref(),
-                 ["threads.list", "threads.read"],
-                 [],
-                 :automatic
-               ),
+             Sanctum.Gate.call_in_turn("threads", Context.enter_guest(me), read,
                lineage: turn_lineage
              )
 
@@ -742,11 +733,7 @@ defmodule Aqua.Providers.ThreadsTest do
       assert in_chain(me, args) == {:error, :not_in_a_turn}
 
       assert {:error, refused} =
-               Sanctum.Gate.call_in_chain(
-                 "threads",
-                 Context.enter_guest(me),
-                 args,
-                 Authority.turn(Prima.AgentRef.soul_ref(), @threads, [], :automatic),
+               Sanctum.Gate.call_in_turn("threads", Context.enter_guest(me), args,
                  lineage: Map.put(turn_lineage, :called_by_page, true)
                )
 

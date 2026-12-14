@@ -57,14 +57,16 @@ defmodule Opus.ChargeTest do
 
     refute Map.has_key?(Keyword.fetch!(opts, :charge), :generation)
 
-    # A charge the options carry is discarded: under an attempt one is
-    # minted in its place, under none there is none.
+    # A charge the options carry is discarded: one is minted in its place,
+    # and there is none without an attempt to mint it under.
     named = %{id: "chg_named", attempt: attempt, holder_execution_id: "exec_x"}
     opts = Sanctum.Authority.charge_identity([charge: named], attempt)
     assert %{id: "chg_" <> minted, attempt: ^attempt} = Keyword.fetch!(opts, :charge)
     refute "chg_" <> minted == named.id
-    assert [] = Sanctum.Authority.charge_identity([charge: named], nil)
-    assert [ctx: nil] = Sanctum.Authority.charge_identity([ctx: nil], nil)
+
+    assert_raise FunctionClauseError, fn ->
+      apply(Sanctum.Authority, :charge_identity, [[charge: named], nil])
+    end
   end
 
   test "a full reservation refuses an unnamed child before anything runs", %{

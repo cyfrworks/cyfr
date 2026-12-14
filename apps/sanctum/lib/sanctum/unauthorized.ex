@@ -12,9 +12,9 @@ defmodule Sanctum.Unauthorized do
   vocabulary classifies its own reasons — `Sanctum.Refusals.classify/1`
   tries it before `Prima.Refusal`'s table, which does not know it.
 
-  It also carries the gate's refusal of a turn's tool call its person has
-  not answered yet, when the soul's tools ask first
-  (`{:tool_unanswered, key}`, `Sanctum.Dispatch`).
+  It also carries the refusal of a turn's tool call its person has not
+  answered, when the soul's tools ask first (`{:tool_unanswered, key}`),
+  which the turn that asked ends with.
   """
 
   @type reason ::

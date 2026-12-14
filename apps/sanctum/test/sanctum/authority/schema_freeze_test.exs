@@ -46,7 +46,6 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
   test "the Authority struct has exactly the supported fields" do
     frozen = [
       :activation,
-      :ask,
       :budget,
       :chain,
       :cursor,

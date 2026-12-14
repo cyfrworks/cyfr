@@ -980,30 +980,17 @@ defmodule Aqua.Loop.RequestTest do
            ]
   end
 
-  test "the provider's own search runs only when the member is offered it and the turn's " <>
-         "authority carries it" do
-    granted = fn tools ->
-      %Prima.Authority{resources: %Prima.Authority.Blob.Edge{tools: tools}}
-    end
-
+  test "the provider's own search runs only when the member is offered it and the model " <>
+         "has the tool" do
     on = %{"native_search" => "offered", "files.read" => "offered"}
 
-    assert Request.native_search?(on, granted.(["files.read", "native_search"]))
-
-    # The member is offered it, but the turn's authority lacks it.
-    refute Request.native_search?(on, granted.(["files.read"]))
-    refute Request.native_search?(on, %Prima.Authority{resources: :none})
-
-    # The authority carries it, but the member is not offered it.
-    refute Request.native_search?(%{"files.read" => "offered"}, granted.(["native_search"]))
-    refute Request.native_search?(%{}, granted.(["native_search"]))
-
     # A request offers it, and a turn records the open web, only where the
-    # turn may search and the model has the tool.
+    # member is offered it and the model has the tool.
     searching = %{provider_tools: ["web_search"]}
-    assert Request.offers_search?(on, granted.(["native_search"]), searching)
-    refute Request.offers_search?(on, granted.([]), searching)
-    refute Request.offers_search?(on, granted.(["native_search"]), %{provider_tools: []})
+    assert Request.offers_search?(on, searching)
+    refute Request.offers_search?(%{"files.read" => "offered"}, searching)
+    refute Request.offers_search?(%{}, searching)
+    refute Request.offers_search?(on, %{provider_tools: []})
   end
 
   test "the request carries the ceiling and the provider tools the brain offers" do

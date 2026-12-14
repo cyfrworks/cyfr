@@ -23,7 +23,7 @@ defmodule Aqua.Loop.Binding do
 
   `dispatch/2` runs a hand, a catalog call or an external call from a
   worker of the loop's: a hand as a root naming the turn and its step, a
-  catalog or external call under the turn's authority with the turn's
+  catalog or external call through the gate's turn entry with the turn's
   lineage; a launch and the `ui` event are the loop's to handle. `render/2` turns a result into the text
   the model reads.
   """
@@ -290,8 +290,9 @@ defmodule Aqua.Loop.Binding do
   @doc """
   Run a resolved call. `dispatch`: `:ctx` (guest-planed), `:root_ctx`
   (the actor's external-plane context a hand's root is admitted in),
-  `:authority` (the turn's, `Prima.Authority.turn/4`), `:turn` (its row,
-  as the loop holds it under its fence), `:step` (`%{id, generation}`),
+  `:servers` (the digest of each outside server's revision the turn read,
+  by name, `Aqua.Loop.Turn`), `:turn` (its row, as the loop holds it
+  under its fence), `:step` (`%{id, generation}`),
   `:execution_id` (a hand's pre-minted id), `:playground` (the turn's
   thread's playground folder, `Aqua.Hands.playground_folder/1`),
   `:called_by_page` and `:page_tincture` (the tincture whose page made the
@@ -299,8 +300,9 @@ defmodule Aqua.Loop.Binding do
   on its reagent's own manifest (`Opus.run_root/4`), its caller the page's
   tincture when one made it, naming the turn and its step, its read
   threads seeded from the turn's; a catalog or external call goes
-  in-chain through the one gate with the turn's lineage and no charge. A
-  launch and the `ui` event are not dispatched here.
+  through the gate's turn entry with the turn's lineage, an outside one
+  on the revision of its server the turn read (`Sanctum.Gate.call_in_turn/4`).
+  A launch and the `ui` event are not dispatched here.
   """
   @spec dispatch(Call.t(), map()) :: {:ok, term()} | {:error, term()}
   def dispatch(%Call{kind: :hand} = call, dispatch) do
@@ -333,18 +335,29 @@ defmodule Aqua.Loop.Binding do
         action -> Map.put(call.args, "action", action)
       end
 
-    Aqua.Ops.call_in_chain(
+    Aqua.Ops.call_in_turn(
       call.tool,
       Map.fetch!(dispatch, :ctx),
       args,
-      Map.fetch!(dispatch, :authority),
-      lineage: lineage(dispatch),
-      cancel_handle: Map.get(dispatch, :cancel_handle),
-      runner: :supervised
+      [
+        lineage: lineage(dispatch),
+        cancel_handle: Map.get(dispatch, :cancel_handle),
+        runner: :supervised
+      ] ++ offered_revision(call, dispatch)
     )
   end
 
   def dispatch(%Call{kind: kind}, _dispatch), do: {:error, {:not_dispatchable, kind}}
+
+  # An outside call stands on the revision of its server the turn read,
+  # which the server's owner checks; a server the turn read no revision
+  # of reaches nothing.
+  defp offered_revision(%Call{kind: :external, tool: key}, dispatch) do
+    [server, _tool] = String.split(key, ":", parts: 2)
+    [server_digest: dispatch |> Map.get(:servers, %{}) |> Map.get(server)]
+  end
+
+  defp offered_revision(%Call{}, _dispatch), do: []
 
   # A hand a tincture's page runs names that tincture its caller, nearer
   # than Aqua's turn (`Opus.Record`).

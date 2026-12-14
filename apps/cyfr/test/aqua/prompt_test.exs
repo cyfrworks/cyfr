@@ -25,71 +25,37 @@ defmodule Aqua.PromptTest do
   defp agent(policy \\ %{}),
     do: %{"name" => "aqua", "prompt" => "You are Aqua.", "tool_policy" => policy}
 
-  defp authority_granting(paths),
-    do: %{resources: %{storage: %{paths: paths, actions: ["read"]}}}
-
-  describe "file paths follow the authority, not the layout" do
-    test "a turn granted no storage is told so", %{ctx: ctx} do
-      prompt = Prompt.compose(ctx, agent: agent(), authority: nil).text
+  describe "file paths follow the files actions the agent is offered" do
+    test "a turn offered no files action is told so", %{ctx: ctx} do
+      prompt = Prompt.compose(ctx, agent: agent()).text
 
       assert prompt =~ "File paths: none"
 
-      # Describe only scopes granted by the current authority.
+      # No scope is advertised with no files action behind it.
       for scope <- Map.keys(Arca.Storage.guest_scopes()) do
         refute prompt =~ scope <> "/ for",
-               "the prompt still advertises #{scope}/ with no grant behind it"
+               "the prompt still advertises #{scope}/ with no files action behind it"
       end
     end
 
-    # The files reagent holds its own grant of `data/`: a turn whose own
-    # grant names no path, offered a files action, is told it reaches
+    # The files reagent holds its own grant of `data/`: a turn, which has
+    # no storage of its own, offered a files action, is told it reaches
     # `data/` through the files tool, never that it has no file access.
-    test "a turn granted no storage but offered a files action is told the files tool reaches data/",
+    test "a turn offered a files action is told the files tool reaches data/",
          %{ctx: ctx} do
       reached = "File paths: data/ for user storage, reached through CYFR's files tool."
 
       for tools <- [["files.write"], ["files.read"]] do
-        prompt = Prompt.compose(ctx, agent: Map.put(agent(), "tools", tools), authority: nil).text
+        prompt = Prompt.compose(ctx, agent: Map.put(agent(), "tools", tools)).text
         assert prompt =~ reached
         refute prompt =~ "no file access"
       end
 
       for tools <- [["http.get"], nil] do
-        prompt = Prompt.compose(ctx, agent: Map.put(agent(), "tools", tools), authority: nil).text
+        prompt = Prompt.compose(ctx, agent: Map.put(agent(), "tools", tools)).text
         assert prompt =~ "File paths: none — this turn has no file access."
         refute prompt =~ reached
       end
-    end
-
-    test "a granted scope is named, an ungranted one is not", %{ctx: ctx} do
-      prompt =
-        Prompt.compose(ctx,
-          agent: agent(),
-          authority: authority_granting(["data/notes"])
-        ).text
-
-      assert prompt =~ "data/ for user storage"
-      refute prompt =~ "entries/ for"
-    end
-
-    test "a whole-tree grant names every scope", %{ctx: ctx} do
-      prompt =
-        Prompt.compose(ctx, agent: agent(), authority: authority_granting(["**"])).text
-
-      for scope <- Map.keys(Arca.Storage.guest_scopes()) do
-        assert prompt =~ scope <> "/"
-      end
-    end
-
-    test "the scope vocabulary is still the layout's", %{ctx: ctx} do
-      # A renamed scope must move the prompt with it — the grant decides
-      # WHETHER a scope is named, the layout decides what it is called.
-      prompt =
-        Prompt.compose(ctx, agent: agent(), authority: authority_granting(["**"])).text
-
-      named = Map.keys(Arca.Storage.guest_scopes())
-
-      assert Enum.all?(named, &(prompt =~ &1))
     end
   end
 
@@ -99,8 +65,7 @@ defmodule Aqua.PromptTest do
         Prompt.compose(ctx,
           agent: agent(),
           owner: "ath_1",
-          focus: "ath_1",
-          authority: nil
+          focus: "ath_1"
         ).text
 
       refute prompt =~ "another athanor"
@@ -115,7 +80,6 @@ defmodule Aqua.PromptTest do
       prompt =
         Prompt.compose(ctx,
           agent: agent(%{"crew.ask" => "auto"}),
-          authority: nil,
           crew: [
             %{
               "name" => "explorer",
@@ -167,7 +131,6 @@ defmodule Aqua.PromptTest do
       soul =
         Prompt.compose(ctx,
           agent: agent(%{"crew.ask" => "auto"}),
-          authority: nil,
           crew: [%{"name" => "builder", "brain" => "claude", "description" => "", "avoid" => ""}]
         ).instructions
 
@@ -177,7 +140,7 @@ defmodule Aqua.PromptTest do
       member = %{"name" => "builder", "prompt" => nil}
 
       for own_tools? <- [true, false] do
-        refute Prompt.compose(ctx, agent: member, own_tools?: own_tools?, authority: nil).text =~
+        refute Prompt.compose(ctx, agent: member, own_tools?: own_tools?).text =~
                  "A member's reply that asks the person"
       end
     end
@@ -194,15 +157,14 @@ defmodule Aqua.PromptTest do
         for(
           crew <- [[], builder],
           where <- [nil, workspace],
-          do: Prompt.compose(ctx, agent: agent(), authority: nil, crew: crew, where: where).text
+          do: Prompt.compose(ctx, agent: agent(), crew: crew, where: where).text
         ) ++
           for(
             own_tools? <- [true, false],
             do:
               Prompt.compose(ctx,
                 agent: %{"name" => "builder", "prompt" => nil},
-                own_tools?: own_tools?,
-                authority: nil
+                own_tools?: own_tools?
               ).text
           )
 
@@ -226,7 +188,6 @@ defmodule Aqua.PromptTest do
       soul =
         Prompt.compose(ctx,
           agent: agent(%{"crew.ask" => "auto"}),
-          authority: nil,
           crew: [%{"name" => "builder", "brain" => "claude", "description" => "", "avoid" => ""}]
         ).instructions
 
@@ -241,13 +202,13 @@ defmodule Aqua.PromptTest do
       member = %{"name" => "builder", "prompt" => nil}
 
       for own_tools? <- [true, false] do
-        refute Prompt.compose(ctx, agent: member, own_tools?: own_tools?, authority: nil).text =~
+        refute Prompt.compose(ctx, agent: member, own_tools?: own_tools?).text =~
                  "When the person names a member"
       end
     end
 
     test "no crew and no open request is no section", %{ctx: ctx} do
-      prompt = Prompt.compose(ctx, agent: agent(), authority: nil).text
+      prompt = Prompt.compose(ctx, agent: agent()).text
       refute prompt =~ "## Crew"
       refute prompt =~ "## Open requests"
     end
@@ -260,7 +221,6 @@ defmodule Aqua.PromptTest do
         Prompt.compose(ctx,
           agent: agent(),
           own_tools?: true,
-          authority: nil,
           requests: [
             %{
               id: "msg_r1",
@@ -317,7 +277,7 @@ defmodule Aqua.PromptTest do
     # The person here has stored no zone: the clock is UTC's, and says
     # their zone is not known, so a time of day they name is asked about.
     test "with no open request the turn's facts are the time alone", %{ctx: ctx} do
-      prompt = Prompt.compose(ctx, agent: agent(), authority: nil)
+      prompt = Prompt.compose(ctx, agent: agent())
 
       assert prompt.facts =~
                ~r/\A## Now\n\nCurrent date: \d{4}-\d\d-\d\d, [A-Za-z]+, \d\d:\d\d UTC; the person's time zone is not known\z/
@@ -333,7 +293,7 @@ defmodule Aqua.PromptTest do
       {person, user} = Sanctum.TestContext.person!(%{ctx | user_id: "local|idp|zone-#{n}"})
       :ok = Aqua.put_reading(Instances.a(), user.id, %{"time_zone" => zone})
 
-      facts = Prompt.compose(person, agent: agent(), authority: nil).facts
+      facts = Prompt.compose(person, agent: agent()).facts
 
       [_, local, utc] =
         Regex.run(
@@ -441,17 +401,17 @@ defmodule Aqua.PromptTest do
 
     test "a member on a model's brain is briefed by CYFR and told nothing of a folder",
          %{ctx: ctx} do
-      prompt = Prompt.compose(ctx, agent: member("planner"), authority: nil).text
+      prompt = Prompt.compose(ctx, agent: member("planner")).text
 
-      assert opening(ctx, agent: member("planner"), authority: nil) == @briefing
+      assert opening(ctx, agent: member("planner")) == @briefing
       refute without_scrolls(prompt) =~ "folder"
 
       # The same words for every member on that kind of brain.
-      assert opening(ctx, agent: member("scribe"), authority: nil) == @briefing
+      assert opening(ctx, agent: member("scribe")) == @briefing
     end
 
     test "a member on a program's brain is told its own tools work in its folder", %{ctx: ctx} do
-      assert opening(ctx, agent: member("coder"), own_tools?: true, authority: nil) ==
+      assert opening(ctx, agent: member("coder"), own_tools?: true) ==
                @briefing <> @program
     end
 
@@ -461,7 +421,7 @@ defmodule Aqua.PromptTest do
     test "a program is told a reagent or tincture is only what CYFR's entry and source tools made",
          %{ctx: ctx} do
       for agent <- [agent(), member("coder")] do
-        held = opening(ctx, agent: agent, own_tools?: true, authority: nil)
+        held = opening(ctx, agent: agent, own_tools?: true)
 
         assert held =~
                  "- A reagent or tincture exists only when CYFR's `entry.create` made it and " <>
@@ -469,18 +429,18 @@ defmodule Aqua.PromptTest do
                    "CYFR never reads it as one. Call one built only after " <>
                    "`entry.inspect` names it."
 
-        refute without_scrolls(Prompt.compose(ctx, agent: agent, authority: nil).text) =~
+        refute without_scrolls(Prompt.compose(ctx, agent: agent).text) =~
                  "a file in your folder is neither"
       end
     end
 
     # Native search is a fact of the brain the request offers it on
-    # (`Aqua.Loop.Request.offers_search?/3`), said only where it is so.
+    # (`Aqua.Loop.Request.offers_search?/2`), said only where it is so.
     test "native search is said only to a member whose requests offer it", %{ctx: ctx} do
-      assert opening(ctx, agent: member("explorer"), search?: true, authority: nil) ==
+      assert opening(ctx, agent: member("explorer"), search?: true) ==
                @briefing <> @search
 
-      refute Prompt.compose(ctx, agent: member("explorer"), authority: nil).text =~
+      refute Prompt.compose(ctx, agent: member("explorer")).text =~
                "native search"
     end
 
@@ -508,7 +468,7 @@ defmodule Aqua.PromptTest do
         |> String.replace("A scroll is only", "A scroll CYFR delivers is only")
 
       refute crew == @crew or part_one == @part_one
-      loader = [own_tools?: true, loader?: true, authority: nil]
+      loader = [own_tools?: true, loader?: true]
 
       assert opening(ctx, [agent: member("coder")] ++ loader) ==
                crew <> "\n\n" <> part_one <> @program
@@ -528,27 +488,26 @@ defmodule Aqua.PromptTest do
       assert opening(ctx,
                agent: member("coder"),
                own_tools?: true,
-               loader?: false,
-               authority: nil
+               loader?: false
              ) ==
                @briefing <> @program
 
-      assert Prompt.compose(ctx, agent: member("coder"), own_tools?: true, authority: nil).text =~
+      assert Prompt.compose(ctx, agent: member("coder"), own_tools?: true).text =~
                "\n\n---\n\n## Scrolls\n\n"
     end
 
     # Aqua's prompt is in two parts: its file's, then CYFR's, for the brain
     # of the member it runs on.
     test "the soul opens with its own prompt, then CYFR's part for its brain", %{ctx: ctx} do
-      assert opening(ctx, agent: agent(), own_tools?: true, search?: true, authority: nil) ==
+      assert opening(ctx, agent: agent(), own_tools?: true, search?: true) ==
                "You are Aqua.\n\n---\n\n" <> @part_one <> @program <> @search
 
-      assert opening(ctx, agent: agent(), authority: nil) ==
+      assert opening(ctx, agent: agent()) ==
                "You are Aqua.\n\n---\n\n" <> @part_one
 
-      refute without_scrolls(Prompt.compose(ctx, agent: agent(), authority: nil).text) =~ "folder"
+      refute without_scrolls(Prompt.compose(ctx, agent: agent()).text) =~ "folder"
 
-      refute Prompt.compose(ctx, agent: agent(), authority: nil).text =~
+      refute Prompt.compose(ctx, agent: agent()).text =~
                "## Crew member"
     end
 
@@ -569,18 +528,17 @@ defmodule Aqua.PromptTest do
       for agent <- [agent(), member("coder")] do
         assert opening(ctx,
                  agent: Map.put(agent, "tools", writes),
-                 own_tools?: true,
-                 authority: nil
+                 own_tools?: true
                ) =~ workbench <> write <> "\n- The athanor's files"
 
         held =
-          opening(ctx, agent: Map.put(agent, "tools", reads), own_tools?: true, authority: nil)
+          opening(ctx, agent: Map.put(agent, "tools", reads), own_tools?: true)
 
         assert held =~ workbench <> "\n- The athanor's files"
         refute held =~ write
 
         for tools <- [writes, reads] do
-          text = Prompt.compose(ctx, agent: Map.put(agent, "tools", tools), authority: nil).text
+          text = Prompt.compose(ctx, agent: Map.put(agent, "tools", tools)).text
           refute text =~ "workbench"
           refute text =~ write
         end
@@ -592,7 +550,7 @@ defmodule Aqua.PromptTest do
         String.split(
           Aqua.Reader.deliver(
             Instances.a(),
-            Prompt.compose(ctx, agent: member("planner"), authority: nil).text,
+            Prompt.compose(ctx, agent: member("planner")).text,
             @mark
           ),
           @context,
@@ -643,8 +601,7 @@ defmodule Aqua.PromptTest do
 
     instructions =
       Prompt.compose(ctx,
-        agent: %{"name" => "aqua", "prompt" => soul.prompt, "tools" => soul.tools},
-        authority: nil
+        agent: %{"name" => "aqua", "prompt" => soul.prompt, "tools" => soul.tools}
       ).instructions
 
     assert instructions =~ "end your turn by showing them\nthe new thread with `ui.thread.show`"
@@ -658,7 +615,7 @@ defmodule Aqua.PromptTest do
 
   test "the console prelude is part of the one composition, and lists no approvals", %{ctx: ctx} do
     prompt =
-      Prompt.compose(ctx, agent: agent(%{"entry.pull" => "ask"}), authority: nil).text
+      Prompt.compose(ctx, agent: agent(%{"entry.pull" => "ask"})).text
 
     assert prompt =~ "## Aqua Shell Control"
     assert prompt =~ "call the `ui` tool"
@@ -697,13 +654,13 @@ defmodule Aqua.PromptTest do
       card = "Ask the person with a card that asks, never in your reply"
 
       with_cards =
-        Prompt.compose(ctx, agent: Map.put(agent(), "tools", ["card.put"]), authority: nil)
+        Prompt.compose(ctx, agent: Map.put(agent(), "tools", ["card.put"]))
 
       assert with_cards.instructions =~ card
       refute with_cards.instructions =~ reply
 
       without =
-        Prompt.compose(ctx, agent: Map.put(agent(), "tools", ["card.read"]), authority: nil)
+        Prompt.compose(ctx, agent: Map.put(agent(), "tools", ["card.read"]))
 
       assert without.instructions =~ reply
       refute without.instructions =~ card
@@ -717,7 +674,7 @@ defmodule Aqua.PromptTest do
 
       for own_tools? <- [true, false], where <- [nil, %{kind: :daily}, workspace] do
         composed =
-          Prompt.compose(ctx, agent: soul, own_tools?: own_tools?, authority: nil, where: where)
+          Prompt.compose(ctx, agent: soul, own_tools?: own_tools?, where: where)
 
         assert [_, cards] = String.split(composed.instructions, @cards, parts: 2)
         assert cards =~ "Write the work as cards as the talk goes, with `card.put`"
@@ -751,7 +708,7 @@ defmodule Aqua.PromptTest do
       end
 
       for tools <- [nil, ["files.write"], ["card.read", "files.write"]] do
-        text = Prompt.compose(ctx, agent: Map.put(agent(), "tools", tools), authority: nil).text
+        text = Prompt.compose(ctx, agent: Map.put(agent(), "tools", tools)).text
         refute text =~ "## Cards"
         refute text =~ "## Plans"
         refute text =~ "plans/"
@@ -773,7 +730,7 @@ defmodule Aqua.PromptTest do
       }
 
       for own_tools? <- [true, false] do
-        text = Prompt.compose(ctx, agent: soul, own_tools?: own_tools?, authority: nil).text
+        text = Prompt.compose(ctx, agent: soul, own_tools?: own_tools?).text
 
         assert text =~ "\n- cyfr:planner — "
         refute text =~ ~r/\bcards?\b/i
@@ -795,7 +752,6 @@ defmodule Aqua.PromptTest do
           Prompt.compose(ctx,
             agent: member,
             own_tools?: own_tools?,
-            authority: nil,
             cards: %{open: 2, waiting: 1},
             turn_id: "trn_member"
           ).text
@@ -819,7 +775,6 @@ defmodule Aqua.PromptTest do
       none =
         Prompt.compose(ctx,
           agent: soul,
-          authority: nil,
           cards: Aqua.Providers.Card.counts(ctx, thread.id)
         )
 
@@ -843,7 +798,7 @@ defmodule Aqua.PromptTest do
       counts = Aqua.Providers.Card.counts(ctx, thread.id)
       assert counts == %{open: 2, waiting: 1}
 
-      composed = Prompt.compose(ctx, agent: soul, authority: nil, cards: counts)
+      composed = Prompt.compose(ctx, agent: soul, cards: counts)
 
       assert composed.facts =~
                "## Open cards\n\nThis thread has 2 open, 1 of them waiting on the person; " <>
@@ -894,7 +849,6 @@ defmodule Aqua.PromptTest do
           prompt =
             Prompt.compose(ctx,
               agent: soul,
-              authority: nil,
               where: Prompt.where(ctx, named),
               cards: Aqua.Providers.Card.counts(ctx, thread.id),
               turn_id: turn.id
@@ -993,7 +947,7 @@ defmodule Aqua.PromptTest do
       :ok
     end
 
-    defp instructions(ctx), do: Prompt.compose(ctx, agent: agent(), authority: nil).instructions
+    defp instructions(ctx), do: Prompt.compose(ctx, agent: agent()).instructions
 
     test "the shipped default is in the instructions, before the notes, and an edit replaces it",
          %{ctx: ctx} do
@@ -1062,7 +1016,7 @@ defmodule Aqua.PromptTest do
       assert String.length(rules) == 1
       :ok = rules!(ctx, rules)
 
-      composed = Prompt.compose(ctx, agent: agent(), authority: nil)
+      composed = Prompt.compose(ctx, agent: agent())
       [_before, rest] = String.split(composed.instructions, @rules_heading, parts: 2)
 
       assert String.starts_with?(
@@ -1116,7 +1070,7 @@ defmodule Aqua.PromptTest do
       {:ok, _} = Aqua.Notes.keep(home, "decided", "Lisbon")
 
       prompt =
-        Prompt.compose(home, agent: agent(%{"notes.keep" => "ask"}), authority: nil).text
+        Prompt.compose(home, agent: agent(%{"notes.keep" => "ask"})).text
 
       {before, notes} = split_last(prompt, "## Notes")
       assert before =~ "## Runtime Context"
@@ -1137,18 +1091,18 @@ defmodule Aqua.PromptTest do
           thread: "thr_learned"
         )
 
-      composed = Prompt.compose(home, agent: agent(), authority: nil)
+      composed = Prompt.compose(home, agent: agent())
       assert composed.text =~ "### Pinned: about-you (revision 1)\n\nFlies to Lisbon on the 3rd."
 
       {:ok, _} = Aqua.Notes.pin(home, "about-you", "Flies to Lisbon on the 3rd.")
-      composed = Prompt.compose(home, agent: agent(), authority: nil)
+      composed = Prompt.compose(home, agent: agent())
       assert composed.text =~ "### Pinned: about-you (revision 2)\n\nFlies to Lisbon on the 3rd."
     end
 
     test "a person's own athanor carries about-you", %{home: home} do
       {:ok, _} = Aqua.Notes.pin(home, "about-you", "Prefers mornings.")
 
-      prompt = Prompt.compose(home, agent: agent(), authority: nil).text
+      prompt = Prompt.compose(home, agent: agent()).text
 
       assert prompt =~ "### Pinned: about-you (revision 1)\n\nPrefers mornings."
       assert prompt =~ "No notes filed yet."
@@ -1157,8 +1111,7 @@ defmodule Aqua.PromptTest do
     test "the scroll index sits between the prelude and the notes", %{home: home} do
       prompt =
         Prompt.compose(home,
-          agent: agent(%{"entry.pull" => "ask"}),
-          authority: nil
+          agent: agent(%{"entry.pull" => "ask"})
         ).text
 
       {before, rest} = split_last(prompt, "## Scrolls")
@@ -1187,7 +1140,7 @@ defmodule Aqua.PromptTest do
           "---\nname: shown\ndescription: listed\n---\n\nDo.\n"
         )
 
-      prompt = Prompt.compose(home, agent: agent(), authority: nil).text
+      prompt = Prompt.compose(home, agent: agent()).text
       {_before, rest} = split_last(prompt, "## Scrolls")
       assert rest =~ "- mine:shown — listed"
       refute rest =~ "mine:how"
@@ -1208,14 +1161,14 @@ defmodule Aqua.PromptTest do
 
       [first, _] =
         String.split(
-          Prompt.compose(home, agent: agent(), authority: nil).text,
+          Prompt.compose(home, agent: agent()).text,
           "Current date:",
           parts: 2
         )
 
       [again, _] =
         String.split(
-          Prompt.compose(home, agent: agent(), authority: nil).text,
+          Prompt.compose(home, agent: agent()).text,
           "Current date:",
           parts: 2
         )
@@ -1227,7 +1180,7 @@ defmodule Aqua.PromptTest do
     end
 
     test "the clock comes last, and no shared thread is in the system prompt", %{home: home} do
-      prompt = Prompt.compose(home, agent: agent(), authority: nil).text
+      prompt = Prompt.compose(home, agent: agent()).text
 
       [stable, volatile] = String.split(prompt, "Current date:", parts: 2)
       assert stable =~ "## Runtime Context"
@@ -1247,7 +1200,7 @@ defmodule Aqua.PromptTest do
 
       [_, notes] =
         String.split(
-          Prompt.compose(home, agent: agent(), authority: nil).text,
+          Prompt.compose(home, agent: agent()).text,
           "## Notes",
           parts: 2
         )
@@ -1265,7 +1218,6 @@ defmodule Aqua.PromptTest do
       prompt =
         Prompt.compose(ctx,
           agent: agent(),
-          authority: nil,
           where: %{
             kind: :workspace,
             title: "Moon report",
@@ -1315,7 +1267,7 @@ defmodule Aqua.PromptTest do
                %{kind: :daily}
 
       prompt =
-        Prompt.compose(ctx, agent: agent(), authority: nil, where: %{kind: :daily}).text
+        Prompt.compose(ctx, agent: agent(), where: %{kind: :daily}).text
 
       [_, where] = String.split(prompt, "## Where you are", parts: 2)
       assert where =~ "on the person's daily thread"
@@ -1325,7 +1277,7 @@ defmodule Aqua.PromptTest do
 
       assert Prompt.where(ctx, %{kind: "crew", id: "thr_2", title: "planner"}) == nil
 
-      refute Prompt.compose(ctx, agent: agent(), authority: nil).text =~
+      refute Prompt.compose(ctx, agent: agent()).text =~
                "Where you are"
     end
 
@@ -1368,7 +1320,7 @@ defmodule Aqua.PromptTest do
                  ask: "write the moon report"
                }
 
-      assert Prompt.compose(ctx, agent: agent(), authority: nil, where: where).instructions =~
+      assert Prompt.compose(ctx, agent: agent(), where: where).instructions =~
                ~s(the workspace thread "Moon report", tagged moon, weekly, which the person's)
     end
   end

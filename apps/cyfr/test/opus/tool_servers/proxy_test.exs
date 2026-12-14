@@ -1193,9 +1193,8 @@ defmodule Opus.ToolServers.ProxyTest do
       assert by_name["docs:spelled"] == "no schema"
 
       keys = ["docs:numbered", "docs:spelled", "docs:fine"]
-      authority = Aqua.Loop.Turn.authority(keys, [listing])
       offered = Map.new(keys, &{&1, "offered"})
-      {handed, unhanded} = Aqua.Loop.Turn.tools(ctx, offered, authority, [listing])
+      {handed, unhanded} = Aqua.Loop.Turn.tools(ctx, offered, [listing])
 
       assert unhanded == %{"docs:numbered" => :uncarried, "docs:spelled" => :uncarried}
       names = Enum.map(handed, & &1["name"])

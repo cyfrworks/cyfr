@@ -15,9 +15,10 @@ defmodule Sanctum.Authority.BudgetGuard do
   count all of it.
 
   A slot is taken here and guarded in one call (`acquire/5`), under the
-  key its taker names: a child's or a tool call's charge id, or a key of
-  its own where the call has no charge. Its holder, the process that took
-  it or the one it was handed to (`handover/5`), is monitored. The slot
+  key its taker names: a child's or a chain's call's charge id, or a
+  turn's call's key of its own (a turn's place holds no charge). Its
+  holder, the process that took it or the one it was handed to
+  (`handover/5`), is monitored. The slot
   comes back when it is released by its key (`release/3`), whoever
   releases it, or when its holder dies, whichever comes first; any later
   release of the same key, a holder's `DOWN` or the settlement of the
@@ -66,7 +67,7 @@ defmodule Sanctum.Authority.BudgetGuard do
   """
   @type charge :: {Prima.Actor.t(), String.t(), String.t()} | nil
 
-  @typedoc "The key a slot is held under within its budget: its charge's id, or one of its own."
+  @typedoc "The key a slot is held under within its budget: its charge's id, or a turn's call's own."
   @type key :: String.t()
 
   # Explicit rather than inherited: every charge and release in the system

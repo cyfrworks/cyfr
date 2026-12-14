@@ -99,7 +99,13 @@ defmodule Sanctum.Proxy do
   or `@prompts`, is exposed while the server declares that offering), and
   the plane one the server is reachable from.
   `opts[:server]` is the server row the caller already judged, which the
-  target then names; without it the row is read once.
+  target then names; without it the row is read once. `opts[:digest]`,
+  given, is a condition the call stands on, a turn's
+  (`Sanctum.Gate.call_in_turn/4`): the digest of the server revision it
+  was offered under, refused `{:conflict, _}` when the row's
+  (`Sanctum.ToolServerDigest.from_server/1`) is another or the condition
+  names none. It only refuses: a call it lets through resolves as one
+  without it.
   """
   @callback resolve(name :: String.t(), Context.t(), plane(), opts :: keyword()) ::
               {:ok, target()} | {:error, reason()}

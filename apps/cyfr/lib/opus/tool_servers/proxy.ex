@@ -424,6 +424,10 @@ defmodule Opus.ToolServers.Proxy do
   `server:` is the row a caller already read and judged — an in-chain
   call's transition was stepped on that row's digest — and the target
   then names exactly that revision; without it the row is read here, once.
+  `digest:`, given, is the revision a turn's call was offered under: a row
+  of another revision, or a condition naming none, is refused
+  `{:conflict, _}` before anything else of the row is judged. It never
+  admits what the row's own checks would refuse.
   """
   @impl Sanctum.Proxy
   @spec resolve(String.t(), Context.t(), :in_chain | :external, keyword()) ::
@@ -438,7 +442,8 @@ defmodule Opus.ToolServers.Proxy do
             {:error, :not_external}
 
           {:ok, server} ->
-            reachable(server, ctx, server_name, remote_tool, plane)
+            with :ok <- offered_revision(server, server_name, opts),
+                 do: reachable(server, ctx, server_name, remote_tool, plane)
 
           {:error, :not_found} ->
             {:error, :not_external}
@@ -450,6 +455,25 @@ defmodule Opus.ToolServers.Proxy do
 
       _ ->
         {:error, :not_external}
+    end
+  end
+
+  # A turn's call stands on the server's revision it was offered under:
+  # the row's digest, derived from its stored configuration now, must be
+  # the condition's. With no condition the row is judged as it is.
+  defp offered_revision(server, server_name, opts) do
+    case Keyword.fetch(opts, :digest) do
+      :error ->
+        :ok
+
+      {:ok, digest} ->
+        if is_binary(digest) and row_digest(server) == digest,
+          do: :ok,
+          else:
+            {:error,
+             {:conflict,
+              "Server '#{server_name}' changed since this turn read its tools — " <>
+                "the next turn reads it again"}}
     end
   end
 

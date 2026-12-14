@@ -26,19 +26,20 @@ defmodule Aqua.Ops do
   end
 
   @doc """
-  Call a tool on the in-chain plane, under the chain's `authority`, as a
-  call inside a turn: it comes in by the door `turn` (`Prima.Via`),
-  whatever door the turn's person came in by.
+  Call a tool from inside a turn, as the turn's call: it comes in by the
+  door `turn` (`Prima.Via`), whatever door the turn's person came in by,
+  and the gate decides it by the person's own rights
+  (`Sanctum.Gate.call_in_turn/4`).
 
-  `opts` are the registry's own (`:lineage` — the host-stamped execution
-  and thread identity a tool may trust, guest-supplied spellings
-  dropped); the helper forwards them so the runner can name the turn's own
-  execution without the argument map carrying it.
+  `opts` are the gate's own: `:lineage`, the host-stamped turn, fence,
+  step and thread a tool may trust, guest-supplied spellings dropped;
+  `:server_digest`, the revision of an outside tool's server the call was
+  offered under; `:cancel_handle` and `:runner`.
   """
-  @spec call_in_chain(String.t(), Sanctum.Context.t(), map(), Prima.Authority.t(), keyword()) ::
+  @spec call_in_turn(String.t(), Sanctum.Context.t(), map(), keyword()) ::
           {:ok, term()} | {:error, term()}
-  def call_in_chain(tool, %Sanctum.Context{} = ctx, args, authority, opts \\ []) do
-    Sanctum.Gate.call_in_chain(tool, %{ctx | via: :turn}, args, authority, opts)
+  def call_in_turn(tool, %Sanctum.Context{} = ctx, args, opts \\ []) do
+    Sanctum.Gate.call_in_turn(tool, %{ctx | via: :turn}, args, opts)
   end
 
   @doc """

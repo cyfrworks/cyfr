@@ -14,15 +14,13 @@ defmodule Aqua.ToolsModeTest do
   ask nothing, and a tool switched off is offered in neither mode. A
   switch holds from the next turn: a turn runs under the mode it began
   with. Every call asks, whatever its arguments or its member's title
-  hold. At the gate, a turn's call of a listed tool under manual is
-  refused without its person's answer, whatever the loop decided.
+  hold.
   """
 
   use ExUnit.Case, async: false
 
   import Prima.Test.Wait, only: [wait_until: 3]
 
-  alias Aqua.Loop.Binding
   alias Aqua.Loop.Binding.Call
   alias Aqua.Loop.Policy
   alias Aqua.Tape
@@ -250,40 +248,6 @@ defmodule Aqua.ToolsModeTest do
 
     refute Aqua.Files.Agent.capability_digest(automatic) ==
              Aqua.Files.Agent.capability_digest(manual)
-
-    assert Aqua.Loop.Turn.authority(manual.tools, [], manual.tools_mode).ask
-    refute Aqua.Loop.Turn.authority(automatic.tools, [], automatic.tools_mode).ask
-  end
-
-  # The gate decides a turn's call under manual on its own, whatever the
-  # loop decided: dispatched with no answer for its step, a listed tool is
-  # refused.
-  test "at the gate, a turn's call of a listed tool under manual with no answer for its step " <>
-         "is refused",
-       %{ctx: ctx, thread: thread} do
-    manual!(ctx)
-    {:ok, soul} = Aqua.Files.Agent.get(ctx, "aqua")
-    turn = running!(ctx, thread)
-
-    {:ok, step} =
-      Arca.TurnStorage.put_step(Sanctum.Context.actor(ctx), turn.id, %{
-        kind: "model",
-        fence: turn.fence
-      })
-
-    dispatch = %{
-      ctx: Sanctum.Context.enter_guest(ctx),
-      authority: Aqua.Loop.Turn.authority(soul.tools, [], soul.tools_mode),
-      turn: turn,
-      step: %{id: step.id, generation: step.generation}
-    }
-
-    {:ok, keep} = Binding.resolve("notes.keep", @keep)
-
-    assert {:error, %Prima.Refusal{reason: {:tool_unanswered, "notes.keep"}}} =
-             Binding.dispatch(keep, dispatch)
-
-    assert {:error, {:not_found, _, _}} = Aqua.Notes.read(ctx, "kept")
   end
 
   test "a turn's end closes its step's open card in its one terminal write: a failure ends " <>

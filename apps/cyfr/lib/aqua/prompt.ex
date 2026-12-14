@@ -5,7 +5,7 @@ defmodule Aqua.Prompt do
   @moduledoc """
   The whole system prompt for one turn, composed in one place.
 
-  The runtime prompt describes only capabilities granted by the pinned authority.
+  The runtime prompt describes only what the agent is offered.
 
   ## Inputs
 
@@ -24,11 +24,8 @@ defmodule Aqua.Prompt do
       with `aqua.skill_get`, since the program's own loader is the list,
       and its rule on frames speaks of the scrolls CYFR delivers.
     * `search?` — whether the agent's requests offer its provider's own
-      search (`Aqua.Loop.Request.offers_search?/3`), the one fact of a
+      search (`Aqua.Loop.Request.offers_search?/2`), the one fact of a
       brain CYFR's part says only where it is true.
-    * `authority` — the turn's authority (`Prima.Authority.turn/4`), what
-      the soul's list names. The only source for what the prompt may claim
-      the agent can reach.
     * `crew` — the crew index (`Aqua.Crew.index/2`): the members the
       soul may hand a job to with `crew.ask`, by name, brain, what each
       is good at and what to avoid; none for a crew member's own turn.
@@ -92,7 +89,6 @@ defmodule Aqua.Prompt do
           own_tools?: boolean(),
           search?: boolean(),
           loader?: boolean(),
-          authority: term() | nil,
           crew: [map()],
           requests: [map()],
           cards: cards() | nil,
@@ -167,8 +163,6 @@ defmodule Aqua.Prompt do
   agent's brain (`:own_tools?`, `:search?`, `:loader?`) and whether the
   agent is offered `files.write`; everything else narrows what the prompt
   claims.
-  A nil `:authority` means the caller could not resolve one — the prompt
-  then claims no capabilities at all, which is the fail-closed reading.
   """
   @spec compose(Context.t(), opts()) :: composed()
   def compose(%Context{} = ctx, opts) do
@@ -176,7 +170,6 @@ defmodule Aqua.Prompt do
     search? = Keyword.get(opts, :search?, false)
     loader? = Keyword.get(opts, :loader?, false)
     agent = Keyword.fetch!(opts, :agent)
-    authority = Keyword.get(opts, :authority)
     offered = offered(agent)
     writes? = Aqua.Offered.offered?(offered, "files.write")
 
@@ -204,7 +197,7 @@ defmodule Aqua.Prompt do
       IO.iodata_to_binary([
         opening,
         "\n\n---\n\n## Runtime Context\n\n",
-        file_paths(authority, files?(offered)),
+        file_paths(files?(offered)),
         Aqua.Prelude.system_prelude(),
         if(loader?, do: [], else: scrolls(ctx)),
         rules(ctx),
@@ -599,7 +592,7 @@ defmodule Aqua.Prompt do
 
   # The agent's offered set, a crew member's the soul's (`Aqua.Offered`),
   # which says whether it reaches files: the files reagent's own manifest
-  # reaches `data/`, so the turn's authority does not say it. The browser
+  # reaches `data/`, which a turn reaches only through it. The browser
   # setting has no bearing on files, so it is read as offering nothing of
   # the browser.
   defp offered(%{"tools" => tools}) when is_list(tools),
@@ -614,51 +607,12 @@ defmodule Aqua.Prompt do
         state == "offered" and String.starts_with?(key, "files.")
       end)
 
-  # Describe only granted scopes, using the names from
-  # Arca.Storage.guest_scopes/0. An unresolved authority grants none. With
-  # none of its own, a turn offered a files action still reaches `data/`
-  # through the files tool, whose reagent holds that grant.
-  defp file_paths(authority, files?) do
-    case granted_paths(authority) do
-      [] when files? ->
-        "File paths: data/ for user storage, reached through CYFR's files tool."
+  # A turn has no storage of its own: offered a files action, it reaches
+  # `data/` through the files tool, whose reagent holds that grant.
+  defp file_paths(true = _files?),
+    do: "File paths: data/ for user storage, reached through CYFR's files tool."
 
-      [] ->
-        "File paths: none — this turn has no file access."
-
-      scopes ->
-        descriptions = %{
-          "data" => "user storage",
-          "entries" => "installed reagents and tinctures"
-        }
-
-        [
-          "File paths: ",
-          Enum.map_join(scopes, ", ", fn scope ->
-            "#{scope}/ for #{Map.get(descriptions, scope, "guest storage")}"
-          end)
-        ]
-    end
-  end
-
-  defp granted_paths(nil), do: []
-
-  defp granted_paths(authority) do
-    known = Arca.Storage.guest_scopes() |> Map.keys() |> Enum.sort(:desc)
-
-    case authority do
-      %{resources: %{storage: %{paths: paths}}} when is_list(paths) and paths != [] ->
-        Enum.filter(known, fn scope -> Enum.any?(paths, &scope_granted?(&1, scope)) end)
-
-      _ ->
-        []
-    end
-  end
-
-  # A granted path names a scope when it IS that scope or sits under it.
-  # `"**"` is the whole tree, so every scope is reachable.
-  defp scope_granted?("**", _scope), do: true
-  defp scope_granted?(path, scope), do: path == scope or String.starts_with?(path, scope <> "/")
+  defp file_paths(false), do: "File paths: none — this turn has no file access."
 
   # The athanor's scrolls — procedures kept as Agent Skills — as an index
   # of name and line, read on demand with `aqua.skill_get`, the scrolls no

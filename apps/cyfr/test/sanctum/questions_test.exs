@@ -1317,7 +1317,7 @@ defmodule Sanctum.QuestionsTest do
       assert {:answer, :allowed} = Questions.ask_step(asking(person.ctx), resumed, keep)
 
       # A step's question still open past its deadline can no longer be
-      # answered: it answers asked, to the loop and to the gate.
+      # answered: it answers asked to the loop.
       late = %{step | step_id: "stp_2"}
       assert {:pending, open} = Questions.ask_step(asking(person.ctx), late, keep)
 
@@ -1331,7 +1331,6 @@ defmodule Sanctum.QuestionsTest do
 
       assert {:answer, :asked} = Questions.decision(person.ctx, open)
       assert {:answer, :asked} = Questions.ask_step(asking(person.ctx), late, keep)
-      assert {:answer, :asked} = Questions.step_decision(person.ctx, step.turn_id, "stp_2")
     end
   end
 

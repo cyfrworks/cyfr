@@ -8206,47 +8206,6 @@ defmodule Aqua.ProgramTest do
       assert handed_offerings(chat_tools()) == ["docs__prompts", "docs__resources"]
       assert offered_reads() == [{"resources/list", %{}}, {"resources/templates/list", %{}}]
     end
-
-    # A server's definitions are handed under the digest of the revision
-    # they were read from: one read from a revision the turn's authority
-    # does not cover is not handed, whatever the server's row says by the
-    # time the turn compares.
-    test "a server's definitions read from a revision the turn's authority does not cover are " <>
-           "not handed",
-         %{ctx: ctx} do
-      stub = HTTPStub.open()
-      {:ok, hold} = Agent.start_link(fn -> false end)
-      served!(ctx, stub, "gh", [search_tool("Revision A's search")], path: "/a")
-      route!(stub, "/b", [search_tool("Revision B's search")])
-      served!(ctx, stub, "slow", [%{search_tool() | "name" => "probe"}], hold: hold)
-      offer!(ctx, ["gh:search", "slow:probe"])
-      actor = Sanctum.Context.actor(ctx)
-
-      # The turn's authority, from the list's servers as its start read
-      # them: gh at revision A.
-      reading = Sanctum.Proxy.impl!().list_external_tools(ctx, ["gh", "slow"])
-      authority = Aqua.Loop.Turn.authority(["gh:search", "slow:probe"], reading)
-
-      # gh serves revision B, and slow is read again, its answer held.
-      {:ok, _} =
-        Arca.ConnectionStorage.update(actor, "gh", %{url: "http://127.0.0.1:#{stub.port}/b"})
-
-      :ok = Opus.ToolServers.ServerSupervisor.stop(Instances.a(), "slow", ctx.athanor_id)
-      Agent.update(hold, fn _ -> true end)
-      offered = Aqua.Offered.resolve(["gh:search", "slow:probe"], {:ok, false})
-      handing = Task.async(fn -> Aqua.Loop.Turn.tools(ctx, offered, authority) end)
-      assert_receive {:holding, slow}, 10_000
-
-      # Revision A again, the authority's, before the turn compares.
-      {:ok, _} =
-        Arca.ConnectionStorage.update(actor, "gh", %{url: "http://127.0.0.1:#{stub.port}/a"})
-
-      send(slow, :go)
-
-      {tools, unhanded} = Task.await(handing, 30_000)
-      refute Enum.any?(tools, &(&1["name"] == "gh__search"))
-      assert unhanded == %{"gh:search" => :ungranted}
-    end
   end
 
   # ---------------------------------------------------------------------------
@@ -8628,7 +8587,7 @@ defmodule Aqua.ProgramTest do
   # it is held, `{:holding, pid}`, and answers once sent `:go`. With
   # `says`, a call answers those words; with `fails`, a call of the tool
   # `fail` answers a JSON-RPC error of those words.
-  defp route!(stub, path, tools, hold \\ nil, answers \\ []) do
+  defp route!(stub, path, tools, hold, answers) do
     test = self()
 
     HTTPStub.stub(stub, "POST", path, fn conn ->
@@ -8912,7 +8871,6 @@ defmodule Aqua.ProgramTest do
       Aqua.Loop.Turn.tools(
         ctx,
         spec.offered,
-        spec.authority,
         nil,
         Aqua.Reader.mark(Instances.a(), turn.thread_id)
       )

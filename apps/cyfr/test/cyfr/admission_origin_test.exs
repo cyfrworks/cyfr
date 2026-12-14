@@ -79,6 +79,7 @@ defmodule Cyfr.AdmissionOriginTest do
 
   @drivers %{
     {Sanctum.Gate, :call_in_chain} => :gate_in_chain,
+    {Sanctum.Gate, :call_in_turn} => :gate_in_turn,
     {Emissary.MCP.Router, :dispatch} => :mcp_router,
     {CyfrWeb.Plugs.Authenticate, :call} => :http_api,
     {Emissary.Web.TinctureDataController, :invoke} => :frame_invoke,
@@ -186,6 +187,40 @@ defmodule Cyfr.AdmissionOriginTest do
       end)
 
     {:inherits, row_origin(lineage.root_execution_id), [origin(seen)]}
+  end
+
+  # A turn's call runs under the context the turn's runner holds, its
+  # person's as the scheduler admitted it: the call keeps that origin.
+  def gate_in_turn(_conn) do
+    ctx = scheduled()
+    actor = Sanctum.Context.actor(ctx)
+    {:ok, thread} = Arca.Test.Days.thread(actor)
+
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(actor, thread.id, %{
+        message: %{author: ctx.user_id, sent_by: "person", content: "hello"},
+        turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
+      })
+
+    {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
+
+    {1, _} =
+      Arca.Repo.update_all(
+        from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
+        set: [status: "running", athanor_generation: grant.generation]
+      )
+
+    {:ok, %{"origin" => seen}} =
+      with_probe(fn ->
+        Sanctum.Gate.call_in_turn(
+          Probe.tool(),
+          Sanctum.Context.enter_guest(ctx),
+          %{"action" => "peek", "origin" => "interactive"},
+          lineage: %{turn_id: turn.id, fence: turn.fence, step_id: "step_host"}
+        )
+      end)
+
+    {:inherits, ctx.origin, [origin(seen)]}
   end
 
   def host_tool_call(_conn) do

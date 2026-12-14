@@ -24,8 +24,9 @@ defmodule Aqua.Loop do
 
   A turn is no execution. It takes its slot (`Aqua.Slots`), captures its
   athanor's standing and starts under it (`Arca.TurnStorage`'s "The
-  turn's standing"), and reaches exactly what its soul's tool list names
-  (`Prima.Authority.turn/4`), asking first under `manual`: toward CYFR
+  turn's standing"), and is offered exactly what its soul's tool list
+  names, asking first under `manual`; CYFR decides each call it makes by
+  its person's own rights (`Sanctum.Gate.call_in_turn/4`): toward CYFR
   the caller is Aqua, and the member whose turn it is stays the worker
   the turn's row, its posts and its usage name. Each reagent it runs, a
   hand, a model's call or describe, is a root of its own on the
@@ -351,7 +352,7 @@ defmodule Aqua.Loop do
     end)
   end
 
-  # The spec of a continued turn, built from its row alone: its authority
+  # The spec of a continued turn, built from its row alone: its offer
   # again from the soul's list at the pinned digest (`Turn.build/3`). The
   # member's pinned settings moved ends the turn said in its thread as it
   # is mid-turn; the runner ends it with the same sentence as its error. A
@@ -606,9 +607,9 @@ defmodule Aqua.Loop do
     with {:ok, slot} <- Aqua.Slots.take(ctx) do
       with {:ok, snapshot} <- snapshot(ctx, turn),
            # The list's servers read once for the turn's start, before its
-           # pins: what its authority reaches and what it hands are of that
-           # one reading, and an edit made while they are read moves the
-           # pinned digest, which the build refuses.
+           # pins: what it hands and the revisions its calls stand on are of
+           # that one reading, and an edit made while they are read moves
+           # the pinned digest, which the build refuses.
            reading = Turn.read_servers(ctx, snapshot.agent.tools),
            # A server's line that no longer stands as its turn first starts
            # asks no model: the turn ends with nothing run. A store that
@@ -1384,7 +1385,7 @@ defmodule Aqua.Loop do
 
   defp run_group(%State{} = state, {:concurrent, items}) do
     state = activity(state, items, :running)
-    cap = max(state.spec.authority.budget.cap, 1)
+    cap = Prima.TurnStep.in_flight()
     {outcome, state} = run_concurrent(state, items, min(length(items), cap))
     state = activity(state, items, :done)
 
@@ -1729,8 +1730,8 @@ defmodule Aqua.Loop do
   end
 
   # Where a call is made (`Aqua.Loop.Policy.decide/3`): the member's title
-  # a refusal names and the soul's `tools_mode`, read from the turn's
-  # authority. The host's `program.start` of a program brain is the
+  # a refusal names and the soul's `tools_mode`, as the turn's pinned
+  # agent holds it. The host's `program.start` of a program brain is the
   # brain's own start, not a call of its job, so no offered set refuses it
   # and it asks nothing.
   defp place(%State{} = state, step) do
@@ -1742,7 +1743,7 @@ defmodule Aqua.Loop do
   defp place(%State{spec: spec}),
     do: [
       title: spec.agent["title"],
-      tools_mode: if(spec.authority.ask, do: :manual, else: :automatic)
+      tools_mode: spec.agent["tools_mode"]
     ]
 
   # The harness's own start (`Aqua.Harness`), a rule about the step: the
@@ -1968,7 +1969,7 @@ defmodule Aqua.Loop do
     Binding.dispatch(call, %{
       ctx: guest(state),
       root_ctx: ctx(state),
-      authority: spec.authority,
+      servers: spec.servers,
       turn: state.turn,
       playground: Aqua.Hands.playground_folder(spec.thread),
       # A page's call is the page's, not the turn's own: the gate stamps it,
@@ -2042,9 +2043,9 @@ defmodule Aqua.Loop do
         {:error, {:denied, reason}} ->
           {"denied", describe(reason), true}
 
-        # The chain's authority denied the call, answered by the child's
-        # admission or refused by the gate: the step closes `denied`, in
-        # the table's sentence for it.
+        # A run's authority denied the call, answered by its admission, or
+        # the gate refused it a place among the turn's calls: the step
+        # closes `denied`, in the table's sentence for it.
         {:error, {:invoke_denied, _reason} = denied} ->
           {"denied", Prima.Refusal.message(denied), true}
 

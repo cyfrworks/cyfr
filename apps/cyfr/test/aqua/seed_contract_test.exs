@@ -3,19 +3,16 @@
 
 defmodule Aqua.SeedContractTest do
   @moduledoc """
-  The shipped seed, a turn's authority and the registry agree about what
-  a chat may call.
+  The shipped seed and the registry agree about what a chat may call.
 
-  Three lists describe one surface. The soul names what the model is
-  offered (`tools`), which every crew member is offered too; a turn's
-  authority names what the gate admits (its catalog actions, built from
-  that list by `Aqua.Loop.Turn.authority/2`), which the gate checks by
-  exact membership; the registry names what a running chain can reach at
-  all (`planes`). A key on the first list and not the second is "Denied
-  by chain authority" on the call; a name on the second the registry
-  cannot serve is dropped silently by `expand_tools/1`, so a turn reaches
-  less than its list claims. This pins the three to each other and the
-  soul's list itself; the seed ships the soul and no crew member.
+  Two lists describe one surface. The soul names what the model is
+  offered (`tools`), which every crew member is offered too, its catalog
+  actions by exact `tool.action`; the registry names what a running
+  chain can reach at all (`planes`). A name on the soul's list the
+  registry cannot serve is dropped silently by `expand_tools/1`, so a
+  turn reaches less than its list claims. This pins the two to each
+  other and the soul's list itself; the seed ships the soul and no crew
+  member.
 
   Hands (`files`, `storage`, `http`) and the
   `native_search` gate are the loop's own and not MCP actions — they must
@@ -444,10 +441,6 @@ defmodule Aqua.SeedContractTest do
     {:ok, soul} = Aqua.Files.Agent.parse("aqua", File.read!(soul_file()))
 
     assert ~w(layout.edit layout.get) -- soul.tools == []
-
-    %{resources: %{tools: soul_tools}} = Aqua.Loop.Turn.authority(soul.tools, [])
-
-    assert ~w(layout.edit layout.get) -- soul_tools == []
     assert ~w(layout.edit layout.get) -- granted() == []
 
     # The canvas scroll teaches both: the read, then the edit that adds a
@@ -476,14 +469,14 @@ defmodule Aqua.SeedContractTest do
     caps() |> Sanctum.Authority.Manifest.expand_tools()
   end
 
-  # What a turn of the shipped soul reaches (`Aqua.Loop.Turn.authority/2`):
-  # the catalog actions of Aqua's own list, under which every crew member's
-  # turn runs too. Its brains add no tools.
+  # What a turn of the shipped soul is offered: the catalog actions of
+  # Aqua's own list as written, its outside entries (`server:tool`) aside,
+  # under which every crew member's turn runs too. Its brains add no tools.
   defp caps do
     {:ok, soul} = Aqua.Files.Agent.parse("aqua", File.read!(Path.join(@seed, "aqua.md")))
-    %{resources: %{tools: tools}} = Aqua.Loop.Turn.authority(soul.tools, [])
 
-    tools
+    soul.tools
+    |> Enum.reject(&String.contains?(&1, ":"))
     |> Enum.uniq()
     # The provider's own search is a tool by its name, no catalog action.
     |> Enum.reject(&(&1 == "native_search"))
