@@ -16,45 +16,6 @@ defmodule PrismWeb.AnswersPeopleTest do
   alias Cyfr.Test.LeastAnswers
   alias Sanctum.SharedThreads
 
-  # Sanctum's tools as they are, but an administrator's mark first
-  # suspends the page it was asked from (`:sys.resume/1` lets it go):
-  # what the mark sends that page, the stream's fact and the page's own
-  # ask, waits behind the suspension.
-  defmodule HoldsThePage do
-    @behaviour Prima.Provider
-    @page {__MODULE__, :page}
-
-    def around(page, fun) do
-      Prima.Test.Env.with_persistent_term(@page, page, fn ->
-        Sanctum.Catalog.with_providers([__MODULE__], [replacing: [Sanctum.Provider]], fun)
-      end)
-    end
-
-    @impl true
-    def service, do: Sanctum.Provider.service()
-    @impl true
-    def tools, do: Sanctum.Provider.tools()
-    @impl true
-    def context_kind, do: Prima.Provider.context_kind(Sanctum.Provider)
-    @impl true
-    def streams, do: Sanctum.Provider.streams()
-    @impl true
-    def resources, do: Sanctum.Provider.resources()
-    @impl true
-    def resource_templates, do: Sanctum.Provider.resource_templates()
-
-    # The suspension is sent as `:sys.suspend/1` sends it, without waiting
-    # for its reply: the page is the process running this call.
-    @impl true
-    def handle("door", ctx, %{"action" => "mark_admin"} = args) do
-      sink = spawn(fn -> receive do: (_reply -> :ok) end)
-      send(:persistent_term.get(@page), {:system, {sink, make_ref()}, :suspend})
-      Sanctum.Provider.handle("door", ctx, args)
-    end
-
-    def handle(tool, ctx, args), do: Sanctum.Provider.handle(tool, ctx, args)
-  end
-
   defp instance, do: Arca.Test.SuiteBoot.instance()
 
   # The least answer `tool.action` declares under `entry`.
@@ -170,23 +131,18 @@ defmodule PrismWeb.AnswersPeopleTest do
     # the press opens nothing and leaves the prompt standing.
     #
     # The layer draws the card after the submit's reply, from its own read
-    # of the record (`confirmation.pending`). The page is held until the
-    # test has read the ref, the latest it can take its ask: the press is
-    # awaited before the least answers serve, since a read they answer
-    # finds no record and draws a card with no press.
+    # of the record: the press is awaited before the least answers serve,
+    # since a read they answer finds no record and draws a card with no
+    # press.
     test "a proof asked for answered its least opens no page and keeps the prompt",
          %{view: view, ops: ops} do
-      HoldsThePage.around(view.pid, fn ->
-        view |> form("#admin-form", %{"person" => test_user().user_id}) |> render_submit()
-      end)
-
+      view |> form("#admin-form", %{"person" => test_user().user_id}) |> render_submit()
       person = Sanctum.TestContext.session!(ops.user_id)
 
       {:ok, [%{ref: ref}]} =
         Arca.PendingConfirmations.list_open(Sanctum.Context.actor(person), ops.user_id)
 
       press = ~s([data-test="confirm-passkey"][phx-value-ref="#{ref}"])
-      :ok = :sys.resume(view.pid)
       wait_until(fn -> render(view) && has_element?(view, press) end, 5_000, "the press")
 
       LeastAnswers.serve(Sanctum.Provider, fn ->
