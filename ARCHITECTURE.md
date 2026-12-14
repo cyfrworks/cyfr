@@ -11,7 +11,7 @@ CYFR is a home for a person's work with AI and a place to talk with other people
 ### 1.2 Principles
 
 - **One owner per fact.** Each schema, policy, operation, topic, protocol shape and setting has one authoritative module, and everything else is derived from and checked against it.
-- **One contract per operation.** An operation means the same through every caller, and its owner decides what a call takes: a missing argument never widens a change; the owner describes a change's effect before it and returns what it took; a refusal or a failed read never shows as empty; and one check, driven by the operation catalog, runs the same examples through every caller to the owner. *Not built yet:* every change described and returned by its owner, every refusal and failed read shown as one, and the catalog-driven check.
+- **One contract per operation.** An operation means the same through every caller, and its owner decides what a call takes: a missing argument never widens a change; the owner describes a change's effect before it and returns what it took; a refusal or a failed read never shows as empty; and one check, driven by the operation catalog, runs the same examples through every caller to the owner. *Not built yet:* every change described and returned by its owner, and every refusal and failed read shown as one.
 - **Downward calls are direct; upward needs are ports; reactions are events** (§4).
 - **Three guards, each with one owner.** Sanctum's gate admits operations, Arca scopes rows by the actor, and security rows have one reader (§6.2).
 - **Fail closed.** Identity, standing, ownership and catalog completeness are settled before work is admitted, and a guarded call before its effect; a control that cannot answer refuses.
@@ -271,8 +271,6 @@ Prism is one screen: tinctures in frames, over them CYFR's own system layer.
 - **A frame performs nothing itself.** Prism opens every frame in the sandbox Compendium's tincture rules derive, reaching data only under a per-open credential Sanctum mints and revokes (`Sanctum.TinctureAuth`). An app's ask runs as the person once they approve its exact preview. A canvas asks for nothing; its thread is its credential row's, never the frame's, and its card acts run unasked as the person, under their session's origin, held to its declared acts and published cards, reaching Aqua in the server's voice; a shared thread's canvas is that thread's copy, reading its cards, state and tells alone. A frame's state is kept by key for what the frame is bound to, its thread or its tincture, and a write lands only at the revision its writer read; CYFR's fixed rules decide every write (`Arca.FrameState`). Aqua's playground page reaches no data or shell. A frame's page reaches CYFR alone; its tincture reaches the outside only through a reagent it names.
 - **The layout** is the person's, stored by Arca, changed only through the gate's `layout` operation.
 
-**Why.** Lines are answered on screen, so CYFR's own code confirms, asks and takes secrets, and the rest can fail without it.
-
 ## 8. Homes, glasses and hubs
 
 - A home is the one installation that decides for an athanor, and every athanor has one, served by one opening of its file (§6.1), and a closed one is data; a node is the home of every athanor its store holds.
@@ -314,6 +312,6 @@ Work runs unattended on what its manifest declares and what its person answered 
 
 ## 12. How the architecture is held
 
-Edges between applications are Mix dependencies. Edges inside `arca`, `sanctum` and `cyfr` are Boundary declarations, which the compiler checks in every build but the test build. What no compiler can express is a roster of `Cyfr.Boundaries`, each row with its reason, held by scans of the source and the compiled modules. Seam tests hold actor-first arguments, the markers and the security-read seam. Drift tests hold every derived view to its owner. One vector file per protocol two languages implement is read by a test on every side, and containment suites run the shipped image in each role.
+Edges between applications are Mix dependencies. Edges inside `arca`, `sanctum` and `cyfr` are Boundary declarations, which the compiler checks in every build but the test build. What no compiler can express is a roster of `Cyfr.Boundaries`, each row with its reason, held by scans of the source and the compiled modules. Seam tests hold actor-first arguments, the markers and the security-read seam. Drift tests hold every derived view to its owner. One set of examples generated from the operation catalog runs through every caller to its owner, comparing what arrived, where it was refused and what it returned. One vector file per protocol two languages implement is read by a test on every side, and containment suites run the shipped image in each role.
 
 A change to a principle, a layer edge, a port, a channel or an invariant two or more parts keep changes this document in the same change. A change to one part's behaviour changes that part's documentation and leaves this document alone.
