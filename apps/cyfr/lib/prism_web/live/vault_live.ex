@@ -995,7 +995,7 @@ defmodule PrismWeb.VaultLive do
   # made, never by a fresh read: a tincture by its publisher, a thread the
   # person no longer sits in (whose name they may not read) by the day the
   # share was made, and two still alike by the order they were made in
-  # (`Sanctum.Shares.made_order/1`).
+  # (`made_order/1`).
   defp share_name(share, shares, entries, threads) do
     alike =
       Enum.filter(
@@ -1017,9 +1017,30 @@ defmodule PrismWeb.VaultLive do
             told
 
           same ->
-            "#{told} (#{Sanctum.Shares.made_order(Enum.find_index(same, &(&1.id == share.id)) + 1)})"
+            "#{told} (#{made_order(Enum.find_index(same, &(&1.id == share.id)) + 1)})"
         end
     end
+  end
+
+  # Two shares alike in every other way, told apart by the order they were
+  # made in, `nth` counting from 1: "made first", "made 4th". Never "1 of
+  # 2", which reads as a page count. `Sanctum.Vault` says the same in a
+  # delete's answer.
+  defp made_order(1), do: "made first"
+  defp made_order(2), do: "made second"
+  defp made_order(3), do: "made third"
+
+  defp made_order(nth) do
+    suffix =
+      cond do
+        rem(nth, 100) in 11..13 -> "th"
+        rem(nth, 10) == 1 -> "st"
+        rem(nth, 10) == 2 -> "nd"
+        rem(nth, 10) == 3 -> "rd"
+        true -> "th"
+      end
+
+    "made #{nth}#{suffix}"
   end
 
   defp plain_name(share, entries, threads),

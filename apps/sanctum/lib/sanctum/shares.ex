@@ -1563,30 +1563,6 @@ defmodule Sanctum.Shares do
     end
   end
 
-  @doc """
-  The words that tell apart two of the owner's shares that read alike in
-  every other way, by the order they were made in, `nth` counting from 1:
-  "made first", "made second", "made 4th". Never "1 of 2", which reads as
-  a page count.
-  """
-  @spec made_order(pos_integer()) :: String.t()
-  def made_order(1), do: "made first"
-  def made_order(2), do: "made second"
-  def made_order(3), do: "made third"
-
-  def made_order(nth) when is_integer(nth) and nth > 3 do
-    suffix =
-      cond do
-        rem(nth, 100) in 11..13 -> "th"
-        rem(nth, 10) == 1 -> "st"
-        rem(nth, 10) == 2 -> "nd"
-        rem(nth, 10) == 3 -> "rd"
-        true -> "th"
-      end
-
-    "made #{nth}#{suffix}"
-  end
-
   defp cap_details(caps) when map_size(caps) == 0, do: %{}
 
   defp cap_details(caps) do

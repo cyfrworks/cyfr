@@ -771,7 +771,7 @@ defmodule Sanctum.Vault do
   # An entry's shares, each by who it is offered to
   # (`Sanctum.Shares.audience_named/2`), in the order they were made; two
   # that read alike, chats the owner has left, are told apart by the day
-  # each was made and then by their order (`Sanctum.Shares.made_order/1`),
+  # each was made and then by their order (`made_order/1`),
   # from the share rows alone.
   defp shared(ctx, shares) do
     named =
@@ -799,9 +799,30 @@ defmodule Sanctum.Vault do
             told
 
           _ ->
-            "#{told} (#{Sanctum.Shares.made_order(Enum.find_index(same, &(&1.id == share.id)) + 1)})"
+            "#{told} (#{made_order(Enum.find_index(same, &(&1.id == share.id)) + 1)})"
         end
     end
+  end
+
+  # Two shares alike in every other way, told apart by the order they were
+  # made in, `nth` counting from 1: "made first", "made 4th". Never "1 of
+  # 2", which reads as a page count. The Vault page says the same
+  # (`PrismWeb.VaultLive`).
+  defp made_order(1), do: "made first"
+  defp made_order(2), do: "made second"
+  defp made_order(3), do: "made third"
+
+  defp made_order(nth) do
+    suffix =
+      cond do
+        rem(nth, 100) in 11..13 -> "th"
+        rem(nth, 10) == 1 -> "st"
+        rem(nth, 10) == 2 -> "nd"
+        rem(nth, 10) == 3 -> "rd"
+        true -> "th"
+      end
+
+    "made #{nth}#{suffix}"
   end
 
   # The reagents whose standing answer names the entry, by name-level ref,
