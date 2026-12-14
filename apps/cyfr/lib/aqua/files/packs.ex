@@ -222,7 +222,8 @@ defmodule Aqua.Files.Packs do
           files: [String.t()],
           delivered: non_neg_integer(),
           carried: boolean(),
-          kept: boolean()
+          kept: boolean(),
+          content_digest: String.t()
         }
 
   # ---------------------------------------------------------------------------
@@ -591,10 +592,17 @@ defmodule Aqua.Files.Packs do
          files: others,
          delivered: delivered,
          carried: fits?(byte_size(binary), description) and delivered <= @max_bytes,
-         kept: meta["disable-model-invocation"] == true
+         kept: meta["disable-model-invocation"] == true,
+         content_digest: revision(folder, binary)
        }}
     end
   end
+
+  # A scroll's revision, as `skill_get` answers it and a change names it:
+  # its folder and its manifest's bytes, so a name that resolves to
+  # another folder since (an earlier one of that name added) is another
+  # revision, never the one read.
+  defp revision(folder, bytes), do: Prima.Digest.sha256_hex(folder <> <<0>> <> bytes)
 
   defp string(value) when is_binary(value), do: value
   defp string(_value), do: ""
@@ -1745,13 +1753,16 @@ defmodule Aqua.Files.Packs do
   `:new_pack` makes the pack with that scroll as its first, and refuses,
   under the pack's draft, when a pack of that name is already here;
   `{:update, fun}` rewrites the scroll's manifest, `fun` given its bytes
-  and answering the next ones.
+  and its revision (the `content_digest` a read answers) and answering
+  the next ones.
   """
   @spec put_scroll(
           Context.t(),
           String.t(),
           binary() | nil,
-          :create | :new_pack | {:update, (binary() -> {:ok, binary()} | {:error, term()})}
+          :create
+          | :new_pack
+          | {:update, (binary(), String.t() -> {:ok, binary()} | {:error, term()})}
         ) :: :ok | {:error, term()}
   def put_scroll(%Context{} = ctx, name, manifest, mode) do
     actor = Context.actor(ctx)
@@ -1799,7 +1810,8 @@ defmodule Aqua.Files.Packs do
 
         case List.keyfind(pairs, rel, 0) do
           {^rel, bytes} ->
-            with {:ok, next} <- fun.(bytes), do: {:ok, List.keystore(pairs, rel, 0, {rel, next})}
+            with {:ok, next} <- fun.(bytes, revision(folder, bytes)),
+                 do: {:ok, List.keystore(pairs, rel, 0, {rel, next})}
 
           nil ->
             {:error, :not_found}

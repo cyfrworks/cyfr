@@ -296,8 +296,9 @@ defmodule Prima.Authority do
   carries, which omits every member whose value is nil: an absent member
   reads as nil.
 
-  Fail-closed: a member other than the eight, a malformed cursor, policy,
-  edge or budget, a source ref that is not a non-empty string, a
+  Fail-closed: a member other than the eight, a cursor other than
+  `"unbound"` or `%{"bound" => ref}` alone, a malformed policy, edge or
+  budget, a source ref that is not a non-empty string, a
   chain or activation of the wrong shape, a depth beyond the depth cap and
   a bound cursor naming no node of the policy are each an error, never a
   looser Authority. The budget carries its id
@@ -398,7 +399,11 @@ defmodule Prima.Authority do
   defp wire_policy(other), do: {:error, {:invalid_wire_policy, other}}
 
   defp wire_cursor("unbound"), do: {:ok, :unbound}
-  defp wire_cursor(%{"bound" => ref}) when is_binary(ref) and ref != "", do: {:ok, {:bound, ref}}
+
+  defp wire_cursor(%{"bound" => ref} = cursor)
+       when is_binary(ref) and ref != "" and map_size(cursor) == 1,
+       do: {:ok, {:bound, ref}}
+
   defp wire_cursor(other), do: {:error, {:invalid_wire_cursor, other}}
 
   # A bound cursor stands on a node of the policy: `limits/1` answers from

@@ -134,6 +134,14 @@ func TestScheduleDelete_AsksForTheNameTypedAndSendsTheIdItRead(t *testing.T) {
 	if !strings.Contains(out, mark.Sentence) {
 		t.Errorf("the ask shows no owner's sentence: %q", out)
 	}
+	// The ask names the value asked for as what it is: the name given,
+	// never under the id's label (the walk's S70).
+	if !strings.Contains(out, "Type nightly to go on: ") || strings.Contains(out, "schedule_id, nightly") {
+		t.Errorf("the ask calls the name given an id: %q", out)
+	}
+	if !strings.Contains(err.Error(), `"nightyl" is not nightly.`) {
+		t.Errorf("the refusal calls the name given an id: %v", err)
+	}
 
 	// The name typed is the one given; the delete carries the id read. A
 	// schedule made since under the name has another id, which the call
@@ -165,7 +173,8 @@ func TestScheduleDelete_AsksForTheNameTypedAndSendsTheIdItRead(t *testing.T) {
 		t.Errorf("with no terminal the delete sent %v, not the id read", sent)
 	}
 	for _, line := range []string{
-		"schedule.delete schedule_id nightly: " + mark.Sentence,
+		// The id it sent under the id's label, the name given beside it.
+		"schedule.delete schedule_id sched_1 (nightly): " + mark.Sentence,
 		mark.Labels["name"] + ": nightly",
 		mark.Labels["schedule_id"] + ": sched_1",
 	} {

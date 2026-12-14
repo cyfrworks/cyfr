@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/cyfr/codex/internal/ops"
@@ -144,7 +145,9 @@ func showRemoval(sentences []string) error {
 	return nil
 }
 
-// removedSentence says what the delete took, as its answer names it.
+// removedSentence says what the delete took, as its answer names it: the
+// registrations it took with the entry and how many standing answers it
+// forgot.
 func removedSentence(reference string, result map[string]any) string {
 	went := []string{}
 	if rows, ok := result["removed_with"].([]any); ok {
@@ -155,8 +158,16 @@ func removedSentence(reference string, result map[string]any) string {
 			went = append(went, kind+" "+name)
 		}
 	}
-	if len(went) == 0 {
-		return fmt.Sprintf("Removed '%s'.", reference)
+	said := fmt.Sprintf("Removed '%s'.", reference)
+	if len(went) > 0 {
+		said = fmt.Sprintf("Removed '%s' with its %s.", reference, strings.Join(went, ", "))
 	}
-	return fmt.Sprintf("Removed '%s' with its %s.", reference, strings.Join(went, ", "))
+	forgotten, _ := strconv.Atoi(fmt.Sprint(result["answers_forgotten"]))
+	switch {
+	case forgotten == 1:
+		said += " 1 standing answer given for it was forgotten."
+	case forgotten > 1:
+		said += fmt.Sprintf(" %d standing answers given for it were forgotten.", forgotten)
+	}
+	return said
 }

@@ -1372,7 +1372,7 @@ async function main() {
     // The visit lands where the refusal sends it, which says what it says
     // of an athanor that does not exist.
     await admin.goto(pagePath(ana.segment, "/vault"));
-    const refusedVisit = await told(admin, `There is no athanor at ${ana.segment}.`, 15_000);
+    const refusedVisit = await told(admin, `You have no athanor at ${ana.segment}.`, 15_000);
     const landed = admin.url();
     const decision = await ask({ op: "focus", athanor_id: ana.athanor_id });
     const adminHtml = await admin.content();

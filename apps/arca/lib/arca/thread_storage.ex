@@ -1323,7 +1323,9 @@ defmodule Arca.ThreadStorage do
   @doc """
   What a deletion of the thread `id` takes (`delete/4`), read before the
   person is asked: the threads that go, the thread and with a room its
-  crew members' threads, each as `%{id, kind, title, agent}`; the
+  crew members' threads, each as `%{id, kind, title, agent, room}`, where
+  `room` names a crew thread's room by its title (its id when it has
+  none) and is nil for a room; the
   readers, every other thread with a turn that read one of them, whose
   memory of it is reset and whose open turns there stop, each the same
   shape; and the work it ends (`ending_work/4`), each piece as `%{id,
@@ -1396,15 +1398,25 @@ defmodule Arca.ThreadStorage do
     |> Enum.uniq_by(& &1.id)
   end
 
-  # The threads `ids` as a deletion names them, in the order made.
+  # The threads `ids` as a deletion names them, in the order made, a
+  # crew thread with its room's name: a reader's room is not one that
+  # goes, and the card says where its work stops.
   # arca:db-raise-ok inside the caller's transaction
   defp named_threads(_athanor_id, []), do: []
 
   defp named_threads(athanor_id, ids) do
     from(c in Thread,
+      left_join: r in Thread,
+      on: r.id == c.parent_id and r.athanor_id == c.athanor_id,
       where: c.athanor_id == ^athanor_id and c.id in ^ids,
       order_by: [asc: c.inserted_at, asc: c.id],
-      select: %{id: c.id, kind: c.kind, title: c.title, agent: c.agent}
+      select: %{
+        id: c.id,
+        kind: c.kind,
+        title: c.title,
+        agent: c.agent,
+        room: coalesce(r.title, c.parent_id)
+      }
     )
     |> Repo.all()
   end
