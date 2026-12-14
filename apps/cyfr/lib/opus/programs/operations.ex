@@ -539,7 +539,9 @@ defmodule Opus.Programs.Operations do
     ]
 
     if "disabled" in statuses,
-      do: entries ++ [{"disabled", row.("terminal", "disabled"), "Saved, and off: nothing starts it"}],
+      do:
+        entries ++
+          [{"disabled", row.("terminal", "disabled"), "Saved, and off: nothing starts it"}],
       else: entries
   end
 
@@ -572,7 +574,8 @@ defmodule Opus.Programs.Operations do
     for {name, fields, description} <- written_entries(~w(ready error)) do
       Prima.Arg.new(
         name,
-        {:record, fields ++ [Prima.Arg.new("action", :string, required: true, example: "restarted")]},
+        {:record,
+         fields ++ [Prima.Arg.new("action", :string, required: true, example: "restarted")]},
         description: description <> ", at its new epoch"
       )
     end

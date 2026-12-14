@@ -82,7 +82,11 @@ defmodule Opus.FeasibleAnswersTest do
 
     run = least("execution.run", "run")
     refused("execution.run", "run", %{run | policy_applied: "not a policy"})
-    refused("execution.run", "run", %{run | policy_applied: Map.delete(run.policy_applied, :timeout)})
+
+    refused("execution.run", "run", %{
+      run
+      | policy_applied: Map.delete(run.policy_applied, :timeout)
+    })
   end
 
   test "an empty turn lists nothing, and unread slots count nothing" do
@@ -136,7 +140,8 @@ defmodule Opus.FeasibleAnswersTest do
   end
 
   test "a refresh by name names the one refreshed" do
-    for tool <- ~w(programs connections), do: assert([_] = least("#{tool}.refresh", "one").refreshed)
+    for tool <- ~w(programs connections),
+        do: assert([_] = least("#{tool}.refresh", "one").refreshed)
   end
 
   # The reset's receipt (`described_reset_home/3`) reads only what the

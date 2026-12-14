@@ -371,7 +371,9 @@ defmodule PrismWeb.AnswersRunsTest do
         view |> element(~s([data-test="check-all"]), "Check again") |> render_click()
 
         Prima.Test.Wait.wait_until(
-          fn -> has_element?(view, ~s|[data-test="check-all"]:not([disabled])|, "Check again") end,
+          fn ->
+            has_element?(view, ~s|[data-test="check-all"]:not([disabled])|, "Check again")
+          end,
           @answered_ms,
           "the check's run ends"
         )
