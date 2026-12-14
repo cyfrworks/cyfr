@@ -1216,7 +1216,7 @@ defmodule Compendium.Providers.RegistryTest do
           "personal"
         )
 
-      issue =Map.merge(alice, %{"action" => "tokens_issue", "label" => "ci-runner"})
+      issue = Map.merge(alice, %{"action" => "tokens_issue", "label" => "ci-runner"})
 
       assert %{"token" => "cyfr_pt_issued"} =
                held.(
