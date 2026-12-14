@@ -169,6 +169,22 @@ defmodule PrismWeb.AnswersPeopleTest do
       end
     end
 
+    # The archive's answer names no thread name; another thread's change,
+    # which reads this one's name again, puts the name it reads.
+    test "after an archive answered its least, another thread's change names the thread",
+         %{pane: pane} do
+      %{name: name} = least("shared_thread", "get", "named")
+
+      LeastAnswers.serve(Sanctum.Provider, fn ->
+        render_click(pane, "archive", %{})
+        changed = %Cyfr.Bus.SharedThreadChanged{kind: :changed, user_id: "x", thread_id: "sth_x"}
+        send(pane.pid, changed)
+        render(pane)
+      end)
+
+      assert assigns(pane).thread.name == name
+    end
+
     test "a leave answered its least says the seat went", %{pane: pane} do
       LeastAnswers.serve(Sanctum.Provider, fn ->
         render_click(pane, "leave", %{"last" => false})
