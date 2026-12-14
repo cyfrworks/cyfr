@@ -421,10 +421,8 @@ defmodule Opus.ToolServers.Proxy do
   (`Sanctum.ToolServerDigest` pins url/enabled/headers/patterns), so
   setting it never invalidates existing grants.
 
-  `server:` is the row a caller already read and judged — an in-chain
-  call's transition was stepped on that row's digest — and the target
-  then names exactly that revision; without it the row is read here, once.
-  `digest:`, given, is the revision a turn's call was offered under: a row
+  The row is read here, once, and the target names exactly that
+  revision. `digest:`, given, is the revision a turn's call was offered under: a row
   of another revision, or a condition naming none, is refused
   `{:server_moved, server_name}` before anything else of the row is
   judged. It never admits what the row's own checks would refuse.
@@ -436,7 +434,7 @@ defmodule Opus.ToolServers.Proxy do
       when plane in [:in_chain, :external] do
     case String.split(tool_name, ":", parts: 2) do
       [server_name, remote_tool] ->
-        case server_row(ctx, server_name, Keyword.get(opts, :server)) do
+        case server_row(ctx, server_name) do
           # A program that does not talk MCP offers no tools.
           {:ok, %{talk: talk}} when talk != "mcp" ->
             {:error, :not_external}
@@ -570,9 +568,6 @@ defmodule Opus.ToolServers.Proxy do
     do: not Map.has_key?(args, "parent_execution_id")
 
   defp turn_call?(_args), do: false
-
-  defp server_row(_ctx, server_name, %{name: server_name} = server), do: {:ok, server}
-  defp server_row(ctx, server_name, _none), do: server_row(ctx, server_name)
 
   # Whether the server's tools may be called from the external plane (the
   # console). Off by default — the in-chain default holds unless the row

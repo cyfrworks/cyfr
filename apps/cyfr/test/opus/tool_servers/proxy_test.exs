@@ -29,9 +29,7 @@ defmodule Opus.ToolServers.ProxyTest do
   # A proxied call as the gate makes one: resolved — the admission's
   # question — then, when it resolves, dispatched.
   defp call(name, ctx, args, plane, opts \\ []) do
-    {server, opts} = Keyword.pop(opts, :server)
-
-    with {:ok, target} <- Proxy.resolve(name, ctx, plane, server: server) do
+    with {:ok, target} <- Proxy.resolve(name, ctx, plane) do
       Proxy.dispatch(target, ctx, args, plane, opts)
     end
   end
@@ -73,7 +71,7 @@ defmodule Opus.ToolServers.ProxyTest do
 
   describe "resolve/4, then dispatch/5" do
     test "a resolvable name answers the target dispatch speaks to", %{ctx: ctx} do
-      {:ok, stored} =
+      {:ok, _stored} =
         Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
           name: "resolvable",
@@ -82,10 +80,6 @@ defmodule Opus.ToolServers.ProxyTest do
 
       assert {:ok, %{server: %{name: "resolvable"}, server_name: "resolvable", remote_tool: "t"}} =
                Proxy.resolve("resolvable:t", ctx, :in_chain)
-
-      # A row handed in is the revision the target names.
-      assert {:ok, %{server: ^stored}} =
-               Proxy.resolve("resolvable:t", ctx, :in_chain, server: stored)
     end
 
     test "returns :not_external for non-namespaced tools", %{ctx: ctx} do
@@ -125,37 +119,6 @@ defmodule Opus.ToolServers.ProxyTest do
 
       assert {:error, {:invalid_argument, "Tool 'write_page' is not exposed by server 'narrow'"}} =
                call("narrow:write_page", ctx, chained(ctx, %{}), :in_chain)
-    end
-
-    test "a row handed in is the revision dispatch speaks to, not a second read", %{ctx: ctx} do
-      {:ok, stored} =
-        Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
-          cap: 0,
-          name: "one-rev",
-          url: "https://x.com/mcp",
-          enabled: true
-        })
-
-      # The caller judged a revision that is now disabled: dispatch sees
-      # that revision, whatever the row says by now.
-      assert {:error, {:invalid_argument, "Server 'one-rev' is disabled"}} =
-               call("one-rev:tool", ctx, chained(ctx, %{}), :in_chain,
-                 server: %{stored | enabled: false}
-               )
-
-      # A row for another server is nobody's revision of this one.
-      assert {:error, reason} =
-               call("one-rev:tool", ctx, chained(ctx, %{}), :in_chain,
-                 server: %{stored | name: "other"}
-               )
-
-      refute Sanctum.Refusals.render(reason) =~ "disabled"
-
-      Opus.ToolServers.ServerSupervisor.stop(
-        Arca.Test.SuiteBoot.instance(),
-        "one-rev",
-        ctx.athanor_id
-      )
     end
 
     test "refuses an external-plane call unless the server opts in", %{ctx: ctx} do

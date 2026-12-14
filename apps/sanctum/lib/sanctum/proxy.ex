@@ -98,9 +98,8 @@ defmodule Sanctum.Proxy do
   it exposes (its patterns select a tool, and a reserved name, `@resources`
   or `@prompts`, is exposed while the server declares that offering), and
   the plane one the server is reachable from.
-  `opts[:server]` is the server row the caller already judged, which the
-  target then names; without it the row is read once. `opts[:digest]`,
-  given, is a condition the call stands on, a turn's
+  The row is read once, and the target names that revision.
+  `opts[:digest]`, given, is a condition the call stands on, a turn's
   (`Sanctum.Gate.call_in_turn/4`): the digest of the server revision it
   was offered under, refused `{:server_moved, server_name}` when the
   row's (`Sanctum.ToolServerDigest.from_server/1`) is another or the

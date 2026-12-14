@@ -178,7 +178,9 @@ defmodule Sanctum.Dispatch do
   stand; the action must be annotated in-chain-reachable; the caller's
   own authorization applies through the guest-plane permission branch;
   the arguments must cast; and the chain's authority must grant the tool
-  (or the matching tool server) through the transition relation. All of
+  through the transition relation; no authority grants an outside
+  server's tool, so a chain's call of one is refused
+  `{:invoke_denied, :tool_not_granted}`. All of
   it runs inside the control-plane fence, so a member that lost its slot
   takes no budget, and every in-chain call is recorded as one admission
   decision, a refusal included, whose parent call is `opts[:lineage]`'s
@@ -474,9 +476,8 @@ defmodule Sanctum.Dispatch do
   # MCP's Tool object (`Prima.MCP.Message.tool/1`), the shape the
   # operation's callers read. The chain keeps internal actions through the
   # same two questions `call_in_chain/5` asks per call (the :in_chain plane
-  # and the chain authority's tool grants), and external `server:tool`
-  # entries only when the authority's tool_servers grants cover them; a
-  # turn keeps internal actions on the :in_chain plane and its person's
+  # and the chain authority's tool grants), and no outside `server:tool`
+  # entry, which no authority grants; a turn keeps internal actions on the :in_chain plane and its person's
   # outside tools, which the handler already narrowed to what the person
   # may call. Per-call enforcement stays with the gate; this keeps the
   # catalogue from advertising what a call would be denied, and the
@@ -486,7 +487,6 @@ defmodule Sanctum.Dispatch do
          {:admitted, {:ok, %{tools: tools} = listing}, meta, elapsed},
          "tools",
          %{"action" => "list"},
-         ctx,
          scope
        )
        when is_list(tools) do
@@ -494,14 +494,14 @@ defmodule Sanctum.Dispatch do
       case scope do
         nil -> listing
         :turn -> %{tools: in_chain_tools(tools)}
-        %Prima.Authority{} = authority -> %{tools: granted_tools(tools, ctx, authority)}
+        %Prima.Authority{} = authority -> %{tools: granted_tools(tools, authority)}
       end
 
     projected = Enum.map(listing.tools, &Prima.MCP.Message.tool/1)
     {:admitted, {:ok, %{listing | tools: projected}}, meta, elapsed}
   end
 
-  defp discovered(outcome, _name, _args, _ctx, _scope), do: outcome
+  defp discovered(outcome, _name, _args, _scope), do: outcome
 
   # A turn's listing: each internal tool kept to its in-chain actions, and
   # every outside tool the handler listed.
@@ -516,21 +516,15 @@ defmodule Sanctum.Dispatch do
     |> Kernel.++(external)
   end
 
-  defp granted_tools(tools, ctx, authority) do
-    {internal, external} = Enum.split_with(tools, &(not String.contains?(&1.name, ":")))
+  # The plane question `Sanctum.Catalog.in_chain_view/1` asks, conjoined
+  # with the authority's tool grants — mirroring dispatch, where
+  # check_in_chain_reachable runs before the transition's tool_bound. No
+  # resources, no catalogue: fail closed.
+  defp granted_tools(_tools, %{resources: :none}), do: []
 
-    granted_internal_tools(internal, authority) ++
-      granted_external_tools(ctx, authority, external)
-  end
-
-  # The internal half: the plane question `Sanctum.Catalog.in_chain_view/1`
-  # asks, conjoined with the authority's tool grants — mirroring dispatch,
-  # where check_in_chain_reachable runs before the transition's tool_bound.
-  # No resources, no catalogue: fail closed like the external arm.
-  defp granted_internal_tools(_internal, %{resources: :none}), do: []
-
-  defp granted_internal_tools(internal, authority) do
-    internal
+  defp granted_tools(tools, authority) do
+    tools
+    |> Enum.reject(&String.contains?(&1.name, ":"))
     |> Enum.map(&prune_to_granted(&1, authority))
     |> Enum.reject(&is_nil/1)
   end
@@ -545,73 +539,20 @@ defmodule Sanctum.Dispatch do
     Operation.restrict(tool, granted)
   end
 
-  defp granted_external_tools(_ctx, _authority, []), do: []
+  # The transition's target: a catalog action. An outside server's tool
+  # is granted by no authority, and refused before the transition.
+  defp in_chain_target(name, args) do
+    cond do
+      String.contains?(name, ":") ->
+        {:error, {:invoke_denied, :tool_not_granted}}
 
-  defp granted_external_tools(ctx, authority, external) do
-    case authority.resources do
-      %{tool_servers: [_ | _]} ->
-        external
-        |> Enum.group_by(fn %{name: name} -> name |> String.split(":", parts: 2) |> hd() end)
-        |> Enum.flat_map(fn {server_name, tools} ->
-          digest = resolve_server_digest(ctx, server_name)
+      is_binary(args["action"]) and args["action"] != "" ->
+        {:ok, {:tool, %{tool: name, action: args["action"]}}}
 
-          Enum.filter(tools, fn %{name: name} ->
-            case String.split(name, ":", parts: 2) do
-              [_, remote] ->
-                Prima.Authority.Transition.external_tool_granted?(authority, digest, remote)
-
-              _ ->
-                false
-            end
-          end)
-        end)
-        |> Enum.sort_by(& &1.name)
-
-      _ ->
-        []
+      true ->
+        {:error, "In-chain call to '#{name}' requires an action"}
     end
   end
-
-  # The transition's target, and — for a proxied tool — the server row
-  # its digest was derived from, so dispatch speaks to that revision.
-  defp in_chain_target(ctx, name, args) do
-    case String.split(name, ":", parts: 2) do
-      [server_name, remote_tool] ->
-        # The edge names the server by digest, so patterns match the
-        # REMOTE tool name — the server prefix would make every pattern
-        # server-qualified twice.
-        {server, digest} = resolve_server(ctx, server_name)
-        {:ok, {:external_tool, %{server_digest: digest, tool: remote_tool}}, server}
-
-      _ ->
-        case args["action"] do
-          action when is_binary(action) and action != "" ->
-            {:ok, {:tool, %{tool: name, action: action}}, nil}
-
-          _ ->
-            {:error, "In-chain call to '#{name}' requires an action"}
-        end
-    end
-  end
-
-  # The named server's row and its consent identity, derived from the
-  # row's stored configuration at every read: a cached digest is the copy
-  # someone forgets to drop when the row changes, and the row itself is
-  # handed on to dispatch so both see one revision. A missing or
-  # unreadable server resolves to no row and a digest no edge can name —
-  # fail closed, not fail absent. The row is read under the caller's actor,
-  # so a chain reaches only a server its own athanor holds, and it is read
-  # before the authority's step and any handler.
-  defp resolve_server(ctx, server_name) do
-    with {:ok, server} <- Sanctum.Proxy.impl!().server_row(ctx, server_name),
-         {:ok, digest} <- Sanctum.ToolServerDigest.from_server(server) do
-      {server, digest}
-    else
-      _ -> {nil, "sha256:unresolved-server"}
-    end
-  end
-
-  defp resolve_server_digest(ctx, server_name), do: elem(resolve_server(ctx, server_name), 1)
 
   # A declared action is authorized before its remaining fields are
   # validated. Missing or unknown action identity stays a cast error so
@@ -845,13 +786,10 @@ defmodule Sanctum.Dispatch do
          :ok <- Catalog.in_chain_reachability(name, args),
          :ok <- authorize_declared_action(name, ctx, args, true),
          {:ok, cast} <- validate_chain_arguments(name, args),
-         {:ok, target, server} <- in_chain_target(ctx, name, cast),
+         {:ok, target} <- in_chain_target(name, cast),
          {:ok, _resource} <-
            authority_step(ctx.instance, authority, target, hold(ctx, authority, opts)) do
-      # The server row the transition was judged on is the one dispatch
-      # speaks to — one revision per call, never a second read that a
-      # change in between could answer.
-      charged(name, ctx, cast, authority, Keyword.put(opts, :server, server))
+      charged(name, ctx, cast, authority, opts)
     else
       # Recorded with the arguments as the caller sent them.
       {:error, reason} -> refused(opts, args, Refusals.admission(reason))
@@ -860,15 +798,15 @@ defmodule Sanctum.Dispatch do
 
   # A turn's call: the turn's standing at its fence, the in-chain plane,
   # the person's own authorization and the cast, in that order, and then
-  # one of the turn's places, so a refusal of any of them takes none. The
-  # server row the call was judged on is the one dispatch speaks to.
+  # one of the turn's places, so a refusal of any of them takes none. An
+  # outside server's row is read once, by its owner, which judges the call
+  # on it and speaks to that revision.
   defp route(name, ctx, args, opts, :turn) do
     with :ok <- turn_standing(ctx, Keyword.fetch!(opts, :lineage)),
          :ok <- Catalog.in_chain_reachability(name, args),
          :ok <- authorize_declared_action(name, ctx, args, true),
-         {:ok, cast} <- validate_chain_arguments(name, args),
-         {:ok, _target, server} <- in_chain_target(ctx, name, cast) do
-      placed(name, ctx, cast, Keyword.put(opts, :server, server))
+         {:ok, cast} <- validate_chain_arguments(name, args) do
+      placed(name, ctx, cast, opts)
     else
       # Recorded with the arguments as the caller sent them.
       {:error, reason} -> refused(opts, args, Refusals.admission(reason))
@@ -882,7 +820,7 @@ defmodule Sanctum.Dispatch do
              {:ok, cast} <- Operation.cast(meta, args) do
           name
           |> dispatch(ctx, cast, opts)
-          |> discovered(name, cast, ctx, nil)
+          |> discovered(name, cast, nil)
         else
           # Recorded with the arguments as the caller sent them.
           {:error, reason} -> refused(opts, args, Refusals.admission(reason))
@@ -961,7 +899,7 @@ defmodule Sanctum.Dispatch do
         try do
           name
           |> dispatch(ctx, args, dispatch_opts)
-          |> discovered(name, args, ctx, authority)
+          |> discovered(name, args, authority)
         after
           Sanctum.Authority.release_invoke(
             ctx.instance,
@@ -991,7 +929,7 @@ defmodule Sanctum.Dispatch do
         try do
           name
           |> dispatch(ctx, args, opts)
-          |> discovered(name, args, ctx, :turn)
+          |> discovered(name, args, :turn)
         after
           Sanctum.Authority.give_back_turn_place(ctx.instance, turn_id, fence, key)
         end
@@ -1056,7 +994,7 @@ defmodule Sanctum.Dispatch do
     # condition its entry carries, which the server's owner checks.
     condition = for {:server_digest, digest} <- opts, do: {:digest, digest}
 
-    case proxy.resolve(name, ctx, plane, [server: Keyword.get(opts, :server)] ++ condition) do
+    case proxy.resolve(name, ctx, plane, condition) do
       {:ok, target} ->
         admitted(opts, args, fn ->
           result =

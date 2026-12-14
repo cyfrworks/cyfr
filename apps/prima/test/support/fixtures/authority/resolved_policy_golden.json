@@ -28,8 +28,7 @@
             "private_ips": []
           },
           "storage": { "paths": [], "actions": [] },
-          "tools": [],
-          "tool_servers": []
+          "tools": []
         },
         "r:supabase.com.database|dest": {
           "needs": {

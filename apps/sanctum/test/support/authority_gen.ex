@@ -321,9 +321,6 @@ defmodule Sanctum.Test.AuthorityGen do
           ) do
         {:tool, %{tool: tool, action: action}}
       end,
-      gen all(server <- digest(), tool <- string(?a..?z, min_length: 3, max_length: 8)) do
-        {:external_tool, %{server_digest: server, tool: tool}}
-      end,
       constant({:event, %{"progress" => 1}})
     ])
   end
