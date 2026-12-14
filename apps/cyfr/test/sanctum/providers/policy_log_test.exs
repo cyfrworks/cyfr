@@ -36,8 +36,10 @@ defmodule Sanctum.Providers.PolicyLogTest do
       [tool] = MCP.tools()
 
       assert tool.title == "Policy Logs"
+
       assert tool.description ==
                "Query policy consultation logs, one by one or by the request they served"
+
       assert tool.input_schema["properties"]["action"]["enum"] == ["list", "get", "correlate"]
 
       declared =
