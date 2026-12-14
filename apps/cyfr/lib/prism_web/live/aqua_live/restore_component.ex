@@ -5,10 +5,13 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
   @moduledoc """
   The shipped files: what the server brought, and the way back to it. Two
   restores, two confirms — the first reverts edited copies of what ships
-  and keeps what the athanor made; the second also deletes every crew
-  member the athanor made. Neither touches the packs of scrolls, which
-  are kept on the Scrolls group. Either changes what the roster shows, so
-  both are asked of the page (`{:refresh, :agents}`, `{:refresh, :skills}`).
+  and keeps what the athanor made (`aqua.reset` with `all` false); the
+  second also deletes every crew member the athanor made (`all` true).
+  Neither touches the packs of scrolls, which are kept on the Scrolls
+  group. Each is asked in the owner's words with what the owner reads it
+  would take (`ask_reset/3`), and shows what the owner answers it took.
+  Either changes what the roster shows, so both are asked of the page
+  (`{:refresh, :agents}`, `{:refresh, :skills}`).
   """
 
   use PrismWeb, :live_component
@@ -37,40 +40,37 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
   # the page shows both lists rather than a bare "done".
   def handle_event("ask_restore_shipped", _params, socket) do
     {:noreply,
-     PrismWeb.SystemLayer.ask(socket, %{
-       title: "Restore the shipped files?",
-       sentence:
-         "An edited copy of Aqua's own file or of the athanor's rules file, aqua/rules.md, " <>
-           "goes back to what ships with the server. Crew members this athanor made and your " <>
-           "packs of scrolls are kept.",
+     ask_reset(socket, %{"all" => false},
        label: "Restore shipped files",
-       event: "restore_shipped"
-     })}
+       event: "restore_shipped",
+       failed: &put_flash(&1, :error, &2)
+     )}
   end
 
   def handle_event("ask_restore_all", _params, socket) do
     {:noreply,
-     PrismWeb.SystemLayer.ask(socket, %{
-       title: "Remove everything this athanor made?",
-       sentence:
-         "Every edited copy goes back to what shipped, and every crew member this athanor " <>
-           "made is deleted. Your packs of scrolls are kept. This cannot be undone.",
+     ask_reset(socket, %{"all" => true},
        label: "Remove everything",
-       event: "restore_all"
-     })}
+       event: "restore_all",
+       failed: &put_flash(&1, :error, &2)
+     )}
   end
 
-  def handle_event("restore_shipped", _params, socket),
-    do: CyfrWeb.ContextGuard.guard(socket, fn socket -> restore(socket, false) end)
+  def handle_event("restore_shipped", params, socket),
+    do: CyfrWeb.ContextGuard.guard(socket, fn socket -> restore(socket, false, params) end)
 
-  def handle_event("restore_all", _params, socket),
-    do: CyfrWeb.ContextGuard.guard(socket, fn socket -> restore(socket, true) end)
+  def handle_event("restore_all", params, socket),
+    do: CyfrWeb.ContextGuard.guard(socket, fn socket -> restore(socket, true, params) end)
 
   def handle_event("restore_dismiss", _params, socket),
     do: {:noreply, assign(socket, :reset_result, nil)}
 
-  defp restore(socket, all?) do
-    case call_aqua(socket.assigns.context, %{"action" => "reset", "all" => all?}) do
+  # The press carries what its card showed (`shown`): a reset whose files
+  # changed since is refused by its owner with nothing taken.
+  defp restore(socket, all?, params) do
+    args = %{"action" => "reset", "all" => all?, "shown" => params["shown"]}
+
+    case call_aqua(socket.assigns.context, args) do
       {:ok, %{reverted: reverted, kept: kept}} ->
         send(self(), {:refresh, :agents})
         send(self(), {:refresh, :skills})
@@ -79,6 +79,43 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
 
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, "Restore failed: #{error_message(reason)}")}
+    end
+  end
+
+  @doc """
+  Ask the person a reset of `args` (`aqua.reset`'s one selector) on the
+  page's card, in the owner's words: its title, with `opts[:title]` after
+  it when given, and its sentence followed by what the owner reads the
+  reset would take (`Sanctum.Catalog.describe/3`), each detail under its
+  label, so the scope stands on the card before the press. The press
+  sends `opts[:event]` with `opts[:params]` and what the owner bound
+  (its `shown`), so the reset takes no more than the card showed. A reset the owner refuses
+  to describe asks nothing: `opts[:failed]` is handed the socket and the
+  refusal's sentence.
+  """
+  @spec ask_reset(Phoenix.LiveView.Socket.t(), map(), keyword()) :: Phoenix.LiveView.Socket.t()
+  def ask_reset(socket, args, opts) do
+    %{title: title, sentence: sentence, labels: labels} = Sanctum.Catalog.words("aqua.reset")
+
+    case Sanctum.Catalog.describe(socket.assigns.context, "aqua.reset", args) do
+      {:ok, %{details: details, takes: takes}} ->
+        named = if opts[:title], do: "#{title}: #{opts[:title]}?", else: "#{title}?"
+
+        facts =
+          for key <- ["consequences", "keeps"], lines = details[key], lines != nil do
+            "#{labels[key]}: #{Enum.join(List.wrap(lines), "; ")}."
+          end
+
+        PrismWeb.SystemLayer.ask(socket, %{
+          title: named,
+          sentence: Enum.join([sentence | facts], " "),
+          label: Keyword.fetch!(opts, :label),
+          event: Keyword.fetch!(opts, :event),
+          params: Map.merge(Keyword.get(opts, :params, %{}), takes)
+        })
+
+      {:error, reason} ->
+        Keyword.fetch!(opts, :failed).(socket, "Restore failed: #{error_message(reason)}")
     end
   end
 
@@ -92,7 +129,7 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
         id="aqua-restore"
         class="rounded-lg border border-gray-800 bg-gray-900/40 p-4 space-y-3"
       >
-        <div class="flex items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h4 class="text-sm font-medium text-gray-200">Shipped files</h4>
             <p class="text-[11px] text-gray-500">
@@ -138,7 +175,7 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
               {path}
             </code>
           </p>
-          <p :if={not @reset_result.all?} class="text-gray-500">
+          <p class="text-gray-500">
             Kept ({length(@reset_result.kept)}):
             <span :if={@reset_result.kept == []} class="text-gray-600">
               nothing this athanor made
@@ -146,7 +183,7 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
             <code :for={path <- @reset_result.kept} class="font-mono text-gray-300 mr-2">{path}</code>
           </p>
         </div>
-        <div class="border-t border-gray-800 pt-3 flex items-center justify-between gap-3">
+        <div class="border-t border-gray-800 pt-3 flex flex-wrap items-center justify-between gap-3">
           <p class="text-[11px] text-gray-500">
             Or start over: revert every edited copy <em>and</em>
             delete every crew member this athanor made. Your packs of scrolls are kept.

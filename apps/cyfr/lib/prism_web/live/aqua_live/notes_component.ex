@@ -15,6 +15,11 @@ defmodule PrismWeb.AquaLive.NotesComponent do
   the revision the section read, so neither writes over a page Aqua or
   another device wrote since: that one is refused and the section reads
   the page again.
+
+  A read refused is said, never drawn as empty: a pinned page that could
+  not be read offers no editor, and a list that could not be read says
+  so in place of "Nothing kept yet". The list is read a page at a time
+  as `notes.list` answers it, and Show more reads the next.
   """
 
   use PrismWeb, :live_component
@@ -30,9 +35,13 @@ defmodule PrismWeb.AquaLive.NotesComponent do
      |> assign(:pin_max_bytes, Aqua.pin_max_bytes())
      |> assign(:about, "")
      |> assign(:about_note, nil)
+     |> assign(:about_base, nil)
      |> assign(:about_draft, "")
      |> assign(:about_editing?, false)
+     |> assign(:about_unread, nil)
      |> assign(:notes, [])
+     |> assign(:notes_next, nil)
+     |> assign(:notes_unread, nil)
      |> assign(:note_open, nil)}
   end
 
@@ -58,9 +67,20 @@ defmodule PrismWeb.AquaLive.NotesComponent do
   # keyboard and Aqua in a thread go through one gate. The cap is bytes,
   # since the page is read into every turn; the counter here reads the
   # same number the tool refuses over.
+  # The draft is saved against the page it opened with (`about_base`): a
+  # refresh while it is open never moves it, so a save over a page written
+  # since is refused as changed. A page whose read was refused opens no
+  # editor, however the event arrives.
+  def handle_event("about_edit", _params, %{assigns: %{about_unread: unread}} = socket)
+      when is_binary(unread),
+      do: {:noreply, socket}
+
   def handle_event("about_edit", _params, socket) do
     {:noreply,
-     socket |> assign(:about_editing?, true) |> assign(:about_draft, socket.assigns.about)}
+     socket
+     |> assign(:about_editing?, true)
+     |> assign(:about_base, socket.assigns.about_note)
+     |> assign(:about_draft, socket.assigns.about)}
   end
 
   def handle_event("about_cancel", _params, socket),
@@ -71,7 +91,7 @@ defmodule PrismWeb.AquaLive.NotesComponent do
 
   def handle_event("about_save", %{"content" => content}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      case pin(socket, content) do
+      case pin(socket, socket.assigns.about_base, content) do
         {:ok, result} ->
           {:noreply,
            socket
@@ -97,20 +117,31 @@ defmodule PrismWeb.AquaLive.NotesComponent do
      })}
   end
 
+  # Asked in the owner's words (`notes.forget`'s).
   def handle_event("ask_note_forget", %{"name" => name}, socket) do
     {:noreply,
-     PrismWeb.SystemLayer.ask(socket, %{
-       title: "Forget #{name}?",
-       sentence: "The note is gone for everyone here.",
-       label: "Forget note",
-       event: "note_forget",
-       params: %{"name" => name}
-     })}
+     PrismWeb.SystemLayer.ask(
+       socket,
+       PrismWeb.Ops.asked("notes.forget", name)
+       |> Map.merge(%{label: "Forget note", event: "note_forget", params: %{"name" => name}})
+     )}
+  end
+
+  # The next page is asked from where the list ends; a press when no page
+  # lies beyond, a second one after the last page among them, reads nothing.
+  def handle_event("notes_more", _params, %{assigns: %{notes_next: nil}} = socket),
+    do: {:noreply, socket}
+
+  def handle_event("notes_more", _params, socket) do
+    CyfrWeb.ContextGuard.guard(socket, fn socket ->
+      shown = socket.assigns.notes
+      {:noreply, read_notes(socket, shown, List.last(shown).name)}
+    end)
   end
 
   def handle_event("about_remove", _params, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      case pin(socket, "") do
+      case pin(socket, socket.assigns.about_note, "") do
         {:ok, _result} ->
           {:noreply, socket |> load() |> put_flash(:info, "Removed.")}
 
@@ -153,11 +184,11 @@ defmodule PrismWeb.AquaLive.NotesComponent do
     end)
   end
 
-  # The page written over the revision this section read, or over none
-  # when it read no page.
-  defp pin(socket, content) do
+  # The page written over the revision of `read`, the page this section
+  # read, or over none when it read no page.
+  defp pin(socket, read, content) do
     revision =
-      case socket.assigns.about_note do
+      case read do
         %{revision: revision} -> revision
         nil -> 0
       end
@@ -177,21 +208,25 @@ defmodule PrismWeb.AquaLive.NotesComponent do
 
   # The pinned page: what the soul reads first, every turn here. Which
   # page is the athanor's kind (`Aqua.pinned_note_page/1`); its body is
-  # read the way any note is.
+  # read the way any note is. None pinned is an empty page; a read
+  # refused is said, and offers no editor to write over what was not read.
   defp load_about(socket) do
     ctx = socket.assigns.context
 
     case Aqua.pinned_note_page(ctx) do
       {:ok, name} ->
-        note =
+        {note, unread} =
           case call_tool(ctx, "notes/read", %{"name" => name}) do
-            {:ok, %{content: _} = note} -> note
-            _ -> nil
+            {:ok, %{content: _} = note} -> {note, nil}
+            {:error, {:not_found, _what, _name}} -> {nil, nil}
+            {:error, reason} -> {nil, error_message(reason)}
           end
 
         socket
         |> assign(:pinned_name, name)
         |> assign(:about_note, note)
+        |> assign(:about_unread, unread)
+        |> assign(:about_editing?, socket.assigns.about_editing? and is_nil(unread))
         |> assign(:about, (note && note.content) || "")
 
       {:error, _} ->
@@ -199,15 +234,26 @@ defmodule PrismWeb.AquaLive.NotesComponent do
     end
   end
 
-  # The athanor's filed notes; a pinned page is a slot, not a note.
-  defp load_notes(socket) do
-    notes =
-      case call_tool(socket.assigns.context, "notes/list", %{}) do
-        {:ok, %{notes: notes}} -> Enum.reject(notes, &Aqua.note_pinned?(&1.name))
-        _ -> []
-      end
+  # The athanor's filed notes, the first page of them; the owner leaves
+  # the pinned page out (`Aqua.Notes.list/2`).
+  defp load_notes(socket), do: read_notes(socket, [], nil)
 
-    assign(socket, :notes, notes)
+  # One page of notes after `after`, added to `shown`; a page refused
+  # keeps what was shown and says so.
+  defp read_notes(socket, shown, after_) do
+    args = if after_, do: %{"after" => after_}, else: %{}
+
+    case call_tool(socket.assigns.context, "notes/list", args) do
+      {:ok, %{notes: notes} = page} ->
+        assign(socket,
+          notes: shown ++ notes,
+          notes_next: if(page[:more], do: page[:next]),
+          notes_unread: nil
+        )
+
+      {:error, reason} ->
+        assign(socket, notes: shown, notes_unread: error_message(reason))
+    end
   end
 
   defp about_title("about-you"), do: "About you"
@@ -253,7 +299,7 @@ defmodule PrismWeb.AquaLive.NotesComponent do
             </p>
           </div>
           <button
-            :if={not @about_editing? and @pinned_name}
+            :if={not @about_editing? and @pinned_name != nil and is_nil(@about_unread)}
             type="button"
             phx-click="about_edit"
             phx-target={@myself}
@@ -336,7 +382,13 @@ defmodule PrismWeb.AquaLive.NotesComponent do
           :if={not @about_editing? and @about != ""}
           class="whitespace-pre-wrap text-xs text-gray-300 font-sans"
         >{@about}</pre>
-        <p :if={not @about_editing? and @about == ""} class="text-xs text-gray-600">
+        <p :if={@about_unread} id="aqua-about-unread" class="text-xs text-red-400">
+          The page could not be read: {@about_unread}
+        </p>
+        <p
+          :if={not @about_editing? and @about == "" and is_nil(@about_unread)}
+          class="text-xs text-gray-600"
+        >
           Nothing pinned yet.
         </p>
       </section>
@@ -346,13 +398,19 @@ defmodule PrismWeb.AquaLive.NotesComponent do
         :if={@loaded}
         id="aqua-notes"
         class="rounded-lg border border-gray-800 bg-gray-900/40"
-        open={@notes != []}
+        open={@notes != [] or @notes_unread != nil}
       >
         <summary class="cursor-pointer px-4 py-2 text-sm font-medium text-gray-200">
-          Notes <span class="text-xs text-gray-500">({length(@notes)})</span>
+          Notes
+          <span class="text-xs text-gray-500">
+            ({length(@notes)}{if @notes_next, do: "+"})
+          </span>
         </summary>
         <div class="border-t border-gray-800 px-4 py-2 space-y-2">
-          <p :if={@notes == []} class="text-xs text-gray-600">
+          <p :if={@notes_unread} id="aqua-notes-unread" class="text-xs text-red-400">
+            The notes could not be read: {@notes_unread}
+          </p>
+          <p :if={@notes == [] and is_nil(@notes_unread)} class="text-xs text-gray-600">
             Nothing kept yet. Aqua proposes a note when something is worth keeping; you decide.
           </p>
           <ul :if={@notes != []} class="divide-y divide-gray-800/60">
@@ -377,6 +435,16 @@ defmodule PrismWeb.AquaLive.NotesComponent do
               </button>
             </li>
           </ul>
+          <button
+            :if={@notes_next}
+            id="aqua-notes-more"
+            type="button"
+            phx-click="notes_more"
+            phx-target={@myself}
+            class="rounded px-2 py-1 text-xs text-blue-400 hover:bg-gray-800 hover:text-blue-300"
+          >
+            Show more
+          </button>
           <div
             :if={@note_open}
             id="aqua-note-open"
