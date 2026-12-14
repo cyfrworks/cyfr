@@ -409,6 +409,19 @@ defmodule Cyfr.ChainTest do
       assert is_binary(message)
       wait_until(fn -> Sanctum.TestContext.invoke_budget(auth).in_flight == 0 end, 5_000)
       assert %{status: "failed"} = Arca.Repo.get!(Arca.Schemas.Execution, child_id)
+
+      # Its close posted again, as a runner posts a close whose answer was
+      # lost, gives back nothing more: a sibling admitted since keeps its
+      # slot and its charge row.
+      assert {:ok, sibling} = CallerHost.admit_child(host, "#{@target_node}:0.1.0")
+      assert [^child_id, sibling_id] = admitted(host.execution_id)
+      assert {:error, "ended", _fields} = CallerHost.call(child, :fail, %{"outcome" => outcome})
+      assert Sanctum.TestContext.invoke_budget(auth).in_flight == 1
+
+      assert {:ok, [%{holder_execution_id: ^sibling_id}]} =
+               Arca.BudgetReservations.charges(Context.actor(ctx), auth.budget.id)
+
+      assert ^sibling_id = release!(host, sibling)
     end
 
     test "a reagent's emit is answered under the node's authority", %{ctx: ctx} do
