@@ -924,7 +924,7 @@ defmodule Aqua.Providers.Thread do
               required: true,
               min: 0,
               description:
-                "The key's revision as it was read, 0 for a key the thread did not hold"
+                "The key's revision as last answered, 0 for a key the thread did not hold"
             )
           ],
           answers: [written_answer()],
@@ -1020,7 +1020,7 @@ defmodule Aqua.Providers.Thread do
 
   defp attached_answer do
     record("attached", [text("message_id"), list_of("attachments", stored_file())],
-      description: "The files stored under the message, as its send names them"
+      description: "The files stored under the message, by the refs a message names them with"
     )
   end
 

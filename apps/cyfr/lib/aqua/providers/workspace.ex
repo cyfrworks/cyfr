@@ -199,7 +199,7 @@ defmodule Aqua.Providers.Workspace do
               max: Aqua.Crew.title_max()
             ),
             tags_arg(
-              "canvas: the thread's tags, its whole new list, at most #{Aqua.Crew.tags_max()} of at most #{Aqua.Crew.tag_max()} characters each, on one line with no comma; left out, the tags stay, and none clears them"
+              "canvas: the thread's tags, all of them, at most #{Aqua.Crew.tags_max()} of at most #{Aqua.Crew.tag_max()} characters each, on one line with no comma; left out, the tags stay, and none clears them"
             )
           ],
           answers: [named_answer()],

@@ -5617,4 +5617,75 @@ defmodule Aqua.CrewTest do
       assert inspect(result) =~ "outside threads"
     end
   end
+
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what each action answers" do
+    test "every action of crew declares what it answers" do
+      %{operations: operations} = Aqua.Providers.Thread.crew_definition()
+      assert Enum.all?(operations, &match?([_ | _], Prima.Operation.entries(&1)))
+    end
+
+    # A caller shown one action of crew learns of no other from an
+    # argument's or an answer's words.
+    test "a view of one action names no other action in any description" do
+      tool = Aqua.Providers.Thread.crew_definition()
+      actions = Enum.map(tool.operations, & &1.action)
+
+      for action <- actions do
+        view = Prima.Operation.restrict(tool, [action])
+
+        words =
+          [view.input_schema, Map.get(view, :output_schema)]
+          |> descriptions()
+          |> Enum.join(" ")
+          |> String.downcase()
+          |> String.split(~r/[^a-z_]+/)
+
+        named = Enum.filter(actions -- [action], &(&1 in words))
+        assert named == [], "#{action}'s view names #{inspect(named)}"
+      end
+    end
+
+    test "each success is its declared entry", %{ctx: ctx, room: room} do
+      script!([{:probe, self()}, reply("Ready.")])
+      {:ok, %{turn_id: id}} = Runner.send_message(ctx, room.id, "start", :no_chat, [])
+      assert_receive {:scripted_probe, worker, _}, 30_000
+      {:ok, turn} = Tape.turn(ctx, id)
+
+      lineage = %{"thread_id" => room.id, "turn_id" => turn.id, "fence" => turn.fence}
+      crew = &Aqua.Providers.Thread.handle("crew", ctx, Map.merge(lineage, &1))
+      held = &Prima.Test.Answers.assert_answer(Aqua.Providers.Thread, "crew", &1, &2, &3)
+
+      held.("list", "members", crew.(%{"action" => "list"}))
+      held.("ask", "asked", crew.(%{"action" => "ask", "member" => "planner", "task" => "one"}))
+
+      # With files, the answer says how many went: none, from a line of none.
+      assert %{files: 0} =
+               held.(
+                 "ask",
+                 "asked",
+                 crew.(%{
+                   "action" => "ask",
+                   "member" => "planner",
+                   "task" => "two",
+                   "files" => true
+                 })
+               )
+
+      send(worker, :continue)
+      await_status(ctx, id, "completed")
+    end
+  end
+
+  # Every description a schema holds, at any depth.
+  defp descriptions(%{} = schema) do
+    Enum.flat_map(schema, fn
+      {"description", text} when is_binary(text) -> [text]
+      {_key, value} -> descriptions(value)
+    end)
+  end
+
+  defp descriptions(list) when is_list(list), do: Enum.flat_map(list, &descriptions/1)
+  defp descriptions(_other), do: []
 end

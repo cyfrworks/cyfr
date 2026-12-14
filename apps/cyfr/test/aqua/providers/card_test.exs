@@ -1573,4 +1573,145 @@ defmodule Aqua.Providers.CardTest do
       assert named(ctx, running!(ctx, room)) == "t:acme.board:3.1.0"
     end
   end
+
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what each action answers" do
+    test "every action of card declares what it answers" do
+      [tool] = Card.tools()
+      assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
+    end
+
+    # A caller shown one action of card learns of no other from the words
+    # of its arguments and answers.
+    test "a view of one action names no other action in any description" do
+      [tool] = Card.tools()
+      actions = Enum.map(tool.operations, & &1.action)
+
+      for action <- actions do
+        view = Prima.Operation.restrict(tool, [action])
+
+        words =
+          [view.input_schema, Map.get(view, :output_schema)]
+          |> descriptions()
+          |> Enum.join(" ")
+          |> String.downcase()
+          |> String.split(~r/[^a-z_]+/)
+
+        assert Enum.filter(actions -- [action], &(&1 in words)) == [], action
+      end
+    end
+
+    test "each success in the person's own thread is its declared entry, and a read names " <>
+           "the threads its answer carries",
+         %{ctx: ctx, room: room} do
+      held = &Prima.Test.Answers.assert_answer(Card, "card", &1, &2, &3)
+      turn = running!(ctx, room)
+
+      %{cards: [%{key: group}, %{key: inner}, %{key: asks}, %{key: plain}]} =
+        held.(
+          "put",
+          "cards",
+          put(ctx, turn, [
+            %{"as" => "g", "title" => "Group", "kind" => "group"},
+            %{"title" => "Inside", "inside" => "g", "mark" => "done"},
+            %{"title" => "Which?", "asks" => "one", "choices" => ["A", "B"]},
+            %{"title" => "With params", "params" => %{"column" => "new"}}
+          ])
+        )
+
+      %{card: %{id: asks_id}} = card!(ctx, room.id, asks)
+      person_request!(ctx, room, "call the hall", asks_id)
+
+      for key <- [group, inner, asks, plain],
+          do: held.("read", "card", read(ctx, turn, %{"card" => key}))
+
+      held.("read", "page", read(ctx, turn))
+      held.("read", "page", read(ctx, turn, %{"closed" => true}))
+
+      %{card: %{id: plain_id, revision: base}} = card!(ctx, room.id, plain)
+
+      held.(
+        "act",
+        "acts",
+        act(framed(ctx, room.id), [
+          %{
+            "card" => plain_id,
+            "act" => "change",
+            "set" => %{"params" => %{"column" => "doing"}},
+            "base" => base
+          }
+        ])
+      )
+
+      held.("read", "card", read(ctx, turn, %{"card" => plain}))
+
+      # A read's threads are read from its real answer, a native term.
+      [tool] = Card.tools()
+      operation = Enum.find(tool.operations, &(&1.action == "read"))
+      result = read(ctx, turn, %{"card" => asks})
+      {:ok, %{read_threads: carried}} = result
+      assert room.id in carried
+      assert Prima.Operation.read_threads(operation, actor(ctx), result) == Enum.sort(carried)
+    end
+
+    test "a read of a workspace thread from a daily thread's turn is a page that names that thread",
+         %{ctx: ctx, room: daily} do
+      work = workspace!(ctx, daily)
+      [_] = cards!(ctx, work, [%{"title" => "Menu"}])
+      turn = running!(ctx, daily)
+
+      result = read(ctx, turn, %{"thread" => work.id})
+      Prima.Test.Answers.assert_answer(Card, "card", "read", "page", result)
+
+      [tool] = Card.tools()
+      operation = Enum.find(tool.operations, &(&1.action == "read"))
+      assert Prima.Operation.read_threads(operation, actor(ctx), result) == [work.id]
+    end
+
+    test "each success in a shared thread is its declared entry" do
+      held = &Prima.Test.Answers.assert_answer(Card, "card", &1, &2, &3)
+      reader = Cyfr.Test.ShareFixtures.person!("Rae")
+      me = %{reader.ctx | origin: :interactive}
+      {:ok, thread} = Sanctum.SharedThreads.create(Instances.a(), reader.user.id, "Plans")
+      {:ok, own} = Arca.Test.Days.thread(actor(me))
+      turn = lineage(running!(me, own))
+      shared = fn args -> card(me, Map.merge(turn, args)) end
+
+      %{cards: [%{key: key}, _done]} =
+        held.(
+          "put",
+          "cards",
+          shared.(%{
+            "action" => "put",
+            "thread" => thread.id,
+            "cards" => [
+              %{"title" => "Book the hall", "params" => %{"seats" => 40}},
+              %{"title" => "Done one", "mark" => "done"}
+            ]
+          })
+        )
+
+      held.("read", "shared_page", shared.(%{"action" => "read", "thread" => thread.id}))
+
+      held.(
+        "read",
+        "shared_page",
+        shared.(%{"action" => "read", "thread" => thread.id, "closed" => true})
+      )
+
+      held.("read", "card", shared.(%{"action" => "read", "thread" => thread.id, "card" => key}))
+    end
+  end
+
+  # Every description a schema holds, at any depth.
+  defp descriptions(%{} = schema) do
+    Enum.flat_map(schema, fn
+      {"description", text} when is_binary(text) -> [text]
+      {_key, value} -> descriptions(value)
+    end)
+  end
+
+  defp descriptions(list) when is_list(list), do: Enum.flat_map(list, &descriptions/1)
+  defp descriptions(_value), do: []
 end

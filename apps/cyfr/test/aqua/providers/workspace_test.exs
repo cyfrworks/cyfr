@@ -2227,4 +2227,84 @@ defmodule Aqua.Providers.WorkspaceTest do
       refute inspect(results) =~ "DM-work-8731", thread_id
     end
   end
+
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what each action answers" do
+    test "every action of workspace declares what it answers" do
+      [tool] = Workspace.tools()
+      assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
+    end
+
+    # A caller shown one action of workspace learns of no other from the
+    # words of its arguments and answers.
+    test "a view of one action names no other action in any description" do
+      [tool] = Workspace.tools()
+      actions = Enum.map(tool.operations, & &1.action)
+
+      for action <- actions do
+        view = Prima.Operation.restrict(tool, [action])
+
+        words =
+          [view.input_schema, Map.get(view, :output_schema)]
+          |> descriptions()
+          |> Enum.join(" ")
+          |> String.downcase()
+          |> String.split(~r/[^a-z_]+/)
+
+        assert Enum.filter(actions -- [action], &(&1 in words)) == [], action
+      end
+    end
+
+    test "each success is its declared entry", %{ctx: ctx, daily: daily} do
+      held = &Prima.Test.Answers.assert_answer(Workspace, "workspace", &1, &2, &3)
+
+      opened = held.("open", "opened", open(ctx, daily, %{}))
+      workspace = thread(ctx, opened.workspace)
+
+      held.(
+        "open",
+        "opened",
+        open(ctx, daily, %{"title" => nil, "workspace" => workspace.id, "ask" => "and more"})
+      )
+
+      held.("list", "workspaces", Workspace.handle("workspace", ctx, %{"action" => "list"}))
+
+      held.(
+        "canvas",
+        "named",
+        name(ctx, lineage_of(turn!(ctx, daily.id)), %{
+          "workspace" => workspace.id,
+          "title" => "Moon notes"
+        })
+      )
+
+      at_work = running!(ctx, work!(ctx, workspace))
+
+      held.(
+        "report",
+        "reported",
+        Workspace.handle(
+          "workspace",
+          Sanctum.Context.enter_guest(ctx),
+          Map.merge(lineage_of(at_work), %{
+            "action" => "report",
+            "outcome" => "done",
+            "summary" => "Written."
+          })
+        )
+      )
+    end
+  end
+
+  # Every description a schema holds, at any depth.
+  defp descriptions(%{} = schema) do
+    Enum.flat_map(schema, fn
+      {"description", text} when is_binary(text) -> [text]
+      {_key, value} -> descriptions(value)
+    end)
+  end
+
+  defp descriptions(list) when is_list(list), do: Enum.flat_map(list, &descriptions/1)
+  defp descriptions(_value), do: []
 end

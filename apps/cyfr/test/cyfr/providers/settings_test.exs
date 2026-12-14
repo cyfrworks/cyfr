@@ -153,4 +153,76 @@ defmodule Cyfr.Providers.SettingsTest do
     assert {:ok, %{revision: ^read, settings: settings}} = call(admin, %{"action" => "list"})
     refute Enum.any?(settings, &(&1.key == "log_level"))
   end
+
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what each action answers" do
+    test "every action of settings declares what it answers" do
+      [tool] = Cyfr.Providers.Settings.tools()
+      assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
+    end
+
+    # A caller shown one action of settings learns of no other from the
+    # words of its arguments and answers.
+    test "a view of one action names no other action in any description" do
+      [tool] = Cyfr.Providers.Settings.tools()
+      actions = Enum.map(tool.operations, & &1.action)
+
+      for action <- actions do
+        view = Prima.Operation.restrict(tool, [action])
+        words = described_words([view.input_schema, Map.get(view, :output_schema)])
+        assert Enum.filter(actions -- [action], &(&1 in words)) == [], action
+      end
+    end
+
+    test "each success is its declared entry", %{admin: admin} do
+      held = &Prima.Test.Answers.assert_answer(Cyfr.Providers.Settings, "settings", &1, &2, &3)
+
+      %{revision: read} = held.("list", "listing", call(admin, %{"action" => "list"}))
+
+      %{revision: set} =
+        held.(
+          "set",
+          "setting",
+          call(admin, %{
+            "action" => "set",
+            "key" => "frame_invocation_max",
+            "value" => "240",
+            "revision" => read
+          })
+        )
+
+      # A setting an administrator's row sets lists its revision, writer
+      # and time.
+      %{settings: settings} = held.("list", "listing", call(admin, %{"action" => "list"}))
+
+      assert %{source: "administrator", revision: row} =
+               Enum.find(settings, &(&1.key == "frame_invocation_max"))
+
+      assert is_integer(row)
+
+      held.(
+        "reset",
+        "setting",
+        call(admin, %{"action" => "reset", "key" => "frame_invocation_max", "revision" => set})
+      )
+    end
+  end
+
+  # Every description a schema holds, at any depth, as its words.
+  defp described_words(schemas) do
+    schemas
+    |> descriptions()
+    |> Enum.join(" ")
+    |> String.downcase()
+    |> String.split(~r/[^a-z_]+/, trim: true)
+  end
+
+  defp descriptions(%{} = map) do
+    own = if is_binary(map["description"]), do: [map["description"]], else: []
+    own ++ Enum.flat_map(Map.values(map), &descriptions/1)
+  end
+
+  defp descriptions(list) when is_list(list), do: Enum.flat_map(list, &descriptions/1)
+  defp descriptions(_other), do: []
 end

@@ -2418,6 +2418,197 @@ defmodule Aqua.Providers.ThreadTest do
     end
   end
 
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what each action answers" do
+    defp held(action, entry, result),
+      do: Prima.Test.Answers.assert_answer(Tool, "thread", action, entry, result)
+
+    defp operation(action), do: Enum.find(Tool.definition().operations, &(&1.action == action))
+
+    # Every description a schema carries, at any depth: never a property's
+    # name, which is no description.
+    defp descriptions(%{} = schema) do
+      Enum.flat_map(schema, fn
+        {"description", text} when is_binary(text) -> [text]
+        {_key, value} -> descriptions(value)
+      end)
+    end
+
+    defp descriptions(list) when is_list(list), do: Enum.flat_map(list, &descriptions/1)
+    defp descriptions(_value), do: []
+
+    # A person of their own, working in their own filled athanor, whose
+    # sends start turns that stop with the test.
+    defp person_ctx(ctx) do
+      {ctx, user} = Sanctum.TestContext.person!(ctx)
+      ctx = %{ctx | athanor_id: Sanctum.Test.People.athanor!(user).id}
+      Sanctum.TestContext.ready!(ctx.athanor_id)
+      Cyfr.Test.Sandbox.stop_work_on_exit()
+      ctx
+    end
+
+    test "every action of thread declares what it answers" do
+      assert Enum.all?(
+               Tool.definition().operations,
+               &match?([_ | _], Prima.Operation.entries(&1))
+             )
+    end
+
+    # A caller shown one action of thread learns of no other from the
+    # words of its arguments and answers.
+    test "a view of one action names no other action in any description" do
+      tool = Tool.definition()
+      actions = Enum.map(tool.operations, & &1.action)
+
+      named =
+        for action <- actions,
+            view = Prima.Operation.restrict(tool, [action]),
+            words =
+              [view.input_schema, Map.get(view, :output_schema)]
+              |> descriptions()
+              |> Enum.join(" ")
+              |> String.downcase()
+              |> String.split(~r/[^a-z_]+/),
+            others = Enum.filter(actions -- [action], &(&1 in words)),
+            others != [],
+            into: %{},
+            do: {action, others}
+
+      assert named == %{}
+    end
+
+    test "the person's own actions answer their entries", %{ctx: ctx} do
+      ctx = person_ctx(ctx)
+      actor = Sanctum.Context.actor(ctx)
+
+      today = held("today", "thread", call(ctx, %{"action" => "today"}))
+      held("list", "threads", call(ctx, %{"action" => "list"}))
+      held("get", "thread", call(ctx, %{"action" => "get", "thread" => today.id}))
+
+      message_id = Prima.UUID7.generate_id("msg")
+
+      %{attachments: [ref]} =
+        held("attach", "attached", attach(ctx, today, message_id, "bytes"))
+
+      held(
+        "send",
+        "accepted",
+        call(ctx, %{
+          "action" => "send",
+          "thread" => today.id,
+          "message" => "with a file",
+          "id" => message_id,
+          "attachments" => [ref]
+        })
+      )
+
+      unsent = Prima.UUID7.generate_id("msg")
+      {:ok, _} = attach(ctx, today, unsent, "unsent")
+      held("discard", "discarded", discard(ctx, today, unsent))
+
+      held("events", "messages", call(ctx, %{"action" => "events", "thread" => today.id}))
+      held("search", "results", call(ctx, %{"action" => "search", "q" => "with a file"}))
+
+      moon = workspace!(ctx, "Moon report")
+      say!(ctx, moon, "the moon tonight")
+      held("search", "results", call(ctx, %{"action" => "search", "q" => "moon tonight"}))
+
+      held(
+        "tags",
+        "thread",
+        call(ctx, %{"action" => "tags", "thread" => moon.id, "tags" => ["moon"]})
+      )
+
+      held("archive", "archived", call(ctx, %{"action" => "archive", "thread" => moon.id}))
+
+      {:ok, past} = Arca.Test.Days.thread(actor)
+      say!(ctx, past, "bye")
+
+      %{threads: threads, readers: readers, working: working} =
+        held("deletion", "deletion", call(ctx, %{"action" => "deletion", "thread" => past.id}))
+
+      held(
+        "delete",
+        "deleted",
+        call(
+          ctx,
+          deleting(
+            past.id,
+            Enum.map(threads, & &1.id),
+            Enum.map(readers, & &1.id),
+            Enum.map(working, & &1.id)
+          )
+        )
+      )
+    end
+
+    test "a stop answers that it stopped", %{ctx: ctx} do
+      ctx = person_ctx(ctx)
+      {:ok, today} = Aqua.Day.current(ctx)
+      held("stop", "stopped", call(ctx, %{"action" => "stop", "thread" => today.id}))
+    end
+
+    test "a crew member's thread, archived, answers it retired", %{ctx: ctx, thread: room} do
+      {:ok, planner} = Threads.crew_thread(Sanctum.Context.actor(ctx), room.id, "planner")
+      held("archive", "retired", call(ctx, %{"action" => "archive", "thread" => planner.id}))
+    end
+
+    test "a paste aloud answers its lines", %{ctx: ctx} do
+      test_path = Path.join(System.tmp_dir!(), "thread_tool_answers_#{:rand.uniform(1_000_000)}")
+      original = Application.get_env(:arca, :test_storage)
+      Application.put_env(:arca, :test_storage, {:local, test_path})
+
+      on_exit(fn ->
+        File.rm_rf!(test_path)
+
+        if original,
+          do: Application.put_env(:arca, :test_storage, original),
+          else: Application.delete_env(:arca, :test_storage)
+      end)
+
+      {ctx, user} = Sanctum.TestContext.person!(ctx)
+      ctx = %{ctx | athanor_id: Sanctum.Test.People.athanor!(user).id}
+      {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
+      {:ok, shared} = Sanctum.SharedThreads.create(Instances.a(), ctx.user_id, "Trip")
+      mine = mine!(ctx, thread, "hi", nil)
+
+      held("aloud", "pasted", call(ctx, pasting(thread, shared, [mine], "pst_answers")))
+    end
+
+    test "a turn's post, read and search answer their entries, naming the threads they carry",
+         %{ctx: ctx, thread: daily} do
+      actor = Sanctum.Context.actor(ctx)
+      work = workspace!(ctx, "Fares")
+      say!(ctx, work, "fares rise on Monday")
+      turn = running!(ctx, daily)
+
+      held("post", "posted", post(ctx, turn, %{"text" => "The moon tonight."}))
+
+      read = in_turn(ctx, turn, %{"action" => "events", "thread" => work.id})
+      %{read_threads: joined} = held("events", "turn_messages", read)
+      assert joined != []
+      assert Prima.Operation.read_threads(operation("events"), actor, read) == joined
+
+      found = in_turn(ctx, turn, %{"action" => "search", "q" => "fares rise"})
+      %{read_threads: carried} = held("search", "turn_results", found)
+      assert carried != []
+      assert Prima.Operation.read_threads(operation("search"), actor, found) == carried
+    end
+
+    # A receipt reads only what its entry requires: handed the least
+    # answer, the card says what was done.
+    test "the receipts of a paste and a delete read their least answers", %{ctx: ctx} do
+      for {action, entry, receipt} <- [
+            {"aloud", "pasted", &Tool.described_aloud/3},
+            {"delete", "deleted", &Tool.described_delete/3}
+          ] do
+        least = Prima.Operation.example_answer(operation(action), entry, :least)
+        assert {:ok, %{details: %{}, kept: %{}}} = receipt.(ctx, %{}, least)
+      end
+    end
+  end
+
   defp empty_dir?(ctx, thread, {name, :dir}) do
     case Arca.list_typed(Sanctum.Context.actor(ctx), ["threads", thread.id, name]) do
       {:ok, []} -> true

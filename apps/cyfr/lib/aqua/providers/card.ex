@@ -181,7 +181,7 @@ defmodule Aqua.Providers.Card do
            ),
            Arg.new("base", :integer,
              min: 0,
-             description: "change: the card's revision the page read when the edit began"
+             description: "change: the card's revision the page had when the edit began"
            ),
            Arg.new(
              "set",
