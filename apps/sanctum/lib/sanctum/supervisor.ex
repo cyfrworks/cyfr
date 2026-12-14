@@ -34,7 +34,9 @@ defmodule Sanctum.Supervisor do
         # brutal-kill cancel/timeout paths). Each restarts on its own: a
         # guard takes the table back and watches again every slot it holds,
         # and a keeper is named the table's heir again by the guard, so the
-        # slots are lost only when both end together.
+        # slots are lost only when the guard ends while no living keeper is
+        # its heir: both ending together, or the guard ending before it read
+        # a new keeper's request (`Sanctum.Authority.BudgetCounter`).
         Sanctum.Authority.BudgetCounter,
         Sanctum.Authority.BudgetGuard,
         # OAuth refresh single-flight (see `Sanctum.OAuth.RefreshLock`):

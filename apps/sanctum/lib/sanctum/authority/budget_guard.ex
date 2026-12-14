@@ -30,11 +30,14 @@ defmodule Sanctum.Authority.BudgetGuard do
   (`Sanctum.Authority.BudgetCounter`), each row naming its holder and
   charge, and a budget's count is the number of its rows. The guard owns
   the table while it runs and is the one process that writes it, a mark
-  included (`charge_written/3`). A guard that
-  starts again takes the table back and monitors every holder it finds there, so a restart loses
-  no slot, no monitor and no count: a holder still alive keeps its slot
-  until it is released or the holder dies, and one that died while no
-  guard ran is given back, slot and charge, as the new guard starts. A
+  included (`charge_written/3`). A guard that ends while a living keeper
+  is its heir leaves the table with that keeper, and one that starts again
+  takes it back and monitors every holder it finds there, so such a
+  restart loses no slot, no monitor and no count: a holder still alive
+  keeps its slot until it is released or the holder dies, and one that
+  died while no guard ran is given back, slot and charge, as the new guard
+  starts. A guard that ends while no living keeper is its heir takes the
+  table with it (`Sanctum.Authority.BudgetCounter`). A
   guard that is not running hands out no slot, so none is ever taken
   unwatched. The root's reservation and its charge rows
   (`Sanctum.Authority.take_charge/5`) are the authority on what is in

@@ -7,8 +7,7 @@ defmodule Opus.CallDocumentTest do
   the caller to the reagent's typed parameters: its JSON numbers and
   nulls are never put through the signer's canonical encoding, which
   refuses both, and the bytes the runner reads are the bytes the
-  assignment signs. A run that keeps a retained form of its input keeps
-  that form, while its reagent receives the call as it was sent.
+  assignment signs.
 
   The guest is the suite's `echo` reagent, whose `api#echo` answers its
   arguments as it received them (`Cyfr.Test.Guests`).
