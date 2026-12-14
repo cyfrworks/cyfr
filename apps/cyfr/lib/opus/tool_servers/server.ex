@@ -758,15 +758,38 @@ defmodule Opus.ToolServers.Server do
   # The listing is the upstream's words as much as a result is, and is
   # stored, answered and drawn: each page is masked as a tool call's result
   # is, as it is read (`http_list_page/3`), and the whole is then taken in as
-  # every server's is (`Opus.Programs.Mcp.list_tools/4`).
+  # every server's is (`Opus.Programs.Mcp.list_tools/4`). A modern peer's
+  # tool whose `x-mcp-header` marks MCP does not allow (`marks/1`) is left
+  # out of it, as MCP requires of an HTTP client, so the server's other
+  # tools stay usable.
   defp send_tools_list(state) do
     case Mcp.list_tools(state, state.name, &http_list_page/3, state.timeout_ms) do
-      {:ok, tools, state} -> {:ok, tools, state}
+      {:ok, tools, state} -> {:ok, admitted(tools, state), state}
       {:error, sentence, _state} -> {:error, {:failed, sentence}}
       {:legacy, state} -> {:legacy, state}
       {:error, reason} -> {:error, reason}
     end
   end
+
+  defp admitted(tools, %{era: :modern} = state), do: Enum.filter(tools, &admitted?(&1, state))
+  defp admitted(tools, _state), do: tools
+
+  defp admitted?(%{"inputSchema" => %{} = schema} = tool, state) do
+    case marks(schema) do
+      {:ok, _marks} ->
+        true
+
+      {:invalid, why} ->
+        Logger.warning(
+          "[Opus.ToolServers.Server] #{state.name} lists the tool #{inspect(tool["name"])}, " <>
+            "left out: #{why}"
+        )
+
+        false
+    end
+  end
+
+  defp admitted?(_tool, _state), do: true
 
   # One page of the listing, its request waiting `wait_ms`, what is left of
   # the listing's limit; the state it hands on keeps its own timeout. Its

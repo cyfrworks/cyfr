@@ -1112,5 +1112,37 @@ defmodule Opus.ToolServers.ServerEraTest do
 
       assert headers[Protocol.protocol_version_header()] == Protocol.version()
     end
+
+    test "a modern peer's tool whose marks MCP does not allow is left out of its listing, " <>
+           "saying which and why, and its other tools stay",
+         %{stub: stub, url: url} do
+      region = %{"type" => "string", "x-mcp-header" => "Region"}
+
+      listing = [
+        search(%{"region" => region}),
+        %{search(%{"region" => %{region | "type" => "number"}}) | "name" => "numbered"},
+        %{search(%{"regions" => %{"type" => "array", "items" => region}}) | "name" => "listed"},
+        %{"name" => "plain", "inputSchema" => %{"type" => "object"}}
+      ]
+
+      mirroring_peer(stub, self(), :modern, listing)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert {_pid, {:ok, tools}} = connect(url, "excluding-peer")
+          assert Enum.map(tools, & &1["name"]) == ["search", "plain"]
+        end)
+
+      assert log =~ ~s(excluding-peer lists the tool "numbered", left out: region is marked)
+      assert log =~ ~s(excluding-peer lists the tool "listed", left out: items at regions holds)
+    end
+
+    test "a peer of the older era, which mirrors nothing, keeps every tool it lists",
+         %{stub: stub, url: url} do
+      numbered = search(%{"region" => %{"type" => "number", "x-mcp-header" => "Region"}})
+      mirroring_peer(stub, self(), :legacy, [numbered])
+
+      assert {_pid, {:ok, [^numbered]}} = connect(url, "older-keeping-peer")
+    end
   end
 end
