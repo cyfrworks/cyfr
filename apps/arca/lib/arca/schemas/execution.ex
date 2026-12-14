@@ -175,6 +175,10 @@ defmodule Arca.Schemas.Execution do
     |> validate_function()
     |> validate_child_key()
     |> validate_caller(attrs)
+    # The primary key and the composite key beside it, under the index
+    # names SQLite reports: an id another row has is refused by name.
+    |> unique_constraint(:id, name: :executions_id_index)
+    |> unique_constraint(:id, name: :executions_id_athanor_id_index)
   end
 
   # A caller is stored as its text, and only a text that names one: `any`

@@ -1661,6 +1661,12 @@ defmodule Prima.Refusal do
     do: {:unavailable, "The payload this needs is no longer retained"}
 
   defp row(:not_cancellable), do: {:conflict, "The execution can no longer be cancelled"}
+
+  # A root admitted under an id its caller minted, which another run's row
+  # already has: nothing was admitted.
+  defp row(:execution_id_taken),
+    do: {:conflict, "Another run already has this run's id — nothing was started"}
+
   defp row(:replayed), do: {:conflict, "This call was already answered"}
 
   defp row({:slot_refused, sentence}) when is_binary(sentence), do: {:conflict, sentence}

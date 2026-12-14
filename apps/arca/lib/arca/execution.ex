@@ -74,15 +74,20 @@ defmodule Arca.Execution do
   end
 
   # An insert that lost the child-key race answers by name, so the caller
-  # reads the winner instead of a changeset.
-  defp duplicate_child_key({:error, %Ecto.Changeset{errors: errors} = changeset}) do
-    case Keyword.get(errors, :child_key) do
-      {_message, [constraint: :unique, constraint_name: _name]} -> {:error, :duplicate_child_key}
-      _other -> {:error, changeset}
+  # reads the winner instead of a changeset; one naming an id another row
+  # has answers by name too, having written nothing.
+  defp taken({:error, %Ecto.Changeset{errors: errors} = changeset}) do
+    cond do
+      unique?(errors, :child_key) -> {:error, :duplicate_child_key}
+      unique?(errors, :id) -> {:error, :execution_id_taken}
+      true -> {:error, changeset}
     end
   end
 
-  defp duplicate_child_key(other), do: other
+  defp taken(other), do: other
+
+  defp unique?(errors, field),
+    do: match?({_message, [constraint: :unique, constraint_name: _name]}, errors[field])
 
   @doc """
   Whether `reason` is the refusal of one of `admit/3`'s barriers: an
@@ -90,8 +95,9 @@ defmodule Arca.Execution do
   claimed, a grant whose athanor no longer stands at its generation, an
   admission that named no grant, a server that no longer holds its
   slot when the admission checks it in its own transaction (`:not_owner`),
-  or a visit's share that no longer admits its visitor
-  (`:share_not_admitted`) or whose set cap is reached (`:connection_cap`).
+  a visit's share that no longer admits its visitor
+  (`:share_not_admitted`) or whose set cap is reached (`:connection_cap`),
+  or an id another row already has (`:execution_id_taken`).
   """
   @spec barrier_refusal?(term()) :: boolean()
   def barrier_refusal?(reason),
@@ -105,7 +111,8 @@ defmodule Arca.Execution do
         :missing_grant,
         :not_owner,
         :share_not_admitted,
-        :connection_cap
+        :connection_cap,
+        :execution_id_taken
       ]
 
   @doc """
@@ -219,7 +226,8 @@ defmodule Arca.Execution do
   (`barrier_refusal?/1`) writes nothing, and neither does a row whose
   `child_key` another child of the same parent already carries:
   `{:error, :duplicate_child_key}`, for the caller to answer with that
-  child (`child_by_key/3`). A closed opening holds no slot and is refused
+  child (`child_by_key/3`), nor a row whose id another row already has,
+  refused `{:error, :execution_id_taken}` as a barrier is. A closed opening holds no slot and is refused
   `{:error, :not_owner}` the same way; one that closes after that check
   is `{:error, :instance_closed}`.
   """
@@ -395,7 +403,7 @@ defmodule Arca.Execution do
         attempt: attempt
       }
     end)
-    |> duplicate_child_key()
+    |> taken()
   end
 
   # One use of a visit's share, under its caps, or the admission's

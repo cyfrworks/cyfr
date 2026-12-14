@@ -249,6 +249,26 @@ defmodule Arca.ExecutionTest do
       assert {:error, {:invalid, %{origin: _}}} = admit_origin(%{origin: "batch"})
     end
 
+    test "a row under an id another row has is refused by name, as a barrier is, that row as it was" do
+      {:ok, %{execution: first}} = admit_origin(%{origin: :programmatic})
+      row = Arca.Repo.get!(Row, first.id)
+
+      assert {:error, :execution_id_taken} =
+               admit_origin(%{id: first.id, origin: :webhook, reference: "r:local.other:1.0.0"})
+
+      assert Execution.barrier_refusal?(:execution_id_taken)
+      assert Arca.Repo.get!(Row, first.id) == row
+
+      assert [%{attempt: attempt}] =
+               Arca.Repo.all(
+                 Ecto.Query.from(a in Arca.Schemas.ExecutionAttempt,
+                   where: a.execution_id == ^first.id
+                 )
+               )
+
+      assert attempt == row.current_attempt
+    end
+
     test "a child of a parent that records no origin is refused, with nothing written" do
       {:ok, %{execution: parent}} = admit_origin(%{origin: :webhook})
 

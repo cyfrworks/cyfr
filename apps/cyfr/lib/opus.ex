@@ -151,8 +151,8 @@ defmodule Opus do
 
   The other options it accepts: `:execution_id`, the run's id when its
   caller minted it ahead (a turn's step, a schedule's fire, a feed, a
-  stream), which the store's unique index rejects when another row has
-  it; `:aqua`, a run
+  stream), refused `{:error, :execution_id_taken}` with nothing admitted
+  when another run's row has it; `:aqua`, a run
   Aqua starts outside a turn; `:caller`, the tincture or webhook its
   ingress names (`Opus.Record.new/4`); `:class` (`:background`, the
   execution slot's class); `:occurrence_id` and `:schedule_id`, a
@@ -284,8 +284,8 @@ defmodule Opus do
   not name the tincture is `{:error, :key_tool_not_named}`, as at
   `run_root/4`.
 
-  It accepts `:execution_id` (a frame's invoke names its run, which the
-  store's unique index rejects when another row has it), `:caller` (the
+  It accepts `:execution_id` (a frame's invoke names its run, refused as
+  `run_root/4` refuses one another run's row has), `:caller` (the
   tincture), and a
   visit's `:visitor_id` and `:share_use`, the use of its share the store
   counts (`Arca.Execution.admit/3`). Any other option is refused with an
