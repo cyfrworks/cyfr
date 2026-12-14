@@ -393,6 +393,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/codex/cmd/call_test.go", ~w(operations)},
       {"apps/codex/internal/ops/contract_test.go", ~w(operations)},
       {"apps/codex/internal/ops/field_test.go", ~w(operations)},
+      {"apps/codex/internal/prompt/fetch_test.go", ~w(operations)},
       {"apps/codex/internal/shell/shell_test.go", ~w(operations)},
       {"apps/cyfr/test/emissary/operation_contract_test.exs", ~w(operations)},
       {"apps/cyfr/test/sanctum/gate/answer_views_test.exs", ~w(operations)}
