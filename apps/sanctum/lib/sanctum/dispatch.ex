@@ -462,11 +462,10 @@ defmodule Sanctum.Dispatch do
   # (`Prima.MCP.Message.tool/1`), the shape the operation's callers read.
   # The chain keeps internal actions through the same two questions
   # `call_in_chain/5` asks per call (the :in_chain plane and the chain
-  # authority's tool grants), and no outside `server:tool` entry, which no
-  # authority grants. Per-call enforcement stays with the gate; this keeps
-  # the catalogue from advertising what a call would be denied, and a
-  # chain's listing from carrying an outside server's untrusted
-  # descriptions. A turn's entry takes no listing (`turn_takes/2`).
+  # authority's tool grants); the handler lists no outside server's tool
+  # on the guest plane, which no authority grants. Per-call enforcement
+  # stays with the gate; this keeps the catalogue from advertising what a
+  # call would be denied. A turn's entry takes no listing (`turn_takes/2`).
   defp discovered(
          {:admitted, {:ok, %{tools: tools} = listing}, meta, elapsed},
          "tools",
@@ -494,7 +493,6 @@ defmodule Sanctum.Dispatch do
 
   defp granted_tools(tools, authority) do
     tools
-    |> Enum.reject(&String.contains?(&1.name, ":"))
     |> Enum.map(&prune_to_granted(&1, authority))
     |> Enum.reject(&is_nil/1)
   end

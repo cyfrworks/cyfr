@@ -7,6 +7,8 @@ defmodule Sanctum.Gate.ProviderTest.ChainPort do
   # chain's grant names and whose `write` it does not; `ungranted`, which
   # no grant names; and `theirs`, whose row another athanor holds, so the
   # caller's actor reads none, though a grant names that row's digest.
+  # Each read of the servers' listings is told to the process registered
+  # as `Sanctum.Gate.ProviderTest.Listener`, when one is.
   @behaviour Sanctum.Proxy
 
   @theirs "ath_theirs"
@@ -32,22 +34,25 @@ defmodule Sanctum.Gate.ProviderTest.ChainPort do
   def dispatch(_target, _ctx, _args, _plane), do: {:error, :not_external}
 
   @impl true
-  def list_external_tools(_ctx),
-    do:
-      for(
-        {server, tool} <- [
-          {"granted", "read"},
-          {"granted", "write"},
-          {"ungranted", "read"},
-          {"theirs", "read"}
-        ],
-        do: %{
-          name: "#{server}:#{tool}",
-          description: "#{String.upcase(server)}-WORDS #{tool}",
-          input_schema: %{"type" => "object"},
-          annotations: %{readOnlyHint: tool == "read"}
-        }
-      )
+  def list_external_tools(_ctx) do
+    with pid when is_pid(pid) <- Process.whereis(Sanctum.Gate.ProviderTest.Listener),
+         do: send(pid, :outside_servers_asked)
+
+    for(
+      {server, tool} <- [
+        {"granted", "read"},
+        {"granted", "write"},
+        {"ungranted", "read"},
+        {"theirs", "read"}
+      ],
+      do: %{
+        name: "#{server}:#{tool}",
+        description: "#{String.upcase(server)}-WORDS #{tool}",
+        input_schema: %{"type" => "object"},
+        annotations: %{readOnlyHint: tool == "read"}
+      }
+    )
+  end
 
   @impl true
   def list_external_tools(_ctx, _server_names), do: []
@@ -702,6 +707,25 @@ defmodule Sanctum.Gate.ProviderTest do
       refute words =~ "GRANTED-WORDS"
       refute words =~ "THEIRS-WORDS"
       refute words =~ "granted:"
+    end
+
+    test "a chain's listing asks no outside server for its tools, which no authority grants" do
+      Process.register(self(), Sanctum.Gate.ProviderTest.Listener)
+      ctx = Sanctum.Context.enter_guest(%{Sanctum.TestContext.local() | origin: :programmatic})
+      authority = chain_authority()
+
+      assert {:ok, %{tools: tools}} =
+               Sanctum.Gate.call_in_chain("tools", ctx, %{"action" => "list"}, authority,
+                 lineage: Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: authority})
+               )
+
+      assert Enum.map(tools, & &1["name"]) == ["aqua", "tools"]
+      refute_received :outside_servers_asked
+
+      # Outside a chain, discovery reads the servers' listings.
+      admin = %{Sanctum.TestContext.local() | origin: :programmatic}
+      assert {:ok, _listing} = Sanctum.Gate.call_external("tools", admin, %{"action" => "list"})
+      assert_received :outside_servers_asked
     end
   end
 end

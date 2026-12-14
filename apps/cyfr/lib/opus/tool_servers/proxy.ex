@@ -57,7 +57,8 @@ defmodule Opus.ToolServers.Proxy do
   List all tools from enabled external MCP servers for the given tenant.
 
   Returns each in CYFR's own form (`t:Sanctum.Proxy.tool/0`), named
-  `server_name:tool_name`. Called by `Sanctum.Providers.System.handle("tools", ctx, %{"action" => "list"})`.
+  `server_name:tool_name`. Read for discovery outside a running chain
+  (`Sanctum.Visibility.external_tools/1`).
   The listing is kept for a while under the athanor's epoch it read
   before it began (`Arca.Cache.Epoch`), which an invalidation advances
   (`invalidate_external_tools_cache/1`): a listing whose read began before
