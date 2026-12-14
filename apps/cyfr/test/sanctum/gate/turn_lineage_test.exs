@@ -147,14 +147,14 @@ defmodule Sanctum.Gate.TurnLineageTest do
   test "a turn that ended admits nothing", %{ctx: ctx, lineage: lineage} do
     turn!(lineage, set: [status: "completed"])
 
-    assert {:error, %Refusal{stage: :admission, reason: :archived}} =
+    assert {:error, %Refusal{stage: :admission, reason: :calling_turn_not_running}} =
              turn(ctx, %{"action" => "empty"}, lineage)
   end
 
   test "a turn whose fence moved admits nothing at the old fence", %{ctx: ctx, lineage: lineage} do
     turn!(lineage, inc: [fence: 1])
 
-    assert {:error, %Refusal{stage: :admission, reason: :archived}} =
+    assert {:error, %Refusal{stage: :admission, reason: :calling_turn_not_running}} =
              turn(ctx, %{"action" => "empty"}, lineage)
 
     assert {:ok, %{"fence" => moved}} =
@@ -193,7 +193,7 @@ defmodule Sanctum.Gate.TurnLineageTest do
        %{ctx: ctx, lineage: lineage} do
     other = %{ctx | user_id: "local|local|other", namespace: "other"}
 
-    assert {:error, %Refusal{stage: :admission, reason: :archived}} =
+    assert {:error, %Refusal{stage: :admission, reason: :calling_turn_not_running}} =
              turn(other, %{"action" => "empty"}, lineage)
 
     assert {:ok, _received} = turn(ctx, %{"action" => "empty"}, lineage)

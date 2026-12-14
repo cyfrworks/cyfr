@@ -503,7 +503,7 @@ defmodule Opus.ArchiveFenceTest do
                  status(guest, authority, bad),
                inspect(bad)
 
-        assert refusal in [:archived, {:invalid_argument, refusal_sentence()}]
+        assert refusal in [:calling_run_not_running, {:invalid_argument, refusal_sentence()}]
       end
 
       # The guest's own spelling is dropped before the gate reads anything.

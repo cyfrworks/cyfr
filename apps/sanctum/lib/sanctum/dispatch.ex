@@ -380,7 +380,11 @@ defmodule Sanctum.Dispatch do
 
   # The calling execution's grant, found by the host's lineage: an open
   # attempt of the parent execution, in the caller's own athanor, storing
-  # a grant that stands.
+  # a grant that stands. A grant that no longer stands reads as its
+  # athanor archived; a lineage naming no open attempt of a run of the
+  # caller's athanor, whether its run ended or its row is missing or
+  # another athanor's, reads one sentence true of each, so a caller learns
+  # nothing of another athanor's runs.
   defp chain_standing(%Context{} = ctx, %{attempt: attempt, parent_execution_id: parent}) do
     case Arca.ExecutionAttempts.standing?(Context.actor(ctx), attempt, parent,
            grant: :stored,
@@ -392,6 +396,9 @@ defmodule Sanctum.Dispatch do
       {:error, reason} when reason in [:unavailable, :database_error] ->
         {:error, {:unavailable, "The calling execution's standing"}}
 
+      false ->
+        {:error, :calling_run_not_running}
+
       _refused ->
         {:error, :archived}
     end
@@ -399,8 +406,10 @@ defmodule Sanctum.Dispatch do
 
   # A turn's call: the caller's own turn, running at the lineage's fence
   # in the caller's own athanor, its stored stamp standing. A turn that
-  # ended, whose fence moved, or that another person asked, admits
-  # nothing.
+  # ended, whose fence moved, that is missing or that another person
+  # asked admits nothing, under one sentence true of each, so a caller
+  # learns nothing of another person's turns; a stamp that no longer
+  # stands reads as its athanor archived.
   defp turn_standing(%Context{} = ctx, %{turn_id: turn_id, fence: fence}) do
     case Arca.TurnStorage.standing?(Context.actor(ctx), turn_id, fence,
            grant: :stored,
@@ -411,6 +420,9 @@ defmodule Sanctum.Dispatch do
 
       {:error, reason} when reason in [:unavailable, :database_error] ->
         {:error, {:unavailable, "The calling turn's standing"}}
+
+      false ->
+        {:error, :calling_turn_not_running}
 
       _refused ->
         {:error, :archived}

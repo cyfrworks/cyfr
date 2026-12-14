@@ -66,6 +66,8 @@ defmodule Sanctum.Gate.ProviderTest do
   """
   use ExUnit.Case, async: false
 
+  require Ecto.Query
+
   alias Sanctum.Providers.System, as: SystemProvider
 
   # The gate's retired service label, spelled split so the vocabulary gate,
@@ -707,6 +709,55 @@ defmodule Sanctum.Gate.ProviderTest do
       refute words =~ "GRANTED-WORDS"
       refute words =~ "THEIRS-WORDS"
       refute words =~ "granted:"
+    end
+
+    # The calling run is named by the host's lineage. One that ended, one
+    # whose row is missing and one whose row another athanor holds are
+    # refused in one sentence true of each, so a caller learns nothing of
+    # another athanor's runs, and none reads as an archived athanor.
+    test "a chain's call naming no running run of the caller's athanor is refused alike, " <>
+           "whether its run ended, is missing or is another athanor's" do
+      ctx = Sanctum.Context.enter_guest(%{Sanctum.TestContext.local() | origin: :programmatic})
+      authority = chain_authority()
+
+      list =
+        &Sanctum.Gate.call_in_chain("tools", ctx, %{"action" => "list"}, authority, lineage: &1)
+
+      {:ok, athanor} =
+        Sanctum.Tenancy.Athanors.create(ctx.instance, %{
+          owner_user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
+          name: "Other",
+          slug: "other-#{System.unique_integer([:positive])}",
+          created_by: "system"
+        })
+
+      theirs =
+        Cyfr.Test.AttemptFixtures.lineage!(%{ctx | athanor_id: athanor.id}, %{
+          authority: chain_authority()
+        })
+
+      ended = Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: authority})
+      assert {:ok, _listing} = list.(ended)
+
+      {1, _} =
+        Arca.Repo.update_all(
+          Ecto.Query.from(a in Arca.Schemas.ExecutionAttempt, where: a.attempt == ^ended.attempt),
+          set: [state: "cancelled"]
+        )
+
+      missing = %{ended | parent_execution_id: "exec_missing", attempt: "att_missing"}
+
+      assert [refused | _] = refusals = Enum.map([ended, missing, theirs], list)
+
+      assert {:error,
+              %Prima.Refusal{
+                stage: :admission,
+                class: :conflict,
+                reason: :calling_run_not_running,
+                message: "The run making this call is no longer running, or is not this athanor's"
+              }} = refused
+
+      assert Enum.uniq(refusals) == [refused]
     end
 
     test "a chain's listing asks no outside server for its tools, which no authority grants" do
