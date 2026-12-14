@@ -24,6 +24,7 @@ defmodule Sanctum.Providers.Key do
   # handler they gate; Sanctum.Provider assembles its roster from these.
   def definition do
     alias Prima.{Arg, Operation}
+    text = &text/2
 
     Operation.tool(
       [
@@ -54,6 +55,11 @@ defmodule Sanctum.Providers.Key do
           kind: :write,
           planes: [:external],
           permission: :admin,
+          answers: [
+            Arg.new("created", {:record, secret_fields(1) ++ [text.("created_at", [])]},
+              description: "The key made, with its secret"
+            )
+          ],
           words: %{
             title: "Make the API key",
             sentence: "Whoever holds it acts as you, within its scope, until you revoke it.",
@@ -75,12 +81,29 @@ defmodule Sanctum.Providers.Key do
           ],
           kind: :read,
           planes: [:external],
-          permission: :admin
+          permission: :admin,
+          answers: [
+            Arg.new("key", {:record, key_fields()}, description: "The key, without its secret")
+          ]
         ),
         Operation.new("key", "list", "List key", [],
           kind: :read,
           planes: [:external],
-          permission: :admin
+          permission: :admin,
+          answers: [
+            Arg.new(
+              "keys",
+              {:record,
+               [
+                 Arg.new("keys", {:array, Arg.new(nil, {:record, key_fields()})},
+                   required: true,
+                   description: "The keys not revoked, oldest first, without their secrets"
+                 ),
+                 Arg.new("count", :integer, required: true, min: 0)
+               ]},
+              description: "The athanor's keys"
+            )
+          ]
         ),
         Operation.new(
           "key",
@@ -102,6 +125,18 @@ defmodule Sanctum.Providers.Key do
           kind: :write,
           planes: [:external],
           permission: :admin,
+          answers: [
+            Arg.new(
+              "receipt",
+              {:record,
+               [
+                 Arg.new("revoked", :boolean, required: true, example: true),
+                 text.("name", []),
+                 text.("message", description: "What went, in a sentence")
+               ]},
+              description: "The key revoked"
+            )
+          ],
           destroys: "name",
           words: %{
             title: "Revoke the API key",
@@ -123,6 +158,11 @@ defmodule Sanctum.Providers.Key do
           kind: :write,
           planes: [:external],
           permission: :admin,
+          answers: [
+            Arg.new("rotated", {:record, secret_fields() ++ [text.("rotated_at", [])]},
+              description: "The key with its new secret"
+            )
+          ],
           words: %{
             title: "Replace the secret of the API key",
             sentence: "The old secret stops working now: whoever uses the key needs the new one."
@@ -143,6 +183,19 @@ defmodule Sanctum.Providers.Key do
           planes: [:external],
           permission: :admin,
           consent: :interactive,
+          answers: [
+            Arg.new(
+              "reenabled",
+              {:record,
+               [
+                 Arg.new("reenabled", {:record, key_fields(false)},
+                   required: true,
+                   description: "The key, without its secret"
+                 )
+               ]},
+              description: "The key re-enabled"
+            )
+          ],
           words: %{
             title: "Re-enable the API key",
             sentence:
@@ -157,6 +210,60 @@ defmodule Sanctum.Providers.Key do
         "Manage API keys - create, get, list, revoke, rotate, or re-enable a key a restore suspended",
       title: "API Key Management"
     )
+  end
+
+  # What key's actions answer. No word of an entry names an action: a view
+  # of the tool shows these to a caller shown only some of its actions.
+  defp text(name, opts), do: Prima.Arg.new(name, :string, [required: true] ++ opts)
+
+  # A permission, by the vocabulary a key's scope is written in.
+  defp permission,
+    do: Prima.Arg.new(nil, :string, enum: Enum.map(Sanctum.ApiKey.permissions(), &elem(&1, 0)))
+
+  # A key as it is read back (`Sanctum.ApiKey`'s redacted view), never its
+  # secret.
+  defp key_fields(suspended \\ nil) do
+    strings = Prima.Arg.new(nil, :string)
+
+    [
+      text("id", []),
+      text("name", []),
+      text("key_prefix", description: "The secret's first characters, to tell keys apart"),
+      Prima.Arg.new("suspended", :boolean,
+        required: true,
+        example: suspended,
+        description: "Suspended when this CYFR was restored from a backup"
+      ),
+      Prima.Arg.new("scope", {:array, permission()}, required: true),
+      Prima.Arg.new("tools", {:array, strings},
+        required: true,
+        description: "The only tools it may run; empty, any"
+      ),
+      Prima.Arg.new("scope_unreadable", :boolean,
+        required: true,
+        example: false,
+        description: "The stored scope cannot be read, so scope and tools are empty"
+      ),
+      Prima.Arg.new("ip_allowlist", {:array, strings}, required: true, nullable: true),
+      text("created_at", description: "ISO 8601"),
+      text("rotated_at", nullable: true, description: "ISO 8601, null until it is rotated")
+    ]
+  end
+
+  # A key's secret, answered once, when it is made or rotated; a key made
+  # names at least one permission.
+  defp secret_fields(scope_min \\ nil) do
+    strings = Prima.Arg.new(nil, :string)
+
+    [
+      text("api_key", description: "The key's secret, answered this once and never again"),
+      text("name", []),
+      Prima.Arg.new("scope", {:array, permission()}, required: true, min: scope_min),
+      Prima.Arg.new("tools", {:array, strings},
+        required: true,
+        description: "The only tools it may run; empty, any"
+      )
+    ]
   end
 
   def handle(%Context{} = ctx, %{"action" => "list"}) do
@@ -177,6 +284,10 @@ defmodule Sanctum.Providers.Key do
 
       {:error, :not_found} ->
         {:error, {:not_found, "Key", name}}
+
+      # A store that cannot answer is unavailable, never an absence.
+      {:error, _unread} ->
+        {:error, {:unavailable, "Storage"}}
     end
   end
 

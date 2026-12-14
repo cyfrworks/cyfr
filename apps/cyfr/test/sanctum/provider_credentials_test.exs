@@ -309,6 +309,51 @@ defmodule Sanctum.ProviderCredentialsTest do
     end
   end
 
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what oauth answers" do
+    test "each success is its declared entry", %{ctx: ctx} do
+      held = &Prima.Test.Answers.assert_answer(Sanctum.Provider, "oauth", &1, &2, &3)
+      args = %{provider: "google", client_id: "held-id", client_secret: "held-secret"}
+      confirmed = Sanctum.TestContext.confirmed_change(ctx, "oauth.set_client", args, "google")
+
+      held.(
+        "set_client",
+        "stored",
+        Sanctum.Providers.OAuth.handle(confirmed, %{
+          "action" => "set_client",
+          "provider" => "google",
+          "client_id" => "held-id",
+          "client_secret" => "held-secret"
+        })
+      )
+
+      %{providers: [%{id: id}]} =
+        held.("list", "clients", Sanctum.Providers.OAuth.handle(ctx, %{"action" => "list"}))
+
+      held.(
+        "delete_client",
+        "receipt",
+        Sanctum.Providers.OAuth.handle(ctx, %{
+          "action" => "delete_client",
+          "provider" => "google",
+          "id" => id
+        })
+      )
+    end
+
+    # The receipt reads only what its entry requires: handed the least
+    # answer, the card names the provider it answered.
+    test "a removal's receipt reads its least answer", %{ctx: ctx} do
+      [tool] = Enum.filter(Sanctum.Provider.tools(), &(&1.name == "oauth"))
+      op = Enum.find(tool.operations, &(&1.action == "delete_client"))
+      %{provider: provider} = least = Prima.Operation.example_answer(op, "receipt", :least)
+
+      assert {:ok, %{details: %{"provider" => ^provider}, kept: %{provider: ^provider}}} =
+               Sanctum.Providers.OAuth.described_delete_client(ctx, %{}, least)
+    end
+  end
+
   describe "oauth.set_client MCP action" do
     test "stores credentials via the tool surface", %{ctx: ctx} do
       confirmed =

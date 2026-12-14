@@ -64,6 +64,9 @@ type fakeHome struct {
 	confirmed []map[string]any
 	pending   map[string]map[string]any // ref -> record
 	waiting   map[string]map[string]any // ref -> a passkey a browser asks to add
+	// ticket, when set, is what an unlock's proof is answered in place of
+	// the ticket for the session it reserved.
+	ticket func(session string) map[string]any
 	// onWaiting runs once a pairing.waiting read has taken its answer,
 	// under the home's lock, as a change the CYFR makes right after it.
 	onWaiting    func(ref string)
@@ -549,6 +552,9 @@ func (h *fakeHome) intent(op string, args, binding map[string]any) (any, any) {
 			held, ok := h.verify(proof, "unlock")
 			if !ok {
 				return nil, map[string]any{"class": "unauthenticated"}
+			}
+			if h.ticket != nil {
+				return h.ticket(stringOf(held, "session_id")), nil
 			}
 			return map[string]any{"ticket": "TICKET-" + stringOf(held, "session_id"), "session_id": held["session_id"], "expires_at": 1}, nil
 		}

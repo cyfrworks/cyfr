@@ -62,10 +62,14 @@ var webhookGetCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err)
 		}
+		var hook ops.WebhookGetAnswer
+		if err := ops.ReadAnswer(result, &hook); err != nil {
+			return errors.New("CYFR's answer to webhook.get is not the shape this command line reads.")
+		}
 		if flagJSON {
 			output.JSON(result)
 		} else {
-			renderWebhookDetail(result)
+			renderWebhookDetail(hook)
 		}
 		return nil
 	},
@@ -82,10 +86,14 @@ var webhookListCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err)
 		}
+		var listed ops.WebhookListAnswer
+		if err := ops.ReadAnswer(result, &listed); err != nil {
+			return errors.New("CYFR's answer to webhook.list is not the shape this command line reads.")
+		}
 		if flagJSON {
 			output.JSON(result)
 		} else {
-			renderWebhookList(result)
+			renderWebhookList(listed.Webhooks)
 		}
 		return nil
 	},
@@ -191,10 +199,16 @@ var webhookRotateCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err)
 		}
+		// The rotation is done and its secret is shown this once: an answer
+		// this command line cannot read is printed whole, secret included.
+		var rotated ops.WebhookRotateAnswer
+		if !answered("webhook.rotate", result, &rotated) {
+			return nil
+		}
 		if flagJSON {
 			output.JSON(result)
 		} else {
-			renderWebhookRotated(result)
+			renderWebhookRotated(rotated)
 		}
 		return nil
 	},
@@ -251,16 +265,15 @@ func selectWebhookName(ctx context.Context, args []string, promptTitle, confirmT
 	})
 }
 
-// renderWebhookRotated prints the result of a successful rotation.
-func renderWebhookRotated(result map[string]any) {
-	name, _ := result["name"].(string)
-
-	fmt.Printf("Webhook '%s' rotated.\n\n", name)
-	renderWebhookEndpoint(result)
-	renderWebhookSecret(result, "New secret")
-	if until, err := time.Parse(time.RFC3339Nano, fmt.Sprint(result["previous_expires_at"])); err == nil {
+// renderWebhookRotated prints the answer of a successful rotation: the
+// webhook, its new secret and until when the old one still signs.
+func renderWebhookRotated(rotated ops.WebhookRotateAnswer) {
+	fmt.Printf("Webhook '%s' rotated.\n\n", rotated.Name)
+	renderWebhookEndpoint(rotated.Url, rotated.Slug)
+	renderWebhookSecret(rotated.Secret, "New secret")
+	if until, err := time.Parse(time.RFC3339Nano, rotated.PreviousExpiresAt); err == nil {
 		fmt.Printf("  The old secret keeps working until %s, %s from now. To end it now, revoke the webhook: cyfr webhook revoke %s\n",
-			until.UTC().Format("2006-01-02 15:04:05 UTC"), hoursAndMinutes(until.Sub(webhookNow())), name)
+			until.UTC().Format("2006-01-02 15:04:05 UTC"), hoursAndMinutes(until.Sub(webhookNow())), rotated.Name)
 	}
 }
 
@@ -291,90 +304,70 @@ func hoursAndMinutes(d time.Duration) string {
 }
 
 // renderWebhookDetail prints a single webhook's fields for `webhook get`.
-func renderWebhookDetail(result map[string]any) {
-	if name, ok := result["name"].(string); ok {
-		fmt.Printf("Webhook: %s\n\n", name)
+func renderWebhookDetail(hook ops.WebhookGetAnswer) {
+	fmt.Printf("Webhook: %s\n\n", hook.Name)
+	renderWebhookEndpoint(hook.Url, hook.Slug)
+	line := func(label, value string) {
+		if value != "" {
+			fmt.Printf("  %-17s %s\n", label+":", value)
+		}
 	}
-	renderWebhookEndpoint(result)
-	if v, ok := result["target_ref"].(string); ok && v != "" {
-		fmt.Printf("  Target:           %s\n", v)
+	text := func(value *string) string {
+		if value == nil {
+			return ""
+		}
+		return *value
 	}
-	if v, ok := result["function"].(string); ok && v != "" {
-		fmt.Printf("  Function:         %s\n", v)
-	}
-	if v, ok := result["signature_header"].(string); ok && v != "" {
-		fmt.Printf("  Signature header: %s\n", v)
-	}
-	if v, ok := result["timestamp_header"].(string); ok && v != "" {
-		fmt.Printf("  Timestamp header: %s\n", v)
-	}
-	if v, ok := result["idempotency_key_header"].(string); ok && v != "" {
-		fmt.Printf("  Idempotency key:  %s\n", v)
-	}
-	if v, ok := result["rate_limit"].(string); ok && v != "" {
-		fmt.Printf("  Rate limit:       %s\n", v)
-	}
-	if v, ok := result["description"].(string); ok && v != "" {
-		fmt.Printf("  Description:      %s\n", v)
-	}
-	if v, ok := result["created_at"].(string); ok && v != "" {
-		fmt.Printf("  Created:          %s\n", v)
-	}
-	if v, ok := result["rotated_at"].(string); ok && v != "" {
-		fmt.Printf("  Rotated:          %s\n", v)
-	}
-	if tmpl, ok := result["args_template"].(map[string]any); ok && len(tmpl) > 0 {
-		raw, _ := json.MarshalIndent(tmpl, "    ", "  ")
+	line("Target", hook.TargetRef)
+	line("Function", hook.Function)
+	line("Signature header", hook.SignatureHeader)
+	line("Timestamp header", text(hook.TimestampHeader))
+	line("Idempotency key", text(hook.IdempotencyKeyHeader))
+	line("Rate limit", text(hook.RateLimit))
+	line("Description", text(hook.Description))
+	line("Created", hook.CreatedAt)
+	line("Rotated", text(hook.RotatedAt))
+	if len(hook.ArgsTemplate) > 0 {
+		raw, _ := json.MarshalIndent(hook.ArgsTemplate, "    ", "  ")
 		fmt.Printf("  Arguments:\n    %s\n", string(raw))
 	}
 }
 
 // renderWebhookList prints a table of webhooks for `webhook list`.
-func renderWebhookList(result map[string]any) {
-	hooksAny, _ := result["webhooks"].([]any)
-	if len(hooksAny) == 0 {
+func renderWebhookList(hooks []ops.WebhookListAnswerWebhooksItem) {
+	if len(hooks) == 0 {
 		fmt.Println("No webhooks. Make one on CYFR's Webhooks page.")
 		return
 	}
 
 	headers := []string{"NAME", "TARGET", "FUNCTION", "URL", "CREATED"}
-	rows := make([]map[string]string, 0, len(hooksAny))
-	for _, h := range hooksAny {
-		hook, ok := h.(map[string]any)
-		if !ok {
-			continue
-		}
-		name, _ := hook["name"].(string)
-		target, _ := hook["target_ref"].(string)
-		function, _ := hook["function"].(string)
-		url, _ := hook["url"].(string)
-		created, _ := hook["created_at"].(string)
+	rows := make([]map[string]string, 0, len(hooks))
+	for _, hook := range hooks {
 		rows = append(rows, map[string]string{
-			"NAME":     name,
-			"TARGET":   target,
-			"FUNCTION": function,
-			"URL":      url,
-			"CREATED":  created,
+			"NAME":     hook.Name,
+			"TARGET":   hook.TargetRef,
+			"FUNCTION": hook.Function,
+			"URL":      hook.Url,
+			"CREATED":  hook.CreatedAt,
 		})
 	}
 	output.Table(headers, rows)
 }
 
-// renderWebhookEndpoint prints the webhook's URL, which the server always
-// answers absolute, at its shared address.
-func renderWebhookEndpoint(result map[string]any) {
-	if url, ok := result["url"].(string); ok && url != "" {
+// renderWebhookEndpoint prints the webhook's URL, which the server answers
+// absolute, at its shared address, or its path when the URL is empty.
+func renderWebhookEndpoint(url string, slug string) {
+	if url != "" {
 		fmt.Printf("  URL:    %s\n", url)
 		return
 	}
-	if slug, ok := result["slug"].(string); ok && slug != "" {
+	if slug != "" {
 		fmt.Printf("  Path:   /hooks/%s\n", slug)
 	}
 }
 
-func renderWebhookSecret(result map[string]any, label string) {
-	secret, ok := result["secret"].(string)
-	if !ok || secret == "" {
+func renderWebhookSecret(secret, label string) {
+	if secret == "" {
 		return
 	}
 	fmt.Printf("\n  %s: %s\n\n", label, secret)
