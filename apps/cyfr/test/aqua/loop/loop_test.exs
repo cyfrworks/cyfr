@@ -1511,6 +1511,21 @@ defmodule Aqua.LoopTest do
              {"storage", "denied", "files.read is not one of the tools this work has"}
   end
 
+  test "a model's dotted call that also names a second action is refused as unhanded: that " <>
+         "refusal comes first",
+       %{ctx: ctx, thread: thread} do
+    turn = accept!(ctx, thread, "@aqua keep it")
+    keep = %{"action" => "read", "name" => "x", "content" => "y"}
+    script!([calls([{"c1", "notes.keep", keep}]), reply("done")])
+    assert :completed = Task.await(run(ctx, turn), 60_000)
+
+    {:ok, steps} = Tape.steps(ctx, turn)
+
+    assert Enum.map(Enum.filter(steps, &(&1.kind == "tool")), &{&1.outcome, &1.error}) == [
+             {"denied", "notes.keep is not one of the tools this work has"}
+           ]
+  end
+
   test "two rounds that reuse one call id are each answered by their own row",
        %{ctx: ctx, thread: thread} do
     turn = accept!(ctx, thread, "@aqua close it twice")

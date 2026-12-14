@@ -185,6 +185,39 @@ defmodule Aqua.Loop.PolicyTest do
     end
   end
 
+  test "a call's label is an outside tool's key, the ui event's ui, and anything else's " <>
+         "operation name" do
+    assert Policy.label(resolve!("github__search", %{"action" => "open"})) == "github:search"
+    assert Policy.label(resolve!("ui", %{"action" => "navigate"})) == "ui"
+    assert Policy.label(resolve!("notes", %{"action" => "keep"})) == "notes.keep"
+  end
+
+  # The key a call is offered, asked and answered under is the string the
+  # offered list and a person's standing answers hold: written by the one
+  # writer, it is the same as `tool.action` for every declared operation
+  # and every hand, so none of them loses its offer or its answer.
+  test "every catalogued operation and every hand is offered under its tool.action, as written " <>
+         "before" do
+    catalogued =
+      for tool <- Sanctum.Catalog.list_tools(),
+          op <- tool.operations,
+          do: {:catalog, op.tool, op.action}
+
+    hands =
+      for {tool, %{actions: actions}} <- Aqua.Hands.catalog(),
+          action <- Map.keys(actions),
+          do: {:hand, tool, action}
+
+    assert length(catalogued) > 200
+
+    for {kind, tool, action} <- catalogued ++ hands do
+      call = %Aqua.Loop.Binding.Call{kind: kind, tool: tool, action: action, args: %{}}
+      key = tool <> "." <> action
+      assert Policy.label(call) == key
+      assert Policy.decide(call, %{key => "offered"}, @opts) == :run, key
+    end
+  end
+
   test "reads overlap; everything else runs alone" do
     assert :concurrent = Policy.overlap(resolve!("files", %{"action" => "read"}))
     assert :concurrent = Policy.overlap(resolve!("notes", %{"action" => "read"}))

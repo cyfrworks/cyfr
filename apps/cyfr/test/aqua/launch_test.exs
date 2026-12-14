@@ -117,7 +117,11 @@ defmodule Aqua.LaunchTest do
 
   # A launch step for `args` as the loop records it: the one call of a
   # response, its row the one the dispatcher recalls the call from.
-  defp launch_step!(ctx, turn, args, root_id \\ nil) do
+  defp launch_step!(ctx, turn, args, root_id \\ nil),
+    do: recorded_step!(ctx, turn, "execution.run", args, root_id)
+
+  # A launch step whose row records the call by `name`.
+  defp recorded_step!(ctx, turn, name, args, root_id \\ nil) do
     {:ok, model_step} = Tape.record_model_intent(ctx, turn, %{})
 
     {:ok, %{asks: [%{step: step}]}} =
@@ -135,10 +139,10 @@ defmodule Aqua.LaunchTest do
                idempotency_key: "call:#{turn.id}:#{model_step.id}:c1",
                call: %{
                  kind: "tool_call",
-                 content: "execution.run",
+                 content: name,
                  payload: %{
                    "tool_call_id" => "c1",
-                   "name" => "execution.run",
+                   "name" => name,
                    "tool" => "execution",
                    "action" => "run",
                    "arguments" => args,
@@ -833,10 +837,56 @@ defmodule Aqua.LaunchTest do
       assert gate_runs(ctx) == decisions
     end
 
-    # The row's own action key, which a launch's action replaces, is no
-    # other call.
-    named = launch_step!(ctx, turn, Map.put(args, "action", "run"))
-    assert {:ok, %{execution_id: _}} = Launch.run(ctx, named, decided)
+    # The model's own form, the tool with its action among its arguments,
+    # is the same call.
+    handed = recorded_step!(ctx, turn, "execution", Map.put(args, "action", "run"))
+    assert {:ok, %{execution_id: _}} = Launch.run(ctx, handed, decided)
+    assert [_once] = launched_of(ctx, app)
+  end
+
+  test "a launch's recorded call is held to the one name: a second action, another " <>
+         "operation's name or an action not the step's launches nothing and asks the gate nothing",
+       %{ctx: ctx, thread: thread, pins: pins} do
+    Cyfr.Test.Sandbox.stop_work_on_exit()
+
+    on_exit(fn ->
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+    end)
+
+    %{app: app, args: args} = quiet_app!(ctx)
+    turn = started!(%{ctx | origin: :interactive}, thread, pins)
+    decided = decided!(ctx, turn, args)
+    second = "An operation's arguments name no action: its name does."
+    no_launch = "the step records no launch"
+
+    for {name, recorded, refusal} <- [
+          {"execution.run", Map.put(args, "action", "run"), second},
+          {"execution.run", Map.put(args, "action", "run_stream"), second},
+          {"execution.run", Map.put(args, "action", nil), second},
+          {"notes.keep", args, no_launch},
+          {"execution.run_stream", args, no_launch},
+          {"execution", Map.put(args, "action", "run_stream"), no_launch},
+          {"execution", args, no_launch},
+          {"execution.run.x", args, no_launch}
+        ] do
+      step = recorded_step!(ctx, turn, name, recorded)
+      attempts = attempts_of(ctx)
+      decisions = gate_runs(ctx)
+
+      assert Launch.run(ctx, step, decided) == {:refused, {:invalid_argument, refusal}},
+             inspect({name, recorded["action"]})
+
+      assert launched_of(ctx, app) == []
+      assert attempts_of(ctx) == attempts
+      assert gate_runs(ctx) == decisions
+    end
+
+    # The one name with its arguments as decided launches.
+    step = recorded_step!(ctx, turn, "execution.run", args)
+    assert {:ok, %{execution_id: _}} = Launch.run(ctx, step, decided)
     assert [_once] = launched_of(ctx, app)
   end
 

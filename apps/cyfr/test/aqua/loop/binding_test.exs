@@ -96,6 +96,57 @@ defmodule Aqua.Loop.BindingTest do
     assert {:error, "unknown tool: notes"} = Binding.resolve("notes", %{})
   end
 
+  @second_action "An operation's arguments name no action: its name does."
+
+  test "a dotted name whose arguments name an action is refused with the one sentence, " <>
+         "whatever the action: the same, another, or null" do
+    for action <- ["read", "keep", nil] do
+      assert Binding.resolve("notes.read", %{"action" => action, "name" => "x"}) ==
+               {:error, {:invalid_argument, @second_action}}
+    end
+
+    # Refused, the call is recorded as of no kind.
+    refused = Binding.resolve("notes.read", %{"action" => "keep"})
+    assert %{kind: "unknown"} = Aqua.Loop.recorded("notes.read", refused)
+  end
+
+  test "a dotted name of no operation is refused with the fixed sentence, naming nothing sent" do
+    for name <- ["notes.read.x", "Notes.read", "my-notes.read", "notes.", ".read"] do
+      assert Binding.resolve(name, %{}) ==
+               {:error,
+                {:invalid_argument, "What was sent is not an operation's name, tool.action."}}
+    end
+  end
+
+  test "the handed form keeps its one action, and an outside tool's own action argument " <>
+         "reaches its call untouched" do
+    assert {:ok, %Call{kind: :catalog, tool: "notes", action: "read", args: args}} =
+             Binding.resolve("notes", %{"action" => "read", "name" => "x"})
+
+    assert args == %{"name" => "x"}
+
+    assert {:ok, %Call{kind: :external, tool: "github:search", args: outside}} =
+             Binding.resolve("github__search", %{"action" => "open", "q" => "x"})
+
+    assert outside == %{"action" => "open", "q" => "x"}
+  end
+
+  test "no call passes the policy as one operation and runs as another: the action a call " <>
+         "is offered under is the one its dispatch sends, in either form" do
+    for {name, args} <- [
+          {"notes.read", %{"id" => "n"}},
+          {"notes", %{"action" => "read", "id" => "n"}},
+          {"files.read", %{"path" => "a"}},
+          {"files", %{"action" => "read", "path" => "a"}}
+        ] do
+      assert {:ok, %Call{action: action, args: resolved} = call} = Binding.resolve(name, args)
+      # What dispatch puts back (`Map.put(args, "action", call.action)`)
+      # overwrites nothing the caller sent.
+      refute Map.has_key?(resolved, "action")
+      assert Aqua.Loop.Policy.label(call) == call.tool <> "." <> action
+    end
+  end
+
   test "the ui event, external servers and catalog actions resolve to their kinds" do
     assert {:ok, %Call{kind: :ui, tool: "ui", action: "navigate"}} =
              Binding.resolve("ui", %{"action" => "navigate"})

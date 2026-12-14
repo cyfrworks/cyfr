@@ -211,6 +211,16 @@ defmodule Aqua.Loop.RequestTest do
     assert [%{"role" => "user"}] = Request.instruct([], "now")
   end
 
+  # An offered key is read by the one reader (`Prima.OperationName.parse/1`):
+  # a key of no operation's name hands no action, whatever its tool.
+  test "an offered key that is no operation's name hands nothing" do
+    offered =
+      Map.new(~w(tools.list tools.list.x tools.list-x tools.list_ tools.__list), &{&1, "offered"})
+
+    assert [%{"name" => "tools"} = tools] = Request.catalog_tools(offered)
+    assert get_in(tools, ["parameters", "properties", "action", "enum"]) == ["list"]
+  end
+
   describe "the accounts a launch may name" do
     defp connection(tools) do
       tools
