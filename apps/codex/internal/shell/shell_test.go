@@ -1280,14 +1280,18 @@ func TestConfirm_ALockedBoxFetchesNothing(t *testing.T) {
 // answer): a record the box cannot read, here words without the sentence
 // every operation's words carry, is no confirmation it draws, and nothing
 // of it is asked.
+// unreadableConfirmation is what the box says of a confirmation CYFR holds
+// by the name asked and the box cannot read.
+const unreadableConfirmation = "CYFR holds a confirmation by that name that this device cannot read. Nothing is shown, and nothing is signed."
+
 func TestConfirm_ARecordItCannotReadIsNotDrawn(t *testing.T) {
 	home, b, _ := confirmable(t)
 	home.mu.Lock()
 	home.pending["cnr_1"]["words"] = map[string]any{"title": "Add the credential", "labels": map[string]any{}}
 	home.mu.Unlock()
 	page := body(b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil))
-	if !strings.Contains(page, "CYFR holds no open confirmation by that name") || strings.Contains(page, "Add the credential") {
-		t.Fatalf("a confirmation the box cannot read was drawn:\n%s", page)
+	if !strings.Contains(page, unreadableConfirmation) || strings.Contains(page, "Add the credential") {
+		t.Fatalf("a confirmation the box cannot read was drawn, or not said:\n%s", page)
 	}
 }
 
@@ -1307,32 +1311,47 @@ func TestConfirm_APreviewNumberItCannotReadIsNotDrawn(t *testing.T) {
 		if len(count) == 3 && !drawn {
 			t.Errorf("a preview counting 100 was not drawn:\n%s", page)
 		}
-		if !drawn && !strings.Contains(page, "CYFR holds no open confirmation by that name") {
+		if !drawn && !strings.Contains(page, unreadableConfirmation) {
 			t.Errorf("a preview counting %d digits was neither drawn nor said:\n%s", len(count), page)
 		}
 	}
 }
 
-// A drawn confirmation read again as a record this box cannot read is no
-// longer shown: the page says only that it holds none by that name, and
-// nothing is asked or signed for it.
+// A drawn confirmation read again is shown only as read now: a record CYFR
+// still holds and this box cannot read is said to be unreadable, one CYFR
+// no longer holds is said to be gone, and either way the earlier question
+// is taken away and nothing is asked or signed for it.
 func TestConfirm_ARefreshItCannotReadTakesTheQuestionAway(t *testing.T) {
-	home, b, p := confirmable(t)
-	if page := body(b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)); !strings.Contains(page, "Add the credential github?") {
-		t.Fatalf("the confirmation was not drawn:\n%s", page)
-	}
-	home.mu.Lock()
-	delete(home.pending["cnr_1"]["words"].(map[string]any), "sentence")
-	home.mu.Unlock()
-	page := body(b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil))
-	if !strings.Contains(page, "CYFR holds no open confirmation by that name") || strings.Contains(page, "Add the credential github?") {
-		t.Fatalf("a refresh the box cannot read left the question drawn:\n%s", page)
-	}
-	b.post("/confirm/decide", url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}, "secret": {p}})
-	home.mu.Lock()
-	defer home.mu.Unlock()
-	if len(home.asked) != 0 || len(home.confirmed) != 0 {
-		t.Fatalf("a confirmation the box could not read was asked %d times and confirmed %d times", len(home.asked), len(home.confirmed))
+	for _, tc := range []struct {
+		name, said string
+		change     func(home *fakeHome)
+	}{
+		{"held and unreadable", unreadableConfirmation, func(home *fakeHome) {
+			delete(home.pending["cnr_1"]["words"].(map[string]any), "sentence")
+		}},
+		{"no longer held", "CYFR holds no open confirmation by that name", func(home *fakeHome) {
+			delete(home.pending, "cnr_1")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home, b, p := confirmable(t)
+			if page := body(b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil)); !strings.Contains(page, "Add the credential github?") {
+				t.Fatalf("the confirmation was not drawn:\n%s", page)
+			}
+			home.mu.Lock()
+			tc.change(home)
+			home.mu.Unlock()
+			page := body(b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil))
+			if !strings.Contains(page, tc.said) || strings.Contains(page, "Add the credential github?") {
+				t.Fatalf("a refresh %s did not say %q alone:\n%s", tc.name, tc.said, page)
+			}
+			b.post("/confirm/decide", url.Values{"ref": {"cnr_1"}, "decision": {"confirm"}, "secret": {p}})
+			home.mu.Lock()
+			defer home.mu.Unlock()
+			if len(home.asked) != 0 || len(home.confirmed) != 0 {
+				t.Fatalf("a refresh %s was asked %d times and confirmed %d times", tc.name, len(home.asked), len(home.confirmed))
+			}
+		})
 	}
 }
 

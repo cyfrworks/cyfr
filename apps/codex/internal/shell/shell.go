@@ -2341,7 +2341,8 @@ func (s *Shell) Draw(ctx context.Context, ref string) {
 	if err != nil {
 		// A confirmation read again and not readable now is no longer
 		// shown: only what was read this time may be signed.
-		if errors.Is(err, errNoConfirmation) && s.current() && s.confirm != nil && s.confirm.Ref == ref {
+		if (errors.Is(err, errNoConfirmation) || errors.Is(err, errUnreadableConfirmation)) &&
+			s.current() && s.confirm != nil && s.confirm.Ref == ref {
 			s.confirm = nil
 		}
 		s.say("%s", s.sentence(err))
@@ -2359,9 +2360,13 @@ func (s *Shell) Draw(ctx context.Context, ref string) {
 	s.confirm = p
 }
 
-// errNoConfirmation is a confirmation.pending answer this device cannot
-// read as the one record it asked for.
+// errNoConfirmation is a confirmation.pending answer that holds no record
+// by the name asked: none, several, or another's.
 var errNoConfirmation = errors.New("CYFR holds no open confirmation by that name")
+
+// errUnreadableConfirmation is a confirmation.pending answer this device
+// cannot read: a confirmation waits, and nothing of it is drawn or signed.
+var errUnreadableConfirmation = errors.New("CYFR holds a confirmation by that name that this device cannot read. Nothing is shown, and nothing is signed.")
 
 // pending reads ref's record from the CYFR: what this device draws
 // before it signs.
@@ -2371,17 +2376,20 @@ func (s *Shell) pending(ctx context.Context, ref string) (*PendingConfirm, error
 		return nil, err
 	}
 	var got ops.ConfirmationPendingAnswer
-	if err := json.Unmarshal(raw, &got); err != nil || len(got.Confirmations) != 1 || got.Confirmations[0].Ref != ref {
+	if err := json.Unmarshal(raw, &got); err != nil {
+		return nil, errUnreadableConfirmation
+	}
+	if len(got.Confirmations) != 1 || got.Confirmations[0].Ref != ref {
 		return nil, errNoConfirmation
 	}
 	r := got.Confirmations[0]
 	preview, err := values(r.Preview)
 	if err != nil {
-		return nil, errNoConfirmation
+		return nil, errUnreadableConfirmation
 	}
 	asker, err := values(r.Asker)
 	if err != nil {
-		return nil, errNoConfirmation
+		return nil, errUnreadableConfirmation
 	}
 	var words *Words
 	if r.Words != nil {
