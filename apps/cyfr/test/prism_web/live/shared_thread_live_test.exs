@@ -406,7 +406,9 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     assert ask_card(panel, "system-layer-panel") == %{
              title: "Add #{carol.namespace} to this chat?",
-             sentence: "Someone you add can open the tinctures shared with this chat.",
+             sentence:
+               "Someone you add reads the whole chat, its earlier messages too, and can open " <>
+                 "the tinctures shared with it.",
              label: "Add to chat"
            }
 
@@ -814,6 +816,42 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     assert {:ok, %{status: "active"}} =
              SharedThreads.get(Arca.Test.SuiteBoot.instance(), bob.user_id, thread.id)
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  # The refusal of a post too long says how long it was and the way that
+  # works, a file.
+  test "a post over 32 KiB is refused with its size and the way to send it",
+       %{conn: conn, alice: alice, thread: thread} do
+    pane = open!(conn, alice, thread.id)
+    long = String.duplicate("a", 32 * 1024 + 1)
+
+    pane |> form("#shared-composer", %{"content" => long}) |> render_submit()
+
+    assert has_element?(
+             pane,
+             "#shared-flash-error",
+             "This message is 33 KiB, and a message's words are at most 32 KiB. " <>
+               "Send the text as a file instead."
+           )
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  # A refusal is of the post it follows: the next post that goes through
+  # takes it away.
+  test "a post that goes through clears the refusal of the one before it",
+       %{conn: conn, alice: alice, thread: thread} do
+    pane = open!(conn, alice, thread.id)
+    long = String.duplicate("a", 32 * 1024 + 1)
+
+    pane |> form("#shared-composer", %{"content" => long}) |> render_submit()
+    assert has_element?(pane, "#shared-flash-error")
+
+    html = pane |> form("#shared-composer", %{"content" => "a shorter one"}) |> render_submit()
+    assert html =~ "a shorter one"
+    refute has_element?(pane, "#shared-flash-error")
 
     Cyfr.Test.Sandbox.end_views()
   end

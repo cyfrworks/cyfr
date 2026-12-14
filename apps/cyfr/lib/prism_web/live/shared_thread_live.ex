@@ -181,7 +181,9 @@ defmodule PrismWeb.SharedThreadLive do
     do: {:noreply, socket}
 
   # An add asks first, on the panel's layer, with what it gives: the
-  # person added can open the tinctures shared with this chat. The ask
+  # person added reads the whole chat, its earlier messages too, since a
+  # seat reads every line (`Arca.SharedMessages`), and can open the
+  # tinctures shared with it. The ask
   # overlays the chat, read whole at any width by keyboard and by touch.
   def handle_event("add", %{"person" => person}, socket) do
     case person_name(person) do
@@ -189,7 +191,9 @@ defmodule PrismWeb.SharedThreadLive do
         {:noreply,
          ask(socket, %{
            title: "Add #{name} to this chat?",
-           sentence: "Someone you add can open the tinctures shared with this chat.",
+           sentence:
+             "Someone you add reads the whole chat, its earlier messages too, and can open " <>
+               "the tinctures shared with it.",
            label: "Add to chat",
            event: "add_confirmed",
            params: %{"person" => name}
@@ -648,8 +652,10 @@ defmodule PrismWeb.SharedThreadLive do
     end
   end
 
+  # A post that went through takes away the refusal of the one before it.
   defp sent(socket, _message) do
     socket
+    |> clear_flash(:error)
     |> assign(:input, "")
     |> load_messages()
     |> push_event("scroll:bottom", %{id: "shared-messages"})
@@ -1160,7 +1166,7 @@ defmodule PrismWeb.SharedThreadLive do
             placeholder={"Write to " <> title(@thread)}
             aria-label={"Write to " <> title(@thread)}
             aria-describedby={@thread.kind == "pair" && "shared-pair-note"}
-            class="max-h-40 flex-1 resize-none overflow-y-auto rounded-md border border-gray-700 bg-gray-950 px-3 py-1.5 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:outline-none"
+            class="max-h-40 flex-1 resize-none overflow-y-auto rounded-md border border-gray-700 bg-gray-950 px-3 py-1.5 text-sm text-white placeholder-gray-500 placeholder:truncate focus:border-blue-500 focus:outline-none"
           >{@input}</textarea>
           <button
             type="submit"

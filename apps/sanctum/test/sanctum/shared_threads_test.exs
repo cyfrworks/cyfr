@@ -1262,7 +1262,9 @@ defmodule Sanctum.SharedThreadsTest do
       file = %{filename: "with.txt", media_type: "text/plain", bytes: "with"}
 
       for files <- [[], [file]] do
-        assert {:error, {:invalid_argument, "A message is at most 32 KiB"}} =
+        assert {:error,
+                {:invalid_argument,
+                 "This message is 33 KiB, and a message's words are at most 32 KiB. Send the text as a file instead."}} =
                  SharedThreads.post(instance(), alice, thread.id, over, files)
       end
 

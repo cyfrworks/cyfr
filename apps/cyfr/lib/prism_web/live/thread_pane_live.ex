@@ -1760,12 +1760,10 @@ defmodule PrismWeb.ThreadPaneLive do
   defp agent_title(%{"name" => name}), do: agent_name(name)
 
   # Every message addresses the agent, so the box's words name it: its
-  # placeholder and its label.
-  defp composer_placeholder({_handle, label}),
-    do: "Ask #{label}…  (Enter to send · Shift+Enter for newline)"
-
-  defp composer_placeholder(nil),
-    do: "Say something…  (Enter to send · Shift+Enter for newline)"
+  # placeholder and its label, short enough for the box's one line at a
+  # phone's width; a longer name is cut there (`placeholder:truncate`).
+  defp composer_placeholder({_handle, label}), do: "Ask #{label}…"
+  defp composer_placeholder(nil), do: "Say something…"
 
   @doc """
   The route a second device reads an attachment's bytes from: the stored
@@ -1907,14 +1905,14 @@ defmodule PrismWeb.ThreadPaneLive do
           <%= cond do %>
             <% @models_loaded and @models_by_provider != %{} and not crew?(@thread) -> %>
               <.model_override
-                label={model_label(@assistant, @token_usage)}
+                label={model_label(@assistant, @token_usage, @running)}
                 models_by_provider={@models_by_provider}
                 model_override={@model_override}
                 class="min-w-0 max-w-[10rem] cursor-pointer truncate rounded-[7px] border border-border-default bg-surface-base px-1.5 py-0.5 font-mono text-xs text-text-primary focus:border-border-focus focus:outline-none"
               />
             <% @models_loaded -> %>
               <span class="truncate font-mono">
-                {model_label(@assistant, @token_usage)}
+                {model_label(@assistant, @token_usage, @running)}
               </span>
             <% true -> %>
               <span>Reading the models…</span>
@@ -1964,7 +1962,7 @@ defmodule PrismWeb.ThreadPaneLive do
         <div class="aqua-panel-menu-row">
           <span>Tokens</span>
           <span class="font-mono">
-            {tokens(@token_usage)}
+            {tokens(@token_usage, @running)}
           </span>
         </div>
       </div>
@@ -2282,7 +2280,7 @@ defmodule PrismWeb.ThreadPaneLive do
             aria-label={
               composer_placeholder(assistant_handle(current_assistant(@assistant, @roster), @athanor))
             }
-            class="min-h-9 max-h-40 flex-1 resize-none overflow-y-auto rounded-[10px] border border-border-default bg-surface-base px-2.5 py-2 text-sm text-text-primary placeholder-text-muted focus:border-border-focus focus:outline-none focus:ring-0"
+            class="min-h-9 max-h-40 flex-1 resize-none overflow-y-auto rounded-[10px] border border-border-default bg-surface-base px-2.5 py-2 text-sm text-text-primary placeholder-text-muted placeholder:truncate focus:border-border-focus focus:outline-none focus:ring-0"
             disabled={@roster == [] and not @preparing?}
           >{@input}</textarea>
           <button
@@ -2511,18 +2509,28 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   # The model the turn ran when its usage names it (a program's), else the
-  # assistant's own, else the default.
-  defp model_label(_assistant, %{models: [_ | _] = models}), do: Enum.join(models, ", ")
-  defp model_label(assistant, _usage), do: (assistant && assistant["model"]) || "default"
+  # assistant's own; while a turn runs and none is told, not known yet,
+  # else the default.
+  defp model_label(_assistant, %{models: [_ | _] = models}, _running),
+    do: Enum.join(models, ", ")
 
-  # The turn's tokens as they were told: unknown when the program could
-  # count none of them, and a floor when it counted only some.
-  defp tokens(%{accounting: :unavailable}), do: "unknown"
+  defp model_label(%{"model" => model}, _usage, _running) when is_binary(model), do: model
+  defp model_label(_assistant, _usage, true), do: "not known yet"
+  defp model_label(_assistant, _usage, _running), do: "default"
 
-  defp tokens(%{accounting: :partial} = usage),
+  # The turn's tokens as they were told: not known yet while a turn runs
+  # and nothing is counted, unknown when the program could count none of
+  # them, and a floor when it counted only some.
+  defp tokens(%{input: 0, output: 0} = usage, true) when not is_map_key(usage, :models),
+    do: "not known yet"
+
+  defp tokens(%{input: 0, output: 0, models: []}, true), do: "not known yet"
+  defp tokens(%{accounting: :unavailable}, _running), do: "unknown"
+
+  defp tokens(%{accounting: :partial} = usage, _running),
     do: "at least #{usage.input} in · #{usage.output} out"
 
-  defp tokens(usage), do: "#{usage.input} in · #{usage.output} out"
+  defp tokens(usage, _running), do: "#{usage.input} in · #{usage.output} out"
 
   # The status line is drawn only while it says something.
   defp status?(assigns) do

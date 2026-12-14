@@ -3995,7 +3995,8 @@ defmodule Aqua.ProgramTest do
         "the pane's Stop"
       )
 
-      assert menu_text(pane) =~ "Tokens 0 in · 0 out"
+      # A running turn whose program has told no usage yet says so.
+      assert menu_text(pane) =~ "Tokens not known yet"
       pane |> element(stop) |> render_click()
 
       Prima.Test.Wait.wait_until(
