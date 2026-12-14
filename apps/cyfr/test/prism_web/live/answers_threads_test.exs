@@ -11,6 +11,8 @@ defmodule PrismWeb.AnswersThreadsTest do
 
   use PrismWeb.ConnCase, async: false
 
+  import Ecto.Query, only: [from: 2]
+
   alias Arca.ThreadStorage, as: Threads
 
   setup %{conn: conn} do
@@ -59,6 +61,21 @@ defmodule PrismWeb.AnswersThreadsTest do
 
   defp assigns(view), do: :sys.get_state(view.pid).socket.assigns
 
+  # A daily thread of a past day under the id a least answer names, so a
+  # reader that follows the answered id reaches a row and shows it.
+  defp answered_thread!(here, id) do
+    Arca.Repo.insert!(
+      Arca.Schemas.Thread.changeset(%Arca.Schemas.Thread{}, %{
+        id: id,
+        athanor_id: here.athanor_id,
+        kind: "daily",
+        day: ~D[2001-01-01],
+        title: "The answered thread",
+        created_by: here.user_id
+      })
+    )
+  end
+
   # A nested view mounts after its host renders; look again until it has.
   defp child!(parent, id, tries \\ 50) do
     render(parent)
@@ -92,6 +109,8 @@ defmodule PrismWeb.AnswersThreadsTest do
                "#{if there == 1, do: "was", else: "were"} already there."
   end
 
+  # The pane reads only not_stopped, empty in the least answer: the
+  # delete went through the gate, and the pane says nothing went wrong.
   test "a delete answered its least answer, every turn stopped, says nothing went wrong",
        %{conn: conn, athanor: athanor, thread: thread} do
     pane = open_pane(conn, athanor, thread)
@@ -106,15 +125,26 @@ defmodule PrismWeb.AnswersThreadsTest do
       })
     end)
 
+    assert [_] =
+             Arca.Repo.all(
+               from(l in Arca.Schemas.CallLog,
+                 where: l.tool == "thread" and l.action == "delete",
+                 select: l.id
+               )
+             )
+
     assert assigns(pane).flash == %{}
     assert assigns(pane).after_delete == nil
   end
 
   # A send with files names today's thread first, stores the files under
   # the message and sends: each step answered its least answer, the send
-  # is done, the composer cleared and nothing held.
-  test "a send with files answered least at today, attach and send is sent and the composer clears",
-       %{conn: conn, athanor: athanor, thread: thread} do
+  # is done, the composer cleared and nothing held, and the pane turns to
+  # the thread the send answered it joined.
+  test "a send with files answered least at today, attach and send is sent and the pane joins the thread it answered",
+       %{conn: conn, athanor: athanor, here: here, thread: thread} do
+    %{thread: joined} = least("send", "accepted")
+    answered_thread!(here, joined)
     pane = open_pane(conn, athanor, thread)
 
     pane
@@ -127,17 +157,19 @@ defmodule PrismWeb.AnswersThreadsTest do
       pane |> form("form[phx-submit=submit]", %{"message" => "read this"}) |> render_submit()
     end)
 
+    assert %{id: ^joined} = assigns(pane).thread
     assert assigns(pane).input == ""
     assert assigns(pane).held_send == nil
     refute Map.has_key?(assigns(pane).flash, "error")
   end
 
-  # The panel opening on today reads the id its today answered and the row
-  # under it; a least answer names no row, and the panel shows today's
-  # thread as it held it.
-  test "the panel opening on today, answered its least answer, shows today's thread",
+  # The panel opening on today reads the id its today answered and shows
+  # the row under it: with no thread of today held before, the thread it
+  # shows is the one the answer named.
+  test "the panel opening on today, answered its least answer, shows the thread it answered",
        %{conn: conn, here: here} do
-    {:ok, thread} = Threads.daily(Sanctum.Context.actor(here), Aqua.today(here))
+    %{id: answered} = least("today", "thread")
+    answered_thread!(here, answered)
     {desktop, _html} = mount_desktop(conn)
     panel = child!(desktop, "aqua-panel")
 
@@ -145,7 +177,6 @@ defmodule PrismWeb.AnswersThreadsTest do
       panel |> element("#aqua-panel-button") |> render_click()
     end)
 
-    assert %{id: id} = assigns(panel).today
-    assert id == thread.id
+    assert %{id: ^answered} = assigns(panel).today
   end
 end

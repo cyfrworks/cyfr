@@ -2421,6 +2421,24 @@ defmodule Aqua.Providers.ThreadTest do
   # Each success is held to the entry its action declares
   # (`Prima.Operation`'s `answers`), required fields and all.
   describe "what each action answers" do
+    # A view offering several actions shows one description for an
+    # argument they share, the first, so each such argument is described in
+    # one wording, true for every action that takes it.
+    test "an argument several actions take is described alike" do
+      tool = Tool.definition()
+
+      for {name, [_, _ | _] = described} <-
+            tool.operations
+            |> Enum.flat_map(fn op -> Enum.map(op.args, &{&1.name, &1.description}) end)
+            |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)) do
+        assert length(Enum.uniq(described)) == 1, name
+      end
+    end
+
+    test "today always names the daily thread's date" do
+      refute is_nil(Prima.Operation.example_answer(operation("today"), "thread", :least).day)
+    end
+
     defp held(action, entry, result),
       do: Prima.Test.Answers.assert_answer(Tool, "thread", action, entry, result)
 
@@ -2507,7 +2525,23 @@ defmodule Aqua.Providers.ThreadTest do
       {:ok, _} = attach(ctx, today, unsent, "unsent")
       held("discard", "discarded", discard(ctx, today, unsent))
 
-      held("events", "messages", call(ctx, %{"action" => "events", "thread" => today.id}))
+      events = call(ctx, %{"action" => "events", "thread" => today.id})
+      held("events", "messages", events)
+      results = call(ctx, %{"action" => "search", "q" => "with a file"})
+      held("search", "results", results)
+
+      assert {[], []} ==
+               {Prima.Operation.read_threads(
+                  operation("events"),
+                  Sanctum.Context.actor(ctx),
+                  events
+                ),
+                Prima.Operation.read_threads(
+                  operation("search"),
+                  Sanctum.Context.actor(ctx),
+                  results
+                )}
+
       held("search", "results", call(ctx, %{"action" => "search", "q" => "with a file"}))
 
       moon = workspace!(ctx, "Moon report")
@@ -2590,14 +2624,28 @@ defmodule Aqua.Providers.ThreadTest do
 
     # A receipt reads only what its entry requires: handed the least
     # answer, the card says what was done.
+    # Each card shows the counts its least answer gives, and keeps them.
     test "the receipts of a paste and a delete read their least answers", %{ctx: ctx} do
-      for {action, entry, receipt} <- [
-            {"aloud", "pasted", &Tool.described_aloud/3},
-            {"delete", "deleted", &Tool.described_delete/3}
-          ] do
-        least = Prima.Operation.example_answer(operation(action), entry, :least)
-        assert {:ok, %{details: %{}, kept: %{}}} = receipt.(ctx, %{}, least)
-      end
+      paste = Prima.Operation.example_answer(operation("aloud"), "pasted", :least)
+      delete = Prima.Operation.example_answer(operation("delete"), "deleted", :least)
+      assert %{said_aloud: 1, already_there: 1} = paste
+      assert %{deleted: [], readers: [], stopped: [], not_stopped: []} = delete
+
+      assert {:ok,
+              %{
+                details: %{"pasted" => "1 line", "already there" => "1 line"},
+                kept: %{said_aloud: 1}
+              }} = Tool.described_aloud(ctx, %{}, paste)
+
+      assert {:ok,
+              %{
+                details: %{
+                  "deleted" => "0 threads",
+                  "readers" => "0 threads",
+                  "stopped" => "0 turns"
+                },
+                kept: %{deleted: [], readers: [], stopped: [], not_stopped: []}
+              }} = Tool.described_delete(ctx, %{}, delete)
     end
   end
 

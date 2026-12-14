@@ -2231,6 +2231,20 @@ defmodule Aqua.Providers.WorkspaceTest do
   # Each success is held to the entry its action declares
   # (`Prima.Operation`'s `answers`), required fields and all.
   describe "what each action answers" do
+    # A view offering several actions shows one description for an
+    # argument they share, the first, so each such argument is described in
+    # one wording, true for every action that takes it.
+    test "an argument several actions take is described alike" do
+      tool = hd(Workspace.tools())
+
+      for {name, [_, _ | _] = described} <-
+            tool.operations
+            |> Enum.flat_map(fn op -> Enum.map(op.args, &{&1.name, &1.description}) end)
+            |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)) do
+        assert length(Enum.uniq(described)) == 1, name
+      end
+    end
+
     test "every action of workspace declares what it answers" do
       [tool] = Workspace.tools()
       assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))

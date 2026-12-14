@@ -285,11 +285,23 @@ defmodule Aqua.Providers.Thread do
   @search_max 20
   @snippet_max 240
   @read_page_max 50
+  # The rows a person's read of a thread answers in one page.
+  @events_page_max 500
 
   # The most links one post shows.
   @links_max 20
   @url_max 2048
   @link_title_max 200
+
+  # An argument several actions take is described once, in words true
+  # for each of them: a view offering several shows one description.
+  @thread_arg "The thread's id; a message sent with none, or naming a daily thread, joins the daily thread of the day it is accepted"
+  @client_id_arg "The caller's own id for this message or paste, kept for every retry of it, so a retry answers the same one and says no line twice; a new message or paste carries a new one"
+  @message_id_arg "The message the files are stored under"
+  @files_arg "The files, as {filename, media_type, data} with base64 data"
+  @limit_arg "How many to answer at most: of a thread's messages, #{@events_page_max} by default and at most, or in a turn its posts, at most #{@read_page_max}, paged by passing the answered cursor as after_seq; of the posts its words find, #{@search_max} by default and at most"
+  @shared_thread_arg "The id of a shared thread the person sits in, and for a question asked beside a chat that chat alone; any other thread named, this one among them, is not found; where it may be left out, leaving it out acts on this thread's own, the Daily shelf's from a daily thread"
+  @key_arg "The key: the one answered, or the one written; where it may be left out, every key that fits the answer's 16 KiB is answered, newest first"
 
   @doc false
   def definition do
@@ -307,7 +319,7 @@ defmodule Aqua.Providers.Thread do
     Operation.tool(
       [
         Operation.new("thread", "today", "Today's thread", [],
-          answers: [thread_answer("thread", "Today's daily thread, made if there was none")],
+          answers: [today_answer()],
           kind: :write,
           planes: [:external],
           consent: :interactive
@@ -325,7 +337,7 @@ defmodule Aqua.Providers.Thread do
           [
             Arg.new("thread", :string,
               required: true,
-              description: "The thread's id"
+              description: @thread_arg
             )
           ],
           answers: [
@@ -340,10 +352,7 @@ defmodule Aqua.Providers.Thread do
           "send",
           "Send thread",
           [
-            Arg.new("thread", :string,
-              description:
-                "send: a workspace thread; with none, or a daily thread, the message joins the daily thread of the day it is accepted"
-            ),
+            Arg.new("thread", :string, description: @thread_arg),
             Arg.new("message", :string,
               description:
                 "send: the text to say (at most 32 KiB of text); a send says a line or carries files",
@@ -370,8 +379,7 @@ defmodule Aqua.Providers.Thread do
               min: 1,
               # An id of white space names nothing a retry could find.
               pattern: "\\S",
-              description:
-                "send: the sender's own id for this send, kept for every retry of it, so a retry answers the same message; a second message carries a new one"
+              description: @client_id_arg
             ),
             Arg.new("id", :string,
               description:
@@ -401,11 +409,11 @@ defmodule Aqua.Providers.Thread do
           [
             Arg.new("thread", :string,
               required: true,
-              description: "The thread's id"
+              description: @thread_arg
             ),
             Arg.new("message_id", :string,
               required: true,
-              description: "The message the files belong to"
+              description: @message_id_arg
             ),
             Arg.new(
               "files",
@@ -420,7 +428,7 @@ defmodule Aqua.Providers.Thread do
                   ]}
                )},
               required: true,
-              description: "The files as {filename, media_type, data} with base64 data"
+              description: @files_arg
             )
           ],
           answers: [attached_answer()],
@@ -435,11 +443,11 @@ defmodule Aqua.Providers.Thread do
           [
             Arg.new("thread", :string,
               required: true,
-              description: "The thread's id"
+              description: @thread_arg
             ),
             Arg.new("message_id", :string,
               required: true,
-              description: "The unsent message whose files this session stored, which go"
+              description: @message_id_arg
             )
           ],
           answers: [discarded_answer()],
@@ -454,7 +462,7 @@ defmodule Aqua.Providers.Thread do
           [
             Arg.new("thread", :string,
               required: true,
-              description: "The thread's id"
+              description: @thread_arg
             )
           ],
           answers: [stopped_answer()],
@@ -469,15 +477,12 @@ defmodule Aqua.Providers.Thread do
           [
             Arg.new("thread", :string,
               required: true,
-              description: "The thread's id"
+              description: @thread_arg
             ),
             Arg.new("after_seq", :integer,
               description: "Replay messages after this seq. Omit to start from the beginning."
             ),
-            Arg.new("limit", :integer,
-              description:
-                "Rows per page (default and ceiling 500; in a turn, posts only, at most #{@read_page_max}). Page by passing the answered cursor as after_seq."
-            )
+            Arg.new("limit", :integer, description: @limit_arg)
           ],
           answers: [
             messages_answer("messages", "The thread's messages, read outside a turn", []),
@@ -507,7 +512,7 @@ defmodule Aqua.Providers.Thread do
             Arg.new("limit", :integer,
               min: 1,
               max: @search_max,
-              description: "How many posts to answer at most (default and ceiling #{@search_max})"
+              description: @limit_arg
             ),
             Arg.new("before", :string,
               description: "The next a previous answer gave, for older posts"
@@ -534,7 +539,7 @@ defmodule Aqua.Providers.Thread do
           [
             Arg.new("thread", :string,
               required: true,
-              description: "The thread's id"
+              description: @thread_arg
             ),
             Arg.new("message_ids", {:array, Arg.new(nil, :string)},
               required: true,
@@ -550,8 +555,7 @@ defmodule Aqua.Providers.Thread do
               min: 1,
               # An id of white space names nothing a retry could find.
               pattern: "\\S",
-              description:
-                "The caller's own id for this paste, kept for every retry of it, so a retry says no line twice; a new paste carries a new one"
+              description: @client_id_arg
             )
           ],
           answers: [pasted_answer()],
@@ -581,7 +585,7 @@ defmodule Aqua.Providers.Thread do
           [
             Arg.new("thread", :string,
               required: true,
-              description: "The thread's id"
+              description: @thread_arg
             )
           ],
           answers: [
@@ -609,7 +613,7 @@ defmodule Aqua.Providers.Thread do
           [
             Arg.new("thread", :string,
               required: true,
-              description: "The thread's id"
+              description: @thread_arg
             ),
             # Bounded by their rule alone (`Aqua.Crew.parse_tags/2`), which
             # measures them as kept.
@@ -645,7 +649,7 @@ defmodule Aqua.Providers.Thread do
                     Arg.new("data", :string, required: true, bulk: true)
                   ]}
                )},
-              description: "Files it carries, as {filename, media_type, data} with base64 data"
+              description: @files_arg
             ),
             Arg.new(
               "links",
@@ -681,7 +685,7 @@ defmodule Aqua.Providers.Thread do
           [
             Arg.new("thread", :string,
               required: true,
-              description: "The thread's id"
+              description: @thread_arg
             )
           ],
           answers: [deletion_answer()],
@@ -696,7 +700,7 @@ defmodule Aqua.Providers.Thread do
           [
             Arg.new("thread", :string,
               required: true,
-              description: "The thread's id"
+              description: @thread_arg
             ),
             Arg.new("shown_threads", {:array, Arg.new(nil, :string)},
               required: true,
@@ -790,7 +794,12 @@ defmodule Aqua.Providers.Thread do
                 "True to pass on with the job every file of the message this turn answers, which the member finds in its own thread; the answer says how many went"
             )
           ],
-          answers: [asked_answer()],
+          answers: [
+            asked_answer("asked", "The job handed over", []),
+            asked_answer("asked_with_files", "The job handed over with the files it passed on", [
+              count("files", description: "How many files went with the job")
+            ])
+          ],
           kind: :write,
           planes: [:in_chain]
         ),
@@ -812,10 +821,7 @@ defmodule Aqua.Providers.Thread do
     alias Prima.{Arg, Operation}
 
     thread =
-      Arg.new("thread", :string,
-        description:
-          "The id of a shared thread the person sits in, and for a question asked beside a chat that chat alone; without it, this thread's own, the Daily shelf's from a daily thread; any other thread named, this one among them, is not found"
-      )
+      Arg.new("thread", :string, description: @shared_thread_arg)
 
     # In a chain only; page, state and put from the soul's own step alone.
     Operation.tool(
@@ -833,7 +839,7 @@ defmodule Aqua.Providers.Thread do
           [
             Arg.new("thread", :string,
               required: true,
-              description: "The shared thread's id"
+              description: @shared_thread_arg
             )
           ],
           answers: [
@@ -855,7 +861,7 @@ defmodule Aqua.Providers.Thread do
           [
             Arg.new("thread", :string,
               required: true,
-              description: "The shared thread's id"
+              description: @shared_thread_arg
             ),
             Arg.new("q", :string,
               required: true,
@@ -898,12 +904,14 @@ defmodule Aqua.Providers.Thread do
           "Read a thread's state",
           [
             thread,
-            Arg.new("key", :string,
-              description:
-                "One key; none answers every key that fits the answer's 16 KiB, newest first"
-            )
+            Arg.new("key", :string, description: @key_arg)
           ],
-          answers: [state_answer()],
+          answers: [
+            state_answer("state", "The thread's state, every key that fits", []),
+            state_answer("cut", "The thread's state cut short, with how many keys did not fit", [
+              count("left_out", description: "How many keys did not fit")
+            ])
+          ],
           kind: :read,
           planes: [:in_chain],
           recovery: :replay_safe
@@ -914,7 +922,7 @@ defmodule Aqua.Providers.Thread do
           "Put a thread's state",
           [
             thread,
-            Arg.new("key", :string, required: true, description: "The key written"),
+            Arg.new("key", :string, required: true, description: @key_arg),
             Arg.new("value", :string,
               required: true,
               bulk: true,
@@ -956,14 +964,15 @@ defmodule Aqua.Providers.Thread do
   defp read_threads_field,
     do: ids("read_threads", description: "The threads whose posts the answer carries")
 
-  # A thread as `render_thread/1` answers it.
-  defp thread_fields do
+  # A thread as `render_thread/1` answers it; a daily thread's carries its
+  # day, any other's null.
+  defp thread_fields(day \\ [nullable: true]) do
     [
       text("id"),
       text("title"),
       text("kind"),
       ids("tags"),
-      text("day", nullable: true, description: "A daily thread's date, ISO 8601"),
+      text("day", [description: "A daily thread's date, ISO 8601"] ++ day),
       text("parent_id", nullable: true),
       text("agent", nullable: true, description: "A crew member's thread's member"),
       text("archived_at", nullable: true, description: "ISO 8601"),
@@ -977,6 +986,13 @@ defmodule Aqua.Providers.Thread do
   # Whether a turn runs in the thread and how many wait behind it
   # (`waiting/2`).
   defp waiting_fields, do: [flag("sent"), flag("running"), count("queued")]
+
+  # Today's thread is a daily thread, so it always carries its day.
+  defp today_answer,
+    do:
+      record("thread", thread_fields([]),
+        description: "Today's daily thread, made if there was none"
+      )
 
   defp thread_answer(name, description, more \\ []),
     do: record(name, thread_fields() ++ more, description: description)
@@ -1159,17 +1175,17 @@ defmodule Aqua.Providers.Thread do
     )
   end
 
-  defp asked_answer do
+  # A job asked to carry the message's files says how many went.
+  defp asked_answer(name, description, more) do
     record(
-      "asked",
+      name,
       [
         text("request", description: "The request's id"),
         text("member"),
         text("status"),
-        text("note"),
-        Prima.Arg.new("files", :integer, description: "How many files went with the job")
-      ],
-      description: "The job handed over"
+        text("note")
+      ] ++ more,
+      description: description
     )
   end
 
@@ -1212,7 +1228,8 @@ defmodule Aqua.Providers.Thread do
     )
   end
 
-  defp state_answer do
+  # An answer cut short at 16 KiB says how many keys it left out.
+  defp state_answer(name, description, more) do
     item =
       named([
         text("key"),
@@ -1222,13 +1239,8 @@ defmodule Aqua.Providers.Thread do
         text("via", enum: ["aqua", "page"])
       ])
 
-    record(
-      "state",
-      [
-        list_of("items", item, description: "Newest first"),
-        Prima.Arg.new("left_out", :integer, description: "How many keys did not fit")
-      ],
-      description: "The thread's state"
+    record(name, [list_of("items", item, description: "Newest first")] ++ more,
+      description: description
     )
   end
 
@@ -1868,8 +1880,6 @@ defmodule Aqua.Providers.Thread do
       queued: live[:queued] || 0
     }
   end
-
-  @events_page_max 500
 
   defp message_opts(args) do
     opts =

@@ -1577,6 +1577,44 @@ defmodule Aqua.Providers.CardTest do
   # Each success is held to the entry its action declares
   # (`Prima.Operation`'s `answers`), required fields and all.
   describe "what each action answers" do
+    # A view offering several actions shows one description for an
+    # argument they share, the first, so each such argument is described in
+    # one wording, true for every action that takes it.
+    test "an argument several actions take is described alike" do
+      tool = hd(Card.tools())
+
+      for {name, [_, _ | _] = described} <-
+            tool.operations
+            |> Enum.flat_map(fn op -> Enum.map(op.args, &{&1.name, &1.description}) end)
+            |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)) do
+        assert length(Enum.uniq(described)) == 1, name
+      end
+    end
+
+    test "a model offered both card actions still learns when it can name a workspace" do
+      [card] =
+        Aqua.Loop.Request.catalog_tools(%{"card.read" => "offered", "card.put" => "offered"})
+
+      assert card["parameters"]["properties"]["thread"]["description"] =~ "workspace"
+    end
+
+    # A card's title is required when it is made and cannot be cleared.
+    for entry <- ~w(card page shared_page) do
+      test "a #{entry} answers no null title" do
+        [tool] = Card.tools()
+        read = Enum.find(tool.operations, &(&1.action == "read"))
+        entry = unquote(entry)
+        full = Prima.Operation.example_answer(read, entry, :full)
+
+        broken =
+          if entry == "card",
+            do: put_in(full, [:card, :title], nil),
+            else: put_in(full, [:cards, Access.at(0), :title], nil)
+
+        refute is_nil(Prima.Operation.answer_error(read, entry, broken))
+      end
+    end
+
     test "every action of card declares what it answers" do
       [tool] = Card.tools()
       assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
@@ -1692,7 +1730,11 @@ defmodule Aqua.Providers.CardTest do
           })
         )
 
-      held.("read", "shared_page", shared.(%{"action" => "read", "thread" => thread.id}))
+      result = shared.(%{"action" => "read", "thread" => thread.id})
+      assert %{read_threads: []} = held.("read", "shared_page", result)
+      [tool] = Card.tools()
+      operation = Enum.find(tool.operations, &(&1.action == "read"))
+      assert Prima.Operation.read_threads(operation, actor(me), result) == []
 
       held.(
         "read",

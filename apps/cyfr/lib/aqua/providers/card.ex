@@ -157,8 +157,12 @@ defmodule Aqua.Providers.Card do
          ]}
       )
 
-    # One argument, worded for each action that takes it.
-    thread = fn description -> Arg.new("thread", :string, description: description) end
+    # Both actions take it, and a view offering both shows one description.
+    thread =
+      Arg.new("thread", :string,
+        description:
+          "the id of a shared thread the person sits in, for its cards; from a daily thread's turn, a workspace thread's too, whose cards are answered and never written; none is this thread's own"
+      )
 
     act =
       Arg.new(
@@ -204,9 +208,7 @@ defmodule Aqua.Providers.Card do
           "put",
           "Put cards",
           [
-            thread.(
-              "the id of a shared thread the person sits in, for its cards; none is this thread's own, and any other thread named, this one among them, is not found"
-            ),
+            thread,
             Arg.new("cards", {:array, entry},
               required: true,
               min: 1,
@@ -224,9 +226,7 @@ defmodule Aqua.Providers.Card do
           "read",
           "Read cards",
           [
-            thread.(
-              "the id of a shared thread the person sits in, or from a daily thread's turn a workspace thread's, for its cards; none is this thread's own"
-            ),
+            thread,
             Arg.new("card", :string, description: "read: one card's key, for that card whole"),
             Arg.new("closed", :boolean,
               description: "read: list the closed and the hidden cards in place of the open ones"
@@ -337,7 +337,7 @@ defmodule Aqua.Providers.Card do
         maybe("kind"),
         maybe("mark"),
         text("stands"),
-        maybe("title"),
+        text("title"),
         maybe("text"),
         maybe("inside"),
         strings("after", required: true),
@@ -388,7 +388,7 @@ defmodule Aqua.Providers.Card do
         text("key"),
         maybe("kind"),
         maybe("mark"),
-        maybe("title"),
+        text("title"),
         json("params"),
         params_by_field(),
         Prima.Arg.new("waits", :boolean),

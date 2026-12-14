@@ -5621,6 +5621,36 @@ defmodule Aqua.CrewTest do
   # Each success is held to the entry its action declares
   # (`Prima.Operation`'s `answers`), required fields and all.
   describe "what each action answers" do
+    # A view offering several actions shows one description for an
+    # argument they share, the first, so each such argument is described in
+    # one wording, true for every action that takes it.
+    test "an argument several actions take is described alike" do
+      tool = Aqua.Providers.Thread.crew_definition()
+
+      for {name, [_, _ | _] = described} <-
+            tool.operations
+            |> Enum.flat_map(fn op -> Enum.map(op.args, &{&1.name, &1.description}) end)
+            |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)) do
+        assert length(Enum.uniq(described)) == 1, name
+      end
+    end
+
+    # The branch that always carries its count is its own entry, which
+    # requires it; the other entry refuses it.
+    test "crew.ask distinguishes the branch that carries files" do
+      tool = Aqua.Providers.Thread.crew_definition()
+      op = Enum.find(tool.operations, &(&1.action == "ask"))
+
+      answers =
+        for %{name: name} <- Prima.Operation.entries(op) do
+          absent = Map.delete(Prima.Operation.example_answer(op, name, :full), :files)
+          {name, is_nil(Prima.Operation.answer_error(op, name, absent))}
+        end
+
+      assert Enum.any?(answers, fn {_, accepts_omission} -> accepts_omission end)
+      assert Enum.any?(answers, fn {_, accepts_omission} -> not accepts_omission end)
+    end
+
     test "every action of crew declares what it answers" do
       %{operations: operations} = Aqua.Providers.Thread.crew_definition()
       assert Enum.all?(operations, &match?([_ | _], Prima.Operation.entries(&1)))
@@ -5664,7 +5694,7 @@ defmodule Aqua.CrewTest do
       assert %{files: 0} =
                held.(
                  "ask",
-                 "asked",
+                 "asked_with_files",
                  crew.(%{
                    "action" => "ask",
                    "member" => "planner",

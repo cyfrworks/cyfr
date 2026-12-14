@@ -1301,6 +1301,44 @@ defmodule Aqua.Providers.ThreadsTest do
   # Each success is held to the entry its action declares
   # (`Prima.Operation`'s `answers`), required fields and all.
   describe "what each action answers" do
+    # A view offering several actions shows one description for an
+    # argument they share, the first, so each such argument is described in
+    # one wording, true for every action that takes it.
+    test "an argument several actions take is described alike" do
+      tool = Tool.threads_definition()
+
+      for {name, [_, _ | _] = described} <-
+            tool.operations
+            |> Enum.flat_map(fn op -> Enum.map(op.args, &{&1.name, &1.description}) end)
+            |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)) do
+        assert length(Enum.uniq(described)) == 1, name
+      end
+    end
+
+    # The branch that always carries its count is its own entry, which
+    # requires it; the other entry refuses it.
+    test "threads.state distinguishes the branch that carries left_out" do
+      tool = Tool.threads_definition()
+      op = Enum.find(tool.operations, &(&1.action == "state"))
+
+      answers =
+        for %{name: name} <- Prima.Operation.entries(op) do
+          absent = Map.delete(Prima.Operation.example_answer(op, name, :full), :left_out)
+          {name, is_nil(Prima.Operation.answer_error(op, name, absent))}
+        end
+
+      assert Enum.any?(answers, fn {_, accepts_omission} -> accepts_omission end)
+      assert Enum.any?(answers, fn {_, accepts_omission} -> not accepts_omission end)
+    end
+
+    test "a model offered only threads.page is not told leaving thread out acts on its own" do
+      [tool] = Aqua.Loop.Request.catalog_tools(%{"threads.page" => "offered"})
+      assert "thread" in tool["parameters"]["required"]
+
+      refute tool["parameters"]["properties"]["thread"]["description"] =~
+               "without it, this thread's own"
+    end
+
     test "every action of threads declares what it answers" do
       %{operations: operations} = Tool.threads_definition()
       assert Enum.all?(operations, &match?([_ | _], Prima.Operation.entries(&1)))
@@ -1376,7 +1414,7 @@ defmodule Aqua.Providers.ThreadsTest do
       assert %{left_out: 1} =
                held.(
                  "state",
-                 "state",
+                 "cut",
                  threads(me, %{"action" => "state", "thread" => thread.id}, turn)
                )
 
