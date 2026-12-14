@@ -766,4 +766,82 @@ defmodule Compendium.Providers.SourceTest do
       }
     end
   end
+
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what each action answers" do
+    test "every action of source declares what it answers" do
+      [tool] = Source.tools()
+      assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
+    end
+
+    # A caller shown one action of source learns of no other from the
+    # words of its answers: an entry's and its fields' descriptions. Field
+    # names are no description.
+    test "a view of one action names no other action in an answer's description" do
+      [tool] = Source.tools()
+      actions = Enum.map(tool.operations, & &1.action)
+
+      for action <- actions do
+        words = described(Prima.Operation.restrict(tool, [action]))
+        assert Enum.filter(actions -- [action], &(&1 in words)) == [], action
+      end
+
+      # The answers' words are among those read: a word only an answer of
+      # tree says.
+      assert "sorted" in described(Prima.Operation.restrict(tool, ["tree"]))
+    end
+
+    test "each success is its declared entry", %{ctx: ctx} do
+      call = fn action, args ->
+        Source.handle("source", ctx, Map.put(args, "action", action))
+      end
+
+      held = &Prima.Test.Answers.assert_answer(Source, "source", &1, &2, &3)
+      file = "#{@dir}/src/lib.rs"
+
+      held.("tree", "listing", call.("tree", %{"path" => @dir}))
+      held.("read", "file", call.("read", %{"path" => file}))
+
+      assert %{count: 1} =
+               held.("grep", "matches", call.("grep", %{"path" => @dir, "pattern" => "fn two"}))
+
+      held.(
+        "write",
+        "written",
+        call.("write", %{"path" => "#{@dir}/src/new.rs", "content" => "x"})
+      )
+
+      held.(
+        "edit",
+        "edited",
+        call.("edit", %{
+          "path" => file,
+          "edits" => [
+            %{"action" => "replace", "start" => 1, "end" => 1, "content" => "fn a() {}"}
+          ]
+        })
+      )
+
+      held.("delete", "deleted", call.("delete", %{"path" => "#{@dir}/src/new.rs"}))
+    end
+  end
+
+  defp described(view) do
+    [Map.get(view, :output_schema)]
+    |> descriptions()
+    |> Enum.join(" ")
+    |> String.downcase()
+    |> String.split(~r/[^a-z_]+/)
+  end
+
+  defp descriptions(%{} = schema) do
+    Enum.flat_map(schema, fn
+      {"description", text} when is_binary(text) -> [text]
+      {_key, value} -> descriptions(value)
+    end)
+  end
+
+  defp descriptions(list) when is_list(list), do: Enum.flat_map(list, &descriptions/1)
+  defp descriptions(_value), do: []
 end

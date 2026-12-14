@@ -94,6 +94,18 @@ defmodule Opus.Programs.SignInTest do
 
   defp say(fake, row, event), do: Scripted.write(fake, row.id, Jason.encode!(event))
 
+  # A success held to the entry its action declares (`Prima.Operation`'s
+  # `answers`), required fields and all.
+  defp held(action, entry, result),
+    do:
+      Prima.Test.Answers.assert_answer(
+        Opus.Programs.Operations,
+        "programs",
+        action,
+        entry,
+        result
+      )
+
   test "a sign-in's page and the code the person pastes pass through to them and to the " <>
          "login, and no log, request record, stored row, file or cache entry keeps either",
        %{fake: fake, ctx: ctx, row: row} do
@@ -128,6 +140,8 @@ defmodule Opus.Programs.SignInTest do
         {signed, Task.await(task, 10_000), line}
       end)
 
+    held("sign_in", "sign_in", signed)
+    held("sign_in_code", "signed_in", finished)
     assert signed == {:ok, %{name: "claude-code", way: "link_code", auth_link: page, code: nil}}
     assert finished == {:ok, %{name: "claude-code", account: :signed_in, plan: "Max"}}
 
@@ -231,7 +245,9 @@ defmodule Opus.Programs.SignInTest do
     task = Task.async(test)
     assert %{"t" => "check", "id" => id} = driver!(fake, row)
     say(fake, row, %{"t" => "ready", "id" => id})
-    assert Task.await(task, 10_000) == {:ok, %{name: "claude-code", status: "ready"}}
+    checked = Task.await(task, 10_000)
+    held("test", "checked", checked)
+    assert checked == {:ok, %{name: "claude-code", status: "ready"}}
 
     # A refused check is a refusal in the program's own words: one signal
     # says the probe failed, and its answer and its record hold them.

@@ -19,14 +19,20 @@ import (
 // inside the answer is read from the typed answer by the caller.
 func answered(operation string, result map[string]any, answer any) bool {
 	if err := ops.ReadAnswer(result, answer); err != nil {
-		fmt.Fprintf(os.Stderr, "cyfr: CYFR's answer to %s is not the shape this command line reads; shown as given.\n", operation)
-		// The key/value layout shows nothing of an empty object or null.
-		if len(result) == 0 {
-			output.JSON(result)
-		} else {
-			_ = renderResult(result)
-		}
+		shownAsGiven(operation, result)
 		return false
 	}
 	return true
+}
+
+// shownAsGiven prints a completed act's answer once as given, under --json
+// too, with one line on stderr saying this command line does not read it.
+func shownAsGiven(operation string, result map[string]any) {
+	fmt.Fprintf(os.Stderr, "cyfr: CYFR's answer to %s is not the shape this command line reads; shown as given.\n", operation)
+	// The key/value layout shows nothing of an empty object or null.
+	if len(result) == 0 {
+		output.JSON(result)
+	} else {
+		_ = renderResult(result)
+	}
 }

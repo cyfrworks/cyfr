@@ -3455,4 +3455,96 @@ defmodule Sanctum.QuestionsTest do
                )
     end
   end
+
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what each action of question answers" do
+    test "every action of question declares what it answers" do
+      assert Enum.all?(declared_tool().operations, &match?([_ | _], &1.answers))
+    end
+
+    # A caller shown one action learns of no other from the words of its
+    # answers (an argument's words are main's, written for every action
+    # that shares the argument).
+    test "a view of one action names no other action in an answer's description" do
+      tool = declared_tool()
+      actions = Enum.map(tool.operations, & &1.action)
+
+      for action <- actions do
+        view = Prima.Operation.restrict(tool, [action])
+
+        words =
+          view
+          |> Map.get(:output_schema)
+          |> descriptions()
+          |> Enum.join(" ")
+          |> String.downcase()
+          |> String.split(~r/[^a-z_]+/)
+
+        assert Enum.filter(actions -- [action], &(&1 in words)) == [], action
+      end
+    end
+
+    test "each success is its declared entry", person do
+      held = fn action, entry, args ->
+        Prima.Test.Answers.assert_answer(
+          Sanctum.Provider,
+          "question",
+          action,
+          entry,
+          call(person.ctx, action, args)
+        )
+      end
+
+      {_run, ref} = open!(person)
+      assert %{questions: [_]} = held.("pending", "waiting", %{"ref" => ref})
+      deny_once = %{"effect" => "deny", "lasts" => "once"}
+      held.("answer", "settled", %{"ref" => ref, "answer" => deny_once})
+
+      %{id: id} =
+        held.("set", "permission", %{
+          "publisher" => "local",
+          "name" => "tables",
+          "line" => "ask delete_table",
+          "declaration_digest" => shown("delete_table"),
+          "standing" => %{"effect" => "deny", "caller" => "agent:helper"}
+        })
+
+      assert %{answers: [_]} =
+               held.("answers", "permissions", %{"publisher" => "local", "name" => "tables"})
+
+      held.("forget", "gone", %{"id" => id})
+    end
+
+    # A credential line's card offers the entries it may use.
+    test "a credential line's question, with the entries it offers, is its declared entry",
+         person do
+      release = ship_needing!(person.ctx)
+      _entry = vault_entry!(person.ctx, "offered")
+      line = {:credential, {"key", "api.example.com"}}
+      run = run!(person, reference: @mailer, release: release)
+      assert {:pending, ref} = credential(person, run, 1, line, nil)
+
+      assert %{questions: [%{entries: [_ | _]}]} =
+               Prima.Test.Answers.assert_answer(
+                 Sanctum.Provider,
+                 "question",
+                 "pending",
+                 "waiting",
+                 call(person.ctx, "pending", %{"ref" => ref})
+               )
+    end
+  end
+
+  defp declared_tool, do: Enum.find(Sanctum.Provider.tools(), &(&1.name == "question"))
+
+  defp descriptions(%{} = schema),
+    do:
+      Enum.flat_map(schema, fn
+        {"description", text} when is_binary(text) -> [text]
+        {_key, value} -> descriptions(value)
+      end)
+
+  defp descriptions(list) when is_list(list), do: Enum.flat_map(list, &descriptions/1)
+  defp descriptions(_value), do: []
 end

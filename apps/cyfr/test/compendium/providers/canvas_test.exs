@@ -308,4 +308,137 @@ defmodule Compendium.Providers.CanvasTest do
       assert sentence =~ "connections.changes, which a canvas cannot read"
     end
   end
+
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what each action answers" do
+    test "every action of canvas declares what it answers" do
+      [tool] = Canvas.tools()
+      assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
+    end
+
+    # A caller shown one action of canvas learns of no other from the
+    # words of its answers: an entry's and its fields' descriptions. Field
+    # names are no description.
+    test "a view of one action names no other action in an answer's description" do
+      [tool] = Canvas.tools()
+      actions = Enum.map(tool.operations, & &1.action)
+
+      for action <- actions do
+        words = described(Prima.Operation.restrict(tool, [action]))
+        assert Enum.filter(actions -- [action], &(&1 in words)) == [], action
+      end
+
+      # The answers' words are among those read: a word only an answer of
+      # versions says.
+      assert "frame" in described(Prima.Operation.restrict(tool, ["versions"]))
+    end
+
+    test "each success is its declared entry", %{ctx: ctx} do
+      held = &Prima.Test.Answers.assert_answer(Canvas, "canvas", &1, &2, &3)
+
+      held.("catalog", "catalog", call(ctx, "catalog"))
+      held.("write", "version", call(ctx, "write", write_args()))
+      held.("versions", "document", call(ctx, "versions", %{"canvas" => "t:local.markets"}))
+    end
+
+    # A trial spends a validation credential minted for a session's
+    # caller, so this one is a signed-in person's, as the canvas's own
+    # tests are.
+    test "a trial and a restore are their declared entries" do
+      credential_windows!()
+      ctx = session_ctx!()
+      held = &Prima.Test.Answers.assert_answer(Canvas, "canvas", &1, &2, &3)
+      trial = &call(ctx, "activate", trial_args!(ctx, &1, &2))
+
+      {:ok, %{version: v1}} = call(ctx, "write", write_args())
+      assert %{activated: true} = held.("activate", "trial", trial.(v1, "ready"))
+
+      {:ok, %{version: v2}} = call(ctx, "write", write_args())
+
+      assert %{activated: false, document: %{failed: %{}}} =
+               held.("activate", "trial", trial.(v2, "not_ready"))
+
+      held.("versions", "document", call(ctx, "versions", %{"canvas" => "t:local.markets"}))
+      assert %{activated: true} = held.("activate", "trial", trial.(v2, "ready"))
+
+      assert %{document: %{working: ^v1, kept: ^v2}} =
+               held.(
+                 "restore",
+                 "restored",
+                 call(ctx, "restore", %{"canvas" => "t:local.markets"})
+               )
+    end
+  end
+
+  defp described(view) do
+    [Map.get(view, :output_schema)]
+    |> descriptions()
+    |> Enum.join(" ")
+    |> String.downcase()
+    |> String.split(~r/[^a-z_]+/)
+  end
+
+  defp descriptions(%{} = schema) do
+    Enum.flat_map(schema, fn
+      {"description", text} when is_binary(text) -> [text]
+      {_key, value} -> descriptions(value)
+    end)
+  end
+
+  defp descriptions(list) when is_list(list), do: Enum.flat_map(list, &descriptions/1)
+  defp descriptions(_value), do: []
+
+  # A glass's trial of `version` of the canvas markets: a hidden frame's
+  # validation credential, minted for the version's release digest.
+  defp trial_args!(ctx, version, outcome) do
+    {:ok, %{"release_digest" => digest}} =
+      Compendium.inspect_entry(ctx, "t:local.markets:#{version}")
+
+    frame = "frm_#{System.unique_integer([:positive])}_trial"
+
+    {:ok, _credential} =
+      Sanctum.TinctureAuth.mint_validation_credential(
+        ctx,
+        %{publisher: "local", name: "markets", version: version},
+        digest,
+        frame
+      )
+
+    %{"canvas" => "t:local.markets", "version" => version, "frame" => frame, "outcome" => outcome}
+  end
+
+  defp session_ctx! do
+    {local, user} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
+    athanor_id = Sanctum.Test.People.athanor!(user).id
+    {:ok, session} = Sanctum.TestContext.create_session(%{local | athanor_id: athanor_id})
+
+    {:ok, established} =
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+        focus: athanor_id,
+        entry: :loopback,
+        via: :screen
+      )
+
+    %{established | client_ip: "127.0.0.1"}
+  end
+
+  # The frame credential's windows a mint reads, restored when the case
+  # ends.
+  defp credential_windows! do
+    previous = Arca.PlatformSettings.installed()
+
+    on_exit(fn ->
+      if previous,
+        do: Arca.PlatformSettings.install_defaults!(previous),
+        else: Arca.PlatformSettings.uninstall()
+    end)
+
+    Arca.PlatformSettings.install_defaults!(
+      Map.merge(previous || %{}, %{
+        "asset_credential_window_s" => %{default: 3_600, stale: :serve},
+        "frame_credential_deadline_s" => %{default: 900, stale: :serve}
+      })
+    )
+  end
 end

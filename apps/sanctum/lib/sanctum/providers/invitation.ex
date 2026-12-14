@@ -30,6 +30,7 @@ defmodule Sanctum.Providers.Invitation do
   invitation that names no thread has no thread keys.
   """
 
+  alias Prima.{Arg, Operation}
   alias Sanctum.Context
   alias Sanctum.Invitations
 
@@ -37,8 +38,6 @@ defmodule Sanctum.Providers.Invitation do
   # The tool's wire definition — schema and access annotations beside the
   # handler they gate; Sanctum.Provider assembles its roster from these.
   def definition do
-    alias Prima.{Arg, Operation}
-
     Operation.tool(
       [
         Operation.new(
@@ -61,7 +60,29 @@ defmodule Sanctum.Providers.Invitation do
             )
           ],
           kind: :write,
-          planes: [:external]
+          planes: [:external],
+          answers: [
+            Arg.new(
+              "issued",
+              {:record,
+               [
+                 Arg.new("invitation", {:record, invitation_fields(["pending"])}, required: true),
+                 Arg.new("code", :string,
+                   required: true,
+                   description: "The invitation's code, given once"
+                 ),
+                 Arg.new("invitation_url", :string,
+                   required: true,
+                   description: "The link that opens the invitation, the code in its fragment"
+                 ),
+                 Arg.new("local_only", :boolean,
+                   description:
+                     "Present, and true, when the link names this computer alone and opens nowhere else"
+                 )
+               ]},
+              description: "The invitation issued, with its code and link"
+            )
+          ]
         ),
         Operation.new(
           "invitation",
@@ -80,17 +101,71 @@ defmodule Sanctum.Providers.Invitation do
           words: %{
             title: "Revoke the invitation",
             sentence: "Its link admits no one from now on."
-          }
+          },
+          answers: [
+            Arg.new(
+              "revoked",
+              {:record,
+               [
+                 Arg.new("invitation", {:record, invitation_fields(["revoked"])}, required: true),
+                 Arg.new("message", :string,
+                   required: true,
+                   description: "The sentence of what went"
+                 )
+               ]},
+              description: "The invitation closed"
+            )
+          ]
         ),
         Operation.new("invitation", "list", "List invitations", [],
           kind: :read,
-          planes: [:external]
+          planes: [:external],
+          answers: [
+            Arg.new(
+              "invitations",
+              {:record,
+               [
+                 Arg.new(
+                   "invitations",
+                   {:array,
+                    Arg.new(
+                      nil,
+                      {:record, invitation_fields(["pending", "expired", "redeemed", "revoked"])}
+                    )},
+                   required: true
+                 ),
+                 Arg.new("count", :integer, required: true)
+               ]},
+              description: "The invitations the caller may see, newest first"
+            )
+          ]
         )
       ],
       description:
         "Invitations to become a person here. Anyone invites someone into a shared thread they sit in; the platform administrator may invite someone into no thread. The link is given once, expires after seven days and admits one person. The administrator lists and revokes every invitation; anyone else their own.",
       title: "Invitations"
     )
+  end
+
+  # An invitation as `Sanctum.Invitations` shows it to its issuer or the
+  # administrator, `expires_at` written as ISO 8601: a key it has no value
+  # for is absent, never null. Each operation names the states its
+  # handler answers: one issued is pending, one revoked is revoked.
+  defp invitation_fields(states) do
+    text = fn name, opts -> Arg.new(name, :string, opts) end
+
+    [
+      text.("id", required: true),
+      text.("state", required: true, enum: states),
+      text.("issued_by", required: true, description: "The issuer's user id"),
+      text.("expires_at", required: true, description: "ISO 8601"),
+      text.("thread_id", description: "The shared thread it seats the newcomer in"),
+      text.("thread_title", description: "That thread's title, when the caller sits in it"),
+      text.("name", description: "The name it offers the newcomer"),
+      text.("app_code",
+        description: "The code the installation a private invitation is bound to shows"
+      )
+    ]
   end
 
   def handle(%Context{auth_method: :api_key}, %{"action" => action})

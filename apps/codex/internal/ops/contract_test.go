@@ -162,8 +162,9 @@ func TestGeneratedArgumentsKeepNumbersExact(t *testing.T) {
 // operation's generated answer type and encodes again as it was given:
 // numbers as written, an absent optional field absent, a null kept null, a
 // JSON value whole. The whole example, every integer written N.0, reads as
-// the full one. An in-chain operation has no answer type, and an external
-// one that declares has one.
+// the full one, except where the operation's type keeps a JSON value whole,
+// which keeps its numbers as written. An in-chain operation has no answer
+// type, and an external one that declares has one.
 func TestGeneratedAnswersKeepEveryExample(t *testing.T) {
 	read := 0
 	for _, operation := range readContract(t).Operations {
@@ -189,6 +190,9 @@ func TestGeneratedAnswersKeepEveryExample(t *testing.T) {
 					want = examples["full"]
 				}
 				target := AnswerFor(operation.Tool, operation.Action)
+				if _, whole := target.(*json.RawMessage); whole {
+					want = examples[size]
+				}
 				if err := readAnswer(t, examples[size], target); err != nil {
 					t.Errorf("%s %s %s: %v", name, entry, size, err)
 					continue
@@ -215,7 +219,10 @@ func TestGeneratedAnswersKeepEveryExample(t *testing.T) {
 // null in a field that is not nullable, an enum given a value it does
 // not list, at every depth the example reaches. At an answer's top, where
 // one type reads every entry, a field counts as required only when every
-// entry requires it and as nullable when any entry allows null.
+// entry requires it and as nullable when any entry allows null. An
+// operation one of whose entries is not a record (any JSON, or an object
+// of any fields) has a type that keeps a JSON value whole and refuses
+// nothing; no operation whose entries are all records has such a type.
 func TestGeneratedAnswersRefuseWhatTheDeclarationRefuses(t *testing.T) {
 	counts := map[string]int{}
 	for _, operation := range readContract(t).Operations {
@@ -225,6 +232,12 @@ func TestGeneratedAnswersRefuseWhatTheDeclarationRefuses(t *testing.T) {
 		name := operation.Tool + "." + operation.Action
 		if AnswerFor(operation.Tool, operation.Action) == nil {
 			t.Errorf("%s declares what it answers and has no generated answer type", name)
+			continue
+		}
+		if _, whole := AnswerFor(operation.Tool, operation.Action).(*json.RawMessage); whole {
+			if everyEntryIsARecord(t, operation.AnswerSchemas) {
+				t.Errorf("%s: every entry is a record and its answer type keeps a JSON value whole", name)
+			}
 			continue
 		}
 		top := mergedTop(t, operation.AnswerSchemas)
@@ -338,6 +351,17 @@ func mergedTop(t *testing.T, schemas map[string]json.RawMessage) *answerSchema {
 		}
 	}
 	return merged
+}
+
+// everyEntryIsARecord says whether each of an operation's entries
+// declares its fields.
+func everyEntryIsARecord(t *testing.T, schemas map[string]json.RawMessage) bool {
+	for _, entry := range sortedKeys(schemas) {
+		if readSchema(t, schemas[entry]).Properties == nil {
+			return false
+		}
+	}
+	return true
 }
 
 // brokenAnswer is one change a declaration refuses: at path, the field

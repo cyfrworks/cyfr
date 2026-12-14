@@ -83,7 +83,13 @@ defmodule Compendium.Providers.Layout do
             )
           ],
           kind: :read,
-          planes: [:external, :in_chain]
+          planes: [:external, :in_chain],
+          answers: [
+            layout_answer(),
+            layout_posture_answer(),
+            thread_answer(),
+            thread_posture_answer()
+          ]
         ),
         Operation.new(
           "layout",
@@ -110,7 +116,8 @@ defmodule Compendium.Providers.Layout do
             )
           ],
           kind: :write,
-          planes: [:external, :in_chain]
+          planes: [:external, :in_chain],
+          answers: [published_answer()]
         ),
         Operation.new(
           "layout",
@@ -139,7 +146,8 @@ defmodule Compendium.Providers.Layout do
             )
           ],
           kind: :write,
-          planes: [:external, :in_chain]
+          planes: [:external, :in_chain],
+          answers: [arranged_answer()]
         )
       ],
       description:
@@ -148,6 +156,127 @@ defmodule Compendium.Providers.Layout do
           "daily thread and where each stands; and each workspace thread's own tinctures. An " <>
           "edit can only arrange; it names no operation, stream or grant.",
       title: "Layout"
+    )
+  end
+
+  # What layout's actions answer, as each handler below builds it. A
+  # document is the layout's or a thread's JSON form, two shapes under one
+  # name, so it is a JSON object here; a posture's arrangement is typed. No word of
+  # an entry names an action: a view of the tool shows these to a caller
+  # shown only some of its actions.
+  # With a posture named, the answer always carries it and its
+  # arrangement, and without one never does: each is its own entry.
+  defp layout_answer do
+    Prima.Arg.new("layout", {:record, layout_fields()},
+      description: "The caller's layout, with no thread and no posture named"
+    )
+  end
+
+  defp layout_posture_answer do
+    Prima.Arg.new("layout_posture", {:record, layout_fields() ++ posture_fields()},
+      description: "The caller's layout and a posture's arrangement, with a posture named"
+    )
+  end
+
+  defp thread_answer do
+    Prima.Arg.new("thread", {:record, thread_fields()},
+      description: "A workspace thread's arrangement, with a thread named and no posture"
+    )
+  end
+
+  defp thread_posture_answer do
+    Prima.Arg.new("thread_posture", {:record, thread_fields() ++ posture_fields()},
+      description:
+        "A workspace thread's arrangement and the tinctures a posture places on it, with " <>
+          "a thread and a posture named"
+    )
+  end
+
+  defp layout_fields do
+    [
+      Prima.Arg.new("document", {:map, Prima.Arg.new(nil, :json)},
+        required: true,
+        description: "The layout document, as its argument is written"
+      ),
+      Prima.Arg.new("revision", :integer, required: true, min: 0),
+      Prima.Arg.new("digest", :string, required: true),
+      Prima.Arg.new("shipped_default", :boolean,
+        required: true,
+        description: "True when the document is the shipped default, none being stored"
+      )
+    ]
+  end
+
+  defp thread_fields do
+    [
+      Prima.Arg.new("thread", :string, required: true),
+      Prima.Arg.new("document", {:map, Prima.Arg.new(nil, :json)},
+        required: true,
+        description: "The thread's arrangement, as its argument is written"
+      ),
+      Prima.Arg.new("revision", :integer,
+        required: true,
+        min: 0,
+        description: "0 for a thread never arranged"
+      )
+    ]
+  end
+
+  defp posture_fields do
+    [
+      Prima.Arg.new("posture", :string, required: true, enum: Prima.Layout.postures()),
+      Prima.Arg.new("arrangement", {:array, Prima.Arg.new(nil, {:record, placed_fields()})},
+        required: true,
+        description:
+          "The tinctures the posture places, none for a posture the document leaves out"
+      )
+    ]
+  end
+
+  # One tincture as a document places it (`Prima.Layout`'s JSON form):
+  # geometry for a window, side and share for a tile.
+  defp placed_fields do
+    whole = fn name -> Prima.Arg.new(name, :integer, required: true) end
+
+    [
+      Prima.Arg.new("tincture", :string, required: true),
+      Prima.Arg.new("placement", :string,
+        required: true,
+        enum: Enum.map(Prima.Layout.placements(), &Atom.to_string/1)
+      ),
+      Prima.Arg.new("order", :integer, required: true, min: 0),
+      Prima.Arg.new("minimised", :boolean, required: true),
+      Prima.Arg.new(
+        "geometry",
+        {:record, [whole.("x"), whole.("y"), whole.("w"), whole.("h")]},
+        description: "A window's, in hundredths of a percent of the viewport"
+      ),
+      Prima.Arg.new("side", :string, enum: Enum.map(Prima.Layout.sides(), &Atom.to_string/1)),
+      Prima.Arg.new("share", :integer)
+    ]
+  end
+
+  defp published_answer do
+    Prima.Arg.new(
+      "published",
+      {:record,
+       [
+         Prima.Arg.new("revision", :integer, required: true, min: 1),
+         Prima.Arg.new("digest", :string, required: true)
+       ]},
+      description: "The revision the layout was published at, and its digest"
+    )
+  end
+
+  defp arranged_answer do
+    Prima.Arg.new(
+      "arranged",
+      {:record,
+       [
+         Prima.Arg.new("thread", :string, required: true),
+         Prima.Arg.new("revision", :integer, required: true, min: 1)
+       ]},
+      description: "The revision the thread's arrangement was written at"
     )
   end
 

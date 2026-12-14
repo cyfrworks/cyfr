@@ -65,6 +65,11 @@ defmodule Opus.Providers.Tincture do
               "optional parameter may be left out"
         )
       ],
+      # The reagent's own answer, any JSON at its top, as it gave it
+      # (`Opus.Tincture`'s finish): the tool shows no output schema.
+      answers: [
+        Arg.new("output", :json, description: "What the reagent's function returned, as given")
+      ],
       kind: :execute,
       planes: [:external],
       consent: nil,

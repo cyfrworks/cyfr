@@ -369,6 +369,7 @@ defmodule Opus.Provider do
                   "The vault entry the run uses where a credential need it fits is asked for, by its name: one of your own entries. A name that is none of them is refused `connection_not_granted`; a revoked entry's name passes, and its credential line asks, unless your standing \"don't allow\" for that caller refuses it. Omitted names none."
               )
             ],
+            answers: [run_answer()],
             kind: :execute,
             planes: [:external],
             permission: :execute
@@ -397,6 +398,7 @@ defmodule Opus.Provider do
                 description: "Optional signature verification requirements (run action)"
               )
             ],
+            answers: [stream_answer()],
             kind: :execute,
             planes: [:external],
             permission: :execute
@@ -416,6 +418,7 @@ defmodule Opus.Provider do
                 default: "all"
               )
             ],
+            answers: executions_answers(),
             kind: :read,
             threads: {__MODULE__, :read_threads},
             planes: [:external, :in_chain],
@@ -431,6 +434,7 @@ defmodule Opus.Provider do
                 description: "Execution ID (logs/cancel actions)"
               )
             ],
+            answers: [execution_answer()],
             kind: :read,
             threads: {__MODULE__, :read_threads},
             planes: [:external, :in_chain],
@@ -446,6 +450,7 @@ defmodule Opus.Provider do
                 description: "Execution ID (logs/cancel actions)"
               )
             ],
+            answers: [cancelled_answer()],
             kind: :write,
             planes: [:external, :in_chain],
             permission: :execute
@@ -467,6 +472,7 @@ defmodule Opus.Provider do
                     "accepted with the new run's id once it starts"
               )
             ],
+            answers: [accepted_answer()],
             kind: :execute,
             planes: [:external],
             permission: :execute
@@ -476,6 +482,7 @@ defmodule Opus.Provider do
           # of the in-chain plane rather than serving a number that means
           # nothing to the caller.
           Operation.new("execution", "status", "Status execution", [],
+            answers: slots_answers(),
             kind: :read,
             planes: [:external],
             permission: :execute
@@ -493,6 +500,7 @@ defmodule Opus.Provider do
                   "opus://executions/{id} for an execution's state, or opus://executions/{id}/logs for its logs"
               )
             ],
+            answers: [resource_answer()],
             kind: :read,
             planes: [:external],
             permission: :storage_read,
@@ -507,6 +515,261 @@ defmodule Opus.Provider do
         title: "Execution"
       )
     ]
+  end
+
+  # What each action answers (`Prima.Operation`'s `answers`), as its
+  # handler below builds it. A run's `result` and a record's `input` and
+  # `output` are the reagent's and the caller's own JSON, kept as given.
+  defp run_answer do
+    Arg.new(
+      "run",
+      {:record,
+       [
+         # A run answers once it completed; any other end is its refusal.
+         Arg.new("status", :string, required: true, enum: ["completed"]),
+         Arg.new("execution_id", :string, required: true),
+         Arg.new("result", :json,
+           required: true,
+           nullable: true,
+           description: "What the function returned, as it returned it"
+         ),
+         Arg.new("duration_ms", :integer, required: true),
+         Arg.new("reference_digest", :string, required: true),
+         Arg.new("user_id", :string, required: true),
+         Arg.new("reference", :string, required: true),
+         Arg.new("policy_applied", {:record, policy_fields()},
+           required: true,
+           description: "The edge and limits the execution was held to"
+         ),
+         Arg.new("read_threads", {:array, Arg.new(nil, :string)},
+           required: true,
+           description: "The threads the execution read, which its result carries"
+         )
+       ]},
+      description: "The execution, ended, with what its function returned"
+    )
+  end
+
+  # The policy a run was admitted under (`Opus.Admission`'s host policy).
+  defp policy_fields do
+    texts = fn name -> Arg.new(name, {:array, Arg.new(nil, :string)}, required: true) end
+
+    [
+      texts.("allowed_domains"),
+      Arg.new(
+        "rate_limit",
+        {:record,
+         [
+           Arg.new("requests", :integer, required: true),
+           Arg.new("window", :string, required: true, example: "1m")
+         ]},
+        required: true
+      ),
+      Arg.new("max_memory_bytes", :integer, required: true),
+      Arg.new("timeout", :string, required: true, example: "3m"),
+      texts.("allowed_tools"),
+      texts.("allowed_paths"),
+      texts.("allowed_actions")
+    ]
+  end
+
+  defp stream_answer do
+    Arg.new(
+      "stream",
+      {:record,
+       [
+         Arg.new("execution_id", :string, required: true),
+         Arg.new("stream_url", :string,
+           required: true,
+           description: "Its events, as server-sent events"
+         )
+       ]},
+      description: "The execution, started, and where its events stream"
+    )
+  end
+
+  defp executions_answers do
+    run =
+      Arg.new(
+        nil,
+        {:record,
+         [
+           Arg.new("execution_id", :string, required: true),
+           Arg.new("request_id", :string, required: true, nullable: true),
+           Arg.new("parent_execution_id", :string, required: true, nullable: true),
+           Arg.new("status", :string, required: true, enum: Prima.ExecutionState.statuses()),
+           Arg.new("reference", :string, required: true),
+           Arg.new("function", :string, required: true),
+           Arg.new("started_at", :string, required: true),
+           Arg.new("completed_at", :string, required: true, nullable: true),
+           Arg.new("duration_ms", :integer, required: true, nullable: true),
+           Arg.new("error", :string, required: true, nullable: true),
+           Arg.new("visitor_id", :string, required: true, nullable: true)
+         ]}
+      )
+
+    listing = fn empty ->
+      [
+        Arg.new("executions", {:array, run}, required: true, example: empty),
+        Arg.new("count", :integer, required: true, example: empty && 0),
+        Arg.new("user_id", :string, required: true)
+      ]
+    end
+
+    [
+      Arg.new("executions", {:record, listing.(nil)},
+        description: "The executions, newest first"
+      ),
+      Arg.new(
+        "turn_empty",
+        {:record,
+         listing.([]) ++
+           [
+             Arg.new("note", :string,
+               required: true,
+               example: "No runs in this turn",
+               description: "Why the listing is empty: the turn has no executions, or none match"
+             )
+           ]},
+        description: "A turn's listing with no execution in it, saying why"
+      )
+    ]
+  end
+
+  defp execution_answer do
+    Arg.new(
+      "execution",
+      {:record,
+       [
+         Arg.new("execution_id", :string, required: true),
+         Arg.new("request_id", :string, required: true, nullable: true),
+         Arg.new("user_id", :string, required: true),
+         Arg.new("status", :string, required: true, enum: Prima.ExecutionState.statuses()),
+         Arg.new("started_at", :string, required: true),
+         Arg.new("completed_at", :string, required: true, nullable: true),
+         Arg.new("duration_ms", :integer, required: true, nullable: true),
+         Arg.new("error", :string, required: true, nullable: true),
+         Arg.new("function", :string, required: true),
+         Arg.new("reference_digest", :string, required: true, nullable: true),
+         Arg.new("reference", :string, required: true),
+         Arg.new("input", :json, required: true, nullable: true),
+         Arg.new("output", :json, required: true, nullable: true),
+         Arg.new("logs", :string, required: true, description: "The execution's record as text")
+       ]},
+      description: "The execution's record"
+    )
+  end
+
+  defp cancelled_answer do
+    Arg.new(
+      "cancelled",
+      {:record,
+       [
+         Arg.new("cancelled", :boolean, required: true, example: true),
+         Arg.new("execution_id", :string, required: true)
+       ]},
+      description: "The execution cancelled"
+    )
+  end
+
+  defp accepted_answer do
+    Arg.new(
+      "accepted",
+      {:record,
+       [
+         # The one word a retry answers, written in its handler.
+         Arg.new("status", :string, required: true, enum: ["accepted"]),
+         Arg.new("execution_id", :string, required: true, description: "The new execution"),
+         Arg.new("retry_of", :string, required: true, description: "The execution it repeats")
+       ]},
+      description: "The new execution, started"
+    )
+  end
+
+  # The slots' counts as a person reads them, or, for the server's own
+  # contexts, with every athanor's holdings (`scoped_slot_status/2`). Slots
+  # that could not be read answer every count 0 and nothing held
+  # (`Prima.Slots.status/1`).
+  defp slots_answers do
+    count = fn name, unread -> Arg.new(name, :integer, required: true, example: unread && 0) end
+
+    # Each class counted, 0 when none waits.
+    classes =
+      {:record,
+       for(class <- ~w(root child background), do: Arg.new(class, :integer, required: true))}
+
+    counts = fn unread ->
+      Enum.map(
+        ~w(max active available child_reserve key_max root_active child_active background_active queued),
+        &count.(&1, unread)
+      ) ++
+        [
+          Arg.new("queued_by_class", classes,
+            required: true,
+            example: unread && %{root: 0, child: 0, background: 0}
+          )
+        ]
+    end
+
+    unread = [
+      Arg.new("error", :string,
+        required: true,
+        example: "unavailable",
+        description: "The slots could not be read: every count is 0"
+      )
+    ]
+
+    holder =
+      Arg.new(
+        nil,
+        {:record,
+         [
+           Arg.new("pid", :string, required: true),
+           Arg.new("alive", :boolean, required: true),
+           Arg.new("held_ms", :integer, required: true),
+           Arg.new("class", :string, required: true),
+           Arg.new("key", :string, required: true, description: "The athanor holding it")
+         ]}
+      )
+
+    person = fn unread -> [count.("key_active", unread), count.("key_unreaped", unread)] end
+
+    instance = fn unread ->
+      none = if unread, do: %{}
+
+      [
+        Arg.new("holders", {:array, holder}, required: true, example: unread && []),
+        Arg.new("keys", {:map, Arg.new(nil, :integer)}, required: true, example: none),
+        Arg.new("unreaped", {:map, Arg.new(nil, :integer)}, required: true, example: none)
+      ]
+    end
+
+    [
+      Arg.new("slots", {:record, counts.(nil) ++ person.(nil)},
+        description: "This CYFR's counts and the athanor in focus's"
+      ),
+      Arg.new("instance", {:record, counts.(nil) ++ instance.(nil)},
+        description: "This CYFR's counts with every athanor's, for the server's own contexts"
+      ),
+      Arg.new("slots_unread", {:record, counts.(true) ++ person.(true) ++ unread},
+        description: "A person's counts while the slots could not be read"
+      ),
+      Arg.new("instance_unread", {:record, counts.(true) ++ instance.(true) ++ unread},
+        description: "The server's own counts while the slots could not be read"
+      )
+    ]
+  end
+
+  defp resource_answer do
+    Arg.new(
+      "resource",
+      {:record,
+       [
+         Arg.new("content", :string, required: true),
+         Arg.new("mimeType", :string, required: true)
+       ]},
+      description: "The resource's content and its media type"
+    )
   end
 
   defp reference_arg do
