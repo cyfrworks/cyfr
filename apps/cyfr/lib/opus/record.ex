@@ -95,8 +95,7 @@ defmodule Opus.Record do
 
   # One execution row, as its admission builds it and a read returns it.
   # What admission alone needs to write the row (its grant, its
-  # reservation, its payloads' retention class and retained input) is
-  # admission's (`write_started/3`), not the row's.
+  # reservation, its payloads' retention class) is admission's (`write_started/3`), not the row's.
   #
   # One execution row, field for field, and `instance`, the CYFR whose file
   # holds it: no field is merged to stay under the struct-size check.
@@ -452,13 +451,9 @@ defmodule Opus.Record do
   `Prima.ExecutionGrant` the run is admitted under (a child's admission
   names the stamp it inherits, `inherited_grant/2`; when absent, a root's
   athanor standing read now, `Sanctum.ExecutionStanding.capture/1`);
-  `:retention_class`, the class its payloads are kept under
-  (`default_retention_class/1` of `ctx` when absent); and
-  `:retained_input`, the map kept as the input payload in place of the
-  input, when the sent input carries transient content (the row's hash
-  and envelope still describe the input). They also carry the admission
-  barriers a child
-  passes through (`:charge`, `:step`, and `:parent_attempt`, the attempt of
+  and `:retention_class`, the class its payloads are kept under
+  (`default_retention_class/1` of `ctx` when absent). They also carry the
+  admission barriers a child passes through (`:charge`, `:step`, and `:parent_attempt`, the attempt of
   its parent it is admitted under), a scheduled run's `:occurrence_id`, a
   visit's root's `:share_use` (the use of its share it counts, refused
   unless the frame's credential row is still live, the visitor's and
@@ -475,8 +470,7 @@ defmodule Opus.Record do
   The row keeps an input envelope — the reference, digest, sizes,
   top-level keys — and the input itself is the
   payload store's, staged first and committed by the admission
-  transaction under the retention class — the retained form when there
-  is one, else the input as sent: an input that cannot be kept is
+  transaction under the retention class: an input that cannot be kept is
   `{:error, {:payload_not_retained, reason}}` and nothing is admitted.
 
   The row is admitted under the grant, checked in the admission
@@ -497,7 +491,7 @@ defmodule Opus.Record do
     class =
       Keyword.get_lazy(opts, :retention_class, fn -> default_retention_class(admitted_ctx) end)
 
-    input = Keyword.get(opts, :retained_input) || record.input || %{}
+    input = record.input || %{}
 
     with {:ok, grant} <- admission_grant(record, opts),
          {:ok, staged} <- stage_input(ctx, record, input, class) do

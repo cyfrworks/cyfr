@@ -1225,27 +1225,6 @@ defmodule Opus.RecordTest do
     def delete(_ctx, _segments), do: :ok
   end
 
-  describe "a retained input" do
-    test "is what the store keeps, while the row's hash and envelope describe the input sent",
-         %{ctx: ctx} do
-      sent = call(@function, %{"text" => "hello", "transient" => "ROOM"})
-      kept = call(@function, %{"text" => "hello"})
-
-      record = reagent_run(ctx, args: sent["args"])
-      assert record.input == sent
-      {:ok, _} = Record.write_started(ctx, record, retained_input: kept)
-
-      assert {:ok, _payload, bytes} =
-               Arca.ExecutionPayloads.get(Sanctum.Context.actor(ctx), record.id, "input")
-
-      assert Jason.decode!(bytes) == kept
-
-      row = Arca.Repo.get(Arca.Schemas.Execution, record.id)
-      assert row.input_hash == Arca.Execution.hash_input(sent)
-      assert %{"keys" => ["args", "function"]} = Jason.decode!(row.input)
-    end
-  end
-
   # What a child of `parent` is admitted under, as admission names it: the
   # attempt that owns the parent's row, and the grant that attempt stores.
   defp as_child!(ctx, parent) do

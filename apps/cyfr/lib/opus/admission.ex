@@ -340,7 +340,7 @@ defmodule Opus.Admission do
   for this child, which the row carries),
   `:connection` (the vault entry the run uses, by name, which its attempt
   applies at a credential line and a child's key keeps),
-  `:retention_class`, `:retained_input`, `:schedule_id`,
+  `:retention_class`, `:schedule_id`,
   `:turn_id` (the turn of Aqua's a root runs for, which its row names)
   and `:read_threads` (that turn's, which the root is seeded with),
   `:caller` (the tincture or webhook a root records as its caller, which
@@ -429,7 +429,6 @@ defmodule Opus.Admission do
           admission:
             opts
             |> Keyword.take([
-              :retained_input,
               :charge,
               :step,
               :parent_attempt,

@@ -36,11 +36,13 @@ defmodule Sanctum.Authority.BudgetCounter do
   go while no guard ran (`release_unguarded/3`), and never a take or a
   mark. It starts before the guard, and each is restarted on its own
   (`Sanctum.Supervisor`). A keeper that starts while the guard owns the
-  table is named its heir again by the guard
-  (`Sanctum.Authority.BudgetGuard.adopt_keeper/0`), and one that finds no
-  table creates an empty one. So the table, and with it every slot, is
-  lost only when the guard and its keeper end together; nothing rebuilds
-  it then. Each budget's count then reads 0 while its holders live: a
+  table asks it once to be named its heir, and the guard names it when it
+  reads the request (`Sanctum.Authority.BudgetGuard.adopt_keeper/0`). A
+  keeper that finds no table as it starts, or when the registered guard
+  claims one, creates an empty one. So the table, and with it every slot,
+  is lost only when the guard ends while no living keeper is its heir:
+  both ending together, or the guard ending before it read a new keeper's
+  request. Nothing rebuilds it then. Each budget's count then reads 0 while its holders live: a
   run's children are still held to their reservation's cap by its charge
   rows (`Sanctum.Authority.take_charge/5`), and a turn's places, which
   hold no row, are free again until their calls end.
@@ -83,9 +85,10 @@ defmodule Sanctum.Authority.BudgetCounter do
   Hand the table to the calling process when it is the process registered
   as `Sanctum.Authority.BudgetGuard`, the guard as it starts, which then
   owns it and alone writes it. Called once per guard, from its `init/1`,
-  where its name is already registered. Any other caller is refused
-  `{:error, :not_the_guard}` and the table stays here. A guard's name is
-  free only once its table has come back here.
+  where its name is already registered. A table that ended with the guard
+  before it, its heir gone, is created empty for it. Any other caller is
+  refused `{:error, :not_the_guard}` and the table stays here. A guard's
+  name is free only once its table has come back here or ended.
   """
   @spec claim() :: :ok | {:error, :not_the_guard}
   def claim, do: GenServer.call(__MODULE__, :claim)
@@ -115,22 +118,30 @@ defmodule Sanctum.Authority.BudgetCounter do
     :ok
   end
 
-  # A table that outlived the keeper before this one is the guard's: the
-  # guard names this keeper its heir. With none, or no guard to adopt it
-  # (the table then ended with that guard), the table starts empty here.
+  # A table that outlived the keeper before this one is the guard's: this
+  # keeper asks the guard, without waiting, to name it heir, so a guard too
+  # busy to answer delays no start and fails none. With none, the table
+  # starts empty here.
   @impl true
   def init(_opts) do
-    if :ets.whereis(@table) == :undefined or
-         Sanctum.Authority.BudgetGuard.adopt_keeper() != :ok do
-      :ets.new(@table, [:named_table, :protected, :ordered_set, {:heir, self(), @gift}])
-    end
+    if :ets.whereis(@table) == :undefined,
+      do: new_table(),
+      else: Sanctum.Authority.BudgetGuard.adopt_keeper()
 
     {:ok, nil}
   end
 
+  defp new_table,
+    do: :ets.new(@table, [:named_table, :protected, :ordered_set, {:heir, self(), @gift}])
+
+  # A guard that ended before it named this keeper heir took the table with
+  # it: the guard that starts next is handed an empty one.
   @impl true
   def handle_call(:claim, {pid, _tag}, state) do
-    if held?() and pid == Process.whereis(Sanctum.Authority.BudgetGuard) do
+    guard? = pid == Process.whereis(Sanctum.Authority.BudgetGuard)
+    if guard? and :ets.whereis(@table) == :undefined, do: new_table()
+
+    if guard? and held?() do
       true = :ets.give_away(@table, pid, @gift)
       {:reply, :ok, state}
     else

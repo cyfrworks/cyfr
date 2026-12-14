@@ -202,17 +202,24 @@ defmodule Cyfr.ParentEndTest do
     ctx: ctx,
     children: children
   } do
-    {:ok, %{authority: authority}} = Opus.Admission.root(ctx, Probe.probe_ref())
-    root = TwoServices.root!(ctx, authority)
-    {child_id, task} = held_child!(ctx, authority, root)
-    runner = runner_of(ctx, child_id)
+    root_id = Prima.UUID7.execution_id()
+    hold_tools!(root_id)
+
+    # Its runner's renewals are held too, so the lease the sweep observes
+    # is the one its lapse is fenced on.
+    hold_calls!(root_id, [:renew])
+    root = start_root(ctx, root_id, [%{"start" => Probe.run(held())}, %{"wait" => 0}])
+    child_id = held_id()
+    authority = TwoServices.entered(root_id)
+    runner = runner_of(ctx, root_id)
+    assert runner_of(ctx, child_id) == runner
     assert_budget(ctx, authority, [child_id], children)
 
     # The sweep's lapse of the root, on the lease it observed.
     [stale] =
       ctx.instance
       |> Arca.Execution.list_stale_running(DateTime.add(DateTime.utc_now(), 600, :second), 1_000)
-      |> Enum.filter(&(&1.id == root.id))
+      |> Enum.filter(&(&1.id == root_id))
 
     assert Opus.Lapse.lapse(ctx.instance, stale)
 
@@ -221,11 +228,11 @@ defmodule Cyfr.ParentEndTest do
              error: "Execution terminated: runner stopped without cleanup",
              attempt: {"lapsed", "uncertain"},
              terminal: ["execution.lapsed"]
-           } = ended(ctx, root.id)
+           } = ended(ctx, root_id)
 
     assert ended(ctx, child_id) == @settled
-    assert {{:error, _ended}, ^child_id} = Task.await(task, 30_000)
-    assert_stopped(runner, [child_id])
+    assert {:root, {:error, _ended}} = await_root(root)
+    assert_stopped(runner, [root_id, child_id])
     assert_budget(ctx, authority, [], children)
   end
 
@@ -609,22 +616,6 @@ defmodule Cyfr.ParentEndTest do
   defp middle_and_sibling(root_id, held) do
     {[middle_id], [sibling_id]} = root_id |> children_of() |> Enum.split_with(&(&1 not in held))
     {middle_id, sibling_id}
-  end
-
-  # A child of `root`, the probe held at its catalog call, run under
-  # `authority` by a waiter of its own, as a chain's child is. Its id is
-  # CYFR's to mint: the held call names it.
-  defp held_child!(ctx, authority, root) do
-    TwoServices.hold!(:tool_call, TwoServices.next_child_of(root.id), once: true)
-
-    task =
-      Task.async(fn ->
-        TwoServices.run_child!(ctx, authority, root, Probe.probe_ref(), held())
-      end)
-
-    assert_receive {:held, child_id, conn}, 30_000
-    Process.put({__MODULE__, :held}, [conn])
-    {child_id, task}
   end
 
   # A run the turn started: a root of the probe naming its turn, held at a
