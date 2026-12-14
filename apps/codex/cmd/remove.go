@@ -104,7 +104,9 @@ var removeCmd = &cobra.Command{
 // stops the remove before the delete is sent.
 func removalShown(result map[string]any) (ops.EntryDeleteArgsShown, []string, error) {
 	var preview ops.EntryRemovalAnswer
-	if err := ops.ReadAnswer(result, &preview); err != nil {
+	// The declaration asks at least one sentence, which the type reader
+	// does not hold: a preview with none showed nothing.
+	if err := ops.ReadAnswer(result, &preview); err != nil || len(preview.Sentences) == 0 {
 		return ops.EntryDeleteArgsShown{}, nil, errors.New("CYFR's answer to entry.removal is not the shape this command line reads; nothing was removed.")
 	}
 	shown := ops.EntryDeleteArgsShown{Registrations: make([]string, 0, len(preview.Related)), Answers: preview.Last}
