@@ -159,7 +159,7 @@ defmodule Opus.ToolServers.ProviderTest do
       assert {:ok, %{name: "test-save", id: id, url: "https://localhost:9/mcp", epoch: 1}} =
                result
 
-      held("create", "connection", result)
+      held("create", "failed", result)
 
       # Verify it was persisted
       assert {:ok, server} = Arca.ConnectionStorage.get(Sanctum.Context.actor(ctx), "test-save")
@@ -221,7 +221,7 @@ defmodule Opus.ToolServers.ProviderTest do
         })
 
       assert {:ok, %{status: "disabled", epoch: new_epoch}} = updated
-      held("update", "connection", updated)
+      held("update", "disabled", updated)
 
       assert new_epoch == epoch + 1
       assert {:ok, server} = Arca.ConnectionStorage.get(Sanctum.Context.actor(ctx), "kept")
@@ -1216,6 +1216,19 @@ defmodule Opus.ToolServers.ProviderTest do
       assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
     end
 
+    # An answer's words name no action of the tool but its own: a caller
+    # shown one action learns of no other from what it answers.
+    test "no answer's description names another action of connections" do
+      [tool] = Provider.tools()
+      actions = Enum.map(tool.operations, & &1.action)
+
+      for op <- tool.operations,
+          entry <- Prima.Operation.entries(op),
+          word <- answer_words(entry) do
+        refute word in (actions -- [op.action]), "#{op.action} #{entry.name}: #{word}"
+      end
+    end
+
     # A server that starts and lists one tool: its create, get, test and
     # refreshes answer as a ready connection's do.
     test "a ready connection's every success is its declared entry",
@@ -1227,7 +1240,7 @@ defmodule Opus.ToolServers.ProviderTest do
       created =
         held(
           "create",
-          "connection",
+          "connected",
           call.("create", Map.put(by_name, "config", %{"url" => url}))
         )
 
@@ -1253,7 +1266,7 @@ defmodule Opus.ToolServers.ProviderTest do
       assert %{status: "disabled", widened: []} =
                held(
                  "update",
-                 "connection",
+                 "disabled",
                  call.(
                    "update",
                    Map.merge(by_name, %{"epoch" => epoch, "config" => %{"url" => url}})
@@ -1262,6 +1275,22 @@ defmodule Opus.ToolServers.ProviderTest do
 
       assert %{action: "enabled", changed: true} =
                held("enable", "toggled", call.("enable", by_name))
+
+      # A change that leaves it on connects it again: to the server, or to an
+      # address that answers nothing.
+      for {entry, config} <- [
+            {"connected", %{"url" => url}},
+            {"failed", %{"url" => "https://localhost:9/mcp"}}
+          ] do
+        {:ok, %{epoch: epoch}} =
+          Arca.ConnectionStorage.get(Sanctum.Context.actor(ctx), "answers")
+
+        held(
+          "update",
+          entry,
+          call.("update", Map.merge(by_name, %{"epoch" => epoch, "config" => config}))
+        )
+      end
 
       assert %{deleted: "answers", id: id} = held("delete", "removed", call.("delete", by_name))
       assert id == created.id
@@ -1323,5 +1352,17 @@ defmodule Opus.ToolServers.ProviderTest do
       assert epoch == row.epoch
       assert {:ok, %{epoch: ^epoch}} = Arca.ConnectionStorage.get(actor, "relay")
     end
+  end
+
+  # The words of an answer's description and its fields', at every depth.
+  defp answer_words(%Prima.Arg{description: description, type: type}) do
+    words = (description || "") |> String.downcase() |> String.split(~r/[^a-z_]+/, trim: true)
+
+    words ++
+      case type do
+        {:record, fields} -> Enum.flat_map(fields, &answer_words/1)
+        {kind, item} when kind in [:array, :map] -> answer_words(item)
+        _scalar -> []
+      end
   end
 end

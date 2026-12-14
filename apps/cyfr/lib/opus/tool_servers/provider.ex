@@ -94,7 +94,7 @@ defmodule Opus.ToolServers.Provider do
   def handle("connections", %Context{} = ctx, %{"action" => action} = args),
     do: dispatch(action, ctx, args)
 
-  @name_description "The connection's name"
+  @name_description "The connection's name (required for every action but list; refresh takes it or all)"
 
   @doc "The tool definition: name, annotations (the gate), and input schema."
   @spec definition() :: map()
@@ -121,7 +121,7 @@ defmodule Opus.ToolServers.Provider do
            Arg.new("tool_patterns", {:array, Arg.new(nil, :string)},
              nullable: true,
              description:
-               "The tools the connection may offer (default: all). A change without it keeps what stands; null is the default."
+               "The tools the connection may offer (default: all). An update without it keeps what stands; null is the default."
            ),
            Arg.new("console", :boolean,
              description:
@@ -130,7 +130,7 @@ defmodule Opus.ToolServers.Provider do
          ]},
         required: true,
         description:
-          "The connection's configuration (a change replaces it whole, but tool_patterns: absent keeps what stands, null is the default)"
+          "The connection's configuration (required for create; update replaces it whole, but tool_patterns: absent keeps what stands, null is the default)"
       )
 
     name_arg = Arg.new("name", :string, required: true, description: @name_description)
@@ -146,7 +146,7 @@ defmodule Opus.ToolServers.Provider do
     Operation.tool(
       [
         Operation.new("connections", "create", "Create a connection", [name_arg, config_arg],
-          answers: [connection_answer(~w(ready error), [])],
+          answers: connection_answers(~w(ready error), []),
           kind: :write,
           planes: [:external],
           consent: :interactive,
@@ -162,15 +162,15 @@ defmodule Opus.ToolServers.Provider do
             Arg.new("epoch", :integer,
               required: true,
               description:
-                "The epoch the caller read (refused when the connection has changed since)"
+                "The epoch the caller read with get (required for update; refused when the connection has changed since)"
             ),
             Arg.new("keep_headers", {:array, Arg.new(nil, :string)},
               description:
-                "Headers that keep the value stored at that epoch, which a read shows as [set] and never answers; a name kept is not also given in config.headers"
+                "Headers that keep the value stored at that epoch, which get shows as [set] and never answers; a name kept is not also given in config.headers"
             ),
             id_arg
           ],
-          answers: [connection_answer(~w(ready error disabled), [widened_field()])],
+          answers: connection_answers(~w(ready error disabled), [widened_field()]),
           kind: :write,
           planes: [:external],
           consent: :interactive,
@@ -216,7 +216,7 @@ defmodule Opus.ToolServers.Provider do
           "refresh",
           "Refresh a connection's tools: name one, or all: true for every enabled connection",
           [
-            Arg.new("name", :string, description: "One connection's name, or all instead"),
+            Arg.new("name", :string, description: @name_description),
             Arg.new("all", :boolean,
               description: "true refreshes every enabled connection; named instead of a name"
             )
@@ -252,27 +252,44 @@ defmodule Opus.ToolServers.Provider do
     do: Prima.Arg.new(name, {:array, Prima.Arg.new(nil, :string)}, opts)
 
   # A stored connection as a write that leaves it standing answers it
-  # (`summary/2`, `connect/2`), its status one of `statuses`.
-  defp connection_answer(statuses, extra) do
+  # (`summary/2`, `connect/2`), one entry per branch: connected with its
+  # tools, its start or listing failed, or, for a change that leaves it off,
+  # disabled.
+  defp connection_answers(statuses, extra) do
     alias Prima.Arg
 
-    Arg.new(
-      "connection",
-      {:record,
-       [
-         Arg.new("id", :string, required: true),
-         Arg.new("name", :string, required: true),
-         Arg.new("url", :string, required: true),
-         Arg.new("epoch", :integer, required: true),
-         Arg.new("status", :string, required: true, enum: statuses),
-         Arg.new("tools_discovered", :integer,
-           description: "How many tools the server offered once it started"
-         ),
-         text_list("tool_names"),
-         Arg.new("error", :string, description: "Why the server is not ready")
-       ] ++ extra},
-      description: "The connection as it now stands"
-    )
+    row = [
+      Arg.new("id", :string, required: true),
+      Arg.new("name", :string, required: true),
+      Arg.new("url", :string, required: true),
+      Arg.new("epoch", :integer, required: true, min: 1),
+      # `connect/2`'s and `summary/2`'s words, written in the handlers.
+      Arg.new("status", :string, required: true)
+    ]
+
+    entries = [
+      {"connected",
+       row ++
+         [
+           Arg.new("tools_discovered", :integer,
+             required: true,
+             description: "How many tools the server offered once it started"
+           ),
+           text_list("tool_names", required: true)
+         ], "Saved, connected and offering its tools"},
+      {"failed",
+       row ++
+         [Arg.new("error", :string, required: true, description: "Why the server is not ready")],
+       "Saved, but the server did not start or did not name its tools"}
+    ]
+
+    entries =
+      if "disabled" in statuses,
+        do: entries ++ [{"disabled", row, "Saved, and off: nothing starts it"}],
+        else: entries
+
+    for {name, fields, description} <- entries,
+        do: Arg.new(name, {:record, fields ++ extra}, description: description)
   end
 
   defp widened_field,
@@ -306,7 +323,7 @@ defmodule Opus.ToolServers.Provider do
          [
            Arg.new("name", :string, required: true),
            Arg.new("id", :string, required: true),
-           Arg.new("epoch", :integer, required: true),
+           Arg.new("epoch", :integer, required: true, min: 1),
            Arg.new("url", :string, required: true),
            Arg.new("enabled", :boolean, required: true),
            Arg.new("status", :string, required: true),
@@ -352,7 +369,7 @@ defmodule Opus.ToolServers.Provider do
          Arg.new("id", :string, required: true),
          Arg.new("name", :string, required: true),
          Arg.new("url", :string, required: true),
-         Arg.new("epoch", :integer, required: true),
+         Arg.new("epoch", :integer, required: true, min: 1),
          Arg.new("enabled", :boolean, required: true),
          config,
          Arg.new("status", :string, required: true),
@@ -421,8 +438,8 @@ defmodule Opus.ToolServers.Provider do
        [
          Arg.new("name", :string, required: true),
          Arg.new("enabled", :boolean, required: true),
-         Arg.new("epoch", :integer, required: true),
-         Arg.new("action", :string, required: true, enum: ["enabled", "disabled"]),
+         Arg.new("epoch", :integer, required: true, min: 1),
+         Arg.new("action", :string, required: true),
          Arg.new("changed", :boolean,
            required: true,
            description: "false when the connection already stood so"

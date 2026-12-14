@@ -171,7 +171,7 @@ defmodule Opus.Programs.Operations do
     "tool_patterns" => "Tools it may offer"
   }
 
-  @name_description "The program's name"
+  @name_description "The program's name (required for every action but list; refresh takes it or all)"
 
   @doc "The tool definition: name, annotations (the gate), and input schema."
   @spec definition() :: map()
@@ -183,7 +183,7 @@ defmodule Opus.Programs.Operations do
     Operation.tool(
       [
         Operation.new("programs", "create", "Add a program", [name, config_arg()],
-          answers: [program_answer(~w(ready error), [])],
+          answers: program_answers(~w(ready error), []),
           kind: :write,
           planes: [:external],
           consent: :interactive,
@@ -204,11 +204,11 @@ defmodule Opus.Programs.Operations do
             Arg.new("epoch", :integer,
               required: true,
               description:
-                "The epoch the caller read (refused when the program has changed since)"
+                "The epoch the caller read with get (refused when the program has changed since)"
             ),
             shown_id_arg()
           ],
-          answers: [program_answer(~w(ready error disabled), [widened_field()])],
+          answers: program_answers(~w(ready error disabled), [widened_field()]),
           kind: :write,
           planes: [:external],
           consent: :interactive,
@@ -252,7 +252,7 @@ defmodule Opus.Programs.Operations do
           "refresh",
           "Refresh an mcp program's tools: name one, or all: true for every enabled mcp program",
           [
-            Arg.new("name", :string, description: "One program's name, or all instead"),
+            Arg.new("name", :string, description: @name_description),
             Arg.new("all", :boolean,
               description: "true refreshes every enabled mcp program; named instead of a name"
             )
@@ -263,19 +263,19 @@ defmodule Opus.Programs.Operations do
           permission: :admin
         ),
         Operation.new("programs", "enable", "Turn a program on", [name],
-          answers: [toggled_answer()],
+          answers: toggled_answers(),
           kind: :write,
           planes: [:external],
           permission: :admin
         ),
         Operation.new("programs", "disable", "Turn a program off", [name],
-          answers: [toggled_answer()],
+          answers: toggled_answers(),
           kind: :write,
           planes: [:external],
           permission: :admin
         ),
         Operation.new("programs", "restart", "Restart a program", [name],
-          answers: [restarted_answer()],
+          answers: restarted_answers(),
           kind: :write,
           planes: [:external],
           permission: :admin
@@ -415,7 +415,7 @@ defmodule Opus.Programs.Operations do
     fields = [
       Arg.new("talk", :string,
         description:
-          "How CYFR talks to the program: terminal, its terminal alone; mcp, CYFR speaks MCP to it and offers its tools; brain, a crew member's brain drives it; browser, Aqua's browser. Required when the program is added; a change names none, since it never changes.",
+          "How CYFR talks to the program: terminal, its terminal alone; mcp, CYFR speaks MCP to it and offers its tools; brain, a crew member's brain drives it; browser, Aqua's browser. Required to add one; an update names none, since it never changes.",
         enum: Definition.talks()
       ),
       Arg.new("command", :string,
@@ -436,7 +436,7 @@ defmodule Opus.Programs.Operations do
       Arg.new("tool_patterns", {:array, Arg.new(nil, :string)},
         nullable: true,
         description:
-          "The tools an mcp program may offer (default: all). A change without it keeps what stands; null is the default."
+          "The tools an mcp program may offer (default: all). An update without it keeps what stands; null is the default."
       ),
       Arg.new("home", :string,
         description:
@@ -446,19 +446,19 @@ defmodule Opus.Programs.Operations do
       Arg.new("home_max_bytes", :integer,
         nullable: true,
         description:
-          "A kept home's disk bound in bytes (default: none beyond the homes volume). A change without it keeps what stands; null is the default."
+          "A kept home's disk bound in bytes (default: none beyond the homes volume). An update without it keeps what stands; null is the default."
       ),
       Arg.new("hosts", {:array, Arg.new(nil, :string)},
         nullable: true,
         description:
-          "The program's network list: the only hosts it reaches beside the deployment's private hosts, at most 32 exact hostnames (no wildcard, scheme or port), resolved each time it starts. A name sharing an address with another admits that other. Default: every public host. A change without it keeps what stands; null is the default."
+          "The program's network list: the only hosts it reaches beside the deployment's private hosts, at most 32 exact hostnames (no wildcard, scheme or port), resolved each time it starts. A name sharing an address with another admits that other. Default: every public host. An update without it keeps what stands; null is the default."
       )
     ]
 
     Arg.new("config", {:record, fields},
       required: true,
       description:
-        "The program's configuration (a change replaces it whole, but hosts, tool_patterns and home_max_bytes: absent keeps what stands, null is the default)"
+        "The program's configuration (update replaces it whole, but hosts, tool_patterns and home_max_bytes: absent keeps what stands, null is the default)"
     )
   end
 
@@ -495,39 +495,65 @@ defmodule Opus.Programs.Operations do
     do: Prima.Arg.new(name, {:array, Prima.Arg.new(nil, :string)}, opts)
 
   # A stored program as a write that leaves it standing answers it
-  # (`summary/2`, `connect/2`), its status one of `statuses`.
-  defp written_fields(statuses) do
+  # (`summary/2`, `connect/2`), one entry per branch: started with no tools
+  # to discover (`ready`), an mcp program connected with its tools
+  # (`connected`), one whose start or listing failed (`failed`) and, for a
+  # change that leaves it off, `disabled`.
+  defp written_entries(statuses) do
     alias Prima.Arg
 
-    [
+    row = [
       Arg.new("id", :string, required: true),
       Arg.new("name", :string, required: true),
-      Arg.new("talk", :string, required: true),
+      Arg.new("talk", :string, required: true, enum: Definition.talks()),
       Arg.new("home", :string, required: true),
-      Arg.new("epoch", :integer, required: true),
-      Arg.new("status", :string, required: true, enum: statuses),
-      Arg.new("tools_discovered", :integer,
-        description: "How many tools an mcp program offered once it started"
-      ),
-      text_list("tool_names"),
-      Arg.new("error", :string, description: "Why the program is not ready, in its own words")
+      Arg.new("epoch", :integer, required: true, min: 1),
+      # `connect/2`'s and `summary/2`'s words, written in the handlers.
+      Arg.new("status", :string, required: true)
     ]
+
+    connected = [
+      Arg.new("tools_discovered", :integer,
+        required: true,
+        description: "How many tools the program offered once it started"
+      ),
+      text_list("tool_names", required: true)
+    ]
+
+    failed = [
+      Arg.new("error", :string,
+        required: true,
+        description: "Why the program is not ready, in its own words"
+      )
+    ]
+
+    entries = [
+      {"ready", row, "Started, with no tools to discover"},
+      {"connected", row ++ connected, "An mcp program, started and offering its tools"},
+      {"failed", row ++ failed, "Saved, but it did not start or did not name its tools"}
+    ]
+
+    if "disabled" in statuses,
+      do: entries ++ [{"disabled", row, "Saved, and off: nothing starts it"}],
+      else: entries
   end
 
-  defp program_answer(statuses, extra) do
-    Prima.Arg.new(
-      "program",
-      {:record,
-       written_fields(statuses) ++
-         [
-           text_list("warnings",
-             required: true,
-             description: "What the definition does that is told"
-           )
-         ] ++
-         extra},
-      description: "The program as it now stands"
-    )
+  defp program_answers(statuses, extra) do
+    for {name, fields, description} <- written_entries(statuses) do
+      Prima.Arg.new(
+        name,
+        {:record,
+         fields ++
+           [
+             text_list("warnings",
+               required: true,
+               description: "What the definition does that is told"
+             )
+           ] ++
+           extra},
+        description: description
+      )
+    end
   end
 
   defp widened_field,
@@ -537,14 +563,14 @@ defmodule Opus.Programs.Operations do
         description: "What the change opened that the program held closed"
       )
 
-  defp restarted_answer do
-    Prima.Arg.new(
-      "program",
-      {:record,
-       written_fields(~w(ready error)) ++
-         [Prima.Arg.new("action", :string, required: true, enum: ["restarted"])]},
-      description: "The program, started again at its new epoch"
-    )
+  defp restarted_answers do
+    for {name, fields, description} <- written_entries(~w(ready error)) do
+      Prima.Arg.new(
+        name,
+        {:record, fields ++ [Prima.Arg.new("action", :string, required: true)]},
+        description: description <> ", at its new epoch"
+      )
+    end
   end
 
   defp removed_answer do
@@ -571,9 +597,9 @@ defmodule Opus.Programs.Operations do
          [
            Arg.new("name", :string, required: true),
            Arg.new("id", :string, required: true),
-           Arg.new("epoch", :integer, required: true),
+           Arg.new("epoch", :integer, required: true, min: 1),
            Arg.new("brain", :boolean, required: true),
-           Arg.new("talk", :string, required: true),
+           Arg.new("talk", :string, required: true, enum: Definition.talks()),
            Arg.new("home", :string, required: true),
            Arg.new("enabled", :boolean, required: true),
            Arg.new("status", :string, required: true),
@@ -583,9 +609,9 @@ defmodule Opus.Programs.Operations do
              nullable: true,
              description: "A brain's version, as its last start reported it"
            ),
+           # `Opus.Brain`'s account words, held by no function.
            Arg.new("account", :string,
              nullable: true,
-             enum: ["signed_in", "signed_out"],
              description: "A brain's account, as its last start reported it"
            )
          ]}
@@ -615,7 +641,7 @@ defmodule Opus.Programs.Operations do
            Arg.new("timeout_ms", :integer),
            text_list("tool_patterns"),
            Arg.new("console", :boolean),
-           Arg.new("talk", :string),
+           Arg.new("talk", :string, enum: Definition.talks()),
            Arg.new("home", :string),
            Arg.new("home_max_bytes", :integer),
            text_list("hosts")
@@ -630,9 +656,9 @@ defmodule Opus.Programs.Operations do
        [
          Arg.new("id", :string, required: true),
          Arg.new("name", :string, required: true),
-         Arg.new("talk", :string, required: true),
+         Arg.new("talk", :string, required: true, enum: Definition.talks()),
          Arg.new("home", :string, required: true),
-         Arg.new("epoch", :integer, required: true),
+         Arg.new("epoch", :integer, required: true, min: 1),
          Arg.new("enabled", :boolean, required: true),
          config,
          Arg.new("status", :string, required: true),
@@ -705,7 +731,10 @@ defmodule Opus.Programs.Operations do
     ]
   end
 
-  defp toggled_answer do
+  # An enable or a disable of a program already so changes nothing
+  # (`unchanged`); one that moves it names the sessions it ended and those
+  # that did not confirm their end (`changed`).
+  defp toggled_answers do
     alias Prima.Arg
 
     ended =
@@ -718,25 +747,36 @@ defmodule Opus.Programs.Operations do
     unconfirmed =
       Arg.new(nil, {:record, [Arg.new("session", :string, required: true)]})
 
-    Arg.new(
-      "toggled",
-      {:record,
-       [
-         Arg.new("name", :string, required: true),
-         Arg.new("enabled", :boolean, required: true),
-         Arg.new("epoch", :integer, required: true),
-         Arg.new("action", :string, required: true, enum: ["enabled", "disabled"]),
-         Arg.new("changed", :boolean,
-           required: true,
-           description: "false when the program already stood so"
-         ),
-         Arg.new("ended", {:array, ended}, description: "The sessions a change ended"),
-         Arg.new("unconfirmed", {:array, unconfirmed},
-           description: "The sessions that did not confirm their end in time"
-         )
-       ]},
-      description: "The program turned on or off"
-    )
+    row = [
+      Arg.new("name", :string, required: true),
+      Arg.new("enabled", :boolean, required: true),
+      Arg.new("epoch", :integer, required: true, min: 1),
+      Arg.new("action", :string, required: true),
+      Arg.new("changed", :boolean,
+        required: true,
+        description: "false when the program already stood so"
+      )
+    ]
+
+    [
+      Arg.new("unchanged", {:record, row}, description: "The program already stood so"),
+      Arg.new(
+        "changed",
+        {:record,
+         row ++
+           [
+             Arg.new("ended", {:array, ended},
+               required: true,
+               description: "The sessions the change ended"
+             ),
+             Arg.new("unconfirmed", {:array, unconfirmed},
+               required: true,
+               description: "The sessions that did not confirm their end in time"
+             )
+           ]},
+        description: "The program turned on or off"
+      )
+    ]
   end
 
   defp opened_answer do
@@ -804,7 +844,8 @@ defmodule Opus.Programs.Operations do
       {:record,
        [
          Arg.new("name", :string, required: true),
-         Arg.new("account", :string, required: true, enum: ["signed_in"]),
+         # `Opus.Brain.code/4`'s one account word, held by no function.
+         Arg.new("account", :string, required: true),
          Arg.new("plan", :string, required: true, nullable: true)
        ]},
       description: "The program signed in"
@@ -834,7 +875,8 @@ defmodule Opus.Programs.Operations do
       {:record,
        [
          Arg.new("person", :string, required: true),
-         Arg.new("disk", :string, required: true, enum: ["removed", "removing"]),
+         # `Opus.Programs.remove_disk/2`'s two ends, held by no function.
+         Arg.new("disk", :string, required: true),
          Arg.new("message", :string, required: true)
        ]},
       description: "The disk removed, or still being removed"

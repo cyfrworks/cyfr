@@ -45,7 +45,7 @@ defmodule PrismWeb.AnswersRunsTest do
         assert flash(view, "info") == "Refreshed gh."
 
         pressed(view, "restart", %{"name" => "gh"})
-        assert flash(view, "info") == "Restarted gh: ready"
+        assert flash(view, "info") == "Restarted gh: x"
 
         pressed(view, "reset_home", %{"name" => "gh", "id" => "prg_1"})
         assert flash(view, "info") == "Emptied x."
@@ -57,6 +57,7 @@ defmodule PrismWeb.AnswersRunsTest do
         for enabled <- ["true", "false"] do
           pressed(view, "toggle_enabled", %{"name" => "gh", "enabled" => enabled})
           assert assigns(view).working == nil
+          refute flash(view, "error")
         end
 
         pressed(view, "delete", %{"name" => "gh", "id" => "prg_1"})
@@ -68,7 +69,7 @@ defmodule PrismWeb.AnswersRunsTest do
           "talk" => "terminal"
         })
 
-        assert flash(view, "info") == "'gh' added (ready)."
+        assert flash(view, "info") == "'gh' added (x)."
 
         # A change of a row read: its hosts, saved.
         pressed(view, "toggle_expand", %{"name" => "x"})
@@ -93,7 +94,7 @@ defmodule PrismWeb.AnswersRunsTest do
     test "each act on a connection answered its least answer says it is done", %{view: view} do
       LeastAnswers.serve(Opus.ToolServers.Provider, fn ->
         pressed(view, "add", %{"name" => "relay", "target" => "https://relay.example/mcp"})
-        assert flash(view, "info") == "'relay' added (ready)."
+        assert flash(view, "info") == "'relay' added (x)."
 
         pressed(view, "test", %{"name" => "relay"})
         assert flash(view, "info") == "Test relay: x"
@@ -104,6 +105,7 @@ defmodule PrismWeb.AnswersRunsTest do
         for enabled <- ["true", "false"] do
           pressed(view, "toggle_enabled", %{"name" => "relay", "enabled" => enabled})
           assert assigns(view).working == nil
+          refute flash(view, "error")
         end
 
         pressed(view, "delete", %{"name" => "relay", "id" => "cnx_1"})
@@ -148,14 +150,14 @@ defmodule PrismWeb.AnswersRunsTest do
         })
       end)
 
-      assert flash(view, "info") == "'notion' saved (ready)."
+      assert flash(view, "info") == "'notion' saved (x)."
     end
 
     test "a program added from a command, answered its least answer, says it is added",
          %{view: view} do
       LeastAnswers.serve(Opus.Programs.Operations, fn ->
         pressed(view, "add", %{"name" => "gh", "target" => "npx -y gh-server"})
-        assert flash(view, "info") == "'gh' added (ready)."
+        assert flash(view, "info") == "'gh' added (x)."
       end)
     end
   end
@@ -392,7 +394,7 @@ defmodule PrismWeb.AnswersRunsTest do
     end
 
     # A code answered the least `signed_in` answer, its account the one
-    # word that says so, signs the program in.
+    # word `Opus.Brain.code/4` answers, signs the program in.
     test "Set up's code answered its least answer is signed in",
          %{conn: conn, athanor: athanor} do
       html =
@@ -401,7 +403,7 @@ defmodule PrismWeb.AnswersRunsTest do
           "claude-code",
           %{row: :ready, installed: true},
           :code,
-          least("sign_in_code", "signed_in")
+          %{least("sign_in_code", "signed_in") | account: "signed_in"}
         )
 
       assert text(html, ~s(#set-up-sign-in[data-done="true"] [data-test="set-up-state"])) ==

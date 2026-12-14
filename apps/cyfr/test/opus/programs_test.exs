@@ -813,7 +813,7 @@ defmodule Opus.ProgramsTest do
           "name" => "stoppable"
         })
 
-      held_answer("restart", "program", restarted)
+      held_answer("restart", "connected", restarted)
       assert {:ok, %{action: "restarted", epoch: 2, status: "ready"}} = restarted
 
       assert_released(row, 1)
@@ -1496,7 +1496,7 @@ defmodule Opus.ProgramsTest do
             })
           end)
 
-        held_answer("create", "program", created)
+        held_answer("create", "connected", created)
         assert {:ok, %{status: "ready", warnings: [^warning]}} = created
       end)
 
@@ -1527,7 +1527,7 @@ defmodule Opus.ProgramsTest do
 
     assert capture_log(fn ->
              updated = update.(1, expanding <> " --stdio")
-             held_answer("update", "program", updated)
+             held_answer("update", "connected", updated)
              assert {:ok, %{status: "ready", warnings: [^warning], epoch: 2}} = updated
            end) =~ "starts with a warning"
 
@@ -1930,19 +1930,23 @@ defmodule Opus.ProgramsTest do
         |> then(&if(hosts, do: Map.put(&1, "hosts", hosts), else: &1))
       end
 
-      assert {:ok, _} =
-               Sanctum.TestContext.confirming(admin, fn person ->
-                 Operations.handle("programs", person, %{
-                   "action" => "create",
-                   "name" => "claude",
-                   "config" =>
-                     Map.put(
-                       config.(["api.anthropic.com", "statsig.anthropic.com"]),
-                       "talk",
-                       "terminal"
-                     )
-                 })
-               end)
+      created =
+        Sanctum.TestContext.confirming(admin, fn person ->
+          Operations.handle("programs", person, %{
+            "action" => "create",
+            "name" => "claude",
+            "config" =>
+              Map.put(
+                config.(["api.anthropic.com", "statsig.anthropic.com"]),
+                "talk",
+                "terminal"
+              )
+          })
+        end)
+
+      # A terminal program has no tools to discover: it answers ready.
+      held_answer("create", "ready", created)
+      assert {:ok, _} = created
 
       assert {:ok, row} = Arca.ProgramStorage.get(actor, "claude")
       assert Jason.decode!(row.hosts) == ["api.anthropic.com", "statsig.anthropic.com"]
@@ -1977,13 +1981,16 @@ defmodule Opus.ProgramsTest do
       # An update that leaves the hosts out keeps them: no missing key
       # widens what the program reaches, and its definition did not move, so
       # nothing is asked.
-      assert {:ok, _} =
-               Operations.handle("programs", admin, %{
-                 "action" => "update",
-                 "name" => "claude",
-                 "epoch" => row.epoch,
-                 "config" => config.(nil)
-               })
+      kept_hosts =
+        Operations.handle("programs", admin, %{
+          "action" => "update",
+          "name" => "claude",
+          "epoch" => row.epoch,
+          "config" => config.(nil)
+        })
+
+      held_answer("update", "ready", kept_hosts)
+      assert {:ok, _} = kept_hosts
 
       assert {:ok, %{hosts: kept} = row} = Arca.ProgramStorage.get(actor, "claude")
       assert Jason.decode!(kept) == ["api.anthropic.com", "statsig.anthropic.com"]
@@ -2396,9 +2403,14 @@ defmodule Opus.ProgramsTest do
 
       assert {:error, {:confirmation_required, %{id: id}}} = update.(person)
       Sanctum.TestContext.prove!(person, id)
-      assert {:ok, _} = update.(%{person | confirmation_id: id})
+      # A change to a disabled program saves it off: it answers disabled.
+      updated = update.(%{person | confirmation_id: id})
+      held_answer("update", "disabled", updated)
+      assert {:ok, _} = updated
 
-      assert {:ok, %{enabled: true, epoch: 4}} = toggle.("enable")
+      turned_on = toggle.("enable")
+      held_answer("enable", "changed", turned_on)
+      assert {:ok, %{enabled: true, epoch: 4}} = turned_on
       assert [_the_change] = confirmations(person, "programs.update")
       assert confirmations(person, "programs.enable") == []
 

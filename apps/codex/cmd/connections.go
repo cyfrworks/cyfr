@@ -46,13 +46,13 @@ var connectionsListCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err)
 		}
-		if flagJSON {
-			output.JSON(result)
-			return nil
-		}
 		listed, err := connectionRows(result, ".")
 		if err != nil {
 			return err
+		}
+		if flagJSON {
+			output.JSON(result)
+			return nil
 		}
 		rows := make([]listedRow, 0, len(listed))
 		for _, c := range listed {
@@ -77,6 +77,11 @@ var connectionsGetCmd = &cobra.Command{
 		result, err := newClient().CallTool(cmd.Context(), ops.Connections, ops.ConnectionsGetArgs{Name: name})
 		if err != nil {
 			return handleToolError(err)
+		}
+		// Shown as read, in either output mode, once it reads.
+		var answer ops.ConnectionsGetAnswer
+		if err := ops.ReadAnswer(result, &answer); err != nil {
+			return unreadable("connections.get", ".")
 		}
 		return renderResult(result)
 	},

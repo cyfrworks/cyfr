@@ -99,7 +99,7 @@ func TestProgramsAndConnectionsTestAFailedProbeExitsNonZero(t *testing.T) {
 // ready says so, with the owner's reason, and exits non-zero; a ready one
 // succeeds.
 func TestProgramsRestartThatIsNotReadyExitsNonZero(t *testing.T) {
-	srv := newCLIServer(t, "", contractAnswer(t, "programs.restart", "program", "least",
+	srv := newCLIServer(t, "", contractAnswer(t, "programs.restart", "failed", "least",
 		map[string]any{"status": "error", "error": "no tools answered", "epoch": 4}))
 	_, err := runCLI(t, srv, "programs", "restart", "gh")
 	if err == nil || !strings.Contains(err.Error(), "epoch 4") || !strings.Contains(err.Error(), "not ready: no tools answered") {
@@ -109,7 +109,7 @@ func TestProgramsRestartThatIsNotReadyExitsNonZero(t *testing.T) {
 		t.Fatalf("a restart sent %d requests, want 1: nothing is retried", srv.count())
 	}
 
-	ready := newCLIServer(t, "", contractAnswer(t, "programs.restart", "program", "least",
+	ready := newCLIServer(t, "", contractAnswer(t, "programs.restart", "ready", "least",
 		map[string]any{"status": "ready", "epoch": 5}))
 	if _, err := runCLI(t, ready, "programs", "restart", "gh"); err != nil {
 		t.Fatalf("a ready restart: %v", err)
@@ -205,8 +205,17 @@ func TestConnectionsRemove_ThePickerOffersTheListedId(t *testing.T) {
 // for what was already so, a connection's as a program's; the sessions a
 // disable ended, and each it could not confirm ended, by name.
 func TestProgramsAndConnectionsToggleReceipts(t *testing.T) {
+	// A program's toggle that moved it is its own entry, which names the
+	// sessions it ended.
 	toggled := func(operation string, set map[string]any) string {
-		return contractAnswer(t, operation, "toggled", "least", set)
+		entry := "toggled"
+		if strings.HasPrefix(operation, "programs.") {
+			entry = "unchanged"
+			if set["changed"] == true {
+				entry = "changed"
+			}
+		}
+		return contractAnswer(t, operation, entry, "least", set)
 	}
 	for _, sample := range []struct{ family, action, answer, message string }{
 		{"programs", "enable", toggled("programs.enable", map[string]any{"name": "shell", "changed": false, "enabled": true, "epoch": 1, "action": "enabled"}), "nothing changed"},
@@ -241,25 +250,30 @@ func without(t *testing.T, answer, key string) string {
 }
 
 // A restart moved the epoch however its answer reads: one this command line
-// cannot read, a status missing or unlisted, is shown once as given, under
-// either output, with the one line on stderr, and the command succeeds.
+// cannot read, its status missing, is shown once as given, under either
+// output, with the one line on stderr, and the command succeeds; a status
+// other than the owner's "error" is the restart done.
 func TestProgramsRestart_AnUnreadableAnswerIsShownOnceAndSucceeds(t *testing.T) {
-	least := contractAnswer(t, "programs.restart", "program", "least", map[string]any{"epoch": 7})
-	for _, answer := range []string{without(t, least, "status"), strings.Replace(least, `"status":"ready"`, `"status":"starting"`, 1)} {
-		for _, args := range [][]string{{"programs", "restart", "gh"}, {"programs", "restart", "gh", "--json"}} {
-			srv := newCLIServer(t, "", answer)
-			// The command's output holds what it wrote to stderr too.
-			out, err := runCLI(t, srv, args...)
-			if err != nil || srv.count() != 1 {
-				t.Fatalf("%v of %s: err = %v, %d calls, want success and one call", args, answer, err, srv.count())
-			}
-			if strings.Count(out, "restarted") != 1 {
-				t.Errorf("%v of %s: the answer is not shown once as given:\n%s", args, answer, out)
-			}
-			if strings.Count(out, "CYFR's answer to programs.restart is not the shape this command line reads; shown as given.") != 1 {
-				t.Errorf("%v of %s: no one line saying so:\n%s", args, answer, out)
-			}
+	least := contractAnswer(t, "programs.restart", "ready", "least", map[string]any{"epoch": 7, "action": "restarted"})
+	for _, args := range [][]string{{"programs", "restart", "gh"}, {"programs", "restart", "gh", "--json"}} {
+		srv := newCLIServer(t, "", without(t, least, "status"))
+		// The command's output holds what it wrote to stderr too.
+		out, err := runCLI(t, srv, args...)
+		if err != nil || srv.count() != 1 {
+			t.Fatalf("%v: err = %v, %d calls, want success and one call", args, err, srv.count())
 		}
+		if strings.Count(out, "restarted") != 1 {
+			t.Errorf("%v: the answer is not shown once as given:\n%s", args, out)
+		}
+		if strings.Count(out, "CYFR's answer to programs.restart is not the shape this command line reads; shown as given.") != 1 {
+			t.Errorf("%v: no one line saying so:\n%s", args, out)
+		}
+	}
+
+	srv := newCLIServer(t, "", contractAnswer(t, "programs.restart", "ready", "least", map[string]any{"epoch": 7, "status": "starting"}))
+	out, err := runCLI(t, srv, "programs", "restart", "gh")
+	if err != nil || !strings.Contains(out, "Program 'gh' restarted (starting, epoch 7).") {
+		t.Fatalf("a restart answered starting: err = %v, printed %q", err, out)
 	}
 }
 
@@ -314,14 +328,28 @@ func TestProgramsAndConnections_UnreadableAnswers(t *testing.T) {
 			t.Errorf("%v: err = %v, printed %q, want success shown as given", args, err, out)
 		}
 	}
+	// A read shown is held to its declaration in either output mode.
 	for _, c := range []struct {
 		args []string
 		read string
-	}{{[]string{"programs", "list"}, "programs.list"}, {[]string{"connections", "list"}, "connections.list"}, {[]string{"run", "--list"}, "execution.list"}} {
-		forgetRunFlags(t)
-		srv := newCLIServer(t, "", `{"count":1}`)
-		if _, err := runCLI(t, srv, c.args...); err == nil || !strings.Contains(err.Error(), "CYFR's answer to "+c.read) {
-			t.Errorf("%v: err = %v, want the unreadable %s", c.args, err, c.read)
+	}{
+		{[]string{"programs", "list"}, "programs.list"},
+		{[]string{"connections", "list"}, "connections.list"},
+		{[]string{"run", "--list"}, "execution.list"},
+		{[]string{"programs", "get", "gh"}, "programs.get"},
+		{[]string{"connections", "get", "notion"}, "connections.get"},
+		{[]string{"run", "--logs", "exec_1"}, "execution.logs"},
+	} {
+		for _, json := range []bool{false, true} {
+			args := c.args
+			if json {
+				args = append(append([]string{}, c.args...), "--json")
+			}
+			forgetRunFlags(t)
+			srv := newCLIServer(t, "", `{"count":1}`)
+			if _, err := runCLI(t, srv, args...); err == nil || !strings.Contains(err.Error(), "CYFR's answer to "+c.read) {
+				t.Errorf("%v: err = %v, want the unreadable %s", args, err, c.read)
+			}
 		}
 	}
 }

@@ -362,7 +362,7 @@ defmodule Opus.Provider do
                        "The signer issuer the reagent's row must record, exactly: 'key' for a keyed signature; a keyless one records none, so a pin on it is refused"
                    )
                  ]},
-                description: "Optional signature verification requirements"
+                description: "Optional signature verification requirements (run action)"
               ),
               Arg.new("connection", :string,
                 description:
@@ -395,7 +395,7 @@ defmodule Opus.Provider do
                        "The signer issuer the reagent's row must record, exactly: 'key' for a keyed signature; a keyless one records none, so a pin on it is refused"
                    )
                  ]},
-                description: "Optional signature verification requirements"
+                description: "Optional signature verification requirements (run action)"
               )
             ],
             answers: [stream_answer()],
@@ -409,16 +409,16 @@ defmodule Opus.Provider do
             "List execution",
             [
               Arg.new("limit", :integer,
-                description: "Maximum results to return",
+                description: "Maximum results to return (list action)",
                 default: 20
               ),
               Arg.new("status", :string,
-                description: "Filter by status",
+                description: "Filter by status (list action)",
                 enum: Prima.ExecutionState.statuses() ++ ["all"],
                 default: "all"
               )
             ],
-            answers: [executions_answer()],
+            answers: executions_answers(),
             kind: :read,
             threads: {__MODULE__, :read_threads},
             planes: [:external, :in_chain],
@@ -431,7 +431,7 @@ defmodule Opus.Provider do
             [
               Arg.new("execution_id", :string,
                 required: true,
-                description: "Execution ID"
+                description: "Execution ID (logs/cancel actions)"
               )
             ],
             answers: [execution_answer()],
@@ -447,7 +447,7 @@ defmodule Opus.Provider do
             [
               Arg.new("execution_id", :string,
                 required: true,
-                description: "Execution ID"
+                description: "Execution ID (logs/cancel actions)"
               )
             ],
             answers: [cancelled_answer()],
@@ -467,7 +467,7 @@ defmodule Opus.Provider do
               Arg.new("execution_id", :string,
                 required: true,
                 description:
-                  "The failed run to run again, one a schedule or a feed started; it " <>
+                  "retry: the failed run to run again, one a schedule or a feed started; it " <>
                     "runs as a new run with the same reagent and call, answered " <>
                     "accepted with the new run's id once it starts"
               )
@@ -525,24 +525,27 @@ defmodule Opus.Provider do
       "run",
       {:record,
        [
-         Arg.new("status", :string, required: true),
+         Arg.new("status", :string, required: true, enum: Prima.ExecutionState.statuses()),
          Arg.new("execution_id", :string, required: true),
          Arg.new("result", :json,
            required: true,
            nullable: true,
            description: "What the function returned, as it returned it"
          ),
-         Arg.new("duration_ms", :integer, required: true, nullable: true),
-         Arg.new("reference_digest", :string, required: true, nullable: true),
-         Arg.new("user_id", :string, required: true, nullable: true),
+         Arg.new("duration_ms", :integer, required: true),
+         Arg.new("reference_digest", :string, required: true),
+         Arg.new("user_id", :string, required: true),
          Arg.new("reference", :string, required: true),
-         Arg.new("policy_applied", :json, required: true, nullable: true),
+         Arg.new("policy_applied", :json,
+           required: true,
+           description: "The edge and limits the execution was held to"
+         ),
          Arg.new("read_threads", {:array, Arg.new(nil, :string)},
            required: true,
-           description: "The threads the run read, which its result carries"
+           description: "The threads the execution read, which its result carries"
          )
        ]},
-      description: "The run, ended, with what it returned"
+      description: "The execution, ended, with what its function returned"
     )
   end
 
@@ -554,14 +557,14 @@ defmodule Opus.Provider do
          Arg.new("execution_id", :string, required: true),
          Arg.new("stream_url", :string,
            required: true,
-           description: "The run's events, as server-sent events"
+           description: "Its events, as server-sent events"
          )
        ]},
-      description: "The run, started, and where its events stream"
+      description: "The execution, started, and where its events stream"
     )
   end
 
-  defp executions_answer do
+  defp executions_answers do
     run =
       Arg.new(
         nil,
@@ -570,9 +573,9 @@ defmodule Opus.Provider do
            Arg.new("execution_id", :string, required: true),
            Arg.new("request_id", :string, required: true, nullable: true),
            Arg.new("parent_execution_id", :string, required: true, nullable: true),
-           Arg.new("status", :string, required: true),
+           Arg.new("status", :string, required: true, enum: Prima.ExecutionState.statuses()),
            Arg.new("reference", :string, required: true),
-           Arg.new("function", :string, required: true, nullable: true),
+           Arg.new("function", :string, required: true),
            Arg.new("started_at", :string, required: true),
            Arg.new("completed_at", :string, required: true, nullable: true),
            Arg.new("duration_ms", :integer, required: true, nullable: true),
@@ -581,19 +584,27 @@ defmodule Opus.Provider do
          ]}
       )
 
-    Arg.new(
-      "executions",
-      {:record,
-       [
-         Arg.new("executions", {:array, run}, required: true),
-         Arg.new("count", :integer, required: true),
-         Arg.new("user_id", :string, required: true, nullable: true),
-         Arg.new("note", :string,
-           description: "Why a turn's listing is empty: the turn has no runs, or none match"
-         )
-       ]},
-      description: "The runs listed, newest first"
-    )
+    listing = [
+      Arg.new("executions", {:array, run}, required: true),
+      Arg.new("count", :integer, required: true),
+      Arg.new("user_id", :string, required: true)
+    ]
+
+    [
+      Arg.new("executions", {:record, listing}, description: "The executions, newest first"),
+      Arg.new(
+        "turn_empty",
+        {:record,
+         listing ++
+           [
+             Arg.new("note", :string,
+               required: true,
+               description: "Why the listing is empty: the turn has no executions, or none match"
+             )
+           ]},
+        description: "A turn's listing with no execution in it, saying why"
+      )
+    ]
   end
 
   defp execution_answer do
@@ -604,19 +615,19 @@ defmodule Opus.Provider do
          Arg.new("execution_id", :string, required: true),
          Arg.new("request_id", :string, required: true, nullable: true),
          Arg.new("user_id", :string, required: true),
-         Arg.new("status", :string, required: true),
+         Arg.new("status", :string, required: true, enum: Prima.ExecutionState.statuses()),
          Arg.new("started_at", :string, required: true),
          Arg.new("completed_at", :string, required: true, nullable: true),
          Arg.new("duration_ms", :integer, required: true, nullable: true),
          Arg.new("error", :string, required: true, nullable: true),
-         Arg.new("function", :string, required: true, nullable: true),
+         Arg.new("function", :string, required: true),
          Arg.new("reference_digest", :string, required: true, nullable: true),
          Arg.new("reference", :string, required: true),
          Arg.new("input", :json, required: true, nullable: true),
          Arg.new("output", :json, required: true, nullable: true),
-         Arg.new("logs", :string, required: true, description: "The run's record as text")
+         Arg.new("logs", :string, required: true, description: "The execution's record as text")
        ]},
-      description: "The run's record"
+      description: "The execution's record"
     )
   end
 
@@ -628,7 +639,7 @@ defmodule Opus.Provider do
          Arg.new("cancelled", :boolean, required: true),
          Arg.new("execution_id", :string, required: true)
        ]},
-      description: "The run cancelled"
+      description: "The execution cancelled"
     )
   end
 
@@ -637,11 +648,12 @@ defmodule Opus.Provider do
       "accepted",
       {:record,
        [
-         Arg.new("status", :string, required: true, enum: ["accepted"]),
-         Arg.new("execution_id", :string, required: true, description: "The new run"),
-         Arg.new("retry_of", :string, required: true, description: "The run it repeats")
+         # The one word a retry answers, written in its handler.
+         Arg.new("status", :string, required: true),
+         Arg.new("execution_id", :string, required: true, description: "The new execution"),
+         Arg.new("retry_of", :string, required: true, description: "The execution it repeats")
        ]},
-      description: "The new run, started"
+      description: "The new execution, started"
     )
   end
 
@@ -658,8 +670,14 @@ defmodule Opus.Provider do
       Arg.new("child_active", :integer, required: true),
       Arg.new("background_active", :integer, required: true),
       Arg.new("queued", :integer, required: true),
-      Arg.new("queued_by_class", {:map, Arg.new(nil, :integer)}, required: true),
-      Arg.new("error", :string, description: "Present when the slots could not be read")
+      Arg.new("queued_by_class", {:map, Arg.new(nil, :integer)}, required: true)
+    ]
+
+    unread = [
+      Arg.new("error", :string,
+        required: true,
+        description: "The slots could not be read: every count is 0"
+      )
     ]
 
     holder =
@@ -675,27 +693,29 @@ defmodule Opus.Provider do
          ]}
       )
 
+    person = [
+      Arg.new("key_active", :integer, required: true),
+      Arg.new("key_unreaped", :integer, required: true)
+    ]
+
+    instance = [
+      Arg.new("holders", {:array, holder}, required: true),
+      Arg.new("keys", {:map, Arg.new(nil, :integer)}, required: true),
+      Arg.new("unreaped", {:map, Arg.new(nil, :integer)}, required: true)
+    ]
+
     [
-      Arg.new(
-        "slots",
-        {:record,
-         counts ++
-           [
-             Arg.new("key_active", :integer, required: true),
-             Arg.new("key_unreaped", :integer, required: true)
-           ]},
+      Arg.new("slots", {:record, counts ++ person},
         description: "This CYFR's counts and the athanor in focus's"
       ),
-      Arg.new(
-        "instance",
-        {:record,
-         counts ++
-           [
-             Arg.new("holders", {:array, holder}, required: true),
-             Arg.new("keys", {:map, Arg.new(nil, :integer)}, required: true),
-             Arg.new("unreaped", {:map, Arg.new(nil, :integer)}, required: true)
-           ]},
+      Arg.new("instance", {:record, counts ++ instance},
         description: "This CYFR's counts with every athanor's, for the server's own contexts"
+      ),
+      Arg.new("slots_unread", {:record, counts ++ person ++ unread},
+        description: "A person's counts while the slots could not be read"
+      ),
+      Arg.new("instance_unread", {:record, counts ++ instance ++ unread},
+        description: "The server's own counts while the slots could not be read"
       )
     ]
   end

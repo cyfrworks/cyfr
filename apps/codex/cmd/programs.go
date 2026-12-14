@@ -49,13 +49,13 @@ var programsListCmd = &cobra.Command{
 		if err != nil {
 			return handleToolError(err)
 		}
-		if flagJSON {
-			output.JSON(result)
-			return nil
-		}
 		rows, err := programRows(result, ".")
 		if err != nil {
 			return err
+		}
+		if flagJSON {
+			output.JSON(result)
+			return nil
 		}
 		printRows(rows, "No programs.")
 		return nil
@@ -76,6 +76,11 @@ var programsGetCmd = &cobra.Command{
 		result, err := newClient().CallTool(cmd.Context(), ops.Programs, ops.ProgramsGetArgs{Name: name})
 		if err != nil {
 			return handleToolError(err)
+		}
+		// Shown as read, in either output mode, once it reads.
+		var answer ops.ProgramsGetAnswer
+		if err := ops.ReadAnswer(result, &answer); err != nil {
+			return unreadable("programs.get", ".")
 		}
 		return renderResult(result)
 	},
@@ -206,10 +211,10 @@ var programsRestartCmd = &cobra.Command{
 }
 
 // printRestarted prints a restart's answer: the epoch moved whatever
-// followed. A program not ready after it says so, with the owner's reason,
-// and fails the command; an answer this command line cannot read is shown
-// as given, and the command succeeds, for the restart happened. Nothing is
-// retried.
+// followed. A program its owner answers in error after it says so, with
+// the owner's reason, and fails the command; any other status is the
+// restart done, and an answer this command line cannot read is shown as
+// given and succeeds, for the restart happened. Nothing is retried.
 func printRestarted(name string, result map[string]any) error {
 	var answer ops.ProgramsRestartAnswer
 	if !answered("programs.restart", result, &answer) {
@@ -218,7 +223,7 @@ func printRestarted(name string, result map[string]any) error {
 	if flagJSON {
 		output.JSON(result)
 	}
-	if answer.Status != "ready" {
+	if answer.Status == "error" {
 		reason, _ := answer.Error.Get()
 		return fmt.Errorf("Program '%s' restarted at epoch %d, but it is not ready: %s", name, answer.Epoch, reason)
 	}

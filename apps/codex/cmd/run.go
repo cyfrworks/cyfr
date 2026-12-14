@@ -105,13 +105,13 @@ func runWork(cmd *cobra.Command, args []string, reached *runReached) error {
 		if err != nil {
 			return handleToolError(err)
 		}
-		if flagJSON {
-			output.JSON(result)
-			return nil
-		}
 		rows, err := runRows(result)
 		if err != nil {
 			return err
+		}
+		if flagJSON {
+			output.JSON(result)
+			return nil
 		}
 		if len(rows) == 0 {
 			fmt.Println("Nothing is running.")
@@ -125,6 +125,11 @@ func runWork(cmd *cobra.Command, args []string, reached *runReached) error {
 		result, err := client.CallTool(cmd.Context(), ops.Execution, ops.ExecutionLogsArgs{ExecutionId: logsID})
 		if err != nil {
 			return handleToolError(err)
+		}
+		// Shown as read, in either output mode, once it reads.
+		var answer ops.ExecutionLogsAnswer
+		if err := ops.ReadAnswer(result, &answer); err != nil {
+			return unreadable("execution.logs", ".")
 		}
 		return renderResult(result)
 	}
@@ -228,7 +233,7 @@ func runRows(result map[string]any) ([]map[string]string, error) {
 		rows = append(rows, map[string]string{
 			"execution_id": run.ExecutionId,
 			"reference":    run.Reference,
-			"status":       run.Status,
+			"status":       string(run.Status),
 			"started_at":   run.StartedAt,
 		})
 	}

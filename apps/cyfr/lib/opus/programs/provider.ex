@@ -77,14 +77,14 @@ defmodule Opus.Programs.Provider do
     session =
       Arg.new("session", :string,
         required: true,
-        description: "The session, by the id its program's run answered"
+        description: "send, read, wait, stop: the session start answered"
       )
 
     after_arg =
       Arg.new("after", :integer,
         min: 0,
         description:
-          "The offset to go on from, the `next` an earlier answer gave (0 from the beginning)"
+          "read, wait: the offset to read on from, the `next` an earlier answer gave (0 from the start)"
       )
 
     Operation.tool(
@@ -103,24 +103,24 @@ defmodule Opus.Programs.Provider do
           [
             Arg.new("program", :string,
               required: true,
-              description: "The id of the program to run, as the listing answers it"
+              description: "start: the id of the program to run, as list answers it"
             ),
             Arg.new("epoch", :integer,
               required: true,
               min: 1,
               description:
-                "The program's epoch, as the listing answers it; a program changed since does not run"
+                "start: the program's epoch, as list answers it; a program changed since is not started"
             ),
             Arg.new("terminal_args", {:array, Arg.new(nil, :string, max: @max_word_chars)},
               max: @max_words,
               description:
-                "The words to follow the program's command, each one argument, at most #{@max_words} of at most #{@max_word_chars} characters"
+                "start: the words to follow the program's command, each one argument, at most #{@max_words} of at most #{@max_word_chars} characters"
             ),
             Arg.new("wait_ms", :integer,
               min: 0,
               max: @start_max_ms,
               description:
-                "How long to hold the answer for what it prints (default #{@start_wait_ms})"
+                "start: how long to wait for what it prints before answering (default #{@start_wait_ms})"
             )
           ],
           answers: [transcript_answer()],
@@ -138,9 +138,9 @@ defmodule Opus.Programs.Provider do
             Arg.new("terminal_input", :string,
               required: true,
               description:
-                "The text to type, as typed (at most #{div(Prima.LocusBackends.max_chunk_bytes(), 1024)} KiB)"
+                "send: the text to type, as typed (at most #{div(Prima.LocusBackends.max_chunk_bytes(), 1024)} KiB)"
             ),
-            Arg.new("enter", :boolean, description: "Press Enter after the text")
+            Arg.new("enter", :boolean, description: "send: press Enter after the text")
           ],
           answers: [sent_answer()],
           kind: :execute,
@@ -164,7 +164,7 @@ defmodule Opus.Programs.Provider do
             Arg.new("ms", :integer,
               min: 0,
               description:
-                "How long to hold the answer at most, in milliseconds, up to #{@longest_wait_ms}; leave it out to hold it as long as it takes"
+                "wait: how long to wait at most, in milliseconds, up to #{@longest_wait_ms}; leave it out to wait as long as it takes"
             )
           ],
           answers: [transcript_answer()],
@@ -276,7 +276,7 @@ defmodule Opus.Programs.Provider do
            Arg.new("id", :string, required: true),
            Arg.new("name", :string, required: true),
            Arg.new("command", :string, required: true),
-           Arg.new("epoch", :integer, required: true)
+           Arg.new("epoch", :integer, required: true, min: 1)
          ]}
       )
 
@@ -304,10 +304,11 @@ defmodule Opus.Programs.Provider do
            description: "Bytes before the offset asked for that are no longer kept"
          ),
          Arg.new("running", :boolean, required: true),
+         # The terminal's ends (`Opus.Programs.Terminal`'s `finish/2`), a
+         # set no function holds.
          Arg.new("ended", :string,
            required: true,
            nullable: true,
-           enum: ~w(exited restarted memory idle row_changed standing),
            description: "How it ended, null while it runs"
          )
        ]},
@@ -337,7 +338,8 @@ defmodule Opus.Programs.Provider do
       {:record,
        [
          Arg.new("session", :string, required: true),
-         Arg.new("stopped", :string, required: true, enum: ["closed", "already_gone"])
+         # `Opus.Programs.close/2`'s two outcomes, held by no function.
+         Arg.new("stopped", :string, required: true)
        ]},
       description: "The session ended"
     )

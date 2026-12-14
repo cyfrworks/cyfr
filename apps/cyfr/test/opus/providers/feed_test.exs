@@ -94,6 +94,19 @@ defmodule Opus.Providers.FeedTest do
       assert Enum.all?(tool.operations, &match?([_ | _], Prima.Operation.entries(&1)))
     end
 
+    # An answer's words name no action of the tool but its own: a caller
+    # shown one action learns of no other from what it answers.
+    test "no answer's description names another action of feed" do
+      [tool] = Feed.tools()
+      actions = Enum.map(tool.operations, & &1.action)
+
+      for op <- tool.operations,
+          entry <- Prima.Operation.entries(op),
+          word <- answer_words(entry) do
+        refute word in (actions -- [op.action]), "#{op.action} #{entry.name}: #{word}"
+      end
+    end
+
     test "four operations, with the operation table's kinds, planes and permissions" do
       [tool] = Feed.tools()
       assert tool.name == "feed"
@@ -1146,4 +1159,16 @@ defmodule Opus.Providers.FeedTest do
   # A success held to the entry its action declares, required fields and all.
   defp held(action, entry, result),
     do: Prima.Test.Answers.assert_answer(Feed, "feed", action, entry, result)
+
+  # The words of an answer's description and its fields', at every depth.
+  defp answer_words(%Prima.Arg{description: description, type: type}) do
+    words = (description || "") |> String.downcase() |> String.split(~r/[^a-z_]+/, trim: true)
+
+    words ++
+      case type do
+        {:record, fields} -> Enum.flat_map(fields, &answer_words/1)
+        {kind, item} when kind in [:array, :map] -> answer_words(item)
+        _scalar -> []
+      end
+  end
 end

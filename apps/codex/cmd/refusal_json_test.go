@@ -117,7 +117,7 @@ func TestJSONLeavesOtherFailuresAndSuccessAlone(t *testing.T) {
 	}
 
 	listed := answering(t, http.StatusOK,
-		`{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\"programs\":[]}"}]}}`)
+		`{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\"programs\":[],\"count\":0}"}]}}`)
 	out, errOut, status := run(t, listed, "programs", "list", "--json")
 	var got map[string]any
 	if err := json.Unmarshal([]byte(out), &got); err != nil || errOut != "" || status != 0 {
