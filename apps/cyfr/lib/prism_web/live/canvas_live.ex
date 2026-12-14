@@ -890,6 +890,8 @@ defmodule PrismWeb.CanvasLive do
         id={@menu}
         role="menu"
         aria-label="More options"
+        phx-window-keydown={shut_menu(@frame.id)}
+        phx-key="Escape"
         class="hidden absolute right-0 top-10 min-w-[12rem] max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-var(--canvas-shelf-height)-7.5rem)] overflow-y-auto overflow-x-hidden overscroll-contain rounded-lg border border-white/10 bg-gray-950 py-1 text-sm text-text-secondary shadow-xl"
       >
         <button
@@ -965,7 +967,10 @@ defmodule PrismWeb.CanvasLive do
 
   # Escape typed on More or on an item of its menu: the menu shut and the
   # keyboard back on More. LiveView hears a key on the element that has
-  # it, so each of them carries it.
+  # it, so each of them carries it; Escape typed anywhere else on the page
+  # shuts the menu too (its window binding) and leaves the keyboard where
+  # it is. Inside the tincture's frame the page hears no key: the canvas
+  # shuts the menu when the page loses focus to a frame (`windows.js`).
   defp escape_menu(frame_id),
     do: shut_menu(frame_id) |> JS.focus(to: "#capsule-#{frame_id} [data-canvas-action=more]")
 

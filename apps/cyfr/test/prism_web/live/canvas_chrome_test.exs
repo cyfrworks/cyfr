@@ -617,6 +617,22 @@ defmodule PrismWeb.CanvasChromeTest do
         assert Enum.any?(ops, &match?(["focus", %{"to" => ^more}], &1))
         refute Enum.any?(ops, &match?(["push", _], &1))
       end
+
+      # Escape typed anywhere else on the page shuts it too, and leaves the
+      # keyboard where it is.
+      [menu] =
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("#capsule-menu-#{full.id}")
+        |> Enum.to_list()
+
+      assert LazyHTML.attribute(menu, "phx-key") == ["Escape"]
+      [window_key] = LazyHTML.attribute(menu, "phx-window-keydown")
+      ops = Jason.decode!(window_key)
+      assert Enum.any?(ops, &match?(["hide", %{"to" => "#capsule-menu-" <> _}], &1))
+      refute Enum.any?(ops, &match?(["focus", _], &1))
+      refute Enum.any?(ops, &match?(["push", _], &1))
     end
 
     test "a full app over the canvas at a desk goes back to a window from its menu; a launch " <>
