@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/cyfr/codex/internal/mcp"
 	"github.com/cyfr/codex/internal/ops"
 	"github.com/cyfr/codex/internal/prompt"
 	"github.com/spf13/cobra"
@@ -140,26 +141,67 @@ var connectionsRemoveCmd = &cobra.Command{
 	Example: "  cyfr connections remove notion",
 	Args:    cobra.RangeArgs(0, 1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		name, err := pickConnection(cmd.Context(), args, "remove", "Select a connection to remove")
-		if err != nil || name == "" {
+		// The ask is the catalog's, for every command alike (destroyAsk). A
+		// remove names its connection by the id read for it, as a key's
+		// revoke does: the one the person picked from the list, or the
+		// name given read first, so a connection made since under that
+		// name is left (connections.delete refuses it). What went is the
+		// ask's own line with no terminal, and the owner's answer below on
+		// both roads.
+		names := map[string]string{}
+		id, err := pickTarget(cmd.Context(), args, selector{
+			Title: "Select a connection to remove",
+			Empty: "No connections.",
+			Usage: "Usage: cyfr connections remove <name>",
+			Fetch: func(ctx context.Context) ([]prompt.Option, error) {
+				return connectionIDs(ctx, newClient(), names)
+			},
+			Normalize: func(ctx context.Context, name string) (string, error) {
+				read, err := newClient().CallTool(ctx, ops.Connections, ops.ConnectionsGetArgs{Name: name})
+				if err != nil {
+					return "", handleToolError(err)
+				}
+				id, _ := read["id"].(string)
+				if id == "" {
+					return "", fmt.Errorf("the connection %s names no connection id", name)
+				}
+				names[id] = name
+				return id, nil
+			},
+		})
+		if err != nil || id == "" {
 			return err
 		}
-		// The ask is the catalog's, for every command alike (destroyAsk). A
-		// remove names its connection: it is read first and the remove
-		// carries its id, so a connection made since under that name is
-		// left (connections.delete refuses it).
-		client := newClient()
-		read, err := client.CallTool(cmd.Context(), ops.Connections, ops.ConnectionsGetArgs{Name: name})
+		result, err := newClient().CallTool(cmd.Context(), ops.Connections, ops.ConnectionsDeleteArgs{Name: names[id], Id: ops.Value(id)})
 		if err != nil {
 			return handleToolError(err)
 		}
-		id, _ := read["id"].(string)
-		if id == "" {
-			return fmt.Errorf("the connection %s names no connection id", name)
-		}
-		result, err := client.CallTool(cmd.Context(), ops.Connections, ops.ConnectionsDeleteArgs{Name: name, Id: ops.Value(id)})
-		return printDone(result, err, "Connection '%s' removed.\n", name)
+		return renderResult(result)
 	},
+}
+
+// connectionIDs is each listed connection as a picker offers it to be
+// removed: its name and status read, its id the value picked, so the
+// remove takes the row the person saw. names gains each id's name.
+func connectionIDs(ctx context.Context, client *mcp.Client, names map[string]string) ([]prompt.Option, error) {
+	result, err := client.CallTool(ctx, ops.Connections, ops.ConnectionsListArgs{})
+	if err != nil {
+		return nil, err
+	}
+	rows, _ := result["connections"].([]any)
+	opts := make([]prompt.Option, 0, len(rows))
+	for _, r := range rows {
+		row, _ := r.(map[string]any)
+		name, _ := row["name"].(string)
+		id, _ := row["id"].(string)
+		if name == "" || id == "" {
+			continue
+		}
+		status, _ := row["status"].(string)
+		names[id] = name
+		opts = append(opts, prompt.Option{Label: fmt.Sprintf("%s (%s)", name, status), Value: id})
+	}
+	return opts, nil
 }
 
 // pickConnection is the connection args name, or the one the person picks.

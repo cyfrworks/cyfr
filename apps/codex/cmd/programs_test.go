@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/cyfr/codex/internal/ops"
+	"github.com/cyfr/codex/internal/prompt"
 )
 
 // Programs and connections are two families: each list sends one request to
@@ -131,8 +132,12 @@ func TestConnectionsDeleteAsksForTheNameTypedAndSendsTheIdItRead(t *testing.T) {
 
 	srv = newCLIServer(t, "", read, answer)
 	term.lines <- []byte("notion")
-	if _, err := runCLI(t, srv, "connections", "delete", "notion"); err != nil {
+	out, err = runCLI(t, srv, "connections", "delete", "notion")
+	if err != nil {
 		t.Fatalf("the right name: %v", err)
+	}
+	if !strings.Contains(out, "cnx_1") {
+		t.Errorf("at a terminal the remove said nothing of what went: %q", out)
 	}
 	if name, args := srv.call(0); srv.count() != 2 || name != "connections" ||
 		!reflect.DeepEqual(args, map[string]any{"action": "get", "name": "notion"}) {
@@ -155,6 +160,25 @@ func TestConnectionsDeleteAsksForTheNameTypedAndSendsTheIdItRead(t *testing.T) {
 	want := "connections.delete name notion: " + mark.Sentence + "\n  Removed: notion\n"
 	if !strings.Contains(out, want) {
 		t.Fatalf("with no terminal printed %q, want %q", out, want)
+	}
+	if strings.Count(out, mark.Sentence) != 1 || strings.Contains(out, "Connection 'notion' removed.") {
+		t.Errorf("with no terminal it said what went more than once: %q", out)
+	}
+}
+
+// The remove's picker offers each connection by the id listed, with its
+// name and status to read: the row the person picks is the row removed,
+// never whatever holds its name by then.
+func TestConnectionsRemove_ThePickerOffersTheListedId(t *testing.T) {
+	srv := newCLIServer(t, "", `{"connections":[{"name":"notion","id":"cnx_1","status":"ready"},{"name":"linear","id":"cnx_2","status":"disconnected"}],"count":2}`)
+	names := map[string]string{}
+	opts, err := connectionIDs(t.Context(), clientAt(srv.URL), names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []prompt.Option{{Label: "notion (ready)", Value: "cnx_1"}, {Label: "linear (disconnected)", Value: "cnx_2"}}
+	if !reflect.DeepEqual(opts, want) || names["cnx_1"] != "notion" || names["cnx_2"] != "linear" {
+		t.Errorf("offered %v naming %v, want %v", opts, names, want)
 	}
 }
 
