@@ -106,7 +106,27 @@ defmodule Aqua.Providers.Aqua do
             )
           ],
           kind: :read,
-          planes: [:external, :in_chain]
+          planes: [:external, :in_chain],
+          answers: [
+            answer(
+              "roster",
+              [
+                field("guides", {:array, Arg.new(nil, {:record, listed_fields()})},
+                  min: 3,
+                  description: "The soul first, then the crew, then the documentation guides"
+                ),
+                field("count", :integer, min: 3),
+                field(
+                  "refused",
+                  {:array,
+                   Arg.new(nil, {:record, [field("name", :string), field("reason", :string)]})},
+                  description:
+                    "Each crew member left out for instructions below its frontmatter, with the sentence that says what to change"
+                )
+              ],
+              "The soul, the crew and the guides"
+            )
+          ]
         ),
         Operation.new(
           "aqua",
@@ -120,7 +140,42 @@ defmodule Aqua.Providers.Aqua do
             )
           ],
           kind: :read,
-          planes: [:external, :in_chain]
+          planes: [:external, :in_chain],
+          answers: [
+            answer(
+              "guide",
+              [
+                field("name", :string),
+                format_field(["markdown"]),
+                field("content", :string, description: "The guide in markdown"),
+                type_field("doc")
+              ],
+              "A documentation guide, named by its name"
+            ),
+            answer(
+              AquaAgent.crew_type(),
+              crew_fields(AquaAgent.crew_type()),
+              "A crew member, which has no prompt"
+            ),
+            answer(
+              AquaAgent.soul_type(),
+              crew_fields(AquaAgent.soul_type()) ++
+                [
+                  field("content", :string, description: "The soul's prompt in markdown"),
+                  digest_field("The version of the prompt read, which a change names back"),
+                  field("tools_mode", :string, description: "automatic or manual"),
+                  field("member", :string,
+                    nullable: true,
+                    description: "The crew member Aqua runs on, null when it names none"
+                  ),
+                  Arg.new("member_refusal", :string,
+                    description:
+                      "While that member does not supply Aqua's brain, the sentence a turn is refused with"
+                  )
+                ],
+              "The soul, named 'aqua', with its prompt"
+            )
+          ]
         ),
         Operation.new(
           "aqua",
@@ -162,7 +217,17 @@ defmodule Aqua.Providers.Aqua do
           kind: :write,
           planes: [:external],
           consent: :interactive,
-          permission: :entry_manage
+          permission: :entry_manage,
+          answers: [
+            answer(
+              "created",
+              [
+                field("created", :string, description: "The crew member's name"),
+                field("type", :string, enum: [AquaAgent.crew_type()])
+              ],
+              "The crew member made"
+            )
+          ]
         ),
         Operation.new(
           "aqua",
@@ -249,7 +314,14 @@ defmodule Aqua.Providers.Aqua do
           kind: :write,
           planes: [:external],
           consent: :interactive,
-          permission: :entry_manage
+          permission: :entry_manage,
+          answers: [
+            answer(
+              "updated",
+              [field("updated", :string, description: "The name of the agent changed")],
+              "The agent changed"
+            )
+          ]
         ),
         Operation.new(
           "aqua",
@@ -272,7 +344,14 @@ defmodule Aqua.Providers.Aqua do
             sentence:
               "Its file is deleted and Aqua no longer hands it work. It cannot be brought back.",
             labels: %{"deleted" => "Deleted"}
-          }
+          },
+          answers: [
+            answer(
+              "deleted",
+              [field("deleted", :string, description: "The crew member's name")],
+              "The crew member removed"
+            )
+          ]
         ),
         Operation.new(
           "aqua",
@@ -308,16 +387,97 @@ defmodule Aqua.Providers.Aqua do
               "reverted" => "Restored or deleted",
               "kept" => "Kept"
             }
-          }
+          },
+          answers: [
+            answer("restored", reset_fields(), "One agent's file restored, given name"),
+            answer(
+              "reset",
+              reset_fields() ++
+                [
+                  field("files", {:array, Arg.new(nil, :string)},
+                    min: 1,
+                    description: "Every file that ships, by its path"
+                  )
+                ],
+              "Every edited copy restored, given all"
+            )
+          ]
         ),
         Operation.new("aqua", "status", "Where each of Aqua's files came from", [],
           kind: :read,
-          planes: [:external, :in_chain]
+          planes: [:external, :in_chain],
+          answers: [
+            answer(
+              "status",
+              [
+                field(
+                  "files",
+                  {:array,
+                   Arg.new(
+                     nil,
+                     {:record,
+                      [
+                        field("path", :string),
+                        field("state", :string,
+                          description:
+                            "bundled as shipped, bundled_modified a shipped file the athanor changed, user one the athanor made"
+                        )
+                      ]}
+                   )}
+                ),
+                field("count", :integer)
+              ],
+              "Each file of Aqua's tree and where it comes from"
+            )
+          ]
         ),
         Operation.new("aqua", "skill_list", "List scrolls", [],
           kind: :read,
           planes: [:external, :in_chain],
-          recovery: :replay_safe
+          recovery: :replay_safe,
+          answers: [
+            answer(
+              "index",
+              [
+                field(
+                  "skills",
+                  {:array,
+                   Arg.new(
+                     nil,
+                     {:record,
+                      [
+                        field("name", :string, description: "Its pack and its name"),
+                        field("title", :string),
+                        field("description", :string),
+                        field("carried", :boolean),
+                        kept_field()
+                      ]}
+                   )},
+                  description: "The scrolls of the packs switched on"
+                ),
+                field("count", :integer),
+                field(
+                  "packs",
+                  {:array,
+                   Arg.new(
+                     nil,
+                     {:record,
+                      [
+                        field("name", :string),
+                        field("origin", :string, nullable: true),
+                        field("source", :string, nullable: true),
+                        field("folder", :string, nullable: true),
+                        field("version", :string, nullable: true),
+                        field("on", :boolean)
+                      ]}
+                   )},
+                  description: "Every pack the athanor holds"
+                ),
+                Arg.new("hint", :string, description: "Present when no scroll is listed")
+              ],
+              "The scrolls and the packs"
+            )
+          ]
         ),
         Operation.new(
           "aqua",
@@ -336,7 +496,46 @@ defmodule Aqua.Providers.Aqua do
           ],
           kind: :read,
           planes: [:external, :in_chain],
-          recovery: :replay_safe
+          recovery: :replay_safe,
+          answers: [
+            answer(
+              "scroll",
+              [
+                field("name", :string, description: "Its pack and its name"),
+                field("title", :string),
+                field("description", :string),
+                scroll_format_field("markdown"),
+                field("content", :string, description: "The scroll's body"),
+                field("resources", {:array, Arg.new(nil, :string)},
+                  description:
+                    "The files beside its SKILL.md, by their paths inside the scroll's folder (notes.md); a file is read by its path in the pack, skills/<folder>/<file>"
+                ),
+                kept_field(),
+                digest_field("The version of the scroll read, which a change names back")
+              ],
+              "The scroll, given no path"
+            ),
+            answer(
+              "text",
+              file_fields("text") ++
+                [
+                  field("content", :string, description: "The file's text"),
+                  Arg.new("note", :string,
+                    description: "Present when the text is cut at a scroll's bound"
+                  )
+                ],
+              "One text file of the pack, given path"
+            ),
+            answer(
+              "binary",
+              file_fields("binary") ++
+                [
+                  field("type", :string, description: "Its media type"),
+                  field("note", :string)
+                ],
+              "One binary file of the pack, given path: its type and size, not its bytes"
+            )
+          ]
         ),
         Operation.new(
           "aqua",
@@ -367,7 +566,17 @@ defmodule Aqua.Providers.Aqua do
           kind: :write,
           planes: [:external, :in_chain],
           consent: :interactive,
-          permission: :entry_manage
+          permission: :entry_manage,
+          answers: [
+            answer(
+              "created",
+              [
+                field("created", :string, description: "The scroll's name"),
+                field("path", :string, description: "Its SKILL.md's path")
+              ],
+              "The scroll written"
+            )
+          ]
         ),
         Operation.new(
           "aqua",
@@ -396,7 +605,14 @@ defmodule Aqua.Providers.Aqua do
           kind: :write,
           planes: [:external, :in_chain],
           consent: :interactive,
-          permission: :entry_manage
+          permission: :entry_manage,
+          answers: [
+            answer(
+              "updated",
+              [field("updated", :string, description: "The scroll's name")],
+              "The scroll changed"
+            )
+          ]
         ),
         Operation.new(
           "aqua",
@@ -423,7 +639,17 @@ defmodule Aqua.Providers.Aqua do
           kind: :write,
           planes: [:external, :in_chain],
           consent: :interactive,
-          permission: :entry_manage
+          permission: :entry_manage,
+          answers: [
+            answer(
+              "written",
+              [
+                field("written", :string, description: "The scroll's name"),
+                field("path", :string, description: "The file's path in the pack")
+              ],
+              "The file written"
+            )
+          ]
         ),
         Operation.new(
           "aqua",
@@ -446,7 +672,14 @@ defmodule Aqua.Providers.Aqua do
             sentence:
               "Its folder leaves its pack with every file in it, and Aqua no longer reads it. It cannot be brought back.",
             labels: %{"deleted" => "Deleted"}
-          }
+          },
+          answers: [
+            answer(
+              "deleted",
+              [field("deleted", :string, description: "The scroll's name")],
+              "The scroll removed"
+            )
+          ]
         ),
         # A turn's offer of a pack from a GitHub repository: a chain's
         # alone, and it fetches and writes nothing. The person's Read its
@@ -485,7 +718,17 @@ defmodule Aqua.Providers.Aqua do
           kind: :write,
           planes: [:in_chain],
           consent: :interactive,
-          permission: :entry_manage
+          permission: :entry_manage,
+          answers: [
+            answer(
+              "offered",
+              [
+                field("offered", :string, description: "The pack's name"),
+                field("note", :string)
+              ],
+              "The offer, waiting in the thread for the person"
+            )
+          ]
         ),
         # A turn's offer to share one of the person's tinctures with a
         # shared thread they sit in, or with everyone on this CYFR when it
@@ -509,7 +752,23 @@ defmodule Aqua.Providers.Aqua do
           kind: :write,
           planes: [:in_chain],
           consent: :interactive,
-          permission: :entry_manage
+          permission: :entry_manage,
+          answers: [
+            answer(
+              "thread",
+              [
+                share_offered_field(),
+                field("thread", :string, description: "The shared thread's id"),
+                field("note", :string)
+              ],
+              "A share with a shared thread, given thread"
+            ),
+            answer(
+              "everyone",
+              [share_offered_field(), field("note", :string)],
+              "A share with everyone on this CYFR, given no thread"
+            )
+          ]
         ),
         # A turn's wait for a time, held as long as it takes
         # (`Prima.Operation`'s `waits`): no effect, so a post answers it
@@ -529,13 +788,128 @@ defmodule Aqua.Providers.Aqua do
           planes: [:in_chain],
           consent: :interactive,
           recovery: :replay_safe,
-          waits: true
+          waits: true,
+          answers: [
+            answer(
+              "waited",
+              [
+                field("until", :string, description: "The time waited until, ISO 8601"),
+                field("now", :string, description: "The time it ended, ISO 8601")
+              ],
+              "The time came"
+            )
+          ]
         )
       ],
       description:
         "The athanor's Aqua: one soul (the assistant, reserved name 'aqua', which runs on the brain of the crew member its member names), the crew it hands jobs to through crew.ask (each a brain with what it is good at and what to avoid, offered the soul's tools), the scrolls it has learned, and the documentation guides. Use 'list' to see the soul, crew and guides, 'get' to read one (the soul by name 'aqua'), 'create'/'update'/'delete' to manage crew members ('aqua' cannot be created or deleted — edit it, or reset), 'status' for per-file provenance, 'skill_list'/'skill_get' to read scrolls (Agent Skills kept in packs under aqua/scrolls/<pack>/, each named '<pack>:<scroll>'), 'skill_create'/'skill_update' to write one in a pack of the person's own (skill_create writes aqua/scrolls/<pack>/skills/<scroll>/SKILL.md and answers that path), 'skill_file' to write a file beside one there (a script or a reference), 'skill_delete' to remove one there, 'wait' to wait in a turn until a time (a message from the person ends the wait early), or 'reset' to restore edited copies of shipped files (exactly one of name, one agent, or all: false restores every edited copy and keeps the crew members the athanor made, true deletes them too; packs are not reset). 'skill_pack' offers a pack of scrolls from a GitHub repository the person names, which waits in the thread for the person to read on its sheet and bring in: read the scroll cyfr:packs first, which says how to choose the pack's folder and name it. When cyfr:packs cannot be read, since the person switched the cyfr pack off, say so and offer nothing. 'share_offer' offers to share one of the person's tinctures with a shared thread they sit in, or with everyone on this CYFR when no thread is named, which waits in the thread for the person to open its sheet and share it; it shares nothing itself.",
       title: "Aqua Agent System"
     )
+  end
+
+  # What each action answers (`Prima.Operation`'s `answers`): one entry
+  # per shape a success takes, its fields as the handlers below build them.
+  defp answer(name, fields, description),
+    do: Prima.Arg.new(name, {:record, fields}, description: description)
+
+  defp field(name, type, opts \\ []), do: Prima.Arg.new(name, type, [required: true] ++ opts)
+
+  # What list and get name an agent or a guide as.
+  # One field keeps one enum across an operation's entries, so each
+  # entry's example names its own kind.
+  defp type_field(example),
+    do:
+      field("type", :string,
+        enum: [AquaAgent.soul_type(), AquaAgent.crew_type(), "doc"],
+        example: example
+      )
+
+  defp format_field(values), do: field("format", :string, enum: values)
+
+  # A scroll and each file of its pack answer the union of their formats,
+  # each entry's example its own.
+  defp scroll_format_field(example),
+    do: field("format", :string, enum: ~w(markdown text binary), example: example)
+
+  # The SHA-256 of what was read, in lowercase hex (`content_digest/1`),
+  # which a change names back as its `expected_digest`.
+  defp digest_field(description),
+    do:
+      field("content_digest", :string,
+        # `$` alone would also admit a trailing newline, which the exact
+        # comparison a change makes then refuses.
+        pattern: "^[0-9a-f]{64}(?!\\n)$",
+        example: Prima.Digest.sha256_hex(""),
+        description: description
+      )
+
+  defp kept_field,
+    do: field("kept", :boolean, description: "Whether its author kept it from the model")
+
+  defp share_offered_field,
+    do: field("offered", :string, description: "The tincture by its publisher and its name")
+
+  # An agent as get answers it: a crew member's file, which the soul's
+  # extends with its prompt and the member it runs on.
+  defp crew_fields(type) do
+    [
+      field("name", :string),
+      format_field(["markdown"]),
+      type_field(type),
+      field("title", :string),
+      field("description", :string),
+      field("avoid", :string),
+      field("tools", {:array, Prima.Arg.new(nil, :string)}),
+      field("brain_ref", :string, nullable: true),
+      field("program", :string, nullable: true),
+      field("model", :string, nullable: true),
+      field("options", {:map, Prima.Arg.new(nil, :json)}),
+      field("disabled", :boolean)
+    ]
+  end
+
+  # One of list's guides: the soul, a crew member or a documentation
+  # guide, and with detail an agent's full fields.
+  defp listed_fields do
+    optional = &Prima.Arg.new/3
+
+    [
+      field("name", :string),
+      field("title", :string),
+      type_field(AquaAgent.soul_type()),
+      field("description", :string),
+      optional.("model", :string, nullable: true),
+      optional.("brain_ref", :string, nullable: true),
+      optional.("program", :string, nullable: true),
+      optional.("options", {:map, Prima.Arg.new(nil, :json)}, []),
+      optional.("avoid", :string, []),
+      optional.("tools", {:array, Prima.Arg.new(nil, :string)}, []),
+      optional.("disabled", :boolean, []),
+      optional.("tools_mode", :string, description: "automatic or manual"),
+      optional.("member", :string, nullable: true),
+      optional.("member_refusal", :string, []),
+      optional.("content", :string, description: "The soul's prompt")
+    ]
+  end
+
+  defp reset_fields do
+    paths = {:array, Prima.Arg.new(nil, :string)}
+
+    [
+      field("reset", :boolean),
+      field("reverted", paths, description: "Each file restored to what ships or deleted"),
+      field("kept", paths, description: "Each file left as the athanor made it")
+    ]
+  end
+
+  # One file of a scroll's pack, read by its path.
+  defp file_fields(format) do
+    [
+      field("name", :string, description: "The scroll's name"),
+      field("path", :string, description: "The file's path in the pack"),
+      field("size", :integer, min: 0, description: "Its bytes"),
+      scroll_format_field(format)
+    ]
   end
 
   # --- list ---

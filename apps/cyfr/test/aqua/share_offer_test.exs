@@ -158,6 +158,62 @@ defmodule Aqua.ShareOfferTest do
     assert thread == plans.id
   end
 
+  # Each offer is held to the entry its arguments pick
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  test "an offer to a thread and one to everyone are each their declared entry", %{
+    ctx: ctx,
+    plans: plans
+  } do
+    held = &Prima.Test.Answers.assert_answer(Aqua.Providers.Aqua, "aqua", "share_offer", &1, &2)
+    lineage = turn!(ctx)
+
+    held.("thread", offer(ctx, "t:local.ledger", plans.id, lineage))
+    held.("everyone", offer(ctx, "t:local.ledger", nil, lineage))
+  end
+
+  # The loop's proposal from an offer reads only what the offer's entry
+  # requires: handed the least answer of either entry, the turn's row is
+  # proposed with the tincture and, for a thread, the thread.
+  for entry <- ["thread", "everyone"] do
+    test "a turn's offer answered the least #{entry} answer still proposes the share", %{
+      ctx: ctx,
+      own: own,
+      plans: plans
+    } do
+      entry = unquote(entry)
+      args = %{"action" => "share_offer", "tincture" => "t:local.ledger"}
+      args = if entry == "thread", do: Map.put(args, "thread", plans.id), else: args
+      turn = accept!(ctx, own, "share the ledger")
+
+      start_supervised!(
+        {ScriptedWorker,
+         ref: @model, script: [calls([{"offer-1", "aqua", args}]), reply("It waits here.")]}
+      )
+
+      Cyfr.Test.LeastAnswers.serve(Aqua.Providers.Aqua, %{"aqua.share_offer" => entry}, fn ->
+        assert :completed =
+                 Task.async(fn -> Aqua.Loop.run(ctx: ctx, turn_id: turn.id) end)
+                 |> Task.await(60_000)
+      end)
+
+      [row] =
+        from(m in Arca.Schemas.Message,
+          where: m.athanor_id == ^ctx.athanor_id and m.thread_id == ^own.id,
+          where: m.turn_id == ^turn.id and m.kind == "tool_result"
+        )
+        |> Arca.Repo.all()
+
+      assert row.status == "proposed"
+      op = Enum.find(Aqua.Providers.Aqua.definition().operations, &(&1.action == "share_offer"))
+      answered = Prima.Operation.example_answer(op, entry, :least)
+
+      expected =
+        Prima.MapUtil.put_present(%{"tincture" => answered.offered}, "thread", answered[:thread])
+
+      assert Jason.decode!(row.payload)["proposal"] == %{"share" => expected}
+    end
+  end
+
   test "a tincture the person's athanor has not installed is not found, and so is another " <>
          "kind's reference",
        %{ctx: ctx, plans: plans} do

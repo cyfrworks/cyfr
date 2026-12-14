@@ -111,6 +111,15 @@ defmodule Aqua.Providers.Browser do
     "close" => []
   }
 
+  # Whether each of Aqua's browsers is added, in the words `status`
+  # answers (`added/2`).
+  @added %{
+    added: "added",
+    not_added: "not added",
+    disabled: "turned off in Programs",
+    not_browser: "named for another program"
+  }
+
   @impl true
   def service, do: "aqua"
 
@@ -125,6 +134,13 @@ defmodule Aqua.Providers.Browser do
         max: 32,
         description: "click, type: the element's ref, as read marks it"
       )
+
+    # What open, click and a shown page answer: where the window stands.
+    where =
+      answer("where", [field("url", :string), field("title", :string)], "Where the window stands")
+
+    done = answer("done", [field("done", :boolean)], "The driver did it")
+    setting_answer = answer("setting", [field("on", :boolean)], "The person's browser setting")
 
     family = [
       kind: :external,
@@ -148,7 +164,7 @@ defmodule Aqua.Providers.Browser do
               description: "open: the http or https address to open in this thread's window"
             )
           ],
-          family
+          [answers: [where]] ++ family
         ),
         Operation.new(
           "browser",
@@ -161,9 +177,35 @@ defmodule Aqua.Providers.Browser do
                 "read: the character to read on from, the `next` an earlier answer gave (0 from the start)"
             )
           ],
-          Keyword.merge(family, kind: :read, recovery: :replay_safe)
+          Keyword.merge(family,
+            kind: :read,
+            recovery: :replay_safe,
+            answers: [
+              answer(
+                "text",
+                [
+                  field("url", :string),
+                  field("title", :string),
+                  field("text", :string,
+                    description:
+                      "The window's text from `from`, each element Aqua can act on marked with its ref"
+                  ),
+                  field("from", :integer, min: 0),
+                  field("next", :integer, min: 0, description: "Where the next part starts"),
+                  field("total", :integer, min: 0, description: "The text's length in characters")
+                ],
+                "A part of the window's text"
+              )
+            ]
+          )
         ),
-        Operation.new("browser", "click", "Click an element", [ref], family),
+        Operation.new(
+          "browser",
+          "click",
+          "Click an element",
+          [ref],
+          [answers: [where]] ++ family
+        ),
         Operation.new(
           "browser",
           "type",
@@ -176,7 +218,7 @@ defmodule Aqua.Providers.Browser do
               description: "type: the text to type into the element"
             )
           ],
-          family
+          [answers: [done]] ++ family
         ),
         Operation.new(
           "browser",
@@ -189,7 +231,7 @@ defmodule Aqua.Providers.Browser do
               description: "key: the key to press"
             )
           ],
-          family
+          [answers: [done]] ++ family
         ),
         Operation.new(
           "browser",
@@ -241,21 +283,57 @@ defmodule Aqua.Providers.Browser do
                 "for page, a tincture version of yours to show as it is served, as t:local.<name>:<version>"
             )
           ],
-          family
+          [answers: [where]] ++ family
         ),
         Operation.new(
           "browser",
           "screenshot",
           "Take a screenshot",
           [],
-          Keyword.merge(family, kind: :read)
+          Keyword.merge(family,
+            kind: :read,
+            answers: [
+              answer(
+                "screenshot",
+                [
+                  field("message_id", :string,
+                    description:
+                      "The unsent message the image is kept under, which a post shows it by"
+                  ),
+                  field(
+                    "attachment",
+                    {:record,
+                     [
+                       field("filename", :string),
+                       field("stored_name", :string),
+                       field("media_type", :string),
+                       field("size", :integer, min: 0, description: "Its bytes")
+                     ]},
+                    description: "The kept image's reference"
+                  ),
+                  field("width", :integer),
+                  field("height", :integer)
+                ],
+                "The image, kept as a draft of the turn's attempt"
+              )
+            ]
+          )
         ),
         Operation.new(
           "browser",
           "close",
           "Close the window",
           [],
-          Keyword.merge(family, kind: :write)
+          Keyword.merge(family,
+            kind: :write,
+            answers: [
+              answer(
+                "closed",
+                [field("closed", :boolean, description: "Whether a window stood to close")],
+                "The window closed"
+              )
+            ]
+          )
         ),
         Operation.new(
           "browser",
@@ -282,14 +360,42 @@ defmodule Aqua.Providers.Browser do
           ],
           kind: :read,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          answers: [
+            answer(
+              "watching",
+              [field("watching", :string, description: "The workspace thread watched")],
+              "The watch begun"
+            )
+          ]
         ),
         Operation.new(
           "browser",
           "status",
           "Browser setting",
           [],
-          [kind: :read, recovery: :replay_safe] ++ setting
+          [
+            kind: :read,
+            recovery: :replay_safe,
+            answers: [
+              answer(
+                "status",
+                [
+                  field("on", :boolean, description: "The person's browser setting"),
+                  field("browser", :string,
+                    enum: Map.values(@added),
+                    description: "The person's browser"
+                  ),
+                  field("apart", :string,
+                    enum: Map.values(@added),
+                    description: "The second browser, which a workspace thread opened apart uses"
+                  ),
+                  field("running", :boolean, description: "Whether either runs")
+                ],
+                "The setting and both browsers"
+              )
+            ]
+          ] ++ setting
         ),
         Operation.new(
           "browser",
@@ -298,14 +404,15 @@ defmodule Aqua.Providers.Browser do
           [],
           kind: :write,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          answers: [setting_answer]
         ),
         Operation.new(
           "browser",
           "turn_off",
           "Stop Aqua using the browser",
           [],
-          [kind: :write, reduces_authority: true] ++ setting
+          [kind: :write, reduces_authority: true, answers: [setting_answer]] ++ setting
         )
       ],
       description:
@@ -313,6 +420,13 @@ defmodule Aqua.Providers.Browser do
       title: "Browser"
     )
   end
+
+  # What each action answers (`Prima.Operation`'s `answers`), as the
+  # handlers below build it.
+  defp answer(name, fields, description),
+    do: Arg.new(name, {:record, fields}, description: description)
+
+  defp field(name, type, opts \\ []), do: Arg.new(name, type, [required: true] ++ opts)
 
   @doc """
   What Aqua and the person read for an action of the browser while the
@@ -403,11 +517,14 @@ defmodule Aqua.Providers.Browser do
   # never as one of these.
   defp added(ctx, chrome) do
     case Opus.Browser.row(ctx.instance, ctx.athanor_id, chrome) do
-      {:ok, _row} -> {:ok, "added"}
-      {:error, :not_added} -> {:ok, "not added"}
-      {:error, :disabled} -> {:ok, "turned off in Programs"}
-      {:error, :not_browser} -> {:ok, "named for another program"}
-      {:error, _unread} -> {:error, {:unavailable, "The program list"}}
+      {:ok, _row} ->
+        {:ok, @added.added}
+
+      {:error, reason} when is_map_key(@added, reason) and reason != :added ->
+        {:ok, Map.fetch!(@added, reason)}
+
+      {:error, _unread} ->
+        {:error, {:unavailable, "The program list"}}
     end
   end
 

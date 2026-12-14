@@ -108,6 +108,90 @@ defmodule Aqua.Files.ProviderTest do
              })
   end
 
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what a scroll's read and a wait answer" do
+    test "a scroll, a text file and a binary file of its pack are each their own entry",
+         %{ctx: ctx} do
+      held = &Prima.Test.Answers.assert_answer(Tool, "aqua", "skill_get", &1, &2)
+      read = &Tool.handle(ctx, Map.merge(%{"action" => "skill_get", "name" => "mine:fern"}, &1))
+
+      held.("scroll", read.(%{}))
+      held.("text", read.(%{"path" => "skills/fern/notes.md"}))
+      held.("binary", read.(%{"path" => "skills/fern/leaf.png"}))
+
+      # A scroll is no file of its pack, nor one file the other.
+      op = Enum.find(Tool.definition().operations, &(&1.action == "skill_get"))
+      {:ok, scroll} = read.(%{})
+      {:ok, binary} = read.(%{"path" => "skills/fern/leaf.png"})
+      assert Prima.Operation.answer_error(op, "text", scroll)
+      assert Prima.Operation.answer_error(op, "text", binary)
+      assert Prima.Operation.answer_error(op, "scroll", binary)
+
+      # A scroll's files are named inside its folder, and read by their
+      # paths in the pack, as its declaration says.
+      {:ok, %{resources: resources}} = read.(%{})
+      assert "notes.md" in resources
+      assert {:error, {:not_found, _, _}} = read.(%{"path" => "notes.md"})
+      assert {:ok, %{content: _}} = read.(%{"path" => "skills/fern/notes.md"})
+      [%Prima.Arg{type: {:record, fields}} | _] = op.answers
+      described = Enum.find(fields, &(&1.name == "resources")).description
+      assert described =~ "inside the scroll's folder" and described =~ "skills/<folder>/<file>"
+    end
+
+    # Each entry's example is of its own kind, within the enums one field
+    # keeps across an operation's entries.
+    test "each entry's examples name its own kind" do
+      op = &Enum.find(Tool.definition().operations, fn op -> op.action == &1 end)
+
+      for {action, entry, key, value} <- [
+            {"get", "guide", :type, "doc"},
+            {"get", "crew", :type, "crew"},
+            {"get", "soul", :type, "soul"},
+            {"skill_get", "scroll", :format, "markdown"},
+            {"skill_get", "text", :format, "text"},
+            {"skill_get", "binary", :format, "binary"}
+          ],
+          size <- [:full, :least] do
+        example = Prima.Operation.example_answer(op.(action), entry, size)
+        assert Map.fetch!(example, key) == value, "#{action} #{entry} #{size}"
+      end
+    end
+
+    # A digest is exactly 64 lowercase hex characters: one ending in a
+    # newline would pass a `$` and be refused by the exact comparison.
+    test "a digest is exactly 64 lowercase hex characters" do
+      for {action, entry} <- [{"get", "soul"}, {"skill_get", "scroll"}] do
+        op = Enum.find(Tool.definition().operations, &(&1.action == action))
+        least = Prima.Operation.example_answer(op, entry, :least)
+        assert least.content_digest == Prima.Digest.sha256_hex("")
+
+        for bad <- [
+              "no",
+              String.upcase(least.content_digest),
+              least.content_digest <> "x",
+              least.content_digest <> "\n"
+            ] do
+          assert Prima.Operation.answer_error(op, entry, %{least | content_digest: bad}),
+                 "#{action} accepted #{inspect(bad)}"
+        end
+      end
+    end
+
+    test "a wait that came to its time is its declared entry", %{ctx: ctx} do
+      {guest, lineage} = running_turn!(ctx)
+      past = DateTime.to_iso8601(DateTime.add(DateTime.utc_now(), -60, :second))
+
+      Prima.Test.Answers.assert_answer(
+        Tool,
+        "aqua",
+        "wait",
+        "waited",
+        Tool.handle(guest, wait(lineage, past))
+      )
+    end
+  end
+
   test "a text file past a scroll's bound is cut, with a note saying so", %{
     ctx: ctx,
     actor: actor
@@ -420,6 +504,126 @@ defmodule Aqua.Files.ProviderToolTest do
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     {:ok, ctx: ctx, test_dir: test_dir}
+  end
+
+  # Each success is held to the entry its action declares
+  # (`Prima.Operation`'s `answers`), required fields and all.
+  describe "what each action answers" do
+    test "every action of aqua declares what it answers" do
+      assert Enum.all?(Tool.definition().operations, &match?([_ | _], &1.answers))
+    end
+
+    # A caller shown one action of aqua learns of no other from what its
+    # answers say of themselves.
+    test "a view of one action names no other action in an answer's words" do
+      tool = Tool.definition()
+      actions = Enum.map(tool.operations, & &1.action)
+
+      for action <- actions do
+        view = Prima.Operation.restrict(tool, [action])
+
+        words =
+          view
+          |> Map.get(:output_schema)
+          |> Jason.encode!()
+          |> String.downcase()
+          |> String.split(~r/[^a-z_]+/)
+
+        assert Enum.filter(actions -- [action], &(&1 in words)) == [], action
+      end
+    end
+
+    # A waiting action answers the woken string beside its object, so no
+    # listing that shows the wait shows an output schema; the external
+    # view, which has no wait, shows one.
+    test "the tool shows an output schema where its wait is not shown, and none where it is" do
+      [external] =
+        Sanctum.Catalog.list_tools()
+        |> Sanctum.Visibility.filter_for_context(Sanctum.TestContext.local(:prism))
+        |> Enum.filter(&(&1.name == "aqua"))
+
+      refute "wait" in Enum.map(external.operations, & &1.action)
+      assert %{"type" => "object", "anyOf" => [_ | _]} = external.output_schema
+
+      chain = Prima.Operation.restrict(Tool.definition(), ["skill_get", "wait"])
+      refute Map.has_key?(chain, :output_schema)
+    end
+
+    test "each read is its declared entry", %{ctx: ctx} do
+      held = &Prima.Test.Answers.assert_answer(Tool, "aqua", &1, &2, &3)
+      call = &Tool.handle("aqua", ctx, Map.put(&2, "action", &1))
+
+      held.("list", "roster", call.("list", %{}))
+      held.("list", "roster", call.("list", %{"detail" => true, "include_disabled" => true}))
+      held.("get", "guide", call.("get", %{"name" => "reagent-guide"}))
+      held.("get", "crew", call.("get", %{"name" => "explorer"}))
+      soul = held.("get", "soul", call.("get", %{"name" => "aqua"}))
+      assert %{member: "claude-code"} = soul
+      held.("status", "status", call.("status", %{}))
+      held.("skill_list", "index", call.("skill_list", %{}))
+      held.("skill_get", "scroll", call.("skill_get", %{"name" => "cyfr:research"}))
+
+      # A crew member's read is no soul's, nor a guide's.
+      op = Enum.find(Tool.definition().operations, &(&1.action == "get"))
+      {:ok, crew} = call.("get", %{"name" => "explorer"})
+      assert Prima.Operation.answer_error(op, "soul", crew)
+      assert Prima.Operation.answer_error(op, "guide", crew)
+      assert Prima.Operation.answer_error(op, "crew", soul)
+    end
+
+    test "each write is its declared entry", %{ctx: ctx} do
+      held = &Prima.Test.Answers.assert_answer(Tool, "aqua", &1, &2, &3)
+      call = &Tool.handle("aqua", ctx, Map.put(&2, "action", &1))
+
+      held.("create", "created", call.("create", %{"name" => "scout"}))
+      held.("update", "updated", call.("update", %{"name" => "scout", "title" => "Scout"}))
+      held.("delete", "deleted", call.("delete", %{"name" => "scout"}))
+
+      held.(
+        "skill_create",
+        "created",
+        call.("skill_create", %{"name" => "mine:pdf", "description" => "d", "content" => "c"})
+      )
+
+      {:ok, %{content_digest: digest}} = call.("skill_get", %{"name" => "mine:pdf"})
+
+      held.(
+        "skill_update",
+        "updated",
+        call.("skill_update", %{
+          "name" => "mine:pdf",
+          "content" => "c2",
+          "expected_digest" => digest
+        })
+      )
+
+      held.(
+        "skill_file",
+        "written",
+        call.("skill_file", %{
+          "name" => "mine:pdf",
+          "path" => "skills/pdf/notes.md",
+          "content" => "n"
+        })
+      )
+
+      held.("skill_delete", "deleted", call.("skill_delete", %{"name" => "mine:pdf"}))
+      held.("reset", "restored", Tool.handle("aqua", ctx, reset_args(ctx, %{"name" => "aqua"})))
+      held.("reset", "reset", Tool.handle("aqua", ctx, reset_args(ctx, %{"all" => true})))
+    end
+
+    # A reset's receipt reads only what its entry requires: handed the
+    # least answer of either entry, it says what the reset took.
+    test "a reset's receipt reads its least answers", %{ctx: ctx} do
+      op = Enum.find(Tool.definition().operations, &(&1.action == "reset"))
+
+      for entry <- ["restored", "reset"] do
+        least = Prima.Operation.example_answer(op, entry, :least)
+
+        assert {:ok, %{details: %{"reverted" => ["Nothing"], "kept" => ["Nothing"]}}} =
+                 Tool.described_reset(ctx, %{}, least)
+      end
+    end
   end
 
   describe "aqua tool - list action" do

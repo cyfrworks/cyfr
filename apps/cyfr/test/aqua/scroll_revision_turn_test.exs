@@ -106,4 +106,54 @@ defmodule Aqua.ScrollRevisionTurnTest do
     assert after_read =~ read
     assert {:ok, %{body: "Climb higher."}} = Aqua.Files.Packs.skill(ctx, "mine:ivy")
   end
+
+  # What the loop frames of a scroll read (`Aqua.Loop`'s scroll frame: its
+  # name, body, files and content_digest) is what `aqua.skill_get`'s
+  # "scroll" entry requires: handed the least answer that entry allows,
+  # the model is still handed the body and the revision to change it over.
+  test "a scroll read answered its least answer hands the model its body and its revision", %{
+    ctx: ctx,
+    daily: daily
+  } do
+    [tool] = Aqua.Providers.Aqua.tools()
+    op = Enum.find(tool.operations, &(&1.action == "skill_get"))
+
+    %{content: body, content_digest: revision} =
+      least = Prima.Operation.example_answer(op, "scroll", :least)
+
+    assert Enum.sort(Map.keys(least)) ==
+             Enum.sort(
+               [:name, :title, :description, :format, :content, :resources, :kept] ++
+                 [:content_digest]
+             )
+
+    :ok =
+      ScriptedWorker.script([
+        call("r1", "aqua", %{"action" => "skill_get", "name" => "mine:ivy"}),
+        reply()
+      ])
+
+    Cyfr.Test.LeastAnswers.serve(Aqua.Providers.Aqua, %{"aqua.skill_get" => "scroll"}, fn ->
+      send_daily(ctx, daily, "Read ivy.") |> completed(ctx)
+    end)
+
+    [_first, after_read | _] =
+      for %{input: %{"args" => %{"request" => %{"messages" => messages}}}} <-
+            ScriptedWorker.calls(),
+          do: Jason.encode!(messages)
+
+    # The scroll's frame the model reads: its name, then its body, and the
+    # revision a change names.
+    [text] =
+      for text <- strings(Jason.decode!(after_read)), String.contains?(text, revision), do: text
+
+    assert text =~ ~s(scroll "#{least.name}"⟧\n#{body}\n\n)
+    assert text =~ ~s(expected_digest "#{revision}")
+    refute text =~ "The scroll's files:"
+  end
+
+  defp strings(map) when is_map(map), do: strings(Map.values(map))
+  defp strings(list) when is_list(list), do: Enum.flat_map(list, &strings/1)
+  defp strings(text) when is_binary(text), do: [text]
+  defp strings(_other), do: []
 end
