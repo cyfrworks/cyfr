@@ -478,7 +478,7 @@ defmodule Cyfr.Test.SeedBundleTest do
     canvas = File.read!(Path.join(seed, "scrolls/cyfr/skills/canvas/SKILL.md"))
 
     assert soul =~
-             "The first time you name a scroll to the person, say what it is\nin this sentence: " <>
+             "The first time you name a scroll to the person, say what it is in this sentence: " <>
                "\"#{Prima.Glossary.sentence(:scroll)}\""
 
     for word <- [:canvas, :tincture],

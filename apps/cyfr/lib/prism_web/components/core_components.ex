@@ -593,49 +593,52 @@ defmodule PrismWeb.CoreComponents do
   attr :rows, :list, required: true
   attr :row_click, :any, default: nil
 
-  # A column's `class` is added to its header and its cells, such as
-  # `hidden sm:table-cell` for one a phone leaves out.
+  # A table only while the page (its main, a size container) holds its
+  # columns, never by the window's width: beside Aqua's docked panel a
+  # wide screen's page is narrow. Narrower, the heading is hidden from
+  # sight only (a screen reader still reads each column's header) and
+  # each row stacks its cells, each under its column's label (drawn from
+  # `data-label`, so it is no text of the row), so every cell of a row,
+  # its actions among them, is in view with no sideways scroll at every
+  # width. A cell's text wraps, a long unbroken value (a name of 64
+  # letters) anywhere, so no value pushes the actions past the card; a
+  # button's words never break inside a word.
   slot :col, required: true do
     attr :label, :string, required: true
-    attr :class, :string
   end
 
   def table(assigns) do
     ~H"""
-    <div class="overflow-x-auto">
-      <table class="min-w-full divide-y divide-gray-800">
-        <thead>
-          <tr>
-            <th
-              :for={col <- @col}
-              class={[
-                "px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500",
-                col[:class]
-              ]}
-            >
-              {col[:label]}
-            </th>
-          </tr>
-        </thead>
-        <tbody class="divide-y divide-gray-800">
-          <tr
-            :for={row <- @rows}
-            class={["hover:bg-gray-800/50 transition-colors", @row_click && "cursor-pointer"]}
-            phx-click={@row_click && @row_click.(row)}
+    <table class="block w-full divide-y divide-gray-800 @3xl:table @3xl:min-w-full">
+      <thead class="sr-only @3xl:not-sr-only">
+        <tr>
+          <th
+            :for={col <- @col}
+            class="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500"
           >
-            <td
-              :for={col <- @col}
-              class={[
-                "px-4 py-3 text-sm text-gray-300 whitespace-nowrap",
-                col[:class]
-              ]}
-            >
-              {render_slot(col, row)}
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+            {col[:label]}
+          </th>
+        </tr>
+      </thead>
+      <tbody class="block divide-y divide-gray-800 @3xl:table-row-group">
+        <tr
+          :for={row <- @rows}
+          class={[
+            "block py-2 hover:bg-gray-800/50 transition-colors @3xl:table-row @3xl:py-0",
+            @row_click && "cursor-pointer"
+          ]}
+          phx-click={@row_click && @row_click.(row)}
+        >
+          <td
+            :for={col <- @col}
+            data-label={col[:label]}
+            class="block px-4 py-1 text-sm text-gray-300 [overflow-wrap:anywhere] [&_button]:[overflow-wrap:normal] before:block before:text-xs before:uppercase before:tracking-wider before:text-gray-500 before:content-[attr(data-label)] @3xl:table-cell @3xl:py-3 @3xl:before:content-none"
+          >
+            {render_slot(col, row)}
+          </td>
+        </tr>
+      </tbody>
+    </table>
     """
   end
 

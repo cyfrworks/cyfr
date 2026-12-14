@@ -1091,6 +1091,45 @@ defmodule PrismWeb.EntryLiveTest do
       assert render(view) =~ "Allowed when the assistant aqua starts it, always"
     end
 
+    # An answer for a run an API key started names the key as a question
+    # card does (`Question.caller_words/2`): by the name the person gave
+    # it, never by the end of its id.
+    test "an answer for a key's runs names the key by its name", %{
+      conn: conn,
+      person: person,
+      reagent: reagent
+    } do
+      name = "ci-#{System.unique_integer([:positive])}"
+
+      :ok =
+        Arca.ApiKeyStorage.create_key(
+          person.instance,
+          %{
+            name: name,
+            key_hash: :crypto.hash(:sha256, name),
+            key_prefix: "cyfr_sk_",
+            scope: "[]",
+            ip_allowlist: nil,
+            created_by: person.user_id,
+            athanor_id: person.athanor_id
+          },
+          Arca.Test.Actor.issuance(person.user_id)
+        )
+
+      {:ok, %{id: id}} = Arca.ApiKeyStorage.get_key(Sanctum.Context.actor(person), name)
+      caller = "key:" <> id
+      {run, _ref} = Q.open!(person, reagent, caller: caller)
+      Q.end!(person, run, :withdrawn)
+
+      {view, html} = mount_athanor(conn, @page)
+      assert html =~ "when the API key #{name} starts it"
+
+      set!(view, "delete_table", %{"effect" => "allow", "caller" => caller, "lasts" => "always"})
+
+      assert render(view) =~ "Allowed when the API key #{name} starts it, always"
+      refute render(view) =~ "an API key (…"
+    end
+
     test "allowing an action always for anyone asks for its confirmation, and is set once it is given",
          %{conn: conn, person: person, user: user} do
       authenticator = Sanctum.TestContext.passkey!(user.user_id)

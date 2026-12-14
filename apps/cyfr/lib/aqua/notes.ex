@@ -439,7 +439,8 @@ defmodule Aqua.Notes do
   defp after_cursor(names, cursor), do: Enum.filter(names, &(&1 > cursor))
 
   @doc """
-  One note with its provenance.
+  One note with its provenance. The pinned page reads before anything is
+  written on it too: empty, at revision 0.
 
   `:run` names the run the read is made in, as the host stamped it (never
   a value a model wrote): a reagent run's root execution id, or
@@ -452,7 +453,7 @@ defmodule Aqua.Notes do
   for.
   """
   @spec read(Context.t(), String.t(), keyword()) ::
-          {:ok, note() | %{revision: pos_integer(), from_deleted_thread: boolean()}}
+          {:ok, note() | %{revision: non_neg_integer(), from_deleted_thread: boolean()}}
           | {:error, refusal()}
   def read(%Context{} = ctx, name, opts \\ []) do
     with :ok <- check_name(name) do
@@ -468,13 +469,35 @@ defmodule Aqua.Notes do
 
         :none ->
           with :ok <- read_by_run(ctx, name, 0, opts),
-               do: {:error, {:not_found, "note", name}}
+               do: unwritten(ctx, name)
 
         # A note the store could not give is said as such, never as
         # one that is not there.
         :unreadable ->
           {:error, {:unavailable, "Notes"}}
       end
+    end
+  end
+
+  # A name nothing holds: the pinned page is there before it is written,
+  # empty at revision 0, the revision a first pin names; any other note
+  # is not found.
+  defp unwritten(ctx, name) do
+    if pinned?(name) do
+      {:ok,
+       %{
+         name: name,
+         content: "",
+         athanor_id: Context.athanor!(ctx),
+         kept_by: nil,
+         kept_at: nil,
+         thread: nil,
+         execution: nil,
+         revision: 0,
+         from_deleted_thread: false
+       }}
+    else
+      {:error, {:not_found, "note", name}}
     end
   end
 

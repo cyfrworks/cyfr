@@ -209,7 +209,8 @@ defmodule Aqua.Providers.NotesTest do
     {:ok, %{cleared: "about-you"}} =
       call(ctx, %{"action" => "pin", "name" => "about-you", "content" => "  ", "revision" => read})
 
-    assert {:error, {:not_found, "note", "about-you"}} =
+    # Cleared, the pinned page reads empty again, as before it was written.
+    assert {:ok, %{name: "about-you", content: "", revision: 0}} =
              call(ctx, %{"action" => "read", "name" => "about-you"})
 
     # Only the pinned name takes a pin.

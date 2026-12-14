@@ -197,9 +197,13 @@ defmodule Sanctum.Providers.Share do
             describe: {__MODULE__, :described_revoke},
             words: %{
               title: "Revoke the share",
+              # What a revoke leaves (`Arca.Shares`, `Arca.FrameState`): the
+              # tincture's saved data stays in its owner's athanor, and its
+              # line in a chat stays as history, a press of it refused.
               sentence:
                 "The next request through it is refused, its visits end, and what was " <>
-                  "allowed to use it asks again.",
+                  "allowed to use it asks again. What a shared tincture saved stays yours, " <>
+                  "and its link in a chat stays but opens nothing.",
               labels: %{
                 "shared" => "Shared",
                 "offered_to" => "Offered to",

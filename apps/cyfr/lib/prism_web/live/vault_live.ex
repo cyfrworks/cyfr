@@ -23,7 +23,9 @@ defmodule PrismWeb.VaultLive do
   the reagent declares it needs (`Prima.Manifest.Needs.required_credential/1`)
   as plain hints beside the empty fields: its reason, field names and hosts.
   Nothing is filled in from it and nothing of it is stored; a reference
-  that names no reagent, or does not resolve, opens the plain form.
+  that names no reagent, or does not resolve, opens the plain form. Aqua's
+  page is the one that links here with a need (its Add key and Change
+  key), so a form opened with one offers the way to Aqua.
 
   The create form makes an entry of whatever the person names, whether
   or not an entry is installed: a name, its kind (`API key` or `Bundle
@@ -164,6 +166,7 @@ defmodule PrismWeb.VaultLive do
       |> assign(:pending_grant, nil)
       |> assign(:rotating, nil)
       |> assign(:need_hint, nil)
+      |> assign(:from_aqua, false)
       |> assign(:loading, true)
 
     {:ok, socket}
@@ -179,7 +182,8 @@ defmodule PrismWeb.VaultLive do
         {:noreply,
          assign(socket,
            show_add: "fields",
-           need_hint: need_hint(socket.assigns[:context], reference)
+           need_hint: need_hint(socket.assigns[:context], reference),
+           from_aqua: true
          )}
 
       _none ->
@@ -990,7 +994,8 @@ defmodule PrismWeb.VaultLive do
   # read alike are told apart by what each share recorded when it was
   # made, never by a fresh read: a tincture by its publisher, a thread the
   # person no longer sits in (whose name they may not read) by the day the
-  # share was made, and two still alike by the order they were made in.
+  # share was made, and two still alike by the order they were made in
+  # (`Prima.ShareOrder`).
   defp share_name(share, shares, entries, threads) do
     alike =
       Enum.filter(
@@ -1012,7 +1017,7 @@ defmodule PrismWeb.VaultLive do
             told
 
           same ->
-            "#{told} (#{Enum.find_index(same, &(&1.id == share.id)) + 1} of #{length(same)})"
+            "#{told} (#{Prima.ShareOrder.made(share.id, Enum.map(same, &%{id: &1.id, made_at: &1.created_at}))})"
         end
     end
   end
@@ -1361,6 +1366,16 @@ defmodule PrismWeb.VaultLive do
 
       <!-- Add: sealed fields -->
       <.card :if={@show_add == "fields"}>
+        <%!-- Aqua's Add key and Change key open the form with a need; the
+              page tracks no history, so the link says where it goes. --%>
+        <.link
+          :if={@from_aqua}
+          navigate={PrismWeb.Focus.path(assigns[:athanor_route], "/aqua")}
+          data-test="go-to-aqua"
+          class="mb-4 inline-block text-sm text-blue-400 hover:underline"
+        >
+          Go to Aqua
+        </.link>
         <form
           id={create_form()}
           phx-update="ignore"
@@ -1384,7 +1399,7 @@ defmodule PrismWeb.VaultLive do
               <select
                 name="kind"
                 required
-                class="w-full rounded-md border-gray-600 bg-transparent text-sm"
+                class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white"
               >
                 <option :for={{kind, words} <- form_kinds()} value={kind}>{words}</option>
               </select>
@@ -1403,13 +1418,13 @@ defmodule PrismWeb.VaultLive do
             <label class="block text-xs text-gray-500 uppercase mb-1">
               Fields — one FIELD=value per line, sealed at rest
             </label>
-            <textarea
+            <.textarea
               name="fields"
               rows="4"
               required
               placeholder={fields_placeholder(@need_hint)}
-              class="w-full rounded-md border-gray-600 bg-transparent font-mono text-sm"
-            ></textarea>
+              class="font-mono"
+            />
             <p
               :if={@need_hint && @need_hint.fields != []}
               class="mt-1 text-xs text-gray-400"
@@ -1446,11 +1461,7 @@ defmodule PrismWeb.VaultLive do
             <label class="block text-xs text-gray-500 uppercase mb-1">
               Scopes — one per line
             </label>
-            <textarea
-              name="scopes"
-              rows="2"
-              class="w-full rounded-md border-gray-600 bg-transparent font-mono text-sm"
-            ></textarea>
+            <.textarea name="scopes" rows="2" class="font-mono" />
           </div>
           <details>
             <summary class="text-xs text-gray-500 cursor-pointer" data-test="oauth-endpoints">
@@ -1549,19 +1560,19 @@ defmodule PrismWeb.VaultLive do
                   New material for {entry.name} — every field, one FIELD=value per line
                   ({Enum.join(entry.field_names || [], ", ")})
                 </label>
-                <textarea
+                <.textarea
                   name="fields"
                   rows="3"
                   required
                   phx-mounted={JS.focus()}
-                  class="w-full min-w-64 rounded-md border-gray-600 bg-transparent font-mono text-sm"
-                ></textarea>
+                  class="min-w-64 font-mono"
+                />
                 <p class="text-xs text-gray-500">
                   Rotation replaces material only — what uses this entry goes on using it.
                 </p>
                 <.button type="submit">Rotate material</.button>
               </form>
-              <div class="text-xs text-gray-500 font-mono">{entry.id}</div>
+              <div class="text-xs text-gray-500 font-mono break-all">{entry.id}</div>
               <div
                 :for={use <- entry.used_by || []}
                 class="text-xs text-gray-400"
@@ -1622,7 +1633,7 @@ defmodule PrismWeb.VaultLive do
             </span>
           </:col>
           <:col :let={entry} label="Goes to">
-            <div class="font-mono text-xs" data-test="entry-destination">
+            <div class="font-mono text-xs break-all" data-test="entry-destination">
               {destination_line(entry.destination)}
             </div>
             <div
@@ -1774,7 +1785,7 @@ defmodule PrismWeb.VaultLive do
                     Shared with
                     <select
                       name="audience"
-                      class="mt-1 block rounded-md border-gray-600 bg-transparent text-sm"
+                      class="mt-1 block rounded-lg bg-gray-800 border border-gray-700 px-2 py-1 text-sm text-white"
                     >
                       <option
                         :if={share.audience == "thread" and left?(share, @threads)}
@@ -2053,7 +2064,7 @@ defmodule PrismWeb.VaultLive do
           <label class="block text-xs text-gray-500 mb-1">Scheme</label>
           <select
             name="destination_scheme"
-            class="w-full rounded-md border-gray-600 bg-transparent text-sm"
+            class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white"
           >
             <option value="https">https</option>
             <option value="http" selected={Map.get(@to, "scheme") == "http"}>http</option>

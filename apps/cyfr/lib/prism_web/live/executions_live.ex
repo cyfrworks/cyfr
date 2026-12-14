@@ -440,7 +440,13 @@ defmodule PrismWeb.ExecutionsLive do
         :if={!@loading && !@error && @groups != []}
         class="overflow-x-auto rounded-lg border border-gray-800 bg-gray-900"
       >
-        <table class="min-w-full table-fixed">
+        <%!-- Fixed to the card's width: each column keeps its share, a long
+              reference or function is cut with its whole text on hover, and
+              the rest wraps, so no row runs past the card. Below the page's
+              @xl width (its main, a size container) Duration, Execution and
+              Started are left out: the run's row above says its count, time
+              and age, and a row's detail its ids. --%>
+        <table class="w-full table-fixed">
           <thead class="border-b border-gray-800 bg-gray-900/60">
             <tr>
               <th class="w-[32%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
@@ -452,13 +458,13 @@ defmodule PrismWeb.ExecutionsLive do
               <th class="w-[10%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
                 Status
               </th>
-              <th class="w-[10%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
+              <th class="hidden w-[10%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500 @xl:table-cell">
                 Duration
               </th>
-              <th class="w-[16%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
+              <th class="hidden w-[16%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500 @xl:table-cell">
                 Execution
               </th>
-              <th class="w-[12%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
+              <th class="hidden w-[12%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500 @xl:table-cell">
                 Started
               </th>
             </tr>
@@ -533,7 +539,7 @@ defmodule PrismWeb.ExecutionsLive do
                     >
                       {f(exec, :function) || "—"}
                     </td>
-                    <td class="px-4 py-2 text-sm whitespace-nowrap">
+                    <td class="px-4 py-2 text-sm break-words">
                       <.status_indicator status={to_string(f(exec, :status) || "unknown")} />
                       <button
                         :if={to_string(f(exec, :status)) == "running"}
@@ -545,13 +551,13 @@ defmodule PrismWeb.ExecutionsLive do
                         cancel
                       </button>
                     </td>
-                    <td class="px-4 py-2 text-sm text-gray-300 whitespace-nowrap">
+                    <td class="hidden px-4 py-2 text-sm text-gray-300 break-words @xl:table-cell">
                       {format_duration(f(exec, :duration_ms))}
                     </td>
-                    <td class="px-4 py-2 text-sm whitespace-nowrap">
+                    <td class="hidden px-4 py-2 text-sm break-words @xl:table-cell">
                       <span class="text-blue-400 font-mono text-xs" title={eid}>{short(eid)}</span>
                     </td>
-                    <td class="px-4 py-2 text-sm whitespace-nowrap">
+                    <td class="hidden px-4 py-2 text-sm break-words @xl:table-cell">
                       <span class="text-xs text-gray-400">
                         <.ago at={f(exec, :started_at)} />
                       </span>
@@ -651,6 +657,14 @@ defmodule PrismWeb.ExecutionsLive do
           <dd class="text-white mt-0.5 text-xs truncate">
             <.local_time at={f(@detail, :completed_at)} seconds />{if !f(@detail, :completed_at),
               do: "—"}
+          </dd>
+        </div>
+        <%!-- The table leaves Duration out on a narrow page; a run's own
+              detail always says it. --%>
+        <div class="min-w-0">
+          <dt class="text-xs text-gray-500 uppercase">Duration</dt>
+          <dd class="text-white mt-0.5 text-xs truncate" data-test="execution-duration">
+            {format_duration(f(@detail, :duration_ms))}
           </dd>
         </div>
       </dl>

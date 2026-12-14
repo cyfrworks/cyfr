@@ -120,6 +120,16 @@ defmodule PrismWeb.SettingsLiveTest do
              )
 
       assert has_element?(view, "#invitation-name-0")
+
+      # The name only fills in the newcomer's account page; it ties the
+      # link to no one (`Sanctum.Invitations`: it reserves nothing).
+      assert has_element?(
+               view,
+               ~s([data-test="invitation-name-words"]),
+               "The name only fills in their new account page, and they may change it. " <>
+                 "It does not tie the link to them."
+             )
+
       view |> form("#invitation-form", %{"name" => "uj-wren"}) |> render_submit()
 
       # The form's boxes are new ones once the link is made, so the browser
@@ -421,8 +431,8 @@ defmodule PrismWeb.SettingsLiveTest do
     assert has_element?(view, ~s([data-test="door-remove"][phx-value-id="#{theirs.id}"]))
   end
 
-  test "the allowlist puts each entry's name and Remove before the long entry, which a phone " <>
-         "leaves out",
+  test "the allowlist puts each entry's name and Remove before the long entry, and a narrow " <>
+         "page stacks each row under its columns' labels",
        %{conn: conn} do
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
@@ -441,12 +451,15 @@ defmodule PrismWeb.SettingsLiveTest do
 
     assert headers == ["Name", "Effect", "Actions", "Kind", "Note", "Entry"]
 
-    for cell <- ["th", "td:last-child"] do
-      assert has_element?(
-               view,
-               ~s(#allowlist #{cell}[class~="hidden"][class~="sm:table-cell"])
-             )
-    end
+    # The shared table stacks a row on a narrow page rather than leaving a
+    # column out (`PrismWeb.CoreComponents.table/1`): the long entry is
+    # shown there under its label, which the cell carries.
+    assert has_element?(
+             view,
+             ~s(#allowlist thead[class~="sr-only"][class~="@3xl:not-sr-only"])
+           )
+
+    assert has_element?(view, ~s(#allowlist td:last-child[data-label="Entry"][class~="block"]))
   end
 
   test "the page links to API Keys", %{conn: conn} do
@@ -1590,6 +1603,10 @@ defmodule PrismWeb.SettingsLiveTest do
       assert reach =~ "A browser needs a browser address"
       assert administrators =~ "second administrator"
       assert administrators =~ "cyfr backup"
+
+      assert administrators =~
+               "A running CYFR stops for the snapshot and starts again afterwards."
+
       assert administrators =~ "the database, the files stored on that machine"
       assert administrators =~ "Files kept in S3 storage are not in it"
       refute administrators =~ "everything"

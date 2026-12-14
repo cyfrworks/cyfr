@@ -113,8 +113,8 @@ defmodule Compendium.ForkTest do
 
       assert result.next_steps == [
                "The files are under entries/local/r/my-tool/1.0.0/ in the " <>
-                 "athanor's storage: edit them through Files, the console's Files page or " <>
-                 "the files tool",
+                 "athanor's storage: edit them on the console's Files page or at a terminal with " <>
+                 "cyfr call file; Aqua edits them with its files tool",
                "Edit src/src/lib.rs to change what the reagent does, and src/wit/ for what it exports",
                "Compile: cyfr build compile r:local.my-tool:1.0.0, or the build tool's " <>
                  "compile action with reference 'r:local.my-tool:1.0.0'; a compile " <>
