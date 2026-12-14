@@ -146,7 +146,7 @@ Two releases: `cyfr` (`prima`, `arca`, `sanctum`, `cyfr`) and `cyfr_enterprise`,
 | A surface acting | A declared operation through the gate, or a call that decides for itself (§5.3) |
 | A surface reading | Domain facades under the caller's context, never a security row |
 | Link service and endpoint | `cyfr-link-control/v1` |
-| The trust island and the control plane | A signed, versioned protocol whose shapes live in Prima; to a program's driver, Opus's own brain wire or browser framing |
+| The trust island and the control plane | A signed, versioned protocol whose shapes live in Prima, which checks it whole, each worker reading what it applies; to a program's driver, Opus's own brain wire or browser framing |
 
 Telemetry becomes a bus message only through Host's bridge.
 

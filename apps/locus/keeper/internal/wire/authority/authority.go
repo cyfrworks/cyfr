@@ -55,10 +55,10 @@ func Read(v any) (Authority, error) {
 		}
 		a.Limits = limits.Zero()
 	case map[string]any:
-		// A bound cursor names its node; any other member it carries is
-		// read past, as Prima.Authority.from_wire/1 reads it.
+		// A bound cursor is its node's name and nothing else, as
+		// Prima.Authority.from_wire/1 reads it.
 		ref, isText := cursor["bound"].(string)
-		if !isText || ref == "" {
+		if !isText || ref == "" || len(cursor) != 1 {
 			return Authority{}, ErrRefused
 		}
 		policy, _ := wire["policy"].(map[string]any)
