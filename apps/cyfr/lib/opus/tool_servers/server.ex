@@ -426,12 +426,13 @@ defmodule Opus.ToolServers.Server do
   # to their full call timeout, and a call ends with this process. The task
   # gets a snapshot of state (resolved headers, masking material) and
   # replies directly; config (re)resolution stays serialized in the
-  # GenServer above. The tool catalogue is dropped from the snapshot — the
-  # call doesn't read it, and it would otherwise be copied into every task
-  # heap. What the server answers is masked before it is handed back
-  # (`mask_credentials/2`).
+  # GenServer above. Of the tool catalogue the snapshot keeps only the
+  # called tool's entry, whose schema names the arguments the server asked
+  # to have mirrored into headers (`param_headers/2`); the rest would be
+  # copied into every task heap for nothing. What the server answers is
+  # masked before it is handed back (`mask_credentials/2`).
   defp start_call(state, from, {asked, _attempt} = call) do
-    snapshot = %{state | tools: [], in_flight: %{}, calls: %{}}
+    snapshot = %{state | tools: called_tool(state.tools, asked), in_flight: %{}, calls: %{}}
     exchange = fn request, wait_ms -> http_post(%{snapshot | timeout_ms: wait_ms}, request) end
 
     run = fn ids ->
@@ -757,15 +758,38 @@ defmodule Opus.ToolServers.Server do
   # The listing is the upstream's words as much as a result is, and is
   # stored, answered and drawn: each page is masked as a tool call's result
   # is, as it is read (`http_list_page/3`), and the whole is then taken in as
-  # every server's is (`Opus.Programs.Mcp.list_tools/4`).
+  # every server's is (`Opus.Programs.Mcp.list_tools/4`). A modern peer's
+  # tool whose `x-mcp-header` marks MCP does not allow (`marks/1`) is left
+  # out of it, as MCP requires of an HTTP client, so the server's other
+  # tools stay usable.
   defp send_tools_list(state) do
     case Mcp.list_tools(state, state.name, &http_list_page/3, state.timeout_ms) do
-      {:ok, tools, state} -> {:ok, tools, state}
+      {:ok, tools, state} -> {:ok, admitted(tools, state), state}
       {:error, sentence, _state} -> {:error, {:failed, sentence}}
       {:legacy, state} -> {:legacy, state}
       {:error, reason} -> {:error, reason}
     end
   end
+
+  defp admitted(tools, %{era: :modern} = state), do: Enum.filter(tools, &admitted?(&1, state))
+  defp admitted(tools, _state), do: tools
+
+  defp admitted?(%{"inputSchema" => %{} = schema} = tool, state) do
+    case marks(schema) do
+      {:ok, _marks} ->
+        true
+
+      {:invalid, why} ->
+        Logger.warning(
+          "[Opus.ToolServers.Server] #{state.name} lists the tool #{inspect(tool["name"])}, " <>
+            "left out: #{why}"
+        )
+
+        false
+    end
+  end
+
+  defp admitted?(_tool, _state), do: true
 
   # One page of the listing, its request waiting `wait_ms`, what is left of
   # the listing's limit; the state it hands on keeps its own timeout. Its
@@ -946,40 +970,196 @@ defmodule Opus.ToolServers.Server do
     end ++ param_headers(body, tools)
   end
 
+  # The listing's entry for the tool a call names, none for a read of
+  # resources or prompts.
+  defp called_tool(tools, {:tool, name, _arguments}),
+    do: Enum.filter(tools, &(&1["name"] == name))
+
+  defp called_tool(_tools, _offering), do: []
+
   # `x-mcp-header` lets a server ask for specific tool arguments to be mirrored
   # into `Mcp-Param-*`. Supporting it is required of clients, and the value is
-  # taken from the arguments actually being sent so it cannot disagree with them.
+  # taken from the arguments actually being sent so it cannot disagree with them:
+  # the value at each marked property's path, no header where there is none.
+  # A schema whose marks MCP does not allow (`marks/1`) mirrors nothing.
   defp param_headers(%{"method" => "tools/call", "params" => %{"name" => name} = params}, tools) do
-    case Enum.find(tools, &(&1["name"] == name)) do
-      %{"inputSchema" => %{} = schema} -> mirrored_params(schema, params["arguments"] || %{})
+    with %{"inputSchema" => %{} = schema} <- Enum.find(tools, &(&1["name"] == name)),
+         {:ok, marks} <- marks({schema, params["arguments"]}) do
+      for {header, value} <- marks,
+          {:ok, value} <- [header_value(value)],
+          do:
+            {Protocol.param_header_prefix() <> String.downcase(header),
+             Protocol.encode_header_value(value)}
+    else
       _ -> []
     end
   end
 
   defp param_headers(_body, _tools), do: []
 
-  defp mirrored_params(schema, arguments) do
+  # The arguments a tool's schema marks with `x-mcp-header`, read for a call
+  # (`{schema, arguments}`) or alone, as a listing is taken in: each by its
+  # header name and its value in `arguments` (nil where there is none, and
+  # always when the schema is read alone), or `{:invalid, why}`, why
+  # MCP does not allow its marks, in words for a log and never a caller's
+  # refusal. Both read the one walk of the schema (`annotations/2`): every
+  # mark sits on a property reached from the root through `properties` keys
+  # alone, names an HTTP token, case-insensitively once in the schema, and
+  # marks a property whose `type` is `string`, `integer` or `boolean`, alone
+  # or beside `null` (`primitive?/1`); any mark elsewhere makes the schema's
+  # marks invalid.
+  defp marks({schema, arguments}) do
     schema
-    |> Map.get("properties", %{})
-    |> Enum.flat_map(fn {property, spec} ->
-      with header when is_binary(header) <- is_map(spec) && spec["x-mcp-header"],
-           true <- Map.has_key?(arguments, property),
-           value when not is_nil(value) <- arguments[property] do
-        [
-          {Protocol.param_header_prefix() <> String.downcase(header),
-           Protocol.encode_header_value(to_header_value(value))}
-        ]
-      else
-        _ -> []
+    |> annotations(arguments)
+    |> Enum.reduce_while({:ok, []}, fn {trail, place, header, property, value}, {:ok, marks} ->
+      cond do
+        place == :root ->
+          {:halt, {:invalid, "the schema's root holds an x-mcp-header"}}
+
+        place == :off_path ->
+          [where | above] = trail
+
+          {:halt, {:invalid, "#{where} at #{at(Enum.reverse(above))} holds an x-mcp-header"}}
+
+        # The name as the server wrote it, before any lowercasing: Unicode
+        # case mapping turns some letters outside ASCII into ASCII ones
+        # (the Kelvin sign into k).
+        not (is_binary(header) and valid_header_name?(header)) ->
+          {:halt,
+           {:invalid, "the x-mcp-header of #{at(Enum.reverse(trail))} is not an HTTP token"}}
+
+        not primitive?(property["type"]) ->
+          {:halt,
+           {:invalid,
+            "#{at(Enum.reverse(trail))} is marked but its type is not string, integer or boolean"}}
+
+        true ->
+          {:cont, {:ok, [{header, value} | marks]}}
       end
+    end)
+    |> marked_once()
+  end
+
+  defp marks(schema), do: marks({schema, nil})
+
+  # The keywords that bear schemas, taken whole from the standard
+  # vocabularies: JSON Schema 2020-12's applicator (`prefixItems`, `items`,
+  # `contains`, `additionalProperties`, `properties`, `patternProperties`,
+  # `dependentSchemas`, `propertyNames`, `if`, `then`, `else`, `allOf`,
+  # `anyOf`, `oneOf`, `not`), unevaluated (`unevaluatedItems`,
+  # `unevaluatedProperties`) and content (`contentSchema`) vocabularies and
+  # core's `$defs`, and Draft 7's `additionalItems`, `definitions`,
+  # `dependencies` and `items` as a list. Every other keyword, `const`,
+  # `default`, `enum` and `examples` among them, a vendor's `x-` keyword
+  # included, is an annotation (JSON Schema core, section 6.5): data, where
+  # a key named `x-mcp-header` marks nothing.
+  #
+  # Those holding one schema, or a list of them (`items` either way):
+  @schema_keywords ~w(items additionalItems additionalProperties unevaluatedItems
+                      unevaluatedProperties propertyNames contains not if then else
+                      contentSchema allOf anyOf oneOf prefixItems)
+  # Those holding schemas by name: `properties` by property name, the one
+  # step that keeps a mark on its path; under Draft 7's `dependencies` a map
+  # is a schema and a list of names is data.
+  @named_schemas_keywords ~w(patternProperties $defs definitions dependentSchemas dependencies)
+
+  # Every `x-mcp-header` of a schema, from one walk that knows at each step
+  # whether it stands on a schema, on schemas by name or on data (an
+  # annotation, the walk's default), in schema
+  # order: each with where it is (`trail`, innermost first, for the log),
+  # where it stands (`:root`, `:property` on a chain of `properties` from
+  # the root, or `:off_path`), its name, the schema it marks and the call's
+  # value there, found by descending the arguments beside the schema. The
+  # walk builds no path and copies nothing per step: a listing's schema is
+  # the outside server's to shape, as deep as its bytes allow.
+  defp annotations(schema, arguments),
+    do: schema |> walk([], :root, arguments, []) |> Enum.reverse()
+
+  defp walk(%{} = schema, trail, place, value, found) do
+    found =
+      case schema do
+        %{"x-mcp-header" => header} -> [{trail, place, header, schema, value} | found]
+        _unmarked -> found
+      end
+
+    Enum.reduce(schema, found, fn
+      {"properties", %{} = properties}, found ->
+        Enum.reduce(properties, found, fn {name, sub}, found ->
+          walk(sub, [name | trail], step(place), argument(value, name, place), found)
+        end)
+
+      {key, %{} = named}, found when key in @named_schemas_keywords ->
+        Enum.reduce(named, found, fn {name, sub}, found ->
+          walk(sub, [name, key | trail], :off_path, nil, found)
+        end)
+
+      {key, schemas}, found when key in @schema_keywords and is_list(schemas) ->
+        schemas
+        |> Enum.with_index()
+        |> Enum.reduce(found, fn {sub, i}, found ->
+          walk(sub, [Integer.to_string(i), key | trail], :off_path, nil, found)
+        end)
+
+      {key, sub}, found when key in @schema_keywords ->
+        walk(sub, [key | trail], :off_path, nil, found)
+
+      {_annotation, _data}, found ->
+        found
     end)
   end
 
-  defp to_header_value(value) when is_binary(value), do: value
-  defp to_header_value(true), do: "true"
-  defp to_header_value(false), do: "false"
-  defp to_header_value(value) when is_integer(value), do: Integer.to_string(value)
-  defp to_header_value(value), do: to_string(value)
+  defp walk(_not_a_schema, _trail, _place, _value, found), do: found
+
+  defp step(:off_path), do: :off_path
+  defp step(_place), do: :property
+
+  defp argument(%{} = value, name, place) when place != :off_path, do: Map.get(value, name)
+  defp argument(_value, _name, _place), do: nil
+
+  # A marked property's type: one of MCP's three, alone (`[type]` is JSON
+  # Schema's spelling of exactly that type) or beside `null`. MCP names the
+  # three types and separately says a null value omits the header, which
+  # presumes a marked argument may be null; any other union is not a type
+  # MCP lets a header carry.
+  @primitives ["string", "integer", "boolean"]
+
+  defp primitive?(type) when type in @primitives, do: true
+  defp primitive?([type]) when type in @primitives, do: true
+  defp primitive?([type, "null"]) when type in @primitives, do: true
+  defp primitive?(["null", type]) when type in @primitives, do: true
+  defp primitive?(_type), do: false
+
+  defp marked_once({:ok, marks}) do
+    marks
+    |> Enum.map(fn {header, _value} -> String.downcase(header) end)
+    |> Enum.frequencies()
+    |> Enum.find(fn {_header, count} -> count > 1 end)
+    |> case do
+      nil -> {:ok, Enum.reverse(marks)}
+      {header, _count} -> {:invalid, "the header name #{header} is marked more than once"}
+    end
+  end
+
+  defp marked_once(invalid), do: invalid
+
+  defp at([]), do: "the root"
+  defp at(path), do: Enum.join(path, ".")
+
+  # JavaScript's safe integer range, the integers MCP lets a header carry.
+  @max_safe_integer 9_007_199_254_740_991
+
+  # An argument's value as its header carries it: a string as it is, an
+  # integer in decimal within the safe range, a boolean as `true` or
+  # `false`, the only types MCP mirrors. Anything else, null and an absent
+  # argument included, is no header: a header that rendered a list or an
+  # object some other way would disagree with the body it mirrors.
+  defp header_value(value) when is_binary(value), do: {:ok, value}
+  defp header_value(value) when is_boolean(value), do: {:ok, Atom.to_string(value)}
+
+  defp header_value(value) when is_integer(value) and abs(value) <= @max_safe_integer,
+    do: {:ok, Integer.to_string(value)}
+
+  defp header_value(_value), do: :none
 
   # A modern server answers 4xx with a JSON-RPC error for an unsupported version,
   # a missing capability or a header mismatch. Seeing one means the peer is
@@ -1068,7 +1248,12 @@ defmodule Opus.ToolServers.Server do
     |> String.trim()
   end
 
-  # Operator-configured headers, merged over the ones this client sets.
+  # Operator-configured headers, merged over the ones this client sets,
+  # but for the headers that mirror the request body
+  # (`Prima.MCP.Protocol.body_mirror?/1`): the protocol version, the
+  # method, the named subject and every `Mcp-Param-*`, which this client
+  # derives from the body alone, so a configured one is dropped rather
+  # than sent to disagree with it.
   #
   # Two things are checked because the values do not all come from the
   # operator's own typing: a `vault:` reference resolves to whatever the
@@ -1083,27 +1268,39 @@ defmodule Opus.ToolServers.Server do
       name = k |> to_string() |> String.downcase()
       value = to_string(v)
 
-      if valid_header_name?(name) and not control_chars?(value) do
-        # keystore, not cons: an operator's content-type REPLACES the
-        # client's base header, so the request carries one value and the
-        # upstream has no second one to choose.
-        List.keystore(acc, name, 0, {name, value})
-      else
-        Logger.warning(
-          "[Opus.ToolServers.Server] refusing header #{inspect(name)}: a header name must be an HTTP " <>
-            "token and neither name nor value may carry control characters"
-        )
+      cond do
+        Protocol.body_mirror?(name) ->
+          Logger.warning(
+            "[Opus.ToolServers.Server] refusing header #{inspect(name)}: it mirrors the request " <>
+              "body, which this client derives from the body itself"
+          )
 
-        acc
+          acc
+
+        valid_header_name?(name) and not control_chars?(value) ->
+          # keystore, not cons: an operator's content-type REPLACES the
+          # client's base header, so the request carries one value and the
+          # upstream has no second one to choose.
+          List.keystore(acc, name, 0, {name, value})
+
+        true ->
+          Logger.warning(
+            "[Opus.ToolServers.Server] refusing header #{inspect(name)}: a header name must be an HTTP " <>
+              "token and neither name nor value may carry control characters"
+          )
+
+          acc
       end
     end)
   end
 
   defp merge_headers(base, _), do: base
 
-  # RFC 9110 token: the characters a header field name may use.
+  # RFC 9110 token (`1*tchar`): the ASCII characters a header field name
+  # may use, the whole name and nothing past it (`\z`, since `$` would
+  # also pass a name ending in a newline).
   defp valid_header_name?(name) do
-    name != "" and String.match?(name, ~r/^[!#$%&'*+\-.^_`|~0-9a-z]+$/)
+    String.match?(name, ~r/\A[!#$%&'*+\-.^_`|~0-9A-Za-z]+\z/)
   end
 
   defp control_chars?(value), do: String.match?(value, ~r/[\x00-\x1f\x7f]/)

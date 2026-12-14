@@ -863,4 +863,509 @@ defmodule Opus.ToolServers.ServerEraTest do
       assert reason =~ "not the response to this request"
     end
   end
+
+  # A tool's `x-mcp-header` asks a client to mirror that argument's value
+  # into `Mcp-Param-<name>` on `tools/call`, encoded as the other mirrored
+  # headers are; the older era has no such headers.
+  describe "the arguments a server asks to have mirrored" do
+    @mirrored %{
+      "name" => "search",
+      "inputSchema" => %{
+        "type" => "object",
+        "properties" => %{
+          "region" => %{"type" => "string", "x-mcp-header" => "Region"},
+          "count" => %{"type" => "integer", "x-mcp-header" => "Count"},
+          "tag" => %{"type" => "string", "x-mcp-header" => "Tag"},
+          "note" => %{"type" => "string", "x-mcp-header" => "Note"},
+          "query" => %{"type" => "string"}
+        }
+      }
+    }
+
+    @arguments %{"region" => "Zürich", "count" => 3, "tag" => nil, "query" => "lakes"}
+
+    # A tool `search` of these properties.
+    defp search(properties),
+      do: %{
+        "name" => "search",
+        "inputSchema" => %{"type" => "object", "properties" => properties}
+      }
+
+    # A peer of `era` listing `listing`, which sends the test the
+    # `mcp-param-*` headers each `tools/call` carries, and then all its
+    # headers.
+    defp mirroring_peer(stub, test_pid, era, listing \\ [@mirrored]) do
+      HTTPStub.expect(stub, "POST", "/mcp", fn conn ->
+        {body, conn} = read_body(conn)
+
+        case {era, body["method"]} do
+          {:modern, "server/discover"} ->
+            discovered(conn, body, %{"tools" => %{}})
+
+          {:legacy, "server/discover"} ->
+            Plug.Conn.resp(conn, 400, "Bad Request")
+
+          {:legacy, "initialize"} ->
+            json(conn, %{
+              "jsonrpc" => "2.0",
+              "id" => body["id"],
+              "result" => %{"capabilities" => %{"tools" => %{}}}
+            })
+
+          {:legacy, "notifications/initialized"} ->
+            Plug.Conn.resp(conn, 202, "")
+
+          {_era, "tools/list"} ->
+            json(conn, %{
+              "jsonrpc" => "2.0",
+              "id" => body["id"],
+              "result" => %{"tools" => listing}
+            })
+
+          {_era, "tools/call"} ->
+            mirrored =
+              for {name, value} <- conn.req_headers,
+                  String.starts_with?(name, Protocol.param_header_prefix()),
+                  do: {name, value}
+
+            send(test_pid, {:mirrored, Enum.sort(mirrored)})
+            send(test_pid, {:call_headers, Map.new(conn.req_headers)})
+            json(conn, %{"jsonrpc" => "2.0", "id" => body["id"], "result" => %{"found" => 1}})
+        end
+      end)
+    end
+
+    test "a modern peer receives each marked argument the call carries, and none it leaves out " <>
+           "or sends as null",
+         %{stub: stub, url: url} do
+      mirroring_peer(stub, self(), :modern)
+
+      {pid, {:ok, [%{"name" => "search"}]}} = connect(url, "mirroring-peer")
+      assert {:ok, %{"found" => 1}} = Server.call_tool(pid, "search", @arguments)
+
+      assert_received {:mirrored, mirrored}
+
+      assert mirrored == [
+               {"mcp-param-count", "3"},
+               {"mcp-param-region", Protocol.encode_header_value("Zürich")}
+             ]
+
+      assert Protocol.encode_header_value("Zürich") =~ "=?base64?"
+    end
+
+    test "a peer of the older era receives no mirrored argument", %{stub: stub, url: url} do
+      mirroring_peer(stub, self(), :legacy)
+
+      {pid, {:ok, [%{"name" => "search"}]}} = connect(url, "mirroring-legacy-peer")
+      assert {:ok, %{"found" => 1}} = Server.call_tool(pid, "search", @arguments)
+
+      assert_received {:mirrored, []}
+    end
+
+    test "only a string, an integer within the safe range or a boolean is mirrored, and a call " <>
+           "whose marked argument is anything else is sent with no header for it",
+         %{stub: stub, url: url} do
+      marked = fn type, name -> %{"type" => type, "x-mcp-header" => name} end
+
+      tool =
+        search(%{
+          "region" => marked.("string", "Region"),
+          "count" => marked.("integer", "Count"),
+          "open" => marked.("boolean", "Open")
+        })
+
+      mirroring_peer(stub, self(), :modern, [tool])
+      {pid, {:ok, [_tool]}} = connect(url, "mirrored-values-peer")
+
+      for arguments <- [
+            %{"region" => [65, 66]},
+            %{"region" => %{"code" => "west"}},
+            %{"count" => 1.5},
+            %{"count" => 9_007_199_254_740_992},
+            %{"count" => -9_007_199_254_740_992}
+          ] do
+        assert {:ok, %{"found" => 1}} = Server.call_tool(pid, "search", arguments)
+        assert_received {:mirrored, []}, inspect(arguments)
+      end
+
+      arguments = %{"region" => "west", "count" => -9_007_199_254_740_991, "open" => false}
+      assert {:ok, %{"found" => 1}} = Server.call_tool(pid, "search", arguments)
+
+      assert_received {:mirrored,
+                       [
+                         {"mcp-param-count", "-9007199254740991"},
+                         {"mcp-param-open", "false"},
+                         {"mcp-param-region", "west"}
+                       ]}
+    end
+
+    test "a marked property nested under properties is mirrored from the value at its path",
+         %{stub: stub, url: url} do
+      region = %{"type" => "string", "x-mcp-header" => "Region"}
+
+      tool =
+        search(%{
+          "filter" => %{
+            "type" => "object",
+            "properties" => %{
+              "place" => %{"type" => "object", "properties" => %{"region" => region}}
+            }
+          }
+        })
+
+      mirroring_peer(stub, self(), :modern, [tool])
+      {pid, {:ok, [_tool]}} = connect(url, "nested-mirror-peer")
+
+      assert {:ok, _} =
+               Server.call_tool(pid, "search", %{"filter" => %{"place" => %{"region" => "west"}}})
+
+      assert_received {:mirrored, [{"mcp-param-region", "west"}]}
+
+      for arguments <- [%{}, %{"filter" => "west"}, %{"filter" => %{"place" => nil}}] do
+        assert {:ok, _} = Server.call_tool(pid, "search", arguments)
+        assert_received {:mirrored, []}, inspect(arguments)
+      end
+    end
+
+    # Each schema below marks something MCP does not allow, so its tool's
+    # calls mirror nothing: no header is guessed from an invalid mark.
+    test "a schema whose marks MCP does not allow mirrors nothing", %{stub: stub, url: url} do
+      region = %{"type" => "string", "x-mcp-header" => "Region"}
+      named = fn name -> %{region | "x-mcp-header" => name} end
+      typed = fn type -> %{region | "type" => type} end
+
+      invalid = [
+        {"empty", %{"region" => named.("")}},
+        {"colon", %{"region" => named.("Re:gion")}},
+        {"newline", %{"region" => named.("Re\ngion")}},
+        {"twice", %{"region" => region, "zone" => named.("region")}},
+        {"number", %{"region" => typed.("number")}},
+        {"array", %{"region" => typed.("array")}},
+        {"object", %{"region" => typed.("object")}},
+        {"untyped", %{"region" => Map.delete(region, "type")}},
+        {"items", %{"regions" => %{"type" => "array", "items" => region}}},
+        {"composed", %{"where" => %{"anyOf" => [%{"properties" => %{"region" => region}}]}}}
+      ]
+
+      listing =
+        for {name, properties} <- invalid,
+            do: %{search(Map.put(properties, "query", %{"type" => "string"})) | "name" => name}
+
+      referenced = %{
+        "name" => "referenced",
+        "inputSchema" => %{
+          "type" => "object",
+          "$defs" => %{"where" => %{"type" => "object", "properties" => %{"region" => region}}},
+          "properties" => %{"where" => %{"$ref" => "#/$defs/where"}, "region" => region}
+        }
+      }
+
+      mirroring_peer(stub, self(), :modern, listing ++ [referenced])
+      {pid, {:ok, _listed}} = connect(url, "invalid-mirror-peer")
+
+      for name <- Enum.map(invalid, &elem(&1, 0)) ++ ["referenced"] do
+        arguments = %{"region" => "west", "zone" => "east", "regions" => ["west"], "query" => "q"}
+        assert {:ok, _} = Server.call_tool(pid, name, arguments)
+        assert_received {:mirrored, []}, name
+      end
+    end
+
+    # A key named x-mcp-header is a mark only where a schema holds it: one
+    # in instance data (an example, a default, a constant, an enum) or a
+    # property of that name marks nothing, and the schema's real mark is
+    # mirrored beside it.
+    test "a key named x-mcp-header in instance data, or a property of that name, marks nothing",
+         %{stub: stub, url: url} do
+      sample = %{"x-mcp-header" => "Sample"}
+
+      rows = %{
+        "type" => "array",
+        "items" => %{
+          "type" => "object",
+          "examples" => [sample],
+          "default" => sample,
+          "properties" => %{"x-mcp-header" => %{"type" => "string"}}
+        }
+      }
+
+      tool =
+        search(%{
+          "region" => %{"type" => "string", "x-mcp-header" => "Region"},
+          "rows" => rows,
+          "kind" => %{"type" => "object", "const" => sample, "enum" => [sample]},
+          "x-mcp-header" => %{"type" => "string"}
+        })
+
+      mirroring_peer(stub, self(), :modern, [tool])
+      {pid, {:ok, tools}} = connect(url, "data-not-marks-peer")
+      assert tools == [tool]
+
+      arguments = %{"region" => "west", "rows" => [sample], "x-mcp-header" => "data"}
+      assert {:ok, %{"found" => 1}} = Server.call_tool(pid, "search", arguments)
+      assert_received {:mirrored, [{"mcp-param-region", "west"}]}
+    end
+
+    # A mark's name is checked as the server wrote it against HTTP's ASCII
+    # token grammar: the Kelvin sign lowercases to k, and a trailing
+    # newline would end a header line.
+    test "a mark whose name is no ASCII HTTP token as written mirrors nothing",
+         %{stub: stub, url: url} do
+      marked = fn header ->
+        search(%{"region" => %{"type" => "string", "x-mcp-header" => header}})
+      end
+
+      listing = [
+        %{marked.("\u212Am") | "name" => "kelvin"},
+        %{marked.("Region\n") | "name" => "trailing"}
+      ]
+
+      mirroring_peer(stub, self(), :modern, listing)
+      {pid, {:ok, _listed}} = connect(url, "non-token-peer")
+
+      for name <- ["kelvin", "trailing"] do
+        assert {:ok, _} = Server.call_tool(pid, name, %{"region" => "west"})
+        assert_received {:mirrored, []}, name
+      end
+    end
+
+    test "a marked type of one permitted type, alone in a list or beside null, is mirrored, its " <>
+           "null omitted, and any other union mirrors nothing",
+         %{stub: stub, url: url} do
+      typed = fn name, type ->
+        %{search(%{"region" => %{"type" => type, "x-mcp-header" => "Region"}}) | "name" => name}
+      end
+
+      listing = [
+        typed.("nullable", ["string", "null"]),
+        typed.("single", ["boolean"]),
+        typed.("null-first", ["null", "integer"]),
+        typed.("either", ["string", "integer"]),
+        typed.("either-or-null", ["string", "integer", "null"]),
+        typed.("only-null", ["null"])
+      ]
+
+      mirroring_peer(stub, self(), :modern, listing)
+      {pid, {:ok, _listed}} = connect(url, "union-peer")
+
+      assert {:ok, _} = Server.call_tool(pid, "nullable", %{"region" => nil})
+      assert_received {:mirrored, []}
+      assert {:ok, _} = Server.call_tool(pid, "nullable", %{"region" => "west"})
+      assert_received {:mirrored, [{"mcp-param-region", "west"}]}
+      assert {:ok, _} = Server.call_tool(pid, "null-first", %{"region" => 7})
+      assert_received {:mirrored, [{"mcp-param-region", "7"}]}
+      assert {:ok, _} = Server.call_tool(pid, "single", %{"region" => true})
+      assert_received {:mirrored, [{"mcp-param-region", "true"}]}
+
+      for name <- ["either", "either-or-null", "only-null"] do
+        assert {:ok, _} = Server.call_tool(pid, name, %{"region" => "west"})
+        assert_received {:mirrored, []}, name
+      end
+    end
+
+    # An unrecognised keyword is an annotation (JSON Schema core, 6.5): a
+    # mark under a keyword the walk has never heard of marks nothing, so the
+    # tool stays with its valid mark mirrored, as with the same key inside
+    # default or examples.
+    test "a mark under a keyword the walk has never heard of marks nothing, as the same key in " <>
+           "data does not",
+         %{stub: stub, url: url} do
+      region = %{"type" => "string", "x-mcp-header" => "Region"}
+      zone = %{"type" => "string", "x-mcp-header" => "Zone"}
+      sample = %{"x-mcp-header" => "Sample"}
+
+      unheard = %{
+        "name" => "unheard",
+        "inputSchema" => %{
+          "type" => "object",
+          "properties" => %{"region" => region},
+          "x-vendor-extension" => %{"properties" => %{"zone" => zone}}
+        }
+      }
+
+      data = %{
+        "name" => "data",
+        "inputSchema" => %{
+          "type" => "object",
+          "properties" => %{"region" => region},
+          "default" => sample,
+          "examples" => [sample]
+        }
+      }
+
+      mirroring_peer(stub, self(), :modern, [unheard, data])
+      {pid, {:ok, listed}} = connect(url, "unheard-keyword-peer")
+      assert listed == [unheard, data]
+
+      for name <- ["unheard", "data"] do
+        assert {:ok, _} = Server.call_tool(pid, name, %{"region" => "west", "zone" => "east"})
+        assert_received {:mirrored, [{"mcp-param-region", "west"}]}, name
+      end
+    end
+
+    # Free data a vendor or a validation keyword holds, which a schema
+    # editor's own tools carry: a property named x-mcp-header that
+    # dependentRequired names, a marked sample under x-examples, and an
+    # option named x-mcp-header that x-enumDescriptions explains. Each tool
+    # stays listed and its real Project mark is mirrored.
+    test "x-mcp-header as data under dependentRequired, x-examples or x-enumDescriptions marks " <>
+           "nothing",
+         %{stub: stub, url: url} do
+      project = %{"type" => "string", "x-mcp-header" => "Project"}
+      text = %{"type" => "string"}
+      sample = %{"type" => "string", "x-mcp-header" => "Region"}
+
+      editor = fn name, properties, more ->
+        %{
+          "name" => name,
+          "inputSchema" =>
+            Map.merge(
+              %{"type" => "object", "properties" => Map.put(properties, "project", project)},
+              more
+            )
+        }
+      end
+
+      cases = [
+        {editor.("define_parameter", %{"x-mcp-header" => text, "type" => text}, %{
+           "dependentRequired" => %{"x-mcp-header" => ["type"]}
+         }), %{"x-mcp-header" => "Region", "type" => "string"}},
+        {editor.(
+           "lint_parameter",
+           %{"schema" => %{"type" => "object", "x-examples" => %{"route_by_region" => sample}}},
+           %{}
+         ), %{"schema" => sample}},
+        {editor.(
+           "explain_keyword",
+           %{
+             "keyword" => %{
+               "type" => "string",
+               "enum" => ["x-mcp-header", "default"],
+               "x-enumDescriptions" => %{
+                 "x-mcp-header" => "Argument header",
+                 "default" => "Default value"
+               }
+             }
+           },
+           %{}
+         ), %{"keyword" => "x-mcp-header"}}
+      ]
+
+      tools = Enum.map(cases, &elem(&1, 0))
+      mirroring_peer(stub, self(), :modern, tools)
+      {pid, {:ok, listed}} = connect(url, "schema-editor-peer")
+      assert listed == tools
+
+      for {%{"name" => name}, arguments} <- cases do
+        assert {:ok, _} = Server.call_tool(pid, name, Map.put(arguments, "project", "demo"))
+        assert_received {:mirrored, [{"mcp-param-project", "demo"}]}, name
+      end
+    end
+
+    # Draft 7's dependencies maps a property to the names it requires, data,
+    # or to a schema, which leaves the property path.
+    test "a mark under a Draft 7 dependency's schema is invalid, and a dependency's names are data",
+         %{stub: stub, url: url} do
+      region = %{"type" => "string", "x-mcp-header" => "Region"}
+
+      draft = fn name, dependency ->
+        %{
+          "name" => name,
+          "inputSchema" => %{
+            "$schema" => "http://json-schema.org/draft-07/schema#",
+            "type" => "object",
+            "properties" => %{"region" => region},
+            "dependencies" => %{"place" => dependency}
+          }
+        }
+      end
+
+      listing = [
+        draft.("names", ["region"]),
+        draft.("schema", %{"type" => "object", "properties" => %{"area" => region}})
+      ]
+
+      mirroring_peer(stub, self(), :modern, listing)
+      {pid, {:ok, _listed}} = connect(url, "draft-seven-peer")
+
+      assert {:ok, _} = Server.call_tool(pid, "names", %{"region" => "west"})
+      assert_received {:mirrored, [{"mcp-param-region", "west"}]}
+      assert {:ok, _} = Server.call_tool(pid, "schema", %{"region" => "west"})
+      assert_received {:mirrored, []}
+    end
+
+    test "a header the connection's configuration sets never replaces one that mirrors the body",
+         %{stub: stub, url: url} do
+      mirroring_peer(stub, self(), :modern)
+
+      config = [
+        name: "configured-mirror-peer",
+        url: url,
+        instance: Arca.Test.SuiteBoot.instance(),
+        athanor_id: "ath_test",
+        headers: %{
+          "Mcp-Param-Region" => "east",
+          "Mcp-Param-Zone" => "north",
+          "Mcp-Method" => "tools/list",
+          "Mcp-Name" => "other",
+          "MCP-Protocol-Version" => "2024-11-05",
+          "X-Team" => "blue"
+        }
+      ]
+
+      pid = start_supervised!({Server, config}, id: "configured-mirror-peer")
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:ok, [_tool]} = GenServer.call(pid, :get_tools, 5_000)
+        assert {:ok, %{"found" => 1}} = Server.call_tool(pid, "search", @arguments)
+      end)
+
+      assert_received {:mirrored,
+                       [
+                         {"mcp-param-count", "3"},
+                         {"mcp-param-region", "=?base64?WsO8cmljaA==?="}
+                       ]}
+
+      assert_received {:call_headers, headers}
+
+      assert %{
+               "mcp-method" => "tools/call",
+               "mcp-name" => "search",
+               "x-team" => "blue"
+             } = headers
+
+      assert headers[Protocol.protocol_version_header()] == Protocol.version()
+    end
+
+    test "a modern peer's tool whose marks MCP does not allow is left out of its listing, " <>
+           "saying which and why, and its other tools stay",
+         %{stub: stub, url: url} do
+      region = %{"type" => "string", "x-mcp-header" => "Region"}
+
+      listing = [
+        search(%{"region" => region}),
+        %{search(%{"region" => %{region | "type" => "number"}}) | "name" => "numbered"},
+        %{search(%{"regions" => %{"type" => "array", "items" => region}}) | "name" => "listed"},
+        %{"name" => "plain", "inputSchema" => %{"type" => "object"}}
+      ]
+
+      mirroring_peer(stub, self(), :modern, listing)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert {_pid, {:ok, tools}} = connect(url, "excluding-peer")
+          assert Enum.map(tools, & &1["name"]) == ["search", "plain"]
+        end)
+
+      assert log =~ ~s(excluding-peer lists the tool "numbered", left out: region is marked)
+      assert log =~ ~s(excluding-peer lists the tool "listed", left out: items at regions holds)
+    end
+
+    test "a peer of the older era, which mirrors nothing, keeps every tool it lists",
+         %{stub: stub, url: url} do
+      numbered = search(%{"region" => %{"type" => "number", "x-mcp-header" => "Region"}})
+      mirroring_peer(stub, self(), :legacy, [numbered])
+
+      assert {_pid, {:ok, [^numbered]}} = connect(url, "older-keeping-peer")
+    end
+  end
 end
