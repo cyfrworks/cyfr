@@ -213,7 +213,7 @@ defmodule Cyfr.BudgetChargeTest do
     node = page!(2)
 
     assert {:ok, %{decision: %{slot: nil, authority: edge}}} =
-             Opus.Admission.root_edge(ctx, node, Probe.probe_ref(), [])
+             Opus.Admission.root_edge(ctx, node, Probe.probe_ref())
 
     assert in_flight(edge) == 0
   end

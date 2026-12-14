@@ -82,6 +82,16 @@ defmodule Opus do
 
   alias Sanctum.Context
 
+  # What each root entry accepts of its caller, checked at its head
+  # (`accepted!/2`): any other option is refused with an `ArgumentError`
+  # before anything is decided. What says whose a run or a place is (a
+  # run's root, a root's parent, a charge, a hold or a slot) is derived
+  # inside, never accepted; what is accepted and names another's (an
+  # execution id, a step, an occurrence, a share's use) is checked by the
+  # store in the admitting transaction.
+  @root_opts ~w(aqua caller class connection execution_id occurrence_id read_threads retained_input retention_class schedule_id step turn_id verify visitor_id)a
+  @root_edge_opts ~w(caller execution_id share_use visitor_id)a
+
   @typedoc """
   Whose event stream: a context, an actor or any map naming the CYFR
   (`instance`) and the athanor (`athanor_id`) that owns the execution.
@@ -134,11 +144,27 @@ defmodule Opus do
   turn's, which the run is seeded with. Its caller is Aqua
   (`Opus.Record.new/4`). A run that names its step is timed as a
   chain's child is (`Opus.StepSpans`): its clock rides to admission as
-  `:step_spans`, replacing any the caller set.
-  Remaining options pass through to `Opus.Dispatch.run/4`.
+  `:step_spans`.
+
+  The other options it accepts: `:execution_id`, the run's id when its
+  caller minted it ahead (a turn's step, a schedule's fire, a feed, a
+  stream), which the store's unique index rejects when another row has
+  it; `:aqua`, a run
+  Aqua starts outside a turn; `:caller`, the tincture or webhook its
+  ingress names (`Opus.Record.new/4`); `:class` (`:background`, the
+  execution slot's class); `:occurrence_id` and `:schedule_id`, a
+  schedule's fire, which the store starts only for the occurrence's
+  claimant (`Arca.Execution.admit/3`); `:visitor_id`, the person a
+  visit's root runs for (`Opus.Record.new/4`); `:retention_class` and
+  `:retained_input` (as `run_child/5`'s); and `:verify`, the attestation
+  the bytes must satisfy. Any other option is refused
+  with an `ArgumentError`: a root names no parent, root, charge, hold or
+  slot.
   """
   @spec run_root(Context.t(), String.t(), map(), keyword()) :: {:ok, map()} | {:error, term()}
   def run_root(%Context{} = ctx, reference, input, opts) when is_binary(reference) do
+    opts = accepted!(opts, @root_opts)
+
     case Keyword.get(opts, :step) do
       %{} ->
         clock = step_clock(ctx, reference, input, opts)
@@ -176,11 +202,12 @@ defmodule Opus do
   its waiter, as the scheduler's task carries a fired run, so it outlives
   the caller; its outcome is the run's own, on its row and its events. A
   task that cannot be started, or ends before it answers, answers
-  `{:error, :execution_unavailable}`.
+  `{:error, :execution_unavailable}`. It accepts `run_root/4`'s options.
   """
   @spec start_root(Context.t(), String.t(), map(), keyword()) ::
           {:ok, String.t()} | {:error, term()}
   def start_root(%Context{} = ctx, reference, input, opts) do
+    opts = accepted!(opts, @root_opts)
     caller = self()
     answer = make_ref()
     logger_metadata = Prima.LoggerContext.capture()
@@ -232,13 +259,8 @@ defmodule Opus do
          {:ok, _worker} <- Dispatch.worker(reference),
          {:ok, %{authority: authority, stamp: stamp}} <-
            Admission.root(ctx, reference, Keyword.take(opts, [:connection])) do
-      # A root holds no charge and no slot of its own budget: a hold or a
-      # slot key the caller passes is discarded, so none can name
-      # another dispatch's.
       exec_opts =
-        opts
-        |> Keyword.drop([:charge, :held_invoke])
-        |> Keyword.merge(
+        Keyword.merge(opts,
           authority: authority,
           activation_stamp: stamp,
           # A chain threads its activation identity to every descendant
@@ -255,25 +277,34 @@ defmodule Opus do
   invoking one of its dependencies. The dependency runs as the root
   execution, bound to the tincture→dependency edge's resources, or denied
   exactly as the transition relation decides
-  (`Opus.Admission.root_edge/4`). A key narrowed to named tools that does
+  (`Opus.Admission.root_edge/3`). A key narrowed to named tools that does
   not name the tincture is `{:error, :key_tool_not_named}`, as at
   `run_root/4`.
+
+  It accepts `:execution_id` (a frame's invoke names its run, which the
+  store's unique index rejects when another row has it), `:caller` (the
+  tincture), and a
+  visit's `:visitor_id` and `:share_use`, the use of its share the store
+  counts (`Arca.Execution.admit/3`). Any other option is refused with an
+  `ArgumentError`: the dependency runs as a root, naming no parent, root
+  or charge.
   """
   @spec run_root_edge(Context.t(), String.t(), String.t(), map(), keyword()) ::
           {:ok, map()} | {:error, term()}
   def run_root_edge(%Context{} = ctx, source_ref, reference, input, opts) when is_list(opts) do
+    opts = accepted!(opts, @root_edge_opts)
+
     # The tincture is the root a key starts here, so a key narrowed to
     # named tools opens only a listed tincture's route.
     with :ok <- Sanctum.ApiKey.admit_tool(ctx, {:reagent, source_ref}),
          {:ok, %{root: root, decision: decision}} <-
-           Admission.root_edge(ctx, source_ref, reference, opts) do
+           Admission.root_edge(ctx, source_ref, reference) do
       # The dependency runs as the root: its decision holds no slot of its
-      # own budget (`Opus.Admission.root_edge/4`), nor any charge a caller
-      # passes.
+      # own budget (`Opus.Admission.root_edge/3`).
       dispatch_child(
         decision,
         input,
-        opts |> Keyword.delete(:charge) |> Keyword.merge(ctx: ctx, activation_stamp: root.stamp),
+        Keyword.merge(opts, ctx: ctx, activation_stamp: root.stamp),
         &Dispatch.run/4
       )
     end
@@ -526,6 +557,9 @@ defmodule Opus do
     with :ok <- take_charge(decision, ctx, opts),
          do: dispatch.(ctx, decision.reference, input, dispatch_opts(decision, opts))
   end
+
+  # The options an entry accepts, and only those: any other is refused.
+  defp accepted!(opts, accepted), do: Keyword.validate!(opts, accepted)
 
   # A child's execution id is minted here, whatever the caller passed, and
   # under a known attempt it holds the charge Sanctum mints for the child

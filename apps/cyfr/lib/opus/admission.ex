@@ -164,19 +164,14 @@ defmodule Opus.Admission do
   tincture invoking one of its dependencies. Answers the root (`root/3`
   of `source_ref`) and the decision for `reference` under it, bound to
   the source→dependency edge or denied exactly as the transition relation
-  decides. `opts[:need]` names the edge's need. The dependency runs as
-  the root execution, and a root holds no slot of its own budget, so the
-  step charges nothing.
+  decides. The dependency runs as the root execution, and a root holds no
+  slot of its own budget, so the step charges nothing.
   """
-  @spec root_edge(Context.t(), String.t(), String.t(), keyword()) ::
+  @spec root_edge(Context.t(), String.t(), String.t()) ::
           {:ok, %{root: root(), decision: child_decision()}} | {:error, term()}
-  def root_edge(%Context{} = ctx, source_ref, reference, opts) do
+  def root_edge(%Context{} = ctx, source_ref, reference) do
     with {:ok, root} <- root(ctx, source_ref),
-         {:ok, decision} <-
-           step_invoke(root.authority, reference, Keyword.get(opts, :need),
-             ctx: ctx,
-             as_root: true
-           ) do
+         {:ok, decision} <- step_invoke(root.authority, reference, nil, ctx: ctx, as_root: true) do
       {:ok, %{root: root, decision: decision}}
     end
   end
@@ -199,7 +194,7 @@ defmodule Opus.Admission do
   (`opts[:charge]`) where it has one, so the settlement that gives back the
   charge gives back the slot, else a key of its own; the caller releases it
   (`Sanctum.Authority.release_invoke/2`). A denial charges nothing, and so
-  does `:as_root` (`root_edge/4`), whose decision's `slot` is nil: its
+  does `:as_root` (`root_edge/3`), whose decision's `slot` is nil: its
   child runs as the root, which holds no slot of its own budget.
   """
   @spec step_invoke(Authority.t(), String.t(), String.t() | nil, keyword()) ::

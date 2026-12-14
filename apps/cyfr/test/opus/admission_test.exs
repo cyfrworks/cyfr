@@ -246,14 +246,14 @@ defmodule Opus.AdmissionTest do
     end
   end
 
-  describe "root_edge/4" do
+  describe "root_edge/3" do
     test "roots at a tincture's manifest with no route, binds the edge it declares and " <>
            "refuses an invoke it does not declare",
          %{ctx: ctx} do
       frame = tincture!("chain-frame", [@target_node])
 
       assert {:ok, %{root: root, decision: decision}} =
-               Admission.root_edge(ctx, frame, "#{@target_node}:0.1.0", [])
+               Admission.root_edge(ctx, frame, "#{@target_node}:0.1.0")
 
       assert root.authority.source_ref == frame
       assert decision.authority.cursor == {:bound, @target_node}
@@ -263,7 +263,7 @@ defmodule Opus.AdmissionTest do
       assert decision.slot == nil
 
       assert {:error, {:invoke_denied, :edge_only}} =
-               Admission.root_edge(ctx, frame, "#{@root_node}:0.1.0", [])
+               Admission.root_edge(ctx, frame, "#{@root_node}:0.1.0")
     end
   end
 

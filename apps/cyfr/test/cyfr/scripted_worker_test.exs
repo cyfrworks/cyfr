@@ -315,9 +315,9 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
   end
 
   # A root holds no charge of its own budget and names no other
-  # dispatch's: a hold passed to its public entry is dropped before its
+  # dispatch's: a hold passed to its public entry is refused before its
   # admission, whose barrier would otherwise stamp that hold admitted.
-  test "a root started with another dispatch's charge id leaves that dispatch's pending charge as it was",
+  test "a root started with another dispatch's charge id is refused, that dispatch's pending charge as it was",
        %{ctx: ctx, auth: auth, attempt: attempt} do
     start_supervised!({ScriptedWorker, ref: @scripted, script: [%{"content" => []}]})
     actor = Sanctum.Context.actor(ctx)
@@ -333,10 +333,13 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     try do
       :ok = Sanctum.Authority.take_charge(actor, auth, pending, pending.id, nil)
 
-      assert {:ok, _} =
-               Opus.run_root(ctx, "#{@scripted}:1.0.0", @call,
-                 charge: %{reservation_id: auth.budget.id, id: pending.id}
-               )
+      assert_raise ArgumentError, ~r/charge/, fn ->
+        Opus.run_root(ctx, "#{@scripted}:1.0.0", @call,
+          charge: %{reservation_id: auth.budget.id, id: pending.id}
+        )
+      end
+
+      assert ScriptedWorker.calls() == []
 
       assert {:ok, [%{id: "chg_pending", admitted_at: nil}]} =
                Arca.BudgetReservations.charges(actor, auth.budget.id)
@@ -349,10 +352,10 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     end
   end
 
-  # A root names no budget: one minted for it is its own, so a root that
-  # names another chain's budget and slot runs under a reservation of its
-  # own, leaves the other's as it was, and gives back nothing of its slots.
-  test "a root that names another chain's budget and held slot runs under its own, that slot left held",
+  # A root names no budget and no slot: a root whose caller names another
+  # chain's budget and held slot is refused before anything is admitted,
+  # and the other chain's reservation and slot are left as they were.
+  test "a root that names another chain's budget and held slot is refused, that slot left held",
        %{ctx: ctx, auth: auth, root_id: root_id} do
     start_supervised!({ScriptedWorker, ref: @scripted, script: [%{"content" => []}]})
     test = self()
@@ -370,15 +373,17 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     on_exit(fn -> Process.exit(holder, :kill) end)
     assert_receive :held
 
-    assert {:ok, _} =
-             Opus.run_root(ctx, "#{@scripted}:1.0.0", @call,
-               budget_id: auth.budget.id,
-               held_invoke: "chg_held"
-             )
+    assert_raise ArgumentError, ~r/budget_id, :held_invoke|held_invoke, :budget_id/, fn ->
+      Opus.run_root(ctx, "#{@scripted}:1.0.0", @call,
+        budget_id: auth.budget.id,
+        held_invoke: "chg_held"
+      )
+    end
 
     actor = Sanctum.Context.actor(ctx)
     assert %{root_execution_id: ^root_id} = Arca.BudgetReservations.lookup(actor, auth.budget.id)
     assert Sanctum.TestContext.invoke_budget(auth).in_flight == 1
+    assert ScriptedWorker.calls() == []
 
     assert {^holder, nil, _ref} =
              Sanctum.Authority.BudgetCounter.lookup(ctx.instance, auth.budget.id, "chg_held")
@@ -418,23 +423,21 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
   end
 
   # A run's root is the store's to derive (`Arca.Execution.admit/3`): a
-  # root is its own and a child's is its parent's, whatever its caller
-  # names, so a charge under its attempt against another root's
-  # reservation is refused as another chain's, leaving that reservation as
-  # it was.
-  test "a root naming another root as its own stands in its own tree, its attempt charging no other root's reservation",
+  # root is its own and a child's is its parent's. A root whose caller
+  # names another root's as its own is refused before anything is
+  # admitted; one that names none stands in its own tree, so a charge
+  # under its attempt against the other root's reservation is refused as
+  # another chain's, leaving that reservation as it was. A child naming
+  # one stands in its parent's tree.
+  test "a root naming another root as its own is refused, and a root's attempt charges no other root's reservation",
        %{ctx: ctx, auth: auth, root_id: root_id} do
     start_supervised!(
-      {ScriptedWorker, ref: @scripted, script: [{:hold, self()}, %{"content" => []}]}
+      {ScriptedWorker,
+       ref: @scripted, script: [{:hold, self()}, %{"content" => []}, %{"content" => []}]}
     )
 
     actor = Sanctum.Context.actor(ctx)
-
-    task =
-      Task.async(fn ->
-        Opus.run_root(ctx, "#{@scripted}:1.0.0", @call, root_execution_id: root_id)
-      end)
-
+    task = Task.async(fn -> Opus.run_root(ctx, "#{@scripted}:1.0.0", @call, []) end)
     assert_receive {:scripted_probe, runner, execution_id}, 10_000
     stored = Arca.Repo.get!(Arca.Schemas.Execution, execution_id).root_execution_id
     %{attempt: attempt} = Arca.ExecutionAttempts.current(actor, execution_id)
@@ -444,6 +447,36 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
 
     assert {^execution_id, {:error, {:invoke_denied, :foreign_reservation}}, {0, 0}} =
              {stored, taken, reservation(actor, auth)}
+
+    assert_raise ArgumentError, ~r/root_execution_id/, fn ->
+      Opus.run_root(ctx, "#{@scripted}:1.0.0", @call, root_execution_id: root_id)
+    end
+
+    assert [_one] = ScriptedWorker.calls()
+    assert reservation(actor, auth) == {0, 0}
+  end
+
+  # A root has no parent: a root entry whose caller names one, here a
+  # running chain's execution and attempt, is refused before anything is
+  # admitted, so no uncharged child runs under that chain.
+  test "a root naming a parent is refused, admitting nothing under that parent",
+       %{ctx: ctx, root_id: root_id, attempt: attempt} do
+    start_supervised!(
+      {ScriptedWorker, ref: @scripted, script: [%{"content" => []}, %{"content" => []}]}
+    )
+
+    named = [parent_execution_id: root_id, attempt: attempt]
+
+    assert_raise ArgumentError, ~r/parent_execution_id/, fn ->
+      Opus.run_root(ctx, "#{@scripted}:1.0.0", @call, named)
+    end
+
+    assert_raise ArgumentError, ~r/parent_execution_id/, fn ->
+      Opus.start_root(ctx, "#{@scripted}:1.0.0", @call, named)
+    end
+
+    assert ScriptedWorker.calls() == []
+    refute Arca.Repo.get_by(Arca.Schemas.Execution, parent_execution_id: root_id)
   end
 
   test "a child naming another root as its own stands in its parent's tree, its attempt charging no other root's reservation",
