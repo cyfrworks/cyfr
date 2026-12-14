@@ -42,11 +42,14 @@
 {"args":{"include_disabled":false},"name":"include_disabled false","outcome":{"passed":{"include_disabled":false}}}
 ]},
 {"action":"reset","planes":["external"],"tool":"aqua","examples":[
-{"args":{},"name":"base","outcome":{"passed":{}}},
-{"args":{"name":null},"canonical":{"class":"invalid_argument","message":"aqua.reset: the argument name is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"name null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'name' must be a string"}}},
-{"args":{"name":""},"name":"name \"\"","outcome":{"passed":{"name":""}}},
-{"args":{"all":null},"canonical":{"class":"invalid_argument","message":"aqua.reset: the argument all is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"all null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'all' must be a boolean"}}},
-{"args":{"all":false},"name":"all false","outcome":{"passed":{"all":false}}}
+{"args":{"shown":"x"},"name":"base","outcome":{"passed":{"shown":"x"}}},
+{"args":{"name":null,"shown":"x"},"canonical":{"class":"invalid_argument","message":"aqua.reset: the argument name is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"name null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'name' must be a string"}}},
+{"args":{"name":"","shown":"x"},"name":"name \"\"","outcome":{"passed":{"name":"","shown":"x"}}},
+{"args":{"all":null,"shown":"x"},"canonical":{"class":"invalid_argument","message":"aqua.reset: the argument all is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"all null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'all' must be a boolean"}}},
+{"args":{"all":false,"shown":"x"},"name":"all false","outcome":{"passed":{"all":false,"shown":"x"}}},
+{"args":{},"name":"shown absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: shown"}}},
+{"args":{"shown":null},"canonical":{"class":"invalid_argument","message":"aqua.reset: the argument shown is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"shown null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'shown' must be a string"}}},
+{"args":{"shown":""},"name":"shown \"\"","outcome":{"passed":{"shown":""}}}
 ]},
 {"action":"share_offer","planes":["in_chain"],"tool":"aqua","examples":[
 {"args":{"tincture":"x"},"name":"base","outcome":{"passed":{"tincture":"x"}}},
