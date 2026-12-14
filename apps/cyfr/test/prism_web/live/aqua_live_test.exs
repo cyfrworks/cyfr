@@ -2029,6 +2029,53 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(view, "#aqua-restore-result", "aqua/crew/scout.md")
     end
 
+    # The card said "What goes: Nothing", and its press restored a rules
+    # edit made in another tab after it: a reset takes no more than its
+    # card showed, and anything changed since refuses it whole.
+    test "a restore whose card said Nothing keeps a rules edit made after the card",
+         %{conn: conn, ctx: ctx} do
+      actor = Sanctum.Context.actor(ctx)
+      {view, _html} = mount_athanor(conn, "/aqua")
+      view |> element("#aqua-restore button[phx-click=ask_restore_shipped]") |> render_click()
+      assert ask_card(view).sentence =~ "What goes: Nothing."
+
+      {:ok, _} = Arca.Files.write(actor, "aqua/rules.md", "A change after the card.\n")
+      answer_ask(view)
+
+      assert render(view) =~ "changed since you were shown it"
+
+      assert {:ok, %{content: "A change after the card.\n"}} =
+               Arca.Files.read(actor, "aqua/rules.md")
+
+      refute has_element?(view, "#aqua-restore-result")
+    end
+
+    # Remove everything drew what it reverted and not what it kept, and a
+    # named reset said only what it restored.
+    test "a full and a named reset each draw what they reverted and what they kept",
+         %{conn: conn, ctx: ctx} do
+      {:ok, _} = Cyfr.Test.AquaTool.call(ctx, %{"action" => "create", "name" => "scout"})
+      {view, _html} = mount_athanor(conn, "/aqua")
+      view |> element("#aqua-restore button[phx-click=ask_restore_all]") |> render_click()
+      assert ask_card(view).sentence =~ "scout.md is deleted"
+      answer_ask(view)
+      assert has_element?(view, "#aqua-restore-result", "scout.md")
+      assert has_element?(view, "#aqua-restore-result", "Kept (0)")
+
+      {:ok, %{"content_digest" => digest}} = get_agent(ctx, "aqua")
+
+      {:ok, _} =
+        Cyfr.Test.AquaTool.call(ctx, %{
+          "action" => "update",
+          "name" => "aqua",
+          "content" => "Answer in French.",
+          "expected_digest" => digest
+        })
+
+      view |> with_target("#aqua-agents") |> render_click("editor_revert", %{"name" => "aqua"})
+      assert render(view) =~ "Restored to what ships: aqua/aqua.md. Kept: nothing."
+    end
+
     test "a crew member made here is offered the soul's tools and holds none of its own",
          %{conn: conn, ctx: ctx} do
       {:ok, %{"tools" => soul_tools}} = get_agent(ctx, "aqua")
@@ -2221,6 +2268,55 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(view, "#aqua-notes button[phx-value-name=n101]")
       assert has_element?(view, "#aqua-notes button[phx-value-name=n001]")
       refute has_element?(view, "#aqua-notes-more")
+    end
+
+    # A refresh after an unrelated forget moved the open editor's
+    # revision, so a blank save erased a page pinned elsewhere since.
+    test "an open page editor saves against the page it opened with, whatever refreshes under it",
+         %{conn: conn, ctx: ctx} do
+      {:ok, _} = Aqua.Notes.keep(ctx, "plan", "Dinner.")
+      {view, _html} = mount_athanor(conn, "/aqua")
+      view |> with_target("#aqua-notes-section") |> render_click("about_edit", %{})
+
+      {:ok, _} = Aqua.Notes.pin(ctx, "about-you", "Newer text.", [], revision: 0)
+      view |> element("#aqua-notes button[phx-click=ask_note_forget]") |> render_click()
+      answer_ask(view)
+      assert {:error, _} = Aqua.Notes.read(ctx, "plan")
+
+      assert has_element?(view, "#aqua-about-form")
+      view |> form("#aqua-about-form", %{"content" => ""}) |> render_submit()
+      assert {:ok, %{content: "Newer text."}} = Aqua.Notes.pinned(ctx)
+    end
+
+    # An Edit event queued behind the refused read opened a blank editor
+    # over a page that was never read.
+    test "an Edit that arrives after a refused read opens no editor", %{conn: conn, ctx: ctx} do
+      {:ok, _} = Aqua.Notes.pin(ctx, "about-you", "Read me.", [], revision: 0)
+      Arca.Repo.query!("DROP TABLE fenced_documents")
+      {view, _html} = mount_athanor(conn, "/aqua")
+      assert has_element?(view, "#aqua-about-unread")
+      view |> with_target("#aqua-notes-section") |> render_click("about_edit", %{})
+      refute has_element?(view, "#aqua-about-form")
+    end
+
+    # A second Show more read page one again and appended it.
+    test "Show more pressed twice appends the next page once", %{conn: conn, ctx: ctx} do
+      for n <- 1..101, do: {:ok, _} = Aqua.Notes.keep(ctx, "n#{n}", "x")
+      {view, _html} = mount_athanor(conn, "/aqua")
+
+      for _ <- 1..2,
+          do: view |> with_target("#aqua-notes-section") |> render_click("notes_more", %{})
+
+      assert view |> element("#aqua-notes summary") |> render() =~ "(101)"
+      refute has_element?(view, "#aqua-notes-more")
+    end
+
+    # The page's question is the owner's sentence, word for word.
+    test "forgetting a note asks in notes.forget's own sentence", %{conn: conn, ctx: ctx} do
+      {:ok, _} = Aqua.Notes.keep(ctx, "plan", "Dinner.")
+      {view, _html} = mount_athanor(conn, "/aqua")
+      view |> element("#aqua-notes button[phx-click=ask_note_forget]") |> render_click()
+      assert ask_card(view).sentence == Sanctum.Catalog.words("notes.forget").sentence
     end
 
     test "a note write refreshes the drawer", %{conn: conn, ctx: ctx} do

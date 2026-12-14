@@ -953,6 +953,91 @@ defmodule Aqua.Files.ProviderToolTest do
       refute Arca.exists?(actor, ["aqua", "crew", "keeper.md"])
     end
 
+    # A press took whatever stood at the moment of the act, past what its
+    # card showed: the describe answers one fingerprint of what the reset
+    # takes, and a reset carrying it is refused whole once anything in it
+    # was edited, added or removed.
+    test "a reset carrying what it was shown is refused with nothing taken once that changed",
+         %{ctx: ctx} do
+      actor = Sanctum.Context.actor(ctx)
+
+      for {args, change} <- [
+            {%{"all" => false},
+             fn ->
+               :ok = Arca.put(actor, ["aqua", "crew", "keeper.md"], "---\ntitle: K\n---\n")
+             end},
+            {%{"all" => true},
+             fn ->
+               :ok = Arca.put(actor, ["aqua", "crew", "keeper.md"], "---\ntitle: L\n---\n")
+             end},
+            {%{"name" => "aqua"},
+             fn ->
+               :ok = Arca.put(actor, ["aqua", "aqua.md"], "---\ntitle: Aqua\n---\nOther.\n")
+             end}
+          ] do
+        assert {:ok, %{takes: %{"shown" => "sha256:" <> _ = shown}}} =
+                 Sanctum.Catalog.describe(ctx, "aqua.reset", args)
+
+        change.()
+        {:ok, %{files: before}} = Tool.handle("aqua", ctx, %{"action" => "status"})
+
+        assert {:error, {:conflict, said}} =
+                 Tool.handle(
+                   "aqua",
+                   ctx,
+                   Map.merge(args, %{"action" => "reset", "shown" => shown})
+                 ),
+               inspect(args)
+
+        assert said =~ "changed since you were shown it"
+        assert {:ok, %{files: ^before}} = Tool.handle("aqua", ctx, %{"action" => "status"})
+
+        {:ok, %{takes: %{"shown" => again}}} = Sanctum.Catalog.describe(ctx, "aqua.reset", args)
+
+        assert {:ok, %{reset: true}} =
+                 Tool.handle(
+                   "aqua",
+                   ctx,
+                   Map.merge(args, %{"action" => "reset", "shown" => again})
+                 )
+      end
+    end
+
+    # Reset everything deleted the member Aqua runs on and left Aqua
+    # naming it.
+    test "reset everything leaves Aqua on no member it deleted, and its card says so",
+         %{ctx: ctx} do
+      {:ok, _} = Cyfr.Test.AquaTool.call(ctx, %{"action" => "create", "name" => "skipper"})
+
+      {:ok, _} =
+        Cyfr.Test.AquaTool.call(ctx, %{
+          "action" => "update",
+          "name" => "aqua",
+          "member" => "skipper"
+        })
+
+      assert {:ok, %{"member" => "skipper"}} =
+               Cyfr.Test.AquaTool.call(ctx, %{"action" => "get", "name" => "aqua"})
+
+      assert {:ok, %{details: %{"consequences" => goes}}} =
+               Sanctum.Catalog.describe(ctx, "aqua.reset", %{"all" => true})
+
+      assert "Aqua no longer runs on skipper" in goes
+
+      assert {:ok, %{"reverted" => reverted}} =
+               Cyfr.Test.AquaTool.call(ctx, %{"action" => "reset", "all" => true})
+
+      assert "aqua/crew/skipper.md" in reverted
+
+      assert {:ok, %{"member" => nil}} =
+               Cyfr.Test.AquaTool.call(ctx, %{"action" => "get", "name" => "aqua"})
+    end
+
+    test "a named reset describes exactly the unit it restores", %{ctx: ctx} do
+      assert {:ok, %{details: %{"consequences" => ["aqua/aqua.md goes back to what ships"]}}} =
+               Sanctum.Catalog.describe(ctx, "aqua.reset", %{"name" => "aqua"})
+    end
+
     # The command line asks for the name typed before each of these, and
     # every page shows the owner's sentence: each declares what it
     # destroys, and its answer names what it removed.
