@@ -431,7 +431,7 @@ defmodule Compendium.ProviderTest do
     # `{name, version}` or `{name, version, description}`.
     defp registry!(rows) do
       stub = HTTPStub.open()
-      Application.put_env(:cyfr, :registry_url, "127.0.0.1:#{stub.port}")
+      Prima.Test.Env.put_app_env(:cyfr, :registry_url, "127.0.0.1:#{stub.port}")
 
       entries =
         Enum.map(rows, fn row ->
