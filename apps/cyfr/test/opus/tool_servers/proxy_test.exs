@@ -21,6 +21,19 @@ defmodule Opus.ToolServers.ProxyTest do
     end
   end
 
+  # The words of the box that lets a server's tools be called from the
+  # command line, as the MCP servers and Programs pages render it.
+  defp console_box_words do
+    PrismWeb.McpServersLive.reach_fields(%{prefill: %{}})
+    |> Phoenix.HTML.Safe.to_iodata()
+    |> IO.iodata_to_binary()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("label span")
+    |> LazyHTML.text()
+    |> String.split()
+    |> Enum.join(" ")
+  end
+
   # The execution rows that name `reference`: a call's row would name the
   # tool it called.
   defp rows(reference) do
@@ -94,6 +107,11 @@ defmodule Opus.ToolServers.ProxyTest do
                call("chain-only:tool", ctx, %{}, :external)
 
       assert msg =~ "only from inside a chain"
+
+      # It names the box the way the server's page shows it, never a field
+      # of its stored config.
+      assert msg =~ ~s(tick the server's box "#{console_box_words()}".)
+      refute msg =~ ~s("console")
 
       Opus.ToolServers.ServerSupervisor.stop(
         Arca.Test.SuiteBoot.instance(),

@@ -547,7 +547,7 @@ defmodule Sanctum.Catalog do
   @doc false
   # The dispatch gate: enforce the action's access annotation before the
   # handler runs — a declared action on the caller's plane, then auth,
-  # scope, permission and consent through the predicate discovery asks
+  # scope, consent and permission through the predicate discovery asks
   # too (`Sanctum.Visibility.authorize/4`). Handlers keep only the
   # residual checks the annotation cannot express (tenant presence,
   # ownership, definition authority, the domain's finer consent arms).

@@ -485,8 +485,8 @@ defmodule Opus.ToolServers.Proxy do
         {:error,
          {:invalid_argument,
           "Tool '#{remote_tool}' on server '#{server_name}' is reachable " <>
-            "only from inside a chain — set \"console\": true in the " <>
-            "server's config to call it from the console"}}
+            "only from inside a chain. To call it with cyfr call, tick the server's box " <>
+            "\"Its tools may be called from the command line (cyfr call)\"."}}
 
       true ->
         with {:ok, declared} <- declared_for(server, ctx, remote_tool) do

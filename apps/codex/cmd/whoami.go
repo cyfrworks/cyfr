@@ -32,9 +32,9 @@ is configured with, and their athanor.
 Composes the local identity (` + "`session.whoami`" + `) with what this CYFR
 holds at the registry (` + "`registry.whoami`" + `), which asks the registry
 nothing: a token held here may have been revoked there, and a protected
-registry operation reports that when it is made. The two actions are split
-so the auth sliver stays registry-free. A session failure ends the command;
-a registry failure preserves the local identity and adds a warning.`,
+registry operation reports that when it is made. The two are asked apart, so
+a registry failure never hides who you are: a session failure ends the
+command; a registry failure keeps the local identity and adds a warning.`,
 	Example: `  cyfr whoami
   cyfr whoami --json`,
 	RunE: func(cmd *cobra.Command, args []string) error {

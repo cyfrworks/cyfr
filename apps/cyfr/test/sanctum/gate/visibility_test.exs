@@ -465,8 +465,8 @@ defmodule Sanctum.Gate.VisibilityTest do
     do: Visibility.filter_for_context([probe_tool(annotation)], ctx) != []
 
   # The gate's answer, check by check: an action without a declaration, or
-  # outside the caller's plane, is unknown; then auth, scope, permission and
-  # consent, in that order, the first that refuses naming the refusal.
+  # outside the caller's plane, is unknown; then auth, scope, consent and
+  # permission, in that order, the first that refuses naming the refusal.
   defp expected(nil, _ctx), do: {:error, {:unknown_action, "probe.act"}}
 
   defp expected(annotation, ctx) do
@@ -483,14 +483,14 @@ defmodule Sanctum.Gate.VisibilityTest do
       Map.get(annotation, :scope) == :platform and not ctx.platform_admin ->
         {:error, :platform_admin_required}
 
+      refusal = consent_refusal(Map.get(annotation, :consent), ctx, in_chain?) ->
+        {:error, {:consent_class_required, refusal}}
+
       permission != nil and not Context.has_permission?(ctx, permission) ->
         {:error, {:missing_permission, permission}}
 
       true ->
-        case consent_refusal(Map.get(annotation, :consent), ctx, in_chain?) do
-          nil -> :ok
-          refusal -> {:error, {:consent_class_required, refusal}}
-        end
+        :ok
     end
   end
 
@@ -526,7 +526,7 @@ defmodule Sanctum.Gate.VisibilityTest do
   end
 
   describe "one predicate for discovery and the gate" do
-    test "the gate answers every annotation and caller with its first refusing check, in auth, scope, permission, consent order" do
+    test "the gate answers every annotation and caller with its first refusing check, in auth, scope, consent, permission order" do
       callers = synthetic_callers()
 
       differing =

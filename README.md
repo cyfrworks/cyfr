@@ -74,7 +74,7 @@ The app includes the `cyfr` command, so the same commands work in a terminal: Ho
 
 **Set Aqua up.** Aqua, your assistant, runs on a crew member: a brain, such as a coding program on your own plan or a model provider's key, with a model. On the **Aqua** page, **Programs and keys** has a row for each program and key, each with a button for its next step. The free way needs no key and no sign-in: press **Set up** on OpenCode's row, then **Install**, confirm, and let its terminal install it; its own free models then answer, served by OpenCode's service under its terms. No crew member ships: **New crew member** opens the form that makes one, where you choose a brain you connected and its model, then press **Make crew member**. Last, press **Run Aqua on** on that member's row.
 
-**Run a reagent.** `cyfr` calls the CYFR on its own computer, so run it in a terminal there (on a server, its SSH session), with an API key: make one on the **API Keys** page, behind the gear, with its default, **Run tools and read their runs**, then paste it at the first line here:
+**Run a reagent.** `cyfr` calls the CYFR on its own computer, so run it in a terminal there (on a server, its SSH session), with an API key: make one on the **API Keys** page, in the menu at the top left or by the link on **Settings**, with its default, **Run tools and read their runs**, then paste it at the first line here:
 
 ```bash
 read -rs CYFR_TOKEN && export CYFR_TOKEN
@@ -92,7 +92,7 @@ Answer the card **Always** and run it again. The **Compendium** page is one of t
 
 ## Prism
 
-Prism is one screen at CYFR's address: `/` is your canvas, and every page opens over it. Your threads stand in one list on the left, your own and the ones you share with people; the shelf along the bottom holds one button for the one panel, where the thread you picked has its Aqua tab and, shared, its chat tab, and the gear, which opens the pages. Aqua answers in your daily thread, one a day on every device, and writes its work there as cards you answer or dismiss; it answers only once it runs on a crew member (**Set Aqua up**, above). People talk in shared threads, where nothing runs: Aqua reads one only when you ask, and what it reads goes to the provider of its model. The **Aqua** page holds Aqua's soul, its crew and its scrolls. A scroll is a set of written instructions Aqua follows.
+Prism is one screen at CYFR's address: `/` is your canvas, and every page opens over it. Your threads stand in one list on the left, your own and the ones you share with people; the shelf along the bottom holds one button for the one panel, where the thread you picked has its Aqua tab and, shared, its chat tab, and the gear, which opens **Settings**. The menu at the top left opens every page. Aqua answers in your daily thread, one a day on every device, and writes its work there as cards you answer or dismiss; it answers only once it runs on a crew member (**Set Aqua up**, above). People talk in shared threads, where nothing runs: Aqua reads one only when you ask, and what it reads goes to the provider of its model. The **Aqua** page holds Aqua's soul, its crew and its scrolls. A scroll is a set of written instructions Aqua follows.
 
 ## Using Reagents and Tinctures
 

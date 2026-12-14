@@ -3,7 +3,10 @@
 
 package cmd
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // TestGroupCommandOrderCoversEveryCommand checks for missing commands
 // and stale names in each help group.
@@ -42,5 +45,24 @@ func TestGroupCommandOrderCoversEveryCommand(t *testing.T) {
 					group, name)
 			}
 		}
+	}
+}
+
+// TestRootHelpPromisesOnlyWhatExists checks the root help's one sentence
+// of what cyfr manages: there is no vault command, so the vault is reached
+// by cyfr call, which exists.
+func TestRootHelpPromisesOnlyWhatExists(t *testing.T) {
+	if found, _, err := rootCmd.Find([]string{"vault"}); err == nil && found != rootCmd {
+		t.Fatalf("a vault command exists; the root help's sentence names it as cyfr call's")
+	}
+	if strings.Contains(rootCmd.Long, "vault entries") {
+		t.Errorf("the root help promises vault entries, which no command manages:\n%s", rootCmd.Long)
+	}
+	want := "and cyfr call for any other\noperation, the vault's among them."
+	if !strings.Contains(rootCmd.Long, want) {
+		t.Errorf("the root help does not point to cyfr call for the vault:\n%s", rootCmd.Long)
+	}
+	if found, _, err := rootCmd.Find([]string{"call"}); err != nil || found.Name() != "call" {
+		t.Errorf("the root help points to cyfr call, which is not a command: %v", err)
 	}
 }

@@ -278,6 +278,71 @@ defmodule Opus.Programs.SignInTest do
     assert Task.await(task, 10_000) == {:ok, %{name: "claude-code", status: "ready"}}
   end
 
+  # The command line calls with a key, and a brain's program is checked
+  # only for a person at a screen: its list says what the last check
+  # answered, as the Aqua page's Check says it, and its test says where the
+  # check is made instead of calling the program unavailable.
+  test "a key's list says a brain's last check as the Aqua page reads it, and a key's test " <>
+         "of it is told where the check is made, starting nothing",
+       %{fake: fake, ctx: ctx, row: row} do
+    # The person's key, made as the API Keys page makes one, presented as
+    # the command line presents it.
+    {:ok, %{api_key: raw}} =
+      Sanctum.TestContext.create_key(Sanctum.TestContext.issuer!(ctx), %{
+        name: "cli",
+        scope: ["admin"]
+      })
+
+    key = fn ->
+      {:ok, key} =
+        Sanctum.Caller.establish(ctx.instance, {:api_key, raw}, client_ip: "127.0.0.1", via: :mcp)
+
+      key
+    end
+
+    status = fn ->
+      {:ok, %{programs: [listed]} = answer} =
+        Sanctum.Gate.call_external("programs", key.(), %{"action" => "list"})
+
+      held("list", "programs", {:ok, answer})
+      listed.status
+    end
+
+    assert status.() == "not checked"
+
+    assert Sanctum.Gate.call_external("programs", key.(), %{
+             "action" => "test",
+             "name" => row.name
+           }) ==
+             {:error,
+              {:conflict,
+               "CYFR checks claude-code only for a person signed in at a screen, and a key is " <>
+                 "not one: press Check again under Programs and keys on the Aqua page. " <>
+                 "cyfr programs list then says what it answered."}}
+
+    refute_received {:session, "open", _open, _fields}
+
+    # The person's check, as the page's Check again sends it.
+    check = fn reply ->
+      task =
+        Task.async(fn ->
+          Sanctum.Gate.call_external("programs", ctx, %{"action" => "test", "name" => row.name})
+        end)
+
+      assert %{"t" => "check", "id" => id} = driver!(fake, row)
+      say(fake, row, Map.put(reply, "id", id))
+      Task.await(task, 10_000)
+    end
+
+    assert check.(%{"t" => "ready"}) == {:ok, %{name: "claude-code", status: "ready"}}
+    assert status.() == "ready"
+
+    assert {:error, {:conflict, _words}} =
+             check.(%{"t" => "refused", "reason" => "Claude Code did not answer CYFR's check"})
+
+    assert status.() == "check failed"
+  end
+
   # The driver ships in the image of the part that runs programs, and
   # `cyfr update` brings that part and CYFR to one release: a hello of
   # another wire version says which side is behind and what brings it on.

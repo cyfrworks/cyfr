@@ -44,7 +44,8 @@ var rootCmd = &cobra.Command{
 	Short: "CYFR CLI — sandboxed reagents and tinctures for AI agents",
 	Long: `cyfr is the command-line interface for CYFR — a sandboxed runtime
 where AI agents run reagents and open tinctures via MCP. Use cyfr to manage
-entries, vault entries and runs from the terminal or scripts.
+entries and runs from the terminal or scripts, and cyfr call for any other
+operation, the vault's among them.
 
 Exit status: 0 on success; 1 on a failure; 3 when cyfr up, update,
 restore or access started CYFR on this machine only, because

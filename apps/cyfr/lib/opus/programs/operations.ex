@@ -610,7 +610,9 @@ defmodule Opus.Programs.Operations do
            Arg.new("talk", :string, required: true, enum: Definition.talks()),
            Arg.new("home", :string, required: true, example: "scratch"),
            Arg.new("enabled", :boolean, required: true),
-           # `live_status/2`'s word: a terminal program is never connected.
+           # `live_status/2`'s word: a brain's program says its last check
+           # (ready, check failed, not checked), any other terminal program
+           # is never connected.
            Arg.new("status", :string, required: true, example: "disconnected"),
            Arg.new("tool_count", :integer, required: true),
            text_list("vault_refs", required: true),
@@ -1817,6 +1819,16 @@ defmodule Opus.Programs.Operations do
   defp brain_refusal(:not_signed_in, name, _act),
     do: {:conflict, "#{name}'s own account answer does not say it signed in; sign in again."}
 
+  # A brain's program is checked only for a person at a screen
+  # (`Opus.Brain.check/3`); a key's test is told where the check is and
+  # where its answer is read.
+  defp brain_refusal(:not_interactive, name, :check),
+    do:
+      {:conflict,
+       "CYFR checks #{name} only for a person signed in at a screen, and a key is not one: " <>
+         "press Check again under Programs and keys on the Aqua page. " <>
+         "cyfr programs list then says what it answered."}
+
   defp brain_refusal(:busy, name, :check),
     do: {:conflict, "A check of #{name} is under way; wait for its answer."}
 
@@ -2256,11 +2268,21 @@ defmodule Opus.Programs.Operations do
   defp live_status(%{talk: "mcp"} = row, ctx),
     do: Mcp.status(ctx.instance, row.name, ctx.athanor_id)
 
-  defp live_status(_row, _ctx), do: :disconnected
+  # A brain's program stands as its last check answered, read from what is
+  # known of it, as the Aqua page's Check says it (`Opus.Brain.known/3`):
+  # listing asks the program nothing.
+  defp live_status(row, ctx) do
+    if Opus.Brain.brain_row?(row),
+      do: {:checked, Opus.Brain.known(ctx, row.id, row.epoch).checked},
+      else: :disconnected
+  end
 
   defp format_status(:stopped), do: "stopped"
   defp format_status(%{status: status}), do: to_string(status)
   defp format_status(:disconnected), do: "disconnected"
+  defp format_status({:checked, %{ready: true}}), do: "ready"
+  defp format_status({:checked, %{ready: false}}), do: "check failed"
+  defp format_status({:checked, nil}), do: "not checked"
   defp format_status(_), do: "unknown"
 
   defp format_tool_count(%{tool_count: count}), do: count
