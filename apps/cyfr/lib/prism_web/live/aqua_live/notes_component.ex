@@ -69,7 +69,12 @@ defmodule PrismWeb.AquaLive.NotesComponent do
   # same number the tool refuses over.
   # The draft is saved against the page it opened with (`about_base`): a
   # refresh while it is open never moves it, so a save over a page written
-  # since is refused as changed.
+  # since is refused as changed. A page whose read was refused opens no
+  # editor, however the event arrives.
+  def handle_event("about_edit", _params, %{assigns: %{about_unread: unread}} = socket)
+      when is_binary(unread),
+      do: {:noreply, socket}
+
   def handle_event("about_edit", _params, socket) do
     {:noreply,
      socket
