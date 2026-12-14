@@ -661,15 +661,22 @@ defmodule Aqua.PageCallsTest do
     put = put!(ctx, room, @html)
     name = "mine:fern"
 
+    # The change names the version the page read, which the create made.
+    read = fn ->
+      {:ok, %{content_digest: read}} = Aqua.Files.Packs.skill(ctx, name)
+      %{"name" => name, "content" => "Second.", "expected_digest" => read}
+    end
+
     calls = [
-      {"aqua.skill_create", %{"name" => name, "description" => "Water", "content" => "First."}},
-      {"aqua.skill_update", %{"name" => name, "content" => "Second."}},
+      {"aqua.skill_create",
+       fn -> %{"name" => name, "description" => "Water", "content" => "First."} end},
+      {"aqua.skill_update", read},
       {"aqua.skill_file",
-       %{"name" => name, "path" => "skills/fern/extra.md", "content" => "Third."}}
+       fn -> %{"name" => name, "path" => "skills/fern/extra.md", "content" => "Third."} end}
     ]
 
     for {{operation, args}, id} <- Enum.with_index(calls, 1) do
-      action(driver, room, id, operation, args)
+      action(driver, room, id, operation, args.())
       assert {200, %{"ok" => true}} = answered!(id), operation
       settled!(ctx, room)
     end

@@ -2181,8 +2181,10 @@ defmodule Aqua.Loop do
         {nil, %{"kind" => "outside", "name" => call.model_name}}
 
       {:scroll, "ok", {:ok, %{} = answer}} ->
-        %{name: name, body: body, files: files} = scroll_of(answer)
-        {body, %{"kind" => "scroll", "name" => name, "files" => files}}
+        %{name: name, body: body, files: files, revision: revision} = scroll_of(answer)
+
+        {body,
+         %{"kind" => "scroll", "name" => name, "files" => files, "content_digest" => revision}}
 
       {:outside, "ok", _answer} ->
         {nil, %{"kind" => "outside", "name" => call.model_name}}
@@ -2202,7 +2204,8 @@ defmodule Aqua.Loop do
     %{
       name: answer["name"] || "",
       body: answer["content"] || "",
-      files: List.wrap(answer["resources"])
+      files: List.wrap(answer["resources"]),
+      revision: answer["content_digest"]
     }
   end
 

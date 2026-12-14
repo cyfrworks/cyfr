@@ -1411,6 +1411,45 @@ defmodule Aqua.Providers.ThreadTest do
       assert {:ok, %{status: "cancelled"}} = Aqua.Tape.turn(ctx, turn_id)
     end
 
+    # The walk's card named the deleted room's own crew thread and another
+    # room's crew thread that read it alike, "helper-two's thread" (S71):
+    # a crew thread outside the rooms that go is named with its room, so a
+    # person reads that work in another place stops.
+    test "a delete names a reader's crew thread with its room, apart from the room's own",
+         %{ctx: ctx, thread: room} do
+      actor = Sanctum.Context.actor(ctx)
+      {:ok, _owned} = Threads.crew_thread(actor, room.id, "helper-two")
+      {:ok, other} = Threads.daily(actor, Date.add(room.day, -1))
+      {:ok, reader} = Threads.crew_thread(actor, other.id, "helper-two")
+
+      {:ok, %{turn: turn}} =
+        Aqua.Tape.accept(ctx, reader.id, %{
+          message: %{author: ctx.user_id, sent_by: "aqua", content: "Write facts"},
+          turn: %{agent: "helper-two", requested_by: ctx.user_id, model: "scripted-small"}
+        })
+
+      {:ok, turn} =
+        Aqua.Tape.start_turn(ctx, turn, %{
+          grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
+          recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
+        })
+
+      {:ok, _} = Aqua.Tape.join_read(ctx, turn, [room.id], [])
+
+      assert {:ok, %{details: details}} =
+               Sanctum.Catalog.describe(ctx, "thread.delete", %{"thread" => room.id})
+
+      outside = "helper-two's thread in #{other.title}"
+      assert details["goes"] == [room.title, "helper-two's thread"]
+      assert details["forgets"] == [outside]
+      assert details["work"] == "Running in #{outside}, and it stops"
+
+      assert {:ok, %{readers: [%{id: reader_id, name: ^outside}]}} =
+               call(ctx, %{"action" => "deletion", "thread" => room.id})
+
+      assert reader_id == reader.id
+    end
+
     # The card named its readers: a thread that read the one deleted since,
     # its turn already over so no work moved, refuses the press as moved
     # all the same, and nothing of the reader is forgotten.

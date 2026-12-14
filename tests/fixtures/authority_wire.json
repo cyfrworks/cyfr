@@ -1,5 +1,5 @@
 {
-  "comment": "The vectors pinning the authority a runner reads from its assignment: Prima.Authority.from_wire/1 of `authority`, the map an assignment carries (Prima.Authority.to_wire/1 with every nil member omitted), and what a reader takes from it, the limits governing the execution (Prima.Limits.to_map/1 of Prima.Authority.limits/1: its bound node's, or the zero limits unbound). Each `refused` authority is one from_wire/1 refuses in a part a runner reads: the cursor or the bound node's limits. Generated with Prima's constructors (Prima.Authority.root/3 and its child constructors over a parsed Prima.Authority.Blob). Read by apps/prima/test/prima/authority_test.exs and by the Rust runner's crate. The worker service reads an authority's cursor, its bound node's limits and its resources' egress, and refuses what Prima refuses there. durations are texts read as Prima.Limits.parse_duration/1 reads them, to their milliseconds or null: ms, s, m and h tried in that order and exactly one taken off, or a bare integer of seconds, an integer being an optional sign and ASCII digits of any size. egress are authorities whose resources' egress varies, each read as from_wire/1 reads it to its four lists (an absent or null list none), or null for one it refuses. A duration marked go is one outside an int64 of milliseconds, -2^63 to 2^63 - 1, which Prima reads and Go does not hold: go's ms, null, is the Go reader's answer, each side's test asserting its own. A bound cursor's members besides bound are read past, on either side. ceiling is the platform's hard ceiling, Prima.Limits.Ceiling.lowered/1 of no override: no run's timeout passes its timeout, which bounds how long a worker service watches a subtree it assigned.",
+  "comment": "The vectors pinning the authority a runner reads from its assignment: Prima.Authority.from_wire/1 of `authority`, the map an assignment carries (Prima.Authority.to_wire/1 with every nil member omitted), and what a reader takes from it, the limits governing the execution (Prima.Limits.to_map/1 of Prima.Authority.limits/1: its bound node's, or the zero limits unbound). Each `refused` authority is one from_wire/1 refuses in a part a runner reads: the cursor or the bound node's limits. Generated with Prima's constructors (Prima.Authority.root/3 and its child constructors over a parsed Prima.Authority.Blob). Read by apps/prima/test/prima/authority_test.exs and by the Rust runner's crate. The worker service reads an authority's cursor, its bound node's limits and its resources' egress, and refuses what Prima refuses there. durations are texts read as Prima.Limits.parse_duration/1 reads them, to their milliseconds or null: ms, s, m and h tried in that order and exactly one taken off, or a bare integer of seconds, an integer being an optional sign and ASCII digits of any size. egress are authorities whose resources' egress varies, each read as from_wire/1 reads it to its four lists (an absent or null list none), or null for one it refuses. A duration marked go is one outside an int64 of milliseconds, -2^63 to 2^63 - 1, which Prima reads and Go does not hold: go's ms, null, is the Go reader's answer, each side's test asserting its own. ceiling is the platform's hard ceiling, Prima.Limits.Ceiling.lowered/1 of no override: no run's timeout passes its timeout, which bounds how long a worker service watches a subtree it assigned.",
   "version": 1,
   "read": [
     {
@@ -803,6 +803,85 @@
         "chain": [
           "r:local.daily-report"
         ],
+        "depth": 0,
+        "policy": {
+          "canonical": "jcs-1",
+          "nodes": {
+            "r:supabase.com.database": {
+              "edges": {},
+              "limits": {
+                "max_concurrent_tasks": 4,
+                "max_memory_bytes": 33554432,
+                "max_request_size": 524288,
+                "max_response_size": 2097152,
+                "rate_limit": {
+                  "requests": 20,
+                  "window": "10s"
+                },
+                "timeout": "45s"
+              }
+            },
+            "r:local.daily-report": {
+              "edges": {
+                "@ingress": {
+                  "egress": {
+                    "domains": [
+                      "prod.supabase.co"
+                    ],
+                    "methods": [],
+                    "private_ips": [],
+                    "schemes": [
+                      "https"
+                    ]
+                  }
+                }
+              },
+              "limits": {
+                "max_concurrent_tasks": 30,
+                "max_memory_bytes": 67108864,
+                "max_request_size": 1048576,
+                "max_response_size": 5242880,
+                "rate_limit": {
+                  "requests": 100,
+                  "window": "1m"
+                },
+                "timeout": "15m"
+              }
+            }
+          }
+        },
+        "resources": {
+          "egress": {
+            "domains": [
+              "prod.supabase.co"
+            ],
+            "methods": [],
+            "private_ips": [],
+            "schemes": [
+              "https"
+            ]
+          }
+        },
+        "source_ref": "r:local.daily-report"
+      }
+    },
+    {
+      "why": "a cursor of another shape: a bound with a member more than its node",
+      "authority": {
+        "activation": {
+          "r:supabase.com.database": "sha256:act-callee",
+          "r:local.daily-report": "sha256:act-caller"
+        },
+        "budget": {
+          "id": "bgt_AAAAAAAAAAHKmY6r"
+        },
+        "chain": [
+          "r:local.daily-report"
+        ],
+        "cursor": {
+          "bound": "r:local.daily-report",
+          "note": "example"
+        },
         "depth": 0,
         "policy": {
           "canonical": "jcs-1",
@@ -2779,95 +2858,6 @@
       },
       "egress": null,
       "why": "a member no egress has"
-    },
-    {
-      "why": "a bound cursor with a member more than its node, read past",
-      "authority": {
-        "activation": {
-          "r:supabase.com.database": "sha256:act-callee",
-          "r:local.daily-report": "sha256:act-caller"
-        },
-        "budget": {
-          "id": "bgt_AAAAAAAAAAHKmY6r"
-        },
-        "chain": [
-          "r:local.daily-report"
-        ],
-        "cursor": {
-          "bound": "r:local.daily-report",
-          "note": "example"
-        },
-        "depth": 0,
-        "policy": {
-          "canonical": "jcs-1",
-          "nodes": {
-            "r:supabase.com.database": {
-              "edges": {},
-              "limits": {
-                "max_concurrent_tasks": 4,
-                "max_memory_bytes": 33554432,
-                "max_request_size": 524288,
-                "max_response_size": 2097152,
-                "rate_limit": {
-                  "requests": 20,
-                  "window": "10s"
-                },
-                "timeout": "45s"
-              }
-            },
-            "r:local.daily-report": {
-              "edges": {
-                "@ingress": {
-                  "egress": {
-                    "domains": [
-                      "prod.supabase.co"
-                    ],
-                    "methods": [],
-                    "private_ips": [],
-                    "schemes": [
-                      "https"
-                    ]
-                  }
-                }
-              },
-              "limits": {
-                "max_concurrent_tasks": 30,
-                "max_memory_bytes": 67108864,
-                "max_request_size": 1048576,
-                "max_response_size": 5242880,
-                "rate_limit": {
-                  "requests": 100,
-                  "window": "1m"
-                },
-                "timeout": "15m"
-              }
-            }
-          }
-        },
-        "resources": {
-          "egress": {
-            "domains": [
-              "prod.supabase.co"
-            ],
-            "methods": [],
-            "private_ips": [],
-            "schemes": [
-              "https"
-            ]
-          }
-        },
-        "source_ref": "r:local.daily-report"
-      },
-      "egress": {
-        "domains": [
-          "prod.supabase.co"
-        ],
-        "methods": [],
-        "schemes": [
-          "https"
-        ],
-        "private_ips": []
-      }
     }
   ],
   "ceiling": {
