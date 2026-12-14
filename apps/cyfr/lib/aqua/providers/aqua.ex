@@ -144,9 +144,9 @@ defmodule Aqua.Providers.Aqua do
               ],
               "A documentation guide, named by its name"
             ),
-            answer("crew", crew_fields(), "A crew member, which has no prompt"),
+            answer(AquaAgent.crew_type(), crew_fields(), "A crew member, which has no prompt"),
             answer(
-              "soul",
+              AquaAgent.soul_type(),
               crew_fields() ++
                 [
                   field("content", :string, description: "The soul's prompt in markdown"),
