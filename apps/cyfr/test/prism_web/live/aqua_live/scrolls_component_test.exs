@@ -445,8 +445,14 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
       assert view |> element("#aqua-scroll-open pre") |> render() =~ "Climb highest."
       assert note(view) == @changed
       # The fields stand where they stood, with what they held: the page
-      # patched while the person types keeps the same fields.
+      # patched while the person types keeps the same fields, and what is
+      # typed in them is the browser's to keep, in the field the cursor is
+      # not in too (the LiveView client leaves an ignored element alone).
       assert editor_fields(view) == fields
+
+      for field <- ["input[name=description]", "textarea[name=content]"] do
+        assert has_element?(view, ~s(#aqua-scroll-editor #{field}[phx-update="ignore"]))
+      end
 
       # As the note says: refused, and the form then shows the scroll.
       view

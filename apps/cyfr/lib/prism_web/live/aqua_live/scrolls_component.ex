@@ -473,6 +473,12 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
       revision: scroll.content_digest
     }
 
+  # What an Edit's fields are keyed by: the scroll and the version it
+  # saves against, so the fields are new ones whenever the Edit shows
+  # something read again.
+  defp field_key(editor),
+    do: :erlang.phash2({editor.pack, editor.scroll, editor[:revision]})
+
   # The scroll changed after the editor opened: the editor shows the
   # scroll its save names, as that name now resolves (an earlier scroll of
   # the name may have been added since), and says so; one that can no
@@ -888,11 +894,16 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
             <span :if={@editor.pack && @editor.scroll == nil} class="block text-[11px] text-gray-500">
               A new scroll in {@editor.pack}
             </span>
-            <%!-- The fields keep their ids and places whatever is said
-                  after them, so a page patched while the person types
-                  keeps the same fields and what is in them. --%>
+            <%!-- What the person types is the fields' own: a patch of this
+                  section while the Edit is open leaves both as they are
+                  (`phx-update="ignore"`), the one the cursor is not in too.
+                  Their ids change with the scroll and the version the Edit
+                  saves against, so an Edit opened again, on another scroll
+                  or on a scroll read again after a refused save, shows what
+                  was read. --%>
             <input
-              id="aqua-scroll-editor-description"
+              id={"aqua-scroll-editor-description-#{field_key(@editor)}"}
+              phx-update="ignore"
               type="text"
               name="description"
               value={@editor.description}
@@ -901,7 +912,8 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
               class="w-full rounded border border-gray-700 bg-gray-900 px-2 py-1 text-xs text-gray-200 placeholder-gray-600 focus:border-blue-500"
             />
             <textarea
-              id="aqua-scroll-editor-content"
+              id={"aqua-scroll-editor-content-#{field_key(@editor)}"}
+              phx-update="ignore"
               name="content"
               rows="10"
               required
