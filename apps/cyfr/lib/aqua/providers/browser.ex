@@ -331,12 +331,14 @@ defmodule Aqua.Providers.Browser do
 
   defp action("status", ctx, args) do
     with {:ok, _who} <- person_or_turn(ctx, args),
-         {:ok, on} <- Aqua.BrowserSetting.allowed?(ctx) |> unavailable() do
+         {:ok, on} <- Aqua.BrowserSetting.allowed?(ctx) |> unavailable(),
+         {:ok, browser} <- added(ctx, :person),
+         {:ok, apart} <- added(ctx, :apart) do
       {:ok,
        %{
          on: on,
-         browser: added(ctx, :person),
-         apart: added(ctx, :apart),
+         browser: browser,
+         apart: apart,
          running: Opus.Browser.running?(ctx.instance, ctx.athanor_id, ctx.user_id)
        }}
     end
@@ -397,13 +399,15 @@ defmodule Aqua.Providers.Browser do
 
   # Whether the row of Aqua's browser `chrome` is added, in the words
   # `status` answers: a turn reads them as words, and the Aqua page by
-  # these values.
+  # these values. A program list that could not be read is said as that,
+  # never as one of these.
   defp added(ctx, chrome) do
     case Opus.Browser.row(ctx.instance, ctx.athanor_id, chrome) do
-      {:ok, _row} -> "added"
-      {:error, :not_added} -> "not added"
-      {:error, :disabled} -> "turned off in Programs"
-      {:error, _other} -> "named for another program"
+      {:ok, _row} -> {:ok, "added"}
+      {:error, :not_added} -> {:ok, "not added"}
+      {:error, :disabled} -> {:ok, "turned off in Programs"}
+      {:error, :not_browser} -> {:ok, "named for another program"}
+      {:error, _unread} -> {:error, {:unavailable, "The program list"}}
     end
   end
 

@@ -2880,6 +2880,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
                       setting: @browser[:on] == true,
                       event: "browser_set",
                       missing: browser_missing(@browser),
+                      none_added: none_added?(@browser),
                       link: browser_link(@athanor, @browser)
                     }
                   }
@@ -3134,11 +3135,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         >
           Ask again
         </button>
-        <%!-- While Aqua's browser is missing, the header's one control is
-              the link that puts it right: a switch beside it would say On
-              for a browser no turn can use. --%>
+        <%!-- While neither browser the setting governs is added, the
+              header's one control is the link that adds one: a switch
+              beside it would say On for a browser no turn can use. --%>
         <button
-          :if={is_nil(@switch[:missing])}
+          :if={not (@switch[:none_added] == true)}
           id={"aqua-group-" <> @group.id <> "-switch"}
           type="button"
           role="switch"
@@ -3191,6 +3192,10 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     do: "its name is another program's"
 
   defp browser_missing(_ready), do: nil
+
+  # Whether neither of Aqua's browsers, the person's or the second, is
+  # added: the setting then governs none.
+  defp none_added?(browser), do: browser[:browser] != "added" and browser[:apart] != "added"
 
   defp browser_link(nil, _browser), do: nil
 

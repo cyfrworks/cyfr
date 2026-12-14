@@ -1005,6 +1005,72 @@ defmodule PrismWeb.ProgramsLiveTest do
 
   # The ask and the answer are the owner's: the reset's declared words,
   # filled with the program's name, and what it says it emptied.
+  @tag :astra
+  test "S26 resetting the browser profile does not mention uninstalling OpenCode",
+       %{conn: conn, athanor: athanor} do
+    controller!()
+
+    {:ok, _} =
+      Arca.ProgramStorage.insert(ctx(athanor), %{
+        cap: 0,
+        name: "aqua-browser",
+        talk: "browser",
+        home: "kept",
+        command: "cyfr-browser",
+        env: %{}
+      })
+
+    {view, _} = mount_athanor(conn, "/programs", athanor)
+    settings!(view, "aqua-browser")
+    view |> element(~s([data-test="reset-folder"])) |> render_click()
+    card = ask_card(view)
+    assert card.title == "Empty the folder of aqua-browser?"
+    refute card.sentence =~ "OpenCode"
+    refute card.sentence =~ "Set up installs it again"
+  end
+
+  @tag :astra
+  test "S26 resetting the shipped OpenCode warns that the program goes too",
+       %{conn: conn, athanor: athanor} do
+    controller!()
+
+    {:ok, _} =
+      Arca.ProgramStorage.insert(ctx(athanor), %{
+        cap: 0,
+        name: "opencode",
+        talk: "brain",
+        home: "kept",
+        command: Opus.Programs.Definition.brain("opencode").command,
+        env: %{}
+      })
+
+    {view, _} = mount_athanor(conn, "/programs", athanor)
+    settings!(view, "opencode")
+    view |> element(~s([data-test="reset-folder"])) |> render_click()
+    assert ask_card(view).sentence =~ "OpenCode"
+  end
+
+  @tag :astra
+  test "S56 the folder limit in the definition keeps the size the person chose" do
+    change = fn mib ->
+      {:ok, columns} =
+        Opus.Programs.Definition.validate_row(%{
+          "talk" => "terminal",
+          "home" => "kept",
+          "home_max_bytes" => mib * 1_048_576
+        })
+
+      row = Map.merge(columns, %{id: "new", enabled: true, command: "echo hello", env: %{}})
+      {:ok, change} = Opus.Programs.Operations.definition_change("programs.create", "hello", row)
+      change
+    end
+
+    small = change.(2048)
+    large = change.(2080)
+    refute small.arguments == large.arguments
+    refute small.details == large.details
+  end
+
   test "Reset folder empties the program's own folder, in the owner's words",
        %{conn: conn, athanor: athanor} do
     controller!()
@@ -1019,8 +1085,7 @@ defmodule PrismWeb.ProgramsLiveTest do
              title: "Empty the folder of claude?",
              sentence:
                "Its sessions end, and its sign-in and everything it kept in its folder are " <>
-                 "removed for good: a program installed in its folder, as OpenCode is, goes " <>
-                 "too, and Set up installs it again.",
+                 "removed for good.",
              label: "Empty folder"
            }
 
@@ -1375,8 +1440,7 @@ defmodule PrismWeb.ProgramsLiveTest do
                title: "Empty the folder of claude-code?",
                sentence:
                  "Its sessions end, and its sign-in and everything it kept in its folder are " <>
-                   "removed for good: a program installed in its folder, as OpenCode is, goes " <>
-                   "too, and Set up installs it again.",
+                   "removed for good.",
                label: "Empty folder"
              }
 
@@ -1673,7 +1737,7 @@ defmodule PrismWeb.ProgramsLiveTest do
                  "talk" => "brain",
                  "folder" => "new",
                  "hosts" => "every public host",
-                 "home_max_bytes" => "2.0 GB",
+                 "home_max_bytes" => "2.0 GB (2048 MiB)",
                  "environment" => "none"
                } = details
            } = asked(user, athanor, "programs.create")
@@ -1723,7 +1787,7 @@ defmodule PrismWeb.ProgramsLiveTest do
                  "talk" => "browser",
                  "folder" => "new",
                  "hosts" => "every public host",
-                 "home_max_bytes" => "2.0 GB",
+                 "home_max_bytes" => "2.0 GB (2048 MiB)",
                  "environment" => "none"
                } = details
            } = asked(user, athanor, "programs.create")
@@ -2102,7 +2166,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     view |> form("form#add-program", %{"disk_mib" => "1024"}) |> render_submit()
     answered(view)
 
-    assert %{"details" => %{"home_max_bytes" => "1.0 GB"} = details} =
+    assert %{"details" => %{"home_max_bytes" => "1.0 GB (1024 MiB)"} = details} =
              asked(user, athanor, "programs.update")
 
     refute Map.has_key?(details, "grants_asking_again")

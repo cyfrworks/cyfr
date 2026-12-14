@@ -2508,7 +2508,7 @@ defmodule Aqua.Files.Packs do
     files = pack_files(entries, candidate)
     unit = AquaPath.pack_dir(sheet.name)
 
-    Arca.Overlay.edit_unit(actor, unit, fn current ->
+    edit_pack(actor, unit, fn current ->
       held =
         case current && record_of(current) do
           nil -> nil

@@ -450,11 +450,13 @@ defmodule PrismWeb.AquaLive do
   end
 
   # A pack of scrolls changed, a scroll Aqua wrote among them: the Scrolls
-  # group reads them again.
+  # group hears it (`ScrollsComponent`). Packs are no part of `aqua.status`,
+  # so nothing else is read again.
   def handle_info(%Cyfr.Bus.PacksChanged{}, socket) do
-    if socket.assigns.loading,
-      do: {:noreply, socket},
-      else: {:noreply, load_section(socket, :skills)}
+    unless socket.assigns.loading,
+      do: send_update(ScrollsComponent, id: "aqua-scrolls-section", heard: true)
+
+    {:noreply, socket}
   end
 
   def handle_info({:refresh, section}, socket) when section in @sections do

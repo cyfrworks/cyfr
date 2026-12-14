@@ -176,14 +176,15 @@ defmodule Aqua.Files.Template do
   @doc """
   Reset the soul, the rules file and the crew to what ships: every edited
   copy of a shipped one (edited as `status/1` reads it) is restored to
-  what ships, and every
+  what ships (Aqua's own file: its prompt, the person's choices in it
+  kept), and every
   shipped one the athanor does not hold is copied in. The packs of
   `aqua/scrolls/` are no part of it: `cyfr` follows CYFR's release (`Aqua.Files.Packs`), and
   every other pack is the person's. With `all` false athanor-made agents
   are KEPT and reported, the crew member Aqua runs on among them; with
   `all` true they are deleted too, so the tree is exactly the shipped
-  set, and Aqua's own file, when it runs on a member that goes, goes
-  back to what ships with them, so no deleted member is left named.
+  set, and Aqua's own file, when it runs on a member that goes, names
+  none, so no deleted member is left named.
   Either way the template's presence is checked before anything
   changes: a broken install refuses rather than destroys. What it does is
   what `plan/2` reads for the same `all`: one resolve for both.
@@ -349,9 +350,9 @@ defmodule Aqua.Files.Template do
   defp step(_ctx, _unit, :absent, _all?), do: {:ok, nil}
 
   @doc """
-  Restore one shipped unit — the soul or a crew member — to the
-  shipped bytes, whatever the athanor wrote into its copy; a shipped unit
-  the athanor lacks is copied in. `{:error, :not_a_copy}` when the
+  Restore one shipped unit — the soul or a crew member — to what ships,
+  as a reset does (Aqua's own file: its prompt, the person's choices
+  kept); a shipped unit the athanor lacks is copied in. `{:error, :not_a_copy}` when the
   athanor made the unit itself, `{:error, :not_found}` when neither the
   athanor nor the seed has it: `restorable/2`'s reading, which it acts on.
   `shown` is `restore_plan/2`'s fingerprint, compared as `reset/3`
@@ -362,8 +363,13 @@ defmodule Aqua.Files.Template do
           :ok | {:error, :not_a_copy | :not_found | :changed | term()}
   def restore(%Context{} = ctx, unit, shown) when is_binary(shown) do
     with :ok <- restorable(ctx, unit),
-         :ok <- as_shown(ctx, [{unit, :restore}], shown),
-         do: Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), unit)
+         :ok <- as_shown(ctx, [{unit, :restore}], shown) do
+      # A copy held goes back as a reset's does; one not held is copied in.
+      case revert(ctx, unit, false) do
+        {:error, :not_found} -> Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), unit)
+        reverted -> reverted
+      end
+    end
   end
 
   @doc """
@@ -416,30 +422,31 @@ defmodule Aqua.Files.Template do
   defp outcome(:ok), do: :reverted
   defp outcome({:error, _} = error), do: error
 
-  # An edited copy back to what ships. Aqua's own file keeps the crew
-  # member it runs on, the athanor's choice as the crew is, read and
-  # written in one update: the shipped file with the `member` its copy
-  # names, none when the copy names none or does not parse.
-  defp revert(ctx, unit, false) do
+  # An edited copy back to what ships. Aqua's own file is edited by its
+  # prompt alone (`edited?/2`): its prompt goes back to what ships and the
+  # person's choices in it stay, what Aqua may use among them, read and
+  # written in one update. The crew member it runs on stays too, but with
+  # `all`, which deletes every member the athanor made and names none. A
+  # copy that does not parse goes back whole.
+  defp revert(ctx, unit, all?) do
     if unit == AquaPath.soul_file() do
       with {:ok, shipped} <- seed_soul(Sanctum.system_context(ctx.instance)) do
-        Arca.Overlay.update(Sanctum.Context.actor(ctx), unit, &seated(&1, shipped))
+        Arca.Overlay.update(Sanctum.Context.actor(ctx), unit, &prompt_shipped(&1, shipped, all?))
       end
     else
       Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), unit)
     end
   end
 
-  defp revert(ctx, unit, true), do: Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), unit)
+  defp prompt_shipped(held, shipped, all?) do
+    case AquaAgent.parse(AquaPath.soul_name(), held) do
+      {:ok, soul} ->
+        member = if all?, do: shipped.member, else: soul.member
+        {:ok, AquaAgent.serialize(%{soul | prompt: shipped.prompt, member: member})}
 
-  defp seated(held, shipped) do
-    member =
-      case AquaAgent.parse(AquaPath.soul_name(), held) do
-        {:ok, %{member: member}} -> member
-        {:error, _unparsed} -> nil
-      end
-
-    {:ok, AquaAgent.serialize(%{shipped | member: member})}
+      {:error, _unparsed} ->
+        {:ok, AquaAgent.serialize(shipped)}
+    end
   end
 
   # The seed's soul and crew, parsed with the same format module the
