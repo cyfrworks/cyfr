@@ -77,9 +77,9 @@
 #            set: its file is not fresh, so the boot checks it. The copy
 #            must pass the schema fingerprint
 #            (`Arca.SchemaFingerprint.verify!/0`) and the keyring
-#            fingerprint its boot checks, and serve the tincture to the
-#            person's session and the thread to their API key over /mcp,
-#            which the copy still honours:
+#            fingerprint its boot checks, serve the tincture and the
+#            thread to the person's session and admit their API key at
+#            /mcp, which the copy still honours:
 #            an undeclared restore keeps the backup's authority, the stated
 #            limit. Before the stop, the person's namespace, once recorded,
 #            is cached for its shipped lifetime with the test seam's key set
@@ -721,8 +721,9 @@ athanor_id="$(field "$person" athanor_id)"
 echo "the CYFR holds backup-proof, $thread_id, the vault entry restore-proof and a standing allow"
 
 # The tincture page as the person's session opens it, under an asset
-# credential minted from that session on the cell `$2`, and the thread's
-# events over /mcp, as the person's client replays them under their key.
+# credential minted from that session on the cell `$2`, the thread's
+# events as the console replays them for the person, and the person's key
+# over /mcp, which lists itself.
 serves() {
   local what="$1" cell="$2"
   local page status tincture_path
@@ -741,27 +742,43 @@ serves() {
     *) fail "$what: the page under its asset credential answered without the tincture's page" ;;
   esac
 
-  local body answer
-  body="$(printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"thread","arguments":{"action":"events","thread":"%s"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"release-boot","version":"0"},"io.modelcontextprotocol/clientCapabilities":{}}}}' "$thread_id")"
-  answer="$(curl -fsS -m 30 -X POST "http://127.0.0.1:$PORT/mcp" \
-    -H "authorization: Bearer $key" -H 'content-type: application/json' \
-    -H 'accept: application/json, text/event-stream' -H 'mcp-protocol-version: 2026-07-28' \
-    -H 'mcp-method: tools/call' -H 'mcp-name: thread' -d "$body")" ||
-    fail "$what: the thread was not served over /mcp"
+  local answer
+  answer="$(server_fixture "$cell" console "$token" thread "{\"action\":\"events\",\"thread\":\"$thread_id\"}")" ||
+    fail "$what: the thread was not served on the console"
   # The replay from the start: the thread's one message, and the cursor
   # at its seq.
   if printf '%s' "$answer" | python3 -c '
 import json, sys
-result = json.load(sys.stdin)["result"]
-events = json.loads(result["content"][0]["text"])
+events = json.load(sys.stdin)["ok"]
 messages = events["messages"]
-sys.exit(0 if not result["isError"] and events["thread"] == sys.argv[1]
+sys.exit(0 if events["thread"] == sys.argv[1]
          and [m["content"] for m in messages] == ["the backup proof thread"]
          and events["cursor"] == messages[-1]["seq"] else 1)' "$thread_id"; then
-    echo "$what: thread.events -> the thread's message"
+    echo "$what: thread.events on the console -> the thread's message"
   else
     fail "$what: thread.events answered without the message: $answer"
   fi
+
+  # The person's key over /mcp: it lists itself.
+  status="$(mcp_status)" || fail "$what: /mcp did not answer"
+  [ "$status" = 200 ] && python3 -c '
+import json, sys
+result = json.load(open(sys.argv[1]))["result"]
+keys = json.loads(result["content"][0]["text"])["keys"]
+sys.exit(0 if not result["isError"] and "release-boot" in [k["name"] for k in keys] else 1)' "$WORK/mcp" ||
+    fail "$what: key.list under the person's key answered $status $(head -c 300 "$WORK/mcp")"
+  echo "$what: key.list over /mcp under the person's key -> the key itself"
+}
+
+# What `$1` answers to the person's key over /mcp: the HTTP status of a
+# `key.list` call, its body in $WORK/mcp.
+mcp_status() {
+  local body
+  body='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"key","arguments":{"action":"list"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"release-boot","version":"0"},"io.modelcontextprotocol/clientCapabilities":{}}}}'
+  curl -sS -m 30 -o "$WORK/mcp" -w '%{http_code}' -X POST "http://127.0.0.1:$PORT/mcp" \
+    -H "authorization: Bearer $key" -H 'content-type: application/json' \
+    -H 'accept: application/json, text/event-stream' -H 'mcp-protocol-version: 2026-07-28' \
+    -H 'mcp-method: tools/call' -H 'mcp-name: key' -d "$body"
 }
 serves "the CYFR" "$ORIGIN"
 
@@ -821,17 +838,6 @@ server_stop
 # ---------------------------------------------------------------------------
 # Case 5: the same backup, declared restored
 # ---------------------------------------------------------------------------
-
-# What `$1` answers to the person's pre-backup key over /mcp: the HTTP
-# status of a `thread.events` call.
-mcp_status() {
-  local body
-  body="$(printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"thread","arguments":{"action":"events","thread":"%s"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"release-boot","version":"0"},"io.modelcontextprotocol/clientCapabilities":{}}}}' "$thread_id")"
-  curl -sS -m 30 -o "$WORK/mcp" -w '%{http_code}' -X POST "http://127.0.0.1:$PORT/mcp" \
-    -H "authorization: Bearer $key" -H 'content-type: application/json' \
-    -H 'accept: application/json, text/event-stream' -H 'mcp-protocol-version: 2026-07-28' \
-    -H 'mcp-method: tools/call' -H 'mcp-name: thread' -d "$body"
-}
 
 step "the copy, stopped, declared restored as cyfr restore declares one"
 # The restore id of the copy's one CYFR, read from the declaration's lines
