@@ -18,6 +18,7 @@ defmodule Emissary.MCP.ToolPermissionGatesTest do
       athanor_id: "ath_test",
       scope: :athanor,
       permissions: [:execute, :storage_read, :storage_write],
+      auth_method: :session,
       authenticated: true,
       via: :screen
     )
@@ -39,6 +40,39 @@ defmodule Emissary.MCP.ToolPermissionGatesTest do
         assert reason == {:missing_permission, :admin},
                "expected admin denial for #{action}, got: #{inspect(reason)}"
       end
+    end
+
+    # A key cannot connect a server whatever its scopes, since connecting
+    # needs a person signed in: its refusal says that, and sends no one to
+    # recreate the key with a scope that would not help.
+    test "a key without admin is told connecting needs a person signed in, not a scope to add" do
+      key = %{execute_only_ctx() | auth_method: :api_key}
+
+      assert {:error, %Prima.Refusal{stage: :admission, reason: reason}} =
+               Sanctum.Gate.call_external("connections", key, %{
+                 "action" => "create",
+                 "name" => "some-connection",
+                 "url" => "https://example.com/mcp"
+               })
+
+      assert reason == {:consent_class_required, {:surface_not_permitted, :api_key}}
+
+      assert Sanctum.Refusals.classify(reason, :api_key).message ==
+               "Only a person signed in to CYFR can do this; an API key cannot."
+    end
+
+    # One sentence answers a key at every act only a person makes, a read
+    # among them: it promises no change.
+    test "a key reading what the files tool offers is told the read needs a person signed in" do
+      key = %{execute_only_ctx() | auth_method: :api_key}
+
+      assert {:error, %Prima.Refusal{stage: :admission, reason: reason}} =
+               Sanctum.Gate.call_external("file", key, %{"action" => "offers"})
+
+      assert reason == {:consent_class_required, {:surface_not_permitted, :api_key}}
+
+      assert Sanctum.Refusals.classify(reason, :api_key).message ==
+               "Only a person signed in to CYFR can do this; an API key cannot."
     end
 
     test "the listing stays open to authenticated callers" do

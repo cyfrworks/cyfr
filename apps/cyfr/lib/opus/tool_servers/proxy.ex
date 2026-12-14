@@ -481,12 +481,13 @@ defmodule Opus.ToolServers.Proxy do
       not server.enabled ->
         {:error, {:invalid_argument, "Server '#{server_name}' is disabled"}}
 
+      # The server's setting alone: the tool's patterns are judged after it,
+      # so nothing is said of the tool.
       plane == :external and not console_reachable?(server) ->
         {:error,
          {:invalid_argument,
-          "Tool '#{remote_tool}' on server '#{server_name}' is reachable " <>
-            "only from inside a chain — set \"console\": true in the " <>
-            "server's config to call it from the console"}}
+          "Server '#{server_name}' takes no calls from outside a chain: its box " <>
+            "\"Its tools may be called from the command line (cyfr call)\" is not ticked."}}
 
       true ->
         with {:ok, declared} <- declared_for(server, ctx, remote_tool) do
