@@ -7,8 +7,7 @@ defmodule Opus do
 
   A run's input is its call document (`Prima.Call`): the canonical name of
   the function it calls and that function's args, in every entry point
-  below, an in-chain child's included, and so is a `:retained_input`. A
-  completed run answers its output, the reagent's result in its JSON
+  below, an in-chain child's included. A completed run answers its output, the reagent's result in its JSON
   form, whatever case it holds (`Opus.Close.complete/3`); only CYFR's own
   error fails it.
 
@@ -88,7 +87,7 @@ defmodule Opus do
   # names another's (an execution id, a parent and its attempt, a step, an
   # occurrence, a share's use) is checked by the store in the admitting
   # transaction.
-  @root_opts ~w(aqua caller class connection execution_id occurrence_id read_threads retained_input retention_class schedule_id step turn_id verify)a
+  @root_opts ~w(aqua caller class connection execution_id occurrence_id read_threads retention_class schedule_id step turn_id verify)a
   @root_edge_opts ~w(caller execution_id share_use)a
   @admit_child_opts ~w(activation_digest attempt boot_id child_key connection ctx declared_needs parent_deadline parent_execution_id runner service_id worker)a
 
@@ -153,11 +152,8 @@ defmodule Opus do
   ingress names (`Opus.Record.new/4`); `:class` (`:background`, the
   execution slot's class); `:occurrence_id` and `:schedule_id`, a
   schedule's fire, which the store starts only for the occurrence's
-  claimant (`Arca.Execution.admit/3`); `:retention_class`;
-  `:retained_input`, the call document the payload store keeps as the
-  execution's input in place of `input`, for a request that carries
-  transient content, the row's `input_hash` and envelope still describing
-  `input`; and `:verify`, the attestation the bytes must satisfy. Any other option is refused
+  claimant (`Arca.Execution.admit/3`); `:retention_class`; and
+  `:verify`, the attestation the bytes must satisfy. Any other option is refused
   with an `ArgumentError`: a root names no parent, root, charge, hold or
   slot.
   """
