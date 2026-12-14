@@ -491,7 +491,8 @@ defmodule Arca.CardsTest do
       held = Task.yield(reader, 5_000)
       send(holder.pid, :release)
       assert {:ok, :ok} = Task.await(holder, 30_000)
-      Task.yield(reader, 30_000) || Task.shutdown(reader)
+      # An answer already in ends the reader; one still waiting is stopped.
+      if is_nil(held), do: Task.shutdown(reader)
 
       assert {:ok, {:ok, %{threads: [%{id: id}]}}} = held
       assert id == day.id
