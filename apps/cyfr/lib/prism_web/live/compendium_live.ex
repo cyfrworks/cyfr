@@ -621,9 +621,16 @@ defmodule PrismWeb.CompendiumLive do
     )
   end
 
+  # An answer the guard keeps from the page (its context could not be
+  # checked, or it was refused) ends the read all the same, as a list
+  # that could not be read: the page is never left waiting on it.
   @impl true
-  def handle_async(:entries, {:ok, {tag, read}}, socket),
-    do: CyfrWeb.ContextGuard.deliver(socket, tag, &{:noreply, entries_read(&1, read)})
+  def handle_async(:entries, {:ok, {tag, read}}, socket) do
+    case CyfrWeb.ContextGuard.deliver(socket, tag, &{:read, entries_read(&1, read)}) do
+      {:read, socket} -> {:noreply, socket}
+      {:noreply, socket} -> {:noreply, entries_read(socket, {:error, :unavailable})}
+    end
+  end
 
   # A read that fails is answered, as a refusal, above; only the next read
   # stops one.

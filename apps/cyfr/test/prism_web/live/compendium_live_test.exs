@@ -339,6 +339,35 @@ defmodule PrismWeb.CompendiumLiveTest do
 
       Cyfr.Test.Sandbox.end_views()
     end
+
+    # The guard keeps an answer from a page whose session cannot be
+    # checked; the read ends all the same, as a list that could not be
+    # read, and the next refresh reads again.
+    test "a read whose answer the guard keeps from the page ends as a list that could not be read",
+         %{conn: conn} do
+      hold_reads(nil)
+      {view, _html} = mount_athanor(conn, "/compendium")
+      reader = held_read(view)
+      Arca.Repo.query!("ALTER TABLE sessions RENAME TO sessions_unavailable")
+
+      html =
+        try do
+          release_read(reader)
+          listed(view)
+        after
+          Arca.Repo.query!("ALTER TABLE sessions_unavailable RENAME TO sessions")
+        end
+
+      assert html =~ "Your session could not be checked just now."
+      assert has_element?(view, ~s([data-test="entries-refusal"][role="alert"]))
+      refute html =~ "Loading..."
+
+      render_click(view, "filter_kind", %{"kind" => "r"})
+      release_read(held_read(view))
+      assert listed(view) =~ "shelf-tool"
+
+      Cyfr.Test.Sandbox.end_views()
+    end
   end
 
   test "the tinctures are grouped under Tinctures", %{conn: conn, ctx: ctx} do
