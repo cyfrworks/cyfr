@@ -135,6 +135,40 @@ defmodule PrismWeb.ActivitiesLiveTest do
     refute html =~ "foreign-fixture"
   end
 
+  # N26: a row fits its card as Executions' does: no cell held to one
+  # line, the operation's name whole (wrapping on a narrow page, on hover
+  # in the wide table), and Plane, Execs and Request ID left out below the
+  # page's @3xl width, the request id being the row's detail's.
+  test "a row fits its card: no cell held to one line, the operation's name kept whole",
+       %{conn: conn} do
+    ctx = athanor_context()
+    long = decision(ctx, tool: "stream", action: "schedule_runs.changes")
+    :ok = Sanctum.Decisions.open(ctx, long, %{input: %{}})
+
+    {view, _html} = mount_athanor(conn, "/activities")
+    row = ~s(tr[data-call-id="#{long.call_id}"])
+    html = view |> element(row) |> render()
+
+    assert html =~ "stream.schedule_runs.changes"
+    [tr] = view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query(row) |> Enum.to_list()
+    cells = tr |> LazyHTML.query("td") |> Enum.to_list()
+    classes = Enum.map(cells, &(&1 |> LazyHTML.attribute("class") |> hd() |> String.split()))
+
+    [operation] = for {cell, c} <- Enum.zip(cells, classes), "font-mono" in c, do: cell
+    assert LazyHTML.attribute(operation, "title") == ["stream.schedule_runs.changes"]
+
+    assert "[overflow-wrap:anywhere]" in (operation
+                                          |> LazyHTML.attribute("class")
+                                          |> hd()
+                                          |> String.split())
+
+    # The cells in sight hold no word to one line; the three out of sight
+    # below @3xl hold theirs so they take no height.
+    for c <- classes, "invisible" not in c, do: refute("whitespace-nowrap" in c)
+    assert Enum.count(classes, &("invisible" in &1 and "@3xl:visible" in &1)) == 3
+    assert length(cells) == 7
+  end
+
   test "a refusal is a row with its class, and a completion shows how the work ended",
        %{conn: conn} do
     ctx = athanor_context()

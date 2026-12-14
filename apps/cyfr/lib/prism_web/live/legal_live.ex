@@ -158,7 +158,10 @@ defmodule PrismWeb.LegalLive do
       </section>
 
       <div :if={!@loading && !@error}>
-        <h3 class="text-base font-semibold text-white mb-3">{@title}</h3>
+        <%!-- A policy that opens with its own heading is named once, by it. --%>
+        <h3 :if={!own_heading?(@markdown)} class="text-base font-semibold text-white mb-3">
+          {@title}
+        </h3>
         <div
           id={"legal-md-" <> @active_tab}
           phx-hook="MarkdownContent"
@@ -194,4 +197,9 @@ defmodule PrismWeb.LegalLive do
   end
 
   defp normalize_tab(_), do: "terms"
+
+  # Whether the Markdown opens with a heading of its own: `# …`, or a line
+  # underlined with `=` or `-`.
+  defp own_heading?(markdown),
+    do: String.match?(markdown, ~r/\A\s*(\#{1,6}\s|[^\n]*\S[^\n]*\n[ \t]*(=+|-+)[ \t]*(\n|\z))/)
 end

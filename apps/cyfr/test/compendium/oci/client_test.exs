@@ -665,7 +665,7 @@ defmodule Compendium.OCI.ClientTest do
                Enum.find(requests(ctx.agent), &(elem(&1, 0) == "POST"))
 
       assert message =~ "Access denied for #{ctx.registry} (HTTP 403"
-      assert message =~ "Sync your push tokens on the Registry page."
+      assert message =~ "Get a push token on the Registry page."
     end
   end
 

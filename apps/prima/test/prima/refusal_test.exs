@@ -849,7 +849,7 @@ defmodule Prima.RefusalTest do
 
     test "the corrupt registry credential says what to do" do
       assert Refusal.classify({:corrupt, :registry_credential}).message ==
-               "The stored registry credential is damaged; sync your push tokens on the Registry " <>
+               "The stored registry credential is damaged; get a push token on the Registry " <>
                  "page to replace it."
     end
 
@@ -880,7 +880,7 @@ defmodule Prima.RefusalTest do
     end
 
     test "a push with no usable token names the sync that mints one" do
-      assert Refusal.message(:registry_token_missing) =~ "push tokens on the Registry page"
+      assert Refusal.message(:registry_token_missing) =~ "get a push token on the Registry page"
     end
 
     test "every registry refusal CYFR passes on is a reason of the table" do

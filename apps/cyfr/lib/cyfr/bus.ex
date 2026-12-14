@@ -70,6 +70,7 @@ defmodule Cyfr.Bus do
     Build,
     CallerInvalidated,
     Cards,
+    AgentsChanged,
     Attention,
     Connections,
     Entries,
@@ -159,6 +160,7 @@ defmodule Cyfr.Bus do
         "PrismWeb.EntryLive",
         "PrismWeb.RegistryLive",
         "PrismWeb.SchedulesLive",
+        "PrismWeb.ThreadPaneLive",
         "Aqua.Status",
         "stream:entries.changes"
       ],
@@ -255,6 +257,8 @@ defmodule Cyfr.Bus do
       consumers: [
         "PrismWeb.ProgramsLive",
         "PrismWeb.McpServersLive",
+        "PrismWeb.AquaLive",
+        "PrismWeb.ThreadPaneLive",
         "Emissary.MCP.Subscriptions"
       ],
       reason: "the athanor's programs, or the tool lists of those CYFR talks MCP to, changed"
@@ -266,7 +270,7 @@ defmodule Cyfr.Bus do
       match: {:exact, "bus:connections"},
       template: "tenant:<athanor_id>:bus:connections",
       producers: ["Opus.ToolServers.Provider"],
-      consumers: ["PrismWeb.McpServersLive", "Emissary.MCP.Subscriptions"],
+      consumers: ["PrismWeb.McpServersLive", "PrismWeb.AquaLive", "Emissary.MCP.Subscriptions"],
       reason: "the athanor's connections changed"
     },
     %{
@@ -299,7 +303,12 @@ defmodule Cyfr.Bus do
       match: {:exact, "bus:vault_changed"},
       template: "tenant:<athanor_id>:bus:vault_changed",
       producers: ["Cyfr.TelemetryBridge"],
-      consumers: ["PrismWeb.AquaLive", "PrismWeb.VaultLive", "PrismWeb.SystemLayer.Listener"],
+      consumers: [
+        "PrismWeb.AquaLive",
+        "PrismWeb.VaultLive",
+        "PrismWeb.ThreadPaneLive",
+        "PrismWeb.SystemLayer.Listener"
+      ],
       reason: "a vault entry of the athanor changed; no material travels"
     },
     %{
@@ -337,6 +346,18 @@ defmodule Cyfr.Bus do
       reason:
         "a file under the athanor's data/ as a committed write or delete left it, and an " <>
           "offer waiting for its person, for its canvases; never a file's contents"
+    },
+    %{
+      key: :agents,
+      scope: :tenant,
+      struct: AgentsChanged,
+      match: {:exact, "bus:agents"},
+      template: "tenant:<athanor_id>:bus:agents",
+      producers: ["Aqua.Files.Index"],
+      consumers: ["PrismWeb.ThreadPaneLive"],
+      reason:
+        "Aqua or a crew member of the athanor changed, after the agents index's rewrite " <>
+          "committed, so an open thread reads again whether Aqua can answer; it names nothing"
     },
     %{
       key: :packs,
@@ -1017,6 +1038,10 @@ defmodule Cyfr.Bus do
   @doc "The athanor's recent files and waiting offers (`Cyfr.Bus.FileListed`)."
   @spec files(Actor.t()) :: String.t()
   def files(actor), do: prefix(actor) <> "bus:files"
+
+  @doc "The athanor's Aqua or crew changed (`Cyfr.Bus.AgentsChanged`)."
+  @spec agents(Actor.t()) :: String.t()
+  def agents(actor), do: prefix(actor) <> "bus:agents"
 
   @doc "The athanor's packs of scrolls changed (`Cyfr.Bus.PacksChanged`)."
   @spec packs(Actor.t()) :: String.t()

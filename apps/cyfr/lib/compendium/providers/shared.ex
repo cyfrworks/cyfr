@@ -72,7 +72,7 @@ defmodule Compendium.Providers.Shared do
            class: :setup_required,
            reason: :no_push_token,
            message:
-             "This CYFR holds no push token for #{slug}: sync your push tokens on the Registry page."
+             "This CYFR holds no push token for #{slug}: get a push token on the Registry page."
          }}
     end
   end

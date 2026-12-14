@@ -88,8 +88,13 @@ defmodule Aqua.Files.Index do
                token,
                rows,
                Keyword.take(opts, [:claim])
-             ),
-           do: {:ok, %{rows: replaced}}
+             ) do
+        # Told once the rows committed, so an open thread reads again
+        # whether Aqua can answer (`Cyfr.Bus.agents/1`).
+        actor = Context.actor(ctx)
+        _ = Cyfr.Bus.broadcast(actor, Cyfr.Bus.agents(actor), Cyfr.Bus.AgentsChanged.new(actor))
+        {:ok, %{rows: replaced}}
+      end
     else
       {:error, :projection_unavailable}
     end
